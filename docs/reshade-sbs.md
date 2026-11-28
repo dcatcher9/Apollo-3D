@@ -7856,14 +7856,19 @@ route: with a text game in front the button produces the Host package, whose fra
 with the text pin like every other frame. The pin itself is described under
 [Text-game pin](host-sbs.md#text-game-pin).
 
-**Fallback.** The helper's text is used only while the picture confirms it. The picture-based
-Host subtitle protection is the fallback. It is in force before the helper has shown anything
-and in a game no helper answers in; it returns after three seconds of findings that the picture
-does not show the helper's text, or that the helper reports none; and it returns at once when
-the helper reports that it is unsure of what it follows. Only findings count: a still picture,
-which is not looked at, says nothing against the helper. A helper that loses the text therefore
-costs a game no protection it had without one. While a confirmed game is in front on a stream,
-the **Game 3D setup** card says which of the two is in force, and for the fallback why. The
+**Without the helper's text.** The helper's text is used only while the picture confirms it,
+and nothing else protects a text game's text. Before the helper has shown anything, on a title
+screen or in a menu whose lettering the helper does not see, and in a game no helper answers
+in, the text is not protected: it takes the depth of the scene behind it, and the host spends
+no work looking for it. The Host subtitle search, which finds text in the picture, is not run
+for a text game on its being one. An owner who wants it for one game lists that game's
+executable in [`sbs_3d_subtitle_apps`](configuration.md#sbs_3d_subtitle_apps), as for any
+other application. The pinned route is kept through three seconds of findings that the picture
+does not show the helper's text, or that the helper reports none, so that a pause between two
+lines costs nothing; it is given up at once when the helper reports that it is unsure of what
+it follows. Only findings count: a still picture, which is not looked at, says nothing against
+the helper. While a confirmed game is in front on a stream, the **Game 3D setup** card says
+whether the game's text is protected, and if not why. The
 capture path reports it about once a second, also for a still picture, which it looks at four
 times a second for this, for the window in front and for the owner's consent; the card shows
 nothing once the report is three seconds old.

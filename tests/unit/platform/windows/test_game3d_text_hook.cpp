@@ -88,22 +88,25 @@ namespace {
 
   // The setup card shows what the capture path last reported for the very game it shows, and
   // says nothing once that is not this game.
-  TEST(Game3DTextHook, TheProtectionReportIsForOneGameAndSaysWhyTheFallbackIsInForce) {
-    using hook::fallback_e;
+  TEST(Game3DTextHook, TheProtectionReportIsForOneGameAndSaysWhyItsTextIsNotProtected) {
+    using hook::unprotected_e;
     using hook::protection_e;
-    hook::report_protection(4242u, 77u, {protection_e::picture, fallback_e::unsure});
-    EXPECT_EQ(hook::protection(4242u, 77u), (hook::protection_t {protection_e::picture, fallback_e::unsure}));
+    hook::report_protection(4242u, 77u, {protection_e::none, unprotected_e::unsure});
+    EXPECT_EQ(hook::protection(4242u, 77u), (hook::protection_t {protection_e::none, unprotected_e::unsure}));
     EXPECT_EQ(hook::protection(4242u, 78u).protection, protection_e::unknown);
     EXPECT_EQ(hook::protection(4243u, 77u).protection, protection_e::unknown);
-    hook::report_protection(4242u, 77u, {protection_e::game_text, fallback_e::none});
+    hook::report_protection(4242u, 77u, {protection_e::game_text, unprotected_e::none});
     EXPECT_EQ(hook::protection(4242u, 77u).protection, protection_e::game_text);
 
     EXPECT_TRUE(hook::describe({}).empty());
-    EXPECT_NE(hook::describe({protection_e::game_text, fallback_e::none}).find("game's own text"), std::string::npos);
+    EXPECT_NE(hook::describe({protection_e::game_text, unprotected_e::none}).find("game's own text"), std::string::npos);
     std::set<std::string> sentences;
-    for (const auto reason : {fallback_e::none, fallback_e::no_helper, fallback_e::no_text, fallback_e::unsure, fallback_e::not_shown, fallback_e::unavailable}) {
-      const auto sentence = hook::describe({protection_e::picture, reason});
-      EXPECT_NE(sentence.find("fallback"), std::string::npos) << sentence;
+    for (const auto reason : {unprotected_e::none, unprotected_e::no_helper, unprotected_e::no_text, unprotected_e::unsure, unprotected_e::not_shown, unprotected_e::unavailable}) {
+      const auto sentence = hook::describe({protection_e::none, reason});
+      EXPECT_NE(sentence.find("Text protection: none"), std::string::npos) << sentence;
+      // Nothing else looks for a text game's text.
+      EXPECT_EQ(sentence.find("picture, so"), std::string::npos) << sentence;
+      EXPECT_EQ(sentence.find("fallback"), std::string::npos) << sentence;
       sentences.insert(sentence);
     }
     // Every reason reads differently.

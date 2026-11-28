@@ -151,18 +151,11 @@ namespace platf::dxgi {
     /**
      * The helper's text counts as serving the game from the first time the picture shows it, and
      * until three seconds of findings that it does not: a line that fades or a pause between two
-     * lines keeps it. Past that the picture-based search covers the game again, as it does before
-     * the helper has shown anything, so a helper that loses the text, or is not sure of it,
-     * costs no protection. Only findings count: a still picture, which is not looked at, says
-     * nothing against the helper.
+     * lines keeps the pinned route. Past that, as before the helper has shown anything, the
+     * game's text is not protected at all: nothing else looks for it. Only findings count: a
+     * still picture, which is not looked at, says nothing against the helper.
      */
     [[nodiscard]] bool helper_serves(time_point_t now) const;
-
-    /**
-     * Whether the picture-based subtitle search covers this foreground process as the text game
-     * in front: it is that game, and its helper has not lately shown that it sees the text.
-     */
-    [[nodiscard]] bool picture_search_covers(std::uint32_t process_id, time_point_t now) const;
 
     /** Tell the setup card what protects the text of the game in front. */
     void note_protection(bool usable, bool prepared, bool pinned, time_point_t now);
@@ -203,13 +196,12 @@ namespace platf::dxgi {
     band_t band_;  ///< The pinned rows used so far for this picture.
     time_point_t band_needed_at_ {};  ///< When the text last needed half of them.
     // The picture has shown text in the colours the helper reported, so the helper serves this
-    // game. From then on the picture-based subtitle search has nothing to add and is not run for
-    // it: it costs more GPU time than the depth model itself.
+    // game.
     bool helper_sees_text_ = false;
     bool text_shown_ = false;  ///< See text_shown().
     /// Since when every finding has been that the picture does not show the helper's text.
     std::optional<time_point_t> unshown_since_;
-    platf::game3d::text_hook::fallback_e fallback_ {};  ///< Why the helper's text was not prepared, last time.
+    platf::game3d::text_hook::unprotected_e unprotected_ {};  ///< Why the helper's text was not prepared, last time.
     platf::game3d::text_hook::protection_t protection_ {};  ///< As last told to the setup card.
     time_point_t protection_at_ {};
     std::optional<identity_t> helper_identity_;

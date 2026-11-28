@@ -416,7 +416,7 @@
     "launch_prompt": "Launch a game in Game 3D mode",
     "setup_folder": "Setup folder:",
     "text_protection_game": "Game text",
-    "text_protection_fallback": "Fallback",
+    "text_protection_none": "Not protected",
     "chosen_hint_helper": "You chose this application for conversion. Sunshine 3D converts its picture with its own depth and keeps its text readable, with a small text helper loaded into it only while it runs. Nothing is written into its folder. It takes effect at once and again each time the application starts.",
     "chosen_hint_picture": "You chose this application for conversion. Sunshine 3D converts its picture with its own depth and keeps its text readable from the picture alone. Nothing is written into its folder. It takes effect at once and again each time the application starts.",
     "text_game_hint_helper": "This looks like a 2D text game, which has no depth of its own. Sunshine 3D converts its picture with its own depth and uses a small text helper, loaded into the game only while it runs, to keep the game's text readable. Nothing is written into the game's folder. Choose it only for an application you recognize as a single-player game. It takes effect at once and again each time the game starts.",

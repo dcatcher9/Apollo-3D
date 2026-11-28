@@ -35,7 +35,6 @@ namespace platf::video_player {
 
 namespace platf::dxgi {
   class display_base_t;
-  class text_game_pin_controller_t;
 
   /** The authority fields a matched frame carries. The tracker decides them; the converter stores them. */
   struct host_sbs_region_attribution_t {
@@ -94,8 +93,6 @@ namespace platf::dxgi {
     struct inputs_t {
       display_base_t *display = nullptr;
       const video_player::registry_t *registry = nullptr;
-      /** Present only while a Game 3D text game is converted by Host AI. */
-      const text_game_pin_controller_t *text_game = nullptr;
       /** The estimator's pending root is an ROI completion. */
       bool pending_roi_completion = false;
     };

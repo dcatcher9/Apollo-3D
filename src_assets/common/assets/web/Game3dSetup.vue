@@ -17,7 +17,7 @@
       <p v-if="gameDirectory && !isTextGame" class="game3d-executable">{{ $t('game3d_setup.setup_folder') }} <code>{{ gameDirectory }}</code></p>
       <p>{{ status.description }}</p>
       <p v-if="textProtection" class="game3d-text-protection" :class="`is-${textProtection}`" role="status">
-        <span class="game3d-text-protection-label">{{ textProtection === 'game' ? $t('game3d_setup.text_protection_game') : $t('game3d_setup.text_protection_fallback') }}</span>
+        <span class="game3d-text-protection-label">{{ textProtection === 'game' ? $t('game3d_setup.text_protection_game') : $t('game3d_setup.text_protection_none') }}</span>
         {{ setup.text_protection_detail }}
       </p>
 
@@ -302,7 +302,7 @@ export default {
   background: var(--bs-success-bg-subtle);
 }
 
-.game3d-text-protection.is-fallback .game3d-text-protection-label {
+.game3d-text-protection.is-none .game3d-text-protection-label {
   color: var(--bs-warning-text-emphasis);
   background: var(--bs-warning-bg-subtle);
 }

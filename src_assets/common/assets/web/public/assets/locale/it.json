@@ -416,7 +416,7 @@
     "launch_prompt": "Avvia un gioco in modalità Game 3D",
     "setup_folder": "Cartella di configurazione:",
     "text_protection_game": "Testo del gioco",
-    "text_protection_fallback": "Alternativa",
+    "text_protection_none": "Nessuna protezione",
     "chosen_hint_helper": "Hai scelto di convertire questa applicazione. Sunshine 3D converte la sua immagine con una propria profondità e mantiene leggibile il suo testo, con un piccolo assistente di testo caricato al suo interno solo mentre è in esecuzione. Nella sua cartella non viene scritto nulla. Ha effetto subito e di nuovo a ogni avvio dell'applicazione.",
     "chosen_hint_picture": "Hai scelto di convertire questa applicazione. Sunshine 3D converte la sua immagine con una propria profondità e mantiene leggibile il suo testo basandosi solo sull'immagine. Nella sua cartella non viene scritto nulla. Ha effetto subito e di nuovo a ogni avvio dell'applicazione.",
     "text_game_hint_helper": "Sembra un gioco testuale 2D, senza una profondità propria. Sunshine 3D converte la sua immagine con una propria profondità e usa un piccolo assistente di testo, caricato nel gioco solo mentre è in esecuzione, per mantenere leggibile il testo del gioco. Nella cartella del gioco non viene scritto nulla. Sceglilo solo per un'applicazione che riconosci come gioco per giocatore singolo. Ha effetto subito e di nuovo a ogni avvio del gioco.",

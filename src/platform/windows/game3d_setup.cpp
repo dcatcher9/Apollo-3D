@@ -420,7 +420,7 @@ namespace platf::game3d {
           result.card = status_;
           result.active = !watches_.empty();
           // What keeps the converted game's text readable, as the capture path found it within
-          // the last seconds: the game's own text, or the fallback and why. Unknown when the game
+          // the last seconds: the game's own text, or nothing and why. Unknown when the game
           // is not being converted now.
           if (status_game_) {
             const auto state = text_hook::protection(status_game_->first, status_game_->second);

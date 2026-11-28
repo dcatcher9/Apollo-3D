@@ -87,24 +87,24 @@ namespace platf::game3d::text_hook {
     if (state.protection == protection_e::game_text) {
       return "Text protection: the game's own text, reported by its helper.";
     }
-    if (state.protection != protection_e::picture) {
+    if (state.protection != protection_e::none) {
       return {};
     }
-    switch (state.fallback) {
-      case fallback_e::no_helper:
-        return "Text protection: fallback. No text helper answers in this game, so its text is found in the picture.";
-      case fallback_e::no_text:
-        return "Text protection: fallback. The helper reports no text, so text is searched for in the picture.";
-      case fallback_e::unsure:
-        return "Text protection: fallback. The helper is not sure that what it follows is text, so the text is found in the picture.";
-      case fallback_e::not_shown:
-        return "Text protection: fallback. The picture does not show the text the helper reports, so the text is found in the picture.";
-      case fallback_e::unavailable:
-        return "Text protection: fallback. The helper's text cannot be used on this stream now, so the text is found in the picture.";
-      case fallback_e::none:
+    switch (state.unprotected) {
+      case unprotected_e::no_helper:
+        return "Text protection: none. No text helper answers in this game.";
+      case unprotected_e::no_text:
+        return "Text protection: none now. The helper reports no text.";
+      case unprotected_e::unsure:
+        return "Text protection: none now. The helper is not sure that what it follows is text.";
+      case unprotected_e::not_shown:
+        return "Text protection: none now. The picture does not show the text the helper reports.";
+      case unprotected_e::unavailable:
+        return "Text protection: none now. The helper's text cannot be used on this stream.";
+      case unprotected_e::none:
         break;
     }
-    return "Text protection: fallback. The text is found in the picture.";
+    return "Text protection: none.";
   }
 
   std::filesystem::path bundled_directory() {

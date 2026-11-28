@@ -91,7 +91,7 @@ namespace platf::dxgi {
       helper_sees_text_ = false;
       text_shown_ = false;
       unshown_since_.reset();
-      fallback_ = {};
+      unprotected_ = {};
       protection_ = {};
       verdict_staged_ = false;
       coverage_uploaded_ = false;
@@ -123,19 +123,19 @@ namespace platf::dxgi {
   ) {
     namespace hook = platf::game3d::text_hook;
     // Any refusal from here on that names no reason of its own is the host's.
-    fallback_ = hook::fallback_e::unavailable;
+    unprotected_ = hook::unprotected_e::unavailable;
     // A helper that knows its window reports for that one only. A dialog of the game that lies
     // on its picture leaves the game's window the one in front; one that reaches past it, or
     // another window of the game, is in front itself and is not the picture the text was drawn
     // on. Window handles are 32 bits in either process.
     if (!answered || text.unsure || text.top >= text.bottom || (text.window != 0u && static_cast<std::uint32_t>(text.window) != static_cast<std::uint32_t>(window_))) {
-      fallback_ = !answered ? hook::fallback_e::no_helper : text.unsure ? hook::fallback_e::unsure :
-                                                                         hook::fallback_e::no_text;
+      unprotected_ = !answered ? hook::unprotected_e::no_helper : text.unsure ? hook::unprotected_e::unsure :
+                                                                         hook::unprotected_e::no_text;
       text_shown_ = false;
       // A verdict still on its way is of a draw made before this: it is not taken later.
       verdict_staged_ = false;
       if (answered && text.unsure) {
-        // The helper itself asks for the picture-based search: no waiting for its text to age.
+        // The helper itself says that what it follows may not be text: no waiting for it to age.
         helper_sees_text_ = false;
       } else {
         not_shown(now);
@@ -343,8 +343,7 @@ namespace platf::dxgi {
     // Which stretches of the text are pinned is the shader's answer for each of them. Here the
     // text as a whole counts as shown when an eighth of what it would do to the picture is on
     // screen: a line being typed in passes that soon, and a scene behind hidden text does not
-    // come near it. Only text shown once proves that the helper serves this game; until then
-    // the picture-based search and its pin stay.
+    // come near it. Only text shown once proves that the helper serves this game.
     const auto fit = models::host_sbs_shared_ui_warp::text_game_fit(verdict_[0], verdict_[1], verdict_[2]);
     text_shown_ = fit.enough() && fit.there * 8.0 >= fit.would;
     if (text_shown_) {
@@ -396,10 +395,6 @@ namespace platf::dxgi {
     return helper_sees_text_ && (!unshown_since_ || now - *unshown_since_ <= std::chrono::seconds(3));
   }
 
-  bool text_game_pin_controller_t::picture_search_covers(const std::uint32_t process_id, const time_point_t now) const {
-    return !helper_serves(now) && source_ && source_->process_id == process_id;
-  }
-
   void text_game_pin_controller_t::note_protection(const bool usable, const bool prepared, const bool pinned, const time_point_t now) {
     namespace hook = platf::game3d::text_hook;
     if (!source_) {
@@ -407,10 +402,10 @@ namespace platf::dxgi {
     }
     const bool helper = pinned || helper_serves(now);
     const hook::protection_t state {
-      helper ? hook::protection_e::game_text : hook::protection_e::picture,
-      helper ? hook::fallback_e::none : !usable ? hook::fallback_e::unavailable :
-                                      prepared  ? hook::fallback_e::not_shown :
-                                                  fallback_,
+      helper ? hook::protection_e::game_text : hook::protection_e::none,
+      helper ? hook::unprotected_e::none : !usable ? hook::unprotected_e::unavailable :
+                                      prepared  ? hook::unprotected_e::not_shown :
+                                                  unprotected_,
     };
     // Told at once when it changes, which a change of the game in front makes it do.
     if (state != protection_ || now - protection_at_ >= std::chrono::seconds(1)) {

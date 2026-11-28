@@ -416,7 +416,7 @@
     "launch_prompt": "Starten Sie ein Spiel im Game-3D-Modus",
     "setup_folder": "Einrichtungsordner:",
     "text_protection_game": "Spieltext",
-    "text_protection_fallback": "Ersatzverfahren",
+    "text_protection_none": "Kein Schutz",
     "chosen_hint_helper": "Sie haben diese Anwendung für die Konvertierung ausgewählt. Sunshine 3D konvertiert ihr Bild mit eigener Tiefe und hält ihren Text lesbar, mit einem kleinen Texthelfer, der nur während der Ausführung in sie geladen wird. In ihren Ordner wird nichts geschrieben. Die Änderung wirkt sofort und erneut bei jedem Start der Anwendung.",
     "chosen_hint_picture": "Sie haben diese Anwendung für die Konvertierung ausgewählt. Sunshine 3D konvertiert ihr Bild mit eigener Tiefe und hält ihren Text allein anhand des Bildes lesbar. In ihren Ordner wird nichts geschrieben. Die Änderung wirkt sofort und erneut bei jedem Start der Anwendung.",
     "text_game_hint_helper": "Dies scheint ein 2D-Textspiel ohne eigene Tiefe zu sein. Sunshine 3D konvertiert sein Bild mit eigener Tiefe und verwendet einen kleinen Texthelfer, der nur während der Ausführung in das Spiel geladen wird, um den Spieltext lesbar zu halten. In den Spielordner wird nichts geschrieben. Wählen Sie dies nur für eine Anwendung, die Sie als Einzelspielerspiel erkennen. Die Änderung wirkt sofort und erneut bei jedem Spielstart.",

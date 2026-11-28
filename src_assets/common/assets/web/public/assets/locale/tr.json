@@ -416,7 +416,7 @@
     "launch_prompt": "Game 3D modunda bir oyun başlatın",
     "setup_folder": "Kurulum klasörü:",
     "text_protection_game": "Oyun metni",
-    "text_protection_fallback": "Yedek yöntem",
+    "text_protection_none": "Koruma yok",
     "chosen_hint_helper": "Bu uygulamayı dönüştürme için seçtiniz. Sunshine 3D, görüntüsünü kendi derinliğiyle dönüştürür ve yalnızca çalışırken içine yüklenen küçük bir metin yardımcısıyla metnini okunaklı tutar. Klasörüne hiçbir şey yazılmaz. Hemen ve uygulama her başladığında yeniden geçerli olur.",
     "chosen_hint_picture": "Bu uygulamayı dönüştürme için seçtiniz. Sunshine 3D, görüntüsünü kendi derinliğiyle dönüştürür ve metnini yalnızca görüntüye dayanarak okunaklı tutar. Klasörüne hiçbir şey yazılmaz. Hemen ve uygulama her başladığında yeniden geçerli olur.",
     "text_game_hint_helper": "Bu, kendi derinliği olmayan 2D bir metin oyununa benziyor. Sunshine 3D, görüntüsünü kendi derinliğiyle dönüştürür ve oyunun metnini okunaklı tutmak için yalnızca oyun çalışırken içine yüklenen küçük bir metin yardımcısı kullanır. Oyunun klasörüne hiçbir şey yazılmaz. Bunu yalnızca tek oyunculu bir oyun olarak tanıdığınız bir uygulama için seçin. Hemen ve oyun her başladığında yeniden geçerli olur.",

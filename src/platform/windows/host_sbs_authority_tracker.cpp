@@ -13,7 +13,6 @@
 // local includes
 #include "display.h"
 #include "host3d_subtitle_apps.h"
-#include "text_game_pin_controller.h"
 #include "video_player_context.h"
 #include "src/logging.h"
 #include "src/utility.h"
@@ -576,22 +575,17 @@ namespace platf::dxgi {
     if (browser_video) {
       next = admission.browser_key;
     } else if (admission.registered_player_candidate) {
-      // A Game 3D text game is an application its owner approved for exactly this purpose. The
-      // approval names that process: the game's answer is refreshed a few times a second, so
-      // another window that has just come in front must not inherit it meanwhile.
-      // Unless its helper has lately shown that it sees the text, the picture-based search
-      // covers it.
-      const bool approved_text_game = inputs.text_game &&
-                                      inputs.text_game->picture_search_covers(foreground.process_id, std::chrono::steady_clock::now());
+      // A Game 3D text game gains nothing here by being one. Its text is protected where its
+      // helper reports it and the picture shows it, and nowhere else: not on its title screen,
+      // not in its menus, and not in a game whose helper sees no text. Only an owner who lists
+      // its executable admits it, as for any other application.
       const auto registered_executables = inputs.registry ?
         inputs.registry->executables_if_ready() : std::span<const std::wstring> {};
-      const auto executable = !registered_executables.empty() || !approved_text_game ?
-        subtitle_process_image_path(foreground, now) : std::nullopt;
+      const auto executable = subtitle_process_image_path(foreground, now);
       // Registration keeps precedence. Both policies inspect the same process image while
       // the owner's current settings still take effect on every authority observation.
       const bool registered = executable && video_player::matches_registered_executable(registered_executables, *executable);
-      const bool owner_enabled = !registered &&
-        (approved_text_game || (executable && host3d_subtitle_apps::observe_executable(*executable)));
+      const bool owner_enabled = !registered && executable && host3d_subtitle_apps::observe_executable(*executable);
       next = {native_kind(registered, owner_enabled), foreground.window, foreground.process_id};
     }
     const bool context_changed = subtitle_context_.update(next);

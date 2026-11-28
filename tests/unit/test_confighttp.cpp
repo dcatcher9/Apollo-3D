@@ -262,7 +262,7 @@ TEST(ConfigHttpGame3dSetup, TextProtectionNamesTheGameTextTheFallbackOrNothing) 
 
   for (const auto &[protection, name] : std::array<std::pair<protection_e, std::string_view>, 3> {{
          {protection_e::game_text, "game"},
-         {protection_e::picture, "fallback"},
+         {protection_e::none, "none"},
          {protection_e::unknown, ""},
        }}) {
     SCOPED_TRACE(name);

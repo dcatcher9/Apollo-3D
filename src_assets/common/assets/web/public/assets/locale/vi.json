@@ -416,7 +416,7 @@
     "launch_prompt": "Khởi chạy một trò chơi ở chế độ Game 3D",
     "setup_folder": "Thư mục thiết lập:",
     "text_protection_game": "Chữ trong trò chơi",
-    "text_protection_fallback": "Dự phòng",
+    "text_protection_none": "Không bảo vệ",
     "chosen_hint_helper": "Bạn đã chọn chuyển đổi ứng dụng này. Sunshine 3D chuyển đổi hình ảnh của nó với chiều sâu riêng và giữ chữ dễ đọc nhờ một trình hỗ trợ chữ nhỏ chỉ được nạp vào ứng dụng khi nó đang chạy. Không có gì được ghi vào thư mục của nó. Thay đổi có hiệu lực ngay và lại có hiệu lực mỗi lần ứng dụng khởi động.",
     "chosen_hint_picture": "Bạn đã chọn chuyển đổi ứng dụng này. Sunshine 3D chuyển đổi hình ảnh của nó với chiều sâu riêng và giữ chữ dễ đọc chỉ dựa vào hình ảnh. Không có gì được ghi vào thư mục của nó. Thay đổi có hiệu lực ngay và lại có hiệu lực mỗi lần ứng dụng khởi động.",
     "text_game_hint_helper": "Đây có vẻ là một trò chơi văn bản 2D, không có chiều sâu riêng. Sunshine 3D chuyển đổi hình ảnh của nó với chiều sâu riêng và dùng một trình hỗ trợ chữ nhỏ, chỉ được nạp vào trò chơi khi trò chơi đang chạy, để giữ chữ trong trò chơi dễ đọc. Không có gì được ghi vào thư mục của trò chơi. Chỉ chọn mục này cho ứng dụng mà bạn nhận ra là trò chơi một người chơi. Thay đổi có hiệu lực ngay và lại có hiệu lực mỗi lần trò chơi khởi động.",

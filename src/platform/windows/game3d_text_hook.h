@@ -58,11 +58,11 @@ namespace platf::game3d::text_hook {
   enum class protection_e : std::uint8_t {
     unknown,  ///< The game is not being converted now.
     game_text,  ///< The picture of the text that the game's helper reports is in use.
-    picture,  ///< The fallback: the host finds the text in the captured picture.
+    none,  ///< None: the helper's text is not in use, and nothing else looks for text.
   };
 
-  /** Why the fallback is in force. */
-  enum class fallback_e : std::uint8_t {
+  /** Why the game's text is not protected. */
+  enum class unprotected_e : std::uint8_t {
     none,
     no_helper,  ///< No helper answers in this game: none runs, or what it published cannot be read.
     no_text,  ///< The helper reports no text.
@@ -73,7 +73,7 @@ namespace platf::game3d::text_hook {
 
   struct protection_t {
     protection_e protection {};
-    fallback_e fallback {};
+    unprotected_e unprotected {};
 
     bool operator==(const protection_t &) const = default;
   };

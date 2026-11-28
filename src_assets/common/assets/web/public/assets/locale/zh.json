@@ -416,7 +416,7 @@
     "launch_prompt": "以 Game 3D 模式启动游戏",
     "setup_folder": "设置文件夹：",
     "text_protection_game": "游戏文字",
-    "text_protection_fallback": "后备方式",
+    "text_protection_none": "未保护",
     "chosen_hint_helper": "你已选择转换此应用。Sunshine 3D 会用自身深度转换其画面，并借助一个仅在其运行期间加载的小型文字助手保持文字清晰可读。不会向其文件夹写入任何内容。立即生效，并在每次应用启动时再次生效。",
     "chosen_hint_picture": "你已选择转换此应用。Sunshine 3D 会用自身深度转换其画面，并仅根据画面保持文字清晰可读。不会向其文件夹写入任何内容。立即生效，并在每次应用启动时再次生效。",
     "text_game_hint_helper": "这似乎是一款没有自身深度的 2D 文字游戏。Sunshine 3D 会用自身深度转换其画面，并使用一个仅在游戏运行期间加载的小型文字助手来保持游戏文字清晰可读。不会向游戏文件夹写入任何内容。仅对你确认是单人游戏的应用选择此项。立即生效，并在每次游戏启动时再次生效。",

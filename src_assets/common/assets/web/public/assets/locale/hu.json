@@ -416,7 +416,7 @@
     "launch_prompt": "Indítson el egy játékot Game 3D módban",
     "setup_folder": "Beállítási mappa:",
     "text_protection_game": "Játékszöveg",
-    "text_protection_fallback": "Tartalék mód",
+    "text_protection_none": "Nincs védelem",
     "chosen_hint_helper": "Ezt az alkalmazást választotta átalakításra. A Sunshine 3D saját mélységgel alakítja át a képét, és olvashatóan tartja a szövegét egy kis szövegsegéddel, amely csak futás közben töltődik be az alkalmazásba. A mappájába semmi sem kerül. Azonnal érvénybe lép, és az alkalmazás minden indításakor újra.",
     "chosen_hint_picture": "Ezt az alkalmazást választotta átalakításra. A Sunshine 3D saját mélységgel alakítja át a képét, és pusztán a kép alapján tartja olvashatóan a szövegét. A mappájába semmi sem kerül. Azonnal érvénybe lép, és az alkalmazás minden indításakor újra.",
     "text_game_hint_helper": "Ez egy saját mélység nélküli 2D szöveges játéknak tűnik. A Sunshine 3D saját mélységgel alakítja át a képét, és egy kis szövegsegédet használ, amely csak futás közben töltődik be a játékba, hogy a játék szövege olvasható maradjon. A játék mappájába semmi sem kerül. Csak olyan alkalmazáshoz válassza, amelyet egyjátékos játékként ismer fel. Azonnal érvénybe lép, és a játék minden indításakor újra.",

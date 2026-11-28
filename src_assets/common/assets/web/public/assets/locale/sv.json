@@ -416,7 +416,7 @@
     "launch_prompt": "Starta ett spel i Game 3D-läget",
     "setup_folder": "Konfigurationsmapp:",
     "text_protection_game": "Speltext",
-    "text_protection_fallback": "Reservläge",
+    "text_protection_none": "Inget skydd",
     "chosen_hint_helper": "Du valde att konvertera det här programmet. Sunshine 3D konverterar dess bild med eget djup och håller dess text läsbar, med en liten texthjälpare som läses in i programmet bara medan det körs. Inget skrivs till dess mapp. Det börjar gälla direkt och igen varje gång programmet startar.",
     "chosen_hint_picture": "Du valde att konvertera det här programmet. Sunshine 3D konverterar dess bild med eget djup och håller dess text läsbar enbart utifrån bilden. Inget skrivs till dess mapp. Det börjar gälla direkt och igen varje gång programmet startar.",
     "text_game_hint_helper": "Det här ser ut som ett 2D-textspel utan eget djup. Sunshine 3D konverterar dess bild med eget djup och använder en liten texthjälpare, som läses in i spelet bara medan det körs, för att hålla spelets text läsbar. Inget skrivs till spelets mapp. Välj det bara för ett program som du känner igen som ett enspelarspel. Det börjar gälla direkt och igen varje gång spelet startar.",

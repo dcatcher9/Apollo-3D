@@ -416,7 +416,7 @@
     "launch_prompt": "Spusťte hru v režimu Game 3D",
     "setup_folder": "Složka nastavení:",
     "text_protection_game": "Text hry",
-    "text_protection_fallback": "Náhradní režim",
+    "text_protection_none": "Bez ochrany",
     "chosen_hint_helper": "Tuto aplikaci jste vybrali ke konverzi. Sunshine 3D převádí její obraz s vlastní hloubkou a udržuje její text čitelný pomocí malého pomocníka pro text, který se do ní načte jen po dobu jejího běhu. Do její složky se nic nezapisuje. Projeví se to okamžitě a znovu při každém spuštění aplikace.",
     "chosen_hint_picture": "Tuto aplikaci jste vybrali ke konverzi. Sunshine 3D převádí její obraz s vlastní hloubkou a udržuje její text čitelný jen na základě obrazu. Do její složky se nic nezapisuje. Projeví se to okamžitě a znovu při každém spuštění aplikace.",
     "text_game_hint_helper": "Vypadá to na textovou 2D hru bez vlastní hloubky. Sunshine 3D převádí její obraz s vlastní hloubkou a používá malého pomocníka pro text, který se do hry načte jen po dobu jejího běhu, aby text hry zůstal čitelný. Do složky hry se nic nezapisuje. Zvolte to jen pro aplikaci, kterou poznáváte jako hru pro jednoho hráče. Projeví se to okamžitě a znovu při každém spuštění hry.",

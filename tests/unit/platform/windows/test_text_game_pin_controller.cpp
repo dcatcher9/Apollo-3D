@@ -217,7 +217,7 @@ namespace {
     EXPECT_FALSE(prepare(pin, shape));
     EXPECT_FALSE(pin.text_shown());
     pin.note_protection(true, false, false, std::chrono::steady_clock::now());
-    EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::picture, hook::fallback_e::no_helper}));
+    EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::none, hook::unprotected_e::no_helper}));
 
     // A helper that reports no text.
     fake_helper_t helper(process);
@@ -225,19 +225,19 @@ namespace {
     helper.publish(0u, 0u);
     EXPECT_FALSE(prepare(pin, shape));
     pin.note_protection(true, false, false, std::chrono::steady_clock::now());
-    EXPECT_EQ(hook::protection(process, created).fallback, hook::fallback_e::no_text);
+    EXPECT_EQ(hook::protection(process, created).unprotected, hook::unprotected_e::no_text);
 
     // A helper not sure of what it follows.
     helper.publish(0u, 0u, shared::source_unsure);
     EXPECT_FALSE(prepare(pin, shape));
     pin.note_protection(true, false, false, std::chrono::steady_clock::now());
-    EXPECT_EQ(hook::protection(process, created).fallback, hook::fallback_e::unsure);
+    EXPECT_EQ(hook::protection(process, created).unprotected, hook::unprotected_e::unsure);
 
     // A verdict that the picture shows text pins nothing while there is no text to prepare.
     pin.take_verdict(shown, std::chrono::steady_clock::now());
     EXPECT_FALSE(pinned(pin));
-    // The picture-based search covers this game.
-    EXPECT_TRUE(pin.picture_search_covers(process, std::chrono::steady_clock::now()));
+    // Nothing else looks for this game's text: it is not protected.
+    EXPECT_FALSE(pin.helper_serves(std::chrono::steady_clock::now()));
   }
 
   TEST_F(TextGamePinController, HelperTextThePictureShowsIsPinned) {
@@ -261,17 +261,16 @@ namespace {
     // Until the picture is found to show the text, it is only observed.
     EXPECT_FALSE(pin.text_shown());
     pin.note_protection(true, true, false, std::chrono::steady_clock::now());
-    EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::picture, hook::fallback_e::not_shown}));
-    EXPECT_TRUE(pin.picture_search_covers(process, std::chrono::steady_clock::now()));
+    EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::none, hook::unprotected_e::not_shown}));
+    EXPECT_FALSE(pin.helper_serves(std::chrono::steady_clock::now()));
 
     // The picture shows it: the text is pinned, and the helper serves the game.
     pin.take_verdict(shown, std::chrono::steady_clock::now());
     EXPECT_TRUE(pinned(pin));
     const auto now = std::chrono::steady_clock::now();
     EXPECT_TRUE(pin.helper_serves(now));
-    EXPECT_FALSE(pin.picture_search_covers(process, now));
     pin.note_protection(true, true, true, now);
-    EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::game_text, hook::fallback_e::none}));
+    EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::game_text, hook::unprotected_e::none}));
   }
 
   TEST_F(TextGamePinController, ThePictureShowsTheTextWithAnEighthOfItThere) {
@@ -313,15 +312,13 @@ namespace {
     EXPECT_FALSE(pin.text_shown());
     EXPECT_FALSE(pinned(pin));
     // A pause between two lines keeps the helper serving the game for three seconds of such
-    // findings; past that the picture-based search covers it again.
+    // findings; past that the game's text is not protected.
     EXPECT_TRUE(pin.helper_serves(before + 3s));
     EXPECT_FALSE(pin.helper_serves(after + 3s + 1ms));
-    EXPECT_FALSE(pin.picture_search_covers(process, before + 2s));
-    EXPECT_TRUE(pin.picture_search_covers(process, after + 4s));
     pin.note_protection(true, false, false, before + 2s);
     EXPECT_EQ(hook::protection(process, created).protection, hook::protection_e::game_text);
     pin.note_protection(true, false, false, after + 4s);
-    EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::picture, hook::fallback_e::no_text}));
+    EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::none, hook::unprotected_e::no_text}));
 
     // The text is back, and the picture shows it again.
     helper.publish(400u, 440u);
@@ -332,7 +329,7 @@ namespace {
     EXPECT_FALSE(pinned(pin));
     EXPECT_TRUE(pin.helper_serves(std::chrono::steady_clock::now()));
 
-    // A helper that is not sure of its text asks for the picture-based search without delay.
+    // A helper that is not sure of its text stops serving the game without delay.
     pin.take_verdict(shown, std::chrono::steady_clock::now());
     ASSERT_TRUE(pinned(pin));
     helper.publish(0u, 0u, shared::source_unsure);
@@ -358,8 +355,6 @@ namespace {
     ASSERT_TRUE(observe(pin, now + 300ms, in_front(second)));
     EXPECT_FALSE(pin.text_shown());
     EXPECT_FALSE(pin.helper_serves(now + 300ms));
-    EXPECT_TRUE(pin.picture_search_covers(second, now + 300ms));
-    EXPECT_FALSE(pin.picture_search_covers(first, now + 300ms));
     // reset() forgets the helper as well.
     ASSERT_TRUE(observe(pin, now + 600ms, in_front(first)));
     pin.take_verdict(shown, now + 600ms);

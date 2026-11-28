@@ -645,11 +645,11 @@ there, and that line takes its own goal at once when its counts arrive. A draw o
 pinned route decides from its own observation whether that very frame is pinned; a frame it
 refuses is the ordinary draw, bit for bit. The route is taken while the latest words read back
 show the text, and kept through findings that they do not for as long as the helper serves the
-game, which is three seconds ([Fallback](reshade-sbs.md#text-games)): the words are a frame or
+game, which is three seconds ([Without the helper's text](reshade-sbs.md#text-games)): the words are a frame or
 two old, so a route chosen from them alone would unpin the frames that follow each hidden one
 and bring the text back as late again. Otherwise a draw only makes this observation and keeps
-its ordinary geometry. Where the subtitle pin is in force for the draw it keeps its place until
-the words show the text. A frame taken for a Dump 3D package is drawn like any other, so the
+its ordinary geometry. The subtitle pin is in force for a text game only where its owner has
+listed the game's executable; there it keeps its place until the words show the text. A frame taken for a Dump 3D package is drawn like any other, so the
 package's packed picture shows the pin
 ([Text-game pin observation](../tools/sbsbench/DUMP_FORMAT.md#text-game-pin-observation)).
 

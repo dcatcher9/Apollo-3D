@@ -416,7 +416,7 @@
     "launch_prompt": "Inicie un juego en modo Game 3D",
     "setup_folder": "Carpeta de configuración:",
     "text_protection_game": "Texto del juego",
-    "text_protection_fallback": "Alternativa",
+    "text_protection_none": "Sin protección",
     "chosen_hint_helper": "Eligió convertir esta aplicación. Sunshine 3D convierte su imagen con su propia profundidad y mantiene su texto legible, con un pequeño asistente de texto cargado en ella solo mientras se ejecuta. No se escribe nada en su carpeta. Surte efecto de inmediato y de nuevo cada vez que se inicia la aplicación.",
     "chosen_hint_picture": "Eligió convertir esta aplicación. Sunshine 3D convierte su imagen con su propia profundidad y mantiene su texto legible solo a partir de la imagen. No se escribe nada en su carpeta. Surte efecto de inmediato y de nuevo cada vez que se inicia la aplicación.",
     "text_game_hint_helper": "Parece un juego de texto en 2D, que no tiene profundidad propia. Sunshine 3D convierte su imagen con su propia profundidad y usa un pequeño asistente de texto, cargado en el juego solo mientras se ejecuta, para mantener legible el texto del juego. No se escribe nada en la carpeta del juego. Elíjalo solo para una aplicación que reconozca como un juego para un jugador. Surte efecto de inmediato y de nuevo cada vez que se inicia el juego.",

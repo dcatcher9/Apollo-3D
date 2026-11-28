@@ -416,7 +416,7 @@
     "launch_prompt": "Uruchom grę w trybie Game 3D",
     "setup_folder": "Folder konfiguracji:",
     "text_protection_game": "Tekst gry",
-    "text_protection_fallback": "Tryb zastępczy",
+    "text_protection_none": "Brak ochrony",
     "chosen_hint_helper": "Wybrano tę aplikację do konwersji. Sunshine 3D konwertuje jej obraz z własną głębią i zachowuje czytelność tekstu dzięki małemu pomocnikowi tekstu, ładowanemu do niej tylko w czasie działania. Nic nie jest zapisywane w jej folderze. Zmiana działa od razu i ponownie przy każdym uruchomieniu aplikacji.",
     "chosen_hint_picture": "Wybrano tę aplikację do konwersji. Sunshine 3D konwertuje jej obraz z własną głębią i zachowuje czytelność tekstu wyłącznie na podstawie obrazu. Nic nie jest zapisywane w jej folderze. Zmiana działa od razu i ponownie przy każdym uruchomieniu aplikacji.",
     "text_game_hint_helper": "Wygląda to na tekstową grę 2D bez własnej głębi. Sunshine 3D konwertuje jej obraz z własną głębią i używa małego pomocnika tekstu, ładowanego do gry tylko w czasie działania, aby tekst gry pozostał czytelny. Nic nie jest zapisywane w folderze gry. Wybierz to tylko dla aplikacji, którą rozpoznajesz jako grę jednoosobową. Zmiana działa od razu i ponownie przy każdym uruchomieniu gry.",

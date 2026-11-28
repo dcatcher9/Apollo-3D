@@ -2511,10 +2511,10 @@ namespace platf::dxgi {
               BOOL value = FALSE;
               device_ctx->GetPredication(&predicate, &value);
             }
-            // A text game's own text takes the place of the picture-based protection while the
-            // picture shows it in the colours its helper reports. Whenever the helper reports
-            // text, that is checked against the picture; until it holds, the draw stays as it
-            // was, with the picture-based protection where that is in force.
+            // A text game's text is protected while the picture shows it in the colours its
+            // helper reports, and not otherwise. Whenever the helper reports text, that is
+            // checked against the picture; until it holds, the draw stays as it was. Subtitle
+            // protection is in force for it only where the owner has listed its executable.
             std::array<UINT, 4u> text_pin_shape {};
             bool text_pin_prepared = false;
             if (text_pin_candidate && !predicate) {
@@ -3519,7 +3519,7 @@ namespace platf::dxgi {
           // Keep the optional program creation on the background worker for packed Game 3D,
           // including its early local warmup before a text game appears.
           if (std::string error; prepare_text_game_programs && !result.selected_matte.shared_warp.load_text_game(dev.Get(), root, error)) {
-            BOOST_LOG(warning) << "Game 3D text-game pin unavailable; a text game keeps the picture-based protection: " << error;
+            BOOST_LOG(warning) << "Game 3D text-game pin unavailable; a text game's text is not protected: " << error;
           }
         }
         return result;
@@ -4603,7 +4603,6 @@ namespace platf::dxgi {
       return {
         .display = display.get(),
         .registry = video_player_registry.get(),
-        .text_game = text_game_ai_active ? &text_game_pin : nullptr,
         .pending_roi_completion =
           pending_matched_frame && pending_matched_frame->attribution.depth_input_region.is_video_region(),
       };
