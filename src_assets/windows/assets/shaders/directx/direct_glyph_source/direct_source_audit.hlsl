@@ -160,12 +160,9 @@ bool AcceptedPendingJoin() {
     if(any(uint4(ActualProof[32u],ActualProof[33u],ActualProof[34u],ActualProof[35u])!=uint4(ExpectedPixels(),ExpectedPixels(),0u,ExpectedPixels())))return false;
     if(any(uint4(ActualProof[36u],ActualProof[37u],ActualProof[38u],ActualProof[39u])!=uint4(ExpectedGroups(),ExpectedGroups(),0u,ActualSCT[3u])))return false;
     if(any(uint4(ActualProof[60u],ActualProof[61u],ActualProof[62u],ActualProof[63u])!=uint4(10u,REFERENCE_FORMAT,BAND_FORMAT,1u)))return false;
-    ActualUIP.GetDimensions(n,s);if(n!=40u||s!=4u)return false;
-    if(any(uint3(ActualUIP[0u],ActualUIP[1u],ActualUIP[2u])!=uint3(4u,0x34504955u,1u))||ActualUIP[3u]>255u||ActualUIP[22u]!=0u||ActualUIP[23u]!=0u)return false;
-    return all(uint4(ActualUIP[4u],ActualUIP[5u],ActualUIP[6u],ActualUIP[7u])==CFrame)&&
-           all(uint2(ActualUIP[8u],ActualUIP[9u])==CObservation.xy)&&all(uint2(ActualUIP[10u],ActualUIP[11u])==CSource.xy)&&
-           all(uint4(ActualUIP[12u],ActualUIP[13u],ActualUIP[14u],ActualUIP[15u])==CField)&&
-           all(uint4(ActualUIP[16u],ActualUIP[17u],ActualUIP[18u],ActualUIP[19u])==CContent)&&ActualUIP[20u]==ActualSCT[3u];
+    // The subtitle plane state is copied into the envelope for evaluation and is not judged
+    // here: whether the depth is usable is the publication gate's question, not the source's.
+    return true;
 }
 [numthreads(128,1,1)]
 void envelope_main(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {

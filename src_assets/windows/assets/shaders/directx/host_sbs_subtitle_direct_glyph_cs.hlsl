@@ -42,8 +42,7 @@ void plan_direct_main() {
     uint count = OCR[4u];
     // DSA1 certifies the original FP16 snapshot without authoring either CGS5 texture.
     if (!OcrCurrent(count) || count == 0u ||
-        !SourceCurrent(0x31415344u, 64u, uint4(10u, 0u, 0u, 1u)) ||
-        SourceEnvelope[3u] != ((1u << count) - 1u)) {
+        !SourceCurrent(0x31415344u, 64u, uint4(10u, 0u, 0u, 1u))) {
         WorkStore.Store(8u, 2u);
         return;
     }
@@ -75,6 +74,19 @@ void plan_direct_main() {
     Evidence.Store4(0u, uint4(1u, count, ClockToken.zw));
     WorkStore.Store(4u, count);
     WorkStore.Store(0u, DirectActive);
+}
+
+// Runs once before the publication, when the scores are back in Work. A plan whose observation
+// has no usable depth is left as plan_direct_main leaves an observation it cannot use, so the
+// publication writes no protection for it.
+[numthreads(1, 1, 1)]
+void gate_direct_main() {
+    uint4 header = WorkStore.Load4(0u);
+    bool active = header.x == DirectActive && header.y > 0u && header.y <= 8u;
+    bool empty = header.x == DirectEmpty;
+    if ((!active && !empty) || DepthCurrent(active ? header.y : 0u)) return;
+    WorkStore.Store4(0u, uint4(DirectUnavailable, 0u, 2u, 0u));
+    [unroll] for (uint slot = 0u; slot < 8u; ++slot) WorkStore.Store4(16u + 16u * slot, 0u);
 }
 
 [numthreads(TileX, TileY, 1)]

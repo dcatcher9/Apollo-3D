@@ -63,6 +63,7 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec sbs_flat_identity {"sbs_flat_identity_ps.hlsl", "main_ps", "ps_5_0"};
   inline constexpr shader_spec host_sbs_direct_glyph_plan {"host_sbs_subtitle_direct_glyph_cs.hlsl", "plan_direct_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_direct_glyph_publish {"host_sbs_subtitle_direct_glyph_cs.hlsl", "publish_direct_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_direct_glyph_gate {"host_sbs_subtitle_direct_glyph_cs.hlsl", "gate_direct_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_direct_glyph_palette_pack_rgb {"host_sbs_direct_glyph_palette_cs.hlsl", "pack_rgb", "cs_5_0"};
   inline constexpr shader_spec host_sbs_direct_glyph_palette_pack_tile {"host_sbs_direct_glyph_palette_cs.hlsl", "pack_tile", "cs_5_0"};
   inline constexpr shader_spec host_sbs_direct_glyph_palette_export_roles {"host_sbs_direct_glyph_palette_cs.hlsl", "export_roles", "cs_5_0"};
@@ -139,7 +140,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_subtitle_gaussian_horizontal_limit,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "366e19eeb154c05d6c193edc05a8ff95517b431404200e04ae634f397011ec20";
+    "eeba16fd35b70f16a89664120c6b56cd3d3e07a6d78665a61292bf50d1919bf6";
 
   inline constexpr std::array parallax_v2_replay_resolve_specs {
     depth_coordinate_v2_quantiles,
@@ -184,6 +185,7 @@ namespace models::host_sbs_shader_cache {
   inline constexpr std::array direct_glyph_plan_specs {
     host_sbs_direct_glyph_plan,
     host_sbs_direct_glyph_publish,
+    host_sbs_direct_glyph_gate,
   };
 
   inline constexpr std::array direct_glyph_palette_specs {

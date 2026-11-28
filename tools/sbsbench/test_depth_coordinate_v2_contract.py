@@ -200,7 +200,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # Compact live limiters preserve exact Base on horizontally padded observations.
             # The compact Map writes only the admitted candidate columns on the same live route.
             # The horizontal limiter writes each texel once using exact Q30 checkpoints.
-            135: "673d917a8d7b547144d2bcf64956dd94d7cb0b490810bbd392221038e1aed7ac",
+            135: "56e5b7f1af4ba9dc3e3b4126a31af95432f644590dc743dac32fd9c207b9e9f3",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -215,7 +215,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "366e19eeb154c05d6c193edc05a8ff95517b431404200e04ae634f397011ec20",
+            "eeba16fd35b70f16a89664120c6b56cd3d3e07a6d78665a61292bf50d1919bf6",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(

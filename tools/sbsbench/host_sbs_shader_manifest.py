@@ -274,6 +274,11 @@ HOST_SBS_DIRECT_GLYPH_PUBLISH = ShaderSpec(
     source_entrypoint="publish_direct_main",
     source_target="cs_5_0",
 )
+HOST_SBS_DIRECT_GLYPH_GATE = ShaderSpec(
+    source_file="host_sbs_subtitle_direct_glyph_cs.hlsl",
+    source_entrypoint="gate_direct_main",
+    source_target="cs_5_0",
+)
 HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_RGB = ShaderSpec(
     source_file="host_sbs_direct_glyph_palette_cs.hlsl",
     source_entrypoint="pack_rgb",
@@ -496,6 +501,7 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "sbs_flat_identity": SBS_FLAT_IDENTITY,
     "host_sbs_direct_glyph_plan": HOST_SBS_DIRECT_GLYPH_PLAN,
     "host_sbs_direct_glyph_publish": HOST_SBS_DIRECT_GLYPH_PUBLISH,
+    "host_sbs_direct_glyph_gate": HOST_SBS_DIRECT_GLYPH_GATE,
     "host_sbs_direct_glyph_palette_pack_rgb": HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_RGB,
     "host_sbs_direct_glyph_palette_pack_tile": HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_TILE,
     "host_sbs_direct_glyph_palette_export_roles": HOST_SBS_DIRECT_GLYPH_PALETTE_EXPORT_ROLES,
@@ -584,7 +590,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT,
     ),
     root="",
-    pinned_source_closure_sha256="366e19eeb154c05d6c193edc05a8ff95517b431404200e04ae634f397011ec20",
+    pinned_source_closure_sha256="eeba16fd35b70f16a89664120c6b56cd3d3e07a6d78665a61292bf50d1919bf6",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(
@@ -697,6 +703,7 @@ DIRECT_GLYPH_PLAN_GROUP = ClosureGroup(
     specs=(
         HOST_SBS_DIRECT_GLYPH_PLAN,
         HOST_SBS_DIRECT_GLYPH_PUBLISH,
+        HOST_SBS_DIRECT_GLYPH_GATE,
     ),
     root="",
     pinned_source_closure_sha256=None,

@@ -279,16 +279,14 @@ namespace models::host_sbs_direct_glyph_publication {
       context->UpdateSubresource(request_.data.Get(), 0u, nullptr, parameters.data(), 0u, 0u);
       ID3D11Buffer *const constants[3] {matches_c24(r.current_constants) ? r.current_constants : nullptr,
                                        nullptr, request_.data.Get()};
-      ID3D11ShaderResourceView *const inputs[5] {
+      ID3D11ShaderResourceView *const inputs[3] {
         r.root, matches_structured(r.ocr, 256u) ? r.ocr : nullptr,
-        matches_structured(r.sct, 32u) ? r.sct : nullptr,
-        matches_structured(r.condition, 6u) ? r.condition : nullptr,
-        matches_structured(r.uip, 40u) ? r.uip : nullptr
+        matches_structured(r.sct, 32u) ? r.sct : nullptr
       };
       ID3D11UnorderedAccessView *const outputs[2] {producer_schedule_.uav.Get(), empty_witness_.uav.Get()};
       context->CSSetShader(empty_gate_shader_.Get(), nullptr, 0u);
       context->CSSetConstantBuffers(0u, 3u, constants);
-      context->CSSetShaderResources(0u, 5u, inputs);
+      context->CSSetShaderResources(0u, 3u, inputs);
       context->CSSetUnorderedAccessViews(0u, 2u, outputs, nullptr);
       context->Dispatch(1u, 1u, 1u);
       unbind(context);
@@ -320,9 +318,10 @@ namespace models::host_sbs_direct_glyph_publication {
       context->CSSetConstantBuffers(0u, 2u, constants);
 
       srvs_t inputs {};
+      // The plan reads the detector's record, the contour identity, the root and the source
+      // proof. The condition parameters and the plane state belong to the gate before publication.
       inputs[12u] = matches_structured(r.ocr, 256u) ? r.ocr : nullptr;
       inputs[13u] = matches_structured(r.sct, 32u) ? r.sct : nullptr;
-      inputs[14u] = matches_structured(r.condition, 6u) ? r.condition : nullptr;
       inputs[16u] = r.root;
       auto *envelope = audit ? audit->uip_envelope() : nullptr;
       inputs[17u] = matches_structured(envelope, models::display_snapshot_rgb8_analysis_gpu_v1::envelope_words) ? envelope : nullptr;
@@ -351,10 +350,21 @@ namespace models::host_sbs_direct_glyph_publication {
       }
       ID3D11Buffer *const constants[2] {request_.data.Get(), matches_c24(r.current_constants) ? r.current_constants : nullptr};
       context->CSSetConstantBuffers(0u, 2u, constants);
+      // The one place where the depth decides: a plan whose observation has no usable depth
+      // becomes an unavailable one before anything is published from it.
+      srvs_t gate_inputs {};
+      gate_inputs[13u] = matches_structured(r.sct, 32u) ? r.sct : nullptr;
+      gate_inputs[14u] = matches_structured(r.condition, 6u) ? r.condition : nullptr;
+      gate_inputs[18u] = matches_structured(r.uip, 40u) ? r.uip : nullptr;
+      context->CSSetShader(plan_shaders_[2u].Get(), nullptr, 0u);
+      context->CSSetShaderResources(0u, UINT(gate_inputs.size()), gate_inputs.data());
+      const uavs_t gate_outputs {nullptr, nullptr, work_.uav.Get()};
+      context->CSSetUnorderedAccessViews(0u, UINT(gate_outputs.size()), gate_outputs.data(), nullptr);
+      context->Dispatch(1u, 1u, 1u);
+      unbind(context);
       srvs_t inputs {};
       inputs[7u] = work_.srv.Get();
       inputs[13u] = matches_structured(r.sct, 32u) ? r.sct : nullptr;
-      inputs[14u] = matches_structured(r.condition, 6u) ? r.condition : nullptr;
       inputs[15u] = alpha8_available ? alpha8 : nullptr;
       inputs[16u] = r.root;
       run_plan(context, 1u, inputs, {matte_.uav.Get(), nullptr, nullptr, alpha8_.uav.Get(),

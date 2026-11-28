@@ -12,8 +12,6 @@ cbuffer ExpectedRequest : register(b2) {
 ByteAddressBuffer ActualRoot : register(t0);
 StructuredBuffer<uint> OCR : register(t1);
 StructuredBuffer<uint> SCT : register(t2);
-StructuredBuffer<uint> SCP : register(t3);
-StructuredBuffer<uint> UIP : register(t4);
 
 RWByteAddressBuffer ProducerSchedule : register(u0);
 RWStructuredBuffer<uint> Witness : register(u1);
@@ -86,24 +84,6 @@ bool EmptyDetectorCurrent() {
     return true;
 }
 
-bool EmptyConditionCurrent() {
-    uint n,s; SCP.GetDimensions(n,s);
-    if (n!=V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT||s!=4u||
-        any(uint4(SCP[0u],SCP[1u],SCP[2u],SCP[3u])!=
-             uint4(V2_SUBTITLE_CONDITION_PARAM_SCHEMA,V2_SUBTITLE_CONDITION_PARAM_TAG,0u,0u))||
-        any(uint2(SCP[4u],SCP[5u])!=0u)) return false;
-    UIP.GetDimensions(n,s);
-    if (n!=V2_SUBTITLE_PLANE_STATE_WORD_COUNT||s!=4u||
-        any(uint4(UIP[0u],UIP[1u],UIP[2u],UIP[3u])!=
-            uint4(V2_SUBTITLE_PLANE_STATE_SCHEMA,V2_SUBTITLE_PLANE_STATE_TAG,V2_SUBTITLE_PLANE_CURRENT_VALID_FLAG,0u))||
-        any(uint4(UIP[4u],UIP[5u],UIP[6u],UIP[7u])!=Model)||
-        any(uint4(UIP[8u],UIP[9u],UIP[10u],UIP[11u])!=uint4(Observation.xy,Source.xy))||
-        any(uint4(UIP[12u],UIP[13u],UIP[14u],UIP[15u])!=Field)||
-        any(uint4(UIP[16u],UIP[17u],UIP[18u],UIP[19u])!=Content)||
-        any(uint4(UIP[20u],UIP[21u],UIP[22u],UIP[23u])!=0u)) return false;
-    return true;
-}
-
 [numthreads(1,1,1)]
 void prepare_empty_main() {
     uint rootBytes, scheduleBytes, n, s;
@@ -115,7 +95,9 @@ void prepare_empty_main() {
     Witness[0u]=EmptyTag; Witness[1u]=EmptySchema; Witness[2u]=PassThrough; Witness[3u]=0u;
     [unroll] for (uint j=4u;j<32u;++j) Witness[j]=0u;
     if (any(ActualRoot.Load3(240u)==0u)) { Witness[2u]=RootHeld; return; }
-    if (!RootCurrent()||!ContourCurrentEmpty()||!EmptyDetectorCurrent()||!EmptyConditionCurrent()) return;
+    // Whether the depth of this observation is usable is not asked here: the publication's gate
+    // decides that for an empty observation as for one with captions.
+    if (!RootCurrent()||!ContourCurrentEmpty()||!EmptyDetectorCurrent()) return;
 
     // Change only this private scheduling twin. Consumers still bind the real Root.
     ProducerSchedule.Store(240u,0u);

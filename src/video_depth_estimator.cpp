@@ -5072,12 +5072,14 @@ namespace models {
         subtitle_contour_cbuffer.Get(), depth_coordinate_v2_cbuffer.Get()
       };
       context->CSSetConstantBuffers(0u, 2u, contour_constant_buffers);
+      // The picture band, the detector's result and record, and the contour stage's own history.
+      // Neither the subtitle plane nor the depth is read here.
       ID3D11ShaderResourceView *srvs[13] {
         subtitle_contour_source.srv.Get(), ocr_output_srv.Get(),
-        subtitle_locator_state_srv.Get(), subtitle_condition_params_srv.Get(),
+        nullptr, nullptr,
         nullptr, nullptr, contour_history ? subtitle_contour_previous_features.srv.Get() : nullptr,
-        subtitle_contour_identity.srv.Get(), depth_health_state_srv.Get(), ocr_box_record_srv.Get(),
-        depth_coordinate_v2_state_srv.Get(), nullptr, nullptr
+        subtitle_contour_identity.srv.Get(), nullptr, ocr_box_record_srv.Get(),
+        nullptr, nullptr, nullptr
       };
       context->CSSetShaderResources(0u, 13u, srvs);
       // Prepare current evidence for the same fresh observation that runs the contour grid.

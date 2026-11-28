@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
@@ -217,12 +218,6 @@ TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, EmptyGatePreservesSourceAndPublishesCu
   ASSERT_NE(prepare(), nullptr) << error;
   EXPECT_EQ(read(work), pack(roots));
   input.observation_us = request.observation_us;
-  const std::array<UINT, v2::subtitle_condition_param_word_count> invalid_scp {};
-  auto invalid_condition = buffer(invalid_scp.size(), false, false, false, invalid_scp.data());
-  input.condition = invalid_condition.srv.Get();
-  ASSERT_NE(prepare(), nullptr) << error;
-  EXPECT_EQ(read(work), pack(roots));
-  input.condition = condition.srv.Get();
 
   ASSERT_EQ(prepare(), work) << error;
   auto parked = roots;
@@ -267,6 +262,36 @@ TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, EmptyGatePreservesSourceAndPublishesCu
   check_outputs();
   EXPECT_NE(source_contents(), positive);
   EXPECT_EQ(words(readView(owner.views().uip_envelope.Get()))[43u], 1u);
+
+  // The empty gate reads the picture's own records. Condition parameters or a subtitle plane
+  // that are not this observation's are met once, by the gate before publication: the same
+  // current empty observation is still parked, publishes no protection, and its receipt says so.
+  const std::array<UINT, v2::subtitle_condition_param_word_count> invalid_scp {};
+  const auto invalid_condition = buffer(invalid_scp.size(), false, false, false, invalid_scp.data());
+  for (const UINT fault : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(fault);
+    author_current(true, 0x100000010ull + fault);
+    auto wrong_plane_words = uips;
+    wrong_plane_words[3u] = 1u;  // A plane that claims a line this observation does not have.
+    const auto wrong_plane = buffer(UINT(wrong_plane_words.size()), false, false, false, wrong_plane_words.data());
+    switch (fault) {
+      case 0u: break;  // Nothing wrong: the reference.
+      case 1u: input.condition = invalid_condition.srv.Get(); break;
+      case 2u: input.uip = nullptr; break;
+      case 3u: input.uip = wrong_plane.srv.Get(); break;
+    }
+    ASSERT_EQ(prepare(), work) << error;
+    auto parked_now = roots;
+    parked_now[60u] = 0u;
+    EXPECT_EQ(read(work), pack(parked_now));
+    ASSERT_TRUE(publish()) << error;
+    const auto gated = words(readView(matte.views().receipt.Get()));
+    ASSERT_EQ(gated.size(), 64u);
+    EXPECT_EQ(gated[2u], fault == 0u ? 4u : 1u);
+    EXPECT_EQ(gated[3u], fault == 0u ? 0u : 1u);
+    EXPECT_EQ(readView(matte.views().matte.Get()), bytes(std::size_t(W) * B * 4u, 0u));
+    EXPECT_EQ(readView(matte.views().alpha8.Get()), bytes(std::size_t(W) * B * 4u, 0u));
+  }
 }
 TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, CurrentCbSctRootFaultsAndNoOcrAbstentionReject) {
  author();queue();auto C=cb;auto S=scts;auto R=roots;UINT n=0;
@@ -280,9 +305,11 @@ TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, CurrentCbSctRootFaultsAndNoOcrAbstenti
  cb=C;scts=S;roots=R;roots[13]=2;roots[14]=2^0x6f435257u;roots[1]=1^0xd1ec15a5u;roots[7]=0;roots[52]=0;roots[56]=1;scts[2]=0;scts[3]=0;scts[23]=0;upload();queue();EXPECT_EQ(words(readView(owner.views().source_proof.Get()))[3],0u);snapshot("no-ocr-abstention","join_reject");
  report["fault_count"]=n;
 }
-TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, LiteralUipPrefixRejectsEveryUipFault) {
- author();queue();auto stable=readView(owner.views().uip_envelope.Get());auto v=owner.views();
- auto base=uips;for(UINT k:std::vector<UINT>{0,1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,22,23}){uips=base;uips[k]^=1;context->UpdateSubresource(uip.buffer.Get(),0,nullptr,uips.data(),0,0);queue();prefix();EXPECT_EQ(words(readView(v.uip_envelope.Get()))[43],0u)<<k;}uips=base;upload();queue();EXPECT_EQ(readView(v.uip_envelope.Get()),stable);
+// The envelope carries the subtitle plane's words for evaluation and does not judge them: whether
+// this observation's depth is usable is the publication gate's question, not the source's.
+TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, UipFaultsAreCopiedIntoTheEnvelopeAndDoNotRevokeTheSource) {
+ author();queue();auto stable=readView(owner.views().uip_envelope.Get());auto v=owner.views();ASSERT_EQ(words(stable)[43],1u);
+ auto base=uips;for(UINT k:std::vector<UINT>{0,1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,22,23}){uips=base;uips[k]^=1;context->UpdateSubresource(uip.buffer.Get(),0,nullptr,uips.data(),0,0);queue();prefix();auto expected=words(stable);expected[k]^=1u;EXPECT_EQ(words(readView(v.uip_envelope.Get())),expected)<<k;}uips=base;upload();queue();EXPECT_EQ(readView(v.uip_envelope.Get()),stable);
  report["GPU_uip_faults"]=22;
 }
 TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, HostDescriptorsForeignAliasesPredicationAndStateRestore) {
@@ -426,6 +453,116 @@ TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, DirectPublishesNativeScoresOnlyInCurre
       }
     }
   }
+}
+
+// The one place where the depth decides for the subtitle line. A plan stays as it is when the
+// condition parameters and the subtitle plane are this observation's; otherwise it becomes an
+// unavailable one, with no rectangle left, before anything is published from it.
+TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, PublicationGateRevokesAPlanWhoseDepthIsNotThisObservations) {
+  const auto &specs = cache::direct_glyph_plan_specs;
+  const auto sources = cache::snapshot_sources(SUNSHINE_SHADERS_DIR, specs);
+  ASSERT_TRUE(sources);
+  ASSERT_EQ(cache::source_closure_sha256(sources), cache::direct_glyph_plan_source_closure_sha256);
+  const auto bytecode = cache::get(sources, specs[2u]);
+  ASSERT_TRUE(bytecode);
+  ComPtr<ID3D11ComputeShader> shader;
+  hr(device->CreateComputeShader(bytecode->data(), bytecode->size(), nullptr, &shader));
+
+  constexpr UINT epoch = 9u;
+  const std::array<UINT, 24u> contour_words {
+    1920u, 1080u, 0u, 0u,  // source
+    960u, 540u, 400u, 520u,  // field
+    0u, 0u, 960u, 540u,  // content
+    11u, 12u, 13u, 14u,  // model
+    0x1234u, 1u, 0u, 0u,  // observation
+  };
+  const auto model_request = constants(std::array<UINT, 12u> {7u, 5u, 38u});
+  const auto contour_constants = constants(contour_words);
+  std::array<UINT, 32u> sct_words {};
+  sct_words[3u] = epoch;
+  const auto current_sct = buffer(sct_words.size(), false, false, false, sct_words.data());
+
+  // What the gate leaves in Work for a plan of `count` lines (0: a current empty plan).
+  const auto gated = [&](UINT count, const std::function<void(std::array<UINT, 6u> &, std::array<UINT, 40u> &)> &fault,
+                         bool with_condition = true, bool with_plane = true) {
+    const UINT lines = (1u << count) - 1u;
+    std::array<UINT, 6u> condition_words {4u, 0x34504353u, count, lines, count ? 2u : 0u, count ? 7u : 0u};
+    std::array<UINT, 40u> plane_words {4u, 0x34504955u, 1u, lines};
+    std::copy_n(contour_words.begin() + 12u, 4u, plane_words.begin() + 4u);
+    std::copy_n(contour_words.begin() + 16u, 2u, plane_words.begin() + 8u);
+    std::copy_n(contour_words.begin(), 2u, plane_words.begin() + 10u);
+    std::copy_n(contour_words.begin() + 4u, 8u, plane_words.begin() + 12u);
+    plane_words[20u] = count ? epoch : 0u;
+    if (fault) {
+      fault(condition_words, plane_words);
+    }
+    std::array<UINT, 36u> work_words {count ? 2u : 1u, count, 0u, count ? 1u : 0u};
+    for (UINT slot = 0u; slot < count; ++slot) {
+      const std::array<UINT, 4u> rectangle {slot, 0u, slot + 3u, 4u};
+      std::copy(rectangle.begin(), rectangle.end(), work_words.begin() + 4u + 4u * slot);
+    }
+    const auto work = buffer(work_words.size(), true, false, true, work_words.data());
+    const auto condition = buffer(condition_words.size(), false, false, false, condition_words.data());
+    const auto plane = buffer(plane_words.size(), false, false, false, plane_words.data());
+    ID3D11Buffer *const cbuffers[] {model_request.Get(), contour_constants.Get()};
+    std::array<ID3D11ShaderResourceView *, 19u> in {};
+    in[13u] = current_sct.srv.Get();
+    in[14u] = with_condition ? condition.srv.Get() : nullptr;
+    in[18u] = with_plane ? plane.srv.Get() : nullptr;
+    ID3D11UnorderedAccessView *const out[] {nullptr, nullptr, work.uav.Get()};
+    context->CSSetShader(shader.Get(), nullptr, 0u);
+    context->CSSetConstantBuffers(0u, 2u, cbuffers);
+    context->CSSetShaderResources(0u, UINT(in.size()), in.data());
+    context->CSSetUnorderedAccessViews(0u, UINT(std::size(out)), out, nullptr);
+    context->Dispatch(1u, 1u, 1u);
+    ID3D11ShaderResourceView *const no_inputs[19u] {};
+    context->CSSetShaderResources(0u, 19u, no_inputs);
+    unbind(context.Get());
+    const auto after = words(read(work.buffer.Get()));
+    return std::pair {std::vector<UINT>(work_words.begin(), work_words.end()), after};
+  };
+  std::vector<UINT> revoked(36u);
+  revoked[2u] = 2u;
+
+  for (const UINT count : {0u, 1u, 2u, 8u}) {
+    SCOPED_TRACE(count);
+    const auto [before, kept] = gated(count, {});
+    EXPECT_EQ(kept, before) << "a plan whose depth is this observation's is published as planned";
+    // Without the condition parameters, or without the plane, there is nothing to stand on.
+    EXPECT_EQ(gated(count, {}, false, true).second, revoked);
+    EXPECT_EQ(gated(count, {}, true, false).second, revoked);
+
+    for (UINT word = 0u; word < 6u; ++word) {
+      if (count != 0u && word == 5u) {
+        continue;  // The condition's own value: any is legal for a plan with lines.
+      }
+      SCOPED_TRACE(word);
+      EXPECT_EQ(gated(count, [&](auto &condition, auto &) {
+        condition[word] ^= word == 3u ? 1u << count : 0x100u;
+      }).second, revoked) << "condition";
+    }
+    for (const UINT word : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 22u, 23u}) {
+      SCOPED_TRACE(word);
+      EXPECT_EQ(gated(count, [&](auto &, auto &plane) {
+        plane[word] ^= 0x100u;
+      }).second, revoked) << "plane";
+    }
+    if (count == 0u) {
+      EXPECT_EQ(gated(count, [&](auto &, auto &plane) {
+        plane[21u] = 1u;
+      }).second, revoked) << "an empty plan's plane holds no count";
+    }
+  }
+
+  // Work that is no plan at all is left alone: unavailable stays unavailable, with its reason.
+  std::array<UINT, 36u> unavailable {0u, 0u, 1u, 0u, 5u, 6u, 7u, 8u};
+  const auto work = buffer(unavailable.size(), true, false, true, unavailable.data());
+  ID3D11UnorderedAccessView *const out[] {nullptr, nullptr, work.uav.Get()};
+  context->CSSetShader(shader.Get(), nullptr, 0u);
+  context->CSSetUnorderedAccessViews(0u, UINT(std::size(out)), out, nullptr);
+  context->Dispatch(1u, 1u, 1u);
+  unbind(context.Get());
+  EXPECT_EQ(words(read(work.buffer.Get())), std::vector<UINT>(unavailable.begin(), unavailable.end()));
 }
 
 class HostSbsDirectGlyphPublishGpuTest: public HostSbsDisplaySnapshotRgb8GpuTest {
@@ -748,8 +885,9 @@ TEST_F(HostSbsDirectGlyphPublishGpuTest, NativeHistoryRequiresOneMatchingCueInsi
 
 TEST_F(HostSbsDisplaySnapshotRgb8GpuTest, EpochAndEmptyAreSourceFactsNotUiAuthority) {
  author();queue();scts[2]=2;upload();queue();EXPECT_EQ(words(readView(owner.views().source_proof.Get()))[3],0u);snapshot("bad-SCT2","join_reject");
- scts[2]=0;scts[3]+=1;upload();queue();check_outputs();prefix();EXPECT_EQ(words(readView(owner.views().uip_envelope.Get()))[43],0u);auto row=snapshot("epoch-source-only","source_ready_envelope_reject");row["envelope"]=save("epoch-source-only-envelope.bin",readView(owner.views().uip_envelope.Get()));report["observations"].back()=row;
+ scts[2]=0;scts[3]+=1;upload();queue();check_outputs();prefix();EXPECT_EQ(words(readView(owner.views().uip_envelope.Get()))[43],1u);auto row=snapshot("epoch-source-only","source_ready");row["envelope"]=save("epoch-source-only-envelope.bin",readView(owner.views().uip_envelope.Get()));report["observations"].back()=row;
  uips[20]=scts[3];upload();queue();prefix();EXPECT_EQ(words(readView(owner.views().uip_envelope.Get()))[43],1u);
- uips[3]=256;upload();queue();prefix();EXPECT_EQ(words(readView(owner.views().uip_envelope.Get()))[43],0u);
+ // A plane word no observation can hold is copied like any other; the gate before publication refuses it.
+ uips[3]=256;upload();queue();prefix();EXPECT_EQ(words(readView(owner.views().uip_envelope.Get()))[43],1u);
 }
 } // namespace

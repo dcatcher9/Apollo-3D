@@ -20,14 +20,10 @@ cbuffer SubtitleContourConstants : register(b0) {
 
 Texture2D<float4> CurrentDisplayBand : register(t0); // R16G16B16A16_FLOAT; alpha is finite-valid 0/1
 StructuredBuffer<float> ProbabilityMap : register(t1);
-StructuredBuffer<uint> CurrentPlane : register(t2);
-StructuredBuffer<uint> CurrentConditionParams : register(t3);
 Texture2D<uint> CurrentSupportRead : register(t5);
 Texture2D<float4> PreviousFeatures : register(t6); // fixed RGB anchor and exact valid/count/mask code
 StructuredBuffer<uint> PreviousIdentity : register(t7);
-StructuredBuffer<float4> CurrentDepthHealth : register(t8);
 StructuredBuffer<uint> CurrentOcrRecord : register(t9);
-StructuredBuffer<uint4> CurrentGeometryState : register(t10);
 Texture2D<float4> NextFeaturesRead : register(t11); // immutable staged result before old history overwrite
 
 RWTexture2D<uint> NativeSupportWrite : register(u0);
@@ -146,34 +142,6 @@ bool OcrPairPayloadValid(uint slot) {
                     cover.y >= contour_field.z && cover.w <= contour_field.w;
 }
 
-bool CurrentGeometryReady() {
-    uint vector_count, stride;
-    CurrentGeometryState.GetDimensions(vector_count, stride);
-    if (vector_count * 4u != V2_SHADOW_STATE_WORD_COUNT || stride != 16u ||
-        !V2JointPlaneConstantsValid() || !ContourFinite(v2_requested_gain) || v2_requested_gain <= 0.0f ||
-        any(uint2(v2_joint_observation_timestamp_low, v2_joint_observation_timestamp_high) !=
-            contour_observation.xy)) return false;
-    float4 active = asfloat(CurrentGeometryState[0u]);
-    float4 control = asfloat(CurrentGeometryState[1u]);
-    uint4 mapping = CurrentGeometryState[2u];
-    V2AdaptiveCameraState camera;
-    camera.clock = CurrentGeometryState[3u];
-    camera.target = CurrentGeometryState[4u];
-    camera.seed_times = CurrentGeometryState[5u];
-    camera.seed_values = CurrentGeometryState[6u];
-    uint2 now = uint2(v2_joint_observation_timestamp_low, v2_joint_observation_timestamp_high);
-    // A compact UI-plane timestamp is not an integrity seal for the current raw/Base publication.
-    // Use the same canonical state/clock admission as the UI resolver and conditioner.
-    return V2CameraStateWithAdaptiveStateValid(active, control, mapping, camera) &&
-        V2_STATE_FRAME_VALID(control) == 1.0f &&
-        mapping.y == V2_CONTRACT_TAG && mapping.z == V2_ADAPTIVE_POLICY_ID &&
-        any(now != 0u) && all(camera.clock.xy == now) &&
-        asuint(SBS_STATE_CONTRACT_TAG_BITS(
-            CurrentDepthHealth[SBS_STATE_VECTOR_CONTRACT_TAG_BITS])) ==
-            SBS_ADAPTIVE_STATE_CONTRACT_TAG &&
-        asuint(V2_STATE_CONTROL_RESERVED_0(control)) == 0u;
-}
-
 bool CurrentClassifierReferenceValid(out int reference_center) {
     reference_center = (int)contour_source.x;
     uint base = V2_OCR_CLASSIFIER_HISTORY_OFFSET;
@@ -230,14 +198,14 @@ bool CurrentClassifierReferenceValid(out int reference_center) {
 
 bool CurrentSnapshotEvidenceValid(out int reference_center) {
     reference_center = (int)contour_source.x;
-    // Current detector evidence includes a legal empty record. Plane/condition state is not
-    // read here: this independent source/probability snapshot cannot authorize pins.
+    // Current detector evidence includes a legal empty record. Neither the depth state nor the
+    // plane or condition state is read here: this source/probability snapshot stands on the
+    // picture and the detector alone.
     uint band_w, band_h, probability_count, probability_stride;
-    uint ocr_words, ocr_stride, health_vectors, health_stride;
+    uint ocr_words, ocr_stride;
     CurrentDisplayBand.GetDimensions(band_w, band_h);
     ProbabilityMap.GetDimensions(probability_count, probability_stride);
     CurrentOcrRecord.GetDimensions(ocr_words, ocr_stride);
-    CurrentDepthHealth.GetDimensions(health_vectors, health_stride);
     if (contour_options.x != 1u || contour_options.y != RECIPE_SCHEMA ||
         any(contour_options.zw != 0u) || contour_observation.z > 1u ||
         contour_observation.w != 0u || !any(contour_frame.xy != 0u) ||
@@ -252,8 +220,7 @@ bool CurrentSnapshotEvidenceValid(out int reference_center) {
         contour_field.z >= contour_field.w || contour_field.z < contour_content.y ||
         contour_field.w > contour_content.w ||
         probability_count != V2_OCR_OUTPUT_WIDTH * V2_OCR_OUTPUT_HEIGHT || probability_stride != 4u ||
-        ocr_words != V2_OCR_RECORD_WORD_COUNT || ocr_stride != 4u ||
-        health_vectors != SBS_ADAPTIVE_STATE_VECTOR_COUNT || health_stride != 16u) return false;
+        ocr_words != V2_OCR_RECORD_WORD_COUNT || ocr_stride != 4u) return false;
     uint crop_top, crop_height, roi_top, roi_bottom;
     if (!V2SubtitleOcrComputeCrop(contour_source.x, contour_source.y, crop_top, crop_height) ||
         crop_top != contour_source.z || crop_height != contour_source.w ||
@@ -261,8 +228,7 @@ bool CurrentSnapshotEvidenceValid(out int reference_center) {
             contour_field.x, contour_field.y, contour_content, V2_OCR_SAFE_ROW_TOP, roi_top) ||
         !V2SubtitleOcrProjectContentRowCeil(contour_source.x, contour_source.y,
             contour_field.x, contour_field.y, contour_content, V2_OCR_SAFE_ROW_BOTTOM, roi_bottom) ||
-        roi_top != contour_field.z || roi_bottom != contour_field.w ||
-        !CurrentGeometryReady()) return false;
+        roi_top != contour_field.z || roi_bottom != contour_field.w) return false;
     uint count = CurrentOcrRecord[4u];
     if (CurrentOcrRecord[0u] != V2_OCR_RECORD_SCHEMA || CurrentOcrRecord[1u] != V2_OCR_RECORD_TAG ||
         CurrentOcrRecord[2u] != 1u || count > V2_OCR_FINAL_BOX_CAPACITY ||
@@ -344,91 +310,15 @@ void snapshot_main(uint3 dispatch_id : SV_DispatchThreadID) {
     }
 }
 
-bool CurrentAdaptiveTailValid() {
-    uint base = V2_SUBTITLE_PLANE_ADAPTIVE_OFFSET;
-    uint flags = CurrentPlane[base + 1u];
-    uint2 clock = uint2(CurrentPlane[base + 4u], CurrentPlane[base + 5u]);
-    uint2 retreat = uint2(CurrentPlane[base + 8u], CurrentPlane[base + 9u]);
-    float applied = asfloat(CurrentPlane[base + 3u]);
-    uint maximum_level = (contour_source.x + 99u) / 100u;
-    uint area = (contour_content.z - contour_content.x) *
-        (contour_content.w - contour_content.y);
-    uint covered = CurrentPlane[base + 13u];
-    uint conflicts = CurrentPlane[base + 14u];
-    // Accepted controller time may be held or disarmed independently of this source tuple.
-    return CurrentPlane[base] == 1u && (flags & ~V2_SUBTITLE_PLANE_ADAPTIVE_KNOWN_FLAGS) == 0u &&
-        CurrentPlane[base + 6u] == 0u && CurrentPlane[base + 7u] == 0u &&
-        CurrentPlane[base + 8u] == 0u && CurrentPlane[base + 9u] == 0u &&
-        CurrentPlane[base + 10u] == 0u && CurrentPlane[base + 11u] == 0u &&
-        CurrentPlane[base + 2u] <= maximum_level &&
-        CurrentPlane[base + 10u] <= maximum_level && CurrentPlane[base + 11u] <= maximum_level &&
-        ContourFinite(applied) && applied >= 0.0f && applied <= V2DisplayBudget() &&
-        CurrentPlane[base + 12u] == asuint(V2DisplayBudget()) &&
-        (((flags & 8u) != 0u) == any(clock != 0u)) &&
-        (((flags & 2u) != 0u) == any(retreat != 0u)) &&
-        !ClockLess(clock, retreat) &&
-        covered <= area && conflicts <= covered && CurrentPlane[base + 15u] <= covered &&
-        (((flags & 4u) != 0u) == (conflicts * 5u > covered || conflicts * 50u > area));
-}
-
+// The lines this observation's detector gives. The subtitle line reads the picture and the
+// detector's record and nothing of the depth: whether the depth of the same observation is
+// usable, and where the subtitle plane lies, is decided once, when the mask is published.
 bool CurrentAuthorityValid(bool snapshot_valid, out uint current_count) {
     current_count = 0u;
-    uint plane_words, plane_stride, param_words, param_stride;
-    CurrentPlane.GetDimensions(plane_words, plane_stride);
-    CurrentConditionParams.GetDimensions(param_words, param_stride);
-    if (!snapshot_valid ||
-        plane_words != V2_SUBTITLE_PLANE_STATE_WORD_COUNT || plane_stride != 4u ||
-        param_words != V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT || param_stride != 4u) return false;
-    // SnapshotGate already authenticates every current OCR8 pair, source/crop/ROI, and the
-    // sealed current geometry publication. No historical rectangle grants authority.
+    // SnapshotGate already authenticates every current OCR8 pair and the source/crop/ROI.
+    // No historical rectangle grants authority.
     uint ocr_count = CurrentOcrRecord[4u];
-    if (ocr_count == 0u || ocr_count > V2_SUBTITLE_PLANE_COVER_CAPACITY) return false;
-    uint kinds = 0u;
-    [loop]
-    for (uint slot = 0u; slot < ocr_count; ++slot) {
-        uint offset = V2_OCR_FINAL_BOX_OFFSET + slot * V2_OCR_BOX_WORD_COUNT;
-        if ((CurrentOcrRecord[offset + 5u] & V2_OCR_BOX_FLAG_RIBBON) != 0u) kinds |= 1u << slot;
-    }
-    uint target_bits = CurrentConditionParams[V2_SUBTITLE_CONDITION_PARAM_TARGET_WORD];
-    float target = asfloat(target_bits);
-    uint adaptive = V2_SUBTITLE_PLANE_ADAPTIVE_OFFSET;
-    if (CurrentPlane[0u] != V2_SUBTITLE_PLANE_STATE_SCHEMA ||
-        CurrentPlane[1u] != V2_SUBTITLE_PLANE_STATE_TAG ||
-        CurrentPlane[V2_SUBTITLE_PLANE_FLAGS_WORD] != V2_SUBTITLE_PLANE_CURRENT_VALID_FLAG ||
-        CurrentPlane[V2_SUBTITLE_PLANE_CURRENT_SLOT_MASK_WORD] != (1u << ocr_count) - 1u ||
-        (CurrentPlane[V2_SUBTITLE_PLANE_HISTORY_RESET_MASK_WORD] & ~((1u << ocr_count) - 1u)) != 0u ||
-        CurrentPlane[V2_SUBTITLE_PLANE_IDENTITY_RESERVED_WORD] != 0u ||
-        !CurrentAdaptiveTailValid() ||
-        CurrentPlane[adaptive + 15u] != 0u ||
-        CurrentPlane[adaptive + 3u] != target_bits ||
-        CurrentPlane[adaptive + 12u] != asuint(V2DisplayBudget()) ||
-        CurrentConditionParams[0u] != V2_SUBTITLE_CONDITION_PARAM_SCHEMA ||
-        CurrentConditionParams[1u] != V2_SUBTITLE_CONDITION_PARAM_TAG ||
-        CurrentConditionParams[V2_SUBTITLE_CONDITION_PARAM_CURRENT_COUNT_WORD] != ocr_count ||
-        CurrentConditionParams[V2_SUBTITLE_CONDITION_PARAM_CURRENT_KIND_MASK_WORD] != kinds ||
-        CurrentConditionParams[V2_SUBTITLE_CONDITION_PARAM_ACTIVE_WORD] !=
-            V2_SUBTITLE_CONDITION_PARAM_FULLY_ACTIVE_VALUE ||
-        !ContourFinite(target) || target < 0.0f || target > V2DisplayBudget()) return false;
-    [unroll]
-    for (uint component = 0u; component < 2u; ++component) {
-        if (CurrentPlane[V2_SUBTITLE_PLANE_FRAME_OFFSET + component] != contour_frame[component] ||
-            CurrentPlane[V2_SUBTITLE_PLANE_ANALYSIS_GENERATION_OFFSET + component] != contour_frame[2u + component] ||
-            CurrentPlane[V2_SUBTITLE_PLANE_OBSERVATION_TIMESTAMP_OFFSET + component] != contour_observation[component] ||
-            CurrentPlane[V2_SUBTITLE_PLANE_SOURCE_EXTENT_OFFSET + component] != contour_source[component] ||
-            CurrentPlane[V2_SUBTITLE_PLANE_FIELD_EXTENT_OFFSET + component] != contour_field[component] ||
-            CurrentPlane[V2_SUBTITLE_PLANE_ROI_OFFSET + component] != contour_field[2u + component]) return false;
-    }
-    // Current probability owns presentation. The retired provisional countdown word is zero.
-    if (CurrentPlane[V2_SUBTITLE_PLANE_WARMUP_WORD] != 0u) return false;
-    [unroll]
-    for (uint component = 0u; component < 4u; ++component) {
-        if (CurrentPlane[V2_SUBTITLE_PLANE_CONTENT_OFFSET + component] != contour_content[component]) return false;
-    }
-    [unroll]
-    for (uint word = V2_SUBTITLE_PLANE_RESERVED_OFFSET;
-         word < V2_SUBTITLE_PLANE_RESERVED_OFFSET + V2_SUBTITLE_PLANE_RESERVED_WORD_COUNT; ++word) {
-        if (CurrentPlane[word] != 0u) return false;
-    }
+    if (!snapshot_valid || ocr_count == 0u || ocr_count > V2_SUBTITLE_PLANE_COVER_CAPACITY) return false;
     current_count = ocr_count;
     return true;
 }

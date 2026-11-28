@@ -50,14 +50,34 @@ uint4 NativeCover(uint4 r) {
                      bottom>Source.z?bottom-Source.z:0u), uint4(Shape.xy,Shape.xy));
 }
 
+// The OCR record is this observation's own and names `count` lines, and the contour identity
+// agrees on whether there are any. The plan reads the picture and the detector's record and
+// nothing of the depth: DepthCurrent below decides about the depth, once, before publication.
 bool OcrCurrent(uint count) {
     if (OCR[0]!=4u || OCR[1]!=0x3852434fu || OCR[2]!=1u || OCR[3]!=count || count>8u || OCR[15]!=0u ||
         any(uint4(OCR[5],OCR[6],OCR[7],OCR[8])!=Model) ||
         any(uint2(OCR[9],OCR[10])!=Source.xy) ||
         any(uint4(OCR[11],OCR[12],OCR[13],OCR[14])!=Field)) return false;
+    return SCT[2]==(count==0u ? 0u : 1u);
+}
+
+StructuredBuffer<uint> UIP : register(t18);
+
+// The depth of this observation is usable for its `count` caption lines: the subtitle plane
+// state and the condition parameters, which the locator makes from the completed depth, are
+// this observation's own, valid, and name the same lines. This is the only place where the
+// depth decides about a caption mask.
+bool DepthCurrent(uint count) {
+    uint lines=(1u<<count)-1u;
     if (Condition[0]!=4u || Condition[1]!=0x34504353u || Condition[2]!=count ||
-        (Condition[3] & ~((1u<<count)-1u))!=0u) return false;
-    return count==0u ? SCT[2]==0u : SCT[2]==1u && Condition[4]==2u;
+        (Condition[3] & ~lines)!=0u) return false;
+    if (count!=0u ? Condition[4]!=2u : (Condition[3]!=0u || Condition[4]!=0u || Condition[5]!=0u)) return false;
+    if (UIP[0]!=4u || UIP[1]!=0x34504955u || UIP[2]!=1u || UIP[3]!=lines || UIP[22]!=0u || UIP[23]!=0u ||
+        any(uint4(UIP[4],UIP[5],UIP[6],UIP[7])!=Model) ||
+        any(uint4(UIP[8],UIP[9],UIP[10],UIP[11])!=uint4(Observation.xy,Source.xy)) ||
+        any(uint4(UIP[12],UIP[13],UIP[14],UIP[15])!=Field) ||
+        any(uint4(UIP[16],UIP[17],UIP[18],UIP[19])!=Content)) return false;
+    return count!=0u ? UIP[20]==SCT[3] : (UIP[20]==0u && UIP[21]==0u);
 }
 
 ByteAddressBuffer ActualRoot : register(t16);
@@ -101,12 +121,9 @@ bool EarlyRootCurrent(uint mode, uint expectedWork) {
            all(ActualRoot.Load4(marker==0x52434f4fu?208u:224u)==head);
 }
 
+// The source band's proof. The envelope's first forty words copy the subtitle plane state for
+// evaluation; the plan does not read them.
 bool SourceCurrent(uint proof_tag, uint features, uint4 formats) {
-    uint4 uip=SourceWord(0u);
-    if (any(uip.xyz!=uint3(4u,0x34504955u,1u))||uip.w>255u||
-        any(SourceWord(4u)!=Model)||any(SourceWord(8u)!=uint4(Observation.xy,Source.xy))||
-        any(SourceWord(12u)!=Field)||any(SourceWord(16u)!=Content)||
-        SourceEnvelope[20u]!=SCT[3u]||SourceEnvelope[22u]!=0u||SourceEnvelope[23u]!=0u) return false;
     if (any(SourceWord(40u)!=uint4(proof_tag,1u,5u,1u))||
         any(SourceWord(44u)!=uint4(Model.xy,Observation.xy))||
         any(SourceWord(48u)!=uint4(Model.zw,ClockToken.zw))||any(SourceWord(52u)!=Source)) return false;

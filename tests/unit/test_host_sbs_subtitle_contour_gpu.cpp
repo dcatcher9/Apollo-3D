@@ -1195,7 +1195,7 @@ namespace {
       << "the native collar protects RGB-rounded-to-background AA without visibility heuristics";
   }
 
-  TEST_F(HostSbsSubtitleContourGpuTest, DenseMatteCurrentEmptyInvalidAndUnsupportedClearPoisonDespiteStaleSeeds) {
+  TEST_F(HostSbsSubtitleContourGpuTest, DenseMatteCurrentEmptyAndUnsupportedClearPoisonDespiteStaleSeeds) {
     clear_scene(.5f);
     std::vector<std::uint32_t> seeds(pixels_.size(), 1u);
     ASSERT_TRUE(run_dense_only(seeds));
@@ -1203,10 +1203,12 @@ namespace {
     without_current_authority(true);
     ASSERT_TRUE(run_dense_only(seeds));
     EXPECT_EQ(pin_count(result_.matte), 0u);
+    // The contour stage reads the picture and the detector's record. A plane or a condition
+    // state that is not current is the publication gate's matter and changes nothing here.
     make_authority(2u, 1100001u);
     without_current_authority();
     ASSERT_TRUE(run_dense_only(seeds));
-    EXPECT_EQ(pin_count(result_.matte), 0u);
+    EXPECT_EQ(pin_count(result_.matte), seeds.size());
     make_authority(3u, 1200001u);
     constants_.source[0u] = v2::subtitle_contour_source_max_extent + 1u;
     matte_ = {};
@@ -1215,7 +1217,6 @@ namespace {
     ASSERT_TRUE(run_dense_only(seeds));
     EXPECT_EQ(result_.matte, std::vector<std::uint32_t> {0u});
   }
-
   TEST_F(HostSbsSubtitleContourGpuTest, DenseMatteClearsActualOutputForMismatchedExtents) {
     ASSERT_TRUE(resize(1057u, 595u, 770u, 434u));
     clear_scene(.5f);
@@ -2639,53 +2640,89 @@ namespace {
     expect_evidence_exact_copy();
   }
 
-  TEST_F(HostSbsSubtitleContourGpuTest, InvalidPlaneAndLegalEmptyCoversKeepRgbButDoNotPrecount) {
-    for (bool empty : {false, true}) {
-      SCOPED_TRACE(empty);
-      ASSERT_TRUE(resize(160u, 90u));
-      paint_glyph_point();
-      ASSERT_TRUE(run());
-      ASSERT_EQ(result_.support[point_index()], 1u);
-      without_current_authority(empty);
-      ASSERT_TRUE(run());
-      expect_no_mask();
-      expect_count(point_index(), 0u);
-      EXPECT_EQ(result_.identity[2u], 0u);
-      EXPECT_EQ(result_.identity[snapshot_valid_word], 1u);
-      EXPECT_EQ(result_.identity[3u], 0u);
-      expect_evidence_exact_copy();
-      for (std::uint32_t frame = 2u; frame <= 5u; ++frame) {
-        ASSERT_TRUE(observe(frame));
-        expect_count(point_index(), frame - 1u);
-      }
+  TEST_F(HostSbsSubtitleContourGpuTest, LegalEmptyCoversKeepRgbButDoNotPrecount) {
+    ASSERT_TRUE(resize(160u, 90u));
+    paint_glyph_point();
+    ASSERT_TRUE(run());
+    ASSERT_EQ(result_.support[point_index()], 1u);
+    without_current_authority(true);
+    ASSERT_TRUE(run());
+    expect_no_mask();
+    expect_count(point_index(), 0u);
+    EXPECT_EQ(result_.identity[2u], 0u);
+    EXPECT_EQ(result_.identity[snapshot_valid_word], 1u);
+    EXPECT_EQ(result_.identity[3u], 0u);
+    expect_evidence_exact_copy();
+    for (std::uint32_t frame = 2u; frame <= 5u; ++frame) {
+      ASSERT_TRUE(observe(frame));
+      expect_count(point_index(), frame - 1u);
     }
   }
 
-  TEST_F(HostSbsSubtitleContourGpuTest, InvalidPlaneAndOffCoverObservationsClearPositiveCount) {
+  // The contour stage reads the picture band and the detector's record and nothing else. The
+  // subtitle plane, the condition parameters, the depth health and the depth state of the same
+  // observation are made from its depth; whether they are usable is decided once, by the gate
+  // before the mask is published. Whatever they hold, this stage writes the same.
+  TEST_F(HostSbsSubtitleContourGpuTest, PlaneConditionAndDepthStateDoNotDecideForTheContourStage) {
+    const auto observe_fourth = [&](const std::uint32_t fault) {
+      ASSERT_TRUE(resize(160u, 90u));
+      paint_glyph_point();
+      ASSERT_TRUE(mature_observations(1u, 3u));
+      ASSERT_EQ(result_.support[point_index()], 1u);
+      make_authority(4u, 1300001u);
+      const auto a = v2::subtitle_plane_adaptive_offset;
+      switch (fault) {
+        case 0u: break;  // Nothing wrong: the reference.
+        case 1u: without_current_authority(); break;  // No current plane, no condition.
+        case 2u: plane_words_[v2::subtitle_plane_frame_offset] ^= 1u; break;
+        case 3u: plane_words_[v2::subtitle_plane_field_extent_offset] += 1u; break;
+        case 4u: params_words_[4u] = 1u; break;
+        case 5u: health_words_[sbs_adaptive_state::index(sbs_adaptive_state::word_e::contract_tag_bits)] ^= 1u; break;
+        case 6u: plane_words_[v2::subtitle_plane_identity_reserved_word] += 1u; break;
+        case 7u: plane_words_[v2::subtitle_plane_reserved_offset] = 1u; break;
+        case 8u: plane_words_[v2::subtitle_plane_warmup_word] = 16u; break;
+        case 9u: plane_words_[v2::subtitle_plane_history_reset_mask_word] = 0xffffffffu; break;
+        case 10u: plane_words_[a + 2u] = 3u; break;  // A controller level above the ceiling.
+        case 11u: plane_words_[a + 15u] = 1u; break;  // A probe the controller calls invalid.
+        case 12u: geometry_words_[v2::camera_center_integrity_bits] ^= 1u; break;
+        case 13u: geometry_constants_.joint_observation_timestamp_low -= 1u; break;
+        case 14u:
+          geometry_words_[v2::frame_valid] = 0u;
+          geometry_words_[v2::renderer_authorization_bits] = 0u;
+          reseal_geometry();
+          break;
+      }
+      ASSERT_TRUE(run());
+    };
+    ASSERT_NO_FATAL_FAILURE(observe_fourth(0u));
+    const auto reference = result_;
+    ASSERT_EQ(reference.support[point_index()], 1u);
+    for (std::uint32_t fault = 1u; fault < 15u; ++fault) {
+      SCOPED_TRACE(fault);
+      ASSERT_NO_FATAL_FAILURE(observe_fourth(fault));
+      EXPECT_EQ(result_.support, reference.support);
+      EXPECT_EQ(result_.matte, reference.matte);
+      EXPECT_EQ(result_.features, reference.features);
+      EXPECT_EQ(result_.next_features, reference.next_features);
+      EXPECT_EQ(result_.identity, reference.identity);
+      EXPECT_EQ(result_.source, reference.source);
+      EXPECT_EQ(result_.probability_bits, reference.probability_bits);
+    }
+  }
+  TEST_F(HostSbsSubtitleContourGpuTest, OffCoverObservationsClearPositiveCount) {
     paint_glyph_point();
     ASSERT_TRUE(mature_observations(1u, 3u));
-    ASSERT_EQ(result_.support[point_index()], 1u) << "the exact valid pre-fault input must protect a current glyph";
+    ASSERT_EQ(result_.support[point_index()], 1u) << "the exact valid input must protect a current glyph";
     make_authority(4u, 1300001u);
-    without_current_authority();
-    ASSERT_TRUE(run());
-    expect_count(point_index(), 0u);
-    expect_no_mask();
-    EXPECT_EQ(result_.identity[snapshot_valid_word], 1u);
-    for (std::uint32_t frame = 5u; frame <= 8u; ++frame) {
-      ASSERT_TRUE(observe(frame));
-      expect_count(point_index(), frame - 4u);
-    }
-    make_authority(9u, 1800001u);
     auto removed = field_cover_;
     removed[0u] = source_x_edge(90u);
     current_covers({removed});
     ASSERT_TRUE(run());
     expect_count(point_index(), 0u);
     EXPECT_EQ(result_.support[point_index()], 0u);
-    ASSERT_TRUE(observe(10u));
+    ASSERT_TRUE(observe(5u));
     expect_count(point_index(), 1u);
   }
-
   TEST_F(HostSbsSubtitleContourGpuTest, ExactDuplicatesDoNotAdvanceOrBorrowNeighborCounts) {
     paint_glyph_point();
     for (std::uint32_t frame = 1u; frame <= 4u; ++frame) {
@@ -2719,35 +2756,6 @@ namespace {
       ASSERT_TRUE(observe(frame));
       expect_count(point_index(), frame - 1u);
       EXPECT_EQ(result_.support[point_index()], 1u);
-    }
-  }
-
-  TEST_F(HostSbsSubtitleContourGpuTest, MalformedControllerCannotAuthorizeFourthConfirmation) {
-    for (std::uint32_t fault = 0u; fault < 9u; ++fault) {
-      SCOPED_TRACE(fault);
-      ASSERT_TRUE(resize(160u, 90u));
-      paint_glyph_point();
-      ASSERT_TRUE(mature_observations(1u, 3u));
-      ASSERT_EQ(result_.support[point_index()], 1u) << "the exact valid pre-fault input must protect a current glyph";
-      make_authority(4u, 1300001u);
-      const auto a = v2::subtitle_plane_adaptive_offset;
-      switch (fault) {
-        case 0u: plane_words_[a + 2u] = 3u; break; // Above ceil(160/100).
-        case 1u: plane_words_[a + 10u] = 3u; break;
-        case 2u: plane_words_[a + 11u] = 3u; break;
-        case 3u: plane_words_[a + 1u] |= 3u; break; // Opposing dwell flags.
-        case 4u: plane_words_[a + 1u] &= ~8u; break; // Nonzero clock without clock flag.
-        case 5u: plane_words_[a + 6u] = 1u; break; // Dwell start without approach flag.
-        case 6u: plane_words_[a + 14u] = plane_words_[a + 13u] + 1u; break;
-        case 7u: plane_words_[a + 15u] = plane_words_[a + 13u] + 1u; break;
-        case 8u: plane_words_[a + 15u] = 1u; break; // Canonical invalid probe cannot accept forged active SCP4.
-      }
-      ASSERT_TRUE(run());
-      expect_count(point_index(), 0u);
-      expect_no_mask();
-      EXPECT_EQ(result_.identity[2u], 0u);
-      EXPECT_EQ(result_.identity[snapshot_valid_word], 1u);
-      expect_evidence_exact_copy();
     }
   }
 
@@ -2912,22 +2920,6 @@ namespace {
       ASSERT_TRUE(observe(frame));
       expect_count(point_index(), frame - 4u);
       expect_count(point_index(110u), confirmation_count);
-    }
-  }
-
-  TEST_F(HostSbsSubtitleContourGpuTest, ForgedResetBitsOutsideCurrentSlotsCannotAuthorizeSupport) {
-    for (const auto forged : {2u, 256u, 0xffffffffu}) {
-      SCOPED_TRACE(forged);
-      ASSERT_TRUE(resize(160u, 90u));
-      paint_glyph_point();
-      ASSERT_TRUE(mature_observations(1u, 3u));
-      ASSERT_EQ(result_.support[point_index()], 1u) << "the exact valid pre-fault input must protect a current glyph";
-      make_authority(4u, 1300001u);
-      plane_words_[v2::subtitle_plane_history_reset_mask_word] = forged;
-      ASSERT_TRUE(run());
-      expect_no_mask();
-      expect_count(point_index(), 0u);
-      EXPECT_EQ(result_.identity[2u], 0u);
     }
   }
 
@@ -3228,21 +3220,17 @@ namespace {
     }
   }
 
-  TEST_F(HostSbsSubtitleContourGpuTest, MalformedHeadersStopConfirmationWhilePlaneFaultKeepsRgbSnapshot) {
-    for (const auto packed : {0u}) {
-      SCOPED_TRACE(packed);
-      ASSERT_TRUE(resize(160u, 90u));
-      paint_glyph_point();
-      for (std::uint32_t frame = 1u; frame <= confirmation_count; ++frame) {
-        make_authority(frame, 1000001u + (frame - 1u) * 100000u);
-        plane_words_[v2::subtitle_plane_warmup_word] = packed;
-        ASSERT_TRUE(run());
-        EXPECT_EQ(result_.identity[2u], 1u);
-        EXPECT_EQ(result_.identity[snapshot_valid_word], 1u);
-        expect_count(point_index(), frame);
-      }
+  TEST_F(HostSbsSubtitleContourGpuTest, MalformedDetectorRecordOrOptionsStopConfirmation) {
+    ASSERT_TRUE(resize(160u, 90u));
+    paint_glyph_point();
+    for (std::uint32_t frame = 1u; frame <= confirmation_count; ++frame) {
+      make_authority(frame, 1000001u + (frame - 1u) * 100000u);
+      ASSERT_TRUE(run());
+      EXPECT_EQ(result_.identity[2u], 1u);
+      EXPECT_EQ(result_.identity[snapshot_valid_word], 1u);
+      expect_count(point_index(), frame);
     }
-    for (std::uint32_t fault = 0u; fault < 18u; ++fault) {
+    for (std::uint32_t fault = 0u; fault < 5u; ++fault) {
       SCOPED_TRACE(fault);
       ASSERT_TRUE(resize(160u, 90u));
       paint_glyph_point();
@@ -3250,60 +3238,18 @@ namespace {
       ASSERT_EQ(result_.support[point_index()], 1u) << "the exact valid pre-fault input must protect a current glyph";
       make_authority(4u, 1300001u);
       switch (fault) {
-        case 0u:
-          ocr_words_[5u] ^= 1u;
-          break;
-        case 1u:
-          plane_words_[v2::subtitle_plane_frame_offset] ^= 1u;
-          break;
-        case 2u:
-          ocr_words_[9u] += 1u;
-          break;
-        case 3u:
-          plane_words_[v2::subtitle_plane_field_extent_offset] += 1u;
-          break;
-        case 4u:
-          params_words_[4u] = 1u;
-          break;
-        case 5u:
-          health_words_[sbs_adaptive_state::index(sbs_adaptive_state::word_e::contract_tag_bits)] ^= 1u;
-          break;
-        case 6u:
-          plane_words_[v2::subtitle_plane_identity_reserved_word] += 1u;
-          break;
-        case 7u:
-          constants_.options[3u] = 1u;
-          break;
-        case 8u:
-          ocr_words_[v2::subtitle_ocr_final_box_offset] += 1u;
-          break;
-        case 9u:
-          ocr_words_[2u] = 0u;
-          break;
-        case 10u:
-          plane_words_[v2::subtitle_plane_reserved_offset] = 1u; // Reserved header cannot hide behind current-valid.
-          break;
-        case 11u:
-          plane_words_[v2::subtitle_plane_warmup_word] = 16u;
-          break;
-        default:
-          // Formerly legal countdown/cue values cannot revive retired whole-cover protection.
-          plane_words_[v2::subtitle_plane_warmup_word] = (1u + (fault - 12u) % 3u) |
-            (fault >= 15u ? v2::subtitle_plane_warmup_cue_bit : 0u);
-          break;
+        case 0u: ocr_words_[5u] ^= 1u; break;
+        case 1u: ocr_words_[9u] += 1u; break;
+        case 2u: constants_.options[3u] = 1u; break;
+        case 3u: ocr_words_[v2::subtitle_ocr_final_box_offset] += 1u; break;
+        case 4u: ocr_words_[2u] = 0u; break;
       }
       ASSERT_TRUE(run());
       expect_no_mask();
       EXPECT_EQ(result_.identity[2u], 0u);
-      if (fault == 1u || fault == 3u || fault == 4u || fault == 6u || fault == 10u || fault >= 11u) {
-        EXPECT_EQ(result_.identity[snapshot_valid_word], 1u);
-        expect_count(point_index(), 0u);
-      } else {
-        expect_cleared_snapshot();
-      }
+      expect_cleared_snapshot();
     }
   }
-
   TEST_F(HostSbsSubtitleContourGpuTest, CurrentProbabilityWithdrawalClearsGaussianDespiteMatureRgbAndRetainedCover) {
     // One finite source pixel isolates current text evidence from diagnostic RGB history.
     // These are authored source/OCR inputs; all count, q and M outputs below come
@@ -3446,42 +3392,6 @@ namespace {
       }
       EXPECT_EQ(weights[distant_node], 0.f);
       EXPECT_EQ(proposals[distant_node], base_values[distant_node]);
-    }
-  }
-
-  TEST_F(HostSbsSubtitleContourGpuTest, InvalidSealedGeometryCannotPublishPriorRgbOrMask) {
-    for (std::uint32_t fault = 0u; fault < 6u; ++fault) {
-      SCOPED_TRACE(fault);
-      ASSERT_TRUE(resize(160u, 90u));
-      paint_glyph_point();
-      ASSERT_TRUE(mature_observations(1u, 3u));
-      ASSERT_EQ(result_.support[point_index()], 1u) << "the exact valid pre-fault input must protect a current glyph";
-      make_authority(4u, 1300001u);
-      switch (fault) {
-        case 0u:
-          geometry_words_[v2::camera_center_integrity_bits] ^= 1u;
-          break;
-        case 1u:
-          geometry_words_[v2::gain_last_observation_low] -= 1u;
-          reseal_geometry();
-          break;
-        case 2u:
-          geometry_constants_.joint_observation_timestamp_low -= 1u;
-          break;
-        case 3u:
-          geometry_words_[v2::control_reserved_0] += 1u;
-          break;
-        case 4u:
-          geometry_words_[v2::frame_valid] = 0u;
-          geometry_words_[v2::renderer_authorization_bits] = 0u;
-          reseal_geometry();
-          break;
-        case 5u:
-          geometry_constants_.joint_observation_reserved0 = 1u;
-          break;
-      }
-      ASSERT_TRUE(run());
-      expect_cleared_snapshot();
     }
   }
 
