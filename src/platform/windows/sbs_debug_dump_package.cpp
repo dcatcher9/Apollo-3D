@@ -1115,7 +1115,7 @@ namespace platf::sbs_debug {
           {"selected_meaning", "the draw took the pinned route; its shader judged from this frame's picture which lines are pinned"},
           {"text_shown_before", text->text_shown},
           {"verdict_before", text->verdict},
-          {"verdict_layout", "light cores, light cores shown, dark cores, dark cores shown; the latest earlier observation read back, a frame or two older than this draw"},
+          {"verdict_layout", "texels judged against the picture beside them; how much of what the text would do the picture holds, in 128ths plus 384 a texel judged; what the text would do, in 256ths; glyph texels; the latest earlier observation read back, a frame or two older than this draw"},
           {"client_rect_px", text->client},
           {"client_rect_layout", "left,top,right,bottom of the game's picture in full-source pixels"},
           {"text_rows_px", text->text_rows},

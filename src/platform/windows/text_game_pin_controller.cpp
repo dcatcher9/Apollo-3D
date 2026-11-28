@@ -160,11 +160,13 @@ namespace platf::dxgi {
     const foreground_window::rect_t source_rect {0, 0, static_cast<std::int32_t>(colour.Width), static_cast<std::int32_t>(colour.Height)};
     const auto on_source = foreground_window::visible_on_output(client, source_rect);
     if (!source_ || !on_source.valid()) {
+      plane_.text_gone();
       return false;
     }
     hook::text_t text;
     const bool answered = reader_.read(source_->process_id, source_->creation_time, text);
     if (!take_text(answered, text, std::chrono::steady_clock::now())) {
+      plane_.text_gone();
       return false;
     }
     D3D11_TEXTURE2D_DESC current {};
@@ -217,11 +219,17 @@ namespace platf::dxgi {
     constants.front_cap = 0.04f * static_cast<float>(client.right - client.left) / static_cast<float>(colour.Width);
     // What SDR white is in an HDR capture, so that the picture compares with the game's colours.
     constants.sdr_white = sdr_white;
+    // The plane holds the text in front of the scene under it, by the rule it shares with
+    // Host 3D subtitles.
+    constants.plane = std::min(plane_.applied(), constants.front_cap);
     // The pinned rows are the text and as far above and below it as the distance rule can still
-    // bound the scene. The field lies within the display bound of zero and the plane within
-    // the policy's ceiling, so they differ by at most their sum, which the rule's slope of half
-    // a pixel per pixel covers in twice that many pixels.
-    const float reach = 2.0f * (constants.front_cap + sunshine_game3d::ui_adaptive::comfort_cap_uv) * static_cast<float>(colour.Width) + 2.0f;
+    // bound the scene. The field lies within the display bound of zero and the plane this far
+    // in front of it, so they differ by at most their sum, which the rule's slope of half a
+    // pixel per pixel covers in twice that many pixels. The plane counts in steps of 16 pixels
+    // and with its goal, so that a plane on its way does not resize the band row by row.
+    const float source_width = static_cast<float>(colour.Width);
+    const float plane_reach = std::min(std::ceil(std::max(constants.plane, plane_.goal()) * source_width / 16.0f) * 16.0f / source_width, constants.front_cap);
+    const float reach = 2.0f * (constants.front_cap + plane_reach) * source_width + 2.0f;
     const auto first = static_cast<LONG>(std::floor(text_first - reach)) - 1;
     const auto last = static_cast<LONG>(std::ceil(text_end + reach)) + 1;
     // The band stays on the rows of the picture that are on the source, which are never negative.
@@ -253,18 +261,16 @@ namespace platf::dxgi {
     constants.inverse_width = 1.0f / static_cast<float>(client.right - client.left);
     constants.inverse_height = 1.0f / static_cast<float>(client.bottom - client.top);
     constants.enabled = 1u;
-    // The policy holds the text at screen depth and moves it forward only as far as the scene
-    // under it requires.
-    auto &live = plane_live_;
-    live = {};
-    live.now_ms = live.tick_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
-    live.epoch = 1u;
-    live.source_id = (static_cast<std::uint64_t>(source_->process_id) << 32u) ^ source_->creation_time;
-    live.sequence = ++plane_sequence_;
-    live.viewport = (static_cast<std::uint32_t>(client.right - client.left) << 16u) ^ static_cast<std::uint32_t>(client.bottom - client.top);
-    live.eligible = true;
-    live.front_cap_uv = constants.front_cap;
-    constants.plane = plane_.prepare(live).applied_uv;
+    // What this draw's observation will need to place the plane of the following draws.
+    const auto picture_width = static_cast<std::uint32_t>(client.right - client.left), picture_height = static_cast<std::uint32_t>(client.bottom - client.top);
+    plane_live_ = {
+      ((static_cast<std::uint64_t>(source_->process_id) << 32u) ^ source_->creation_time) + (static_cast<std::uint64_t>(picture_width) << 16u) + picture_height + 1u,
+      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count()),
+      colour.Width,
+      picture_width,
+      picture_width * picture_height,
+      constants.front_cap,
+    };
     if (dump) {
       dump->text_shown = text_shown_;
       dump->client = {client.left, client.top, client.right, client.bottom};
@@ -319,12 +325,12 @@ namespace platf::dxgi {
       const auto log_now = std::chrono::steady_clock::now();
       if (log_now - logged_at_ >= std::chrono::seconds(5)) {
         logged_at_ = log_now;
+        const auto fit = models::host_sbs_shared_ui_warp::text_game_fit(verdict_[0], verdict_[1], verdict_[2]);
         BOOST_LOG(info) << "Game 3D text pin: draws="sv << pin_draws_ << " observed="sv << pin_probes_ << " failed="sv << pin_misses_
                         << " rows="sv << shape[2] << '+' << shape[3]
-                        << " plane="sv << plane_.current().applied_uv << '>' << plane_.current().target_uv
-                        << '(' << plane_.current().status << ')'
-                        << " shown light="sv << verdict_[1] << '/' << verdict_[0]
-                        << " dark="sv << verdict_[3] << '/' << verdict_[2]
+                        << " plane="sv << plane_.applied() << '>' << plane_.goal() << (plane_.capped() ? "(capped)"sv : ""sv)
+                        << " there="sv << std::llround(fit.there) << '/' << std::llround(fit.would) << " over "sv << fit.judged
+                        << " judged of "sv << verdict_[3] << " text texels"sv
                         << (error.empty() ? ""s : " error="s + error);
         pin_draws_ = pin_probes_ = pin_misses_ = 0u;
       }
@@ -334,14 +340,13 @@ namespace platf::dxgi {
 
   void text_game_pin_controller_t::take_verdict(const std::array<std::uint32_t, 4u> &verdict, const time_point_t now) {
     verdict_ = verdict;
-    // The same rule as the shader's. The text is pinned only while the picture shows it in
-    // the helper's colours, and only text it has shown once proves that the helper serves
-    // this game; until then the picture-based search and its pin stay.
-    const auto kind_shown = [](const std::uint32_t cores, const std::uint32_t shown) {
-      return cores < 16u || shown * 16u >= cores;
-    };
-    text_shown_ = verdict_[0] + verdict_[2] >= 16u && kind_shown(verdict_[0], verdict_[1]) &&
-                  kind_shown(verdict_[2], verdict_[3]);
+    // Which stretches of the text are pinned is the shader's answer for each of them. Here the
+    // text as a whole counts as shown when an eighth of what it would do to the picture is on
+    // screen: a line being typed in passes that soon, and a scene behind hidden text does not
+    // come near it. Only text shown once proves that the helper serves this game; until then
+    // the picture-based search and its pin stay.
+    const auto fit = models::host_sbs_shared_ui_warp::text_game_fit(verdict_[0], verdict_[1], verdict_[2]);
+    text_shown_ = fit.enough() && fit.there * 8.0 >= fit.would;
     if (text_shown_) {
       helper_sees_text_ = true;
       unshown_since_.reset();
@@ -351,41 +356,14 @@ namespace platf::dxgi {
   }
 
   void text_game_pin_controller_t::service_verdict(ID3D11Device *device, ID3D11DeviceContext *context) {
-    namespace adaptive = sunshine_game3d::ui_adaptive;
     D3D11_MAPPED_SUBRESOURCE mapped {};
     if (verdict_staged_ && SUCCEEDED(context->Map(verdict_staging_.get(), 0u, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped))) {
       const auto *words = static_cast<const std::uint32_t *>(mapped.pData);
       std::array<std::uint32_t, 4u> verdict;
       std::memcpy(verdict.data(), words, sizeof(verdict));
       take_verdict(verdict, std::chrono::steady_clock::now());
-      // The policy asks for at most one observation every 100 ms.
       const auto &origin = plane_staged_;
-      if (origin.eligible && origin.tick_ms >= plane_observed_ms_ + adaptive::probe_interval_ms) {
-        adaptive::sample sample;
-        sample.provenance = origin;
-        sample.width = origin.viewport >> 16u;
-        sample.height = origin.viewport & 0xffffu;
-        for (unsigned index = 0u; index < sample.tiles.size(); ++index) {
-          const unsigned x = index % 16u, y = index / 16u;
-          auto &tile = sample.tiles[index];
-          tile.pixels = ((x + 1u) * sample.width / 16u - x * sample.width / 16u) * ((y + 1u) * sample.height / 16u - y * sample.height / 16u);
-          const auto *counts = words + 4u + index * 6u;
-          // Tiles are counted in source pixels and sized here by integer division, so a count
-          // can exceed its tile by the rounding at a tile's edge. Scale all six alike; only
-          // their ratios are judged.
-          const std::uint32_t covered = counts[0];
-          const double scale = covered > tile.pixels && covered != 0u ? static_cast<double>(tile.pixels) / covered : 1.0;
-          tile.covered = static_cast<std::uint32_t>(covered * scale);
-          std::uint32_t previous = tile.covered;
-          for (unsigned level = 0u; level < tile.bad.size(); ++level) {
-            previous = tile.bad[level] = std::min(previous, static_cast<std::uint32_t>(counts[1u + level] * scale));
-          }
-        }
-        const auto read_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-        if (plane_.observe(sample, read_ms)) {
-          plane_observed_ms_ = origin.tick_ms;
-        }
-      }
+      plane_.observe({origin.scope, origin.time_us, origin.width, origin.bound_width, origin.content, origin.limit, words[4u], {words + 5u, text_game_plane_t::count_words}});
       context->Unmap(verdict_staging_.get(), 0u);
       verdict_staged_ = false;
     }
@@ -455,7 +433,6 @@ namespace platf::dxgi {
     verdict_staging_.reset();
     verdict_staged_ = false;
     plane_.reset();
-    plane_observed_ms_ = 0u;
     shared_warp_ = {};
   }
 }  // namespace platf::dxgi

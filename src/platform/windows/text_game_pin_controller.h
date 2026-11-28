@@ -21,7 +21,7 @@
 #include "game3d_text_hook.h"
 #include "src/game_source_tracker.h"
 #include "src/host_sbs_shared_ui_warp_runtime.h"
-#include "tools/reshade/game3d_ui_adaptive.h"
+#include "text_game_plane.h"
 
 namespace platf::sbs_debug {
   struct text_game_pin_evidence;
@@ -142,8 +142,9 @@ namespace platf::dxgi {
     );
 
     /**
-     * Take the GPU's verdict on an earlier draw: light glyph cores and of them those the picture
-     * shows, then dark ones and those shown.
+     * Take the GPU's verdict on an earlier draw: the texels it judged against the picture
+     * beside them, what the text would do to the picture over them and how much of that the
+     * picture holds, and the glyph texels of the text.
      */
     void take_verdict(const std::array<std::uint32_t, 4u> &verdict, time_point_t now);
 
@@ -224,14 +225,20 @@ namespace platf::dxgi {
     // under the text, which places the text plane.
     buf_t verdict_staging_;
     bool verdict_staged_ = false;
-    std::array<std::uint32_t, 4u> verdict_ {};  ///< light cores, of them shown, dark cores, of them shown
-    // Where the text sits in depth: the Game 3D add-on's own UI plane policy, fed with the scene
-    // under the glyphs. Screen depth unless the scene there is nearer; then one of its levels.
-    sunshine_game3d::ui_adaptive::policy plane_;
-    sunshine_game3d::ui_adaptive::source plane_live_;  ///< Provenance of the draw being prepared.
-    sunshine_game3d::ui_adaptive::source plane_staged_;  ///< Provenance of the staged observation.
-    std::uint64_t plane_sequence_ = 0u;
-    std::uint64_t plane_observed_ms_ = 0u;
+    std::array<std::uint32_t, 4u> verdict_ {};  ///< texels judged, their two sums (text_game_fit), glyph texels
+    // Where the text sits in depth: the rule it shares with Host 3D subtitles, fed with the
+    // scene under the text. What an observation needs of the draw it was made on is kept with it.
+    struct plane_origin_t {
+      std::uint64_t scope = 0u;
+      std::uint64_t time_us = 0u;
+      std::uint32_t width = 0u;
+      std::uint32_t bound_width = 0u;
+      std::uint32_t content = 0u;
+      float limit = 0.0f;
+    };
+    text_game_plane_t plane_;
+    plane_origin_t plane_live_;  ///< Of the draw being prepared.
+    plane_origin_t plane_staged_;  ///< Of the staged observation.
     time_point_t logged_at_ {};
     unsigned pin_draws_ = 0u;
     unsigned pin_probes_ = 0u;

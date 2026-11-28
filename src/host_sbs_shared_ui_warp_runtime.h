@@ -45,11 +45,28 @@ namespace models::host_sbs_shared_ui_warp {
     float sdr_white = 0.0f;  ///< SDR white of an HDR capture in scRGB units; unused otherwise.
     std::uint32_t reserved[2] {};
   };
-  /// Verdict words: light glyph cores and those shown, dark ones and those shown, then
-  /// {covered, conflicts at five levels} a tile.
-  inline constexpr std::size_t text_game_verdict_words = 4u + 256u * 6u;
-  // The shader's TextGameRowWords and TextGameRowLimit: one record for each row of the band.
-  inline constexpr std::size_t text_game_row_words = 6u, text_game_row_limit = 4096u;
+  /// The shader's TextGamePlaneLevels: the planes, a source pixel apart, that the text pass
+  /// counts the scene under the text against.
+  inline constexpr std::size_t text_game_plane_levels = 512u;
+  /// Verdict words: the texels judged, the two sums over them and the texels of the text; then
+  /// the texels whose scene was read, how many of them each plane level is the first to clear,
+  /// and how many none clears.
+  inline constexpr std::size_t text_game_verdict_words = 4u + 1u + text_game_plane_levels + 1u;
+  /// The verdict's sums as numbers: what the text would do to the picture over the texels
+  /// judged, and how much of that the picture holds. Their ratio is how far the text is there.
+  struct text_game_fit_t {
+    std::uint32_t judged = 0u;
+    double there = 0.0, would = 0.0;
+    /// The shader's TextGameJudged.
+    [[nodiscard]] bool enough() const noexcept { return judged >= 16u && would >= 2.0; }
+  };
+  /// Undo the shader's TextGameThereWord and TextGameWouldWord over the first three verdict words.
+  [[nodiscard]] inline text_game_fit_t text_game_fit(const std::uint32_t judged, const std::uint32_t there, const std::uint32_t would) noexcept {
+    return {judged, (static_cast<double>(there) - 384.0 * static_cast<double>(judged)) / 128.0, static_cast<double>(would) / 256.0};
+  }
+  // The shader's TextGameCellWords, TextGameBlockLimit and TextGameRowLimit: one record for each
+  // block of 64 columns of each row of the band, and after them the word TextGameAnyShown.
+  inline constexpr std::size_t text_game_cell_words = 3u, text_game_block_limit = 64u, text_game_row_limit = 4096u;
   static_assert(sizeof(text_game_constants_t) == 48u);
 
   // Preparation only creates device objects from one immutable authenticated source snapshot.
@@ -366,7 +383,7 @@ namespace models::host_sbs_shared_ui_warp {
         verdict_uav_.Reset();
         return false;
       }
-      desc.ByteWidth = static_cast<UINT>(text_game_row_words * text_game_row_limit * 4u);
+      desc.ByteWidth = static_cast<UINT>((text_game_cell_words * text_game_block_limit * text_game_row_limit + 1u) * 4u);
       desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
       return SUCCEEDED(device_->CreateBuffer(&desc, nullptr, line_rows_.ReleaseAndGetAddressOf())) &&
              SUCCEEDED(device_->CreateUnorderedAccessView(line_rows_.Get(), nullptr, line_rows_uav_.ReleaseAndGetAddressOf()));

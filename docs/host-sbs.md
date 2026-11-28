@@ -82,7 +82,7 @@ and timing.
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
 schema 135/tag `0xC932B35D`, canonical SHA-256
-`c6d4d0b71b3e5e550d5fa9b5bb70c81be9ae97842baf15090bed579e727af356`. It binds the
+`673d917a8d7b547144d2bcf64956dd94d7cb0b490810bbd392221038e1aed7ac`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,7 +101,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 30 | `e02a43748406bbd4a3e51745c00d594b1991d7e827e077fa024cd74e042469ce` |
+| `parallax_v2_producer` | 30 | `366e19eeb154c05d6c193edc05a8ff95517b431404200e04ae634f397011ec20` |
 | `parallax_v2_live_renderer` | 2 | `7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -224,7 +224,9 @@ pixel through the full `0.04` representation bound; the final candidate is exact
 The serialized diagnostic index retains its four-pixel scale: it is the ceiling of the internal
 one-pixel index divided by four. The existing UIP4 layout and coarse-index validators remain valid.
 A Base sample conflicts above candidate minus two per-eye analysis-source pixels. Entry uses
-more than 20% of covered cells or 2% of content cells. Under
+more than 20% of covered cells or 2% of content cells. The levels, this clearance, these limits
+and the following below are held in `include/text_plane_rule.hlsl`, which the
+[text-game pin](#text-game-pin) reads too. Under
 `current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3`,
 this current histogram candidate is a clearance **goal**, not an instantaneous presentation floor.
 First visible entry after an authoritative empty or input-domain reset uses that goal immediately;
@@ -574,28 +576,72 @@ unchanged. On the host, `text_game_pin_controller_t`
 (`src/platform/windows/text_game_pin_controller.h`) owns the game in front, the helper's text, the
 verdict readback, the band and the plane; the converter selects the route and records the draw.
 
-Whenever the helper reports text, `text_game_verify_main` observes the draw. It counts the
-glyph-core texels (coverage 0.95 or more), light and dark ones apart, and how many of each the
-picture shows within 0.2 of the drawn colour as display code values; an HDR capture is first
-divided by the desktop's SDR white. A core that has a core of the other kind within four
-coverage texels along its row, the nearest one and the left before the right, is shown only when
-the picture shows that one too; a core without one answers for itself. The text counts as shown
-when there are at least 16 cores and
-a sixteenth of each kind that has at least 16 is shown, so text the game has drawn but not yet
-revealed, or has hidden, does not, and neither a bright nor a dark scene alone passes for text,
-nor a scene that is bright in one place and dark in another: it shows no fill beside its outline.
-Text that has one kind only keeps the plain rule, and a hidden light text over a bright scene
-still passes for shown.
-Each line of the text also answers for itself. The same pass keeps the counts row by row, a line
-is a run of band rows that hold glyph texels, and `text_game_columns_main` judges each line by
-that same rule; a line with fewer than 16 cores is left to the whole-text answer. A pinned texel
-needs both answers. A game that hides its dialogue and leaves the speaker's name therefore lets
-go of the dialogue's rows: judged as one, the name would vouch for the line that is gone and
-leave its rows pinned over the bare scene. A line being revealed is still pinned whole from its
-first glyphs.
-The same pass counts, per tile of a 16-by-16 grid of the game's picture, the glyph texels and
-those with scene in front of each plane level. The host reads these words back without waiting.
-They feed the plane policy, and they select the route of the following draws. A draw on the
+Whenever the helper reports text, `text_game_verify_main` observes the draw. The helper knows
+when a game draws text, not when it shows it: a game types a line in, fades each letter in as it
+types it, draws a line before the screen has it, and hides its dialogue without drawing
+anything. So text is pinned only where the picture shows it, and the pass measures that the same
+way for every kind of text: a letter is on screen when the picture differs inside the letter
+from just outside it, the way the letter's colour says it should.
+
+For a texel inside a glyph, the nearest texel that is clear of every glyph and has another
+clear texel beyond it, looked for up to twelve coverage texels away in the four directions,
+stands for the picture without the text. With coverage `c` and colour `t` the text would move
+the picture from that reference `r` by `c (t - r)`; the picture has moved by its own colour
+less `r`, both as display code values (an HDR capture is first divided by the desktop's SDR
+white). The share of the first that the second holds is how far the letter is there: 0 not at
+all, 1 as the helper drew it.
+
+No texel answers alone. Over the texels of a stretch the pass sums what the text would do, as
+the square of that move, and how much of it the picture holds, as the product of the two moves,
+with no texel holding more than one and a half times its own square either way. The ratio of
+the sums is how far the stretch is there. A faint letter adds little to either sum and a solid
+one much, so a letter still fading in is judged from its first frames once enough texels stand
+together, and what a scene adds by chance cancels over the texels instead of passing one by
+one. Text the colour of what is behind it adds nothing: it cannot be judged, and cannot be seen
+either.
+
+A texel of the text has a coverage of an eighth or more; it is counted, judged and pinned
+exactly from there, so a letter fading in is on the plane while it is still faint and carries
+its coverage as its weight. The rule asks for no second colour, so plain text is judged like
+outlined text. It holds at any opacity, whether the helper's picture fades with the screen or
+is ahead of it. A scene that merely has the letter's colour, inside and outside alike, measures
+0, and so does hidden text. Texels whose four neighbours have their coverage and colour are the
+interior of a stroke: a picture one texel off still has them inside the letter, and the
+reference keeps a clear texel between itself and the glyph for the same reason. Solid texels
+(coverage 0.95 or more) that are not interior are summed apart and stand in where strokes are
+too thin to have an interior.
+
+Text answers stretch by stretch. A cell is one band row of one block of 64 columns, which is
+one group of `text_game_columns_main`; the pass keeps for each cell its texels of the text and
+the count and two sums of its judged texels of both sorts. A stretch is a run of rows that hold
+texels of the text in a block or in the block on either side, and it is judged over those three
+blocks. There is enough to judge with 16 texels whose squares sum to 2, about what 16 texels
+of white text on black would do at a fifth of full strength. A stretch is shown when a quarter
+of what its interior texels would do is there; without enough of those the other solid texels
+are summed with them; and a stretch without enough of either is left to the whole text, by the
+same quarter. So each letter of a line being typed is pinned as it appears, the block ahead of
+the letters with them, a line the game has hidden beside one it still shows is let go, a letter
+the screen does not have yet is not pinned on account of its neighbours further along, and a
+line the screen is still bringing in is pinned from a quarter of its strength. The draw takes
+the pinned route's planes when some stretch is shown; the host counts the text as shown, for
+its route and for the helper's service, when there is enough to judge in the whole text and an
+eighth of what it would do is there.
+The same pass counts each texel of the text at the first plane level that clears the scene
+under it, which is Base before any pinning. The host reads these words back without waiting.
+They place the text plane, and they select the route of the following draws.
+
+The text plane follows the rule of the [subtitle plane](#adaptive-geometry-and-subtitle-plane).
+The rule is held once, in `include/text_plane_rule.hlsl`: its levels of whole source pixels up
+to the display bound, the clearance of two source pixels, the limits of a fifth of the text and
+a fiftieth of the picture left in conflict, and the smoothed, slew-limited following of the
+goal. That file is written in what HLSL and C++ have in common. The subtitle locator, this
+pass and the host's `text_game_plane_t` (`src/platform/windows/text_game_plane.h`) all read it,
+so a change to the rule reaches subtitles and text games together. The bound of a text game is
+4% of the width of the game's picture. The two differ only in where the plane is placed: the
+locator places the subtitle plane on the GPU within its own frame, while the text plane is
+placed in host code from counts that are a frame or two old. So text that has gone leaves the
+text plane where it was instead of at the screen, the first frames of the next line are drawn
+there, and that line takes its own goal at once when its counts arrive. A draw on the
 pinned route decides from its own observation whether that very frame is pinned; a frame it
 refuses is the ordinary draw, bit for bit. The route is taken while the latest words read back
 show the text, and kept through findings that they do not for as long as the helper serves the
@@ -610,7 +656,7 @@ package's packed picture shows the pin
 Two more compute passes precede the shared pin pass on a pinned draw:
 
 - `text_game_columns_main` leaves, for every texel of the band, the number of rows to the nearest
-  glyph texel (coverage 0.5 or more) of its column.
+  texel of the text in a stretch that is shown, in its column.
 - `initialize_main` clamps the scene field to within `0.5 * max(rows - 1, 0) / W` of the plane,
   the pin band's own distance rule taken down the columns. A glyph texel carries its coverage as
   weight; a texel that clamp moved carries 1/1024, so the shared pass takes its bound as slack and
@@ -619,7 +665,8 @@ Two more compute passes precede the shared pin pass on a pinned draw:
   the text.
 
 The band is the text rows and, above and below, twice the sum of the display bound and the
-plane ceiling in pixels, which is as far as the rule can still bound the scene. It grows while
+text plane in pixels, which is as far as the rule can still bound the scene; the plane counts
+with its goal and in steps of 16 pixels. It grows while
 the game's picture stays in place, so lines of different height share one set of planes, and is
 given up once the text has needed less than half of it for three seconds.
 

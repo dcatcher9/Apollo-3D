@@ -139,7 +139,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_subtitle_gaussian_horizontal_limit,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "e02a43748406bbd4a3e51745c00d594b1991d7e827e077fa024cd74e042469ce";
+    "366e19eeb154c05d6c193edc05a8ff95517b431404200e04ae634f397011ec20";
 
   inline constexpr std::array parallax_v2_replay_resolve_specs {
     depth_coordinate_v2_quantiles,

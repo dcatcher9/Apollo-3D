@@ -50,7 +50,7 @@ namespace platf::sbs_debug {
     std::array<std::uint32_t, 2> band_rows {};  ///< First and end source row of the pin planes.
     float plane = 0.0f;  ///< The text plane (full-source U).
     float sdr_white = 0.0f;  ///< SDR white of an HDR capture (scRGB).
-    /// Light cores, of them shown, dark cores, of them shown: the latest earlier observation.
+    /// Texels judged, their two sums, glyph texels: the latest earlier observation.
     std::array<std::uint32_t, 4> verdict {};
   };
 

@@ -9,12 +9,14 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <d3d11.h>
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include <windows.h>
 #include <wrl/client.h>
@@ -163,8 +165,14 @@ namespace {
   };
 
   // Verdict words: light glyph cores and of them those shown, dark cores and those shown.
-  constexpr std::array<std::uint32_t, 4u> shown {64u, 64u, 32u, 32u};
-  constexpr std::array<std::uint32_t, 4u> unshown {64u, 0u, 0u, 0u};
+  // Verdict words as the shader leaves them: the texels judged, how much of what the text would
+  // do the picture holds (in 128ths above 384 a texel), what it would do (in 256ths), and the
+  // texels of the text.
+  constexpr std::array<std::uint32_t, 4u> verdict(const std::uint32_t judged, const std::uint32_t there, const std::uint32_t would) {
+    return {judged, there * 128u + 384u * judged, would * 256u, judged};
+  }
+  constexpr auto shown = verdict(64u, 60u, 60u);
+  constexpr auto unshown = verdict(64u, 0u, 60u);
 
   TEST_F(TextGamePinController, ObservesOnlyAnApprovedGameInFrontOnThisDisplay) {
     const auto now = std::chrono::steady_clock::now();
@@ -266,22 +274,23 @@ namespace {
     EXPECT_EQ(hook::protection(process, created), (hook::protection_t {hook::protection_e::game_text, hook::fallback_e::none}));
   }
 
-  TEST_F(TextGamePinController, ThePictureShowsTheTextOnlyWithEnoughOfEachKind) {
+  TEST_F(TextGamePinController, ThePictureShowsTheTextWithAnEighthOfItThere) {
     controller_t pin;
     const auto now = std::chrono::steady_clock::now();
-    // Fewer than 16 cores in all say nothing.
-    pin.take_verdict({10u, 10u, 5u, 5u}, now);
+    // Fewer than 16 texels say nothing, however much of them is there.
+    pin.take_verdict(verdict(10u, 30u, 30u), now);
     EXPECT_FALSE(pin.text_shown());
-    // Each kind with 16 cores or more must show a sixteenth of them.
-    pin.take_verdict({64u, 3u, 0u, 0u}, now);
+    // Nor do many texels of text that would hardly change the picture.
+    pin.take_verdict(verdict(64u, 1u, 1u), now);
     EXPECT_FALSE(pin.text_shown());
-    pin.take_verdict({64u, 4u, 0u, 0u}, now);
+    // An eighth of what the text would do must be there.
+    pin.take_verdict(verdict(64u, 7u, 60u), now);
+    EXPECT_FALSE(pin.text_shown());
+    pin.take_verdict(verdict(64u, 8u, 60u), now);
     EXPECT_TRUE(pin.text_shown());
-    pin.take_verdict({64u, 4u, 32u, 1u}, now);
+    // A picture that holds the opposite of the text is not the text.
+    pin.take_verdict({64u, 384u * 64u - 60u * 128u, 60u * 256u, 64u}, now);
     EXPECT_FALSE(pin.text_shown());
-    // A kind with fewer than 16 cores is not judged.
-    pin.take_verdict({64u, 4u, 15u, 0u}, now);
-    EXPECT_TRUE(pin.text_shown());
   }
 
   TEST_F(TextGamePinController, ThePinIsReleasedWhenTheTextGoes) {
@@ -453,5 +462,133 @@ namespace {
     EXPECT_TRUE(pin.switch_route(false));
     pin.restart_session();
     EXPECT_TRUE(pin.switch_route(true));
+  }
+
+  // The text plane follows the rule it shares with Host 3D subtitles, over the scene under the
+  // text.
+  class TextGamePlane: public ::testing::Test {
+  protected:
+    using plane_t = platf::dxgi::text_game_plane_t;
+    static constexpr std::uint32_t width = 3840u;
+    static constexpr float limit = 0.04f;
+
+    /// An observation of 1000 text texels on a 4K picture; `first_clear` says how many each level is the first to clear.
+    plane_t::observation_t seen(const std::uint64_t time_us, const std::vector<std::pair<std::size_t, std::uint32_t>> &first_clear) {
+      counts.assign(plane_t::count_words, 0u);
+      std::uint32_t covered = 0u;
+      for (const auto &[level, texels] : first_clear) {
+        counts[level] = texels;
+        covered += texels;
+      }
+      return {1u, time_us, width, width, 3840u * 2160u, limit, covered, counts};
+    }
+
+    static float pixels(const float plane) {
+      return plane * static_cast<float>(width);
+    }
+
+    std::vector<std::uint32_t> counts;
+    plane_t plane;
+  };
+
+  TEST_F(TextGamePlane, TextThatAppearsTakesItsGoalAtOnce) {
+    EXPECT_EQ(plane.applied(), 0.0f);
+    // Every texel is cleared by a plane 12 pixels forward.
+    plane.observe(seen(1'000'000u, {{12u, 1000u}}));
+    EXPECT_FLOAT_EQ(pixels(plane.applied()), 12.0f);
+    EXPECT_FLOAT_EQ(pixels(plane.goal()), 12.0f);
+    EXPECT_FALSE(plane.capped());
+  }
+
+  TEST_F(TextGamePlane, AFifthOfTheTextMayStayBehindTheScene) {
+    // 200 of 1000 texels need 40 pixels, the rest 5: a fifth in conflict passes at 5.
+    plane.observe(seen(1'000'000u, {{5u, 800u}, {40u, 200u}}));
+    EXPECT_FLOAT_EQ(pixels(plane.goal()), 5.0f);
+    // One texel more does not, and the plane goes where those texels are cleared too.
+    plane.text_gone();
+    plane.observe(seen(2'000'000u, {{5u, 799u}, {40u, 201u}}));
+    EXPECT_FLOAT_EQ(pixels(plane.goal()), 40.0f);
+    EXPECT_FLOAT_EQ(pixels(plane.applied()), 40.0f);
+  }
+
+  TEST_F(TextGamePlane, NoMoreThanAFiftiethOfThePictureMayStayBehind) {
+    auto large = seen(1'000'000u, {{0u, 900u}, {30u, 100u}});
+    // A tenth of the text conflicts at the screen: within a fifth of the text, but the picture
+    // is only 4000 pixels, of which it may be 80.
+    large.content = 4000u;
+    plane.observe(large);
+    EXPECT_FLOAT_EQ(pixels(plane.goal()), 30.0f);
+    large.content = 5000u;
+    plane.text_gone();
+    plane.observe(large);
+    EXPECT_FLOAT_EQ(pixels(plane.goal()), 0.0f);
+  }
+
+  TEST_F(TextGamePlane, TextThatStaysFollowsItsGoalSmoothlyBothWays) {
+    plane.observe(seen(1'000'000u, {{10u, 1000u}}));
+    ASSERT_FLOAT_EQ(pixels(plane.applied()), 10.0f);
+    // The scene comes 60 pixels nearer. One frame later, 10 ms, the plane has moved by the slew
+    // of 30 pixels a second, which is less than the smoothing alone would give.
+    plane.observe(seen(1'010'000u, {{70u, 1000u}}));
+    EXPECT_NEAR(pixels(plane.applied()), 10.3f, 0.001f);
+    EXPECT_FLOAT_EQ(pixels(plane.goal()), 70.0f);
+    // A gap between observations counts as 50 ms at most.
+    plane.observe(seen(2'010'000u, {{70u, 1000u}}));
+    EXPECT_NEAR(pixels(plane.applied()), 11.8f, 0.001f);
+    // Near its goal the smoothing governs: one pixel to go, 10 ms, time constant 100 ms.
+    plane.text_gone();
+    plane.observe(seen(3'000'000u, {{20u, 1000u}}));
+    plane.observe(seen(3'010'000u, {{21u, 1000u}}));
+    EXPECT_NEAR(pixels(plane.applied()), 20.0f + (1.0f - std::exp(-0.1f)), 0.001f);
+    // And back, as slowly.
+    plane.observe(seen(3'020'000u, {{0u, 1000u}}));
+    EXPECT_NEAR(pixels(plane.applied()), 20.0f + (1.0f - std::exp(-0.1f)) - 0.3f, 0.001f);
+    // An observation that is not newer spends no time and changes nothing.
+    const float before = plane.applied();
+    plane.observe(seen(3'020'000u, {{90u, 1000u}}));
+    EXPECT_EQ(plane.applied(), before);
+  }
+
+  TEST_F(TextGamePlane, TextThatHasGoneLeavesThePlaneForTheNextLine) {
+    plane.observe(seen(1'000'000u, {{25u, 1000u}}));
+    plane.text_gone();
+    // The first frames of the next line are drawn before its observation is back.
+    EXPECT_FLOAT_EQ(pixels(plane.applied()), 25.0f);
+    plane.observe(seen(1'500'000u, {{8u, 1000u}}));
+    EXPECT_FLOAT_EQ(pixels(plane.applied()), 8.0f);
+    // An observation without text is text that has gone.
+    plane.observe(seen(1'510'000u, {}));
+    EXPECT_FLOAT_EQ(pixels(plane.applied()), 8.0f);
+    plane.observe(seen(1'520'000u, {{60u, 1000u}}));
+    EXPECT_FLOAT_EQ(pixels(plane.applied()), 60.0f);
+    // Another game, or a picture of another size, is other text.
+    auto other = seen(1'530'000u, {{3u, 1000u}});
+    other.scope = 2u;
+    plane.observe(other);
+    EXPECT_FLOAT_EQ(pixels(plane.applied()), 3.0f);
+  }
+
+  TEST_F(TextGamePlane, ThePlaneComesNoFurtherThanTheScenesDisplayBound) {
+    // The bound is 153.6 pixels, which is level 154; texels that it does not clear are counted
+    // after it. A scene that even the bound does not clear holds the plane there.
+    plane.observe(seen(1'000'000u, {{0u, 700u}, {155u, 300u}}));
+    EXPECT_EQ(plane.applied(), limit);
+    EXPECT_TRUE(plane.capped());
+    // Texels first cleared at the bound's own level, the 154th pixel, are cleared by it.
+    plane.text_gone();
+    plane.observe(seen(2'000'000u, {{154u, 1000u}}));
+    EXPECT_EQ(plane.applied(), limit);
+    EXPECT_FALSE(plane.capped());
+    // A smaller picture has a nearer bound, and a plane beyond it comes back to it.
+    auto smaller = seen(2'010'000u, {{0u, 1000u}});
+    smaller.limit = 0.02f;
+    plane.observe(smaller);
+    EXPECT_LE(plane.applied(), 0.02f);
+    // An observation that cannot be read changes nothing.
+    const float before = plane.applied();
+    auto broken = seen(2'020'000u, {{90u, 1000u}});
+    broken.first_clear = broken.first_clear.first(8u);
+    plane.observe(broken);
+    EXPECT_EQ(plane.applied(), before);
   }
 }  // namespace

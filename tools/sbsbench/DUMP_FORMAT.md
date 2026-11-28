@@ -123,7 +123,7 @@ while `warp_map.f32` stays the ordinary Base diagnostic. When the draw prepared 
 `actual_draw_evidence.json` has a `text_game_pin` object, and its `program` is `text-game-pin`
 when the draw took the pinned route. The object gives the game's picture rectangle, the source
 rows of the current text and of the pin planes, the text plane, and the counts of the latest
-earlier observation (light cores, of them shown, dark cores, of them shown); the dumped draw's
+earlier observation (texels judged, their two sums as `verdict_layout` scales them, glyph texels); the dumped draw's
 own counts are still on the GPU when the package is taken. The package adds no file for this
 route, and the manifest's `renderer.actual_draw_renderer` does not name it.
 

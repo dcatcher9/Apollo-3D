@@ -584,7 +584,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT,
     ),
     root="",
-    pinned_source_closure_sha256="e02a43748406bbd4a3e51745c00d594b1991d7e827e077fa024cd74e042469ce",
+    pinned_source_closure_sha256="366e19eeb154c05d6c193edc05a8ff95517b431404200e04ae634f397011ec20",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(

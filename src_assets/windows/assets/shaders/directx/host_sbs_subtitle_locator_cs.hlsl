@@ -6,6 +6,8 @@
 #include "include/depth_coordinate_v2.hlsl"
 #include "include/sbs_adaptive_state_contract.generated.hlsl"
 #include "include/host_sbs_subtitle_history_compatibility.hlsl"
+// The plane's levels, clearance, conflict limits and following are the shared rule's.
+#include "include/text_plane_rule.hlsl"
 
 StructuredBuffer<uint4> GeometryState : register(t0);
 StructuredBuffer<float4> DepthHealth : register(t1);
@@ -98,9 +100,7 @@ uint AdaptiveMaximumIndex() {
 }
 
 uint AdaptiveFineMaximumIndex() {
-    // .04 source U in one-source-pixel steps. The final candidate returns the
-    // cap exactly, including widths whose cap is a fractional source pixel.
-    return (locator_source.x + 24u) / 25u;
+    return TextPlaneLastLevel(locator_source.x);
 }
 
 uint AdaptiveRead(bool previous, uint word) {
@@ -440,14 +440,11 @@ float AdaptiveCandidate(uint index, float limit) {
 }
 
 float AdaptiveFineCandidate(uint index, float limit) {
-    if (index == AdaptiveFineMaximumIndex()) return limit;
-    return min((float)index / (float)locator_source.x, limit);
+    return TextPlaneLevel(index, AdaptiveFineMaximumIndex(), locator_source.x, limit);
 }
 
 bool AdaptiveBudgetPass(uint bad, uint covered, uint content) {
-    if (covered == 0u) return true;
-    // Calibrated field sizes keep these integer products below 2^32. Equality passes.
-    return bad * 5u <= covered && bad * 50u <= content;
+    return TextPlaneWithinBudget(bad, covered, content);
 }
 
 void AdaptiveDisarm(inout uint flags, inout uint tail[16]) {
@@ -573,15 +570,9 @@ void AdaptiveAdvance() {
         applied = current_goal;
     } else if (have_clock) {
         uint2 elapsed = V2ClockSubtract(now, last);
-        precise float cap = (float)V2_SUBTITLE_PLANE_MAX_TICK_GAP_MS * 0.001f;
+        precise float cap = TextPlaneLongestTick();
         precise float seconds = elapsed.y != 0u ? cap : min((float)elapsed.x * 1.0e-6f, cap);
-        precise float tau = (float)V2_SUBTITLE_PLANE_SMOOTHING_TIME_CONSTANT_MS * 0.001f;
-        precise float alpha = 1.0f - exp(-seconds / tau);
-        precise float delta = current_goal - applied;
-        precise float maximum_step = (float)V2_SUBTITLE_PLANE_SLEW_SOURCE_PIXELS_PER_SECOND *
-            seconds / (float)locator_source.x;
-        precise float update = applied + clamp(delta * alpha, -maximum_step, maximum_step);
-        applied = clamp(update, min(applied, current_goal), max(applied, current_goal));
+        applied = TextPlaneFollow(applied, current_goal, seconds, locator_source.x);
     }
     tail[2u] = goal;
     tail[4u] = now.x;
@@ -592,14 +583,7 @@ void AdaptiveAdvance() {
 }
 
 uint AdaptiveFineFirstNonconflictingIndex(float desired, float limit, uint maximum_index) {
-    if (desired <= 0.0f) return 0u;
-    if (desired > limit) return maximum_index + 1u;
-    uint index = min((uint)ceil(desired * (float)locator_source.x), maximum_index);
-    // The arithmetic estimate can straddle a level by one FP32 ULP. Compare against the actual
-    // shader candidates so histogram bins retain the strict conflict predicate.
-    if (index != 0u && desired <= AdaptiveFineCandidate(index - 1u, limit)) --index;
-    if (desired > AdaptiveFineCandidate(index, limit)) ++index;
-    return index;
+    return TextPlaneFirstClearLevel(desired, limit, maximum_index, locator_source.x);
 }
 
 void AdaptiveResolveHistogram() {
@@ -620,7 +604,7 @@ void AdaptiveProbe(uint lane) {
     uint covered = 0u;
     uint invalid = 0u;
     float limit = AdaptiveMaximumPlane();
-    float clearance = 2.0f / (float)locator_source.x;
+    float clearance = TextPlaneClearance(locator_source.x);
     uint maximum_index = AdaptiveFineMaximumIndex();
     uint pending_bucket = 0xffffffffu;
     uint pending_count = 0u;

@@ -530,7 +530,7 @@
         "host_sbs_subtitle_gaussian_vertical_limit",
         "host_sbs_subtitle_gaussian_horizontal_limit"
       ],
-      "source_closure_sha256": "e02a43748406bbd4a3e51745c00d594b1991d7e827e077fa024cd74e042469ce"
+      "source_closure_sha256": "366e19eeb154c05d6c193edc05a8ff95517b431404200e04ae634f397011ec20"
     },
     {
       "name": "parallax_v2_replay_resolve",

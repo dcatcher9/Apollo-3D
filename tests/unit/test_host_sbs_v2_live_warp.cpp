@@ -4774,12 +4774,30 @@ TEST(HostSbsV2LiveWarpGpuTest, TextGamePinFollowsTheGlyphsOnlyWhileThePictureSho
   const auto at = [&](const std::vector<float> &plane_values, const UINT x, const UINT y) {
     return plane_values[y * width + x];
   };
+  // The verdict's sums as numbers: how much of what the text would do the picture holds, and
+  // what it would do.
+  const auto fit = [&] {
+    return models::host_sbs_shared_ui_warp::text_game_fit(text.verdict[0], text.verdict[1], text.verdict[2]);
+  };
 
   const auto shown = render(8u, 8u, grey);
   ASSERT_EQ(text.field.size(), width * height);
   ASSERT_EQ(text.rows.size(), height + 1u);
   EXPECT_EQ(text.rows.back(), 1u) << "text the picture shows is pinned";
-  EXPECT_EQ((std::array {text.verdict[0], text.verdict[1], text.verdict[2], text.verdict[3]}), (std::array {32u, 32u, 32u, 32u}));
+  // Every texel of the text is judged against the grey beside it, and all of it is there: the
+  // white fill moves each of three colours by 0.75 and the black outline by 0.25, over 32
+  // texels each.
+  EXPECT_EQ((std::array {text.verdict[0], text.verdict[3]}), (std::array {64u, 64u}));
+  EXPECT_NEAR(fit().would, 60.0, 0.5);
+  EXPECT_NEAR(fit().there, 60.0, 0.5);
+  // For the plane: the scene under every texel of the text is 1.25 pixels behind the screen, so
+  // a plane two pixels in front of it is 0.75 forward, and the first whole pixel that reaches
+  // that is level 1.
+  ASSERT_EQ(text.verdict.size(), models::host_sbs_shared_ui_warp::text_game_verdict_words);
+  EXPECT_EQ(text.verdict[4], 64u);
+  for (std::size_t level = 0u; level <= models::host_sbs_shared_ui_warp::text_game_plane_levels; ++level) {
+    EXPECT_EQ(text.verdict[5u + level], level == 1u ? 64u : 0u) << level;
+  }
   for (UINT y = 24u; y < 28u; ++y) {
     for (UINT x = 40u; x < 56u; ++x) {
       EXPECT_EQ(at(text.field, x, y), plane) << x << ',' << y;
@@ -4817,12 +4835,17 @@ TEST(HostSbsV2LiveWarpGpuTest, TextGamePinFollowsTheGlyphsOnlyWhileThePictureSho
   };
   const auto hidden = render(0u, 0u, grey);
   assert_unpinned("text the game has hidden");
-  EXPECT_EQ((std::array {text.verdict[0], text.verdict[1], text.verdict[2], text.verdict[3]}), (std::array {32u, 0u, 32u, 0u}));
+  EXPECT_EQ((std::array {text.verdict[0], text.verdict[3]}), (std::array {64u, 64u}));
+  EXPECT_NEAR(fit().would, 60.0, 0.5);
+  EXPECT_NEAR(fit().there, 0.0, 0.5);
   EXPECT_NE(shown, hidden);
   (void) render(0u, 0u, white);
   assert_unpinned("a bright scene is not the text's fill");
-  EXPECT_EQ(text.verdict[1], 0u) << "the fill is not shown where the outline beside it is not";
-  EXPECT_EQ(text.verdict[3], 0u);
+  // The fill would not change a white picture, so only the outline adds to what the text would
+  // do, and none of it is there.
+  EXPECT_EQ(text.verdict[0], 64u);
+  EXPECT_NEAR(fit().would, 96.0, 0.5);
+  EXPECT_NEAR(fit().there, 0.0, 0.5);
   (void) render(0u, 0u, black);
   assert_unpinned("a dark scene is not the text's outline");
   // A scene that is bright under half of the hidden text and dark under the rest shows half of
@@ -4836,10 +4859,15 @@ TEST(HostSbsV2LiveWarpGpuTest, TextGamePinFollowsTheGlyphsOnlyWhileThePictureSho
     EXPECT_TRUE(fixture.render(DXGI_FORMAT_R16G16B16A16_FLOAT, sizeof(rgba16_bits_t), width, height, source.data(), base, base,
       state, {}, output, error, field_width, field_height, {}, nullptr, nullptr, true, &operands)) << error;
     assert_unpinned("a scene bright in one place and dark in another is not the text");
-    EXPECT_EQ((std::array {text.verdict[0], text.verdict[1], text.verdict[2], text.verdict[3]}), (std::array {32u, 0u, 32u, 0u}));
+    // The outline over the bright half and the fill over the dark half would change the
+    // picture; inside and outside each letter the picture is the same.
+    EXPECT_EQ((std::array {text.verdict[0], text.verdict[3]}), (std::array {64u, 64u}));
+    EXPECT_NEAR(fit().would, 96.0, 0.5);
+    EXPECT_NEAR(fit().there, 0.0, 0.5);
   }
-  // A line being revealed: two fill columns and the left outline are on screen, and it is pinned whole.
-  (void) render(2u, 4u, grey);
+  // A line being revealed: three fill columns and the left outline are on screen, a third of
+  // what its interior would do, and it is pinned whole.
+  (void) render(3u, 4u, grey);
   EXPECT_EQ(text.rows.back(), 1u);
   EXPECT_EQ(at(text.field, 54u, 26u), plane);
   // A plane outside the display bound is refused.
@@ -4850,7 +4878,8 @@ TEST(HostSbsV2LiveWarpGpuTest, TextGamePinFollowsTheGlyphsOnlyWhileThePictureSho
   text.constants.plane = plane;
   text.observe_only = true;
   const auto observed = render(8u, 8u, grey);
-  EXPECT_EQ((std::array {text.verdict[0], text.verdict[1], text.verdict[2], text.verdict[3]}), (std::array {32u, 32u, 32u, 32u}));
+  EXPECT_EQ((std::array {text.verdict[0], text.verdict[3]}), (std::array {64u, 64u}));
+  EXPECT_NEAR(fit().there, 60.0, 0.5);
   EXPECT_TRUE(text.field.empty());
   operands.text_game = nullptr;
   EXPECT_EQ(observed, render(8u, 8u, grey));
@@ -4923,16 +4952,26 @@ TEST(HostSbsV2LiveWarpGpuTest, TextGamePinLetsGoOfALineTheGameHasHiddenBesideOne
     }
   };
 
+  // The verdict's sums as numbers: how much of what the text would do the picture holds, and
+  // what it would do.
+  const auto fit = [&] {
+    return models::host_sbs_shared_ui_warp::text_game_fit(text.verdict[0], text.verdict[1], text.verdict[2]);
+  };
+
   const auto both = render({{{8u, 8u}, {8u, 8u}}});
   ASSERT_EQ(text.field.size(), width * height);
-  EXPECT_EQ((std::array {text.verdict[0], text.verdict[1], text.verdict[2], text.verdict[3]}), (std::array {64u, 64u, 64u, 64u}));
+  EXPECT_EQ((std::array {text.verdict[0], text.verdict[3]}), (std::array {128u, 128u}));
+  EXPECT_NEAR(fit().would, 120.0, 1.0);
+  EXPECT_NEAR(fit().there, 120.0, 1.0);
   expect_line(0u, true, "both lines shown");
   expect_line(1u, true, "both lines shown");
 
-  // The dialogue is gone and the name stays. Half of the text is still on screen, far more than
-  // the sixteenth the whole-text verdict asks for, and yet only the name is pinned.
+  // The dialogue is gone and the name stays. Half of the text is still on screen, and yet only
+  // the name is pinned.
   const auto name_only = render({{{8u, 8u}, {0u, 0u}}});
-  EXPECT_EQ((std::array {text.verdict[0], text.verdict[1], text.verdict[2], text.verdict[3]}), (std::array {64u, 32u, 64u, 32u}));
+  EXPECT_EQ(text.verdict[0], 128u);
+  EXPECT_NEAR(fit().would, 120.0, 1.0);
+  EXPECT_NEAR(fit().there, 60.0, 1.0);
   EXPECT_EQ(text.rows.back(), 1u);
   expect_line(0u, true, "the name stays");
   expect_line(1u, false, "the dialogue has gone");
@@ -4944,7 +4983,7 @@ TEST(HostSbsV2LiveWarpGpuTest, TextGamePinLetsGoOfALineTheGameHasHiddenBesideOne
   expect_line(1u, true, "the dialogue stays");
 
   // A line being revealed is pinned whole from its first glyphs, as before.
-  (void) render({{{8u, 8u}, {2u, 4u}}});
+  (void) render({{{8u, 8u}, {3u, 4u}}});
   expect_line(0u, true, "the name stays");
   expect_line(1u, true, "the dialogue is being revealed");
 
@@ -4955,12 +4994,137 @@ TEST(HostSbsV2LiveWarpGpuTest, TextGamePinLetsGoOfALineTheGameHasHiddenBesideOne
   expect_line(1u, false, "all hidden");
 }
 
+// A letter is on screen when the picture differs inside it from just outside it the way its
+// colour says. That needs no outline, holds while the letter fades and from when it is still
+// faint, survives a picture one texel off, and answers stretch by stretch of a line.
+TEST(HostSbsV2LiveWarpGpuTest, TextGamePinJudgesALetterAgainstThePictureBesideIt) {
+  constexpr UINT width = 256u, height = 64u, field_width = 24u, field_height = 10u;
+  // Grey is 0.25. Mostly, partly and faintly are white laid over it at 0.6, 0.3 and 0.2.
+  constexpr rgba16_bits_t grey {0x3400u, 0x3400u, 0x3400u, 0x3c00u}, white {0x3c00u, 0x3c00u, 0x3c00u, 0x3c00u};
+  constexpr rgba16_bits_t mostly {0x399au, 0x399au, 0x399au, 0x3c00u}, partly {0x379au, 0x379au, 0x379au, 0x3c00u};
+  constexpr rgba16_bits_t faintly {0x3666u, 0x3666u, 0x3666u, 0x3c00u};
+  constexpr std::uint32_t solid = 0xffffffffu, faded = 0x99999999u, faint = 0x33333333u;
+  // Two plain white letters without an outline, 16 by 8 texels, in different blocks of the line.
+  constexpr std::array<UINT, 2u> letter_left {24u, 200u};
+  constexpr UINT letter_top = 24u, letter_width = 16u, letter_height = 8u;
+  const auto state = make_live_state(true, true);
+  const float scene = -1.25f / width, plane = 2.0f / width;
+  const std::vector<float> base(field_width * field_height, scene);
+  text_game_pin_inputs_t text;
+  text.surface_width = width;
+  text.surface_height = height;
+  text.constants.inverse_width = 1.0f / width;
+  text.constants.inverse_height = 1.0f / height;
+  text.constants.enabled = 1u;
+  text.constants.plane = plane;
+  text.constants.text_top = 16u;
+  text.constants.text_bottom = 40u;
+  text.constants.front_cap = 0.04f;
+  text.shape = {width, height, 0u, height};
+  selected_warp_inputs_t operands;
+  operands.text_game = &text;
+  std::string error;
+  live_v2_warp_fixture_t fixture;
+  ASSERT_TRUE(fixture.initialize(error)) << error;
+  // What the helper drew, and what the picture shows of each letter, moved by `offset` texels.
+  struct letter_t {
+    std::uint32_t drawn;
+    rgba16_bits_t shown;
+  };
+  const auto render = [&](const std::array<letter_t, 2u> &letters, const rgba16_bits_t background, const int offset_x = 0, const int offset_y = 0) {
+    text.coverage_bgra.assign(width * height, 0u);
+    std::vector<rgba16_bits_t> source(width * height, background);
+    for (std::size_t letter = 0u; letter < letters.size(); ++letter) {
+      for (UINT y = letter_top; y < letter_top + letter_height; ++y) {
+        for (UINT x = letter_left[letter]; x < letter_left[letter] + letter_width; ++x) {
+          text.coverage_bgra[y * width + x] = letters[letter].drawn;
+          source[(y + offset_y) * width + x + offset_x] = letters[letter].shown;
+        }
+      }
+    }
+    std::vector<std::byte> output;
+    EXPECT_TRUE(fixture.render(DXGI_FORMAT_R16G16B16A16_FLOAT, sizeof(rgba16_bits_t), width, height, source.data(), base, base,
+      state, {}, output, error, field_width, field_height, {}, nullptr, nullptr, true, &operands)) << error;
+  };
+  // A letter the picture shows is on the plane at any coverage, and carries its coverage.
+  const auto expect_letter = [&](const std::size_t letter, const float weight, const char *why) {
+    for (UINT y = letter_top; y < letter_top + letter_height; ++y) {
+      for (UINT x = letter_left[letter]; x < letter_left[letter] + letter_width; ++x) {
+        ASSERT_NEAR(text.weights[y * width + x], weight, 1.0f / 255.0f) << why << ' ' << x << ',' << y;
+        ASSERT_EQ(text.field[y * width + x], weight > 0.0f ? plane : scene) << why << ' ' << x << ',' << y;
+      }
+    }
+  };
+  const letter_t there {solid, white}, hidden {solid, grey}, none {0u, grey};
+  // The verdict's sums as numbers: how much of what the text would do the picture holds, and
+  // what it would do.
+  const auto fit = [&] {
+    return models::host_sbs_shared_ui_warp::text_game_fit(text.verdict[0], text.verdict[1], text.verdict[2]);
+  };
+
+  // Plain text, no outline: shown, it is pinned. Each of its 256 texels moves three colours by
+  // 0.75.
+  render({{there, there}}, grey);
+  ASSERT_EQ(text.field.size(), width * height);
+  EXPECT_EQ((std::array {text.verdict[0], text.verdict[3]}), (std::array {256u, 256u}));
+  EXPECT_NEAR(fit().would, 432.0, 2.0);
+  EXPECT_NEAR(fit().there, 432.0, 2.0);
+  expect_letter(0u, 1.0f, "plain text on screen");
+  expect_letter(1u, 1.0f, "plain text on screen");
+
+  // Each stretch answers for itself: a letter the game has not shown yet waits, without holding
+  // back the one that is there, and without being pinned on its account.
+  render({{there, hidden}}, grey);
+  EXPECT_EQ(text.verdict[0], 256u);
+  EXPECT_NEAR(fit().there, 216.0, 2.0);
+  expect_letter(0u, 1.0f, "the letter that is there");
+  expect_letter(1u, 0.0f, "the letter still to come");
+
+  // Hidden, over a scene of its own colour: the text would change nothing, so there is nothing
+  // to judge and nothing is pinned.
+  render({{{solid, white}, {solid, white}}}, white);
+  EXPECT_NEAR(fit().would, 0.0, 0.5);
+  EXPECT_FALSE(fit().enough());
+  expect_letter(0u, 0.0f, "white text hidden over a white scene");
+
+  // The picture is one texel off, to the right and down: the interior of each letter is still
+  // inside it.
+  render({{there, there}}, grey, 1, 1);
+  expect_letter(0u, 1.0f, "a picture one texel off");
+  expect_letter(1u, 1.0f, "a picture one texel off");
+
+  // A letter fading in, in the helper's picture and on screen alike: it is all there for what
+  // the helper drew, and is pinned by its coverage.
+  render({{{faded, mostly}, none}}, grey);
+  EXPECT_GE(text.verdict[0], 16u);
+  EXPECT_NEAR(fit().there, fit().would, 1.0);
+  expect_letter(0u, 0.6f, "a letter fading in");
+
+  // The same letter a few frames earlier, at a fifth: it is judged and pinned already, and
+  // does not wait until it is half there. Only its interior is judged while it is not solid.
+  render({{{faint, faintly}, none}}, grey);
+  EXPECT_EQ((std::array {text.verdict[0], text.verdict[3]}), (std::array {84u, 128u}));
+  EXPECT_TRUE(fit().enough());
+  EXPECT_NEAR(fit().there, fit().would, 0.5);
+  expect_letter(0u, 0.2f, "a letter that has only begun to fade in");
+  // And the helper's faint letter over a picture that does not have it yet is left alone.
+  render({{{faint, grey}, none}}, grey);
+  expect_letter(0u, 0.0f, "a faint letter the screen does not show");
+
+  // Drawn solid by the helper while the screen is still bringing it in: under a quarter it
+  // waits, over a quarter it is pinned.
+  render({{{solid, faintly}, none}}, grey);
+  expect_letter(0u, 0.0f, "a letter the screen shows at a fifth");
+  render({{{solid, partly}, none}}, grey);
+  expect_letter(0u, 1.0f, "a letter the screen shows at three tenths");
+}
+
 TEST(HostSbsV2LiveWarpGpuTest, TextGamePinComparesAnHdrCaptureAtTheDesktopsSdrWhite) {
   constexpr UINT width = 128u, height = 64u, field_width = 24u, field_height = 10u;
   // An HDR capture of a desktop whose SDR white is 480 nits, 6.0 in scRGB: the game's mid-grey
-  // fill, display code value 0x90, arrives as 1.673, its black outline as 0, and the scene
-  // behind them is 0.5.
-  constexpr rgba16_bits_t fill_shown {0x3eb1u, 0x3eb1u, 0x3eb1u, 0x3c00u}, outline_shown {0u, 0u, 0u, 0x3c00u}, scene_shown {0x3800u, 0x3800u, 0x3800u, 0x3c00u};
+  // fill, display code value 0x90, arrives as 1.673, and its black outline and the black scene
+  // behind them as 0. Only the fill can be judged against that scene.
+  constexpr rgba16_bits_t fill_shown {0x3eb1u, 0x3eb1u, 0x3eb1u, 0x3c00u}, outline_shown {0u, 0u, 0u, 0x3c00u}, scene_shown {0u, 0u, 0u, 0x3c00u};
   const auto state = make_live_state(true, true);
   const std::vector<float> base(field_width * field_height, -1.25f / width);
   text_game_pin_inputs_t text;
@@ -4995,15 +5159,23 @@ TEST(HostSbsV2LiveWarpGpuTest, TextGamePinComparesAnHdrCaptureAtTheDesktopsSdrWh
     EXPECT_TRUE(fixture.render(DXGI_FORMAT_R16G16B16A16_FLOAT, sizeof(rgba16_bits_t), width, height, source.data(), base, base,
       state, {}, output, error, field_width, field_height, {}, nullptr, nullptr, true, &operands)) << error;
   };
+  const auto fit = [&] {
+    return models::host_sbs_shared_ui_warp::text_game_fit(text.verdict[0], text.verdict[1], text.verdict[2]);
+  };
   render();
   ASSERT_EQ(text.rows.size(), height + 1u);
-  EXPECT_EQ((std::array {text.verdict[0], text.verdict[1], text.verdict[2], text.verdict[3]}), (std::array {32u, 32u, 32u, 32u}));
+  // The fill moves each of three colours by its code value, 0.565, over 32 texels; the outline
+  // would change nothing of a black scene.
+  EXPECT_EQ((std::array {text.verdict[0], text.verdict[3]}), (std::array {64u, 64u}));
+  EXPECT_NEAR(fit().would, 30.6, 0.5);
+  EXPECT_NEAR(fit().there, 30.6, 0.5);
   EXPECT_EQ(text.rows.back(), 1u) << "the game's colours are found in the HDR capture";
-  // The same capture read at another white is another colour: the fill is not recognized.
-  text.constants.sdr_white = 2.0f;
+  // The same capture read at a white a hundred times as bright is a fill a sixteenth as strong
+  // as the game's: less than a quarter there, and not recognized.
+  text.constants.sdr_white = 600.0f;
   render();
-  EXPECT_EQ(text.verdict[0], 32u);
-  EXPECT_EQ(text.verdict[1], 0u);
+  EXPECT_EQ(text.verdict[0], 64u);
+  EXPECT_LT(fit().there, 0.25 * fit().would);
   EXPECT_EQ(text.rows.back(), 0u);
 }
 

@@ -7868,12 +7868,13 @@ capture path reports it about once a second, also for a still picture, which it 
 times a second for this, for the window in front and for the owner's consent; the card shows
 nothing once the report is three seconds old.
 
-**Text depth.** The text plane is chosen by the same policy as the add-on's UI
-(`tools/reshade/game3d_ui_adaptive.h`, [UI decision framework](#ui-decision-framework)): screen
-depth unless the scene under the glyphs is nearer, then one of its five levels, with its dwell and
-ramp rules. The host feeds it the scene field under the glyph texels on the policy's own 16-by-16
-grid of the game's picture, read back without waiting. As for the add-on's UI, the outer eighth
-of the picture is not placement evidence, and the plane moves only while frames are converted.
+**Text depth.** The text plane follows the rule of the Host 3D subtitle plane, which the two
+share in one file ([Text-game pin](host-sbs.md#text-game-pin)): the first plane, in whole source
+pixels in front of the screen and no further than 4% of the width of the game's picture, that
+leaves no more than a fifth of the text behind the scene under it. Text that appears takes that
+plane at once; while it stays, the plane follows the scene smoothly both ways. The host places
+it from the scene under the text's own texels, read back without waiting, and the plane moves
+only while frames are converted.
 
 **Limits.** The helper sees text only where the game hands it to Direct2D or GDI to draw, or
 loads it into a texture and draws it with Direct3D 11. It follows GDI text only through GDI's
