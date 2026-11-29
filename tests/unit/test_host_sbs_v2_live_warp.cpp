@@ -5539,7 +5539,8 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinDirectGlyphPreparationKeepsTheStockPro
   ASSERT_TRUE(programs.load(device.Get(), root, error)) << error;
   const auto stock = programs.program();
   EXPECT_FALSE(programs.direct_glyph_completed_ready());
-  EXPECT_FALSE(programs.load_direct_glyph_completed(device.Get(), root / "direct_glyph_source", error));
+  // A folder that exists and does not hold the programs.
+  EXPECT_FALSE(programs.load_direct_glyph_completed(device.Get(), root / "include", error));
   ASSERT_TRUE(programs.load_direct_glyph_completed(device.Get(), root, error)) << error;
   ASSERT_TRUE(programs.direct_glyph_completed_ready());
   const auto model = programs.direct_glyph_completed_program();
