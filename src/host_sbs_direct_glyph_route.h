@@ -39,8 +39,6 @@ namespace models::host_sbs_direct_glyph_route {
     bool input_domain_reset = false;
     bool carry_unchanged_lines = false;  // Unchanged lines are carried over without a score.
     ID3D11ShaderResourceView *display_snapshot_band = nullptr;
-    // The seal the contour stage's copy of that band wrote for this observation.
-    ID3D11ShaderResourceView *band_proof = nullptr;
     ID3D11Buffer *contour_constants = nullptr;  // The actual C24 constants.
     ID3D11ShaderResourceView *contour_identity = nullptr;  // SCT
     ID3D11ShaderResourceView *root = nullptr;

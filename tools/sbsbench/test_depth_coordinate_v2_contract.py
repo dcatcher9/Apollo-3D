@@ -200,8 +200,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # Compact live limiters preserve exact Base on horizontally padded observations.
             # The compact Map writes only the admitted candidate columns on the same live route.
             # The horizontal limiter writes each texel once using exact Q30 checkpoints.
-            # The live subtitle prepass publishes the verdict, covers and identity without a palette.
-            135: "381957952103f2cb3950b34589b7b3c2e52b89aa4d2f43bdcfe5c3b3642e87dd",
+            # The live subtitle line has no contour prepass: its band copy publishes the identity.
+            135: "9d72f70c86e601ed0cba87fe5a88c255784534ed1c79b37d7b3c28408ff4ae33",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -209,14 +209,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0xF28A6FED)
+        self.assertEqual(generator.contract_tag(contract), 0xC932B35D)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "f28a6feda3f9c41bbe569855cde23e4d8a62f16e233155e896c005a088a243ab",
+            "c932b35dde631550e24e078a4af292252a2960c4f0a76663d3ec7495c7bda2bc",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "56ff775c650b10560751c24d8fecb7b46a2ec2f349bff0a62eb3bbe8e44e2801",
+            "c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(

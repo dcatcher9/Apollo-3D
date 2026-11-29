@@ -81,8 +81,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 135/tag `0xF28A6FED`, canonical SHA-256
-`381957952103f2cb3950b34589b7b3c2e52b89aa4d2f43bdcfe5c3b3642e87dd`. It binds the
+schema 135/tag `0xC932B35D`, canonical SHA-256
+`9d72f70c86e601ed0cba87fe5a88c255784534ed1c79b37d7b3c28408ff4ae33`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 31 | `56ff775c650b10560751c24d8fecb7b46a2ec2f349bff0a62eb3bbe8e44e2801` |
-| `parallax_v2_live_renderer` | 2 | `94b7dc5526f342fd8077c023cb8c2e5091d1d1bb9ab661b1ef84137e42f0a2d6` |
+| `parallax_v2_producer` | 30 | `c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7` |
+| `parallax_v2_live_renderer` | 2 | `7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -411,23 +411,24 @@ The plan shader takes its bindings and source joins from
 `include/host_sbs_direct_glyph_plan.hlsl`. The estimator result fields are
 `subtitle_selected_matte` and `subtitle_selected_matte_receipt`.
 
-Between the text boxes and the score, the live subtitle line is three passes, and the
+Between the text boxes and the score, the live subtitle line is two passes, and the
 observation's identity is joined at its entry and at its publication only:
 
-1. `observation_main` of the contour shader publishes the observation's verdict, its covers and
-   the SCT5 identity in one group. It learns no palette. A host that asks for the legacy matte or
-   the conditioning diagnostics runs `shared_palette_main` and a history pass in its place, since
-   only those passes read a palette.
-2. `snapshot_main` copies the band and the detector's probabilities for the completed tuple. The
-   copy is also the band's one inspection: it seals the copy with its frame and analysis
-   generation in an eight-word record, and a texel that is not display colour (alpha other than
-   one, a value that is not finite, or outside zero to one) stamps the record with that frame.
-3. `plan_direct_main` joins the actual transaction with C24, SCT5, OCR8 and that seal, and says
-   what the observation is: one with captions (their rectangles), one without, one whose earlier
-   publication is held (Root0), or one it cannot use. For captions the seal must be this frame's
-   and the stamp must not; an observation without a caption reads no band and asks for no seal.
+1. `snapshot_main` of the contour shader copies the band and the detector's probabilities for
+   the completed tuple, and its first group publishes the observation's SCT5 identity from the
+   detector's record. The next picture's preprocess overwrites the working band while this
+   picture may still be drawn, and the draw protects a pixel only where the copy's texel is
+   display colour and the picture still shows it; nothing else inspects the band. The live line
+   has no contour prepass and learns no palette. A host that asks for the legacy matte or the
+   conditioning diagnostics runs `shared_palette_main` and a history pass before the copy, which
+   then obeys that prepass's verdict and leaves the identity to the history pass.
+2. `plan_direct_main` joins the actual transaction with C24, SCT5 and OCR8, and says what the
+   observation is: one with captions (their rectangles on the band), one without, one whose
+   earlier publication is held (Root0), or one it cannot use. It runs for every completion,
+   which is why it is not part of the text-box pass: that pass does not run for a held root or
+   for an observation without the detector.
 
-None of the three reads anything made from the depth: not the depth state, the depth health,
+Neither reads anything made from the depth: not the depth state, the depth health,
 SCP4 or UIP4. The depth decides in one place: `gate_direct_main` runs in `publish_direct`, before
 the publish pass, and requires this observation's SCP4 and UIP4 for the plan's lines (for an
 observation without a caption, the empty forms of both). A plan that fails it becomes an

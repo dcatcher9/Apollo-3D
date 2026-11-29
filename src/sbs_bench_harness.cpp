@@ -3304,36 +3304,6 @@ namespace sbs_bench {
             return nlohmann::json {{"file", file.generic_string()}, {"sha256", sha256_file_hex(fs::path(o.out) / file)},
               {"word_count", bytes / 4u}, {"byte_count", bytes}, {"format", "uint32-little-endian"}};
           };
-          nlohmann::json band_proof_binding;
-          // A ready Direct draw must have read the band this observation's copy sealed. An
-          // observation without a caption reads no band, and the record can hold an older seal.
-          if (active) {
-            namespace publication = models::host_sbs_direct_glyph_publication;
-            constexpr subtitle_qualification::producer_stage_spec_t proof_spec {
-              0u, "band_proof", "direct-glyph-current-band-proof", publication::band_proof_word_count, false
-            };
-            const auto proof_path = evidence_directory / "band-proof.u32";
-            ComPtr<ID3D11Buffer> proof_buffer;
-            std::array<std::uint32_t, publication::band_proof_word_count> proof {};
-            if (!subtitle_qualification::producer_stage_buffer(dev.Get(), stages->band_proof.Get(), proof_spec, proof_buffer) ||
-                !dump_buffer(proof_buffer.Get(), sizeof(proof), proof_path) ||
-                !read_exact_file(fs::path(o.out) / proof_path, proof.data(), sizeof(proof))) {
-              BOOST_LOG(error) << "sbs-bench: active Direct glyph band proof evidence unavailable";
-              return 6;
-            }
-            // Tag "BND1", valid, no stamp of this frame, and the frame and analysis generation
-            // of the selected draw's receipt.
-            if (proof[0u] != 0x31444e42u || proof[1u] != 1u ||
-                (proof[2u] == selected[16u] && proof[3u] == selected[17u]) ||
-                !std::equal(selected.begin() + 16u, selected.begin() + 20u, proof.begin() + 4u)) {
-              BOOST_LOG(error) << "sbs-bench: Direct glyph band proof does not identify the selected draw";
-              return 6;
-            }
-            band_proof_binding = binding(proof_path, sizeof(proof));
-            if (band_proof_binding["sha256"].get_ref<const std::string &>().empty()) {
-              return 6;
-            }
-          }
           std::vector<std::array<UINT, 4u>> work_boxes;
           for (UINT slot = 0u; slot < work[1u]; ++slot) {
             const auto offset = 4u + 4u * slot;
@@ -3373,7 +3343,6 @@ namespace sbs_bench {
             {"contour_identity", evidence.contour}, {"condition_params", evidence.condition},
             {"branch", active ? "active" : "empty"}, {"execution", work}, {"work_boxes_ltrb", work_boxes},
             {"work_buffer", binding(work_path, sizeof(work))}, {"ocr", binding(ocr_path, 1024u)},
-            {"band_proof", band_proof_binding},
             {"selected_mask", {{"file", relative_mask.generic_string()}, {"sha256", mask_digest},
                 {"size", {frame_width, mask_height}}, {"source_rect", rect},
                 {"byte_count", static_cast<std::uint64_t>(frame_width) * mask_height * 4u}, {"format", "r32_uint_little_endian_0_or_1"}}},

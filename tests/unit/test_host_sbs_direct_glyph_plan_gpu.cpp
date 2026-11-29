@@ -63,8 +63,8 @@ protected:
 };
 
 // The plan is the entry of the mask line: it joins the root, the constants, the contour
-// identity, the detector's record and the band's seal, and says what this observation is: one
-// with captions, one without, one whose earlier publication is held, or one it cannot use.
+// identity and the detector's record, and says what this observation is: one with captions,
+// one without, one whose earlier publication is held, or one it cannot use.
 TEST_F(HostSbsDirectGlyphPlanGpuTest, PlanTellsACaptionFromAnEmptyPictureAndFromWhatItCannotUse) {
   namespace model = models::host_sbs_direct_glyph_publication;
   namespace v2 = models::depth_coordinate_v2;
@@ -85,8 +85,6 @@ TEST_F(HostSbsDirectGlyphPlanGpuTest, PlanTellsACaptionFromAnEmptyPictureAndFrom
     std::array<UINT, v2::subtitle_ocr_record_word_count> detector {};
     std::array<UINT, v2::subtitle_condition_param_word_count> condition {};
     std::array<UINT, 40u> plane {};
-    std::array<UINT, model::band_proof_word_count> seal {};
-    bool with_seal = true;
     std::uint64_t frame = 0u, token = 0u;
   };
   // One completed observation with `lines` captions (0 or 1), every record its own.
@@ -148,8 +146,6 @@ TEST_F(HostSbsDirectGlyphPlanGpuTest, PlanTellsACaptionFromAnEmptyPictureAndFrom
     r.plane[10u] = width;
     r.plane[11u] = height;
     std::copy_n(r.constants.begin() + 4u, 8u, r.plane.begin() + 12u);
-    r.seal = {0x31444e42u, 1u, 0u, 0u};
-    std::copy_n(r.constants.begin() + 12u, 4u, r.seal.begin() + 4u);
     return r;
   };
 
@@ -165,14 +161,13 @@ TEST_F(HostSbsDirectGlyphPlanGpuTest, PlanTellsACaptionFromAnEmptyPictureAndFrom
     const auto detector = buffer(UINT(r.detector.size()), false, false, false, r.detector.data());
     const auto condition = buffer(UINT(r.condition.size()), false, false, false, r.condition.data());
     const auto plane = buffer(UINT(r.plane.size()), false, false, false, r.plane.data());
-    const auto seal = buffer(UINT(r.seal.size()), false, false, false, r.seal.data());
     const model::request_t input {
       .width = width, .height = band, .frame = r.frame,
       .observation_us = (std::uint64_t(r.constants[17u]) << 32u) | r.constants[16u],
       .analysis_generation = (std::uint64_t(r.constants[15u]) << 32u) | r.constants[14u], .token = r.token,
       .current_constants = constants_buffer.Get(), .ocr = detector.srv.Get(), .sct = identity.srv.Get(),
       .condition = condition.srv.Get(), .root = root.srv.Get(), .postprocess_mode = 2u, .expected_work = 1u,
-      .uip = plane.srv.Get(), .band_proof = r.with_seal ? seal.srv.Get() : nullptr
+      .uip = plane.srv.Get()
     };
     outcome_t outcome;
     auto *work = direct.plan_direct(context.Get(), input, error);
@@ -214,8 +209,8 @@ TEST_F(HostSbsDirectGlyphPlanGpuTest, PlanTellsACaptionFromAnEmptyPictureAndFrom
   EXPECT_EQ(caption.receipt[2u], 1u);
   EXPECT_EQ(caption.matte, no_protection);
 
-  // No caption: a current publication of no protection. The band is not read, so its seal is
-  // not asked for, and the classifier's history at the end of the record is not the boxes'.
+  // No caption: a current publication of no protection. The classifier's history at the end
+  // of the record is not the boxes'.
   auto records = author(0u);
   const auto none = expect_plan(records, empty, "no caption");
   EXPECT_EQ(std::vector<UINT>(none.work.begin(), none.work.begin() + 4u), (std::vector<UINT> {empty, 0u, 0u, 0u}));
@@ -228,9 +223,8 @@ TEST_F(HostSbsDirectGlyphPlanGpuTest, PlanTellsACaptionFromAnEmptyPictureAndFrom
   EXPECT_TRUE(std::equal(records.constants.begin(), records.constants.end(), none.receipt.begin() + 4u));
   EXPECT_TRUE(std::equal(records.identity.begin(), records.identity.end(), none.receipt.begin() + 28u));
   EXPECT_EQ(none.matte, no_protection);
-  records.with_seal = false;
   records.detector[v2::subtitle_ocr_record_word_count - 1u] = 7u;
-  expect_plan(records, empty, "no caption, no seal, classifier history");
+  expect_plan(records, empty, "no caption, classifier history");
 
   // A held root publishes nothing new: the earlier receipt stays.
   records = author(0u, 0x100000008ull);
@@ -246,32 +240,6 @@ TEST_F(HostSbsDirectGlyphPlanGpuTest, PlanTellsACaptionFromAnEmptyPictureAndFrom
   records = author(0u, 0x10000000aull);
   records.plane[3u] = 1u;
   EXPECT_EQ(expect_plan(records, empty, "no caption, plane that claims a line").receipt[2u], 1u);
-
-  // The band's seal: this observation's own copy, with no texel that is not display colour.
-  for (UINT fault = 0u; fault < 9u; ++fault) {
-    SCOPED_TRACE(fault);
-    records = author(1u);
-    UINT expected = unavailable;
-    switch (fault) {
-      case 0u: records.with_seal = false; break;
-      case 1u: records.seal[0u] ^= 1u; break;
-      case 2u: records.seal[1u] = 0u; break;
-      case 3u: case 4u: case 5u: case 6u: records.seal[fault + 1u] ^= 1u; break;
-      case 7u:  // A texel of this frame that is not display colour.
-        records.seal[2u] = records.constants[12u];
-        records.seal[3u] = records.constants[13u];
-        break;
-      case 8u:  // The stamp an earlier frame left changes nothing.
-        records.seal[2u] = records.constants[12u] - 1u;
-        records.seal[3u] = records.constants[13u];
-        expected = active;
-        break;
-    }
-    const auto outcome = expect_plan(records, expected, "seal");
-    if (expected == unavailable) {
-      EXPECT_EQ(outcome.work[2u], 2u);
-    }
-  }
 
   // An observation without a caption is one the detector ran for and left no box in.
   for (UINT fault = 0u; fault < 7u; ++fault) {

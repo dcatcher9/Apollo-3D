@@ -1,8 +1,8 @@
 #ifndef HOST_SBS_DIRECT_GLYPH_PLAN_HLSL
 #define HOST_SBS_DIRECT_GLYPH_PLAN_HLSL
 // Bindings and source-authority joins of the Direct Glyph plan and publish passes.
-// The plan joins the actual root, C24/SCT, OCR8 and the band's seal; the gate before the
-// publication joins the condition parameters and the subtitle plane.
+// The plan joins the actual root, C24/SCT and OCR8; the gate before the publication joins the
+// condition parameters and the subtitle plane.
 cbuffer ModelRequest : register(b0) {
     uint4 Shape; // native band width/height, cutoff, reserved
     uint4 Owner; // frame lo/hi, analysis generation lo/hi
@@ -82,10 +82,6 @@ bool DepthCurrent(uint count) {
 }
 
 ByteAddressBuffer ActualRoot : register(t16);
-// The band snapshot's seal, which the contour stage's copy of the band writes: tag, valid,
-// the frame whose band held a texel that is not display colour, and the copy's own frame and
-// analysis generation.
-StructuredBuffer<uint> BandProof : register(t17);
 RWByteAddressBuffer PublishArgs : register(u7);
 
 uint4 SCTWord(uint i) { return uint4(SCT[i],SCT[i+1u],SCT[i+2u],SCT[i+3u]); }
@@ -120,15 +116,6 @@ bool EarlyRootCurrent(uint mode, uint expectedWork) {
 }
 
 uint4 FieldGrid() { return uint4((Field.xy+15u)/16u,1u,0u); }
-
-// The band the lines are read from is this observation's copy, and every one of its texels is
-// display colour.
-bool BandCurrent() {
-    uint words, stride; BandProof.GetDimensions(words,stride);
-    return words==8u&&stride==4u&&BandProof[0]==0x31444e42u&&BandProof[1]==1u&&
-           all(uint4(BandProof[4],BandProof[5],BandProof[6],BandProof[7])==Model)&&
-           any(uint2(BandProof[2],BandProof[3])!=Model.xy);
-}
 
 // An authenticated observation without a caption: the detector ran, named no line and left no
 // box, and the root scheduled the field grid for it. Called after EarlyContextCurrent,

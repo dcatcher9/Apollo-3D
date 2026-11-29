@@ -551,11 +551,6 @@
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "host_sbs_subtitle_contour_cs.hlsl",
-        "source_entrypoint": "observation_main",
-        "source_target": "cs_5_0"
-      },
-      {
         "source_file": "depth_coordinate_v2_vertical_limit_cs.hlsl",
         "source_entrypoint": "subtitle_main",
         "source_target": "cs_5_0"
@@ -566,7 +561,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "56ff775c650b10560751c24d8fecb7b46a2ec2f349bff0a62eb3bbe8e44e2801"
+    "source_closure_sha256": "c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,

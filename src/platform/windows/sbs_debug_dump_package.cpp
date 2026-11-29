@@ -315,11 +315,6 @@ namespace platf::sbs_debug {
             {"target", "cs_5_0"},
           },
           {
-            {"source_file", "host_sbs_subtitle_contour_cs.hlsl"},
-            {"entrypoint", "observation_main"},
-            {"target", "cs_5_0"},
-          },
-          {
             {"source_file", "depth_coordinate_v2_vertical_limit_cs.hlsl"},
             {"entrypoint", "subtitle_main"},
             {"target", "cs_5_0"},

@@ -118,16 +118,12 @@ record. Per-frame evidence lives under `direct-glyph/frame_<id>/`:
 | `alpha8.u32` | The published alpha8 plane |
 | `work.u32` | The Direct Glyph Work header and line boxes |
 | `ocr.u32` | The completed OCR8 record |
-| `band-proof.u32` | The seal of the caption band an active model observation read |
 | `native-lines.u32` | Eight 16-word native line records |
 
 This file-fed full-source check establishes renderer wiring and provenance. It does
 not establish live capture eligibility, window-region behavior, visual quality or live timing.
 No maintained script scores these masks against authored truth.
 Ordinary metric PNGs, schemas and scores remain separate.
-
-Each active model observation binds the selected draw's `band-proof.u32` file. An empty
-observation has a null `band_proof` binding.
 
 Every frame is `active` or `empty`, and `execution[3]` is `1` for an active draw. Each used line
 record repeats its work box and stays inside the native band.

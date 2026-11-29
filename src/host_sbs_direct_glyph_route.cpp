@@ -29,7 +29,6 @@ namespace models::host_sbs_direct_glyph_route {
       model.condition = frame.condition_params;
       model.root = frame.root;
       model.uip = frame.locator_state;
-      model.band_proof = frame.band_proof;
       // Actual pending function result and work, never guessed from the root.
       model.postprocess_mode = frame.postprocess_mode;
       model.expected_work = frame.expected_work;

@@ -40,15 +40,12 @@ void plan_direct_main() {
         return;
     }
     if (count == 0u) {
-        // No caption: nothing is read from the band, so its seal is not asked for.
         if (EmptyCurrent(expected)) WorkStore.Store(0u, DirectEmpty);
         else WorkStore.Store(8u, 2u);
         return;
     }
-    if (!BandCurrent()) {
-        WorkStore.Store(8u, 2u);
-        return;
-    }
+    // The band the lines are cut from is not inspected here: the draw protects a pixel only
+    // where the band's texel is display colour and the picture still shows it.
     [loop] for (uint slot = 0u; slot < count; ++slot) {
         uint4 core = Rect(16u + 8u * slot);
         uint4 cover = Rect(144u + 8u * slot);

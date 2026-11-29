@@ -47,7 +47,6 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec host_sbs_subtitle_contour_horizontal {"host_sbs_subtitle_contour_distance_cs.hlsl", "horizontal_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_subtitle_contour_vertical {"host_sbs_subtitle_contour_distance_cs.hlsl", "vertical_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_subtitle_contour_snapshot {"host_sbs_subtitle_contour_cs.hlsl", "snapshot_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_observation {"host_sbs_subtitle_contour_cs.hlsl", "observation_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_subtitle_gaussian_vertical_limit {"depth_coordinate_v2_vertical_limit_cs.hlsl", "subtitle_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_subtitle_gaussian_horizontal_limit {"depth_coordinate_v2_limit_cs.hlsl", "subtitle_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_fused_preprocess {"rgb_to_nchw_near_identical_cs.hlsl", "fused_domain_main", "cs_5_0"};
@@ -132,12 +131,11 @@ namespace models::host_sbs_shader_cache {
     host_sbs_subtitle_contour_horizontal,
     host_sbs_subtitle_contour_vertical,
     host_sbs_subtitle_contour_snapshot,
-    host_sbs_subtitle_contour_observation,
     host_sbs_subtitle_gaussian_vertical_limit,
     host_sbs_subtitle_gaussian_horizontal_limit,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "56ff775c650b10560751c24d8fecb7b46a2ec2f349bff0a62eb3bbe8e44e2801";
+    "c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7";
 
   inline constexpr std::array parallax_v2_replay_resolve_specs {
     depth_coordinate_v2_quantiles,
@@ -163,7 +161,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "94b7dc5526f342fd8077c023cb8c2e5091d1d1bb9ab661b1ef84137e42f0a2d6";
+    "7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,

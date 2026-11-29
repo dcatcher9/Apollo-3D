@@ -22,9 +22,6 @@ namespace models::host_sbs_direct_glyph_publication {
   inline constexpr UINT direct_work_word_count = 36u;
   // The header and eight band-clipped OCR covers the native palette decoder treats as its caps.
   inline constexpr UINT direct_detector_caps_bytes = 144u;
-  // The seal the contour stage's band copy writes: tag, valid, the frame whose band held a
-  // texel that is not display colour, then the copy's own frame and analysis generation.
-  inline constexpr UINT band_proof_word_count = 8u;
 
   // All views must belong to the same ordered observation as the actual C24 and Root.
   struct request_t {
@@ -34,7 +31,6 @@ namespace models::host_sbs_direct_glyph_publication {
     ID3D11ShaderResourceView *ocr = nullptr, *sct = nullptr, *condition = nullptr, *root = nullptr;
     UINT postprocess_mode = 0u, expected_work = 0u;
     ID3D11ShaderResourceView *uip = nullptr; // Actual current UIP40.
-    ID3D11ShaderResourceView *band_proof = nullptr; // The seal of the band the lines are read from.
   };
 
   struct views_t {
@@ -271,12 +267,11 @@ namespace models::host_sbs_direct_glyph_publication {
       context->CSSetConstantBuffers(0u, 2u, constants);
 
       srvs_t inputs {};
-      // The plan reads the detector's record, the contour identity, the root and the band's
-      // seal. The condition parameters and the plane state belong to the gate before publication.
+      // The plan reads the detector's record, the contour identity and the root. The condition
+      // parameters and the plane state belong to the gate before publication.
       inputs[12u] = matches_structured(r.ocr, 256u) ? r.ocr : nullptr;
       inputs[13u] = matches_structured(r.sct, 32u) ? r.sct : nullptr;
       inputs[16u] = r.root;
-      inputs[17u] = matches_structured(r.band_proof, band_proof_word_count) ? r.band_proof : nullptr;
       run_plan(context, 0u, inputs, {nullptr, nullptr, work_.uav.Get(), nullptr,
                                      nullptr, nullptr, evidence_.uav.Get(), publish_args_.uav.Get()});
       direct_pending_ = true;

@@ -464,8 +464,6 @@ TEST(HostSbsNearIdenticalPolicyTest, ProducerOutputsMatchCanonicalShaderOrder) {
                std::string_view {"subtitle_contour_vertical_cs"}},
     std::pair {std::string_view {"host_sbs_subtitle_contour_snapshot"},
                std::string_view {"subtitle_contour_snapshot_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_observation"},
-               std::string_view {"subtitle_contour_observation_cs"}},
     std::pair {std::string_view {"host_sbs_subtitle_gaussian_vertical_limit"},
                std::string_view {"subtitle_gaussian_vertical_limit_cs"}},
     std::pair {std::string_view {"host_sbs_subtitle_gaussian_horizontal_limit"},

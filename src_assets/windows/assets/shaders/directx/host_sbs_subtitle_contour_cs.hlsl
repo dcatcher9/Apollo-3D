@@ -30,8 +30,6 @@ RWTexture2D<uint> NativeSupportWrite : register(u0);
 RWTexture2D<uint> FieldPinWrite : register(u1);
 RWTexture2D<float4> HistoryFeaturesWrite : register(u2);
 RWStructuredBuffer<uint> HistoryIdentityWrite : register(u3);
-// snapshot_main alone binds this, in the slot the identity record has in the other passes.
-RWStructuredBuffer<uint> BandProofWrite : register(u3);
 RWTexture2D<float4> CompletedDisplayBandWrite : register(u4); // same RGBA16F as input
 RWStructuredBuffer<float> CompletedProbabilityWrite : register(u5);
 RWTexture2D<uint> DenseGlyphMatteWrite : register(u6); // native R32_UINT literal 0/1, never aliases t5
@@ -275,70 +273,6 @@ bool CurrentSnapshotEvidenceValid(out int reference_center) {
         }
     }
     return CurrentClassifierReferenceValid(reference_center);
-}
-
-// The copy is also the band's one inspection. Every texel passes through here, so this pass
-// seals the copy with the observation it belongs to, and a thread that meets a texel that is
-// not display colour stamps the record with that observation's frame. The mask plan of the same
-// observation accepts the band when the seal is its own and the stamp is not. Nothing clears
-// the record: a pass that did not run leaves the seal and the stamp of an earlier frame.
-static const uint BAND_PROOF_TAG = 0x31444e42u; // "BND1"
-static const uint BAND_PROOF_WORDS = 8u;
-
-[numthreads(16, 16, 1)]
-void snapshot_main(uint3 dispatch_id : SV_DispatchThreadID) {
-    uint2 observation = ReadCurrentObservation();
-    uint width, height, words, word_stride, proof_words, proof_stride;
-    CompletedDisplayBandWrite.GetDimensions(width, height);
-    CompletedProbabilityWrite.GetDimensions(words, word_stride);
-    BandProofWrite.GetDimensions(proof_words, proof_stride);
-    bool valid = observation.x != 0u && width == contour_source.x && height == contour_source.w &&
-        words == V2_OCR_OUTPUT_WIDTH * V2_OCR_OUTPUT_HEIGHT && word_stride == 4u;
-    bool sealed = proof_words == BAND_PROOF_WORDS && proof_stride == 4u;
-    bool not_colour = false;
-    uint2 stride = SourceDispatchStride();
-    [loop]
-    for (uint y = dispatch_id.y; y < height; y += stride.y) {
-        [loop]
-        for (uint x = dispatch_id.x; x < width; x += stride.x) {
-            float4 value = 0.0f;
-            if (valid) {
-                value = CurrentDisplayBand.Load(int3(x, y, 0));
-                bool colour = value.a == 1.0f && all(isfinite(value)) &&
-                    all(value.rgb >= 0.0f) && all(value.rgb <= 1.0f);
-                if (!colour) not_colour = true;
-            }
-            // Preprocess already owns alpha0/zero for invalid source pixels. Preserve that
-            // RGBA16F policy verbatim instead of silently replacing diagnostic input evidence.
-            CompletedDisplayBandWrite[uint2(x, y)] = value;
-        }
-    }
-    uint flat_thread = dispatch_id.y * stride.x + dispatch_id.x;
-    uint flat_stride = stride.x * stride.y;
-    [loop]
-    for (uint word = flat_thread; word < words; word += flat_stride) {
-        float value = 0.0f;
-        if (valid) {
-            // No float arithmetic: NaN/Inf are model-fault evidence, not probability zero.
-            value = asfloat(asuint(ProbabilityMap[word]));
-        }
-        CompletedProbabilityWrite[word] = value;
-    }
-    if (sealed) {
-        if (not_colour) {
-            // Every such thread writes the same two words.
-            BandProofWrite[2u] = contour_frame.x;
-            BandProofWrite[3u] = contour_frame.y;
-        }
-        if (all(dispatch_id == 0u)) {
-            BandProofWrite[0u] = BAND_PROOF_TAG;
-            BandProofWrite[1u] = valid ? 1u : 0u;
-            BandProofWrite[4u] = contour_frame.x;
-            BandProofWrite[5u] = contour_frame.y;
-            BandProofWrite[6u] = contour_frame.z;
-            BandProofWrite[7u] = contour_frame.w;
-        }
-    }
 }
 
 // The lines this observation's detector gives. The subtitle line reads the picture and the
@@ -762,6 +696,7 @@ bool PublishCurrentObservation() {
 }
 
 // The prepass of the passes that read a palette: the temporal, dense and projection passes.
+// The live line runs none of them and has no prepass; snapshot_main publishes its identity.
 [numthreads(16, 16, 1)]
 void shared_palette_main(uint group_index : SV_GroupIndex) {
     uint records, record_stride;
@@ -1205,28 +1140,65 @@ void history_identity_main(uint3 group_id : SV_GroupID, uint group_index : SV_Gr
         HistoryIdentityWrite[word] = words == HISTORY_WORDS && word_stride == 4u ? HistoryWord(word, valid, observation.y != 0u) : 0u;
 }
 
-// The live subtitle line's prepass, in one group: this observation's verdict and covers, and its
-// SCT5 identity. No palette is learned here, since nothing on the live line reads one; a host
-// that runs the temporal, dense or projection pass dispatches shared_palette_main and one of
-// the history passes in place of this.
+// Keeps this observation's band and detector probabilities for the completed tuple: the next
+// picture's preprocess overwrites the working ones while this picture may still be drawn, and
+// the draw protects a pixel only where the picture still shows what this copy holds.
+//
+// Behind the palette prepass the copy obeys that prepass's verdict, and a history pass publishes
+// the identity. The live line runs neither: this pass is dispatched for a fresh observation and
+// for nothing else, so it copies what that observation holds, and its first group publishes the
+// observation's SCT5 identity from the detector's record.
 [numthreads(16, 16, 1)]
-void observation_main(uint group_index : SV_GroupIndex) {
-    uint records, record_stride, words, word_stride;
-    CurrentObservationWrite.GetDimensions(records, record_stride);
-    HistoryIdentityWrite.GetDimensions(words, word_stride);
-    if (group_index == 0u) {
-        SnapshotGate = 0u;
-        CurrentCount = 0u;
-        if (records == OBSERVATION_RECORD_COUNT && record_stride == 16u) {
-            SnapshotGate = PublishCurrentObservation() ? 1u : 0u;
-            [loop]
-            for (uint slot = 0u; slot < CurrentCount; ++slot)
-                CurrentObservationWrite[slot * PALETTE_RECORDS_PER_COVER] = 0u;
-        }
+void snapshot_main(uint3 group_id : SV_GroupID, uint3 dispatch_id : SV_DispatchThreadID,
+                   uint group_index : SV_GroupIndex) {
+    uint width, height, words, word_stride, identity_words, identity_stride, records, record_stride;
+    CompletedDisplayBandWrite.GetDimensions(width, height);
+    CompletedProbabilityWrite.GetDimensions(words, word_stride);
+    HistoryIdentityWrite.GetDimensions(identity_words, identity_stride);
+    CurrentObservationRead.GetDimensions(records, record_stride);
+    bool prepass = records != 0u;
+    bool identity = !prepass && identity_words == HISTORY_WORDS && identity_stride == 4u &&
+        all(group_id == 0u);
+    if (identity && group_index == 0u) {
+        int reference_center;
+        bool evidence = CurrentSnapshotEvidenceValid(reference_center);
+        uint count;
+        SnapshotGate = evidence ? 1u : 0u;
+        CurrentCount = CurrentAuthorityValid(evidence, count) ? count : 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    bool identity = words == HISTORY_WORDS && word_stride == 4u;
+    if (identity) {
+        [loop]
+        for (uint identity_word = group_index; identity_word < identity_words; identity_word += 16u * 16u)
+            HistoryIdentityWrite[identity_word] =
+                HistoryWord(identity_word, SnapshotGate != 0u, CurrentCount != 0u);
+    }
+    bool valid = (!prepass || ReadCurrentObservation().x != 0u) &&
+        width == contour_source.x && height == contour_source.w &&
+        words == V2_OCR_OUTPUT_WIDTH * V2_OCR_OUTPUT_HEIGHT && word_stride == 4u;
+    uint2 stride = SourceDispatchStride();
     [loop]
-    for (uint word = group_index; word < words; word += 16u * 16u)
-        HistoryIdentityWrite[word] = identity ? HistoryWord(word, SnapshotGate != 0u, CurrentCount != 0u) : 0u;
+    for (uint y = dispatch_id.y; y < height; y += stride.y) {
+        [loop]
+        for (uint x = dispatch_id.x; x < width; x += stride.x) {
+            float4 value = 0.0f;
+            if (valid) {
+                value = CurrentDisplayBand.Load(int3(x, y, 0));
+            }
+            // Preprocess already owns alpha0/zero for invalid source pixels. Preserve that
+            // RGBA16F policy verbatim instead of silently replacing diagnostic input evidence.
+            CompletedDisplayBandWrite[uint2(x, y)] = value;
+        }
+    }
+    uint flat_thread = dispatch_id.y * stride.x + dispatch_id.x;
+    uint flat_stride = stride.x * stride.y;
+    [loop]
+    for (uint word = flat_thread; word < words; word += flat_stride) {
+        float value = 0.0f;
+        if (valid) {
+            // No float arithmetic: NaN/Inf are model-fault evidence, not probability zero.
+            value = asfloat(asuint(ProbabilityMap[word]));
+        }
+        CompletedProbabilityWrite[word] = value;
+    }
 }

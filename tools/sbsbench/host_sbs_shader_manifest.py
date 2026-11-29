@@ -194,11 +194,6 @@ HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT = ShaderSpec(
     source_entrypoint="snapshot_main",
     source_target="cs_5_0",
 )
-HOST_SBS_SUBTITLE_CONTOUR_OBSERVATION = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_cs.hlsl",
-    source_entrypoint="observation_main",
-    source_target="cs_5_0",
-)
 HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT = ShaderSpec(
     source_file="depth_coordinate_v2_vertical_limit_cs.hlsl",
     source_entrypoint="subtitle_main",
@@ -465,7 +460,6 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "host_sbs_subtitle_contour_horizontal": HOST_SBS_SUBTITLE_CONTOUR_HORIZONTAL,
     "host_sbs_subtitle_contour_vertical": HOST_SBS_SUBTITLE_CONTOUR_VERTICAL,
     "host_sbs_subtitle_contour_snapshot": HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT,
-    "host_sbs_subtitle_contour_observation": HOST_SBS_SUBTITLE_CONTOUR_OBSERVATION,
     "host_sbs_subtitle_gaussian_vertical_limit": HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT,
     "host_sbs_subtitle_gaussian_horizontal_limit": HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT,
     "host_sbs_near_identical_fused_preprocess": HOST_SBS_NEAR_IDENTICAL_FUSED_PREPROCESS,
@@ -562,12 +556,11 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_SUBTITLE_CONTOUR_HORIZONTAL,
         HOST_SBS_SUBTITLE_CONTOUR_VERTICAL,
         HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT,
-        HOST_SBS_SUBTITLE_CONTOUR_OBSERVATION,
         HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT,
         HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT,
     ),
     root="",
-    pinned_source_closure_sha256="56ff775c650b10560751c24d8fecb7b46a2ec2f349bff0a62eb3bbe8e44e2801",
+    pinned_source_closure_sha256="c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(
@@ -631,7 +624,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_REPROJECTION_VERTEX,
     ),
     root="",
-    pinned_source_closure_sha256="94b7dc5526f342fd8077c023cb8c2e5091d1d1bb9ab661b1ef84137e42f0a2d6",
+    pinned_source_closure_sha256="7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(
