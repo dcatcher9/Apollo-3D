@@ -978,6 +978,7 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_project_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_history_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_history_identity_cs;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_observation_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_horizontal_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_vertical_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_snapshot_cs;
@@ -1031,6 +1032,8 @@ namespace models {
       subtitle_contour_support, subtitle_glyph_matte, subtitle_contour_source_snapshot;
     d3d_buffer_views_t subtitle_contour_identity, subtitle_contour_probability_snapshot;
     d3d_buffer_views_t subtitle_contour_observation;
+    // The seal the band's copy writes for the mask plan of the same observation.
+    d3d_buffer_views_t subtitle_contour_band_proof;
     struct subtitle_conditioning_diagnostics_t {
       d3d_texture_views_t field_mask, horizontal_distance, distance;
       d3d_texture_views_t weight, blend, vertical_conditioned, final;
@@ -3457,6 +3460,7 @@ namespace models {
         std::addressof(subtitle_contour_horizontal_cs),
         std::addressof(subtitle_contour_vertical_cs),
         std::addressof(subtitle_contour_snapshot_cs),
+        std::addressof(subtitle_contour_observation_cs),
         std::addressof(subtitle_gaussian_vertical_limit_cs),
         std::addressof(subtitle_gaussian_horizontal_limit_cs),
       };
@@ -3978,6 +3982,7 @@ namespace models {
       subtitle_contour_source_snapshot.reset();
       subtitle_contour_probability_snapshot.reset();
       subtitle_contour_observation.reset();
+      subtitle_contour_band_proof.reset();
       subtitle_conditioning_diagnostics.reset();
       completed_contour = {};
       completed_subtitle_conditioning_diagnostics = false;
@@ -4047,10 +4052,9 @@ namespace models {
         .input_domain_reset = input_domain_reset,
         .carry_unchanged_lines = subtitle_line_reuse,
         .display_snapshot_band = subtitle_contour_source_snapshot.srv.Get(),
-        .parent_raw_source = pending_root->submitted_source.Get(),
+        .band_proof = subtitle_contour_band_proof.srv.Get(),
         .contour_constants = subtitle_contour_cbuffer.Get(),
         .contour_identity = subtitle_contour_identity.srv.Get(),
-        .root_dispatch = near_identical_transaction.dispatch.Get(),
         .root = near_identical_transaction.srv.Get(),
         .ocr_box_record = ocr_box_record_srv.Get(),
         .condition_params = subtitle_condition_params_srv.Get(),
@@ -4060,7 +4064,7 @@ namespace models {
 
     void dispatch_subtitle_direct_glyph(const bool input_domain_reset) {
       if (const auto published = subtitle_direct_glyph.dispatch(
-            device.Get(), context.Get(), subtitle_direct_glyph_frame(input_domain_reset)
+            context.Get(), subtitle_direct_glyph_frame(input_domain_reset)
           )) {
         subtitle_selected_matte_commands = *published;
       }
@@ -4345,6 +4349,11 @@ namespace models {
                                      subtitle_contour_observation.buffer,
                                      subtitle_contour_observation.srv,
                                      subtitle_contour_observation.uav, 4u)) &&
+        (subtitle_contour_band_proof.ready() ||
+         create_shader_uint_buffer(host_sbs_direct_glyph_publication::band_proof_word_count,
+                                     subtitle_contour_band_proof.buffer,
+                                     subtitle_contour_band_proof.srv,
+                                     subtitle_contour_band_proof.uav)) &&
         ensure_subtitle_contour_placeholders();
       if (!resources_ok) {
         return false;
@@ -5026,7 +5035,8 @@ namespace models {
       const bool legacy_matte,
       d3d_perf_slot *perf_slot = nullptr
     ) {
-      if (!subtitle_contour_palette_cs || !subtitle_contour_observation.ready() ||
+      if (!subtitle_contour_palette_cs || !subtitle_contour_observation_cs ||
+          !subtitle_contour_observation.ready() || !subtitle_contour_band_proof.ready() ||
           !subtitle_contour_temporal_cs || !subtitle_contour_history_cs ||
           !subtitle_contour_history_identity_cs ||
           !subtitle_contour_snapshot_cs || !subtitle_contour_cbuffer || !subtitle_contour_identity.ready() ||
@@ -5072,13 +5082,16 @@ namespace models {
         subtitle_contour_cbuffer.Get(), depth_coordinate_v2_cbuffer.Get()
       };
       context->CSSetConstantBuffers(0u, 2u, contour_constant_buffers);
+      // The passes that read a palette, and the history the first of them keeps. The live line
+      // runs none of them: its prepass publishes the verdict, the covers and the identity alone.
+      const bool palette_readers = contour_history || legacy_matte || conditioning_diagnostics;
       // The picture band, the detector's result and record, and the contour stage's own history.
       // Neither the subtitle plane nor the depth is read here.
       ID3D11ShaderResourceView *srvs[13] {
         subtitle_contour_source.srv.Get(), ocr_output_srv.Get(),
         nullptr, nullptr,
         nullptr, nullptr, contour_history ? subtitle_contour_previous_features.srv.Get() : nullptr,
-        subtitle_contour_identity.srv.Get(), nullptr, ocr_box_record_srv.Get(),
+        palette_readers ? subtitle_contour_identity.srv.Get() : nullptr, nullptr, ocr_box_record_srv.Get(),
         nullptr, nullptr, nullptr
       };
       context->CSSetShaderResources(0u, 13u, srvs);
@@ -5087,10 +5100,16 @@ namespace models {
       ID3D11UnorderedAccessView *observation_output = subtitle_contour_observation.uav.Get();
       ID3D11UnorderedAccessView *null_uav = nullptr;
       context->CSSetUnorderedAccessViews(7u, 1u, &observation_output, nullptr);
-      context->CSSetShader(subtitle_contour_palette_cs.Get(), nullptr, 0u);
+      if (!palette_readers) {
+        ID3D11UnorderedAccessView *identity_output = subtitle_contour_identity.uav.Get();
+        context->CSSetUnorderedAccessViews(3u, 1u, &identity_output, nullptr);
+      }
+      context->CSSetShader(palette_readers ? subtitle_contour_palette_cs.Get() :
+                                             subtitle_contour_observation_cs.Get(), nullptr, 0u);
       context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
                                near_identical_gpu_observation_one_byte_offset);
       context->CSSetUnorderedAccessViews(7u, 1u, &null_uav, nullptr);
+      context->CSSetUnorderedAccessViews(3u, 1u, &null_uav, nullptr);
       ID3D11ShaderResourceView *observation_input = subtitle_contour_observation.srv.Get();
       context->CSSetShaderResources(12u, 1u, &observation_input);
       ID3D11UnorderedAccessView *output = nullptr;
@@ -5140,15 +5159,18 @@ namespace models {
       context->CSSetShaderResources(6u, 2u, null_history);
       srvs[11] = contour_history ? subtitle_contour_next_features.srv.Get() : nullptr;
       context->CSSetShaderResources(11u, 1u, &srvs[11u]);
-      ID3D11UnorderedAccessView *history_outputs[2] {
-        contour_history ? subtitle_contour_previous_features.uav.Get() : nullptr,
-        subtitle_contour_identity.uav.Get()
-      };
-      context->CSSetUnorderedAccessViews(2u, 2u, history_outputs, nullptr);
-      context->CSSetShader(copy_feature_history ? subtitle_contour_history_cs.Get() :
-                                                  subtitle_contour_history_identity_cs.Get(), nullptr, 0u);
-      context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                               near_identical_gpu_subtitle_condition_grid16_byte_offset);
+      if (palette_readers) {
+        // The live prepass has already published the identity.
+        ID3D11UnorderedAccessView *history_outputs[2] {
+          contour_history ? subtitle_contour_previous_features.uav.Get() : nullptr,
+          subtitle_contour_identity.uav.Get()
+        };
+        context->CSSetUnorderedAccessViews(2u, 2u, history_outputs, nullptr);
+        context->CSSetShader(copy_feature_history ? subtitle_contour_history_cs.Get() :
+                                                    subtitle_contour_history_identity_cs.Get(), nullptr, 0u);
+        context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
+                                 near_identical_gpu_subtitle_condition_grid16_byte_offset);
+      }
       ID3D11UnorderedAccessView *null_outputs[2] {};
       context->CSSetUnorderedAccessViews(2u, 2u, null_outputs, nullptr);
       ID3D11ShaderResourceView *null_next = nullptr;
@@ -5159,14 +5181,17 @@ namespace models {
       // Preserve the completed OCR source/probability before the next asynchronous admission
       // overwrites or CUDA-maps their working resources. Reuse's zero indirect groups hold the
       // snapshots byte-for-byte; no CPU verdict/readback or unconditional copy is introduced.
-      ID3D11UnorderedAccessView *snapshot_outputs[2] {
+      // The same pass inspects the band it copies and seals it for the mask plan.
+      ID3D11UnorderedAccessView *snapshot_outputs[3] {
+        subtitle_contour_band_proof.uav.Get(),
         subtitle_contour_source_snapshot.uav.Get(), subtitle_contour_probability_snapshot.uav.Get()
       };
-      context->CSSetUnorderedAccessViews(4u, 2u, snapshot_outputs, nullptr);
+      context->CSSetUnorderedAccessViews(3u, 3u, snapshot_outputs, nullptr);
       context->CSSetShader(subtitle_contour_snapshot_cs.Get(), nullptr, 0u);
       context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
                                near_identical_gpu_subtitle_condition_grid16_byte_offset);
-      context->CSSetUnorderedAccessViews(4u, 2u, null_outputs, nullptr);
+      ID3D11UnorderedAccessView *null_snapshot_outputs[3] {};
+      context->CSSetUnorderedAccessViews(3u, 3u, null_snapshot_outputs, nullptr);
       ID3D11ShaderResourceView *null_srvs[13] {};
       context->CSSetShaderResources(0u, 13u, null_srvs);
 
@@ -8241,6 +8266,7 @@ namespace models {
     result.selected_matte = draw->srv[subtitle_publication::matte];
     result.selected_receipt = draw->srv[subtitle_publication::receipt];
     result.ocr_record = pimpl->ocr_box_record_srv;
+    result.band_proof = pimpl->subtitle_contour_band_proof.srv;
     pimpl->subtitle_direct_glyph.fill_diagnostic_views(result);
     return result;
   }

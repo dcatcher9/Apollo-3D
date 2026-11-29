@@ -54,7 +54,6 @@
 #include "depth_coordinate_v2.h"
 #include "generated/sbs_adaptive_state_contract.h"
 #include "host_sbs_completed_subtitle_programs.h"
-#include "host_sbs_display_snapshot_rgb8_analysis_gpu.h"
 #include "host_sbs_gpu_trace.h"
 #include "host_sbs_observation_timeline.h"
 #include "host_sbs_shader_cache.h"
@@ -3305,36 +3304,33 @@ namespace sbs_bench {
             return nlohmann::json {{"file", file.generic_string()}, {"sha256", sha256_file_hex(fs::path(o.out) / file)},
               {"word_count", bytes / 4u}, {"byte_count", bytes}, {"format", "uint32-little-endian"}};
           };
-          nlohmann::json source_audit_binding;
-          // A ready Direct draw must have consumed the current snapshot audit. A fresh
-          // EMPTY parks that producer and can retain older bytes in its private buffer.
+          nlohmann::json band_proof_binding;
+          // A ready Direct draw must have read the band this observation's copy sealed. An
+          // observation without a caption reads no band, and the record can hold an older seal.
           if (active) {
-            namespace snapshot = models::display_snapshot_rgb8_analysis_gpu_v1;
-            constexpr subtitle_qualification::producer_stage_spec_t audit_spec {
-              0u, "source_audit", "direct-glyph-current-source-audit", snapshot::envelope_words, false
+            namespace publication = models::host_sbs_direct_glyph_publication;
+            constexpr subtitle_qualification::producer_stage_spec_t proof_spec {
+              0u, "band_proof", "direct-glyph-current-band-proof", publication::band_proof_word_count, false
             };
-            const auto audit_path = evidence_directory / "source-audit.u32";
-            ComPtr<ID3D11Buffer> audit_buffer;
-            std::array<std::uint32_t, snapshot::envelope_words> audit {};
-            if (!subtitle_qualification::producer_stage_buffer(dev.Get(), stages->source_audit.Get(), audit_spec, audit_buffer) ||
-                !dump_buffer(audit_buffer.Get(), sizeof(audit), audit_path) ||
-                !read_exact_file(fs::path(o.out) / audit_path, audit.data(), sizeof(audit))) {
-              BOOST_LOG(error) << "sbs-bench: active Direct glyph source audit evidence unavailable";
+            const auto proof_path = evidence_directory / "band-proof.u32";
+            ComPtr<ID3D11Buffer> proof_buffer;
+            std::array<std::uint32_t, publication::band_proof_word_count> proof {};
+            if (!subtitle_qualification::producer_stage_buffer(dev.Get(), stages->band_proof.Get(), proof_spec, proof_buffer) ||
+                !dump_buffer(proof_buffer.Get(), sizeof(proof), proof_path) ||
+                !read_exact_file(fs::path(o.out) / proof_path, proof.data(), sizeof(proof))) {
+              BOOST_LOG(error) << "sbs-bench: active Direct glyph band proof evidence unavailable";
               return 6;
             }
-            const auto audit_header = audit.begin() + snapshot::uip_words;
-            const std::array expected_frame_and_clock {selected[16u], selected[17u], selected[20u], selected[21u]};
-            if (audit_header[0u] != snapshot::direct_audit_tag || audit_header[1u] != snapshot::schema ||
-                audit_header[2u] != snapshot::recipe || audit_header[3u] != 1u ||
-                audit_header[10u] != selected[60u] || audit_header[11u] != selected[61u] ||
-                !std::equal(expected_frame_and_clock.begin(), expected_frame_and_clock.end(), audit_header + 4u) ||
-                audit_header[8u] != selected[18u] || audit_header[9u] != selected[19u] ||
-                !std::equal(selected.begin() + 4u, selected.begin() + 8u, audit_header + 12u)) {
-              BOOST_LOG(error) << "sbs-bench: Direct glyph source audit does not identify the selected draw";
+            // Tag "BND1", valid, no stamp of this frame, and the frame and analysis generation
+            // of the selected draw's receipt.
+            if (proof[0u] != 0x31444e42u || proof[1u] != 1u ||
+                (proof[2u] == selected[16u] && proof[3u] == selected[17u]) ||
+                !std::equal(selected.begin() + 16u, selected.begin() + 20u, proof.begin() + 4u)) {
+              BOOST_LOG(error) << "sbs-bench: Direct glyph band proof does not identify the selected draw";
               return 6;
             }
-            source_audit_binding = binding(audit_path, sizeof(audit));
-            if (source_audit_binding["sha256"].get_ref<const std::string &>().empty()) {
+            band_proof_binding = binding(proof_path, sizeof(proof));
+            if (band_proof_binding["sha256"].get_ref<const std::string &>().empty()) {
               return 6;
             }
           }
@@ -3377,7 +3373,7 @@ namespace sbs_bench {
             {"contour_identity", evidence.contour}, {"condition_params", evidence.condition},
             {"branch", active ? "active" : "empty"}, {"execution", work}, {"work_boxes_ltrb", work_boxes},
             {"work_buffer", binding(work_path, sizeof(work))}, {"ocr", binding(ocr_path, 1024u)},
-            {"source_audit", source_audit_binding},
+            {"band_proof", band_proof_binding},
             {"selected_mask", {{"file", relative_mask.generic_string()}, {"sha256", mask_digest},
                 {"size", {frame_width, mask_height}}, {"source_rect", rect},
                 {"byte_count", static_cast<std::uint64_t>(frame_width) * mask_height * 4u}, {"format", "r32_uint_little_endian_0_or_1"}}},
@@ -3822,8 +3818,7 @@ namespace sbs_bench {
               {"tiles_per_submission", models::host_sbs_direct_glyph_gpu::tile_capacity},
               {"shader_source_closures", {{"plan", shader::direct_glyph_plan_source_closure_sha256},
                    {"transport", shader::direct_glyph_palette_source_closure_sha256},
-                   {"prepare", shader::direct_glyph_prepare_source_closure_sha256},
-                   {"source_audit", shader::direct_glyph_source_audit_source_closure_sha256}}},
+                   {"prepare", shader::direct_glyph_prepare_source_closure_sha256}}},
               {"frames", qualified_direct_glyph_frames}
             })) {
           BOOST_LOG(error) << "sbs-bench: cannot publish complete direct glyph evidence";

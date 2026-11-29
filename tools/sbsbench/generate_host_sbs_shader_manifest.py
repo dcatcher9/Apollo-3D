@@ -56,8 +56,6 @@ EXPECTED_GROUP_NAMES = (
     "shared_ui_warp_completed",
     "shared_ui_warp_completed_diagnostic",
     "text_game_ui_warp",
-    "direct_glyph_empty_gate",
-    "direct_glyph_source_audit",
 )
 # Only these closures bind stored provenance: the model calibration (preprocess), the DVC
 # contract and its dumps (producer), and the evaluator's renderer contract and baselines. Their

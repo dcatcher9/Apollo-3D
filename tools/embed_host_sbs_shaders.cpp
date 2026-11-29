@@ -99,10 +99,6 @@ namespace {
       bytecodes
     );
     groups::authenticate_group(
-      "subtitle empty gate", shader_root, cache::direct_glyph_empty_gate_specs,
-      cache::direct_glyph_empty_gate_source_closure_sha256, bytecodes
-    );
-    groups::authenticate_group(
       "direct subtitle publication", shader_root, cache::direct_glyph_plan_specs,
       cache::direct_glyph_plan_source_closure_sha256, bytecodes
     );

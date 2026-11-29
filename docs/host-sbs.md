@@ -81,8 +81,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 135/tag `0xC932B35D`, canonical SHA-256
-`56e5b7f1af4ba9dc3e3b4126a31af95432f644590dc743dac32fd9c207b9e9f3`. It binds the
+schema 135/tag `0xF28A6FED`, canonical SHA-256
+`381957952103f2cb3950b34589b7b3c2e52b89aa4d2f43bdcfe5c3b3642e87dd`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 30 | `eeba16fd35b70f16a89664120c6b56cd3d3e07a6d78665a61292bf50d1919bf6` |
-| `parallax_v2_live_renderer` | 2 | `7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b` |
+| `parallax_v2_producer` | 31 | `56ff775c650b10560751c24d8fecb7b46a2ec2f349bff0a62eb3bbe8e44e2801` |
+| `parallax_v2_live_renderer` | 2 | `94b7dc5526f342fd8077c023cb8c2e5091d1d1bb9ab661b1ef84137e42f0a2d6` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -407,28 +407,33 @@ the model's context lease and the failure report. The estimator calls it from it
 through `dispatch_subtitle_direct_glyph` and `retire_subtitle_direct_glyph` and keeps the
 selected-matte command state. `src/host_sbs_direct_glyph_publication_gpu.h` plans the OCR work
 and publishes the matte, alpha8 and receipt. `src/host_sbs_direct_glyph_gpu.h` runs the model.
-The `direct_glyph_source_audit` closure group holds the source audit shaders under their own
-root, `shaders/directx/direct_glyph_source/`. The plan shader takes its bindings and source joins
-from `include/host_sbs_direct_glyph_plan.hlsl`, and the publisher uses
-`host_sbs_raw_matte_empty_gate_cs.hlsl` as its empty gate. That file keeps its historical name.
-The estimator result fields are
+The plan shader takes its bindings and source joins from
+`include/host_sbs_direct_glyph_plan.hlsl`. The estimator result fields are
 `subtitle_selected_matte` and `subtitle_selected_matte_receipt`.
 
-The subtitle line reads the picture and the detector's records and nothing made from the depth.
-The contour stage, the empty gate, the source audit and the plan join the actual transaction with
-C24, SCT5 and OCR8 only; none of them reads the depth state, the depth health, SCP4 or UIP4. The
-depth decides in one place: `gate_direct_main` runs in `publish_direct`, before the publish pass,
-and requires this observation's SCP4 and UIP4 for the plan's lines (for an empty plan, the empty
-forms of both). A plan that fails it becomes an unavailable one with no rectangle, so that
-picture's receipt is not current and it draws as ordinary Base stereo without glyph protection.
-The source envelope still carries the UIP4 words for evaluation and does not judge them.
+Between the text boxes and the score, the live subtitle line is three passes, and the
+observation's identity is joined at its entry and at its publication only:
 
-For a fresh authenticated OCR8 empty, the empty gate parks the producer and the publisher, after
-the gate above, emits a current zero matte and alpha. Root0 keeps the previous publication.
+1. `observation_main` of the contour shader publishes the observation's verdict, its covers and
+   the SCT5 identity in one group. It learns no palette. A host that asks for the legacy matte or
+   the conditioning diagnostics runs `shared_palette_main` and a history pass in its place, since
+   only those passes read a palette.
+2. `snapshot_main` copies the band and the detector's probabilities for the completed tuple. The
+   copy is also the band's one inspection: it seals the copy with its frame and analysis
+   generation in an eight-word record, and a texel that is not display colour (alpha other than
+   one, a value that is not finite, or outside zero to one) stamps the record with that frame.
+3. `plan_direct_main` joins the actual transaction with C24, SCT5, OCR8 and that seal, and says
+   what the observation is: one with captions (their rectangles), one without, one whose earlier
+   publication is held (Root0), or one it cannot use. For captions the seal must be this frame's
+   and the stamp must not; an observation without a caption reads no band and asks for no seal.
 
-Direct Glyph audits the entire current FP16 display-snapshot band before packing native RGB8
-tiles. The audit couples that snapshot with its same-observation source proof. Fresh
-authenticated EMPTY parks the audit and publishes zero protection.
+None of the three reads anything made from the depth: not the depth state, the depth health,
+SCP4 or UIP4. The depth decides in one place: `gate_direct_main` runs in `publish_direct`, before
+the publish pass, and requires this observation's SCP4 and UIP4 for the plan's lines (for an
+observation without a caption, the empty forms of both). A plan that fails it becomes an
+unavailable one with no rectangle, so that picture's receipt is not current and it draws as
+ordinary Base stereo without glyph protection. An observation without a caption that passes
+publishes a current zero matte and alpha. Root0 keeps the previous publication.
 
 Live Host 3D and Convert Video use the mixed H28 Direct Glyph encoder and native
 palette decoder for subtitle protection. Convolutions run in FP16. The RGB
@@ -672,9 +677,9 @@ Two more compute passes precede the shared pin pass on a pinned draw:
   in both directions, where a pin of the glyph rows alone tears at depth edges above and below
   the text.
 
-The band is the text rows and, above and below, twice the sum of the display bound and the
-text plane in pixels, which is as far as the rule can still bound the scene; the plane counts
-with its goal and in steps of 16 pixels. It grows while
+The band is the text rows and, above and below, four times the display bound in pixels, which
+is as far as the rule can still bound the scene for a plane anywhere up to that bound; the band
+does not follow the plane. It grows while
 the game's picture stays in place, so lines of different height share one set of planes, and is
 given up once the text has needed less than half of it for three seconds.
 

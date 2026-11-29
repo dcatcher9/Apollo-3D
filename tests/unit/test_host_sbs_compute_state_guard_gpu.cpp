@@ -5,7 +5,6 @@
 #include "src/host_sbs_compute_state_guard.h"
 #include "src/host_sbs_direct_glyph_gpu.h"
 #include "src/host_sbs_direct_glyph_publication_gpu.h"
-#include "src/host_sbs_display_snapshot_rgb8_analysis_gpu.h"
 
 #include <d3dcompiler.h>
 #include <gtest/gtest.h>
@@ -18,8 +17,7 @@ namespace {
 
   // Each pass family restores exactly the slots it binds.
   static_assert(std::is_same_v<models::host_sbs_direct_glyph_gpu::detail::palette_state_t, guard::guard_t<16u, 5u, 1u>>);
-  static_assert(std::is_same_v<models::host_sbs_direct_glyph_publication::compute_state_t, guard::guard_t<22u, 8u, 3u>>);
-  static_assert(std::is_same_v<models::display_snapshot_rgb8_analysis_gpu_v1::compute_state_t, guard::guard_t<16u, 8u, 3u>>);
+  static_assert(std::is_same_v<models::host_sbs_direct_glyph_publication::compute_state_t, guard::guard_t<19u, 8u, 3u>>);
 
   template<class Guard>
   struct counts_t;
@@ -187,9 +185,5 @@ namespace {
 
   TEST(HostSbsComputeStateGuardGpuTest, DirectGlyphPublicationRestoresExactlyItsSlots) {
     expect_exact_restore<models::host_sbs_direct_glyph_publication::compute_state_t>();
-  }
-
-  TEST(HostSbsComputeStateGuardGpuTest, DisplaySnapshotRgb8RestoresExactlyItsSlots) {
-    expect_exact_restore<models::display_snapshot_rgb8_analysis_gpu_v1::compute_state_t>();
   }
 }  // namespace

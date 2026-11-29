@@ -250,7 +250,8 @@ namespace {
         cache::shader_spec {"host_sbs_subtitle_contour_cs.hlsl", "history_main", "cs_5_0"},
         cache::shader_spec {"host_sbs_subtitle_contour_cs.hlsl", "snapshot_main", "cs_5_0"},
         cache::shader_spec {"host_sbs_subtitle_contour_cs.hlsl", "history_identity_main", "cs_5_0"},
-        cache::shader_spec {"host_sbs_subtitle_contour_cs.hlsl", "shared_palette_main", "cs_5_0"}
+        cache::shader_spec {"host_sbs_subtitle_contour_cs.hlsl", "shared_palette_main", "cs_5_0"},
+        cache::shader_spec {"host_sbs_subtitle_contour_cs.hlsl", "observation_main", "cs_5_0"}
       };
       const auto sources = cache::snapshot_sources(SUNSHINE_SHADERS_DIR, specs);
       for (std::size_t pass = 0u; pass < specs.size(); ++pass) {
@@ -572,6 +573,59 @@ namespace {
       ID3D11UnorderedAccessView *null_uav = nullptr;
       context_->CSSetUnorderedAccessViews(7u, 1u, &null_uav, nullptr);
       context_->CSSetShaderResources(12u, 1u, observation_.srv.GetAddressOf());
+    }
+
+    // The live subtitle line: the prepass that publishes the verdict, the covers and the
+    // identity, then the copy that seals the band. No palette, support, matte or history.
+    bool run_live(bool zero_groups = false) {
+      unbind();
+      if (!upload()) {
+        return false;
+      }
+      if (!band_proof_.buffer &&
+          !create_buffer(device_.Get(), 8u * sizeof(std::uint32_t), sizeof(std::uint32_t),
+                         D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, band_proof_)) {
+        return false;
+      }
+      if (!zero_groups) {
+        const UINT poison[4] {0xdeadbeefu, 0xdeadbeefu, 0xdeadbeefu, 0xdeadbeefu};
+        context_->ClearUnorderedAccessViewUint(completed_probability_.uav.Get(), poison);
+        context_->ClearUnorderedAccessViewUint(identity_.uav.Get(), poison);
+        context_->ClearUnorderedAccessViewUint(observation_.uav.Get(), poison);
+        const float poison_color[4] {.75f, .75f, .75f, .75f};
+        context_->ClearUnorderedAccessViewFloat(completed_display_.uav.Get(), poison_color);
+      }
+      const std::array<std::uint32_t, 3u> one {zero_groups ? 0u : 1u, 1u, 1u};
+      const std::array<std::uint32_t, 3u> grid {
+        zero_groups ? 0u : (field_w_ + 15u) / 16u,
+        zero_groups ? 0u : (field_h_ + 15u) / 16u,
+        zero_groups ? 0u : 1u
+      };
+      context_->UpdateSubresource(palette_indirect_.Get(), 0u, nullptr, one.data(), 0u, 0u);
+      context_->UpdateSubresource(indirect_.Get(), 0u, nullptr, grid.data(), 0u, 0u);
+      bind_inputs();
+      ID3D11ShaderResourceView *const no_identity = nullptr;
+      context_->CSSetShaderResources(7u, 1u, &no_identity);
+      ID3D11UnorderedAccessView *null_uav = nullptr;
+      context_->CSSetShader(shaders_[7u].Get(), nullptr, 0u);
+      context_->CSSetUnorderedAccessViews(3u, 1u, identity_.uav.GetAddressOf(), nullptr);
+      context_->CSSetUnorderedAccessViews(7u, 1u, observation_.uav.GetAddressOf(), nullptr);
+      context_->DispatchIndirect(palette_indirect_.Get(), 0u);
+      context_->CSSetUnorderedAccessViews(3u, 1u, &null_uav, nullptr);
+      context_->CSSetUnorderedAccessViews(7u, 1u, &null_uav, nullptr);
+      context_->CSSetShaderResources(12u, 1u, observation_.srv.GetAddressOf());
+      const std::array<ID3D11UnorderedAccessView *, 3u> copy_outputs {
+        band_proof_.uav.Get(), completed_display_.uav.Get(), completed_probability_.uav.Get()
+      };
+      context_->CSSetShader(shaders_[4u].Get(), nullptr, 0u);
+      context_->CSSetUnorderedAccessViews(3u, copy_outputs.size(), copy_outputs.data(), nullptr);
+      context_->DispatchIndirect(indirect_.Get(), 0u);
+      unbind();
+      return read_texture(device_.Get(), context_.Get(), completed_display_.texture.Get(), result_.source) &&
+             read_buffer(device_.Get(), context_.Get(), identity_.buffer.Get(), result_.identity) &&
+             read_buffer(device_.Get(), context_.Get(), completed_probability_.buffer.Get(), result_.probability_bits) &&
+             read_buffer(device_.Get(), context_.Get(), observation_.buffer.Get(), observation_words_) &&
+             read_buffer(device_.Get(), context_.Get(), band_proof_.buffer.Get(), band_proof_words_);
     }
 
     bool run(bool zero_groups = false,
@@ -1107,7 +1161,9 @@ namespace {
 
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
-    std::array<ComPtr<ID3D11ComputeShader>, 7u> shaders_;
+    std::array<ComPtr<ID3D11ComputeShader>, 8u> shaders_;
+    buffer_t band_proof_;
+    std::vector<std::uint32_t> observation_words_, band_proof_words_;
     bool force_copy_history_ = false;
     ComPtr<ID3D11ComputeShader> probability_probe_;
     ComPtr<ID3D11Buffer> contour_cb_, geometry_cb_, indirect_, palette_indirect_;
@@ -2657,6 +2713,134 @@ namespace {
       ASSERT_TRUE(observe(frame));
       expect_count(point_index(), frame - 1u);
     }
+  }
+
+  // The live line's prepass publishes what the palette prepass and the identity pass publish
+  // together, less the palettes nothing on the live line reads: the same verdict and covers, the
+  // same identity, and behind them the same copies of the band and the probabilities.
+  TEST_F(HostSbsSubtitleContourGpuTest, LivePrepassPublishesTheSameVerdictCoversAndIdentityWithoutAPalette) {
+    for (std::uint32_t observation = 0u; observation < 4u; ++observation) {
+      SCOPED_TRACE(observation);
+      ASSERT_TRUE(resize(160u, 90u));
+      paint_glyph_point();
+      switch (observation) {
+        case 0u: break;  // One caption line.
+        case 1u: without_current_authority(true); break;  // The detector ran and found none.
+        case 2u: ocr_words_[5u] ^= 1u; break;  // A record of another frame.
+        case 3u: ocr_words_[2u] = 0u; break;  // No record: the detector abstained.
+      }
+      ASSERT_TRUE(run());
+      const auto reference = result_;
+      std::vector<std::uint32_t> reference_observation;
+      ASSERT_TRUE(read_buffer(device_.Get(), context_.Get(), observation_.buffer.Get(), reference_observation));
+      ASSERT_TRUE(run_live());
+      EXPECT_EQ(result_.identity, reference.identity);
+      EXPECT_EQ(result_.source, reference.source);
+      EXPECT_EQ(result_.probability_bits, reference.probability_bits);
+      const std::size_t header = std::size_t(observation_header) * 4u;
+      ASSERT_EQ(observation_words_.size(), reference_observation.size());
+      ASSERT_GT(observation_words_.size(), header + 4u);
+      const auto count = reference_observation[header + 1u];
+      EXPECT_EQ(count, observation == 0u ? 1u : 0u);
+      // The header, then three rectangles for each cover of this observation.
+      const auto covers_end = header + 4u + std::size_t(count) * 12u;
+      EXPECT_TRUE(std::equal(reference_observation.begin() + header, reference_observation.begin() + covers_end,
+                             observation_words_.begin() + header));
+      for (std::uint32_t slot = 0u; slot < count; ++slot) {
+        const auto record = std::size_t(slot) * (1u + v2::subtitle_contour_palette_max_modes) * 4u;
+        EXPECT_EQ(observation_words_[record], 0u) << "the live prepass learns no palette";
+      }
+    }
+  }
+
+  // The copy of the band is its one inspection. It seals the copy with the frame it belongs to,
+  // and a texel that is not display colour stamps the record with that frame: the mask plan
+  // accepts a band whose seal is its own frame and whose stamp is not.
+  TEST_F(HostSbsSubtitleContourGpuTest, BandCopySealsItsFrameAndStampsWhatIsNotDisplayColour) {
+    constexpr std::uint32_t tag = 0x31444e42u;
+    ASSERT_TRUE(resize(160u, 90u));
+    paint_glyph_point();
+    ASSERT_TRUE(run_live());
+    ASSERT_EQ(band_proof_words_.size(), 8u);
+    const auto frame_of = [&] {
+      return std::vector<std::uint32_t>(constants_.frame.begin(), constants_.frame.end());
+    };
+    const auto sealed_frame = [&] {
+      return std::vector<std::uint32_t>(band_proof_words_.begin() + 4u, band_proof_words_.end());
+    };
+    const auto stamped = [&] {
+      return band_proof_words_[2u] == constants_.frame[0u] && band_proof_words_[3u] == constants_.frame[1u];
+    };
+    EXPECT_EQ(band_proof_words_[0u], tag);
+    EXPECT_EQ(band_proof_words_[1u], 1u);
+    EXPECT_EQ(sealed_frame(), frame_of());
+    EXPECT_FALSE(stamped());
+
+    // One texel that is not display colour, of every kind, anywhere in the band.
+    std::vector<half_pixel_t> clean(pixels_.size());
+    for (std::size_t i = 0u; i < pixels_.size(); ++i) {
+      for (std::size_t lane = 0u; lane < 4u; ++lane) {
+        clean[i][lane] = float_to_half(pixels_[i][lane]);
+      }
+    }
+    const std::array<half_pixel_t, 8u> not_colour {{
+      {0u, 0u, 0u, 0u},  // No picture under it.
+      {0u, 0u, 0u, 0x3800u},  // Half an alpha.
+      {0x7e00u, 0u, 0u, 0x3c00u},  // Not a number.
+      {0u, 0x7c00u, 0u, 0x3c00u},  // Infinite.
+      {0u, 0u, 0xfc00u, 0x3c00u},
+      {0xbc00u, 0u, 0u, 0x3c00u},  // Below black.
+      {0u, 0x3e00u, 0u, 0x3c00u},  // Above white.
+      {0u, 0u, 0u, 0x7e00u},
+    }};
+    std::uint64_t frame = 2u;
+    for (std::size_t kind = 0u; kind < not_colour.size(); ++kind) {
+      SCOPED_TRACE(kind);
+      // A clean frame first: the stamp an earlier frame left names that frame, not this one.
+      make_authority(frame, 1000001u + frame * 100000u);
+      imported_source_ = clean;
+      ASSERT_TRUE(run_live());
+      EXPECT_EQ(sealed_frame(), frame_of());
+      EXPECT_EQ(band_proof_words_[1u], 1u);
+      EXPECT_FALSE(stamped());
+      ++frame;
+      make_authority(frame, 1000001u + frame * 100000u);
+      imported_source_ = clean;
+      const auto where = kind % 2u ? clean.size() - 1u - kind : 3u * source_w_ + 5u + kind;
+      imported_source_[where] = not_colour[kind];
+      ASSERT_TRUE(run_live());
+      EXPECT_EQ(band_proof_words_[0u], tag);
+      EXPECT_EQ(band_proof_words_[1u], 1u);
+      EXPECT_EQ(sealed_frame(), frame_of());
+      EXPECT_TRUE(stamped());
+      // The copy itself is exact: the texel is what the picture held. A device may hand a
+      // not-a-number on with other payload bits, and it stays one.
+      ASSERT_EQ(result_.source.size(), imported_source_.size());
+      auto expected = imported_source_;
+      for (std::size_t lane = 0u; lane < 4u; ++lane) {
+        const auto not_a_number = [](std::uint16_t half) { return (half & 0x7c00u) == 0x7c00u && (half & 0x03ffu) != 0u; };
+        if (not_a_number(expected[where][lane]) && not_a_number(result_.source[where][lane])) {
+          expected[where][lane] = result_.source[where][lane];
+        }
+      }
+      EXPECT_EQ(result_.source, expected);
+      ++frame;
+    }
+
+    // A pass that does not run, as on a held root, leaves the record as it is.
+    const auto before = band_proof_words_;
+    make_authority(frame, 1000001u + frame * 100000u);
+    imported_source_ = clean;
+    ASSERT_TRUE(run_live(true));
+    EXPECT_EQ(band_proof_words_, before);
+
+    // An observation the stage cannot use is sealed as that: its band is not offered.
+    ocr_words_[5u] ^= 1u;
+    ASSERT_TRUE(run_live());
+    EXPECT_EQ(band_proof_words_[0u], tag);
+    EXPECT_EQ(band_proof_words_[1u], 0u);
+    EXPECT_EQ(sealed_frame(), frame_of());
+    imported_source_.clear();
   }
 
   // The contour stage reads the picture band and the detector's record and nothing else. The

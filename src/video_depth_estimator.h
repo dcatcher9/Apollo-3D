@@ -1240,7 +1240,7 @@ namespace models {
   struct subtitle_direct_glyph_diagnostic_views_t {
     std::uint64_t model_frame = 0u, model_observation_us = 0u;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> selected_matte, selected_receipt;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ocr_record, alpha8, source_audit;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ocr_record, alpha8, band_proof;
     Microsoft::WRL::ComPtr<ID3D11Buffer> work, native_lines;
   };
   class video_depth_estimator {

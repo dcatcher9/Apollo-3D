@@ -34,15 +34,18 @@ void plan_direct_main() {
         WorkStore.Store(8u, 1u);
         return;
     }
-    if (EmptyWitnessCurrent(mode, expected)) {
-        WorkStore.Store(0u, DirectEmpty);
+    uint count = OCR[4u];
+    if (!OcrCurrent(count)) {
+        WorkStore.Store(8u, 2u);
         return;
     }
-
-    uint count = OCR[4u];
-    // DSA1 certifies the original FP16 snapshot without authoring either CGS5 texture.
-    if (!OcrCurrent(count) || count == 0u ||
-        !SourceCurrent(0x31415344u, 64u, uint4(10u, 0u, 0u, 1u))) {
+    if (count == 0u) {
+        // No caption: nothing is read from the band, so its seal is not asked for.
+        if (EmptyCurrent(expected)) WorkStore.Store(0u, DirectEmpty);
+        else WorkStore.Store(8u, 2u);
+        return;
+    }
+    if (!BandCurrent()) {
         WorkStore.Store(8u, 2u);
         return;
     }

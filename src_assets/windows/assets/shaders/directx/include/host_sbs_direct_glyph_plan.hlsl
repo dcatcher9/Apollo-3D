@@ -1,7 +1,8 @@
 #ifndef HOST_SBS_DIRECT_GLYPH_PLAN_HLSL
 #define HOST_SBS_DIRECT_GLYPH_PLAN_HLSL
 // Bindings and source-authority joins of the Direct Glyph plan and publish passes.
-// The GPU joins the actual root, C24/SCT, OCR8, condition and source tuple before planning.
+// The plan joins the actual root, C24/SCT, OCR8 and the band's seal; the gate before the
+// publication joins the condition parameters and the subtitle plane.
 cbuffer ModelRequest : register(b0) {
     uint4 Shape; // native band width/height, cutoff, reserved
     uint4 Owner; // frame lo/hi, analysis generation lo/hi
@@ -81,15 +82,12 @@ bool DepthCurrent(uint count) {
 }
 
 ByteAddressBuffer ActualRoot : register(t16);
-StructuredBuffer<uint> SourceEnvelope : register(t17);
-StructuredBuffer<uint> EmptyWitness : register(t21);
+// The band snapshot's seal, which the contour stage's copy of the band writes: tag, valid,
+// the frame whose band held a texel that is not display colour, and the copy's own frame and
+// analysis generation.
+StructuredBuffer<uint> BandProof : register(t17);
 RWByteAddressBuffer PublishArgs : register(u7);
 
-static const uint HasEmptyWitness = 8u;
-
-uint4 SourceWord(uint i) {
-    return uint4(SourceEnvelope[i],SourceEnvelope[i+1u],SourceEnvelope[i+2u],SourceEnvelope[i+3u]);
-}
 uint4 SCTWord(uint i) { return uint4(SCT[i],SCT[i+1u],SCT[i+2u],SCT[i+3u]); }
 
 bool EarlyContextCurrent() {
@@ -121,39 +119,26 @@ bool EarlyRootCurrent(uint mode, uint expectedWork) {
            all(ActualRoot.Load4(marker==0x52434f4fu?208u:224u)==head);
 }
 
-// The source band's proof. The envelope's first forty words copy the subtitle plane state for
-// evaluation; the plan does not read them.
-bool SourceCurrent(uint proof_tag, uint features, uint4 formats) {
-    if (any(SourceWord(40u)!=uint4(proof_tag,1u,5u,1u))||
-        any(SourceWord(44u)!=uint4(Model.xy,Observation.xy))||
-        any(SourceWord(48u)!=uint4(Model.zw,ClockToken.zw))||any(SourceWord(52u)!=Source)) return false;
-    uint4 roi=SourceWord(56u), raw=SourceWord(60u);
-    if (any(raw.xy==0u)||any(raw.xy>16384u)||any(raw.zw==0u)||any(roi.xy>=roi.zw)||
-        any(roi.zw>raw.xy)||any(roi.zw-roi.xy!=Source.xy)) return false;
-    if ((SourceEnvelope[64u]&8u)==0u||SourceEnvelope[65u]!=4u||SourceEnvelope[66u]!=1u||
-        SourceEnvelope[67u]!=1u||SourceEnvelope[68u]!=1u||SourceEnvelope[69u]!=0u||
-        SourceEnvelope[70u]>2u||SourceEnvelope[71u]!=features) return false;
-    uint n=Shape.x*Shape.y, g=((Shape.x+15u)/16u)*((Shape.y+15u)/16u);
-    return all(SourceWord(72u)==uint4(n,n,0u,n))&&all(SourceWord(76u)==uint4(g,g,0u,SCT[3u]))&&
-           all(SourceWord(80u)==Field)&&all(SourceWord(84u)==Content)&&all(SourceWord(88u)==Options)&&
-           all(SourceWord(92u)==Observation)&&all(SourceWord(96u)==ActualRoot.Load4(240u))&&
-           all(SourceWord(100u)==formats);
-}
-
 uint4 FieldGrid() { return uint4((Field.xy+15u)/16u,1u,0u); }
 
-// Rejoin the GPU classifier's receipt against the original Root/C24/SCT and owner.
-// Called only after EarlyContextCurrent and EarlyRootCurrent have verified that tuple.
-bool EmptyWitnessCurrent(uint mode, uint expectedWork) {
-    if ((Shape.w&HasEmptyWitness)==0u||expectedWork!=1u||SCT[2u]!=0u||SCT[3u]!=0u||
+// The band the lines are read from is this observation's copy, and every one of its texels is
+// display colour.
+bool BandCurrent() {
+    uint words, stride; BandProof.GetDimensions(words,stride);
+    return words==8u&&stride==4u&&BandProof[0]==0x31444e42u&&BandProof[1]==1u&&
+           all(uint4(BandProof[4],BandProof[5],BandProof[6],BandProof[7])==Model)&&
+           any(uint2(BandProof[2],BandProof[3])!=Model.xy);
+}
+
+// An authenticated observation without a caption: the detector ran, named no line and left no
+// box, and the root scheduled the field grid for it. Called after EarlyContextCurrent,
+// EarlyRootCurrent and OcrCurrent(0) have verified the tuple.
+bool EmptyCurrent(uint expectedWork) {
+    if (expectedWork!=1u||OCR[4]!=0u||SCT[3]!=0u||
         ActualRoot.Load(28u)!=0x52434f4fu||any(ActualRoot.Load4(176u)!=FieldGrid())||
         any(ActualRoot.Load4(224u)!=uint4(0u,1u,1u,0u))) return false;
-    uint words, stride; EmptyWitness.GetDimensions(words,stride);
-    if (words!=32u||stride!=4u||
-        any(uint4(EmptyWitness[0u],EmptyWitness[1u],EmptyWitness[2u],EmptyWitness[3u])!=uint4(0x31504d45u,1u,1u,0u))||
-        any(uint4(EmptyWitness[28u],EmptyWitness[29u],EmptyWitness[30u],EmptyWitness[31u])!=uint4(ClockToken.zw,mode,expectedWork)))
-        return false;
-    [loop] for (uint i=0u;i<24u;++i) if (EmptyWitness[4u+i]!=CBWord(i)) return false;
+    // The final 48 words are separate classifier history and can be nonzero on a valid empty.
+    [loop] for (uint i=16u;i<208u;++i) if (OCR[i]!=0u) return false;
     return true;
 }
 

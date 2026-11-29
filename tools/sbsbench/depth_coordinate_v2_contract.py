@@ -82,6 +82,7 @@ SHADER_SOURCE_SPECS = (
     ("host_sbs_subtitle_contour_distance_cs.hlsl", "horizontal_main", "cs_5_0"),
     ("host_sbs_subtitle_contour_distance_cs.hlsl", "vertical_main", "cs_5_0"),
     ("host_sbs_subtitle_contour_cs.hlsl", "snapshot_main", "cs_5_0"),
+    ("host_sbs_subtitle_contour_cs.hlsl", "observation_main", "cs_5_0"),
     ("depth_coordinate_v2_vertical_limit_cs.hlsl", "subtitle_main", "cs_5_0"),
     ("depth_coordinate_v2_limit_cs.hlsl", "subtitle_main", "cs_5_0"),
 )

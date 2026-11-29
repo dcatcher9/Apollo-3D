@@ -7,7 +7,6 @@
 #include "cuda_driver_api.h"
 #include "host_sbs_direct_glyph_gpu.h"
 #include "host_sbs_direct_glyph_publication_gpu.h"
-#include "host_sbs_display_snapshot_rgb8_analysis_gpu.h"
 #include "host_sbs_shader_cache.h"
 #include "video_depth_estimator.h"
 
@@ -40,11 +39,10 @@ namespace models::host_sbs_direct_glyph_route {
     bool input_domain_reset = false;
     bool carry_unchanged_lines = false;  // Unchanged lines are carried over without a score.
     ID3D11ShaderResourceView *display_snapshot_band = nullptr;
-    // Descriptor-only parent reference; source pixels come from the joined snapshot band.
-    ID3D11ShaderResourceView *parent_raw_source = nullptr;
+    // The seal the contour stage's copy of that band wrote for this observation.
+    ID3D11ShaderResourceView *band_proof = nullptr;
     ID3D11Buffer *contour_constants = nullptr;  // The actual C24 constants.
     ID3D11ShaderResourceView *contour_identity = nullptr;  // SCT
-    ID3D11Buffer *root_dispatch = nullptr;  // The final root's indirect arguments.
     ID3D11ShaderResourceView *root = nullptr;
     ID3D11ShaderResourceView *ocr_box_record = nullptr;
     ID3D11ShaderResourceView *condition_params = nullptr;
@@ -61,7 +59,7 @@ namespace models::host_sbs_direct_glyph_route {
     std::optional<bool> selected_matte_commands;
   };
 
-  // Direct Glyph for one estimator: the source audit, plan, score and publication resources, the
+  // Direct Glyph for one estimator: the plan, score and publication resources, the
   // leased glyph model context, the one in-flight score and the last reported failure. Serialized
   // by the estimator's immediate context. The estimator calls each step from the place and thread
   // it always did, so CUDA registration stays on the thread that draws with the device.
@@ -72,9 +70,9 @@ namespace models::host_sbs_direct_glyph_route {
     route_t(const route_t &) = delete;
     route_t &operator=(const route_t &) = delete;
 
-    // Authenticates the source audit closure, loads the plan and publication programs, leases a
-    // glyph model context from the engine cache under assets_dir and prepares the score
-    // transport. A failure leaves the route disabled.
+    // Loads the plan and publication programs, leases a glyph model context from the engine
+    // cache under assets_dir and prepares the score transport. A failure leaves the route
+    // disabled.
     bool prepare(
       ID3D11Device *device,
       ID3D11DeviceContext *context,
@@ -96,10 +94,10 @@ namespace models::host_sbs_direct_glyph_route {
     // Registers the score buffers with CUDA ahead of the first submission.
     void register_interop_early() noexcept;
 
-    // Audits the source band, plans the observation's glyph work and submits its score. Returns
-    // the selected-matte command state when the step published without a score, and nothing when
-    // it submitted one or stopped before publishing.
-    [[nodiscard]] std::optional<bool> dispatch(ID3D11Device *device, ID3D11DeviceContext *context, const frame_t &frame);
+    // Plans the observation's glyph work and submits its score. Returns the selected-matte
+    // command state when the step published without a score, and nothing when it submitted one
+    // or stopped before publishing.
+    [[nodiscard]] std::optional<bool> dispatch(ID3D11DeviceContext *context, const frame_t &frame);
 
     // Publishes the submitted score's alpha, or no protection once it fails or misses its
     // deadline. With `wait_until` it works the score through its GPU steps until that time: the
@@ -132,8 +130,8 @@ namespace models::host_sbs_direct_glyph_route {
       error_.clear();
     }
 
-    // The last observation's alpha8, Work and source audit, with the native lines of a retired
-    // score when the plan is captured.
+    // The last observation's alpha8 and Work, with the native lines of a retired score when the
+    // plan is captured.
     void fill_diagnostic_views(subtitle_direct_glyph_diagnostic_views_t &views) const noexcept;
 
     [[nodiscard]] const std::string &engine_key() const noexcept {
@@ -151,10 +149,6 @@ namespace models::host_sbs_direct_glyph_route {
 
     host_sbs_direct_glyph_publication::resources_t publication_;
     host_sbs_direct_glyph_gpu::resources_t score_;
-    display_snapshot_rgb8_analysis_gpu_v1::resources_t source_;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> source_audit_;
-    std::array<Microsoft::WRL::ComPtr<ID3D11ComputeShader>, host_sbs_shader_cache::direct_glyph_source_audit_specs.size()>
-      source_shaders_;
     nvinfer1::IExecutionContext *execution_ = nullptr;
     std::string engine_key_;
     // Takes the job's score through its steps until `wait_until`; returns whether it waited.

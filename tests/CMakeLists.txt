@@ -56,22 +56,6 @@ add_executable(${PROJECT_NAME}
         ${TEST_SOURCES}
         ${SUNSHINE_SOURCES})
 
-# Keep test provenance tied to the helper sources actually compiled into this
-# executable. Header edits must regenerate these pins before the fixtures rebuild.
-set(SUBTITLE_PROGRAM_LEASE "${CMAKE_SOURCE_DIR}/src/host_sbs_compute_program_lease.h")
-set(SUBTITLE_DISPLAY_RGB8_HELPER "${CMAKE_SOURCE_DIR}/src/host_sbs_display_snapshot_rgb8_analysis_gpu.h")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${SUBTITLE_PROGRAM_LEASE}" "${SUBTITLE_DISPLAY_RGB8_HELPER}")
-file(SHA256 "${SUBTITLE_PROGRAM_LEASE}" SUBTITLE_PROGRAM_LEASE_SHA256)
-file(SHA256 "${SUBTITLE_DISPLAY_RGB8_HELPER}" SUBTITLE_DISPLAY_RGB8_HELPER_SHA256)
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/subtitle_helper_source_pins.h.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/generated/subtitle_helper_source_pins.h"
-    @ONLY)
-set_property(SOURCE
-    "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_host_sbs_display_snapshot_rgb8_analysis_gpu.cpp"
-    APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated")
-
 # Copy files needed for config consistency tests to build directory
 # This ensures both CLI and CLion can access the same files relative to the test executable
 # Using configure_file ensures files are copied when they change between builds

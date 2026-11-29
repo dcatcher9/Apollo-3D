@@ -190,8 +190,8 @@ class HostSbsShaderManifestTests(unittest.TestCase):
             self.assertTrue(dependencies.startswith(f"{header.as_posix()}:"))
             for edited, groups in (
                     ("host_sbs_gpu_trace_cs.hlsl", {"gpu_trace"}),
-                    ("direct_glyph_source/direct_source_audit.hlsl",
-                     {"direct_glyph_source_audit"})):
+                    ("host_sbs_subtitle_direct_glyph_cs.hlsl",
+                     {"direct_glyph_plan"})):
                 with self.subTest(source=edited):
                     source = root / edited
                     self.assertIn(f" \\\n  {source.resolve().as_posix()}", dependencies)

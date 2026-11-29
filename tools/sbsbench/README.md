@@ -105,7 +105,7 @@ with the native palette decoder, and writes manifest schema 6. There is no varia
 The run writes `direct_glyph_qualification.json` atomically, with role
 `file-fed-actual-completed-direct-glyph`. It binds the executable, the copied
 `direct-glyph/observation.timeline`, the model checkpoint, ONNX and engine digests, the tile
-shape and tiles per submission, and the plan, palette transport, prepare and source-audit shader
+shape and tiles per submission, and the plan, palette transport and prepare shader
 closures. Each frame record
 binds its exact source snapshot, observation clock, transaction token, selected receipt, SCT and
 SCP words, the branch (`active` or `empty`), the work boxes, and the shared-warp draw
@@ -118,7 +118,7 @@ record. Per-frame evidence lives under `direct-glyph/frame_<id>/`:
 | `alpha8.u32` | The published alpha8 plane |
 | `work.u32` | The Direct Glyph Work header and line boxes |
 | `ocr.u32` | The completed OCR8 record |
-| `source-audit.u32` | The source audit envelope of an active model observation |
+| `band-proof.u32` | The seal of the caption band an active model observation read |
 | `native-lines.u32` | Eight 16-word native line records |
 
 This file-fed full-source check establishes renderer wiring and provenance. It does
@@ -126,8 +126,8 @@ not establish live capture eligibility, window-region behavior, visual quality o
 No maintained script scores these masks against authored truth.
 Ordinary metric PNGs, schemas and scores remain separate.
 
-Each active model observation binds the selected draw's `source-audit.u32` file. An empty
-observation has a null `source_audit` binding.
+Each active model observation binds the selected draw's `band-proof.u32` file. An empty
+observation has a null `band_proof` binding.
 
 Every frame is `active` or `empty`, and `execution[3]` is `1` for an active draw. Each used line
 record repeats its work box and stays inside the native band.

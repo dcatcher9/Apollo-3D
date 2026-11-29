@@ -2,7 +2,6 @@
 #pragma once
 
 #include "host_sbs_compute_state_guard.h"
-#include "host_sbs_display_snapshot_rgb8_analysis_gpu.h"
 #include "host_sbs_shader_cache.h"
 
 #include <array>
@@ -23,6 +22,9 @@ namespace models::host_sbs_direct_glyph_publication {
   inline constexpr UINT direct_work_word_count = 36u;
   // The header and eight band-clipped OCR covers the native palette decoder treats as its caps.
   inline constexpr UINT direct_detector_caps_bytes = 144u;
+  // The seal the contour stage's band copy writes: tag, valid, the frame whose band held a
+  // texel that is not display colour, then the copy's own frame and analysis generation.
+  inline constexpr UINT band_proof_word_count = 8u;
 
   // All views must belong to the same ordered observation as the actual C24 and Root.
   struct request_t {
@@ -31,8 +33,8 @@ namespace models::host_sbs_direct_glyph_publication {
     ID3D11Buffer *current_constants = nullptr;
     ID3D11ShaderResourceView *ocr = nullptr, *sct = nullptr, *condition = nullptr, *root = nullptr;
     UINT postprocess_mode = 0u, expected_work = 0u;
-    ID3D11ShaderResourceView *uip = nullptr; // Actual current UIP40, before the source envelope.
-    bool use_empty_gate = false;
+    ID3D11ShaderResourceView *uip = nullptr; // Actual current UIP40.
+    ID3D11ShaderResourceView *band_proof = nullptr; // The seal of the band the lines are read from.
   };
 
   struct views_t {
@@ -42,7 +44,7 @@ namespace models::host_sbs_direct_glyph_publication {
   };
 
   // The compute slots the publication passes bind, restored around each queue.
-  using compute_state_t = host_sbs_compute_state::guard_t<22u, 8u, 3u>;
+  using compute_state_t = host_sbs_compute_state::guard_t<19u, 8u, 3u>;
 
   class resources_t {
     struct texture_t {
@@ -56,18 +58,15 @@ namespace models::host_sbs_direct_glyph_publication {
       ComPtr<ID3D11UnorderedAccessView> uav;
     };
 
-    using srvs_t = std::array<ID3D11ShaderResourceView *, 22u>;
+    using srvs_t = std::array<ID3D11ShaderResourceView *, 19u>;
     using uavs_t = std::array<ID3D11UnorderedAccessView *, 8u>;
 
     ComPtr<ID3D11Device> device_;
     std::array<ComPtr<ID3D11ComputeShader>, shader_cache::direct_glyph_plan_specs.size()> plan_shaders_;
-    ComPtr<ID3D11ComputeShader> empty_gate_shader_;
     buffer_t request_, work_, evidence_, receipt_, publish_args_;
-    buffer_t producer_schedule_, empty_witness_;
     texture_t matte_, alpha8_;
     UINT width_ = 0u, height_ = 0u;
     bool published_ = false;
-    bool empty_gate_pending_ = false;
     bool direct_pending_ = false;
 
     static std::array<UINT, 12u> early_parameters(const request_t &r, UINT third, UINT fourth) {
@@ -237,16 +236,8 @@ namespace models::host_sbs_direct_glyph_publication {
         if (!code || FAILED(device->CreateComputeShader(code->data(), code->size(), nullptr, &next.plan_shaders_[i])))
           return fail(error, "Direct glyph plan shader package unavailable");
       }
-      auto gate_snapshot = shader_cache::snapshot_sources(shader_root, shader_cache::direct_glyph_empty_gate_specs);
-      if (!gate_snapshot || shader_cache::source_closure_sha256(gate_snapshot) != shader_cache::direct_glyph_empty_gate_source_closure_sha256)
-        return fail(error, "Subtitle empty gate shader package identity differs");
-      const auto gate = shader_cache::get(gate_snapshot, shader_cache::direct_glyph_empty_gate_specs[0]);
-      if (!gate || FAILED(device->CreateComputeShader(gate->data(), gate->size(), nullptr, &next.empty_gate_shader_)))
-        return fail(error, "Subtitle empty gate shader creation failed");
       const UINT indirect = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
-      if (!next.make_buffer(next.publish_args_, 16u, D3D11_BIND_UNORDERED_ACCESS, indirect) ||
-          !next.make_buffer(next.producer_schedule_, 256u, D3D11_BIND_UNORDERED_ACCESS, indirect) ||
-          !next.make_buffer(next.empty_witness_, 128u, su, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED))
+      if (!next.make_buffer(next.publish_args_, 16u, D3D11_BIND_UNORDERED_ACCESS, indirect))
         return fail(error, "Direct glyph publication arguments allocation failed");
       // A first Root0 has no previously published current receipt to hold.
       constexpr std::array<UINT, 64u> unavailable_receipt {0x31534d53u, 1u, 1u, 1u};
@@ -260,47 +251,10 @@ namespace models::host_sbs_direct_glyph_publication {
       return true;
     }
 
-    // Submit the frame's empty classifier before planning and return its private scheduling twin
-    // at the usual Root offsets. Keep r.root as the actual Root for plan_direct. The twin and
-    // witness belong to this serialized observation through the next plan_direct call.
-    [[nodiscard]] ID3D11Buffer *prepare_empty_gate(ID3D11DeviceContext *context, const request_t &r, std::string &error) {
-      error.clear();
-      empty_gate_pending_ = false;
-      if (!r.use_empty_gate || !empty_gate_shader_ || !same_device(context) ||
-          context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE || !matches_raw(r.root, 256u) ||
-          !r.width || !r.height || r.width > 5120u || r.height > 5120u) {
-        fail(error, "Subtitle empty gate requires a ready same-device immediate context, actual Root and native extent");
-        return nullptr;
-      }
-
-      const auto parameters = early_parameters(r, r.postprocess_mode, r.expected_work);
-      const compute_state_t saved(context);
-      unbind(context);
-      context->UpdateSubresource(request_.data.Get(), 0u, nullptr, parameters.data(), 0u, 0u);
-      ID3D11Buffer *const constants[3] {matches_c24(r.current_constants) ? r.current_constants : nullptr,
-                                       nullptr, request_.data.Get()};
-      ID3D11ShaderResourceView *const inputs[3] {
-        r.root, matches_structured(r.ocr, 256u) ? r.ocr : nullptr,
-        matches_structured(r.sct, 32u) ? r.sct : nullptr
-      };
-      ID3D11UnorderedAccessView *const outputs[2] {producer_schedule_.uav.Get(), empty_witness_.uav.Get()};
-      context->CSSetShader(empty_gate_shader_.Get(), nullptr, 0u);
-      context->CSSetConstantBuffers(0u, 3u, constants);
-      context->CSSetShaderResources(0u, 3u, inputs);
-      context->CSSetUnorderedAccessViews(0u, 2u, outputs, nullptr);
-      context->Dispatch(1u, 1u, 1u);
-      unbind(context);
-      empty_gate_pending_ = true;
-      return producer_schedule_.data.Get();
-    }
-
     // Opens one observation. Keep its inputs and Work bound to that owner until publish_direct.
-    [[nodiscard]] ID3D11Buffer *plan_direct(
-      ID3D11DeviceContext *context, const request_t &r,
-      const models::display_snapshot_rgb8_analysis_gpu_v1::direct_audit_submission_t *audit, std::string &error
-    ) {
+    // The plan itself tells an observation without a caption from one it cannot use.
+    [[nodiscard]] ID3D11Buffer *plan_direct(ID3D11DeviceContext *context, const request_t &r, std::string &error) {
       error.clear();
-      const bool gate_queued = std::exchange(empty_gate_pending_, false);
       if (!plan_shaders_[0] || direct_pending_ || !same_device(context) ||
           context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE || !matches_raw(r.root, 256u) ||
           !r.width || !r.height || r.width > 5120u || r.height > 5120u || !ensure(r.width, r.height)) {
@@ -308,8 +262,7 @@ namespace models::host_sbs_direct_glyph_publication {
         return nullptr;
       }
       published_ = false;
-      const UINT flags = (r.use_empty_gate && gate_queued ? 8u : 0u) |
-                         (r.postprocess_mode << 8u) | (r.expected_work << 16u);
+      const UINT flags = (r.postprocess_mode << 8u) | (r.expected_work << 16u);
       const auto parameters = early_parameters(r, cutoff_alpha8, flags);
       const compute_state_t saved(context);
       unbind(context);
@@ -318,14 +271,12 @@ namespace models::host_sbs_direct_glyph_publication {
       context->CSSetConstantBuffers(0u, 2u, constants);
 
       srvs_t inputs {};
-      // The plan reads the detector's record, the contour identity, the root and the source
-      // proof. The condition parameters and the plane state belong to the gate before publication.
+      // The plan reads the detector's record, the contour identity, the root and the band's
+      // seal. The condition parameters and the plane state belong to the gate before publication.
       inputs[12u] = matches_structured(r.ocr, 256u) ? r.ocr : nullptr;
       inputs[13u] = matches_structured(r.sct, 32u) ? r.sct : nullptr;
       inputs[16u] = r.root;
-      auto *envelope = audit ? audit->uip_envelope() : nullptr;
-      inputs[17u] = matches_structured(envelope, models::display_snapshot_rgb8_analysis_gpu_v1::envelope_words) ? envelope : nullptr;
-      inputs[21u] = r.use_empty_gate && gate_queued ? empty_witness_.srv.Get() : nullptr;
+      inputs[17u] = matches_structured(r.band_proof, band_proof_word_count) ? r.band_proof : nullptr;
       run_plan(context, 0u, inputs, {nullptr, nullptr, work_.uav.Get(), nullptr,
                                      nullptr, nullptr, evidence_.uav.Get(), publish_args_.uav.Get()});
       direct_pending_ = true;

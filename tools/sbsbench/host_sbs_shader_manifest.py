@@ -194,6 +194,11 @@ HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT = ShaderSpec(
     source_entrypoint="snapshot_main",
     source_target="cs_5_0",
 )
+HOST_SBS_SUBTITLE_CONTOUR_OBSERVATION = ShaderSpec(
+    source_file="host_sbs_subtitle_contour_cs.hlsl",
+    source_entrypoint="observation_main",
+    source_target="cs_5_0",
+)
 HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT = ShaderSpec(
     source_file="depth_coordinate_v2_vertical_limit_cs.hlsl",
     source_entrypoint="subtitle_main",
@@ -429,31 +434,6 @@ HOST_SBS_TEXT_GAME_UI_WARP_COLUMNS = ShaderSpec(
     source_entrypoint="text_game_columns_main",
     source_target="cs_5_0",
 )
-HOST_SBS_DIRECT_GLYPH_EMPTY_GATE = ShaderSpec(
-    source_file="host_sbs_raw_matte_empty_gate_cs.hlsl",
-    source_entrypoint="prepare_empty_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_PREPARE = ShaderSpec(
-    source_file="direct_source_audit.hlsl",
-    source_entrypoint="prepare_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_COPY = ShaderSpec(
-    source_file="direct_source_audit.hlsl",
-    source_entrypoint="copy_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_FINALIZE = ShaderSpec(
-    source_file="direct_source_audit.hlsl",
-    source_entrypoint="finalize_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_ENVELOPE = ShaderSpec(
-    source_file="direct_source_audit.hlsl",
-    source_entrypoint="envelope_main",
-    source_target="cs_5_0",
-)
 
 SHADER_SPECS: Dict[str, ShaderSpec] = {
     "buffer_to_tex": BUFFER_TO_TEX,
@@ -485,6 +465,7 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "host_sbs_subtitle_contour_horizontal": HOST_SBS_SUBTITLE_CONTOUR_HORIZONTAL,
     "host_sbs_subtitle_contour_vertical": HOST_SBS_SUBTITLE_CONTOUR_VERTICAL,
     "host_sbs_subtitle_contour_snapshot": HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT,
+    "host_sbs_subtitle_contour_observation": HOST_SBS_SUBTITLE_CONTOUR_OBSERVATION,
     "host_sbs_subtitle_gaussian_vertical_limit": HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT,
     "host_sbs_subtitle_gaussian_horizontal_limit": HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT,
     "host_sbs_near_identical_fused_preprocess": HOST_SBS_NEAR_IDENTICAL_FUSED_PREPROCESS,
@@ -532,11 +513,6 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "host_sbs_text_game_ui_warp_draw": HOST_SBS_TEXT_GAME_UI_WARP_DRAW,
     "host_sbs_text_game_ui_warp_verify": HOST_SBS_TEXT_GAME_UI_WARP_VERIFY,
     "host_sbs_text_game_ui_warp_columns": HOST_SBS_TEXT_GAME_UI_WARP_COLUMNS,
-    "host_sbs_direct_glyph_empty_gate": HOST_SBS_DIRECT_GLYPH_EMPTY_GATE,
-    "host_sbs_direct_glyph_source_audit_prepare": HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_PREPARE,
-    "host_sbs_direct_glyph_source_audit_copy": HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_COPY,
-    "host_sbs_direct_glyph_source_audit_finalize": HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_FINALIZE,
-    "host_sbs_direct_glyph_source_audit_envelope": HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_ENVELOPE,
 }
 
 PREPROCESS_GROUP = ClosureGroup(
@@ -586,11 +562,12 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_SUBTITLE_CONTOUR_HORIZONTAL,
         HOST_SBS_SUBTITLE_CONTOUR_VERTICAL,
         HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT,
+        HOST_SBS_SUBTITLE_CONTOUR_OBSERVATION,
         HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT,
         HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT,
     ),
     root="",
-    pinned_source_closure_sha256="eeba16fd35b70f16a89664120c6b56cd3d3e07a6d78665a61292bf50d1919bf6",
+    pinned_source_closure_sha256="56ff775c650b10560751c24d8fecb7b46a2ec2f349bff0a62eb3bbe8e44e2801",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(
@@ -654,7 +631,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_REPROJECTION_VERTEX,
     ),
     root="",
-    pinned_source_closure_sha256="7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b",
+    pinned_source_closure_sha256="94b7dc5526f342fd8077c023cb8c2e5091d1d1bb9ab661b1ef84137e42f0a2d6",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(
@@ -794,33 +771,6 @@ TEXT_GAME_UI_WARP_GROUP = ClosureGroup(
     pinned_source_closure_sha256=None,
 )
 
-DIRECT_GLYPH_EMPTY_GATE_GROUP = ClosureGroup(
-    name="direct_glyph_empty_gate",
-    description=(
-        "Publishes the current zero Direct Glyph matte for an authenticated empty OCR observation."
-    ),
-    specs=(
-        HOST_SBS_DIRECT_GLYPH_EMPTY_GATE,
-    ),
-    root="",
-    pinned_source_closure_sha256=None,
-)
-
-DIRECT_GLYPH_SOURCE_AUDIT_GROUP = ClosureGroup(
-    name="direct_glyph_source_audit",
-    description=(
-        "Audits the source snapshot the Direct Glyph scores read; its sources keep their own narrow root."
-    ),
-    specs=(
-        HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_PREPARE,
-        HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_COPY,
-        HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_FINALIZE,
-        HOST_SBS_DIRECT_GLYPH_SOURCE_AUDIT_ENVELOPE,
-    ),
-    root="direct_glyph_source",
-    pinned_source_closure_sha256=None,
-)
-
 CLOSURE_GROUPS: Dict[str, ClosureGroup] = {
     "preprocess": PREPROCESS_GROUP,
     "parallax_v2_producer": PARALLAX_V2_PRODUCER_GROUP,
@@ -838,6 +788,4 @@ CLOSURE_GROUPS: Dict[str, ClosureGroup] = {
     "shared_ui_warp_completed": SHARED_UI_WARP_COMPLETED_GROUP,
     "shared_ui_warp_completed_diagnostic": SHARED_UI_WARP_COMPLETED_DIAGNOSTIC_GROUP,
     "text_game_ui_warp": TEXT_GAME_UI_WARP_GROUP,
-    "direct_glyph_empty_gate": DIRECT_GLYPH_EMPTY_GATE_GROUP,
-    "direct_glyph_source_audit": DIRECT_GLYPH_SOURCE_AUDIT_GROUP,
 }
