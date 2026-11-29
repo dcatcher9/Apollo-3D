@@ -147,6 +147,8 @@ namespace models::host_sbs_direct_glyph_gpu {
     [[nodiscard]] line_counts_t planned_lines() const noexcept;
 #ifdef SUNSHINE_TESTS
     [[nodiscard]] std::uint64_t native_fences_for_tests() const noexcept;
+    // Encoder batches that ran as a launch of a recorded batch and not as a full submission.
+    [[nodiscard]] std::uint64_t native_recorded_launches_for_tests() const noexcept;
 
     [[nodiscard]] bool native_interop_registered_for_tests() const noexcept;
 #endif

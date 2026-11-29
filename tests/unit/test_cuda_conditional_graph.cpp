@@ -2899,6 +2899,11 @@ TEST(DirectGlyphHardware, ScoresTheLinesThatFitOneBatchUnderOneFence) {
   };
   // Three one-tile lines fit one batch: planning plus one scoring fence.
   ASSERT_NO_FATAL_FAILURE(expect_lines({lines[0], lines[1], lines[2]}, 1u));
+  // A batch of the tile count of the one before it is a launch of that one's recording, and a
+  // batch of another count is submitted in full and recorded for the next. Scored alone, the
+  // three lines were one full submission and two launches; together they were a new count. That
+  // their scores agree is what expect_lines has just compared.
+  EXPECT_EQ(transport.native_recorded_launches_for_tests(), 2u);
   // Seven tiles exceed the six-tile batch, so each line keeps its own batch and fence.
   ASSERT_NO_FATAL_FAILURE(expect_lines({lines[3], lines[4]}, 2u));
   // A screen of eight short lines, as a menu has: six share the first batch and two the second.
@@ -2919,7 +2924,9 @@ TEST(DirectGlyphHardware, ScoresTheLinesThatFitOneBatchUnderOneFence) {
     EXPECT_EQ(transport.planned_lines().carried, 0u) << "an observation without history scores every line";
     EXPECT_EQ(transport.planned_lines().scored_why, (std::array {8u, 0u, 0u, 0u, 0u}));
     job.reset_history = false;
+    const auto launches_before = transport.native_recorded_launches_for_tests();
     ASSERT_NO_FATAL_FAILURE(score(menu, again));
+    EXPECT_EQ(transport.native_recorded_launches_for_tests(), launches_before) << "a carried line runs no batch at all";
     EXPECT_EQ(transport.planned_lines().scored, 0u);
     EXPECT_EQ(transport.planned_lines().carried, 8u);
     EXPECT_EQ(again.alpha, fresh.alpha) << "a carried line publishes what its score would";

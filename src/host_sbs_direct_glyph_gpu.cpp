@@ -4,6 +4,8 @@
  */
 #include "host_sbs_direct_glyph_gpu.h"
 
+#include "logging.h"
+
 #include <chrono>
 #include <climits>
 #include <initializer_list>
@@ -190,9 +192,56 @@ namespace models::host_sbs_direct_glyph_gpu {
         ctx_->Flush();
       }
 
+      // The encoder batch as a recorded CUDA graph. An ordinary submission has TensorRT issue
+      // every kernel of the model again, which costs more CPU time than the batch takes to run;
+      // a recording is one launch. It holds the tensor addresses and the batch shape it was made
+      // with, so it serves that exact pair and no other: a caption keeps its tile count for as
+      // long as it stands, and the next one records anew.
+      struct recorded_batch_t {
+        CUgraph graph = nullptr;
+        CUgraphExec launch = nullptr;
+        UINT tiles = 0;
+        std::array<CUdeviceptr, 2> addr {};
+      };
+      recorded_batch_t recorded_;
+      bool recording_failed_ = false;
+      std::uint64_t recorded_launches_ = 0;
+
+      void drop_recording() noexcept {
+        if (recorded_.launch) {
+          (void) cuda_.cuGraphExecDestroy(recorded_.launch);
+        }
+        if (recorded_.graph) {
+          (void) cuda_.cuGraphDestroy(recorded_.graph);
+        }
+        recorded_ = {};
+      }
+
+      // Records the batch the context has just run. TensorRT allows a capture only behind one
+      // ordinary submission of the same shape and addresses. Nothing runs while capturing. A
+      // failure leaves the transport on ordinary submissions for the rest of its life.
+      void record_batch(UINT tiles, const std::array<CUdeviceptr, 2> &addr) {
+        if (recording_failed_) {
+          return;
+        }
+        recorded_batch_t next {nullptr, nullptr, tiles, addr};
+        const bool begun = cuda_.cuStreamBeginCapture(stream_, CU_STREAM_CAPTURE_MODE_RELAXED) == CUDA_SUCCESS;
+        const bool issued = begun && execution_->enqueueV3(stream_);
+        const bool ended = begun && cuda_.cuStreamEndCapture(stream_, &next.graph) == CUDA_SUCCESS;
+        if (issued && ended && next.graph &&
+            cuda_.cuGraphInstantiateWithFlags(&next.launch, next.graph, 0u) == CUDA_SUCCESS && next.launch) {
+          recorded_ = next;
+          return;
+        }
+        if (next.graph) {
+          (void) cuda_.cuGraphDestroy(next.graph);
+        }
+        recording_failed_ = true;
+        BOOST_LOG(warning) << "Direct glyph encoder batch could not be recorded; every batch is submitted in full.";
+      }
+
       void encode(UINT tiles) {
         constexpr UINT count = 2;
-        require(execution_->setInputShape("rgb", nvinfer1::Dims4 {int(tiles), 3, int(palette_tile.height), int(palette_tile.width)}), "Select native glyph tile batch");
         cuda_outstanding_ = true;
         check_cuda(cuda_.cuGraphicsMapResources(count, interop_.data(), stream_), "Map native glyph encoder bindings");
         std::array<CUdeviceptr, count> addr {};
@@ -201,8 +250,16 @@ namespace models::host_sbs_direct_glyph_gpu {
           check_cuda(cuda_.cuGraphicsResourceGetMappedPointer(&addr[i], &bytes, interop_[i]), "Map native glyph tensor");
           require(addr[i] && bytes == sizeof(float) * (i == 0 ? palette_input_words : palette_output_words), "Native glyph encoder tensor extent mismatch");
         }
-        require(execution_->setTensorAddress("rgb", reinterpret_cast<void *>(addr[0])) && execution_->setTensorAddress("logits", reinterpret_cast<void *>(addr[1])), "Bind mixed native glyph encoder");
-        require(execution_->enqueueV3(stream_), "Submit mixed native glyph tile batch");
+        if (recorded_.launch && recorded_.tiles == tiles && recorded_.addr == addr) {
+          check_cuda(cuda_.cuGraphLaunch(recorded_.launch, stream_), "Launch recorded native glyph tile batch");
+          ++recorded_launches_;
+        } else {
+          drop_recording();
+          require(execution_->setInputShape("rgb", nvinfer1::Dims4 {int(tiles), 3, int(palette_tile.height), int(palette_tile.width)}), "Select native glyph tile batch");
+          require(execution_->setTensorAddress("rgb", reinterpret_cast<void *>(addr[0])) && execution_->setTensorAddress("logits", reinterpret_cast<void *>(addr[1])), "Bind mixed native glyph encoder");
+          require(execution_->enqueueV3(stream_), "Submit mixed native glyph tile batch");
+          record_batch(tiles, addr);
+        }
         check_cuda(cuda_.cuGraphicsUnmapResources(count, interop_.data(), stream_), "Return native glyph tensors to D3D");
       }
 
@@ -564,6 +621,10 @@ namespace models::host_sbs_direct_glyph_gpu {
       }
 
 #ifdef SUNSHINE_TESTS
+      std::uint64_t recorded_launches_for_tests() const noexcept {
+        return recorded_launches_;
+      }
+
       UINT64 submitted_fences_for_tests() const noexcept {
         return submitted_fence_value_;
       }
@@ -700,6 +761,7 @@ namespace models::host_sbs_direct_glyph_gpu {
         }
         try {
           const current_cuda_context_t guard(cuda_, primary_);
+          drop_recording();
           for (auto &resource : interop_) {
             if (resource && cuda_.cuGraphicsUnregisterResource(resource) != CUDA_SUCCESS) {
               return false;
@@ -807,6 +869,10 @@ namespace models::host_sbs_direct_glyph_gpu {
 #ifdef SUNSHINE_TESTS
   std::uint64_t resources_t::native_fences_for_tests() const noexcept {
     return palette_ ? palette_->submitted_fences_for_tests() : 0u;
+  }
+
+  std::uint64_t resources_t::native_recorded_launches_for_tests() const noexcept {
+    return palette_ ? palette_->recorded_launches_for_tests() : 0u;
   }
 
   bool resources_t::native_interop_registered_for_tests() const noexcept {

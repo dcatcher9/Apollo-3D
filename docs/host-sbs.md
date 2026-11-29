@@ -441,6 +441,10 @@ palette decoder for subtitle protection. Convolutions run in FP16. The RGB
 interface, log probabilities and native decoder use FP32.
 Setup authenticates the model and its shared-warp programs before the first frame.
 Setup or scoring failure uses ordinary Base stereo without glyph protection.
+An encoder batch whose tile count and tensor addresses are those of the batch before it runs as
+one launch of that batch's recorded CUDA graph; any other batch is submitted in full and
+recorded for the next. A caption keeps its tile count for as long as it stands, so a full
+submission, which costs more CPU time than the batch takes to run, happens once for a caption.
 On a fresh observation, depth inference and eligible OCR detection are sibling CUDA graph nodes.
 The estimator waits for their joint completion and prepares the Base geometry and OCR work boxes
 before submitting Direct Glyph. The glyph model uses the source RGB inside those boxes.
