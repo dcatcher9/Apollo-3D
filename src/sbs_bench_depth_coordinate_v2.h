@@ -7,7 +7,7 @@
  * records the same six base V2 coordinate entrypoints through the non-owning GPU executor used
  * by video_depth_estimator. Its
  * replay contract supplies canonical full-content analysis geometry and omits the live-only
- * OCR/SLR13 subtitle ownership stage. Its candidate texture is retained as immutable
+ * text protection stage. Its candidate texture is retained as immutable
  * pre-limiter evidence. The column pass publishes
  * both an upper-envelope diagnostic and the authenticated 75/25 vertical share consumed by the
  * pure row majorant. The encoded final texture is the live render input for the eleven-step

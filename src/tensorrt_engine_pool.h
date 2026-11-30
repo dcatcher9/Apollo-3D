@@ -118,14 +118,14 @@ namespace models::tensorrt_engine_pool {
     bool *out_pooled = nullptr
   );
   bool validate_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot);
-  bool validate_ocr_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot);
+  bool validate_text_mask_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot);
   bool detach_incompatible_engine_locked(const std::string &engine_key);
   bool warmup_execution_context(
     cuda_driver_api &cuda,
     CUcontext cuda_ctx,
     nvinfer1::IExecutionContext *exec_context
   );
-  bool warmup_ocr_execution_context(
+  bool warmup_text_mask_execution_context(
     cuda_driver_api &cuda,
     CUcontext cuda_ctx,
     nvinfer1::IExecutionContext *exec_context
@@ -166,7 +166,7 @@ namespace models::tensorrt_engine_pool {
     CUdevice cuda_device,
     engine_artifact &artifact
   );
-  bool ensure_ocr_tensorrt_engine_for_device(
+  bool ensure_text_mask_tensorrt_engine_for_device(
     const std::filesystem::path &assets_dir,
     cuda_driver_api &cuda,
     CUdevice cuda_device,

@@ -220,7 +220,7 @@ namespace models::tensorrt_engine_pool {
   // TensorRT 11.2 does not permit one optimization profile to be used concurrently by two
   // execution contexts. The fused engine's profiles are distinct shapes, so it has no duplicate
   // profile available for transition concurrency and must remain a one-physical-context lifetime.
-  // Invalid is used by OCR slots and deliberately retains the established standard pool cap.
+  // Invalid is used by text mask slots and deliberately retains the established standard pool cap.
   std::size_t slot_context_limit(const engine_slot &slot) {
     const bool fused =
       slot.io_kind == models::prod_zipdepth_convex2x::engine_io_e::
@@ -451,9 +451,9 @@ namespace models::tensorrt_engine_pool {
     return slot.io_compatible;
   }
 
-  // Validate the fixed PP-OCRv6 tiny boundary without calling any TensorRT method that returns
+  // Validate the fixed text mask network boundary without calling any TensorRT method that returns
   // Dims by value (unsafe across the MinGW/MSVC ABI boundary on Windows).
-  bool validate_ocr_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot) {
+  bool validate_text_mask_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot) {
     if (!engine) {
       return false;
     }
@@ -471,20 +471,20 @@ namespace models::tensorrt_engine_pool {
     for (int i = 0; i < engine->getNbIOTensors(); ++i) {
       const char *name = engine->getIOTensorName(i);
       if (!name) {
-        BOOST_LOG(error) << "OCR TensorRT engine returned a null I/O tensor name.";
+        BOOST_LOG(error) << "text mask TensorRT engine returned a null I/O tensor name.";
         continue;
       }
       const auto type = engine->getTensorDataType(name);
       const bool is_input =
         engine->getTensorIOMode(name) == nvinfer1::TensorIOMode::kINPUT;
-      BOOST_LOG(info) << "OCR engine tensor '" << name << "' "
+      BOOST_LOG(info) << "Text mask engine tensor '" << name << "' "
                       << (is_input ? "(input)" : "(output)")
                       << " dtype=" << tensor_dtype_name(type);
-      if (std::string_view(name) == "x") {
+      if (std::string_view(name) == models::text_mask_input_tensor) {
         have_in = true;
         input_fp32 = type == nvinfer1::DataType::kFLOAT;
         input_mode_ok = is_input;
-      } else if (std::string_view(name) == "fetch_name_0") {
+      } else if (std::string_view(name) == models::text_mask_output_tensor) {
         have_out = true;
         output_fp32 = type == nvinfer1::DataType::kFLOAT;
         output_mode_ok = !is_input;
@@ -495,8 +495,9 @@ namespace models::tensorrt_engine_pool {
                           input_mode_ok && output_mode_ok;
     if (!slot.io_compatible) {
       BOOST_LOG(error)
-        << "OCR engine must expose FP32 input 'x' and FP32 output 'fetch_name_0'; "
-           "detector conditioning will remain flat.";
+        << "The text mask engine must expose FP32 input '" << models::text_mask_input_tensor
+        << "' and FP32 output '" << models::text_mask_output_tensor
+        << "'; subtitle conditioning will remain flat.";
     }
     return slot.io_compatible;
   }
@@ -680,7 +681,7 @@ namespace models::tensorrt_engine_pool {
     return synchronized;
   }
 
-  bool warmup_ocr_execution_context(
+  bool warmup_text_mask_execution_context(
     cuda_driver_api &cuda,
     CUcontext cuda_ctx,
     nvinfer1::IExecutionContext *exec_context
@@ -700,8 +701,8 @@ namespace models::tensorrt_engine_pool {
       cuda.cuStreamDestroy(stream);
     });
 
-    constexpr int h = models::ocr_engine_height;
-    constexpr int w = models::ocr_engine_width;
+    constexpr int h = models::text_mask_engine_height;
+    constexpr int w = models::text_mask_engine_width;
     constexpr std::size_t pixels = static_cast<std::size_t>(h) * w;
     CUdeviceptr d_in = 0;
     CUdeviceptr d_out = 0;
@@ -711,7 +712,8 @@ namespace models::tensorrt_engine_pool {
     auto free_input = util::fail_guard([&]() {
       cuda.cuMemFree(d_in);
     });
-    if (cuda.cuMemAlloc(&d_out, pixels * sizeof(float)) != CUDA_SUCCESS) {
+    constexpr std::size_t output_floats = models::text_mask_output_planes * pixels;
+    if (cuda.cuMemAlloc(&d_out, output_floats * sizeof(float)) != CUDA_SUCCESS) {
       return false;
     }
     auto free_output = util::fail_guard([&]() {
@@ -720,20 +722,20 @@ namespace models::tensorrt_engine_pool {
 
     const auto input_dims = make_input_dims(h, w);
     constexpr std::int64_t output_bytes =
-      static_cast<std::int64_t>(pixels * sizeof(float));
-    const bool shape_bound = exec_context->setInputShape("x", input_dims);
+      static_cast<std::int64_t>(output_floats * sizeof(float));
+    const bool shape_bound = exec_context->setInputShape(models::text_mask_input_tensor.data(), input_dims);
     const std::int64_t required_output_bytes =
-      shape_bound ? exec_context->getMaxOutputSize("fetch_name_0") : -1;
+      shape_bound ? exec_context->getMaxOutputSize(models::text_mask_output_tensor.data()) : -1;
     if (required_output_bytes <= 0 || required_output_bytes > output_bytes) {
       BOOST_LOG(error)
-        << "PP-OCRv6 tiny resolved output requires " << required_output_bytes
+        << "The text mask network resolved output requires " << required_output_bytes
         << " bytes; the authenticated fixed buffer provides " << output_bytes << '.';
       return false;
     }
     const bool bound = shape_bound &&
-                       exec_context->setTensorAddress("x", reinterpret_cast<void *>(d_in)) &&
+                       exec_context->setTensorAddress(models::text_mask_input_tensor.data(), reinterpret_cast<void *>(d_in)) &&
                        exec_context->setTensorAddress(
-                         "fetch_name_0",
+                         models::text_mask_output_tensor.data(),
                          reinterpret_cast<void *>(d_out)
                        );
     bool enqueued = false;
@@ -757,18 +759,18 @@ namespace models::tensorrt_engine_pool {
     );
     if (!stream_quiesced) {
       // Keep exactly the same partial-submit lifetime rule as DAV2. The owning cache quarantines
-      // this OCR context after the failed warmup; its possibly-live stream and operands must follow
+      // this text mask context after the failed warmup; its possibly-live stream and operands must follow
       // that context instead of being freed underneath it.
       free_output.disable();
       free_input.disable();
       destroy_stream.disable();
       BOOST_LOG(warning)
-        << "PP-OCRv6 tiny startup warmup could not prove stream quiescence (enqueue="
+        << "The text mask network startup warmup could not prove stream quiescence (enqueue="
         << enqueued << ", synchronize=" << synchronize_result
         << "); retaining its CUDA operands with the quarantined context.";
     }
     const bool synchronized = enqueued && stream_quiesced;
-    BOOST_LOG(info) << "PP-OCRv6 tiny startup warmup "
+    BOOST_LOG(info) << "The text mask network startup warmup "
                     << (synchronized ? "complete" : "failed") << " (" << w << 'x' << h
                     << ").";
     return synchronized;
@@ -1105,7 +1107,7 @@ namespace models::tensorrt_engine_pool {
     return publish_serialized_engine(artifact.engine_path, *serializedModel, "depth engine");
   }
 
-  bool ensure_ocr_tensorrt_engine_for_device(
+  bool ensure_text_mask_tensorrt_engine_for_device(
     const std::filesystem::path &assets_dir,
     cuda_driver_api &cuda,
     CUdevice cuda_device,
@@ -1116,25 +1118,25 @@ namespace models::tensorrt_engine_pool {
     // The ModelOpt-derived graph is a required packaged asset, not a network-repairable cache.
     // The pinned upstream URL names different FP32 bytes, so a missing or mismatched bundle must
     // fail flat without deleting it or silently downloading the source model in its place.
-    artifact.source_path = assets_dir / std::filesystem::path {ocr_model_asset_path};
+    artifact.source_path = assets_dir / std::filesystem::path {text_mask_model_asset_path};
     std::error_code source_error;
     if (!std::filesystem::is_regular_file(artifact.source_path, source_error) || source_error) {
       BOOST_LOG(warning)
-        << "Bundled mixed-FP16 PP-OCRv6 tiny ONNX is unavailable at "
+        << "The bundled text mask network is unavailable at "
         << artifact.source_path << "; subtitle conditioning stays flat.";
       return false;
     }
     artifact.source_sha256 = file_sha256_hex(artifact.source_path);
     if (artifact.source_sha256.empty()) {
       BOOST_LOG(error)
-        << "Bundled mixed-FP16 PP-OCRv6 tiny ONNX is unreadable; subtitle conditioning stays flat.";
+        << "The bundled text mask network is unreadable; subtitle conditioning stays flat.";
       return false;
     }
 
-    if (artifact.source_sha256 != ocr_model_artifact_onnx_sha256) {
+    if (artifact.source_sha256 != text_mask_model_artifact_onnx_sha256) {
       BOOST_LOG(error)
-        << "Bundled mixed-FP16 PP-OCRv6 tiny ONNX SHA-256 mismatch (expected "
-        << ocr_model_artifact_onnx_sha256 << ", got " << artifact.source_sha256
+        << "The bundled text mask network SHA-256 mismatch (expected "
+        << text_mask_model_artifact_onnx_sha256 << ", got " << artifact.source_sha256
         << "); refusing the packaged artifact without deleting or replacing it.";
       return false;
     }
@@ -1142,35 +1144,35 @@ namespace models::tensorrt_engine_pool {
     if (compatibility_tag.empty()) {
       return false;
     }
-    artifact.name = ocr_engine_filename(compatibility_tag + "-onnx" + artifact.source_sha256);
+    artifact.name = text_mask_engine_filename(compatibility_tag + "-onnx" + artifact.source_sha256);
     if (artifact.name.empty()) {
       BOOST_LOG(error)
-        << "Could not derive the bounded PP-OCRv6 tiny TensorRT cache identity; "
+        << "Could not derive the bounded text mask network TensorRT cache identity; "
            "subtitle conditioning stays flat.";
       return false;
     }
     artifact.engine_path = assets_dir / artifact.name;
 
     if (!engine_cache_path_fits_native_limit(artifact.engine_path)) {
-      BOOST_LOG(error) << "PP-OCRv6 cache path including .part exceeds the native file limit: "
+      BOOST_LOG(error) << "The text mask network cache path including .part exceeds the native file limit: "
                        << artifact.engine_path << ". Choose a shorter model assets directory.";
       return false;
     }
 
     std::error_code existing_ec;
     if (std::filesystem::is_regular_file(artifact.engine_path, existing_ec)) {
-      BOOST_LOG(info) << "PP-OCRv6 tiny TensorRT engine cache hit: "
+      BOOST_LOG(info) << "The text mask network TensorRT engine cache hit: "
                       << artifact.engine_path.filename();
       return true;
     }
 
     if (CUcontext ctx = primary_context(cuda, cuda_device)) {
       if (cuda.cuCtxSetCurrent(ctx) != CUDA_SUCCESS) {
-        BOOST_LOG(error) << "Could not select the configured CUDA device for OCR compilation.";
+        BOOST_LOG(error) << "Could not select the configured CUDA device for text mask compilation.";
         return false;
       }
     } else {
-      BOOST_LOG(error) << "Could not retain the configured CUDA device for OCR compilation.";
+      BOOST_LOG(error) << "Could not retain the configured CUDA device for text mask compilation.";
       return false;
     }
 
@@ -1182,24 +1184,24 @@ namespace models::tensorrt_engine_pool {
 #if NV_TENSORRT_MAJOR < 11
     // TensorRT 10 still permits weakly typed networks, so make the production type policy
     // explicit. TensorRT 11 makes every network strongly typed and deprecates/ignores this flag.
-    constexpr std::uint32_t ocr_network_creation_flags =
+    constexpr std::uint32_t text_mask_network_creation_flags =
       1u << static_cast<std::uint32_t>(
         nvinfer1::NetworkDefinitionCreationFlag::kSTRONGLY_TYPED
       );
-    static_assert(ocr_network_creation_flags != 0u);
+    static_assert(text_mask_network_creation_flags != 0u);
 #else
-    constexpr std::uint32_t ocr_network_creation_flags = 0u;
-    static_assert(ocr_network_creation_flags == 0u);
+    constexpr std::uint32_t text_mask_network_creation_flags = 0u;
+    static_assert(text_mask_network_creation_flags == 0u);
 #endif
     auto network = TrtUniquePtr<nvinfer1::INetworkDefinition>(
-      builder->createNetworkV2(ocr_network_creation_flags)
+      builder->createNetworkV2(text_mask_network_creation_flags)
     );
     auto config = TrtUniquePtr<nvinfer1::IBuilderConfig>(builder->createBuilderConfig());
     if (!network || !config) {
       return false;
     }
     config->setMemoryPoolLimit(nvinfer1::MemoryPoolType::kWORKSPACE, 1ULL << 30);
-    config->setBuilderOptimizationLevel(ocr_engine_builder_level);
+    config->setBuilderOptimizationLevel(text_mask_engine_builder_level);
     // The graph is strongly typed FP16 with FP32 I/O. Keep TF32 explicitly permitted for any
     // authenticated FP32 island; the flag cannot change the FP16 tensors selected by ModelOpt.
     config->setFlag(nvinfer1::BuilderFlag::kTF32);
@@ -1208,25 +1210,26 @@ namespace models::tensorrt_engine_pool {
       nvonnxparser::createParser(*network, gLogger)
     );
     if (!parser || !parser->parseFromFile(artifact.source_path.string().c_str(), static_cast<int>(nvinfer1::ILogger::Severity::kWARNING))) {
-      BOOST_LOG(error) << "Failed to parse authenticated PP-OCRv6 tiny ONNX.";
+      BOOST_LOG(error) << "Failed to parse the authenticated text mask network ONNX.";
       return false;
     }
 
     auto *input = network->getNbInputs() == 1 ? network->getInput(0) : nullptr;
-    if (!input || !input->getName() || std::string_view(input->getName()) != "x" ||
+    if (!input || !input->getName() || std::string_view(input->getName()) != models::text_mask_input_tensor ||
         input->getType() != nvinfer1::DataType::kFLOAT) {
       BOOST_LOG(error)
-        << "PP-OCRv6 tiny input contract must be exactly one FP32 tensor named 'x'.";
+        << "The text mask network's input must be exactly one FP32 tensor named '"
+        << models::text_mask_input_tensor << "'.";
       return false;
     }
     auto profile = builder->createOptimizationProfile();
-    const auto fixed_dims = make_input_dims(ocr_engine_height, ocr_engine_width);
+    const auto fixed_dims = make_input_dims(text_mask_engine_height, text_mask_engine_width);
     const bool profile_ok = profile &&
       profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMIN, fixed_dims) &&
       profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kOPT, fixed_dims) &&
       profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMAX, fixed_dims);
     if (!profile_ok || config->addOptimizationProfile(profile) < 0) {
-      BOOST_LOG(error) << "TensorRT rejected the fixed 960x160 OCR profile.";
+      BOOST_LOG(error) << "TensorRT rejected the fixed 960x160 text mask profile.";
       return false;
     }
 
@@ -1234,33 +1237,33 @@ namespace models::tensorrt_engine_pool {
     for (int i = 0; i < network->getNbOutputs(); ++i) {
       auto *candidate = network->getOutput(i);
       if (candidate && candidate->getName() &&
-          std::string_view(candidate->getName()) == "fetch_name_0") {
+          std::string_view(candidate->getName()) == models::text_mask_output_tensor) {
         output = candidate;
       }
     }
     if (!output || network->getNbOutputs() != 1 ||
         output->getType() != nvinfer1::DataType::kFLOAT) {
       BOOST_LOG(error)
-        << "PP-OCRv6 tiny output contract must be exactly one FP32 tensor named "
-           "'fetch_name_0'.";
+        << "The text mask network's output must be exactly one FP32 tensor named '"
+        << models::text_mask_output_tensor << "'.";
       return false;
     }
 
     BOOST_LOG(info)
-      << "Building authenticated PP-OCRv6 tiny TensorRT engine (ModelOpt FP16 graph, FP32 I/O, "
+      << "Building the authenticated text mask network TensorRT engine (ModelOpt FP16 graph, FP32 I/O, "
          "fixed 960x160).";
     auto serialized = TrtUniquePtr<nvinfer1::IHostMemory>(
       builder->buildSerializedNetwork(*network, *config)
     );
     if (!serialized) {
-      BOOST_LOG(error) << "PP-OCRv6 tiny TensorRT engine build failed.";
+      BOOST_LOG(error) << "The text mask network TensorRT engine build failed.";
       return false;
     }
 
     return publish_serialized_engine(
       artifact.engine_path,
       *serialized,
-      "PP-OCRv6 tiny engine"
+      "The text mask network engine"
     );
   }
 }  // namespace models::tensorrt_engine_pool
@@ -1491,18 +1494,18 @@ namespace models {
     return true;
   }
 
-  bool prepare_ocr_tensorrt_model(
+  bool prepare_text_mask_tensorrt_model(
     const std::filesystem::path &assets_dir,
     const std::string &adapter_name
   ) {
     auto &cuda = cuda_driver_api::get();
     if (!cuda.is_valid() || !ensure_cuda_initialized(cuda)) {
-      BOOST_LOG(warning) << "CUDA is unavailable; PP-OCRv6 tiny remains fail-flat.";
+      BOOST_LOG(warning) << "CUDA is unavailable; the text mask network remains fail-flat.";
       return false;
     }
     CUdevice cuda_device = 0;
     if (!cuda_device_for_configured_adapter(cuda, adapter_name, cuda_device)) {
-      BOOST_LOG(warning) << "Could not resolve the configured adapter for PP-OCRv6 tiny.";
+      BOOST_LOG(warning) << "Could not resolve the configured adapter for the text mask network.";
       return false;
     }
     CUcontext cuda_ctx = primary_context(cuda, cuda_device);
@@ -1511,7 +1514,7 @@ namespace models {
     }
 
     engine_artifact artifact;
-    if (!ensure_ocr_tensorrt_engine_for_device(
+    if (!ensure_text_mask_tensorrt_engine_for_device(
           assets_dir, cuda, cuda_device,
           artifact
         )) {
@@ -1530,7 +1533,7 @@ namespace models {
         engine_key, engine_path, exec_context
       );
       auto &slot = g_engines[engine_key];
-      if (!validate_ocr_engine_io_locked(engine, slot)) {
+      if (!validate_text_mask_engine_io_locked(engine, slot)) {
         return_execution_context_locked(engine_key, exec_context);
         engine_repair_allowed = detach_incompatible_engine_locked(engine_key);
         engine = nullptr;
@@ -1543,7 +1546,7 @@ namespace models {
     if (!engine) {
       if (!engine_repair_allowed) {
         BOOST_LOG(error)
-          << "Cached PP-OCRv6 tiny plan is incompatible but still owned by an active session; "
+          << "The cached text mask network plan is incompatible but still owned by an active session; "
              "refusing unsafe replacement.";
         return false;
       }
@@ -1554,9 +1557,9 @@ namespace models {
       std::error_code remove_error;
       std::filesystem::remove(engine_path, remove_error);
       BOOST_LOG(warning)
-        << "Cached PP-OCRv6 tiny plan is unreadable or incompatible; rebuilding "
+        << "The cached text mask network plan is unreadable or incompatible; rebuilding "
         << engine_path.filename() << '.';
-      if (!ensure_ocr_tensorrt_engine_for_device(
+      if (!ensure_text_mask_tensorrt_engine_for_device(
             assets_dir, cuda, cuda_device,
             artifact
           )) {
@@ -1570,11 +1573,11 @@ namespace models {
           engine_key, engine_path, exec_context
         );
         auto &slot = g_engines[engine_key];
-        if (!validate_ocr_engine_io_locked(engine, slot)) {
+        if (!validate_text_mask_engine_io_locked(engine, slot)) {
           return_execution_context_locked(engine_key, exec_context);
           detach_incompatible_engine_locked(engine_key);
           BOOST_LOG(error)
-            << "Rebuilt PP-OCRv6 tiny engine still violates the fixed FP32 I/O contract.";
+            << "The rebuilt text mask network engine still violates the fixed FP32 I/O contract.";
           return false;
         }
       }
@@ -1603,7 +1606,7 @@ namespace models {
         release_context_reservation_locked(engine_key);
         return false;
       }
-      if (!warmup_ocr_execution_context(cuda, cuda_ctx, exec_context)) {
+      if (!warmup_text_mask_execution_context(cuda, cuda_ctx, exec_context)) {
         std::lock_guard<std::mutex> lock(g_trt_mutex);
         quarantine_execution_context_locked(engine_key, exec_context, false);
         return false;
@@ -1620,9 +1623,9 @@ namespace models {
       return false;
     }
     BOOST_LOG(info)
-      << "Authenticated PP-OCRv6 tiny is resident and ready for isolated live contexts.";
-    if (!publish_active_engine_manifest(assets_dir, ocr_model_name, artifact)) {
-      BOOST_LOG(warning) << "Could not publish the active PP-OCRv6 tiny engine manifest.";
+      << "The authenticated text mask network is resident and ready for isolated live contexts.";
+    if (!publish_active_engine_manifest(assets_dir, text_mask_model_name, artifact)) {
+      BOOST_LOG(warning) << "Could not publish the active text mask network engine manifest.";
     }
     return true;
   }

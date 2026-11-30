@@ -1,32 +1,23 @@
 #include "src/cuda_conditional_graph.h"
-#include "src/host_sbs_direct_glyph_gpu.h"
 #include "src/model_manager.h"
-#include "src/utility.h"
 #include "src/video_depth_estimator.h"
 
 #include <algorithm>
 #include <array>
-#include <bit>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <functional>
-#include <future>
 #include <gtest/gtest.h>
 #include <iostream>
 #include <iterator>
 #include <limits>
 #include <NvInfer.h>
 #include <NvInferPlugin.h>
-#include <NvOnnxParser.h>
-#include <numeric>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -1099,7 +1090,7 @@ probe_sample:
              observed_depth == expected_depth_output &&
              observed_optional == expected_optional_output &&
              authenticated_receipt(receipt, request) == expected_authenticated_receipt &&
-             authenticated_optional_ocr_receipt(receipt, request) ==
+             authenticated_optional_text_mask_receipt(receipt, request) ==
                expected_optional_receipt &&
              (!expected_authenticated_receipt ||
               receipt.decision == static_cast<std::uint32_t>(expected_branch));
@@ -1294,35 +1285,35 @@ TEST(CudaConditionalGraphContract, ResolvesOnlyExactCurrentReuseProposal) {
   EXPECT_FALSE(authenticated_receipt(reuse, request)) << "PROP is never a resolved receipt";
 }
 
-TEST(CudaConditionalGraphContract, AuthenticatesOptionalOcrOnlyOnInfer) {
+TEST(CudaConditionalGraphContract, AuthenticatesOptionalTextMaskOnlyOnInfer) {
   constexpr std::uint64_t token = 0x8877665544332211ull;
-  const auto request = make_request(token, work_flag_e::optional_ocr);
+  const auto request = make_request(token, work_flag_e::optional_text_mask);
   ASSERT_TRUE(authenticated_request(request));
 
   const auto infer_receipt = resolve_proposal(
     make_proposal(branch_e::infer, token), request
   );
   EXPECT_TRUE(authenticated_receipt(infer_receipt, request));
-  EXPECT_TRUE(authenticated_optional_ocr_receipt(infer_receipt, request));
-  EXPECT_EQ(infer_receipt.reserved, optional_ocr_receipt_magic);
+  EXPECT_TRUE(authenticated_optional_text_mask_receipt(infer_receipt, request));
+  EXPECT_EQ(infer_receipt.reserved, optional_text_mask_receipt_magic);
   EXPECT_EQ(
     infer_receipt.decision_cookie,
     static_cast<std::uint32_t>(branch_e::infer) ^ decision_cookie ^
-      optional_ocr_receipt_magic
+      optional_text_mask_receipt_magic
   );
 
   const auto reuse_receipt = resolve_proposal(
     make_proposal(branch_e::reuse, token), request
   );
   EXPECT_TRUE(authenticated_receipt(reuse_receipt, request));
-  EXPECT_FALSE(authenticated_optional_ocr_receipt(reuse_receipt, request));
+  EXPECT_FALSE(authenticated_optional_text_mask_receipt(reuse_receipt, request));
   EXPECT_EQ(reuse_receipt.reserved, 0u);
 
-  auto forged_reuse_ocr = reuse_receipt;
-  forged_reuse_ocr.reserved = optional_ocr_receipt_magic;
-  forged_reuse_ocr.decision_cookie ^= optional_ocr_receipt_magic;
-  EXPECT_FALSE(authenticated_receipt(forged_reuse_ocr, request))
-    << "Ordinary OCR may not authenticate on a reuse receipt";
+  auto forged_reuse_text_mask = reuse_receipt;
+  forged_reuse_text_mask.reserved = optional_text_mask_receipt_magic;
+  forged_reuse_text_mask.decision_cookie ^= optional_text_mask_receipt_magic;
+  EXPECT_FALSE(authenticated_receipt(forged_reuse_text_mask, request))
+    << "Ordinary text mask may not authenticate on a reuse receipt";
 
   auto malformed = make_proposal(branch_e::infer, token);
   malformed.decision_cookie ^= 1u;
@@ -1333,20 +1324,20 @@ TEST(CudaConditionalGraphContract, AuthenticatesOptionalOcrOnlyOnInfer) {
     static_cast<std::uint32_t>(branch_e::infer)
   );
   EXPECT_EQ(fail_open_receipt.reserved, 0u);
-  EXPECT_FALSE(authenticated_optional_ocr_receipt(fail_open_receipt, request));
+  EXPECT_FALSE(authenticated_optional_text_mask_receipt(fail_open_receipt, request));
 
   auto forged_optional = fail_open_receipt;
-  forged_optional.reserved = optional_ocr_receipt_magic;
+  forged_optional.reserved = optional_text_mask_receipt_magic;
   EXPECT_FALSE(authenticated_receipt(forged_optional, request))
-    << "The OCR-run disposition is bound into the receipt cookie";
+    << "The text mask-run disposition is bound into the receipt cookie";
 
   const auto child_absent_receipt = resolve_proposal(
     make_proposal(branch_e::infer, token), request, false
   );
   EXPECT_TRUE(authenticated_receipt(child_absent_receipt, request));
   EXPECT_EQ(child_absent_receipt.reserved, 0u);
-  EXPECT_FALSE(authenticated_optional_ocr_receipt(child_absent_receipt, request))
-    << "An authenticated request cannot authorize OCR when no optional child exists";
+  EXPECT_FALSE(authenticated_optional_text_mask_receipt(child_absent_receipt, request))
+    << "An authenticated request cannot authorize text mask when no optional child exists";
 
   EXPECT_TRUE(authenticated_request(make_request(
     token, work_flag_e::subtitle_observation
@@ -1355,7 +1346,7 @@ TEST(CudaConditionalGraphContract, AuthenticatesOptionalOcrOnlyOnInfer) {
     token, static_cast<work_flag_e>(4u)
   );
   EXPECT_FALSE(authenticated_request(retired_flag4));
-  auto combined_work = make_request(token, work_flag_e::optional_ocr);
+  auto combined_work = make_request(token, work_flag_e::optional_text_mask);
   combined_work.work_flags = 3u;
   combined_work.work_flags_cookie = 3u ^ work_flags_cookie;
   EXPECT_FALSE(authenticated_request(combined_work))
@@ -1385,10 +1376,10 @@ TEST(CudaConditionalGraphContract, SubtitleAbstentionRemainsCoupledToTheDepthBra
     EXPECT_TRUE(authenticated_receipt(receipt, request));
     EXPECT_EQ(receipt.decision, static_cast<std::uint32_t>(branch));
     EXPECT_EQ(receipt.reserved, 0u);
-    auto forged_ocr = receipt;
-    forged_ocr.reserved = optional_ocr_receipt_magic;
-    forged_ocr.decision_cookie ^= optional_ocr_receipt_magic;
-    EXPECT_FALSE(authenticated_receipt(forged_ocr, request));
+    auto forged_text_mask = receipt;
+    forged_text_mask.reserved = optional_text_mask_receipt_magic;
+    forged_text_mask.decision_cookie ^= optional_text_mask_receipt_magic;
+    EXPECT_FALSE(authenticated_receipt(forged_text_mask, request));
   }
 }
 
@@ -1425,7 +1416,7 @@ TEST(CudaConditionalGraphContract, MalformedAndStaleInputsFailOpenToInfer) {
 
   const auto zero_request = make_request(0u, work_flag_e::optional_infer);
   EXPECT_FALSE(authenticated_request(zero_request));
-  EXPECT_FALSE(authenticated_optional_ocr_receipt(
+  EXPECT_FALSE(authenticated_optional_text_mask_receipt(
     resolve_proposal(make_proposal(branch_e::infer, 0u), zero_request),
     zero_request
   ));
@@ -1447,7 +1438,7 @@ TEST(CudaConditionalGraphContract, EmbeddedPtxStagesThenCommitsAfterChildren) {
   EXPECT_NE(ptx.find("setp.eq.u32 %p20, %r14, 1"), std::string_view::npos);
   EXPECT_NE(ptx.find("setp.eq.u32 %p25, %r22, 1"), std::string_view::npos);
   EXPECT_NE(ptx.find("and.pred %p27, %p20, %p25"), std::string_view::npos)
-    << "The OCR sibling requires both optional work and the infer branch";
+    << "The text mask sibling requires both optional work and the infer branch";
   EXPECT_EQ(ptx.find("or.pred %p27"), std::string_view::npos)
     << "No independent subtitle mode can bypass the joint infer branch";
   const auto commit_entry = ptx.find(".visible .entry commit_after_children");
@@ -2223,11 +2214,11 @@ TEST(CudaConditionalGraphHardware, ReceiptStaysUncommittedInsideEitherSiblingOrd
         GTEST_SKIP() << "CUDA conditional graphs unavailable";
       }
       ASSERT_EQ(initialized, conditional_hardware_fixture_t::initialize_result_e::ready);
-      for (const auto work : {work_flag_e::none, work_flag_e::optional_ocr, work_flag_e::subtitle_observation}) {
+      for (const auto work : {work_flag_e::none, work_flag_e::optional_text_mask, work_flag_e::subtitle_observation}) {
         for (const auto branch : {branch_e::reuse, branch_e::infer}) {
           const auto request = make_request(token, work);
           const bool depth_ran = branch == branch_e::infer;
-          const bool optional_ran = optional && depth_ran && work == work_flag_e::optional_ocr;
+          const bool optional_ran = optional && depth_ran && work == work_flag_e::optional_text_mask;
           const auto proposal = make_proposal(branch, token);
           if (optional) {
             ASSERT_TRUE(fixture.run_optional(proposal, request, depth_ran ? conditional_hardware_fixture_t::infer_marker : 0u, optional_ran ? conditional_hardware_fixture_t::optional_infer_marker : 0u, branch, true, optional_ran));
@@ -2249,10 +2240,10 @@ TEST(CudaConditionalGraphHardware, InvalidRequestsNeverCommitButKeepInferFallbac
     GTEST_SKIP() << "CUDA conditional graphs unavailable";
   }
   ASSERT_EQ(initialized, conditional_hardware_fixture_t::initialize_result_e::ready);
-  const auto valid = make_request(token, work_flag_e::optional_ocr);
+  const auto valid = make_request(token, work_flag_e::optional_text_mask);
   std::array<request_record_t, 8u> bad;
   bad.fill(valid);
-  bad[0] = make_request(0u, work_flag_e::optional_ocr);
+  bad[0] = make_request(0u, work_flag_e::optional_text_mask);
   bad[1].token_low_cookie ^= 1u;
   bad[2].token_high_cookie ^= 1u;
   bad[3].magic = 0u;
@@ -2307,7 +2298,7 @@ TEST(CudaConditionalGraphHardware, OptionalSiblingRequiresAuthenticatedProposalA
     << "failure=" << static_cast<int>(fixture.bridge_failure())
     << " cuda=" << static_cast<int>(fixture.bridge_cuda_result());
 
-  const auto request = make_request(token, work_flag_e::optional_ocr);
+  const auto request = make_request(token, work_flag_e::optional_text_mask);
   EXPECT_TRUE(fixture.run_optional(
     make_proposal(branch_e::infer, token),
     request,
@@ -2356,7 +2347,7 @@ TEST(CudaConditionalGraphHardware, OptionalSiblingRequiresAuthenticatedProposalA
     branch_e::infer,
     true,
     false
-  )) << "Malformed PROP must fail depth open while leaving optional OCR off";
+  )) << "Malformed PROP must fail depth open while leaving optional text mask off";
 
   auto invalid_request = request;
   invalid_request.magic = 0u;
@@ -2381,7 +2372,7 @@ TEST(CudaConditionalGraphHardware, OptionalSiblingRequiresAuthenticatedProposalA
     branch_e::infer,
     false,
     false
-  )) << "Retired work value 4 must fail request authentication and keep OCR dormant";
+  )) << "Retired work value 4 must fail request authentication and keep text mask dormant";
 }
 
 
@@ -2395,10 +2386,10 @@ TEST(CudaConditionalGraphHardware, ParentBranchTimingCoversInferReuseAndSuppress
   ASSERT_EQ(initialized, conditional_hardware_fixture_t::initialize_result_e::ready)
     << "failure=" << static_cast<int>(fixture.bridge_failure())
     << " cuda=" << static_cast<int>(fixture.bridge_cuda_result());
-  for (const auto work : {work_flag_e::optional_ocr, work_flag_e::subtitle_observation,
+  for (const auto work : {work_flag_e::optional_text_mask, work_flag_e::subtitle_observation,
                          work_flag_e::none}) {
     for (const auto branch : {branch_e::infer, branch_e::reuse}) {
-      const bool optional_executes = optional_ocr_executes(work_flags_value(work), branch);
+      const bool optional_executes = optional_text_mask_executes(work_flags_value(work), branch);
       const auto request = make_request(token, work);
       ASSERT_TRUE(fixture.run_optional(
         make_proposal(branch, token), request,
@@ -2501,496 +2492,14 @@ namespace {
   }
 }
 
-TEST(DirectGlyphHardware, HoldsClearsOwnerChangesAndWorkerRetirement) {
-  namespace glyph = models::host_sbs_direct_glyph_gpu;
-  using Microsoft::WRL::ComPtr;
-  const char *path = std::getenv("SUNSHINE_TEST_DIRECT_GLYPH_ENGINE");
-  if (!path || !*path) GTEST_SKIP() << "Set SUNSHINE_TEST_DIRECT_GLYPH_ENGINE to the native batch engine";
-  std::ifstream input(path, std::ios::binary);
-  ASSERT_TRUE(input) << path;
-  const std::vector<char> bytes {std::istreambuf_iterator<char>(input), {}};
-  ComPtr<ID3D11Device> device;
-  ComPtr<ID3D11DeviceContext> context;
-  ASSERT_HRESULT_SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
-                                             D3D11_SDK_VERSION, &device, nullptr, &context));
-  ComPtr<IDXGIDevice> dx;
-  ComPtr<IDXGIAdapter> adapter;
-  ASSERT_HRESULT_SUCCEEDED(device.As(&dx));
-  ASSERT_HRESULT_SUCCEEDED(dx->GetAdapter(&adapter));
-  auto &cuda = cuda_driver_api::get();
-  ASSERT_TRUE(cuda.is_valid() && cuda.cuD3D11GetDevice);
-  ASSERT_EQ(cuda.cuInit(0), CUDA_SUCCESS);
-  CUdevice ordinal {};
-  CUcontext primary = nullptr;
-  ASSERT_EQ(cuda.cuD3D11GetDevice(&ordinal, adapter.Get()), CUDA_SUCCESS);
-  ASSERT_EQ(cuda.cuDevicePrimaryCtxRetain(&primary, ordinal), CUDA_SUCCESS);
-  const auto release_primary = util::fail_guard([&] { cuda.cuDevicePrimaryCtxRelease(ordinal); });
-  glyph::detail::current_cuda_context_t current(cuda, primary);
-  topology_test_logger_t logger;
-  auto *runtime = nvinfer1::createInferRuntime(logger);
-  ASSERT_NE(runtime, nullptr);
-  auto *engine = runtime->deserializeCudaEngine(bytes.data(), bytes.size());
-  ASSERT_NE(engine, nullptr);
-  auto *execution = engine->createExecutionContext();
-  ASSERT_NE(execution, nullptr);
-  glyph::resources_t score;
-  const auto cleanup = util::fail_guard([&] {
-    if (score.release()) {
-      release_trt_test_interface(execution);
-      release_trt_test_interface(engine);
-      release_trt_test_interface(runtime);
-    }
-  });
-  std::string error;
-  ASSERT_TRUE(score.prepare(device.Get(), context.Get(), SUNSHINE_SHADERS_DIR, primary, execution, error)) << error;
-
-  constexpr UINT w = 64, h = 32;
-  const std::array<std::uint16_t, w * h * 4> rgb {};
-  D3D11_TEXTURE2D_DESC texture {w, h, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
-  D3D11_SUBRESOURCE_DATA initial {rgb.data(), w * 8, 0};
-  ComPtr<ID3D11Texture2D> source;
-  ComPtr<ID3D11ShaderResourceView> source_view, cap_view;
-  ASSERT_HRESULT_SUCCEEDED(device->CreateTexture2D(&texture, &initial, &source));
-  ASSERT_HRESULT_SUCCEEDED(device->CreateShaderResourceView(source.Get(), nullptr, &source_view));
-  D3D11_BUFFER_DESC raw {glyph::work_bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
-                         0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS};
-  ComPtr<ID3D11Buffer> work, caps, staging;
-  ASSERT_HRESULT_SUCCEEDED(device->CreateBuffer(&raw, nullptr, &work));
-  ASSERT_HRESULT_SUCCEEDED(device->CreateBuffer(&raw, nullptr, &caps));
-  D3D11_SHADER_RESOURCE_VIEW_DESC view {};
-  view.Format = DXGI_FORMAT_R32_TYPELESS;
-  view.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
-  view.BufferEx.NumElements = glyph::work_bytes / sizeof(UINT);
-  view.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
-  ASSERT_HRESULT_SUCCEEDED(device->CreateShaderResourceView(caps.Get(), &view, &cap_view));
-  glyph::request_t job {.source_rgb = source_view.Get(), .work = work.Get(), .width = w, .band_height = h,
-                        .detector_caps = cap_view.Get(), .generation = 1};
-  const auto submit = [&](UINT state, UINT64 owner) {
-    job.frame = ++job.token;
-    job.subtitle_context_generation = owner;
-    std::array<UINT, glyph::work_bytes / sizeof(UINT)> packet {state};
-    if (state == 2) packet = {2, 1, 0, 0, 0, 0, w, h};
-    context->UpdateSubresource(work.Get(), 0, nullptr, packet.data(), 0, 0);
-    packet = {1, 1, UINT(job.token), 0, 0, 0, w, h};
-    context->UpdateSubresource(caps.Get(), 0, nullptr, packet.data(), 0, 0);
-    return score.try_submit(job, error);
-  };
-  const auto poll = [&](const glyph::request_t *request) {
-    glyph::result_t result;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    glyph::poll_status_e status;
-    do {
-      status = score.poll(request, result, error);
-      if (status != glyph::poll_status_e::pending) break;
-      std::this_thread::yield();
-    } while (std::chrono::steady_clock::now() < deadline);
-    return status;
-  };
-  D3D11_BUFFER_DESC readback {16 * sizeof(UINT), D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ};
-  ASSERT_HRESULT_SUCCEEDED(device->CreateBuffer(&readback, nullptr, &staging));
-  // state.x is the matched previous slot + 1. A held observation keeps its last line record.
-  const auto check_line = [&](UINT state, UINT64 owner, UINT expected_previous) {
-    ASSERT_EQ(submit(state, owner), glyph::submit_status_e::accepted) << error;
-    ASSERT_EQ(poll(&job), glyph::poll_status_e::ready) << error;
-    score.retire();
-    const D3D11_BOX first_line {0, 0, 0, readback.ByteWidth, 1, 1};
-    context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, score.native_lines_for_evaluation(), 0, &first_line);
-    D3D11_MAPPED_SUBRESOURCE map {};
-    ASSERT_HRESULT_SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map));
-    EXPECT_EQ(static_cast<const UINT *>(map.pData)[12], expected_previous) << job.frame;
-    context->Unmap(staging.Get(), 0);
-  };
-  check_line(2, 1, 0);
-  check_line(2, 1, 1);
-  check_line(3, 1, 1);
-  check_line(3, 1, 1);
-  check_line(2, 1, 1);
-  check_line(2, 2, 0);
-  check_line(1, 2, 0);
-  check_line(2, 2, 0);
-  check_line(3, 3, 0);
-  check_line(2, 3, 0);
-
-  ASSERT_EQ(submit(2, 3), glyph::submit_status_e::accepted) << error;
-  ComPtr<ID3D11Multithread> immediate_lock;
-  ASSERT_HRESULT_SUCCEEDED(context.As(&immediate_lock));
-  immediate_lock->SetMultithreadProtected(TRUE);
-  immediate_lock->Enter();
-  auto discarded = std::async(std::launch::async, [&] { return poll(nullptr); });
-  const auto ready = discarded.wait_for(std::chrono::seconds(2));
-  immediate_lock->Leave();
-  EXPECT_EQ(ready, std::future_status::ready) << "Worker needed the render thread's immediate context";
-  EXPECT_EQ(discarded.get(), glyph::poll_status_e::discarded) << error;
-  EXPECT_TRUE(score.release());
-}
-
-// One observation's whole lines share an encoder batch, and its scoring fence, for as long as
-// their tiles fit it. Each line matches scoring it alone; a line wider than a batch keeps one
-// fence per chunk.
-TEST(DirectGlyphHardware, ScoresTheLinesThatFitOneBatchUnderOneFence) {
-  namespace glyph = models::host_sbs_direct_glyph_gpu;
-  using Microsoft::WRL::ComPtr;
-  const auto *enabled = std::getenv("APOLLO_RUN_TENSORRT_TESTS");
-  if (!enabled || std::string_view {enabled} != "1") {
-    GTEST_SKIP() << "Set APOLLO_RUN_TENSORRT_TESTS=1 for the local NVIDIA/TensorRT integration check.";
-  }
-  ComPtr<ID3D11Device> device;
-  ComPtr<ID3D11DeviceContext> context;
-  ASSERT_HRESULT_SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
-                                             D3D11_SDK_VERSION, &device, nullptr, &context));
-  ComPtr<IDXGIDevice> dx;
-  ComPtr<IDXGIAdapter> adapter;
-  ASSERT_HRESULT_SUCCEEDED(device.As(&dx));
-  ASSERT_HRESULT_SUCCEEDED(dx->GetAdapter(&adapter));
-  auto &cuda = cuda_driver_api::get();
-  ASSERT_TRUE(cuda.is_valid() && cuda.cuD3D11GetDevice);
-  ASSERT_EQ(cuda.cuInit(0), CUDA_SUCCESS);
-  CUdevice ordinal {};
-  CUcontext primary = nullptr;
-  ASSERT_EQ(cuda.cuD3D11GetDevice(&ordinal, adapter.Get()), CUDA_SUCCESS);
-  ASSERT_EQ(cuda.cuDevicePrimaryCtxRetain(&primary, ordinal), CUDA_SUCCESS);
-  const auto release_primary = util::fail_guard([&] { cuda.cuDevicePrimaryCtxRelease(ordinal); });
-  glyph::detail::current_cuda_context_t current(cuda, primary);
-  topology_test_logger_t logger;
-  auto *runtime = nvinfer1::createInferRuntime(logger);
-  ASSERT_NE(runtime, nullptr);
-  nvinfer1::IHostMemory *serialized = nullptr;
-  {
-    // Build the packaged encoder with the production batch profile of one to six tiles.
-    const auto onnx = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets" /
-                      std::filesystem::path {models::direct_glyph_model_asset_path};
-    ASSERT_EQ(models::file_sha256_hex(onnx), models::direct_glyph_onnx_sha256) << onnx;
-    auto *builder = nvinfer1::createInferBuilder(logger);
-    ASSERT_NE(builder, nullptr);
-#if NV_TENSORRT_MAJOR < 11
-    constexpr auto network_flags = 1u << static_cast<std::uint32_t>(nvinfer1::NetworkDefinitionCreationFlag::kSTRONGLY_TYPED);
-#else
-    constexpr auto network_flags = 0u;
-#endif
-    auto *network = builder->createNetworkV2(network_flags);
-    auto *config = builder->createBuilderConfig();
-    auto *parser = network ? nvonnxparser::createParser(*network, logger) : nullptr;
-    const auto release_builder = util::fail_guard([&] {
-      release_trt_test_interface(parser);
-      release_trt_test_interface(config);
-      release_trt_test_interface(network);
-      release_trt_test_interface(builder);
-    });
-    ASSERT_TRUE(network && config && parser);
-    config->clearFlag(nvinfer1::BuilderFlag::kTF32);
-    ASSERT_TRUE(parser->parseFromFile(onnx.string().c_str(), static_cast<int>(nvinfer1::ILogger::Severity::kWARNING)));
-    const auto shape = [](int tiles) {
-      return nvinfer1::Dims4 {tiles, 3, int(glyph::palette_tile.height), int(glyph::palette_tile.width)};
-    };
-    auto *profile = builder->createOptimizationProfile();
-    using point = nvinfer1::OptProfileSelector;
-    ASSERT_TRUE(profile && profile->setDimensions("rgb", point::kMIN, shape(1)) && profile->setDimensions("rgb", point::kOPT, shape(4)) &&
-                profile->setDimensions("rgb", point::kMAX, shape(int(glyph::tile_capacity))) && config->addOptimizationProfile(profile) >= 0);
-    serialized = builder->buildSerializedNetwork(*network, *config);
-    ASSERT_NE(serialized, nullptr);
-  }
-  auto *engine = runtime->deserializeCudaEngine(serialized->data(), serialized->size());
-  release_trt_test_interface(serialized);
-  ASSERT_NE(engine, nullptr);
-  auto *execution = engine->createExecutionContext();
-  ASSERT_NE(execution, nullptr);
-  std::string error;
-  glyph::resources_t transport;
-  const auto cleanup = util::fail_guard([&] {
-    if (transport.release()) {
-      release_trt_test_interface(execution);
-      release_trt_test_interface(engine);
-      release_trt_test_interface(runtime);
-    }
-  });
-  ASSERT_TRUE(transport.prepare(device.Get(), context.Get(), SUNSHINE_SHADERS_DIR, primary, execution, error)) << error;
-  // Live preparation runs on the background build worker, which must leave CUDA's D3D11
-  // registration to the thread that submits (and draws).
-  EXPECT_FALSE(transport.native_interop_registered_for_tests());
-
-  // Light strokes with dark outlines on a textured backdrop, in four caption rows.
-  constexpr UINT width = 3840, height = 212, scale = 4, advance = 6 * scale;
-  constexpr std::array<std::array<std::uint8_t, 7>, 4> font {{
-    {{14, 17, 17, 31, 17, 17, 17}},
-    {{30, 17, 17, 30, 17, 17, 30}},
-    {{14, 17, 16, 16, 16, 17, 14}},
-    {{31, 16, 16, 30, 16, 16, 31}},
-  }};
-  struct line_t {
-    UINT left, top, characters;
-  };
-  // Each short line has one encoder tile; the long lines have four and three, and the last one
-  // has more than a batch holds.
-  constexpr std::array<line_t, 11> lines {{
-    {40, 10, 10},
-    {40, 62, 10},
-    {40, 114, 10},
-    {400, 10, 80},
-    {400, 62, 56},
-    {400, 114, 10},
-    {760, 114, 10},
-    {1120, 114, 10},
-    {1480, 114, 10},
-    {1840, 114, 10},
-    {40, 166, 150},
-  }};
-  const auto half = [](float value) {
-    const auto bits = std::bit_cast<std::uint32_t>(value);
-    return std::uint16_t((((bits >> 23) & 0xffu) - 112u) << 10 | ((bits >> 13) & 0x3ffu));
-  };
-  std::vector<std::array<float, 3>> rgb(std::size_t(width) * height);
-  for (UINT y = 0; y < height; ++y) {
-    for (UINT x = 0; x < width; ++x) {
-      const float shade = 0.22f + 0.12f * float((x / 16 + y / 8) % 2) + 0.1f * float(x) / width;
-      rgb[std::size_t(y) * width + x] = {shade, shade * 0.9f + 0.05f, shade * 0.8f + 0.1f};
-    }
-  }
-  for (const auto &line : lines) {
-    for (const UINT radius : {2u, 0u}) {
-      for (UINT c = 0; c < line.characters; ++c) {
-        const auto &rows = font[(c * 7 + c / 3) % font.size()];
-        for (UINT row = 0; row < 7; ++row) {
-          for (UINT column = 0; column < 5; ++column) {
-            if (!(rows[row] & (16u >> column))) continue;
-            const UINT x0 = line.left + c * advance + column * scale, y0 = line.top + row * scale;
-            for (UINT y = y0 - radius; y < y0 + scale + radius; ++y) {
-              for (UINT x = x0 - radius; x < x0 + scale + radius; ++x) {
-                rgb[std::size_t(y) * width + x] = radius ? std::array {0.03f, 0.03f, 0.03f} : std::array {0.96f, 0.94f, 0.9f};
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-  std::vector<std::uint16_t> pixels(rgb.size() * 4);
-  for (std::size_t i = 0; i < rgb.size(); ++i) {
-    pixels[4 * i] = half(rgb[i][0]);
-    pixels[4 * i + 1] = half(rgb[i][1]);
-    pixels[4 * i + 2] = half(rgb[i][2]);
-    pixels[4 * i + 3] = half(1.0f);
-  }
-  D3D11_TEXTURE2D_DESC texture {width, height, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
-  const D3D11_SUBRESOURCE_DATA initial {pixels.data(), width * 8, 0};
-  ComPtr<ID3D11Texture2D> source;
-  ComPtr<ID3D11ShaderResourceView> source_view, cap_view;
-  ASSERT_HRESULT_SUCCEEDED(device->CreateTexture2D(&texture, &initial, &source));
-  ASSERT_HRESULT_SUCCEEDED(device->CreateShaderResourceView(source.Get(), nullptr, &source_view));
-  D3D11_BUFFER_DESC raw {glyph::work_bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
-                         0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS};
-  ComPtr<ID3D11Buffer> work, caps;
-  ASSERT_HRESULT_SUCCEEDED(device->CreateBuffer(&raw, nullptr, &work));
-  ASSERT_HRESULT_SUCCEEDED(device->CreateBuffer(&raw, nullptr, &caps));
-  D3D11_SHADER_RESOURCE_VIEW_DESC view {};
-  view.Format = DXGI_FORMAT_R32_TYPELESS;
-  view.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
-  view.BufferEx.NumElements = glyph::work_bytes / sizeof(UINT);
-  view.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
-  ASSERT_HRESULT_SUCCEEDED(device->CreateShaderResourceView(caps.Get(), &view, &cap_view));
-
-  const auto read = [&](ID3D11Resource *resource, D3D11_TEXTURE2D_DESC desc, std::vector<UINT> &words) {
-    desc.Usage = D3D11_USAGE_STAGING;
-    desc.BindFlags = 0;
-    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ComPtr<ID3D11Texture2D> staging;
-    ASSERT_HRESULT_SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging));
-    context->CopyResource(staging.Get(), resource);
-    D3D11_MAPPED_SUBRESOURCE map {};
-    ASSERT_HRESULT_SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map));
-    words.resize(std::size_t(desc.Width) * desc.Height);
-    for (UINT y = 0; y < desc.Height; ++y) {
-      std::memcpy(words.data() + std::size_t(y) * desc.Width, static_cast<const char *>(map.pData) + std::size_t(y) * map.RowPitch, desc.Width * sizeof(UINT));
-    }
-    context->Unmap(staging.Get(), 0);
-  };
-  struct scored_t {
-    unsigned scoring_fences = 0;
-    unsigned polls = 0;
-    double milliseconds = 0.0;
-    std::vector<UINT> alpha;
-  };
-  glyph::request_t job {.source_rgb = source_view.Get(), .work = work.Get(), .width = width, .band_height = height,
-                        .detector_caps = cap_view.Get(), .generation = 1, .reset_history = true};
-  const auto score = [&](std::initializer_list<line_t> planned, scored_t &scored) {
-    job.frame = ++job.token;
-    std::array<UINT, glyph::work_bytes / sizeof(UINT)> plan {2, UINT(planned.size())};
-    std::array<UINT, glyph::work_bytes / sizeof(UINT)> covers {1, UINT(planned.size()), UINT(job.token), UINT(job.token >> 32)};
-    UINT slot = 0;
-    for (const auto &line : planned) {
-      const UINT right = line.left - 2 + line.characters * advance, bottom = line.top + 7 * scale + 2;
-      const std::array box {line.left - 2, line.top - 2, right, bottom};
-      const std::array cover {line.left - 8, line.top - 8, right + 8, bottom + 6};
-      std::copy(box.begin(), box.end(), plan.begin() + 4 + 4 * slot);
-      std::copy(cover.begin(), cover.end(), covers.begin() + 4 + 4 * slot);
-      ++slot;
-    }
-    context->UpdateSubresource(work.Get(), 0, nullptr, plan.data(), 0, 0);
-    context->UpdateSubresource(caps.Get(), 0, nullptr, covers.data(), 0, 0);
-    const auto submitted = transport.native_fences_for_tests();
-    ASSERT_EQ(transport.try_submit(job, error), glyph::submit_status_e::accepted) << error;
-    EXPECT_TRUE(transport.native_interop_registered_for_tests());
-    glyph::result_t result;
-    glyph::poll_status_e status;
-    const auto started = std::chrono::steady_clock::now();
-    const auto deadline = started + std::chrono::seconds(5);
-    // A deadline already past ends the wait at once and leaves the score as it is.
-    transport.wait_until(started);
-    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::milliseconds(50));
-    scored.polls = 0;
-    do {
-      status = transport.poll(&job, result, error);
-      ++scored.polls;
-      if (status != glyph::poll_status_e::pending) break;
-      // As a live completion does within its budget: wait for the step, then take the next.
-      transport.wait_until(deadline);
-    } while (std::chrono::steady_clock::now() < deadline);
-    scored.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-    ASSERT_EQ(status, glyph::poll_status_e::ready) << error;
-    // The first fence covers planning.
-    scored.scoring_fences = unsigned(transport.native_fences_for_tests() - submitted - 1u);
-    // Each wait ends on a finished step, so the polls are counted by the steps and not by time:
-    // one that finds the plan pending, one for each fence, and one spare for a late readback.
-    EXPECT_LE(scored.polls, scored.scoring_fences + 3u);
-    ComPtr<ID3D11Resource> alpha;
-    result.alpha8->GetResource(&alpha);
-    ASSERT_NO_FATAL_FAILURE(read(alpha.Get(), {width, height, 1, 1, DXGI_FORMAT_R32_UINT, {1, 0}}, scored.alpha));
-    D3D11_BUFFER_DESC staged {glyph::work_bytes, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ};
-    ComPtr<ID3D11Buffer> staging;
-    ASSERT_HRESULT_SUCCEEDED(device->CreateBuffer(&staged, nullptr, &staging));
-    context->CopyResource(staging.Get(), work.Get());
-    D3D11_MAPPED_SUBRESOURCE map {};
-    ASSERT_HRESULT_SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map));
-    const auto *words = static_cast<const UINT *>(map.pData);
-    EXPECT_EQ(words[1], planned.size());
-    EXPECT_EQ(words[3], 1u) << "Every planned line must publish a valid score";
-    context->Unmap(staging.Get(), 0);
-    transport.retire();
-  };
-  const auto expect_ink = [&](const scored_t &scored, const line_t &line) {
-    UINT ink = 0;
-    for (UINT y = line.top; y < line.top + 7 * scale; ++y) {
-      for (UINT x = line.left; x < line.left + line.characters * advance; ++x) {
-        ink += scored.alpha[std::size_t(y) * width + x] >= 38u;
-      }
-    }
-    EXPECT_GT(ink, 0u) << line.left << "," << line.top;
-  };
-  const auto expect_lines = [&](std::initializer_list<line_t> planned, unsigned scoring_fences) {
-    std::vector<UINT> expected(std::size_t(width) * height);
-    for (const auto &line : planned) {
-      SCOPED_TRACE(line.characters);
-      scored_t alone;
-      ASSERT_NO_FATAL_FAILURE(score({line}, alone));
-      // Only the line wider than a batch needs a second one.
-      EXPECT_EQ(alone.scoring_fences, line.characters == lines[10].characters ? 2u : 1u);
-      expect_ink(alone, line);
-      std::transform(expected.begin(), expected.end(), alone.alpha.begin(), expected.begin(), [](UINT a, UINT b) {
-        return std::max(a, b);
-      });
-    }
-    scored_t together;
-    ASSERT_NO_FATAL_FAILURE(score(planned, together));
-    EXPECT_EQ(together.scoring_fences, scoring_fences);
-    std::cout << "[direct glyph] " << planned.size() << " line(s), " << together.scoring_fences << " scoring fence(s): "
-              << together.milliseconds << " ms in " << together.polls << " poll(s)" << std::endl;
-    const auto mismatched = std::inner_product(expected.begin(), expected.end(), together.alpha.begin(), std::size_t {0},
-                                               std::plus<> {}, std::not_equal_to<> {});
-    EXPECT_EQ(mismatched, 0u);
-  };
-  // Three one-tile lines fit one batch: planning plus one scoring fence.
-  ASSERT_NO_FATAL_FAILURE(expect_lines({lines[0], lines[1], lines[2]}, 1u));
-  // A batch of the tile count of the one before it is a launch of that one's recording, and a
-  // batch of another count is submitted in full and recorded for the next. Scored alone, the
-  // three lines were one full submission and two launches; together they were a new count. That
-  // their scores agree is what expect_lines has just compared.
-  EXPECT_EQ(transport.native_recorded_launches_for_tests(), 2u);
-  // Seven tiles exceed the six-tile batch, so each line keeps its own batch and fence.
-  ASSERT_NO_FATAL_FAILURE(expect_lines({lines[3], lines[4]}, 2u));
-  // A screen of eight short lines, as a menu has: six share the first batch and two the second.
-  ASSERT_NO_FATAL_FAILURE(expect_lines({lines[0], lines[1], lines[2], lines[5], lines[6], lines[7], lines[8], lines[9]}, 2u));
-  // Short lines around long ones: one and four tiles share a batch, then three, one and one.
-  ASSERT_NO_FATAL_FAILURE(expect_lines({lines[0], lines[3], lines[4], lines[1], lines[5]}, 2u));
-  // A line wider than a batch is scored in its own two chunks between the batches of the others.
-  ASSERT_NO_FATAL_FAILURE(expect_lines({lines[0], lines[1], lines[10], lines[4]}, 4u));
-
-  // A line whose rectangle and pixels are those of the last observation is carried over: a still
-  // screen of text costs the plan and the finish, and no score.
-  {
-    const std::initializer_list<line_t> menu {lines[0], lines[1], lines[2], lines[5], lines[6], lines[7], lines[8], lines[9]};
-    scored_t fresh, again, edited;
-    job.carry_unchanged_lines = true;
-    ASSERT_NO_FATAL_FAILURE(score(menu, fresh));
-    EXPECT_EQ(transport.planned_lines().scored, 8u);
-    EXPECT_EQ(transport.planned_lines().carried, 0u) << "an observation without history scores every line";
-    EXPECT_EQ(transport.planned_lines().scored_why, (std::array {8u, 0u, 0u, 0u, 0u}));
-    job.reset_history = false;
-    const auto launches_before = transport.native_recorded_launches_for_tests();
-    ASSERT_NO_FATAL_FAILURE(score(menu, again));
-    EXPECT_EQ(transport.native_recorded_launches_for_tests(), launches_before) << "a carried line runs no batch at all";
-    EXPECT_EQ(transport.planned_lines().scored, 0u);
-    EXPECT_EQ(transport.planned_lines().carried, 8u);
-    EXPECT_EQ(again.alpha, fresh.alpha) << "a carried line publishes what its score would";
-    std::cout << "[direct glyph] 8 line(s) unchanged: " << again.milliseconds << " ms in " << again.polls << " poll(s), against "
-              << fresh.milliseconds << " ms scored" << std::endl;
-
-    // One texel of one line changes: that line is scored again and the others are still carried.
-    const std::array<std::uint16_t, 4u> dot {half(0.5f), half(0.1f), half(0.1f), half(1.0f)};
-    const D3D11_BOX changed {lines[1].left + 4u, lines[1].top + 4u, 0u, lines[1].left + 5u, lines[1].top + 5u, 1u};
-    context->UpdateSubresource(source.Get(), 0u, &changed, dot.data(), 8u, 0u);
-    ASSERT_NO_FATAL_FAILURE(score(menu, edited));
-    EXPECT_EQ(transport.planned_lines().scored, 1u);
-    EXPECT_EQ(transport.planned_lines().carried, 7u);
-    EXPECT_EQ(transport.planned_lines().scored_why, (std::array {0u, 0u, 0u, 0u, 1u})) << "its source values changed";
-    for (const auto &line : menu) {
-      if (line.left == lines[1].left && line.top == lines[1].top) continue;
-      for (UINT y = line.top - 8u; y < line.top + 7u * scale + 8u; ++y) {
-        for (UINT x = line.left - 8u; x < line.left - 2u + line.characters * advance + 8u; ++x) {
-          ASSERT_EQ(edited.alpha[std::size_t(y) * width + x], fresh.alpha[std::size_t(y) * width + x]) << x << ',' << y;
-        }
-      }
-    }
-    expect_ink(edited, lines[1]);
-
-    // The same change scored straight after the first observation, with no carried observation
-    // in between, gives the same mask: a carried line leaves the history as its score would.
-    const std::size_t changed_texel = 4u * (std::size_t(lines[1].top + 4u) * width + lines[1].left + 4u);
-    const std::array<std::uint16_t, 4u> original {pixels[changed_texel], pixels[changed_texel + 1u], pixels[changed_texel + 2u], pixels[changed_texel + 3u]};
-    context->UpdateSubresource(source.Get(), 0u, &changed, original.data(), 8u, 0u);
-    scored_t restored, direct;
-    job.reset_history = true;
-    ASSERT_NO_FATAL_FAILURE(score(menu, restored));
-    EXPECT_EQ(restored.alpha, fresh.alpha);
-    job.reset_history = false;
-    context->UpdateSubresource(source.Get(), 0u, &changed, dot.data(), 8u, 0u);
-    ASSERT_NO_FATAL_FAILURE(score(menu, direct));
-    EXPECT_EQ(transport.planned_lines().scored, 1u);
-    EXPECT_EQ(direct.alpha, edited.alpha) << "a carried observation must not change what follows it";
-    context->UpdateSubresource(source.Get(), 0u, &changed, original.data(), 8u, 0u);
-
-    // Where the caller does not ask for it, as Host 3D does not, no line is carried over, and the
-    // mask is the one the carried lines gave.
-    scored_t carried, rescored;
-    ASSERT_NO_FATAL_FAILURE(score(menu, carried));
-    ASSERT_NO_FATAL_FAILURE(score(menu, carried));
-    EXPECT_EQ(transport.planned_lines().carried, 8u);
-    job.carry_unchanged_lines = false;
-    ASSERT_NO_FATAL_FAILURE(score(menu, rescored));
-    EXPECT_EQ(transport.planned_lines().scored, 8u);
-    EXPECT_EQ(transport.planned_lines().carried, 0u);
-    EXPECT_EQ(transport.planned_lines().scored_why, (std::array {0u, 0u, 0u, 0u, 0u})) << "no reason is given where lines are never carried";
-    EXPECT_EQ(rescored.alpha, carried.alpha);
-    job.reset_history = true;
-  }
-  EXPECT_TRUE(transport.release());
-}
-
-// Opt-in hardware evidence for a real serialized OCR plan. The environment variable keeps this
-// machine-local engine out of portable unit-test assumptions while letting reviewers inspect the
-// exact recursively captured node topology before it is embedded in a conditional body.
-TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
-  const char *const engine_env = std::getenv("SUNSHINE_TEST_OCR_ENGINE");
+// Opt-in hardware evidence for a real serialized plan of the text mask network, the optional
+// model beside depth. The environment variable keeps this machine-local engine out of portable
+// unit-test assumptions while letting reviewers inspect the exact recursively captured node
+// topology before it is embedded in a conditional body.
+TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtTextMaskTopology) {
+  const char *const engine_env = std::getenv("SUNSHINE_TEST_TEXT_MASK_ENGINE");
   if (!engine_env || *engine_env == '\0') {
-    GTEST_SKIP() << "SUNSHINE_TEST_OCR_ENGINE is not set";
+    GTEST_SKIP() << "SUNSHINE_TEST_TEXT_MASK_ENGINE is not set";
   }
   const std::filesystem::path engine_path {engine_env};
   std::ifstream input(engine_path, std::ios::binary);
@@ -3025,24 +2534,26 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
   input_dims.nbDims = 4;
   input_dims.d[0] = 1;
   input_dims.d[1] = 3;
-  input_dims.d[2] = models::ocr_engine_height;
-  input_dims.d[3] = models::ocr_engine_width;
-  ASSERT_TRUE(execution->setInputShape("x", input_dims));
+  input_dims.d[2] = models::text_mask_engine_height;
+  input_dims.d[3] = models::text_mask_engine_width;
+  ASSERT_TRUE(execution->setInputShape(models::text_mask_input_tensor.data(), input_dims));
   constexpr std::size_t input_bytes =
-    3u * static_cast<std::size_t>(models::ocr_engine_width) *
-    static_cast<std::size_t>(models::ocr_engine_height) * sizeof(float);
+    3u * static_cast<std::size_t>(models::text_mask_engine_width) *
+    static_cast<std::size_t>(models::text_mask_engine_height) * sizeof(float);
+  // The network's output is its planes, each of the input's size, one after another.
   constexpr std::size_t output_bytes =
-    static_cast<std::size_t>(models::ocr_engine_width) *
-    static_cast<std::size_t>(models::ocr_engine_height) * sizeof(float);
+    static_cast<std::size_t>(models::text_mask_output_planes) *
+    static_cast<std::size_t>(models::text_mask_engine_width) *
+    static_cast<std::size_t>(models::text_mask_engine_height) * sizeof(float);
   CUdeviceptr device_input = 0u;
   CUdeviceptr device_output = 0u;
   ASSERT_EQ(cuda.cuMemAlloc(&device_input, input_bytes), CUDA_SUCCESS);
   ASSERT_EQ(cuda.cuMemAlloc(&device_output, output_bytes), CUDA_SUCCESS);
   ASSERT_TRUE(execution->setTensorAddress(
-    "x", reinterpret_cast<void *>(device_input)
+    models::text_mask_input_tensor.data(), reinterpret_cast<void *>(device_input)
   ));
   ASSERT_TRUE(execution->setTensorAddress(
-    "fetch_name_0", reinterpret_cast<void *>(device_output)
+    models::text_mask_output_tensor.data(), reinterpret_cast<void *>(device_output)
   ));
   CUstream stream = nullptr;
   ASSERT_EQ(cuda.cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING), CUDA_SUCCESS);
@@ -3062,7 +2573,7 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
 
   const auto audit = audit_embeddable_child_graph(cuda, graph);
   std::cout
-    << "OCR captured topology: aux=" << engine->getNbAuxStreams()
+    << "Text mask captured topology: aux=" << engine->getNbAuxStreams()
     << " graphs=" << audit.visited_graphs << " nodes=" << audit.visited_nodes
     << " kernel=" << audit.node_type_counts[CU_GRAPH_NODE_TYPE_KERNEL]
     << " memcpy=" << audit.node_type_counts[CU_GRAPH_NODE_TYPE_MEMCPY]
@@ -3072,7 +2583,7 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
     << " record-event=" << audit.node_type_counts[CU_GRAPH_NODE_TYPE_EVENT_RECORD]
     << " legal=" << audit.legal() << '\n';
   EXPECT_GT(audit.visited_nodes, 0u);
-  if (const char *const expected = std::getenv("SUNSHINE_EXPECT_OCR_GRAPH_LEGAL")) {
+  if (const char *const expected = std::getenv("SUNSHINE_EXPECT_TEXT_MASK_GRAPH_LEGAL")) {
     if (std::string_view {expected} == "1") {
       EXPECT_TRUE(audit.legal());
     } else if (std::string_view {expected} == "0") {
@@ -3124,7 +2635,7 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
   ASSERT_EQ(cuda.cuMemAlloc(&transaction, 64u), CUDA_SUCCESS);
   constexpr std::uint64_t token = 0x48f0ccab7a662511ull;
   const auto proposal = make_proposal(branch_e::infer, token);
-  const auto request = make_request(token, work_flag_e::optional_ocr);
+  const auto request = make_request(token, work_flag_e::optional_text_mask);
   ASSERT_EQ(
     cuda.cuMemcpyHtoD(transaction, &proposal, sizeof(proposal)), CUDA_SUCCESS
   );
@@ -3161,7 +2672,7 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
   ASSERT_EQ(
     cuda.cuMemcpyDtoH(&receipt, transaction, sizeof(receipt)), CUDA_SUCCESS
   );
-  EXPECT_TRUE(authenticated_optional_ocr_receipt(receipt, request));
+  EXPECT_TRUE(authenticated_optional_text_mask_receipt(receipt, request));
   std::uint32_t inferred_output_word = output_sentinel;
   ASSERT_EQ(
     cuda.cuMemcpyDtoH(
@@ -3170,12 +2681,12 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
     CUDA_SUCCESS
   );
   EXPECT_NE(inferred_output_word, output_sentinel)
-    << "The authenticated optional OCR child must execute the real OCR graph";
+    << "The authenticated optional text mask child must execute the real text mask graph";
 
   // Keep the same instantiated superset but omit the optional request flag. The mandatory DAV2
-  // marker must still execute while the embedded 132-kernel OCR graph remains completely dormant.
-  // Production uses this launch shape for native suppression while OCR interop is intentionally
-  // unmapped.
+  // marker must still execute while the embedded text mask graph remains completely dormant.
+  // Production uses this launch shape for native suppression while the optional model's interop
+  // is intentionally unmapped.
   const auto no_optional_request = make_request(token, work_flag_e::none);
   ASSERT_EQ(
     cuda.cuMemcpyHtoD(transaction, &proposal, sizeof(proposal)), CUDA_SUCCESS
@@ -3197,7 +2708,7 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
   );
   EXPECT_TRUE(authenticated_receipt(receipt, no_optional_request));
   EXPECT_EQ(receipt.decision, static_cast<std::uint32_t>(branch_e::infer));
-  EXPECT_FALSE(authenticated_optional_ocr_receipt(receipt, no_optional_request));
+  EXPECT_FALSE(authenticated_optional_text_mask_receipt(receipt, no_optional_request));
   std::uint32_t mandatory_output_word = 0u;
   ASSERT_EQ(
     cuda.cuMemcpyDtoH(
@@ -3215,7 +2726,7 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
     CUDA_SUCCESS
   );
   EXPECT_EQ(dormant_output_word, output_sentinel)
-    << "An embedded OCR child must remain dormant when the request does not arm it";
+    << "An embedded text mask child must remain dormant when the request does not arm it";
 
   const auto reuse_proposal = make_proposal(branch_e::reuse, token);
   ASSERT_EQ(
@@ -3236,14 +2747,14 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtOcrTopology) {
   );
   EXPECT_TRUE(authenticated_receipt(receipt, request));
   EXPECT_EQ(receipt.decision, static_cast<std::uint32_t>(branch_e::reuse));
-  EXPECT_FALSE(authenticated_optional_ocr_receipt(receipt, request));
+  EXPECT_FALSE(authenticated_optional_text_mask_receipt(receipt, request));
   std::uint32_t reused_output_word = 0u;
   ASSERT_EQ(
     cuda.cuMemcpyDtoH(&reused_output_word, device_output, sizeof(reused_output_word)),
     CUDA_SUCCESS
   );
   EXPECT_EQ(reused_output_word, output_sentinel)
-    << "Authenticated reuse must keep the optional OCR child dormant";
+    << "Authenticated reuse must keep the optional text mask child dormant";
   EXPECT_TRUE(wrapper.reset());
   EXPECT_EQ(cuda.cuGraphDestroy(mandatory_graph), CUDA_SUCCESS);
   EXPECT_EQ(cuda.cuModuleUnload(marker_module), CUDA_SUCCESS);

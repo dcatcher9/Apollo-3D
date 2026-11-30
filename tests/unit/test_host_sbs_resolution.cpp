@@ -79,28 +79,31 @@ TEST(HostSbsResolutionTest, EveryStandardMoonlight3dChoiceMapsToAuthenticatedSha
   }
 }
 
-TEST(HostSbsResolutionTest, ProjectsSubtitleSafeRowsIntoEveryAuthenticatedField) {
+TEST(HostSbsResolutionTest, AdmitsEveryAuthenticatedCoarseSubtitleField) {
   struct geometry_case_t {
     std::uint32_t source_width;
     std::uint32_t source_height;
     int field_width;
     int field_height;
-    std::uint32_t roi_top;
-    std::uint32_t roi_bottom;
   };
   constexpr std::array cases {
-    geometry_case_t {1920u, 1080u, 770, 434, 325u, 430u},
-    geometry_case_t {2560u, 1440u, 770, 434, 325u, 430u},
-    geometry_case_t {3840u, 2160u, 770, 434, 325u, 430u},
-    geometry_case_t {2560u, 1080u, 1022, 434, 289u, 429u},
-    geometry_case_t {3440u, 1440u, 1036, 434, 287u, 429u},
-    geometry_case_t {5120u, 2160u, 1022, 434, 289u, 429u},
-    geometry_case_t {1080u, 1920u, 434, 770, 709u, 768u},
-    geometry_case_t {1440u, 2560u, 434, 770, 709u, 768u},
-    geometry_case_t {2160u, 3840u, 434, 770, 709u, 768u},
-    geometry_case_t {1080u, 2560u, 434, 1022, 961u, 1020u},
-    geometry_case_t {1440u, 3440u, 434, 1036, 975u, 1034u},
-    geometry_case_t {2160u, 5120u, 434, 1022, 961u, 1020u},
+    geometry_case_t {1920u, 1080u, 770, 434},
+    geometry_case_t {2560u, 1440u, 770, 434},
+    geometry_case_t {3840u, 2160u, 770, 434},
+    geometry_case_t {2560u, 1080u, 1022, 434},
+    geometry_case_t {3440u, 1440u, 1036, 434},
+    geometry_case_t {5120u, 2160u, 1022, 434},
+    geometry_case_t {1080u, 1920u, 434, 770},
+    geometry_case_t {1440u, 2560u, 434, 770},
+    geometry_case_t {2160u, 3840u, 434, 770},
+    geometry_case_t {1080u, 2560u, 434, 1022},
+    geometry_case_t {1440u, 3440u, 434, 1036},
+    geometry_case_t {2160u, 5120u, 434, 1022},
+  };
+  const auto whole = [](const int width, const int height) {
+    return models::depth_tensor_content_rect_t {
+      0u, 0u, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
+    };
   };
 
   for (const auto &test_case : cases) {
@@ -108,21 +111,24 @@ TEST(HostSbsResolutionTest, ProjectsSubtitleSafeRowsIntoEveryAuthenticatedField)
       std::to_string(test_case.source_width) + "x" +
       std::to_string(test_case.source_height)
     );
-    const auto geometry = models::fit_subtitle_analysis_geometry(
+    EXPECT_TRUE(models::subtitle_analysis_field_valid(
       test_case.source_width,
       test_case.source_height,
-      {test_case.field_width, test_case.field_height}
-    );
-    ASSERT_TRUE(geometry.valid());
-    EXPECT_EQ(geometry.field_width, static_cast<std::uint32_t>(test_case.field_width));
-    EXPECT_EQ(geometry.field_height, static_cast<std::uint32_t>(test_case.field_height));
-    EXPECT_EQ(geometry.roi_top, test_case.roi_top);
-    EXPECT_EQ(geometry.roi_bottom, test_case.roi_bottom);
+      {test_case.field_width, test_case.field_height},
+      whole(test_case.field_width, test_case.field_height)
+    ));
+    // Every admitted source has a band for the mask, tall enough for the mask network.
+    const auto band = models::text_mask_source_crop_height(test_case.source_width, test_case.source_height);
+    EXPECT_GT(band, 0u);
+    EXPECT_LE(band, test_case.source_height);
+    EXPECT_TRUE(models::subtitle_band_covers_a_field_cell(
+      test_case.source_width, test_case.source_height, whole(test_case.field_width, test_case.field_height)
+    ));
   }
 
-  EXPECT_FALSE(models::fit_subtitle_analysis_geometry(1920u, 1080u, {1008, 434}).valid());
-  EXPECT_FALSE(models::fit_subtitle_analysis_geometry(0u, 1080u, {770, 434}).valid());
-  EXPECT_FALSE(models::fit_subtitle_analysis_geometry(1920u, 0u, {770, 434}).valid());
+  EXPECT_FALSE(models::subtitle_analysis_field_valid(1920u, 1080u, {1008, 434}, whole(1008, 434)));
+  EXPECT_FALSE(models::subtitle_analysis_field_valid(0u, 1080u, {770, 434}, whole(770, 434)));
+  EXPECT_FALSE(models::subtitle_analysis_field_valid(1920u, 0u, {770, 434}, whole(770, 434)));
 }
 
 TEST(HostSbsResolutionTest, AdmitsAllExactConvex2xSubtitleFields) {
@@ -169,18 +175,14 @@ TEST(HostSbsResolutionTest, AdmitsAllExactConvex2xSubtitleFields) {
       static_cast<std::uint32_t>(test_case.field_width),
       static_cast<std::uint32_t>(test_case.field_height),
     };
-    const auto geometry = models::fit_subtitle_analysis_geometry(
+    EXPECT_TRUE(models::subtitle_analysis_field_valid(
       test_case.source_width, test_case.source_height, field, content
-    );
-    ASSERT_TRUE(geometry.valid());
-    EXPECT_EQ(geometry.field_width, static_cast<std::uint32_t>(test_case.field_width));
-    EXPECT_EQ(geometry.field_height, static_cast<std::uint32_t>(test_case.field_height));
-    EXPECT_EQ(geometry.tensor_content, content);
+    )) << test_case.field_width << "x" << test_case.field_height;
   }
 
-  EXPECT_FALSE(models::fit_subtitle_analysis_geometry(
+  EXPECT_FALSE(models::subtitle_analysis_field_valid(
     1920u, 1080u, {1542, 868}, {0u, 0u, 1542u, 868u}
-  ).valid()) << "the live-field allowlist must not become a generic 2x shape predicate";
+  )) << "the live-field allowlist must not become a generic 2x shape predicate";
 }
 
 TEST(HostSbsResolutionTest, UsesTensorAuthenticationInsteadOfAStreamSizeAllowlist) {
@@ -319,30 +321,34 @@ TEST(HostSbsResolutionTest, ContentRectUsesDeterministicContainFitAndTrailingOdd
   );
 }
 
-TEST(HostSbsResolutionTest, SubtitleProjectionIsOffsetInsideTensorContent) {
-  constexpr models::depth_tensor_content_rect_t content {168u, 0u, 602u, 434u};
-  constexpr auto geometry = models::fit_subtitle_analysis_geometry(
-    900u, 900u, {770, 434}, content
-  );
-  static_assert(geometry.valid());
-  EXPECT_EQ(geometry.tensor_content, content);
-  EXPECT_GE(geometry.roi_top, content.top);
-  EXPECT_LE(geometry.roi_bottom, content.bottom);
-  EXPECT_GT(geometry.ribbon_min_bottom, geometry.roi_top);
-  EXPECT_LE(geometry.ribbon_min_bottom, geometry.roi_bottom);
-  EXPECT_EQ(geometry.field_width, 770u);
-  EXPECT_EQ(geometry.field_height, 434u);
+TEST(HostSbsResolutionTest, SubtitleFieldAcceptsPaddedContentAndRefusesContentOutsideIt) {
+  // The picture's cells may be padded on the sides or below.
+  static_assert(models::subtitle_analysis_field_valid(900u, 900u, {770, 434}, {168u, 0u, 602u, 434u}));
+  static_assert(models::subtitle_analysis_field_valid(2536u, 1427u, {770, 434}, {0u, 0u, 770u, 433u}));
+  // They cannot be empty or reach outside the field.
+  EXPECT_FALSE(models::subtitle_analysis_field_valid(1920u, 1080u, {770, 434}, {}));
+  EXPECT_FALSE(models::subtitle_analysis_field_valid(1920u, 1080u, {770, 434}, {10u, 0u, 10u, 434u}));
+  EXPECT_FALSE(models::subtitle_analysis_field_valid(1920u, 1080u, {770, 434}, {0u, 0u, 771u, 434u}));
+  EXPECT_FALSE(models::subtitle_analysis_field_valid(1920u, 1080u, {770, 434}, {0u, 0u, 770u, 435u}));
 }
 
-TEST(HostSbsResolutionTest, SubtitleProjectionUsesExactVerticallyPaddedContent) {
-  constexpr models::depth_tensor_content_rect_t content {0u, 0u, 770u, 433u};
-  constexpr auto geometry = models::fit_subtitle_analysis_geometry(
-    2536u, 1427u, {770, 434}, content
-  );
-  static_assert(geometry.valid());
-  EXPECT_EQ(geometry.roi_top, 324u);
-  EXPECT_EQ(geometry.ribbon_min_bottom, 428u);
-  EXPECT_EQ(geometry.roi_bottom, 429u);
+TEST(HostSbsResolutionTest, MaskNetworkNeedsABandAtLeastOneFieldCellTall) {
+  constexpr models::depth_tensor_content_rect_t coarse {0u, 0u, 770u, 434u};
+  static_assert(models::subtitle_band_covers_a_field_cell(1920u, 1080u, coarse));
+  static_assert(models::subtitle_band_covers_a_field_cell(2536u, 1427u, {0u, 0u, 770u, 433u}));
+  static_assert(models::subtitle_band_covers_a_field_cell(900u, 900u, {168u, 0u, 602u, 434u}));
+  // A window region one pixel wide has a band of one pixel: less than a cell of even the
+  // doubled field, so its observations publish that nothing is protected.
+  static_assert(models::text_mask_source_crop_height(1u, 1080u) == 1u);
+  static_assert(!models::subtitle_band_covers_a_field_cell(1u, 1080u, {768u, 0u, 770u, 868u}));
+  // The boundary is exact: the band's rows times the content's rows reach the source's rows.
+  static_assert(models::text_mask_source_crop_height(12u, 1080u) == 2u);
+  static_assert(!models::subtitle_band_covers_a_field_cell(12u, 1080u, coarse));
+  static_assert(models::text_mask_source_crop_height(13u, 1080u) == 3u);
+  static_assert(models::subtitle_band_covers_a_field_cell(13u, 1080u, coarse));
+  EXPECT_FALSE(models::subtitle_band_covers_a_field_cell(0u, 1080u, coarse));
+  EXPECT_FALSE(models::subtitle_band_covers_a_field_cell(1920u, 0u, coarse));
+  EXPECT_FALSE(models::subtitle_band_covers_a_field_cell(1920u, 1080u, {}));
 }
 
 TEST(HostSbsResolutionTest, RejectsInvalidGeometryAndUnauthenticatedTensorOnly) {
@@ -354,133 +360,3 @@ TEST(HostSbsResolutionTest, RejectsInvalidGeometryAndUnauthenticatedTensorOnly) 
   ));
 }
 
-TEST(HostSbsResolutionTest, SubtitleLineReferenceUsesVideoRoiCenterAndLowerQuarter) {
-  constexpr auto reference = models::subtitle_ocr_line_reference(
-    2536u, 1427u, 3840u, 2160u, 277u, 415u, true
-  );
-  static_assert(reference.has_value());
-  EXPECT_EQ(*reference, (models::subtitle_ocr_line_reference_t {2536, 2536u, 1070}));
-}
-
-TEST(HostSbsResolutionTest, FullscreenSubtitleLineReferencesAgreeWithVideoRoi) {
-  constexpr auto screen = models::subtitle_ocr_line_reference(
-    1920u, 1080u, 1920u, 1080u, 0u, 0u, false
-  );
-  constexpr auto video = models::subtitle_ocr_line_reference(
-    1920u, 1080u, 1920u, 1080u, 0u, 0u, true
-  );
-  static_assert(screen && video && *screen == *video);
-  EXPECT_EQ(*screen, (models::subtitle_ocr_line_reference_t {1920, 1920u, 810}));
-}
-
-TEST(HostSbsResolutionTest, CaptureSubtitleReferencePreservesTranslatedScreenCoordinates) {
-  const auto reference = models::subtitle_ocr_line_reference(
-    2536u, 1427u, 3840u, 2160u, 277u, 415u, false
-  );
-  ASSERT_TRUE(reference);
-  EXPECT_EQ(*reference, (models::subtitle_ocr_line_reference_t {3286, 3840u, 1205}));
-
-  const auto negative = models::subtitle_ocr_line_reference(
-    500u, 160u, 3840u, 2160u, 3000u, 2000u, false
-  );
-  ASSERT_TRUE(negative);
-  EXPECT_EQ(*negative, (models::subtitle_ocr_line_reference_t {-2160, 3840u, -380}));
-}
-
-TEST(HostSbsResolutionTest, CaptureSubtitleReferenceDoesNotRecenterOutsideAnalysisCrop) {
-  const auto reference = models::subtitle_ocr_line_reference(
-    100u, 100u, 3840u, 2160u, 100u, 100u, false
-  );
-  ASSERT_TRUE(reference);
-  EXPECT_EQ(*reference, (models::subtitle_ocr_line_reference_t {3640, 3840u, 1520}));
-  EXPECT_GT(reference->search_top_source, 100);
-}
-
-TEST(HostSbsResolutionTest, PictureRoiSubtitleReferenceFollowsAnOffCenterNativeWindow) {
-  constexpr std::array<std::array<std::uint32_t, 2u>, 3u> positions {{
-    {100u, 100u}, {1800u, 800u}, {1920u, 1080u},
-  }};
-  for (const auto position : positions) {
-    const auto reference = models::subtitle_ocr_line_reference(
-      1920u, 1080u, 3840u, 2160u, position[0u], position[1u], true
-    );
-    ASSERT_TRUE(reference);
-    EXPECT_EQ(*reference, (models::subtitle_ocr_line_reference_t {1920, 1920u, 810}));
-  }
-}
-
-TEST(HostSbsResolutionTest, SubtitleLineReferenceRoundsQuarterHeightUpForOddNativeHeight) {
-  constexpr std::array heights {1u, 2u, 3u, 4u, 5u, 1081u, 1083u};
-  constexpr std::array expected_tops {0, 1, 2, 3, 3, 810, 812};
-  for (std::size_t index = 0u; index < heights.size(); ++index) {
-    const auto reference = models::subtitle_ocr_line_reference(
-      1920u, heights[index], 1920u, heights[index], 0u, 0u, false
-    );
-    ASSERT_TRUE(reference);
-    EXPECT_EQ(reference->search_top_source, expected_tops[index]);
-  }
-}
-
-TEST(HostSbsResolutionTest, SubtitleLineReferenceRejectsEmptyOutsideOverflowAndUnrepresentableBounds) {
-  struct case_t {
-    std::uint32_t analysis_width, analysis_height, capture_width, capture_height;
-    std::uint32_t left, top;
-    bool video;
-  };
-  constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
-  constexpr std::array cases {
-    case_t {0u, 100u, 1920u, 1080u, 0u, 0u, false},
-    case_t {100u, 0u, 1920u, 1080u, 0u, 0u, true},
-    case_t {100u, 100u, 0u, 1080u, 0u, 0u, false},
-    case_t {100u, 100u, 1920u, 0u, 0u, 0u, true},
-    case_t {100u, 100u, 1920u, 1080u, 1821u, 0u, false},
-    case_t {100u, 100u, 1920u, 1080u, 0u, 981u, true},
-    case_t {100u, 100u, maximum, maximum, maximum, 0u, false},
-    case_t {100u, 100u, maximum, maximum, 0u, maximum, true},
-    case_t {100u, 100u, maximum, 1080u, 0u, 0u, false},
-    case_t {100u, 100u, 1920u, maximum, 0u, 0u, false},
-    case_t {maximum, 100u, maximum, 1080u, 0u, 0u, true},
-  };
-  for (const auto &test_case : cases) {
-    EXPECT_FALSE(models::subtitle_ocr_line_reference(
-      test_case.analysis_width, test_case.analysis_height,
-      test_case.capture_width, test_case.capture_height,
-      test_case.left, test_case.top, test_case.video
-    ));
-  }
-}
-
-TEST(HostSbsResolutionTest, SubtitleLineReferenceSharesNativeExtentBoundWithoutLimitingValidVideoRoiCapture) {
-  constexpr auto maximum = models::depth_coordinate_v2::subtitle_contour_source_max_extent;
-  const auto supported = models::subtitle_ocr_line_reference(
-    maximum, 2160u, maximum, 2160u, 0u, 0u, false
-  );
-  ASSERT_TRUE(supported);
-  EXPECT_EQ(supported->width, maximum);
-  EXPECT_FALSE(models::subtitle_ocr_line_reference(
-    maximum + 1u, 2160u, maximum + 1u, 2160u, 0u, 0u, true
-  ));
-  EXPECT_FALSE(models::subtitle_ocr_line_reference(
-    1920u, maximum + 1u, 3840u, maximum + 1u, 0u, 0u, true
-  ));
-  EXPECT_FALSE(models::subtitle_ocr_line_reference(
-    1920u, 1080u, maximum + 1u, 2160u, 0u, 0u, false
-  ));
-  const auto video = models::subtitle_ocr_line_reference(
-    1920u, 1080u, maximum + 1u, 2160u, 0u, 0u, true
-  );
-  ASSERT_TRUE(video);
-  EXPECT_EQ(video->width, 1920u);
-}
-
-TEST(HostSbsResolutionTest, SubtitleLineReferenceRejectsSearchTranslationOutsideNativeBound) {
-  EXPECT_TRUE(models::subtitle_ocr_line_reference(
-    100u, 100u, 1920u, 6827u, 0u, 0u, false
-  ));
-  EXPECT_FALSE(models::subtitle_ocr_line_reference(
-    100u, 100u, 1920u, 6828u, 0u, 0u, false
-  ));
-  EXPECT_FALSE(models::subtitle_ocr_line_reference(
-    100u, 100u, 1920u, 30000u, 0u, 29900u, false
-  ));
-}

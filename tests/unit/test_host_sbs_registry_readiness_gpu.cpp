@@ -254,7 +254,7 @@ namespace {
 
     json snapshot() {
       std::lock_guard lock(mutex);
-      return {{"worker_enter", counts[0]}, {"depth_building", counts[1]}, {"depth_finished", counts[2]}, {"ocr_finished", counts[3]}, {"worker_exit", counts[4]}, {"gate_timed_out", timed_out}};
+      return {{"worker_enter", counts[0]}, {"depth_building", counts[1]}, {"depth_finished", counts[2]}, {"text_mask_finished", counts[3]}, {"worker_exit", counts[4]}, {"gate_timed_out", timed_out}};
     }
   };
 
@@ -328,7 +328,7 @@ namespace {
   }
 
   void expect_completed_stages(const json &stages) {
-    for (const auto *name : {"worker_enter", "depth_building", "depth_finished", "ocr_finished", "worker_exit"}) {
+    for (const auto *name : {"worker_enter", "depth_building", "depth_finished", "text_mask_finished", "worker_exit"}) {
       EXPECT_EQ(stages.at(name).get<unsigned>(), 1u) << name;
     }
     EXPECT_FALSE(stages.at("gate_timed_out").get<bool>());
@@ -470,13 +470,13 @@ TEST(HostSbsRegistryReadinessGpuTest, BuildingCensusWakeWaitsForTheActualObserva
     EXPECT_FALSE(model_ready.estimator_present);
     EXPECT_FALSE(model_ready.build_pending);
     EXPECT_FALSE(model_ready.registry_ready_observed);
-    EXPECT_EQ(stages.snapshot().at("ocr_finished").get<unsigned>(), 0u);
+    EXPECT_EQ(stages.snapshot().at("text_mask_finished").get<unsigned>(), 0u);
     // Global readiness remains an independent reason to construct the device pipeline.
     EXPECT_TRUE(converter.needs_conversion_poll());
     const auto construction = converter.convert_retained();
     EXPECT_TRUE(construction.build_pending || construction.estimator_present);
-    report["phases"]["depth_ready_before_ocr"] = {{"observation", observation(construction)}, {"stages", stages.snapshot()}};
-    checkpoint(plan, report, "depth-ready-before-ocr");
+    report["phases"]["depth_ready_before_text_mask"] = {{"observation", observation(construction)}, {"stages", stages.snapshot()}};
+    checkpoint(plan, report, "depth-ready-before-text-mask");
     stages.release(stage_t::depth_finished);
 
     // Observe the actual device completion event before adoption. Registry readiness in the

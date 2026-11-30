@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 135u;
-  inline constexpr std::uint32_t contract_tag = 0xC932B35Du;
-  inline constexpr std::string_view contract_canonical_sha256 = "9d72f70c86e601ed0cba87fe5a88c255784534ed1c79b37d7b3c28408ff4ae33";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "c932b35dde631550e24e078a4af292252a2960c4f0a76663d3ec7495c7bda2bc";
+  inline constexpr std::uint32_t contract_schema = 136u;
+  inline constexpr std::uint32_t contract_tag = 0x440D9002u;
+  inline constexpr std::string_view contract_canonical_sha256 = "301047f2c1664cc396e037e998427f0d05cc76675224f3386bcf9adaf55281c5";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "440d9002146c05a8b41dce352debbcca86a45887e8540d352097d7ea3e8f4b9f";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -31,181 +31,49 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::string_view final_parallax_invalid_policy = "fail-closed-flat";
   inline constexpr std::string_view final_parallax_current_rgb_policy = "bounded-matched-color-reuse-current-draw-can-only-revoke-matte";
   inline constexpr std::string_view selected_map_contract_json = "{\"schema\":2,\"authority\":\"authenticated-ordinary-base-inverse-v2\",\"base_inverse\":\"at-most-11-step-contractive-fixed-point-on-ordinary-base-with-existing-roi-embedding\",\"sample_policy\":\"one-native-bilinear-color-sample-at-authenticated-base-uv\",\"subtitle_policy\":\"ordinary-renderers-have-no-subtitle-selector\",\"shared_map\":\"separate-authenticated-same-draw-native-shared-pin-field-and-inverse-not-this-base-diagnostic\",\"invalid_subtitle_policy\":\"preserve-authorized-base-with-subtitle-permission-disabled\",\"invalid_depth_policy\":\"independent-flat-identity-renderer\",\"empty_policy\":\"joined-new-empty-matte-zero-scp-inactive-immediate-base-no-added-frame-delay\"}";
-  inline constexpr std::string_view subtitle_glyph_matte_policy_json = "{\"schema\":1,\"source\":\"same-joined-native-current-support-and-display-rgba16f-v1\",\"steps\":3,\"rgb_distance\":0.12,\"brightness_split\":0.4,\"collar_radius_source_pixels\":3,\"collar_radius_squared\":10,\"body_policy\":\"three-synchronous-eight-neighbor-valid-rgba-rgb-geodesic-steps-same-peak-brightness-class-v1\",\"collar_policy\":\"37-native-offsets-dx-dy-within-three-and-squared-distance-at-most-ten-v1\",\"empty_policy\":\"same-current-authority-zero-without-delay\",\"history_policy\":\"no-new-history-or-observation-wait\",\"field_policy\":\"no-field-pitch-or-distance-budget-dilation\",\"format\":\"R32_UINT-literal-zero-or-one\"}";
-  inline constexpr std::uint32_t subtitle_glyph_matte_schema = 1u;
-  inline constexpr std::uint32_t subtitle_glyph_matte_steps = 3u;
-  inline constexpr float subtitle_glyph_matte_rgb_distance = 0.12f;
-  inline constexpr float subtitle_glyph_matte_brightness_split = 0.4f;
-  inline constexpr std::uint32_t subtitle_glyph_matte_collar_radius_source_pixels = 3u;
-  inline constexpr std::uint32_t subtitle_glyph_matte_collar_radius_squared = 10u;
-  inline constexpr std::string_view subtitle_geometry_authority = "current-native-glyph-authorized-shared-ui-pin-field-with-ordinary-base-on-subtitle-failure-and-independent-flat-on-invalid-depth-v2";
+  inline constexpr std::string_view subtitle_geometry_authority = "text-mask-pixels-held-at-one-plane-with-ordinary-base";
   inline constexpr std::string_view subtitle_ui_plane_policy = "current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3";
-  inline constexpr std::uint32_t subtitle_ocr_contract_schema = 38u;
-  inline constexpr std::uint32_t subtitle_contour_schema = 5u;
-  inline constexpr std::uint32_t subtitle_contour_recipe = 27u;
-  inline constexpr std::uint32_t subtitle_contour_history_tag = 894714707u;
-  inline constexpr std::uint32_t subtitle_contour_history_word_count = 32u;
-  inline constexpr std::uint32_t subtitle_contour_history_snapshot_valid_word = 23u;
-  inline constexpr std::uint32_t subtitle_contour_history_reserved_offset = 24u;
-  inline constexpr std::uint32_t subtitle_contour_history_reserved_word_count = 8u;
-  inline constexpr std::uint32_t subtitle_contour_history_feature_valid_bit = 2u;
-  inline constexpr std::uint32_t subtitle_contour_history_feature_mask_bit = 1u;
-  inline constexpr float subtitle_contour_history_rgb_distance = 0.08f;
-  inline constexpr float subtitle_contour_probability_change_ratio = 0.125f;
-  inline constexpr std::uint32_t subtitle_contour_history_confirmation_observations = 4u;
-  inline constexpr std::uint32_t subtitle_contour_history_feature_count_shift = 2u;
-  inline constexpr std::uint32_t subtitle_contour_source_max_extent = 5120u;
-  inline constexpr std::uint32_t subtitle_contour_history_jitter_radius_source_pixels = 2u;
-  inline constexpr std::uint32_t subtitle_contour_ordinary_search_pad_height_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_contour_ordinary_search_pad_height_denominator = 2u;
-  inline constexpr std::string_view subtitle_contour_ordinary_search_policy = "ordinary-only-current-fixed-core-half-iou-line-envelope-corrective-x-side-wide-only-beyond-one-detector-cell-signed-current-reference-otherwise-outward-floor-24-detector-pixel-inset-nonclamped-side-top-ceil-half-core-height-bottom-full-cover-ribbon-full-cover-unchanged-v3";
-  inline constexpr std::string_view subtitle_contour_diagnostic_search_policy = "fixed-rgb-diagnostic-counts-retain-current-coarse-cover-scope-no-four-count-render-wait-v2";
-  inline constexpr std::uint32_t subtitle_contour_spatial_edge_radius_source_pixels = 2u;
-  inline constexpr float subtitle_contour_spatial_edge_rgb_distance = 0.08f;
-  inline constexpr std::uint32_t subtitle_contour_distance_empty_bits = 2139095040u;
-  inline constexpr std::uint32_t subtitle_contour_gaussian_center_offset_source_pixels = 2u;
-  inline constexpr float subtitle_contour_gaussian_sigma_short_side_divisor = 120.0f;
-  inline constexpr std::uint32_t subtitle_contour_distance_completion_source_pixels = 3u;
-  inline constexpr float subtitle_contour_gaussian_weight_absolute_error_limit = 2e-06f;
-  inline constexpr std::string_view subtitle_contour_policy_json = "{\"schema\":5,\"recipe\":27,\"source\":\"same-joined-ocr-source-bottom-crop-display-srgb-finite-rgba16f-v1\",\"source_max_extent\":5120,\"source_extent_policy\":\"native-exact-crop-for-supported-source-otherwise-canonical-1x1-empty-support-history-source-and-zero-probability-v1\",\"history_jitter_radius_source_pixels\":2,\"spatial_edge_radius_source_pixels\":2,\"spatial_edge_rgb_distance\":0.08,\"probability_validity_policy\":\"all-four-interpolation-contributors-finite-in-unit-range-current-native-center-bilinear-probability-v2\",\"probability_sampling_arithmetic\":\"precise-fp32-divide-center-multiply-subtract-floor-fraction-separated-lerp-delta-multiply-add-no-contraction-no-support-epsilon-v1\",\"diagnostic_snapshot_policy\":\"same-joined-valid-ocr-geometry-source-clock-copy-before-next-admission-clear-invalid-whole-reuse-hold-v1\",\"native_support\":\"r32u-binary-current-classified-centered-bounded-search-valid-current-peak-ink-color-short-stroke-or-local-dark-outline-positive-diagnostic-count-v6\",\"authority\":\"current-ocr8-uip4-scp4-source-clock-and-current-signed-reference-geometry-no-history-vote-authority-v4\",\"projection\":\"native-visible-support-to-all-bilinear-field-nodes-integer-footprint-v1\",\"history\":\"diagnostic-current-cover-fixed-rgb-anchor-four-genuine-observations-same-pixel-first-cue-blocks-neighbor-fallback-no-four-count-render-gate-v5\",\"history_schema\":5,\"history_tag\":894714707,\"history_word_count\":32,\"conditioning\":\"horizontal-only-post-minimum-slope-budget-shared-q30-guard-vertical-proposal-bit-copy-unchanged-rows-and-empty-or-invalid-current-exact-base-v4\",\"reuse\":\"whole-depth-ocr-uip4-native-mask-field-pin-q-gaussian-weight-blend-vertical-control-history-source-probability-final-tuple-held-v1\",\"uncertain_support\":\"current-rgb-glyph-admits-withdraws-immediately-no-coarse-cover-pin-no-four-count-render-wait-uip4-word22-zero-v6\",\"history_snapshot_valid_word\":23,\"history_feature_valid_bit\":2,\"history_feature_mask_bit\":1,\"history_rgb_distance\":0.08,\"mask_evidence_policy\":\"original-current-core-palette-black-witness-outline-path-plus-independent-unique-dominant-repeated-current-fill-late-union-no-probability-only-bypass-v15\",\"history_confirmation_observations\":4,\"history_feature_count_shift\":2,\"history_anchor_policy\":\"same-pixel-qualified-fixed-anchor-first-even-with-current-core-probability-cue-otherwise-unflagged-min-rgb-distance-then-squared-spatial-distance-then-scan-order-v3\",\"distance_policy\":\"native-five-center-rectangular-field-footprint-plus-completion-exact-rational-y-slab-horizontal-q30-parallax-pixel-budget-positive-infinity-off-slab-v3\",\"distance_empty_bits\":2139095040,\"gaussian_center_offset_source_pixels\":2,\"gaussian_sigma_short_side_divisor\":120.0,\"gaussian_weight_policy\":\"fp32-equivalent-bounded-minimum-ui-depth-influence-from-slope-budget-zero-budget-ui-gap-or-outside-interval-base-v8\",\"gaussian_weight_absolute_error_limit\":2e-06,\"gaussian_blend_policy\":\"precise-nearest-ui-plus-minus-budget-closed-base-ui-roundoff-clamp-bit-exact-endpoints-v3\",\"history_reserved_offset\":24,\"history_reserved_word_count\":8,\"probability_change_ratio\":0.125,\"probability_change_policy\":\"current-core-native-center-soft-probability-unit-mass-spatial-tv-strict-ratio-cue-both-zero-no-cue-one-zero-cue-v3\",\"ordinary_search_pad_height_numerator\":1,\"ordinary_search_pad_height_denominator\":2,\"ordinary_search_policy\":\"ordinary-only-current-fixed-core-half-iou-line-envelope-corrective-x-side-wide-only-beyond-one-detector-cell-signed-current-reference-otherwise-outward-floor-24-detector-pixel-inset-nonclamped-side-top-ceil-half-core-height-bottom-full-cover-ribbon-full-cover-unchanged-v3\",\"diagnostic_search_policy\":\"fixed-rgb-diagnostic-counts-retain-current-coarse-cover-scope-no-four-count-render-wait-v2\",\"distance_completion_source_pixels\":3,\"distance_axis_policy\":\"horizontal-q30-limiter-step-exact-source-content-geometry-no-vertical-cost-or-cross-row-transition-v2\",\"gaussian_sigma_policy\":\"legacy-serialized-divisor-unused-by-minimum-slope-budget-recipe-v1\",\"palette_policy\":\"per-current-core-64x8-exact-center-grid-valid-strong-probability-native-edge-q16-64-bins-count-and-max-peak-earliest-grid-index-actual-anchor-representative-sort-peak-count-bin-hue-prune-cap-eight-v2\",\"palette_match_policy\":\"exact-integer-q16-representative-linf-symmetric-three-twentieths-only-no-common-brightening-cone-v2\",\"outline_policy\":\"current-dark-low-chroma-native-edge-plus-eight-explicit-fixed-current-palette-neighbor-calls-including-diagonals-radius-six-no-dilation-v2\",\"long_line_policy\":\"palette-foreground-native-edge-normal-tangent-color-coherent-run-no-longer-than-three-core-native-heights-v1\",\"palette_grid_columns\":64,\"palette_grid_rows\":8,\"palette_channel_max\":65535,\"palette_bin_count\":64,\"palette_max_modes\":8,\"palette_brightness_numerator\":1,\"palette_brightness_denominator\":2,\"palette_match_rgb_numerator\":3,\"palette_match_rgb_denominator\":20,\"outline_value_numerator\":2,\"outline_value_denominator\":5,\"outline_chroma_numerator\":3,\"outline_chroma_denominator\":20,\"outline_probe_radius_source_pixels\":6,\"long_line_core_height_numerator\":3,\"long_line_core_height_denominator\":1,\"palette_representative_index_bits\":10,\"palette_representative_index_mask\":1023,\"palette_hue_channel_max\":4095,\"palette_merge_hue_numerator\":3,\"palette_merge_hue_denominator\":20,\"ordinary_search_inset_detector_pixels\":24,\"ordinary_search_center_bias_detector_pixels\":8,\"palette_representative_policy\":\"max-key-q16-max-channel-shift10-or-1023-minus-grid-index-reload-actual-valid-center-anchor-no-neighbor-endpoint-no-mean-color-v1\",\"palette_merge_policy\":\"greedy-dimmer-representative-q12-normalized-rgb-nearest-integer-max-channel-distance-three-twentieths-from-retained-brighter-mode-v1\",\"trusted_inner_palette_policy\":\"independent-current-core-unique-64x8-grid-exact-rgb8-repeated-prototypes-at-least-two-samples-current-seed-required-frequency-descending-rgb-lexicographic-first-unrepeated-shell-zero-through64-or65-radius-complete-native-search-perimeter-valid-and-interval-absent-unique-maximum-frequency-after-boundary-veto-ties-abstain-no-coarse-bin-brightness-or-hue-pruning-v2\",\"trusted_inner_seed_policy\":\"own-current-core-finite-probability-above-point-two-native-contrast-and-existing-three-core-height-tangent-no-old-palette-support-or-black-neighbor-witness-v2\",\"trusted_inner_component_policy\":\"same-modal-rgb8-linf-radius-current-own-search-four-connected-seeded-boundary-free-component-body-only-no-box3-collar-v1\",\"trusted_inner_publication_policy\":\"independent-unit-bits-late-or-after-inside-coverage-and-foreground-edge-unique-add-f2-counters-current-own-cover-without-whole-legacy-cover-observation-no-original-body-cbc-raw-style-history-feedback-optional-failure-preserves-existing-mask-v2\",\"ordinary_search_reference_policy\":\"current-canonical-scl1-clock-frame-generation-source-crop-field-content-bounded-signed-reference-only-zero48-source-center-fallback-invalid-nonzero-fail-closed-never-layout-votes-v1\",\"ordinary_search_inset_preserves_core\":true,\"distance_row_policy\":\"inclusive-exact-integer-rational-field-node-center-plus-minus-source-height-over-content-height-plus-completion-native-row-membership-v1\",\"conditioning_control_policy\":\"current-authority-and-any-finite-nonnegative-first-content-column-budget-row-local-infinity-publishes-original-base-zero-weight-v1\"}";
-  inline constexpr std::string_view subtitle_ocr_model_name = "ppocrv6_tiny_det_modelopt_fp16";
-  inline constexpr std::string_view subtitle_ocr_asset_path = "models/ppocrv6_tiny_det_modelopt045_mixed_fp16_fp32io.onnx";
-  inline constexpr std::string_view subtitle_ocr_artifact_onnx_sha256 = "169a233ba0ff7cac27f8ec7dccb6a406e614b25b21fe6a5638c423bf2118bb44";
-  inline constexpr std::string_view subtitle_ocr_source_url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx?download=true";
-  inline constexpr std::string_view subtitle_ocr_source_onnx_sha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8";
-  inline constexpr std::string_view subtitle_ocr_conversion_tool = "nvidia-modelopt";
-  inline constexpr std::string_view subtitle_ocr_conversion_version = "0.45.0";
-  inline constexpr std::string_view subtitle_ocr_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1";
-  inline constexpr std::string_view subtitle_ocr_conversion_calibration_profile = "apollo-live8-bottom960x160-v1";
-  inline constexpr std::string_view subtitle_ocr_engine_recipe = "trt-strong-modelopt045-fp16-iofp32-tf32-fixed960x160-level5-v2";
-  inline constexpr std::string_view subtitle_ocr_preprocess_profile = "apollo-ppocrv6-bottom-6x1-bgr-imagenet-v1";
-  inline constexpr std::string_view subtitle_ocr_source_crop = "bottom-6:1";
-  inline constexpr std::string_view subtitle_ocr_input_name = "x";
-  inline constexpr std::string_view subtitle_ocr_input_dtype = "float32";
-  inline constexpr std::string_view subtitle_ocr_input_layout = "NCHW";
-  inline constexpr std::uint32_t subtitle_ocr_input_n = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_input_c = 3u;
-  inline constexpr std::uint32_t subtitle_ocr_input_height = 160u;
-  inline constexpr std::uint32_t subtitle_ocr_input_width = 960u;
-  inline constexpr std::array<std::string_view, 3> subtitle_ocr_input_channels {{"B", "G", "R"}};
-  inline constexpr std::array<double, 3> subtitle_ocr_imagenet_mean {{0.485, 0.456, 0.406}};
-  inline constexpr std::array<double, 3> subtitle_ocr_imagenet_std {{0.229, 0.224, 0.225}};
-  inline constexpr std::string_view subtitle_ocr_output_name = "fetch_name_0";
-  inline constexpr std::string_view subtitle_ocr_output_dtype = "float32";
-  inline constexpr std::string_view subtitle_ocr_output_layout = "NCHW";
-  inline constexpr std::uint32_t subtitle_ocr_output_n = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_output_c = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_output_height = 160u;
-  inline constexpr std::uint32_t subtitle_ocr_output_width = 960u;
-  inline constexpr std::string_view subtitle_ocr_classifier_policy_json = "{\"policy\":\"current-local-lines-envelope-orientation-bracketed-stack-and-tight-two-percent-group-center-span-before-protection-v6\",\"local_candidate_capacity\":1980,\"local_candidate_word_count\":24,\"capacity_proof\":\"at-most60-disjoint-active-column-islands-times33-valid-three-row-pieces-in131-safe-rows-v1\",\"scratch_policy\":\"fixed-per-estimator-uint4-uav-unretained-candidates-no-readback-v1\",\"history_offset\":208,\"history_word_count\":48,\"history_tag\":827081555,\"history_schema\":1,\"history_known_flags\":1,\"x_bins\":8,\"min_populated_bins\":6,\"envelope_low_quantile_numerator\":1,\"envelope_high_quantile_numerator\":9,\"envelope_quantile_denominator\":10,\"horizontal_tan\":0.03492076949174773,\"scene_tan\":0.17632698070846498,\"orientation_policy\":\"native-source-least-squares-of-nearest-rank-active-mask-y10-y90-in-eight-horizontal-bins-v1\",\"candidate_assembly_policy\":\"per-band-raster-order-global-current-pool-deferred-stack-assistance-and-publication-v1\",\"stack_policy\":\"current-individually-centered-ambiguous-single-flat-envelope-bounded-by-scene-angle-bracketed-by-independent-horizontal-centered-height-compatible-overlapping-anchors-never-teaches-v1\",\"stack_max_gap_height_numerator\":1,\"stack_max_gap_height_denominator\":1,\"prior_bin_count\":16,\"prior_decay\":1,\"prior_increment\":4,\"prior_cap\":255,\"prior_assist\":8,\"learning_gap_us\":100000,\"min_height_ratio\":0.5,\"max_height_ratio\":2.0,\"learning_policy\":\"independent-current-horizontal-entry-after-authoritative-blank-not-per-frame-assisted-candidates-never-teach-v1\",\"release_policy\":\"current-classified-covers-only-empty-current-clears-mask-immediately-layout-never-authorizes-pixels-v1\",\"reset_policy\":\"domain-context-source-field-content-reference-or-invalid-clock-clears-prior-layout-v2\",\"unknown_policy\":\"current-compatible-line-or-qualified-position-height-prior-required-no-fixed-frame-wait-v1\",\"prior_geometry_policy\":\"ambiguous-prior-requires-both-envelopes-within-scene-angle-and-either-one-horizontal-or-coherent-same-direction-moderate-slopes-unknown-separate-v1\",\"prior_only_group_center_policy\":\"current-half-open-group-must-contain-signed-reference-center-without-borrowing-prior-location-as-current-line-evidence-v1\",\"ordinary_group_center_policy\":\"current-ordinary-tight-group-must-contain-signed-reference-center-half-open-before-horizontal-current-line-or-prior-admission-ribbons-exempt-v1\"}";
-  inline constexpr std::uint32_t subtitle_ocr_current_prefix_word_count = 208u;
-  inline constexpr std::string_view subtitle_ocr_classifier_policy = "current-local-lines-envelope-orientation-bracketed-stack-and-tight-two-percent-group-center-span-before-protection-v6";
-  inline constexpr std::uint32_t subtitle_ocr_local_candidate_capacity = 1980u;
-  inline constexpr std::uint32_t subtitle_ocr_local_candidate_word_count = 24u;
-  inline constexpr std::string_view subtitle_ocr_classifier_capacity_proof = "at-most60-disjoint-active-column-islands-times33-valid-three-row-pieces-in131-safe-rows-v1";
-  inline constexpr std::string_view subtitle_ocr_classifier_scratch_policy = "fixed-per-estimator-uint4-uav-unretained-candidates-no-readback-v1";
-  inline constexpr std::uint32_t subtitle_ocr_classifier_history_offset = 208u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_history_word_count = 48u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_history_tag = 827081555u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_history_schema = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_history_known_flags = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_x_bins = 8u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_min_populated_bins = 6u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_envelope_low_quantile_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_envelope_high_quantile_numerator = 9u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_envelope_quantile_denominator = 10u;
-  inline constexpr float subtitle_ocr_classifier_horizontal_tan = 0.0349207695f;
-  inline constexpr float subtitle_ocr_classifier_scene_tan = 0.176326981f;
-  inline constexpr std::string_view subtitle_ocr_classifier_orientation_policy = "native-source-least-squares-of-nearest-rank-active-mask-y10-y90-in-eight-horizontal-bins-v1";
-  inline constexpr std::string_view subtitle_ocr_classifier_candidate_assembly_policy = "per-band-raster-order-global-current-pool-deferred-stack-assistance-and-publication-v1";
-  inline constexpr std::string_view subtitle_ocr_classifier_stack_policy = "current-individually-centered-ambiguous-single-flat-envelope-bounded-by-scene-angle-bracketed-by-independent-horizontal-centered-height-compatible-overlapping-anchors-never-teaches-v1";
-  inline constexpr std::uint32_t subtitle_ocr_classifier_stack_max_gap_height_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_stack_max_gap_height_denominator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_prior_bin_count = 16u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_prior_decay = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_prior_increment = 4u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_prior_cap = 255u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_prior_assist = 8u;
-  inline constexpr std::uint32_t subtitle_ocr_classifier_learning_gap_us = 100000u;
-  inline constexpr float subtitle_ocr_classifier_min_height_ratio = 0.5f;
-  inline constexpr float subtitle_ocr_classifier_max_height_ratio = 2.0f;
-  inline constexpr std::string_view subtitle_ocr_classifier_learning_policy = "independent-current-horizontal-entry-after-authoritative-blank-not-per-frame-assisted-candidates-never-teach-v1";
-  inline constexpr std::string_view subtitle_ocr_classifier_release_policy = "current-classified-covers-only-empty-current-clears-mask-immediately-layout-never-authorizes-pixels-v1";
-  inline constexpr std::string_view subtitle_ocr_classifier_reset_policy = "domain-context-source-field-content-reference-or-invalid-clock-clears-prior-layout-v2";
-  inline constexpr std::string_view subtitle_ocr_classifier_unknown_policy = "current-compatible-line-or-qualified-position-height-prior-required-no-fixed-frame-wait-v1";
-  inline constexpr std::string_view subtitle_ocr_classifier_prior_geometry_policy = "ambiguous-prior-requires-both-envelopes-within-scene-angle-and-either-one-horizontal-or-coherent-same-direction-moderate-slopes-unknown-separate-v1";
-  inline constexpr std::string_view subtitle_ocr_classifier_prior_only_group_center_policy = "current-half-open-group-must-contain-signed-reference-center-without-borrowing-prior-location-as-current-line-evidence-v1";
-  inline constexpr std::string_view subtitle_ocr_classifier_ordinary_group_center_policy = "current-ordinary-tight-group-must-contain-signed-reference-center-half-open-before-horizontal-current-line-or-prior-admission-ribbons-exempt-v1";
-  inline constexpr std::uint32_t subtitle_contour_palette_representative_index_bits = 10u;
-  inline constexpr std::uint32_t subtitle_contour_palette_representative_index_mask = 1023u;
-  inline constexpr std::uint32_t subtitle_contour_palette_hue_channel_max = 4095u;
-  inline constexpr std::uint32_t subtitle_contour_palette_merge_hue_numerator = 3u;
-  inline constexpr std::uint32_t subtitle_contour_palette_merge_hue_denominator = 20u;
-  inline constexpr std::uint32_t subtitle_contour_ordinary_search_inset_detector_pixels = 24u;
-  inline constexpr std::uint32_t subtitle_contour_ordinary_search_center_bias_detector_pixels = 8u;
-  inline constexpr std::uint32_t subtitle_contour_palette_grid_columns = 64u;
-  inline constexpr std::uint32_t subtitle_contour_palette_grid_rows = 8u;
-  inline constexpr std::uint32_t subtitle_contour_palette_channel_max = 65535u;
-  inline constexpr std::uint32_t subtitle_contour_palette_bin_count = 64u;
-  inline constexpr std::uint32_t subtitle_contour_palette_max_modes = 8u;
-  inline constexpr std::uint32_t subtitle_contour_palette_brightness_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_contour_palette_brightness_denominator = 2u;
-  inline constexpr std::uint32_t subtitle_contour_palette_match_rgb_numerator = 3u;
-  inline constexpr std::uint32_t subtitle_contour_palette_match_rgb_denominator = 20u;
-  inline constexpr std::uint32_t subtitle_contour_outline_value_numerator = 2u;
-  inline constexpr std::uint32_t subtitle_contour_outline_value_denominator = 5u;
-  inline constexpr std::uint32_t subtitle_contour_outline_chroma_numerator = 3u;
-  inline constexpr std::uint32_t subtitle_contour_outline_chroma_denominator = 20u;
-  inline constexpr std::uint32_t subtitle_contour_outline_probe_radius_source_pixels = 6u;
-  inline constexpr std::uint32_t subtitle_contour_long_line_core_height_numerator = 3u;
-  inline constexpr std::uint32_t subtitle_contour_long_line_core_height_denominator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_record_schema = 4u;
-  inline constexpr std::uint32_t subtitle_ocr_record_tag = 0x3852434Fu;
-  inline constexpr std::uint32_t subtitle_ocr_record_word_count = 256u;
-  inline constexpr std::uint32_t subtitle_ocr_record_header_word_count = 16u;
-  inline constexpr std::uint32_t subtitle_ocr_box_word_count = 8u;
-  inline constexpr std::uint32_t subtitle_ocr_box_flag_ribbon = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_box_known_flags = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_raw_box_offset = 16u;
-  inline constexpr std::uint32_t subtitle_ocr_raw_box_capacity = 16u;
-  inline constexpr std::uint32_t subtitle_ocr_final_box_offset = 144u;
-  inline constexpr std::uint32_t subtitle_ocr_final_box_capacity = 8u;
-  inline constexpr std::uint32_t subtitle_ocr_safe_row_top = 24u;
-  inline constexpr std::uint32_t subtitle_ocr_safe_row_bottom = 155u;
-  inline constexpr float subtitle_ocr_active_probability_threshold = 0.2f;
-  inline constexpr float subtitle_ocr_min_mean_score = 0.4f;
-  inline constexpr std::uint32_t subtitle_ocr_crop_aspect_width = 6u;
-  inline constexpr std::uint32_t subtitle_ocr_crop_aspect_height = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_text_join_gap_cells = 4u;
-  inline constexpr std::uint32_t subtitle_ocr_ordinary_cover_vertical_guard_height_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_ordinary_cover_vertical_guard_height_denominator = 2u;
-  inline constexpr std::uint32_t subtitle_ocr_ordinary_cover_horizontal_guard_cells = 4u;
-  inline constexpr std::string_view subtitle_ocr_ordinary_cover_horizontal_guard_policy = "ordinary-only-four-producer-cell-horizontal-guard-and-ceil-half-tight-detector-height-vertical-guard-add-db-unclip-clamp-before-map-current-cover-search-no-rectangle-protection-ribbon-unchanged-v2";
-  inline constexpr std::uint32_t subtitle_ocr_line_group_min_vertical_iou_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_line_group_min_vertical_iou_denominator = 2u;
-  inline constexpr std::uint32_t subtitle_ocr_line_group_max_horizontal_gap_height_numerator = 4u;
-  inline constexpr std::uint32_t subtitle_ocr_line_group_max_horizontal_gap_height_denominator = 1u;
-  inline constexpr std::string_view subtitle_ocr_line_group_horizontal_gap_metric = "native-source-horizontal-gap-to-current-union-edge-relative-to-max-candidate-and-fixed-anchor-height-exact-cross-multiplied-v1";
-  inline constexpr std::uint32_t subtitle_ocr_line_center_tolerance_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_line_center_tolerance_denominator = 50u;
-  inline constexpr std::uint32_t subtitle_ocr_line_search_bottom_height_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_line_search_bottom_height_denominator = 4u;
-  inline constexpr std::string_view subtitle_ocr_line_search_region = "lower-quarter-of-center-reference-intersect-existing-safe-detector-crop-v1";
-  inline constexpr std::string_view subtitle_ocr_line_group_policy = "local-column-island-row-components-true-piece-bounds-fixed-span-ordinary-aggregation-then-centered-native-line-union-before-classified-capacity-v3";
-  inline constexpr std::string_view subtitle_ocr_line_center_reference = "chromium-video-or-foreground-client-roi-otherwise-full-screen-horizontal-center-and-width-in-analysis-source-pixels-v2";
-  inline constexpr std::string_view subtitle_ocr_line_center_reference_params = "ocr-resolve-prefix19-then-line-policy-source-clock-low-high-domain-reset-reserved-96bytes-v3";
-  inline constexpr std::uint32_t subtitle_ocr_ribbon_join_gap_cells = 12u;
-  inline constexpr std::uint32_t subtitle_ocr_ribbon_structural_gap_min_cells = 3u;
-  inline constexpr std::uint32_t subtitle_ocr_ribbon_min_structural_gaps = 3u;
-  inline constexpr std::uint32_t subtitle_ocr_ribbon_min_width_numerator = 1u;
-  inline constexpr std::uint32_t subtitle_ocr_ribbon_min_width_denominator = 2u;
-  inline constexpr std::uint32_t subtitle_ocr_ribbon_bottom_tolerance_pixels = 2u;
-  inline constexpr std::string_view subtitle_ocr_ribbon_bottom_tolerance_projection = "exact-ceil-detector-edge-through-bottom-crop-v1";
-  inline constexpr std::uint32_t subtitle_ocr_ribbon_cover_pad_limit = 8u;
+  inline constexpr std::uint32_t text_mask_contract_schema = 39u;
+  inline constexpr std::uint32_t text_identity_schema = 5u;
+  inline constexpr std::uint32_t text_identity_recipe = 27u;
+  inline constexpr std::uint32_t text_identity_tag = 894714707u;
+  inline constexpr std::uint32_t text_identity_word_count = 32u;
+  inline constexpr std::uint32_t text_identity_matte_valid_word = 23u;
+  inline constexpr std::uint32_t text_identity_reserved_offset = 24u;
+  inline constexpr std::uint32_t text_identity_reserved_word_count = 8u;
+  inline constexpr std::uint32_t text_band_max_extent = 5120u;
+  inline constexpr std::string_view text_mask_model_name = "text_mask_small_modelopt_fp16";
+  inline constexpr std::string_view text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx";
+  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "68e5c66914c91461f6e4c75a55f796c74c7ee8b910914de9658a4f3a55a0d398";
+  inline constexpr std::string_view text_mask_source_url = "local-training://mask-own-20261129/claude-a13/step-16000";
+  inline constexpr std::string_view text_mask_source_onnx_sha256 = "4a51eab5d020b35c298fccc6e676247cd3b118ccf779b05b3608a0a815c41b9e";
+  inline constexpr std::string_view text_mask_conversion_tool = "nvidia-modelopt";
+  inline constexpr std::string_view text_mask_conversion_version = "0.45.0";
+  inline constexpr std::string_view text_mask_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1";
+  inline constexpr std::string_view text_mask_conversion_calibration_profile = "apollo-text-mask-bands-960x160-v1";
+  inline constexpr std::string_view text_mask_engine_recipe = "trt-strong-modelopt045-fp16-iofp32-tf32-fixed960x160-level5-v2";
+  inline constexpr std::string_view text_mask_preprocess_profile = "apollo-text-mask-bottom-6x1-area-mean-rgb-unit-v1";
+  inline constexpr std::string_view text_mask_source_crop = "bottom-6:1";
+  inline constexpr std::string_view text_mask_input_name = "band";
+  inline constexpr std::string_view text_mask_input_dtype = "float32";
+  inline constexpr std::string_view text_mask_input_layout = "NCHW";
+  inline constexpr std::uint32_t text_mask_input_n = 1u;
+  inline constexpr std::uint32_t text_mask_input_c = 3u;
+  inline constexpr std::uint32_t text_mask_input_height = 160u;
+  inline constexpr std::uint32_t text_mask_input_width = 960u;
+  inline constexpr std::array<std::string_view, 3> text_mask_input_channels {{"R", "G", "B"}};
+  inline constexpr std::string_view text_mask_output_name = "maps";
+  inline constexpr std::string_view text_mask_output_dtype = "float32";
+  inline constexpr std::string_view text_mask_output_layout = "NCHW";
+  inline constexpr std::uint32_t text_mask_output_n = 1u;
+  inline constexpr std::uint32_t text_mask_output_c = 11u;
+  inline constexpr std::uint32_t text_mask_output_height = 160u;
+  inline constexpr std::uint32_t text_mask_output_width = 960u;
+  inline constexpr std::uint32_t text_mask_crop_aspect_width = 6u;
+  inline constexpr std::uint32_t text_mask_crop_aspect_height = 1u;
   inline constexpr std::uint32_t subtitle_plane_state_schema = 4u;
   inline constexpr std::uint32_t subtitle_plane_state_word_count = 40u;
   inline constexpr std::uint32_t subtitle_plane_header_word_count = 24u;
-  inline constexpr std::uint32_t subtitle_plane_cover_capacity = 8u;
   inline constexpr std::uint32_t subtitle_plane_flags_word = 2u;
   inline constexpr std::uint32_t subtitle_plane_current_valid_flag = 1u;
   inline constexpr std::uint32_t subtitle_plane_current_slot_mask_word = 3u;
@@ -214,23 +82,16 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t subtitle_plane_observation_timestamp_offset = 8u;
   inline constexpr std::uint32_t subtitle_plane_source_extent_offset = 10u;
   inline constexpr std::uint32_t subtitle_plane_field_extent_offset = 12u;
-  inline constexpr std::uint32_t subtitle_plane_roi_offset = 14u;
   inline constexpr std::uint32_t subtitle_plane_content_offset = 16u;
   inline constexpr std::uint32_t subtitle_plane_identity_reserved_word = 20u;
   // Legacy reset-mask name: current-core probability cues block neighbor fallback only.
   inline constexpr std::uint32_t subtitle_plane_history_reset_mask_word = 21u;
   inline constexpr std::uint32_t subtitle_plane_warmup_word = 22u;
-  inline constexpr std::uint32_t subtitle_plane_warmup_observations = 4u;
-  inline constexpr std::uint32_t subtitle_plane_warmup_cue_bit = 8u;
-  inline constexpr std::uint32_t subtitle_plane_warmup_remaining_mask = subtitle_plane_warmup_cue_bit - 1u;
   inline constexpr std::uint32_t subtitle_plane_reserved_offset = 23u;
   inline constexpr std::uint32_t subtitle_plane_reserved_word_count = 1u;
   inline constexpr std::uint32_t subtitle_plane_adaptive_offset = 24u;
   inline constexpr std::uint32_t subtitle_plane_adaptive_word_count = 16u;
   inline constexpr std::uint32_t subtitle_plane_adaptive_known_flags = 28u;
-  inline constexpr std::uint32_t subtitle_plane_adaptive_retired_approach_flag = 1u;
-  inline constexpr std::uint32_t subtitle_plane_adaptive_retired_retreat_flag = 2u;
-  inline constexpr std::uint32_t subtitle_plane_retreat_time_constant_ms = 100u;
   inline constexpr std::uint32_t subtitle_plane_adaptive_presented_flag = 16u;
   inline constexpr std::uint32_t subtitle_plane_smoothing_time_constant_ms = 100u;
   inline constexpr std::uint32_t subtitle_plane_slew_source_pixels_per_second = 30u;
@@ -246,34 +107,14 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t subtitle_condition_param_target_word = 5u;
   static_assert(subtitle_plane_state_schema == 4u && subtitle_plane_state_tag == 0x34504955u);
   static_assert(subtitle_plane_state_word_count == 40u && subtitle_plane_header_word_count == 24u);
-  static_assert(subtitle_plane_cover_capacity == subtitle_ocr_final_box_capacity);
-  static_assert(subtitle_plane_warmup_word == 22u && subtitle_plane_warmup_observations == 4u && subtitle_plane_warmup_cue_bit == 8u && subtitle_plane_warmup_remaining_mask == 7u);
-  static_assert(subtitle_plane_warmup_observations == subtitle_contour_history_confirmation_observations);
   static_assert(subtitle_plane_reserved_offset + subtitle_plane_reserved_word_count == subtitle_plane_adaptive_offset);
   static_assert(subtitle_plane_adaptive_offset == subtitle_plane_header_word_count);
   static_assert(subtitle_plane_state_word_count == subtitle_plane_adaptive_offset + subtitle_plane_adaptive_word_count);
   static_assert(subtitle_condition_param_schema == 4u && subtitle_condition_param_word_count == 6u);
   static_assert(subtitle_condition_param_target_word + 1u == subtitle_condition_param_word_count);
-  static_assert(subtitle_contour_history_reserved_offset == 24u && subtitle_contour_history_reserved_word_count == 8u);
-  static_assert(subtitle_ocr_input_n == 1u && subtitle_ocr_input_c == 3u);
-  static_assert(subtitle_ocr_output_n == 1u && subtitle_ocr_output_c == 1u);
-  static_assert(subtitle_ocr_active_probability_threshold > 0.0f &&
-                subtitle_ocr_active_probability_threshold < 1.0f);
-  static_assert(subtitle_ocr_min_mean_score >
-                subtitle_ocr_active_probability_threshold);
-  static_assert(subtitle_ocr_min_mean_score <= 1.0f);
-  static_assert(subtitle_ocr_text_join_gap_cells > 0u);
-  static_assert(subtitle_ocr_text_join_gap_cells <
-                subtitle_ocr_ribbon_join_gap_cells);
-  static_assert(subtitle_ocr_ribbon_join_gap_cells >=
-                subtitle_ocr_ribbon_structural_gap_min_cells);
-  static_assert(subtitle_ocr_ribbon_bottom_tolerance_pixels <=
-                subtitle_ocr_safe_row_bottom);
-  static_assert(subtitle_ocr_final_box_offset == subtitle_ocr_raw_box_offset +
-                subtitle_ocr_raw_box_capacity * subtitle_ocr_box_word_count);
-  static_assert(subtitle_ocr_classifier_history_offset == subtitle_ocr_final_box_offset +
-                subtitle_ocr_final_box_capacity * subtitle_ocr_box_word_count);
-  static_assert(subtitle_ocr_record_word_count == subtitle_ocr_classifier_history_offset + subtitle_ocr_classifier_history_word_count);
+  static_assert(text_identity_reserved_offset == 24u && text_identity_reserved_word_count == 8u);
+  static_assert(text_mask_input_n == 1u && text_mask_input_c == 3u);
+  static_assert(text_mask_output_n == 1u && text_mask_output_c == 11u);
   static_assert(subtitle_condition_param_word_count == 6u);
   inline constexpr std::uint32_t shader_source_closure_schema =
     host_sbs_shader_cache::source_closure_schema;
@@ -409,7 +250,7 @@ namespace models::depth_coordinate_v2 {
     {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 980u},
   }};
 
-  inline constexpr std::array<std::array<std::uint32_t, 2>, 24> subtitle_ocr_live_field_shapes {{
+  inline constexpr std::array<std::array<std::uint32_t, 2>, 24> text_mask_live_field_shapes {{
     {{1540u, 868u}},
     {{2044u, 868u}},
     {{2072u, 868u}},
@@ -436,7 +277,7 @@ namespace models::depth_coordinate_v2 {
     {{868u, 1960u}},
   }};
 
-  constexpr std::uint32_t subtitle_ocr_field_cell_scale(
+  constexpr std::uint32_t text_mask_field_cell_scale(
     const std::uint32_t width,
     const std::uint32_t height
   ) {
@@ -445,7 +286,7 @@ namespace models::depth_coordinate_v2 {
         return 1u;
       }
     }
-    for (const auto &shape : subtitle_ocr_live_field_shapes) {
+    for (const auto &shape : text_mask_live_field_shapes) {
       if (shape[0] == width && shape[1] == height) {
         return 2u;
       }
@@ -453,90 +294,19 @@ namespace models::depth_coordinate_v2 {
     return 0u;
   }
 
-  constexpr bool subtitle_ocr_field_is_calibrated(
+  constexpr bool text_mask_field_is_calibrated(
     const std::uint32_t width,
     const std::uint32_t height
   ) {
-    return subtitle_ocr_field_cell_scale(width, height) != 0u;
+    return text_mask_field_cell_scale(width, height) != 0u;
   }
 
-  struct subtitle_ocr_roi_t {
-    std::uint32_t top;
-    std::uint32_t bottom;
-
-    constexpr explicit operator bool() const { return bottom > top; }
-  };
-
-  struct subtitle_ocr_projected_row_t {
-    std::uint32_t value;
-    bool valid;
-
-    constexpr explicit operator bool() const { return valid; }
-  };
-
-  constexpr std::uint64_t subtitle_ocr_ceil_div(
+  constexpr std::uint64_t text_mask_ceil_div(
     const std::uint64_t numerator,
     const std::uint64_t denominator
   ) {
     return denominator == 0u ? 0u :
       numerator / denominator + (numerator % denominator != 0u);
-  }
-
-  constexpr subtitle_ocr_projected_row_t subtitle_ocr_project_row_ceil(
-    const std::uint32_t source_width,
-    const std::uint32_t source_height,
-    const std::uint32_t field_width,
-    const std::uint32_t field_height,
-    const std::uint32_t detector_y
-  ) {
-    if (source_width == 0u || source_height == 0u ||
-        detector_y > subtitle_ocr_output_height ||
-        !subtitle_ocr_field_is_calibrated(field_width, field_height)) {
-      return {0u, false};
-    }
-    const auto requested_crop_height = subtitle_ocr_ceil_div(
-      static_cast<std::uint64_t>(source_width) * subtitle_ocr_crop_aspect_height,
-      subtitle_ocr_crop_aspect_width);
-    const auto crop_height = requested_crop_height < source_height ?
-      requested_crop_height : static_cast<std::uint64_t>(source_height);
-    const auto crop_top = static_cast<std::uint64_t>(source_height) - crop_height;
-    const auto denominator = static_cast<std::uint64_t>(source_height) *
-      subtitle_ocr_output_height;
-    const auto source_y_numerator = crop_top * subtitle_ocr_output_height +
-      static_cast<std::uint64_t>(detector_y) * crop_height;
-    const auto projected = subtitle_ocr_ceil_div(
-      source_y_numerator * field_height, denominator);
-    return {
-      static_cast<std::uint32_t>(projected < field_height ? projected : field_height),
-      true
-    };
-  }
-
-  constexpr subtitle_ocr_projected_row_t subtitle_ocr_ribbon_min_bottom(
-    const std::uint32_t source_width,
-    const std::uint32_t source_height,
-    const std::uint32_t field_width,
-    const std::uint32_t field_height
-  ) {
-    return subtitle_ocr_project_row_ceil(
-      source_width, source_height, field_width, field_height,
-      subtitle_ocr_safe_row_bottom - subtitle_ocr_ribbon_bottom_tolerance_pixels
-    );
-  }
-
-  constexpr subtitle_ocr_roi_t subtitle_ocr_dynamic_roi(
-    const std::uint32_t source_width,
-    const std::uint32_t source_height,
-    const std::uint32_t field_width,
-    const std::uint32_t field_height
-  ) {
-    const auto top = subtitle_ocr_project_row_ceil(
-      source_width, source_height, field_width, field_height, subtitle_ocr_safe_row_top);
-    const auto bottom = subtitle_ocr_project_row_ceil(
-      source_width, source_height, field_width, field_height,
-      subtitle_ocr_safe_row_bottom);
-    return top && bottom && top.value < bottom.value ?
-      subtitle_ocr_roi_t {top.value, bottom.value} : subtitle_ocr_roi_t {0u, 0u};
   }
 
   constexpr bool model_calibration_supports_shape(

@@ -246,10 +246,6 @@ namespace platf::dxgi {
     attribution.subtitle_context_suppression_eligible =
       attribution.observed_authority.interactive_move_size && subtitle_context_.eligible();
     attribution.test_instance = test_context ? test_context->instance : 0u;
-    attribution.subtitle_line_policy =
-      models::host_subtitle_context::requires_centered_lines(subtitle_context_.kind()) ?
-        models::subtitle_line_policy_e::video_caption :
-        models::subtitle_line_policy_e::application_text;
     attribution.subtitle_context_eligible = test_context ?
       subtitle_context_.eligible() && source_desc.Width == test_context->width && source_desc.Height == test_context->height :
       subtitle_context_.eligible() && attribution.window_region &&

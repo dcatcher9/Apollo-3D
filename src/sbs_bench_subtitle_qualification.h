@@ -1,8 +1,8 @@
-/** @file File-fed qualification of the actual completed Direct Glyph subtitle draw. */
+/** @file File-fed qualification of the actual completed text mask subtitle draw. */
 #pragma once
 
+#include "generated/depth_coordinate_v2_contract.h"
 #include "host_sbs_resolution.h"
-#include "host_sbs_selected_matte_receipt.h"
 #include "host_sbs_shared_ui_warp_runtime.h"
 #include "platform/windows/host_sbs_pipeline.h"
 #include "platform/windows/host_sbs_v2_renderer.h"
@@ -65,14 +65,12 @@ namespace sbs_bench::subtitle_qualification {
   }
 
   struct evidence_t {
-    models::selected_matte_receipt_v1::words_t selected {};
-    models::selected_matte_receipt_v1::contour_identity_t contour {};
+    std::array<std::uint32_t, models::depth_coordinate_v2::text_identity_word_count> identity {};
     std::array<std::uint32_t, 6u> condition {};
     models::depth_coordinate_v2::state_words_t state {};
     std::array<std::uint32_t, 8u> subtitle_constants {};
     std::array<UINT, 4u> shared_warp_shape {};
     std::vector<std::uint32_t> shared_warp_rows;
-    std::uint32_t shared_warp_selected_receipt_header = 0u;
     std::uint64_t shared_warp_serial = 0u;
     bool bindings_observed = false;
     // A retained view of mutable output. Copy before the next draw changes it.
@@ -80,20 +78,19 @@ namespace sbs_bench::subtitle_qualification {
   };
 
   /**
-   * The shared pass's Direct Glyph pin for one completed full-source offline observation.
+   * The shared pass's text mask pin for one completed full-source offline observation.
    * Without that tuple the draw is the ordinary Base draw, with subtitles disabled in b3.
    * Returns whether the pin is selected; `error` names why it is not.
    */
   inline bool select_completed_pin(ID3D11Device *device, ID3D11DeviceContext *context, host_pass::pass_t &pass,
                                    platf::dxgi::host_sbs_v2_draw_command_t &draw, const models::depth_observation_views_t &result,
                                    models::host_sbs_subtitle_render_constants_t &constants, host_pass::subtitle_pin_t &pin, std::string &error) {
-    auto *matte = result.subtitle_selected_matte.Get();
-    auto *receipt = result.subtitle_selected_matte_receipt.Get();
-    const bool complete = device && context && draw.subtitle_constants && matte && receipt && result.completed_frame_valid &&
+    auto *matte = result.text_matte.Get();
+    const bool complete = device && context && draw.subtitle_constants && matte && result.completed_frame_valid &&
                           models::parallax_v2_result_is_authenticated(result) && !result.input_region.is_video_region() &&
                           !result.subtitle_work_suppressed;
     // Qualification reads rows and rendered pixels; follow conversion has no inactive consumer.
-    if (!pass.select_subtitle_pin(device, context, draw, matte, complete ? receipt : nullptr, constants, false, pin, error)) {
+    if (!pass.select_subtitle_pin(device, context, draw, complete ? matte : nullptr, constants, false, pin, error)) {
       error = "shared subtitle constants cannot be rewritten";
       return false;
     }
@@ -161,12 +158,10 @@ namespace sbs_bench::subtitle_qualification {
       context->CopyResource(staging.Get(), texture.Get());
       D3D11_MAPPED_SUBRESOURCE mapped {};
       if (FAILED(context->Map(staging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) return false;
+      // The texel after the last row is the header that says the pin is selected; it is no row.
       evidence.shared_warp_rows.resize(views.shape[3u]);
-      for (UINT row = 0u; row <= views.shape[3u]; ++row) {
-        std::uint32_t value;
-        std::memcpy(&value, static_cast<const std::byte *>(mapped.pData) + row * mapped.RowPitch, sizeof(value));
-        if (row == views.shape[3u]) evidence.shared_warp_selected_receipt_header = value;
-        else evidence.shared_warp_rows[row] = value;
+      for (UINT row = 0u; row < views.shape[3u]; ++row) {
+        std::memcpy(&evidence.shared_warp_rows[row], static_cast<const std::byte *>(mapped.pData) + row * mapped.RowPitch, sizeof(std::uint32_t));
       }
       context->Unmap(staging.Get(), 0u);
       evidence.shared_warp_shape = views.shape;
@@ -221,13 +216,11 @@ namespace sbs_bench::subtitle_qualification {
       if (!select_completed_pin(device, context, pass, draw, result, constants, pin, error)) {
         return false;
       }
-      auto *receipt = result.subtitle_selected_matte_receipt.Get();
       const auto &views = pin.views;
       observer_t observer;
       if (evidence) {
         observer.pixel = draw.pixel_shader;
         std::copy(draw.shader_resources.begin(), draw.shader_resources.end(), observer.resources.begin());
-        observer.resources[7u] = receipt;
         observer.resources[12u] = views.weights.Get();
         observer.resources[13u] = views.field.Get();
         observer.resources[14u] = views.rows.Get();
@@ -245,7 +238,7 @@ namespace sbs_bench::subtitle_qualification {
       }
       if (!evidence) return true;
       evidence->bindings_observed = observer.matched;
-      if (!read_words(context, receipt, evidence->selected) || !read_words(context, result.subtitle_contour_identity.Get(), evidence->contour) || !read_words(context, result.subtitle_condition_params.Get(), evidence->condition) || !read_words(context, result.shadow_state.Get(), evidence->state) || !read_words(context, draw.subtitle_constants, evidence->subtitle_constants) || !read_rows(context, views, *evidence)) {
+      if (!read_words(context, result.text_identity.Get(), evidence->identity) || !read_words(context, result.subtitle_condition_params.Get(), evidence->condition) || !read_words(context, result.shadow_state.Get(), evidence->state) || !read_words(context, draw.subtitle_constants, evidence->subtitle_constants) || !read_rows(context, views, *evidence)) {
         error = "subtitle qualification cannot read its exact post-draw evidence";
         return false;
       }

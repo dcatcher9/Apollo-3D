@@ -127,7 +127,7 @@ namespace {
     completed.depth = receipt::depth_disposition_e::infer;
     completed.depth_owner_frame_id = completed.expected.frame_id;
     completed.depth_owner_timestamp_us = completed.expected.observation_timestamp_us;
-    completed.subtitle = receipt::subtitle_disposition_e::optional_ocr;
+    completed.subtitle = receipt::subtitle_disposition_e::optional_text_mask;
     completed.subtitle_frame_id = completed.expected.frame_id;
     const publication_adapter_t adapter {completed.expected};
     const auto request = adapter.admit(&completed);

@@ -135,13 +135,13 @@ namespace models {
      * instrumentation may be ignored only before the first asynchronous inference submission.
      * After any private bootstrap or joined-root launch, CUDA is allowed to surface an earlier
      * asynchronous failure through a later map, pointer, event, or query call, so the depth context
-     * is quarantined; OCR is quarantined once it has ever been submitted or armed in that stream
+     * is quarantined; text mask is quarantined once it has ever been submitted or armed in that stream
      * lifetime.
      */
     struct joined_cuda_failure_policy_t {
       bool terminal = false;
       bool quarantine_depth = false;
-      bool quarantine_ocr = false;
+      bool quarantine_text_mask = false;
 
       bool operator==(const joined_cuda_failure_policy_t &) const = default;
     };
@@ -149,12 +149,12 @@ namespace models {
     [[nodiscard]] constexpr joined_cuda_failure_policy_t joined_cuda_failure_policy(
       const bool required_operation,
       const bool async_work_ever_submitted,
-      const bool ocr_ever_submitted_or_armed
+      const bool text_mask_ever_submitted_or_armed
     ) noexcept {
       return {
         .terminal = required_operation || async_work_ever_submitted,
         .quarantine_depth = async_work_ever_submitted,
-        .quarantine_ocr = async_work_ever_submitted && ocr_ever_submitted_or_armed,
+        .quarantine_text_mask = async_work_ever_submitted && text_mask_ever_submitted_or_armed,
       };
     }
 
@@ -200,11 +200,11 @@ namespace models {
     }
 
     /** A poisoned conditional-bridge failure inherits every prior optional-stream participant. */
-    [[nodiscard]] constexpr bool bridge_failure_quarantines_ocr(
+    [[nodiscard]] constexpr bool bridge_failure_quarantines_text_mask(
       const bool poison_execution_context,
-      const bool ocr_ever_submitted_or_armed
+      const bool text_mask_ever_submitted_or_armed
     ) noexcept {
-      return poison_execution_context && ocr_ever_submitted_or_armed;
+      return poison_execution_context && text_mask_ever_submitted_or_armed;
     }
 
     /** Once a CUDA teardown chain fails, later successes cannot make further releases safe. */
@@ -382,7 +382,7 @@ namespace models {
      *
      * The fused engine's profiles are shape identities, not concurrency duplicates, so one
      * physical context owns the engine for the process lifetime. A quarantined fused context
-     * therefore requires process restart. OCR retains the established standard pool bound.
+     * therefore requires process restart. The text mask network retains the established standard pool bound.
      */
     inline constexpr std::size_t standard_tensorrt_context_limit = 4u;
     inline constexpr std::size_t fused_tensorrt_context_limit = 1u;
@@ -582,36 +582,19 @@ namespace models {
     const config::depth_model_info &model,
     const std::string &adapter_name
   );
-  /** Build and warm the optional authenticated PP-OCRv6 tiny detector. Failure is fail-flat. */
-  bool prepare_ocr_tensorrt_model(
+  /** Build and warm the optional authenticated text mask network. Failure is fail-flat. */
+  bool prepare_text_mask_tensorrt_model(
     const std::filesystem::path &assets_dir,
     const std::string &adapter_name
   );
   engine_build_status tensorrt_model_prepare_status(const config::depth_model_info &model);
 
-  /**
-   * @brief Result of one estimate call: private normalized depth, tagged depth-health state, and the
-   *        authenticated Host SBS parallax field/state.
-   */
-  [[nodiscard]] constexpr bool ocr_signature_refresh_satisfied(
-    const bool refresh_required,
-    const bool ocr_available,
-    const bool force_infer_enqueued,
-    const depth_optional_work_mode_e accepted_work,
-    const bool ocr_child_enqueued
-  ) noexcept {
-    return !refresh_required || !ocr_available ||
-           (force_infer_enqueued &&
-            accepted_work == depth_optional_work_mode_e::ordinary &&
-            ocr_child_enqueued);
-  }
-
-  /** Whether a joined DAV2 wrapper may embed, retain, or must drop its OCR sibling.
+  /** Whether a joined DAV2 wrapper may embed, retain, or must drop its text mask sibling.
    *
-   * `retain_if_present` is used while OCR is deliberately unarmed and its interop resources are
+   * `retain_if_present` is used while text mask is deliberately unarmed and its interop resources are
    * unmapped. An already-instantiated superset remains valid because the authenticated setter
    * leaves that child dormant, but a replacement wrapper must be built depth-only until a mapped
-   * ordinary transaction can validate and capture the OCR signature again.
+   * ordinary transaction can validate and capture the text mask signature again.
    */
   enum class conditional_optional_child_policy_e : std::uint8_t {
     disabled,
@@ -669,10 +652,10 @@ namespace models {
   inline constexpr std::uint32_t near_identical_request_magic = 0x54535152u;  // RQST
   inline constexpr std::uint32_t near_identical_optional_receipt_magic = 0x52434F4Fu;
   inline constexpr std::uint32_t near_identical_work_flags_cookie = 0x6F435257u;
-  inline constexpr std::uint32_t near_identical_work_optional_ocr = 1u << 0u;
+  inline constexpr std::uint32_t near_identical_work_optional_text_mask = 1u << 0u;
   inline constexpr std::uint32_t near_identical_work_subtitle_observation = 1u << 1u;
   inline constexpr std::uint32_t near_identical_work_optional_infer =
-    near_identical_work_optional_ocr;
+    near_identical_work_optional_text_mask;
   inline constexpr std::size_t near_identical_gpu_decision_word_count = 64u;
   inline constexpr std::size_t near_identical_gpu_decision_byte_count =
     near_identical_gpu_decision_word_count * sizeof(std::uint32_t);
@@ -727,14 +710,15 @@ namespace models {
     reuse_grid16_y,
     reuse_grid16_z,
     reuse_grid16_padding,
-    optional_preprocess_x,
-    optional_preprocess_y,
-    optional_preprocess_z,
-    optional_preprocess_padding,
-    optional_cells_x,
-    optional_cells_y,
-    optional_cells_z,
-    optional_cells_padding,
+    // Bytes 176..207: reserved, zero in every published record.
+    reserved_176_0,
+    reserved_176_1,
+    reserved_176_2,
+    reserved_176_3,
+    reserved_192_0,
+    reserved_192_1,
+    reserved_192_2,
+    reserved_192_3,
     optional_one_x,
     optional_one_y,
     optional_one_z,
@@ -795,19 +779,12 @@ namespace models {
     near_identical_gpu_decision_byte_offset(
       near_identical_gpu_decision_word_e::reuse_grid16_x
     );
-  inline constexpr std::uint32_t near_identical_gpu_optional_preprocess_byte_offset =
+  // Nothing is dispatched from the eight reserved words; the finalizer publishes them as zero.
+  inline constexpr std::uint32_t near_identical_gpu_reserved_byte_offset =
     near_identical_gpu_decision_byte_offset(
-      near_identical_gpu_decision_word_e::optional_preprocess_x
+      near_identical_gpu_decision_word_e::reserved_176_0
     );
-  // D3D consumes this slot before CUDA mapping. The authenticated post-CUDA args writer reuses it
-  // for the complete out-of-place subtitle-conditioner grid.
-  inline constexpr std::uint32_t
-    near_identical_gpu_subtitle_condition_grid16_byte_offset =
-      near_identical_gpu_optional_preprocess_byte_offset;
-  inline constexpr std::uint32_t near_identical_gpu_optional_cells_byte_offset =
-    near_identical_gpu_decision_byte_offset(
-      near_identical_gpu_decision_word_e::optional_cells_x
-    );
+  inline constexpr std::uint32_t near_identical_gpu_reserved_word_count = 8u;
   inline constexpr std::uint32_t near_identical_gpu_optional_one_byte_offset =
     near_identical_gpu_decision_byte_offset(
       near_identical_gpu_decision_word_e::optional_one_x
@@ -839,8 +816,12 @@ namespace models {
   static_assert(near_identical_gpu_infer_columns_byte_offset == 128u);
   static_assert(near_identical_gpu_infer_rows_byte_offset == 144u);
   static_assert(near_identical_gpu_reuse_grid16_byte_offset == 160u);
-  static_assert(near_identical_gpu_optional_preprocess_byte_offset == 176u);
-  static_assert(near_identical_gpu_optional_cells_byte_offset == 192u);
+  static_assert(near_identical_gpu_reserved_byte_offset == 176u);
+  static_assert(
+    near_identical_gpu_reserved_byte_offset +
+      near_identical_gpu_reserved_word_count * sizeof(std::uint32_t) ==
+    near_identical_gpu_optional_one_byte_offset
+  );
   static_assert(near_identical_gpu_optional_one_byte_offset == 208u);
   static_assert(near_identical_gpu_infer_without_optional_one_byte_offset == 224u);
   static_assert(near_identical_gpu_observation_one_byte_offset == 240u);
@@ -914,12 +895,11 @@ namespace models {
     // vertical_conditioned is the fixed upper/lower vertical share consumed by the pure row
     // majorant. The candidate and both vertical fields are exposed together from full-grid
     // diagnostics. base_final_parallax is the independently observable post-limiter field for
-    // explicit diagnostics and padded ROI. When requested, subtitle conditioning writes a
-    // separate complete texture, so Base remains immutable. The renderer uses Base plus the
-    // joined native glyph matte and an analytic UI-plane sample. Adaptive reuse holds
-    // the complete DAV2/OCR/SLR/final tuple; a shared refresh updates the analysis bundle together.
-    // In ROI mode
-    // both are crop-local producer q; Base and the glyph tuple become renderer authority through
+    // explicit diagnostics and padded ROI. No pass writes text into a scene field, so Base is
+    // immutable. The renderer uses Base plus the text mask's matte and one plane for the
+    // protected pixels. Adaptive reuse holds the complete depth, mask and plane tuple; a shared
+    // refresh updates the analysis bundle together. In ROI mode
+    // both are crop-local producer q; Base and the mask tuple become renderer authority through
     // input_region's authenticated scale/collar embedding. coordinate is an optional
     // Dump-3D-only snapshot, never a live resource or authentication prerequisite. The legacy
     // `shadow_*` prefix remains for dump compatibility.
@@ -928,41 +908,26 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_vertical_majorant;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_vertical_conditioned;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_base_final_parallax;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_conditioned_final_parallax;
     /// An authenticated live result may omit all three Base intermediate fields.
     bool base_diagnostics_omitted = false;
-    /// True only when the completed tuple carries current field-pin, distance and Gaussian evidence.
-    bool subtitle_conditioning_diagnostics_current = false;
 
-    /// Use the separate diagnostic field when published, and the immutable Base field otherwise.
+    /// The scene's parallax field. Text is held at its plane by the draw, never in this field.
     [[nodiscard]] ID3D11ShaderResourceView *final_parallax() const noexcept {
-      return shadow_conditioned_final_parallax ? shadow_conditioned_final_parallax.Get() :
-                                                 shadow_base_final_parallax.Get();
+      return shadow_base_final_parallax.Get();
     }
 
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_state;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_frame_stats;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ocr_box_record;  ///< Exact-frame OCR8 only when subtitle_evidence_is_exact_frame() succeeds.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_locator_state;  ///< Current UIP2 header/controller, valid only with its exact OCR8/source completion.
-    // Views of the same joined contour observation. The dense native matte, completed source,
-    // condition params and identity form one optional render tuple; reuse holds all views.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_contour_support;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_glyph_matte;
-    // PRIVATE opt-in backing; same source/SCT/publication lease, never an EMPTY certificate.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_selected_matte, subtitle_selected_matte_receipt;
-    // Retained draws hold this lease while sampling a completed Direct Glyph publication.
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_plane_state;  ///< The text plane's state of this observation.
+    // The text protection of the same observation: the matte of the band (1 where a pixel is
+    // text), the band it was made from, the plane the draw holds the text at, and the
+    // observation's identity. Reuse holds all of them.
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte;
+    // Retained draws hold this lease while sampling a completed publication.
     std::shared_ptr<const subtitle_publication::views_t> subtitle_draw_publication;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_condition_params;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_contour_field_pin;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_contour_distance;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_contour_identity;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_contour_history;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_contour_source;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_ocr_probability;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_gaussian_weight;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_gaussian_blend;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_gaussian_vertical_conditioned;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_gaussian_control;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_identity;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_band;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> gpu_trace_ring;  ///< Optional diagnostic-only rolling completion trace; never rendering authority.
     std::shared_ptr<const parallax_v2_shader_provenance_t>
       parallax_v2_shader_provenance;  ///< Exact producer shader closure when V2 is active.
@@ -1001,7 +966,7 @@ namespace models {
   struct depth_submission_t {
     bool inference_enqueued = false;  ///< This call submitted a force-infer wrapper transaction.
     bool gpu_undecided_transaction_enqueued = false;  ///< This call submitted a GPU-conditional transaction; its branch remains device-owned.
-    bool subtitle_ocr_inference_enqueued = false;  ///< This call requested OCR participation in the shared inference decision.
+    bool text_mask_inference_enqueued = false;  ///< This call requested text mask participation in the shared inference decision.
   };
 
   struct depth_completion_events_t {
@@ -1028,8 +993,7 @@ namespace models {
   ) noexcept {
     return result.completed_frame_valid && !result.gpu_undecided_completion &&
            !result.subtitle_work_suppressed &&
-           result.ocr_box_record.Get() != nullptr &&
-           result.subtitle_locator_state.Get() != nullptr;
+           result.subtitle_plane_state.Get() != nullptr;
   }
 
   /** Synchronous owner-thread source guard. Its callback and state are never retained. */
@@ -1043,8 +1007,8 @@ namespace models {
     bool ready = false;  ///< The completion was consumed or failed. Denied source access leaves it pending.
     bool wait_attempted = false;  ///< At least one repeat was attempted after the initial query.
     bool timed_out = false;  ///< The exact pending unit remained busy at the deadline/query fuse.
-    std::uint32_t query_count = 0;  ///< Joined DAV2/OCR readiness queries issued by this call.
-    std::chrono::steady_clock::duration wait_duration {};  ///< Query time; with a Direct Glyph score waited for, the time to its retirement or the deadline.
+    std::uint32_t query_count = 0;  ///< Readiness queries of the joined depth and mask root issued by this call.
+    std::chrono::steady_clock::duration wait_duration {};  ///< Time spent in those queries.
 #ifdef SUNSHINE_TESTS
     bool notification_armed = false;
     bool notification_waited = false;
@@ -1100,10 +1064,10 @@ namespace models {
    * the fixed-pop gain relation. Dump-only canonical coordinate evidence is deliberately excluded.
    * It does not map GPU state; the live shader authenticates the per-frame contract tag before
    * sampling geometry. Subtitle-suppressed completions still authenticate their live geometry,
-   * but their OCR/SLR views are not exact-frame evidence. A device-conditional completion also
-   * cannot expose exact-current CPU OCR lineage before its shared infer/reuse outcome is known.
+   * but their text mask and plane views are not exact-frame evidence. A device-conditional completion also
+   * cannot expose exact-current CPU text mask lineage before its shared infer/reuse outcome is known.
    * Reuse holds the complete prior analysis bundle; the completed receipt and GPU trace identify
-   * the outcome, and subtitle_evidence_is_exact_frame() tells exact-frame OCR/SLR evidence apart.
+   * the outcome, and subtitle_evidence_is_exact_frame() tells exact-frame text mask and plane evidence apart.
    */
   bool parallax_v2_result_is_authenticated(const depth_observation_views_t &result);
 
@@ -1155,7 +1119,7 @@ namespace models {
    *
    * This is presentation continuity only. `presentation_route_matches` is supplied by the live
    * route/domain owner and must never be inferred from the opaque depth decision. The retained
-   * packed image carries no reusable depth, OCR, damage, or adaptive-submission authority.
+   * packed image carries no reusable depth, text mask, damage, or adaptive-submission authority.
    */
   constexpr bool host_sbs_should_repeat_packed_presentation(
     const host_sbs_renderer_e renderer,
@@ -1177,7 +1141,7 @@ namespace models {
   /** A completed authenticated V2 draw may seed only the packed presentation cache.
    *
    * The result has already been rendered into a self-contained SBS image. Its private infer/reuse
-   * branch is therefore irrelevant to redelivering those exact pixels. Geometry/OCR/adaptive
+   * branch is therefore irrelevant to redelivering those exact pixels. Geometry/text mask/adaptive
    * lineage remains governed separately by host_sbs_latest_v2_completion_retention_allowed().
    */
   constexpr bool host_sbs_packed_output_can_enter_presentation_cache(
@@ -1230,23 +1194,21 @@ namespace models {
     bool failed = false;
   };
 
-  /** Direct Glyph subtitle publication, configured once before the first input: adaptive OCR
-   *  work with the native palette decoder. capture_plan keeps the evaluation evidence. */
-  struct subtitle_direct_glyph_configuration_t {
+  /** The text protection's setup, configured once before the first input. */
+  struct text_protection_configuration_t {
     std::string shader_root;
-    bool capture_plan = false;
   };
-  /** Evaluation aliases of the completed Direct Glyph observation; never drawing authority. */
-  struct subtitle_direct_glyph_diagnostic_views_t {
+  /** Evaluation aliases of the completed text protection; never drawing authority. `alpha8` is
+   *  the mask's opacity (0 to 255) and `work` the step record: word 0 is 1 when the mask
+   *  network ran for the observation. */
+  struct text_protection_diagnostic_views_t {
     std::uint64_t model_frame = 0u, model_observation_us = 0u;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> selected_matte, selected_receipt;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ocr_record, alpha8;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> work, native_lines;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte, alpha8;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> work;
   };
   class video_depth_estimator {
   public:
     enum class normalized_depth_diagnostics_e { disabled, enabled };
-    enum class subtitle_legacy_matte_e { always, on_demand };
     /**
      * @brief Construct a new video depth estimator
      *
@@ -1260,8 +1222,6 @@ namespace models {
      *            resolves it to the authenticated fused pixel_values -> refined_depth runtime.
      * @param normalized_depth_diagnostics Retain the normalized-depth and EMA mask history used by
      *            the evaluator. Live V2 rendering uses the independently produced parallax fields.
-     * @param legacy_matte Produce the original dense matte on every subtitle observation or only
-     *            when requested by diagnostics or the legacy research selector.
      */
     video_depth_estimator(
       Microsoft::WRL::ComPtr<ID3D11Device> device,
@@ -1269,38 +1229,20 @@ namespace models {
       const std::filesystem::path &assets_dir,
       const config::video_t::sbs_t &cfg,
       const config::depth_model_info &model,
-      normalized_depth_diagnostics_e normalized_depth_diagnostics = normalized_depth_diagnostics_e::enabled,
-      subtitle_legacy_matte_e legacy_matte = subtitle_legacy_matte_e::always
+      normalized_depth_diagnostics_e normalized_depth_diagnostics = normalized_depth_diagnostics_e::enabled
     );
 
     ~video_depth_estimator();
     // Called on the owning render thread before the first submission. Null outside diagnostics.
     void set_telemetry_performance(std::shared_ptr<host_sbs_telemetry::collector> performance);
 
-    /** The field pin, native distance, Gaussian proposal and compatibility limiters reach only
-     * Dump 3D and harness artifacts; rendering binds Base. The default (true) runs them on every
-     * subtitle observation. Live streaming passes false so only a dump-forced observation runs
-     * them. Other observations expose the immutable Base view as their effective Final.
-     */
-    void set_subtitle_conditioning_diagnostics_always(bool always) noexcept;
-
-    /** Whether a subtitle line that has not changed since the previous observation is carried
-     * over without a score. The default (false) scores every line of every observation, as
-     * Host 3D does; the converter turns it on while a Game 3D text game is in front. It applies
-     * from the next observation whose mask is dispatched.
-     */
-    void set_subtitle_line_reuse(bool reuse) noexcept;
-#ifdef SUNSHINE_TESTS
-    [[nodiscard]] bool subtitle_conditioning_diagnostics_allocated_for_tests() const noexcept;
-#endif
-
-    bool configure_subtitle_direct_glyph(const subtitle_direct_glyph_configuration_t &, std::string &error);
-    [[nodiscard]] std::filesystem::path direct_glyph_engine_path_for_evaluation() const;
-    std::optional<subtitle_direct_glyph_diagnostic_views_t> subtitle_direct_glyph_diagnostic_views_for_evaluation(std::uint64_t frame, std::uint64_t observation) const noexcept;
+    bool configure_text_protection(const text_protection_configuration_t &, std::string &error);
+    [[nodiscard]] std::filesystem::path text_mask_weights_path_for_evaluation() const;
+    std::optional<text_protection_diagnostic_views_t> text_protection_diagnostic_views_for_evaluation(std::uint64_t frame, std::uint64_t observation) const noexcept;
 
 #ifdef SUNSHINE_TESTS
     /** Native pacing test only: holds one real joined completion after its interop releases.
-     * No renderer/depth/OCR authority is granted. Unsupported setup rejects the hold.
+     * No renderer/depth/text mask authority is granted. Unsupported setup rejects the hold.
      */
     bool configure_joined_completion_gate_for_native_pacing_test(
       const joined_completion_test_gate::configuration_t &configuration
@@ -1342,8 +1284,6 @@ namespace models {
      *        clears only subtitle history and forces inference; zero preserves offline behavior.
      *        If this call completes a prior frame, it returns that publication without enqueueing;
      *        submit the changed context again after consuming the returned frame.
-     * @param subtitle_line_policy Horizontal position rule for this submission's OCR line
-     *        classifier. It may change only together with the subtitle context generation.
      * @return Submission outcome and call status, plus views and events for any completed observation.
      *         The estimator owns the backed resources, and later calls may overwrite their contents.
      */
@@ -1355,8 +1295,7 @@ namespace models {
       depth_input_region_t input_region = {},
       depth_optional_work_mode_e optional_work = depth_optional_work_mode_e::ordinary,
       gpu_adaptive_reuse_request adaptive_reuse = {},
-      std::uint64_t subtitle_context_generation = 0u,
-      subtitle_line_policy_e subtitle_line_policy = subtitle_line_policy_e::video_caption
+      std::uint64_t subtitle_context_generation = 0u
     );
 
     /**
@@ -1371,14 +1310,14 @@ namespace models {
       bool snapshot_debug_inputs = false
     );
 
-    /** Query the pending joined DAV2/OCR completion fence once and consume the exact unit when ready. */
+    /** Query the pending joined DAV2/text mask completion fence once and consume the exact unit when ready. */
     pending_depth_poll_result try_finish_pending_depth_nonblocking(
       input_color_space color_space,
       bool snapshot_debug_inputs = false,
       pending_depth_source_access_t source_access = {}
     );
 
-    /** Query one pending exact-frame DAV2/OCR unit until ready or an absolute CPU deadline.
+    /** Query one pending exact-frame DAV2/text mask unit until ready or an absolute CPU deadline.
      *
      * When available, every query is a nonblocking CUDA event query recorded after the joined
      * conditional root and every interop-unmap tail. Ready postprocess is therefore ordered behind
@@ -1404,8 +1343,7 @@ namespace models {
      * `deadline` and consumes nothing.
      *
      * It waits for the joined root as try_finish_pending_depth_until() does, runs the D3D11
-     * postprocess, submits the Direct Glyph score when there is one and works it through its
-     * steps. The completion stays pending: only a conversion's own poll hands it to the
+     * postprocess and queues the text protection behind it. The completion stays pending: only a conversion's own poll hands it to the
      * converter, so the caller never receives a result here. Without this the work after the
      * root waits for the next conversion, and the time until then is lost.
      * Returns true when the observation is ready to be handed over: the next poll then

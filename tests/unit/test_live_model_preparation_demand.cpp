@@ -85,7 +85,7 @@ namespace {
   };
 
   struct calls_t {
-    std::atomic<unsigned> cpu {0}, depth {0}, ocr {0}, launches {0};
+    std::atomic<unsigned> cpu {0}, depth {0}, text_mask {0}, launches {0};
   };
 
   config::depth_model_info unique_model() {
@@ -103,8 +103,8 @@ namespace {
       ++calls.depth;
       return true;
     };
-    hooks.prepare_ocr = [&](const auto &, const auto &) {
-      ++calls.ocr;
+    hooks.prepare_text_mask = [&](const auto &, const auto &) {
+      ++calls.text_mask;
       return true;
     };
     hooks.before_gpu_thread_launch = [&] {
@@ -142,7 +142,7 @@ TEST(LiveModelPreparationDemandTest, ConstructionOnlyPrewarmsCpuWithoutConsuming
   ASSERT_TRUE(cpu.wait());
   EXPECT_EQ(calls.cpu.load(), 1u);
   EXPECT_EQ(calls.depth.load(), 0u);
-  EXPECT_EQ(calls.ocr.load(), 0u);
+  EXPECT_EQ(calls.text_mask.load(), 0u);
   EXPECT_EQ(calls.launches.load(), 0u);
   EXPECT_EQ(models::tensorrt_model_prepare_status(model), status_t::unknown);
   EXPECT_FALSE(gpu_workload::live_stream_active());
@@ -150,7 +150,7 @@ TEST(LiveModelPreparationDemandTest, ConstructionOnlyPrewarmsCpuWithoutConsuming
   access_t::join(*owner);
   EXPECT_FALSE(cpu.timed_out);
   EXPECT_EQ(calls.depth.load(), 0u);
-  EXPECT_EQ(calls.ocr.load(), 0u);
+  EXPECT_EQ(calls.text_mask.load(), 0u);
 }
 
 TEST(LiveModelPreparationDemandTest, FailedCpuPrewarmDoesNotConsumeOrFailAnExplicitGpuDemand) {
@@ -168,7 +168,7 @@ TEST(LiveModelPreparationDemandTest, FailedCpuPrewarmDoesNotConsumeOrFailAnExpli
   access_t::join(*owner);
   EXPECT_EQ(calls.cpu.load(), 1u);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
   EXPECT_EQ(calls.launches.load(), 1u);
   // Fake success proves only owner orchestration; no real TensorRT readiness is asserted.
   EXPECT_NE(models::tensorrt_model_prepare_status(model), status_t::failed);
@@ -206,15 +206,15 @@ TEST(LiveModelPreparationDemandTest, ConcurrentAndRepeatedExplicitRequestsStartE
   }
   EXPECT_EQ(calls.launches.load(), 1u);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 0u);
+  EXPECT_EQ(calls.text_mask.load(), 0u);
   depth.release();
   access_t::join(*owner);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
   EXPECT_TRUE(models::request_live_model_preparation());
   access_t::join(*owner);
   EXPECT_EQ(calls.launches.load(), 1u);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
   EXPECT_FALSE(start.timed_out);
   EXPECT_FALSE(depth.timed_out);
 }
@@ -254,7 +254,7 @@ TEST(LiveModelPreparationDemandTest, BusyDenialLeavesTheAttemptUnconsumedForALat
   ASSERT_TRUE(offline);
   EXPECT_FALSE(models::request_live_model_preparation());
   EXPECT_EQ(calls.depth.load(), 0u);
-  EXPECT_EQ(calls.ocr.load(), 0u);
+  EXPECT_EQ(calls.text_mask.load(), 0u);
   EXPECT_EQ(calls.launches.load(), 0u);
   EXPECT_EQ(models::tensorrt_model_prepare_status(model), status_t::unknown);
   // Status reads are pure and cannot retry or claim a GPU lease.
@@ -265,7 +265,7 @@ TEST(LiveModelPreparationDemandTest, BusyDenialLeavesTheAttemptUnconsumedForALat
   ASSERT_TRUE(models::request_live_model_preparation());
   access_t::join(*owner);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
   EXPECT_EQ(calls.launches.load(), 1u);
 }
 
@@ -341,7 +341,7 @@ TEST(LiveModelPreparationDemandTest, ClosingRejectsNewRequestsWhileJoiningTheAcc
   threads.join();
   EXPECT_EQ(calls.launches.load(), 1u);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
   EXPECT_FALSE(gpu_workload::live_stream_active());
 }
 
@@ -392,7 +392,7 @@ TEST(LiveModelPreparationDemandTest, RequestPublicationAndShutdownCannotCreateAL
   EXPECT_FALSE(models::request_live_model_preparation());
   EXPECT_EQ(calls.launches.load(), 1u);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
   EXPECT_FALSE(launch.timed_out);
   EXPECT_FALSE(depth.timed_out);
   EXPECT_FALSE(gpu_workload::live_stream_active());
@@ -413,11 +413,11 @@ TEST(LiveModelPreparationDemandTest, LaunchFailurePublishesTerminalFailureAndCon
   EXPECT_TRUE(models::request_live_model_preparation());
   EXPECT_EQ(calls.launches.load(), 1u);
   EXPECT_EQ(calls.depth.load(), 0u);
-  EXPECT_EQ(calls.ocr.load(), 0u);
+  EXPECT_EQ(calls.text_mask.load(), 0u);
   EXPECT_FALSE(gpu_workload::live_stream_active());
 }
 
-TEST(LiveModelPreparationDemandTest, DepthExceptionPublishesFailureStillAttemptsOcrAndReleasesTheLease) {
+TEST(LiveModelPreparationDemandTest, DepthExceptionPublishesFailureStillAttemptsTextMaskAndReleasesTheLease) {
   const auto model = unique_model();
   calls_t calls;
   auto hooks = cpu_operations(calls);
@@ -430,11 +430,11 @@ TEST(LiveModelPreparationDemandTest, DepthExceptionPublishesFailureStillAttempts
   access_t::join(*owner);
   EXPECT_EQ(models::tensorrt_model_prepare_status(model), status_t::failed);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
   EXPECT_FALSE(gpu_workload::live_stream_active());
 }
 
-TEST(LiveModelPreparationDemandTest, FailedDepthReturnPublishesFailureWithoutSkippingOptionalOcr) {
+TEST(LiveModelPreparationDemandTest, FailedDepthReturnPublishesFailureWithoutSkippingOptionalTextMask) {
   const auto model = unique_model();
   calls_t calls;
   auto hooks = cpu_operations(calls);
@@ -447,10 +447,10 @@ TEST(LiveModelPreparationDemandTest, FailedDepthReturnPublishesFailureWithoutSki
   access_t::join(*owner);
   EXPECT_EQ(models::tensorrt_model_prepare_status(model), status_t::failed);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
 }
 
-TEST(LiveModelPreparationDemandTest, OcrExceptionCannotDemoteAnInjectedOwnerCompletionFromReady) {
+TEST(LiveModelPreparationDemandTest, TextMaskExceptionCannotDemoteAnInjectedOwnerCompletionFromReady) {
   const auto model = unique_model();
   calls_t calls;
   auto hooks = cpu_operations(calls);
@@ -461,16 +461,16 @@ TEST(LiveModelPreparationDemandTest, OcrExceptionCannotDemoteAnInjectedOwnerComp
     models::testing::publish_model_preparation_status_for_test(selected, status_t::ready);
     return true;
   };
-  hooks.prepare_ocr = [&](const auto &, const auto &) -> bool {
-    ++calls.ocr;
-    throw std::runtime_error("Injected optional OCR failure after simulated completion");
+  hooks.prepare_text_mask = [&](const auto &, const auto &) -> bool {
+    ++calls.text_mask;
+    throw std::runtime_error("Injected optional text mask failure after simulated completion");
   };
   auto owner = access_t::create(model, "adapter", std::move(hooks));
   ASSERT_TRUE(models::request_live_model_preparation());
   access_t::join(*owner);
   EXPECT_EQ(models::tensorrt_model_prepare_status(model), status_t::ready);
   EXPECT_EQ(calls.depth.load(), 1u);
-  EXPECT_EQ(calls.ocr.load(), 1u);
+  EXPECT_EQ(calls.text_mask.load(), 1u);
   EXPECT_TRUE(models::request_live_model_preparation());
   EXPECT_EQ(calls.launches.load(), 1u);
   EXPECT_FALSE(gpu_workload::live_stream_active());

@@ -6,7 +6,7 @@ and publication. [Host SBS](host-sbs.md) owns model, geometry, and color policy.
 [AGENTS.md](../AGENTS.md) owns machine-specific execution instructions.
 
 Offline conversion runs the production Host SBS V2 pipeline in source order. Pop strength,
-camera, OCR, conditioning, and warp rules have the same meaning as live conversion. Each frame is
+camera, text mask, conditioning, and warp rules have the same meaning as live conversion. Each frame is
 rendered once, causally; nothing later in the file can revise it or choose new geometry
 parameters.
 
@@ -31,7 +31,7 @@ research, or diagnostic modes. Every
 source frame runs one authenticated TensorRT update and consumes its source-derived observation
 timestamp. All D3D/TensorRT work stays on this single owner.
 
-Follow conversion prepares the same current-glyph shared subtitle warp used by live rendering,
+Follow conversion prepares the same text-matte shared subtitle warp used by live rendering,
 through the [shared Host SBS pass](host-sbs.md#pipeline).
 Each valid shared draw samples the original source once; unavailable subtitle programs or
 authority retain authenticated ordinary Base. Optional subtitles never disable usable depth.

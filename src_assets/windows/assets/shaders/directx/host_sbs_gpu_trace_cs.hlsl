@@ -4,7 +4,7 @@
 // Neither output has rendering authority; failures must not affect Host SBS production.
 
 ByteAddressBuffer TraceTransaction : register(t0);
-StructuredBuffer<uint> TraceSubtitleLocator : register(t1);
+StructuredBuffer<uint> TraceSubtitlePlane : register(t1);
 StructuredBuffer<uint> TraceSubtitleCondition : register(t2);
 RWStructuredBuffer<uint> TraceRing : register(u0);
 RWStructuredBuffer<uint> TraceOutcomeCounters : register(u1);
@@ -41,7 +41,7 @@ cbuffer TraceConstants : register(b0) {
 #define GPU_TRACE_HEADER_WORDS 16u
 #define GPU_TRACE_RECORD_WORDS 136u
 #define GPU_TRACE_TRANSACTION_WORDS 64u
-#define GPU_TRACE_LOCATOR_WORDS 40u
+#define GPU_TRACE_PLANE_WORDS 40u
 #define GPU_TRACE_CONDITION_WORDS 6u
 
 // Independent of the Dump ring ABI: schema, tag, then infer/reuse/invalid low/high pairs.
@@ -84,7 +84,7 @@ cbuffer TraceConstants : register(b0) {
 #define GPU_TRACE_RECORD_TRANSACTION_WORD_COUNT 22u
 #define GPU_TRACE_RECORD_RESERVED0 23u
 #define GPU_TRACE_RECORD_TRANSACTION_BEGIN 24u
-#define GPU_TRACE_RECORD_LOCATOR_BEGIN 88u
+#define GPU_TRACE_RECORD_PLANE_BEGIN 88u
 #define GPU_TRACE_RECORD_CONDITION_BEGIN 128u
 #define GPU_TRACE_RECORD_OBSERVATION_TIMESTAMP_LOW 134u
 #define GPU_TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH 135u
@@ -95,13 +95,13 @@ cbuffer TraceConstants : register(b0) {
 #define GPU_TRACE_DEPTH_REUSE 1u
 #define GPU_TRACE_DEPTH_INFER 2u
 #define GPU_TRACE_SUBTITLE_SUPPRESSED 0u
-#define GPU_TRACE_SUBTITLE_OPTIONAL_OCR 1u
+#define GPU_TRACE_SUBTITLE_OPTIONAL_TEXT_MASK 1u
 #define GPU_TRACE_SUBTITLE_ABSTENTION 2u
 #define GPU_TRACE_SUBTITLE_HELD_WITH_DEPTH 5u
 #define GPU_TRACE_SUBTITLE_INVALID 6u
 #define GPU_TRACE_HOST_SUPPRESSED 0u
 #define GPU_TRACE_HOST_ORDINARY_RECORD 1u
-#define GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED (1u << 2u)
+#define GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED (1u << 2u)
 #define GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED (1u << 3u)
 #define GPU_TRACE_FLAG_CONDITION_EXECUTED (1u << 4u)
 #define GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED (1u << 5u)
@@ -115,11 +115,11 @@ cbuffer TraceConstants : register(b0) {
 #define GPU_TRACE_REQUEST_MAGIC 0x54535152u
 #define GPU_TRACE_OPTIONAL_RECEIPT_MAGIC 0x52434F4Fu
 #define GPU_TRACE_WORK_FLAGS_COOKIE 0x6F435257u
-#define GPU_TRACE_WORK_OPTIONAL_OCR (1u << 0u)
+#define GPU_TRACE_WORK_OPTIONAL_TEXT_MASK (1u << 0u)
 #define GPU_TRACE_WORK_SUBTITLE_OBSERVATION (1u << 1u)
 
-#if V2_SUBTITLE_PLANE_STATE_WORD_COUNT != GPU_TRACE_LOCATOR_WORDS
-#error GPU trace locator word count is stale
+#if V2_SUBTITLE_PLANE_STATE_WORD_COUNT != GPU_TRACE_PLANE_WORDS
+#error GPU trace plane_state word count is stale
 #endif
 #if V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT != GPU_TRACE_CONDITION_WORDS
 #error GPU trace condition word count is stale
@@ -130,7 +130,7 @@ uint TraceTransactionWord(uint index) {
 }
 
 bool TraceWorkValid(uint work) {
-    return work == 0u || work == GPU_TRACE_WORK_OPTIONAL_OCR ||
+    return work == 0u || work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK ||
         work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION;
 }
 
@@ -169,8 +169,8 @@ bool TraceRequestValid() {
         TraceTransactionWord(15u) == 0u;
 }
 
-bool TraceReceiptValid(out bool optional_ocr, out uint decision) {
-    optional_ocr = false;
+bool TraceReceiptValid(out bool optional_text_mask, out uint decision) {
+    optional_text_mask = false;
     decision = TraceTransactionWord(0u);
     uint optional_marker = TraceTransactionWord(7u);
     uint token_low = TraceTransactionWord(2u);
@@ -190,17 +190,17 @@ bool TraceReceiptValid(out bool optional_ocr, out uint decision) {
         TraceTransactionWord(6u) == GPU_TRACE_RECEIPT_MAGIC &&
         (optional_marker == 0u ||
          (optional_marker == GPU_TRACE_OPTIONAL_RECEIPT_MAGIC &&
-          trace_expected_work == GPU_TRACE_WORK_OPTIONAL_OCR && decision == 1u));
-    optional_ocr = receipt_valid && optional_marker == GPU_TRACE_OPTIONAL_RECEIPT_MAGIC;
+          trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK && decision == 1u));
+    optional_text_mask = receipt_valid && optional_marker == GPU_TRACE_OPTIONAL_RECEIPT_MAGIC;
     return receipt_valid;
 }
 
-uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_ocr) {
+uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_text_mask) {
     if ((trace_flags & ~GPU_TRACE_KNOWN_FLAGS) != 0u) {
         return GPU_TRACE_SUBTITLE_INVALID;
     }
     bool record_submitted =
-        (trace_flags & GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED) != 0u;
+        (trace_flags & GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED) != 0u;
     bool suppressed =
         (trace_flags & GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED) != 0u;
     bool conditioned =
@@ -209,7 +209,7 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_o
         (trace_flags & GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED) != 0u;
     if (branch_gated) {
         bool infer_coupled =
-            (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_OCR ||
+            (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK ||
              trace_expected_work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION) &&
             trace_host_subtitle_outcome == GPU_TRACE_HOST_ORDINARY_RECORD;
         if (!receipt_valid || trace_expected_work == 0u || suppressed ||
@@ -217,14 +217,14 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_o
             return GPU_TRACE_SUBTITLE_INVALID;
         }
         if (decision == 0u) {
-            return !optional_ocr ? GPU_TRACE_SUBTITLE_HELD_WITH_DEPTH :
+            return !optional_text_mask ? GPU_TRACE_SUBTITLE_HELD_WITH_DEPTH :
                 GPU_TRACE_SUBTITLE_INVALID;
         }
         if (decision != 1u) {
             return GPU_TRACE_SUBTITLE_INVALID;
         }
-        if (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_OCR) {
-            return optional_ocr ? GPU_TRACE_SUBTITLE_OPTIONAL_OCR :
+        if (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK) {
+            return optional_text_mask ? GPU_TRACE_SUBTITLE_OPTIONAL_TEXT_MASK :
                 GPU_TRACE_SUBTITLE_ABSTENTION;
         }
         if (trace_expected_work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION) {
@@ -240,13 +240,13 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_o
     if (receipt_valid && decision == 0u) {
         return GPU_TRACE_SUBTITLE_INVALID;
     }
-    if (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_OCR) {
+    if (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK) {
         if (trace_host_subtitle_outcome != GPU_TRACE_HOST_ORDINARY_RECORD || suppressed ||
             !record_submitted || !conditioned) {
             return GPU_TRACE_SUBTITLE_INVALID;
         }
-        return optional_ocr ?
-            GPU_TRACE_SUBTITLE_OPTIONAL_OCR : GPU_TRACE_SUBTITLE_ABSTENTION;
+        return optional_text_mask ?
+            GPU_TRACE_SUBTITLE_OPTIONAL_TEXT_MASK : GPU_TRACE_SUBTITLE_ABSTENTION;
     }
     if (trace_expected_work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION) {
         return trace_host_subtitle_outcome == GPU_TRACE_HOST_ORDINARY_RECORD &&
@@ -303,14 +303,14 @@ void main(uint3 dispatch_thread : SV_DispatchThreadID) {
         }
     }
 
-    bool optional_ocr = false;
+    bool optional_text_mask = false;
     uint decision = 0u;
-    bool receipt_valid = TraceReceiptValid(optional_ocr, decision);
+    bool receipt_valid = TraceReceiptValid(optional_text_mask, decision);
     uint depth_disposition = !receipt_valid ? GPU_TRACE_DEPTH_INVALID :
         decision == 0u ? GPU_TRACE_DEPTH_REUSE : GPU_TRACE_DEPTH_INFER;
     TraceCountOutcome(depth_disposition);
     uint subtitle_disposition =
-        TraceSubtitleDisposition(receipt_valid, decision, optional_ocr);
+        TraceSubtitleDisposition(receipt_valid, decision, optional_text_mask);
 
     TraceRing[base + GPU_TRACE_RECORD_SCHEMA] = GPU_TRACE_RING_SCHEMA;
     TraceRing[base + GPU_TRACE_RECORD_SEQUENCE_LOW] = sequence_low;
@@ -351,9 +351,9 @@ void main(uint3 dispatch_thread : SV_DispatchThreadID) {
             TraceTransactionWord(word);
     }
     [loop]
-    for (uint word = 0u; word < GPU_TRACE_LOCATOR_WORDS; ++word) {
-        TraceRing[base + GPU_TRACE_RECORD_LOCATOR_BEGIN + word] =
-            TraceSubtitleLocator[word];
+    for (uint word = 0u; word < GPU_TRACE_PLANE_WORDS; ++word) {
+        TraceRing[base + GPU_TRACE_RECORD_PLANE_BEGIN + word] =
+            TraceSubtitlePlane[word];
     }
     [unroll]
     for (uint word = 0u; word < GPU_TRACE_CONDITION_WORDS; ++word) {

@@ -70,7 +70,7 @@ TRACE_TRANSACTION_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_TRANSACTIO
 TRACE_PLANE_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_PLANE_WORD_COUNT
 TRACE_CONDITION_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_CONDITION_WORD_COUNT
 TRACE_RECORD_PLANE_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
-    "subtitle_locator_begin"]
+    "subtitle_plane_begin"]
 TRACE_RECORD_CONDITION_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
     "subtitle_condition_begin"]
 TRACE_RECORD_OBSERVATION_TIMESTAMP = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
@@ -83,7 +83,7 @@ TRACE_SUBMISSION_FORCE = 1
 TRACE_SUBMISSION_GPU_UNDECIDED = 2
 TRACE_DEPTH_REUSE = 1
 TRACE_DEPTH_INFER = 2
-TRACE_SUBTITLE_OPTIONAL_OCR = 1
+TRACE_SUBTITLE_OPTIONAL_TEXT_MASK = 1
 TRACE_SUBTITLE_ABSTENTION = 2
 TRACE_SUBTITLE_SUPPRESSED = 0
 TRACE_SUBTITLE_HELD_WITH_DEPTH = 5
@@ -91,20 +91,20 @@ TRACE_SUBTITLE_INVALID = 6
 TRACE_HOST_SUBTITLE_SUPPRESSED = 0
 TRACE_HOST_SUBTITLE_ORDINARY = 1
 TRACE_FLAG_INPUT_DOMAIN_RESET = 1 << 0
-TRACE_FLAG_OCR_RECORD_SUBMITTED = 1 << 2
+TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED = 1 << 2
 TRACE_FLAG_SUBTITLE_SUPPRESSED = 1 << 3
 TRACE_FLAG_CONDITION_EXECUTED = 1 << 4
 TRACE_FLAG_SUBTITLE_BRANCH_GATED = 1 << 5
 TRACE_KNOWN_FLAGS = ((1 << 6) - 1)
-TRACE_PLANE_FRAME_WORD = depth_coordinate_v2_contract.SUBTITLE_OCR.plane_frame_offset
-TRACE_PLANE_TIMESTAMP_WORD = depth_coordinate_v2_contract.SUBTITLE_OCR.plane_observation_timestamp_offset
+TRACE_PLANE_FRAME_WORD = depth_coordinate_v2_contract.TEXT_MASK.plane_frame_offset
+TRACE_PLANE_TIMESTAMP_WORD = depth_coordinate_v2_contract.TEXT_MASK.plane_observation_timestamp_offset
 WORK_NONE = 0
-WORK_OPTIONAL_OCR = 1
+WORK_OPTIONAL_TEXT_MASK = 1
 WORK_SUBTITLE_OBSERVATION = 2
 WORK_VALUES = {
-    WORK_NONE, WORK_OPTIONAL_OCR, WORK_SUBTITLE_OBSERVATION,
+    WORK_NONE, WORK_OPTIONAL_TEXT_MASK, WORK_SUBTITLE_OBSERVATION,
 }
-OPTIONAL_OCR_RECEIPT_MAGIC = 0x52434F4F
+OPTIONAL_TEXT_MASK_RECEIPT_MAGIC = 0x52434F4F
 PARALLAX_CONTAINER = np.float32(0.04)
 MAX_TRACE_FRAMES = depth_coordinate_v2_dump_contract.GPU_TRACE_CAPACITY
 UINT64_MAX = (1 << 64) - 1
@@ -189,11 +189,11 @@ def adaptive_runtime_identity_snapshot(exe: Path, build_dir: Path,
                                        depth_model: str) -> dict:
     identity = dict(run_eval.runtime_identity_snapshot(
         str(exe), str(build_dir), depth_model))
-    ocr = depth_coordinate_v2_contract.SUBTITLE_OCR
+    text_mask = depth_coordinate_v2_contract.TEXT_MASK
     identity["depth_coordinate_v2_contract_sha256"] = \
         depth_coordinate_v2_contract.CONTRACT_CANONICAL_SHA256
-    identity["subtitle_ocr"] = model_artifact_provenance(
-        build_dir, ocr.logical_model, ocr.asset_path, ocr.artifact_onnx_sha256)
+    identity["text_mask"] = model_artifact_provenance(
+        build_dir, text_mask.logical_model, text_mask.asset_path, text_mask.artifact_onnx_sha256)
     return identity
 
 
@@ -549,7 +549,7 @@ def decode_trace(path: Path, metadata: dict, expected_frames: int) -> list[dict]
             "field_width": row[TRACE_RECORD_FIELD_WIDTH],
             "field_height": row[TRACE_RECORD_FIELD_HEIGHT],
             "transaction": transaction,
-            "optional_ocr_executed": transaction[7] == OPTIONAL_OCR_RECEIPT_MAGIC,
+            "optional_text_mask_executed": transaction[7] == OPTIONAL_TEXT_MASK_RECEIPT_MAGIC,
             "subtitle_plane": tuple(row[
                 TRACE_RECORD_PLANE_BEGIN:
                 TRACE_RECORD_PLANE_BEGIN + TRACE_PLANE_WORDS]),
@@ -568,21 +568,21 @@ def decode_trace(path: Path, metadata: dict, expected_frames: int) -> list[dict]
 def _trace_subtitle_disposition(record: dict) -> int:
     work = record["expected_work"]
     depth = record["depth"]
-    optional = record["optional_ocr_executed"]
+    optional = record["optional_text_mask_executed"]
     if work == WORK_NONE:
         if optional:
-            raise EvidenceError("suppressed subtitle work carried an optional OCR receipt")
+            raise EvidenceError("suppressed subtitle work carried an optional text mask receipt")
         return TRACE_SUBTITLE_SUPPRESSED
     if work == WORK_SUBTITLE_OBSERVATION and optional:
-        raise EvidenceError("observation-only subtitle work carried an optional OCR receipt")
-    if work == WORK_OPTIONAL_OCR and depth == TRACE_DEPTH_REUSE:
+        raise EvidenceError("observation-only subtitle work carried an optional text mask receipt")
+    if work == WORK_OPTIONAL_TEXT_MASK and depth == TRACE_DEPTH_REUSE:
         if optional:
-            raise EvidenceError("ordinary OCR executed on a depth-reuse branch")
+            raise EvidenceError("ordinary text mask executed on a depth-reuse branch")
         return TRACE_SUBTITLE_HELD_WITH_DEPTH
     if work == WORK_SUBTITLE_OBSERVATION and depth == TRACE_DEPTH_REUSE:
         return TRACE_SUBTITLE_HELD_WITH_DEPTH
     if optional:
-        return TRACE_SUBTITLE_OPTIONAL_OCR
+        return TRACE_SUBTITLE_OPTIONAL_TEXT_MASK
     return TRACE_SUBTITLE_ABSTENTION
 
 
@@ -591,7 +591,7 @@ def _validate_trace_transaction(record: dict) -> None:
     expected_branch = 0 if record["depth"] == TRACE_DEPTH_REUSE else 1
     if (transaction[0] != expected_branch or
             transaction[13] != record["expected_work"] or
-            transaction[7] not in (0, OPTIONAL_OCR_RECEIPT_MAGIC)):
+            transaction[7] not in (0, OPTIONAL_TEXT_MASK_RECEIPT_MAGIC)):
         raise EvidenceError(
             f"frame {record['frame_id']} trace transaction disagrees with its disposition")
 
@@ -601,7 +601,7 @@ def _validate_subtitle_record(record: dict, previous: dict | None) -> None:
     submission = record["submission"]
     flags = record["flags"]
     branch_gated = bool(flags & TRACE_FLAG_SUBTITLE_BRANCH_GATED)
-    record_published = bool(flags & TRACE_FLAG_OCR_RECORD_SUBMITTED)
+    record_published = bool(flags & TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED)
     conditioned = bool(flags & TRACE_FLAG_CONDITION_EXECUTED)
     suppressed = bool(flags & TRACE_FLAG_SUBTITLE_SUPPRESSED)
     work = record["expected_work"]
@@ -639,13 +639,13 @@ def _validate_subtitle_record(record: dict, previous: dict | None) -> None:
                 f"condition{TRACE_CONDITION_WORDS}")
         if plane_frame == 0 or plane_frame >= frame_id:
             raise EvidenceError("held subtitle tuple does not retain an older frame identity")
-    elif expected_subtitle in (TRACE_SUBTITLE_OPTIONAL_OCR, TRACE_SUBTITLE_ABSTENTION):
+    elif expected_subtitle in (TRACE_SUBTITLE_OPTIONAL_TEXT_MASK, TRACE_SUBTITLE_ABSTENTION):
         if plane_frame != frame_id:
             raise EvidenceError("published subtitle tuple is not bound to the current frame")
     else:
         return  # A suppressed dispatch grants no current subtitle state authority.
 
-    # Trace bytes prove a source-bound plane/controller publication, not actual OCR geometry.
+    # Trace bytes prove a source-bound plane/controller publication, not actual text mask geometry.
     # Held snapshots keep their original observation clock; only a current infer uses this row's
     # clock. The adaptive controller's accepted clock may legitimately lag either source clock.
     expected_time = (record["observation_timestamp_us"]
@@ -663,11 +663,11 @@ def _validate_subtitle_record(record: dict, previous: dict | None) -> None:
             expected_observation_timestamp_us=expected_time)
         depth_coordinate_v2_dump_contract.validate_subtitle_condition_words(
             struct.pack(f"<{TRACE_CONDITION_WORDS}I", *record["condition"]), plane_state=plane,
-            geometry_ready=plane["current_valid"], require_ocr_kinds=False)
+            geometry_ready=plane["current_valid"])
     except ValueError as exc:
         raise EvidenceError(f"frame {frame_id} subtitle plane publication: {exc}") from exc
     if expected_subtitle == TRACE_SUBTITLE_ABSTENTION and plane["current_valid"]:
-        raise EvidenceError("abstaining OCR cannot grant a current subtitle plane union")
+        raise EvidenceError("abstaining text mask cannot grant a current subtitle plane union")
 
 
 def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
@@ -771,7 +771,7 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
     if depth.get("infer", 0) + depth.get("reuse", 0) != expected_frames:
         raise EvidenceError("authenticated depth dispositions do not cover the corpus")
     expected_subtitle_keys = {
-        "suppressed", "optional_ocr", "abstention", "held_with_depth",
+        "suppressed", "optional_text_mask", "abstention", "held_with_depth",
     }
     if set(subtitle) != expected_subtitle_keys or any(
             not isinstance(value, int) or isinstance(value, bool) or value < 0
@@ -838,17 +838,17 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
     infer_count = 0
     previous = None
     decoded_subtitles = {
-        "suppressed": 0, "optional_ocr": 0, "abstention": 0,
+        "suppressed": 0, "optional_text_mask": 0, "abstention": 0,
         "held_with_depth": 0,
     }
     subtitle_names = {
         TRACE_SUBTITLE_SUPPRESSED: "suppressed",
-        TRACE_SUBTITLE_OPTIONAL_OCR: "optional_ocr",
+        TRACE_SUBTITLE_OPTIONAL_TEXT_MASK: "optional_text_mask",
         TRACE_SUBTITLE_ABSTENTION: "abstention",
         TRACE_SUBTITLE_HELD_WITH_DEPTH: "held_with_depth",
     }
     for record in records:
-        if record["expected_work"] not in (WORK_OPTIONAL_OCR, WORK_SUBTITLE_OBSERVATION):
+        if record["expected_work"] not in (WORK_OPTIONAL_TEXT_MASK, WORK_SUBTITLE_OBSERVATION):
             raise EvidenceError("offline replay requires ordinary joint analysis work")
         _validate_trace_transaction(record)
         _validate_subtitle_record(record, previous)

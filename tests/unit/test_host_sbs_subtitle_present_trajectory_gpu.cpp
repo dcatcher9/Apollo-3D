@@ -1,5 +1,5 @@
 // Authored presentation trajectories rendered through the production shared warp.
-// The explicit selected receipts test the consumer ABI; they are not producer evidence.
+// The authored identity, condition and matte test the consumer; they are not producer evidence.
 /**
  * @file tests/unit/test_host_sbs_subtitle_present_trajectory_gpu.cpp
  * @brief Actual shared-warp RGB revocation and bounded packed-presentation checks.
@@ -35,7 +35,6 @@
 #include <src/host_sbs_shader_cache.h>
 #include <src/host_sbs_v2_geometry.h>
 #include <src/host_sbs_subtitle_render.h>
-#include <src/host_sbs_selected_matte_receipt.h>
 #include <src/host_sbs_shared_ui_warp_runtime.h>
 #include <src/platform/windows/host_sbs_v2_renderer.h>
 #include <tests/fixtures/host_sbs_adaptive_camera_state.h>
@@ -423,8 +422,7 @@ namespace {
 
       ComPtr<ID3D11Texture2D> matte_texture, snapshot_texture;
       ComPtr<ID3D11ShaderResourceView> matte_srv, snapshot_srv, condition_srv, identity_srv;
-      ComPtr<ID3D11Buffer> subtitle_buffer, condition_buffer, identity_buffer, receipt_buffer;
-      ComPtr<ID3D11ShaderResourceView> receipt_srv;
+      ComPtr<ID3D11Buffer> subtitle_buffer, condition_buffer, identity_buffer;
       if (subtitle) {
         if (subtitle->matte.size() != static_cast<std::size_t>(subtitle->width) * subtitle->height ||
             subtitle->snapshot.size() != subtitle->matte.size() ||
@@ -460,22 +458,8 @@ namespace {
           error = "could not create glyph owner/plane/constants operands";
           return false;
         }
-        if (shared_subtitle_route) {
-          // Authored current selector receipt, mirroring this fixture's complete SCT.
-          // The actual shared shader remains responsible for clock, geometry and RGB revocation.
-          namespace selected = models::selected_matte_receipt_v1;
-          std::array<std::uint32_t, 64u> receipt {};
-          receipt[0u] = selected::tag;receipt[1u] = selected::schema;receipt[2u] = 3u;
-          std::copy_n(subtitle->identity.begin() + 8u, 12u, receipt.begin() + 4u);
-          std::copy_n(subtitle->identity.begin() + 4u, 4u, receipt.begin() + 16u);
-          std::copy_n(subtitle->identity.begin() + 20u, 2u, receipt.begin() + 20u);
-          receipt[24u] = 1u;receipt[25u] = models::depth_coordinate_v2::subtitle_contour_recipe;
-          std::copy(subtitle->identity.begin(), subtitle->identity.end(), receipt.begin() + 28u);
-          receipt[60u] = 71u;receipt[61u] = 9u;receipt[62u] = selected::legacy_algorithm;
-          if (!words_srv(receipt, receipt_buffer, receipt_srv)) {
-            error = "could not create authored current selected-mask receipt";return false;
-          }
-        }
+        // The fixture's complete SCT authorizes the shared draw. The actual shared shader
+        // remains responsible for clock, geometry and RGB revocation.
       }
 
       ComPtr<ID3D11Buffer> direct_constants_buffer;
@@ -571,7 +555,6 @@ namespace {
         namespace shared = models::host_sbs_shared_ui_warp;
         shared::request_t request;
         std::copy(draw_command.shader_resources.begin(), draw_command.shader_resources.end(), request.draw_srvs.begin());
-        request.draw_srvs[7u] = receipt_srv.Get();
         request.geometry_constants = geometry_buffer.Get();request.subtitle_constants = subtitle_buffer.Get();
         request.sampler = sampler.Get();
         if (!shared_owner.ensure(device.Get(), {source_width, source_height, band_top, band_end - band_top}, error) ||
@@ -581,7 +564,6 @@ namespace {
         draw_command.shared_pin = platf::dxgi::host_sbs_v2_shared_pin_bindings_t {
           {shared_views.weights.Get(), shared_views.field.Get(), shared_views.rows.Get()},
           shared_views.geometry.Get(),
-          receipt_srv.Get(),
         };
       }
       const bool submitted = platf::dxgi::record_host_sbs_v2_draw(context.Get(), draw_command);
@@ -721,8 +703,8 @@ namespace {
     input.condition = {v2::subtitle_condition_param_schema, v2::subtitle_condition_param_tag,
       1u, 0u, v2::subtitle_condition_param_fully_active_value, std::bit_cast<std::uint32_t>(plane)};
     auto &id = input.identity;
-    id[0] = v2::subtitle_contour_schema;
-    id[1] = v2::subtitle_contour_history_tag;
+    id[0] = v2::text_identity_schema;
+    id[1] = v2::text_identity_tag;
     id[2] = 1u;
     id[3] = 0u;
     id[4] = 1u;
@@ -732,12 +714,11 @@ namespace {
     id[11] = height;
     id[12] = field_width == 0u ? width : field_width;
     id[13] = field_height == 0u ? height : field_height;
-    id[15] = id[13];
     id[18] = id[12];
     id[19] = id[13];
     id[20] = state[v2::gain_last_observation_low];
     id[21] = state[v2::gain_last_observation_high];
-    id[22] = v2::subtitle_contour_recipe;
+    id[22] = v2::text_identity_recipe;
     id[23] = 1u;
     return input;
   }

@@ -1,4 +1,4 @@
-"""Integrity tests for the packaged ModelOpt FP16 PP-OCRv6 detector."""
+"""Integrity tests for the packaged text mask network and its per-pixel weights."""
 
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ CONTRACT_PATH = REPO_ROOT / "tools" / "sbsbench" / "contracts" / "depth-coordina
 ASSETS_ROOT = REPO_ROOT / "src_assets" / "windows" / "assets"
 
 
-class OcrModelAssetTests(unittest.TestCase):
+class TextMaskModelAssetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["subtitle_ocr"]
+        cls.contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["text_mask"]
         cls.asset_path = ASSETS_ROOT / cls.contract["asset_path"]
         cls.provenance_path = cls.asset_path.with_suffix(".provenance.json")
+        cls.provenance = json.loads(cls.provenance_path.read_text(encoding="utf-8"))
 
     def test_packaged_artifact_and_provenance_match_the_authenticated_contract(self):
         payload = self.asset_path.read_bytes()
@@ -29,7 +30,7 @@ class OcrModelAssetTests(unittest.TestCase):
             hashlib.sha256(payload).hexdigest(),
             self.contract["artifact_onnx_sha256"],
         )
-        provenance = json.loads(self.provenance_path.read_text(encoding="utf-8"))
+        provenance = self.provenance
         self.assertEqual(provenance["artifact"]["path"], self.contract["asset_path"])
         self.assertEqual(provenance["artifact"]["bytes"], len(payload))
         self.assertEqual(
@@ -54,7 +55,23 @@ class OcrModelAssetTests(unittest.TestCase):
             provenance["conversion"]["calibration_profile"],
             self.contract["conversion_calibration_profile"],
         )
+        # The backbone is PP-OCRv6's small detector, fine-tuned.
         self.assertTrue((ASSETS_ROOT / "licenses" / "PP-OCRv6-Apache-2.0.txt").is_file())
+
+    def test_weights_file_matches_its_provenance_and_the_two_heads(self):
+        weights = self.provenance["weights"]
+        payload = (ASSETS_ROOT / weights["path"]).read_bytes()
+        self.assertEqual(len(payload), weights["bytes"])
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), weights["sha256"])
+        # Per head: first layer 48 x 60 inputs (59 used) in rows of four, its 48 biases, the
+        # second layer 24 x 48, its 24 biases, the last layer's 24 weights, and its bias.
+        rows_per_head = 48 * 15 + 48 // 4 + 24 * (48 // 4) + 24 // 4 + 24 // 4 + 1
+        self.assertEqual(len(payload), 2 * rows_per_head * 4 * 4)
+        # The host refuses any weights file but the one it pins; a new model must move the pin
+        # with the file, or the stream runs with nothing protected.
+        host = (REPO_ROOT / "src" / "host_sbs_text_protection.h").read_text(encoding="utf-8")
+        self.assertIn(f'weights_path = "{weights["path"]}"', host)
+        self.assertIn(f'weights_sha256 = "{weights["sha256"]}"', host)
 
     def test_model_is_self_contained_fp16_compute_with_fp32_boundaries(self):
         model = onnx.load(self.asset_path, load_external_data=False)
@@ -65,49 +82,37 @@ class OcrModelAssetTests(unittest.TestCase):
         self.assertEqual(len(model.graph.output), 1)
         model_input = model.graph.input[0]
         model_output = model.graph.output[0]
-        self.assertEqual(model_input.name, "x")
-        self.assertEqual(model_output.name, "fetch_name_0")
+        self.assertEqual(model_input.name, self.contract["input_tensor"]["name"])
+        self.assertEqual(model_output.name, self.contract["output_tensor"]["name"])
         self.assertEqual(model_input.type.tensor_type.elem_type, TensorProto.FLOAT)
         self.assertEqual(model_output.type.tensor_type.elem_type, TensorProto.FLOAT)
-        input_dimensions = model_input.type.tensor_type.shape.dim
-        output_dimensions = model_output.type.tensor_type.shape.dim
-        self.assertEqual(len(input_dimensions), 4)
-        self.assertEqual(len(output_dimensions), 4)
-        self.assertEqual(input_dimensions[1].dim_value, 3)
-        self.assertEqual(output_dimensions[1].dim_value, 1)
-        for dimension in (
-            input_dimensions[0],
-            input_dimensions[2],
-            input_dimensions[3],
-            output_dimensions[0],
-            output_dimensions[2],
-            output_dimensions[3],
-        ):
-            self.assertEqual(dimension.dim_value, 0)
-            self.assertTrue(dimension.dim_param)
-
-        # The authenticated ONNX deliberately retains Paddle's dynamic N/H/W
-        # boundary. TensorRT fixes the only production optimization profile via
-        # the generated contract and the engine recipe, while channel counts and
-        # FP32 boundary types remain intrinsic to the model.
+        self.assertEqual(
+            [dimension.dim_value for dimension in model_input.type.tensor_type.shape.dim],
+            self.contract["input_tensor"]["shape"],
+        )
+        output_dimensions = [
+            dimension.dim_value for dimension in model_output.type.tensor_type.shape.dim
+        ]
+        # The converter leaves the output's plane count unstated in the graph; the engine fixes
+        # it, and the host checks the engine's output size against the contract.
+        self.assertEqual(output_dimensions[0], 1)
+        self.assertEqual(output_dimensions[2:], self.contract["output_tensor"]["shape"][2:])
         self.assertEqual(self.contract["input_tensor"]["shape"], [1, 3, 160, 960])
-        self.assertEqual(self.contract["output_tensor"]["shape"], [1, 1, 160, 960])
+        self.assertEqual(self.contract["output_tensor"]["shape"], [1, 11, 160, 960])
         self.assertIn("fixed960x160", self.contract["engine_recipe"])
 
-        half_initializers = sum(
+        self.assertTrue(all(
             initializer.data_type == TensorProto.FLOAT16
             for initializer in model.graph.initializer
-        )
-        self.assertGreaterEqual(half_initializers, 200)
+        ))
         casts = [node for node in model.graph.node if node.op_type == "Cast"]
-        self.assertEqual(len(casts), 2)
-        cast_targets = sorted(
+        cast_targets = {
             attribute.i
             for node in casts
             for attribute in node.attribute
             if attribute.name == "to"
-        )
-        self.assertEqual(cast_targets, [TensorProto.FLOAT, TensorProto.FLOAT16])
+        }
+        self.assertEqual(cast_targets, {TensorProto.FLOAT, TensorProto.FLOAT16})
 
 
 if __name__ == "__main__":

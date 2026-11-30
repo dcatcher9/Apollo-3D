@@ -95,99 +95,33 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_ocr_preprocess",
-      "source_file": "host_sbs_ocr_preprocess_cs.hlsl",
+      "name": "host_sbs_text_mask_preprocess",
+      "source_file": "host_sbs_text_mask_preprocess_cs.hlsl",
       "source_entrypoint": "main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_ocr_cells",
-      "source_file": "host_sbs_ocr_boxes_cs.hlsl",
-      "source_entrypoint": "cells_main",
+      "name": "host_sbs_text_plane_begin",
+      "source_file": "host_sbs_text_plane_cs.hlsl",
+      "source_entrypoint": "begin_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_ocr_resolve",
-      "source_file": "host_sbs_ocr_boxes_cs.hlsl",
+      "name": "host_sbs_text_mask_resolve",
+      "source_file": "host_sbs_text_mask_cs.hlsl",
+      "source_entrypoint": "main_cs",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_text_plane_count",
+      "source_file": "host_sbs_text_plane_cs.hlsl",
+      "source_entrypoint": "count_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_text_plane_resolve",
+      "source_file": "host_sbs_text_plane_cs.hlsl",
       "source_entrypoint": "resolve_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_locator_resolve",
-      "source_file": "host_sbs_subtitle_locator_cs.hlsl",
-      "source_entrypoint": "resolve_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_condition",
-      "source_file": "host_sbs_subtitle_locator_cs.hlsl",
-      "source_entrypoint": "condition_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_palette",
-      "source_file": "host_sbs_subtitle_contour_cs.hlsl",
-      "source_entrypoint": "shared_palette_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_temporal",
-      "source_file": "host_sbs_subtitle_contour_cs.hlsl",
-      "source_entrypoint": "temporal_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_dense",
-      "source_file": "host_sbs_subtitle_contour_cs.hlsl",
-      "source_entrypoint": "dense_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_project",
-      "source_file": "host_sbs_subtitle_contour_cs.hlsl",
-      "source_entrypoint": "project_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_history",
-      "source_file": "host_sbs_subtitle_contour_cs.hlsl",
-      "source_entrypoint": "history_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_history_identity",
-      "source_file": "host_sbs_subtitle_contour_cs.hlsl",
-      "source_entrypoint": "history_identity_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_horizontal",
-      "source_file": "host_sbs_subtitle_contour_distance_cs.hlsl",
-      "source_entrypoint": "horizontal_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_vertical",
-      "source_file": "host_sbs_subtitle_contour_distance_cs.hlsl",
-      "source_entrypoint": "vertical_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_contour_snapshot",
-      "source_file": "host_sbs_subtitle_contour_cs.hlsl",
-      "source_entrypoint": "snapshot_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_gaussian_vertical_limit",
-      "source_file": "depth_coordinate_v2_vertical_limit_cs.hlsl",
-      "source_entrypoint": "subtitle_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_subtitle_gaussian_horizontal_limit",
-      "source_file": "depth_coordinate_v2_limit_cs.hlsl",
-      "source_entrypoint": "subtitle_main",
       "source_target": "cs_5_0"
     },
     {
@@ -261,132 +195,6 @@
       "source_file": "sbs_flat_identity_ps.hlsl",
       "source_entrypoint": "main_ps",
       "source_target": "ps_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_plan",
-      "source_file": "host_sbs_subtitle_direct_glyph_cs.hlsl",
-      "source_entrypoint": "plan_direct_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_publish",
-      "source_file": "host_sbs_subtitle_direct_glyph_cs.hlsl",
-      "source_entrypoint": "publish_direct_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_gate",
-      "source_file": "host_sbs_subtitle_direct_glyph_cs.hlsl",
-      "source_entrypoint": "gate_direct_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_pack_rgb",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "pack_rgb",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_pack_tile",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "pack_tile",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_export_roles",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "export_roles",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_coarse",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "coarse",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_make_hist",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "make_hist",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_smooth_hist",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "smooth_hist",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_choose_colors",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "choose_colors",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_make_moments",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "make_moments",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_smooth_moments",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "smooth_moments",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_prototypes",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "prototypes",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_palette_decode_palette",
-      "source_file": "host_sbs_direct_glyph_palette_cs.hlsl",
-      "source_entrypoint": "decode_palette",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_begin_history",
-      "source_file": "host_sbs_direct_glyph_history_cs.hlsl",
-      "source_entrypoint": "begin_history",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_confirm_history",
-      "source_file": "host_sbs_direct_glyph_history_cs.hlsl",
-      "source_entrypoint": "confirm_history",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_finish_windows",
-      "source_file": "host_sbs_direct_glyph_history_cs.hlsl",
-      "source_entrypoint": "finish_windows",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_confirm_mask_history",
-      "source_file": "host_sbs_direct_glyph_history_cs.hlsl",
-      "source_entrypoint": "confirm_mask_history",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_publish_line",
-      "source_file": "host_sbs_direct_glyph_history_cs.hlsl",
-      "source_entrypoint": "publish_line",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_finish_history",
-      "source_file": "host_sbs_direct_glyph_history_cs.hlsl",
-      "source_entrypoint": "finish_history",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_direct_glyph_prepare",
-      "source_file": "host_sbs_shared_ui_warp_direct_glyph.hlsl",
-      "source_entrypoint": "prepare_direct_glyph_main",
-      "source_target": "cs_5_0"
     },
     {
       "name": "host_sbs_shared_ui_warp_initialize",
@@ -473,7 +281,7 @@
     },
     {
       "name": "parallax_v2_producer",
-      "description": "Complete authenticated DAV2, OCR, subtitle-locator, and final-coordinate producer.",
+      "description": "Complete authenticated producer: the depth model's input and the text mask network's, the final coordinate, and the text mask with its plane.",
       "specs": [
         "host_sbs_near_identical_fused_preprocess",
         "host_sbs_near_identical_tiled_preprocess",
@@ -489,24 +297,13 @@
         "depth_coordinate_v2_limit",
         "depth_coordinate_v2_vertical_limit_compact",
         "depth_coordinate_v2_limit_compact",
-        "host_sbs_ocr_preprocess",
-        "host_sbs_ocr_cells",
-        "host_sbs_ocr_resolve",
-        "host_sbs_subtitle_locator_resolve",
-        "host_sbs_subtitle_condition",
-        "host_sbs_subtitle_contour_palette",
-        "host_sbs_subtitle_contour_temporal",
-        "host_sbs_subtitle_contour_dense",
-        "host_sbs_subtitle_contour_project",
-        "host_sbs_subtitle_contour_history",
-        "host_sbs_subtitle_contour_history_identity",
-        "host_sbs_subtitle_contour_horizontal",
-        "host_sbs_subtitle_contour_vertical",
-        "host_sbs_subtitle_contour_snapshot",
-        "host_sbs_subtitle_gaussian_vertical_limit",
-        "host_sbs_subtitle_gaussian_horizontal_limit"
+        "host_sbs_text_mask_preprocess",
+        "host_sbs_text_plane_begin",
+        "host_sbs_text_mask_resolve",
+        "host_sbs_text_plane_count",
+        "host_sbs_text_plane_resolve"
       ],
-      "source_closure_sha256": "c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7"
+      "source_closure_sha256": "aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9"
     },
     {
       "name": "parallax_v2_replay_resolve",
@@ -546,7 +343,7 @@
         "parallax_v2_live_renderer",
         "sbs_reprojection_vertex"
       ],
-      "source_closure_sha256": "7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b"
+      "source_closure_sha256": "0d7e84371f005a610222f353250a4355ebdb72541d8eb3d300e3cccaa07e5656"
     },
     {
       "name": "parallax_v2_p010_y",
@@ -569,45 +366,6 @@
       "specs": [
         "parallax_v2_live_mapping",
         "parallax_v2_live_mask"
-      ]
-    },
-    {
-      "name": "direct_glyph_plan",
-      "description": "Projects current OCR cores inside their original covers and publishes the direct glyph matte with its current receipt. Adaptive publication also admits pixels whose original completed score windows own every required tap.",
-      "specs": [
-        "host_sbs_direct_glyph_plan",
-        "host_sbs_direct_glyph_publish",
-        "host_sbs_direct_glyph_gate"
-      ]
-    },
-    {
-      "name": "direct_glyph_palette",
-      "description": "Normalizes the full OCR line, stitches mixed encoder tiles and decodes fill-plus-outline alpha at native pixel centers.",
-      "specs": [
-        "host_sbs_direct_glyph_palette_pack_rgb",
-        "host_sbs_direct_glyph_palette_pack_tile",
-        "host_sbs_direct_glyph_palette_export_roles",
-        "host_sbs_direct_glyph_palette_coarse",
-        "host_sbs_direct_glyph_palette_make_hist",
-        "host_sbs_direct_glyph_palette_smooth_hist",
-        "host_sbs_direct_glyph_palette_choose_colors",
-        "host_sbs_direct_glyph_palette_make_moments",
-        "host_sbs_direct_glyph_palette_smooth_moments",
-        "host_sbs_direct_glyph_palette_prototypes",
-        "host_sbs_direct_glyph_palette_decode_palette",
-        "host_sbs_direct_glyph_begin_history",
-        "host_sbs_direct_glyph_confirm_history",
-        "host_sbs_direct_glyph_finish_windows",
-        "host_sbs_direct_glyph_confirm_mask_history",
-        "host_sbs_direct_glyph_publish_line",
-        "host_sbs_direct_glyph_finish_history"
-      ]
-    },
-    {
-      "name": "direct_glyph_prepare",
-      "description": "Completed shared-warp preparation for the direct glyph matte receipt.",
-      "specs": [
-        "host_sbs_direct_glyph_prepare"
       ]
     },
     {

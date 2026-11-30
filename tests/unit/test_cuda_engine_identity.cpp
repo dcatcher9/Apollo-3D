@@ -65,7 +65,7 @@ TEST(CudaEngineIdentityTest, MemoryReservationChangeDoesNotInvalidateEitherCache
   };
   EXPECT_EQ(current, old);
   EXPECT_EQ(models::engine_filename(model, current), models::engine_filename(model, old));
-  EXPECT_EQ(models::ocr_engine_filename(current), models::ocr_engine_filename(old));
+  EXPECT_EQ(models::text_mask_engine_filename(current), models::text_mask_engine_filename(old));
   EXPECT_EQ(current.find("total-memory"), std::string::npos);
 }
 

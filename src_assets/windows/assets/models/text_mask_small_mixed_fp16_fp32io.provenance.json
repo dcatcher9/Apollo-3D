@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "artifact": {
+    "path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
+    "bytes": 5194443,
+    "sha256": "68e5c66914c91461f6e4c75a55f796c74c7ee8b910914de9658a4f3a55a0d398",
+    "self_contained": true
+  },
+  "weights": {
+    "path": "models/text_mask_small_weights.bin",
+    "bytes": 33056,
+    "sha256": "75c8847532afac749d0b3d04925dd8b5c87ab08c2a6d2e80b4db46b732e1b9e9",
+    "layout": "rows of four float32: the text head, then the logo head; each 59 inputs, 48 and 24 hidden units"
+  },
+  "source": {
+    "logical_model": "text_mask_small",
+    "url": "local-training://mask-own-20261129/claude-a13/step-16000",
+    "bytes": 10123980,
+    "sha256": "4a51eab5d020b35c298fccc6e676247cd3b118ccf779b05b3608a0a815c41b9e",
+    "checkpoint_sha256": "681b035c0a68009cbe709f6c8bdc0738dcea527abb2d7124eb646af0a084a35a",
+    "backbone": "PP-OCRv6 small text detector (stem and neck), fine-tuned",
+    "backbone_onnx_sha256": "422abe6e40a039b7776234b5c20439235c4ba1f432b62a27ed6abf6a1c9467dc",
+    "license": "Apache-2.0"
+  },
+  "conversion": {
+    "tool": "nvidia-modelopt",
+    "version": "0.45.0",
+    "recipe": "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1",
+    "calibration_profile": "apollo-text-mask-bands-960x160-v1",
+    "low_precision_type": "fp16",
+    "keep_io_types": true,
+    "calibration_samples": 8
+  },
+  "graph": {
+    "opset": 17,
+    "nodes_before": 504,
+    "nodes_after": 505,
+    "input": {
+      "name": "band",
+      "dtype": "float32",
+      "shape": [
+        1,
+        3,
+        160,
+        960
+      ]
+    },
+    "internal_dtype": "float16",
+    "output": {
+      "name": "maps",
+      "dtype": "float32",
+      "shape": [
+        1,
+        11,
+        160,
+        960
+      ]
+    },
+    "output_planes": [
+      "the level-line region as a probability (not read by the host)",
+      "text lower bound (logit)",
+      "text upper bound (logit)",
+      "feature 0",
+      "feature 1",
+      "feature 2",
+      "feature 3",
+      "feature 4",
+      "feature 5",
+      "logo lower bound (logit)",
+      "logo upper bound (logit)"
+    ]
+  }
+}

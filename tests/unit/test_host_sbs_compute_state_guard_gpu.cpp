@@ -3,21 +3,22 @@
  * @brief Sentinel tests for the compute-state guard of each Host SBS pass family.
  */
 #include "src/host_sbs_compute_state_guard.h"
-#include "src/host_sbs_direct_glyph_gpu.h"
-#include "src/host_sbs_direct_glyph_publication_gpu.h"
 
 #include <d3dcompiler.h>
 #include <gtest/gtest.h>
-#include <type_traits>
 #include <vector>
 
 namespace {
   using Microsoft::WRL::ComPtr;
   namespace guard = models::host_sbs_compute_state;
 
-  // Each pass family restores exactly the slots it binds.
-  static_assert(std::is_same_v<models::host_sbs_direct_glyph_gpu::detail::palette_state_t, guard::guard_t<16u, 5u, 1u>>);
-  static_assert(std::is_same_v<models::host_sbs_direct_glyph_publication::compute_state_t, guard::guard_t<19u, 8u, 3u>>);
+  // Each pass family restores exactly the slots it binds: the text mask pass binds three
+  // inputs, three outputs and one constant buffer (src/host_sbs_text_mask_gpu.h); the text
+  // protection binds five inputs, six outputs and three constant buffers
+  // (src/host_sbs_text_protection.h). Both keep their guard type private, so the same
+  // instantiations are named here.
+  using text_mask_state_t = guard::guard_t<3u, 3u, 1u>;
+  using text_protection_state_t = guard::guard_t<5u, 6u, 3u>;
 
   template<class Guard>
   struct counts_t;
@@ -179,11 +180,11 @@ namespace {
     }
   }
 
-  TEST(HostSbsComputeStateGuardGpuTest, DirectGlyphPaletteRestoresExactlyItsSlots) {
-    expect_exact_restore<models::host_sbs_direct_glyph_gpu::detail::palette_state_t>();
+  TEST(HostSbsComputeStateGuardGpuTest, TextMaskRestoresExactlyItsSlots) {
+    expect_exact_restore<text_mask_state_t>();
   }
 
-  TEST(HostSbsComputeStateGuardGpuTest, DirectGlyphPublicationRestoresExactlyItsSlots) {
-    expect_exact_restore<models::host_sbs_direct_glyph_publication::compute_state_t>();
+  TEST(HostSbsComputeStateGuardGpuTest, TextProtectionRestoresExactlyItsSlots) {
+    expect_exact_restore<text_protection_state_t>();
   }
 }  // namespace

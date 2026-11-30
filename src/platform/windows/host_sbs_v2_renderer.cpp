@@ -74,7 +74,6 @@ namespace platf::dxgi {
     std::array<ID3D11Buffer *, 5u> constants {command.geometry_constants, command.subtitle_constants};
     if (const auto &pin = command.shared_pin) {
       std::copy(command.shader_resources.begin(), command.shader_resources.end(), shared_resources.begin());
-      shared_resources[7u] = pin->selected_receipt;
       std::copy(pin->planes.begin(), pin->planes.end(), shared_resources.begin() + 12u);
       constants[4u] = pin->geometry_constants;
       resources = shared_resources.data();

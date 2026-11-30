@@ -23,11 +23,11 @@ namespace cuda_conditional_graph {
   inline constexpr std::uint32_t proposal_magic = 0x504f5250u;  // PROP
   inline constexpr std::uint32_t request_magic = 0x54535152u;  // RQST
   inline constexpr std::uint32_t receipt_magic = 0x47524243u;  // CBRG
-  inline constexpr std::uint32_t optional_ocr_receipt_magic = 0x52434f4fu;  // OOCR
+  inline constexpr std::uint32_t optional_text_mask_receipt_magic = 0x52434f4fu;  // OOCR
   // Compatibility name for the stable transaction ABI. The marker authenticates execution of
-  // the optional OCR sibling, which executes only with an authenticated infer branch.
+  // the optional text mask sibling, which executes only with an authenticated infer branch.
   inline constexpr std::uint32_t optional_infer_receipt_magic =
-    optional_ocr_receipt_magic;
+    optional_text_mask_receipt_magic;
 
   enum class branch_e : std::uint32_t {
     reuse = 0u,
@@ -36,9 +36,9 @@ namespace cuda_conditional_graph {
 
   enum class work_flag_e : std::uint32_t {
     none = 0u,
-    optional_ocr = 1u << 0u,
+    optional_text_mask = 1u << 0u,
     subtitle_observation = 1u << 1u,
-    optional_infer = optional_ocr,  // Stable source-compatible spelling.
+    optional_infer = optional_text_mask,  // Stable source-compatible spelling.
   };
 
   [[nodiscard]] constexpr std::uint32_t work_flags_value(
@@ -47,22 +47,22 @@ namespace cuda_conditional_graph {
     return static_cast<std::uint32_t>(flags);
   }
 
-  static_assert(work_flags_value(work_flag_e::optional_ocr) == 1u);
+  static_assert(work_flags_value(work_flag_e::optional_text_mask) == 1u);
   static_assert(work_flags_value(work_flag_e::subtitle_observation) == 2u);
 
   [[nodiscard]] constexpr bool authenticated_work_flags(
     const std::uint32_t flags
   ) noexcept {
     return flags == work_flags_value(work_flag_e::none) ||
-           flags == work_flags_value(work_flag_e::optional_ocr) ||
+           flags == work_flags_value(work_flag_e::optional_text_mask) ||
            flags == work_flags_value(work_flag_e::subtitle_observation);
   }
 
-  [[nodiscard]] constexpr bool optional_ocr_executes(
+  [[nodiscard]] constexpr bool optional_text_mask_executes(
     const std::uint32_t flags,
     const branch_e resolved
   ) noexcept {
-    return flags == work_flags_value(work_flag_e::optional_ocr) &&
+    return flags == work_flags_value(work_flag_e::optional_text_mask) &&
            resolved == branch_e::infer;
   }
 
@@ -71,7 +71,7 @@ namespace cuda_conditional_graph {
    * The setter stages resolved fields with magic zero, then selects the existing children.
    * One parent kernel depending on BOTH conditional siblings publishes CBRG last. Invalid RQST
    * or staged records remain uncommitted; valid RQST plus malformed PROP still selects infer
-   * without OCR. Only a committed CBRG matching valid RQST is consumable. This proves post-child
+   * without text mask. Only a committed CBRG matching valid RQST is consumable. This proves post-child
    * execution ordering, not numerical model validity or CPU owner publication.
    */
   struct alignas(16) decision_record_t {
@@ -193,18 +193,18 @@ namespace cuda_conditional_graph {
                             branch_e::reuse :
                             branch_e::infer;
     const auto value = static_cast<std::uint32_t>(resolved);
-    const bool optional_ocr = optional_child_present && proposal_valid &&
-                              optional_ocr_executes(request.work_flags, resolved);
+    const bool optional_text_mask = optional_child_present && proposal_valid &&
+                              optional_text_mask_executes(request.work_flags, resolved);
     return {
       value,
       value ^ decision_cookie ^
-        (optional_ocr ? optional_ocr_receipt_magic : 0u),
+        (optional_text_mask ? optional_text_mask_receipt_magic : 0u),
       request.token_low,
       request.token_high,
       request.token_low ^ token_low_cookie,
       request.token_high ^ token_high_cookie,
       authenticated_request(request) ? receipt_magic : 0u,
-      optional_ocr ? optional_ocr_receipt_magic : 0u,
+      optional_text_mask ? optional_text_mask_receipt_magic : 0u,
     };
   }
 
@@ -213,8 +213,8 @@ namespace cuda_conditional_graph {
     const request_record_t &request
   ) noexcept {
     const bool optional_receipt = receipt.reserved == 0u ||
-                                  (receipt.reserved == optional_ocr_receipt_magic &&
-                                   optional_ocr_executes(
+                                  (receipt.reserved == optional_text_mask_receipt_magic &&
+                                   optional_text_mask_executes(
                                      request.work_flags,
                                      static_cast<branch_e>(receipt.decision)
                                    ));
@@ -230,12 +230,12 @@ namespace cuda_conditional_graph {
            receipt.magic == receipt_magic && optional_receipt;
   }
 
-  [[nodiscard]] constexpr bool authenticated_optional_ocr_receipt(
+  [[nodiscard]] constexpr bool authenticated_optional_text_mask_receipt(
     const decision_record_t &receipt,
     const request_record_t &request
   ) noexcept {
     return authenticated_receipt(receipt, request) &&
-           receipt.reserved == optional_ocr_receipt_magic;
+           receipt.reserved == optional_text_mask_receipt_magic;
   }
 
   /** Exact embedded PTX passed to nvcuda.dll's JIT; no toolkit artifact is loaded. */
@@ -306,8 +306,8 @@ namespace cuda_conditional_graph {
     // Optional sibling IF child. An authenticated, preprocess-ready request runs it only
     // when DAV2 resolves to infer. It has no dependency on infer_child, so CUDA may schedule both
     // graphs concurrently and the root joins them before completion. Host SBS uses this for the
-    // isolated OCR TensorRT context while
-    // keeping the published depth/OCR/SLR tuple atomic across reuse.
+    // isolated text mask TensorRT context while
+    // keeping the published depth, text mask and plane tuple atomic across reuse.
     CUgraph optional_infer_child = nullptr;
     CUgraph reuse_child = nullptr;  // Optional IF/ELSE false body; null means skip on reuse.
     CUdeviceptr decision_record = 0u;  // Both records must be 16-byte aligned.
@@ -509,7 +509,7 @@ namespace cuda_conditional_graph {
     CUgraphExec executable_ = nullptr;
     // Common start, depth completion, optional completion. The parent graph borrows these events.
     std::array<CUevent, 3u> branch_events_ {};
-    // The fixed DAV2 and optional fixed OCR TensorRT graphs each own at most the two captured
+    // The fixed DAV2 and optional fixed text mask TensorRT graphs each own at most the two captured
     // pageable scalar-prefix copies validated by build(). Their device mirrors live outside the
     // conditional body and are refreshed before its setter node on every root launch.
     CUdeviceptr scalar_mirrors_[4] {};

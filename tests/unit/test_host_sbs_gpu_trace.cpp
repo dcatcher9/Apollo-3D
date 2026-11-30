@@ -51,7 +51,7 @@ namespace {
       "#define GPU_TRACE_HEADER_WORDS 16u",
       "#define GPU_TRACE_RECORD_WORDS 136u",
       "#define GPU_TRACE_TRANSACTION_WORDS 64u",
-      "#define GPU_TRACE_LOCATOR_WORDS 40u",
+      "#define GPU_TRACE_PLANE_WORDS 40u",
       "#define GPU_TRACE_CONDITION_WORDS 6u",
       "#define GPU_TRACE_HEADER_NEXT_SEQUENCE_LOW 4u",
       "#define GPU_TRACE_HEADER_NEXT_SEQUENCE_HIGH 5u",
@@ -74,7 +74,7 @@ namespace {
       "#define GPU_TRACE_RECORD_FIELD_WIDTH 20u",
       "#define GPU_TRACE_RECORD_TRANSACTION_WORD_COUNT 22u",
       "#define GPU_TRACE_RECORD_TRANSACTION_BEGIN 24u",
-      "#define GPU_TRACE_RECORD_LOCATOR_BEGIN 88u",
+      "#define GPU_TRACE_RECORD_PLANE_BEGIN 88u",
       "#define GPU_TRACE_RECORD_CONDITION_BEGIN 128u",
       "#define GPU_TRACE_RECORD_OBSERVATION_TIMESTAMP_LOW 134u",
       "#define GPU_TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH 135u",
@@ -84,7 +84,7 @@ namespace {
       "#define GPU_TRACE_DEPTH_REUSE 1u",
       "#define GPU_TRACE_DEPTH_INFER 2u",
       "#define GPU_TRACE_SUBTITLE_SUPPRESSED 0u",
-      "#define GPU_TRACE_SUBTITLE_OPTIONAL_OCR 1u",
+      "#define GPU_TRACE_SUBTITLE_OPTIONAL_TEXT_MASK 1u",
       "#define GPU_TRACE_SUBTITLE_ABSTENTION 2u",
       "#define GPU_TRACE_SUBTITLE_HELD_WITH_DEPTH 5u",
       "#define GPU_TRACE_SUBTITLE_INVALID 6u",
@@ -99,7 +99,7 @@ namespace {
       "#define GPU_TRACE_REQUEST_MAGIC 0x54535152u",
       "#define GPU_TRACE_OPTIONAL_RECEIPT_MAGIC 0x52434F4Fu",
       "#define GPU_TRACE_WORK_FLAGS_COOKIE 0x6F435257u",
-      "#define GPU_TRACE_WORK_OPTIONAL_OCR (1u << 0u)",
+      "#define GPU_TRACE_WORK_OPTIONAL_TEXT_MASK (1u << 0u)",
       "#define GPU_TRACE_WORK_SUBTITLE_OBSERVATION (1u << 1u)",
     };
     for (const auto *definition : definitions) {
@@ -169,13 +169,13 @@ namespace {
     };
     constexpr std::array cases {
       case_t {
-        cuda_conditional_graph::work_flag_e::optional_ocr,
+        cuda_conditional_graph::work_flag_e::optional_text_mask,
         trace::host_subtitle_outcome_e::ordinary_record,
         true,
         trace::subtitle_disposition_e::held_with_depth,
       },
       case_t {
-        cuda_conditional_graph::work_flag_e::optional_ocr,
+        cuda_conditional_graph::work_flag_e::optional_text_mask,
         trace::host_subtitle_outcome_e::ordinary_record,
         false,
         trace::subtitle_disposition_e::held_with_depth,
@@ -202,7 +202,7 @@ namespace {
       );
       ASSERT_TRUE(receipt.receipt_valid);
       ASSERT_EQ(receipt.depth, trace::depth_disposition_e::reuse);
-      EXPECT_FALSE(receipt.optional_ocr_executed);
+      EXPECT_FALSE(receipt.optional_text_mask_executed);
       EXPECT_EQ(
         trace::classify_subtitle_disposition(
           cuda_conditional_graph::work_flags_value(test.work),
@@ -225,13 +225,13 @@ namespace {
     };
     constexpr std::array cases {
       case_t {
-        cuda_conditional_graph::work_flag_e::optional_ocr,
+        cuda_conditional_graph::work_flag_e::optional_text_mask,
         trace::host_subtitle_outcome_e::ordinary_record,
         true,
-        trace::subtitle_disposition_e::optional_ocr,
+        trace::subtitle_disposition_e::optional_text_mask,
       },
       case_t {
-        cuda_conditional_graph::work_flag_e::optional_ocr,
+        cuda_conditional_graph::work_flag_e::optional_text_mask,
         trace::host_subtitle_outcome_e::ordinary_record,
         false,
         trace::subtitle_disposition_e::abstention,
@@ -280,7 +280,7 @@ namespace {
 
   TEST(HostSbsGpuTraceContractTest, ReuseCannotClaimASeparateCurrentSubtitlePublication) {
     constexpr std::uint64_t token = 0x1020304050607080ull;
-    for (const auto work : {cuda_conditional_graph::work_flag_e::optional_ocr,
+    for (const auto work : {cuda_conditional_graph::work_flag_e::optional_text_mask,
                            cuda_conditional_graph::work_flag_e::subtitle_observation}) {
       const auto receipt = trace::authenticate_receipt(
         transaction(token, cuda_conditional_graph::branch_e::reuse, work, true),
@@ -291,7 +291,7 @@ namespace {
       EXPECT_EQ(trace::classify_subtitle_disposition(
                   cuda_conditional_graph::work_flags_value(work),
                   trace::host_subtitle_outcome_e::ordinary_record, receipt,
-                  trace::ocr_record_submitted | trace::condition_executed),
+                  trace::text_mask_record_submitted | trace::condition_executed),
                 trace::subtitle_disposition_e::invalid);
     }
   }
@@ -343,7 +343,7 @@ namespace {
     );
     ASSERT_FALSE(invalid_receipt.receipt_valid);
     constexpr auto published_flags =
-      trace::ocr_record_submitted | trace::condition_executed;
+      trace::text_mask_record_submitted | trace::condition_executed;
     EXPECT_EQ(
       trace::classify_subtitle_disposition(
         cuda_conditional_graph::work_flags_value(
@@ -417,21 +417,21 @@ namespace {
     auto words = transaction(
       token,
       cuda_conditional_graph::branch_e::reuse,
-      cuda_conditional_graph::work_flag_e::optional_ocr,
+      cuda_conditional_graph::work_flag_e::optional_text_mask,
       false
     );
-    words[7u] = cuda_conditional_graph::optional_ocr_receipt_magic;
+    words[7u] = cuda_conditional_graph::optional_text_mask_receipt_magic;
     words[1u] = words[0u] ^ cuda_conditional_graph::decision_cookie ^ words[7u];
     const auto receipt = trace::authenticate_receipt(
       words,
       token,
       cuda_conditional_graph::work_flags_value(
-        cuda_conditional_graph::work_flag_e::optional_ocr
+        cuda_conditional_graph::work_flag_e::optional_text_mask
       ),
       trace::submission_class_e::gpu_undecided
     );
     EXPECT_FALSE(receipt.receipt_valid);
-    EXPECT_FALSE(receipt.optional_ocr_executed);
+    EXPECT_FALSE(receipt.optional_text_mask_executed);
   }
 
   TEST(HostSbsGpuTraceWarpTest, AppendsAuthenticatesWrapsAndRepairsCommittedRing) {
@@ -484,7 +484,7 @@ namespace {
     auto transaction_words = transaction(
       token,
       cuda_conditional_graph::branch_e::reuse,
-      cuda_conditional_graph::work_flag_e::optional_ocr,
+      cuda_conditional_graph::work_flag_e::optional_text_mask,
       true
     );
     D3D11_BUFFER_DESC transaction_desc {};
@@ -507,44 +507,43 @@ namespace {
       transaction_buffer.Get(), &raw_srv_desc, transaction_srv.ReleaseAndGetAddressOf()
     )));
 
-    std::array<std::uint32_t, trace::subtitle_locator_word_count> locator {};
-    locator[0u] = v2::subtitle_plane_state_schema;
-    locator[1u] = v2::subtitle_plane_state_tag;
-    locator[2u] = v2::subtitle_plane_current_valid_flag;
-    locator[3u] = 1u;
-    locator[4u] = 41u;
-    locator[6u] = 9u;
-    locator[8u] = 12000u;
-    locator[10u] = 1920u;
-    locator[11u] = 1080u;
-    locator[12u] = 770u;
-    locator[13u] = 434u;
-    locator[14u] = 325u;
-    locator[15u] = 424u;
-    locator[16u] = 1u;
-    locator[17u] = 1u;
-    locator[18u] = 769u;
-    locator[19u] = 433u;
-    locator[20u] = 3u;
-    locator[24u] = 1u;
-    locator[27u] = 0x3c23d70au;  // applied float32 0.01
-    locator[36u] = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
-    locator[37u] = 4100u;
+    std::array<std::uint32_t, trace::subtitle_plane_word_count> plane_state {};
+    plane_state[0u] = v2::subtitle_plane_state_schema;
+    plane_state[1u] = v2::subtitle_plane_state_tag;
+    plane_state[2u] = v2::subtitle_plane_current_valid_flag;
+    plane_state[3u] = 1u;
+    plane_state[4u] = 41u;
+    plane_state[6u] = 9u;
+    plane_state[8u] = 12000u;
+    plane_state[10u] = 1920u;
+    plane_state[11u] = 1080u;
+    plane_state[12u] = 770u;
+    plane_state[13u] = 434u;
+    // Words 14 and 15 are reserved and stay zero.
+    plane_state[16u] = 1u;
+    plane_state[17u] = 1u;
+    plane_state[18u] = 769u;
+    plane_state[19u] = 433u;
+    plane_state[20u] = 3u;
+    plane_state[24u] = 1u;
+    plane_state[27u] = 0x3c23d70au;  // applied float32 0.01
+    plane_state[36u] = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
+    plane_state[37u] = 4100u;
     std::array<std::uint32_t, trace::subtitle_condition_word_count> condition {
       v2::subtitle_condition_param_schema,
       v2::subtitle_condition_param_tag,
       1u,
       0u,
       2u,
-      locator[27u],
+      plane_state[27u],
     };
-    ComPtr<ID3D11Buffer> locator_buffer;
-    ComPtr<ID3D11ShaderResourceView> locator_srv;
+    ComPtr<ID3D11Buffer> plane_state_buffer;
+    ComPtr<ID3D11ShaderResourceView> plane_state_srv;
     ComPtr<ID3D11Buffer> condition_buffer;
     ComPtr<ID3D11ShaderResourceView> condition_srv;
     ASSERT_TRUE(create_structured_buffer(
-      device.Get(), locator.data(), locator.size(), D3D11_BIND_SHADER_RESOURCE,
-      locator_buffer, &locator_srv
+      device.Get(), plane_state.data(), plane_state.size(), D3D11_BIND_SHADER_RESOURCE,
+      plane_state_buffer, &plane_state_srv
     ));
     ASSERT_TRUE(create_structured_buffer(
       device.Get(), condition.data(), condition.size(), D3D11_BIND_SHADER_RESOURCE,
@@ -600,7 +599,7 @@ namespace {
       41u, 0u, 0u, 0u, 0x89abcdefu, 0x01234567u,
       static_cast<std::uint32_t>(token), static_cast<std::uint32_t>(token >> 32u),
       cuda_conditional_graph::work_flags_value(
-        cuda_conditional_graph::work_flag_e::optional_ocr),
+        cuda_conditional_graph::work_flag_e::optional_text_mask),
       static_cast<std::uint32_t>(trace::submission_class_e::gpu_undecided),
       trace::subtitle_branch_gated,
       static_cast<std::uint32_t>(trace::host_subtitle_outcome_e::ordinary_record),
@@ -612,7 +611,7 @@ namespace {
         constants_buffer.Get(), 0u, nullptr, constants.data(), 0u, 0u
       );
       ID3D11ShaderResourceView *srvs[] = {
-        transaction_srv.Get(), locator_srv.Get(), condition_srv.Get()
+        transaction_srv.Get(), plane_state_srv.Get(), condition_srv.Get()
       };
       context->CSSetShader(shader.Get(), nullptr, 0u);
       context->CSSetShaderResources(0u, 3u, srvs);
@@ -693,7 +692,7 @@ namespace {
       cuda_conditional_graph::work_flag_e::subtitle_observation
     );
     constants[9u] = static_cast<std::uint32_t>(trace::submission_class_e::force_infer);
-    constants[10u] = trace::ocr_record_submitted | trace::condition_executed;
+    constants[10u] = trace::text_mask_record_submitted | trace::condition_executed;
     for (std::uint32_t index = 0u; index < trace::capacity; ++index) {
       dispatch();
     }

@@ -660,7 +660,7 @@ namespace offline_sbs {
       );
 
       // The same build's causal estimator/renderer pass runs in this process. Offline conversion
-      // removes wall-clock pacing; it does not replace the online camera, OCR, conditioning, or
+      // removes wall-clock pacing; it does not replace the online camera, text mask, conditioning, or
       // renderer state machines with an offline replay implementation.
       const auto analysis_input = work / "analysis-input";
       // These directories retain source identity and the causal pass's bounded diagnostics.

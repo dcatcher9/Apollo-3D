@@ -62,21 +62,21 @@ TEST(ModelManagerTest, CurrentDepthFilenameRejectsTruncatedHashesAndPaths) {
   EXPECT_FALSE(models::engine_cache_path_fits_native_limit(prefix / std::string(252u, 'a')));
 }
 
-TEST(ModelManagerTest, OcrEngineFilenameIsBoundedAndCommitsTheCompleteIdentity) {
+TEST(ModelManagerTest, TextMaskEngineFilenameIsBoundedAndCommitsTheCompleteIdentity) {
   const std::string compatibility_tag =
     "trt11_2_1_2-sm120-gpu0123456789abcdef-onnx" + std::string(64, 'a');
-  const auto filename = models::ocr_engine_filename(compatibility_tag);
+  const auto filename = models::text_mask_engine_filename(compatibility_tag);
 
   EXPECT_EQ(
     filename,
-    "ppocrv6_tiny_det_modelopt_fp16.cache-"
-    "ddea1dd1468273af92bf7f29accba1c2d4972261bd312d2a88b052810f25acd6.engine"
+    "text_mask_small_modelopt_fp16.cache-"
+    "8297a4838f86c76a91c4f8638ca2bbc83be8962ae3e1946f94b0c51d27596eae.engine"
   );
-  EXPECT_EQ(filename, models::ocr_engine_filename(compatibility_tag));
-  EXPECT_NE(filename, models::ocr_engine_filename(compatibility_tag + "-changed"));
+  EXPECT_EQ(filename, models::text_mask_engine_filename(compatibility_tag));
+  EXPECT_NE(filename, models::text_mask_engine_filename(compatibility_tag + "-changed"));
   EXPECT_LT(filename.size() + std::string_view(".part").size(), 128u);
 
-  constexpr std::string_view prefix = "ppocrv6_tiny_det_modelopt_fp16.cache-";
+  constexpr std::string_view prefix = "text_mask_small_modelopt_fp16.cache-";
   constexpr std::string_view suffix = ".engine";
   ASSERT_TRUE(filename.starts_with(prefix));
   ASSERT_TRUE(filename.ends_with(suffix));

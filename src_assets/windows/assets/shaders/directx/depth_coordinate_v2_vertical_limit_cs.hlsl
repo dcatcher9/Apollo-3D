@@ -291,36 +291,9 @@ void V2LimitMain(uint3 group_id, uint3 group_thread_id, bool compact) {
     }
 }
 
-// Subtitle transitions are horizontal-only. This compatibility stage copies the current
-// proposal exactly; disabled/empty/malformed control copies immutable Base instead.
-StructuredBuffer<uint> GaussianSmoothingControl : register(t2);
-Texture2D<float> GaussianBase : register(t3);
-
-bool GaussianSmoothingEnabled() {
-    uint words, stride;
-    GaussianSmoothingControl.GetDimensions(words, stride);
-    if (words != 1u || stride != 4u) return false;
-    return GaussianSmoothingControl[0u] == 1u;
-}
-
 [numthreads(V2_LIMIT_GROUP_LINES, V2_LIMIT_LINE_CHUNKS, 1)]
 void main(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThreadID) {
     V2LimitMain(group_id, group_thread_id, false);
-}
-
-[numthreads(V2_LIMIT_GROUP_LINES, V2_LIMIT_LINE_CHUNKS, 1)]
-void subtitle_main(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThreadID) {
-    bool enabled = GaussianSmoothingEnabled();
-    uint x = group_id.x * V2_LIMIT_GROUP_LINES + group_thread_id.x;
-    if (x < target_w) {
-        [loop]
-        for (uint y = group_thread_id.y; y < target_h; y += V2_LIMIT_LINE_CHUNKS) {
-            uint2 position = uint2(x, y);
-            float value = enabled ? OwnershipRefined.Load(int3(position, 0)) :
-                GaussianBase.Load(int3(position, 0));
-            VerticalConditioned[position] = value;
-        }
-    }
 }
 
 [numthreads(V2_LIMIT_GROUP_LINES, V2_LIMIT_LINE_CHUNKS, 1)]

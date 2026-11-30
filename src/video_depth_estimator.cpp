@@ -14,7 +14,7 @@
 #include "host_sbs_gpu_trace.h"
 #include "host_sbs_shader_cache.h"
 #include "host_sbs_depth_gpu_timing.h"
-#include "host_sbs_direct_glyph_route.h"
+#include "host_sbs_text_protection.h"
 #include "host_sbs_publication_readback.h"
 #include "host_sbs_subtitle_publication.h"
 #include "host_sbs_v2_gpu_executor.h"
@@ -72,12 +72,12 @@ namespace models {
     static_assert(near_identical_request_magic == cuda_conditional_graph::request_magic);
     static_assert(near_identical_receipt_magic == cuda_conditional_graph::receipt_magic);
     static_assert(near_identical_optional_receipt_magic ==
-                  cuda_conditional_graph::optional_ocr_receipt_magic);
+                  cuda_conditional_graph::optional_text_mask_receipt_magic);
     static_assert(near_identical_work_flags_cookie ==
                   cuda_conditional_graph::work_flags_cookie);
-    static_assert(near_identical_work_optional_ocr ==
+    static_assert(near_identical_work_optional_text_mask ==
                   cuda_conditional_graph::work_flags_value(
-                    cuda_conditional_graph::work_flag_e::optional_ocr
+                    cuda_conditional_graph::work_flag_e::optional_text_mask
                   ));
     static_assert(near_identical_work_subtitle_observation ==
                   cuda_conditional_graph::work_flags_value(
@@ -108,12 +108,12 @@ namespace models {
     [[nodiscard]] constexpr cuda_conditional_graph::work_flag_e
     subtitle_transaction_work(
       const depth_optional_work_mode_e requested,
-      const bool ocr_ready
+      const bool text_mask_ready
     ) noexcept {
       switch (requested) {
         case depth_optional_work_mode_e::ordinary:
-          return ocr_ready ?
-                   cuda_conditional_graph::work_flag_e::optional_ocr :
+          return text_mask_ready ?
+                   cuda_conditional_graph::work_flag_e::optional_text_mask :
                    cuda_conditional_graph::work_flag_e::subtitle_observation;
         case depth_optional_work_mode_e::suppress_subtitle:
         case depth_optional_work_mode_e::disable_subtitle:
@@ -122,18 +122,6 @@ namespace models {
       return cuda_conditional_graph::work_flag_e::none;
     }
 
-    static_assert(fit_subtitle_analysis_geometry(
-                    1920u, 1080u, {770, 434}).roi_top == 325u);
-    static_assert(fit_subtitle_analysis_geometry(
-                    1920u, 1080u, {770, 434}).roi_bottom == 430u);
-    static_assert(fit_subtitle_analysis_geometry(
-                    2560u, 1080u, {1022, 434}).roi_top == 289u);
-    static_assert(fit_subtitle_analysis_geometry(
-                    3440u, 1440u, {1036, 434}).roi_top == 287u);
-    static_assert(fit_subtitle_analysis_geometry(
-                    1080u, 1920u, {434, 770}).roi_top == 709u);
-    static_assert(fit_subtitle_analysis_geometry(
-                    1080u, 1920u, {434, 770}).roi_bottom == 768u);
     static_assert(host_sbs_v2_depth_shape_is_authenticated({770, 434}));
     static_assert(host_sbs_v2_depth_shape_is_authenticated({1022, 434}));
     static_assert(host_sbs_v2_depth_shape_is_authenticated({1036, 434}));
@@ -186,8 +174,6 @@ namespace models {
         static_cast<bool>(result.shadow_vertical_majorant) != expects_base_diagnostics ||
         static_cast<bool>(result.shadow_vertical_conditioned) != expects_base_diagnostics ||
         !result.shadow_base_final_parallax ||
-        (result.subtitle_conditioning_diagnostics_current &&
-         !result.shadow_conditioned_final_parallax) ||
         !result.shadow_state || !result.shadow_frame_stats ||
         !result.raw_model_provenance || !result.composite_depth_runtime_provenance ||
         !result.parallax_v2_shader_provenance ||
@@ -237,12 +223,11 @@ namespace models {
     }
 
     std::array<Microsoft::WRL::ComPtr<ID3D11Resource>, 6u> field_resources;
-    const std::array<ID3D11ShaderResourceView *, 5u> field_views {
+    const std::array<ID3D11ShaderResourceView *, 4u> field_views {
       result.shadow_candidate_parallax.Get(),
       result.shadow_vertical_majorant.Get(),
       result.shadow_vertical_conditioned.Get(),
       result.shadow_base_final_parallax.Get(),
-      result.shadow_conditioned_final_parallax.Get(),
     };
     for (std::size_t index = 0u; index < field_views.size(); ++index) {
       if (!field_views[index]) {
@@ -282,7 +267,7 @@ namespace models {
         }
       }
     }
-    if (!result.ocr_box_record || !result.subtitle_locator_state) {
+    if (!result.subtitle_plane_state) {
       return false;
     }
 
@@ -353,47 +338,25 @@ namespace models {
   }  // namespace
 
   struct video_depth_estimator::impl {
-    static constexpr std::uint32_t ocr_grid_width = ocr_engine_width / 8;
-    static constexpr std::uint32_t ocr_grid_height = ocr_engine_height;
-    static constexpr std::uint32_t ocr_cells_per_group = 32;
-    static constexpr std::uint32_t ocr_cell_rows_per_group = 4;
-    static constexpr std::uint32_t ocr_cell_group_count =
-      (ocr_grid_width + ocr_cells_per_group - 1u) / ocr_cells_per_group;
-    static constexpr std::uint32_t ocr_cell_group_row_count =
-      (ocr_grid_height + ocr_cell_rows_per_group - 1u) / ocr_cell_rows_per_group;
-    static constexpr std::uint32_t ocr_cell_words = 1;
-    static constexpr std::uint32_t ocr_cell_stats_word_count =
-      ocr_grid_width * ocr_grid_height * ocr_cell_words;
-    static constexpr std::uint32_t ocr_box_record_word_count =
-      depth_coordinate_v2::subtitle_ocr_record_word_count;
-    static constexpr std::uint32_t ocr_box_record_schema =
-      depth_coordinate_v2::subtitle_ocr_record_schema;
-    static constexpr std::uint32_t ocr_box_record_tag =
-      depth_coordinate_v2::subtitle_ocr_record_tag;
-    static constexpr std::uint32_t subtitle_locator_state_word_count =
+    static constexpr std::uint32_t subtitle_plane_state_word_count =
       depth_coordinate_v2::subtitle_plane_state_word_count;
     static constexpr std::uint32_t subtitle_condition_param_word_count =
       depth_coordinate_v2::subtitle_condition_param_word_count;
     using near_identical_constants_t = std::array<std::uint32_t, 20u>;
-    using ocr_resolve_constants_t = std::array<std::uint32_t, 24u>;
+    using text_mask_resolve_constants_t = std::array<std::uint32_t, 8u>;
     static_assert(sizeof(near_identical_constants_t) == 80u);
     static_assert(sizeof(near_identical_constants_t) % 16u == 0u);
-    static_assert(sizeof(ocr_resolve_constants_t) == 96u);
-    static_assert(sizeof(ocr_resolve_constants_t) % 16u == 0u);
-    static_assert(depth_coordinate_v2::subtitle_ocr_local_candidate_word_count % 4u == 0u);
+    static_assert(sizeof(text_mask_resolve_constants_t) == 32u);
+    static_assert(sizeof(text_mask_resolve_constants_t) % 16u == 0u);
     static_assert(
       host_sbs_gpu_trace::transaction_word_count == near_identical_gpu_decision_word_count
     );
     static_assert(
-      host_sbs_gpu_trace::subtitle_locator_word_count == subtitle_locator_state_word_count
+      host_sbs_gpu_trace::subtitle_plane_word_count == subtitle_plane_state_word_count
     );
     static_assert(
       host_sbs_gpu_trace::subtitle_condition_word_count == subtitle_condition_param_word_count
     );
-    static_assert(ocr_grid_width * 8u ==
-                  depth_coordinate_v2::subtitle_ocr_output_width);
-    static_assert(ocr_grid_height ==
-                  depth_coordinate_v2::subtitle_ocr_output_height);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
@@ -407,15 +370,15 @@ namespace models {
     CUstream cu_stream = nullptr;
     CUdevice cuda_device = -1;
     std::string engine_key;
-    // PP-OCR owns a distinct mutable TensorRT context. Its captured graph is a sibling IF node in
-    // the one joined CUDA root, so DAV2 and OCR may overlap without a second host-managed stream.
-    nvinfer1::ICudaEngine *ocr_engine = nullptr;
-    nvinfer1::IExecutionContext *ocr_exec_context = nullptr;
-    std::string ocr_engine_key;
-    bool ocr_context_pooled = false;
-    bool ocr_context_warmed = false;
-    detail::warmed_execution_context_health_t ocr_context_health;
-    bool ocr_available = false;
+    // The text mask network owns a distinct mutable TensorRT context. Its captured graph is a sibling IF node in
+    // the one joined CUDA root, so DAV2 and text mask may overlap without a second host-managed stream.
+    nvinfer1::ICudaEngine *text_mask_engine = nullptr;
+    nvinfer1::IExecutionContext *text_mask_exec_context = nullptr;
+    std::string text_mask_engine_key;
+    bool text_mask_context_pooled = false;
+    bool text_mask_context_warmed = false;
+    detail::warmed_execution_context_health_t text_mask_context_health;
+    bool text_mask_available = false;
 
     float ema_alpha;
     float ema_edge_change;
@@ -426,7 +389,6 @@ namespace models {
     float minmax_alpha;  // temporal EMA blend for the normalized min/max
     const bool diagnostics_enabled;
     const bool normalized_depth_diagnostics_enabled;
-    const subtitle_legacy_matte_e subtitle_legacy_matte;
     struct tensorrt_cuda_graph_t {
       CUgraph graph = nullptr;
       detail::cuda_graph_replay_policy_t policy;
@@ -441,11 +403,11 @@ namespace models {
     bool gpu_conditional_bridge_available = true;
     bool gpu_conditional_bridge_error_logged = false;
     bool gpu_conditional_bridge_context_failed = false;
-    // OCR owns a distinct TensorRT context and graph. The graph captures only enqueueV3; D3D/CUDA
+    // text mask owns a distinct TensorRT context and graph. The graph captures only enqueueV3; D3D/CUDA
     // interop map/unmap and mutable tensor bindings always remain outside the capture boundary.
     // Depth retains only the captured source CUgraph. Every authoritative depth launch uses the
     // conditional wrapper; there is deliberately no standalone raw depth CUgraphExec.
-    tensorrt_cuda_graph_t ocr_inference_graph;
+    tensorrt_cuda_graph_t text_mask_inference_graph;
 
     enum class lifecycle_state_e : std::uint8_t {
       unavailable,
@@ -486,7 +448,7 @@ namespace models {
     unsigned throughput_stats_gpu_undecided_enqueues = 0;
     unsigned throughput_stats_completions = 0;
     unsigned throughput_stats_subtitle_suppressed = 0;
-    unsigned throughput_stats_ocr_armed = 0;
+    unsigned throughput_stats_text_mask_armed = 0;
 
     // GPU-stream timing of the async TensorRT enqueues (diagnostics only), resolved lazily and
     // pushed to sbs_perf. The ring's CUDA calls run on the estimator thread with cuda_ctx
@@ -619,7 +581,7 @@ namespace models {
       );
       if (timing.has_optional) {
         sbs_perf::add_sample_ms_if_current(
-          "depth_conditional_ocr_branch_gpu", timing.optional_ms, *generation
+          "depth_conditional_text_mask_branch_gpu", timing.optional_ms, *generation
         );
       }
     }
@@ -676,7 +638,7 @@ namespace models {
         execution_context_poisoned = true;
         gpu_conditional_bridge_context_failed = true;
         if (depth_conditional_optional_child_graph) {
-          mark_ocr_context_failure(
+          mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::unsafe_teardown
           );
         }
@@ -688,7 +650,7 @@ namespace models {
         // CUDA driver. Quarantine the context and retain every dependency until terminal teardown.
         execution_context_poisoned = true;
         if (depth_conditional_optional_child_graph) {
-          mark_ocr_context_failure(
+          mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::unsafe_teardown
           );
         }
@@ -715,7 +677,7 @@ namespace models {
       const bool wrapper_owns_state =
         (&state == &depth_inference_graph &&
          depth_conditional_child_graph == state.graph) ||
-        (&state == &ocr_inference_graph &&
+        (&state == &text_mask_inference_graph &&
          depth_conditional_optional_child_graph == state.graph);
       if (wrapper_owns_state) {
         if (!reset_depth_conditional_graph()) {
@@ -725,7 +687,7 @@ namespace models {
       if (state.graph) {
         if (!cuda.cuGraphDestroy ||
             cuda.cuGraphDestroy(state.graph) != CUDA_SUCCESS) {
-          mark_shared_execution_failure(ocr_exec_context != nullptr);
+          mark_shared_execution_failure(text_mask_exec_context != nullptr);
           return false;
         }
         state.graph = nullptr;
@@ -736,8 +698,8 @@ namespace models {
 
     // D3D interop is allowed to return different device pointers after any map. TensorRT graph
     // nodes retain the context's addresses (and depth's dynamic shape), so a graph is reusable
-    // only for one exact signature. OCR calls this before rebinding; the common enqueue path also
-    // calls it defensively so the depth and OCR lifecycle cannot drift apart.
+    // only for one exact signature. The text mask network calls this before rebinding; the common enqueue path also
+    // calls it defensively so the depth and text mask lifecycle cannot drift apart.
     [[nodiscard]] bool select_inference_graph_signature(
       cuda_driver_api &cuda,
       tensorrt_cuda_graph_t &state,
@@ -825,48 +787,48 @@ namespace models {
       return false;
     }
 
-    // Capture only the OCR TensorRT source graph. It is never instantiated or launched raw:
+    // Capture only the text mask TensorRT source graph. It is never instantiated or launched raw:
     // build() embeds it under the authenticated optional-infer handle beside DAV2, and one root
     // event therefore joins both isolated execution contexts without a branch readback.
-    bool prepare_ocr_inference_graph(
+    bool prepare_text_mask_inference_graph(
       cuda_driver_api &cuda,
       const bool allow_private_bootstrap
     ) {
-      if (!ocr_available) {
+      if (!text_mask_available) {
         return true;
       }
       const bool graph_api = cuda.cuStreamBeginCapture &&
                              cuda.cuStreamEndCapture && cuda.cuGraphDestroy;
-      if (!graph_api || ocr_inference_graph.policy.capture_failed) {
-        ocr_available = false;
-        if (!ocr_error_logged) {
+      if (!graph_api || text_mask_inference_graph.policy.capture_failed) {
+        text_mask_available = false;
+        if (!text_mask_error_logged) {
           BOOST_LOG(warning)
-            << "PP-OCRv6 tiny conditional graph capture is unavailable; depth remains active "
+            << "The text mask network conditional graph capture is unavailable; depth remains active "
                "and subtitle conditioning stays flat.";
-          ocr_error_logged = true;
+          text_mask_error_logged = true;
         }
         return true;
       }
-      if (ocr_inference_graph.graph) {
+      if (text_mask_inference_graph.graph) {
         return true;
       }
       if (!allow_private_bootstrap) {
         fail_gpu_conditional_bridge_once(
-          "OCR graph signature changed during a GPU-undecided transaction",
+          "Text mask graph signature changed during a GPU-undecided transaction",
           CUDA_SUCCESS,
           true
         );
         return false;
       }
-      if (!ocr_inference_graph.policy.signature_warmed) {
-        if (!ocr_exec_context->enqueueV3(cu_stream)) {
-          ocr_inference_graph.policy.capture_failed = true;
-          mark_ocr_enqueue_failure("private signature bootstrap enqueueV3", CUDA_SUCCESS);
+      if (!text_mask_inference_graph.policy.signature_warmed) {
+        if (!text_mask_exec_context->enqueueV3(cu_stream)) {
+          text_mask_inference_graph.policy.capture_failed = true;
+          mark_text_mask_enqueue_failure("private signature bootstrap enqueueV3", CUDA_SUCCESS);
           return false;
         }
         joined_stream_work_ever_submitted = true;
-        joined_stream_ocr_ever_submitted_or_armed = true;
-        ocr_inference_graph.policy.signature_warmed = true;
+        joined_stream_text_mask_ever_submitted_or_armed = true;
+        text_mask_inference_graph.policy.signature_warmed = true;
       }
 
       CUgraph captured = nullptr;
@@ -875,30 +837,30 @@ namespace models {
         CU_STREAM_CAPTURE_MODE_RELAXED
       );
       if (begin != CUDA_SUCCESS) {
-        ocr_inference_graph.policy.capture_failed = true;
+        text_mask_inference_graph.policy.capture_failed = true;
         // BeginCapture may surface the immediately preceding private bootstrap's asynchronous
         // failure. That enqueue can have partially submitted either shared-stream context, so an
         // ordinary depth-only continuation would hide a poisoned joined transaction.
-        mark_ocr_enqueue_failure("conditional source graph capture begin", begin);
+        mark_text_mask_enqueue_failure("conditional source graph capture begin", begin);
         return false;
       }
-      const bool captured_enqueue = ocr_exec_context->enqueueV3(cu_stream);
+      const bool captured_enqueue = text_mask_exec_context->enqueueV3(cu_stream);
       const CUresult end = cuda.cuStreamEndCapture(cu_stream, &captured);
       if (captured_enqueue && end == CUDA_SUCCESS && captured) {
-        ocr_inference_graph.graph = captured;
+        text_mask_inference_graph.graph = captured;
         BOOST_LOG(info)
-          << "PP-OCRv6 tiny private source graph captured for fixed "
-          << ocr_engine_width << 'x' << ocr_engine_height
+          << "The text mask network private source graph captured for fixed "
+          << text_mask_engine_width << 'x' << text_mask_engine_height
           << "; it now runs only under authenticated optional inference.";
         return true;
       }
 
-      ocr_inference_graph.graph = captured;
+      text_mask_inference_graph.graph = captured;
       const bool graph_released = destroy_inference_graph(
-        cuda, ocr_inference_graph
+        cuda, text_mask_inference_graph
       );
-      ocr_inference_graph.policy.capture_failed = true;
-      mark_ocr_enqueue_failure(
+      text_mask_inference_graph.policy.capture_failed = true;
+      mark_text_mask_enqueue_failure(
         "conditional source graph capture",
         end == CUDA_SUCCESS ? static_cast<CUresult>(-1) : end
       );
@@ -926,8 +888,8 @@ namespace models {
     CUdeviceptr trt_bound_input = 0;
     CUdeviceptr trt_bound_output = 0;
     bool trt_output_sizes_validated = false;
-    CUdeviceptr ocr_bound_input = 0;
-    CUdeviceptr ocr_bound_output = 0;
+    CUdeviceptr text_mask_bound_input = 0;
+    CUdeviceptr text_mask_bound_output = 0;
 
     [[nodiscard]] bool production_depth_runtime_active() const noexcept {
       return depth_engine_io_kind == prod_zipdepth_convex2x::engine_io_e::
@@ -967,22 +929,12 @@ namespace models {
     // Eye-specific horizontal limiter; indexed by the compact-limiter flag.
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_eye_limit_cs;
     std::array<Microsoft::WRL::ComPtr<ID3D11Buffer>, 2u> depth_coordinate_v2_eye_limit_cbuffers;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> ocr_preprocess_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> ocr_box_cells_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> ocr_box_resolve_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_locator_resolve_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_condition_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_palette_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_temporal_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_glyph_matte_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_project_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_history_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_history_identity_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_horizontal_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_vertical_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_contour_snapshot_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_gaussian_vertical_limit_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> subtitle_gaussian_horizontal_limit_cs;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_preprocess_cs;
+    // The text protection's passes: begin, mask, count, resolve (host_sbs_text_protection.h).
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_plane_begin_cs;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_cs;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_plane_count_cs;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_plane_resolve_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_resolve_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_finalize_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_reuse_depth_cs;
@@ -992,10 +944,8 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11Buffer> fused_preprocess_force_cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> fused_preprocess_compare_cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> depth_coordinate_v2_cbuffer;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> ocr_preprocess_cbuffer;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> ocr_resolve_cbuffer;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> subtitle_locator_cbuffer;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> subtitle_contour_cbuffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> text_mask_preprocess_cbuffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> text_mask_resolve_cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> near_identical_cbuffer;
     struct d3d_buffer_views_t {
       Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
@@ -1027,43 +977,28 @@ namespace models {
         srv.Reset();
         uav.Reset();
       }
-    } subtitle_contour_source, subtitle_contour_previous_features, subtitle_contour_next_features,
-      subtitle_contour_support, subtitle_glyph_matte, subtitle_contour_source_snapshot;
-    d3d_buffer_views_t subtitle_contour_identity, subtitle_contour_probability_snapshot;
-    d3d_buffer_views_t subtitle_contour_observation;
-    struct subtitle_conditioning_diagnostics_t {
-      d3d_texture_views_t field_mask, horizontal_distance, distance;
-      d3d_texture_views_t weight, blend, vertical_conditioned, final;
-      d3d_buffer_views_t control;
-      Microsoft::WRL::ComPtr<ID3D11Buffer> distance_constants;
-      UINT horizontal_distance_height = 0u;
-    };
-    std::optional<subtitle_conditioning_diagnostics_t> subtitle_conditioning_diagnostics;
-    struct completed_contour_views_t {
-      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> support, identity;
-      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> history, source, probability;
-      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> glyph_matte, condition_params;
-      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_selected_matte, subtitle_selected_matte_receipt;
-    } completed_contour;
+    } text_band;  // the band, display colour at native size
+    d3d_buffer_views_t text_identity;
+    // What the draw reads of the last observation that published its text protection.
+    struct completed_text_views_t {
+      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> identity, source, condition_params;
+      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte;
+    } completed_text;
     subtitle_publication::pool_t subtitle_draw_pool;
     std::weak_ptr<const subtitle_publication::views_t> completed_subtitle_draw;
     bool subtitle_draw_copy_failure_logged = false;
 
-    bool subtitle_selected_matte_commands = false;
-    host_sbs_direct_glyph_route::route_t subtitle_direct_glyph;
-    // A completion whose Direct Glyph score was still pending resumes from here.
-    struct subtitle_direct_glyph_tail_t {
+    bool text_matte_commands = false;
+    // The text mask and its plane: every masked pixel is protected, no line or rectangle.
+    host_sbs_text_protection::protection_t text_protection;
+    bool text_protection_enabled = false;  // the mask can be made
+    bool text_protection_failed = false;  // the plane passes could not be prepared
+    // A completion whose postprocess was queued between two conversions resumes from here.
+    struct queued_postprocess_t {
       bool input_domain_reset;
       bool snapshot_requested;
     };
-    std::optional<subtitle_direct_glyph_tail_t> subtitle_direct_glyph_tail;
-    // Until when a completion may work its Direct Glyph score through its GPU steps: nothing
-    // for a call that must not wait.
-    using subtitle_direct_glyph_wait_t = std::optional<std::chrono::steady_clock::time_point>;
-    // A retirement since try_finish_pending() last cleared this waited for the score.
-    bool subtitle_direct_glyph_waited = false;
-    std::chrono::steady_clock::time_point subtitle_direct_glyph_dispatched_at {};
-    bool subtitle_direct_glyph_requested = false;
+    std::optional<queued_postprocess_t> queued_postprocess;
     // Set by the first estimate_depth(); configuration accepted only before the first input.
     bool configuration_locked = false;
 
@@ -1099,7 +1034,7 @@ namespace models {
     struct pending_gpu_trace_append_t {
       host_sbs_gpu_trace::host_subtitle_outcome_e host_subtitle_outcome =
         host_sbs_gpu_trace::host_subtitle_outcome_e::suppressed;
-      bool ocr_record_submitted = false;
+      bool text_mask_record_submitted = false;
       bool subtitle_work_suppressed = false;
       bool condition_executed = false;
       bool subtitle_branch_gated = false;
@@ -1178,9 +1113,9 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> depth_coordinate_v2_eye_final_tex;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_eye_final_uav;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_eye_final_srv;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> subtitle_locator_state_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> subtitle_locator_state_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_locator_state_srv;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> subtitle_plane_state_buf;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> subtitle_plane_state_uav;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_plane_state_srv;
     Microsoft::WRL::ComPtr<ID3D11Buffer> subtitle_condition_params_buf;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> subtitle_condition_params_uav;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_condition_params_srv;
@@ -1189,22 +1124,12 @@ namespace models {
     CUgraphicsResource cuda_in_res = nullptr;
     CUgraphicsResource cuda_out_res = nullptr;
     CUgraphicsResource cuda_near_identical_decision_res = nullptr;
-    CUgraphicsResource cuda_ocr_in_res = nullptr;
-    CUgraphicsResource cuda_ocr_out_res = nullptr;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> ocr_input_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> ocr_input_uav;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> ocr_output_buf;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ocr_output_srv;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> ocr_cell_stats_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> ocr_cell_stats_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ocr_cell_stats_srv;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> ocr_box_record_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> ocr_box_record_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ocr_box_record_srv;
-    // Bounded local geometry workspace belongs to this estimator's isolated execution context.
-    // The resolver initializes its entries for each observation; no prior mask lives here.
-    Microsoft::WRL::ComPtr<ID3D11Buffer> ocr_local_candidate_scratch_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> ocr_local_candidate_scratch_uav;
+    CUgraphicsResource cuda_text_mask_in_res = nullptr;
+    CUgraphicsResource cuda_text_mask_out_res = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> text_mask_input_buf;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> text_mask_input_uav;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> text_mask_output_buf;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_mask_output_srv;
     // The joined completion event is recorded after the single root stream has issued both child
     // branches and every interop-unmap tail. A ready event therefore proves the same resource
     // release boundary as the conservative full-stream query without exposing either branch.
@@ -1224,7 +1149,7 @@ namespace models {
     // or timing-event call even after nominal completion. Retain stream-lifetime participation so
     // those late failures quarantine every TensorRT context that could have executed.
     bool joined_stream_work_ever_submitted = false;
-    bool joined_stream_ocr_ever_submitted_or_armed = false;
+    bool joined_stream_text_mask_ever_submitted_or_armed = false;
     enum class submission_class_e : std::uint8_t {
       force_infer,
       gpu_undecided,
@@ -1242,13 +1167,12 @@ namespace models {
       depth_input_region_t input_region;
       input_color_space color_space;
       subtitle_context_t subtitle_context;
-      subtitle_line_policy_e subtitle_line_policy;
       depth_optional_work_mode_e optional_work;
       submission_class_e submission_class;
       // The submitted disposition is used to authenticate the device receipt at postprocess.
       cuda_conditional_graph::work_flag_e subtitle_work;
-      // This flag records OCR participation in the root, before reading the device receipt.
-      bool ocr_armed;
+      // This flag records text mask participation in the root, before reading the device receipt.
+      bool text_mask_armed;
       bool depth_only_history;
       bool dump_forced;
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> submitted_source;
@@ -1261,27 +1185,12 @@ namespace models {
       depth_input_region_t region {};
       subtitle_context_t subtitle_context;
     } completed_input;
-    // Field pin, native distance, Gaussian proposal and both compatibility limiters feed only
-    // Dump 3D and harness artifacts; the renderer binds Base. Live streaming runs them only
-    // while completing an observation that a Dump 3D request snapshots (or one a dump forced)
-    // and otherwise exposes the same immutable Base view for Final.
-    bool subtitle_conditioning_diagnostics_always = true;
-    bool subtitle_line_reuse = false;
     bool completion_dump_snapshot_requested = false;
-    bool completed_subtitle_conditioning_diagnostics = false;
-    [[nodiscard]] bool subtitle_conditioning_diagnostics_requested() const noexcept {
-      return subtitle_conditioning_diagnostics_always || (pending_root && pending_root->dump_forced) ||
-             completion_dump_snapshot_requested;
-    }
-    [[nodiscard]] bool subtitle_legacy_matte_required() const noexcept {
-      return subtitle_legacy_matte == subtitle_legacy_matte_e::always;
-    }
     std::uint64_t force_infer_transaction_sequence = 0u;
     bool gpu_undecided_requires_force_infer_refresh = false;
-    bool ocr_signature_refresh_required = false;
-    bool ocr_shape_bound = false;
-    bool ocr_output_size_validated = false;
-    bool ocr_error_logged = false;
+    bool text_mask_shape_bound = false;
+    bool text_mask_output_size_validated = false;
+    bool text_mask_error_logged = false;
     depth_input_domain_tracker_t processed_input_domain;
     // Only a consumed final-publication receipt supplies this owner. A reused publication B may
     // retain owner A; completed color identity is never substituted for the actual infer owner.
@@ -1419,17 +1328,17 @@ namespace models {
       lifecycle_state = lifecycle_state_e::terminal;
     }
 
-    void mark_ocr_context_failure(
+    void mark_text_mask_context_failure(
       const detail::warmed_execution_context_failure_e failure
     ) noexcept {
-      ocr_context_health.observe(failure);
+      text_mask_context_health.observe(failure);
     }
 
     /** Apply the canonical fail-flat response to a CUDA call around the joined root stream.
      *
      * Required map/pointer operations are terminal even before the first launch. Optional timing
      * calls remain optional only until asynchronous bootstrap or root work has been submitted;
-     * afterward their error result may be a deferred report from DAV2 or OCR and therefore owns
+     * afterward their error result may be a deferred report from DAV2 or text mask and therefore owns
      * the same quarantine response as a root query failure.
      */
     bool observe_joined_cuda_failure(
@@ -1440,18 +1349,18 @@ namespace models {
       const auto policy = detail::joined_cuda_failure_policy(
         required_operation,
         joined_stream_work_ever_submitted,
-        joined_stream_ocr_ever_submitted_or_armed
+        joined_stream_text_mask_ever_submitted_or_armed
       );
       if (!policy.terminal) {
         return false;
       }
       if (!stream_error_logged) {
-        BOOST_LOG(error) << "DAV2/OCR joined CUDA " << operation
+        BOOST_LOG(error) << "DAV2/text mask joined CUDA " << operation
                          << " failed: result=" << result;
         stream_error_logged = true;
       }
-      if (policy.quarantine_ocr) {
-        mark_ocr_context_failure(
+      if (policy.quarantine_text_mask) {
+        mark_text_mask_context_failure(
           detail::warmed_execution_context_failure_e::asynchronous_execution_or_query
         );
       }
@@ -1466,13 +1375,13 @@ namespace models {
       const bool retain_live_wrapper = false
     ) {
       gpu_conditional_bridge_available = false;
-      if (detail::bridge_failure_quarantines_ocr(
+      if (detail::bridge_failure_quarantines_text_mask(
             poison_execution_context,
-            joined_stream_ocr_ever_submitted_or_armed
+            joined_stream_text_mask_ever_submitted_or_armed
           )) {
         // A later depth-only rebuild/launch API can surface an asynchronous fault from an earlier
         // optional child on the same stream. Current suppression does not erase that ownership.
-        mark_ocr_context_failure(
+        mark_text_mask_context_failure(
           detail::warmed_execution_context_failure_e::asynchronous_execution_or_query
         );
       }
@@ -1517,7 +1426,7 @@ namespace models {
         execution_context_poisoned = true;
         gpu_conditional_bridge_context_failed = true;
         if (optional_child_graph || depth_conditional_optional_child_graph) {
-          mark_ocr_context_failure(
+          mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::unsafe_teardown
           );
         }
@@ -1558,16 +1467,16 @@ namespace models {
                  optional_child_policy ==
                    conditional_optional_child_policy_e::build_ready &&
                  !optional_infer_child) {
-        precondition_failure = "the mapped OCR child requested for construction is unavailable";
+        precondition_failure = "the mapped text mask child requested for construction is unavailable";
       } else if (optional_infer_child &&
-                 (optional_infer_child != ocr_inference_graph.graph ||
-                  ocr_inference_graph.policy.capture_failed)) {
-        precondition_failure = "the captured OCR graph is not a valid optional child";
+                 (optional_infer_child != text_mask_inference_graph.graph ||
+                  text_mask_inference_graph.policy.capture_failed)) {
+        precondition_failure = "the captured text mask graph is not a valid optional child";
       } else if (
                  optional_infer_child &&
                  optional_child_policy !=
                    conditional_optional_child_policy_e::build_ready) {
-        precondition_failure = "an unmapped OCR child cannot be used for construction";
+        precondition_failure = "an unmapped text mask child cannot be used for construction";
       } else if (!decision_record || !request_record ||
                  (decision_record & 15u) != 0u || (request_record & 15u) != 0u) {
         precondition_failure = "the device transaction records are missing or misaligned";
@@ -1631,7 +1540,7 @@ namespace models {
           gpu_conditional_bridge_available = false;
           execution_context_poisoned = true;
           if (optional_child_for_build) {
-            mark_ocr_context_failure(
+            mark_text_mask_context_failure(
               detail::warmed_execution_context_failure_e::
                 asynchronous_execution_or_query
             );
@@ -1661,7 +1570,7 @@ namespace models {
         if (optional_child_for_build) {
           // Any CUDA error while constructing the joined root may be a deferred report from one
           // of the private TensorRT bootstraps that preceded construction on this stream.
-          mark_ocr_context_failure(
+          mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::
               asynchronous_execution_or_query
           );
@@ -1689,7 +1598,7 @@ namespace models {
       }
       BOOST_LOG(info)
         << "Host SBS GPU near-identical arbitration is active with device-owned branch "
-           "selection, optional OCR sibling=" << (optional_child_for_build ? "on" : "off")
+           "selection, optional text mask sibling=" << (optional_child_for_build ? "on" : "off")
         << ", and no decision readback.";
       return true;
     }
@@ -1697,10 +1606,10 @@ namespace models {
     // CUDA may report an earlier asynchronous launch error through a later root query,
     // synchronization, map, or unmap. Conservatively quarantine every TensorRT context embedded
     // in that root instead of assuming the failure belongs only to DAV2.
-    void mark_shared_execution_failure(const bool ocr_may_have_participated) noexcept {
+    void mark_shared_execution_failure(const bool text_mask_may_have_participated) noexcept {
       mark_terminal_failure(true);
-      if (ocr_may_have_participated || joined_stream_ocr_ever_submitted_or_armed) {
-        mark_ocr_context_failure(
+      if (text_mask_may_have_participated || joined_stream_text_mask_ever_submitted_or_armed) {
+        mark_text_mask_context_failure(
           detail::warmed_execution_context_failure_e::asynchronous_execution_or_query
         );
       }
@@ -1757,7 +1666,7 @@ namespace models {
       CUstream stream,
       bool &recorded,
       const char *member,
-      const bool ocr_was_submitted
+      const bool text_mask_was_submitted
     ) {
       recorded = false;
       const CUresult result = event && stream && cuda.cuEventRecord ?
@@ -1765,7 +1674,7 @@ namespace models {
                                 static_cast<CUresult>(-1);
       if (result != CUDA_SUCCESS) {
         BOOST_LOG(error) << member << " inference-event record failed: " << result;
-        mark_shared_execution_failure(ocr_was_submitted);
+        mark_shared_execution_failure(text_mask_was_submitted);
         return false;
       }
       recorded = true;
@@ -1775,22 +1684,22 @@ namespace models {
 
     // Failing to select the shared CUDA context prevents proving the joined root's completion.
     void mark_cuda_context_failure() noexcept {
-      mark_shared_execution_failure(pending_root && pending_root->ocr_armed);
+      mark_shared_execution_failure(pending_root && pending_root->text_mask_armed);
     }
 
-    void mark_ocr_enqueue_failure(
+    void mark_text_mask_enqueue_failure(
       const char *operation,
       const CUresult result
     ) noexcept {
-      ocr_available = false;
+      text_mask_available = false;
       // enqueueV3(false) is not proof that no kernels were partially dispatched, and CUDA may
       // surface the failure through another context on the same driver context. Discard the depth
       // member too and quarantine both TensorRT contexts.
       mark_shared_execution_failure(true);
-      if (!ocr_error_logged) {
-        BOOST_LOG(warning) << "PP-OCRv6 tiny " << operation << " failed (" << result
-                           << "); the exact-frame DAV2/OCR unit fails closed.";
-        ocr_error_logged = true;
+      if (!text_mask_error_logged) {
+        BOOST_LOG(warning) << "The text mask network " << operation << " failed (" << result
+                           << "); the exact-frame DAV2/text mask unit fails closed.";
+        text_mask_error_logged = true;
       }
     }
 
@@ -1816,16 +1725,16 @@ namespace models {
       cuda_driver_api &cuda,
       const char *phase
     ) {
-      const bool ocr_context_participated = pending_root && pending_root->ocr_armed;
+      const bool text_mask_context_participated = pending_root && pending_root->text_mask_armed;
       if (!cu_stream || !cuda.cuStreamQuery) {
         if (!stream_error_logged) {
-          BOOST_LOG(error) << "DAV2/OCR joined CUDA root query is unavailable during " << phase
+          BOOST_LOG(error) << "DAV2/text mask joined CUDA root query is unavailable during " << phase
                            << " (stream=" << (cu_stream ? "present" : "missing")
                            << ", cuStreamQuery="
                            << (cuda.cuStreamQuery ? "present" : "missing") << ").";
           stream_error_logged = true;
         }
-        mark_shared_execution_failure(ocr_context_participated);
+        mark_shared_execution_failure(text_mask_context_participated);
         return pending_execution_readiness_e::failed;
       }
 
@@ -1837,11 +1746,11 @@ namespace models {
           return pending_execution_readiness_e::busy;
         case detail::async_stream_readiness_e::failed:
           if (!stream_error_logged) {
-            BOOST_LOG(error) << "DAV2/OCR joined CUDA root query failed during " << phase
+            BOOST_LOG(error) << "DAV2/text mask joined CUDA root query failed during " << phase
                              << ": result=" << root_query;
             stream_error_logged = true;
           }
-          mark_shared_execution_failure(ocr_context_participated);
+          mark_shared_execution_failure(text_mask_context_participated);
           return pending_execution_readiness_e::failed;
       }
       return pending_execution_readiness_e::failed;
@@ -1856,10 +1765,10 @@ namespace models {
       if (!event_state_valid) {
         if (!stream_error_logged) {
           BOOST_LOG(error)
-            << "DAV2/OCR root inference-event state was incomplete during " << phase << '.';
+            << "DAV2/text mask root inference-event state was incomplete during " << phase << '.';
           stream_error_logged = true;
         }
-        mark_shared_execution_failure(pending_root && pending_root->ocr_armed);
+        mark_shared_execution_failure(pending_root && pending_root->text_mask_armed);
         return pending_execution_readiness_e::failed;
       }
 
@@ -1876,33 +1785,33 @@ namespace models {
           return pending_execution_readiness_e::busy;
         case detail::async_stream_readiness_e::failed:
           if (!stream_error_logged) {
-            BOOST_LOG(error) << "DAV2/OCR root event query failed during " << phase
+            BOOST_LOG(error) << "DAV2/text mask root event query failed during " << phase
                              << ": result=" << root_query;
             stream_error_logged = true;
           }
-          mark_shared_execution_failure(pending_root && pending_root->ocr_armed);
+          mark_shared_execution_failure(pending_root && pending_root->text_mask_armed);
           return pending_execution_readiness_e::failed;
       }
       return pending_execution_readiness_e::failed;
     }
 
     bool synchronize_pending_execution(cuda_driver_api &cuda) {
-      const bool ocr_participated = pending_root && pending_root->ocr_armed;
+      const bool text_mask_participated = pending_root && pending_root->text_mask_armed;
       if (!cu_stream || !cuda.cuStreamSynchronize) {
         if (!stream_error_logged) {
-          BOOST_LOG(error) << "DAV2/OCR root synchronization is unavailable"
+          BOOST_LOG(error) << "DAV2/text mask root synchronization is unavailable"
                            << " (stream=" << (cu_stream ? "present" : "missing")
                            << ", cuStreamSynchronize="
                            << (cuda.cuStreamSynchronize ? "present" : "missing") << ").";
           stream_error_logged = true;
         }
-        mark_shared_execution_failure(ocr_participated);
+        mark_shared_execution_failure(text_mask_participated);
         return false;
       }
       const CUresult root_sync = cuda.cuStreamSynchronize(cu_stream);
       if (root_sync != CUDA_SUCCESS) {
-        BOOST_LOG(error) << "DAV2/OCR root synchronization failed: " << root_sync;
-        mark_shared_execution_failure(ocr_participated);
+        BOOST_LOG(error) << "DAV2/text mask root synchronization failed: " << root_sync;
+        mark_shared_execution_failure(text_mask_participated);
         return false;
       }
       return true;
@@ -2548,17 +2457,6 @@ namespace models {
         &proposal,
         sizeof(proposal)
       );
-      if (subtitle_work == cuda_conditional_graph::work_flag_e::optional_ocr) {
-        transaction[near_identical_gpu_decision_word_index(
-          near_identical_gpu_decision_word_e::optional_preprocess_x
-        )] = (ocr_engine_width + 15u) / 16u;
-        transaction[near_identical_gpu_decision_word_index(
-          near_identical_gpu_decision_word_e::optional_preprocess_y
-        )] = (ocr_engine_height + 15u) / 16u;
-        transaction[near_identical_gpu_decision_word_index(
-          near_identical_gpu_decision_word_e::optional_preprocess_z
-        )] = 1u;
-      }
       context->UpdateSubresource(
         near_identical_transaction.buffer.Get(),
         0u,
@@ -2662,9 +2560,8 @@ namespace models {
         subtitle_work
       );
       // One full-record write invalidates every prior proposal/receipt and every indirect arg
-      // before this frame's fused evidence pass. Optional preprocess starts at zero and is enabled
-      // only by a matching authenticated proposal; a missing/malformed proposal cannot waste OCR work or
-      // authorize stale OCR output even though CUDA safely fails the mandatory depth branch open.
+      // before this frame's fused evidence pass. A GPU-undecided root never carries the mask
+      // network, so a missing or malformed proposal only fails the mandatory depth branch open.
       context->UpdateSubresource(
         near_identical_transaction.buffer.Get(),
         0u,
@@ -2797,7 +2694,7 @@ namespace models {
       );
     }
 
-    bool dispatch_near_identical_finalizer(const bool input_domain_reset) {
+    bool dispatch_near_identical_finalizer() {
       const bool subtitle_publication_expected =
         cuda_conditional_graph::work_flags_value(pending_root->subtitle_work) != 0u;
       ID3D11Buffer *geometry_cbuffer = cbuffer.Get();
@@ -2809,8 +2706,7 @@ namespace models {
         !near_identical_cbuffer || !cbuffer || !geometry_cbuffer ||
         pending_root->transaction_token == 0u ||
         (subtitle_publication_expected &&
-         (!ocr_box_record_uav || !ocr_resolve_cbuffer ||
-          !update_pending_ocr_constants(input_domain_reset)))
+         (!text_mask_resolve_cbuffer || !update_pending_text_mask_constants()))
       ) {
         return false;
       }
@@ -2818,12 +2714,12 @@ namespace models {
       ID3D11Buffer *constant_buffers[4] = {
         cbuffer.Get(),
         near_identical_cbuffer.Get(),
-        subtitle_publication_expected ? ocr_resolve_cbuffer.Get() : nullptr,
+        subtitle_publication_expected ? text_mask_resolve_cbuffer.Get() : nullptr,
         geometry_cbuffer,
       };
       ID3D11UnorderedAccessView *outputs[4] = {
         nullptr,
-        subtitle_publication_expected ? ocr_box_record_uav.Get() : nullptr,
+        nullptr,
         nullptr,
         near_identical_transaction.uav.Get(),
       };
@@ -2844,9 +2740,9 @@ namespace models {
       context->CSSetUnorderedAccessViews(0u, 4u, null_outputs, nullptr);
       context->CSSetShaderResources(0u, 4u, null_inputs);
       context->CSSetConstantBuffers(0u, 4u, null_constants);
-      // CUDA cannot register a DRAWINDIRECT_ARGS buffer. Once the receipt validator has written
-      // every args record and any deterministic abstention into their registerable resources,
-      // copy the complete 256-byte transaction into the D3-only indirect twin consumed below.
+      // CUDA cannot register a DRAWINDIRECT_ARGS buffer. Once the finalizer has written every
+      // argument record into the registerable buffer, copy the complete 256-byte transaction into
+      // the D3D-only indirect twin consumed below.
       context->CopyResource(
         near_identical_transaction.dispatch.Get(),
         near_identical_transaction.buffer.Get()
@@ -2894,12 +2790,12 @@ namespace models {
     }
 
 
-    bool initialize_ocr_context(
+    bool initialize_text_mask_context(
       const std::filesystem::path &assets_dir,
       cuda_driver_api &cuda
     ) {
       engine_artifact artifact;
-      if (!ensure_ocr_tensorrt_engine_for_device(
+      if (!ensure_text_mask_tensorrt_engine_for_device(
             assets_dir,
             cuda,
             cuda_device,
@@ -2908,85 +2804,85 @@ namespace models {
         return false;
       }
       auto engine_path = artifact.engine_path;
-      ocr_engine_key = std::to_string(cuda_device) + ":" + artifact.name;
+      text_mask_engine_key = std::to_string(cuda_device) + ":" + artifact.name;
       bool engine_repair_allowed = true;
       {
         std::lock_guard<std::mutex> lock(g_trt_mutex);
-        ocr_engine = acquire_engine_locked(
-          ocr_engine_key,
+        text_mask_engine = acquire_engine_locked(
+          text_mask_engine_key,
           engine_path,
-          ocr_exec_context,
-          &ocr_context_pooled
+          text_mask_exec_context,
+          &text_mask_context_pooled
         );
-        auto &slot = g_engines[ocr_engine_key];
-        if (!validate_ocr_engine_io_locked(ocr_engine, slot)) {
-          return_execution_context_locked(ocr_engine_key, ocr_exec_context);
-          ocr_context_pooled = false;
-          ocr_context_warmed = false;
+        auto &slot = g_engines[text_mask_engine_key];
+        if (!validate_text_mask_engine_io_locked(text_mask_engine, slot)) {
+          return_execution_context_locked(text_mask_engine_key, text_mask_exec_context);
+          text_mask_context_pooled = false;
+          text_mask_context_warmed = false;
           engine_repair_allowed =
-            detach_incompatible_engine_locked(ocr_engine_key);
-          ocr_engine = nullptr;
+            detach_incompatible_engine_locked(text_mask_engine_key);
+          text_mask_engine = nullptr;
         }
-        ocr_context_warmed = ocr_context_pooled;
+        text_mask_context_warmed = text_mask_context_pooled;
       }
 
-      if (!ocr_engine) {
+      if (!text_mask_engine) {
         // Startup normally repairs this cache first, but standalone evaluators can construct the
         // estimator directly. Keep the same one-shot, no-live-owner repair at this second seam.
         if (!engine_repair_allowed) {
           BOOST_LOG(error)
-            << "PP-OCRv6 tiny cannot replace an incompatible TensorRT plan while another "
+            << "The text mask network cannot replace an incompatible TensorRT plan while another "
                "session owns a context.";
           return false;
         }
         {
           std::lock_guard<std::mutex> lock(g_trt_mutex);
-          erase_empty_engine_slot_locked(ocr_engine_key);
+          erase_empty_engine_slot_locked(text_mask_engine_key);
         }
         std::error_code remove_error;
         std::filesystem::remove(engine_path, remove_error);
         BOOST_LOG(warning)
-          << "Depth estimator found an unreadable or incompatible PP-OCRv6 tiny plan; "
+          << "Depth estimator found an unreadable or incompatible the text mask network plan; "
              "rebuilding "
           << engine_path.filename() << '.';
-        if (!ensure_ocr_tensorrt_engine_for_device(
+        if (!ensure_text_mask_tensorrt_engine_for_device(
               assets_dir, cuda, cuda_device,
               artifact
             )) {
           return false;
         }
         engine_path = artifact.engine_path;
-        ocr_engine_key = std::to_string(cuda_device) + ":" + artifact.name;
+        text_mask_engine_key = std::to_string(cuda_device) + ":" + artifact.name;
         {
           std::lock_guard<std::mutex> lock(g_trt_mutex);
-          ocr_engine = acquire_engine_locked(
-            ocr_engine_key,
+          text_mask_engine = acquire_engine_locked(
+            text_mask_engine_key,
             engine_path,
-            ocr_exec_context,
-            &ocr_context_pooled
+            text_mask_exec_context,
+            &text_mask_context_pooled
           );
-          auto &slot = g_engines[ocr_engine_key];
-          if (!validate_ocr_engine_io_locked(ocr_engine, slot)) {
-            return_execution_context_locked(ocr_engine_key, ocr_exec_context);
-            ocr_context_pooled = false;
-            ocr_context_warmed = false;
-            detach_incompatible_engine_locked(ocr_engine_key);
-            ocr_engine = nullptr;
+          auto &slot = g_engines[text_mask_engine_key];
+          if (!validate_text_mask_engine_io_locked(text_mask_engine, slot)) {
+            return_execution_context_locked(text_mask_engine_key, text_mask_exec_context);
+            text_mask_context_pooled = false;
+            text_mask_context_warmed = false;
+            detach_incompatible_engine_locked(text_mask_engine_key);
+            text_mask_engine = nullptr;
           } else {
-            ocr_context_warmed = ocr_context_pooled;
+            text_mask_context_warmed = text_mask_context_pooled;
           }
         }
-        if (!ocr_engine) {
+        if (!text_mask_engine) {
           BOOST_LOG(error)
-            << "Rebuilt PP-OCRv6 tiny plan is unreadable or violates the FP32 I/O contract.";
+            << "Rebuilt the text mask network plan is unreadable or violates the FP32 I/O contract.";
           return false;
         }
       }
 
       bool create_context = false;
-      if (!ocr_exec_context) {
+      if (!text_mask_exec_context) {
         std::unique_lock<std::mutex> lock(g_trt_mutex);
-        auto &slot = g_engines[ocr_engine_key];
+        auto &slot = g_engines[text_mask_engine_key];
         const std::size_t context_limit = slot_context_limit(slot);
         if (slot.context_pool.empty() &&
             allocated_context_count(slot) >= context_limit) {
@@ -3000,68 +2896,68 @@ namespace models {
           );
         }
         if (!slot.context_pool.empty()) {
-          ocr_exec_context = slot.context_pool.back();
+          text_mask_exec_context = slot.context_pool.back();
           slot.context_pool.pop_back();
-          ocr_context_pooled = true;
-          ocr_context_warmed = true;
+          text_mask_context_pooled = true;
+          text_mask_context_warmed = true;
         } else if (allocated_context_count(slot) < context_limit) {
           create_context = slot.context_accounting.reserve(context_limit);
         }
       }
       if (create_context) {
-        ocr_exec_context = ocr_engine->createExecutionContext();
-        if (!ocr_exec_context) {
+        text_mask_exec_context = text_mask_engine->createExecutionContext();
+        if (!text_mask_exec_context) {
           std::lock_guard<std::mutex> lock(g_trt_mutex);
-          release_context_reservation_locked(ocr_engine_key);
+          release_context_reservation_locked(text_mask_engine_key);
           return false;
         }
-        if (!warmup_ocr_execution_context(cuda, cuda_ctx, ocr_exec_context)) {
+        if (!warmup_text_mask_execution_context(cuda, cuda_ctx, text_mask_exec_context)) {
           std::lock_guard<std::mutex> lock(g_trt_mutex);
           quarantine_execution_context_locked(
-            ocr_engine_key, ocr_exec_context,
+            text_mask_engine_key, text_mask_exec_context,
             false
           );
           return false;
         }
         std::lock_guard<std::mutex> lock(g_trt_mutex);
-        mark_execution_context_warmed_locked(ocr_engine_key);
-        ocr_context_warmed = true;
+        mark_execution_context_warmed_locked(text_mask_engine_key);
+        text_mask_context_warmed = true;
       }
-      if (!ocr_exec_context || !ocr_context_warmed) {
+      if (!text_mask_exec_context || !text_mask_context_warmed) {
         BOOST_LOG(warning)
-          << "No isolated warmed PP-OCRv6 tiny context is available; conditioning stays flat.";
+          << "No isolated warmed the text mask network context is available; conditioning stays flat.";
         return false;
       }
       // A pooled context was warmed before it entered the global cache. Revalidate its fixed
       // context-dependent output bound in this owning instance before any D3D interop binding.
-      const auto fixed_dims = make_input_dims(ocr_engine_height, ocr_engine_width);
+      const auto fixed_dims = make_input_dims(text_mask_engine_height, text_mask_engine_width);
       constexpr std::int64_t fixed_output_bytes =
-        static_cast<std::int64_t>(ocr_engine_width) * ocr_engine_height * sizeof(float);
-      if (!ocr_exec_context->setInputShape("x", fixed_dims)) {
+        static_cast<std::int64_t>(text_mask_output_planes) * text_mask_engine_width * text_mask_engine_height * sizeof(float);
+      if (!text_mask_exec_context->setInputShape(text_mask_input_tensor.data(), fixed_dims)) {
         BOOST_LOG(error)
-          << "PP-OCRv6 tiny could not restore its authenticated fixed input shape.";
-        mark_ocr_context_failure(
+          << "The text mask network could not restore its authenticated fixed input shape.";
+        mark_text_mask_context_failure(
           detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
         );
         return false;
       }
-      ocr_shape_bound = true;
+      text_mask_shape_bound = true;
       const std::int64_t required_output_bytes =
-        ocr_exec_context->getMaxOutputSize("fetch_name_0");
+        text_mask_exec_context->getMaxOutputSize(text_mask_output_tensor.data());
       if (required_output_bytes <= 0 || required_output_bytes > fixed_output_bytes) {
         BOOST_LOG(error)
-          << "PP-OCRv6 tiny resolved output requires " << required_output_bytes
+          << "The text mask network resolved output requires " << required_output_bytes
           << " bytes; the authenticated fixed buffer provides " << fixed_output_bytes << '.';
-        mark_ocr_context_failure(
+        mark_text_mask_context_failure(
           detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
         );
         return false;
       }
-      ocr_output_size_validated = true;
-      if (!publish_active_engine_manifest(assets_dir, ocr_model_name, artifact)) {
-        BOOST_LOG(warning) << "Could not publish the active PP-OCRv6 tiny engine manifest.";
+      text_mask_output_size_validated = true;
+      if (!publish_active_engine_manifest(assets_dir, text_mask_model_name, artifact)) {
+        BOOST_LOG(warning) << "Could not publish the active the text mask network engine manifest.";
       }
-      BOOST_LOG(info) << "PP-OCRv6 tiny live context acquired (fixed 960x160).";
+      BOOST_LOG(info) << "The text mask network live context acquired (fixed 960x160).";
       return true;
     }
 
@@ -3071,8 +2967,7 @@ namespace models {
       const std::filesystem::path &assets_dir,
       const config::video_t::sbs_t &cfg,
       const config::depth_model_info &model,
-      normalized_depth_diagnostics_e normalized_depth_diagnostics,
-      subtitle_legacy_matte_e legacy_matte
+      normalized_depth_diagnostics_e normalized_depth_diagnostics
     ):
         device(d),
         context(c),
@@ -3086,7 +2981,6 @@ namespace models {
         minmax_alpha((float) config::host_sbs_v2_live_calibration::minmax_ema),
         diagnostics_enabled(config::sunshine.diagnostics_enabled),
         normalized_depth_diagnostics_enabled(normalized_depth_diagnostics == normalized_depth_diagnostics_e::enabled),
-        subtitle_legacy_matte(legacy_matte),
         parallax_v2_requested_pop_strength(
           depth_coordinate_v2::requested_pop_strength(
             static_cast<float>(cfg.pop_strength)
@@ -3443,22 +3337,11 @@ namespace models {
         std::addressof(depth_coordinate_v2_limit_cs),
         normalized_depth_diagnostics_enabled ? nullptr : std::addressof(depth_coordinate_v2_vertical_limit_compact_cs),
         normalized_depth_diagnostics_enabled ? nullptr : std::addressof(depth_coordinate_v2_limit_compact_cs),
-        std::addressof(ocr_preprocess_cs),
-        std::addressof(ocr_box_cells_cs),
-        std::addressof(ocr_box_resolve_cs),
-        std::addressof(subtitle_locator_resolve_cs),
-        std::addressof(subtitle_condition_cs),
-        std::addressof(subtitle_contour_palette_cs),
-        std::addressof(subtitle_contour_temporal_cs),
-        std::addressof(subtitle_glyph_matte_cs),
-        std::addressof(subtitle_contour_project_cs),
-        std::addressof(subtitle_contour_history_cs),
-        std::addressof(subtitle_contour_history_identity_cs),
-        std::addressof(subtitle_contour_horizontal_cs),
-        std::addressof(subtitle_contour_vertical_cs),
-        std::addressof(subtitle_contour_snapshot_cs),
-        std::addressof(subtitle_gaussian_vertical_limit_cs),
-        std::addressof(subtitle_gaussian_horizontal_limit_cs),
+        std::addressof(text_mask_preprocess_cs),
+        std::addressof(text_plane_begin_cs),
+        std::addressof(text_mask_cs),
+        std::addressof(text_plane_count_cs),
+        std::addressof(text_plane_resolve_cs),
       };
       static_assert(
         producer_shader_outputs.size() ==
@@ -3558,13 +3441,13 @@ namespace models {
         initialize_gpu_trace();
       }
 
-      // OCR is optional. Its authenticated source, engine and mutable execution context are
-      // isolated from depth; an unavailable detector leaves the compact OCR8 record invalid and
-      // the SLR13 conditioner copies BaseField exactly.
-      ocr_available = initialize_ocr_context(assets_dir, cuda);
-      if (!ocr_available) {
+      // The text mask network is optional. Its authenticated source, engine and mutable
+      // execution context are isolated from depth; without it nothing is protected and the
+      // renderer draws Base.
+      text_mask_available = initialize_text_mask_context(assets_dir, cuda);
+      if (!text_mask_available) {
         BOOST_LOG(warning)
-          << "PP-OCRv6 tiny is unavailable for this estimator; subtitle conditioning is flat.";
+          << "The text mask network is unavailable for this estimator; subtitle conditioning is flat.";
       }
       initialize_inference_done_events(cuda);
       // Raw normalization record, pre-seeded to
@@ -3699,7 +3582,6 @@ namespace models {
       // Queued userdata owns its state even if the old quarantine/retain path is taken.
       if (completion_test_gate) completion_test_gate->cancel_and_release();
 #endif
-      subtitle_direct_glyph.release();
       auto &cuda = cuda_driver_api::get();
       bool cleanup_execution_ok = cuda.is_valid() && cuda_ctx;
       const auto retain_all_cuda_backing = [&]() noexcept {
@@ -3712,10 +3594,10 @@ namespace models {
         (void) tensor_in_buf.Detach();
         (void) tensor_out_srv.Detach();
         (void) tensor_out_buf.Detach();
-        (void) ocr_input_uav.Detach();
-        (void) ocr_input_buf.Detach();
-        (void) ocr_output_srv.Detach();
-        (void) ocr_output_buf.Detach();
+        (void) text_mask_input_uav.Detach();
+        (void) text_mask_input_buf.Detach();
+        (void) text_mask_output_srv.Detach();
+        (void) text_mask_output_buf.Detach();
       };
       if (cuda.is_valid() && cuda_ctx) {
         const auto set_current = cuda.cuCtxSetCurrent(cuda_ctx);
@@ -3831,8 +3713,8 @@ namespace models {
             }
             if (cuda_teardown_may_continue) {
               observe_teardown(
-                destroy_inference_graph(cuda, ocr_inference_graph),
-                "OCR source graph destruction"
+                destroy_inference_graph(cuda, text_mask_inference_graph),
+                "Text mask source graph destruction"
               );
             }
             if (cuda_teardown_may_continue && cu_stream) {
@@ -3861,14 +3743,14 @@ namespace models {
             }
             if (cuda_teardown_may_continue) {
               observe_teardown(
-                unregister_cuda_graphics_resource(cuda, cuda_ocr_in_res),
-                "OCR input interop unregister"
+                unregister_cuda_graphics_resource(cuda, cuda_text_mask_in_res),
+                "Text mask input interop unregister"
               );
             }
             if (cuda_teardown_may_continue) {
               observe_teardown(
-                unregister_cuda_graphics_resource(cuda, cuda_ocr_out_res),
-                "OCR output interop unregister"
+                unregister_cuda_graphics_resource(cuda, cuda_text_mask_out_res),
+                "Text mask output interop unregister"
               );
             }
 
@@ -3892,8 +3774,8 @@ namespace models {
         // CUDA can surface one stream's earlier launch fault through another stream's cleanup.
         // Never give either participating context to a later estimator in that case.
         execution_context_poisoned = true;
-        if (joined_stream_ocr_ever_submitted_or_armed) {
-          mark_ocr_context_failure(
+        if (joined_stream_text_mask_ever_submitted_or_armed) {
+          mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::unsafe_teardown
           );
         }
@@ -3917,17 +3799,17 @@ namespace models {
           execution_context_poisoned
         );
       }
-      if (ocr_exec_context) {
-        if (ocr_context_health.poisoned()) {
+      if (text_mask_exec_context) {
+        if (text_mask_context_health.poisoned()) {
           BOOST_LOG(warning)
-            << "Quarantining the PP-OCRv6 tiny execution context after asynchronous GPU "
+            << "Quarantining the the text mask network execution context after asynchronous GPU "
                "execution or unsafe teardown.";
         }
         recycle_or_quarantine_execution_context_locked(
-          ocr_engine_key,
-          ocr_exec_context,
-          ocr_context_warmed,
-          ocr_context_health.poisoned()
+          text_mask_engine_key,
+          text_mask_exec_context,
+          text_mask_context_warmed,
+          text_mask_context_health.poisoned()
         );
       }
       // TRT runtime/engines are cached globally, do not destroy them here.
@@ -3969,21 +3851,10 @@ namespace models {
     void release_parallax_v2_resources() {
       invalidate_publication();
       parallax_v2_producer_active = false;
-      subtitle_contour_source.reset();
-      subtitle_contour_previous_features.reset();
-      subtitle_contour_next_features.reset();
-      subtitle_contour_support.reset();
-      subtitle_glyph_matte.reset();
-      subtitle_contour_identity.reset();
-      subtitle_contour_source_snapshot.reset();
-      subtitle_contour_probability_snapshot.reset();
-      subtitle_contour_observation.reset();
-      subtitle_conditioning_diagnostics.reset();
-      completed_contour = {};
-      completed_subtitle_conditioning_diagnostics = false;
-      subtitle_direct_glyph.clear_reported_failure();
-      subtitle_selected_matte_commands = false;
-      subtitle_contour_cbuffer.Reset();
+      text_band.reset();
+      text_identity.reset();
+      completed_text = {};
+      text_matte_commands = false;
       depth_coordinate_v2_cbuffer.Reset();
       depth_coordinate_v2_partials_buf.Reset();
       depth_coordinate_v2_partials_uav.Reset();
@@ -4015,13 +3886,12 @@ namespace models {
       depth_coordinate_v2_eye_final_tex.Reset();
       depth_coordinate_v2_eye_final_uav.Reset();
       depth_coordinate_v2_eye_final_srv.Reset();
-      subtitle_locator_state_buf.Reset();
-      subtitle_locator_state_uav.Reset();
-      subtitle_locator_state_srv.Reset();
+      subtitle_plane_state_buf.Reset();
+      subtitle_plane_state_uav.Reset();
+      subtitle_plane_state_srv.Reset();
       subtitle_condition_params_buf.Reset();
       subtitle_condition_params_uav.Reset();
       subtitle_condition_params_srv.Reset();
-      subtitle_locator_cbuffer.Reset();
     }
     void fail_parallax_v2_producer(std::string_view reason) {
       // The lazy resource initializer is the sole caller, and its sole caller immediately
@@ -4032,77 +3902,107 @@ namespace models {
       release_parallax_v2_resources();
     }
 
-    // The pending observation's inputs to the Direct Glyph step; only dispatch reads them.
-    [[nodiscard]] host_sbs_direct_glyph_route::frame_t subtitle_direct_glyph_frame(const bool input_domain_reset) const {
-      return {
-        .region = pending_root->input_region,
+    // Queues the pending observation's text protection behind its completed root: whether the
+    // mask network ran for it, the mask of the whole band, the scene under the masked pixels,
+    // and the plane with the records the draw reads. Nothing here names a line or a rectangle.
+    bool dispatch_text_protection(const bool input_domain_reset) {
+      if (!ensure_text_protection() || !subtitle_plane_state_uav || !subtitle_condition_params_uav ||
+          !text_identity.ready() || !near_identical_transaction.dispatch ||
+          !near_identical_transaction.srv || !depth_coordinate_v2_state_srv || !depth_coordinate_v2_final_srv ||
+          !depth_health_state_srv) {
+        return false;
+      }
+      const auto &region = pending_root->input_region;
+      const std::uint32_t source_width = region.width();
+      const std::uint32_t source_height = region.height();
+      const auto content = live_field_content(region).value_or(depth_tensor_content_rect_t {});
+      // The one-pixel placeholder of a source without a band is no band.
+      const bool has_band = text_band.ready() &&
+        source_width <= depth_coordinate_v2::text_band_max_extent &&
+        source_height <= depth_coordinate_v2::text_band_max_extent;
+      const host_sbs_text_protection::frame_t frame {
+        .source_width = source_width,
+        .source_height = source_height,
+        .band_height = text_mask_source_crop_height(source_width, source_height),
+        .field_width = field_w > 0 ? static_cast<std::uint32_t>(field_w) : 0u,
+        .field_height = field_h > 0 ? static_cast<std::uint32_t>(field_h) : 0u,
+        .content = {content.left, content.top, content.right, content.bottom},
         .frame = pending_root->frame_id,
+        .analysis_generation = region.analysis_generation,
         .observation_us = pending_root->observation_timestamp_us,
         .token = pending_root->transaction_token,
-        .subtitle_context_generation = pending_root->subtitle_context.generation,
-        .color_space = static_cast<UINT>(pending_root->color_space),
-        .video_caption = pending_root->subtitle_line_policy == subtitle_line_policy_e::video_caption,
         .postprocess_mode = pending_near_identical_postprocess_mode(),
         .expected_work = cuda_conditional_graph::work_flags_value(pending_root->subtitle_work),
         .input_domain_reset = input_domain_reset,
-        .carry_unchanged_lines = subtitle_line_reuse,
-        .display_snapshot_band = subtitle_contour_source_snapshot.srv.Get(),
-        .contour_constants = subtitle_contour_cbuffer.Get(),
-        .contour_identity = subtitle_contour_identity.srv.Get(),
+        // Without the band or the network's output the observation publishes no protection.
+        .band = has_band ? text_band.srv.Get() : nullptr,
+        .maps = text_mask_output_srv.Get(),
         .root = near_identical_transaction.srv.Get(),
-        .ocr_box_record = ocr_box_record_srv.Get(),
-        .condition_params = subtitle_condition_params_srv.Get(),
-        .locator_state = subtitle_locator_state_srv.Get(),
+        .root_arguments = near_identical_transaction.dispatch.Get(),
+        .observation_arguments = near_identical_gpu_observation_one_byte_offset,
+        .scene_state = depth_coordinate_v2_state_srv.Get(),
+        .depth_health = depth_health_state_srv.Get(),
+        .base_field = depth_coordinate_v2_final_srv.Get(),
+        .depth_constants = cbuffer.Get(),
+        .coordinate_constants = depth_coordinate_v2_cbuffer.Get(),
+        .plane_state = subtitle_plane_state_uav.Get(),
+        .identity = text_identity.uav.Get(),
+        .condition = subtitle_condition_params_uav.Get(),
       };
+      if (!text_protection.dispatch(context.Get(), frame)) {
+        return false;
+      }
+      // The band is the one the network read: it is written only when the network runs, and
+      // the draw's copy of it is taken before the next observation is admitted.
+      const auto views = text_protection.views();
+      completed_text = {};
+      completed_text.identity = text_identity.srv;
+      completed_text.source = text_band.ready() ? text_band.srv : nullptr;
+      completed_text.condition_params = subtitle_condition_params_srv;
+      completed_text.text_matte = views.matte;
+      text_matte_commands = static_cast<bool>(views.matte);
+      return true;
     }
 
-    void dispatch_subtitle_direct_glyph(const bool input_domain_reset) {
-      if (const auto published = subtitle_direct_glyph.dispatch(
-            context.Get(), subtitle_direct_glyph_frame(input_domain_reset)
+    // The text protection's passes and buffers, made once. The plane passes are needed by
+    // every observation; the mask also needs its weights file, and without it nothing is
+    // protected (said once in the log).
+    bool ensure_text_protection() {
+      if (text_protection.ready()) {
+        return true;
+      }
+      if (text_protection_failed) {
+        return false;
+      }
+      std::string why;
+      if (!text_protection.prepare(
+            device.Get(),
+            {text_plane_begin_cs.Get(), text_mask_cs.Get(), text_plane_count_cs.Get(), text_plane_resolve_cs.Get()},
+            shader_root.parent_path().parent_path(),
+            why
           )) {
-        subtitle_selected_matte_commands = *published;
+        text_protection_failed = true;
+        BOOST_LOG(error) << "Host SBS text protection is unavailable: " << why;
+        return false;
       }
-      subtitle_direct_glyph_dispatched_at = std::chrono::steady_clock::now();
+      text_protection_enabled = text_protection.mask_ready();
+      if (!text_protection_enabled) {
+        BOOST_LOG(warning) << "Host SBS text mask is unavailable; no text is protected: " << why;
+      }
+      return true;
     }
 
-    bool retire_subtitle_direct_glyph(const subtitle_direct_glyph_wait_t wait_until) {
-      const auto retirement = subtitle_direct_glyph.retire(context.Get(), wait_until);
-      subtitle_direct_glyph_waited = subtitle_direct_glyph_waited || retirement.waited;
-      if (retirement.retired && diagnostics_enabled) {
-        // From the root's completion to the mask's: what the mask adds to the geometry's delivery.
-        sbs_perf::add_sample_ms(
-          "direct_glyph_retire",
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - subtitle_direct_glyph_dispatched_at).count()
-        );
-        // Counts, not times: how many lines this score had to score and how many it carried over.
-        // Only a score that retired here and had lines counts: a retirement without a score job
-        // would repeat the previous score's numbers, and a score without lines would only dilute
-        // the averages.
-        const auto lines = subtitle_direct_glyph.planned_lines();
-        if (retirement.selected_matte_commands && lines.scored + lines.carried > 0u) {
-          sbs_perf::add_sample_ms("direct_glyph_lines_scored", static_cast<double>(lines.scored));
-          sbs_perf::add_sample_ms("direct_glyph_lines_carried", static_cast<double>(lines.carried));
-          // Why lines were scored: no history, no single earlier line, another request, moved
-          // rectangles, changed source values.
-          static constexpr std::array why_names {
-            "direct_glyph_scored_no_history", "direct_glyph_scored_unmatched", "direct_glyph_scored_request",
-            "direct_glyph_scored_moved", "direct_glyph_scored_changed"
-          };
-          for (std::size_t why = 0; why < why_names.size(); ++why) {
-            sbs_perf::add_sample_ms(why_names[why], static_cast<double>(lines.scored_why[why]));
-          }
-        }
+    // The draw programs ask for the protection before the first input.
+    bool prepare_text_protection(const text_protection_configuration_t &cfg, std::string &error) {
+      if (cfg.shader_root.empty()) {
+        error = "Subtitle protection shader root missing";
+        return false;
       }
-      if (retirement.selected_matte_commands) {
-        subtitle_selected_matte_commands = *retirement.selected_matte_commands;
+      if (!ensure_text_protection() || !text_protection_enabled) {
+        error = "the text mask is unavailable";
+        return false;
       }
-      return retirement.retired;
-    }
-
-    bool prepare_subtitle_direct_glyph(const subtitle_direct_glyph_configuration_t &cfg, std::string &error) {
-      return subtitle_direct_glyph.prepare(
-        device.Get(), context.Get(), cfg, shader_root.parent_path().parent_path(), cuda_device, cuda_ctx, error
-      );
+      return true;
     }
 
     bool create_shader_texture(
@@ -4125,7 +4025,7 @@ namespace models {
              SUCCEEDED(device->CreateUnorderedAccessView(views.texture.Get(), nullptr, &views.uav));
     }
 
-    bool ensure_subtitle_contour_texture(
+    bool ensure_text_band_texture(
       const UINT width,
       const UINT height,
       const DXGI_FORMAT format,
@@ -4148,106 +4048,47 @@ namespace models {
       return true;
     }
 
-    bool ensure_subtitle_contour_textures(
+    bool ensure_text_band_textures(
       const std::uint32_t source_width,
       const std::uint32_t source_height
     ) {
-      const auto crop_height = subtitle_ocr_source_crop_height(source_width, source_height);
+      const auto crop_height = text_mask_source_crop_height(source_width, source_height);
       const bool crop_valid = source_width != 0u &&
-                              source_width <= depth_coordinate_v2::subtitle_contour_source_max_extent &&
-                              source_height <= depth_coordinate_v2::subtitle_contour_source_max_extent &&
+                              source_width <= depth_coordinate_v2::text_band_max_extent &&
+                              source_height <= depth_coordinate_v2::text_band_max_extent &&
                               crop_height != 0u &&
                               crop_height <= source_height;
-      // Ineligible inputs need only a placeholder. The classifier publishes no support unless
-      // its exact source/crop dimensions and current OCR authority validate together.
+      // An input without a usable band gets a one-pixel placeholder.
       const UINT native_width = crop_valid ? source_width : 1u;
       const UINT native_height = crop_valid ? crop_height : 1u;
-      // References come directly from the source band and the feature codes are exact in FP16.
-      constexpr auto native_float_format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+      // The band the mask network reads and the draw compares the picture with: display colour
+      // at native size.
       return field_w > 0 && field_h > 0 &&
-             ensure_subtitle_contour_texture(native_width, native_height, native_float_format,
-                                             subtitle_contour_source) &&
-             ensure_subtitle_contour_texture(native_width, native_height, native_float_format,
-                                             subtitle_contour_source_snapshot) &&
-             (!subtitle_legacy_matte_required() ||
-              ensure_subtitle_contour_texture(native_width, native_height, DXGI_FORMAT_R32_UINT,
-                                              subtitle_glyph_matte));
+             ensure_text_band_texture(native_width, native_height, DXGI_FORMAT_R16G16B16A16_FLOAT,
+                                             text_band);
     }
 
-    bool ensure_subtitle_dump_matte() {
-      // Admission has already sized the source band, including ineligible placeholders.
-      D3D11_TEXTURE2D_DESC band {};
-      subtitle_contour_source.texture->GetDesc(&band);
-      return ensure_subtitle_contour_texture(band.Width, band.Height, DXGI_FORMAT_R32_UINT,
-                                             subtitle_glyph_matte);
-    }
-
-    // temporal_main publishes native support and the RGB feature history. Only the dense legacy
-    // matte, the conditioned-field diagnostics (including every Dump 3D) and evaluation exports
-    // read them. Allocate them with the current source band on the first observation that needs
-    // them and release them once one does not, so a later request starts its history at count one
-    // instead of reading stale features.
-    [[nodiscard]] bool subtitle_contour_history_required(const bool legacy_matte) const noexcept {
-      return legacy_matte;
-    }
-
-    bool ensure_subtitle_contour_history() {
-      D3D11_TEXTURE2D_DESC band {};
-      subtitle_contour_source.texture->GetDesc(&band);
-      return ensure_subtitle_contour_texture(band.Width, band.Height, band.Format,
-                                             subtitle_contour_previous_features) &&
-             ensure_subtitle_contour_texture(band.Width, band.Height, band.Format,
-                                             subtitle_contour_next_features) &&
-             ensure_subtitle_contour_texture(band.Width, band.Height, DXGI_FORMAT_R32_UINT,
-                                             subtitle_contour_support);
-    }
-
-    void release_subtitle_contour_history() {
-      subtitle_contour_previous_features.reset();
-      subtitle_contour_next_features.reset();
-      subtitle_contour_support.reset();
-    }
-
-    // A new estimator and every hard-excluded admission publish initialized one-pixel native-band
-    // placeholders, native support and feature history included. Replacing an eligible band
-    // releases its backing at the admitted context boundary; the next observation that reads the
-    // history resizes and clears it, so its count starts at one.
-    bool ensure_subtitle_contour_placeholders() {
-      return ensure_subtitle_contour_textures(1u, 1u) && ensure_subtitle_contour_history();
+    // A new estimator and every hard-excluded admission get the one-pixel placeholder band.
+    bool ensure_text_band_placeholders() {
+      return ensure_text_band_textures(1u, 1u);
     }
 
     bool reset_subtitle_state() {
       invalidate_publication();
-      subtitle_selected_matte_commands = false;
+      text_matte_commands = false;
       // The preceding joined root and its consumers must be retired first. These are the same
       // zero-initialized subtitle resources used at startup; depth and camera stay intact.
       const UINT zero[4] = {};
       for (auto *uav : {
-             ocr_box_record_uav.Get(), subtitle_locator_state_uav.Get(),
-             subtitle_condition_params_uav.Get(), subtitle_contour_identity.uav.Get(),
-             subtitle_contour_probability_snapshot.uav.Get(),
-             subtitle_contour_source.uav.Get(), subtitle_contour_source_snapshot.uav.Get(),
-             subtitle_contour_previous_features.uav.Get(), subtitle_contour_next_features.uav.Get(),
-             subtitle_contour_support.uav.Get(),
-             subtitle_legacy_matte_required() ? subtitle_glyph_matte.uav.Get() : nullptr,
+             subtitle_plane_state_uav.Get(), subtitle_condition_params_uav.Get(),
+             text_identity.uav.Get(), text_band.uav.Get(),
            }) {
         if (uav) {
           context->ClearUnorderedAccessViewUint(uav, zero);
         }
       }
-      if (const auto &diagnostics = subtitle_conditioning_diagnostics) {
-        clear_subtitle_conditioning_diagnostics(*diagnostics);
-      }
-      completed_subtitle_conditioning_diagnostics = false;
-      // Disabled completions may expose these initialized views only as unused diagnostics.
-      // Reentry cannot retain snapshots belonging to a prior source extent or subtitle context.
-      completed_contour = {
-        subtitle_contour_support.srv, subtitle_contour_identity.srv,
-        subtitle_contour_previous_features.srv, subtitle_contour_source_snapshot.srv,
-        subtitle_contour_probability_snapshot.srv,
-        subtitle_legacy_matte_required() ? subtitle_glyph_matte.srv : nullptr,
-        subtitle_condition_params_srv
-      };
+      // Until the next observation publishes, there is no mask to draw from.
+      completed_text = {};
       return true;
     }
 
@@ -4286,27 +4127,16 @@ namespace models {
     bool ensure_subtitle_resources() {
       invalidate_publication();
       bool resources_ok = true;
-      if (!ocr_box_record_buf || !ocr_box_record_srv || !ocr_box_record_uav) {
-        ocr_box_record_buf.Reset();
-        ocr_box_record_srv.Reset();
-        ocr_box_record_uav.Reset();
+      if (!subtitle_plane_state_buf || !subtitle_plane_state_srv ||
+          !subtitle_plane_state_uav) {
+        subtitle_plane_state_buf.Reset();
+        subtitle_plane_state_srv.Reset();
+        subtitle_plane_state_uav.Reset();
         resources_ok = create_shader_uint_buffer(
-          ocr_box_record_word_count,
-          ocr_box_record_buf,
-          ocr_box_record_srv,
-          ocr_box_record_uav
-        );
-      }
-      if (!subtitle_locator_state_buf || !subtitle_locator_state_srv ||
-          !subtitle_locator_state_uav) {
-        subtitle_locator_state_buf.Reset();
-        subtitle_locator_state_srv.Reset();
-        subtitle_locator_state_uav.Reset();
-        resources_ok = resources_ok && create_shader_uint_buffer(
-          subtitle_locator_state_word_count,
-          subtitle_locator_state_buf,
-          subtitle_locator_state_srv,
-          subtitle_locator_state_uav
+          subtitle_plane_state_word_count,
+          subtitle_plane_state_buf,
+          subtitle_plane_state_srv,
+          subtitle_plane_state_uav
         );
       }
       if (!subtitle_condition_params_buf || !subtitle_condition_params_srv ||
@@ -4321,59 +4151,25 @@ namespace models {
           subtitle_condition_params_uav
         );
       }
-      // One observation header, plus three rectangles and the palette for each cover.
-      constexpr auto contour_observation_records = 1u + depth_coordinate_v2::subtitle_plane_cover_capacity *
-                                                   (4u + depth_coordinate_v2::subtitle_contour_palette_max_modes);
-      // An exact-current abstention needs the OCR identity constants even when the optional
-      // detector never acquired an engine or its interop buffers.
+      // The finalizer's field constants are needed even when the mask network never
+      // acquired an engine or its interop buffers.
       resources_ok = resources_ok &&
-        ensure_subtitle_constant_buffer(sizeof(ocr_resolve_constants_t), ocr_resolve_cbuffer) &&
-        ensure_subtitle_constant_buffer(80u, subtitle_locator_cbuffer) &&
-        ensure_subtitle_constant_buffer(96u, subtitle_contour_cbuffer) &&
-        create_shader_uint_buffer(depth_coordinate_v2::subtitle_contour_history_word_count,
-                                    subtitle_contour_identity.buffer,
-                                    subtitle_contour_identity.srv, subtitle_contour_identity.uav) &&
-        create_shader_uint_buffer(depth_coordinate_v2::subtitle_ocr_output_width *
-                                      depth_coordinate_v2::subtitle_ocr_output_height,
-                                    subtitle_contour_probability_snapshot.buffer,
-                                    subtitle_contour_probability_snapshot.srv,
-                                    subtitle_contour_probability_snapshot.uav) &&
-        (subtitle_contour_observation.ready() ||
-         create_shader_uint_buffer(4u * contour_observation_records,
-                                     subtitle_contour_observation.buffer,
-                                     subtitle_contour_observation.srv,
-                                     subtitle_contour_observation.uav, 4u)) &&
-        ensure_subtitle_contour_placeholders();
+        ensure_subtitle_constant_buffer(sizeof(text_mask_resolve_constants_t), text_mask_resolve_cbuffer) &&
+        create_shader_uint_buffer(depth_coordinate_v2::text_identity_word_count,
+                                    text_identity.buffer,
+                                    text_identity.srv, text_identity.uav) &&
+        ensure_text_band_placeholders();
       if (!resources_ok) {
         return false;
       }
 
       if (!reset_subtitle_state()) return false;
 
-      if (!ocr_available) {
+      if (!text_mask_available) {
         return true;
       }
-      if (!ocr_local_candidate_scratch_buf || !ocr_local_candidate_scratch_uav) {
-        ocr_local_candidate_scratch_buf.Reset();
-        ocr_local_candidate_scratch_uav.Reset();
-        D3D11_BUFFER_DESC desc {};
-        desc.Usage = D3D11_USAGE_DEFAULT;
-        desc.ByteWidth = depth_coordinate_v2::subtitle_ocr_local_candidate_capacity *
-                         depth_coordinate_v2::subtitle_ocr_local_candidate_word_count *
-                         sizeof(std::uint32_t);
-        desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-        desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        desc.StructureByteStride = 4u * sizeof(std::uint32_t);
-        if (FAILED(device->CreateBuffer(&desc, nullptr, &ocr_local_candidate_scratch_buf)) ||
-            FAILED(device->CreateUnorderedAccessView(
-              ocr_local_candidate_scratch_buf.Get(), nullptr,
-              &ocr_local_candidate_scratch_uav))) {
-          return false;
-        }
-      }
-      if (cuda_ocr_in_res && cuda_ocr_out_res && ocr_input_uav && ocr_output_srv &&
-          ocr_cell_stats_srv && ocr_cell_stats_uav && ocr_preprocess_cbuffer &&
-          ocr_resolve_cbuffer) {
+      if (cuda_text_mask_in_res && cuda_text_mask_out_res && text_mask_input_uav && text_mask_output_srv &&
+          text_mask_preprocess_cbuffer && text_mask_resolve_cbuffer) {
         return true;
       }
 
@@ -4401,84 +4197,75 @@ namespace models {
                         )));
       };
 
-      const std::uint32_t ocr_pixels = ocr_engine_width * ocr_engine_height;
-      const bool ocr_input_resources_ok = create_float_buffer(
-        3u * ocr_pixels,
+      const std::uint32_t text_mask_pixels = text_mask_engine_width * text_mask_engine_height;
+      const bool text_mask_input_resources_ok = create_float_buffer(
+        3u * text_mask_pixels,
         D3D11_BIND_UNORDERED_ACCESS,
-        ocr_input_buf,
+        text_mask_input_buf,
         nullptr,
-        &ocr_input_uav
+        &text_mask_input_uav
       );
-      bool ocr_resources_ok = ocr_input_resources_ok &&
+      bool text_mask_resources_ok = text_mask_input_resources_ok &&
                               create_float_buffer(
-                                ocr_pixels,
+                                static_cast<std::uint32_t>(text_mask_output_planes) * text_mask_pixels,
                                 D3D11_BIND_SHADER_RESOURCE,
-                                ocr_output_buf,
-                                &ocr_output_srv,
+                                text_mask_output_buf,
+                                &text_mask_output_srv,
                                 nullptr
                               ) &&
-                              create_shader_uint_buffer(
-                                ocr_cell_stats_word_count,
-                                ocr_cell_stats_buf,
-                                ocr_cell_stats_srv,
-                                ocr_cell_stats_uav
-                              ) &&
-                              ensure_subtitle_constant_buffer(32u, ocr_preprocess_cbuffer);
+                              ensure_subtitle_constant_buffer(32u, text_mask_preprocess_cbuffer);
       auto &cuda = cuda_driver_api::get();
-      bool ocr_interop_teardown_failed = false;
-      const auto unregister_ocr_interop = [&]() {
+      bool text_mask_interop_teardown_failed = false;
+      const auto unregister_text_mask_interop = [&]() {
         // Do not short-circuit: every successfully registered member must be released before any
         // backing D3D resource can be replaced.
         const bool input_unregistered =
-          unregister_cuda_graphics_resource(cuda, cuda_ocr_in_res);
+          unregister_cuda_graphics_resource(cuda, cuda_text_mask_in_res);
         const bool output_unregistered =
-          unregister_cuda_graphics_resource(cuda, cuda_ocr_out_res);
+          unregister_cuda_graphics_resource(cuda, cuda_text_mask_out_res);
         return input_unregistered && output_unregistered;
       };
-      if (ocr_resources_ok && cuda_ctx && cuda.cuCtxSetCurrent(cuda_ctx) == CUDA_SUCCESS) {
+      if (text_mask_resources_ok && cuda_ctx && cuda.cuCtxSetCurrent(cuda_ctx) == CUDA_SUCCESS) {
         CUresult input_status = static_cast<CUresult>(-1);
         CUresult output_status = static_cast<CUresult>(-1);
-        const auto register_ocr_interop = [&]() {
+        const auto register_text_mask_interop = [&]() {
           input_status = cuda.cuGraphicsD3D11RegisterResource(
-            &cuda_ocr_in_res, ocr_input_buf.Get(), 0
+            &cuda_text_mask_in_res, text_mask_input_buf.Get(), 0
           );
           output_status = cuda.cuGraphicsD3D11RegisterResource(
-            &cuda_ocr_out_res, ocr_output_buf.Get(), 0
+            &cuda_text_mask_out_res, text_mask_output_buf.Get(), 0
           );
           return input_status == CUDA_SUCCESS && output_status == CUDA_SUCCESS &&
-                 cuda_ocr_in_res && cuda_ocr_out_res;
+                 cuda_text_mask_in_res && cuda_text_mask_out_res;
         };
-        ocr_resources_ok = register_ocr_interop();
-        if (!ocr_resources_ok) {
+        text_mask_resources_ok = register_text_mask_interop();
+        if (!text_mask_resources_ok) {
           BOOST_LOG(warning)
-            << "PP-OCRv6 tiny D3D11/CUDA registration failed (" << input_status << ", "
+            << "The text mask network D3D11/CUDA registration failed (" << input_status << ", "
             << output_status << "); subtitle conditioning remains flat.";
         }
       } else {
-        ocr_resources_ok = false;
+        text_mask_resources_ok = false;
       }
-      if (!ocr_resources_ok) {
-        const bool interop_released = unregister_ocr_interop();
-        if (!interop_released && !ocr_interop_teardown_failed) {
-          ocr_interop_teardown_failed = true;
-          mark_ocr_context_failure(
+      if (!text_mask_resources_ok) {
+        const bool interop_released = unregister_text_mask_interop();
+        if (!interop_released && !text_mask_interop_teardown_failed) {
+          text_mask_interop_teardown_failed = true;
+          mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::unsafe_teardown
           );
         }
         if (interop_released) {
-          ocr_input_buf.Reset();
-          ocr_input_uav.Reset();
-          ocr_output_buf.Reset();
-          ocr_output_srv.Reset();
+          text_mask_input_buf.Reset();
+          text_mask_input_uav.Reset();
+          text_mask_output_buf.Reset();
+          text_mask_output_srv.Reset();
         } else {
           BOOST_LOG(error)
-            << "PP-OCRv6 tiny interop cleanup did not release every CUDA resource; retaining "
-               "the backing D3D resources and quarantining the OCR context.";
+            << "The text mask network interop cleanup did not release every CUDA resource; retaining "
+               "the backing D3D resources and quarantining the text mask context.";
         }
-        ocr_cell_stats_buf.Reset();
-        ocr_cell_stats_uav.Reset();
-        ocr_cell_stats_srv.Reset();
-        ocr_available = false;
+        text_mask_available = false;
       }
       return true;
     }
@@ -4795,7 +4582,8 @@ namespace models {
       const bool use_compact_limiters =
         depth_coordinate_v2_vertical_limit_compact_cs && depth_coordinate_v2_limit_compact_cs &&
         !gpu_undecided_postprocess_pending() && !normalized_depth_diagnostics_enabled &&
-        !subtitle_conditioning_diagnostics_requested() && pending_root->input_region.is_video_region() &&
+        !pending_root->dump_forced && !completion_dump_snapshot_requested &&
+        pending_root->input_region.is_video_region() &&
         content && content->valid(live_field_shape()) &&
         content->right - content->left > depth_coordinate_v2::limiter_serial_max_lines &&
         (content->left != 0u || content->right < static_cast<std::uint32_t>(field_w));
@@ -4889,613 +4677,44 @@ namespace models {
       return true;
     }
 
-    bool update_pending_ocr_constants(const bool input_domain_reset) {
+    // The finalizer's view of the observation's field: its extent, two zero words, and the
+    // picture's cells in it. False when the source has no band, its field is not one the
+    // contract lists, or the mask network was asked for a band too short for it.
+    bool update_pending_text_mask_constants() {
       const auto tensor_content = live_field_content(pending_root->input_region);
-      if (!ocr_resolve_cbuffer || pending_root->frame_id == 0u || target_w <= 0 || target_h <= 0 ||
+      if (!text_mask_resolve_cbuffer || pending_root->frame_id == 0u || target_w <= 0 || target_h <= 0 ||
           !tensor_content || !tensor_content->valid(live_field_shape()) ||
-          !depth_coordinate_v2::subtitle_ocr_field_is_calibrated(
+          !depth_coordinate_v2::text_mask_field_is_calibrated(
             static_cast<std::uint32_t>(field_w), static_cast<std::uint32_t>(field_h))) {
         return false;
       }
       const std::uint32_t source_width = pending_root->input_region.width();
       const std::uint32_t source_height = pending_root->input_region.height();
-      const auto roi = fit_subtitle_analysis_geometry(
-        source_width,
-        source_height,
-        live_field_shape(),
-        *tensor_content
-      );
-      // A legal unprojectable OCR crop still owes this frame an exact abstention header.
-      // It cannot authorize an optional detector child or manufacture a search region.
-      if (!roi.valid() &&
+      // A band shorter than one field cell cannot have run the mask network.
+      if (!subtitle_band_covers_a_field_cell(source_width, source_height, *tensor_content) &&
           pending_root->subtitle_work != cuda_conditional_graph::work_flag_e::subtitle_observation) {
         return false;
       }
-      const std::uint32_t crop_height = subtitle_ocr_source_crop_height(
+      const std::uint32_t crop_height = text_mask_source_crop_height(
         source_width,
         source_height
       );
       if (crop_height == 0u || crop_height > source_height) {
         return false;
       }
-      auto line_reference = subtitle_ocr_line_reference(
-        source_width, source_height,
-        pending_root->input_region.source_width, pending_root->input_region.source_height,
-        pending_root->input_region.left, pending_root->input_region.top,
-        pending_root->input_region.is_video_region()
-      );
-      if (!line_reference) {
-        if (pending_root->subtitle_work != cuda_conditional_graph::work_flag_e::subtitle_observation) {
-          return false;
-        }
-        // The finalizer's abstention consumes only the exact source/field identity prefix.
-        // No classifier or optional OCR child may consume an unsupported reference.
-        line_reference.emplace();
-      }
-      const ocr_resolve_constants_t constants {
-        static_cast<std::uint32_t>(pending_root->frame_id),
-        static_cast<std::uint32_t>(pending_root->frame_id >> 32u),
-        static_cast<std::uint32_t>(pending_root->input_region.analysis_generation),
-        static_cast<std::uint32_t>(pending_root->input_region.analysis_generation >> 32u),
-        source_width,
-        source_height,
+      const text_mask_resolve_constants_t constants {
         static_cast<std::uint32_t>(target_w),
         static_cast<std::uint32_t>(target_h),
-        source_height - crop_height,
-        crop_height,
-        roi.roi_top,
-        roi.roi_bottom,
+        0u,
+        0u,
         tensor_content->left,
         tensor_content->top,
         tensor_content->right,
         tensor_content->bottom,
-        std::bit_cast<std::uint32_t>(line_reference->center_twice_source),
-        line_reference->width,
-        std::bit_cast<std::uint32_t>(line_reference->search_top_source),
-        static_cast<std::uint32_t>(pending_root->subtitle_line_policy),
-        static_cast<std::uint32_t>(pending_root->observation_timestamp_us),
-        static_cast<std::uint32_t>(pending_root->observation_timestamp_us >> 32u),
-        input_domain_reset ? 1u : 0u,
-        0u,
       };
       context->UpdateSubresource(
-        ocr_resolve_cbuffer.Get(), 0u, nullptr, constants.data(), 0u, 0u
+        text_mask_resolve_cbuffer.Get(), 0u, nullptr, constants.data(), 0u, 0u
       );
-      return true;
-    }
-
-    bool dispatch_ocr_postprocess() {
-      const bool optional_child_armed = std::exchange(pending_root->ocr_armed, false);
-      if (!near_identical_transaction.dispatch || !ocr_box_record_uav ||
-          !ocr_resolve_cbuffer) {
-        return false;
-      }
-      const bool optional_postprocess_ready =
-        ocr_box_cells_cs && ocr_box_resolve_cs && ocr_output_srv &&
-        ocr_cell_stats_srv && ocr_cell_stats_uav && ocr_local_candidate_scratch_uav;
-      if (optional_child_armed && !optional_postprocess_ready) {
-        // Once the root has joined an OCR child, losing its exact postprocess resources must fail
-        // this unit closed. Publishing a miss would hide a completed-but-unconsumed OCR result.
-        return false;
-      }
-      ID3D11ShaderResourceView *null_srv = nullptr;
-      ID3D11UnorderedAccessView *null_uav = nullptr;
-      if (optional_postprocess_ready) {
-        context->CSSetShader(ocr_box_cells_cs.Get(), nullptr, 0u);
-        context->CSSetShaderResources(0u, 1u, ocr_output_srv.GetAddressOf());
-        context->CSSetUnorderedAccessViews(
-          0u, 1u, ocr_cell_stats_uav.GetAddressOf(), nullptr
-        );
-        context->DispatchIndirect(
-          near_identical_transaction.dispatch.Get(),
-          near_identical_gpu_optional_cells_byte_offset
-        );
-        context->CSSetShaderResources(0u, 1u, &null_srv);
-        context->CSSetUnorderedAccessViews(0u, 1u, &null_uav, nullptr);
-
-        context->CSSetShader(ocr_box_resolve_cs.Get(), nullptr, 0u);
-        context->CSSetConstantBuffers(0u, 1u, ocr_resolve_cbuffer.GetAddressOf());
-        context->CSSetShaderResources(1u, 1u, ocr_cell_stats_srv.GetAddressOf());
-        ID3D11UnorderedAccessView *resolve_uavs[2] = {
-          ocr_box_record_uav.Get(), ocr_local_candidate_scratch_uav.Get(),
-        };
-        context->CSSetUnorderedAccessViews(1u, 2u, resolve_uavs, nullptr);
-        context->DispatchIndirect(
-          near_identical_transaction.dispatch.Get(),
-          near_identical_gpu_optional_one_byte_offset
-        );
-        context->CSSetShaderResources(1u, 1u, &null_srv);
-        ID3D11UnorderedAccessView *null_resolve_uavs[2] = {};
-        context->CSSetUnorderedAccessViews(1u, 2u, null_resolve_uavs, nullptr);
-      }
-
-      // The detector finalizer already published the exact-current abstention for every
-      // authenticated observation without OOCR. Only a matching optional receipt reaches the
-      // resolver above, so there is no second fallback dispatch here.
-      ID3D11Buffer *null_buffer = nullptr;
-      context->CSSetConstantBuffers(0u, 1u, &null_buffer);
-      return true;
-    }
-
-    bool dispatch_subtitle_contours(
-      const bool ocr_record_submitted,
-      const bool input_domain_reset,
-      const bool conditioning_diagnostics,
-      const bool legacy_matte,
-      d3d_perf_slot *perf_slot = nullptr
-    ) {
-      if (!subtitle_contour_palette_cs || !subtitle_contour_observation.ready() ||
-          !subtitle_contour_temporal_cs || !subtitle_contour_history_cs ||
-          !subtitle_contour_history_identity_cs ||
-          !subtitle_contour_snapshot_cs || !subtitle_contour_cbuffer || !subtitle_contour_identity.ready() ||
-          !subtitle_contour_source.ready() ||
-          (legacy_matte && (!subtitle_glyph_matte_cs || !subtitle_glyph_matte.ready())) ||
-          !subtitle_contour_source_snapshot.ready() || !subtitle_contour_probability_snapshot.ready()) {
-        return false;
-      }
-      const bool contour_history = subtitle_contour_history_required(legacy_matte);
-      if (!contour_history) {
-        release_subtitle_contour_history();
-      } else if (!ensure_subtitle_contour_history()) {
-        return false;
-      }
-      const auto content = live_field_content(pending_root->input_region)
-                             .value_or(depth_tensor_content_rect_t {});
-      const auto roi = fit_subtitle_analysis_geometry(
-        pending_root->input_region.width(), pending_root->input_region.height(), live_field_shape(), content
-      );
-      const auto crop_height = subtitle_ocr_source_crop_height(
-        pending_root->input_region.width(), pending_root->input_region.height()
-      );
-      std::array<std::uint32_t, 24u> constants {
-        pending_root->input_region.width(), pending_root->input_region.height(),
-        pending_root->input_region.height() - std::min(crop_height, pending_root->input_region.height()),
-        crop_height,
-        static_cast<std::uint32_t>(field_w), static_cast<std::uint32_t>(field_h),
-        roi.roi_top, roi.roi_bottom,
-        content.left, content.top, content.right, content.bottom,
-        static_cast<std::uint32_t>(pending_root->frame_id),
-        static_cast<std::uint32_t>(pending_root->frame_id >> 32u),
-        static_cast<std::uint32_t>(pending_root->input_region.analysis_generation),
-        static_cast<std::uint32_t>(pending_root->input_region.analysis_generation >> 32u),
-        static_cast<std::uint32_t>(pending_root->observation_timestamp_us),
-        static_cast<std::uint32_t>(pending_root->observation_timestamp_us >> 32u),
-        input_domain_reset ? 1u : 0u, 0u,
-        ocr_record_submitted ? 1u : 0u,
-        depth_coordinate_v2::subtitle_contour_recipe, 0u, 0u
-      };
-      context->UpdateSubresource(subtitle_contour_cbuffer.Get(), 0u, nullptr,
-                                 constants.data(), 0u, 0u);
-      ID3D11Buffer *contour_constant_buffers[2] {
-        subtitle_contour_cbuffer.Get(), depth_coordinate_v2_cbuffer.Get()
-      };
-      context->CSSetConstantBuffers(0u, 2u, contour_constant_buffers);
-      // The passes that read a palette, and the history the first of them keeps. The live line
-      // runs none of them, so it has no prepass either: the copy of the band at the end is its
-      // one pass here, and publishes the observation's identity.
-      const bool palette_readers = contour_history || legacy_matte || conditioning_diagnostics;
-      // The picture band, the detector's result and record, and the contour stage's own history.
-      // Neither the subtitle plane nor the depth is read here.
-      ID3D11ShaderResourceView *srvs[13] {
-        subtitle_contour_source.srv.Get(), ocr_output_srv.Get(),
-        nullptr, nullptr,
-        nullptr, nullptr, contour_history ? subtitle_contour_previous_features.srv.Get() : nullptr,
-        palette_readers ? subtitle_contour_identity.srv.Get() : nullptr, nullptr, ocr_box_record_srv.Get(),
-        nullptr, nullptr, nullptr
-      };
-      context->CSSetShaderResources(0u, 13u, srvs);
-      ID3D11UnorderedAccessView *null_uav = nullptr;
-      if (palette_readers) {
-        // Prepare current evidence for the same fresh observation that runs the contour grid.
-        // An OCR abstention must publish its own verdict even when palette learning has no work.
-        ID3D11UnorderedAccessView *observation_output = subtitle_contour_observation.uav.Get();
-        context->CSSetUnorderedAccessViews(7u, 1u, &observation_output, nullptr);
-        context->CSSetShader(subtitle_contour_palette_cs.Get(), nullptr, 0u);
-        context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                                 near_identical_gpu_observation_one_byte_offset);
-        context->CSSetUnorderedAccessViews(7u, 1u, &null_uav, nullptr);
-        ID3D11ShaderResourceView *observation_input = subtitle_contour_observation.srv.Get();
-        context->CSSetShaderResources(12u, 1u, &observation_input);
-      }
-      ID3D11UnorderedAccessView *output = nullptr;
-      if (contour_history) {
-        // Reuse submits zero groups for every pass. Do not clear or copy the published support
-        // unconditionally: its backing holds the previous complete tuple until fresh completion.
-        output = subtitle_contour_support.uav.Get();
-        context->CSSetUnorderedAccessViews(0u, 1u, &output, nullptr);
-        ID3D11UnorderedAccessView *next_features = subtitle_contour_next_features.uav.Get();
-        context->CSSetUnorderedAccessViews(2u, 1u, &next_features, nullptr);
-        context->CSSetShader(subtitle_contour_temporal_cs.Get(), nullptr, 0u);
-        context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                                 near_identical_gpu_subtitle_condition_grid16_byte_offset);
-        context->CSSetUnorderedAccessViews(0u, 1u, &null_uav, nullptr);
-        context->CSSetUnorderedAccessViews(2u, 1u, &null_uav, nullptr);
-
-        srvs[5] = subtitle_contour_support.srv.Get();
-        context->CSSetShaderResources(5u, 1u, &srvs[5u]);
-      }
-      if (legacy_matte) {
-        // Reuse submits zero groups and holds the previous dense output. Fresh observations
-        // write the full native band, including literal zero for empty observations.
-        output = subtitle_glyph_matte.uav.Get();
-        context->CSSetUnorderedAccessViews(6u, 1u, &output, nullptr);
-        context->CSSetShader(subtitle_glyph_matte_cs.Get(), nullptr, 0u);
-        context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                                 near_identical_gpu_subtitle_condition_grid16_byte_offset);
-        context->CSSetUnorderedAccessViews(6u, 1u, &null_uav, nullptr);
-      }
-
-      if (conditioning_diagnostics) {
-        output = subtitle_conditioning_diagnostics->field_mask.uav.Get();
-        context->CSSetUnorderedAccessViews(1u, 1u, &output, nullptr);
-        context->CSSetShader(subtitle_contour_project_cs.Get(), nullptr, 0u);
-        context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                                 near_identical_gpu_subtitle_condition_grid16_byte_offset);
-        context->CSSetUnorderedAccessViews(1u, 1u, &null_uav, nullptr);
-      }
-
-      // CPU-completed force work has an exact-current observation even when OCR abstains. Its
-      // staged features can become history by exchanging owners after every old-feature read.
-      // Receipt-gated work can issue zero groups for reuse or rejected authority, so it must keep
-      // the existing GPU-conditional copy and the same history owner regardless of host guesses.
-      // Without feature history only the SCT identity is published.
-      const bool copy_feature_history = contour_history && gpu_undecided_postprocess_pending();
-      ID3D11ShaderResourceView *null_history[2] {};
-      context->CSSetShaderResources(6u, 2u, null_history);
-      srvs[11] = contour_history ? subtitle_contour_next_features.srv.Get() : nullptr;
-      context->CSSetShaderResources(11u, 1u, &srvs[11u]);
-      if (palette_readers) {
-        ID3D11UnorderedAccessView *history_outputs[2] {
-          contour_history ? subtitle_contour_previous_features.uav.Get() : nullptr,
-          subtitle_contour_identity.uav.Get()
-        };
-        context->CSSetUnorderedAccessViews(2u, 2u, history_outputs, nullptr);
-        context->CSSetShader(copy_feature_history ? subtitle_contour_history_cs.Get() :
-                                                    subtitle_contour_history_identity_cs.Get(), nullptr, 0u);
-        context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                                 near_identical_gpu_subtitle_condition_grid16_byte_offset);
-      }
-      ID3D11UnorderedAccessView *null_outputs[2] {};
-      context->CSSetUnorderedAccessViews(2u, 2u, null_outputs, nullptr);
-      ID3D11ShaderResourceView *null_next = nullptr;
-      context->CSSetShaderResources(11u, 1u, &null_next);
-      if (contour_history && !copy_feature_history) {
-        std::swap(subtitle_contour_previous_features, subtitle_contour_next_features);
-      }
-      // Preserve the completed OCR source/probability before the next asynchronous admission
-      // overwrites or CUDA-maps their working resources. Reuse's zero indirect groups hold the
-      // snapshots byte-for-byte; no CPU verdict/readback or unconditional copy is introduced.
-      // Without a prepass this pass also publishes the identity, which it takes as its third
-      // output; behind a prepass the history pass above has published it.
-      ID3D11UnorderedAccessView *snapshot_outputs[3] {
-        palette_readers ? nullptr : subtitle_contour_identity.uav.Get(),
-        subtitle_contour_source_snapshot.uav.Get(), subtitle_contour_probability_snapshot.uav.Get()
-      };
-      context->CSSetUnorderedAccessViews(3u, 3u, snapshot_outputs, nullptr);
-      context->CSSetShader(subtitle_contour_snapshot_cs.Get(), nullptr, 0u);
-      context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                               near_identical_gpu_subtitle_condition_grid16_byte_offset);
-      ID3D11UnorderedAccessView *null_snapshot_outputs[3] {};
-      context->CSSetUnorderedAccessViews(3u, 3u, null_snapshot_outputs, nullptr);
-      ID3D11ShaderResourceView *null_srvs[13] {};
-      context->CSSetShaderResources(0u, 13u, null_srvs);
-
-      // Direct Glyph publishes after the contour passes, from the completion poll.
-      subtitle_selected_matte_commands = false;
-      subtitle_direct_glyph_requested = subtitle_direct_glyph.enabled();
-
-      // The native distance transform is consumed only by the diagnostic Gaussian proposal.
-      if (!conditioning_diagnostics) {
-        return true;
-      }
-      const auto &diagnostics = *subtitle_conditioning_diagnostics;
-      const std::array<std::uint32_t, 12u> distance_constants {
-        pending_root->input_region.width(), pending_root->input_region.height(),
-        pending_root->input_region.height() - std::min(crop_height, pending_root->input_region.height()),
-        crop_height,
-        static_cast<std::uint32_t>(field_w), static_cast<std::uint32_t>(field_h), 0u, 0u,
-        content.left, content.top, content.right, content.bottom
-      };
-      context->UpdateSubresource(diagnostics.distance_constants.Get(), 0u, nullptr,
-                                 distance_constants.data(), 0u, 0u);
-      context->CSSetConstantBuffers(0u, 1u, diagnostics.distance_constants.GetAddressOf());
-      // q is measured from native source-pixel centers, including the four offset centers.
-      // Projected field pins remain a separate diagnostic and do not seed this transform.
-      ID3D11ShaderResourceView *seed = subtitle_contour_support.srv.Get();
-      context->CSSetShaderResources(0u, 1u, &seed);
-      output = diagnostics.horizontal_distance.uav.Get();
-      context->CSSetUnorderedAccessViews(0u, 1u, &output, nullptr);
-      context->CSSetShader(subtitle_contour_horizontal_cs.Get(), nullptr, 0u);
-      context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                               near_identical_gpu_subtitle_condition_grid16_byte_offset);
-      context->CSSetUnorderedAccessViews(0u, 1u, &null_uav, nullptr);
-      context->CSSetShaderResources(0u, 1u, null_srvs);
-      ID3D11ShaderResourceView *horizontal = diagnostics.horizontal_distance.srv.Get();
-      context->CSSetShaderResources(1u, 1u, &horizontal);
-      output = diagnostics.distance.uav.Get();
-      context->CSSetUnorderedAccessViews(0u, 1u, &output, nullptr);
-      context->CSSetShader(subtitle_contour_vertical_cs.Get(), nullptr, 0u);
-      context->DispatchIndirect(near_identical_transaction.dispatch.Get(),
-                               near_identical_gpu_subtitle_condition_grid16_byte_offset);
-      context->CSSetUnorderedAccessViews(0u, 1u, &null_uav, nullptr);
-      context->CSSetShaderResources(1u, 1u, null_srvs);
-      return true;
-    }
-
-    void clear_subtitle_conditioning_diagnostics(const subtitle_conditioning_diagnostics_t &diagnostics) {
-      const UINT zero[4] {};
-      for (auto *uav : {
-             diagnostics.field_mask.uav.Get(), diagnostics.horizontal_distance.uav.Get(), diagnostics.distance.uav.Get(),
-             diagnostics.weight.uav.Get(), diagnostics.blend.uav.Get(), diagnostics.vertical_conditioned.uav.Get(),
-             diagnostics.control.uav.Get(),
-           }) {
-        context->ClearUnorderedAccessViewUint(uav, zero);
-      }
-      const float zero_float[4] {};
-      context->ClearUnorderedAccessViewFloat(diagnostics.final.uav.Get(), zero_float);
-    }
-
-    bool ensure_subtitle_conditioning_diagnostics() {
-      if (!subtitle_contour_project_cs || !subtitle_contour_horizontal_cs || !subtitle_contour_vertical_cs ||
-          !subtitle_condition_cs || !subtitle_gaussian_vertical_limit_cs || !subtitle_gaussian_horizontal_limit_cs ||
-          !subtitle_contour_source.ready()) {
-        return false;
-      }
-      // The field shape belongs to the estimator resource epoch. The native crop may resize
-      // within that epoch, so only the horizontal-distance scratch depends on this texture.
-      D3D11_TEXTURE2D_DESC native {};
-      subtitle_contour_source.texture->GetDesc(&native);
-      const auto horizontal_height = native.Height + 4u;
-      const auto width = static_cast<UINT>(field_w);
-      const auto height = static_cast<UINT>(field_h);
-      if (auto &diagnostics = subtitle_conditioning_diagnostics) {
-        if (diagnostics->horizontal_distance_height != horizontal_height) {
-          d3d_texture_views_t horizontal_distance;
-          if (!create_shader_texture(width, horizontal_height, DXGI_FORMAT_R32_FLOAT, horizontal_distance)) {
-            return false;
-          }
-          const UINT zero[4] {};
-          context->ClearUnorderedAccessViewUint(horizontal_distance.uav.Get(), zero);
-          diagnostics->horizontal_distance = std::move(horizontal_distance);
-          diagnostics->horizontal_distance_height = horizontal_height;
-        }
-        return true;
-      }
-
-      subtitle_conditioning_diagnostics_t next;
-      if (!create_shader_texture(width, height, DXGI_FORMAT_R32_UINT, next.field_mask) ||
-          !create_shader_texture(width, horizontal_height, DXGI_FORMAT_R32_FLOAT, next.horizontal_distance) ||
-          !create_shader_texture(width, height, DXGI_FORMAT_R32_FLOAT, next.distance) ||
-          !create_shader_texture(width, height, DXGI_FORMAT_R32_FLOAT, next.weight) ||
-          !create_shader_texture(width, height, DXGI_FORMAT_R32_FLOAT, next.blend) ||
-          !create_shader_texture(width, height, DXGI_FORMAT_R32_FLOAT, next.vertical_conditioned) ||
-          !create_shader_texture(width, height, DXGI_FORMAT_R32_FLOAT, next.final) ||
-          !create_shader_uint_buffer(1u, next.control.buffer, next.control.srv, next.control.uav) ||
-          !ensure_subtitle_constant_buffer(48u, next.distance_constants)) {
-        return false;
-      }
-      next.horizontal_distance_height = horizontal_height;
-      // Commit only the complete set. A failed optional allocation cannot expose partial views
-      // or make a later request mistake them for initialized scratch.
-      clear_subtitle_conditioning_diagnostics(next);
-      subtitle_conditioning_diagnostics.emplace(std::move(next));
-      return true;
-    }
-
-    bool dispatch_subtitle_conditioner(
-      const bool ocr_record_submitted,
-      const bool input_domain_reset,
-      d3d_perf_slot *perf_slot = nullptr
-    ) {
-      // An authenticated abstention has no detector probability buffer. Its inactive OCR8
-      // record still advances current identity and clears support while rendering from Base.
-      if (!subtitle_locator_resolve_cs ||
-          !subtitle_locator_cbuffer || !subtitle_locator_state_srv ||
-          !subtitle_locator_state_uav || !depth_coordinate_v2_state_srv ||
-          !depth_coordinate_v2_final_srv ||
-          !depth_coordinate_v2_final_uav ||
-          !subtitle_condition_params_srv || !subtitle_condition_params_uav ||
-          !ocr_box_record_srv ||
-          (pending_root->subtitle_work == cuda_conditional_graph::work_flag_e::optional_ocr &&
-           !ocr_output_srv) || !subtitle_contour_identity.ready() ||
-          !subtitle_contour_probability_snapshot.ready() ||
-          !depth_health_state_srv || !near_identical_transaction.dispatch) {
-        return false;
-      }
-
-      const bool legacy_matte_required = subtitle_legacy_matte_required();
-      bool conditioning_diagnostics = subtitle_conditioning_diagnostics_requested();
-      if (conditioning_diagnostics &&
-          !(ensure_subtitle_conditioning_diagnostics() &&
-            (legacy_matte_required || ensure_subtitle_dump_matte()))) {
-        BOOST_LOG(warning) << "Host SBS conditioned parallax diagnostic resources are unavailable.";
-        if (subtitle_conditioning_diagnostics_always) {
-          return false;
-        }
-        // A live dump can wait for a qualified observation while rendering continues.
-        conditioning_diagnostics = false;
-      }
-      const bool legacy_matte = legacy_matte_required || conditioning_diagnostics;
-      const std::uint32_t source_width = pending_root->input_region.width();
-      const std::uint32_t source_height = pending_root->input_region.height();
-      const std::uint32_t field_width = field_w > 0 ?
-                                          static_cast<std::uint32_t>(field_w) :
-                                          0u;
-      const std::uint32_t field_height = field_h > 0 ?
-                                           static_cast<std::uint32_t>(field_h) :
-                                           0u;
-      const auto tensor_content = live_field_content(pending_root->input_region);
-      const auto roi = fit_subtitle_analysis_geometry(
-        source_width,
-        source_height,
-        live_field_shape(),
-        tensor_content.value_or(depth_tensor_content_rect_t {})
-      );
-      // Direct OCR8 coverage follows the current authenticated analysis field. An unsupported tensor or an
-      // unprojectable bottom crop has no subtitle authority. If requested, diagnostics
-      // still produce a complete field with exact Base bits.
-      const auto field_content = tensor_content.value_or(depth_tensor_content_rect_t {});
-      const std::array<std::uint32_t, 20> constants {
-        field_width,
-        field_height,
-        roi.roi_top,
-        roi.roi_bottom,
-        source_width,
-        source_height,
-        ocr_record_submitted ? 1u : 0u,
-        input_domain_reset ? 1u : 0u,
-        static_cast<std::uint32_t>(pending_root->frame_id),
-        static_cast<std::uint32_t>(pending_root->frame_id >> 32u),
-        static_cast<std::uint32_t>(pending_root->input_region.analysis_generation),
-        static_cast<std::uint32_t>(pending_root->input_region.analysis_generation >> 32u),
-        field_content.left,
-        field_content.top,
-        field_content.right,
-        field_content.bottom,
-        static_cast<std::uint32_t>(pending_root->observation_timestamp_us),
-        static_cast<std::uint32_t>(pending_root->observation_timestamp_us >> 32u),
-        0u,
-        0u,
-      };
-      context->UpdateSubresource(
-        subtitle_locator_cbuffer.Get(), 0, nullptr, constants.data(), 0,
-        0
-      );
-
-      ID3D11Buffer *constant_buffers[3] = {
-        cbuffer.Get(),
-        depth_coordinate_v2_cbuffer.Get(),
-        subtitle_locator_cbuffer.Get(),
-      };
-      ID3D11ShaderResourceView *null_srvs[8] = {};
-      context->CSSetConstantBuffers(0, 3, constant_buffers);
-      // Keep OCR ownership and UI timing in the same authenticated observation dispatch.
-      // An unusable geometry publication suspends UI timing and publishes Base exactly.
-      // Joint depth reuse and explicit subtitle suppression hold the complete subtitle tuple.
-      context->CSSetShader(subtitle_locator_resolve_cs.Get(), nullptr, 0);
-      // The resolve reads t0..t2, t6 and t7; t3..t5 are the condition pass's inputs.
-      ID3D11ShaderResourceView *resolve_srvs[8] = {
-        depth_coordinate_v2_state_srv.Get(),
-        depth_health_state_srv.Get(),
-        depth_coordinate_v2_final_srv.Get(),
-        nullptr,
-        nullptr,
-        nullptr,
-        subtitle_contour_identity.srv.Get(),
-        ocr_box_record_srv.Get(),
-      };
-      // The prior completed identity remains immutable through this resolve; the contour
-      // history/snapshot passes overwrite it only after these SRVs are unbound.
-      context->CSSetShaderResources(0, 8, resolve_srvs);
-      ID3D11UnorderedAccessView *resolve_uavs[3] = {
-        subtitle_locator_state_uav.Get(),
-        nullptr,
-        subtitle_condition_params_uav.Get(),
-      };
-      context->CSSetUnorderedAccessViews(2, 3, resolve_uavs, nullptr);
-      context->DispatchIndirect(
-        near_identical_transaction.dispatch.Get(),
-        near_identical_gpu_observation_one_byte_offset
-      );
-      context->CSSetShaderResources(0, 8, null_srvs);
-      ID3D11UnorderedAccessView *null_resolve_uavs[3] = {};
-      context->CSSetUnorderedAccessViews(2, 3, null_resolve_uavs, nullptr);
-
-      if (!dispatch_subtitle_contours(
-            ocr_record_submitted, input_domain_reset, conditioning_diagnostics, legacy_matte, perf_slot
-          )) {
-        return false;
-      }
-      const auto retain_completed_contour = [&]() {
-        // Retain completed backing views before estimate() can allocate the next source extent.
-        // Working OCR inputs may change immediately; the joined completed snapshots cannot.
-        completed_contour = {
-          subtitle_contour_support.srv, subtitle_contour_identity.srv,
-          subtitle_contour_previous_features.srv, subtitle_contour_source_snapshot.srv,
-          subtitle_contour_probability_snapshot.srv,
-          legacy_matte ? subtitle_glyph_matte.srv : nullptr, subtitle_condition_params_srv
-        };
-      };
-      if (!conditioning_diagnostics) {
-        // No renderer consumes the conditioned field. The effective Final remains Base.
-        ID3D11Buffer *null_constants[3] = {};
-        context->CSSetConstantBuffers(0, 3, null_constants);
-        completed_subtitle_conditioning_diagnostics = false;
-        retain_completed_contour();
-        return true;
-      }
-      const auto &diagnostics = *subtitle_conditioning_diagnostics;
-      context->CSSetConstantBuffers(0, 3, constant_buffers);
-
-      // Base remains immutable. Every diagnostic subtitle observation writes the complete
-      // Gaussian proposal, weight and smoothing-control tuple. Reuse holds this tuple with the
-      // complete depth, subtitle and final field.
-      ID3D11ShaderResourceView *condition_srvs[8] = {
-        depth_coordinate_v2_state_srv.Get(),
-        depth_health_state_srv.Get(),
-        depth_coordinate_v2_final_srv.Get(),
-        subtitle_locator_state_srv.Get(),
-        subtitle_condition_params_srv.Get(),
-        diagnostics.distance.srv.Get(),
-        subtitle_contour_identity.srv.Get(),
-        ocr_box_record_srv.Get(),
-      };
-      context->CSSetShaderResources(0, 8, condition_srvs);
-      ID3D11UnorderedAccessView *condition_outputs[3] = {
-        diagnostics.blend.uav.Get(), diagnostics.control.uav.Get(), diagnostics.weight.uav.Get(),
-      };
-      context->CSSetUnorderedAccessViews(3, 3, condition_outputs, nullptr);
-      context->CSSetShader(subtitle_condition_cs.Get(), nullptr, 0);
-      context->DispatchIndirect(
-        near_identical_transaction.dispatch.Get(),
-        near_identical_gpu_subtitle_condition_grid16_byte_offset
-      );
-      context->CSSetShaderResources(0, 8, null_srvs);
-      ID3D11UnorderedAccessView *null_condition_outputs[3] = {};
-      context->CSSetUnorderedAccessViews(3, 3, null_condition_outputs, nullptr);
-
-      // Subtitle transitions use the shared horizontal Q30 core. The compatibility vertical
-      // entry copies the proposal; unchanged rows and disabled control preserve immutable Base
-      // bits. Private resources keep the original scene-stage diagnostics intact.
-      ID3D11ShaderResourceView *vertical_srvs[4] = {
-        diagnostics.blend.srv.Get(), nullptr, diagnostics.control.srv.Get(),
-        depth_coordinate_v2_final_srv.Get(),
-      };
-      ID3D11UnorderedAccessView *vertical_outputs[2] = {
-        nullptr,
-        diagnostics.vertical_conditioned.uav.Get(),
-      };
-      context->CSSetShaderResources(0u, 4u, vertical_srvs);
-      context->CSSetUnorderedAccessViews(0u, 2u, vertical_outputs, nullptr);
-      context->CSSetShader(subtitle_gaussian_vertical_limit_cs.Get(), nullptr, 0u);
-      dispatch_infer_postprocess(
-        host_sbs_v2_gpu::limiter_groups(static_cast<UINT>(field_w)), 1u, 1u,
-        near_identical_gpu_infer_columns_byte_offset
-      );
-      context->CSSetUnorderedAccessViews(0u, 2u, null_condition_outputs, nullptr);
-      context->CSSetShaderResources(0u, 4u, null_srvs);
-
-      ID3D11ShaderResourceView *horizontal_srvs[4] = {
-        diagnostics.vertical_conditioned.srv.Get(), nullptr,
-        diagnostics.control.srv.Get(), depth_coordinate_v2_final_srv.Get(),
-      };
-      ID3D11UnorderedAccessView *final_output = diagnostics.final.uav.Get();
-      context->CSSetShaderResources(0u, 4u, horizontal_srvs);
-      context->CSSetUnorderedAccessViews(0u, 1u, &final_output, nullptr);
-      context->CSSetShader(subtitle_gaussian_horizontal_limit_cs.Get(), nullptr, 0u);
-      dispatch_infer_postprocess(
-        host_sbs_v2_gpu::limiter_groups(static_cast<UINT>(field_h)), 1u, 1u,
-        near_identical_gpu_infer_rows_byte_offset
-      );
-      context->CSSetUnorderedAccessViews(0u, 1u, null_condition_outputs, nullptr);
-      context->CSSetShaderResources(0u, 4u, null_srvs);
-      ID3D11Buffer *null_constants[3] = {};
-      context->CSSetConstantBuffers(0, 3, null_constants);
-      // A receipt-gated root may issue zero groups and hold the prior tuple, so it can only
-      // continue an already current diagnostic tuple; a CPU-completed root establishes one.
-      completed_subtitle_conditioning_diagnostics =
-        !gpu_undecided_postprocess_pending() || completed_subtitle_conditioning_diagnostics;
-      retain_completed_contour();
       return true;
     }
 
@@ -5509,8 +4728,8 @@ namespace models {
       if (pending_root->dump_forced) {
         flags |= host_sbs_gpu_trace::record_flag_e::dump_forced;
       }
-      if (append.ocr_record_submitted) {
-        flags |= host_sbs_gpu_trace::record_flag_e::ocr_record_submitted;
+      if (append.text_mask_record_submitted) {
+        flags |= host_sbs_gpu_trace::record_flag_e::text_mask_record_submitted;
       }
       if (append.subtitle_work_suppressed) {
         flags |= host_sbs_gpu_trace::record_flag_e::subtitle_suppressed;
@@ -5526,8 +4745,6 @@ namespace models {
 
     [[nodiscard]] publication_receipt::expected_t pending_publication_expected() const {
       const auto content = live_field_content(pending_root->input_region).value_or(depth_tensor_content_rect_t {});
-      const auto subtitle_roi = fit_subtitle_analysis_geometry(pending_root->input_region.width(),
-        pending_root->input_region.height(), live_field_shape(), content);
       return {
         .estimator_generation = publication_generation,
         .publication_sequence = publication_sequence,
@@ -5544,7 +4761,7 @@ namespace models {
         .height = static_cast<std::uint32_t>(target_h),
         .subtitle_domain = {pending_root->input_region.width(), pending_root->input_region.height(),
           static_cast<std::uint32_t>(field_w), static_cast<std::uint32_t>(field_h),
-          subtitle_roi.roi_top, subtitle_roi.roi_bottom,
+          0u, 0u,
           content.left, content.top, content.right, content.bottom},
         .raw_coordinate_scale = parallax_v2_raw_coordinate_scale,
         .joint_plane_mode = joint_plane_mode,
@@ -5564,7 +4781,7 @@ namespace models {
         {{
           near_identical_transaction.buffer.Get(),
           near_identical_history_owner.buffer.Get(),
-          subtitle_locator_state_buf.Get(),
+          subtitle_plane_state_buf.Get(),
           subtitle_condition_params_buf.Get(),
           depth_coordinate_v2_state_buf.Get(),
           minmax_ema_buf.Get(),
@@ -5612,7 +4829,7 @@ namespace models {
       }
       const auto append = pending_gpu_trace_append;
       if (!append.valid || !gpu_trace_cs || !near_identical_transaction.srv ||
-          !gpu_trace_cbuffer || !gpu_trace_ring_uav || !subtitle_locator_state_srv ||
+          !gpu_trace_cbuffer || !gpu_trace_ring_uav || !subtitle_plane_state_srv ||
           !subtitle_condition_params_srv || !gpu_trace_provenance) {
         return;
       }
@@ -5659,7 +4876,7 @@ namespace models {
       );
       ID3D11ShaderResourceView *inputs[3] = {
         near_identical_transaction.srv.Get(),
-        subtitle_locator_state_srv.Get(),
+        subtitle_plane_state_srv.Get(),
         subtitle_condition_params_srv.Get(),
       };
       context->CSSetShader(gpu_trace_cs.Get(), nullptr, 0u);
@@ -5827,16 +5044,15 @@ namespace models {
       if (!completed.gpu_undecided) {
         gpu_undecided_requires_force_infer_refresh = false;
       }
-      if (subtitle_direct_glyph.enabled() && !completed.subtitle_work_suppressed &&
-          completed_contour.subtitle_selected_matte && completed_contour.subtitle_selected_matte_receipt) {
+      if (text_protection_enabled && !completed.subtitle_work_suppressed &&
+          completed_text.text_matte) {
         completed.subtitle_draw_publication = subtitle_draw_pool.publish(device.Get(), context.Get(), {
           depth_coordinate_v2_final_srv.Get(), depth_coordinate_v2_state_srv.Get(),
-          completed_contour.subtitle_selected_matte.Get(), completed_contour.source.Get(),
-          completed_contour.condition_params.Get(), completed_contour.identity.Get(),
-          completed_contour.subtitle_selected_matte_receipt.Get()
+          completed_text.text_matte.Get(), completed_text.source.Get(),
+          completed_text.condition_params.Get(), completed_text.identity.Get()
         });
         if (!completed.subtitle_draw_publication && !subtitle_draw_copy_failure_logged) {
-          BOOST_LOG(warning) << "Could not retain the completed Direct Glyph draw inputs; using ordinary scene depth.";
+          BOOST_LOG(warning) << "Could not retain the completed text mask draw inputs; using ordinary scene depth.";
           subtitle_draw_copy_failure_logged = true;
         } else if (completed.subtitle_draw_publication) {
           subtitle_draw_copy_failure_logged = false;
@@ -5903,56 +5119,29 @@ namespace models {
           r.shadow_vertical_conditioned = depth_coordinate_v2_vertical_conditioned_srv;
         }
         r.shadow_base_final_parallax = depth_coordinate_v2_final_srv;
-        r.subtitle_conditioning_diagnostics_current = completed_subtitle_conditioning_diagnostics;
-        if (r.subtitle_conditioning_diagnostics_current) {
-          r.shadow_conditioned_final_parallax = subtitle_conditioning_diagnostics->final.srv;
-        }
         r.shadow_state = depth_coordinate_v2_state_srv;
         r.shadow_frame_stats = depth_coordinate_v2_frame_stats_srv;
         const auto calibration_shape = calibrated_dav2_shape();
         if (calibration_shape &&
             host_sbs_v2_depth_shape_is_authenticated(*calibration_shape)) {
-          r.ocr_box_record = ocr_box_record_srv;
-          r.subtitle_locator_state = subtitle_locator_state_srv;
-          r.subtitle_contour_support = completed_contour.support;
-          if (!completed.subtitle_work_suppressed || subtitle_legacy_matte_required()) {
-            r.subtitle_glyph_matte = completed_contour.glyph_matte;
-          }
-          r.subtitle_selected_matte = completed_contour.subtitle_selected_matte;
-          r.subtitle_selected_matte_receipt = completed_contour.subtitle_selected_matte_receipt;
-          r.subtitle_condition_params = completed_contour.condition_params;
-          r.subtitle_contour_identity = completed_contour.identity;
-          r.subtitle_contour_history = completed_contour.history;
-          r.subtitle_contour_source = completed_contour.source;
-          r.subtitle_ocr_probability = completed_contour.probability;
-          if (subtitle_direct_glyph.enabled()) {
+          r.subtitle_plane_state = subtitle_plane_state_srv;
+          r.text_matte = completed_text.text_matte;
+          r.subtitle_condition_params = completed_text.condition_params;
+          r.text_identity = completed_text.identity;
+          r.text_band = completed_text.source;
+          if (text_protection_enabled) {
             r.subtitle_draw_publication = completed.subtitle_draw_publication;
             if (r.subtitle_draw_publication) {
               const auto &srv = r.subtitle_draw_publication->srv;
               r.shadow_base_final_parallax = srv[subtitle_publication::base];
               r.shadow_state = srv[subtitle_publication::state];
-              r.subtitle_selected_matte = srv[subtitle_publication::matte];
-              r.subtitle_contour_source = srv[subtitle_publication::display_band];
+              r.text_matte = srv[subtitle_publication::matte];
+              r.text_band = srv[subtitle_publication::display_band];
               r.subtitle_condition_params = srv[subtitle_publication::condition];
-              r.subtitle_contour_identity = srv[subtitle_publication::identity];
-              r.subtitle_selected_matte_receipt = srv[subtitle_publication::receipt];
+              r.text_identity = srv[subtitle_publication::identity];
             } else {
-              r.subtitle_selected_matte.Reset();
-              r.subtitle_selected_matte_receipt.Reset();
+              r.text_matte.Reset();
             }
-          }
-          // Always-on evaluation can inspect the held or cleared auxiliary fields when
-          // suppression produced no new conditioning observation. Final still comes from Base.
-          if (subtitle_conditioning_diagnostics &&
-              (r.subtitle_conditioning_diagnostics_current ||
-               (completed.subtitle_work_suppressed && subtitle_conditioning_diagnostics_always))) {
-            const auto &diagnostics = *subtitle_conditioning_diagnostics;
-            r.subtitle_contour_field_pin = diagnostics.field_mask.srv;
-            r.subtitle_contour_distance = diagnostics.distance.srv;
-            r.subtitle_gaussian_weight = diagnostics.weight.srv;
-            r.subtitle_gaussian_blend = diagnostics.blend.srv;
-            r.subtitle_gaussian_vertical_conditioned = diagnostics.vertical_conditioned.srv;
-            r.subtitle_gaussian_control = diagnostics.control.srv;
           }
         }
         r.parallax_v2_shader_provenance = parallax_v2_shader_provenance;
@@ -6061,48 +5250,29 @@ namespace models {
     completed_depth_metadata_t complete_ready_pending(
       d3d_perf_slot *d3d_timer,
       const bool request_snapshot,
-      const subtitle_direct_glyph_wait_t glyph_wait_until = std::nullopt,
       const bool advance_only = false
     ) {
-      const bool snapshot_requested = subtitle_direct_glyph_tail ? subtitle_direct_glyph_tail->snapshot_requested : request_snapshot;
+      const bool snapshot_requested = queued_postprocess ? queued_postprocess->snapshot_requested : request_snapshot;
       bool input_domain_reset;
-      if (subtitle_direct_glyph_tail) {
-        input_domain_reset = subtitle_direct_glyph_tail->input_domain_reset;
+      if (queued_postprocess) {
+        input_domain_reset = queued_postprocess->input_domain_reset;
       } else {
         input_domain_reset = prepare_pending_input_domain();
         completion_dump_snapshot_requested = snapshot_requested;
-        subtitle_direct_glyph_requested = false;
         if (!normalize_depth_output(d3d_timer, input_domain_reset)) {
           mark_d3d_post_end(d3d_timer);
           return {};
         }
-        if (subtitle_direct_glyph_requested) dispatch_subtitle_direct_glyph(input_domain_reset);
       }
       if (advance_only) {
-        // Between two conversions: the postprocess is done and the score goes as far as the GPU
-        // takes it by then. The completion itself stays here for the next conversion's poll,
-        // which alone may hand it to the converter.
-        if (subtitle_direct_glyph_requested && glyph_wait_until) {
-          (void) subtitle_direct_glyph.advance(*glyph_wait_until);
-        }
-        subtitle_direct_glyph_tail.emplace(subtitle_direct_glyph_tail_t {input_domain_reset, snapshot_requested});
+        // Between two conversions: the postprocess is queued. The completion itself stays here
+        // for the next conversion's poll, which alone may hand it to the converter.
+        queued_postprocess.emplace(queued_postprocess_t {input_domain_reset, snapshot_requested});
         mark_d3d_post_end(d3d_timer);
         return {};
       }
-      if (subtitle_direct_glyph_requested) {
-        if (!retire_subtitle_direct_glyph(glyph_wait_until)) {
-          subtitle_direct_glyph_tail.emplace(subtitle_direct_glyph_tail_t {input_domain_reset, snapshot_requested});
-          mark_d3d_post_end(d3d_timer);
-          return {};
-        }
-        if (subtitle_selected_matte_commands) {
-          const auto selected = subtitle_direct_glyph.views();
-          completed_contour.subtitle_selected_matte = selected.matte;
-          completed_contour.subtitle_selected_matte_receipt = selected.receipt;
-        }
-      }
-      // The postprocess of this observation is consumed below, with or without a score.
-      subtitle_direct_glyph_tail.reset();
+      // The postprocess of this observation is consumed below.
+      queued_postprocess.reset();
 
       dispatch_pending_gpu_completion_trace();
       snapshot_pending_publication_receipt();
@@ -6147,7 +5317,6 @@ namespace models {
       input_color_space color_space,
       const bool snapshot_debug_inputs = false,
       const bool root_completion_proven = false,
-      const subtitle_direct_glyph_wait_t live_glyph_wait_until = std::nullopt,
       const bool advance_only = false
     ) {
       // A caller may first prove nonblocking readiness with can_accept(). Consuming instead of
@@ -6189,13 +5358,9 @@ namespace models {
         return make_result();
       }
       auto *d3d_timer = diagnostics_enabled ? begin_d3d_perf(true, false) : nullptr;
-      // The file-fed evaluation entry gives the score its whole deadline. A live completion has
-      // only what its caller's bounded wait has left.
       const auto completed = complete_ready_pending(
         d3d_timer,
         snapshot_debug_inputs && !gpu_undecided_postprocess_pending(),
-        root_completion_proven ? live_glyph_wait_until :
-                                 subtitle_direct_glyph_wait_t {std::chrono::steady_clock::time_point::max()},
         advance_only
       );
       mark_d3d_pre_start(d3d_timer);
@@ -6322,26 +5487,8 @@ namespace models {
       if (source_access.acquire && !source_access.acquire(source_access.owner)) {
         return polled;
       }
-      // The Direct Glyph score of this observation is on the path to its geometry. The rest of
-      // the same bounded wait carries it through its GPU steps, so that it retires in this
-      // conversion whenever the GPU finishes it in time, and not one step to a conversion.
-      const auto finish_started = std::chrono::steady_clock::now();
-      const bool glyph_wait_allowed = allow_wait && finish_started < deadline;
-      subtitle_direct_glyph_waited = false;
-      polled.result = finish_pending(
-        color_space,
-        snapshot_debug_inputs,
-        true,
-        glyph_wait_allowed ? subtitle_direct_glyph_wait_t {deadline} : std::nullopt,
-        advance_only
-      );
-      polled.ready = !subtitle_direct_glyph_tail || is_terminal();
-      if (subtitle_direct_glyph_waited) {
-        // The caller's wait went on past the root: it is a repeated wait, and as long as both.
-        polled.wait_attempted = true;
-        polled.wait_duration = std::chrono::steady_clock::now() - started;
-      }
-      // A score that outlasted the wait is the same outcome as a root still busy at the deadline.
+      polled.result = finish_pending(color_space, snapshot_debug_inputs, true, advance_only);
+      polled.ready = !queued_postprocess || is_terminal();
       polled.timed_out = !polled.ready && allow_wait;
       return polled;
     }
@@ -6362,11 +5509,10 @@ namespace models {
       );
     }
 
-    // The postprocess of the pending observation is done and its score has no step left: the
-    // next poll hands the completion over without waiting.
+    // The postprocess of the pending observation is queued: the next poll hands the completion
+    // over without waiting.
     [[nodiscard]] bool pending_advanced() const {
-      return pending_root && subtitle_direct_glyph_tail &&
-             (!subtitle_direct_glyph_requested || subtitle_direct_glyph.settled());
+      return pending_root && queued_postprocess;
     }
 
     bool advance_pending_until(
@@ -6536,9 +5682,9 @@ namespace models {
         );
       }
       clear_normalized_depth_diagnostics();
-      if (subtitle_locator_state_uav) {
+      if (subtitle_plane_state_uav) {
         context->ClearUnorderedAccessViewUint(
-          subtitle_locator_state_uav.Get(),
+          subtitle_plane_state_uav.Get(),
           zero_uint4
         );
       }
@@ -6572,10 +5718,6 @@ namespace models {
           context->ClearUnorderedAccessViewFloat(uav, zero4);
         }
       }
-      if (const auto &diagnostics = subtitle_conditioning_diagnostics) {
-        context->ClearUnorderedAccessViewFloat(diagnostics->final.uav.Get(), zero4);
-      }
-      completed_subtitle_conditioning_diagnostics = false;
     }
 
     bool prepare_pending_input_domain() {
@@ -6674,8 +5816,8 @@ namespace models {
       pending_gpu_trace_append = {};
       const bool subtitle_publication_branch_opaque =
         gpu_undecided_postprocess_pending();
-      if (!dispatch_near_identical_finalizer(input_domain_reset)) {
-        // A conditional completion without its single receipt/argument/abstention finalizer must
+      if (!dispatch_near_identical_finalizer()) {
+        // A conditional completion without its single receipt and argument finalizer must
         // not consume possibly stale tensor_out or mutate history. This is a mandatory active-path
         // resource failure: retain prior GPU state but terminally fail flat.
         fail_gpu_conditional_bridge_once(
@@ -6683,7 +5825,7 @@ namespace models {
         );
         return false;
       }
-      // DAV2 and optional OCR are sibling nodes under one conditional CUDA root. Its completion
+      // DAV2 and optional text mask are sibling nodes under one conditional CUDA root. Its completion
       // event follows both children and every interop-unmap tail, so both outputs are safe before
       // any next-frame mapping reuses the fixed buffers.
       const bool subtitle_work_suppressed =
@@ -6691,31 +5833,12 @@ namespace models {
       // Native move/resize and ineligible video contexts keep depth/camera live and publish
       // fresh Base. Move/resize freezes same-context subtitle memory; context admission separately
       // clears subtitle state when entering/leaving hard disable or changing the scope epoch.
-      bool ocr_record_submitted = false;
-      auto trace_host_subtitle_outcome =
-        host_sbs_gpu_trace::host_subtitle_outcome_e::suppressed;
-      if (subtitle_work_suppressed) {
-        pending_root->ocr_armed = false;
-      } else {
-        ocr_record_submitted = dispatch_ocr_postprocess();
-        if (ocr_record_submitted) {
-          trace_host_subtitle_outcome =
-            host_sbs_gpu_trace::host_subtitle_outcome_e::ordinary_record;
-        }
-      }
-      if (!subtitle_work_suppressed && !ocr_record_submitted) {
-        // Never publish a nominally exact completion whose OCR8 identity may still describe an
-        // older frame. The expected-work fallback makes OCR-unavailable ordinary frames a valid
-        // current abstention; reaching this branch is therefore a mandatory producer failure.
-        mark_terminal_failure();
-        if (!ocr_error_logged) {
-          BOOST_LOG(error)
-            << "Host SBS could not publish the authenticated current-frame OCR record; "
-               "the V2 producer is terminal.";
-          ocr_error_logged = true;
-        }
-        return false;
-      }
+      // The mask network's child of the root is consumed by the text protection below.
+      pending_root->text_mask_armed = false;
+      const bool text_mask_record_submitted = !subtitle_work_suppressed;
+      const auto trace_host_subtitle_outcome = subtitle_work_suppressed ?
+        host_sbs_gpu_trace::host_subtitle_outcome_e::suppressed :
+        host_sbs_gpu_trace::host_subtitle_outcome_e::ordinary_record;
       // Resolve quantiles, normalization and camera state from the shared scan before mapping.
       // The authenticated zero-group argument preserves all three on depth reuse.
       if (!dispatch_parallax_v2_frame_publication(perf_slot)) {
@@ -6746,16 +5869,13 @@ namespace models {
         mark_terminal_failure();
         return false;
       }
-      if (subtitle_work_suppressed) {
-        // Preserve subtitle history and expose the new Base without a duplicate texture write.
-        completed_subtitle_conditioning_diagnostics = false;
-        if (subtitle_conditioning_diagnostics_always && !ensure_subtitle_conditioning_diagnostics()) {
-          BOOST_LOG(warning) << "Host SBS conditioned parallax diagnostic resources are unavailable.";
-          mark_terminal_failure();
-          return false;
-        }
-      } else if (!dispatch_subtitle_conditioner(ocr_record_submitted, input_domain_reset, perf_slot)) {
+      // A suppressed observation publishes the scene alone and leaves the text state as it is.
+      if (!subtitle_work_suppressed && !dispatch_text_protection(input_domain_reset)) {
         mark_terminal_failure();
+        if (!text_mask_error_logged) {
+          BOOST_LOG(error) << "Host SBS could not queue the text protection; the V2 producer is terminal.";
+          text_mask_error_logged = true;
+        }
         return false;
       }
       if (parallax_v2_producer_active) {
@@ -6764,8 +5884,8 @@ namespace models {
 
       pending_gpu_trace_append = {
         .host_subtitle_outcome = trace_host_subtitle_outcome,
-        .ocr_record_submitted =
-          !subtitle_publication_branch_opaque && ocr_record_submitted,
+        .text_mask_record_submitted =
+          !subtitle_publication_branch_opaque && text_mask_record_submitted,
         .subtitle_work_suppressed = subtitle_work_suppressed,
         // For opaque roots the trace shader derives execution from the device receipt.
         .condition_executed = !subtitle_publication_branch_opaque && !subtitle_work_suppressed,
@@ -6800,7 +5920,7 @@ namespace models {
                           << "% (" << throughput_stats_busy_drops << '/' << throughput_stats_calls
                            << "), force-infer roots " << throughput_stats_force_infer_enqueues
                            << ", GPU-undecided roots " << throughput_stats_gpu_undecided_enqueues
-                          << ", optional OCR armed " << throughput_stats_ocr_armed
+                          << ", optional text mask armed " << throughput_stats_text_mask_armed
                           << ", native subtitle suppressions " << throughput_stats_subtitle_suppressed;
           throughput_stats_start = now;
           throughput_stats_calls = 0;
@@ -6810,7 +5930,7 @@ namespace models {
           throughput_stats_gpu_undecided_enqueues = 0;
           throughput_stats_completions = 0;
           throughput_stats_subtitle_suppressed = 0;
-          throughput_stats_ocr_armed = 0;
+          throughput_stats_text_mask_armed = 0;
         }
       }
       throughput_stats_calls++;
@@ -6873,8 +5993,7 @@ namespace models {
       depth_input_region_t input_region,
       depth_optional_work_mode_e optional_work,
       const gpu_adaptive_reuse_request &adaptive_reuse_request,
-      const std::uint64_t subtitle_context_generation,
-      const subtitle_line_policy_e subtitle_line_policy
+      const std::uint64_t subtitle_context_generation
     ) {
       if (!is_operational() || !input_srv) {
         return {};
@@ -7150,11 +6269,6 @@ namespace models {
           );
           return {};
         }
-        // Direct Glyph's score buffers register on this drawing thread as depth starts, like the
-        // tensors above, so the first caption does not pay for it.
-        if (subtitle_direct_glyph.enabled()) {
-          subtitle_direct_glyph.register_interop_early();
-        }
       }
 
       // Keep the pending transfer and crop constants through its publication and Dump copies.
@@ -7232,10 +6346,6 @@ namespace models {
         }
       }
 
-      if (!ocr_available) {
-        ocr_signature_refresh_required = false;
-      }
-
       // Every DAV2 transaction, including a CPU-known force-infer, maps the same authenticated
       // request/receipt buffer and launches the conditional wrapper. These are mandatory pipeline
       // resources: losing one is terminal rather than a reason to bypass the wrapper.
@@ -7253,26 +6363,34 @@ namespace models {
         return {};
       }
 
-      // Decide whether this transaction has a complete optional OCR path using host-owned
+      // Decide whether this transaction has a complete optional text mask path using host-owned
       // resource/geometry state only. GPU-undecided must publish its RQST before the fused
       // preprocess can generate image-derived tile evidence.
       const auto current_field_content = live_field_content(input_region);
-      const auto current_ocr_roi = fit_subtitle_analysis_geometry(
-        input_region.width(),
-        input_region.height(),
-        live_field_shape(),
-        current_field_content.value_or(depth_tensor_content_rect_t {})
-      );
+      // The mask network runs only for a field the contract lists and a band at least one
+      // field cell tall.
+      const bool current_text_mask_field_valid =
+        subtitle_analysis_field_valid(
+          input_region.width(),
+          input_region.height(),
+          live_field_shape(),
+          current_field_content.value_or(depth_tensor_content_rect_t {})
+        ) &&
+        subtitle_band_covers_a_field_cell(
+          input_region.width(),
+          input_region.height(),
+          current_field_content.value_or(depth_tensor_content_rect_t {})
+        );
       // Hard exclusion never consumes native subtitle evidence. Keep only initialized
       // placeholders, including when retiring a formerly eligible context. Temporary
       // suppression instead keeps that context's backing untouched until ordinary work
       // resumes; it must not resize or discard frozen subtitle memory.
-      const bool contour_resources_ready =
+      const bool text_band_resources_ready =
         accepted_optional_work == depth_optional_work_mode_e::suppress_subtitle ||
         (subtitle_context.disabled ?
-           ensure_subtitle_contour_placeholders() :
-           ensure_subtitle_contour_textures(input_region.width(), input_region.height()));
-      if (!contour_resources_ready) {
+           ensure_text_band_placeholders() :
+           ensure_text_band_textures(input_region.width(), input_region.height()));
+      if (!text_band_resources_ready) {
         mark_terminal_failure();
         mark_d3d_pre_start(d3d_timer);
         end_d3d_perf(d3d_timer);
@@ -7288,31 +6406,26 @@ namespace models {
           return {};
         }
       }
-      const std::uint32_t ocr_crop_height = subtitle_ocr_source_crop_height(
+      const std::uint32_t text_mask_crop_height = text_mask_source_crop_height(
         input_region.width(),
         input_region.height()
       );
-      const auto current_ocr_line_reference = subtitle_ocr_line_reference(
-        input_region.width(), input_region.height(),
-        input_region.source_width, input_region.source_height,
-        input_region.left, input_region.top, input_region.is_video_region()
-      );
-      const bool ocr_interop_available =
-        ocr_available && ocr_exec_context && ocr_input_uav && ocr_output_srv &&
-        cuda_ocr_in_res && cuda_ocr_out_res;
-      bool ocr_frame_eligible =
+      const bool text_mask_interop_available =
+        text_mask_available && text_mask_exec_context && text_mask_input_uav && text_mask_output_srv &&
+        cuda_text_mask_in_res && cuda_text_mask_out_res;
+      bool text_mask_frame_eligible =
         accepted_optional_work == depth_optional_work_mode_e::ordinary &&
-        ocr_interop_available && ocr_preprocess_cs && ocr_preprocess_cbuffer &&
-        ocr_box_cells_cs && ocr_box_resolve_cs &&
-        near_identical_finalize_cs && ocr_cell_stats_srv &&
-        ocr_cell_stats_uav && ocr_box_record_uav && ocr_local_candidate_scratch_uav &&
-        ocr_resolve_cbuffer &&
-        current_field_content && current_ocr_roi.valid() && current_ocr_line_reference &&
-        ocr_crop_height != 0u &&
-        ocr_crop_height <= input_region.height();
+        text_mask_interop_available && text_mask_preprocess_cs && text_mask_preprocess_cbuffer &&
+        near_identical_finalize_cs && text_mask_resolve_cbuffer &&
+        current_field_content && current_text_mask_field_valid &&
+        // A source too large for a band has only the placeholder: the network is not run for it.
+        input_region.width() <= depth_coordinate_v2::text_band_max_extent &&
+        input_region.height() <= depth_coordinate_v2::text_band_max_extent &&
+        text_mask_crop_height != 0u &&
+        text_mask_crop_height <= input_region.height();
       const auto subtitle_work = subtitle_transaction_work(
         accepted_optional_work,
-        ocr_frame_eligible
+        text_mask_frame_eligible
       );
       const bool depth_only_history = adaptive_reuse_request.depth_only_history &&
         accepted_optional_work == depth_optional_work_mode_e::disable_subtitle && !snapshot_raw_model_depth;
@@ -7330,12 +6443,11 @@ namespace models {
         gpu_undecided_baseline_authorized(adaptive_reuse_request) &&
         frame_id > adaptive_reuse_request.baseline_frame_id &&
         !gpu_undecided_requires_force_infer_refresh &&
-        (!ocr_signature_refresh_required || depth_only_history) &&
         !subtitle_context_changed &&
-        // Every new OCR-eligible source observation runs the joined depth/subtitle path.
-        // Depth and subtitle work complete as one tuple, so similarity reuse would also hold
-        // back OCR and the Direct Glyph mask for a caption that appears on a similar frame.
-        !ocr_frame_eligible &&
+        // Every new source observation the mask network may run on takes the joined depth and
+        // mask path. Both complete as one tuple, so similarity reuse would also hold back the
+        // mask for a caption that appears on a similar frame.
+        !text_mask_frame_eligible &&
         depth_optional_work_allows_gpu_undecided(accepted_optional_work, adaptive_reuse_request.depth_only_history) &&
         !snapshot_raw_model_depth && current_shape_matches &&
         processed_input_domain.matches_analysis_domain(input_region, color_space) &&
@@ -7409,7 +6521,7 @@ namespace models {
       context->CSSetConstantBuffers(0u, 3u, null_preprocess_cbuffers);
       // GPU-undecided publishes its dense proposal. CPU-known force-infer publishes a complete
       // authenticated infer PROP/RQST instead. Both records carry the exact subtitle disposition;
-      // only prepared OCR carries the optional-child request, and every completion consumes CBRG.
+      // only prepared text mask carries the optional-child request, and every completion consumes CBRG.
       const bool transaction_published =
         accepted_submission_class == submission_class_e::gpu_undecided ?
           dispatch_near_identical_detector() :
@@ -7428,37 +6540,31 @@ namespace models {
         return {};
       }
 
-      if (ocr_frame_eligible) {
-        // The pre-CUDA crop consumes the proposal's indirect arguments. The finalizer publishes
-        // the postprocess arguments separately after CUDA releases the raw transaction.
-        context->CopyResource(
-          near_identical_transaction.dispatch.Get(), near_identical_transaction.buffer.Get()
-        );
-        const std::array<std::uint32_t, 8> ocr_constants {
+      if (text_mask_frame_eligible) {
+        // A root the mask network may run on is always a forced one, so the host knows the band
+        // cut runs and dispatches it directly. No argument record of the root is read here.
+        const std::array<std::uint32_t, 8> text_mask_constants {
           input_region.width(),
           input_region.height(),
-          input_region.height() - ocr_crop_height,
-          ocr_crop_height,
+          input_region.height() - text_mask_crop_height,
+          text_mask_crop_height,
           static_cast<std::uint32_t>(color_space),
           input_region.left,
           input_region.top,
           0u,
         };
         context->UpdateSubresource(
-          ocr_preprocess_cbuffer.Get(), 0, nullptr, ocr_constants.data(), 0,
+          text_mask_preprocess_cbuffer.Get(), 0, nullptr, text_mask_constants.data(), 0,
           0
         );
-        context->CSSetShader(ocr_preprocess_cs.Get(), nullptr, 0);
-        context->CSSetConstantBuffers(0, 1, ocr_preprocess_cbuffer.GetAddressOf());
+        context->CSSetShader(text_mask_preprocess_cs.Get(), nullptr, 0);
+        context->CSSetConstantBuffers(0, 1, text_mask_preprocess_cbuffer.GetAddressOf());
         context->CSSetShaderResources(0, 1, &analysis_input_srv);
-        ID3D11UnorderedAccessView *ocr_preprocess_outputs[2] {
-          ocr_input_uav.Get(), subtitle_contour_source.uav.Get()
+        ID3D11UnorderedAccessView *text_mask_preprocess_outputs[2] {
+          text_mask_input_uav.Get(), text_band.uav.Get()
         };
-        context->CSSetUnorderedAccessViews(0, 2, ocr_preprocess_outputs, nullptr);
-        context->DispatchIndirect(
-          near_identical_transaction.dispatch.Get(),
-          near_identical_gpu_optional_preprocess_byte_offset
-        );
+        context->CSSetUnorderedAccessViews(0, 2, text_mask_preprocess_outputs, nullptr);
+        context->Dispatch((text_mask_engine_width + 15u) / 16u, (text_mask_engine_height + 15u) / 16u, 1u);
         context->CSSetUnorderedAccessViews(0, 2, null_uavs, nullptr);
         context->CSSetShaderResources(0, 1, null_srvs);
         ID3D11Buffer *null_cbuffer = nullptr;
@@ -7478,35 +6584,35 @@ namespace models {
         cuda_in_res,
         cuda_out_res,
         cuda_near_identical_decision_res,
-        cuda_ocr_in_res,
-        cuda_ocr_out_res,
+        cuda_text_mask_in_res,
+        cuda_text_mask_out_res,
       };
       constexpr unsigned int depth_resource_count = 3u;
-      constexpr unsigned int ocr_resource_count = 2u;
+      constexpr unsigned int text_mask_resource_count = 2u;
       const unsigned int interop_resource_count =
-        depth_resource_count + (ocr_frame_eligible ? ocr_resource_count : 0u);
+        depth_resource_count + (text_mask_frame_eligible ? text_mask_resource_count : 0u);
       const auto map_res = cuda.cuGraphicsMapResources(
         interop_resource_count, interop_resources.data(), cu_stream
       );
       if (map_res != CUDA_SUCCESS) {
-        if (ocr_frame_eligible) {
-          ocr_available = false;
-          mark_ocr_context_failure(
+        if (text_mask_frame_eligible) {
+          text_mask_available = false;
+          mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
           );
         }
         // A failed multi-resource call does not prove that none of its resources mapped.
         // Keep the terminal teardown/quarantine policy; never retry individual resources.
         (void) observe_joined_cuda_failure(
-          ocr_frame_eligible ?
-            "joined depth/OCR interop map" : "depth interop map",
+          text_mask_frame_eligible ?
+            "joined depth/text mask interop map" : "depth interop map",
           map_res, true
         );
         return make_result(completed);
       }
-      const bool ocr_mapped = ocr_frame_eligible;
+      const bool text_mask_mapped = text_mask_frame_eligible;
       if (is_terminal()) {
-        ocr_frame_eligible = false;
+        text_mask_frame_eligible = false;
       }
 
       CUdeviceptr d_in = 0;
@@ -7532,38 +6638,38 @@ namespace models {
           cuda_near_identical_decision_res
         );
 
-      CUdeviceptr d_ocr_in = 0;
-      CUdeviceptr d_ocr_out = 0;
-      std::size_t ocr_input_mapped_bytes = 0u;
-      std::size_t ocr_output_mapped_bytes = 0u;
-      CUresult ocr_in_ptr_res = CUDA_ERROR_NOT_READY;
-      CUresult ocr_out_ptr_res = CUDA_ERROR_NOT_READY;
-      if (ocr_mapped) {
-        ocr_in_ptr_res = cuda.cuGraphicsResourceGetMappedPointer(
-          &d_ocr_in, &ocr_input_mapped_bytes,
-          cuda_ocr_in_res
+      CUdeviceptr d_text_mask_in = 0;
+      CUdeviceptr d_text_mask_out = 0;
+      std::size_t text_mask_input_mapped_bytes = 0u;
+      std::size_t text_mask_output_mapped_bytes = 0u;
+      CUresult text_mask_in_ptr_res = CUDA_ERROR_NOT_READY;
+      CUresult text_mask_out_ptr_res = CUDA_ERROR_NOT_READY;
+      if (text_mask_mapped) {
+        text_mask_in_ptr_res = cuda.cuGraphicsResourceGetMappedPointer(
+          &d_text_mask_in, &text_mask_input_mapped_bytes,
+          cuda_text_mask_in_res
         );
-        ocr_out_ptr_res = cuda.cuGraphicsResourceGetMappedPointer(
-          &d_ocr_out, &ocr_output_mapped_bytes,
-          cuda_ocr_out_res
+        text_mask_out_ptr_res = cuda.cuGraphicsResourceGetMappedPointer(
+          &d_text_mask_out, &text_mask_output_mapped_bytes,
+          cuda_text_mask_out_res
         );
       }
 
-      const bool ocr_pointer_contract_valid =
-        !ocr_mapped ||
-        (ocr_in_ptr_res == CUDA_SUCCESS && ocr_out_ptr_res == CUDA_SUCCESS &&
-         d_ocr_in != 0u && d_ocr_out != 0u);
-      if (ocr_mapped && !ocr_pointer_contract_valid) {
-        ocr_available = false;
-        mark_ocr_context_failure(
+      const bool text_mask_pointer_contract_valid =
+        !text_mask_mapped ||
+        (text_mask_in_ptr_res == CUDA_SUCCESS && text_mask_out_ptr_res == CUDA_SUCCESS &&
+         d_text_mask_in != 0u && d_text_mask_out != 0u);
+      if (text_mask_mapped && !text_mask_pointer_contract_valid) {
+        text_mask_available = false;
+        mark_text_mask_context_failure(
           detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
         );
         const CUresult pointer_failure =
-          ocr_in_ptr_res != CUDA_SUCCESS ? ocr_in_ptr_res :
-          ocr_out_ptr_res != CUDA_SUCCESS ? ocr_out_ptr_res :
+          text_mask_in_ptr_res != CUDA_SUCCESS ? text_mask_in_ptr_res :
+          text_mask_out_ptr_res != CUDA_SUCCESS ? text_mask_out_ptr_res :
           static_cast<CUresult>(-1);
         (void) observe_joined_cuda_failure(
-          "optional OCR mapped-pointer contract", pointer_failure, true
+          "optional text mask mapped-pointer contract", pointer_failure, true
         );
       }
 
@@ -7572,8 +6678,8 @@ namespace models {
       clear_pending_inference_event_state();
       bool enqueued = false;
       // This is request authority, not merely wrapper topology: a retained superset wrapper may
-      // contain the OCR sibling while suppression leaves that child dormant.
-      bool ocr_armed = false;
+      // contain the text mask sibling while suppression leaves that child dormant.
+      bool text_mask_armed = false;
       if (in_ptr_res != CUDA_SUCCESS || out_ptr_res != CUDA_SUCCESS || !d_in || !d_out) {
         const CUresult pointer_failure =
           in_ptr_res != CUDA_SUCCESS ? in_ptr_res :
@@ -7649,7 +6755,7 @@ namespace models {
           target_h,
           selected_profile.value_or(0u),
         };
-        bool dropped_for_signature_change =
+        const bool dropped_for_signature_change =
           accepted_submission_class == submission_class_e::gpu_undecided &&
           !detail::cuda_graph_signature_matches(
             depth_inference_graph.policy, depth_signature
@@ -7740,105 +6846,93 @@ namespace models {
             stream_error_logged = true;
           }
         }
-        bool ocr_bindings_ok = !is_terminal() && ocr_mapped &&
-                               ocr_pointer_contract_valid && ocr_exec_context;
-        constexpr std::size_t expected_ocr_input_bytes =
-          static_cast<std::size_t>(3u) * ocr_engine_width * ocr_engine_height *
+        bool text_mask_bindings_ok = !is_terminal() && text_mask_mapped &&
+                               text_mask_pointer_contract_valid && text_mask_exec_context;
+        constexpr std::size_t expected_text_mask_input_bytes =
+          static_cast<std::size_t>(3u) * text_mask_engine_width * text_mask_engine_height *
           sizeof(float);
-        constexpr std::size_t expected_ocr_output_bytes =
-          static_cast<std::size_t>(ocr_engine_width) * ocr_engine_height *
+        constexpr std::size_t expected_text_mask_output_bytes =
+          static_cast<std::size_t>(text_mask_output_planes) * text_mask_engine_width * text_mask_engine_height *
           sizeof(float);
-        if (ocr_bindings_ok &&
-            (ocr_input_mapped_bytes < expected_ocr_input_bytes ||
-             ocr_output_mapped_bytes < expected_ocr_output_bytes)) {
+        if (text_mask_bindings_ok &&
+            (text_mask_input_mapped_bytes < expected_text_mask_input_bytes ||
+             text_mask_output_mapped_bytes < expected_text_mask_output_bytes)) {
           BOOST_LOG(error)
-            << "PP-OCRv6 tiny interop buffer is smaller than its authenticated FP32 boundary: "
-            << "input " << ocr_input_mapped_bytes << '/' << expected_ocr_input_bytes
-            << ", output " << ocr_output_mapped_bytes << '/' << expected_ocr_output_bytes
+            << "The text mask network interop buffer is smaller than its authenticated FP32 boundary: "
+            << "input " << text_mask_input_mapped_bytes << '/' << expected_text_mask_input_bytes
+            << ", output " << text_mask_output_mapped_bytes << '/' << expected_text_mask_output_bytes
             << " bytes.";
-          ocr_bindings_ok = false;
+          text_mask_bindings_ok = false;
         }
-        const detail::cuda_graph_signature_t ocr_signature {
-          d_ocr_in, d_ocr_out, ocr_engine_width, ocr_engine_height
+        const detail::cuda_graph_signature_t text_mask_signature {
+          d_text_mask_in, d_text_mask_out, text_mask_engine_width, text_mask_engine_height
         };
-        if (
-          ocr_bindings_ok &&
-          accepted_submission_class == submission_class_e::gpu_undecided &&
-          !detail::cuda_graph_signature_matches(
-            ocr_inference_graph.policy, ocr_signature
-          )
-        ) {
-          dropped_for_signature_change = true;
-          ocr_signature_refresh_required = true;
-          ocr_bindings_ok = false;
-          BOOST_LOG(info)
-            << "PP-OCR interop address changed during a GPU-undecided candidate; "
-               "dropping it and rebuilding on the next force-infer transaction.";
-        }
-        if (ocr_bindings_ok && !dropped_for_signature_change) {
+        // The mask network is mapped only for a forced root, which may recapture a changed
+        // signature. A GPU-undecided root never maps it.
+        if (text_mask_bindings_ok && !dropped_for_signature_change) {
           // TensorRT graph nodes retain the execution context's bound addresses. Tear down a
           // graph for the previous D3D mapping before mutating those bindings.
-          ocr_bindings_ok = select_inference_graph_signature(
+          text_mask_bindings_ok = select_inference_graph_signature(
             cuda,
-            ocr_inference_graph,
-            ocr_signature
+            text_mask_inference_graph,
+            text_mask_signature
           );
         }
-        if (ocr_bindings_ok && !ocr_shape_bound) {
-          ocr_bindings_ok = ocr_exec_context->setInputShape(
-            "x", make_input_dims(ocr_engine_height, ocr_engine_width)
+        if (text_mask_bindings_ok && !text_mask_shape_bound) {
+          text_mask_bindings_ok = text_mask_exec_context->setInputShape(
+            text_mask_input_tensor.data(), make_input_dims(text_mask_engine_height, text_mask_engine_width)
           );
-          ocr_shape_bound = ocr_bindings_ok;
+          text_mask_shape_bound = text_mask_bindings_ok;
         }
-        if (ocr_bindings_ok && !ocr_output_size_validated) {
+        if (text_mask_bindings_ok && !text_mask_output_size_validated) {
           const std::int64_t required_output_bytes =
-            ocr_exec_context->getMaxOutputSize("fetch_name_0");
-          ocr_bindings_ok = required_output_bytes > 0 &&
+            text_mask_exec_context->getMaxOutputSize(text_mask_output_tensor.data());
+          text_mask_bindings_ok = required_output_bytes > 0 &&
                             static_cast<std::uint64_t>(required_output_bytes) <=
-                              expected_ocr_output_bytes;
-          ocr_output_size_validated = ocr_bindings_ok;
-          if (!ocr_bindings_ok) {
+                              expected_text_mask_output_bytes;
+          text_mask_output_size_validated = text_mask_bindings_ok;
+          if (!text_mask_bindings_ok) {
             BOOST_LOG(error)
-              << "PP-OCRv6 tiny resolved output requires " << required_output_bytes
+              << "The text mask network resolved output requires " << required_output_bytes
               << " bytes; the authenticated interop buffer provides "
-              << expected_ocr_output_bytes << '.';
+              << expected_text_mask_output_bytes << '.';
           }
         }
-        if (ocr_bindings_ok && ocr_bound_input != d_ocr_in) {
-          ocr_bindings_ok = ocr_exec_context->setTensorAddress(
-            "x", reinterpret_cast<void *>(d_ocr_in)
+        if (text_mask_bindings_ok && text_mask_bound_input != d_text_mask_in) {
+          text_mask_bindings_ok = text_mask_exec_context->setTensorAddress(
+            text_mask_input_tensor.data(), reinterpret_cast<void *>(d_text_mask_in)
           );
-          if (ocr_bindings_ok) {
-            ocr_bound_input = d_ocr_in;
+          if (text_mask_bindings_ok) {
+            text_mask_bound_input = d_text_mask_in;
           }
         }
-        if (ocr_bindings_ok && ocr_bound_output != d_ocr_out) {
-          ocr_bindings_ok = ocr_exec_context->setTensorAddress(
-            "fetch_name_0", reinterpret_cast<void *>(d_ocr_out)
+        if (text_mask_bindings_ok && text_mask_bound_output != d_text_mask_out) {
+          text_mask_bindings_ok = text_mask_exec_context->setTensorAddress(
+            text_mask_output_tensor.data(), reinterpret_cast<void *>(d_text_mask_out)
           );
-          if (ocr_bindings_ok) {
-            ocr_bound_output = d_ocr_out;
+          if (text_mask_bindings_ok) {
+            text_mask_bound_output = d_text_mask_out;
           }
         }
-        if (ocr_mapped && !ocr_bindings_ok && !dropped_for_signature_change &&
+        if (text_mask_mapped && !text_mask_bindings_ok && !dropped_for_signature_change &&
             !is_terminal()) {
-          ocr_available = false;
-          mark_ocr_context_failure(
+          text_mask_available = false;
+          mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
           );
           mark_terminal_failure();
-          if (!ocr_error_logged) {
+          if (!text_mask_error_logged) {
             BOOST_LOG(error)
-              << "PP-OCRv6 tiny fixed-shape interop/tensor binding failed; the exact-frame "
-                 "DAV2/OCR unit fails flat.";
-            ocr_error_logged = true;
+              << "The text mask network fixed-shape interop/tensor binding failed; the exact-frame "
+                 "DAV2/text mask unit fails flat.";
+            text_mask_error_logged = true;
           }
         }
 
         if (bindings_ok && !is_terminal() && !dropped_for_signature_change) {
           // TensorRT host-side binding/capture remains serialized across estimator instances. The
-          // resulting depth and optional OCR children are siblings under one authenticated root;
-          // no raw OCR enqueue or CPU-visible branch result exists.
+          // resulting depth and optional text mask children are siblings under one authenticated root;
+          // no raw text mask enqueue or CPU-visible branch result exists.
           {
             std::lock_guard<std::mutex> lock(g_trt_mutex);
             const bool allow_private_bootstrap =
@@ -7846,25 +6940,25 @@ namespace models {
             bool wrapper_ready = prepare_depth_inference_graph(
               cuda, allow_private_bootstrap
             );
-            // Once captured, retain the OCR child in a superset wrapper even on USER32-suppressed
+            // Once captured, retain the text mask child in a superset wrapper even on USER32-suppressed
             // transactions. The authenticated request flag keeps its handle at
-            // zero when OCR is not armed, so rebuilding the entire DAV2 root on every optional
+            // zero when text mask is not armed, so rebuilding the entire DAV2 root on every optional
             // mode transition is unnecessary. This is the same lifetime the wrapper already has
             // between ordinary frames: the child keeps its captured addresses while interop is
             // unmapped and can execute only after a later map validates that signature.
             CUgraph buildable_optional_child = nullptr;
             auto optional_child_policy =
-              ocr_available && ocr_inference_graph.graph &&
-                  !ocr_inference_graph.policy.capture_failed ?
+              text_mask_available && text_mask_inference_graph.graph &&
+                  !text_mask_inference_graph.policy.capture_failed ?
                 conditional_optional_child_policy_e::retain_if_present :
                 conditional_optional_child_policy_e::disabled;
             bool optional_child_ready = false;
-            if (wrapper_ready && ocr_bindings_ok) {
-              wrapper_ready = prepare_ocr_inference_graph(
+            if (wrapper_ready && text_mask_bindings_ok) {
+              wrapper_ready = prepare_text_mask_inference_graph(
                 cuda, allow_private_bootstrap
               );
-              if (wrapper_ready && ocr_available) {
-                buildable_optional_child = ocr_inference_graph.graph;
+              if (wrapper_ready && text_mask_available) {
+                buildable_optional_child = text_mask_inference_graph.graph;
                 optional_child_ready = buildable_optional_child != nullptr;
                 optional_child_policy = optional_child_ready ?
                   conditional_optional_child_policy_e::build_ready :
@@ -7886,15 +6980,15 @@ namespace models {
                                           perf_begin(cu_stream) :
                                           -1;
             if (wrapper_ready && !is_terminal()) {
-              const bool launch_ocr_may_participate =
+              const bool launch_text_mask_may_participate =
                 optional_child_ready &&
-                subtitle_work == cuda_conditional_graph::work_flag_e::optional_ocr;
+                subtitle_work == cuda_conditional_graph::work_flag_e::optional_text_mask;
               // cuGraphLaunch failure does not prove that neither child was partially submitted.
               // Establish attempt lineage before the call so a suppressed transaction also retains
-              // OCR ownership from any earlier root in this shared stream lifetime.
+              // text mask ownership from any earlier root in this shared stream lifetime.
               joined_stream_work_ever_submitted = true;
-              joined_stream_ocr_ever_submitted_or_armed =
-                joined_stream_ocr_ever_submitted_or_armed || launch_ocr_may_participate;
+              joined_stream_text_mask_ever_submitted_or_armed =
+                joined_stream_text_mask_ever_submitted_or_armed || launch_text_mask_may_participate;
               const auto branch_timing_generation = diagnostics_enabled ?
                                                       sbs_perf::generation() : 0u;
               const CUresult launched = cuda.cuGraphLaunch(
@@ -7917,7 +7011,7 @@ namespace models {
                   true
                 );
               }
-              ocr_armed = enqueued && launch_ocr_may_participate;
+              text_mask_armed = enqueued && launch_text_mask_may_participate;
             }
             perf_end(depth_perf_slot, cu_stream);
           }
@@ -7937,11 +7031,11 @@ namespace models {
       );
       if (unmap_res != CUDA_SUCCESS) {
         (void) observe_joined_cuda_failure(
-          ocr_mapped ? "joined depth/OCR interop unmap" : "depth interop unmap",
+          text_mask_mapped ? "joined depth/text mask interop unmap" : "depth interop unmap",
           unmap_res, true
         );
         enqueued = false;
-        ocr_armed = false;
+        text_mask_armed = false;
       }
 
 #ifdef SUNSHINE_TESTS
@@ -7956,13 +7050,13 @@ namespace models {
           completion_test_gate->cancel_and_release();
           (void) observe_joined_cuda_failure("private benchmark completion gate", gate_result, true);
           enqueued = false;
-          ocr_armed = false;
+          text_mask_armed = false;
         }
       }
 #endif
 
       // Record completion after every interop unmap tail. Event polling and the stream-query
-      // fallback now prove the same joined depth/OCR transaction and all of its resource release.
+      // fallback now prove the same joined depth/text mask transaction and all of its resource release.
       if (
         enqueued && !is_terminal() && inference_event_poll_available &&
         !record_inference_done_event(
@@ -7970,28 +7064,17 @@ namespace models {
           depth_inference_done_event,
           cu_stream,
           pending_depth_inference_event_recorded,
-          "DAV2/OCR root",
-          ocr_armed
+          "DAV2/text mask root",
+          text_mask_armed
         )
       ) {
         enqueued = false;
-        ocr_armed = false;
+        text_mask_armed = false;
       }
 
       if (is_terminal()) {
         enqueued = false;
-        ocr_armed = false;
-      }
-
-      if (ocr_signature_refresh_satisfied(
-            ocr_signature_refresh_required,
-            ocr_available,
-            enqueued &&
-              accepted_submission_class == submission_class_e::force_infer,
-            accepted_optional_work,
-            ocr_armed
-          )) {
-        ocr_signature_refresh_required = false;
+        text_mask_armed = false;
       }
 
       if (enqueued) {
@@ -8004,17 +7087,16 @@ namespace models {
           .input_region = input_region,
           .color_space = color_space,
           .subtitle_context = subtitle_context,
-          .subtitle_line_policy = subtitle_line_policy,
           .optional_work = accepted_optional_work,
           .submission_class = accepted_submission_class,
           .subtitle_work = subtitle_work,
-          .ocr_armed = ocr_armed,
+          .text_mask_armed = text_mask_armed,
           .depth_only_history = depth_only_history,
           .dump_forced = snapshot_raw_model_depth,
           .submitted_source = {},
         };
-        if (subtitle_direct_glyph.enabled()) {
-          // Only the descriptor is needed after admission; immutable RGB is the OCR snapshot.
+        if (text_protection_enabled) {
+          // Only the descriptor is needed after admission; immutable RGB is the text mask snapshot.
           pending_root->submitted_source = input_srv;
         }
         cached_current_publication.reset();
@@ -8030,10 +7112,10 @@ namespace models {
           if (depth_optional_work_suppresses_subtitle(accepted_optional_work)) {
             throughput_stats_subtitle_suppressed++;
           }
-          if (ocr_armed) {
+          if (text_mask_armed) {
             // GPU-undecided roots are branch-opaque: this counts requested/available optional
-            // work, never a CPU claim that the OCR child actually ran.
-            throughput_stats_ocr_armed++;
+            // work, never a CPU claim that the text mask child actually ran.
+            throughput_stats_text_mask_armed++;
           }
         }
       }
@@ -8044,7 +7126,7 @@ namespace models {
           .inference_enqueued = enqueued && accepted_submission_class == submission_class_e::force_infer,
           .gpu_undecided_transaction_enqueued = enqueued &&
                                                 accepted_submission_class == submission_class_e::gpu_undecided,
-          .subtitle_ocr_inference_enqueued = enqueued && ocr_armed &&
+          .text_mask_inference_enqueued = enqueued && text_mask_armed &&
                                              accepted_optional_work == depth_optional_work_mode_e::ordinary,
         }
       );
@@ -8057,8 +7139,7 @@ namespace models {
     const std::filesystem::path &assets_dir,
     const config::video_t::sbs_t &cfg,
     const config::depth_model_info &model,
-    normalized_depth_diagnostics_e normalized_depth_diagnostics,
-    subtitle_legacy_matte_e legacy_matte
+    normalized_depth_diagnostics_e normalized_depth_diagnostics
   ):
       pimpl(std::make_unique<impl>(
         device,
@@ -8066,8 +7147,7 @@ namespace models {
         assets_dir,
         cfg,
         model,
-        normalized_depth_diagnostics,
-        legacy_matte
+        normalized_depth_diagnostics
       )) {}
 
   video_depth_estimator::~video_depth_estimator() = default;
@@ -8082,33 +7162,14 @@ namespace models {
     return pimpl && pimpl->is_operational();
   }
 
-  bool video_depth_estimator::configure_subtitle_direct_glyph(const subtitle_direct_glyph_configuration_t &cfg, std::string &error) {
+  bool video_depth_estimator::configure_text_protection(const text_protection_configuration_t &cfg, std::string &error) {
     error.clear();
-    if (!pimpl || !pimpl->is_operational() || pimpl->configuration_locked ||
-        pimpl->subtitle_direct_glyph.enabled()) {
-      error = "Direct glyph must configure once before first input";
+    if (!pimpl || !pimpl->is_operational() || pimpl->configuration_locked) {
+      error = "The text protection is configured before the first input";
       return false;
     }
-    return pimpl->prepare_subtitle_direct_glyph(cfg, error);
+    return pimpl->prepare_text_protection(cfg, error);
   }
-
-  void video_depth_estimator::set_subtitle_line_reuse(const bool reuse) noexcept {
-    if (pimpl) {
-      pimpl->subtitle_line_reuse = reuse;
-    }
-  }
-
-  void video_depth_estimator::set_subtitle_conditioning_diagnostics_always(const bool always) noexcept {
-    if (pimpl) {
-      pimpl->subtitle_conditioning_diagnostics_always = always;
-    }
-  }
-
-#ifdef SUNSHINE_TESTS
-  bool video_depth_estimator::subtitle_conditioning_diagnostics_allocated_for_tests() const noexcept {
-    return pimpl && pimpl->subtitle_conditioning_diagnostics.has_value();
-  }
-#endif
 
 #ifdef SUNSHINE_TESTS
   bool video_depth_estimator::configure_joined_completion_gate_for_native_pacing_test(
@@ -8141,8 +7202,7 @@ namespace models {
     depth_input_region_t input_region,
     depth_optional_work_mode_e optional_work,
     gpu_adaptive_reuse_request adaptive_reuse,
-    std::uint64_t subtitle_context_generation,
-    subtitle_line_policy_e subtitle_line_policy
+    std::uint64_t subtitle_context_generation
   ) {
     pimpl->configuration_locked = true;
     return pimpl->estimate(
@@ -8153,8 +7213,7 @@ namespace models {
       input_region,
       optional_work,
       adaptive_reuse,
-      subtitle_context_generation,
-      subtitle_line_policy
+      subtitle_context_generation
     );
   }
 
@@ -8236,31 +7295,30 @@ namespace models {
     return pimpl && pimpl->publication_is_current(publication);
   }
 
-  std::optional<subtitle_direct_glyph_diagnostic_views_t>
-  video_depth_estimator::subtitle_direct_glyph_diagnostic_views_for_evaluation(std::uint64_t frame, std::uint64_t observation) const noexcept {
-    if (!pimpl || !pimpl->is_operational() || !pimpl->subtitle_direct_glyph.enabled() || !pimpl->subtitle_selected_matte_commands ||
+  std::optional<text_protection_diagnostic_views_t>
+  video_depth_estimator::text_protection_diagnostic_views_for_evaluation(std::uint64_t frame, std::uint64_t observation) const noexcept {
+    if (!pimpl || !pimpl->is_operational() || !pimpl->text_protection_enabled || !pimpl->text_matte_commands ||
         frame == 0u || observation == 0u) return std::nullopt;
     const auto &publication = pimpl->current_publication;
     if (pimpl->pending_root || publication.frame_id != frame || publication.observation_timestamp_us != observation ||
         !pimpl->publication_is_current(publication)) return std::nullopt;
     const auto draw = pimpl->completed_subtitle_draw.lock();
     if (!draw) return std::nullopt;
-    subtitle_direct_glyph_diagnostic_views_t result;
+    text_protection_diagnostic_views_t result;
     result.model_frame = frame;
     result.model_observation_us = observation;
-    result.selected_matte = draw->srv[subtitle_publication::matte];
-    result.selected_receipt = draw->srv[subtitle_publication::receipt];
-    result.ocr_record = pimpl->ocr_box_record_srv;
-    pimpl->subtitle_direct_glyph.fill_diagnostic_views(result);
+    result.text_matte = draw->srv[subtitle_publication::matte];
+    {
+      const auto views = pimpl->text_protection.views();
+      result.alpha8 = views.alpha8;
+      result.work = views.step;
+    }
     return result;
   }
 
-  std::filesystem::path video_depth_estimator::direct_glyph_engine_path_for_evaluation() const {
-    if (!pimpl || !pimpl->subtitle_direct_glyph.enabled()) return {};
-    const auto &key = pimpl->subtitle_direct_glyph.engine_key();
-    const auto delimiter = key.find(':');
-    if (delimiter == std::string::npos) return {};
-    return pimpl->shader_root.parent_path().parent_path() / key.substr(delimiter + 1);
+  std::filesystem::path video_depth_estimator::text_mask_weights_path_for_evaluation() const {
+    if (!pimpl || !pimpl->text_protection_enabled) return {};
+    return pimpl->shader_root.parent_path().parent_path() / host_sbs_text_protection::weights_path;
   }
 
   depth_telemetry_poll_result video_depth_estimator::latest_depth_telemetry() const {

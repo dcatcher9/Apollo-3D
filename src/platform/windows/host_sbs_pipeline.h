@@ -4,10 +4,10 @@
  *
  * Live Host 3D (the converter in display_vram.cpp) and the offline native pass
  * (sbs_bench_harness.cpp, used by the evaluator and by Convert Video's worker) render one
- * production frame: the estimator's authenticated V2 Base/state field, the Direct Glyph selected
+ * production frame: the estimator's authenticated V2 Base/state field, the text mask selected
  * matte and the shared UI pin warp, recorded by record_host_sbs_v2_draw. This owner holds that
  * pass's setup (renderer authentication, subtitle programs, shared warp storage and the b2/b3
- * constant buffers) and its per-frame dispatch order (constants, draw operands, Direct Glyph pin
+ * constant buffers) and its per-frame dispatch order (constants, draw operands, text mask pin
  * preparation and its ordinary-Base fallback). Capture, pacing, authority, NVENC, Game 3D routes,
  * file I/O, timelines and diagnostics stay with the callers.
  */
@@ -52,23 +52,23 @@ namespace platf::dxgi::host_sbs_pipeline {
   /** The s0 sampler every Host SBS pass binds: trilinear, clamped in U and V. */
   [[nodiscard]] D3D11_SAMPLER_DESC sampler_desc() noexcept;
 
-  /** Direct Glyph and shared UI warp programs, built before the estimator's first input. */
+  /** text mask and shared UI warp programs, built before the estimator's first input. */
   struct subtitle_programs_t {
     models::host_sbs_shared_ui_warp::programs_t shared_warp;
-    models::subtitle_direct_glyph_configuration_t configuration;
+    models::text_protection_configuration_t configuration;
     std::string error;
     bool ready = false;
   };
 
   /**
    * Device-object preparation only; it may run on a pipeline-build worker. Authenticates the
-   * completed shared warp and its Direct Glyph prepare stage, then configures the estimator's
-   * Direct Glyph route. The shared subtitle warp is the only renderer of that matte.
+   * completed shared warp, then configures the estimator's
+   * text mask route. The shared subtitle warp is the only renderer of that matte.
    */
   [[nodiscard]] subtitle_programs_t prepare_subtitle_programs(
     models::video_depth_estimator &estimator,
     ID3D11Device *device,
-    const models::subtitle_direct_glyph_configuration_t &configuration
+    const models::text_protection_configuration_t &configuration
   );
 
   // ---- Per-frame values ----
@@ -93,15 +93,14 @@ namespace platf::dxgi::host_sbs_pipeline {
 
   /** The completed subtitle operands one observation publishes for the draw. */
   struct subtitle_inputs_t {
-    ID3D11ShaderResourceView *selected_matte = nullptr;  ///< t3 when the pin is selected
-    ID3D11ShaderResourceView *display_band = nullptr;  ///< t4: joined source snapshot (contour source)
+    ID3D11ShaderResourceView *text_matte = nullptr;  ///< t3 when the pin is selected
+    ID3D11ShaderResourceView *display_band = nullptr;  ///< t4: the text band of the completed observation
     ID3D11ShaderResourceView *condition_params = nullptr;  ///< t5: SCP
-    ID3D11ShaderResourceView *contour_identity = nullptr;  ///< t6: SCT
-    ID3D11ShaderResourceView *selected_receipt = nullptr;  ///< t7 when the pin is selected
+    ID3D11ShaderResourceView *text_identity = nullptr;  ///< t6: SCT
 
     /** The band, condition and identity a glyph-enabled draw requires. */
     [[nodiscard]] bool complete() const noexcept {
-      return display_band && condition_params && contour_identity;
+      return display_band && condition_params && text_identity;
     }
   };
 
@@ -123,7 +122,7 @@ namespace platf::dxgi::host_sbs_pipeline {
     ID3D11SamplerState *sampler = nullptr;
   };
 
-  /** The Direct Glyph pin a draw selected; empty views when it renders ordinary Base. */
+  /** The text mask pin a draw selected; empty views when it renders ordinary Base. */
   struct subtitle_pin_t {
     models::host_sbs_shared_ui_warp::views_t views;
     bool selected = false;
@@ -206,18 +205,18 @@ namespace platf::dxgi::host_sbs_pipeline {
     ) const noexcept;
 
     /**
-     * Select the Direct Glyph shared UI pin for this draw when `receipt` grants it and b3 enables
-     * subtitles. Selected, the draw samples through the completed shared-warp program and binds
-     * t0..t14 and b2..b6. Otherwise it is the ordinary Base draw: no matte at t3 and subtitles
-     * disabled in b3. Returns false only when b3 cannot be rewritten; the reason the pin was not
-     * selected is in `error`.
+     * Select the text mask shared UI pin for this draw when the caller passes the completed
+     * `text_matte` and b3 enables subtitles; null asks for the ordinary draw. Selected, the
+     * draw samples through the completed shared-warp program and binds t0..t14 and b2..b6.
+     * Otherwise it is the ordinary Base draw: no matte at t3 and subtitles disabled in b3.
+     * Returns false only when b3 cannot be rewritten; the reason the pin was not selected is in
+     * `error`.
      */
     [[nodiscard]] bool select_subtitle_pin(
       ID3D11Device *device,
       ID3D11DeviceContext *context,
       host_sbs_v2_draw_command_t &command,
-      ID3D11ShaderResourceView *selected_matte,
-      ID3D11ShaderResourceView *receipt,
+      ID3D11ShaderResourceView *text_matte,
       models::host_sbs_subtitle_render_constants_t &constants,
       bool materialize_inactive,
       subtitle_pin_t &pin,

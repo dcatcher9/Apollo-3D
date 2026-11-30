@@ -236,7 +236,7 @@ namespace {
 
     json snapshot() {
       std::lock_guard lock(mutex);
-      return {{"worker_enter", counts[0]}, {"depth_building", counts[1]}, {"depth_finished", counts[2]}, {"ocr_finished", counts[3]}, {"worker_exit", counts[4]}, {"gate_timed_out", timed_out}};
+      return {{"worker_enter", counts[0]}, {"depth_building", counts[1]}, {"depth_finished", counts[2]}, {"text_mask_finished", counts[3]}, {"worker_exit", counts[4]}, {"gate_timed_out", timed_out}};
     }
   };
 
@@ -314,7 +314,7 @@ namespace {
   }
 
   void expect_completed_stages(const json &stages) {
-    for (const auto *name : {"worker_enter", "depth_building", "depth_finished", "ocr_finished", "worker_exit"}) {
+    for (const auto *name : {"worker_enter", "depth_building", "depth_finished", "text_mask_finished", "worker_exit"}) {
       EXPECT_EQ(stages.at(name).get<unsigned>(), 1u) << name;
     }
     EXPECT_FALSE(stages.at("gate_timed_out").get<bool>());
@@ -406,13 +406,13 @@ TEST(LiveModelPreparationGpuTest, ConstructorStateIdleFlatGameAndFirstAi) {
   report["active_phase"] = "completed";
 }
 
-TEST(LiveModelPreparationGpuTest, StaticSourceObservesRealUnknownBuildingAndReadyBeforeOptionalOcr) {
+TEST(LiveModelPreparationGpuTest, StaticSourceObservesRealUnknownBuildingAndReadyBeforeOptionalTextMask) {
   if (!enabled()) {
     GTEST_SKIP() << "Set SUNSHINE_RUN_LIVE_PREPARATION_TESTS=1 and a fresh-process explicit adapter plan.";
   }
   const auto plan = read_plan();
   const auto model = video::host_sbs_v2_depth_model();
-  auto report = report_header(plan, "static-unknown-building-ready-before-ocr");
+  auto report = report_header(plan, "static-unknown-building-ready-before-text-mask");
   report_on_exit_t preserve_report {plan, report};
   RecordProperty("report", (plan.output / "preparation-report.json").string());
   report["initial_model_status"] = static_cast<unsigned>(models::tensorrt_model_prepare_status(model));
@@ -471,14 +471,14 @@ TEST(LiveModelPreparationGpuTest, StaticSourceObservesRealUnknownBuildingAndRead
     report["phases"]["depth_finished"] = {{"observation", observation(converter.observe())}, {"stages", stages.snapshot()}, {"memory", memory(converter.memory())}};
     checkpoint(plan, report, "depth-finished");
     ASSERT_EQ(models::tensorrt_model_prepare_status(model), status_t::ready);
-    EXPECT_EQ(stages.snapshot().at("ocr_finished").get<unsigned>(), 0u);
+    EXPECT_EQ(stages.snapshot().at("text_mask_finished").get<unsigned>(), 0u);
     EXPECT_TRUE(converter.needs_conversion_poll());
     const auto construction = converter.convert_retained();
     EXPECT_TRUE(construction.build_pending || construction.estimator_present);
     EXPECT_EQ(construction.source_stamp_ticks, unknown.source_stamp_ticks);
     EXPECT_EQ(construction.content_stamp_ticks, unknown.content_stamp_ticks);
-    report["phases"]["depth_ready_before_ocr"] = {{"observation", observation(construction)}, {"stages", stages.snapshot()}, {"memory", memory(converter.memory())}};
-    checkpoint(plan, report, "depth-ready-before-ocr");
+    report["phases"]["depth_ready_before_text_mask"] = {{"observation", observation(construction)}, {"stages", stages.snapshot()}, {"memory", memory(converter.memory())}};
+    checkpoint(plan, report, "depth-ready-before-text-mask");
     stages.release(stage_t::depth_finished);
     report["active_phase"] = "awaiting-static-ai-output";
     const auto ready = await_authenticated_static_output(converter);

@@ -25,8 +25,6 @@
 // local includes
 #include "src/generated/sbs_adaptive_state_contract.h"
 #include "src/depth_coordinate_v2.h"
-#include "src/host_sbs_subtitle_plane.h"
-#include "src/host_sbs_subtitle_glyph.h"
 #include "src/host_sbs_gpu_trace.h"
 #include "src/host_sbs_shader_cache.h"
 #include "src/logging.h"
@@ -62,12 +60,11 @@ namespace platf::sbs_debug {
     using detail::depth_input_region_error;
     using detail::dump_publish_result;
     using detail::gpu_trace_shader_identity_matches_contract;
-    using detail::normalize_contour_history_for_publication;
     using detail::parallax_v2_shader_identity_matches_contract;
     using detail::publish_captured_dump;
     using detail::shadow_state_is_dumpable;
     using detail::stage_buffer;
-    using detail::stage_contour_texture;
+    using detail::stage_band_texture;
     using detail::stage_exact_constants;
     using detail::stage_exact_scalar_buffer;
     using detail::stage_texture;
@@ -84,21 +81,10 @@ namespace platf::sbs_debug {
     enum class collection_stage_e : std::uint8_t {
       shadow_state,
       shadow_frame_stats,
-      subtitle_ocr_record,
-      subtitle_locator_state,
-      contour_support,
-      subtitle_glyph_matte,
+      subtitle_plane_state,
       subtitle_condition_params,
-      contour_field_pin,
-      contour_distance,
-      contour_identity,
-      contour_history,
-      contour_source,
-      ocr_probability,
-      gaussian_weight,
-      gaussian_blend,
-      gaussian_vertical_conditioned,
-      gaussian_control,
+      text_identity,
+      text_band,
       gpu_trace_ring,
       validate_gpu_trace,
       validate_evidence,
@@ -111,7 +97,6 @@ namespace platf::sbs_debug {
       shadow_candidate,
       shadow_vertical,
       shadow_vertical_conditioned,
-      shadow_base_final,
       shadow_final,
       source,
       depth_input_source,
@@ -139,23 +124,11 @@ namespace platf::sbs_debug {
       staged_texture shadow_candidate;
       staged_texture shadow_vertical;
       staged_texture shadow_vertical_conditioned;
-      staged_texture shadow_base_final;
       staged_texture shadow_final;
-      staged_buffer subtitle_ocr_record;
-      staged_buffer subtitle_locator_state;
-      staged_texture contour_support;
-      staged_texture subtitle_glyph_matte;
+      staged_buffer subtitle_plane_state;
       staged_buffer subtitle_condition_params;
-      staged_texture contour_field_pin;
-      staged_texture contour_distance;
-      staged_texture gaussian_weight;
-      staged_texture gaussian_blend;
-      staged_texture gaussian_vertical_conditioned;
-      staged_texture contour_history;
-      staged_texture contour_source;
-      staged_buffer contour_identity;
-      staged_buffer ocr_probability;
-      staged_buffer gaussian_control;
+      staged_buffer text_identity;
+      staged_texture text_band;
       staged_buffer gpu_trace_ring;
       staged_buffer shadow_state;
       staged_buffer shadow_frame_stats;
@@ -574,11 +547,11 @@ namespace platf::sbs_debug {
                     job.shadow_frame_stats,
                     budget
                   ),
-                  stage_e::subtitle_ocr_record
+                  stage_e::subtitle_plane_state
                 )) return;
             break;
 
-          case stage_e::subtitle_ocr_record:
+          case stage_e::subtitle_plane_state:
             if (!pending.subtitle_plane_active) {
               pending.collection_stage = stage_e::gpu_trace_ring;
               break;
@@ -586,36 +559,10 @@ namespace platf::sbs_debug {
             if (!collect_required(
                   collect_buffer(
                     ctx,
-                    pending.subtitle_ocr_record,
-                    job.subtitle_ocr_record,
+                    pending.subtitle_plane_state,
+                    job.subtitle_plane_state,
                     budget
                   ),
-                  stage_e::subtitle_locator_state
-                )) return;
-            break;
-
-          case stage_e::subtitle_locator_state:
-            if (!collect_required(
-                  collect_buffer(
-                    ctx,
-                    pending.subtitle_locator_state,
-                    job.subtitle_locator_state,
-                    budget
-                  ),
-                  stage_e::contour_support
-                )) return;
-            break;
-
-          case stage_e::contour_support:
-            if (!collect_required(
-                  collect_texture(ctx, pending.contour_support, job.contour_support, budget),
-                  stage_e::subtitle_glyph_matte
-                )) return;
-            break;
-
-          case stage_e::subtitle_glyph_matte:
-            if (!collect_required(
-                  collect_texture(ctx, pending.subtitle_glyph_matte, job.subtitle_glyph_matte, budget),
                   stage_e::subtitle_condition_params
                 )) return;
             break;
@@ -623,76 +570,20 @@ namespace platf::sbs_debug {
           case stage_e::subtitle_condition_params:
             if (!collect_required(
                   collect_buffer(ctx, pending.subtitle_condition_params, job.subtitle_condition_params, budget),
-                  stage_e::contour_field_pin
+                  stage_e::text_identity
                 )) return;
             break;
 
-          case stage_e::contour_field_pin:
+          case stage_e::text_identity:
             if (!collect_required(
-                  collect_texture(ctx, pending.contour_field_pin, job.contour_field_pin, budget),
-                  stage_e::contour_distance
+                  collect_buffer(ctx, pending.text_identity, job.text_identity, budget),
+                  stage_e::text_band
                 )) return;
             break;
 
-          case stage_e::contour_distance:
+          case stage_e::text_band:
             if (!collect_required(
-                  collect_texture(ctx, pending.contour_distance, job.contour_distance, budget),
-                  stage_e::contour_identity
-                )) return;
-            break;
-
-          case stage_e::contour_identity:
-            if (!collect_required(
-                  collect_buffer(ctx, pending.contour_identity, job.contour_identity, budget),
-                  stage_e::contour_history
-                )) return;
-            break;
-
-          case stage_e::contour_history:
-            if (!collect_required(
-                  collect_texture(ctx, pending.contour_history, job.contour_history, budget),
-                  stage_e::contour_source
-                )) return;
-            break;
-
-          case stage_e::contour_source:
-            if (!collect_required(
-                  collect_texture(ctx, pending.contour_source, job.contour_source, budget),
-                  stage_e::ocr_probability
-                )) return;
-            break;
-
-          case stage_e::ocr_probability:
-            if (!collect_required(
-                  collect_buffer(ctx, pending.ocr_probability, job.ocr_probability, budget),
-                  stage_e::gaussian_weight
-                )) return;
-            break;
-
-          case stage_e::gaussian_weight:
-            if (!collect_required(
-                  collect_texture(ctx, pending.gaussian_weight, job.gaussian_weight, budget),
-                  stage_e::gaussian_blend
-                )) return;
-            break;
-
-          case stage_e::gaussian_blend:
-            if (!collect_required(
-                  collect_texture(ctx, pending.gaussian_blend, job.gaussian_blend, budget),
-                  stage_e::gaussian_vertical_conditioned
-                )) return;
-            break;
-
-          case stage_e::gaussian_vertical_conditioned:
-            if (!collect_required(
-                  collect_texture(ctx, pending.gaussian_vertical_conditioned, job.gaussian_vertical_conditioned, budget),
-                  stage_e::gaussian_control
-                )) return;
-            break;
-
-          case stage_e::gaussian_control:
-            if (!collect_required(
-                  collect_buffer(ctx, pending.gaussian_control, job.gaussian_control, budget),
+                  collect_texture(ctx, pending.text_band, job.text_band, budget),
                   stage_e::gpu_trace_ring
                 )) return;
             break;
@@ -748,21 +639,25 @@ namespace platf::sbs_debug {
               );
               return;
             }
-            if (pending.subtitle_plane_active && !detail::subtitle_records_match_completion(
-                  job.subtitle_ocr_record,
-                  job.subtitle_locator_state,
+            if (pending.subtitle_plane_active && !detail::subtitle_plane_state_matches_completion(
+                  job.subtitle_plane_state,
                   job.gpu_trace_ring,
                   job.completed
                 )) {
               finish_poll();
-              fail_capture("OCR8/UIP4 record identity or layout is invalid", false);
+              fail_capture("the text plane's state is not canonical or not this completion's", false);
               return;
             }
-            if (pending.subtitle_plane_active && !detail::subtitle_contour_identity_matches_completion(
-                  job.contour_identity, job.subtitle_ocr_record, job.subtitle_locator_state, job.shadow_state,
-                  job.completed)) {
+            if (pending.subtitle_plane_active && !detail::subtitle_condition_matches_plane_state(
+                  job.subtitle_condition_params, job.subtitle_plane_state)) {
               finish_poll();
-              fail_capture("SCT5 contour identity does not match the joined completed tuple", false);
+              fail_capture("the condition the draw reads does not match the text plane's state", false);
+              return;
+            }
+            if (pending.subtitle_plane_active && !detail::text_identity_matches_completion(
+                  job.text_identity, job.subtitle_plane_state, job.shadow_state, job.completed)) {
+              finish_poll();
+              fail_capture("the text mask's identity does not match the completed observation", false);
               return;
             }
             pending.collection_stage = stage_e::scene_normalization;
@@ -896,19 +791,6 @@ namespace platf::sbs_debug {
                     job.shadow_vertical_conditioned,
                     budget
                   ),
-                  stage_e::shadow_base_final
-                )) return;
-            break;
-
-          case stage_e::shadow_base_final:
-            if (!pending.subtitle_plane_active) {
-              pending.collection_stage = stage_e::shadow_final;
-              break;
-            }
-            if (!collect_required(
-                  collect_texture(
-                    ctx, pending.shadow_base_final, job.shadow_base_final, budget
-                  ),
                   stage_e::shadow_final
                 )) return;
             break;
@@ -1021,14 +903,10 @@ namespace platf::sbs_debug {
               bool queued = false;
               try {
                 std::function<void()> publish_task =
-                  [job = std::move(cpu_job), worker_state, retry_token]() mutable {
+                  [job = std::move(cpu_job), worker_state, retry_token]() {
                   dump_publish_result result;
                   try {
-                    if (!normalize_contour_history_for_publication(job)) {
-                      result.error = "invalid native contour-history storage";
-                    } else {
-                      result = publish_captured_dump(job);
-                    }
+                    result = publish_captured_dump(job);
                   } catch (const std::exception &exception) {
                     result.error = exception.what();
                   } catch (...) {
@@ -1133,8 +1011,7 @@ namespace platf::sbs_debug {
         completed.raw_height != completed.model_height ||
         prepared_frame_id_ != completed.matched_frame_id ||
         completed.matched_observation_timestamp_us == 0u ||
-        completed.warp_depth != (completed.shadow_base_final_parallax ?
-          completed.shadow_base_final_parallax : completed.shadow_final_parallax)
+        completed.warp_depth != completed.shadow_final_parallax
       ) {
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
@@ -1178,14 +1055,13 @@ namespace platf::sbs_debug {
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
-      const bool subtitle_ocr_present = completed.ocr_box_record != nullptr;
-      const bool subtitle_locator_present = completed.subtitle_locator_state != nullptr;
       const bool subtitle_plane_active =
         !completed.subtitle_work_suppressed &&
-        subtitle_ocr_present && subtitle_locator_present;
+        completed.subtitle_plane_state != nullptr &&
+        completed.text_identity != nullptr;
       if (!detail::subtitle_capture_resources_are_authenticated(completed)) {
         BOOST_LOG(warning)
-          << "SBS debug dump: OCR8/UIP4/contour resources are partial; dump rejected."sv;
+          << "SBS debug dump: the text protection's resources are partial; dump rejected."sv;
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
@@ -1338,73 +1214,23 @@ namespace platf::sbs_debug {
         );
       if (staged && subtitle_plane_active) {
         staged =
-          stage_texture(
-            device,
-            ctx,
-            completed.shadow_base_final_parallax,
-            pending->shadow_base_final
-          ) &&
           stage_buffer(
             device,
             ctx,
-            completed.ocr_box_record,
-            subtitle_ocr_record_word_count * sizeof(std::uint32_t),
-            pending->subtitle_ocr_record
-          ) &&
-          stage_buffer(
-            device,
-            ctx,
-            completed.subtitle_locator_state,
+            completed.subtitle_plane_state,
             subtitle_plane_state_word_count * sizeof(std::uint32_t),
-            pending->subtitle_locator_state
-          ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_contour_support, detail::subtitle_contour_texture_e::support,
-            completed, pending->contour_support
-          ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_glyph_matte, detail::subtitle_contour_texture_e::glyph_matte,
-            completed, pending->subtitle_glyph_matte
+            pending->subtitle_plane_state
           ) &&
           stage_exact_scalar_buffer(
-            device, ctx, completed.subtitle_condition_params, models::depth_coordinate_v2::subtitle_condition_param_word_count, pending->subtitle_condition_params
-          ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_contour_field_pin, detail::subtitle_contour_texture_e::field_pin,
-            completed, pending->contour_field_pin
-          ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_contour_distance, detail::subtitle_contour_texture_e::distance,
-            completed, pending->contour_distance
+            device, ctx, completed.subtitle_condition_params, subtitle_condition_param_word_count,
+            pending->subtitle_condition_params
           ) &&
           stage_exact_scalar_buffer(
-            device, ctx, completed.subtitle_contour_identity, subtitle_contour_history_word_count, pending->contour_identity
+            device, ctx, completed.text_identity, text_identity_word_count,
+            pending->text_identity
           ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_contour_history, detail::subtitle_contour_texture_e::history,
-            completed, pending->contour_history
-          ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_contour_source, detail::subtitle_contour_texture_e::source,
-            completed, pending->contour_source
-          ) &&
-          stage_exact_scalar_buffer(
-            device, ctx, completed.subtitle_ocr_probability, subtitle_ocr_output_width * subtitle_ocr_output_height, pending->ocr_probability
-          ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_gaussian_weight, detail::subtitle_contour_texture_e::gaussian_weight,
-            completed, pending->gaussian_weight
-          ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_gaussian_blend, detail::subtitle_contour_texture_e::gaussian_blend,
-            completed, pending->gaussian_blend
-          ) &&
-          stage_contour_texture(
-            device, ctx, completed.subtitle_gaussian_vertical_conditioned, detail::subtitle_contour_texture_e::gaussian_vertical_conditioned,
-            completed, pending->gaussian_vertical_conditioned
-          ) &&
-          stage_exact_scalar_buffer(
-            device, ctx, completed.subtitle_gaussian_control, 1u, pending->gaussian_control
+          stage_band_texture(
+            device, ctx, completed.text_band, completed, pending->text_band
           );
       }
       if (staged && pending->gpu_trace_requested) {
@@ -1469,7 +1295,7 @@ namespace platf::sbs_debug {
           e.shared_pin_weights.Get(), e.shared_pin_field.Get(), e.shared_pin_rows.Get(),
           e.shared_pin_mapping.Get(), e.shared_pin_boundary.Get()
         };
-        const std::array<std::size_t, actual_draw_texture_count> texture_artifacts {0u, 4u, 5u, 6u, 8u, 9u};
+        const std::array<std::size_t, actual_draw_texture_count> texture_artifacts {0u, 3u, 4u, 5u, 7u, 8u};
         for (std::size_t i = 0u; i < textures.size(); ++i) {
           const auto artifact = texture_artifacts[i];
           job.actual_draw_available[artifact] = e.captured && textures[i] &&
@@ -1477,17 +1303,13 @@ namespace platf::sbs_debug {
           if (!job.actual_draw_available[artifact]) job.actual_draw_unavailable[artifact] = !e.captured ? e.unavailable_reason :
             !textures[i] ? "not bound by observed draw" : "optional texture staging failed";
         }
-        job.actual_draw_available[1u] = e.captured && e.selected_receipt &&
-          stage_exact_scalar_buffer(device, ctx, e.selected_receipt.Get(), 64u, pending->actual_draw_buffers[0u]);
-        if (!job.actual_draw_available[1u]) job.actual_draw_unavailable[1u] = !e.captured ? e.unavailable_reason :
-          !e.selected_receipt ? "not bound by observed draw" : "optional structured-buffer layout/staging failed";
         const std::array<ID3D11Buffer *, 3u> constants {e.geometry_constants.Get(), e.subtitle_constants.Get(), e.shared_pin_geometry.Get()};
         const std::array<UINT, 3u> constant_bytes {48u, 32u, 16u};
-        const std::array<std::size_t, 3u> constant_artifacts {2u, 3u, 7u};
+        const std::array<std::size_t, 3u> constant_artifacts {1u, 2u, 6u};
         for (std::size_t i = 0u; i < constants.size(); ++i) {
           const auto artifact = constant_artifacts[i];
           job.actual_draw_available[artifact] = e.captured && constants[i] &&
-            stage_exact_constants(device, ctx, constants[i], constant_bytes[i], pending->actual_draw_buffers[1u + i]);
+            stage_exact_constants(device, ctx, constants[i], constant_bytes[i], pending->actual_draw_buffers[i]);
           if (!job.actual_draw_available[artifact]) job.actual_draw_unavailable[artifact] = !e.captured ? e.unavailable_reason :
             !constants[i] ? "not bound/issued for observed draw" : "optional constant-buffer layout/staging failed";
         }
@@ -1515,23 +1337,11 @@ namespace platf::sbs_debug {
       job.completed.shadow_candidate_parallax = nullptr;
       job.completed.shadow_vertical_majorant = nullptr;
       job.completed.shadow_vertical_conditioned = nullptr;
-      job.completed.shadow_base_final_parallax = nullptr;
       job.completed.shadow_final_parallax = nullptr;
-      job.completed.ocr_box_record = nullptr;
-      job.completed.subtitle_locator_state = nullptr;
-      job.completed.subtitle_contour_support = nullptr;
-      job.completed.subtitle_glyph_matte = nullptr;
+      job.completed.subtitle_plane_state = nullptr;
       job.completed.subtitle_condition_params = nullptr;
-      job.completed.subtitle_contour_field_pin = nullptr;
-      job.completed.subtitle_contour_distance = nullptr;
-      job.completed.subtitle_contour_identity = nullptr;
-      job.completed.subtitle_contour_history = nullptr;
-      job.completed.subtitle_contour_source = nullptr;
-      job.completed.subtitle_ocr_probability = nullptr;
-      job.completed.subtitle_gaussian_weight = nullptr;
-      job.completed.subtitle_gaussian_blend = nullptr;
-      job.completed.subtitle_gaussian_vertical_conditioned = nullptr;
-      job.completed.subtitle_gaussian_control = nullptr;
+      job.completed.text_identity = nullptr;
+      job.completed.text_band = nullptr;
       job.completed.gpu_trace_ring = nullptr;
       job.completed.shadow_state = nullptr;
       job.completed.shadow_frame_stats = nullptr;

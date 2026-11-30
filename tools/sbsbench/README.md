@@ -81,63 +81,54 @@ long-form temporal behavior. Native raw/field replay uses its own existing timin
 Host SBS has one adaptive zero/scale and subtitle UI-plane pipeline; the former experiment/mode
 selectors are rejected before launch.
 
-## Direct Glyph qualification
+## text mask qualification
+
+The section keeps its name because the harness flag does; what it qualifies is the text mask.
 
 Ordinary `run_eval.py` metric images use only authenticated Base and pass no subtitle flag. They
-do not qualify the live subtitle route. The harness's Direct Glyph qualification is the only
-file-fed qualifier of that route. It runs the real estimator, Direct Glyph, the shared UI warp
-and its draw recorder on fixed sources. There is no Python launcher or validator for it; run the
-harness directly:
+do not qualify the live subtitle route. This file-fed qualification is the only harness check of
+that route. It runs the real estimator, the text protection (mask and plane), the shared UI
+warp and its draw recorder on fixed sources. There is no Python launcher or validator for it;
+run the harness directly:
 
 ```powershell
 cmake-build-relwithdebinfo/sunshine.exe <conf> --sbs-bench `
   --frames <frames-dir> --out <out-dir> --observation-timeline <timeline> `
-  --direct-glyph-qualification
+  --text-mask-qualification
 ```
 
 Build first and retain the build/test DLL `PATH` documented in [AGENTS.md](../../AGENTS.md).
 Inputs must be 1..64 immutable SDR PNGs. The run requires an explicit observation timeline,
-ordinary evaluation artifacts and `--output-every 1`. It rejects replay inputs. `<out-dir>` must not already contain a `direct-glyph` directory.
+ordinary evaluation artifacts and `--output-every 1`. It rejects replay inputs. `<out-dir>` must not already contain a `text-mask` directory.
 
-The qualification runs the live configuration of Host 3D and Convert Video, adaptive OCR work
-with the native palette decoder, and writes manifest schema 6. There is no variant flag.
+The qualification runs the live configuration of Host 3D and Convert Video and writes manifest
+schema 8. There is no variant flag.
 
-The run writes `direct_glyph_qualification.json` atomically, with role
-`file-fed-actual-completed-direct-glyph`. It binds the executable, the copied
-`direct-glyph/observation.timeline`, the model checkpoint, ONNX and engine digests, the tile
-shape and tiles per submission, and the plan, palette transport and prepare shader
-closures. Each frame record
-binds its exact source snapshot, observation clock, transaction token, selected receipt, SCT and
-SCP words, the branch (`active` or `empty`), the work boxes, and the shared-warp draw
-record. Per-frame evidence lives under `direct-glyph/frame_<id>/`:
+The run writes `text_mask_qualification.json` atomically, with role
+`file-fed-actual-completed-text-mask`. It binds the executable, the copied
+`text-mask/observation.timeline`, the mask network's ONNX digest, the digest of the per-pixel
+weights file and the cutoff. Each frame record binds its exact source snapshot, observation
+clock, transaction token, identity and condition words, the branch (`active`:
+a pixel is held at the plane; `empty`: the mask is this observation's and holds nothing), the
+step record, and the shared-warp draw record (shape, draw serial and the rows with a pinned
+pixel). A frame is accepted only when the identity the draw read says the matte of this
+observation was made (words 2 and 23) and the step record says the mask network ran for it.
+Per-frame evidence lives under `text-mask/frame_<id>/`:
 
 | File | Content |
 |---|---|
 | `sbs.png` | The actual selected stereo output |
-| `selected.u32` | The literal selected matte bound at t3, little-endian R32_UINT, native source crop |
-| `alpha8.u32` | The published alpha8 plane |
-| `work.u32` | The Direct Glyph Work header and line boxes |
-| `ocr.u32` | The completed OCR8 record |
-| `native-lines.u32` | Eight 16-word native line records |
+| `selected.u32` | The literal matte bound at t3, little-endian R32_UINT, native band: 1 where protected |
+| `alpha8.u32` | The mask's opacity, 0 to 255, native band |
+| `step.u32` | The step record: word 0 is 1 when the mask network ran for this observation |
+
+There are no line or rectangle records: the matte is the protection.
 
 This file-fed full-source check establishes renderer wiring and provenance. It does
 not establish live capture eligibility, window-region behavior, visual quality or live timing.
 No maintained script scores these masks against authored truth.
-Ordinary metric PNGs, schemas and scores remain separate.
-
-Every frame is `active` or `empty`, and `execution[3]` is `1` for an active draw. Each used line
-record repeats its work box and stays inside the native band.
 
 ## Subtitle diagnostics
-
-The offline Direct Glyph reference in `direct_glyph_normalization.py` uses one
-expanded native OCR rectangle per line. Pass the same rectangle to RGB and
-label extraction. Its full height sets the scale for both axes. Long lines use
-overlapping tiles at that scale. The reference stitches the continuous opacity
-in model coordinates, then samples it at every native pixel center before
-quantization. The host's adaptive scale is recorded separately in the capture
-manifest. The regression tests run with
-`-m unittest tools.sbsbench.test_direct_glyph_normalization` from the repository root.
 
 ### Adaptive infer/reuse A/B without a headset
 
@@ -155,12 +146,12 @@ Prepared `frame_*.png` directories are also accepted. The numerically ordered se
 staged once under canonical one-based IDs, then hashed before and after both runs. The runner
 first requires and verifies the current `sunshine` target, then binds the executable, config,
 runtime shader tree, production composite
-engine/ONNX, OCR engine/contract ONNX, and generated coordinate contract across both serial legs.
+engine/ONNX, text mask engine/contract ONNX, and generated coordinate contract across both serial legs.
 The default gate requires at least one actual reuse and proves that every reuse retained the
 preceding fused `refined_depth`, UIP4 source/controller state, condition parameters and
 `final_parallax_<frame-id>.f32` bit-exactly. Native geometry replay authenticates the paired source
 snapshot hash but receives no source texture, color mode or HDR scale. Every reuse holds the whole
-depth/OCR/UIP4/final tuple; only valid infer publishes current OCR or abstention. The runner derives
+depth/text mask/UIP4/final tuple; only valid infer publishes current text mask or abstention. The runner derives
 GPU history-owner age from frame identity and the exact source-observation timeline, not processing
 speed or a host baseline delta. Reuse preserves the actual infer owner. Every infer raw field must
 match the same-frame force control.
@@ -203,13 +194,14 @@ unrecognized historical options fail argument parsing.
 
 ### Current subtitle authority
 
-The current dump reader accepts the authenticated OCR8 record, 40-word UIP4 source/controller state and
-complete joined native contour tuple as live subtitle authority. Retired SLR3--SLR9, GST/OGR/ORS, and offline overlay-detector
-paths are not accepted as live or replay authority.
-The current coordinate contract is schema 135/OCR 38/contour recipe 27. UIP4 remains 40 words and
-OCR8 remains 256 words. The UI plane keeps its immediate current entry floor, uses a 100 ms
-source-time exponential response toward the current release candidate, and clears invisible
-controller history on a genuinely newer valid-empty observation. Duplicate clocks and whole-tuple
+The current dump reader accepts the text protection records of the
+[text mask](../../docs/host-sbs.md#text-mask) as live subtitle authority: the 40-word UIP4 plane
+state, the six-word condition, the 32-word identity and the band. [Dump and replay format](DUMP_FORMAT.md)
+owns their layout. Retired packages, including those of the line-and-rectangle chain, are not
+accepted as live or replay authority.
+The generated coordinate contract owns the current schema numbers. The text plane takes its goal
+at once when text appears, follows it over source time afterwards, and is cleared by a genuinely
+newer usable observation that protects nothing. Duplicate clocks and whole-tuple
 reuse hold state. These rules do not by themselves qualify live timing, glyph recall or comfort.
 
 ## Reports and comparisons
@@ -253,38 +245,21 @@ captures directly with:
 ```
 
 See [Dump and replay format](DUMP_FORMAT.md) before generating or interpreting preview PNGs. The
-reader accepts only the current UIP4/OCR8 dump schema; older experimental captures are
-intentionally unsupported. An active package authenticates the OCR8/UIP4/contour tuple for the
-atomic final field's publication frame, ordinary Base, conditioned final field, and the resolver's
-current-cover conflict histogram and source-time plane controller. It independently validates
-current native glyph support, its projection and minimum slope-budget extension into `shadow_final_parallax.f32`, which is authenticated once as both the atomic final field and warp
-input. An
-active resolver authenticates all admitted current OCR8 paired covers without a second
-geometry selection. Per-pixel RGB history survives cover count/order/split/merge changes. An inactive package uses the one canonical `none` descriptor.
+reader accepts only the current dump schema; older experimental captures are
+intentionally unsupported. An active package authenticates the text plane's state, the condition,
+the identity and the band for the completed frame. `shadow_final_parallax.f32` is the one scene
+field, authenticated once as both the final field and the warp input; text is never written into
+it. An inactive package uses the one canonical `none` descriptor.
 
-The current OCR producer's centered-line eligibility and source-reference selection are defined in
-the [Host SBS owner contract](../../docs/host-sbs.md#native-subtitle-contours-and-ui-plane).
-Eligibility bounds current search; it does not pin a rectangle. Ordinary search uses current
-line-center geometry to retain a wide guard only on the corrective side; ribbons retain their
-published search extent. Exact geometry belongs to the linked owner contract.
-Valid current RGB and all four finite unit-range bilinear probability contributors are required.
-Strong current probability plus contrast samples select up to eight current actual ink
-representatives from each paired tight core, merging dimmer antialiasing shades by normalized hue.
-Current palette-matching short strokes or locally witnessed dark outlines can
-then supply support, including model-missed matching strokes elsewhere inside that cover.
-Probability alone and unrelated RGB edges grant no support. The canonical rule binds integer
-palette pruning/matching, native contrast, the three-core-height tangent limit and fixed radius-six
-outline probes. Fixed-RGB history remains diagnostic, with positive count retained only for
-duplicate admission; it adds no four-observation wait or stable temporal text classification.
-There is no provisional whole-cover protection. This overlay-color/stroke hypothesis remains
-fallible on unrepresented colors, low-contrast strokes and matching scene texture; it is not
+Which pixels are protected and how the plane is placed are defined in the
+[Host SBS owner contract](../../docs/host-sbs.md#text-mask). The mask is not
 semantic text identification. Current quality requires actual full-glyph, negative and live checks.
 
 Current window-region packages preserve the complete authorized source rectangle at any
 aspect ratio. `depth_input_region.json` schema 4 records the centered integer content rectangle in
 the fixed DAV2 tensor and its edge-replicated excluded padding. Quantitative consumers must use
-that content width for limiter and UI-plane steps and must project current OCR cover geometry only into that
-content rectangle; treating the whole tensor as real source pixels is rejected.
+that content width for limiter and UI-plane steps; treating the whole tensor as real source pixels
+is rejected.
 
 The current schema packages no scalar/heat preview PNGs or redundant per-field shape sidecars. Generate a
 verified diagnostic view from any retained authenticated `.f32` artifact outside the package:

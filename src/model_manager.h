@@ -26,7 +26,7 @@ namespace models {
       if (prod_zipdepth_convex2x::fixed_profile_shapes.size() !=
             depth_coordinate_v2::model_calibrated_shapes.size() ||
           prod_zipdepth_convex2x::fixed_profile_shapes.size() !=
-            depth_coordinate_v2::subtitle_ocr_live_field_shapes.size()) {
+            depth_coordinate_v2::text_mask_live_field_shapes.size()) {
         return false;
       }
       for (std::size_t index = 0u;
@@ -34,7 +34,7 @@ namespace models {
            ++index) {
         const auto high = prod_zipdepth_convex2x::fixed_profile_shapes[index];
         const auto coarse = depth_coordinate_v2::model_calibrated_shapes[index];
-        const auto live = depth_coordinate_v2::subtitle_ocr_live_field_shapes[index];
+        const auto live = depth_coordinate_v2::text_mask_live_field_shapes[index];
         if (high.width != prod_zipdepth_convex2x::scale * coarse.width ||
             high.height != prod_zipdepth_convex2x::scale * coarse.height ||
             high.width != live[0] || high.height != live[1]) {
@@ -56,49 +56,33 @@ namespace models {
           static_cast<std::uint32_t>(depth_engine_opt_height),
       }
     );
-    // Production burned-in text detector. The generated DVC2 contract owns its artifact,
-    // provenance, boundary dimensions, and engine recipe; keep only the host builder level here.
-    inline constexpr int ocr_engine_width =
-        static_cast<int>(depth_coordinate_v2::subtitle_ocr_input_width);
-    inline constexpr int ocr_engine_height =
-        static_cast<int>(depth_coordinate_v2::subtitle_ocr_input_height);
-    static_assert(depth_coordinate_v2::subtitle_ocr_output_width ==
-                  depth_coordinate_v2::subtitle_ocr_input_width);
-    static_assert(depth_coordinate_v2::subtitle_ocr_output_height ==
-                  depth_coordinate_v2::subtitle_ocr_input_height);
-    inline constexpr int ocr_engine_builder_level = 5;
-    inline constexpr std::string_view ocr_model_name =
-        depth_coordinate_v2::subtitle_ocr_model_name;
-    inline constexpr std::string_view ocr_model_asset_path =
-        depth_coordinate_v2::subtitle_ocr_asset_path;
-    inline constexpr std::string_view ocr_model_artifact_onnx_sha256 =
-        depth_coordinate_v2::subtitle_ocr_artifact_onnx_sha256;
-    inline constexpr std::string_view ocr_engine_recipe =
-        depth_coordinate_v2::subtitle_ocr_engine_recipe;
-
-    // The batched native palette encoder uses FP16 convolutions and exposes FP32 RGB and log scores.
-    inline constexpr std::string_view direct_glyph_model_name = "direct_glyph";
-    inline constexpr std::string_view direct_glyph_checkpoint_sha256 =
-        "bdbeb15730ffe0c7a9d0cdac67ec6baa691156cf4a0ed20e38772a760c2ee4b8";
-    inline constexpr std::string_view direct_glyph_model_asset_path =
-        "models/direct_glyph_stroke_h52_w512_mixed_batch.onnx";
-    inline constexpr std::string_view direct_glyph_onnx_sha256 =
-        "1a6eaa2ce6ce73e4dd0366a81221e9694deb1882e3a79d62761b4aa945cbd2af";
-    inline constexpr std::string_view direct_glyph_engine_recipe =
-        "stroke-h52-w512-fp16conv-fp32scores-notf32-batch1-4-6-v1";
-    inline constexpr std::string_view direct_glyph_engine_input_name = "rgb";
-    inline constexpr std::string_view direct_glyph_engine_output_name = "logits";
-
-    struct direct_glyph_artifact_t {
-        std::filesystem::path source_path;
-        std::filesystem::path engine_path;
-        std::string source_sha256;
-        std::string name;
-    };
-
-    /** Authenticate the packaged ONNX and derive its device/runtime-specific cache path. */
-    std::optional<direct_glyph_artifact_t> get_direct_glyph_artifact(
-        const std::filesystem::path& assets_dir, std::string_view compatibility_tag);
+    // The text mask network. The generated DVC2 contract owns its artifact, provenance, boundary
+    // dimensions, tensor names and engine recipe; keep only the host builder level here.
+    inline constexpr int text_mask_engine_width =
+        static_cast<int>(depth_coordinate_v2::text_mask_input_width);
+    inline constexpr int text_mask_engine_height =
+        static_cast<int>(depth_coordinate_v2::text_mask_input_height);
+    static_assert(depth_coordinate_v2::text_mask_output_width ==
+                  depth_coordinate_v2::text_mask_input_width);
+    static_assert(depth_coordinate_v2::text_mask_output_height ==
+                  depth_coordinate_v2::text_mask_input_height);
+    // Its output is this many planes of the input's size, plane after plane: the line region,
+    // then the planes the native pass reads (src/host_sbs_text_mask_gpu.h).
+    inline constexpr int text_mask_output_planes =
+        static_cast<int>(depth_coordinate_v2::text_mask_output_c);
+    inline constexpr std::string_view text_mask_input_tensor =
+        depth_coordinate_v2::text_mask_input_name;
+    inline constexpr std::string_view text_mask_output_tensor =
+        depth_coordinate_v2::text_mask_output_name;
+    inline constexpr int text_mask_engine_builder_level = 5;
+    inline constexpr std::string_view text_mask_model_name =
+        depth_coordinate_v2::text_mask_model_name;
+    inline constexpr std::string_view text_mask_model_asset_path =
+        depth_coordinate_v2::text_mask_asset_path;
+    inline constexpr std::string_view text_mask_model_artifact_onnx_sha256 =
+        depth_coordinate_v2::text_mask_artifact_onnx_sha256;
+    inline constexpr std::string_view text_mask_engine_recipe =
+        depth_coordinate_v2::text_mask_engine_recipe;
 
     /**
      * @brief Bounded cached depth filename binding recipe, runtime, device and ONNX identity.
@@ -112,10 +96,10 @@ namespace models {
     bool engine_cache_path_fits_native_limit(const std::filesystem::path& path);
 
     /**
-     * Bounded cached PP-OCRv6 engine filename. The compatibility tag must bind the complete
+     * Bounded cached filename of the text mask network's engine. The compatibility tag must bind the complete
      * TensorRT runtime, GPU, and authenticated ONNX identity used to build the plan.
      */
-    std::string ocr_engine_filename(std::string_view compatibility_tag = {});
+    std::string text_mask_engine_filename(std::string_view compatibility_tag = {});
 
     /** The packaged ONNX source of the model, or an empty path when it is missing. */
     std::filesystem::path ensure_onnx_available(

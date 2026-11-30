@@ -462,13 +462,19 @@ The series predates the removal of Current Outline. Where an item below cites th
 selected qualification or `q-control`, that was the qualifier of the route in use at the time;
 it no longer exists. Items of the series that changed only Current Outline code are not listed.
 
-Fix 1, diagnostic-only conditioning passes, is kept. Live streaming no longer runs the field-pin
+The series also predates the removal of the line-and-rectangle subtitle chain (text detector,
+line boxes, covers, contour passes, Direct Glyph). The items below record what was done to that
+chain. Its passes, its distinct Final texture and the harness flag
+`--subtitle-conditioning-live-policy` no longer exist. The current route is the
+[text mask](host-sbs.md#text-mask).
+
+Fix 1, diagnostic-only conditioning passes, was kept while those passes existed. Live streaming
+no longer ran the field-pin
 projection, the two native distance passes, the proposal writer, the compatibility vertical copy
-or the subtitle horizontal guard unless the completing observation is snapshotted for Dump 3D.
-Other observations publish exact Base through the distinct Final texture. The four renderer
-presence gates test Base. The harness, conversion worker and native tests keep the always-on
-default, so their artifacts are unchanged. The current policy is described in
-[Host SBS](host-sbs.md#native-subtitle-contours-and-ui-plane).
+or the subtitle horizontal guard unless the completing observation was snapshotted for Dump 3D.
+Other observations published exact Base through the distinct Final texture. The four renderer
+presence gates tested Base. The harness, conversion worker and native tests kept the always-on
+default, so their artifacts were unchanged.
 
 - A fresh `control` covers all 19 core clips and 480 frames on the unmodified binary. It reports
   one existing named issue, `subtitle_cjk_highres_transitions.subtitle_glyph_soft_plane_inlier_pct`
@@ -476,11 +482,12 @@ default, so their artifacts are unchanged. The current policy is described in
 - `fix1-treatment`, bound with `--report-control`, is `screen_neutral`. All 3,973 SBS, depth,
   raw, model-input, warp-map, structure, mask, cut-state, contract and receipt files are
   byte-identical; only timing JSON and the aggregate result file differ.
-- `fix1-livepolicy` repeats the run with `--subtitle-conditioning-live-policy`, which really
-  skips the passes. The same 3,973 files are byte-identical to the control.
-- `TensorRtOcrAvailabilityGpuTest` now also checks that the live policy publishes Final equal to
-  Base, keeps the result authenticated, clears the diagnostics-current flag, and sets it again
-  when the completion is snapshotted for a dump. It passes.
+- `fix1-livepolicy` repeated the run with `--subtitle-conditioning-live-policy`, a flag that has
+  since been removed, which really skipped the passes. The same 3,973 files were byte-identical
+  to the control.
+- `TensorRtOcrAvailabilityGpuTest` at that time also checked that the live policy published Final
+  equal to Base, kept the result authenticated, cleared the diagnostics-current flag, and set it
+  again when the completion was snapshotted for a dump. It passed.
 
 The ordinary evaluator renders Base only, so this is parity of the
 shared depth, Base and matte path rather than of the selected shared-warp draw. The skipped

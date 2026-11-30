@@ -1,4 +1,4 @@
-/** Production joined-inference regression for an absent optional OCR model. */
+/** Production joined-inference regression for an absent text mask network, the optional model beside depth. */
 #include <gtest/gtest.h>
 
 #include "host_sbs_limiter_oracle.h"
@@ -15,6 +15,8 @@
 #include <src/depth_coordinate_v2.h>
 #include <src/host_sbs_completed_subtitle_programs.h>
 #include <src/host_sbs_shader_cache.h>
+#include <src/host_sbs_subtitle_plane.h>
+#include <src/host_sbs_text_protection.h>
 #include <src/model_manager.h>
 #include <src/prod_zipdepth_convex2x.h>
 #include <src/video_depth_estimator.h>
@@ -39,12 +41,12 @@ namespace {
       }
     }
 
-    bool create_without_ocr(const std::filesystem::path &source, std::string &error) {
+    bool create_without_mask_network(const std::filesystem::path &source, std::string &error) {
       // Stay on the packaged models' volume so large ONNX/engine files can be hardlinked.
       // Only a directory created by this instance can reach the cleanup owner above.
       for (unsigned attempt = 0u; attempt < 100u && path.empty(); ++attempt) {
         const auto candidate = source.parent_path() /
-                               ("noocr-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(attempt));
+                               ("nomask-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(attempt));
         std::error_code ec;
         if (std::filesystem::create_directory(candidate, ec)) {
           path = candidate;
@@ -54,7 +56,7 @@ namespace {
         }
       }
       if (path.empty()) {
-        error = "Could not reserve private missing-OCR assets";
+        error = "Could not reserve private assets without the text mask network";
         return false;
       }
       std::error_code ec;
@@ -68,16 +70,15 @@ namespace {
         error = ec.message();
         return false;
       }
+      // Only the depth model and its engines are taken: the mask network's ONNX and engines stay behind.
       const std::string model {models::prod_zipdepth_convex2x::logical_model};
-      // The Direct Glyph decoder is packaged apart from the OCR detector; only the detector is withheld.
-      const std::string glyph {models::direct_glyph_model_name};
       for (const auto &entry : std::filesystem::directory_iterator(source)) {
         if (!entry.is_regular_file()) {
           continue;
         }
         const auto name = entry.path().filename().string();
         const bool engine = entry.path().extension() == ".engine";
-        if (name != model + ".onnx" && !(engine && (name.starts_with(model + ".") || name.starts_with(glyph + ".")))) {
+        if (name != model + ".onnx" && !(engine && name.starts_with(model + "."))) {
           continue;
         }
         std::filesystem::create_hard_link(entry.path(), path / entry.path().filename(), ec);
@@ -90,16 +91,17 @@ namespace {
         error = "Missing packaged fused depth model";
         return false;
       }
-      const std::filesystem::path glyph_model {models::direct_glyph_model_asset_path};
-      std::filesystem::create_directory(path / glyph_model.parent_path(), ec);
+      // The mask pass's weights are a file of their own beside the network; only the network is withheld.
+      const std::filesystem::path weights {models::host_sbs_text_protection::weights_path};
+      std::filesystem::create_directory(path / weights.parent_path(), ec);
       if (!ec) {
-        std::filesystem::create_hard_link(source / glyph_model, path / glyph_model, ec);
+        std::filesystem::create_hard_link(source / weights, path / weights, ec);
       }
       if (ec) {
-        error = "Missing packaged Direct Glyph model: " + ec.message();
+        error = "Missing packaged text mask weights: " + ec.message();
         return false;
       }
-      return !std::filesystem::exists(path / std::filesystem::path {models::ocr_model_asset_path});
+      return !std::filesystem::exists(path / std::filesystem::path {models::text_mask_model_asset_path});
     }
   };
 
@@ -171,7 +173,7 @@ namespace {
     return true;
   }
 
-  class TensorRtOcrAvailabilityGpuTest: public testing::Test {
+  class TensorRtTextMaskAvailabilityGpuTest: public testing::Test {
   protected:
     static constexpr UINT width = 1280u, height = 720u;
     private_assets_t assets;
@@ -189,8 +191,8 @@ namespace {
       }
       std::string error;
       const auto packaged = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
-      ASSERT_TRUE(assets.create_without_ocr(packaged, error)) << error;
-      ASSERT_FALSE(std::filesystem::exists(assets.path / std::filesystem::path {models::ocr_model_asset_path}));
+      ASSERT_TRUE(assets.create_without_mask_network(packaged, error)) << error;
+      ASSERT_FALSE(std::filesystem::exists(assets.path / std::filesystem::path {models::text_mask_model_asset_path}));
 
       D3D_FEATURE_LEVEL actual {};
       constexpr D3D_FEATURE_LEVEL requested[] {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
@@ -222,96 +224,111 @@ namespace {
   };
 }  // namespace
 
-TEST_F(TensorRtOcrAvailabilityGpuTest, MissingPackagedOcrPreservesJoinedDepthAndExactBase) {
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoinedDepthAndExactBase) {
+  namespace plane_words = models::host_sbs_subtitle_plane;
   std::string error;
   const auto &calibration = v2::model_calibrations.front();
   const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
   using estimator_t = models::video_depth_estimator;
   estimator_t estimator {device, context, assets.path, config::video_t::sbs_t {}, model,
-                         estimator_t::normalized_depth_diagnostics_e::enabled,
-                         estimator_t::subtitle_legacy_matte_e::on_demand};
+                         estimator_t::normalized_depth_diagnostics_e::enabled};
   ASSERT_TRUE(estimator.is_valid());
-  const auto glyph = models::host_sbs_completed_subtitle_programs::canonical_configuration(assets.path / "shaders" / "directx");
-  ASSERT_TRUE(estimator.configure_subtitle_direct_glyph(glyph, error)) << error;
+  // The protection has its shaders and its weights; only the network that feeds it is absent.
+  const auto protection = models::host_sbs_completed_subtitle_programs::canonical_configuration(assets.path / "shaders" / "directx");
+  ASSERT_TRUE(estimator.configure_text_protection(protection, error)) << error;
 
-  const auto expect_diagnostic_views = [](const models::depth_observation_views_t &observation, bool expected) {
+  // Every completion of this estimator publishes the scene's field with its intermediate fields.
+  const auto expect_scene = [](const models::depth_observation_views_t &observation) {
     EXPECT_FALSE(observation.base_diagnostics_omitted);
     EXPECT_TRUE(observation.shadow_vertical_majorant);
     EXPECT_TRUE(observation.shadow_vertical_conditioned);
-    EXPECT_EQ(observation.subtitle_conditioning_diagnostics_current, expected);
-    for (auto *view : {
-           observation.shadow_conditioned_final_parallax.Get(),
-           observation.subtitle_contour_field_pin.Get(),
-           observation.subtitle_contour_distance.Get(),
-           observation.subtitle_gaussian_weight.Get(),
-           observation.subtitle_gaussian_blend.Get(),
-           observation.subtitle_gaussian_vertical_conditioned.Get(),
-           observation.subtitle_gaussian_control.Get(),
-         }) {
-      EXPECT_EQ(view != nullptr, expected);
-    }
+    ASSERT_TRUE(observation.shadow_base_final_parallax);
+    EXPECT_EQ(observation.final_parallax(), observation.shadow_base_final_parallax.Get());
   };
-  estimator.set_subtitle_conditioning_diagnostics_always(false);
-  EXPECT_FALSE(estimator.subtitle_conditioning_diagnostics_allocated_for_tests());
-  // Before any ordinary observation and after hard exclusion, native support and feature history
-  // are initialized one-pixel placeholders, never absent or an earlier band's backing.
-  const auto expect_history_placeholders = [](const models::depth_observation_views_t &observation) {
-    for (auto *view : {observation.subtitle_contour_support.Get(), observation.subtitle_contour_history.Get()}) {
-      ASSERT_TRUE(view);
-      ComPtr<ID3D11Resource> resource;
-      view->GetResource(&resource);
-      ComPtr<ID3D11Texture2D> texture;
-      ASSERT_TRUE(SUCCEEDED(resource.As(&texture)));
-      D3D11_TEXTURE2D_DESC desc {};
-      texture->GetDesc(&desc);
-      EXPECT_EQ(desc.Width, 1u);
-      EXPECT_EQ(desc.Height, 1u);
+  // A completion whose subtitle work is suppressed leaves the text state alone: the plane's
+  // record does not name its frame, and no matte or draw input is published for it.
+  const auto expect_text_state_untouched = [&](const models::depth_observation_views_t &observation, std::uint64_t frame) {
+    EXPECT_TRUE(observation.subtitle_work_suppressed);
+    EXPECT_FALSE(models::subtitle_evidence_is_exact_frame(observation));
+    EXPECT_FALSE(observation.subtitle_draw_publication);
+    EXPECT_FALSE(observation.text_matte);
+    std::vector<std::uint32_t> plane;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.subtitle_plane_state.Get(), plane));
+    ASSERT_EQ(plane.size(), v2::subtitle_plane_state_word_count);
+    EXPECT_NE(plane_words::join(plane.data() + v2::subtitle_plane_frame_offset), frame);
+    EXPECT_EQ(plane[v2::subtitle_plane_flags_word], 0u);
+    EXPECT_EQ(plane[v2::subtitle_plane_current_slot_mask_word], 0u);
+  };
+  // An ordinary completion without the mask network: the plane's record names the completed
+  // frame and says that no mask is usable and no pixel is protected, the condition the draw
+  // reads holds nothing at a plane, and the identity says the network did not run.
+  const auto expect_no_protection = [&](const models::depth_observation_views_t &observation, std::uint64_t frame, std::uint64_t clock) {
+    EXPECT_FALSE(observation.subtitle_work_suppressed);
+    std::vector<std::uint32_t> plane, condition, identity;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.subtitle_plane_state.Get(), plane));
+    ASSERT_EQ(plane.size(), v2::subtitle_plane_state_word_count);
+    EXPECT_EQ(plane[0u], v2::subtitle_plane_state_schema);
+    EXPECT_EQ(plane[1u], v2::subtitle_plane_state_tag);
+    EXPECT_EQ(plane[v2::subtitle_plane_flags_word], 0u);
+    EXPECT_EQ(plane[v2::subtitle_plane_current_slot_mask_word], 0u);
+    EXPECT_EQ(plane_words::join(plane.data() + v2::subtitle_plane_frame_offset), frame);
+    EXPECT_EQ(plane_words::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset), clock);
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.subtitle_condition_params.Get(), condition));
+    ASSERT_EQ(condition.size(), v2::subtitle_condition_param_word_count);
+    EXPECT_EQ(condition[v2::subtitle_condition_param_active_word], 0u);
+    EXPECT_EQ(condition[v2::subtitle_condition_param_current_count_word], 0u);
+    EXPECT_EQ(condition[v2::subtitle_condition_param_target_word], 0u);
+    plane_words::words_t plane_record {};
+    plane_words::condition_words_t condition_record {};
+    std::copy(plane.begin(), plane.end(), plane_record.begin());
+    std::copy(condition.begin(), condition.end(), condition_record.begin());
+    EXPECT_TRUE(plane_words::condition_words_match_plane(condition_record, plane_record, false));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.text_identity.Get(), identity));
+    ASSERT_EQ(identity.size(), v2::text_identity_word_count);
+    EXPECT_EQ(identity[2u], 0u);
+    EXPECT_EQ(identity[v2::text_identity_matte_valid_word], 0u);
+    // A matte that reaches the draw all the same is read with this identity, which says the
+    // matte of this observation was not made: the draw protects nothing with it.
+  };
+  const auto wait_until_reusable = [&] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
+    while (!estimator.can_accept_frame() && !estimator.has_terminal_failure() &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
     }
+    ASSERT_TRUE(estimator.can_accept_frame());
   };
 
-  // A session may start during USER32 movement, before any ordinary observation allocated
-  // a native band. Suppression must use initialized placeholders and still publish real depth.
+  // A session may start during USER32 movement, before any ordinary observation. Suppression
+  // must still publish real depth, and no text state.
   const auto initially_suppressed = estimator.estimate_depth(source.Get(), models::input_color_space::srgb,
     0x100000000ull, false, {}, models::depth_optional_work_mode_e::suppress_subtitle,
     {.observation_timestamp_us = 0x200000000ull}, 1u);
   ASSERT_TRUE(initially_suppressed.submission.inference_enqueued);
-  ASSERT_FALSE(initially_suppressed.submission.subtitle_ocr_inference_enqueued);
+  ASSERT_FALSE(initially_suppressed.submission.text_mask_inference_enqueued);
   const auto initial_completed = estimator.finish_pending_depth_for_evaluation();
   ASSERT_FALSE(estimator.has_terminal_failure());
   ASSERT_TRUE(initial_completed.observation.completed_frame_valid);
   EXPECT_EQ(initial_completed.observation.completed_frame_id, 0x100000000ull);
-  EXPECT_TRUE(initial_completed.observation.subtitle_work_suppressed);
   ASSERT_TRUE(models::parallax_v2_result_is_authenticated(initial_completed.observation));
-  expect_diagnostic_views(initial_completed.observation, false);
-  EXPECT_FALSE(estimator.subtitle_conditioning_diagnostics_allocated_for_tests());
-  EXPECT_EQ(initial_completed.observation.final_parallax(), initial_completed.observation.shadow_base_final_parallax.Get());
-  EXPECT_FALSE(initial_completed.observation.subtitle_glyph_matte);
-  expect_history_placeholders(initial_completed.observation);
+  ASSERT_NO_FATAL_FAILURE(expect_scene(initial_completed.observation));
+  ASSERT_NO_FATAL_FAILURE(expect_text_state_untouched(initial_completed.observation, 0x100000000ull));
 
-  // Ordinary live work leaves the diagnostic scratch absent until the first late dump.
+  // Ordinary observations: the joined depth is inferred and owned by its frame, and the text
+  // records say that nothing is protected. The second one is also read by a late Dump 3D
+  // snapshot, which changes none of that.
   for (std::uint64_t observation = 1u; observation <= 3u; ++observation) {
     const bool dump_snapshot = observation == 2u;
-    const bool always_diagnose = observation == 3u;
-    const bool diagnostics_expected = dump_snapshot || always_diagnose;
-    if (always_diagnose) {
-      estimator.set_subtitle_conditioning_diagnostics_always(true);
-    }
     const auto frame = 0x100000000ull + observation, clock = 0x200000000ull + observation * 33333u;
     SCOPED_TRACE(frame);
-    const auto reusable_deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
-    while (!estimator.can_accept_frame() && !estimator.has_terminal_failure() &&
-           std::chrono::steady_clock::now() < reusable_deadline) {
-      std::this_thread::yield();
-    }
-    ASSERT_TRUE(estimator.can_accept_frame());
+    ASSERT_NO_FATAL_FAILURE(wait_until_reusable());
     const auto submitted = estimator.estimate_depth(source.Get(), models::input_color_space::srgb, frame, false, {}, models::depth_optional_work_mode_e::ordinary, {.observation_timestamp_us = clock}, 1u);
     ASSERT_TRUE(submitted.submission.inference_enqueued);
-    EXPECT_FALSE(submitted.submission.subtitle_ocr_inference_enqueued);
+    EXPECT_FALSE(submitted.submission.text_mask_inference_enqueued);
     const auto completed = estimator.finish_pending_depth_for_evaluation(models::input_color_space::srgb, dump_snapshot);
     ASSERT_FALSE(estimator.has_terminal_failure());
     ASSERT_TRUE(completed.observation.completed_frame_valid);
     EXPECT_EQ(completed.observation.completed_frame_id, frame);
-    EXPECT_FALSE(completed.observation.subtitle_work_suppressed);
     ASSERT_TRUE(models::parallax_v2_result_is_authenticated(completed.observation));
     EXPECT_EQ(completed.observation.publication.expected_work, models::near_identical_work_subtitle_observation);
 
@@ -336,71 +353,29 @@ TEST_F(TensorRtOcrAvailabilityGpuTest, MissingPackagedOcrPreservesJoinedDepthAnd
     EXPECT_TRUE(publication->subtitle_is_current());
     EXPECT_EQ(publication->subtitle_frame_id, frame);
 
-    std::vector<std::uint32_t> base, final, ocr, plane, condition;
+    ASSERT_NO_FATAL_FAILURE(expect_scene(completed.observation));
+    std::vector<std::uint32_t> base;
     ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.shadow_base_final_parallax.Get(), base));
-    expect_diagnostic_views(completed.observation, diagnostics_expected);
-    EXPECT_EQ(estimator.subtitle_conditioning_diagnostics_allocated_for_tests(), diagnostics_expected);
+    EXPECT_EQ(base.size(), static_cast<std::size_t>(completed.observation.field_width) * completed.observation.field_height);
     if (dump_snapshot) {
       ASSERT_TRUE(completed.observation.raw_model_depth_snapshot);
       ASSERT_TRUE(completed.observation.model_input_snapshot);
     }
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.final_parallax(), final));
-    EXPECT_EQ(final, base);
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.ocr_box_record.Get(), ocr));
-    ASSERT_EQ(ocr.size(), v2::subtitle_ocr_record_word_count);
-    EXPECT_EQ(ocr[0u], v2::subtitle_ocr_record_schema);
-    EXPECT_EQ(ocr[1u], v2::subtitle_ocr_record_tag);
-    EXPECT_EQ(ocr[2u], 0u);
-    EXPECT_EQ(ocr[3u], 0u);
-    EXPECT_EQ(ocr[4u], 0u);
-    EXPECT_EQ(models::host_sbs_subtitle_plane::join(ocr.data() + 5u), frame);
-    EXPECT_TRUE(std::all_of(ocr.begin() + 16u, ocr.end(), [](auto word) {
-      return word == 0u;
-    }));
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.subtitle_locator_state.Get(), plane));
-    ASSERT_EQ(plane.size(), v2::subtitle_plane_state_word_count);
-    EXPECT_EQ(plane[v2::subtitle_plane_flags_word], 0u);
-    EXPECT_EQ(plane[v2::subtitle_plane_current_slot_mask_word], 0u);
-    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_frame_offset), frame);
-    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset), clock);
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.subtitle_condition_params.Get(), condition));
-    ASSERT_EQ(condition.size(), v2::subtitle_condition_param_word_count);
-    EXPECT_EQ(condition[v2::subtitle_condition_param_active_word], 0u);
-    EXPECT_EQ(condition[v2::subtitle_condition_param_current_count_word], 0u);
-    EXPECT_EQ(condition[v2::subtitle_condition_param_target_word], 0u);
-    EXPECT_EQ(completed.observation.subtitle_glyph_matte != nullptr, diagnostics_expected);
-    // Native support and the RGB feature history exist only for an observation a diagnostic reads.
-    EXPECT_EQ(completed.observation.subtitle_contour_support != nullptr, diagnostics_expected);
-    EXPECT_EQ(completed.observation.subtitle_contour_history != nullptr, diagnostics_expected);
-    for (auto *view : {completed.observation.subtitle_contour_support.Get(), completed.observation.subtitle_ocr_probability.Get(), completed.observation.subtitle_selected_matte.Get()}) {
-      if (!view && !diagnostics_expected) continue;
-      std::vector<std::uint32_t> mask;
-      ASSERT_TRUE(read_words(device.Get(), context.Get(), view, mask));
-      EXPECT_TRUE(std::all_of(mask.begin(), mask.end(), [](auto word) {
-        return word == 0u;
-      }));
-    }
+    ASSERT_NO_FATAL_FAILURE(expect_no_protection(completed.observation, frame, clock));
     EXPECT_TRUE(estimator.publication_is_current(completed.observation.publication));
   }
 
-  // Live policy exposes the authenticated Base view directly. A late Dump 3D snapshot of an
-  // ordinary observation publishes a distinct conditioned view for just that completion.
-  // A snapshot of hard-disabled subtitle work still sees the exact Base view.
-  estimator.set_subtitle_conditioning_diagnostics_always(false);
+  // A context that excludes subtitle work, with or without a Dump 3D snapshot, still publishes
+  // the scene's field and no text state; the ordinary observations before it keep naming
+  // their own frames.
   for (std::uint64_t observation = 4u; observation <= 7u; ++observation) {
     const bool subtitle_disabled = observation == 7u;
     const bool dump_snapshot = observation == 5u || subtitle_disabled;
-    const bool diagnostics_expected = dump_snapshot && !subtitle_disabled;
     const auto optional_work = subtitle_disabled ? models::depth_optional_work_mode_e::disable_subtitle :
                                                    models::depth_optional_work_mode_e::ordinary;
     const auto frame = 0x100000000ull + observation, clock = 0x200000000ull + observation * 33333u;
     SCOPED_TRACE(frame);
-    const auto reusable_deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
-    while (!estimator.can_accept_frame() && !estimator.has_terminal_failure() &&
-           std::chrono::steady_clock::now() < reusable_deadline) {
-      std::this_thread::yield();
-    }
-    ASSERT_TRUE(estimator.can_accept_frame());
+    ASSERT_NO_FATAL_FAILURE(wait_until_reusable());
     const auto submitted = estimator.estimate_depth(source.Get(), models::input_color_space::srgb, frame, false, {}, optional_work, {.observation_timestamp_us = clock}, 1u);
     ASSERT_TRUE(submitted.submission.inference_enqueued);
     const auto completed = estimator.finish_pending_depth_for_evaluation(models::input_color_space::srgb, dump_snapshot);
@@ -409,37 +384,20 @@ TEST_F(TensorRtOcrAvailabilityGpuTest, MissingPackagedOcrPreservesJoinedDepthAnd
     EXPECT_EQ(completed.observation.completed_frame_id, frame);
     ASSERT_TRUE(models::parallax_v2_result_is_authenticated(completed.observation));
     EXPECT_EQ(completed.observation.subtitle_work_suppressed, subtitle_disabled);
-    expect_diagnostic_views(completed.observation, diagnostics_expected);
-    EXPECT_EQ(completed.observation.subtitle_glyph_matte != nullptr, diagnostics_expected);
-    auto *base_view = completed.observation.shadow_base_final_parallax.Get();
-    if (diagnostics_expected) {
-      EXPECT_NE(completed.observation.final_parallax(), base_view);
-      std::vector<std::uint32_t> base, final;
-      ASSERT_TRUE(read_words(device.Get(), context.Get(), base_view, base));
-      ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.final_parallax(), final));
-      EXPECT_EQ(final, base);
-    } else {
-      EXPECT_EQ(completed.observation.final_parallax(), base_view);
-    }
+    ASSERT_NO_FATAL_FAILURE(expect_scene(completed.observation));
     if (dump_snapshot) {
       ASSERT_TRUE(completed.observation.raw_model_depth_snapshot);
       ASSERT_TRUE(completed.observation.model_input_snapshot);
     }
-    std::vector<std::uint32_t> matte;
-    if (!subtitle_disabled) {
-      ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.subtitle_selected_matte.Get(), matte));
-      EXPECT_TRUE(std::all_of(matte.begin(), matte.end(), [](auto word) {return word == 0u;}));
+    if (subtitle_disabled) {
+      ASSERT_NO_FATAL_FAILURE(expect_text_state_untouched(completed.observation, frame));
     } else {
-      expect_history_placeholders(completed.observation);
-    }
-    if (diagnostics_expected) {
-      ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.subtitle_glyph_matte.Get(), matte));
-      EXPECT_TRUE(std::all_of(matte.begin(), matte.end(), [](auto word) {return word == 0u;}));
+      ASSERT_NO_FATAL_FAILURE(expect_no_protection(completed.observation, frame, clock));
     }
   }
 }
 
-TEST_F(TensorRtOcrAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnosticsForLateSnapshot) {
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnosticsForLateSnapshot) {
   namespace shaders = models::host_sbs_shader_cache;
   const auto shader_sources = shaders::snapshot_sources(assets.path / "shaders" / "directx", shaders::parallax_v2_producer_specs);
   ASSERT_TRUE(shader_sources);
@@ -455,13 +413,10 @@ TEST_F(TensorRtOcrAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnosticsForL
   const auto &calibration = v2::model_calibrations.front();
   const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
   const auto make_estimator = [&]() {
-    auto estimator = std::make_unique<estimator_t>(
+    return std::make_unique<estimator_t>(
       device, context, assets.path, config::video_t::sbs_t {}, model,
-      estimator_t::normalized_depth_diagnostics_e::disabled,
-      estimator_t::subtitle_legacy_matte_e::on_demand
+      estimator_t::normalized_depth_diagnostics_e::disabled
     );
-    estimator->set_subtitle_conditioning_diagnostics_always(false);
-    return estimator;
   };
 
   constexpr models::depth_source_rect_t crop {300u, 100u, 950u, 620u};

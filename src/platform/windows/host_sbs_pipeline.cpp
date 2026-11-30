@@ -39,7 +39,7 @@ namespace platf::dxgi::host_sbs_pipeline {
   subtitle_programs_t prepare_subtitle_programs(
     models::video_depth_estimator &estimator,
     ID3D11Device *device,
-    const models::subtitle_direct_glyph_configuration_t &configuration
+    const models::text_protection_configuration_t &configuration
   ) {
     subtitle_programs_t result;
     result.configuration = configuration;
@@ -95,11 +95,10 @@ namespace platf::dxgi::host_sbs_pipeline {
 
   subtitle_inputs_t subtitle_inputs(const models::depth_observation_views_t &completed) noexcept {
     return {
-      .selected_matte = completed.subtitle_selected_matte.Get(),
-      .display_band = completed.subtitle_contour_source.Get(),
+      .text_matte = completed.text_matte.Get(),
+      .display_band = completed.text_band.Get(),
       .condition_params = completed.subtitle_condition_params.Get(),
-      .contour_identity = completed.subtitle_contour_identity.Get(),
-      .selected_receipt = completed.subtitle_selected_matte_receipt.Get(),
+      .text_identity = completed.text_identity.Get(),
     };
   }
 
@@ -178,7 +177,7 @@ namespace platf::dxgi::host_sbs_pipeline {
         nullptr,
         subtitles ? subtitles->display_band : nullptr,
         subtitles ? subtitles->condition_params : nullptr,
-        subtitles ? subtitles->contour_identity : nullptr,
+        subtitles ? subtitles->text_identity : nullptr,
       },
       .geometry_constants = geometry_buffer_.Get(),
       .subtitle_constants = subtitles ? subtitle_buffer_.Get() : nullptr,
@@ -189,8 +188,7 @@ namespace platf::dxgi::host_sbs_pipeline {
     ID3D11Device *device,
     ID3D11DeviceContext *context,
     host_sbs_v2_draw_command_t &command,
-    ID3D11ShaderResourceView *selected_matte,
-    ID3D11ShaderResourceView *receipt,
+    ID3D11ShaderResourceView *text_matte,
     models::host_sbs_subtitle_render_constants_t &constants,
     const bool materialize_inactive,
     subtitle_pin_t &pin,
@@ -199,19 +197,18 @@ namespace platf::dxgi::host_sbs_pipeline {
     namespace shared_warp = models::host_sbs_shared_ui_warp;
     pin = {};
     error.clear();
-    command.shader_resources[3u] = receipt ? selected_matte : nullptr;
+    command.shader_resources[3u] = text_matte;
     // One fresh pin field uses the current actual draw source. The immutable draw keeps the
-    // selected receipt/current RGB checks and performs no RGB reconstruction. Preparation and
+    // identity/current RGB checks and performs no RGB reconstruction. Preparation and
     // the draw derive the same literal request from the recorder command.
-    if (receipt && constants.enabled == 1u) {
+    if (text_matte && constants.enabled == 1u) {
       shared_warp::request_t request;
       std::copy(command.shader_resources.begin(), command.shader_resources.end(), request.draw_srvs.begin());
-      request.draw_srvs[7u] = receipt;
       request.geometry_constants = command.geometry_constants;
       request.subtitle_constants = command.subtitle_constants;
       request.sampler = command.sampler;
       request.materialize_inactive = materialize_inactive;
-      const auto program = programs_.direct_glyph_completed_program();
+      const auto program = programs_.program();
       if (warp_.prepare_subtitle(
             device, context, program, request,
             {constants.source_width, constants.source_height, constants.source_top},
@@ -224,7 +221,6 @@ namespace platf::dxgi::host_sbs_pipeline {
         command.shared_pin = host_sbs_v2_shared_pin_bindings_t {
           {pin.views.weights.Get(), pin.views.field.Get(), pin.views.rows.Get()},
           pin.views.geometry.Get(),
-          receipt,
         };
         return true;
       }

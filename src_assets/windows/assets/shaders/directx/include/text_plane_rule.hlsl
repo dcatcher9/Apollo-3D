@@ -2,8 +2,8 @@
 // How far in front of the screen a plane of text sits over a scene. This is the one place that
 // holds the rule, for both of its users:
 //
-// - Host 3D subtitles: host_sbs_subtitle_locator_cs.hlsl, which places the subtitle plane on
-//   the GPU from the covers of the text its detector finds.
+// - Host 3D subtitles: host_sbs_text_plane_cs.hlsl, which places the plane on the GPU from the
+//   scene under the pixels the text mask protects.
 // - The text of a Game 3D text game: host_sbs_shared_ui_warp.hlsl counts the scene under the
 //   text the game's helper reports, and src/platform/windows/text_game_plane.h places the
 //   plane from those counts in host code.

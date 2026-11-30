@@ -58,8 +58,6 @@ namespace platf::dxgi {
     // Semantic retention during a freshly verified modal loop permits no positioned glyph
     // authority. Keep it separate from the normal per-frame eligibility used by rendering.
     bool subtitle_context_suppression_eligible = false;
-    // Submitted with the same context generation, so it cannot change within one context.
-    models::subtitle_line_policy_e subtitle_line_policy = models::subtitle_line_policy_e::video_caption;
     std::uint64_t test_instance = 0u;
   };
 
@@ -165,7 +163,7 @@ namespace platf::dxgi {
     /** Attach the live window/browser generations and the browser rectangle to a captured region. */
     void attribute_window_generations(host_sbs_region_attribution_t &slot, const observation_t &authority) const;
 
-    /** Attach the subtitle context generation, eligibility and line policy. */
+    /** Attach the subtitle context generation and whether the slot may run or suppress text work. */
     void attribute_subtitles(host_sbs_region_attribution_t &slot, const D3D11_TEXTURE2D_DESC &source_desc) const;
 
     /** A same-size programmatic move whose captured content predates the live region. */

@@ -16,7 +16,7 @@ import sbs_interocular_metrics
 
 MIN_SUBTITLE_REGION_SAMPLES = 16
 MIN_SOURCE_GRADIENT_ENERGY = (1.0 / 255.0) ** 2
-SUBTITLE_LOCATOR_REFERENCE_HEIGHT = 434
+SUBTITLE_PLANE_REFERENCE_HEIGHT = 434
 SUBTITLE_VERTICAL_BAND_JOIN_RADIUS = 3
 # Frozen binocular glyph-band quality envelope. This is not a classifier threshold calibrated
 # from the synthetic fixture set.
@@ -238,7 +238,7 @@ def measure_subtitle_region(left, right, source, region, shape, binocular_geomet
     out["subtitle_disparity_variance_pct2"] = variance
 
     if overlay_mask is not None:
-        analysis_height = min(source_height, SUBTITLE_LOCATOR_REFERENCE_HEIGHT)
+        analysis_height = min(source_height, SUBTITLE_PLANE_REFERENCE_HEIGHT)
         bands = _projected_vertical_bands(scoring_region, analysis_height)
         out["subtitle_glyph_band_count"] = len(bands)
         tolerance_pct = float(sbs_interocular_metrics.perceived_disparity_pct(

@@ -98,14 +98,8 @@ namespace models {
 
   enum class depth_optional_work_mode_e : std::uint8_t {
     ordinary,
-    suppress_subtitle,  ///< Publish Base and freeze OCR8/SLR13 for native move/size.
+    suppress_subtitle,  ///< Publish Base and hold the text protection for native move/size.
     disable_subtitle,  ///< Publish Base without subtitle work outside an eligible video context.
-  };
-
-  /** Line admission rule the OCR line classifier applies; the wire value is the enumerator. */
-  enum class subtitle_line_policy_e : std::uint32_t {
-    video_caption = 0u,  ///< Centered on the reference; short pieces need several learned cues.
-    application_text = 1u,  ///< Owner-enabled foreground app: any horizontal position; one learned line admits short pieces.
   };
 
   [[nodiscard]] constexpr bool depth_optional_work_suppresses_subtitle(

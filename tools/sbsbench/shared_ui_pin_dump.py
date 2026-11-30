@@ -1,7 +1,9 @@
-"""Typed readback of the actual shared UI warp, separate from legacy map diagnostics.
+"""Typed readback of the actual shared UI warp, separate from the Base map diagnostic.
 
 This reader checks immutable GPU artifacts and geometric invariants. It never recreates
-the pin scan or substitutes a CPU renderer for the production shaders.
+the pin scan or substitutes a CPU renderer for the production shaders. It reads the current
+producer's draw only: one completed kind at its registered shader closure, schema-2
+attribution and evidence, and the band once per eye.
 """
 
 from __future__ import annotations
@@ -13,101 +15,53 @@ import struct
 from typing import Any
 
 try:
-    from .host_sbs_shader_manifest import DIRECT_GLYPH_PREPARE_GROUP, SHARED_UI_WARP_COMPLETED_GROUP
+    from .host_sbs_shader_manifest import SHARED_UI_WARP_COMPLETED_GROUP
 except ImportError:
-    from host_sbs_shader_manifest import DIRECT_GLYPH_PREPARE_GROUP, SHARED_UI_WARP_COMPLETED_GROUP
+    from host_sbs_shader_manifest import SHARED_UI_WARP_COMPLETED_GROUP
 
 
-KIND = "shared-ui-pin-v1"
 COMPLETED_KIND = "shared-ui-pin-completed-v2"
-LEGACY_COMBINED_CLOSURE = "326bf2defe8021e1930f46279fea27ceac12effad2ad9d2a17127d647bcdddef"
+BASE_KIND = "ordinary-base-v1"
 _ROUTE_CLOSURE_GROUPS = {COMPLETED_KIND: SHARED_UI_WARP_COMPLETED_GROUP}
-# Recorded by the last producer with one displacement band shared by both eyes (23a4d95e).
-SINGLE_BAND_SPLIT_CLOSURES = {
-    COMPLETED_KIND: "50db509da2b32216404aba41fc70095ca7b82e36bc86b0417a98cd32948a1d4f",
-}
-SINGLE_BAND_RAW_PREPARE = "b254eba72ffaca96d899fb48ec44596d217cb8312334bea7544080cf07a4c3ad"
-SINGLE_BAND_DIRECT_PREPARE = "219a6a305c05ca3ac1744286a4e87b83b61128c10e05c61ec517337f279ec940"
-# The first per-eye producer, before the text-game shader changed the shared source (5efb1954).
-FIRST_PER_EYE_CLOSURES = {
-    COMPLETED_KIND: "87edbb3b36c27c32e6d8d684c72984a8c5e5764335f38f72911687965119a458",
-}
-FIRST_PER_EYE_PREPARES = (
-    "c216566913f8ddbde702699d2387502c43aea9a7187fce2dc7f234985c2eeb98",
-    "b7c40c53fc3d589edac22d86fb9c124eb1215947d149850b885ece78003004b4",
-)
 EVIDENCE = "actual_draw_evidence.json"
-SELECTED_RECEIPT = "actual_selected_receipt.u32"
 ARTIFACTS = (
     "actual_shared_pin_weights.f32", "actual_shared_pin_field.f32",
     "actual_shared_pin_rows.u32", "actual_shared_pin_geometry.u32",
     "actual_shared_pin_map.rgba32f", "actual_shared_pin_boundary.rgba32f",
 )
-LEGACY_ROLE = "independent analytic diagnostic; does not describe rendered shared warp"
 SHARED_ROLE = "independent Base diagnostic; does not describe rendered shared warp"
 BASE_ROLE = "authenticated Base inverse diagnostic"
+# The band as the left eye is drawn, then as the right eye is drawn.
+EYE_COPIES = 2
 
 
-def _expected_closure(kind: str = KIND) -> str:
-    if kind == KIND:
-        return LEGACY_COMBINED_CLOSURE
+def _expected_closure(kind: str = COMPLETED_KIND) -> str:
     return _ROUTE_CLOSURE_GROUPS[kind].source_closure_sha256
 
 
-def _matches_split_draw(draw: dict, closures: dict) -> bool:
-    kind = draw.get("kind")
-    return (kind == COMPLETED_KIND and
-            draw.get("source_closure_sha256") == closures[kind])
-
-
-def is_single_band_split_draw(draw: dict) -> bool:
-    return _matches_split_draw(draw, SINGLE_BAND_SPLIT_CLOSURES)
-
-
-def _archived_prepares(draw: dict) -> tuple[str, str] | None:
-    if is_single_band_split_draw(draw):
-        return SINGLE_BAND_RAW_PREPARE, SINGLE_BAND_DIRECT_PREPARE
-    if _matches_split_draw(draw, FIRST_PER_EYE_CLOSURES):
-        return FIRST_PER_EYE_PREPARES
-    return None
-
-
 def validate_attribution(manifest: dict[str, Any]) -> dict[str, Any]:
-    """Read schema-2 Base/shared attribution and retain historical unversioned attribution."""
-    if "schema" in manifest and type(manifest["schema"]) is not int:
-        raise ValueError("dump serialization schema must be an integer")
-    current_dump = manifest.get("schema", 0) >= 51
+    """Read the schema-2 Base/shared attribution of the actual draw."""
     value = manifest.get("renderer", {}).get("actual_draw_renderer")
     if value is None:
-        if current_dump:
-            raise ValueError("current dump requires versioned actual draw renderer attribution")
-        return {"kind": "legacy-analytic-v1", "shared_pin_selected": False}
+        raise ValueError("current dump requires versioned actual draw renderer attribution")
     if not isinstance(value, dict):
         raise ValueError("actual draw renderer attribution is malformed")
-    current = "schema" in value
-    expected_fields = {"kind", "source_closure_sha256", "evidence_artifact"}
-    expected_fields |= {"schema", "mapping_role"} if current else {"legacy_mapping_role"}
+    expected_fields = {"schema", "kind", "source_closure_sha256", "mapping_role", "evidence_artifact"}
     if (set(value) != expected_fields or
-            (current and (type(value["schema"]) is not int or value["schema"] != 2)) or
-            (current_dump and not current)):
+            type(value["schema"]) is not int or value["schema"] != 2):
         raise ValueError("actual draw renderer attribution has an unknown schema")
     kind = value["kind"]
-    shared_kinds = (KIND, COMPLETED_KIND) if current else (KIND,)
-    shared = kind in shared_kinds
-    role = SHARED_ROLE if shared else BASE_ROLE
-    if not current:
-        role = LEGACY_ROLE if shared else "selected analytic renderer diagnostic"
-    if ((not shared and kind != ("ordinary-base-v1" if current else "legacy-analytic-v1")) or
-            (_archived_prepares(value) is None and
-             value["source_closure_sha256"] != (_expected_closure(kind) if shared else "")) or
-            value["mapping_role" if current else "legacy_mapping_role"] != role or
+    shared = kind == COMPLETED_KIND
+    if ((not shared and kind != BASE_KIND) or
+            value["source_closure_sha256"] != (_expected_closure(kind) if shared else "") or
+            value["mapping_role"] != (SHARED_ROLE if shared else BASE_ROLE) or
             value["evidence_artifact"] != EVIDENCE):
         raise ValueError("actual draw renderer has an unknown source or map attribution")
     if shared and manifest["renderer"].get("mapping_artifacts_match_selected_renderer") is not False:
         raise ValueError("ordinary/legacy analytic map cannot claim shared-warp render authority")
     return {"kind": kind, "shared_pin_selected": shared,
             "source_closure_sha256": value["source_closure_sha256"],
-            "evidence_schema": 2 if current else 1}
+            "evidence_schema": 2}
 
 
 def _read(root: Path, manifest: dict[str, Any], name: str) -> bytes:
@@ -138,34 +92,6 @@ def _same_source_word(value: Any, expected: Any) -> bool:
     return type(value) is int and type(expected) is int and 0 < value < (1 << 64) and value == expected
 
 
-def _hybrid_receipt_kind(root: Path, manifest: dict, evidence: dict, authorized: bool,
-                         direct_glyph: bool) -> str | None:
-    descriptor = manifest["artifacts"].get(SELECTED_RECEIPT)
-    if (evidence.get("binding_roles", {}).get("t7") != SELECTED_RECEIPT or not isinstance(descriptor, dict) or
-            evidence["artifacts"].get(SELECTED_RECEIPT) != descriptor):
-        raise ValueError("hybrid selected receipt lacks its exact t7 artifact binding")
-    if descriptor.get("available") is not True:
-        return None
-    payload = _read(root, manifest, SELECTED_RECEIPT)
-    if len(payload) != 64 * 4:
-        raise ValueError("hybrid selected receipt has the wrong byte length")
-    words = struct.unpack("<64I", payload)
-    if (list(words[:4]) != evidence.get("selected_receipt_header") or
-            list(words[60:]) != evidence.get("selected_receipt_token_algorithm")):
-        raise ValueError("hybrid selected receipt disagrees with the draw evidence")
-    if not authorized:
-        return None
-    tag, schema, kind, invalid = words[:4]
-    token_low, token_high, algorithm, reserved = words[60:]
-    roles = {(4, 3): "hybrid", (1, 1): "legacy-fallback"}
-    if direct_glyph:
-        roles[4, 4] = "direct-glyph"
-    if ((tag, schema, invalid, reserved) != (0x31534D53, 1, 0, 0) or
-            not (token_low or token_high) or (kind, algorithm) not in roles):
-        raise ValueError("authorized hybrid draw has an unexpected selected receipt")
-    return roles[kind, algorithm]
-
-
 def _verify(root: Any, manifest: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     """Return the summary and its already authenticated map snapshot, when available."""
     attribution = validate_attribution(manifest)
@@ -184,19 +110,16 @@ def _verify(root: Any, manifest: dict[str, Any]) -> tuple[dict[str, Any], Any]:
         raise ValueError("actual draw evidence is invalid JSON") from error
     if not isinstance(evidence, dict):
         raise ValueError("actual draw evidence must be a JSON object")
-    if ((attribution["evidence_schema"] == 2 and
-            (type(evidence.get("schema")) is not int or evidence["schema"] != 2)) or
-            (attribution["evidence_schema"] == 1 and "schema" in evidence)):
+    if type(evidence.get("schema")) is not int or evidence["schema"] != 2:
         raise ValueError("actual draw evidence schema disagrees with renderer attribution")
-    if attribution["evidence_schema"] == 2:
-        roles = evidence.get("binding_roles", {})
-        if not isinstance(roles, dict) or "t8" in roles:
-            raise ValueError("current actual draw evidence retains the retired legacy t8 mask")
+    roles = evidence.get("binding_roles", {})
+    if not isinstance(roles, dict) or "t8" in roles:
+        raise ValueError("current actual draw evidence retains the retired legacy t8 mask")
     if evidence.get("captured") is False:
         return {**attribution, "actual_map_verified": False,
                 "unavailable_reason": "actual draw binding observation was unavailable"}, None
     kind = attribution["kind"]
-    if kind in _ROUTE_CLOSURE_GROUPS and evidence.get("program") != kind:
+    if evidence.get("program") != kind:
         raise ValueError("actual draw evidence does not identify its attributed shared pin route")
     shared = evidence.get("shared_pin")
     if (not isinstance(shared, dict) or shared.get("selected") is not True or
@@ -211,21 +134,14 @@ def _verify(root: Any, manifest: dict[str, Any]) -> tuple[dict[str, Any], Any]:
                 "packed-output row-major float32-le RGBA: sourceU,sourceV,pinnedRow,contentValid") or
             shared.get("boundary_layout") != "packed-output row-major float32-le RGBA: finiteSourceBoundary,0,0,1"):
         raise ValueError("shared pin evidence does not identify its exact draw and source")
-    model_prepare = shared.get("model_prepare_source_closure_sha256")
-    if model_prepare is not None:
-        # Archived generations recorded a RawMatte prepare beside their Direct Glyph prepare.
-        # The current producer has only the Direct Glyph prepare.
-        archived = _archived_prepares(attribution)
-        direct_prepare = archived[1] if archived else DIRECT_GLYPH_PREPARE_GROUP.source_closure_sha256
-        if kind != COMPLETED_KIND or model_prepare not in (archived or (direct_prepare,)):
-            raise ValueError("shared pin model prepare has an unknown source or route")
-        direct_glyph = model_prepare == direct_prepare
-        attribution["model_prepare_source_closure_sha256"] = model_prepare
+    if shared.get("model_prepare_source_closure_sha256") is not None:
+        # The draw has one prepare stage, in its own closure, and the identity authorizes it.
+        # Evidence that names a prepare stage of its own is not this producer's.
+        raise ValueError("shared pin model prepare has an unknown source or route")
     evidence_artifacts = evidence.get("artifacts")
     if not isinstance(evidence_artifacts, dict):
         raise ValueError("actual draw evidence artifacts must be an object")
-    if attribution["evidence_schema"] == 2 and (
-            "actual_original_legacy_M.u32" in evidence_artifacts or
+    if ("actual_original_legacy_M.u32" in evidence_artifacts or
             "actual_original_legacy_M.u32" in manifest["artifacts"]):
         raise ValueError("current actual draw evidence retains the retired legacy t8 mask")
     payloads = {}
@@ -255,9 +171,9 @@ def _verify(root: Any, manifest: dict[str, Any]) -> tuple[dict[str, Any], Any]:
             not isinstance(source_shape, list) or any(type(word) is not int for word in source_shape) or
             source_shape != [width, height, top, band]):
         raise ValueError("shared pin b6/source shape disagrees")
-    # The field and weight planes hold the band once (dumps before the eye-specific limiter) or
-    # once per eye: the left eye's rows, then the right eye's.
-    eye_copies = 1 if kind == KIND or is_single_band_split_draw(attribution) else 2
+    # The field and weight planes hold the band once per eye: the left eye's rows, then the
+    # right eye's.
+    eye_copies = EYE_COPIES
     shapes = ((width, band * eye_copies, 41, 4), (width, band * eye_copies, 41, 4),
               (1, band + 1, 42, 4), None,
               (packed["width"], packed["height"], 2, 16),
@@ -295,16 +211,13 @@ def _verify(root: Any, manifest: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     if (not np.array_equal(boundary[..., 0].astype(bool), expected_boundary) or
             np.any(mapping[..., 1][valid] < 0) or np.any(mapping[..., 1][valid] > 1)):
         raise ValueError("shared pin map and finite-source boundary disagree")
-    if model_prepare is not None:
-        attribution["verified_selected_matte_kind"] = _hybrid_receipt_kind(
-            root, manifest, evidence, bool(rows[-1]), direct_glyph)
     return {**attribution, "actual_map_verified": True,
             "map_artifact": ARTIFACTS[4], "boundary_artifact": ARTIFACTS[5],
             "width": packed["width"], "height": packed["height"],
             "authorized_native_pixels": int(np.count_nonzero(weights[0])),
             "eye_copies": eye_copies,
             "pinned_native_rows": int(np.count_nonzero(rows[:-1])),
-            "selected_receipt_authorized": bool(rows[-1]),
+            "pin_authorized": bool(rows[-1]),
             "legacy_map_has_render_authority": False,
             "pin_scan_replayed_on_cpu": False}, mapping
 

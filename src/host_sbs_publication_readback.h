@@ -73,7 +73,7 @@ namespace models::host_sbs_publication_readback {
   inline constexpr std::array<std::pair<std::size_t, std::size_t>, 8> publication_copy_ranges {{
     {publication_receipt::transaction_begin, publication_receipt::transaction_word_count},
     {publication_receipt::history_owner_begin, publication_receipt::history_owner_word_count},
-    {publication_receipt::subtitle_locator_begin, publication_receipt::subtitle_locator_word_count},
+    {publication_receipt::subtitle_plane_begin, publication_receipt::subtitle_plane_word_count},
     {publication_receipt::subtitle_condition_begin, publication_receipt::subtitle_condition_word_count},
     {publication_receipt::parallax_state_begin, publication_receipt::parallax_state_word_count},
     {publication_receipt::depth_frame_state_begin, publication_receipt::depth_frame_state_word_count},

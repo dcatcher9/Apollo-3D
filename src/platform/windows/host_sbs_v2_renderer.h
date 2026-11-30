@@ -19,8 +19,6 @@ namespace platf::dxgi {
     std::array<ID3D11ShaderResourceView *, 3u> planes {};
     /** Exact SharedPinGeometry constant buffer at b6. */
     ID3D11Buffer *geometry_constants = nullptr;
-    /** Current selected-matte receipt at t7; null for the text-game route. */
-    ID3D11ShaderResourceView *selected_receipt = nullptr;
   };
 
   /**

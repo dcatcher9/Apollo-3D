@@ -27,7 +27,7 @@ except ImportError:  # Direct script/module loading from tools/sbsbench.
     import shared_ui_pin_dump  # type: ignore
 
 
-DUMP_MANIFEST_SCHEMA = 52
+DUMP_MANIFEST_SCHEMA = 53
 GPU_TRACE_RING_SCHEMA = 5
 GPU_TRACE_CONTRACT_SCHEMA = 6
 GPU_TRACE_DECODED_SCHEMA = 8
@@ -58,12 +58,13 @@ GPU_TRACE_REQUEST_MAGIC = 0x54535152
 GPU_TRACE_RECEIPT_MAGIC = 0x47524243
 GPU_TRACE_OPTIONAL_RECEIPT_MAGIC = 0x52434F4F
 GPU_TRACE_WORK_NONE = 0
-GPU_TRACE_WORK_OPTIONAL_OCR = 1 << 0
+GPU_TRACE_WORK_OPTIONAL_TEXT_MASK = 1 << 0
 GPU_TRACE_WORK_SUBTITLE_OBSERVATION = 1 << 1
 GPU_TRACE_KNOWN_FLAGS = 0x3F
 GPU_TRACE_FLAG_INPUT_DOMAIN_RESET = 1 << 0
 GPU_TRACE_FLAG_DUMP_FORCED_AT_ENQUEUE = 1 << 1
-GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED = 1 << 2
+# The trace format keeps this name. It says the mask network's child of the root was consumed.
+GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED = 1 << 2
 GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED = 1 << 3
 GPU_TRACE_FLAG_CONDITION_EXECUTED = 1 << 4
 GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED = 1 << 5
@@ -83,29 +84,25 @@ GPU_TRACE_RECORD_OFFSETS = {
     "subtitle_disposition": 15, "flags": 16, "host_subtitle_outcome": 17,
     "source_width": 18, "source_height": 19,
     "field_width": 20, "field_height": 21, "transaction_words": 22,
-    "reserved0": 23, "transaction_begin": 24, "subtitle_locator_begin": 88,
+    "reserved0": 23, "transaction_begin": 24, "subtitle_plane_begin": 88,
     "subtitle_condition_begin": 128,
     "observation_timestamp_low": 134, "observation_timestamp_high": 135,
     "reserved_begin": 136, "end": 136,
 }
-SUBTITLE_OCR_RECORD_SCHEMA = coordinate_contract.SUBTITLE_OCR.record_schema
-SUBTITLE_OCR_RECORD_TAG = coordinate_contract.SUBTITLE_OCR.record_tag
-SUBTITLE_OCR_RECORD_WORD_COUNT = coordinate_contract.SUBTITLE_OCR.record_word_count
-SUBTITLE_OCR_HEADER_WORD_COUNT = coordinate_contract.SUBTITLE_OCR.record_header_word_count
-SUBTITLE_OCR_RAW_BOX_CAPACITY = coordinate_contract.SUBTITLE_OCR.raw_box_capacity
-SUBTITLE_OCR_FINAL_BOX_CAPACITY = coordinate_contract.SUBTITLE_OCR.final_box_capacity
-SUBTITLE_OCR_BOX_WORD_COUNT = coordinate_contract.SUBTITLE_OCR.box_word_count
-SUBTITLE_OCR_BOX_FLAG_RIBBON = coordinate_contract.SUBTITLE_OCR.box_flag_ribbon
-SUBTITLE_OCR_BOX_KNOWN_FLAGS = coordinate_contract.SUBTITLE_OCR.box_known_flags
-SUBTITLE_OCR_RAW_BOX_WORD_OFFSET = coordinate_contract.SUBTITLE_OCR.raw_box_offset
-SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET = coordinate_contract.SUBTITLE_OCR.final_box_offset
-SUBTITLE_OCR_OUTPUT_WIDTH = coordinate_contract.SUBTITLE_OCR.output_shape[3]
-SUBTITLE_PLANE_STATE_SCHEMA = coordinate_contract.SUBTITLE_OCR.plane_schema
-SUBTITLE_PLANE_STATE_TAG = coordinate_contract.SUBTITLE_OCR.plane_tag
-SUBTITLE_PLANE_STATE_WORD_COUNT = coordinate_contract.SUBTITLE_OCR.plane_word_count
-SUBTITLE_PLANE_COVER_CAPACITY = coordinate_contract.SUBTITLE_OCR.plane_cover_capacity
-SUBTITLE_PLANE_CURRENT_VALID_FLAG = coordinate_contract.SUBTITLE_OCR.plane_current_valid_flag
-SUBTITLE_PLANE_ADAPTIVE_OFFSET = coordinate_contract.SUBTITLE_OCR.plane_adaptive_offset
+SUBTITLE_PLANE_STATE_SCHEMA = coordinate_contract.TEXT_MASK.plane_schema
+SUBTITLE_PLANE_STATE_TAG = coordinate_contract.TEXT_MASK.plane_tag
+SUBTITLE_PLANE_STATE_WORD_COUNT = coordinate_contract.TEXT_MASK.plane_word_count
+SUBTITLE_PLANE_CURRENT_VALID_FLAG = coordinate_contract.TEXT_MASK.plane_current_valid_flag
+SUBTITLE_PLANE_ADAPTIVE_OFFSET = coordinate_contract.TEXT_MASK.plane_adaptive_offset
+SUBTITLE_CONDITION_WORD_COUNT = coordinate_contract.TEXT_MASK.condition_param_word_count
+# The identity of the observation a text mask is of.
+_SUBTITLE_IDENTITY_LAYOUT = coordinate_contract.EXPECTED_TEXT_MASK["identity_policy"]
+SUBTITLE_IDENTITY_SCHEMA = _SUBTITLE_IDENTITY_LAYOUT["schema"]
+SUBTITLE_IDENTITY_TAG = _SUBTITLE_IDENTITY_LAYOUT["tag"]
+SUBTITLE_IDENTITY_WORD_COUNT = _SUBTITLE_IDENTITY_LAYOUT["word_count"]
+SUBTITLE_IDENTITY_RECIPE = _SUBTITLE_IDENTITY_LAYOUT["recipe"]
+_SUBTITLE_IDENTITY_MASK_COPY_WORD = _SUBTITLE_IDENTITY_LAYOUT["matte_valid_word"]
+_SUBTITLE_BAND_MAX_EXTENT = _SUBTITLE_IDENTITY_LAYOUT["band_max_extent"]
 DEPTH_INPUT_REGION_SCHEMA = 4
 WINDOW_REGION_SCHEMA = 1
 WINDOW_REGION_AUTHORITY_KINDS = frozenset({"chromium-video", "foreground-client"})
@@ -115,12 +112,6 @@ LIVE_RENDERER_SOURCE_CLOSURE_SHA256 = (
     shader_manifest.PARALLAX_V2_LIVE_RENDERER_GROUP.source_closure_sha256)
 DIAGNOSTIC_SOURCE_CLOSURE_SHA256 = (
     shader_manifest.PARALLAX_V2_LIVE_DIAGNOSTIC_GROUP.source_closure_sha256)
-# Capture identities from 23a4d95e, immediately before the per-eye limiter and bt7.
-_SINGLE_BAND_RENDERER_SOURCES = (
-    "b094a4b4e2bd25c9ecf3ea6ec704404c6241510034206db6ee4bb5aeee8d35a7",
-    "9355e83a84ef9c2b94300c20bfc72160aa3820f575585fc639003b3e76a36fe8",
-)
-_SINGLE_BAND_FUSED_ONNX = "26684c5da8fdd4bdc5f1c9cf919cec8d1e2d027fbe95705a454f85d31eee2c23"
 _CONTRACT = coordinate_contract.load_contract()
 _CONTRACT_TAG = generator.contract_tag(_CONTRACT)
 _STATE_FIELDS = tuple(_CONTRACT["shadow_state"]["fields"])
@@ -147,139 +138,63 @@ _MAXIMUM_SOURCE_LONG_SIDE = 5120
 _MAXIMUM_SOURCE_PIXELS = 5120 * 2160
 
 _SUBTITLE_MODE_NONE = "none"
-_SUBTITLE_MODE_CONTOURS = "subtitle-contours-v1"
-_SUBTITLE_OCR_CONTRACT_SCHEMA = coordinate_contract.SUBTITLE_OCR.schema
-_SUBTITLE_OCR_MODEL_NAME = coordinate_contract.SUBTITLE_OCR.logical_model
-_SUBTITLE_OCR_ASSET_PATH = coordinate_contract.SUBTITLE_OCR.asset_path
-_SUBTITLE_OCR_ARTIFACT_ONNX_SHA256 = (
-    coordinate_contract.SUBTITLE_OCR.artifact_onnx_sha256)
-_SUBTITLE_OCR_SOURCE_URL = coordinate_contract.SUBTITLE_OCR.source_url
-_SUBTITLE_OCR_SOURCE_ONNX_SHA256 = coordinate_contract.SUBTITLE_OCR.source_onnx_sha256
-_SUBTITLE_OCR_CONVERSION_TOOL = coordinate_contract.SUBTITLE_OCR.conversion_tool
-_SUBTITLE_OCR_CONVERSION_VERSION = coordinate_contract.SUBTITLE_OCR.conversion_version
-_SUBTITLE_OCR_CONVERSION_RECIPE = coordinate_contract.SUBTITLE_OCR.conversion_recipe
-_SUBTITLE_OCR_CONVERSION_CALIBRATION_PROFILE = (
-    coordinate_contract.SUBTITLE_OCR.conversion_calibration_profile)
-_SUBTITLE_OCR_ENGINE_RECIPE = coordinate_contract.SUBTITLE_OCR.engine_recipe
-_SUBTITLE_OCR_SHADER_SPECS = (
-    ("host_sbs_ocr_preprocess_cs.hlsl", "main", "cs_5_0"),
-    ("host_sbs_ocr_boxes_cs.hlsl", "cells_main", "cs_5_0"),
-    ("host_sbs_ocr_boxes_cs.hlsl", "resolve_main", "cs_5_0"),
-)
+_SUBTITLE_MODE_TEXT_MASK = "text-mask-v1"
+_SUBTITLE_PROTECTION = (
+    "every band pixel the text matte marks is held at the plane; "
+    "there are no lines and no rectangles")
+_TEXT_MASK_CONTRACT_SCHEMA = coordinate_contract.TEXT_MASK.schema
+_TEXT_MASK_MODEL_NAME = coordinate_contract.TEXT_MASK.logical_model
+_TEXT_MASK_ASSET_PATH = coordinate_contract.TEXT_MASK.asset_path
+_TEXT_MASK_ARTIFACT_ONNX_SHA256 = (
+    coordinate_contract.TEXT_MASK.artifact_onnx_sha256)
+_TEXT_MASK_SOURCE_URL = coordinate_contract.TEXT_MASK.source_url
+_TEXT_MASK_SOURCE_ONNX_SHA256 = coordinate_contract.TEXT_MASK.source_onnx_sha256
+_TEXT_MASK_CONVERSION_TOOL = coordinate_contract.TEXT_MASK.conversion_tool
+_TEXT_MASK_CONVERSION_VERSION = coordinate_contract.TEXT_MASK.conversion_version
+_TEXT_MASK_CONVERSION_RECIPE = coordinate_contract.TEXT_MASK.conversion_recipe
+_TEXT_MASK_CONVERSION_CALIBRATION_PROFILE = (
+    coordinate_contract.TEXT_MASK.conversion_calibration_profile)
+_TEXT_MASK_ENGINE_RECIPE = coordinate_contract.TEXT_MASK.engine_recipe
+# The producer's subtitle passes, in the producer closure's order: the pass that makes the
+# mask network's input and the band, the pass that makes the matte, and the plane's three.
+_SUBTITLE_MASK_SHADER_SPECS = tuple(
+    spec for spec in coordinate_contract.SHADER_SOURCE_SPECS
+    if spec[0] in {"host_sbs_text_mask_preprocess_cs.hlsl", "host_sbs_text_mask_cs.hlsl"})
 _SUBTITLE_PLANE_SHADER_SPECS = tuple(
     spec for spec in coordinate_contract.SHADER_SOURCE_SPECS
-    if spec[0] in {
-        "host_sbs_subtitle_locator_cs.hlsl", "host_sbs_subtitle_contour_cs.hlsl",
-        "host_sbs_subtitle_contour_distance_cs.hlsl",
-    } or (spec[0] in {
-        "depth_coordinate_v2_vertical_limit_cs.hlsl", "depth_coordinate_v2_limit_cs.hlsl"
-    } and spec[1] == "subtitle_main")
-)
-_SUBTITLE_CONTOUR_ARTIFACT_FILES = {
-    "contour_support": "contour_support.u32",
-    "contour_field_pin": "contour_field_pin.u32",
-    "contour_distance": "contour_distance.f32",
-    "contour_identity": "contour_identity.u32",
-    "contour_history": "contour_history.rgba32f",
-    "contour_source": "contour_source.rgba16f",
-    "ocr_probability": "ocr_probability.f32",
-    "gaussian_weight": "gaussian_weight.f32",
-    "gaussian_blend": "gaussian_blend.f32",
-    "gaussian_vertical_conditioned": "gaussian_vertical_conditioned.f32",
-    "gaussian_control": "gaussian_control.u32",
+    if spec[0] == "host_sbs_text_plane_cs.hlsl")
+# The text protection's artifacts by role. The matte itself is recorded with the actual draw.
+_SUBTITLE_ARTIFACT_FILES = {
+    "plane_state": "subtitle_plane_state.u32",
+    "condition": "subtitle_condition_params.u32",
+    "identity": "text_identity.u32",
+    "band": "text_band.rgba16f",
+    "scene_field": "shadow_final_parallax.f32",
 }
-_SUBTITLE_CONTOUR_ARTIFACT_STAGES = {
-    "contour_support": "native current subtitle contour support",
-    "contour_field_pin": "projected subtitle contour field pins",
-    "contour_distance": "native support rectangle completion budget in parallax pixels",
-    "contour_identity": "SCT5 subtitle temporal-mask identity",
-    "contour_history": "native subtitle contour history",
-    "contour_source": "joined subtitle source display crop",
-    "ocr_probability": "joined OCR detector probability",
-    "gaussian_weight": "bounded native support completion presentation weight",
-    "gaussian_blend": "direct bounded UI-Base completion proposal",
-    "gaussian_vertical_conditioned": "bit-exact subtitle proposal copy; compatibility vertical name",
-    "gaussian_control": "actual completion smoothing-enabled control",
+_SUBTITLE_ARTIFACT_STAGES = {
+    "plane_state": "text plane state",
+    "condition": "text plane condition",
+    "identity": "text mask identity",
+    "band": "text band",
 }
+_SUBTITLE_ARTIFACT_DIMENSIONS = {
+    "condition": "subtitle_condition_params",
+    "identity": "text_identity",
+    "band": "text_band",
+}
+_SUBTITLE_SIDECAR_STAGES = {
+    "subtitle_condition_params.json": "text plane condition metadata",
+    "render_source.bin": "exact rendered native color source",
+}
+_SUBTITLE_MATTE_ARTIFACT = "actual_draw_M.u32"
 
 
-_SUBTITLE_RENDER_ARTIFACT_FILES = {
-    "subtitle_glyph_matte": "subtitle_glyph_matte.u32",
-    "subtitle_condition_params": "subtitle_condition_params.u32",
-}
-_SUBTITLE_RENDER_ARTIFACT_STAGES = {
-    "subtitle_glyph_matte": "native completed subtitle glyph matte",
-    "subtitle_condition_params": "joined subtitle analytic plane condition params",
-}
-
-
-def _subtitle_render_metadata() -> Dict[str, Dict[str, Any]]:
+def _subtitle_condition_metadata() -> Dict[str, Any]:
     return {
-        "subtitle_glyph_matte.json": {
-            "schema": coordinate_contract.EXPECTED_SUBTITLE_OCR["glyph_matte_policy"]["schema"],
-            "artifact": "subtitle_glyph_matte.u32",
-            "recipe": dict(coordinate_contract.EXPECTED_SUBTITLE_OCR["glyph_matte_policy"]),
-            "identity_artifact": "contour_identity.u32", "source_artifact": "contour_source.rgba16f",
-            "source_support_artifact": "contour_support.u32",
-        },
-        "subtitle_condition_params.json": {
-            "schema": coordinate_contract.SUBTITLE_OCR.condition_param_schema,
-            "artifact": "subtitle_condition_params.u32",
-            "word_count": coordinate_contract.SUBTITLE_OCR.condition_param_word_count,
-            "identity_artifact": "contour_identity.u32",
-        },
-    }
-
-
-def subtitle_dense_glyph_matte(support: Any, source: Any) -> Any:
-    """Replay only the versioned same-observation native matte transform, never a stereo warp."""
-    import numpy as np
-    policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["glyph_matte_policy"]
-    pixels = np.asarray(source, dtype=np.float32)
-    seeds = np.asarray(support)
-    if seeds.ndim != 2 or pixels.shape != (*seeds.shape, 4) or not seeds.size:
-        raise ValueError("native glyph matte replay requires exact support/source shapes")
-    if np.any((seeds != 0) & (seeds != 1)):
-        raise ValueError("native glyph matte seeds must be literal zero or one")
-    valid = (np.isfinite(pixels).all(axis=2) & (pixels[..., 3] == np.float32(1)) &
-             (pixels[..., :3] >= 0).all(axis=2) & (pixels[..., :3] <= 1).all(axis=2))
-    valid &= ((pixels[..., :3] >= 0) & (pixels[..., :3] <= 1)).all(axis=2)
-    if np.any((seeds != 0) & ~valid):
-        raise ValueError("native glyph matte seed has no valid joined display pixel")
-    bright = np.max(pixels[..., :3], axis=2) >= np.float32(policy["brightness_split"])
-    body = seeds.astype(bool).copy()
-    height, width = seeds.shape
-    def slices(dx: int, dy: int) -> tuple[Any, Any]:
-        dst = (slice(max(0, dy), min(height, height + dy)), slice(max(0, dx), min(width, width + dx)))
-        src = (slice(max(0, -dy), min(height, height - dy)), slice(max(0, -dx), min(width, width - dx)))
-        return dst, src
-    for _ in range(policy["steps"]):
-        grown = body.copy()
-        for dy in range(-1, 2):
-            for dx in range(-1, 2):
-                if dx == 0 and dy == 0: continue
-                dst, src = slices(dx, dy)
-                coherent = np.max(np.abs(pixels[dst][..., :3] - pixels[src][..., :3]), axis=2) <= np.float32(policy["rgb_distance"])
-                grown[dst] |= body[src] & valid[src] & valid[dst] & (bright[src] == bright[dst]) & coherent
-        body = grown
-    matte = body.copy()
-    radius = policy["collar_radius_source_pixels"]
-    for dy in range(-radius, radius + 1):
-        for dx in range(-radius, radius + 1):
-            if dx * dx + dy * dy <= policy["collar_radius_squared"]:
-                dst, src = slices(dx, dy)
-                matte[dst] |= body[src]
-    # The finite joined display snapshot must independently authorize each output texel.
-    return (matte & valid).astype(np.uint32)
-
-
-def _subtitle_render_artifact_layouts(source_width: int, source_height: int,
-                                      field_width: int, field_height: int) -> Dict[str, tuple[Dict[str, Any], int]]:
-    contour = _subtitle_contour_artifact_layouts(source_width, source_height, field_width, field_height)
-    return {
-        "subtitle_glyph_matte": contour["contour_support"],
-        "subtitle_condition_params": ({"word_count": coordinate_contract.SUBTITLE_OCR.condition_param_word_count,
-            "format": "uint32-le structured buffer"}, coordinate_contract.SUBTITLE_OCR.condition_param_word_count * 4),
+        "schema": coordinate_contract.TEXT_MASK.condition_param_schema,
+        "artifact": "subtitle_condition_params.u32",
+        "word_count": SUBTITLE_CONDITION_WORD_COUNT,
+        "identity_artifact": "text_identity.u32",
     }
 
 
@@ -454,350 +369,43 @@ def _subtitle_tensor_content(
     return content
 
 
-def _subtitle_project_row_ceil(
-        source_width: int, source_height: int,
-        tensor_content: tuple[int, int, int, int], detector_y: int) -> int | None:
-    """Project a detector edge into the real tensor content using production integers."""
-
-    if (source_width <= 0 or source_height <= 0 or detector_y < 0 or
-            detector_y > coordinate_contract.SUBTITLE_OCR.output_shape[2]):
-        return None
-    content_height = tensor_content[3] - tensor_content[1]
-    crop_height = min(
-        source_height,
-        (source_width * coordinate_contract.SUBTITLE_OCR.source_crop_aspect_height +
-         coordinate_contract.SUBTITLE_OCR.source_crop_aspect_width - 1) //
-        coordinate_contract.SUBTITLE_OCR.source_crop_aspect_width,
-    )
-    crop_top = source_height - crop_height
-    denominator = coordinate_contract.SUBTITLE_OCR.output_shape[2] * source_height
-    numerator = (
-        (crop_top * coordinate_contract.SUBTITLE_OCR.output_shape[2] +
-         detector_y * crop_height) * content_height
-    )
-    projected = numerator // denominator + int(numerator % denominator != 0)
-    return tensor_content[1] + min(projected, content_height)
-
-
-def _subtitle_dynamic_roi(
-        source_width: int, source_height: int,
-        tensor_content: tuple[int, int, int, int]) -> tuple[int, int] | None:
-    top = _subtitle_project_row_ceil(
-        source_width, source_height, tensor_content,
-        coordinate_contract.SUBTITLE_OCR.ocr_safe_row_top)
-    bottom = _subtitle_project_row_ceil(
-        source_width, source_height, tensor_content,
-        coordinate_contract.SUBTITLE_OCR.ocr_safe_row_bottom)
-    return None if top is None or bottom is None or top >= bottom else (top, bottom)
-
-
-def _subtitle_ribbon_min_bottom(
-        source_width: int, source_height: int,
-        tensor_content: tuple[int, int, int, int]) -> int | None:
-    return _subtitle_project_row_ceil(
-        source_width, source_height, tensor_content,
-        coordinate_contract.SUBTITLE_OCR.ocr_safe_row_bottom -
-        coordinate_contract.SUBTITLE_OCR.ribbon_bottom_tolerance_pixels)
-
-
-def _decode_subtitle_ocr_boxes(
-        words: tuple[int, ...], *, offset: int, count: int, capacity: int,
-        field_width: int, field_height: int, roi_top: int, roi_bottom: int,
-        tensor_content: tuple[int, int, int, int], ribbon_min_bottom: int,
-        final_boxes: bool, label: str) -> list[Dict[str, Any]]:
-    decoded: list[Dict[str, Any]] = []
-    for slot in range(capacity):
-        start = offset + slot * SUBTITLE_OCR_BOX_WORD_COUNT
-        values = words[start:start + SUBTITLE_OCR_BOX_WORD_COUNT]
-        if slot >= count:
-            if any(values):
-                raise ValueError(f"{label} unused box slots must be canonical zero")
-            continue
-        left, top, right, bottom, score_bits, box_flags, island_count, gap_count = values
-        score = _float32_bits(score_bits)
-        content_left, content_top, content_right, content_bottom = tensor_content
-        if (left >= right or top >= bottom or left < content_left or
-                top < content_top or right > content_right or
-                bottom > content_bottom or top < roi_top):
-            raise ValueError(
-                f"{label} boxes must be nonempty half-open rectangles inside the field")
-        minimum_score = coordinate_contract.SUBTITLE_OCR.detector_min_mean_score
-        if not math.isfinite(score) or not minimum_score <= score <= 1.0:
-            raise ValueError(
-                f"{label} box scores must be finite float32 values in "
-                f"[{minimum_score},1.0]")
-        if box_flags & ~SUBTITLE_OCR_BOX_KNOWN_FLAGS:
-            raise ValueError(f"{label} boxes have unknown kind flags")
-        if (island_count == 0 or island_count > SUBTITLE_OCR_OUTPUT_WIDTH or
-                gap_count >= island_count):
-            raise ValueError(f"{label} boxes have invalid topology counts")
-        ribbon = bool(box_flags & SUBTITLE_OCR_BOX_FLAG_RIBBON)
-        if ribbon:
-            if (island_count < coordinate_contract.SUBTITLE_OCR.ribbon_min_structural_gaps + 1 or
-                    gap_count < coordinate_contract.SUBTITLE_OCR.ribbon_min_structural_gaps):
-                raise ValueError(f"{label} ribbon topology is inconsistent")
-            if final_boxes:
-                if (left != content_left or right != content_right or
-                        bottom != content_bottom or
-                        top < roi_top):
-                    raise ValueError(f"{label} ribbon cover is not the canonical bottom strip")
-            elif (bottom < ribbon_min_bottom or bottom > roi_bottom or
-                  (right - left) * coordinate_contract.SUBTITLE_OCR.ribbon_min_width_denominator <
-                  (content_right - content_left) *
-                  coordinate_contract.SUBTITLE_OCR.ribbon_min_width_numerator):
-                raise ValueError(
-                    f"{label} ribbon core is outside its projected bottom tolerance or not wide")
-        elif bottom > roi_bottom:
-            raise ValueError(f"{label} ordinary boxes must remain inside the OCR ROI")
-        decoded.append({
-            "left": left,
-            "top": top,
-            "right": right,
-            "bottom": bottom,
-            "score": score,
-            "score_bits": score_bits,
-            "box_flags": box_flags,
-            "kind": "ribbon" if ribbon else "text",
-            "island_count": island_count,
-            "structural_gap_count": gap_count,
-        })
-    return decoded
-
-
-def _validate_subtitle_classifier_history(
-        words: tuple[int, ...], *, authoritative: bool,
-        identity: Dict[str, Any], content: tuple[int, int, int, int]) -> Dict[str, Any]:
-    """Authenticate layout memory separately from current cover authority.
-
-    This checks the serialized prior, not historical classification accuracy. The
-    producer's authenticated shader owns decisions over observations not in a dump.
-    """
-    policy = coordinate_contract.SUBTITLE_OCR.classifier_policy
-    tail = words[policy["history_offset"]:]
-    if len(tail) != policy["history_word_count"]:
-        raise ValueError("subtitle classifier history has an invalid size")
-    if not any(tail):
-        return {"initialized": False, "episodes": 0, "votes": [0] * policy["prior_bin_count"]}
-    if (not authoritative or tail[0] != policy["history_tag"] or
-            tail[1] != policy["history_schema"] or tail[2] != policy["history_known_flags"] or
-            tail[3] > policy["prior_cap"]):
-        raise ValueError("subtitle classifier history has invalid authority/schema/flags")
-    clock = _uint64_words(tail[4], tail[5])
-    frame = _uint64_words(tail[6], tail[7])
-    generation = _uint64_words(tail[8], tail[9])
-    width, height = identity["source_width"], identity["source_height"]
-    crop_height = min(height, (width + 5) // 6)
-    expected = (width, height, height - crop_height, crop_height,
-                identity["field_width"], identity["field_height"], *content)
-    if (clock == 0 or frame != identity["matched_frame_id"] or
-            generation != identity["analysis_generation"] or tuple(tail[10:20]) != expected):
-        raise ValueError("subtitle classifier history has stale frame/clock/geometry")
-    center = struct.unpack("<i", struct.pack("<I", tail[20]))[0]
-    search_top = struct.unpack("<i", struct.pack("<I", tail[22]))[0]
-    extent_limit = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]["source_max_extent"]
-    if (tail[21] == 0 or tail[21] > extent_limit or abs(center) > tail[21] or
-            abs(search_top) > extent_limit):
-        raise ValueError("subtitle classifier history has invalid reference geometry")
-    gap_clock = _uint64_words(tail[25], tail[26])
-    if (tail[23] not in (0, 1) or tail[24] not in (0, 1) or
-            (tail[24] == 0 and gap_clock != 0) or
-            (tail[24] == 1 and not 0 < gap_clock <= clock) or any(tail[30:32])):
-        raise ValueError("subtitle classifier history has invalid episode/blank clock/reserved words")
-    trusted_height = struct.unpack("<f", struct.pack("<I", tail[27]))[0]
-    safe_top = coordinate_contract.SUBTITLE_OCR.ocr_safe_row_top
-    safe_bottom = coordinate_contract.SUBTITLE_OCR.ocr_safe_row_bottom
-    if (not math.isfinite(trusted_height) or trusted_height < 0 or
-            trusted_height > safe_bottom - safe_top):
-        raise ValueError("subtitle classifier history has invalid trusted height")
-    if trusted_height == 0:
-        if tail[28] != 0 or tail[29] != 0:
-            raise ValueError("unlearned subtitle classifier history has a trusted span")
-    elif not safe_top <= tail[28] < tail[29] <= safe_bottom:
-        raise ValueError("subtitle classifier history has invalid trusted span")
-    votes = list(tail[32:])
-    if (len(votes) != policy["prior_bin_count"] or any(v > policy["prior_cap"] for v in votes) or
-            (any(votes) and (tail[3] == 0 or trusted_height <= 0))):
-        raise ValueError("subtitle classifier history has invalid independent-episode votes")
-    return {"initialized": True, "episodes": tail[3], "votes": votes,
-            "observation_timestamp_us": clock, "episode_active": bool(tail[23]),
-            "blank_seen": bool(tail[24]), "blank_timestamp_us": gap_clock,
-            "trusted_height_detector_pixels": trusted_height,
-            "trusted_span": [tail[28], tail[29]],
-            "reference": {"center_twice_source": center, "width_source": tail[21],
-                          "search_top_source": search_top},
-            "historical_decisions_replayed": False}
-
-
-def validate_subtitle_ocr_record(
-        payload: Any, *, matched_frame_id: int, analysis_generation: int,
-        source_width: int, source_height: int, field_width: int, field_height: int,
-        roi_top: int, roi_bottom: int,
-        tensor_content: tuple[int, int, int, int] | None = None) -> Dict[str, Any]:
-    """Validate the retained OCR8 pairs; preselection line membership is not in this ABI.
-
-    Center eligibility uses a group's complete tight-core union before capacity selection.
-    Individual retained fragments may be off center, and omitted group members cannot be
-    reconstructed from these words. The authenticated producer contract owns that rule.
-    """
-
-    expected_frame = _uint64(matched_frame_id, "OCR8 matched frame id")
-    expected_generation = _uint64(analysis_generation, "OCR8 analysis generation")
-    expected_source_width = _uint32(source_width, "OCR8 source width")
-    expected_source_height = _uint32(source_height, "OCR8 source height")
-    expected_field_width = _uint32(field_width, "OCR8 field width")
-    expected_field_height = _uint32(field_height, "OCR8 field height")
-    expected_roi_top = _uint32(roi_top, "OCR8 ROI top")
-    expected_roi_bottom = _uint32(roi_bottom, "OCR8 ROI bottom")
-    expected_content = _subtitle_tensor_content(
-        expected_field_width, expected_field_height, tensor_content)
-    if (expected_source_width == 0 or expected_source_height == 0 or
-            expected_field_width == 0 or expected_field_height == 0 or
-            not coordinate_contract.subtitle_ocr_field_is_calibrated(
-                expected_field_width, expected_field_height) or
-            expected_roi_top >= expected_roi_bottom or
-            expected_roi_bottom > expected_field_height):
-        raise ValueError("OCR8 expected source, field, or ROI geometry is invalid")
-    dynamic_roi = _subtitle_dynamic_roi(
-        expected_source_width, expected_source_height, expected_content)
-    if dynamic_roi != (expected_roi_top, expected_roi_bottom):
-        raise ValueError(
-            "OCR8 expected field/ROI geometry does not match the calibrated dynamic policy")
-    ribbon_min_bottom = _subtitle_ribbon_min_bottom(
-        expected_source_width, expected_source_height, expected_content)
-    if ribbon_min_bottom is None or not expected_roi_top < ribbon_min_bottom <= expected_roi_bottom:
-        raise ValueError("OCR8 projected ribbon bottom tolerance is invalid")
-
-    words = _uint32_words(payload, SUBTITLE_OCR_RECORD_WORD_COUNT, "OCR8 record")
-    if words[0] != SUBTITLE_OCR_RECORD_SCHEMA or words[1] != SUBTITLE_OCR_RECORD_TAG:
-        raise ValueError("OCR8 record has an unknown schema or tag")
-    flags = words[2]
-    raw_count = words[3]
-    final_count = words[4]
-    if flags not in (0, 1):
-        raise ValueError("OCR8 flags must be exactly zero (abstain) or one (authoritative)")
-    if (raw_count > SUBTITLE_OCR_RAW_BOX_CAPACITY or
-            final_count > SUBTITLE_OCR_FINAL_BOX_CAPACITY):
-        raise ValueError("OCR8 record exceeds its fixed box capacity")
-    if final_count != raw_count:
-        raise ValueError("OCR8 raw and final box counts must match exactly")
-    if flags == 0 and (raw_count != 0 or final_count != 0):
-        raise ValueError("an abstaining OCR8 record cannot publish boxes")
-    if words[15] != 0:
-        raise ValueError("OCR8 reserved header word must be zero")
-
-    frame_id = _uint64_words(words[5], words[6])
-    generation = _uint64_words(words[7], words[8])
-    identity = {
-        "matched_frame_id": frame_id,
-        "analysis_generation": generation,
-        "source_width": words[9],
-        "source_height": words[10],
-        "field_width": words[11],
-        "field_height": words[12],
-        "roi_top": words[13],
-        "roi_bottom": words[14],
-    }
-    expected_identity = {
-        "matched_frame_id": expected_frame,
-        "analysis_generation": expected_generation,
-        "source_width": expected_source_width,
-        "source_height": expected_source_height,
-        "field_width": expected_field_width,
-        "field_height": expected_field_height,
-        "roi_top": expected_roi_top,
-        "roi_bottom": expected_roi_bottom,
-    }
-    if identity != expected_identity:
-        raise ValueError("OCR8 record identity disagrees with the matched dump frame")
-
-    raw_boxes = _decode_subtitle_ocr_boxes(
-        words, offset=SUBTITLE_OCR_RAW_BOX_WORD_OFFSET, count=raw_count,
-        capacity=SUBTITLE_OCR_RAW_BOX_CAPACITY, field_width=expected_field_width,
-        field_height=expected_field_height, roi_top=expected_roi_top,
-        roi_bottom=expected_roi_bottom, tensor_content=expected_content,
-        ribbon_min_bottom=ribbon_min_bottom,
-        final_boxes=False, label="OCR8 raw")
-    final_boxes = _decode_subtitle_ocr_boxes(
-        words, offset=SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET, count=final_count,
-        capacity=SUBTITLE_OCR_FINAL_BOX_CAPACITY, field_width=expected_field_width,
-        field_height=expected_field_height, roi_top=expected_roi_top,
-        roi_bottom=expected_roi_bottom, tensor_content=expected_content,
-        ribbon_min_bottom=ribbon_min_bottom,
-        final_boxes=True, label="OCR8 final")
-    for index, (core, cover) in enumerate(zip(raw_boxes, final_boxes)):
-        metadata_keys = (
-            "score_bits", "box_flags", "island_count", "structural_gap_count")
-        if any(core[key] != cover[key] for key in metadata_keys):
-            raise ValueError(f"OCR8 pair {index} metadata does not match")
-        if (cover["left"] > core["left"] or cover["top"] > core["top"] or
-                cover["right"] < core["right"] or cover["bottom"] < core["bottom"]):
-            raise ValueError(f"OCR8 pair {index} cover does not contain its core")
-    return {
-        "schema": words[0],
-        "tag": words[1],
-        "authoritative": flags == 1,
-        "flags": flags,
-        "raw_count": raw_count,
-        "final_count": final_count,
-        **identity,
-        "raw_boxes": raw_boxes,
-        "final_boxes": final_boxes,
-        "tensor_content_rect": expected_content,
-        "classifier_history": _validate_subtitle_classifier_history(
-            words, authoritative=flags == 1, identity=identity, content=expected_content),
-        "ordinary_cover_horizontal_guard": {
-            "cells": coordinate_contract.SUBTITLE_OCR.ordinary_cover_horizontal_guard_cells,
-            "policy": coordinate_contract.SUBTITLE_OCR.ordinary_cover_horizontal_guard_policy,
-        },
-        "line_centering": {
-            "group_policy": coordinate_contract.SUBTITLE_OCR.line_group_policy,
-            "minimum_vertical_span_iou_ratio": [
-                coordinate_contract.SUBTITLE_OCR.line_group_min_vertical_iou_numerator,
-                coordinate_contract.SUBTITLE_OCR.line_group_min_vertical_iou_denominator],
-            "maximum_horizontal_gap_height_ratio": [
-                coordinate_contract.SUBTITLE_OCR.line_group_max_horizontal_gap_height_numerator,
-                coordinate_contract.SUBTITLE_OCR.line_group_max_horizontal_gap_height_denominator],
-            "horizontal_gap_metric": coordinate_contract.SUBTITLE_OCR.line_group_horizontal_gap_metric,
-            "center_reference": coordinate_contract.SUBTITLE_OCR.line_center_reference,
-            "reference_params": coordinate_contract.SUBTITLE_OCR.line_center_reference_params,
-            "center_tolerance_ratio": [
-                coordinate_contract.SUBTITLE_OCR.line_center_tolerance_numerator,
-                coordinate_contract.SUBTITLE_OCR.line_center_tolerance_denominator],
-            "search_bottom_height_ratio": [
-                coordinate_contract.SUBTITLE_OCR.line_search_bottom_height_numerator,
-                coordinate_contract.SUBTITLE_OCR.line_search_bottom_height_denominator],
-            "search_region": coordinate_contract.SUBTITLE_OCR.line_search_region,
-            "preselection_geometry_verified": False,
-            "verification_limit": "retained-pairs-do-not-encode-complete-preselection-line-membership-or-reference",
-        },
-    }
+def _subtitle_band_height(source_width: int, source_height: int) -> int:
+    """Height of the band: the picture's bottom rows the mask network's input is cut from."""
+    policy = coordinate_contract.TEXT_MASK
+    requested = -(-source_width * policy.source_crop_aspect_height //
+                  policy.source_crop_aspect_width)
+    return min(source_height, requested)
 
 
 def _subtitle_ui_empty_has_no_hidden_plane(words: tuple[int, ...]) -> bool:
     tail = words[SUBTITLE_PLANE_ADAPTIVE_OFFSET:SUBTITLE_PLANE_STATE_WORD_COUNT]
-    return (tail[2] == 0 and tail[3] == 0 and not tail[1] & (4 | coordinate_contract.SUBTITLE_OCR.plane_adaptive_presented_flag) and
+    return (tail[2] == 0 and tail[3] == 0 and not tail[1] & (4 | coordinate_contract.TEXT_MASK.plane_adaptive_presented_flag) and
             not any(tail[index] for index in (13, 14, 15)))
 
 
 def _validate_adaptive_ui_tail(words: tuple[int, ...], source_width: int,
-                               content: tuple[int, int, int, int], *,
+                               source_height: int, *,
                                joint_plane_mode: int | None = 3,
                                requested_gain: float | None = None) -> None:
+    """Check the sixteen words that follow the plane over time.
+
+    Their three counts are protected source pixels: all of them, those no plane level clears,
+    and those whose scene sample is not a number. The picture they are a share of is the
+    analysed source, ``source_width`` by ``source_height``.
+    """
     display_budget = _display_budget_for_mode(requested_gain, joint_plane_mode)
     tail = words[SUBTITLE_PLANE_ADAPTIVE_OFFSET:SUBTITLE_PLANE_STATE_WORD_COUNT]
     if tail[0] == 0:
         if any(tail):
             raise ValueError("UIP4 inactive adaptive UI tail must be zero")
-        if words[coordinate_contract.SUBTITLE_OCR.plane_current_slot_mask_word] != 0:
-            raise ValueError("UIP4 current cover requires an active adaptive UI tail")
+        if words[coordinate_contract.TEXT_MASK.plane_current_slot_mask_word] != 0:
+            raise ValueError("UIP4 protected pixels require an active adaptive UI tail")
         return
-    if not 0 < source_width <= _MAXIMUM_SOURCE_LONG_SIDE:
-        raise ValueError("UIP4 mode3 source width exceeds its supported histogram range")
+    if not 0 < source_width <= _MAXIMUM_SOURCE_LONG_SIDE or source_height <= 0:
+        raise ValueError("UIP4 mode3 source extent exceeds its supported range")
     maximum_level = (source_width + 99) // 100
-    policy = coordinate_contract.SUBTITLE_OCR
+    policy = coordinate_contract.TEXT_MASK
     if (tail[0] != 1 or tail[1] & ~policy.plane_adaptive_known_flags or
-            tail[1] & (policy.plane_adaptive_retired_approach_flag |
-                       policy.plane_adaptive_retired_retreat_flag) or
             any(tail[i] != 0 for i in (6, 7, 8, 9, 10, 11)) or
             tail[2] > maximum_level):
         raise ValueError("UIP4 adaptive UI schema, flags, or index is invalid")
@@ -805,7 +413,7 @@ def _validate_adaptive_ui_tail(words: tuple[int, ...], source_width: int,
     expected_limit = _float32(display_budget)
     # The representation constant is copied directly, so it requires its exact bits.
     expected_limit_bits = struct.unpack("<I", struct.pack("<f", expected_limit))[0]
-    area = (content[2] - content[0]) * (content[3] - content[1])
+    area = source_width * source_height
     last = _uint64_words(tail[4], tail[5])
     if (not math.isfinite(applied) or not math.isfinite(limit) or
             tail[12] != expected_limit_bits or
@@ -813,9 +421,8 @@ def _validate_adaptive_ui_tail(words: tuple[int, ...], source_width: int,
             tail[13] > area or tail[14] > tail[13] or tail[15] > tail[13] or
             (bool(tail[1] & 8) != (last != 0))):
         raise ValueError("UIP4 adaptive UI range, clock, or count is invalid")
-    # Contract124 separates the current histogram clearance goal from presentation.
-    # After first entry the plane may lag that goal while bounded source-time smoothing
-    # runs; authenticating it as an instantaneous floor would reject valid states.
+    # The goal and the plane applied are separate: after text appears the plane may lag its
+    # goal while it follows it, so the applied plane is not checked against the counts.
     capped_conflict = tail[14] * 5 > tail[13] or tail[14] * 50 > area
     if bool(tail[1] & 4) != capped_conflict:
         raise ValueError("UIP4 adaptive UI capped-conflict flag does not match its counts")
@@ -827,12 +434,14 @@ def validate_subtitle_plane_snapshot(
         tensor_content: tuple[int, int, int, int] | None = None,
         expected_observation_timestamp_us: int | None = None,
         joint_plane_mode: int = 3, requested_gain: float | None = None) -> Dict[str, Any]:
-    """Authenticate UIP4 layout/domain/controller only; it contains no cover geometry.
+    """Check the 40 words of the text plane's state (tag UIP4) against their observation.
 
-    A trace snapshot cannot establish actual OCR8 covers. Call validate_subtitle_plane_state
-    with the independently validated current OCR8 record to authenticate those covers.
+    The state names no line and no rectangle. Word 2 is one when the observation's mask and
+    depth are both usable, word 3 is one when at least one pixel is protected and held at the
+    plane, words 4..19 are the observation's identity (with words 14..15 reserved and zero),
+    words 20..23 are zero, and the tail from word 24 follows the plane over time.
     """
-    policy = coordinate_contract.SUBTITLE_OCR
+    policy = coordinate_contract.TEXT_MASK
     words = _uint32_words(payload, SUBTITLE_PLANE_STATE_WORD_COUNT, "UIP4 plane state")
     expected_frame = _uint64(matched_frame_id, "UIP4 matched frame")
     expected_generation = _uint64(analysis_generation, "UIP4 analysis generation")
@@ -842,16 +451,11 @@ def validate_subtitle_plane_snapshot(
             words[0] != SUBTITLE_PLANE_STATE_SCHEMA or words[1] != SUBTITLE_PLANE_STATE_TAG):
         raise ValueError("UIP4 state has invalid schema/tag/expected domain")
     flags = words[policy.plane_flags_word]
-    mask = words[policy.plane_current_slot_mask_word]
-    # Legacy API names remain compatible: this is a current-core probability cue mask,
-    # not proof that any qualifying same-pixel RGB reference or count was reset.
-    resets = words[policy.plane_history_reset_mask_word]
-    warmup = words[policy.plane_warmup_word]
-    capacity_mask = (1 << SUBTITLE_PLANE_COVER_CAPACITY) - 1
-    if (warmup != 0 or flags & ~SUBTITLE_PLANE_CURRENT_VALID_FLAG or mask & ~capacity_mask or
-            mask & (mask + 1) or (flags == 0 and mask != 0) or resets & ~mask or
-            any(words[policy.plane_reserved_offset:policy.plane_adaptive_offset])):
-        raise ValueError("UIP4 flags/slot mask/reserved words are not canonical")
+    protected = words[policy.plane_current_slot_mask_word]
+    if (flags & ~SUBTITLE_PLANE_CURRENT_VALID_FLAG or protected > 1 or
+            (flags == 0 and protected != 0) or
+            any(words[policy.plane_identity_reserved_word:policy.plane_adaptive_offset])):
+        raise ValueError("UIP4 flags/protected word/reserved words are not canonical")
     frame = _uint64_words(*words[policy.plane_frame_offset:policy.plane_frame_offset + 2])
     generation = _uint64_words(*words[policy.plane_analysis_generation_offset:policy.plane_analysis_generation_offset + 2])
     timestamp = _uint64_words(*words[policy.plane_observation_timestamp_offset:policy.plane_observation_timestamp_offset + 2])
@@ -859,44 +463,37 @@ def validate_subtitle_plane_snapshot(
                                       tuple(words[policy.plane_content_offset:policy.plane_content_offset + 4]))
     if tensor_content is not None and content != _subtitle_tensor_content(field_width, field_height, tensor_content):
         raise ValueError("UIP4 content differs from the exact analysis domain")
-    roi = _subtitle_dynamic_roi(source_width, source_height, content)
+    # The two words after the field extent are reserved.
     if (frame != expected_frame or generation != expected_generation or timestamp == 0 or
             tuple(words[policy.plane_source_extent_offset:policy.plane_source_extent_offset + 2]) != expected_extents[:2] or
             tuple(words[policy.plane_field_extent_offset:policy.plane_field_extent_offset + 2]) != expected_extents[2:] or
-            roi is None or tuple(words[policy.plane_roi_offset:policy.plane_roi_offset + 2]) != roi):
-        raise ValueError("UIP4 frame/time/source/field/ROI identity differs from current publication")
-    if words[policy.plane_identity_reserved_word] != 0:
-        raise ValueError("UIP4 identity-reserved word must be canonical zero")
+            any(words[policy.plane_field_extent_offset + 2:policy.plane_content_offset])):
+        raise ValueError("UIP4 frame/time/source/field/reserved identity differs from current publication")
     if (expected_observation_timestamp_us is not None and
             timestamp != _uint64(expected_observation_timestamp_us, "UIP4 expected observation time")):
         raise ValueError("UIP4 observation timestamp differs from completed source")
-    _validate_adaptive_ui_tail(words, source_width, content,
+    _validate_adaptive_ui_tail(words, source_width, source_height,
                               joint_plane_mode=joint_plane_mode, requested_gain=requested_gain)
     tail = words[policy.plane_adaptive_offset:]
-    if resets and tail[15]:
-        raise ValueError("UIP4 invalid Base probe cannot publish history resets")
     return {
         "schema": words[0], "tag": words[1], "flags": flags,
         "current_valid": flags == SUBTITLE_PLANE_CURRENT_VALID_FLAG,
-        "current_slot_mask": mask, "current_count": mask.bit_count(),
-        "history_reset_mask": resets,
-        "warmup_packed": warmup, "warmup_remaining": warmup & policy.plane_warmup_remaining_mask,
-        "warmup_previous_cue": bool(warmup & policy.plane_warmup_cue_bit),
+        "protected": protected == 1,
+        "current_slot_mask": protected, "current_count": protected,
         "matched_frame_id": frame, "analysis_generation": generation,
         "observation_timestamp_us": timestamp,
         "source_width": source_width, "source_height": source_height,
         "field_width": field_width, "field_height": field_height,
-        "roi_top": roi[0], "roi_bottom": roi[1], "tensor_content_rect": content,
+        "tensor_content_rect": content,
         "target": _float32_bits(tail[3]) if tail[0] else None,
         "target_bits": tail[3], "joint_plane_mode": joint_plane_mode,
         "display_budget": _display_budget_for_mode(requested_gain, joint_plane_mode),
         "adaptive": {
             "initialized": tail[0] == 1, "flags": tail[1], "current_level": tail[2],
             "current_entry_requirement_level": tail[2],
-            "presented_active": bool(tail[1] & coordinate_contract.SUBTITLE_OCR.plane_adaptive_presented_flag),
-            "smoothing_time_constant_ms": coordinate_contract.SUBTITLE_OCR.plane_smoothing_time_constant_ms,
-            "slew_per_eye_source_pixels_per_second": coordinate_contract.SUBTITLE_OCR.plane_slew_source_pixels_per_second,
-            "retreat_time_constant_ms": coordinate_contract.SUBTITLE_OCR.plane_retreat_time_constant_ms,
+            "presented_active": bool(tail[1] & coordinate_contract.TEXT_MASK.plane_adaptive_presented_flag),
+            "smoothing_time_constant_ms": coordinate_contract.TEXT_MASK.plane_smoothing_time_constant_ms,
+            "slew_per_eye_source_pixels_per_second": coordinate_contract.TEXT_MASK.plane_slew_source_pixels_per_second,
             "accepted_observation_timestamp_us": _uint64_words(tail[4], tail[5]),
             "approach_since_us": _uint64_words(tail[6], tail[7]),
             "retreat_since_us": _uint64_words(tail[8], tail[9]),
@@ -904,54 +501,69 @@ def validate_subtitle_plane_snapshot(
             "display_budget": _float32_bits(tail[12]),
             "covered_count": tail[13], "conflict_count": tail[14], "invalid_count": tail[15],
         },
-        "cover_geometry_verified": False,
     }
 
 
-def validate_subtitle_plane_state(payload: Any, *, ocr_record: Dict[str, Any], **context: Any) -> Dict[str, Any]:
-    """Join UIP4 current slots to every paired cover in the exact validated current OCR8 record."""
-    state = validate_subtitle_plane_snapshot(payload, **context)
-    if not isinstance(ocr_record, dict) or type(ocr_record.get("authoritative")) is not bool:
-        raise ValueError("UIP4 requires the independently validated current OCR8 record")
-    for key in ("matched_frame_id", "analysis_generation", "source_width", "source_height",
-                "field_width", "field_height", "roi_top", "roi_bottom", "tensor_content_rect"):
-        if ocr_record.get(key) != state[key]:
-            raise ValueError("UIP4 and OCR8 frame/domain identity differs")
-    count = _uint32(ocr_record.get("final_count"), "OCR8 current cover count")
-    boxes = ocr_record.get("final_boxes")
-    if not isinstance(boxes, list) or len(boxes) != count or count > SUBTITLE_PLANE_COVER_CAPACITY:
-        raise ValueError("UIP4 requires all exact current OCR8 covers")
-    if state["current_valid"]:
-        if not ocr_record["authoritative"] or state["current_slot_mask"] != (1 << count) - 1:
-            raise ValueError("UIP4 current slots differ from authoritative current OCR8")
-        current = [dict(box) for box in boxes]
-    else:
-        current = []
-    kinds = sum(1 << index for index, box in enumerate(current) if box["kind"] == "ribbon")
-    return {**state, "current_rectangles": current, "current_ribbon_mask": kinds,
-            "cover_geometry_verified": True}
-
-
 def validate_subtitle_condition_words(payload: Any, *, plane_state: Dict[str, Any],
-                                     geometry_ready: bool, require_ocr_kinds: bool = True) -> tuple[int, ...]:
-    """Authenticate SCP4 without granting geometry from a plane-only trace snapshot."""
-    words = _uint32_words(payload, coordinate_contract.SUBTITLE_OCR.condition_param_word_count, "SCP4 condition")
-    if words[:2] != (coordinate_contract.SUBTITLE_OCR.condition_param_schema,
-                     coordinate_contract.SUBTITLE_OCR.condition_param_tag):
+                                     geometry_ready: bool) -> tuple[int, ...]:
+    """Check the six words the draw reads (tag SCP4) against a validated plane state.
+
+    When text is held at the plane the payload is count one, kinds zero, value two and the
+    state's applied plane; otherwise it is zero.
+    """
+    policy = coordinate_contract.TEXT_MASK
+    words = _uint32_words(payload, SUBTITLE_CONDITION_WORD_COUNT, "SCP4 condition")
+    if words[:2] != (policy.condition_param_schema, policy.condition_param_tag):
         raise ValueError("SCP4 condition has an invalid schema/tag")
-    count = plane_state["current_count"]
-    active = bool(geometry_ready and plane_state["current_valid"] and count and
-                  plane_state["adaptive"]["invalid_count"] == 0)
-    if not active:
+    held = bool(geometry_ready and plane_state["current_valid"] and plane_state["current_count"] and
+                plane_state["adaptive"]["invalid_count"] == 0)
+    if not held:
         if any(words[2:]):
             raise ValueError("SCP4 inactive payload must be canonical positive zero")
-    elif (words[2] != count or words[3] >> count or words[4] != 2 or
-          words[5] != plane_state["target_bits"]):
-        raise ValueError("SCP4 active payload differs from UIP4 slots/applied plane")
-    elif require_ocr_kinds and (not plane_state.get("cover_geometry_verified") or
-                               words[3] != plane_state.get("current_ribbon_mask")):
-        raise ValueError("SCP4 ribbon kinds require actual current OCR8 covers")
+    elif words[2:] != (1, 0, policy.condition_param_fully_active_value, plane_state["target_bits"]):
+        raise ValueError("SCP4 active payload differs from the UIP4 applied plane")
     return words
+
+
+def validate_subtitle_identity_words(
+        payload: Any, *, evidence_frame_id: int, analysis_generation: int,
+        source_width: int, source_height: int, field_width: int, field_height: int,
+        tensor_content: tuple[int, int, int, int] | None,
+        observation_timestamp_us: int) -> Dict[str, Any]:
+    """Check the 32 words (tag SCT5) that name the observation a text mask is of.
+
+    Word 2 is one when the mask network ran for the observation and its mask is current; it
+    can be one while nothing is protected. Word 23 repeats it. The other words are the frame,
+    the analysis generation, the source, the band, the field, the content rectangle, the
+    observation's source time and the recipe; the rest, words 14..15 among them, are zero.
+    """
+    words = _uint32_words(payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT5 identity")
+    frame = _uint64(evidence_frame_id, "SCT5 frame")
+    generation = _uint64(analysis_generation, "SCT5 analysis generation")
+    timestamp = _uint64(observation_timestamp_us, "SCT5 observation time")
+    content = _subtitle_tensor_content(field_width, field_height, tensor_content)
+    if not frame or not timestamp or source_width <= 0 or source_height <= 0:
+        raise ValueError("SCT5 identity has no frame, source time or source to name")
+    band_height = _subtitle_band_height(source_width, source_height)
+    mask_current = words[2]
+    expected = [0] * SUBTITLE_IDENTITY_WORD_COUNT
+    expected[:4] = (SUBTITLE_IDENTITY_SCHEMA, SUBTITLE_IDENTITY_TAG, mask_current, 0)
+    expected[4:8] = (frame & 0xFFFFFFFF, frame >> 32, generation & 0xFFFFFFFF, generation >> 32)
+    expected[8:12] = (source_width, source_height, source_height - band_height, band_height)
+    expected[12:16] = (field_width, field_height, 0, 0)
+    expected[16:20] = content
+    expected[20:23] = (timestamp & 0xFFFFFFFF, timestamp >> 32, SUBTITLE_IDENTITY_RECIPE)
+    expected[_SUBTITLE_IDENTITY_MASK_COPY_WORD] = mask_current
+    if mask_current > 1 or list(words) != expected:
+        raise ValueError("SCT5 identity differs from the observation it should name")
+    if mask_current and max(source_width, source_height) > _SUBTITLE_BAND_MAX_EXTENT:
+        raise ValueError("SCT5 identity claims a current mask for a picture too large to have one")
+    return {
+        "mask_current": mask_current == 1,
+        "band_top": source_height - band_height, "band_height": band_height,
+        "tensor_content_rect": content,
+        "words": words,
+    }
 
 
 def _int32(value: Any, label: str) -> int:
@@ -1115,25 +727,15 @@ def _live_shader_source(live_closure: str, diagnostic_closure: str) -> dict:
     }
 
 
-def _single_band_capture(manifest: dict) -> bool:
+def _require_current_live_shader_source(manifest: dict) -> None:
+    """A capture names the current renderer and diagnostic closures, or none."""
     renderer = manifest.get("renderer", {})
     if not isinstance(renderer, dict):
         raise ValueError("dump_manifest.json has malformed capture renderer attribution")
     source = renderer.get("live_shader_source")
-    archived = source is not None and source == _live_shader_source(*_SINGLE_BAND_RENDERER_SOURCES)
-    if source is not None and not archived and source != _live_shader_source(
+    if source is not None and source != _live_shader_source(
             LIVE_RENDERER_SOURCE_CLOSURE_SHA256, DIAGNOSTIC_SOURCE_CLOSURE_SHA256):
         raise ValueError("dump_manifest.json has unknown V2 conditioner attribution")
-    draw = renderer.get("actual_draw_renderer")
-    if isinstance(draw, dict) and draw.get("kind") == shared_ui_pin_dump.COMPLETED_KIND:
-        if archived != shared_ui_pin_dump.is_single_band_split_draw(draw):
-            raise ValueError("dump_manifest.json mixes shared draw and Base renderer generations")
-    if archived:
-        if manifest.get("schema") != 52 or renderer.get("parallax_v2_render_selected") is not True:
-            raise ValueError("archived renderer requires a selected schema-52 capture")
-        if shared_ui_pin_dump.validate_attribution(manifest)["kind"] == shared_ui_pin_dump.KIND:
-            raise ValueError("dump_manifest.json mixes combined draw and split renderer generations")
-    return archived
 
 
 def validate_composite_runtime_provenance(
@@ -1152,9 +754,9 @@ def validate_composite_runtime_provenance(
     zipdepth = sources["zipdepth"]
     tensorrt = contract["tensorrt"]
     model = str(fused["logical_model"])
-    onnx_sha256 = (_SINGLE_BAND_FUSED_ONNX
-                   if capture_manifest is not None and _single_band_capture(capture_manifest)
-                   else str(fused["sha256"]))
+    if capture_manifest is not None:
+        _require_current_live_shader_source(capture_manifest)
+    onnx_sha256 = str(fused["sha256"])
     dav2_sha256 = str(dav2["onnx_sha256"])
     zipdepth_sha256 = str(zipdepth["checkpoint_sha256"])
     engine_recipe = str(tensorrt["engine_recipe"])
@@ -2086,42 +1688,31 @@ def _required_hashed_artifact(
     return descriptor
 
 
-def _subtitle_contour_artifact_layouts(
-        source_width: int, source_height: int, field_width: int, field_height: int
-        ) -> Dict[str, tuple[Dict[str, Any], int]]:
-    """Return the eleven exact native tuple shapes, formats and byte lengths."""
-    policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]
-    if any(type(value) is not int or not 0 < value <= 0xFFFFFFFF
-           for value in (source_width, source_height)) or any(
-               type(value) is not int or not 0 < value <= _MAXIMUM_SOURCE_LONG_SIDE
-               for value in (field_width, field_height)):
-        raise ValueError("subtitle contour source/field extent is unsupported")
-    crop_height = min(source_height, (source_width + 5) // 6)
-    eligible = max(source_width, source_height) <= policy["source_max_extent"]
-    native_width, native_height = ((source_width, crop_height) if eligible else (1, 1))
-    native_count = native_width * native_height
-    field_count = field_width * field_height
+def _subtitle_artifact_layouts(
+        source_width: int, source_height: int
+        ) -> Dict[str, tuple[Dict[str, Any] | None, int]]:
+    """The text protection's four own artifacts: manifest dimensions and byte length.
 
-    def texture(width: int, height: int, fmt: str, value: int) -> Dict[str, Any]:
-        return {"width": width, "height": height, "format": "DXGI_FORMAT_" + fmt,
-                "format_value": value}
+    The plane state has no entry of its own under the manifest's dimensions.
+    """
+    if any(type(value) is not int or not 0 < value <= 0xFFFFFFFF
+           for value in (source_width, source_height)):
+        raise ValueError("text band source extent is unsupported")
+    # A picture too large for the mask has a one-pixel band.
+    has_band = max(source_width, source_height) <= _SUBTITLE_BAND_MAX_EXTENT
+    band_width, band_height = (
+        (source_width, _subtitle_band_height(source_width, source_height)) if has_band else (1, 1))
+
+    def words(count: int) -> Dict[str, Any]:
+        return {"word_count": count, "format": "uint32-le structured buffer"}
 
     return {
-        "contour_support": (texture(native_width, native_height, "R32_UINT", 42), native_count * 4),
-        "contour_field_pin": (texture(field_width, field_height, "R32_UINT", 42), field_count * 4),
-        "contour_distance": (texture(field_width, field_height, "R32_FLOAT", 41), field_count * 4),
-        "contour_identity": ({"word_count": policy["history_word_count"],
-                              "format": "uint32-le structured buffer"}, policy["history_word_count"] * 4),
-        "contour_history": (texture(native_width, native_height, "R32G32B32A32_FLOAT", 2), native_count * 16),
-        "contour_source": (texture(native_width, native_height, "R16G16B16A16_FLOAT", 10), native_count * 8),
-        "ocr_probability": ({"width": coordinate_contract.SUBTITLE_OCR.output_shape[3],
-                             "height": coordinate_contract.SUBTITLE_OCR.output_shape[2],
-                             "format": "float32-le structured buffer"},
-                            math.prod(coordinate_contract.SUBTITLE_OCR.output_shape) * 4),
-        "gaussian_weight": (texture(field_width, field_height, "R32_FLOAT", 41), field_count * 4),
-        "gaussian_blend": (texture(field_width, field_height, "R32_FLOAT", 41), field_count * 4),
-        "gaussian_vertical_conditioned": (texture(field_width, field_height, "R32_FLOAT", 41), field_count * 4),
-        "gaussian_control": ({"word_count": 1, "format": "uint32-le structured buffer"}, 4),
+        "plane_state": (None, SUBTITLE_PLANE_STATE_WORD_COUNT * 4),
+        "condition": (words(SUBTITLE_CONDITION_WORD_COUNT), SUBTITLE_CONDITION_WORD_COUNT * 4),
+        "identity": (words(SUBTITLE_IDENTITY_WORD_COUNT), SUBTITLE_IDENTITY_WORD_COUNT * 4),
+        "band": ({"width": band_width, "height": band_height,
+                  "format": "DXGI_FORMAT_R16G16B16A16_FLOAT", "format_value": 10},
+                 band_width * band_height * 8),
     }
 
 
@@ -2146,120 +1737,84 @@ def _subtitle_shader_contract(
     }
 
 
-def _subtitle_ocr_producer_contract() -> Dict[str, Any]:
+def _subtitle_mask_contract() -> Dict[str, Any]:
+    """The text mask network, and the passes that make its input and its matte."""
     return {
-        "contract_schema": _SUBTITLE_OCR_CONTRACT_SCHEMA,
-        "record_schema": SUBTITLE_OCR_RECORD_SCHEMA,
-        "record_tag": SUBTITLE_OCR_RECORD_TAG,
-        "record_word_count": SUBTITLE_OCR_RECORD_WORD_COUNT,
-        "current_prefix_word_count": coordinate_contract.SUBTITLE_OCR.classifier_policy["history_offset"],
-        "classifier": dict(coordinate_contract.SUBTITLE_OCR.classifier_policy),
-        "raw_box_capacity": SUBTITLE_OCR_RAW_BOX_CAPACITY,
-        "final_box_capacity": SUBTITLE_OCR_FINAL_BOX_CAPACITY,
+        "contract_schema": _TEXT_MASK_CONTRACT_SCHEMA,
         "model": {
-            "name": _SUBTITLE_OCR_MODEL_NAME,
-            "asset_path": _SUBTITLE_OCR_ASSET_PATH,
-            "artifact_onnx_sha256": _SUBTITLE_OCR_ARTIFACT_ONNX_SHA256,
-            "source_url": _SUBTITLE_OCR_SOURCE_URL,
-            "source_onnx_sha256": _SUBTITLE_OCR_SOURCE_ONNX_SHA256,
-            "conversion_tool": _SUBTITLE_OCR_CONVERSION_TOOL,
-            "conversion_version": _SUBTITLE_OCR_CONVERSION_VERSION,
-            "conversion_recipe": _SUBTITLE_OCR_CONVERSION_RECIPE,
+            "name": _TEXT_MASK_MODEL_NAME,
+            "asset_path": _TEXT_MASK_ASSET_PATH,
+            "artifact_onnx_sha256": _TEXT_MASK_ARTIFACT_ONNX_SHA256,
+            "source_url": _TEXT_MASK_SOURCE_URL,
+            "source_onnx_sha256": _TEXT_MASK_SOURCE_ONNX_SHA256,
+            "conversion_tool": _TEXT_MASK_CONVERSION_TOOL,
+            "conversion_version": _TEXT_MASK_CONVERSION_VERSION,
+            "conversion_recipe": _TEXT_MASK_CONVERSION_RECIPE,
             "conversion_calibration_profile": (
-                _SUBTITLE_OCR_CONVERSION_CALIBRATION_PROFILE),
-            "engine_recipe": _SUBTITLE_OCR_ENGINE_RECIPE,
-            "preprocess_profile": coordinate_contract.SUBTITLE_OCR.preprocess_profile,
-            "source_crop": coordinate_contract.SUBTITLE_OCR.source_crop,
+                _TEXT_MASK_CONVERSION_CALIBRATION_PROFILE),
+            "engine_recipe": _TEXT_MASK_ENGINE_RECIPE,
+            "preprocess_profile": coordinate_contract.TEXT_MASK.preprocess_profile,
+            "source_crop": coordinate_contract.TEXT_MASK.source_crop,
             "input": {
-                "name": coordinate_contract.SUBTITLE_OCR.input_name,
-                "dtype": coordinate_contract.SUBTITLE_OCR.input_dtype,
-                "layout": coordinate_contract.SUBTITLE_OCR.input_layout,
-                "shape": list(coordinate_contract.SUBTITLE_OCR.input_shape),
-                "channels": list(coordinate_contract.SUBTITLE_OCR.input_channels),
-                "imagenet_mean": list(coordinate_contract.SUBTITLE_OCR.imagenet_mean),
-                "imagenet_std": list(coordinate_contract.SUBTITLE_OCR.imagenet_std),
+                "name": coordinate_contract.TEXT_MASK.input_name,
+                "dtype": coordinate_contract.TEXT_MASK.input_dtype,
+                "layout": coordinate_contract.TEXT_MASK.input_layout,
+                "shape": list(coordinate_contract.TEXT_MASK.input_shape),
+                "channels": list(coordinate_contract.TEXT_MASK.input_channels),
             },
             "output": {
-                "name": coordinate_contract.SUBTITLE_OCR.output_name,
-                "dtype": coordinate_contract.SUBTITLE_OCR.output_dtype,
-                "layout": coordinate_contract.SUBTITLE_OCR.output_layout,
-                "shape": list(coordinate_contract.SUBTITLE_OCR.output_shape),
+                "name": coordinate_contract.TEXT_MASK.output_name,
+                "dtype": coordinate_contract.TEXT_MASK.output_dtype,
+                "layout": coordinate_contract.TEXT_MASK.output_layout,
+                "shape": list(coordinate_contract.TEXT_MASK.output_shape),
             },
         },
-        "shader_contract": _subtitle_shader_contract(_SUBTITLE_OCR_SHADER_SPECS),
+        "matte": {
+            "format": "R32_UINT at the band's native size; 1 where a pixel is protected",
+            "artifact": _SUBTITLE_MATTE_ARTIFACT,
+            "recorded_with": "actual_draw_evidence.json",
+        },
+        "shader_contract": _subtitle_shader_contract(_SUBTITLE_MASK_SHADER_SPECS),
     }
 
 
-def _subtitle_plane_resolver_contract() -> Dict[str, Any]:
+def _subtitle_plane_contract() -> Dict[str, Any]:
+    """The plane the protected pixels are held at: its records, its rule and its passes."""
+    policy = coordinate_contract.TEXT_MASK
     return {
-        "state_schema": SUBTITLE_PLANE_STATE_SCHEMA,
-        "state_tag": SUBTITLE_PLANE_STATE_TAG,
-        "state_word_count": SUBTITLE_PLANE_STATE_WORD_COUNT,
-        "cover_capacity": SUBTITLE_PLANE_COVER_CAPACITY,
-        "classifier": dict(coordinate_contract.SUBTITLE_OCR.classifier_policy),
-        "contour_policy": dict(coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]),
-        "adaptive_ui": {
-            "policy_id": coordinate_contract.CALIBRATED_DEFAULTS.adaptive_policy_id,
-            "state_offset": SUBTITLE_PLANE_ADAPTIVE_OFFSET, "state_word_count": 16,
-            "clock": "source-observation-microseconds",
-            "geometry_authority": coordinate_contract.SUBTITLE_OCR.geometry_authority,
-            "forward_policy": coordinate_contract.SUBTITLE_OCR.ui_plane_policy,
-            "known_flags": coordinate_contract.SUBTITLE_OCR.plane_adaptive_known_flags,
-            "probe": "union-of-current-authorized-covers-in-content",
-            "clearance_per_eye_source_pixels": 2,
-            "enter_covered_fraction": _float32(0.20),
-            "enter_content_fraction": _float32(0.02),
-            "release_covered_fraction": _float32(0.0),
-            "release_content_fraction": _float32(0.0),
-            "approach_delay_ms": 0, "retreat_delay_ms": 0,
-            "approach_source_u_per_second": _float32(0.0),
-            "retreat_source_u_per_second": _float32(0.0),
-            "retreat_time_constant_ms": coordinate_contract.SUBTITLE_OCR.plane_retreat_time_constant_ms,
-            "smoothing_time_constant_ms": coordinate_contract.SUBTITLE_OCR.plane_smoothing_time_constant_ms,
-            "slew_per_eye_source_pixels_per_second": coordinate_contract.SUBTITLE_OCR.plane_slew_source_pixels_per_second,
-            "rate_tick_cap_us": coordinate_contract.SUBTITLE_OCR.plane_max_tick_gap_ms * 1000,
-            "first_visible_policy": "current-goal-immediate",
-            "current_clearance_is_presentation_floor": False,
-            "geometric_pin": "full-on-current-contour-authority",
-            "host_model_policy": {
-                "mode": 3,
-                "maximum_plane_source_u": _float32(_DEFAULTS.direct_container_limit),
-                "candidate_step_per_eye_source_pixels": 4,
-                "candidate_step_scope": "serialized-coarse-diagnostic-index",
-                "last_candidate": "exact-representation-cap",
-                "maximum_candidate_index": "ceil-analysis-source-width-over-100",
-                "core_range_per_eye_source_pixels": 0,
-                "retreat_requires_applied_target": False,
-                "capped_conflict": "derived-from-top-candidate-counts",
-            },
+        "state": {
+            "schema": SUBTITLE_PLANE_STATE_SCHEMA,
+            "tag": SUBTITLE_PLANE_STATE_TAG,
+            "word_count": SUBTITLE_PLANE_STATE_WORD_COUNT,
+            "tail_offset": SUBTITLE_PLANE_ADAPTIVE_OFFSET,
+            "tail_word_count": SUBTITLE_PLANE_STATE_WORD_COUNT - SUBTITLE_PLANE_ADAPTIVE_OFFSET,
+            "tail_known_flags": policy.plane_adaptive_known_flags,
+            "count_unit": "protected source pixels",
+            "count_area": "source width times source height",
         },
-        "current_cover_policy": {
-            "selection": "all-valid-current-ocr8-core-cover-pairs",
-            "capacity": SUBTITLE_PLANE_COVER_CAPACITY,
-            "geometry_source": "exact-current-ocr8-record-final-payload",
-            "history_authority": "diagnostic-fixed-rgb-duration-positive-count-only-for-duplicate-admission",
-            "box_identity_resets_history": False,
-            "held_reuse": "byte-identical-latest-published-ocr8-and-uip2-tuple",
+        "condition": {
+            "schema": policy.condition_param_schema,
+            "tag": policy.condition_param_tag,
+            "word_count": SUBTITLE_CONDITION_WORD_COUNT,
+            "active_value": policy.condition_param_fully_active_value,
         },
-        "target_policy": {
-            "units": "one-eye-analysis-source-U",
-            "selection": "authenticated-current-cover-conflict-histogram",
-            "forward_policy": coordinate_contract.SUBTITLE_OCR.ui_plane_policy,
-            "candidate_step_per_eye_source_pixels": 1,
-            "coarse_diagnostic_step_per_eye_source_pixels": 4,
+        "identity": {
+            "schema": SUBTITLE_IDENTITY_SCHEMA,
+            "tag": SUBTITLE_IDENTITY_TAG,
+            "word_count": SUBTITLE_IDENTITY_WORD_COUNT,
+            "recipe": SUBTITLE_IDENTITY_RECIPE,
+        },
+        "rule": {
+            "units": "one-eye analysis-source U",
+            "clock": "source observation microseconds",
+            "maximum_plane_source_u": _float32(_DEFAULTS.direct_container_limit),
             "clearance_per_eye_source_pixels": 2,
-            "approach_dwell_us": 0,
-            "retreat_dwell_us": 0,
-            "approach_rate_source_u_per_second": _float32(0.0),
-            "retreat_rate_source_u_per_second": _float32(0.0),
-            "retreat_time_constant_ms": coordinate_contract.SUBTITLE_OCR.plane_retreat_time_constant_ms,
-            "smoothing_time_constant_ms": coordinate_contract.SUBTITLE_OCR.plane_smoothing_time_constant_ms,
-            "slew_per_eye_source_pixels_per_second": coordinate_contract.SUBTITLE_OCR.plane_slew_source_pixels_per_second,
-            "current_clearance_is_presentation_floor": False,
-            "rate_tick_cap_us": coordinate_contract.SUBTITLE_OCR.plane_max_tick_gap_ms * 1000,
-            "current_cover_pin": "current-evidence-native-support-rectangle-slope-budget",
-            "collar": "minimum-ui-depth-influence-within-current-support-slope-feasible-interval-before-shared-conditioning",
-            "representation_limit": "direct-parallax-container",
+            "behind_text_divisor": 5,
+            "behind_picture_divisor": 50,
+            "first_visible": "takes its goal at once",
+            "smoothing_time_constant_ms": policy.plane_smoothing_time_constant_ms,
+            "slew_per_eye_source_pixels_per_second": policy.plane_slew_source_pixels_per_second,
+            "longest_tick_ms": policy.plane_max_tick_gap_ms,
         },
         "shader_contract": _subtitle_shader_contract(_SUBTITLE_PLANE_SHADER_SPECS),
     }
@@ -2267,98 +1822,71 @@ def _subtitle_plane_resolver_contract() -> Dict[str, Any]:
 
 def _validate_subtitle_conditioning_manifest(
         document: Dict[str, Any], artifacts: Dict[str, Any]) -> Dict[str, Any]:
+    """Check the manifest's description of what protects text in the frame."""
     if "overlay_conditioning" in document:
         raise ValueError("retired overlay-conditioning authority is not supported")
-    _required_hashed_artifact(
-        artifacts, "subtitle_conditioning.json", "subtitle conditioning metadata")
+    descriptor = _required_hashed_artifact(
+        artifacts, "subtitle_conditioning.json", "subtitle protection metadata")
+    if descriptor["stage"] != "subtitle protection descriptor":
+        raise ValueError("dump_manifest.json misattributes subtitle_conditioning.json")
     subtitle = document.get("subtitle_conditioning")
-    expected_keys = {"mode", "request", "producer", "resolver", "artifacts"}
+    expected_keys = {"mode", "protection", "mask", "plane", "artifacts"}
     if not isinstance(subtitle, dict) or set(subtitle) != expected_keys:
-        raise ValueError("dump_manifest.json has an invalid subtitle-conditioning contract")
+        raise ValueError("dump_manifest.json has an invalid subtitle-protection contract")
+    own_files = [name for role, name in _SUBTITLE_ARTIFACT_FILES.items() if role != "scene_field"]
 
     mode = subtitle.get("mode")
     if mode == _SUBTITLE_MODE_NONE:
         if subtitle != {
                 "mode": _SUBTITLE_MODE_NONE,
-                "request": None,
-                "producer": None,
-                "resolver": None,
+                "protection": None,
+                "mask": None,
+                "plane": None,
                 "artifacts": {}}:
-            raise ValueError("inactive subtitle conditioning is not canonical")
+            raise ValueError("inactive subtitle protection is not canonical")
+        if any(name in artifacts for name in (*own_files, *_SUBTITLE_SIDECAR_STAGES)):
+            raise ValueError("inactive subtitle protection exposes text-protection artifacts")
         return {
             "mode": _SUBTITLE_MODE_NONE,
             "live": False,
-            "request": None,
             "artifact_files": {},
             "subtitle_evidence_complete": False,
         }
-    if mode == _SUBTITLE_MODE_CONTOURS:
-        expected_files = {
-            "ocr_record": "subtitle_ocr_record.u32",
-            "locator_state": "subtitle_locator_state.u32",
-            "base_field": "shadow_base_final_parallax.f32",
-            "conditioned_field": "shadow_final_parallax.f32",
-            **_SUBTITLE_CONTOUR_ARTIFACT_FILES,
-            **_SUBTITLE_RENDER_ARTIFACT_FILES,
-        }
-        if subtitle.get("request") is not True:
-            raise ValueError("active UIP4 subtitle conditioning must bind an enabled request")
-        if subtitle.get("producer") != _subtitle_ocr_producer_contract():
-            raise ValueError("active UIP4 subtitle conditioning has unknown OCR8 provenance")
-        if subtitle.get("resolver") != _subtitle_plane_resolver_contract():
-            raise ValueError("active UIP4 subtitle conditioning has unknown resolver provenance")
-        if subtitle.get("artifacts") != expected_files:
-            raise ValueError("active UIP4 subtitle conditioning has unknown artifact roles")
-        required = {
-            "subtitle_ocr_record.u32": "OCR8 subtitle boxes for atomic target",
-            "subtitle_locator_state.u32": "compact UIP4 current subtitle plane state",
-            "shadow_base_final_parallax.f32": (
-                "ordinary post-limiter V2 field before UIP4 conditioning"),
-        }
-        for name, stage in required.items():
-            descriptor = _required_hashed_artifact(
-                artifacts, name, f"active subtitle {name}")
-            if descriptor.get("stage") != stage:
-                raise ValueError(
-                    f"dump_manifest.json misattributes active subtitle artifact {name}")
+    if mode == _SUBTITLE_MODE_TEXT_MASK:
+        if subtitle.get("protection") != _SUBTITLE_PROTECTION:
+            raise ValueError("active text protection does not say what it protects")
+        if subtitle.get("mask") != _subtitle_mask_contract():
+            raise ValueError("active text protection has unknown mask-network provenance")
+        if subtitle.get("plane") != _subtitle_plane_contract():
+            raise ValueError("active text protection has unknown plane provenance")
+        if subtitle.get("artifacts") != _SUBTITLE_ARTIFACT_FILES:
+            raise ValueError("active text protection has unknown artifact roles")
         dimensions = document.get("dimensions", {})
         source_shape = dimensions.get("analysis_source", {})
-        field_shape = dimensions.get("shadow_final_parallax", {})
-        layouts = _subtitle_contour_artifact_layouts(
-            source_shape.get("width"), source_shape.get("height"),
-            field_shape.get("width"), field_shape.get("height"))
+        layouts = _subtitle_artifact_layouts(
+            source_shape.get("width"), source_shape.get("height"))
         for role, (layout, byte_count) in layouts.items():
-            name = _SUBTITLE_CONTOUR_ARTIFACT_FILES[role]
+            name = _SUBTITLE_ARTIFACT_FILES[role]
             descriptor = _required_hashed_artifact(
-                artifacts, name, f"active subtitle {name}", byte_count=byte_count)
-            if descriptor["stage"] != _SUBTITLE_CONTOUR_ARTIFACT_STAGES[role]:
-                raise ValueError(f"dump_manifest.json misattributes contour artifact {name}")
-            if dimensions.get(role) != layout:
-                raise ValueError(f"dump_manifest.json contour tuple dimensions disagree for {role}")
-        render_layouts = _subtitle_render_artifact_layouts(
-            source_shape.get("width"), source_shape.get("height"), field_shape.get("width"), field_shape.get("height"))
-        for role, (layout, byte_count) in render_layouts.items():
-            name = _SUBTITLE_RENDER_ARTIFACT_FILES[role]
-            descriptor = _required_hashed_artifact(artifacts, name, "analytic subtitle " + name, byte_count=byte_count)
-            if descriptor["stage"] != _SUBTITLE_RENDER_ARTIFACT_STAGES[role] or dimensions.get(role) != layout:
-                raise ValueError("dump_manifest.json analytic subtitle dimensions/stage disagree for " + role)
-        for name, stage in (("subtitle_glyph_matte.json", "native glyph matte recipe metadata"),
-                            ("subtitle_condition_params.json", "joined analytic plane params metadata"),
-                            ("render_source.bin", "exact rendered native color source")):
+                artifacts, name, f"text protection {name}", byte_count=byte_count)
+            if descriptor["stage"] != _SUBTITLE_ARTIFACT_STAGES[role]:
+                raise ValueError(f"dump_manifest.json misattributes text-protection artifact {name}")
+            if layout is not None and dimensions.get(_SUBTITLE_ARTIFACT_DIMENSIONS[role]) != layout:
+                raise ValueError(f"dump_manifest.json text-protection dimensions disagree for {role}")
+        for name, stage in _SUBTITLE_SIDECAR_STAGES.items():
             descriptor = _required_hashed_artifact(
                 artifacts, name, stage, require_byte_count=True)
             if descriptor.get("stage") != stage:
-                raise ValueError("dump_manifest.json misattributes analytic subtitle metadata")
+                raise ValueError("dump_manifest.json misattributes text-protection metadata")
         if dimensions.get("render_source") != dimensions.get("source"):
             raise ValueError("native rendered source dimensions disagree with source")
         return {
-            "mode": _SUBTITLE_MODE_CONTOURS,
+            "mode": _SUBTITLE_MODE_TEXT_MASK,
             "live": True,
-            "request": True,
-            "artifact_files": expected_files,
+            "artifact_files": dict(_SUBTITLE_ARTIFACT_FILES),
             "subtitle_evidence_complete": True,
         }
-    raise ValueError("unsupported subtitle-conditioning authority")
+    raise ValueError("unsupported subtitle-protection authority")
 
 
 _GPU_TRACE_ARTIFACTS = {
@@ -2437,13 +1965,13 @@ def _validate_final_parallax_manifest(document: Dict[str, Any]) -> Dict[str, Any
     expected = {
         "contract_schema": contract.schema,
         "artifact": "shadow_final_parallax.f32",
-        "warp_input_artifact": None,
+        "warp_input_artifact": "shadow_final_parallax.f32",
         "authority": contract.authority,
         "publication_policy": contract.publication_policy,
         "reuse_policy": contract.reuse_policy,
         "invalid_policy": contract.invalid_policy,
         "current_rgb_policy": contract.current_rgb_policy,
-        "warp_relation": "independent diagnostic; ordinary mapping consumes immutable Base only",
+        "warp_relation": "the scene's field the ordinary mapping reads; text is not in it",
     }
     if final != expected:
         raise ValueError("dump_manifest.json has an invalid final-parallax contract")
@@ -2705,7 +2233,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
     if selected and not active:
         raise ValueError("dump_manifest.json selects V2 without an active producer")
     if subtitle_live and (not active or not selected):
-        raise ValueError("active UIP4 subtitle conditioning requires selected V2 geometry")
+        raise ValueError("active text protection requires selected V2 geometry")
     requested = renderer.get("parallax_v2_render_requested")
     mapping_matches = renderer.get("mapping_artifacts_match_selected_renderer")
     actual_renderer = shared_ui_pin_dump.validate_attribution(document)
@@ -2730,7 +2258,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         "shadow_coordinate is diagnostic only; it has no renderer authority"
         if selected else None
     )
-    _single_band_capture(document)
+    _require_current_live_shader_source(document)
     expected_vertical_role = (
         "least column-wise upper envelope v+ >= candidate with adjacent-row source-U change <= "
         "max_vertical_shear/content_width; diagnostic evidence only"
@@ -2741,7 +2269,10 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         "feeds the row majorant"
         if selected else None
     )
-    expected_final_role = 'ordinary Base retains its existing slope bounds; protected Final is an independent diagnostic; shared pin field alone adds subtitle displacement' if selected else None
+    expected_final_role = (
+        "the scene's field keeps its slope bounds; text is never in a field: the draw's shared "
+        "pin field holds the protected pixels at their plane"
+        if selected else None)
     expected_collar_defocus = ({
         "enabled": False,
         "role": ("disabled after live hand-boundary halo regression; live color uses one "
@@ -2771,11 +2302,8 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         "shadow_vertical_conditioned.f32":
             ("parallax-v2 orientation-selective vertical conditioner", False),
         "shadow_final_parallax.f32": (
-            "parallax-v2 independent protected final displacement diagnostic", True),
+            "parallax-v2 final displacement field of the scene", True),
     }
-    if subtitle_live:
-        expected_artifacts["shadow_base_final_parallax.f32"] = (
-            "ordinary post-limiter V2 field before UIP4 conditioning", True)
     for name, (stage, required) in expected_artifacts.items():
         descriptor = artifacts.get(name)
         # Exact geometry fields carry a mandatory SHA-256 of the written bytes; a manifest
@@ -2796,12 +2324,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         if hashed and not _is_sha256_hex(descriptor.get("sha256")):
             raise ValueError(
                 "dump_manifest.json geometry artifact lacks a valid content sha256")
-    dimension_names = (
-        "shadow_coordinate", "shadow_candidate_parallax",
-        "shadow_vertical_majorant",
-        "shadow_vertical_conditioned",
-        *(('shadow_base_final_parallax',) if subtitle_live else ()),
-        "shadow_final_parallax")
+    dimension_names = _GEOMETRY_CHAIN_FIELDS
     geometry_dimensions = [dimensions.get(name) for name in dimension_names]
     if active:
         if any(not isinstance(value, dict) for value in geometry_dimensions):
@@ -2838,10 +2361,10 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         elif composite_runtime is not None:
             raise ValueError(
                 "legacy DAV2 dump must not claim fused composite runtime provenance")
-        if subtitle_live and not coordinate_contract.subtitle_ocr_field_is_calibrated(
+        if subtitle_live and not coordinate_contract.text_mask_field_is_calibrated(
                 geometry_width, geometry_height):
             raise ValueError(
-                "active UIP4 subtitle conditioning requires a calibrated live field")
+                "active text protection requires a calibrated live field")
         model_dimensions = dimensions.get("model_input")
         raw_dimensions = dimensions.get("raw_depth")
         source_dimensions = dimensions.get("source")
@@ -2898,10 +2421,8 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         capture_grid = source_capture_grid
     elif any(value is not None for value in geometry_dimensions):
         raise ValueError("dump_manifest.json exposes inactive V2 geometry dimensions")
-    if not subtitle_live and (
-            "shadow_base_final_parallax.f32" in artifacts or
-            "shadow_base_final_parallax" in dimensions):
-        raise ValueError("inactive subtitle conditioning exposes a UIP4 base field")
+    if "shadow_base_final_parallax" in dimensions:
+        raise ValueError("dump_manifest.json describes a second scene field; text is never in a field")
 
     region_summary = document.get("window_region")
     region_descriptor = artifacts.get("window_region.json")
@@ -2961,9 +2482,10 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         "depth_input_region_available": True,
         "depth_input_mode": input_mode,
         "position_authority": (
-            (["shadow_base_final_parallax", "subtitle_glyph_matte", "contour_source",
-              "subtitle_condition_params", "contour_identity", "render_source"]
-             if subtitle_live else ["shadow_final_parallax"]) +
+            ["shadow_final_parallax"] +
+            ([_SUBTITLE_ARTIFACT_DIMENSIONS["band"], _SUBTITLE_ARTIFACT_DIMENSIONS["condition"],
+              _SUBTITLE_ARTIFACT_DIMENSIONS["identity"], "render_source"]
+             if subtitle_live else []) +
             (["depth_input_region"] if input_mode == "window-region" else [])),
         "window_region_available": region_available,
         "window_region_observer_status": region_observer_status,
@@ -3039,21 +2561,22 @@ def _gpu_trace_contract_expected_sections() -> Dict[str, Any]:
                     "immutable postprocessed transaction snapshot; branch remains invalid "
                     "unless RQST/CBRG/cookies/token/class all authenticate"),
             },
-            "subtitle_locator": {
+            "subtitle_plane": {
                 "word_offset": 88, "word_count": 40,
                 "validity": (
-                    "post-finalization UIP4 for an authenticated subtitle observation; "
-                    "held_with_depth preserves the byte-identical immediately prior tuple "
+                    "the text plane's state after an authenticated subtitle observation; "
+                    "held_with_depth preserves the byte-identical immediately prior state "
                     "and frame identity; "
                     "subtitle_suppressed bytes are frozen/unused"),
             },
             "subtitle_condition": {
                 "word_offset": 128, "word_count": 6,
                 "validity": (
-                    "post-finalization SCP4 for an authenticated subtitle observation; active payload "
-                    "matches current UIP4 slots and applied target, inactive payload is zero with fresh "
-                    "schema/tag; held_with_depth preserves the byte-identical immediately prior params; "
-                    "suppressed words are unused; actual OCR8 covers are verified separately"),
+                    "the condition the draw reads after an authenticated subtitle observation; an "
+                    "active payload is count one, kinds zero, value two and the state's applied "
+                    "plane, an inactive payload is zero with fresh schema/tag; held_with_depth "
+                    "preserves the byte-identical immediately prior words; suppressed words are "
+                    "unused"),
             },
             "observation_timestamp": {
                 "word_offset": 134, "word_count": 2,
@@ -3089,11 +2612,11 @@ def _gpu_trace_contract_expected_sections() -> Dict[str, Any]:
             "proposal_magic": GPU_TRACE_PROPOSAL_MAGIC,
             "request_magic": GPU_TRACE_REQUEST_MAGIC,
             "receipt_magic": GPU_TRACE_RECEIPT_MAGIC,
-            "optional_ocr_receipt_magic": GPU_TRACE_OPTIONAL_RECEIPT_MAGIC,
+            "optional_text_mask_receipt_magic": GPU_TRACE_OPTIONAL_RECEIPT_MAGIC,
             "branch": {"reuse": 0, "infer": 1},
             "work": {
                 "none": GPU_TRACE_WORK_NONE,
-                "optional_ocr": GPU_TRACE_WORK_OPTIONAL_OCR,
+                "optional_text_mask": GPU_TRACE_WORK_OPTIONAL_TEXT_MASK,
                 "subtitle_observation": GPU_TRACE_WORK_SUBTITLE_OBSERVATION,
             },
         },
@@ -3101,7 +2624,7 @@ def _gpu_trace_contract_expected_sections() -> Dict[str, Any]:
             "submission_class": {"invalid": 0, "force_infer": 1, "gpu_undecided": 2},
             "depth_disposition": {"invalid": 0, "reuse": 1, "infer": 2},
             "subtitle_disposition": {
-                "suppressed": 0, "optional_ocr": 1, "abstention": 2,
+                "suppressed": 0, "optional_text_mask": 1, "abstention": 2,
                 "held_with_depth": 5, "invalid": 6,
             },
             "host_subtitle_outcome": {
@@ -3110,21 +2633,21 @@ def _gpu_trace_contract_expected_sections() -> Dict[str, Any]:
             "flags": {
                 "input_domain_reset": GPU_TRACE_FLAG_INPUT_DOMAIN_RESET,
                 "dump_forced_at_enqueue": GPU_TRACE_FLAG_DUMP_FORCED_AT_ENQUEUE,
-                "ocr_record_submitted": GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED,
+                "text_mask_record_submitted": GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED,
                 "subtitle_suppressed": GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED,
                 "condition_executed": GPU_TRACE_FLAG_CONDITION_EXECUTED,
                 "subtitle_branch_gated": GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED,
                 "known_mask": GPU_TRACE_KNOWN_FLAGS,
             },
         },
-        "subtitle_locator": {
+        "subtitle_plane": {
             "schema": SUBTITLE_PLANE_STATE_SCHEMA,
             "tag": SUBTITLE_PLANE_STATE_TAG,
             "word_count": GPU_TRACE_PLANE_WORD_COUNT,
         },
         "subtitle_condition": {
-            "schema": coordinate_contract.SUBTITLE_OCR.condition_param_schema,
-            "tag": coordinate_contract.SUBTITLE_OCR.condition_param_tag,
+            "schema": coordinate_contract.TEXT_MASK.condition_param_schema,
+            "tag": coordinate_contract.TEXT_MASK.condition_param_tag,
             "word_count": GPU_TRACE_CONDITION_WORD_COUNT,
         },
         "shader": {
@@ -3146,7 +2669,7 @@ def validate_gpu_trace_contract_document(document: Any) -> Dict[str, Any]:
         "schema", "role", "byte_order", "decoded_trace_schema", "ring", "header_word_offsets",
         "record_word_offsets", "record_sections", "transaction_word_offsets",
         "trace_constant_word_offsets", "tags", "receipt_abi", "enums",
-        "subtitle_locator", "subtitle_condition", "shader",
+        "subtitle_plane", "subtitle_condition", "shader",
     }
     if (not isinstance(document, dict) or set(document) != expected_keys or
             document.get("schema") != GPU_TRACE_CONTRACT_SCHEMA or
@@ -3169,7 +2692,7 @@ def _gpu_trace_authenticate_receipt(
         transaction: tuple[int, ...], token: int, expected_work: int,
         submission_class: int) -> tuple[int, bool, bool]:
     valid_work = expected_work in {
-        GPU_TRACE_WORK_NONE, GPU_TRACE_WORK_OPTIONAL_OCR,
+        GPU_TRACE_WORK_NONE, GPU_TRACE_WORK_OPTIONAL_TEXT_MASK,
         GPU_TRACE_WORK_SUBTITLE_OBSERVATION}
     token_low, token_high = token & 0xFFFFFFFF, token >> 32
     request_valid = (
@@ -3194,7 +2717,7 @@ def _gpu_trace_authenticate_receipt(
         transaction[6] == GPU_TRACE_RECEIPT_MAGIC and
         (marker == 0 or
          (marker == GPU_TRACE_OPTIONAL_RECEIPT_MAGIC and
-          expected_work == GPU_TRACE_WORK_OPTIONAL_OCR and decision == 1)))
+          expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK and decision == 1)))
     optional = receipt_valid and marker == GPU_TRACE_OPTIONAL_RECEIPT_MAGIC
     depth = 0 if not receipt_valid else (1 if decision == 0 else 2)
     return depth, receipt_valid, optional
@@ -3202,10 +2725,10 @@ def _gpu_trace_authenticate_receipt(
 
 def _gpu_trace_subtitle_disposition(
         expected_work: int, host_outcome: int, depth: int,
-        receipt_valid: bool, optional_ocr: bool, flags: int) -> int:
+        receipt_valid: bool, optional_text_mask: bool, flags: int) -> int:
     if flags & ~GPU_TRACE_KNOWN_FLAGS:
         return 6
-    published = bool(flags & GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED)
+    published = bool(flags & GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED)
     suppressed = bool(flags & GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED)
     conditioned = bool(flags & GPU_TRACE_FLAG_CONDITION_EXECUTED)
     branch_gated = bool(flags & GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED)
@@ -3213,25 +2736,25 @@ def _gpu_trace_subtitle_disposition(
         if (not receipt_valid or expected_work == GPU_TRACE_WORK_NONE or
                 suppressed or published or conditioned):
             return 6
-        if (expected_work not in {GPU_TRACE_WORK_OPTIONAL_OCR,
+        if (expected_work not in {GPU_TRACE_WORK_OPTIONAL_TEXT_MASK,
                                   GPU_TRACE_WORK_SUBTITLE_OBSERVATION} or
                 host_outcome != 1):
             return 6
         if depth == 1:
-            return 5 if not optional_ocr else 6
+            return 5 if not optional_text_mask else 6
         if depth != 2:
             return 6
-        return 1 if optional_ocr else 2
+        return 1 if optional_text_mask else 2
     # Authenticated reuse can only retain the branch-gated tuple. Keep the existing
     # force-root invalid-receipt diagnostic abstention; it grants no depth authority.
     if expected_work == GPU_TRACE_WORK_NONE:
         return 0 if host_outcome == 0 and suppressed and not published and not conditioned else 6
     if receipt_valid and depth == 1:
         return 6
-    if expected_work == GPU_TRACE_WORK_OPTIONAL_OCR:
+    if expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK:
         if host_outcome != 1 or suppressed or not published or not conditioned:
             return 6
-        return 1 if optional_ocr else 2
+        return 1 if optional_text_mask else 2
     if expected_work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION:
         return 2 if host_outcome == 1 and not suppressed and published and conditioned else 6
     return 6
@@ -3271,14 +2794,14 @@ def _gpu_trace_domain_tag(
 _GPU_TRACE_CLASS_NAMES = {0: "invalid", 1: "force-infer", 2: "gpu-undecided"}
 _GPU_TRACE_DEPTH_NAMES = {0: "invalid", 1: "reuse", 2: "infer"}
 _GPU_TRACE_SUBTITLE_NAMES = {
-    0: "suppressed", 1: "optional-ocr", 2: "abstention",
+    0: "suppressed", 1: "optional-text-mask", 2: "abstention",
     5: "held-with-depth", 6: "invalid",
 }
 _GPU_TRACE_OUTCOME_NAMES = {
     0: "suppressed", 1: "ordinary-record",
 }
 _GPU_TRACE_WORK_NAMES = {
-    0: "none", 1: "optional-ocr", 2: "subtitle-observation",
+    0: "none", 1: "optional-text-mask", 2: "subtitle-observation",
 }
 
 
@@ -3368,14 +2891,14 @@ def validate_gpu_trace_ring(
                 analysis_generation=generation, source_width=record[18], source_height=record[19],
                 field_width=record[20], field_height=record[21])
             if subtitle == 2 and (decoded_plane["current_valid"] or decoded_plane["current_slot_mask"]):
-                raise ValueError("GPU trace abstention cannot grant current UIP4 slots")
+                raise ValueError("GPU trace abstention cannot claim a usable UIP4 observation")
             if decoded_plane["observation_timestamp_us"] > observation_timestamp_us:
                 raise ValueError("GPU trace UIP4 source time cannot be newer than the transaction")
             if not subtitle_held and decoded_plane["observation_timestamp_us"] != observation_timestamp_us:
                 raise ValueError("GPU trace UIP4 source time differs from current publication")
             validate_subtitle_condition_words(
                 struct.pack("<6I", *condition), plane_state=decoded_plane,
-                geometry_ready=decoded_plane["current_valid"], require_ocr_kinds=False)
+                geometry_ready=decoded_plane["current_valid"])
             explicit_reset = bool(record[16] & GPU_TRACE_FLAG_INPUT_DOMAIN_RESET) or (
                 previous_ui_plane is not None and
                 (previous_ui_domain_tag != domain_tag or previous_ui_plane[20] != plane[20]))
@@ -3407,8 +2930,8 @@ def validate_gpu_trace_ring(
 
         condition_valid = (
             not suppressed and
-            condition[0] == coordinate_contract.SUBTITLE_OCR.condition_param_schema and
-            condition[1] == coordinate_contract.SUBTITLE_OCR.condition_param_tag)
+            condition[0] == coordinate_contract.TEXT_MASK.condition_param_schema and
+            condition[1] == coordinate_contract.TEXT_MASK.condition_param_tag)
         condition_target = _gpu_trace_json_float(condition[5])
         host_condition_executed = bool(
             record[16] & GPU_TRACE_FLAG_CONDITION_EXECUTED)
@@ -3466,8 +2989,8 @@ def validate_gpu_trace_ring(
                 "input_domain_reset": bool(record[16] & GPU_TRACE_FLAG_INPUT_DOMAIN_RESET),
                 "dump_forced_at_enqueue": bool(
                     record[16] & GPU_TRACE_FLAG_DUMP_FORCED_AT_ENQUEUE),
-                "ocr_record_submitted": bool(
-                    record[16] & GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED),
+                "text_mask_record_submitted": bool(
+                    record[16] & GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED),
                 "subtitle_suppressed": suppressed,
                 "condition_executed": condition_executed,
                 "condition_executed_host_proven": host_condition_executed,
@@ -3488,10 +3011,9 @@ def validate_gpu_trace_ring(
                 "adaptive": {
                     "initialized": plane[24] == 1, "flags": plane[25], "current_level": plane[26],
                     "current_entry_requirement_level": plane[26],
-                    "presented_active": bool(plane[25] & coordinate_contract.SUBTITLE_OCR.plane_adaptive_presented_flag),
-                    "smoothing_time_constant_ms": coordinate_contract.SUBTITLE_OCR.plane_smoothing_time_constant_ms,
-                    "slew_per_eye_source_pixels_per_second": coordinate_contract.SUBTITLE_OCR.plane_slew_source_pixels_per_second,
-                    "retreat_time_constant_ms": coordinate_contract.SUBTITLE_OCR.plane_retreat_time_constant_ms,
+                    "presented_active": bool(plane[25] & coordinate_contract.TEXT_MASK.plane_adaptive_presented_flag),
+                    "smoothing_time_constant_ms": coordinate_contract.TEXT_MASK.plane_smoothing_time_constant_ms,
+                    "slew_per_eye_source_pixels_per_second": coordinate_contract.TEXT_MASK.plane_slew_source_pixels_per_second,
                     "accepted_observation_timestamp_us": _uint64_words(plane[28], plane[29]),
                     "approach_since_us": _uint64_words(plane[30], plane[31]),
                     "retreat_since_us": _uint64_words(plane[32], plane[33]),
@@ -3589,694 +3111,40 @@ def _verify_gpu_trace_artifacts(
     }
 
 
-def _subtitle_contour_cover_mask(
-        rectangles: Any, source_width: int, source_height: int,
-        crop_top: int, crop_height: int, content: tuple[int, int, int, int]) -> Any:
-    import numpy as np
+def _summarize_actual_matte(
+        dump_dir: Any, artifacts: Dict[str, Any],
+        plane: Dict[str, Any], band_layout: Dict[str, Any]) -> Dict[str, Any]:
+    """Describe the text matte the actual draw read, when the package recorded it.
 
-    left, top, right, bottom = content
-    x = 2 * left * source_width + (2 * np.arange(source_width, dtype=np.int64) + 1) * (right - left)
-    y = 2 * top * source_height + (2 * (np.arange(crop_height, dtype=np.int64) + crop_top) + 1) * (bottom - top)
-    covered = np.zeros((crop_height, source_width), dtype=bool)
-    for rectangle in rectangles:
-        covered |= ((x[None, :] >= 2 * rectangle["left"] * source_width) &
-                    (x[None, :] < 2 * rectangle["right"] * source_width) &
-                    (y[:, None] >= 2 * rectangle["top"] * source_height) &
-                    (y[:, None] < 2 * rectangle["bottom"] * source_height))
-    return covered
-
-
-def _subtitle_contour_project_support(
-        support: Any, source_height: int, crop_top: int,
-        field_width: int, field_height: int, content: tuple[int, int, int, int]) -> Any:
-    """Independent integer summed-area oracle for the complete bilinear-node footprint."""
-    import numpy as np
-
-    native = np.asarray(support, dtype=bool)
-    crop_height, source_width = native.shape
-    left, top, right, bottom = content
-    x = np.arange(right - left, dtype=np.int64)
-    y = np.arange(bottom - top, dtype=np.int64)
-    begin_x = np.maximum(0, ((2 * x - 1) * source_width) // (2 * (right - left)))
-    end_x = np.minimum(source_width, -(-(2 * x + 3) * source_width // (2 * (right - left))))
-    begin_y = np.maximum(crop_top, ((2 * y - 1) * source_height) // (2 * (bottom - top))) - crop_top
-    end_y = np.minimum(crop_top + crop_height, -(-(2 * y + 3) * source_height // (2 * (bottom - top)))) - crop_top
-    begin_y = np.clip(begin_y, 0, crop_height)
-    end_y = np.clip(end_y, 0, crop_height)
-    prefix = np.pad(native.astype(np.int64), ((1, 0), (1, 0))).cumsum(axis=0).cumsum(axis=1)
-    sums = (prefix[end_y[:, None], end_x[None, :]] - prefix[begin_y[:, None], end_x[None, :]] -
-            prefix[end_y[:, None], begin_x[None, :]] + prefix[begin_y[:, None], begin_x[None, :]])
-    result = np.zeros((field_height, field_width), dtype=bool)
-    result[top:bottom, left:right] = sums > 0
-    return result
-
-
-def _subtitle_contour_slope_budget(
-        support: Any, source_width: int, source_height: int, crop_top: int,
-        field_width: int, field_height: int, content: tuple[int, int, int, int]) -> Any:
-    """Independent horizontal budget within exact rational five-center vertical slabs.
-
-    Sorted horizontal nearest queries and direct blocked row minima do not reproduce the
-    production prefix/suffix intercept algorithm. No classifier or stereo rendering occurs.
+    The matte belongs to the optional actual-draw evidence. So beyond the recorded file's own
+    hash nothing here rejects a package: the summary says how many pixels the matte marks and,
+    when the dumped observation's mask and depth are usable, whether that is the count the
+    plane state recorded.
     """
     import numpy as np
 
-    mask = np.asarray(support, dtype=bool)
-    left, top, right, bottom = content
-    result = np.full((field_height, field_width), np.inf, dtype=np.float64)
-    if not mask.any():
-        return result
-    offset = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]["gaussian_center_offset_source_pixels"]
-    expanded = np.zeros((mask.shape[0] + 2 * offset, source_width + 2 * offset), dtype=bool)
-    for dx, dy in ((0, 0), (-offset, 0), (offset, 0), (0, -offset), (0, offset)):
-        expanded[offset + dy:offset + dy + mask.shape[0], offset + dx:offset + dx + source_width] |= mask
-    x = (np.arange(right - left, dtype=np.float64) + .5) * source_width / (right - left) - .5 + offset
-    policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]
-    radius_x = source_width / (right - left) + policy["distance_completion_source_pixels"]
-    coefficient_x, _ = _subtitle_budget_coefficients(source_width, source_height, content)
-    costs = np.full((expanded.shape[0], right - left), np.inf, dtype=np.float64)
-    for row in range(expanded.shape[0]):
-        centers = np.flatnonzero(expanded[row])
-        if not centers.size:
-            continue
-        position = np.searchsorted(centers, x)
-        before = centers[np.maximum(position - 1, 0)]
-        after = centers[np.minimum(position, len(centers) - 1)]
-        nearest = np.minimum(np.abs(x - before), np.abs(x - after))
-        costs[row] = np.maximum(nearest - radius_x, 0) * coefficient_x
-    rows = np.flatnonzero(np.isfinite(costs[:, 0]))
-    content_height = bottom - top
-    denominator = 2 * content_height
-    radius_numerator = 2 * source_height + denominator * policy["distance_completion_source_pixels"]
-    for row in range(content_height):
-        center_numerator = ((2 * row + 1) * source_height - content_height +
-                            denominator * (offset - crop_top))
-        eligible = ((rows * denominator >= center_numerator - radius_numerator) &
-                    (rows * denominator <= center_numerator + radius_numerator))
-        if eligible.any():
-            result[top + row, left:right] = costs[rows[eligible]].min(axis=0)
-    return result
+    def available(name: str) -> bool:
+        descriptor = artifacts.get(name)
+        return isinstance(descriptor, dict) and descriptor.get("available") is True
 
-
-def _subtitle_budget_coefficients(source_width: int, source_height: int,
-                                  content: tuple[int, int, int, int]) -> tuple[float, float]:
-    """Exact-real costs from the same integer Q30 steps, with source aspect conversion."""
-    width, height = content[2] - content[0], content[3] - content[1]
-    scale = 1 << 30
-    horizontal_step = max(1, int(_DEFAULTS.max_horizontal_slope * scale) // width) / scale
-    vertical_step = max(1, int(_DEFAULTS.max_vertical_shear * scale) // width) / scale
-    return horizontal_step * width, vertical_step * source_width * height / source_height
-
-
-def _subtitle_budget_error_bound(reference: Any, source_width: int, source_height: int,
-                                 content: tuple[int, int, int, int]) -> Any:
-    """IEEE FP32 bound for horizontal coordinates, radius and nearest-center costs.
-
-    Vertical slab membership is exact integer arithmetic and has no numeric admission band.
-    Horizontal coordinates take at most four rounded operations; radius takes divide/add.
-    The coefficient takes one rounded operation after exact integer-Q30 steps. Eight further
-    epsilon-scaled terms enclose horizontal subtraction, max-with-zero and multiplication.
-    Minima and max-with-zero are nonexpansive. This is numeric admission, not a quality waiver.
-    """
-    import numpy as np
-
-    budget = np.asarray(reference, dtype=np.float64)
-    epsilon = float(np.finfo(np.float32).eps)
-    policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]
-    offset = policy["gaussian_center_offset_source_pixels"]
-    radius_x = source_width / (content[2] - content[0]) + policy["distance_completion_source_pixels"]
-    cx, _ = _subtitle_budget_coefficients(source_width, source_height, content)
-    coordinate_error = cx * (4 * epsilon * source_width + 2 * epsilon * radius_x)
-    magnitude = cx * (source_width + 2 * offset + radius_x)
-    return coordinate_error + (8 * epsilon / (1 - 8 * epsilon)) * (magnitude + np.maximum(budget, 1))
-
-
-def _subtitle_completion_weight_and_proposal(base: Any, budget: Any, target: Any,
-                                            source_width: int) -> tuple[Any, Any]:
-    """Separate FP32 operations and exact rounded weight endpoints of direct completion."""
-    import numpy as np
-
-    b, d, ui = np.asarray(base, dtype=np.float32), np.asarray(budget, dtype=np.float32), np.float32(target)
-    if b.shape != d.shape:
-        raise ValueError("completion Base/budget shapes differ")
-    difference = np.subtract(ui, b, dtype=np.float32)
-    gap = np.multiply(np.abs(difference), np.float32(source_width), dtype=np.float32)
-    weight, proposal = np.zeros_like(b), b.copy()
-    center = d == 0
-    active = np.isfinite(d) & (d > 0) & (gap > 0) & (d < gap)
-    weight[center] = np.float32(1)
-    with np.errstate(under="ignore", over="ignore", invalid="ignore", divide="ignore"):
-        ratio = np.divide(d[active], gap[active], dtype=np.float32)
-        weight[active] = np.clip(np.subtract(np.float32(1), ratio, dtype=np.float32),
-                                 np.float32(0), np.float32(1))
-        normalized = np.divide(d, np.float32(source_width), dtype=np.float32)
-        interior = active & (weight > 0) & (weight < 1)
-        lower = np.subtract(ui, normalized, dtype=np.float32)
-        upper = np.add(ui, normalized, dtype=np.float32)
-        proposal[interior] = np.where(difference[interior] > 0, lower[interior], upper[interior])
-        # The rounded difference/gap can be one ulp wider than the exact Base/UI interval.
-        # Copy its endpoint words explicitly when direct division/addition reaches or crosses it.
-        base_endpoint = interior & np.where(difference > 0, proposal <= b, proposal >= b)
-        ui_endpoint = interior & np.where(difference > 0, proposal >= ui, proposal <= ui)
-        proposal[base_endpoint] = b[base_endpoint]
-        proposal[ui_endpoint] = ui
-    proposal[weight == 1] = ui
-    return weight, proposal
-
-
-def _subtitle_current_probability(probability: Any, source_width: int, crop_height: int) -> tuple[Any, Any]:
-    """Validate four contributors and sample the joined map at native pixel centers."""
-    import numpy as np
-
-    height, width = coordinate_contract.SUBTITLE_OCR.output_shape[-2:]
-    image = np.asarray(probability, dtype=np.float32).reshape(height, width)
-    ratio_x = np.float32(width) / np.float32(source_width)
-    ratio_y = np.float32(height) / np.float32(crop_height)
-    centered_x = np.arange(source_width, dtype=np.float32) + np.float32(.5)
-    centered_y = np.arange(crop_height, dtype=np.float32) + np.float32(.5)
-    scaled_x, scaled_y = centered_x * ratio_x, centered_y * ratio_y
-    x, y = scaled_x - np.float32(.5), scaled_y - np.float32(.5)
-    xlo, ylo = np.floor(x).astype(np.int32), np.floor(y).astype(np.int32)
-    fx, fy = x - np.floor(x), y - np.floor(y)
-    xa, xb = np.clip(xlo, 0, width - 1), np.clip(xlo + 1, 0, width - 1)
-    ya, yb = np.clip(ylo, 0, height - 1), np.clip(ylo + 1, 0, height - 1)
-    tl, tr = image[np.ix_(ya, xa)], image[np.ix_(ya, xb)]
-    bl, br = image[np.ix_(yb, xa)], image[np.ix_(yb, xb)]
-    valid = np.ones((crop_height, source_width), dtype=bool)
-    for contributor in (tl, tr, bl, br):
-        valid &= np.isfinite(contributor) & (contributor >= 0) & (contributor <= 1)
-    with np.errstate(invalid="ignore", over="ignore"):
-        upper_delta, lower_delta = tr - tl, br - bl
-        upper_product, lower_product = upper_delta * fx[None, :], lower_delta * fx[None, :]
-        upper, lower = tl + upper_product, bl + lower_product
-        vertical_delta = lower - upper
-        vertical_product = vertical_delta * fy[:, None]
-        sampled = upper + vertical_product
-    return valid, sampled
-
-
-def _subtitle_current_spatial_edges(source: Any) -> tuple[Any, Any]:
-    """Current native contrast only; invalid/out-of-crop neighbors cannot supply evidence."""
-    import numpy as np
-
-    values = np.asarray(source, dtype=np.float32)
-    height, width = values.shape[:2]
-    valid = ((values[..., 3] == 1) & np.isfinite(values[..., :3]).all(axis=2) &
-             (values[..., :3] >= 0).all(axis=2) & (values[..., :3] <= 1).all(axis=2))
-    horizontal = np.zeros((height, width), dtype=bool)
-    vertical = np.zeros((height, width), dtype=bool)
-    policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]
-    radius = policy["spatial_edge_radius_source_pixels"]
-    threshold = np.float32(policy["spatial_edge_rgb_distance"])
-    for dx, dy in ((-radius, 0), (radius, 0), (0, -radius), (0, radius)):
-        x0, x1 = max(0, -dx), min(width, width - dx)
-        y0, y1 = max(0, -dy), min(height, height - dy)
-        if x0 >= x1 or y0 >= y1:
-            continue
-        own = values[y0:y1, x0:x1, :3]
-        neighbor = values[y0 + dy:y1 + dy, x0 + dx:x1 + dx, :3]
-        neighbor_valid = valid[y0 + dy:y1 + dy, x0 + dx:x1 + dx]
-        with np.errstate(invalid="ignore", over="ignore"):
-            contrast = np.max(np.abs(own - neighbor), axis=2)
-        result = horizontal if dx else vertical
-        result[y0:y1, x0:x1] |= valid[y0:y1, x0:x1] & neighbor_valid & (contrast > threshold)
-    return horizontal, vertical
-
-
-def _subtitle_current_spatial_edge(source: Any) -> Any:
-    x, y = _subtitle_current_spatial_edges(source)
-    return x | y
-
-
-def _subtitle_current_search_rectangles(cores: Any, covers: Any, source_width: int,
-                                        content: tuple[int, int, int, int],
-                                        current_reference_center_twice_source: int | None = None,
-                                        current_ribbon_mask: int = 0) -> list[dict[str, int]]:
-    """Current fixed-core line center controls only the corrective expanded search side."""
-    policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]
-    reference = source_width if current_reference_center_twice_source is None else current_reference_center_twice_source
-    if type(reference) is not int or abs(reference) > policy["source_max_extent"]:
-        raise ValueError("native glyph search has an invalid current signed center reference")
-    if type(current_ribbon_mask) is not int or not 0 <= current_ribbon_mask < (1 << len(cores)):
-        raise ValueError("native glyph search has an invalid current ribbon mask")
-    cw = content[2] - content[0]
-    detector_width = coordinate_contract.SUBTITLE_OCR.output_shape[-1]
-    inset = policy["ordinary_search_inset_detector_pixels"] * cw // detector_width
-    bias = policy["ordinary_search_center_bias_detector_pixels"]
-    numerator = coordinate_contract.SUBTITLE_OCR.line_group_min_vertical_iou_numerator
-    denominator = coordinate_contract.SUBTITLE_OCR.line_group_min_vertical_iou_denominator
-    result = []
-    for slot, (core, cover) in enumerate(zip(cores, covers)):
-        if current_ribbon_mask & (1 << slot):
-            result.append({key: cover[key] for key in ("left", "top", "right", "bottom")})
-            continue
-        line_left, line_right = core["left"], core["right"]
-        for other_slot, other in enumerate(cores):
-            if current_ribbon_mask & (1 << other_slot):
-                continue
-            intersection = max(0, min(core["bottom"], other["bottom"]) - max(core["top"], other["top"]))
-            union = max(core["bottom"], other["bottom"]) - min(core["top"], other["top"])
-            if intersection * denominator >= union * numerator:
-                line_left, line_right = min(line_left, other["left"]), max(line_right, other["right"])
-        # Cross-products preserve the strict one-producer-cell boundary and signed references.
-        center_numerator = (line_left + line_right - 2 * content[0]) * source_width * detector_width
-        allow_left = center_numerator > (reference * detector_width + 2 * bias * source_width) * cw
-        allow_right = center_numerator < (reference * detector_width - 2 * bias * source_width) * cw
-        search = {key: cover[key] for key in ("left", "top", "right", "bottom")}
-        if not allow_left and cover["left"] != content[0]:
-            search["left"] = min(core["left"], search["left"] + inset)
-        if not allow_right and cover["right"] != content[2]:
-            search["right"] = max(core["right"], search["right"] - inset)
-        height = core["bottom"] - core["top"]
-        pad = (height * policy["ordinary_search_pad_height_numerator"] +
-               policy["ordinary_search_pad_height_denominator"] - 1) // policy["ordinary_search_pad_height_denominator"]
-        search["top"] = max(search["top"], core["top"] - pad)
-        result.append(search)
-    return result
-
-
-def _subtitle_current_glyph_evidence(source: Any, probability_valid: Any, probability: Any,
-                                     cores: Any, covers: Any, source_height: int,
-                                     crop_top: int, content: tuple[int, int, int, int],
-                                     current_reference_center_twice_source: int | None = None,
-                                     current_ribbon_mask: int = 0) -> Any:
-    """Authenticate current integer palettes/strokes, independently of diagnostic history.
-
-    Strong probability locates palette anchors; it never directly authorizes a source pixel.
-    All color-mode decisions after the explicit FP32 Q16 conversion use integer rationals.
-    """
-    from functools import cmp_to_key
-    import numpy as np
-
-    policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]
-    values = np.asarray(source, dtype=np.float32)
-    rgb = values[..., :3]
-    height, width = rgb.shape[:2]
-    valid = ((values[..., 3] == 1) & np.isfinite(rgb).all(axis=2) &
-             (rgb >= 0).all(axis=2) & (rgb <= 1).all(axis=2))
-    ex, ey = _subtitle_current_spatial_edges(values)
-    edge = ex | ey
-    maximum_channel = policy["palette_channel_max"]
-    # Invalid samples are not quantized into evidence; avoid NaN-to-integer conversion.
-    safe_rgb = np.where(valid[..., None], rgb, np.float32(0))
-    scaled = np.multiply(safe_rgb, np.float32(maximum_channel), dtype=np.float32)
-    q = np.floor(np.add(scaled, np.float32(.5), dtype=np.float32)).astype(np.int64)
-    qmax, qmin = q.max(axis=2), q.min(axis=2)
-    result = np.zeros((height, width), dtype=bool)
-    columns, rows = policy["palette_grid_columns"], policy["palette_grid_rows"]
-    cw, ch = content[2] - content[0], content[3] - content[1]
-    threshold = np.float32(policy["spatial_edge_rgb_distance"])
-
-    def match_modes(modes: list[tuple[Any, int, int]]) -> Any:
-        matches = np.zeros((height, width), dtype=bool)
-        for sums, count, _ in modes:
-            delta = q * count - sums
-            distance = np.abs(delta).max(axis=2)
-            scale = maximum_channel * count
-            symmetric = (policy["palette_match_rgb_denominator"] * distance <=
-                         policy["palette_match_rgb_numerator"] * scale)
-            matches |= symmetric
-        return matches & valid
-
-    def short_tangent(candidates: Any, axis: int, limit: int) -> Any:
-        accepted = np.zeros((height, width), dtype=bool)
-        ys, xs = np.nonzero(candidates)
-        if limit == 0 or len(xs) == 0:
-            return accepted
-        lengths = np.ones(len(xs), dtype=np.int64)
-        good = np.ones(len(xs), dtype=bool)
-        own = rgb[ys, xs]
-        for sign in (-1, 1):
-            active = good.copy()
-            for step in range(1, limit + 1):
-                ids = np.flatnonzero(active)
-                if not len(ids):
-                    break
-                nx = xs[ids] + (sign * step if axis == 0 else 0)
-                ny = ys[ids] + (sign * step if axis == 1 else 0)
-                inside = (nx >= 0) & (nx < width) & (ny >= 0) & (ny < height)
-                active[ids[~inside]] = False
-                ids, nx, ny = ids[inside], nx[inside], ny[inside]
-                if not len(ids):
-                    continue
-                coherent = valid[ny, nx] & (np.abs(rgb[ny, nx] - own[ids]).max(axis=1) <= threshold)
-                active[ids[~coherent]] = False
-                lengths[ids[coherent]] += 1
-                over = lengths[ids] > limit
-                good[ids[over]] = False
-                active[ids[over]] = False
-        accepted[ys, xs] = good
-        return accepted
-
-    searches = _subtitle_current_search_rectangles(cores, covers, width, content,
-        current_reference_center_twice_source, current_ribbon_mask)
-    for core, cover in zip(cores, searches):
-        sx = (((core["left"] - content[0]) * (2 * columns) +
-               (2 * np.arange(columns, dtype=np.int64) + 1) * (core["right"] - core["left"])) * width) // (2 * columns * cw)
-        sy = (((core["top"] - content[1]) * (2 * rows) +
-               (2 * np.arange(rows, dtype=np.int64) + 1) * (core["bottom"] - core["top"])) * source_height) // (2 * rows * ch) - crop_top
-        sx, sy = np.clip(sx, 0, width - 1), np.clip(sy, 0, height - 1)
-        ax, ay = np.meshgrid(sx, sy)
-        anchors = (valid[ay, ax] & edge[ay, ax] & probability_valid[ay, ax] &
-                   (probability[ay, ax] > np.float32(coordinate_contract.SUBTITLE_OCR.detector_active_probability_threshold)))
-        aq, ar = q[ay, ax][anchors], rgb[ay, ax][anchors]
-        if not len(aq):
-            continue
-        bins = np.minimum((ar * np.float32(4)).astype(np.int64), 3)
-        codes = bins[:, 0] * 16 + bins[:, 1] * 4 + bins[:, 2]
-        anchor_peak = int(aq.max())
-        modes = []
-        for code in range(policy["palette_bin_count"]):
-            selected = aq[codes == code]
-            count = len(selected)
-            if not count:
-                continue
-            # An actual sampled color, never a mean that invents an unobserved shade.
-            # np.argmax returns the earliest row-major grid index on equal peak ties.
-            representative = selected[int(np.argmax(selected.max(axis=1)))]
-            sums = representative * count
-            if (policy["palette_brightness_denominator"] * int(sums.max()) >=
-                    policy["palette_brightness_numerator"] * anchor_peak * count):
-                modes.append((sums, count, code))
-
-        def compare(a: Any, b: Any) -> int:
-            left, right = int(a[0].max()) * b[1], int(b[0].max()) * a[1]
-            if left != right:
-                return -1 if left > right else 1
-            if a[1] != b[1]:
-                return -1 if a[1] > b[1] else 1
-            return (a[2] > b[2]) - (a[2] < b[2])
-
-        def hue_normalized(value: Any) -> Any:
-            peak = int(value.max())
-            hue_max = policy["palette_hue_channel_max"]
-            return (value * hue_max + peak // 2) // max(peak, 1)
-
-        retained = []
-        for mode in sorted(modes, key=cmp_to_key(compare)):
-            rounded = (mode[0] + mode[1] // 2) // mode[1]
-            if any(policy["palette_merge_hue_denominator"] *
-                   int(np.abs(hue_normalized(rounded) -
-                       hue_normalized((prior[0] + prior[1] // 2) // prior[1])).max()) <=
-                   policy["palette_merge_hue_numerator"] * policy["palette_hue_channel_max"] for prior in retained):
-                continue
-            retained.append(mode)
-            if len(retained) == policy["palette_max_modes"]:
-                break
-        if not retained:
-            continue
-        matches = match_modes(retained)
-        if cover["left"] >= cover["right"] or cover["top"] >= cover["bottom"]:
-            continue
-        covered = _subtitle_contour_cover_mask([cover], width, source_height, crop_top, height, content)
-        own = covered & valid & probability_valid & edge
-        foreground = own & matches
-        limit = (policy["long_line_core_height_numerator"] * (core["bottom"] - core["top"]) * source_height //
-                 (policy["long_line_core_height_denominator"] * ch))
-        result |= short_tangent(foreground & ex, 1, limit)
-        result |= short_tangent(foreground & ey, 0, limit)
-        brightest_sum, brightest_count, _ = retained[0]
-        dark = (own &
-            (policy["outline_value_denominator"] * qmax * brightest_count <=
-             policy["outline_value_numerator"] * int(brightest_sum.max())) &
-            (policy["outline_chroma_denominator"] * (qmax - qmin) <=
-             policy["outline_chroma_numerator"] * maximum_channel))
-        radius = policy["outline_probe_radius_source_pixels"]
-        for dy in (-radius, 0, radius):
-            for dx in (-radius, 0, radius):
-                if dx == 0 and dy == 0:
-                    continue
-                x0, x1 = max(0, -dx), min(width, width - dx)
-                y0, y1 = max(0, -dy), min(height, height - dy)
-                if x0 >= x1 or y0 >= y1:
-                    continue
-                neighbor_match = matches[y0 + dy:y1 + dy, x0 + dx:x1 + dx]
-                contrast = np.abs(rgb[y0:y1, x0:x1] - rgb[y0 + dy:y1 + dy, x0 + dx:x1 + dx]).max(axis=2)
-                result[y0:y1, x0:x1] |= dark[y0:y1, x0:x1] & neighbor_match & (contrast > threshold)
-    return result
-
-
-def validate_subtitle_contour_tuple(
-        payloads: Any, *, evidence_frame_id: int, analysis_generation: int,
-        source_width: int, source_height: int, field_width: int, field_height: int,
-        tensor_content: tuple[int, int, int, int], roi_top: int, roi_bottom: int,
-        observation_timestamp_us: int, geometry_ready: bool,
-        ocr_authoritative: bool, current_rectangles: Any,
-        plane_state: Any, current_cores: Any = None,
-        current_reference_center_twice_source: int | None = None) -> Dict[str, Any]:
-    """Authenticate the eleven joined current-probability/diagnostic-history artifacts.
-
-    The context is supplied by the strict OCR8/UIP4, geometry and accepted-root trace readers.
-    Source belongs to the retained inference owner. It is deliberately not compared with current
-    presentation RGB. Current palette/stroke evidence admits support; it is not glyph alpha.
-    An initialized classifier payload supplies its independently validated CURRENT geometry center;
-    the optional source-center fallback is for a canonical all-zero classifier payload or authored
-    legacy contour fixtures. Learned position votes never supply this reference.
-    """
-    import numpy as np
-
-    if not isinstance(payloads, dict) or set(payloads) != set(_SUBTITLE_CONTOUR_ARTIFACT_FILES):
-        raise ValueError("subtitle contour tuple must contain all eleven exact artifact roles")
-    layouts = _subtitle_contour_artifact_layouts(source_width, source_height, field_width, field_height)
-    for role, payload in payloads.items():
-        if not isinstance(payload, (bytes, bytearray, memoryview)) or len(payload) != layouts[role][1]:
-            raise ValueError(f"{role} has an invalid exact byte length/type")
-    content = _subtitle_tensor_content(field_width, field_height, tensor_content)
-    _uint64(evidence_frame_id, "contour inference-owner frame")
-    _uint64(analysis_generation, "contour analysis generation")
-    _uint64(observation_timestamp_us, "contour inference-owner timestamp")
-    if (evidence_frame_id == 0 or observation_timestamp_us == 0 or
-            type(geometry_ready) is not bool or type(ocr_authoritative) is not bool or
-            not isinstance(current_rectangles, list)):
-        raise ValueError("subtitle contour tuple has invalid owner/gate identity")
-    if (type(roi_top) is not int or type(roi_bottom) is not int or
-            not content[1] <= roi_top < roi_bottom <= content[3]):
-        raise ValueError("subtitle contour tuple has invalid authenticated OCR ROI")
-    if len(current_rectangles) > SUBTITLE_PLANE_COVER_CAPACITY:
-        raise ValueError("subtitle contour tuple has too many current covers")
-    for rectangle in current_rectangles:
-        if (not isinstance(rectangle, dict) or
-                any(type(rectangle.get(key)) is not int
-                    for key in ("left", "top", "right", "bottom")) or
-                not content[0] <= rectangle["left"] < rectangle["right"] <= content[2] or
-                not content[1] <= rectangle["top"] < rectangle["bottom"] <= content[3]):
-            raise ValueError("subtitle contour tuple has invalid authenticated current covers")
-    if not isinstance(plane_state, dict) or plane_state.get("cover_geometry_verified") is not True:
-        raise ValueError("subtitle contour tuple requires authenticated UIP4/current OCR8 state")
-    current_count = _uint32(plane_state.get("current_count"), "contour UIP4 current count")
-    flags = _uint32(plane_state.get("flags"), "contour UIP4 flags")
-    plane_content = plane_state.get("tensor_content_rect")
-    if (current_count > SUBTITLE_PLANE_COVER_CAPACITY or current_count != len(current_rectangles) or
-            flags not in (0, SUBTITLE_PLANE_CURRENT_VALID_FLAG) or
-            plane_state.get("current_valid") != (flags == SUBTITLE_PLANE_CURRENT_VALID_FLAG) or
-            plane_state.get("current_slot_mask") != (1 << current_count) - 1 or
-            (flags == 0 and current_count != 0) or
-            plane_state.get("current_rectangles") != current_rectangles or
-            plane_state.get("matched_frame_id") != evidence_frame_id or
-            plane_state.get("analysis_generation") != analysis_generation or
-            plane_state.get("observation_timestamp_us") != observation_timestamp_us or
-            plane_state.get("source_width") != source_width or plane_state.get("source_height") != source_height or
-            plane_state.get("field_width") != field_width or plane_state.get("field_height") != field_height or
-            not isinstance(plane_content, (tuple, list)) or tuple(plane_content) != content):
-        raise ValueError("subtitle contour tuple disagrees with authenticated UIP4/current OCR8 context")
-    current_authority = bool(plane_state["current_valid"] and current_count and
-                             plane_state["adaptive"]["invalid_count"] == 0)
-    policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]
-    eligible = max(source_width, source_height) <= policy["source_max_extent"]
-    crop_height = min(source_height, (source_width + 5) // 6)
-    crop_top = source_height - crop_height
-    native_shape = ((crop_height, source_width) if eligible else (1, 1))
-    support = np.frombuffer(payloads["contour_support"], dtype="<u4").reshape(native_shape)
-    pin = np.frombuffer(payloads["contour_field_pin"], dtype="<u4").reshape(field_height, field_width)
-    distance = np.frombuffer(payloads["contour_distance"], dtype="<f4").reshape(field_height, field_width)
-    identity = _uint32_words(payloads["contour_identity"], policy["history_word_count"], "SCT5 temporal-mask identity")
-    source = np.frombuffer(payloads["contour_source"], dtype="<f2").reshape(*native_shape, 4)
-    history = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(*native_shape, 4)
-    probability = np.frombuffer(payloads["ocr_probability"], dtype="<f4")
-    authority = bool(eligible and geometry_ready and ocr_authoritative and current_authority)
-    snapshot_gate = bool(eligible and geometry_ready and ocr_authoritative)
-    expected_identity = [
-        policy["history_schema"], policy["history_tag"], int(authority), 0,
-        evidence_frame_id & 0xFFFFFFFF, evidence_frame_id >> 32,
-        analysis_generation & 0xFFFFFFFF, analysis_generation >> 32,
-        source_width, source_height, crop_top, crop_height,
-        field_width, field_height, roi_top, roi_bottom, *content,
-        observation_timestamp_us & 0xFFFFFFFF, observation_timestamp_us >> 32,
-        policy["recipe"], *([0] * (policy["history_word_count"] - 23)),
-    ]
-    expected_identity[policy["history_snapshot_valid_word"]] = int(snapshot_gate)
-    if identity != tuple(expected_identity):
-        raise ValueError("SCT5 temporal-mask identity disagrees with exact owner/clock/generation/source/ROI/content/recipe/snapshot/current authority")
-    admitted = support != 0
-    if np.any(support > 1) or np.any(pin > 1):
-        raise ValueError("subtitle temporal support/pin has nonbinary support or unknown enum values")
-    if (np.any(np.isnan(distance)) or np.any(distance < 0) or np.any(np.isneginf(distance)) or
-            np.any((distance == 0) & (distance.view(np.uint32) != 0))):
-        raise ValueError("native support slope budget has invalid nonnegative float/positive-zero evidence")
-    if not snapshot_gate:
-        if np.any(source.view(np.uint16)) or np.any(probability.view(np.uint32)):
-            raise ValueError("globally invalid OCR/geometry/source must publish canonical cleared source/probability snapshots")
-    else:
-        if not np.isfinite(source).all() or np.any((source[..., 3] != 0) & (source[..., 3] != 1)):
-            raise ValueError("contour source snapshot has invalid finite RGBA16F/alpha evidence")
-        if np.any(source[source[..., 3] == 0].view(np.uint16)):
-            raise ValueError("alpha-zero contour source pixels must be canonical zero")
-    if not authority and (admitted.any() or pin.any() or np.any(distance.view(np.uint32) != policy["distance_empty_bits"])):
-        raise ValueError("invalid contour pin authority must publish canonical empty support/pins/distance")
-    color_valid = ((source[..., 3] == 1) & np.isfinite(source[..., :3]).all(axis=2) &
-                   (source[..., :3] >= 0).all(axis=2) & (source[..., :3] <= 1).all(axis=2))
-    if authority:
-        covers = _subtitle_contour_cover_mask(current_rectangles, source_width, source_height, crop_top, crop_height, content)
-        if np.any(admitted & (~covers | ~color_valid)):
-            raise ValueError("native temporal support escapes current covers or valid current source pixels")
-        if not isinstance(current_cores, list) or len(current_cores) != len(current_rectangles):
-            raise ValueError("native support search requires the paired current raw cores")
-        for slot, (cover, core) in enumerate(zip(current_rectangles, current_cores)):
-            if (not isinstance(core, dict) or any(type(core.get(k)) is not int
-                    for k in ("left", "top", "right", "bottom")) or
-                    not cover["left"] <= core["left"] < core["right"] <= cover["right"] or
-                    not cover["top"] <= core["top"] < core["bottom"] <= cover["bottom"]):
-                raise ValueError("native support search has malformed paired current raw cores")
-    # Authenticate the saved state, not an unobserved temporal chain or a replicated classifier.
-    # Valid empty OCR still retains current RGB at count0. Counts0/1 use current RGB exactly;
-    # established streaks carry a fixed anchor bounded against this genuine current observation.
-    valid_bit = policy["history_feature_valid_bit"]
-    mask_bit = policy["history_feature_mask_bit"]
-    confirmation_count = policy["history_confirmation_observations"]
-    count_shift = policy["history_feature_count_shift"]
-    legal_codes = np.array([
-        valid_bit | (count << count_shift) | (mask_bit if count == confirmation_count else 0)
-        for count in range(confirmation_count + 1)
-    ], dtype=np.float32)
-    code = history[..., 3]
-    valid_history = color_valid & snapshot_gate
-    if (np.any(history[~valid_history].view(np.uint32)) or
-            np.any(~np.isin(code[valid_history], legal_codes))):
-        raise ValueError("temporal history has noncanonical invalid pixels or unknown confirmation codes")
-    # Cast only validated small exact codes, avoiding NaN/Inf integer coercion.
-    counts = np.zeros(native_shape, dtype=np.uint32)
-    counts[valid_history] = code[valid_history].astype(np.uint32) >> count_shift
-    expected_support = np.zeros(native_shape, dtype=bool)
-    if authority:
-        probability_valid, sampled_probability = _subtitle_current_probability(probability, source_width, crop_height)
-        glyph = _subtitle_current_glyph_evidence(source, probability_valid, sampled_probability,
-            current_cores, current_rectangles, source_height, crop_top, content,
-            current_reference_center_twice_source, plane_state["current_ribbon_mask"])
-        expected_support = color_valid & covers & probability_valid & (counts > 0) & glyph
-        if np.any((counts != 0) & ~probability_valid):
-            raise ValueError("temporal history positive count lacks valid current probability contributors")
-    if np.any(admitted != expected_support):
-        raise ValueError("native support disagrees with current palette/stroke evidence and positive-count duplicate admission")
-    if not authority and np.any(counts):
-        raise ValueError("temporal history without current pin authority must retain count0 only")
-    if authority and np.any((counts != 0) & ~covers):
-        raise ValueError("temporal history confirmation streak escapes current covers")
-    current_rgb = source[..., :3].astype(np.float32)
-    current_anchor = valid_history & (counts <= 1)
-    if not np.array_equal(history[..., :3][current_anchor].view(np.uint32),
-                          current_rgb[current_anchor].view(np.uint32)):
-        raise ValueError("temporal history count0/1 anchor is not bit-exact current source RGB")
-    established = valid_history & (counts >= 2)
-    anchor = history[..., :3][established]
-    if (not np.isfinite(anchor).all() or np.any((anchor < 0) | (anchor > 1)) or
-            np.any(np.max(np.abs(anchor - current_rgb[established]), axis=1) >
-                   np.float32(policy["history_rgb_distance"]))):
-        raise ValueError("temporal history established anchor is invalid or differs too far from current RGB")
-    anchor_mismatch = valid_history & np.any(
-        history[..., :3].view(np.uint32) != current_rgb.view(np.uint32), axis=2)
-    expected_pin = _subtitle_contour_project_support(admitted, source_height, crop_top, field_width, field_height, content)
-    if not np.array_equal(pin, expected_pin.astype(np.uint32)):
-        raise ValueError("contour field pins differ from the exact integer bilinear footprint")
-    reference = _subtitle_contour_slope_budget(admitted, source_width, source_height, crop_top,
-        field_width, field_height, content)
-    finite_reference = np.isfinite(reference)
-    if (np.any(distance[~finite_reference].view(np.uint32) != policy["distance_empty_bits"]) or
-            not np.isfinite(distance[finite_reference]).all()):
-        raise ValueError("native support slope budget empty/padding or finite-content state differs from admitted rectangles")
-    error = np.abs(distance[finite_reference].astype(np.float64) - reference[finite_reference])
-    bound = _subtitle_budget_error_bound(reference[finite_reference], source_width, source_height, content)
-    if np.any(error > bound):
-        raise ValueError("native support slope budget differs from independent nearest-rectangle minimum beyond its IEEE coordinate bound")
-    weight = np.frombuffer(payloads["gaussian_weight"], dtype="<f4").reshape(field_height, field_width)
-    proposal = np.frombuffer(payloads["gaussian_blend"], dtype="<f4").reshape(field_height, field_width)
-    vertical = np.frombuffer(payloads["gaussian_vertical_conditioned"], dtype="<f4").reshape(field_height, field_width)
-    control = _uint32_words(payloads["gaussian_control"], 1, "Gaussian smoothing control")[0]
-    warmup = _uint32(plane_state.get("warmup_packed"), "UIP4 packed warmup")
-    if warmup != 0:
-        raise ValueError("UIP4 retired warmup word must be canonical zero")
-    warmup_remaining = 0
-    presentation_q = distance
-    control_column = presentation_q[content[1]:content[3], content[0]]
-    expected_control = int(authority and np.any(np.isfinite(control_column) & (control_column >= 0)))
-    if control not in (0, 1) or control != expected_control:
-        raise ValueError("Gaussian smoothing control disagrees with current authority and any eligible content row")
-    if (not np.isfinite(weight).all() or np.any((weight < 0) | (weight > 1)) or
-            np.any((weight == 0) & np.signbit(weight)) or
-            not np.isfinite(proposal).all() or not np.isfinite(vertical).all() or
-            np.any(np.abs(proposal) > np.float32(_DEFAULTS.direct_container_limit)) or
-            np.any(np.abs(vertical) > np.float32(_DEFAULTS.direct_container_limit))):
-        raise ValueError("Gaussian weight/proposal/vertical contains invalid finite unit-range/container evidence")
-    cx = np.clip(np.arange(field_width), content[0], content[2] - 1)
-    cy = np.clip(np.arange(field_height), content[1], content[3] - 1)
-    joined_q = presentation_q[np.ix_(cy, cx)]
-    # M depends on immutable Base in the current minimum-budget recipe. The geometry verifier joins Base
-    # below and proves the actual M/direct proposal there; this tuple proves D and mandatory
-    # source-footprint endpoints without fabricating an unobserved Base value.
-    if (np.any(weight[(joined_q == 0) & bool(control)].view(np.uint32) != np.float32(1).view(np.uint32)) or
-            np.any(weight[~np.isfinite(joined_q)].view(np.uint32)) or
-            (not control and np.any(weight.view(np.uint32)))):
-        raise ValueError("completion weight differs from exact disabled/rectangle endpoints")
-    return {
-        "tuple_verified": True, "authority_valid": authority, "snapshot_gate_valid": snapshot_gate,
-        "native_source_eligible": eligible, "native_width": native_shape[1], "native_height": native_shape[0],
-        "inference_owner_frame_id": evidence_frame_id, "inference_owner_observation_timestamp_us": observation_timestamp_us,
-        "support_pixels": int(admitted.sum()), "field_pin_nodes": int(pin.sum()),
-        "weak_support_pixels": 0,
-        "support_semantics": "binary-current-cover-current-palette-short-stroke-or-local-dark-outline-not-semantic-text-membership",
-        "history_rgb_valid_pixels": int(valid_history.sum()),
-        "history_confirmation_count_histogram": {
-            str(count): int(np.count_nonzero(valid_history & (counts == count)))
-            for count in range(confirmation_count + 1)},
-        "history_anchor_current_bit_mismatch_pixels": int(anchor_mismatch.sum()),
-        "history_anchor_current_numeric_mismatch_pixels": int(np.count_nonzero(
-            valid_history & np.any(history[..., :3] != current_rgb, axis=2))),
-        "history_confirmation_chain_verified": False,
-        "warmup_packed": warmup, "warmup_remaining": warmup_remaining,
-        "gaussian_presentation_policy": policy["gaussian_weight_policy"],
-        "source_alpha_zero_pixels": int(np.count_nonzero(source[..., 3] == 0)),
-        "probability_nonfinite_words": int(np.count_nonzero(~np.isfinite(probability))),
-        "probability_out_of_range_finite_words": int(np.count_nonzero(np.isfinite(probability) & ((probability < 0) | (probability > 1)))),
-        "probability_semantics": "opaque-joined-detector-evidence-not-glyph-alpha",
-        "source_pixel_relation": "sealed-inference-owner-snapshot-no-current-presentation-RGB-equality-claim",
-        "integer_bilinear_projection_verified": True, "slope_budget_verified": True,
-        "slope_budget_admission": "exact-integer-vertical-slab-float64-horizontal-nearest-center-IEEE-operation-envelope",
-        "slope_budget_max_absolute_error": float(error.max()) if error.size else 0.0,
-        "slope_budget_max_error_to_bound_ratio": float(np.max(error / bound)) if error.size else 0.0,
-        "gaussian_smoothing_enabled": bool(control), "gaussian_weight_endpoints_verified": True,
-        "gaussian_weight_base_join_required": True,
+    summary: Dict[str, Any] = {
+        "available": False, "protected_pixels": None, "count_matches_plane_state": None,
     }
-
-
-def _validate_subtitle_classifier_reference(
-        reference: Dict[str, int], source_width: int, source_height: int,
-        input_region: Dict[str, Any]) -> None:
-    authorization = input_region.get("authorization") or {}
-    picture_roi = authorization.get("authority_kind") in {
-        "chromium-video", "foreground-client"}
-    if picture_roi:
-        reference_width, reference_height = source_width, source_height
-        left, top = 0, 0
-    else:
-        reference_width = input_region["source_width"]
-        reference_height = input_region["source_height"]
-        left, top = input_region["inference_rect"][:2]
-    expected_reference = {
-        "center_twice_source": reference_width - 2 * left,
-        "width_source": reference_width,
-        "search_top_source": reference_height - (reference_height + 3) // 4 - top,
-    }
-    if reference != expected_reference:
-        raise ValueError("subtitle classifier history reference differs from the authenticated picture/capture domain")
+    if not available(_SUBTITLE_MATTE_ARTIFACT):
+        return summary
+    payload = _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_MATTE_ARTIFACT)
+    if len(payload) != band_layout["width"] * band_layout["height"] * 4:
+        return summary
+    matte = np.frombuffer(payload, dtype="<u4")
+    if np.any(matte > 1):
+        return summary
+    summary["available"] = True
+    summary["protected_pixels"] = int(np.count_nonzero(matte))
+    # A usable plane state implies the identity says the mask is current (checked by the caller).
+    if plane["current_valid"]:
+        summary["count_matches_plane_state"] = (
+            summary["protected_pixels"] == plane["adaptive"]["covered_count"])
+    return summary
 
 
 def _verify_subtitle_conditioning_artifacts(
@@ -4285,32 +3153,36 @@ def _verify_subtitle_conditioning_artifacts(
         field_width: int, field_height: int,
         tensor_content: tuple[int, int, int, int],
         gpu_trace: Dict[str, Any], shadow_state: Dict[str, Any],
-        joint_plane_mode: int = 3, requested_gain: float | None = None,
-        input_region: Dict[str, Any] | None = None) -> Dict[str, Any]:
+        joint_plane_mode: int = 3, requested_gain: float | None = None) -> Dict[str, Any]:
+    """Verify the text protection's records against the completed observation.
+
+    The plane state must be canonical and be the state of the completed frame, or of the
+    earlier frame a held completion keeps, as the GPU trace proves. The identity must name
+    that same observation, the condition must agree with the plane state, and the band and the
+    rendered source must have their exact layouts.
+    """
     import json
 
-    metadata_payload = _read_hashed_artifact(dump_dir, manifest["artifacts"], "subtitle_conditioning.json")
+    artifacts = manifest["artifacts"]
+    metadata_payload = _read_hashed_artifact(dump_dir, artifacts, "subtitle_conditioning.json")
     try:
         metadata = json.loads(metadata_payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError("subtitle_conditioning.json is malformed") from error
     if metadata != manifest.get("subtitle_conditioning"):
         raise ValueError("subtitle_conditioning.json disagrees with the manifest")
-    if metadata.get("mode") != _SUBTITLE_MODE_CONTOURS:
+    if metadata.get("mode") != _SUBTITLE_MODE_TEXT_MASK:
         return {"mode": _SUBTITLE_MODE_NONE, "subtitle_evidence_verified": False}
     content = _subtitle_tensor_content(field_width, field_height, tensor_content)
-    dynamic_roi = _subtitle_dynamic_roi(source_width, source_height, content)
-    if dynamic_roi is None:
-        raise ValueError("active UIP4 subtitle conditioning has unsupported source/field geometry")
-    roi_top, roi_bottom = dynamic_roi
-    ocr_payload = _read_hashed_artifact(dump_dir, manifest["artifacts"], "subtitle_ocr_record.u32")
-    plane_payload = _read_hashed_artifact(dump_dir, manifest["artifacts"], "subtitle_locator_state.u32")
+    plane_payload = _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["plane_state"])
     plane_words = _uint32_words(plane_payload, SUBTITLE_PLANE_STATE_WORD_COUNT, "UIP4 plane state")
     evidence_frame_id = matched_frame_id
     publication_timestamp = manifest["matched_observation_timestamp_us"]
     matched_trace = gpu_trace.get("matched_record")
     held_with_depth = bool(matched_trace and
                            matched_trace["subtitle_disposition"]["name"] == "held-with-depth")
+    state_timestamp = _uint64_words(shadow_state["gain_last_observation_low"],
+                                   shadow_state["gain_last_observation_high"])
     if held_with_depth:
         evidence_frame_id = matched_trace["subtitle_plane"]["frame_id"]
         if list(plane_words) != matched_trace["subtitle_plane_words"]:
@@ -4318,336 +3190,75 @@ def _verify_subtitle_conditioning_artifacts(
         publication_timestamp = _uint64_words(plane_words[8], plane_words[9])
         if publication_timestamp == 0 or publication_timestamp > manifest["matched_observation_timestamp_us"]:
             raise ValueError("held UIP4 source time must be positive and no newer than current source")
+        if publication_timestamp != state_timestamp:
+            raise ValueError("held UIP4 source time differs from the scene state the completion kept")
         origin = next((row for row in gpu_trace["records"] if
                        row["frame_id"] == evidence_frame_id and
-                       row["subtitle_disposition"]["name"] in {"optional-ocr", "abstention"}), None)
+                       row["subtitle_disposition"]["name"] in {"optional-text-mask", "abstention"}), None)
         if origin is not None and (origin["subtitle_plane_words"] != list(plane_words) or
                                    origin["observation_timestamp_us"] != publication_timestamp):
             raise ValueError("held UIP4 tuple differs from its original source-time publication")
-    ocr = validate_subtitle_ocr_record(
-        ocr_payload, matched_frame_id=evidence_frame_id, analysis_generation=analysis_generation,
-        source_width=source_width, source_height=source_height,
-        field_width=field_width, field_height=field_height,
-        roi_top=roi_top, roi_bottom=roi_bottom, tensor_content=content)
-    classifier_history = ocr["classifier_history"]
-    if (classifier_history["initialized"] and
-            classifier_history["observation_timestamp_us"] != publication_timestamp):
-        raise ValueError("subtitle classifier history clock differs from its current OCR owner")
-    if classifier_history["initialized"] and input_region is not None:
-        _validate_subtitle_classifier_reference(
-            classifier_history["reference"], source_width, source_height, input_region)
-    plane = validate_subtitle_plane_state(
-        plane_payload, ocr_record=ocr, matched_frame_id=evidence_frame_id,
+    plane = validate_subtitle_plane_snapshot(
+        plane_payload, matched_frame_id=evidence_frame_id,
         analysis_generation=analysis_generation, source_width=source_width, source_height=source_height,
         field_width=field_width, field_height=field_height, tensor_content=content,
         expected_observation_timestamp_us=publication_timestamp,
         joint_plane_mode=joint_plane_mode, requested_gain=requested_gain)
-    state_timestamp = _uint64_words(shadow_state["gain_last_observation_low"],
-                                   shadow_state["gain_last_observation_high"])
-    geometry_ready = bool(
+    identity = validate_subtitle_identity_words(
+        _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["identity"]),
+        evidence_frame_id=evidence_frame_id, analysis_generation=analysis_generation,
+        source_width=source_width, source_height=source_height,
+        field_width=field_width, field_height=field_height, tensor_content=content,
+        observation_timestamp_us=publication_timestamp)
+    scene_ready = bool(
         shadow_state["frame_valid"] == 1.0 and
         shadow_state["renderer_authorization_bits"] == _CONTRACT_TAG and
         shadow_state["joint_plane_mode_bits"] == 3 and
         state_timestamp == publication_timestamp and publication_timestamp != 0 and
         shadow_state["control_reserved_0"] == 0)
-    if plane["current_valid"] != bool(geometry_ready and ocr["authoritative"]):
-        raise ValueError("UIP4 current-valid verdict differs from current OCR8/geometry authority")
-    tail = plane_words[SUBTITLE_PLANE_ADAPTIVE_OFFSET:]
-    if not geometry_ready and tail[0] and (tail[1] & 11 or any(tail[index] for index in range(4, 12))):
-        raise ValueError("unavailable geometry must disarm adaptive UI clock and dwell")
-    if (not ocr["authoritative"] or tail[15] != 0) and (tail[1] & 3 or any(tail[index] for index in range(6, 12))):
-        raise ValueError("invalid OCR/probe must disarm adaptive UI dwell")
-    active = bool(plane["current_valid"] and plane["current_count"] and tail[15] == 0)
-    if matched_trace is not None:
-        condition = validate_subtitle_condition_words(
-            struct.pack("<6I", *matched_trace["subtitle_condition_words"]),
-            plane_state=plane, geometry_ready=geometry_ready)
-        active = condition[4] == coordinate_contract.SUBTITLE_OCR.condition_param_fully_active_value
+    # The state says the mask and the depth are both usable exactly when the mask is current
+    # and the scene's state is published for the same observation.
+    if plane["current_valid"] != bool(scene_ready and identity["mask_current"]):
+        raise ValueError("UIP4 usable verdict differs from the mask's identity and the scene's state")
     condition = validate_subtitle_condition_words(
-        _read_hashed_artifact(dump_dir, manifest["artifacts"], "subtitle_condition_params.u32"),
-        plane_state=plane, geometry_ready=geometry_ready)
+        _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["condition"]),
+        plane_state=plane, geometry_ready=scene_ready)
     if matched_trace is not None and tuple(matched_trace["subtitle_condition_words"]) != condition:
         raise ValueError("SCP4 render artifact differs from matched trace tuple")
-    active = condition[4] == coordinate_contract.SUBTITLE_OCR.condition_param_fully_active_value
-    contour = validate_subtitle_contour_tuple(
-        {role: _read_hashed_artifact(dump_dir, manifest["artifacts"], name)
-         for role, name in _SUBTITLE_CONTOUR_ARTIFACT_FILES.items()},
-        evidence_frame_id=evidence_frame_id, analysis_generation=analysis_generation,
-        source_width=source_width, source_height=source_height,
-        field_width=field_width, field_height=field_height, tensor_content=content,
-        roi_top=roi_top, roi_bottom=roi_bottom,
-        observation_timestamp_us=publication_timestamp, geometry_ready=geometry_ready,
-        ocr_authoritative=ocr["authoritative"], current_rectangles=plane["current_rectangles"],
-        current_cores=ocr["raw_boxes"][:plane["current_count"]],
-        current_reference_center_twice_source=(classifier_history["reference"]["center_twice_source"]
-            if classifier_history["initialized"] else None),
-        plane_state=plane)
-    import numpy as np
-    for name, expected in _subtitle_render_metadata().items():
-        try:
-            metadata = json.loads(_read_hashed_artifact(dump_dir, manifest["artifacts"], name))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ValueError("analytic subtitle metadata is invalid JSON") from error
-        if metadata != expected:
-            raise ValueError("analytic subtitle metadata has an unknown recipe or tuple binding")
-    native_shape = (contour["native_height"], contour["native_width"])
-    dense = np.frombuffer(_read_hashed_artifact(dump_dir, manifest["artifacts"], "subtitle_glyph_matte.u32"), dtype="<u4").reshape(native_shape)
-    sparse = np.frombuffer(_read_hashed_artifact(dump_dir, manifest["artifacts"], "contour_support.u32"), dtype="<u4").reshape(native_shape)
-    joined = np.frombuffer(_read_hashed_artifact(dump_dir, manifest["artifacts"], "contour_source.rgba16f"), dtype="<f2").reshape(*native_shape, 4)
-    expected_dense = subtitle_dense_glyph_matte(sparse, joined) if contour["authority_valid"] else np.zeros(native_shape, dtype="<u4")
-    if not np.array_equal(dense, expected_dense):
-        raise ValueError("native glyph matte differs from the authenticated same-observation recipe")
-    raw_source = _read_hashed_artifact(dump_dir, manifest["artifacts"], "render_source.bin")
+    active = condition[4] == coordinate_contract.TEXT_MASK.condition_param_fully_active_value
+    try:
+        condition_metadata = json.loads(
+            _read_hashed_artifact(dump_dir, artifacts, "subtitle_condition_params.json"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("text plane condition metadata is invalid JSON") from error
+    if condition_metadata != _subtitle_condition_metadata():
+        raise ValueError("text plane condition metadata has an unknown tuple binding")
+    band_layout, band_bytes = _subtitle_artifact_layouts(source_width, source_height)["band"]
+    if len(_read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["band"])) != band_bytes:
+        raise ValueError("text band has an invalid byte length")
+    raw_source = _read_hashed_artifact(dump_dir, artifacts, "render_source.bin")
     source_layout = manifest["dimensions"]["render_source"]
     native_bpp = {87: 4, 88: 4, 28: 4, 10: 8}.get(source_layout.get("format_value"))
     if native_bpp is None or len(raw_source) != source_layout["width"] * source_layout["height"] * native_bpp:
         raise ValueError("exact rendered native source has invalid format or byte length")
-    analytic = {"tuple_verified": True, "matte_recipe_verified": True,
-        "matte_pixels": int(np.count_nonzero(dense)), "condition_params_verified": True,
-        "native_render_source_verified": True, "selected_map_contract": dict(coordinate_contract.SELECTED_MAP),
-        "render_enabled": manifest["selected_map"]["render_enabled"],
-        "current_rgb_policy": "exact-native-source-preserved-for-pointwise-revocation; no-preview-equality-claim"}
     return {
-        "mode": _SUBTITLE_MODE_CONTOURS, "subtitle_evidence_verified": True,
-        "geometry_ready": geometry_ready, "geometry_publication_timestamp_us": publication_timestamp,
+        "mode": _SUBTITLE_MODE_TEXT_MASK, "subtitle_evidence_verified": True,
+        "scene_ready": scene_ready, "publication_timestamp_us": publication_timestamp,
         "evidence_frame_id": evidence_frame_id, "held_with_depth": held_with_depth,
-        "ocr_authoritative": ocr["authoritative"], "ocr_raw_count": ocr["raw_count"],
-        "ocr_ordinary_cover_horizontal_guard": ocr["ordinary_cover_horizontal_guard"],
-        "ocr_line_centering": ocr["line_centering"],
-        "ocr_final_count": ocr["final_count"], "source_width": source_width, "source_height": source_height,
+        "mask_current": identity["mask_current"],
+        "source_width": source_width, "source_height": source_height,
         "field_width": field_width, "field_height": field_height, "tensor_content_rect": content,
-        "roi_top": roi_top, "roi_bottom": roi_bottom,
-        "current_valid": plane["current_valid"], "current_slot_mask": plane["current_slot_mask"],
-        "current_count": plane["current_count"], "current_rectangles": plane["current_rectangles"],
-        "current_ribbon_mask": plane["current_ribbon_mask"],
+        "band_top": identity["band_top"], "band_height": identity["band_height"],
+        "current_valid": plane["current_valid"], "protected": plane["protected"],
+        "protected_pixels": plane["adaptive"]["covered_count"],
         "target": plane["target"], "target_bits": plane["target_bits"], "active_level": 2 if active else 0,
         "joint_plane_mode": joint_plane_mode, "display_budget": plane["display_budget"],
-        "adaptive": plane["adaptive"], "warmup_packed": plane["warmup_packed"],
-        "warmup_remaining": plane["warmup_remaining"], "contour": contour, "analytic": analytic,
+        "adaptive": plane["adaptive"],
+        "matte": _summarize_actual_matte(dump_dir, artifacts, plane, band_layout),
+        "native_render_source_verified": True,
+        "selected_map_contract": dict(coordinate_contract.SELECTED_MAP),
+        "render_enabled": manifest["selected_map"]["render_enabled"],
     }
-
-
-def _subtitle_gaussian_joined_base(base_field: Any, subtitle: Dict[str, Any]) -> tuple[Any, tuple[int, int, int, int]]:
-    import numpy as np
-
-    base = np.asarray(base_field, dtype=np.float32)
-    if base.ndim != 2 or not np.isfinite(base).all() or np.any(np.abs(base) > np.float32(_DEFAULTS.direct_container_limit)):
-        raise ValueError("Gaussian Base must be a finite two-dimensional sealed display field")
-    height, width = base.shape
-    content = _subtitle_tensor_content(width, height, subtitle.get("tensor_content_rect"))
-    # A disabled observation copies the complete immutable input, including real padding bits.
-    # Finite active budgets use nearest-content Base; infinite rows retain dispatch Base bits.
-    return base, content
-
-
-def _subtitle_gaussian_target(subtitle: Dict[str, Any]) -> Any:
-    import numpy as np
-
-    target32 = np.float32(subtitle.get("target"))
-    if (subtitle.get("joint_plane_mode") != 3 or subtitle.get("active_level") != 2 or
-            not np.isfinite(target32) or
-            not np.float32(0) <= target32 <= np.float32(_DEFAULTS.direct_container_limit)):
-        raise ValueError("Gaussian proposal lacks authenticated fully active current plane")
-    return target32
-
-
-def _subtitle_completion_proposal_interval(base: Any, budget: Any, target: Any,
-                                           source_width: int) -> tuple[Any, Any]:
-    """SM5 operation-specific enclosure for divide then signed add/subtract.
-
-    D3D11.3 Functional Specification 3.1.3.2 permits x/y as x*(1/y), with a 1-ULP
-    reciprocal and 0.5-ULP (round-to-nearest) multiply, or an equally accurate direct divide:
-    https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm
-    Enclose those attributed intermediate results, then the separate signed add/subtract.
-    Signed-zero flush is admitted only for genuinely subnormal operation results.
-    This is not a visual epsilon or a weighted interpolation formula; endpoints stay exact.
-    """
-    import numpy as np
-
-    def floor32(value):
-        exact = np.asarray(value, dtype=np.float64)
-        rounded = exact.astype(np.float32)
-        enclosed = np.where(rounded.astype(np.float64) > exact,
-                            np.nextafter(rounded, np.float32(-np.inf)), rounded).astype(np.float32)
-        return np.where((exact > 0) & (exact < np.finfo(np.float32).tiny),
-                        np.float32(0), enclosed).astype(np.float32)
-
-    def ceil32(value):
-        exact = np.asarray(value, dtype=np.float64)
-        rounded = exact.astype(np.float32)
-        enclosed = np.where(rounded.astype(np.float64) < exact,
-                            np.nextafter(rounded, np.float32(np.inf)), rounded).astype(np.float32)
-        return np.where((exact < 0) & (exact > -np.finfo(np.float32).tiny),
-                        np.float32(-0.0), enclosed).astype(np.float32)
-
-    b = np.asarray(base, dtype=np.float32)
-    d = np.asarray(budget, dtype=np.float32).astype(np.float64)
-    ui = float(np.float32(target))
-    width = float(np.float32(source_width))
-    normalized_lo = floor32(d / width).astype(np.float64)
-    normalized_hi = ceil32(d / width).astype(np.float64)
-    if source_width != 1:  # D3D explicitly requires x/1 == x, except permitted denorm flush.
-        reciprocal = 1.0 / width
-        reciprocal_ulp = math.ldexp(1.0, math.frexp(reciprocal)[1] - 24)
-        # Only representable reciprocals within one ULP of the exact reciprocal can occur.
-        reciprocal_lo = float(ceil32(reciprocal - reciprocal_ulp))
-        reciprocal_hi = float(floor32(reciprocal + reciprocal_ulp))
-        product_lo_exact, product_hi_exact = d * reciprocal_lo, d * reciprocal_hi
-        product_lo = product_lo_exact.astype(np.float32).astype(np.float64)
-        product_hi = product_hi_exact.astype(np.float32).astype(np.float64)
-        product_lo = np.where((product_lo_exact > 0) & (product_lo_exact < np.finfo(np.float32).tiny),
-                              0.0, product_lo)
-        normalized_lo = np.minimum(normalized_lo, product_lo)
-        normalized_hi = np.maximum(normalized_hi, product_hi)
-    positive = np.subtract(np.float32(target), b, dtype=np.float32) > 0
-    low = np.where(positive, ui - normalized_hi, ui + normalized_lo)
-    high = np.where(positive, ui - normalized_lo, ui + normalized_hi)
-    interval_low, interval_high = floor32(low), ceil32(high)
-    # Production saturates the direct arithmetic to the immutable closed interval, with
-    # explicit endpoint copies. Monotonic clipping encloses every admitted rounded result.
-    minimum, maximum = np.minimum(b, np.float32(target)), np.maximum(b, np.float32(target))
-    return np.clip(interval_low, minimum, maximum), np.clip(interval_high, minimum, maximum)
-
-
-def validate_subtitle_gaussian_fields(
-        payloads: Dict[str, bytes], base_field: Any, subtitle: Dict[str, Any], *,
-        final_field: Any = None) -> Dict[str, Any]:
-    """Authenticate actual saved M/proposal/vertical copy and horizontal Final; no stereo renderer.
-
-    Call validate_subtitle_contour_tuple first for independent D/current-authority admission.
-    The limiter is replayed from the saved literal proposal, never from a fabricated ideal M.
-    """
-    import numpy as np
-
-    base, content = _subtitle_gaussian_joined_base(base_field, subtitle)
-    if set(payloads) != set(_SUBTITLE_CONTOUR_ARTIFACT_FILES):
-        raise ValueError("Gaussian field proof requires all eleven joined artifact roles")
-    shape = base.shape
-    leaves = {}
-    for role in ("gaussian_weight", "gaussian_blend", "gaussian_vertical_conditioned"):
-        payload = payloads[role]
-        if len(payload) != base.size * 4:
-            raise ValueError("Gaussian field leaf has wrong exact byte length")
-        leaves[role] = np.frombuffer(payload, dtype="<f4").reshape(shape)
-        if not np.isfinite(leaves[role]).all():
-            raise ValueError("Gaussian field leaf contains nonfinite data")
-    control = _uint32_words(payloads["gaussian_control"], 1, "Gaussian smoothing control")[0]
-    if control not in (0, 1) or bool(control) != bool(subtitle["contour"]["gaussian_smoothing_enabled"]):
-        raise ValueError("Gaussian field control does not bind the authenticated tuple verdict")
-    m, proposal, vertical = (leaves[role] for role in ("gaussian_weight", "gaussian_blend", "gaussian_vertical_conditioned"))
-    if np.any((m < 0) | (m > 1)) or np.any((m == 0) & np.signbit(m)):
-        raise ValueError("Gaussian weight is not finite unit-range")
-    if not control:
-        if (np.any(m.view(np.uint32)) or not np.array_equal(proposal.view(np.uint32), base.view(np.uint32)) or
-                not np.array_equal(vertical.view(np.uint32), base.view(np.uint32))):
-            raise ValueError("inactive Gaussian M/proposal/vertical must publish exact Base bits without reconditioning")
-        replayed_final = base
-    else:
-        original_base = base
-        cx = np.clip(np.arange(shape[1]), content[0], content[2] - 1)
-        cy = np.clip(np.arange(shape[0]), content[1], content[3] - 1)
-        clamped_base = base[np.ix_(cy, cx)]
-        target = _subtitle_gaussian_target(subtitle)
-        distance_payload = payloads["contour_distance"]
-        if len(distance_payload) != base.size * 4:
-            raise ValueError("completion slope budget has wrong exact byte length")
-        distance = np.frombuffer(distance_payload, dtype="<f4").reshape(shape)[np.ix_(cy, cx)]
-        if np.isnan(distance).any() or np.isneginf(distance).any() or np.any(distance < 0):
-            raise ValueError("active completion slope budget must be nonnegative or canonical positive infinity")
-        finite_budget = np.isfinite(distance)
-        # No vertical ramp: outside a current footprint row, copy the original dispatch
-        # pixel instead of a clamped content pixel, including distinct padding/signed zero.
-        base = np.where(finite_budget, clamped_base, original_base).astype(np.float32)
-        expected_m, _ = _subtitle_completion_weight_and_proposal(base, distance, target, subtitle["source_width"])
-        policy = coordinate_contract.EXPECTED_SUBTITLE_OCR["contour_policy"]
-        difference = np.subtract(target, base, dtype=np.float32)
-        gap = np.multiply(np.abs(difference), np.float32(subtitle["source_width"]), dtype=np.float32)
-        forced_base = ~finite_budget | ((distance != 0) & ((gap == 0) | (distance >= gap)))
-        if (np.any(np.abs(m.astype(np.float64) - expected_m.astype(np.float64)) > policy["gaussian_weight_absolute_error_limit"]) or
-                np.any(m[distance == 0].view(np.uint32) != np.float32(1).view(np.uint32)) or
-                np.any(m[forced_base].view(np.uint32))):
-            raise ValueError("completion weight differs from Base-dependent slope budget or exact interval endpoints")
-        if (np.any(proposal[m == 0].view(np.uint32) != base[m == 0].view(np.uint32)) or
-                np.any(proposal[m == 1].view(np.uint32) != target.view(np.uint32))):
-            raise ValueError("Gaussian literal blend zero/one endpoints are not bit-exact Base/target")
-        low, high = _subtitle_completion_proposal_interval(base,
-            np.where(finite_budget, distance, np.float32(0)), target, subtitle["source_width"])
-        interior = (m > 0) & (m < 1)
-        if (np.any(proposal[interior & (proposal == base)].view(np.uint32) != base[interior & (proposal == base)].view(np.uint32)) or
-                np.any(proposal[interior & (proposal == target)].view(np.uint32) != target.view(np.uint32))):
-            raise ValueError("completion arithmetic clamp endpoints are not bit-exact Base/target")
-        impossible_negative_zero = interior & (proposal == 0) & np.signbit(proposal) & ~np.signbit(base) & ~np.signbit(target)
-        if (np.any(impossible_negative_zero) or
-                np.any((proposal[interior] < low[interior]) | (proposal[interior] > high[interior]))):
-            raise ValueError("completion proposal differs from direct precise arithmetic beyond SM5 representational enclosure")
-        if not np.array_equal(vertical.view(np.uint32), proposal.view(np.uint32)):
-            raise ValueError("subtitle vertical output is not a bit-exact copy of the saved proposal")
-        replayed_final = _replay_subtitle_horizontal_conditioner(proposal, original_base, content[2] - content[0])
-    if final_field is not None:
-        final = np.asarray(final_field, dtype=np.float32)
-        if final.shape != shape or not np.array_equal(final.view(np.uint32), replayed_final.view(np.uint32)):
-            raise ValueError("Gaussian Final is not exact shared horizontal Q30 replay or inactive Base copy")
-    return {"gaussian_weight_verified": True, "gaussian_blend_verified": True, "gaussian_vertical_conditioned_verified": True,
-            "gaussian_final_verified": final_field is not None, "gaussian_smoothing_enabled": bool(control),
-            "gaussian_weight_max_absolute_error": float(np.max(np.abs(m.astype(np.float64) - expected_m.astype(np.float64)))) if control else 0.0,
-            "blend_arithmetic_admission": "direct-budget-SM5-1ULP-reciprocal-RNE-multiply-or-direct-division-signed-add-closed-endpoint-enclosure",
-            "post_conditioning": "vertical-proposal-bit-copy-horizontal-Q30-unchanged-rows-original-base"}
-
-
-def _replay_subtitle_contour_conditioner(base_field: Any, subtitle: Dict[str, Any], distance_field: Any) -> Any:
-    """Mathematical direct completion proposal helper for authored fixtures.
-
-    Actual native validation consumes saved M/blend and validate_subtitle_gaussian_fields.
-    """
-    import numpy as np
-
-    base, content = _subtitle_gaussian_joined_base(base_field, subtitle)
-    q = np.asarray(distance_field, dtype=np.float32)
-    if q.shape != base.shape:
-        raise ValueError("Gaussian Base/q field shapes differ")
-    control_column = q[content[1]:content[3], content[0]]
-    if not subtitle["contour"]["authority_valid"] or not np.any(np.isfinite(control_column) & (control_column >= 0)):
-        return base.copy()
-    x = np.clip(np.arange(base.shape[1]), content[0], content[2] - 1)
-    y = np.clip(np.arange(base.shape[0]), content[1], content[3] - 1)
-    joined_q = q[np.ix_(y, x)]
-    base = np.where(np.isfinite(joined_q), base[np.ix_(y, x)], base).astype(np.float32)
-    _, proposal = _subtitle_completion_weight_and_proposal(
-        base, joined_q, _subtitle_gaussian_target(subtitle), subtitle["source_width"])
-    return proposal
-
-
-def _replay_subtitle_horizontal_conditioner(proposal: Any, original_base: Any, content_width: int) -> Any:
-    """Shared horizontal serial/Q30 guard, restoring bit-identical original proposal rows."""
-    import numpy as np
-
-    values, base = np.asarray(proposal, dtype=np.float32), np.asarray(original_base, dtype=np.float32)
-    if values.ndim != 2 or values.shape != base.shape or not values.size or content_width <= 0:
-        raise ValueError("subtitle horizontal replay requires matched nonempty fields and content width")
-    width = values.shape[1]
-    if width <= 32:
-        step = np.float32(_DEFAULTS.max_horizontal_slope / content_width)
-        final = values.copy()
-        for column in range(1, width):
-            final[:, column] = np.maximum(final[:, column], final[:, column - 1] - step)
-        for column in range(width - 2, -1, -1):
-            final[:, column] = np.maximum(final[:, column], final[:, column + 1] - step)
-    else:
-        scale = np.float32(1073741824.0)
-        limit = np.float32(_DEFAULTS.direct_container_limit)
-        bounded = np.clip(values, -limit, limit).astype(np.float32)
-        candidate = np.ceil(np.multiply(bounded, scale, dtype=np.float32)).astype(np.int64)
-        limit_q30 = int(np.ceil(np.float32(limit * scale)))
-        step = max(1, min(0x20000000 // content_width, 2 * limit_q30))
-        result = candidate.copy()
-        for column in range(1, width):
-            result[:, column] = np.maximum(candidate[:, column], result[:, column - 1] - step)
-        for column in range(width - 2, -1, -1):
-            result[:, column] = np.maximum(result[:, column], result[:, column + 1] - step)
-        final = np.divide(result.astype(np.float32), scale, dtype=np.float32)
-    unchanged = np.all(values.view(np.uint32) == base.view(np.uint32), axis=1)
-    final[unchanged] = base[unchanged]
-    return final
 
 
 def _verify_roi_exterior_zero_warp_map(
@@ -4957,11 +3568,10 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
       1. every chain field's ``.f32`` bytes hash to the manifest descriptor's ``sha256``;
       2. every field matches the manifest geometry dimensions and is entirely finite;
       3. the conditioning chain is internally consistent with the contract's serial/Q30 branches:
-         ``vertical_majorant``/``vertical_conditioned``/ordinary Base are bitwise equal to the
-         recurrences recomputed from ``candidate``; the native Gaussian proposal and shared limiter chain
-         exactly reproduce the independent protected Final diagnostic;
-      4. native matte, SCP4, joined source and exact rendered source authenticate the retained
-         subtitle tuple independently of the ordinary Base map and diagnostic Final field.
+         ``vertical_majorant``/``vertical_conditioned``/``final_parallax`` are bitwise equal to
+         the recurrences recomputed from ``candidate``; text is never in a field;
+      4. when text is protected, the plane state, the condition the draw reads, the mask's
+         identity, the band and the exact rendered source agree with the completed observation.
 
     Returns a summary dict on success; raises ``ValueError`` on the first violation.
     """
@@ -5133,17 +3743,8 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
         joint_plane_mode=shadow_state["joint_plane_mode_bits"],
         requested_gain=shadow_state_constant_float32(shadow_state_document, "requested_gain"),
         shadow_state=shadow_state,
-        input_region=input_region,
     )
-    subtitle_live = subtitle_summary["mode"] == _SUBTITLE_MODE_CONTOURS
-    geometry_chain_fields = (
-        "shadow_coordinate",
-        "shadow_candidate_parallax",
-        "shadow_vertical_majorant",
-        "shadow_vertical_conditioned",
-        *(('shadow_base_final_parallax',) if subtitle_live else ()),
-        "shadow_final_parallax",
-    )
+    geometry_chain_fields = _GEOMETRY_CHAIN_FIELDS
     fields: Dict[str, Any] = {}
     for name in geometry_chain_fields:
         payload = _read_hashed_artifact(
@@ -5171,11 +3772,7 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
         ("shadow_vertical_majorant", majorant),
         ("shadow_vertical_conditioned", conditioned),
     ]
-    recurrence_fields.append((
-        "shadow_base_final_parallax" if subtitle_live else
-        "shadow_final_parallax",
-        final,
-    ))
+    recurrence_fields.append(("shadow_final_parallax", final))
     for name, recomputed in recurrence_fields:
         if not np.array_equal(fields[name], recomputed):
             mismatch = float(np.max(np.abs(fields[name] - recomputed)))
@@ -5183,21 +3780,13 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
                 f"{name}.f32 is not the exact recurrence/serial-Q30 limiter replay of the dumped candidate field "
                 f"(max abs diff {mismatch})")
 
-    if subtitle_live:
-        gaussian = validate_subtitle_gaussian_fields(
-            {role: _read_hashed_artifact(dump_dir, artifacts, name)
-             for role, name in _SUBTITLE_CONTOUR_ARTIFACT_FILES.items()},
-            fields["shadow_base_final_parallax"], subtitle_summary,
-            final_field=fields["shadow_final_parallax"])
-        subtitle_summary["gaussian"] = gaussian
-
     exterior_zero = None
     if input_region["mode"] == "window-region":
         exterior_zero = _verify_roi_exterior_zero_warp_map(
             dump_dir,
             manifest,
             input_region,
-            fields["shadow_base_final_parallax"] if subtitle_live else fields["shadow_final_parallax"],
+            fields["shadow_final_parallax"],
         )
 
     return {
@@ -5380,15 +3969,6 @@ __all__ = [
     "SHADOW_STATE_DUMP_SCHEMA",
     "SUBTITLE_PLANE_STATE_SCHEMA",
     "SUBTITLE_PLANE_STATE_TAG",
-    "SUBTITLE_OCR_BOX_WORD_COUNT",
-    "SUBTITLE_OCR_FINAL_BOX_CAPACITY",
-    "SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET",
-    "SUBTITLE_OCR_HEADER_WORD_COUNT",
-    "SUBTITLE_OCR_RAW_BOX_CAPACITY",
-    "SUBTITLE_OCR_RAW_BOX_WORD_OFFSET",
-    "SUBTITLE_OCR_RECORD_SCHEMA",
-    "SUBTITLE_OCR_RECORD_TAG",
-    "SUBTITLE_OCR_RECORD_WORD_COUNT",
     "WINDOW_REGION_AUTHORITY_KINDS",
     "WINDOW_REGION_SCHEMA",
     "camera_center_integrity_bits",
@@ -5405,18 +3985,19 @@ __all__ = [
     "validate_composite_runtime_provenance",
     "validate_gpu_trace_contract_document",
     "validate_gpu_trace_ring",
-    "validate_subtitle_contour_tuple",
-    "validate_subtitle_gaussian_fields",
     "SUBTITLE_PLANE_STATE_SCHEMA",
     "SUBTITLE_PLANE_STATE_TAG",
     "SUBTITLE_PLANE_STATE_WORD_COUNT",
-    "SUBTITLE_PLANE_COVER_CAPACITY",
     "SUBTITLE_PLANE_CURRENT_VALID_FLAG",
     "SUBTITLE_PLANE_ADAPTIVE_OFFSET",
+    "SUBTITLE_CONDITION_WORD_COUNT",
+    "SUBTITLE_IDENTITY_RECIPE",
+    "SUBTITLE_IDENTITY_SCHEMA",
+    "SUBTITLE_IDENTITY_TAG",
+    "SUBTITLE_IDENTITY_WORD_COUNT",
     "validate_subtitle_plane_snapshot",
-    "validate_subtitle_plane_state",
     "validate_subtitle_condition_words",
-    "validate_subtitle_ocr_record",
+    "validate_subtitle_identity_words",
     "validate_window_region_document",
     "validate_v2_dump_manifest_document",
     "validate_shadow_frame_stats_document",

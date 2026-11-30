@@ -24,7 +24,6 @@
 #include <src/crypto.h>
 #include <src/depth_coordinate_v2.h>
 #include <src/host_sbs_eye_field.h>
-#include <src/host_sbs_selected_matte_receipt.h>
 #include <src/host_sbs_shared_ui_warp_runtime.h>
 #include <src/host_sbs_subtitle_publication.h>
 #include <src/host_sbs_shader_cache.h>
@@ -123,8 +122,8 @@ namespace {
     std::vector<float> field;
     std::vector<float> authorized_weights;
     std::vector<std::uint32_t> active_rows;
-    bool selected_receipt_authorized = false;
-    std::array<std::uint32_t,1u> selected_receipt_header {};
+    bool text_pin_authorized = false;
+    std::array<std::uint32_t,1u> text_pin_header {};
     std::vector<std::byte> mapping_rgba32f;
     std::vector<std::byte> ui_coverage_rgba32f;
   };
@@ -146,7 +145,6 @@ namespace {
   struct selected_warp_inputs_t {
     text_game_pin_inputs_t *text_game = nullptr;
     std::vector<std::uint32_t> matte;
-    std::array<std::uint32_t, 64u> receipt {};
     bool shared_ui_pin = false;
     bool production_shared_ui_pin = false;
     bool shared_ui_pin_resample_only = false;
@@ -438,9 +436,11 @@ namespace {
       const bool readback_output = true,
       const selected_warp_inputs_t *outline = nullptr
     ) {
-      // An absent selected receipt retains the shared renderer's ordinary Base path.
+      // Without selected inputs the observation has no matte of its own, and its identity says
+      // so (words 2 and 23): the shared renderer keeps its ordinary Base path.
       selected_warp_inputs_t unavailable_outline;
-      if (selected_outline && subtitle && !outline) {
+      const bool matte_unavailable = selected_outline && subtitle && !outline;
+      if (matte_unavailable) {
         unavailable_outline.matte = subtitle->matte;
         outline = &unavailable_outline;
       }
@@ -532,10 +532,10 @@ namespace {
         return false;
       }
 
-      ComPtr<ID3D11Texture2D> matte_texture, snapshot_texture, selected_matte_texture;
+      ComPtr<ID3D11Texture2D> matte_texture, snapshot_texture, text_matte_texture;
       ComPtr<ID3D11ShaderResourceView> matte_srv, snapshot_srv, condition_srv, identity_srv;
-      ComPtr<ID3D11ShaderResourceView> selected_matte_srv, selected_receipt_srv;
-      ComPtr<ID3D11Buffer> subtitle_buffer, condition_buffer, identity_buffer, selected_receipt_buffer;
+      ComPtr<ID3D11ShaderResourceView> text_matte_srv;
+      ComPtr<ID3D11Buffer> subtitle_buffer, condition_buffer, identity_buffer;
       if (subtitle) {
         if (subtitle->matte.size() != static_cast<std::size_t>(subtitle->width) * subtitle->height ||
             subtitle->snapshot.size() != subtitle->matte.size() ||
@@ -565,18 +565,20 @@ namespace {
         desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         D3D11_SUBRESOURCE_DATA initial {};
         initial.pSysMem = &subtitle->constants;
+        auto identity = subtitle->identity;
+        if (matte_unavailable) {
+          identity[2u] = identity[23u] = 0u;
+        }
         if (!words_srv(subtitle->condition, condition_buffer, condition_srv) ||
-            !words_srv(subtitle->identity, identity_buffer, identity_srv) ||
+            !words_srv(identity, identity_buffer, identity_srv) ||
             FAILED(device->CreateBuffer(&desc, &initial, &subtitle_buffer))) {
           error = "could not create glyph owner/plane/constants operands";
           return false;
         }
         if (selected_outline) {
-          const std::array<std::uint32_t, 64u> unavailable_receipt {};
           const auto &selected = outline ? outline->matte : subtitle->matte;
-          const auto &receipt = outline ? outline->receipt : unavailable_receipt;
-          if (selected.size() != subtitle->matte.size() || !create_immutable_texture_srv(DXGI_FORMAT_R32_UINT, subtitle->width, subtitle->height, sizeof(std::uint32_t), selected.data(), selected_matte_texture, selected_matte_srv) || !words_srv(receipt, selected_receipt_buffer, selected_receipt_srv)) {
-            error = "could not create selected matte/receipt operands";
+          if (selected.size() != subtitle->matte.size() || !create_immutable_texture_srv(DXGI_FORMAT_R32_UINT, subtitle->width, subtitle->height, sizeof(std::uint32_t), selected.data(), text_matte_texture, text_matte_srv)) {
+            error = "could not create the text matte operand";
             return false;
           }
         }
@@ -672,7 +674,7 @@ namespace {
           color_srv.Get(),
           parallax_srv.Get(),
           state_srv.Get(),
-          selected_outline ? selected_matte_srv.Get() : matte_srv.Get(),
+          selected_outline ? text_matte_srv.Get() : matte_srv.Get(),
           snapshot_srv.Get(),
           condition_srv.Get(),
           identity_srv.Get(),
@@ -803,7 +805,6 @@ namespace {
           namespace shared = models::host_sbs_shared_ui_warp;
           shared::request_t request;
           std::copy(draw_command.shader_resources.begin(), draw_command.shader_resources.end(), request.draw_srvs.begin());
-          request.draw_srvs[7u] = selected_receipt_srv.Get();
           request.geometry_constants = geometry_buffer.Get();request.subtitle_constants = subtitle_buffer.Get();
           request.sampler = sampler.Get();
           request.materialize_inactive = outline->materialize_inactive;
@@ -839,8 +840,8 @@ namespace {
         if (FAILED(device->CreateBuffer(&d,&initial,&pin_geometry))) return false;
         begin_timing();
         const UINT clear[4] {};context->ClearUnorderedAccessViewUint(pin_rows.uav.Get(),clear);
-        ID3D11ShaderResourceView *srvs[15] {color_srv.Get(),parallax_srv.Get(),state_srv.Get(),selected_matte_srv.Get(),
-          snapshot_srv.Get(),condition_srv.Get(),identity_srv.Get(),selected_receipt_srv.Get(),nullptr,
+        ID3D11ShaderResourceView *srvs[15] {color_srv.Get(),parallax_srv.Get(),state_srv.Get(),text_matte_srv.Get(),
+          snapshot_srv.Get(),condition_srv.Get(),identity_srv.Get(),nullptr,nullptr,
           nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
         ID3D11Buffer *b2=geometry_buffer.Get(),*b3=subtitle_buffer.Get(),*b5=pin_geometry.Get();
         ID3D11SamplerState *linear=sampler.Get();
@@ -887,15 +888,12 @@ namespace {
         context->CSSetSamplers(0u,1u,&null_sampler);context->CSSetShader(nullptr,nullptr,0u);
         ID3D11ShaderResourceView *pin_srvs[3] {pin_weights.srv.Get(),pin_field.srv.Get(),pin_rows.srv.Get()};
         context->PSSetShaderResources(12u,3u,pin_srvs);context->PSSetConstantBuffers(6u,1u,&b5);
-        // The private route binds its own receipt; the recorder owns t7 only for a shared pin.
-        ID3D11ShaderResourceView *receipt=selected_receipt_srv.Get();context->PSSetShaderResources(7u,1u,&receipt);
         }
       }
       if (production_shared_pin || text_game_pin) {
         const auto &pin = text_game_pin ? text_game_views : production_pin_views;
         draw_command.shared_pin = platf::dxgi::host_sbs_v2_shared_pin_bindings_t {
           {pin.weights.Get(), pin.field.Get(), pin.rows.Get()}, pin.geometry.Get(),
-          text_game_pin ? nullptr : selected_receipt_srv.Get(),
         };
       }
       begin_timing();
@@ -939,7 +937,7 @@ namespace {
         if (!first_eye_copy(out.field) || !first_eye_copy(out.authorized_weights)) {error="shared UI pin eye copies differ without an eye field";return false;}
         if (!read_diagnostic_texture(pin_rows.texture.Get(),4u,bytes)) {error="shared UI pin rows diagnostic readback failed";return false;}
         out.active_rows.resize(bytes.size()/4u);std::memcpy(out.active_rows.data(),bytes.data(),bytes.size());
-        out.selected_receipt_header[0u]=out.active_rows.back();out.selected_receipt_authorized=out.active_rows.back()!=0u;out.active_rows.pop_back();
+        out.text_pin_header[0u]=out.active_rows.back();out.text_pin_authorized=out.active_rows.back()!=0u;out.active_rows.pop_back();
         D3D11_TEXTURE2D_DESC d=output_desc;d.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
         ComPtr<ID3D11Texture2D> map;ComPtr<ID3D11RenderTargetView> map_rtv;
         if (FAILED(device->CreateTexture2D(&d,nullptr,&map)) || FAILED(device->CreateRenderTargetView(map.Get(),nullptr,&map_rtv))) {error="shared UI pin diagnostic render target unavailable";return false;}
@@ -954,7 +952,6 @@ namespace {
       }
       if (shared_pin && !production_shared_pin) {
         ID3D11ShaderResourceView *null_srvs[3] {};context->PSSetShaderResources(12u,3u,null_srvs);
-        context->PSSetShaderResources(7u,1u,null_srvs);
         ID3D11Buffer *null_cb=nullptr;context->PSSetConstantBuffers(6u,1u,&null_cb);
       }
       ID3D11Buffer *null_constants = nullptr;
@@ -982,18 +979,6 @@ namespace {
         return false;
       }
       if (selected_outline) {
-        std::array<ID3D11ShaderResourceView *, 1u> private_resources {};
-        context->PSGetShaderResources(7u, static_cast<UINT>(private_resources.size()), private_resources.data());
-        for (auto *resource : private_resources) {
-          unbound = unbound && resource == nullptr;
-          if (resource) {
-            resource->Release();
-          }
-        }
-        if (!unbound) {
-          error = "shared warp leaked its selected receipt binding";
-          return false;
-        }
         constexpr std::array<UINT, 2u> auxiliary_slots {9u, 11u};
         for (std::size_t index = 0u; index < auxiliary_slots.size(); ++index) {
           ComPtr<ID3D11ShaderResourceView> resource;
@@ -1849,8 +1834,8 @@ namespace {
     input.condition = {v2::subtitle_condition_param_schema, v2::subtitle_condition_param_tag,
       1u, 0u, v2::subtitle_condition_param_fully_active_value, std::bit_cast<std::uint32_t>(plane)};
     auto &id = input.identity;
-    id[0] = v2::subtitle_contour_schema;
-    id[1] = v2::subtitle_contour_history_tag;
+    id[0] = v2::text_identity_schema;
+    id[1] = v2::text_identity_tag;
     id[2] = 1u;
     id[3] = 0u;
     id[4] = 1u;
@@ -1860,35 +1845,20 @@ namespace {
     id[11] = height;
     id[12] = field_width == 0u ? width : field_width;
     id[13] = field_height == 0u ? height : field_height;
-    id[15] = id[13];
     id[18] = id[12];
     id[19] = id[13];
     id[20] = state[v2::gain_last_observation_low];
     id[21] = state[v2::gain_last_observation_high];
-    id[22] = v2::subtitle_contour_recipe;
+    id[22] = v2::text_identity_recipe;
     id[23] = 1u;
     return input;
   }
 
   selected_warp_inputs_t make_selected_warp_inputs(const subtitle_inputs_t &subtitle) {
-    // This is the published selected-matte receipt ABI consumed by the production shared warp,
-    // not a substitute renderer. The authored receipt uses the legacy algorithm word, the one the
-    // completed prepare shader accepts beside the Direct Glyph ones.
+    // The matte of the observation the subtitle's identity names, as the production shared warp
+    // reads it at t3. The identity, condition and band are the subtitle's own.
     selected_warp_inputs_t input;
     input.matte = subtitle.matte;
-    auto &receipt = input.receipt;
-    receipt[0u] = models::selected_matte_receipt_v1::tag;
-    receipt[1u] = models::selected_matte_receipt_v1::schema;
-    receipt[2u] = 3u;
-    std::copy_n(subtitle.identity.begin() + 8u, 12u, receipt.begin() + 4u);
-    std::copy_n(subtitle.identity.begin() + 4u, 4u, receipt.begin() + 16u);
-    std::copy_n(subtitle.identity.begin() + 20u, 2u, receipt.begin() + 20u);
-    receipt[24u] = 1u;
-    receipt[25u] = models::depth_coordinate_v2::subtitle_contour_recipe;
-    std::copy(subtitle.identity.begin(), subtitle.identity.end(), receipt.begin() + 28u);
-    receipt[60u] = 71u;
-    receipt[61u] = 9u;
-    receipt[62u] = models::selected_matte_receipt_v1::legacy_algorithm;
     return input;
   }
 
@@ -3878,7 +3848,7 @@ TEST(HostSbsV2LiveWarpGpuTest, OrdinaryRendererIgnoresSubtitleSnapshotsInEveryCo
   }
 }
 
-// Opt-in schema-2 shared replay. All producer/source/receipt operands are literal saved bytes;
+// Opt-in schema-2 shared replay. All producer/source operands are literal saved bytes;
 // historical schema-1 analytic evidence remains tied to its frozen executable.
 TEST(HostSbsV2LiveWarpGpuTest, SavedGlyphTupleReplay) {
   const auto *cases_env = std::getenv("SUNSHINE_TEST_GLYPH_TUPLE_REPLAY_CASES");
@@ -3957,11 +3927,11 @@ TEST(HostSbsV2LiveWarpGpuTest, SavedGlyphTupleReplay) {
       {"live_diagnostic_source_closure_sha256", cache::parallax_v2_live_diagnostic_source_closure_sha256},
       {"shared_renderer_source_closure_sha256", models::host_sbs_shader_cache::shared_ui_warp_completed_source_closure_sha256},
       {"shared_diagnostic_source_closure_sha256", models::host_sbs_shader_cache::shared_ui_warp_completed_diagnostic_source_closure_sha256},
-      {"scope", "Literal saved current matte/receipt and source tuple, actual shared D3D11 renderer; no CPU inverse or color warp"},
+      {"scope", "Literal saved current matte and source tuple, actual shared D3D11 renderer; no CPU inverse or color warp"},
       {"route_definitions", {
         {"base", "Saved Base/state/b2 and all saved subtitle resources; only b3.enabled set to zero"},
         {"ui", "Constant GPU field at SCPtarget*(analysis_width/full_width); saved state and PackedToSource content scales; ROI Base embedding disabled; b3.enabled zero"},
-        {"selected", "Actual shared warp with the supplied selected matte/receipt and unchanged source/Base/state/b2/b3"}}},
+        {"selected", "Actual shared warp with the supplied text matte and unchanged source/Base/state/b2/b3"}}},
       {"cases", json::array()}};
     for (std::size_t case_index = 0u; case_index < cases.size(); ++case_index) {
       const auto &entry = cases[case_index];
@@ -4018,8 +3988,8 @@ TEST(HostSbsV2LiveWarpGpuTest, SavedGlyphTupleReplay) {
         return std::isfinite(value) && std::abs(value) <= v2::direct_container_limit;
       }), "Saved Base has nonfinite or out-of-container values");
       require(b3.enabled == 1u && b3.color_mode == 0u && b3.source_width > 0u && b3.source_height > 0u &&
-              b3.source_width <= v2::subtitle_contour_source_max_extent &&
-              b3.source_height <= v2::subtitle_contour_source_max_extent &&
+              b3.source_width <= v2::text_band_max_extent &&
+              b3.source_height <= v2::text_band_max_extent &&
               b3.source_left <= width && b3.source_top <= height &&
               b3.source_width <= width - b3.source_left && b3.source_height <= height - b3.source_top,
               "Saved b3 must bind an exact SDR8 analysis source inside full color");
@@ -4027,8 +3997,8 @@ TEST(HostSbsV2LiveWarpGpuTest, SavedGlyphTupleReplay) {
               std::isfinite(geometry.content_scale_y) && geometry.content_scale_y > 0.0f && geometry.content_scale_y <= 1.0f &&
               geometry.reserved == 0.0f && (geometry.video_roi_active == 0.0f || geometry.video_roi_active == 1.0f),
               "Invalid saved b2 geometry");
-      require(id[0] == v2::subtitle_contour_schema && id[1] == v2::subtitle_contour_history_tag &&
-              id[2] <= 1u && id[23] == 1u && id[22] == v2::subtitle_contour_recipe &&
+      require(id[0] == v2::text_identity_schema && id[1] == v2::text_identity_tag &&
+              id[2] <= 1u && id[23] == 1u && id[22] == v2::text_identity_recipe &&
               (id[4] != 0u || id[5] != 0u) && id[6] == b3.analysis_generation_low && id[7] == b3.analysis_generation_high &&
               id[8] == b3.source_width && id[9] == b3.source_height && id[11] > 0u &&
               id[10] <= id[9] && id[11] <= id[9] - id[10] &&
@@ -4037,17 +4007,16 @@ TEST(HostSbsV2LiveWarpGpuTest, SavedGlyphTupleReplay) {
               id[3] == 0u &&
               (id[20] != 0u || id[21] != 0u) && id[20] == state[v2::gain_last_observation_low] &&
               id[21] == state[v2::gain_last_observation_high] &&
-              std::all_of(id.begin() + v2::subtitle_contour_history_reserved_offset, id.end(), [](auto value) { return value == 0u; }),
+              std::all_of(id.begin() + v2::text_identity_reserved_offset, id.end(), [](auto value) { return value == 0u; }),
               "Saved SCT owner/observation/generation/shape binding is invalid");
       subtitle.width = id[8];
       subtitle.height = id[11];
       subtitle.matte = load_vector.template operator()<std::uint32_t>("matte", std::size_t(subtitle.width) * subtitle.height);
       subtitle.snapshot = load_vector.template operator()<rgba16_bits_t>("snapshot", subtitle.matte.size());
       selected_warp_inputs_t selected;
-      selected.matte = load_vector.template operator()<std::uint32_t>("selected_matte", subtitle.matte.size());
-      load_object("selected_receipt", selected.receipt);
+      selected.matte = load_vector.template operator()<std::uint32_t>("text_matte", subtitle.matte.size());
       require(std::all_of(selected.matte.begin(), selected.matte.end(), [](auto value) { return value <= 1u; }),
-              "Saved selected matte is not literal binary R32_UINT");
+              "Saved text matte is not literal binary R32_UINT");
       for (const auto *key : {"expected_selected_color", "expected_selected_map", "expected_selected_mask"})
         require(!entry.contains(key), "Historical analytic golden keys cannot qualify the current shared renderer");
       require(std::all_of(subtitle.matte.begin(), subtitle.matte.end(), [](auto value) { return value <= 1u; }),
@@ -4056,14 +4025,14 @@ TEST(HostSbsV2LiveWarpGpuTest, SavedGlyphTupleReplay) {
       const bool active = scp[2] > 0u;
       require(scp[0] == v2::subtitle_condition_param_schema && scp[1] == v2::subtitle_condition_param_tag &&
               std::isfinite(target) && target >= 0.0f && target <= v2::direct_container_limit &&
-              scp[2] <= v2::subtitle_plane_cover_capacity && (scp[3] & ~((1u << scp[2]) - 1u)) == 0u &&
+              scp[2] <= 1u && scp[3] == 0u &&
               (active ? scp[4] == v2::subtitle_condition_param_fully_active_value && id[2] == 1u :
                         scp[3] == 0u && scp[4] == 0u && scp[5] == 0u && id[2] == 0u),
               "Saved SCP activity/target disagrees with SCT");
       require(active || std::all_of(subtitle.matte.begin(), subtitle.matte.end(), [](auto value) { return value == 0u; }),
               "Inactive saved tuple retains a positive glyph matte");
       require(active || std::all_of(selected.matte.begin(), selected.matte.end(), [](auto value) { return value == 0u; }),
-              "Inactive saved tuple retains a positive selected matte");
+              "Inactive saved tuple retains a positive text matte");
       if (geometry.video_roi_active == 1.0f) {
         require(geometry.tensor_content_left == id[16] && geometry.tensor_content_top == id[17] &&
                 geometry.tensor_content_right == id[18] && geometry.tensor_content_bottom == id[19],
@@ -4114,8 +4083,9 @@ TEST(HostSbsV2LiveWarpGpuTest, SavedGlyphTupleReplay) {
           ASSERT_TRUE(fixture.render(DXGI_FORMAT_B8G8R8A8_UNORM, sizeof(bgra8_t), width, height,
             source.data(), field, field, state, {}, output, error, field_width, field_height,
             render_geometry, render_subtitle, nullptr, true, &selected)) << route << '/' << kind << ": " << error;
-          if (is_selected) require(diagnostic.selected_receipt_authorized,
-            "Saved current shared replay has an invalid selected receipt");
+          // The header says the pin is selected: an active saved tuple must authorize its draw.
+          if (is_selected && active) require(diagnostic.text_pin_authorized,
+            "Saved current shared replay did not authorize its active tuple");
           const auto path = case_dir / (std::string(route) + "_" + kind + (is_map ? ".f32" : ".bgra8"));
           write_bytes(path, output.data(), output.size());
           const auto hash = sha256(output.data(), output.size());
@@ -4269,7 +4239,7 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteLayerReplay) {
       {"coordinate_contract_sha256", v2::contract_canonical_sha256},
       {"live_renderer_source_closure_sha256", cache::parallax_v2_live_renderer_source_closure_sha256},
       {"live_diagnostic_source_closure_sha256", cache::parallax_v2_live_diagnostic_source_closure_sha256},
-      {"scope", "PRIVATE saved-input old/new native-M rendering through the actual shared warp; supplied receipt is context for counterfactual masks; authored GPU layer reference; no live/producer qualification"},
+      {"scope", "PRIVATE saved-input old/new native-M rendering through the actual shared warp; the saved identity is context for counterfactual masks; authored GPU layer reference; no live/producer qualification"},
       {"production_tuple_claim_for_candidate", false},
       {"shared_renderer_source_closure_sha256", models::host_sbs_shader_cache::shared_ui_warp_completed_source_closure_sha256},
       {"shared_diagnostic_source_closure_sha256", models::host_sbs_shader_cache::shared_ui_warp_completed_diagnostic_source_closure_sha256},
@@ -4331,8 +4301,8 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteLayerReplay) {
         return std::isfinite(value) && std::abs(value) <= v2::direct_container_limit;
       }), "Saved Base has nonfinite or out-of-container values");
       require(b3.enabled == 1u && b3.color_mode == 0u && b3.source_width > 0u && b3.source_height > 0u &&
-              b3.source_width <= v2::subtitle_contour_source_max_extent &&
-              b3.source_height <= v2::subtitle_contour_source_max_extent &&
+              b3.source_width <= v2::text_band_max_extent &&
+              b3.source_height <= v2::text_band_max_extent &&
               b3.source_left <= width && b3.source_top <= height &&
               b3.source_width <= width - b3.source_left && b3.source_height <= height - b3.source_top,
               "Saved b3 must bind an exact SDR8 analysis source inside full color");
@@ -4340,8 +4310,8 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteLayerReplay) {
               std::isfinite(geometry.content_scale_y) && geometry.content_scale_y > 0.0f && geometry.content_scale_y <= 1.0f &&
               geometry.reserved == 0.0f && (geometry.video_roi_active == 0.0f || geometry.video_roi_active == 1.0f),
               "Invalid saved b2 geometry");
-      require(id[0] == v2::subtitle_contour_schema && id[1] == v2::subtitle_contour_history_tag &&
-              id[2] <= 1u && id[23] == 1u && id[22] == v2::subtitle_contour_recipe &&
+      require(id[0] == v2::text_identity_schema && id[1] == v2::text_identity_tag &&
+              id[2] <= 1u && id[23] == 1u && id[22] == v2::text_identity_recipe &&
               (id[4] != 0u || id[5] != 0u) && id[6] == b3.analysis_generation_low && id[7] == b3.analysis_generation_high &&
               id[8] == b3.source_width && id[9] == b3.source_height && id[11] > 0u &&
               id[10] <= id[9] && id[11] <= id[9] - id[10] &&
@@ -4350,14 +4320,13 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteLayerReplay) {
               id[3] == 0u &&
               (id[20] != 0u || id[21] != 0u) && id[20] == state[v2::gain_last_observation_low] &&
               id[21] == state[v2::gain_last_observation_high] &&
-              std::all_of(id.begin() + v2::subtitle_contour_history_reserved_offset, id.end(), [](auto value) { return value == 0u; }),
+              std::all_of(id.begin() + v2::text_identity_reserved_offset, id.end(), [](auto value) { return value == 0u; }),
               "Saved SCT owner/observation/generation/shape binding is invalid");
       subtitle.width = id[8];
       subtitle.height = id[11];
       subtitle.matte = load_vector.template operator()<std::uint32_t>("matte", std::size_t(subtitle.width) * subtitle.height);
       subtitle.snapshot = load_vector.template operator()<rgba16_bits_t>("snapshot", subtitle.matte.size());
       selected_warp_inputs_t selected;
-      load_object("selected_receipt", selected.receipt);
       for (const auto *key : {"expected_selected_color", "expected_selected_map"})
         require(!entry.contains(key), "Historical analytic golden keys cannot qualify current shared mask experiments");
       require(std::all_of(subtitle.matte.begin(), subtitle.matte.end(), [](auto value) { return value <= 1u; }),
@@ -4366,7 +4335,7 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteLayerReplay) {
       const bool active = scp[2] > 0u;
       require(scp[0] == v2::subtitle_condition_param_schema && scp[1] == v2::subtitle_condition_param_tag &&
               std::isfinite(target) && target >= 0.0f && target <= v2::direct_container_limit &&
-              scp[2] <= v2::subtitle_plane_cover_capacity && (scp[3] & ~((1u << scp[2]) - 1u)) == 0u &&
+              scp[2] <= 1u && scp[3] == 0u &&
               (active ? scp[4] == v2::subtitle_condition_param_fully_active_value && id[2] == 1u :
                         scp[3] == 0u && scp[4] == 0u && scp[5] == 0u && id[2] == 0u),
               "Saved SCP activity/target disagrees with SCT");
@@ -4445,8 +4414,9 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteLayerReplay) {
           ASSERT_TRUE(fixture.render(DXGI_FORMAT_B8G8R8A8_UNORM, sizeof(bgra8_t), width, height,
             source.data(), base, base, state, {}, output, error, field_width, field_height,
             geometry, render_subtitle, nullptr, true, &operands)) << route << '/' << kind << ": " << error;
-          require(diagnostic.selected_receipt_authorized,
-            "Private shared mask replay needs a valid common context receipt");
+          // The header says the pin is selected: an enabled, active tuple must authorize its draw.
+          require(diagnostic.text_pin_authorized || !active || !(candidate_route || old_route),
+            "Private shared mask replay needs a common context that authorizes the draw");
           const auto filename = std::string(route) + "_" + kind + (is_map ? ".f32" : ".bgra8");
           result["routes"][route][kind] = save(filename, output);
           const std::string expected_key = std::string("expected_shared_") + kind;
@@ -4505,7 +4475,7 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteLayerReplay) {
 }
 
 
-// Independent authored layers exercise renderer differences, not OCR or mask-estimator quality.
+// Independent authored layers exercise renderer differences, not text mask or mask-estimator quality.
 TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinAuthoredStressComparison) {
   const auto *cases_env=std::getenv("SUNSHINE_TEST_SHARED_UI_PIN_STRESS_CASES");
   if(!cases_env || !*cases_env)GTEST_SKIP()<<"No shared UI pin authored stress specification selected";
@@ -4567,9 +4537,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinAuthoredStressComparison) {
       if(entry.contains("content_rect")) {
         const auto content=entry.at("content_rect").get<std::array<UINT,4u>>();std::copy(content.begin(),content.end(),subtitle.identity.begin()+16u);
       }
-      if(entry.contains("field_rows")) {
-        const auto rows=entry.at("field_rows").get<std::array<UINT,2u>>();std::copy(rows.begin(),rows.end(),subtitle.identity.begin()+14u);
-      }
+      require(!entry.contains("field_rows"),"Authored stress case names a row interval; identity words 14..15 are reserved zeros");
       subtitle.matte=load.template operator()<std::uint32_t>("matte",std::size_t(crop[0u])*crop[2u]);
       subtitle.snapshot=load.template operator()<rgba16_bits_t>("snapshot",subtitle.matte.size());
       host_sbs_v2_geometry_t geometry;const auto scale=entry.at("content_scale").get<std::array<float,2u>>();
@@ -4594,11 +4562,10 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinAuthoredStressComparison) {
       bindings["subtitle_constants"]=save("subtitle.b3",&subtitle.constants,sizeof(subtitle.constants));
       bindings["condition"]=save("condition.u32",subtitle.condition.data(),sizeof(subtitle.condition));
       bindings["identity"]=save("identity.u32",subtitle.identity.data(),sizeof(subtitle.identity));
-      bindings["comparison_selected_matte"]=bindings.at("matte");
-      bindings["comparison_selected_receipt"]=save("selected_receipt.u32",selected.receipt.data(),sizeof(selected.receipt));
+      bindings["comparison_text_matte"]=bindings.at("matte");
       json result={{"name",entry.at("name")},{"source",shape},{"field",field},{"packed",{width*2u,height}},
         {"input_bindings",bindings},{"authored_parameters",entry},{"routes",json::object()},
-        {"comparison_preparation","Current SCT/SCP/receipt explicitly authored by fixture; all renderer operands common, no current-producer claim"}};
+        {"comparison_preparation","Current SCT/SCP explicitly authored by fixture; all renderer operands common, no current-producer claim"}};
       if(entry.contains("original_input_bindings"))result["original_input_bindings"]=entry.at("original_input_bindings");
       for(const auto *route:{"shared_ui_pin","shared_ui_pin_resample_only","base_composite"}) {
         const bool pin=std::string_view(route)=="shared_ui_pin"||std::string_view(route)=="shared_ui_pin_resample_only";
@@ -4614,8 +4581,8 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinAuthoredStressComparison) {
           {"field",save_vector(std::string(route)+".field.f32",diagnostic.field)},
           {"authorized_weights",save_vector(std::string(route)+".weights.f32",diagnostic.authorized_weights)},
           {"active_rows",save_vector(std::string(route)+".rows.u32",diagnostic.active_rows)},
-          {"selected_receipt_authorized",diagnostic.selected_receipt_authorized},
-          {"row_header_schema",1u},{"row_header",save_vector(std::string(route)+".row-header.u32",diagnostic.selected_receipt_header)},
+          {"text_pin_authorized",diagnostic.text_pin_authorized},
+          {"row_header_schema",1u},{"row_header",save_vector(std::string(route)+".row-header.u32",diagnostic.text_pin_header)},
           {"mapping",save_vector(std::string(route)+".mapping.rgba32f",diagnostic.mapping_rgba32f)},
           {"ui_coverage",save_vector(std::string(route)+".coverage.rgba32f",diagnostic.ui_coverage_rgba32f)}};
       }
@@ -4636,16 +4603,17 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinAuthoredStressComparison) {
       // Invalid authority, explicit empty M, and current-RGB revocation must retain exact Base.
       if(index==0u) {
         json adversaries=json::array();
-        for(const auto *kind:{"empty","stale_sct","revoked_rgb","stale_receipt"}) {
+        for(const auto *kind:{"empty","stale_sct","revoked_rgb","no_matte"}) {
           auto ui=subtitle;auto operands=selected;operands.shared_ui_pin=true;
           if(std::string_view(kind)=="empty")std::fill(operands.matte.begin(),operands.matte.end(),0u);
           if(std::string_view(kind)=="stale_sct")ui.identity[20u]^=1u;
           if(std::string_view(kind)=="revoked_rgb")for(auto &pixel:ui.snapshot)pixel={0u,0x3c00u,0x3c00u,0x3c00u};
-          if(std::string_view(kind)=="stale_receipt")operands.receipt[28u+20u]^=1u;
+          // The identity says the matte of this observation was not made.
+          if(std::string_view(kind)=="no_matte")ui.identity[2u]=ui.identity[23u]=0u;
           std::vector<std::byte> actual,expected;
           ASSERT_TRUE(fixture.render(DXGI_FORMAT_B8G8R8A8_UNORM,4u,width,height,source.data(),base,base,state,{},actual,error,
             field[0u],field[1u],geometry,&ui,nullptr,true,&operands))<<kind<<": "<<error;
-          // Every rejected shared receipt/source tuple retains ordinary Base.
+          // Every rejected shared identity/source tuple retains ordinary Base.
           operands.shared_ui_pin=false;ui.constants.enabled=0u;
           ASSERT_TRUE(fixture.render(DXGI_FORMAT_B8G8R8A8_UNORM,4u,width,height,source.data(),base,base,state,{},expected,error,
             field[0u],field[1u],geometry,&ui,nullptr,true,&operands))<<error;
@@ -4702,7 +4670,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinPreservesNativeGlyphAndAuthorityAcross
     EXPECT_EQ(production_diagnostic.field,diagnostic.field);
     EXPECT_EQ(production_diagnostic.authorized_weights,diagnostic.authorized_weights);
     EXPECT_EQ(production_diagnostic.active_rows,diagnostic.active_rows);
-    EXPECT_EQ(production_diagnostic.selected_receipt_header,diagnostic.selected_receipt_header);
+    EXPECT_EQ(production_diagnostic.text_pin_header,diagnostic.text_pin_header);
     auto disabled=ui;disabled.constants.enabled=0u;auto flat_geometry=geometry;flat_geometry.video_roi_active=0.0f;
     const float full_plane=(shift/float(aw))*(float(aw)/float(W));const std::vector<float> constant(FW*FH,full_plane);
     auto ordinary=make_selected_warp_inputs(disabled);
@@ -4712,7 +4680,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinPreservesNativeGlyphAndAuthorityAcross
     for(std::size_t i=0u;i<coverage.size();++i)if(coverage[i].g==1.0f) {
       ++full;EXPECT_EQ(std::memcmp(actual.data()+i*8u,constant_ui.data()+i*8u,8u),0)<<"Full marked footprint must retain exact rigid native sample at pixel "<<i;
     }
-    EXPECT_GT(full,0u);EXPECT_TRUE(diagnostic.selected_receipt_authorized);
+    EXPECT_GT(full,0u);EXPECT_TRUE(diagnostic.text_pin_authorized);
     for(UINT y=0u;y<diagnostic.shape[3u];++y)for(UINT x=1u;x<W;++x)
       EXPECT_LE(std::abs(double(diagnostic.field[std::size_t(y)*W+x])-double(diagnostic.field[std::size_t(y)*W+x-1u]))*W,0.50001);
     ASSERT_TRUE(fixture.render(DXGI_FORMAT_R16G16B16A16_FLOAT,8u,W,H,source.data(),base,base,state,{},base_output,error,FW,FH,geometry,&disabled,nullptr,true,&ordinary))<<error;
@@ -5209,7 +5177,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinProductionRetainsAuthorityAndClearsReu
   auto baseline = selected;baseline.production_shared_ui_pin = false;
   const auto base_output = render(disabled, baseline);
   ASSERT_NE(current, base_output);
-  for (const auto *fault : {"empty", "stale SCT", "inactive SCP", "changed RGB", "stale receipt"}) {
+  for (const auto *fault : {"empty", "stale SCT", "inactive SCP", "changed RGB", "no matte"}) {
     SCOPED_TRACE(fault);
     auto changed = ui;
     auto operands = selected;
@@ -5218,14 +5186,14 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinProductionRetainsAuthorityAndClearsReu
     else if (std::string_view(fault) == "inactive SCP") changed.condition[2u] = changed.condition[4u] = changed.condition[5u] = 0u;
     else if (std::string_view(fault) == "changed RGB") {
       for (auto &pixel : changed.snapshot) pixel = {0u, 0u, 0u, 0x3c00u};
-    } else operands.receipt[63u] = 1u;
+    } else changed.identity[2u] = changed.identity[23u] = 0u;
     const auto actual = render(changed, operands);
-    if (std::string_view(fault) == "stale receipt") {
-      EXPECT_EQ(actual, base_output) << "Receipt rejection must retain ordinary Base";
+    if (std::string_view(fault) == "no matte") {
+      EXPECT_EQ(actual, base_output) << "A matte that is not this observation's must retain ordinary Base";
     } else EXPECT_EQ(actual, base_output);
     EXPECT_EQ(render(ui, selected), current) << "A rejected/empty draw must not poison a later current draw";
   }
-  // A receipt that mirrors a malformed tuple cannot grant source/plane authority.
+  // A malformed tuple cannot grant source/plane authority.
   // These were previously exercised through the retired literal pixel program.
   for (UINT fault = 0u; fault < 11u; ++fault) {
     SCOPED_TRACE("independent tuple authority " + std::to_string(fault));
@@ -5250,23 +5218,19 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinProductionRetainsAuthorityAndClearsReu
     EXPECT_EQ(render(changed, operands), base_output);
     EXPECT_EQ(render(ui, selected), current);
   }
-  for (const UINT word : {0u, 1u, 3u, 4u, 16u, 20u, 22u, 23u, 24u, 25u, 26u, 28u, 62u, 63u}) {
-    SCOPED_TRACE("receipt word " + std::to_string(word));
-    auto operands = selected;operands.receipt[word] ^= word == 22u ? 2u : 1u;
-    EXPECT_EQ(render(ui, operands), base_output);
+  // The identity alone names the observation the matte is of. One changed word of it (schema,
+  // tag, "this observation's matte was made", frame, generation, source and band size, field
+  // size, clock, the repeated "made" word) retains ordinary Base.
+  for (const UINT word : {0u, 1u, 2u, 4u, 6u, 8u, 9u, 11u, 12u, 21u, 23u}) {
+    SCOPED_TRACE("identity word " + std::to_string(word));
+    auto changed = ui;changed.identity[word] ^= 1u;
+    EXPECT_EQ(render(changed, selected), base_output);
     EXPECT_EQ(render(ui, selected), current);
   }
-  for (const bool zero_token : {false, true}) {
-    auto operands = selected;
-    // The retired rule-route algorithm word 2 is never accepted.
-    if (zero_token) operands.receipt[60u] = operands.receipt[61u] = 0u;
-    else operands.receipt[62u] = 2u;
-    EXPECT_EQ(render(ui, operands), base_output);
-  }
-  std::vector<std::byte> absent_receipt;
+  std::vector<std::byte> absent_matte;
   ASSERT_TRUE(fixture.render(DXGI_FORMAT_R16G16B16A16_FLOAT, sizeof(rgba16_bits_t), width, height,
-    source.data(), base, base, state, {}, absent_receipt, error, field_width, field_height, {}, &ui)) << error;
-  EXPECT_EQ(absent_receipt, base_output) << "An absent receipt cannot select the ordinary renderer's legacy subtitle warp";
+    source.data(), base, base, state, {}, absent_matte, error, field_width, field_height, {}, &ui)) << error;
+  EXPECT_EQ(absent_matte, base_output) << "An observation without a matte cannot select the ordinary renderer's legacy subtitle warp";
 
   auto unauthorized = state;
   unauthorized[models::depth_coordinate_v2::renderer_authorization_bits] ^= 1u;
@@ -5278,7 +5242,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinProductionRetainsAuthorityAndClearsReu
     nullptr, true, &selected)) << error;
   ASSERT_TRUE(flat.render(DXGI_FORMAT_R16G16B16A16_FLOAT, sizeof(rgba16_bits_t), width, height,
     source.data(), base, base, unauthorized, {}, flat_pixels, error, field_width, field_height)) << error;
-  EXPECT_EQ(rejected, flat_pixels) << "A selected receipt cannot bypass renderer authorization";
+  EXPECT_EQ(rejected, flat_pixels) << "A current identity cannot bypass renderer authorization";
 }
 
 TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesAndDiagnostics) {
@@ -5316,8 +5280,8 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
                                        const bool materialized) {
       EXPECT_EQ(actual.shape, expected.shape);
       EXPECT_EQ(actual.active_rows, expected.active_rows);
-      EXPECT_EQ(actual.selected_receipt_header, expected.selected_receipt_header);
-      EXPECT_EQ(actual.selected_receipt_authorized, expected.selected_receipt_authorized);
+      EXPECT_EQ(actual.text_pin_header, expected.text_pin_header);
+      EXPECT_EQ(actual.text_pin_authorized, expected.text_pin_authorized);
       EXPECT_EQ(actual.mapping_rgba32f, expected.mapping_rgba32f);
       EXPECT_EQ(actual.ui_coverage_rgba32f, expected.ui_coverage_rgba32f);
       if (materialized) {
@@ -5354,7 +5318,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
       }
       return true;
     };
-    for (const std::string_view reason : {"disabled", "empty", "revoked-receipt"}) {
+    for (const std::string_view reason : {"disabled", "empty", "no-matte"}) {
       SCOPED_TRACE(std::string(reason));
       auto inactive = active;
       if (reason == "disabled") inactive.constants.enabled = 0u;
@@ -5363,8 +5327,10 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
         inactive.identity[2u] = 0u;
         std::fill(inactive.matte.begin(), inactive.matte.end(), 0u);
       }
+      // The matte still marks the glyph and the condition is active: only the identity says
+      // that the matte of this observation was not made.
+      if (reason == "no-matte") inactive.identity[23u] = 0u;
       auto operands = make_selected_warp_inputs(inactive);
-      if (reason == "revoked-receipt") operands.receipt[0u] ^= 1u;
       operands.materialize_inactive = true;
       shared_ui_pin_diagnostics_t expected, skipped, materialized, recovered;
       std::vector<std::byte> expected_pixels, skipped_pixels, materialized_pixels, recovered_pixels;
@@ -5378,7 +5344,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
       EXPECT_EQ(skipped.authorized_weights, std::vector<float>(width * height, weight_poison));
       EXPECT_TRUE(std::all_of(skipped.active_rows.begin(), skipped.active_rows.end(),
         [](UINT row) { return row == 0u; }));
-      EXPECT_EQ(skipped.selected_receipt_header[0u], reason == "revoked-receipt" ? 0u : 1u);
+      EXPECT_EQ(skipped.text_pin_header[0u], 0u) << "The header says the pin is not selected";
       const auto reused = optimized.production_shared_ui_pin_owner.views();
       EXPECT_EQ(reused.field.Get(), original.field.Get());
       EXPECT_EQ(reused.weights.Get(), original.weights.Get());
@@ -5524,33 +5490,25 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinProductionRejectsInvalidRowExtentAndDi
   EXPECT_TRUE(error.empty());
 }
 
-TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinDirectGlyphPreparationKeepsTheStockProgram) {
+TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinHasOneProgramWithItsOwnPreparation) {
   namespace shared = models::host_sbs_shared_ui_warp;
   const std::filesystem::path root(SUNSHINE_SHADERS_DIR);
-  ComPtr<ID3D11Device> device, foreign_device;
-  for (auto *candidate : {std::addressof(device), std::addressof(foreign_device)}) {
-    ASSERT_TRUE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u,
-      nullptr, 0u, D3D11_SDK_VERSION, candidate->GetAddressOf(), nullptr, nullptr)));
-  }
+  ComPtr<ID3D11Device> device;
+  ASSERT_TRUE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u,
+    nullptr, 0u, D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, nullptr)));
 
   shared::programs_t programs;
   std::string error;
-  EXPECT_FALSE(programs.load_direct_glyph_completed(device.Get(), root, error));
-  ASSERT_TRUE(programs.load(device.Get(), root, error)) << error;
-  const auto stock = programs.program();
-  EXPECT_FALSE(programs.direct_glyph_completed_ready());
+  EXPECT_FALSE(programs.ready());
   // A folder that exists and does not hold the programs.
-  EXPECT_FALSE(programs.load_direct_glyph_completed(device.Get(), root / "include", error));
-  ASSERT_TRUE(programs.load_direct_glyph_completed(device.Get(), root, error)) << error;
-  ASSERT_TRUE(programs.direct_glyph_completed_ready());
-  const auto model = programs.direct_glyph_completed_program();
-  EXPECT_EQ(model.initialize, stock.initialize);
-  EXPECT_EQ(model.pin, stock.pin);
-  EXPECT_EQ(model.pixel, stock.pixel);
-  EXPECT_NE(model.prepare, stock.prepare);
-  EXPECT_FALSE(programs.load_direct_glyph_completed(foreign_device.Get(), root, error));
-  EXPECT_EQ(programs.direct_glyph_completed_program().prepare, model.prepare);
-  EXPECT_EQ(programs.program().prepare, stock.prepare);
+  EXPECT_FALSE(programs.load(device.Get(), root / "include", error));
+  EXPECT_FALSE(programs.ready());
+  ASSERT_TRUE(programs.load(device.Get(), root, error)) << error;
+  ASSERT_TRUE(programs.ready());
+  // The one program the live draw and Convert Video use: its own preparation, no second one.
+  const auto program = programs.program();
+  EXPECT_TRUE(program.prepare && program.initialize && program.pin && program.pixel);
+  EXPECT_FALSE(program.text_game);
 }
 
 TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinSubtitlePreparationPlacesBandAndRevokesInvalidRequests) {
@@ -5642,7 +5600,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinSubtitlePreparationPlacesBandAndRevoke
       structured(state, v2::state_vector_width * sizeof(float)),
       texture(DXGI_FORMAT_R32_UINT, domain.width, subtitle.height, selected.matte),
       texture(DXGI_FORMAT_R16G16B16A16_FLOAT, domain.width, subtitle.height, subtitle.snapshot),
-      structured(subtitle.condition), structured(subtitle.identity), structured(selected.receipt),
+      structured(subtitle.condition), structured(subtitle.identity),
     };
     ASSERT_TRUE(std::all_of(views.begin(), views.end(), [](const auto &view) { return view.Get() != nullptr; }));
     const auto geometry_constants = buffer(geometry, 0u);
@@ -5682,14 +5640,14 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinSubtitlePreparationPlacesBandAndRevoke
     for (UINT row = 0u; row < expected_shape[3]; ++row) {
       EXPECT_EQ(read_row(row), row + expected_shape[2] == full_y ? 1u : 0u) << row;
     }
-    EXPECT_EQ(read_row(expected_shape[3]), 1u) << "The selected receipt must authenticate this draw";
+    EXPECT_EQ(read_row(expected_shape[3]), 1u) << "The identity and condition must authorize this draw";
     fixture.context->Unmap(staging.Get(), 0u);
 
     if (roi) {
       namespace publication = models::subtitle_publication;
-      ASSERT_TRUE(programs.load_direct_glyph_completed(fixture.device.Get(), SUNSHINE_SHADERS_DIR, error)) << error;
-      // Producer B may update the contour before its asynchronous glyph score and receipt
-      // finish. Render A through the identical completed production prepare in both orderings.
+      // The draw's copies of matte, band, identity and condition are taken together. A producer
+      // that goes on to its next observation changes its own buffers only: the draw of A keeps
+      // reading A's copies.
       publication::pool_t producer, retained;
       publication::inputs_t inputs;
       for (std::size_t i = 0; i < inputs.size(); ++i) inputs[i] = views[i + 1].Get();
@@ -5701,10 +5659,6 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinSubtitlePreparationPlacesBandAndRevoke
         working->srv[target]->GetResource(&resource);
         fixture.context->UpdateSubresource(resource.Get(), 0, nullptr, words.data(), 0, 0);
       };
-      auto receipt = selected.receipt;
-      receipt[2] = 4u;
-      receipt[62] = 4u;
-      write(publication::receipt, receipt);
       auto publication_a = retained.publish(fixture.device.Get(), fixture.context.Get(), inputs);
       ASSERT_TRUE(publication_a);
       const auto check = [&](const publication::views_t &published, ID3D11ShaderResourceView *current,
@@ -5713,7 +5667,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinSubtitlePreparationPlacesBandAndRevoke
         draw.draw_srvs[0] = current;
         for (std::size_t i = 0; i < inputs.size(); ++i) draw.draw_srvs[i+1] = published.srv[i].Get();
         draw.materialize_inactive = false; // normal stream uses indirect dispatch for inactive rows
-        ASSERT_TRUE(owner.prepare_subtitle(fixture.device.Get(), fixture.context.Get(), programs.direct_glyph_completed_program(),
+        ASSERT_TRUE(owner.prepare_subtitle(fixture.device.Get(), fixture.context.Get(), program,
           draw, domain, error)) << error;
         ComPtr<ID3D11Resource> current_rows;
         owner.views().rows->GetResource(&current_rows);
@@ -5723,8 +5677,12 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinSubtitlePreparationPlacesBandAndRevoke
         EXPECT_EQ(read_row(full_y - expected_shape[2]), wanted_glyph_row);
         fixture.context->Unmap(staging.Get(), 0u);
       };
+      // B is a new model frame over the same visible subtitle, and the mask network did not
+      // run for it: its identity says its matte was not made. The matte still in the producer's
+      // texture is A's, and it is not drawn with B's identity.
       auto next_identity = subtitle.identity;
-      ++next_identity[4]; // new model frame, same visible subtitle
+      ++next_identity[4];
+      next_identity[2] = next_identity[23] = 0u;
       write(publication::identity, next_identity);
       ASSERT_NO_FATAL_FAILURE(check(*working, views[0].Get(), 0, 0));
       ASSERT_NO_FATAL_FAILURE(check(*publication_a, views[0].Get(), 1, 1));
@@ -5732,16 +5690,16 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinSubtitlePreparationPlacesBandAndRevoke
                                        std::vector<rgba16_bits_t>(width * height, grey));
       ASSERT_NO_FATAL_FAILURE(check(*publication_a, new_picture.Get(), 1, 0));
 
-      // Complete B with no text. It cannot borrow the old cue, even while A remains held.
-      receipt[16] = next_identity[4];
-      receipt[28+4] = next_identity[4];
-      write(publication::receipt, receipt);
+      // Complete B with its own mask and no text. It cannot borrow the old cue, even while A
+      // remains held.
+      next_identity[2] = next_identity[23] = 1u;
+      write(publication::identity, next_identity);
       auto no_cue = subtitle.condition;
       no_cue[v2::subtitle_condition_param_active_word] = 0u;
       write(publication::condition, no_cue);
       auto publication_b = retained.publish(fixture.device.Get(), fixture.context.Get(), inputs);
       ASSERT_TRUE(publication_b);
-      ASSERT_NO_FATAL_FAILURE(check(*publication_b, views[0].Get(), 1, 0));
+      ASSERT_NO_FATAL_FAILURE(check(*publication_b, views[0].Get(), 0, 0));
       ASSERT_NO_FATAL_FAILURE(check(*publication_a, views[0].Get(), 1, 1));
       EXPECT_FALSE(retained.publish(fixture.device.Get(), fixture.context.Get(), inputs));
       publication_a.reset();
@@ -5844,7 +5802,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinCompletedProtectionLoadsFromItsOwnSour
   const fs::path full_root {SUNSHINE_SHADERS_DIR};
   const auto &root = isolated_root.path;
   ASSERT_TRUE(fs::create_directory(root / "include"));
-  for (const auto *source : {"host_sbs_shared_ui_warp.hlsl", "sbs_reprojection_v2_live_ps.hlsl", "include/depth_coordinate_v2_contract.generated.hlsl", "include/host_sbs_shared_current_glyph.hlsl", "include/depth_color.hlsl", "include/ui_pin_band_shared.hlsl"}) {
+  for (const auto *source : {"host_sbs_shared_ui_warp.hlsl", "sbs_reprojection_v2_live_ps.hlsl", "include/depth_coordinate_v2_contract.generated.hlsl", "include/host_sbs_shared_text_matte.hlsl", "include/depth_color.hlsl", "include/ui_pin_band_shared.hlsl"}) {
     ASSERT_TRUE(fs::copy_file(full_root / source, root / source)) << source;
   }
 
@@ -6045,8 +6003,8 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteTwoSidedSelectorReplay) {
         return std::isfinite(value) && std::abs(value) <= v2::direct_container_limit;
       }), "Saved Base has nonfinite or out-of-container values");
       require(b3.enabled == 1u && b3.color_mode == 0u && b3.source_width > 0u && b3.source_height > 0u &&
-              b3.source_width <= v2::subtitle_contour_source_max_extent &&
-              b3.source_height <= v2::subtitle_contour_source_max_extent &&
+              b3.source_width <= v2::text_band_max_extent &&
+              b3.source_height <= v2::text_band_max_extent &&
               b3.source_left <= width && b3.source_top <= height &&
               b3.source_width <= width - b3.source_left && b3.source_height <= height - b3.source_top,
               "Saved b3 must bind an exact SDR8 analysis source inside full color");
@@ -6054,8 +6012,8 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteTwoSidedSelectorReplay) {
               std::isfinite(geometry.content_scale_y) && geometry.content_scale_y > 0.0f && geometry.content_scale_y <= 1.0f &&
               geometry.reserved == 0.0f && (geometry.video_roi_active == 0.0f || geometry.video_roi_active == 1.0f),
               "Invalid saved b2 geometry");
-      require(id[0] == v2::subtitle_contour_schema && id[1] == v2::subtitle_contour_history_tag &&
-              id[2] <= 1u && id[23] == 1u && id[22] == v2::subtitle_contour_recipe &&
+      require(id[0] == v2::text_identity_schema && id[1] == v2::text_identity_tag &&
+              id[2] <= 1u && id[23] == 1u && id[22] == v2::text_identity_recipe &&
               (id[4] != 0u || id[5] != 0u) && id[6] == b3.analysis_generation_low && id[7] == b3.analysis_generation_high &&
               id[8] == b3.source_width && id[9] == b3.source_height && id[11] > 0u &&
               id[10] <= id[9] && id[11] <= id[9] - id[10] &&
@@ -6064,7 +6022,7 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteTwoSidedSelectorReplay) {
               id[3] == 0u &&
               (id[20] != 0u || id[21] != 0u) && id[20] == state[v2::gain_last_observation_low] &&
               id[21] == state[v2::gain_last_observation_high] &&
-              std::all_of(id.begin() + v2::subtitle_contour_history_reserved_offset, id.end(), [](auto value) { return value == 0u; }),
+              std::all_of(id.begin() + v2::text_identity_reserved_offset, id.end(), [](auto value) { return value == 0u; }),
               "Saved SCT owner/observation/generation/shape binding is invalid");
       subtitle.width = id[8];
       subtitle.height = id[11];
@@ -6076,7 +6034,7 @@ TEST(HostSbsV2LiveWarpGpuTest, PrivateNativeMatteTwoSidedSelectorReplay) {
       const bool active = scp[2] > 0u;
       require(scp[0] == v2::subtitle_condition_param_schema && scp[1] == v2::subtitle_condition_param_tag &&
               std::isfinite(target) && target >= 0.0f && target <= v2::direct_container_limit &&
-              scp[2] <= v2::subtitle_plane_cover_capacity && (scp[3] & ~((1u << scp[2]) - 1u)) == 0u &&
+              scp[2] <= 1u && scp[3] == 0u &&
               (active ? scp[4] == v2::subtitle_condition_param_fully_active_value && id[2] == 1u :
                         scp[3] == 0u && scp[4] == 0u && scp[5] == 0u && id[2] == 0u),
               "Saved SCP activity/target disagrees with SCT");

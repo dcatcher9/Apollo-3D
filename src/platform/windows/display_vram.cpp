@@ -366,10 +366,9 @@ namespace platf::dxgi {
   }
 
   // The estimator and the subtitle programs the shared pass adopts before its first input.
-  // Historical selector receipt ABIs do not authorize the shared subtitle renderer.
   struct depth_pipeline_build_result_t {
     std::unique_ptr<models::video_depth_estimator> estimator;
-    host_sbs_pipeline::subtitle_programs_t selected_matte;
+    host_sbs_pipeline::subtitle_programs_t text_matte;
   };
 
   using depth_estimator_build_task_t =
@@ -1862,8 +1861,9 @@ namespace platf::dxgi {
                     *matched_candidate_slot,
                     live_source_desc
                   );
-                // The detector decides joint depth/subtitle reuse for eligible dirty content.
-                // Native USER32 suppression remains an explicit eligibility rule.
+                // This only permits the detector to decide reuse. The estimator still forces every
+                // observation the mask network may run on, so a root is GPU-undecided only when
+                // that network may not run. Native USER32 suppression is excluded above.
                 const auto adaptive_request =
                   models::make_gpu_adaptive_request(
                     frame_id,
@@ -1892,9 +1892,6 @@ namespace platf::dxgi {
                   test_native_pacing_gate_configured = true;
                 }
 #endif
-                // A text game's screens of text stand still for long stretches, so its unchanged
-                // lines are carried over. Host 3D scores every line of every observation.
-                depth_estimator->set_subtitle_line_reuse(text_game_ai_active);
                 auto submitted = depth_estimator->estimate_depth(
                   matched_candidate_slot->analysis_input_srv(),
                   input_color_space,
@@ -1903,8 +1900,7 @@ namespace platf::dxgi {
                   matched_candidate_slot->attribution.depth_input_region,
                   optional_work,
                   adaptive_request,
-                  matched_candidate_slot->attribution.subtitle_context_generation,
-                  matched_candidate_slot->attribution.subtitle_line_policy
+                  matched_candidate_slot->attribution.subtitle_context_generation
                 );
                 if (completion_finalized_before_admission &&
                     !depth_estimator->publication_is_current(step_observation.publication)) {
@@ -2500,8 +2496,8 @@ namespace platf::dxgi {
               return -1;
             }
 
-            const bool subtitle_pin_candidate = host_sbs_pass.subtitles_ready() && geometry.subtitles.selected_matte &&
-              geometry.subtitles.selected_receipt && host_sbs_pass.programs().direct_glyph_completed_ready();
+            const bool subtitle_pin_candidate = host_sbs_pass.subtitles_ready() && geometry.subtitles.text_matte &&
+              host_sbs_pass.programs().ready();
             // A frame taken for a Dump 3D package is drawn as every other frame is, text pin
             // included: the package's packed picture is what the owner saw.
             const bool text_pin_candidate = text_game_ai_active && host_sbs_pass.programs().text_game_ready() &&
@@ -2544,10 +2540,10 @@ namespace platf::dxgi {
             // The shared pin is prepared only for an enabled subtitle band (below). Without one
             // this is the ordinary draw from the start, so it keeps the fused P010 luma target
             // instead of giving it up for a pin that is then never prepared.
-            auto *selected_receipt = subtitle_pin_candidate && subtitle_constants.enabled == 1u &&
-                                         !text_pin_selected && !predicate ?
-                                       geometry.subtitles.selected_receipt : nullptr;
-            bool selected_draw = selected_receipt != nullptr;
+            auto *text_matte = subtitle_pin_candidate && subtitle_constants.enabled == 1u &&
+                                       !text_pin_selected && !predicate ?
+                                     geometry.subtitles.text_matte : nullptr;
+            bool selected_draw = text_matte != nullptr;
             // Only an authenticated V2 stream selects the production warp. Awaiting, stale, and
             // terminal failure states use the independent current-frame identity shader, so V2
             // shader authentication/device-creation failures cannot freeze or end the stream.
@@ -2573,7 +2569,7 @@ namespace platf::dxgi {
               ID3D11Buffer *matrix = color_matrix.get();
               device_ctx->PSSetConstantBuffers(0, 1, &matrix);
             }
-            // The production operands, Direct Glyph pin and its ordinary-Base fallback are the
+            // The production operands, text mask pin and its ordinary-Base fallback are the
             // shared pass's, exactly as the offline native pass records them.
             auto draw_command = host_sbs_pass.command(
               {
@@ -2595,8 +2591,8 @@ namespace platf::dxgi {
             {
               std::string shared_error;
               if (!host_sbs_pass.select_subtitle_pin(
-                    device.get(), device_ctx.get(), draw_command, geometry.subtitles.selected_matte,
-                    selected_receipt, subtitle_constants, snapshot_debug_inputs, subtitle_pin, shared_error
+                    device.get(), device_ctx.get(), draw_command, text_matte,
+                    subtitle_constants, snapshot_debug_inputs, subtitle_pin, shared_error
                   )) {
                 return -1;
               }
@@ -2604,8 +2600,7 @@ namespace platf::dxgi {
             const bool shared_warp_selected = subtitle_pin.selected;
             const auto &current_shared_warp = subtitle_pin.views;
             if (!shared_warp_selected) {
-              // Finalize before receipt scopes, recorder binding and evidence.
-              selected_receipt = nullptr;
+              // Finalize before the recorder binding and evidence.
               selected_draw = false;
             }
             shared_warp::views_t text_pin_views;
@@ -2633,7 +2628,6 @@ namespace platf::dxgi {
               draw_command.shared_pin = host_sbs_v2_shared_pin_bindings_t {
                 {text_pin_views.weights.Get(), text_pin_views.field.Get(), text_pin_views.rows.Get()},
                 text_pin_views.geometry.Get(),
-                selected_receipt,
               };
             }
             bool draw_recorded = false;
@@ -2681,14 +2675,12 @@ namespace platf::dxgi {
                     e.program = "other-observed-draw";
                   }
                   e.matte = actual[3];
-                  e.selected_receipt = actual[7];
                   if (e.shared_pin_selected) {
                     e.shared_pin_weights = actual[12];
                     e.shared_pin_field = actual[13];
                     e.shared_pin_rows = actual[14];
                     e.shared_pin_geometry = constants[4];
                     e.shared_pin_source_closure = e.pixel_shader_closure;
-                    e.shared_pin_model_prepare_closure = host_sbs_pass.programs().model_prepare_closure();
                   }
                   e.geometry_constants = constants[0];
                   e.subtitle_constants = constants[1];
@@ -2701,7 +2693,7 @@ namespace platf::dxgi {
                   if (actual[0]) {
                     actual[0]->GetResource(&source_resource);
                   }
-                  e.actual_role_pointers = {reinterpret_cast<std::uintptr_t>(actual[0].Get()), reinterpret_cast<std::uintptr_t>(source_resource.Get()), reinterpret_cast<std::uintptr_t>(actual[3].Get()), reinterpret_cast<std::uintptr_t>(actual[7].Get()), reinterpret_cast<std::uintptr_t>(actual[4].Get()), reinterpret_cast<std::uintptr_t>(actual[6].Get()), e.context_address};
+                  e.actual_role_pointers = {reinterpret_cast<std::uintptr_t>(actual[0].Get()), reinterpret_cast<std::uintptr_t>(source_resource.Get()), reinterpret_cast<std::uintptr_t>(actual[3].Get()), reinterpret_cast<std::uintptr_t>(actual[4].Get()), reinterpret_cast<std::uintptr_t>(actual[6].Get()), e.context_address};
 
                   e.captured = true;
                   e.unavailable_reason.clear();
@@ -2725,7 +2717,7 @@ namespace platf::dxgi {
               draw_command.observe_bound_draw = nullptr;
               draw_command.bound_draw_observer_state = nullptr;
               if (draw_recorded && shared_warp_selected && dump_actual_draw && dump_actual_draw->captured) {
-                // Requested-only diagnostics reuse this exact field/header/receipt before the
+                // Requested-only diagnostics reuse this exact field and header before the
                 // owner can be queued again. They do not allocate or run on ordinary draws.
                 (void) render_shared_ui_debug_geometry(draw_command, *dump_actual_draw);
               }
@@ -2785,7 +2777,7 @@ namespace platf::dxgi {
               );
             } else {
               // Flat identity cannot seed packed presentation continuity. This cache remains
-              // completely separate from semantic depth/OCR/DDup publication authority.
+              // completely separate from semantic depth/text mask/DDup publication authority.
               matched_presentation_cache.invalidate();
             }
           }
@@ -2888,7 +2880,6 @@ namespace platf::dxgi {
               est.shadow_candidate_parallax && est.shadow_vertical_majorant &&
               est.shadow_vertical_conditioned &&
               est.final_parallax() &&
-              (est.subtitle_conditioning_diagnostics_current || est.subtitle_work_suppressed) &&
               v2_renderer_selected &&
               v2_result_authenticated;
             ID3D11ShaderResourceView *dump_depth_input_source =
@@ -2981,26 +2972,13 @@ namespace platf::dxgi {
                   est.shadow_vertical_majorant.Get();
                 dump_frame.shadow_vertical_conditioned =
                   est.shadow_vertical_conditioned.Get();
-                dump_frame.shadow_base_final_parallax =
-                  est.shadow_base_final_parallax.Get();
                 dump_frame.shadow_final_parallax = est.final_parallax();
-                dump_frame.ocr_box_record = est.ocr_box_record.Get();
-                dump_frame.subtitle_locator_state =
-                  est.subtitle_locator_state.Get();
-                dump_frame.subtitle_contour_support = est.subtitle_contour_support.Get();
-                dump_frame.subtitle_glyph_matte = est.subtitle_glyph_matte.Get();
+                dump_frame.subtitle_plane_state =
+                  est.subtitle_plane_state.Get();
                 dump_frame.subtitle_condition_params = est.subtitle_condition_params.Get();
                 dump_frame.subtitle_render_enabled = dump_subtitle_render_enabled;
-                dump_frame.subtitle_contour_field_pin = est.subtitle_contour_field_pin.Get();
-                dump_frame.subtitle_contour_distance = est.subtitle_contour_distance.Get();
-                dump_frame.subtitle_contour_identity = est.subtitle_contour_identity.Get();
-                dump_frame.subtitle_contour_history = est.subtitle_contour_history.Get();
-                dump_frame.subtitle_contour_source = est.subtitle_contour_source.Get();
-                dump_frame.subtitle_ocr_probability = est.subtitle_ocr_probability.Get();
-                dump_frame.subtitle_gaussian_weight = est.subtitle_gaussian_weight.Get();
-                dump_frame.subtitle_gaussian_blend = est.subtitle_gaussian_blend.Get();
-                dump_frame.subtitle_gaussian_vertical_conditioned = est.subtitle_gaussian_vertical_conditioned.Get();
-                dump_frame.subtitle_gaussian_control = est.subtitle_gaussian_control.Get();
+                dump_frame.text_identity = est.text_identity.Get();
+                dump_frame.text_band = est.text_band.Get();
                 dump_frame.gpu_trace_ring = est.gpu_trace_ring.Get();
                 dump_frame.shadow_state = est.shadow_state.Get();
                 dump_frame.shadow_frame_stats = est.shadow_frame_stats.Get();
@@ -3412,13 +3390,13 @@ namespace platf::dxgi {
             if (depth_estimator) {
               depth_estimator->set_telemetry_performance(sbs_telemetry_performance);
               if (!test_context) {
-                if (pipeline.selected_matte.ready) {
+                if (pipeline.text_matte.ready) {
                   BOOST_LOG(info) << "Adaptive subtitle glyph model active.";
                 } else {
                   BOOST_LOG(warning) << "Subtitle glyph initialization unavailable;retaining ordinary authenticated Base: "
-                                     << pipeline.selected_matte.error;
+                                     << pipeline.text_matte.error;
                 }
-                adopt_selected_matte_programs(std::move(pipeline.selected_matte));
+                adopt_text_matte_programs(std::move(pipeline.text_matte));
               }
             }
           } catch (const std::exception &e) {
@@ -3486,15 +3464,12 @@ namespace platf::dxgi {
       const auto normalized_depth_diagnostics = test_context ?
                                                   normalized_depth_diagnostics_e::enabled :
                                                   normalized_depth_diagnostics_e::disabled;
-      using subtitle_legacy_matte_e = models::video_depth_estimator::subtitle_legacy_matte_e;
-      const auto legacy_matte = test_context ? subtitle_legacy_matte_e::always : subtitle_legacy_matte_e::on_demand;
       const bool prepare_text_game_programs = sbs_mode == ::video::SBS_GAME_SBS && text_game_eligible;
       depth_estimator_build_task_t build_task([dev = std::move(dev),
                                                ctx = std::move(ctx),
                                                active,
                                                sbs_cfg,
                                                normalized_depth_diagnostics,
-                                               legacy_matte,
                                                prepare_live_subtitles,
                                                prepare_text_game_programs]() mutable {
         depth_pipeline_build_result_t result;
@@ -3504,21 +3479,18 @@ namespace platf::dxgi {
           std::filesystem::path(SUNSHINE_ASSETS_DIR),
           sbs_cfg,
           active,
-          normalized_depth_diagnostics,
-          legacy_matte
+          normalized_depth_diagnostics
         );
-        // Live rendering binds Base. Conditioned-field diagnostics run only for Dump 3D.
-        result.estimator->set_subtitle_conditioning_diagnostics_always(false);
         if (prepare_live_subtitles && result.estimator->is_valid() &&
             !result.estimator->has_terminal_failure()) {
           namespace completed_subtitles = models::host_sbs_completed_subtitle_programs;
           const std::filesystem::path root(SUNSHINE_SHADERS_DIR);
-          result.selected_matte = host_sbs_pipeline::prepare_subtitle_programs(
+          result.text_matte = host_sbs_pipeline::prepare_subtitle_programs(
             *result.estimator, dev.Get(), completed_subtitles::canonical_configuration(root)
           );
           // Keep the optional program creation on the background worker for packed Game 3D,
           // including its early local warmup before a text game appears.
-          if (std::string error; prepare_text_game_programs && !result.selected_matte.shared_warp.load_text_game(dev.Get(), root, error)) {
+          if (std::string error; prepare_text_game_programs && !result.text_matte.shared_warp.load_text_game(dev.Get(), root, error)) {
             BOOST_LOG(warning) << "Game 3D text-game pin unavailable; a text game's text is not protected: " << error;
           }
         }
@@ -4259,13 +4231,9 @@ namespace platf::dxgi {
       return slot.texture && source_signatures_match(slot.texture.description(), source_desc);
     }
 
-    // Shared subtitle warp activation for Direct Glyph, before the first input.
-    void adopt_selected_matte_programs(host_sbs_pipeline::subtitle_programs_t programs) {
+    // Shared subtitle warp activation for text mask, before the first input.
+    void adopt_text_matte_programs(host_sbs_pipeline::subtitle_programs_t programs) {
       host_sbs_pass.adopt(std::move(programs));
-      if (host_sbs_pass.subtitles_ready() && host_sbs_pass.programs().direct_glyph_completed_ready()) {
-        BOOST_LOG(info) << "Host SBS Direct Glyph prepare source closure "
-                        << host_sbs_pass.programs().model_prepare_closure();
-      }
     }
 
     [[nodiscard]] static bool gpu_transaction_class_matches(
@@ -6148,7 +6116,7 @@ namespace platf::dxgi {
       models::host_sbs_renderer_e::awaiting_v2;
     bool v2_live_warp_seen = false;
     bool v2_live_warp_loss_logged = false;
-    // The production V2 pass: b2/b3, Direct Glyph programs and the shared pin storage.
+    // The production V2 pass: b2/b3, text mask programs and the shared pin storage.
     host_sbs_pipeline::pass_t host_sbs_pass;
     bool flat_fallback_notified = false;
     detail::host_sbs_drawn_source_order_t drawn_source_order;

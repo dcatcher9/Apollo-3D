@@ -10,9 +10,9 @@
 #include <utility>
 
 namespace models::host_sbs_completed_subtitle_programs {
-  /** The live and Convert Video route: adaptive OCR work with the native palette decoder. */
-  inline subtitle_direct_glyph_configuration_t canonical_configuration(const std::filesystem::path &shader_root) {
-    subtitle_direct_glyph_configuration_t configuration;
+  /** The live and Convert Video route: the text mask protection. */
+  inline text_protection_configuration_t canonical_configuration(const std::filesystem::path &shader_root) {
+    text_protection_configuration_t configuration;
     configuration.shader_root = shader_root.string();
     return configuration;
   }
@@ -20,7 +20,7 @@ namespace models::host_sbs_completed_subtitle_programs {
   // The estimator accepts one pre-input configuration. Authenticate the matching
   // renderer first, and expose the pair only after the estimator accepts it.
   inline bool prepare(ID3D11Device *device, video_depth_estimator &estimator,
-                      const subtitle_direct_glyph_configuration_t &configuration,
+                      const text_protection_configuration_t &configuration,
                       host_sbs_shared_ui_warp::programs_t &output, std::string &error) {
     if (configuration.shader_root.empty()) {
       error = "Selected rendering requires the shared subtitle warp";
@@ -30,8 +30,7 @@ namespace models::host_sbs_completed_subtitle_programs {
       const std::filesystem::path shader_root(configuration.shader_root);
       host_sbs_shared_ui_warp::programs_t programs;
       if (!programs.load(device, shader_root, error) ||
-          !programs.load_direct_glyph_completed(device, shader_root, error) ||
-          !estimator.configure_subtitle_direct_glyph(configuration, error)) {
+          !estimator.configure_text_protection(configuration, error)) {
         return false;
       }
       output = std::move(programs);

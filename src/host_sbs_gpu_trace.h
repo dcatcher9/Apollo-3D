@@ -22,7 +22,7 @@ namespace models::host_sbs_gpu_trace {
   inline constexpr std::uint32_t record_word_count = 136u;
   inline constexpr std::uint32_t constant_word_count = 20u;
   inline constexpr std::uint32_t transaction_word_count = 64u;
-  inline constexpr std::uint32_t subtitle_locator_word_count = depth_coordinate_v2::subtitle_plane_state_word_count;
+  inline constexpr std::uint32_t subtitle_plane_word_count = depth_coordinate_v2::subtitle_plane_state_word_count;
   inline constexpr std::uint32_t subtitle_condition_word_count = depth_coordinate_v2::subtitle_condition_param_word_count;
   inline constexpr std::uint32_t ring_word_count =
     header_word_count + capacity * record_word_count;
@@ -67,8 +67,8 @@ namespace models::host_sbs_gpu_trace {
     transaction_words = 22u,
     reserved0 = 23u,
     transaction_begin = 24u,
-    subtitle_locator_begin = transaction_begin + transaction_word_count,
-    subtitle_condition_begin = subtitle_locator_begin + subtitle_locator_word_count,
+    subtitle_plane_begin = transaction_begin + transaction_word_count,
+    subtitle_condition_begin = subtitle_plane_begin + subtitle_plane_word_count,
     observation_timestamp_low = subtitle_condition_begin + subtitle_condition_word_count,
     observation_timestamp_high = observation_timestamp_low + 1u,
     reserved_begin = observation_timestamp_high + 1u,
@@ -88,7 +88,7 @@ namespace models::host_sbs_gpu_trace {
 
   enum class subtitle_disposition_e : std::uint32_t {
     suppressed = 0u,
-    optional_ocr = 1u,
+    optional_text_mask = 1u,
     abstention = 2u,
     held_with_depth = 5u,
     invalid = 6u,
@@ -102,19 +102,19 @@ namespace models::host_sbs_gpu_trace {
   enum record_flag_e : std::uint32_t {
     input_domain_reset = 1u << 0u,
     dump_forced = 1u << 1u,
-    ocr_record_submitted = 1u << 2u,
+    text_mask_record_submitted = 1u << 2u,
     subtitle_suppressed = 1u << 3u,
     condition_executed = 1u << 4u,
     subtitle_branch_gated = 1u << 5u,
   };
   inline constexpr std::uint32_t known_record_flags =
-    input_domain_reset | dump_forced | ocr_record_submitted | subtitle_suppressed |
+    input_domain_reset | dump_forced | text_mask_record_submitted | subtitle_suppressed |
     condition_executed | subtitle_branch_gated;
 
   struct receipt_authentication_t {
     depth_disposition_e depth = depth_disposition_e::invalid;
     bool receipt_valid = false;
-    bool optional_ocr_executed = false;
+    bool optional_text_mask_executed = false;
   };
 
   [[nodiscard]] constexpr std::size_t word_index(
@@ -194,7 +194,7 @@ namespace models::host_sbs_gpu_trace {
       branch == cuda_conditional_graph::branch_e::reuse ?
         depth_disposition_e::reuse : depth_disposition_e::infer,
       true,
-      cuda_conditional_graph::authenticated_optional_ocr_receipt(receipt, request),
+      cuda_conditional_graph::authenticated_optional_text_mask_receipt(receipt, request),
     };
   }
 
@@ -209,7 +209,7 @@ namespace models::host_sbs_gpu_trace {
     if ((flags & ~known_record_flags) != 0u) {
       return subtitle_disposition_e::invalid;
     }
-    const bool record_published = (flags & ocr_record_submitted) != 0u;
+    const bool record_published = (flags & text_mask_record_submitted) != 0u;
     const bool suppressed = (flags & subtitle_suppressed) != 0u;
     const bool conditioned = (flags & condition_executed) != 0u;
     const bool branch_gated = (flags & subtitle_branch_gated) != 0u;
@@ -221,22 +221,22 @@ namespace models::host_sbs_gpu_trace {
         return subtitle_disposition_e::invalid;
       }
       const bool infer_coupled =
-        (expected_work == work_flags_value(work_flag_e::optional_ocr) ||
+        (expected_work == work_flags_value(work_flag_e::optional_text_mask) ||
          expected_work == work_flags_value(work_flag_e::subtitle_observation)) &&
         host_outcome == host_subtitle_outcome_e::ordinary_record;
       if (!infer_coupled) {
         return subtitle_disposition_e::invalid;
       }
       if (receipt.depth == depth_disposition_e::reuse) {
-        return !receipt.optional_ocr_executed ?
+        return !receipt.optional_text_mask_executed ?
           subtitle_disposition_e::held_with_depth : subtitle_disposition_e::invalid;
       }
       if (receipt.depth != depth_disposition_e::infer) {
         return subtitle_disposition_e::invalid;
       }
-      if (expected_work == work_flags_value(work_flag_e::optional_ocr)) {
-        return receipt.optional_ocr_executed ?
-          subtitle_disposition_e::optional_ocr : subtitle_disposition_e::abstention;
+      if (expected_work == work_flags_value(work_flag_e::optional_text_mask)) {
+        return receipt.optional_text_mask_executed ?
+          subtitle_disposition_e::optional_text_mask : subtitle_disposition_e::abstention;
       }
       if (expected_work == work_flags_value(work_flag_e::subtitle_observation)) {
         return subtitle_disposition_e::abstention;
@@ -251,13 +251,13 @@ namespace models::host_sbs_gpu_trace {
     if (receipt.receipt_valid && receipt.depth == depth_disposition_e::reuse) {
       return subtitle_disposition_e::invalid;
     }
-    if (expected_work == work_flags_value(work_flag_e::optional_ocr)) {
+    if (expected_work == work_flags_value(work_flag_e::optional_text_mask)) {
       if (host_outcome != host_subtitle_outcome_e::ordinary_record || suppressed ||
           !record_published || !conditioned) {
         return subtitle_disposition_e::invalid;
       }
-      return receipt.optional_ocr_executed ?
-        subtitle_disposition_e::optional_ocr : subtitle_disposition_e::abstention;
+      return receipt.optional_text_mask_executed ?
+        subtitle_disposition_e::optional_text_mask : subtitle_disposition_e::abstention;
     }
     if (expected_work == work_flags_value(work_flag_e::subtitle_observation)) {
       return host_outcome == host_subtitle_outcome_e::ordinary_record && !suppressed &&
@@ -269,9 +269,9 @@ namespace models::host_sbs_gpu_trace {
 
   static_assert(record_word_count * sizeof(std::uint32_t) <= 1024u);
   static_assert(word_index(record_word_e::transaction_begin) + transaction_word_count ==
-                word_index(record_word_e::subtitle_locator_begin));
-  static_assert(word_index(record_word_e::subtitle_locator_begin) +
-                  subtitle_locator_word_count ==
+                word_index(record_word_e::subtitle_plane_begin));
+  static_assert(word_index(record_word_e::subtitle_plane_begin) +
+                  subtitle_plane_word_count ==
                 word_index(record_word_e::subtitle_condition_begin));
   static_assert(word_index(record_word_e::subtitle_condition_begin) +
                   subtitle_condition_word_count ==

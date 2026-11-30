@@ -1,9 +1,9 @@
 // Production Host adapter. The pin band itself is the exact shared Game 3D pass.
-// Original source/Base/SCP/SCT/matte/receipt operands remain unchanged. No RGB fill.
+// Original source/Base/SCP/SCT/matte operands remain unchanged. No RGB fill.
 #define HOST_SBS_BASE_ONLY 1
 #include "sbs_reprojection_v2_live_ps.hlsl"
 #undef HOST_SBS_BASE_ONLY
-#include "include/host_sbs_shared_current_glyph.hlsl"
+#include "include/host_sbs_shared_text_matte.hlsl"
 
 cbuffer SharedPinGeometry : register(b6) {
     uint4 PinSourceShape; // full width, full height, native band top, native band height
@@ -17,7 +17,8 @@ RWTexture2D<uint> SharedPinRowStore : register(u2);
 
 #if !defined(HOST_SBS_TEXT_GAME_PIN)
 // Per-draw preparation: initialize args at byte 0, row-pin args at byte 16, and
-// {selected receipt, subtitle authorized, Base warp authorized, reserved zero} at byte 32.
+// {pin selected, subtitle authorized, Base warp authorized, reserved zero} at byte 32. The pin
+// is selected exactly when the subtitle is authorized, so the first two words are equal.
 // The owner unbinds u3 before indirect execution, then binds the same allocation at t8.
 ByteAddressBuffer SharedPinPreparation : register(t8);
 RWByteAddressBuffer SharedPinPreparationStore : register(u3);
@@ -29,10 +30,9 @@ void prepare_main(uint3 id : SV_DispatchThreadID) {
     uint bytes; SharedPinPreparationStore.GetDimensions(bytes);
     if (bytes != 48u) return;
     uint warp_authorized = WarpAuthorized() ? 1u : 0u;
-    uint selected_receipt = SelectedMatteAuthorized() ? 1u : 0u;
     uint2 source_size; float plane;
     uint subtitle_authorized = SubtitleRenderAuthorized(source_size, plane) &&
-        selected_receipt != 0u && all(source_size == PinSourceShape.xy) ? 1u : 0u;
+        all(source_size == PinSourceShape.xy) ? 1u : 0u;
     // The initializer builds both eyes in one thread. The pin grid covers the stacked rows.
     SharedPinPreparationStore.Store4(0u,
         uint4((PinSourceShape.x + 15u) / 16u, (PinSourceShape.w + 15u) / 16u,
@@ -40,17 +40,17 @@ void prepare_main(uint3 id : SV_DispatchThreadID) {
     SharedPinPreparationStore.Store4(16u,
         uint4(2u * PinSourceShape.w, 1u, subtitle_authorized, 0u));
     SharedPinPreparationStore.Store4(32u,
-        uint4(selected_receipt, subtitle_authorized, warp_authorized, 0u));
-    // The owner has cleared every row. Keep this literal receipt header even when no
-    // subtitle is authorized: empty rows still select the exact ordinary Base inverse.
-    SharedPinRowStore[uint2(0u,PinSourceShape.w)] = selected_receipt;
+        uint4(subtitle_authorized, subtitle_authorized, warp_authorized, 0u));
+    // The owner has cleared every row. The header after the last row says whether the pin is
+    // selected: without it, and on empty rows, the draw is the exact ordinary Base inverse.
+    SharedPinRowStore[uint2(0u,PinSourceShape.w)] = subtitle_authorized;
 }
 #endif
 
 #if defined(HOST_SBS_TEXT_GAME_PIN)
 // A Game 3D text game supplies its own text: the helper loaded into it publishes the coverage of
 // every piece of text the game draws. That picture is the pin weight, so no part of the Host
-// subtitle detection, its matte or its receipts takes part in this variant.
+// subtitle detection or its matte takes part in this variant.
 // The glyphs themselves are pinned, as a video subtitle's matte and a game's UI alpha are. Beside
 // a pinned texel the pin pass lets the scene field leave the plane by its distance rule,
 // 0.5 * max(d - 1, 0) / W at d pixels, along the row. This variant applies the same rule down
@@ -421,21 +421,21 @@ float SharedOriginalParallax(float2 uv, uint eye) {
 }
 
 groupshared uint SharedPinGroupAuthorized;
-groupshared uint SharedPinGroupSelectedReceipt;
+groupshared uint SharedPinGroupTextAuthorized;
 [numthreads(16,16,1)]
 void initialize_main(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID) {
     if (all(lane.xy == 0u)) {
 #if defined(HOST_SBS_TEXT_GAME_PIN)
         uint2 source_size; SourceColor.GetDimensions(source_size.x, source_size.y);
-        SharedPinGroupSelectedReceipt = TextGamePinAuthorized() && TextGameTextVisible() && all(source_size == PinSourceShape.xy) ? 1u : 0u;
-        SharedPinGroupAuthorized = SharedPinGroupSelectedReceipt;
+        SharedPinGroupTextAuthorized = TextGamePinAuthorized() && TextGameTextVisible() && all(source_size == PinSourceShape.xy) ? 1u : 0u;
+        SharedPinGroupAuthorized = SharedPinGroupTextAuthorized;
 #else
         uint4 prepared = SharedPinPreparation.Load4(32u);
         bool valid = all(prepared.xyz <= 1u) && prepared.w == 0u;
-        SharedPinGroupSelectedReceipt = valid && prepared.x == 1u ? 1u : 0u;
+        SharedPinGroupTextAuthorized = valid && prepared.x == 1u ? 1u : 0u;
         SharedPinGroupWarpAuthorized = valid && prepared.z == 1u ? 1u : 0u;
         SharedPinGroupAuthorized = valid && prepared.y == 1u &&
-            SharedPinGroupSelectedReceipt != 0u && SharedPinGroupWarpAuthorized != 0u ? 1u : 0u;
+            SharedPinGroupTextAuthorized != 0u && SharedPinGroupWarpAuthorized != 0u ? 1u : 0u;
 #endif
     }
     GroupMemoryBarrierWithGroupSync();
@@ -449,8 +449,8 @@ void initialize_main(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThread
     if (id.y >= PinSourceShape.w) return;
     uint band_row = id.y;
 #endif
-    // One owned per-draw header avoids repeating the long immutable receipt check in the PS.
-    if (all(id.xy == 0u)) SharedPinRowStore[uint2(0u,PinSourceShape.w)] = SharedPinGroupSelectedReceipt;
+    // One owned per-draw header avoids repeating the long immutable authorization check in the PS.
+    if (all(id.xy == 0u)) SharedPinRowStore[uint2(0u,PinSourceShape.w)] = SharedPinGroupTextAuthorized;
     uint2 pixel = uint2(id.x, band_row + PinSourceShape.z);
     float2 uv = (float2(pixel) + 0.5f) / float2(PinSourceShape.xy);
 #if defined(HOST_SBS_TEXT_GAME_PIN)
@@ -477,7 +477,7 @@ void initialize_main(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThread
     uint2 right = id.xy + uint2(0u, PinSourceShape.w);
     SunshineHostFinalStore[id.xy] = SharedOriginalParallax(uv, 0u);
     SunshineHostFinalStore[right] = SharedOriginalParallax(uv, 1u);
-    float weight = SharedPinGroupAuthorized != 0u && CurrentGlyphContributor(int2(pixel)) ? 1.0f : 0.0f;
+    float weight = SharedPinGroupAuthorized != 0u && TextMatteContributor(int2(pixel)) ? 1.0f : 0.0f;
     SharedPinWeightStore[right] = weight;
 #endif
     SharedPinWeightStore[id.xy] = weight;
@@ -636,7 +636,7 @@ float4 shared_pin_coverage_ps(PS_INPUT input) : SV_TARGET {
     float2 uv; float eye_sign;
     if (!PackedToSource(input.TexCoord,uv,eye_sign)) return 0.0f;
     uint2 source_size; float plane;
-    if (!SubtitleRenderAuthorized(source_size,plane) || !SelectedMatteAuthorized()) return 0.0f;
+    if (!SubtitleRenderAuthorized(source_size,plane)) return 0.0f;
     float2 ui_uv=float2(uv.x+eye_sign*plane,uv.y);
     float2 position=saturate(ui_uv)*float2(source_size)-0.5f;
     int2 low=int2(floor(position));float2 fraction=position-float2(low);
@@ -644,7 +644,7 @@ float4 shared_pin_coverage_ps(PS_INPUT input) : SV_TARGET {
     [unroll]for(int y=0;y<2;++y)[unroll]for(int x=0;x<2;++x) {
         float weight=(x==0?1.0f-fraction.x:fraction.x)*(y==0?1.0f-fraction.y:fraction.y);
         if(weight<=0.0f)continue;
-        if(CurrentGlyphContributor(clamp(low+int2(x,y),int2(0,0),int2(source_size)-1))) {coverage+=weight;any_marked=true;}
+        if(TextMatteContributor(clamp(low+int2(x,y),int2(0,0),int2(source_size)-1))) {coverage+=weight;any_marked=true;}
         else all_marked=false;
     }
     return float4(coverage,any_marked&&all_marked?1.0f:0.0f,0.0f,1.0f);

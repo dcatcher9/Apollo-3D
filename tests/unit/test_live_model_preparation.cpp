@@ -80,7 +80,7 @@ namespace {
   constexpr auto expected_stages = std::to_array<stage_t>({
     stage_t::worker_enter,
     stage_t::depth_finished,
-    stage_t::ocr_finished,
+    stage_t::text_mask_finished,
     stage_t::worker_exit,
   });
 }  // namespace
@@ -90,10 +90,10 @@ TEST(LiveModelPreparationTest, StartedWorkerOwnsItsArgumentsAndRunsTheOriginalOp
   std::mutex mutex;
   std::vector<stage_t> stages;
   std::vector<std::string> calls;
-  std::filesystem::path depth_assets, ocr_assets;
+  std::filesystem::path depth_assets, text_mask_assets;
   config::depth_model_info observed_model;
-  std::string depth_adapter, ocr_adapter;
-  std::thread::id depth_thread, ocr_thread;
+  std::string depth_adapter, text_mask_adapter;
+  std::thread::id depth_thread, text_mask_thread;
   auto input_model = model();
   const auto expected_model = input_model;
   std::string adapter = "owned-adapter-" + std::string(96, 'a');
@@ -115,12 +115,12 @@ TEST(LiveModelPreparationTest, StartedWorkerOwnsItsArgumentsAndRunsTheOriginalOp
     }
     return true;
   };
-  hooks.prepare_ocr = [&](const auto &assets, const auto &selected_adapter) {
+  hooks.prepare_text_mask = [&](const auto &assets, const auto &selected_adapter) {
     std::lock_guard lock(mutex);
-    calls.emplace_back("ocr");
-    ocr_assets = assets;
-    ocr_adapter = selected_adapter;
-    ocr_thread = std::this_thread::get_id();
+    calls.emplace_back("text_mask");
+    text_mask_assets = assets;
+    text_mask_adapter = selected_adapter;
+    text_mask_thread = std::this_thread::get_id();
     return true;
   };
   auto owner = access_t::start(input_model, adapter, std::move(hooks));
@@ -133,21 +133,21 @@ TEST(LiveModelPreparationTest, StartedWorkerOwnsItsArgumentsAndRunsTheOriginalOp
   access_t::join(*owner);
 
   EXPECT_FALSE(gate.timed_out);
-  EXPECT_EQ(calls, (std::vector<std::string> {"depth", "ocr"}));
+  EXPECT_EQ(calls, (std::vector<std::string> {"depth", "text_mask"}));
   EXPECT_EQ(stages, (std::vector<stage_t>(expected_stages.begin(), expected_stages.end())));
   EXPECT_EQ(observed_model.name, expected_model.name);
   EXPECT_EQ(observed_model.url, expected_model.url);
   EXPECT_EQ(depth_adapter, expected_adapter);
-  EXPECT_EQ(ocr_adapter, expected_adapter);
+  EXPECT_EQ(text_mask_adapter, expected_adapter);
   EXPECT_FALSE(depth_assets.empty());
-  EXPECT_EQ(depth_assets, ocr_assets);
-  EXPECT_EQ(depth_thread, ocr_thread);
+  EXPECT_EQ(depth_assets, text_mask_assets);
+  EXPECT_EQ(depth_thread, text_mask_thread);
   EXPECT_NE(depth_thread, std::this_thread::get_id());
 }
 
-TEST(LiveModelPreparationTest, FailedDepthAndOptionalOcrStillFollowTheOriginalWorkerSequence) {
+TEST(LiveModelPreparationTest, FailedDepthAndOptionalTextMaskStillFollowTheOriginalWorkerSequence) {
   for (const auto results : {std::pair {false, true}, std::pair {true, false}, std::pair {false, false}}) {
-    SCOPED_TRACE(::testing::Message() << "depth=" << results.first << ", OCR=" << results.second);
+    SCOPED_TRACE(::testing::Message() << "depth=" << results.first << ", text mask=" << results.second);
     std::vector<stage_t> stages;
     std::vector<std::string> calls;
     hooks_t hooks;
@@ -158,27 +158,27 @@ TEST(LiveModelPreparationTest, FailedDepthAndOptionalOcrStillFollowTheOriginalWo
       calls.emplace_back("depth");
       return results.first;
     };
-    hooks.prepare_ocr = [&](const auto &, const auto &) {
-      calls.emplace_back("ocr");
+    hooks.prepare_text_mask = [&](const auto &, const auto &) {
+      calls.emplace_back("text_mask");
       return results.second;
     };
     auto owner = access_t::start(model(), "adapter", std::move(hooks));
     access_t::join(*owner);
-    EXPECT_EQ(calls, (std::vector<std::string> {"depth", "ocr"}));
+    EXPECT_EQ(calls, (std::vector<std::string> {"depth", "text_mask"}));
     EXPECT_EQ(stages, (std::vector<stage_t>(expected_stages.begin(), expected_stages.end())));
   }
 }
 
 TEST(LiveModelPreparationTest, DestructorJoinsAnAlreadyStartedDepthOperation) {
   operation_gate_t gate;
-  std::atomic<unsigned> ocr_calls {0};
+  std::atomic<unsigned> text_mask_calls {0};
   hooks_t hooks;
   hooks.prepare_depth = [&](const auto &, const auto &, const auto &) {
     gate.hold();
     return true;
   };
-  hooks.prepare_ocr = [&](const auto &, const auto &) {
-    ++ocr_calls;
+  hooks.prepare_text_mask = [&](const auto &, const auto &) {
+    ++text_mask_calls;
     return true;
   };
   auto owner = access_t::start(model(), "adapter", std::move(hooks));
@@ -197,17 +197,17 @@ TEST(LiveModelPreparationTest, DestructorJoinsAnAlreadyStartedDepthOperation) {
   EXPECT_EQ(completed_future.wait_for(0ms), std::future_status::timeout);
   gate.release();
   ASSERT_EQ(completed_future.wait_for(3s), std::future_status::ready);
-  EXPECT_EQ(ocr_calls.load(), 1u);
+  EXPECT_EQ(text_mask_calls.load(), 1u);
   EXPECT_FALSE(gate.timed_out);
 }
 
-TEST(LiveModelPreparationTest, ExplicitJoinWaitsForOptionalOcrAndCanBeRepeated) {
+TEST(LiveModelPreparationTest, ExplicitJoinWaitsForOptionalTextMaskAndCanBeRepeated) {
   operation_gate_t gate;
   hooks_t hooks;
   hooks.prepare_depth = [](const auto &, const auto &, const auto &) {
     return true;
   };
-  hooks.prepare_ocr = [&](const auto &, const auto &) {
+  hooks.prepare_text_mask = [&](const auto &, const auto &) {
     gate.hold();
     return false;
   };
@@ -245,7 +245,7 @@ TEST(LiveModelPreparationTest, SequentialOwnersDoNotRetainPriorOperationsOrObser
     first_gate.hold();
     return true;
   };
-  first_hooks.prepare_ocr = [&](const auto &, const auto &) {
+  first_hooks.prepare_text_mask = [&](const auto &, const auto &) {
     ++first_calls;
     return true;
   };
@@ -267,7 +267,7 @@ TEST(LiveModelPreparationTest, SequentialOwnersDoNotRetainPriorOperationsOrObser
     second_adapter = adapter;
     return false;
   };
-  second_hooks.prepare_ocr = [&](const auto &, const auto &) {
+  second_hooks.prepare_text_mask = [&](const auto &, const auto &) {
     ++second_calls;
     return true;
   };

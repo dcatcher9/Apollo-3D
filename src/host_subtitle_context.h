@@ -43,14 +43,6 @@ namespace models::host_subtitle_context {
                                     kind_e::disabled;
   }
 
-  /**
-   * Video captions are centered, so off-center text is rejected as scene text. An owner-enabled
-   * foreground app, such as a 2D game, anchors its text elsewhere; only the bottom position holds.
-   */
-  [[nodiscard]] constexpr bool requires_centered_lines(const kind_e kind) noexcept {
-    return kind != kind_e::foreground_app;
-  }
-
   /** Native kinds identify a root window and process only; they share retention rules. */
   [[nodiscard]] constexpr bool is_native_kind(const kind_e kind) noexcept {
     return kind == kind_e::registered_video_player || kind == kind_e::foreground_app;

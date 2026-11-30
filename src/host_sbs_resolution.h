@@ -229,177 +229,54 @@ namespace models {
   }
 
   /**
-   * Runtime subtitle geometry for one authenticated DAV2 field.
-   *
-   * PP-OCR keeps a fixed tensor, while its boxes are projected into the current analysis field.
-   * The safe detector rows are part of the generated OCR contract. Integer ceil projection keeps
-   * host, shader, and dump bounds identical for landscape, ultrawide, and portrait fields.
+   * Whether the text mask can be related to one analysis field: the source exists, the field is
+   * one the contract lists, and the picture's cells lie inside it. The mask itself covers the
+   * whole bottom band; no row interval of the field belongs to it.
    */
-  struct subtitle_analysis_geometry_t {
-    std::uint32_t field_width = 0u;
-    std::uint32_t field_height = 0u;
-    std::uint32_t roi_top = 0u;
-    std::uint32_t roi_bottom = 0u;
-    std::uint32_t ribbon_min_bottom = 0u;
-    depth_tensor_content_rect_t tensor_content {};
-
-    constexpr bool valid() const noexcept {
-      return field_width > 0u && field_height > 0u &&
-             roi_top < roi_bottom && roi_bottom <= field_height &&
-             roi_top < ribbon_min_bottom && ribbon_min_bottom <= roi_bottom &&
-             tensor_content.valid({
-               static_cast<int>(field_width),
-               static_cast<int>(field_height),
-             }) &&
-             roi_top >= tensor_content.top && roi_bottom <= tensor_content.bottom;
-    }
-  };
-
-  inline constexpr subtitle_analysis_geometry_t fit_subtitle_analysis_geometry(
+  inline constexpr bool subtitle_analysis_field_valid(
     const std::uint32_t source_width,
     const std::uint32_t source_height,
     const depth_tensor_shape_t field,
     const depth_tensor_content_rect_t tensor_content
   ) noexcept {
-    if (!field.valid() ||
-        !depth_coordinate_v2::subtitle_ocr_field_is_calibrated(
-          static_cast<std::uint32_t>(field.width),
-          static_cast<std::uint32_t>(field.height)
-        ) ||
-        !tensor_content.valid(field) || source_width == 0u || source_height == 0u) {
-      return {};
-    }
-    const auto crop_height = std::min<std::uint64_t>(
-      source_height,
-      depth_coordinate_v2::subtitle_ocr_ceil_div(
-        static_cast<std::uint64_t>(source_width) *
-          depth_coordinate_v2::subtitle_ocr_crop_aspect_height,
-        depth_coordinate_v2::subtitle_ocr_crop_aspect_width
-      )
-    );
-    const auto crop_top = static_cast<std::uint64_t>(source_height) - crop_height;
-    const auto denominator = static_cast<std::uint64_t>(source_height) *
-      depth_coordinate_v2::subtitle_ocr_output_height;
-    const auto project_row = [&](const std::uint32_t detector_y) constexpr {
-      const auto source_numerator = crop_top *
-        depth_coordinate_v2::subtitle_ocr_output_height +
-        static_cast<std::uint64_t>(detector_y) * crop_height;
-      return static_cast<std::uint32_t>(tensor_content.top +
-        std::min<std::uint64_t>(
-          depth_coordinate_v2::subtitle_ocr_ceil_div(
-            source_numerator * tensor_content.height(), denominator
-          ),
-          tensor_content.height()
-        ));
-    };
-    const auto roi_top = project_row(depth_coordinate_v2::subtitle_ocr_safe_row_top);
-    const auto roi_bottom = project_row(depth_coordinate_v2::subtitle_ocr_safe_row_bottom);
-    const auto ribbon_min_bottom = project_row(
-      depth_coordinate_v2::subtitle_ocr_safe_row_bottom -
-        depth_coordinate_v2::subtitle_ocr_ribbon_bottom_tolerance_pixels
-    );
-    if (roi_top >= roi_bottom || ribbon_min_bottom <= roi_top ||
-        ribbon_min_bottom > roi_bottom) {
-      return {};
-    }
-    return {
-      static_cast<std::uint32_t>(field.width),
-      static_cast<std::uint32_t>(field.height),
-      roi_top,
-      roi_bottom,
-      ribbon_min_bottom,
-      tensor_content,
-    };
+    return field.valid() &&
+           depth_coordinate_v2::text_mask_field_is_calibrated(
+             static_cast<std::uint32_t>(field.width),
+             static_cast<std::uint32_t>(field.height)
+           ) &&
+           tensor_content.valid(field) && source_width != 0u && source_height != 0u;
   }
 
-  inline constexpr subtitle_analysis_geometry_t fit_subtitle_analysis_geometry(
-    const std::uint32_t source_width,
-    const std::uint32_t source_height,
-    const depth_tensor_shape_t field
-  ) noexcept {
-    return fit_subtitle_analysis_geometry(
-      source_width,
-      source_height,
-      field,
-      {
-        0u,
-        0u,
-        static_cast<std::uint32_t>(std::max(field.width, 0)),
-        static_cast<std::uint32_t>(std::max(field.height, 0)),
-      }
-    );
-  }
-
-  /** Height, in source pixels, of the exact bottom crop consumed by fixed-shape subtitle OCR. */
-  inline constexpr std::uint32_t subtitle_ocr_source_crop_height(
+  /** Height, in source pixels, of the exact bottom crop consumed by fixed-shape subtitle text mask. */
+  inline constexpr std::uint32_t text_mask_source_crop_height(
     const std::uint32_t source_width,
     const std::uint32_t source_height
   ) noexcept {
     if (source_width == 0u || source_height == 0u) {
       return 0u;
     }
-    const auto requested = depth_coordinate_v2::subtitle_ocr_ceil_div(
+    const auto requested = depth_coordinate_v2::text_mask_ceil_div(
       static_cast<std::uint64_t>(source_width) *
-        depth_coordinate_v2::subtitle_ocr_crop_aspect_height,
-      depth_coordinate_v2::subtitle_ocr_crop_aspect_width
+        depth_coordinate_v2::text_mask_crop_aspect_height,
+      depth_coordinate_v2::text_mask_crop_aspect_width
     );
     return static_cast<std::uint32_t>(std::min<std::uint64_t>(requested, source_height));
   }
 
-  /** Subtitle eligibility reference, expressed in native analysis-source coordinates. */
-  struct subtitle_ocr_line_reference_t {
-    std::int32_t center_twice_source = 0;
-    std::uint32_t width = 0u;
-    std::int32_t search_top_source = 0;
-
-    constexpr bool operator==(const subtitle_ocr_line_reference_t &) const = default;
-  };
-
-  /** Use the selected picture ROI when present; otherwise retain the full-capture reference. */
-  inline constexpr std::optional<subtitle_ocr_line_reference_t> subtitle_ocr_line_reference(
-    const std::uint32_t analysis_width,
-    const std::uint32_t analysis_height,
-    const std::uint32_t capture_width,
-    const std::uint32_t capture_height,
-    const std::uint32_t analysis_left,
-    const std::uint32_t analysis_top,
-    const bool analysis_roi
+  /**
+   * Whether the band is at least one field cell tall. A shorter band (a window region a few
+   * pixels wide) does not run the mask network: its observation publishes that nothing is
+   * protected.
+   */
+  inline constexpr bool subtitle_band_covers_a_field_cell(
+    const std::uint32_t source_width,
+    const std::uint32_t source_height,
+    const depth_tensor_content_rect_t tensor_content
   ) noexcept {
-    constexpr auto maximum_extent = depth_coordinate_v2::subtitle_contour_source_max_extent;
-    if (analysis_width == 0u || analysis_height == 0u ||
-        analysis_width > maximum_extent || analysis_height > maximum_extent ||
-        capture_width == 0u || capture_height == 0u ||
-        static_cast<std::uint64_t>(analysis_left) + analysis_width > capture_width ||
-        static_cast<std::uint64_t>(analysis_top) + analysis_height > capture_height) {
-      return std::nullopt;
-    }
-    const auto reference_width = analysis_roi ? analysis_width : capture_width;
-    const auto reference_height = analysis_roi ? analysis_height : capture_height;
-    if (reference_width > maximum_extent) {
-      return std::nullopt;
-    }
-    const auto lower_height = depth_coordinate_v2::subtitle_ocr_ceil_div(
-      static_cast<std::uint64_t>(reference_height) *
-        depth_coordinate_v2::subtitle_ocr_line_search_bottom_height_numerator,
-      depth_coordinate_v2::subtitle_ocr_line_search_bottom_height_denominator
-    );
-    const auto center_twice = analysis_roi ? static_cast<std::int64_t>(analysis_width) :
-      static_cast<std::int64_t>(capture_width) - 2 * static_cast<std::int64_t>(analysis_left);
-    const auto search_top = static_cast<std::int64_t>(reference_height) -
-      static_cast<std::int64_t>(lower_height) -
-      (analysis_roi ? 0 : static_cast<std::int64_t>(analysis_top));
-    if (center_twice < std::numeric_limits<std::int32_t>::min() ||
-        center_twice > std::numeric_limits<std::int32_t>::max() ||
-        search_top < std::numeric_limits<std::int32_t>::min() ||
-        search_top > std::numeric_limits<std::int32_t>::max() ||
-        search_top < -static_cast<std::int64_t>(maximum_extent) ||
-        search_top > static_cast<std::int64_t>(maximum_extent)) {
-      return std::nullopt;
-    }
-    return subtitle_ocr_line_reference_t {
-      static_cast<std::int32_t>(center_twice), reference_width,
-      static_cast<std::int32_t>(search_top),
-    };
+    const std::uint64_t band = text_mask_source_crop_height(source_width, source_height);
+    return band != 0u && tensor_content.right > tensor_content.left &&
+           tensor_content.bottom > tensor_content.top &&
+           band * (tensor_content.bottom - tensor_content.top) >= source_height;
   }
 
   /** Fit the exact source tensor requested by the fixed live Host SBS V2 calibration. */

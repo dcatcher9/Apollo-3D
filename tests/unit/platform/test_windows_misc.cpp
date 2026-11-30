@@ -1482,7 +1482,7 @@ namespace {
     EXPECT_FALSE(denied.valid());
 
     auto malformed = exact;
-    malformed.ocr_safe = false;
+    malformed.text_mask_safe = false;
     EXPECT_FALSE(malformed.valid());
     malformed = exact;
     malformed.current_frame_id = malformed.baseline_frame_id;

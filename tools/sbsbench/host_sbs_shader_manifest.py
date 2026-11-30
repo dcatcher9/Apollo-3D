@@ -124,84 +124,29 @@ DEPTH_COORDINATE_V2_LIMIT_COMPACT = ShaderSpec(
     source_entrypoint="compact_main",
     source_target="cs_5_0",
 )
-HOST_SBS_OCR_PREPROCESS = ShaderSpec(
-    source_file="host_sbs_ocr_preprocess_cs.hlsl",
+HOST_SBS_TEXT_MASK_PREPROCESS = ShaderSpec(
+    source_file="host_sbs_text_mask_preprocess_cs.hlsl",
     source_entrypoint="main",
     source_target="cs_5_0",
 )
-HOST_SBS_OCR_CELLS = ShaderSpec(
-    source_file="host_sbs_ocr_boxes_cs.hlsl",
-    source_entrypoint="cells_main",
+HOST_SBS_TEXT_PLANE_BEGIN = ShaderSpec(
+    source_file="host_sbs_text_plane_cs.hlsl",
+    source_entrypoint="begin_main",
     source_target="cs_5_0",
 )
-HOST_SBS_OCR_RESOLVE = ShaderSpec(
-    source_file="host_sbs_ocr_boxes_cs.hlsl",
+HOST_SBS_TEXT_MASK_RESOLVE = ShaderSpec(
+    source_file="host_sbs_text_mask_cs.hlsl",
+    source_entrypoint="main_cs",
+    source_target="cs_5_0",
+)
+HOST_SBS_TEXT_PLANE_COUNT = ShaderSpec(
+    source_file="host_sbs_text_plane_cs.hlsl",
+    source_entrypoint="count_main",
+    source_target="cs_5_0",
+)
+HOST_SBS_TEXT_PLANE_RESOLVE = ShaderSpec(
+    source_file="host_sbs_text_plane_cs.hlsl",
     source_entrypoint="resolve_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_LOCATOR_RESOLVE = ShaderSpec(
-    source_file="host_sbs_subtitle_locator_cs.hlsl",
-    source_entrypoint="resolve_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONDITION = ShaderSpec(
-    source_file="host_sbs_subtitle_locator_cs.hlsl",
-    source_entrypoint="condition_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_PALETTE = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_cs.hlsl",
-    source_entrypoint="shared_palette_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_TEMPORAL = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_cs.hlsl",
-    source_entrypoint="temporal_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_DENSE = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_cs.hlsl",
-    source_entrypoint="dense_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_PROJECT = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_cs.hlsl",
-    source_entrypoint="project_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_HISTORY = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_cs.hlsl",
-    source_entrypoint="history_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_HISTORY_IDENTITY = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_cs.hlsl",
-    source_entrypoint="history_identity_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_HORIZONTAL = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_distance_cs.hlsl",
-    source_entrypoint="horizontal_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_VERTICAL = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_distance_cs.hlsl",
-    source_entrypoint="vertical_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT = ShaderSpec(
-    source_file="host_sbs_subtitle_contour_cs.hlsl",
-    source_entrypoint="snapshot_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT = ShaderSpec(
-    source_file="depth_coordinate_v2_vertical_limit_cs.hlsl",
-    source_entrypoint="subtitle_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT = ShaderSpec(
-    source_file="depth_coordinate_v2_limit_cs.hlsl",
-    source_entrypoint="subtitle_main",
     source_target="cs_5_0",
 )
 HOST_SBS_NEAR_IDENTICAL_FUSED_PREPROCESS = ShaderSpec(
@@ -263,111 +208,6 @@ SBS_FLAT_IDENTITY = ShaderSpec(
     source_file="sbs_flat_identity_ps.hlsl",
     source_entrypoint="main_ps",
     source_target="ps_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PLAN = ShaderSpec(
-    source_file="host_sbs_subtitle_direct_glyph_cs.hlsl",
-    source_entrypoint="plan_direct_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PUBLISH = ShaderSpec(
-    source_file="host_sbs_subtitle_direct_glyph_cs.hlsl",
-    source_entrypoint="publish_direct_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_GATE = ShaderSpec(
-    source_file="host_sbs_subtitle_direct_glyph_cs.hlsl",
-    source_entrypoint="gate_direct_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_RGB = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="pack_rgb",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_TILE = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="pack_tile",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_EXPORT_ROLES = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="export_roles",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_COARSE = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="coarse",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_MAKE_HIST = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="make_hist",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_SMOOTH_HIST = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="smooth_hist",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_CHOOSE_COLORS = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="choose_colors",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_MAKE_MOMENTS = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="make_moments",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_SMOOTH_MOMENTS = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="smooth_moments",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_PROTOTYPES = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="prototypes",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PALETTE_DECODE_PALETTE = ShaderSpec(
-    source_file="host_sbs_direct_glyph_palette_cs.hlsl",
-    source_entrypoint="decode_palette",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_BEGIN_HISTORY = ShaderSpec(
-    source_file="host_sbs_direct_glyph_history_cs.hlsl",
-    source_entrypoint="begin_history",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_CONFIRM_HISTORY = ShaderSpec(
-    source_file="host_sbs_direct_glyph_history_cs.hlsl",
-    source_entrypoint="confirm_history",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_FINISH_WINDOWS = ShaderSpec(
-    source_file="host_sbs_direct_glyph_history_cs.hlsl",
-    source_entrypoint="finish_windows",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_CONFIRM_MASK_HISTORY = ShaderSpec(
-    source_file="host_sbs_direct_glyph_history_cs.hlsl",
-    source_entrypoint="confirm_mask_history",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PUBLISH_LINE = ShaderSpec(
-    source_file="host_sbs_direct_glyph_history_cs.hlsl",
-    source_entrypoint="publish_line",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_FINISH_HISTORY = ShaderSpec(
-    source_file="host_sbs_direct_glyph_history_cs.hlsl",
-    source_entrypoint="finish_history",
-    source_target="cs_5_0",
-)
-HOST_SBS_DIRECT_GLYPH_PREPARE = ShaderSpec(
-    source_file="host_sbs_shared_ui_warp_direct_glyph.hlsl",
-    source_entrypoint="prepare_direct_glyph_main",
-    source_target="cs_5_0",
 )
 HOST_SBS_SHARED_UI_WARP_INITIALIZE = ShaderSpec(
     source_file="host_sbs_shared_ui_warp.hlsl",
@@ -446,22 +286,11 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "depth_coordinate_v2_limit": DEPTH_COORDINATE_V2_LIMIT,
     "depth_coordinate_v2_vertical_limit_compact": DEPTH_COORDINATE_V2_VERTICAL_LIMIT_COMPACT,
     "depth_coordinate_v2_limit_compact": DEPTH_COORDINATE_V2_LIMIT_COMPACT,
-    "host_sbs_ocr_preprocess": HOST_SBS_OCR_PREPROCESS,
-    "host_sbs_ocr_cells": HOST_SBS_OCR_CELLS,
-    "host_sbs_ocr_resolve": HOST_SBS_OCR_RESOLVE,
-    "host_sbs_subtitle_locator_resolve": HOST_SBS_SUBTITLE_LOCATOR_RESOLVE,
-    "host_sbs_subtitle_condition": HOST_SBS_SUBTITLE_CONDITION,
-    "host_sbs_subtitle_contour_palette": HOST_SBS_SUBTITLE_CONTOUR_PALETTE,
-    "host_sbs_subtitle_contour_temporal": HOST_SBS_SUBTITLE_CONTOUR_TEMPORAL,
-    "host_sbs_subtitle_contour_dense": HOST_SBS_SUBTITLE_CONTOUR_DENSE,
-    "host_sbs_subtitle_contour_project": HOST_SBS_SUBTITLE_CONTOUR_PROJECT,
-    "host_sbs_subtitle_contour_history": HOST_SBS_SUBTITLE_CONTOUR_HISTORY,
-    "host_sbs_subtitle_contour_history_identity": HOST_SBS_SUBTITLE_CONTOUR_HISTORY_IDENTITY,
-    "host_sbs_subtitle_contour_horizontal": HOST_SBS_SUBTITLE_CONTOUR_HORIZONTAL,
-    "host_sbs_subtitle_contour_vertical": HOST_SBS_SUBTITLE_CONTOUR_VERTICAL,
-    "host_sbs_subtitle_contour_snapshot": HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT,
-    "host_sbs_subtitle_gaussian_vertical_limit": HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT,
-    "host_sbs_subtitle_gaussian_horizontal_limit": HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT,
+    "host_sbs_text_mask_preprocess": HOST_SBS_TEXT_MASK_PREPROCESS,
+    "host_sbs_text_plane_begin": HOST_SBS_TEXT_PLANE_BEGIN,
+    "host_sbs_text_mask_resolve": HOST_SBS_TEXT_MASK_RESOLVE,
+    "host_sbs_text_plane_count": HOST_SBS_TEXT_PLANE_COUNT,
+    "host_sbs_text_plane_resolve": HOST_SBS_TEXT_PLANE_RESOLVE,
     "host_sbs_near_identical_fused_preprocess": HOST_SBS_NEAR_IDENTICAL_FUSED_PREPROCESS,
     "host_sbs_near_identical_tiled_preprocess": HOST_SBS_NEAR_IDENTICAL_TILED_PREPROCESS,
     "host_sbs_near_identical_resolve": HOST_SBS_NEAR_IDENTICAL_RESOLVE,
@@ -474,27 +303,6 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "parallax_v2_live_mask": PARALLAX_V2_LIVE_MASK,
     "sbs_reprojection_vertex": SBS_REPROJECTION_VERTEX,
     "sbs_flat_identity": SBS_FLAT_IDENTITY,
-    "host_sbs_direct_glyph_plan": HOST_SBS_DIRECT_GLYPH_PLAN,
-    "host_sbs_direct_glyph_publish": HOST_SBS_DIRECT_GLYPH_PUBLISH,
-    "host_sbs_direct_glyph_gate": HOST_SBS_DIRECT_GLYPH_GATE,
-    "host_sbs_direct_glyph_palette_pack_rgb": HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_RGB,
-    "host_sbs_direct_glyph_palette_pack_tile": HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_TILE,
-    "host_sbs_direct_glyph_palette_export_roles": HOST_SBS_DIRECT_GLYPH_PALETTE_EXPORT_ROLES,
-    "host_sbs_direct_glyph_palette_coarse": HOST_SBS_DIRECT_GLYPH_PALETTE_COARSE,
-    "host_sbs_direct_glyph_palette_make_hist": HOST_SBS_DIRECT_GLYPH_PALETTE_MAKE_HIST,
-    "host_sbs_direct_glyph_palette_smooth_hist": HOST_SBS_DIRECT_GLYPH_PALETTE_SMOOTH_HIST,
-    "host_sbs_direct_glyph_palette_choose_colors": HOST_SBS_DIRECT_GLYPH_PALETTE_CHOOSE_COLORS,
-    "host_sbs_direct_glyph_palette_make_moments": HOST_SBS_DIRECT_GLYPH_PALETTE_MAKE_MOMENTS,
-    "host_sbs_direct_glyph_palette_smooth_moments": HOST_SBS_DIRECT_GLYPH_PALETTE_SMOOTH_MOMENTS,
-    "host_sbs_direct_glyph_palette_prototypes": HOST_SBS_DIRECT_GLYPH_PALETTE_PROTOTYPES,
-    "host_sbs_direct_glyph_palette_decode_palette": HOST_SBS_DIRECT_GLYPH_PALETTE_DECODE_PALETTE,
-    "host_sbs_direct_glyph_begin_history": HOST_SBS_DIRECT_GLYPH_BEGIN_HISTORY,
-    "host_sbs_direct_glyph_confirm_history": HOST_SBS_DIRECT_GLYPH_CONFIRM_HISTORY,
-    "host_sbs_direct_glyph_finish_windows": HOST_SBS_DIRECT_GLYPH_FINISH_WINDOWS,
-    "host_sbs_direct_glyph_confirm_mask_history": HOST_SBS_DIRECT_GLYPH_CONFIRM_MASK_HISTORY,
-    "host_sbs_direct_glyph_publish_line": HOST_SBS_DIRECT_GLYPH_PUBLISH_LINE,
-    "host_sbs_direct_glyph_finish_history": HOST_SBS_DIRECT_GLYPH_FINISH_HISTORY,
-    "host_sbs_direct_glyph_prepare": HOST_SBS_DIRECT_GLYPH_PREPARE,
     "host_sbs_shared_ui_warp_initialize": HOST_SBS_SHARED_UI_WARP_INITIALIZE,
     "host_sbs_shared_ui_warp_pin": HOST_SBS_SHARED_UI_WARP_PIN,
     "host_sbs_shared_ui_warp_prepare": HOST_SBS_SHARED_UI_WARP_PREPARE,
@@ -525,7 +333,7 @@ PREPROCESS_GROUP = ClosureGroup(
 PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
     name="parallax_v2_producer",
     description=(
-        "Complete authenticated DAV2, OCR, subtitle-locator, and final-coordinate producer."
+        "Complete authenticated producer: the depth model's input and the text mask network's, the final coordinate, and the text mask with its plane."
     ),
     specs=(
         HOST_SBS_NEAR_IDENTICAL_FUSED_PREPROCESS,
@@ -542,25 +350,14 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         DEPTH_COORDINATE_V2_LIMIT,
         DEPTH_COORDINATE_V2_VERTICAL_LIMIT_COMPACT,
         DEPTH_COORDINATE_V2_LIMIT_COMPACT,
-        HOST_SBS_OCR_PREPROCESS,
-        HOST_SBS_OCR_CELLS,
-        HOST_SBS_OCR_RESOLVE,
-        HOST_SBS_SUBTITLE_LOCATOR_RESOLVE,
-        HOST_SBS_SUBTITLE_CONDITION,
-        HOST_SBS_SUBTITLE_CONTOUR_PALETTE,
-        HOST_SBS_SUBTITLE_CONTOUR_TEMPORAL,
-        HOST_SBS_SUBTITLE_CONTOUR_DENSE,
-        HOST_SBS_SUBTITLE_CONTOUR_PROJECT,
-        HOST_SBS_SUBTITLE_CONTOUR_HISTORY,
-        HOST_SBS_SUBTITLE_CONTOUR_HISTORY_IDENTITY,
-        HOST_SBS_SUBTITLE_CONTOUR_HORIZONTAL,
-        HOST_SBS_SUBTITLE_CONTOUR_VERTICAL,
-        HOST_SBS_SUBTITLE_CONTOUR_SNAPSHOT,
-        HOST_SBS_SUBTITLE_GAUSSIAN_VERTICAL_LIMIT,
-        HOST_SBS_SUBTITLE_GAUSSIAN_HORIZONTAL_LIMIT,
+        HOST_SBS_TEXT_MASK_PREPROCESS,
+        HOST_SBS_TEXT_PLANE_BEGIN,
+        HOST_SBS_TEXT_MASK_RESOLVE,
+        HOST_SBS_TEXT_PLANE_COUNT,
+        HOST_SBS_TEXT_PLANE_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7",
+    pinned_source_closure_sha256="aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(
@@ -624,7 +421,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_REPROJECTION_VERTEX,
     ),
     root="",
-    pinned_source_closure_sha256="7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b",
+    pinned_source_closure_sha256="0d7e84371f005a610222f353250a4355ebdb72541d8eb3d300e3cccaa07e5656",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(
@@ -660,60 +457,6 @@ PARALLAX_V2_LIVE_DIAGNOSTIC_GROUP = ClosureGroup(
     specs=(
         PARALLAX_V2_LIVE_MAPPING,
         PARALLAX_V2_LIVE_MASK,
-    ),
-    root="",
-    pinned_source_closure_sha256=None,
-)
-
-DIRECT_GLYPH_PLAN_GROUP = ClosureGroup(
-    name="direct_glyph_plan",
-    description=(
-        "Projects current OCR cores inside their original covers and publishes the direct glyph matte with its current receipt. Adaptive publication also admits pixels whose original completed score windows own every required tap."
-    ),
-    specs=(
-        HOST_SBS_DIRECT_GLYPH_PLAN,
-        HOST_SBS_DIRECT_GLYPH_PUBLISH,
-        HOST_SBS_DIRECT_GLYPH_GATE,
-    ),
-    root="",
-    pinned_source_closure_sha256=None,
-)
-
-DIRECT_GLYPH_PALETTE_GROUP = ClosureGroup(
-    name="direct_glyph_palette",
-    description=(
-        "Normalizes the full OCR line, stitches mixed encoder tiles and decodes fill-plus-outline alpha at native pixel centers."
-    ),
-    specs=(
-        HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_RGB,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_PACK_TILE,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_EXPORT_ROLES,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_COARSE,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_MAKE_HIST,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_SMOOTH_HIST,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_CHOOSE_COLORS,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_MAKE_MOMENTS,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_SMOOTH_MOMENTS,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_PROTOTYPES,
-        HOST_SBS_DIRECT_GLYPH_PALETTE_DECODE_PALETTE,
-        HOST_SBS_DIRECT_GLYPH_BEGIN_HISTORY,
-        HOST_SBS_DIRECT_GLYPH_CONFIRM_HISTORY,
-        HOST_SBS_DIRECT_GLYPH_FINISH_WINDOWS,
-        HOST_SBS_DIRECT_GLYPH_CONFIRM_MASK_HISTORY,
-        HOST_SBS_DIRECT_GLYPH_PUBLISH_LINE,
-        HOST_SBS_DIRECT_GLYPH_FINISH_HISTORY,
-    ),
-    root="",
-    pinned_source_closure_sha256=None,
-)
-
-DIRECT_GLYPH_PREPARE_GROUP = ClosureGroup(
-    name="direct_glyph_prepare",
-    description=(
-        "Completed shared-warp preparation for the direct glyph matte receipt."
-    ),
-    specs=(
-        HOST_SBS_DIRECT_GLYPH_PREPARE,
     ),
     root="",
     pinned_source_closure_sha256=None,
@@ -775,9 +518,6 @@ CLOSURE_GROUPS: Dict[str, ClosureGroup] = {
     "parallax_v2_p010_y": PARALLAX_V2_P010_Y_GROUP,
     "sbs_flat_fallback": SBS_FLAT_FALLBACK_GROUP,
     "parallax_v2_live_diagnostic": PARALLAX_V2_LIVE_DIAGNOSTIC_GROUP,
-    "direct_glyph_plan": DIRECT_GLYPH_PLAN_GROUP,
-    "direct_glyph_palette": DIRECT_GLYPH_PALETTE_GROUP,
-    "direct_glyph_prepare": DIRECT_GLYPH_PREPARE_GROUP,
     "shared_ui_warp_completed": SHARED_UI_WARP_COMPLETED_GROUP,
     "shared_ui_warp_completed_diagnostic": SHARED_UI_WARP_COMPLETED_DIAGNOSTIC_GROUP,
     "text_game_ui_warp": TEXT_GAME_UI_WARP_GROUP,

@@ -62,7 +62,7 @@ namespace {
   }
 
   TEST_F(HostSbsGpuCompletionReadbackTest, OrdinaryReuseKeepsThePreviousSubtitleObservation) {
-    const auto expected = fixture::expected(graph::work_flag_e::optional_ocr);
+    const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
     const auto observed = models::detail::publication_receipt_readback_for_test(
       device.Get(), context.Get(), fixture::snapshot(expected), expected
     );
@@ -79,7 +79,7 @@ namespace {
   }
 
   TEST_F(HostSbsGpuCompletionReadbackTest, InferSnapshotIdentifiesTheNewDepthOwner) {
-    const auto expected = fixture::expected(graph::work_flag_e::optional_ocr);
+    const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
     const auto observed = models::detail::publication_receipt_readback_for_test(
       device.Get(), context.Get(), fixture::snapshot(expected, graph::branch_e::infer), expected
     );

@@ -11,7 +11,6 @@
 #include "offline_sbs_runner.h"
 #include "sbs_bench_harness.h"
 #include "model_manager.h"
-#include "host_sbs_direct_glyph_tiles.h"
 
 // standard includes
 #include <algorithm>
@@ -67,7 +66,7 @@
 #include "platform/windows/host_sbs_pipeline.h"
 #include "platform/windows/host_sbs_v2_renderer.h"
 #include "prod_zipdepth_convex2x.h"
-#include "host_sbs_direct_glyph_publication_gpu.h"
+#include "host_sbs_text_protection.h"
 #include "sbs_bench_subtitle_qualification.h"
 #include "sbs_bench_depth_coordinate_v2.h"
 #include "sbs_perf.h"
@@ -676,7 +675,7 @@ namespace sbs_bench {
 
     // Diagnostic-only opaque texture export. Preserve native band values exactly; PNG previews
     // cannot authenticate these fields.
-    bool dump_contour_texture(
+    bool dump_text_band_texture(
       ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *srv,
       const DXGI_FORMAT expected_format, const std::size_t bytes_per_pixel,
       const fs::path &path, ComPtr<ID3D11Texture2D> &stage_cache
@@ -734,7 +733,7 @@ namespace sbs_bench {
       const auto bytes = static_cast<std::uint64_t>(width) * height * pixel_bytes;
       std::error_code error;
       if (!publish_file_atomically(file, [&](const fs::path &temporary) {
-            return dump_contour_texture(device, context, view, format, pixel_bytes, temporary, staging);
+            return dump_text_band_texture(device, context, view, format, pixel_bytes, temporary, staging);
           }) || fs::file_size(file, error) != bytes || error) {
         return false;
       }
@@ -810,7 +809,7 @@ namespace sbs_bench {
 
     // Research-only full opaque buffer export, including a constant buffer without an SRV.
     // Requiring the exact allocation size prevents a partial readback from hiding tail words.
-    bool dump_ocr_working_buffer(
+    bool dump_text_mask_working_buffer(
       ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Buffer *buffer,
       const std::size_t byte_count, const fs::path &path,
       ComPtr<ID3D11Buffer> &stage_cache
@@ -1340,7 +1339,7 @@ namespace sbs_bench {
       std::size_t depth_infer = 0u;
       std::size_t depth_reuse = 0u;
       std::size_t subtitle_suppressed = 0u;
-      std::size_t optional_ocr = 0u;
+      std::size_t optional_text_mask = 0u;
       std::size_t subtitle_abstention = 0u;
       std::size_t subtitle_held_with_depth = 0u;
       std::uint64_t newest_frame_id = 0u;
@@ -1506,8 +1505,8 @@ namespace sbs_bench {
         }
         if (subtitle == subtitle_disposition_e::suppressed) {
           ++summary.subtitle_suppressed;
-        } else if (subtitle == subtitle_disposition_e::optional_ocr) {
-          ++summary.optional_ocr;
+        } else if (subtitle == subtitle_disposition_e::optional_text_mask) {
+          ++summary.optional_text_mask;
         } else if (subtitle == subtitle_disposition_e::abstention) {
           ++summary.subtitle_abstention;
         } else if (subtitle == subtitle_disposition_e::held_with_depth) {
@@ -1538,7 +1537,7 @@ namespace sbs_bench {
              summary.force_submissions + summary.gpu_undecided_submissions == expected_count &&
              summary.depth_infer + summary.depth_reuse == expected_count &&
              summary.subtitle_held_with_depth <= summary.depth_reuse &&
-             summary.subtitle_suppressed + summary.optional_ocr +
+             summary.subtitle_suppressed + summary.optional_text_mask +
                  summary.subtitle_abstention + summary.subtitle_held_with_depth ==
                expected_count &&
              summary.newest_frame_id == expected_newest_frame_id &&
@@ -1662,12 +1661,9 @@ namespace sbs_bench {
       // separate from ordinary schema-22 run_eval output so adaptive diagnostics cannot silently
       // expand the formal evaluator contract.
       bool device_conditional_replay_control = false;
-      // Separate actual Direct Glyph subtitle sidecars; ordinary metric images retain the Base
-      // renderer and its attestation.
-      bool direct_glyph_qualification = false;
-      // Parity probe: use live streaming's policy, where the conditioned-field diagnostics run
-      // only for Dump 3D. Final then equals Base, so this is not an evaluator configuration.
-      bool subtitle_conditioning_live_policy = false;
+      // Separate actual text mask sidecars; ordinary metric images retain the Base renderer and
+      // its attestation.
+      bool text_mask_qualification = false;
       std::string follow_format;  // bgra8 or gbrpf32le, the raw transport's source format
       std::size_t follow_count = 0;  // the raw transport's exact source frame count
       double pop_strength = -1.0;  // final shared stereo-parallax multiplier; <0 = conf
@@ -1710,11 +1706,9 @@ namespace sbs_bench {
           o.device_conditional_replay = true;
         } else if (a == "--device-conditional-replay-control") {
           o.device_conditional_replay_control = true;
-        } else if (a == "--direct-glyph-qualification") {
-          if (o.direct_glyph_qualification) return false;
-          o.direct_glyph_qualification = true;
-        } else if (a == "--subtitle-conditioning-live-policy") {
-          o.subtitle_conditioning_live_policy = true;
+        } else if (a == "--text-mask-qualification") {
+          if (o.text_mask_qualification) return false;
+          o.text_mask_qualification = true;
         } else if (a == "--out") {
           o.out = next("--out");
         } else if (a == "--pop-strength") {
@@ -1745,8 +1739,8 @@ namespace sbs_bench {
       const unsigned direct_geometry_input_count =
         (!o.direct_parallax_root.empty() ? 1u : 0u) +
         (!o.depth_coordinate_v2_manifest.empty() ? 1u : 0u);
-      if (o.direct_glyph_qualification && (o.observation_timeline.empty() || o.follow || direct_geometry_input_count != 0u || o.device_conditional_replay || o.device_conditional_replay_control || o.artifacts != artifact_mode_e::evaluation || o.output_every != 1)) {
-        BOOST_LOG(error) << "sbs-bench: --direct-glyph-qualification requires ordinary SDR evaluation, "
+      if (o.text_mask_qualification && (o.observation_timeline.empty() || o.follow || direct_geometry_input_count != 0u || o.device_conditional_replay || o.device_conditional_replay_control || o.artifacts != artifact_mode_e::evaluation || o.output_every != 1)) {
+        BOOST_LOG(error) << "sbs-bench: --text-mask-qualification requires ordinary SDR evaluation, "
                             "an explicit timeline, cadence1, and no replay/follow protocol";
         return false;
       }
@@ -1894,8 +1888,8 @@ namespace sbs_bench {
       BOOST_LOG(error) << "sbs-bench: no supported png/jpg frames in " << o.frames;
       return 4;
     }
-    if (o.direct_glyph_qualification && (frames.empty() || frames.size() > 64u || sdr_raster_format != "png")) {
-      BOOST_LOG(error) << "sbs-bench: Direct Glyph qualification requires 1..64 immutable SDR PNG sources";
+    if (o.text_mask_qualification && (frames.empty() || frames.size() > 64u || sdr_raster_format != "png")) {
+      BOOST_LOG(error) << "sbs-bench: text mask qualification requires 1..64 immutable SDR PNG sources";
       return 4;
     }
     std::vector<std::uint64_t> observation_timestamps;
@@ -1929,10 +1923,10 @@ namespace sbs_bench {
       BOOST_LOG(error) << "sbs-bench: cannot create output directory " << o.out;
       return 4;
     }
-    if (o.direct_glyph_qualification) {
-      const auto directory = fs::path(o.out) / "direct-glyph";
+    if (o.text_mask_qualification) {
+      const auto directory = fs::path(o.out) / "text-mask";
       if (fs::exists(directory, ec) || ec || !fs::create_directory(directory, ec) || ec) {
-        BOOST_LOG(error) << "sbs-bench: Direct Glyph qualification requires a fresh sidecar directory";
+        BOOST_LOG(error) << "sbs-bench: text mask qualification requires a fresh sidecar directory";
         return 4;
       }
     }
@@ -2121,7 +2115,7 @@ namespace sbs_bench {
       dev->CreateSamplerState(&sd, &sampler);
     }
 
-    // The production V2 pass shared with live Host 3D: b2/b3, the Direct Glyph programs and the
+    // The production V2 pass shared with live Host 3D: b2/b3, the text mask programs and the
     // shared pin storage. b2 is uploaded after the first source frame reveals the source/output
     // aspect relationship.
     host_pass::pass_t production_pass;
@@ -2153,8 +2147,6 @@ namespace sbs_bench {
     std::unique_ptr<models::video_depth_estimator> estimator;
     const bool conversion_subtitle_model = transport && o.artifacts == artifact_mode_e::conversion;
     if (!depth_coordinate_v2_gpu_mode) {
-      const bool live_subtitle_work = o.direct_glyph_qualification || o.follow || conversion_subtitle_model;
-      using legacy_matte_e = models::video_depth_estimator::subtitle_legacy_matte_e;
       using normalized_depth_e = models::video_depth_estimator::normalized_depth_diagnostics_e;
       // Only evaluation artifacts read the normalized depth and EMA motion mask (ema_mask_*.png
       // and direct-parallax replay). Whole-clip analysis and Convert Video skip both passes.
@@ -2164,12 +2156,8 @@ namespace sbs_bench {
         fs::path(SUNSHINE_ASSETS_DIR),
         sbs_cfg,
         model,
-        o.artifacts == artifact_mode_e::evaluation ? normalized_depth_e::enabled : normalized_depth_e::disabled,
-        live_subtitle_work ? legacy_matte_e::on_demand : legacy_matte_e::always
+        o.artifacts == artifact_mode_e::evaluation ? normalized_depth_e::enabled : normalized_depth_e::disabled
       );
-      if (o.subtitle_conditioning_live_policy || live_subtitle_work) {
-        estimator->set_subtitle_conditioning_diagnostics_always(false);
-      }
       if (estimator->has_terminal_failure()) {
         BOOST_LOG(error)
           << "sbs-bench: the production V2 estimator failed to initialize; refusing to "
@@ -2180,12 +2168,10 @@ namespace sbs_bench {
     subtitle_qualification::draw_t subtitle_draw;
     bool subtitle_draw_ready = false;
     bool follow_subtitle_fallback_logged = false;
-    if (o.follow || o.direct_glyph_qualification) {
+    if (o.follow || o.text_mask_qualification) {
       std::string qualification_error;
-      // Follow conversion and qualification both take the live route; qualification also
-      // captures the plan evidence.
-      auto configuration = models::host_sbs_completed_subtitle_programs::canonical_configuration(fs::path(SUNSHINE_SHADERS_DIR));
-      configuration.capture_plan = o.direct_glyph_qualification;
+      // Follow conversion and qualification both take the live route.
+      const auto configuration = models::host_sbs_completed_subtitle_programs::canonical_configuration(fs::path(SUNSHINE_SHADERS_DIR));
       if (estimator) {
         auto programs = host_pass::prepare_subtitle_programs(*estimator, dev.Get(), configuration);
         qualification_error = programs.error;
@@ -2193,11 +2179,11 @@ namespace sbs_bench {
         subtitle_draw_ready = production_pass.subtitles_ready();
       }
       if (subtitle_draw_ready && conversion_subtitle_model) {
-        BOOST_LOG(info) << "Offline conversion uses the mixed H28 native subtitle glyph model";
+        BOOST_LOG(info) << "Offline conversion uses the text mask model";
       }
       if (!subtitle_draw_ready) {
-        if (o.direct_glyph_qualification) {
-          BOOST_LOG(error) << "sbs-bench: Direct Glyph qualification setup failed: " << qualification_error;
+        if (o.text_mask_qualification) {
+          BOOST_LOG(error) << "sbs-bench: text mask qualification setup failed: " << qualification_error;
           return 5;
         }
         BOOST_LOG(warning) << "sbs-bench: shared subtitles unavailable; follow conversion retains ordinary Base: " << qualification_error;
@@ -2213,7 +2199,7 @@ namespace sbs_bench {
     ComPtr<ID3D11RenderTargetView> qualified_sbs_rtv;
     ComPtr<ID3D11Texture2D> evidence_field_stage;
     ComPtr<ID3D11Buffer> evidence_buffer_stage;
-    nlohmann::json qualified_direct_glyph_frames = nlohmann::json::array();
+    nlohmann::json qualified_text_mask_frames = nlohmann::json::array();
     ComPtr<ID3D11Texture2D> warp_mask_tex, warp_mask_stage;
     ComPtr<ID3D11RenderTargetView> warp_mask_rtv;
     ComPtr<ID3D11Texture2D> warp_mapping_tex, warp_mapping_stage;
@@ -2406,7 +2392,7 @@ namespace sbs_bench {
       std::string exact_source_sha256;
       std::uint64_t source_raster_bytes = 0;
       bool loaded = false;
-      const bool snapshot_source = depth_coordinate_v2_gpu_mode || o.direct_glyph_qualification;
+      const bool snapshot_source = depth_coordinate_v2_gpu_mode || o.text_mask_qualification;
       if (transport) {
         const auto &header = raw_source->header;
         source_raster_bytes = raw_source->bytes();
@@ -3109,12 +3095,12 @@ namespace sbs_bench {
       bool subtitle_render_ready = false;
       if (subtitle_draw_ready) {
         subtitle_render_ready = SUCCEEDED(production_pass.upload_subtitle_constants(dev.Get(), ctx.Get(), subtitle_render));
-        if (!subtitle_render_ready && o.direct_glyph_qualification) return 6;
+        if (!subtitle_render_ready && o.text_mask_qualification) return 6;
       }
       const host_pass::frame_t production_frame {in_srv.Get(), warp_depth, warp_state};
       const auto production_subtitles = host_pass::subtitle_inputs(est);
       // Ordinary evaluation draws Base only; follow conversion carries the completed subtitle
-      // operands and takes the live Direct Glyph route.
+      // operands and takes the live text mask route.
       const bool follow_subtitles = o.follow && subtitle_draw_ready && subtitle_render_ready;
       auto draw_command = production_pass.command(
         {sbs_rtv.Get(), vs.Get(), ps.Get(), vp, sampler.Get()},
@@ -3193,7 +3179,7 @@ namespace sbs_bench {
       }
       sbs_perf::tick();
 
-      if (o.direct_glyph_qualification) {
+      if (o.text_mask_qualification) {
         if (!est.completed_frame_valid || est.completed_frame_id != global_sequence || est.publication.frame_id != global_sequence || est.publication.observation_timestamp_us != observation_timestamps.at(global_sequence - 1u) || exact_source_sha256.empty()) {
           BOOST_LOG(error) << "sbs-bench: selected-compositor qualification cannot attribute the current source";
           return 6;
@@ -3222,7 +3208,7 @@ namespace sbs_bench {
           BOOST_LOG(error) << "sbs-bench: selected-compositor evidence lacks its current authenticated completion receipt";
           return 6;
         }
-        const auto evidence_directory = fs::path("direct-glyph") / ("frame_" + output_id);
+        const auto evidence_directory = fs::path("text-mask") / ("frame_" + output_id);
         fs::create_directories(fs::path(o.out) / evidence_directory, ec);
         if (ec) {
           return 6;
@@ -3236,17 +3222,17 @@ namespace sbs_bench {
         // Preserve the literal selected t3 input after that exact authenticated draw.
         // This is the native source crop, with no projection, filtering or CPU mask recreation.
         const auto relative_mask = evidence_directory / "selected.u32";
-        const auto mask_height = models::subtitle_ocr_source_crop_height(frame_width, frame_height);
+        const auto mask_height = models::text_mask_source_crop_height(frame_width, frame_height);
         ComPtr<ID3D11Resource> mask_resource;
         ComPtr<ID3D11Texture2D> mask_texture;
-        est.subtitle_selected_matte->GetResource(&mask_resource);
+        est.text_matte->GetResource(&mask_resource);
         D3D11_TEXTURE2D_DESC mask_desc {};
         if (FAILED(mask_resource.As(&mask_texture))) {
           return 6;
         }
         mask_texture->GetDesc(&mask_desc);
         if (mask_desc.Width != frame_width || mask_desc.Height != mask_height || !publish_file_atomically(fs::path(o.out) / relative_mask, [&](const fs::path &temporary) {
-              return dump_contour_texture(dev.Get(), ctx.Get(), est.subtitle_selected_matte.Get(), DXGI_FORMAT_R32_UINT, sizeof(std::uint32_t), temporary, qualified_mask_stage);
+              return dump_text_band_texture(dev.Get(), ctx.Get(), est.text_matte.Get(), DXGI_FORMAT_R32_UINT, sizeof(std::uint32_t), temporary, qualified_mask_stage);
             })) {
           BOOST_LOG(error) << "sbs-bench: selected-compositor literal native mask export failed";
           return 6;
@@ -3257,101 +3243,69 @@ namespace sbs_bench {
         }
         // Observe existing producer buffers only after this exact selected completed draw.
         // AddRef retains storage, so serialize copies before another source is admitted.
-        const auto stages = estimator->subtitle_direct_glyph_diagnostic_views_for_evaluation(
+        const auto stages = estimator->text_protection_diagnostic_views_for_evaluation(
           est.completed_frame_id,
           est.publication.observation_timestamp_us
         );
-        if (!stages || stages->model_frame != est.completed_frame_id || stages->model_observation_us != est.publication.observation_timestamp_us || stages->selected_matte.Get() != est.subtitle_selected_matte.Get() || stages->selected_receipt.Get() != est.subtitle_selected_matte_receipt.Get()) {
+        if (!stages || stages->model_frame != est.completed_frame_id || stages->model_observation_us != est.publication.observation_timestamp_us || stages->text_matte.Get() != est.text_matte.Get()) {
           BOOST_LOG(error) << "sbs-bench: producer diagnostics lost their exact completed selected role";
           return 6;
         }
         {
           const auto dump_buffer = [&](ID3D11Buffer *buffer, UINT bytes, const fs::path &file) {
             return buffer && publish_file_atomically(fs::path(o.out) / file, [&](const fs::path &temporary) {
-              return dump_ocr_working_buffer(dev.Get(), ctx.Get(), buffer, bytes, temporary, evidence_buffer_stage);
+              return dump_text_mask_working_buffer(dev.Get(), ctx.Get(), buffer, bytes, temporary, evidence_buffer_stage);
             });
           };
-          const auto work_path = evidence_directory / "work.u32";
-          const auto ocr_path = evidence_directory / "ocr.u32";
-          constexpr subtitle_qualification::producer_stage_spec_t ocr_spec {
-            0u, "ocr", "completed-current-ocr8", 256u, false
-          };
-          ComPtr<ID3D11Buffer> ocr;
-          std::array<std::uint32_t, models::host_sbs_direct_glyph_publication::direct_work_word_count> work {};
-          if (!dump_buffer(stages->work.Get(), sizeof(work), work_path) ||
-              !read_exact_file(fs::path(o.out) / work_path, work.data(), sizeof(work)) || work[1u] > 8u ||
-              !subtitle_qualification::producer_stage_buffer(dev.Get(), stages->ocr_record.Get(), ocr_spec, ocr) ||
-              !dump_buffer(ocr.Get(), 1024u, ocr_path)) {
-            BOOST_LOG(error) << "sbs-bench: direct glyph literal Work or OCR is unavailable";
+          // The step record: whether the mask network ran for this observation.
+          const auto step_path = evidence_directory / "step.u32";
+          std::array<std::uint32_t, models::host_sbs_text_protection::step_bytes / 4u> step {};
+          if (!dump_buffer(stages->work.Get(), sizeof(step), step_path) ||
+              !read_exact_file(fs::path(o.out) / step_path, step.data(), sizeof(step))) {
+            BOOST_LOG(error) << "sbs-bench: the text protection's step record is unavailable";
             return 6;
           }
-          const auto &selected = evidence.selected;
-          const bool model = selected[2u] == 4u && selected[62u] == 4u;
-          const bool active = model && work[0u] == 2u && work[1u] != 0u && work[2u] == 0u && work[3u] == 1u;
-          const bool empty = model && work[0u] == 1u && work[1u] == 0u && work[2u] == 0u && work[3u] == 0u;
-          if (selected[3u] != 0u || evidence.shared_warp_selected_receipt_header != 1u || (!active && !empty)) {
-            BOOST_LOG(error) << "sbs-bench: direct glyph draw did not bind a current model receipt";
+          // The identity the draw read says the matte of this observation was made, and the
+          // step record says the mask network ran for it.
+          const bool current = evidence.identity[2u] == 1u &&
+                               evidence.identity[models::depth_coordinate_v2::text_identity_matte_valid_word] == 1u &&
+                               step[0u] == models::host_sbs_text_protection::step_current;
+          // Protected: a pixel of the mask is held at the plane. Empty: the mask is this
+          // observation's and marks nothing, or its depth cannot be used.
+          const bool active = current && evidence.condition[2u] == 1u && evidence.condition[4u] == 2u;
+          if (!current) {
+            BOOST_LOG(error) << "sbs-bench: the draw did not bind a current text mask";
             return 6;
           }
           const std::array<UINT, 4u> rect {0u, frame_height - mask_height, frame_width, frame_height};
           nlohmann::json alpha8;
           if (!export_native_band_texture(dev.Get(), ctx.Get(), stages->alpha8.Get(), DXGI_FORMAT_R32_UINT,
                 "r32_uint_little_endian_alpha8", fs::path(o.out), evidence_directory / "alpha8.u32", rect, evidence_field_stage, alpha8)) {
-            BOOST_LOG(error) << "sbs-bench: direct glyph alpha export failed";
+            BOOST_LOG(error) << "sbs-bench: text mask alpha export failed";
             return 6;
           }
           const auto binding = [&](const fs::path &file, UINT bytes) {
             return nlohmann::json {{"file", file.generic_string()}, {"sha256", sha256_file_hex(fs::path(o.out) / file)},
               {"word_count", bytes / 4u}, {"byte_count", bytes}, {"format", "uint32-little-endian"}};
           };
-          std::vector<std::array<UINT, 4u>> work_boxes;
-          for (UINT slot = 0u; slot < work[1u]; ++slot) {
-            const auto offset = 4u + 4u * slot;
-            work_boxes.push_back({work[offset], work[offset + 1u], work[offset + 2u], work[offset + 3u]});
-          }
           const auto &publication = est.publication;
-          nlohmann::json native_lines;
-          {
-            const auto path = evidence_directory / "native-lines.u32";
-            std::array<std::array<UINT,16>,8> records {};
-            if (!dump_buffer(stages->native_lines.Get(),sizeof(records),path) ||
-                !read_exact_file(fs::path(o.out)/path,records.data(),sizeof(records))) {
-              BOOST_LOG(error) << "sbs-bench: native glyph selection lacks its current line records";
-              return 6;
-            }
-            UINT offset=0;
-            for (unsigned i=0; i<records.size(); ++i) {
-              const auto &v=records[i];
-              if (i>=work_boxes.size()) {
-                if (v!=std::array<UINT,16>{}) return 6;
-              } else {
-                const auto &box=work_boxes[i];
-                if (!std::equal(box.begin(),box.end(),v.begin()+4) || box[0]>=box[2] || box[1]>=box[3] ||
-                    box[2]>frame_width || box[3]>mask_height || v[8]>box[0] || v[9]!=box[1] ||
-                    v[10]<box[2] || v[11]!=box[3] || v[12]>8 || v[13]!=offset || v[14]>1 || (v[14] && !v[12])) return 6;
-                offset+=(box[2]-box[0])*(box[3]-box[1]);
-              }
-            }
-            native_lines=binding(path,sizeof(records));
-          }
-          qualified_direct_glyph_frames.push_back({
+          qualified_text_mask_frames.push_back({
             {"observation_ordinal", global_sequence}, {"source_file", current_frame.filename().string()},
             {"source_file_id", output_id}, {"source_snapshot_sha256", exact_source_sha256}, {"source_size", {frame_width, frame_height}},
             {"completed_frame_id", est.completed_frame_id}, {"observation_timestamp_us", publication.observation_timestamp_us},
             {"transaction_token", publication.transaction_token}, {"analysis_generation", publication.analysis_generation},
-            {"bindings_observed", evidence.bindings_observed}, {"selected_receipt", selected},
-            {"contour_identity", evidence.contour}, {"condition_params", evidence.condition},
-            {"branch", active ? "active" : "empty"}, {"execution", work}, {"work_boxes_ltrb", work_boxes},
-            {"work_buffer", binding(work_path, sizeof(work))}, {"ocr", binding(ocr_path, 1024u)},
+            {"bindings_observed", evidence.bindings_observed},
+            {"text_identity", evidence.identity}, {"condition_params", evidence.condition},
+            {"branch", active ? "active" : "empty"}, {"step", step},
+            {"step_buffer", binding(step_path, sizeof(step))},
             {"selected_mask", {{"file", relative_mask.generic_string()}, {"sha256", mask_digest},
                 {"size", {frame_width, mask_height}}, {"source_rect", rect},
                 {"byte_count", static_cast<std::uint64_t>(frame_width) * mask_height * 4u}, {"format", "r32_uint_little_endian_0_or_1"}}},
             {"alpha8", alpha8}, {"output_file", relative_output.generic_string()}, {"output_sha256", output_digest},
             {"output_size", {sbs_w, sbs_h}},
             {"shared_warp", {{"renderer", "shared-ui-pin-band"}, {"shape", evidence.shared_warp_shape},
-                {"draw_serial", evidence.shared_warp_serial}, {"selected_receipt_header", evidence.shared_warp_selected_receipt_header},
-                {"active_rows", evidence.shared_warp_rows}}},
-            {"native_lines", native_lines}
+                {"draw_serial", evidence.shared_warp_serial},
+                {"active_rows", evidence.shared_warp_rows}}}
           });
         }
       }
@@ -3502,7 +3456,7 @@ namespace sbs_bench {
             }
 
             if (device_conditional_replay_evidence) {
-              // Private adaptive replay evidence records the complete atomic DAV2/OCR/SLR field
+              // Private adaptive replay evidence records the complete atomic depth, text mask and plane field
               // sampled directly by the renderer.
               const auto dump_replay_field = [&] (
                 ID3D11ShaderResourceView *field,
@@ -3725,7 +3679,7 @@ namespace sbs_bench {
         }},
         {"authenticated_subtitle_dispositions", {
           {"suppressed", trace_summary.subtitle_suppressed},
-          {"optional_ocr", trace_summary.optional_ocr},
+          {"optional_text_mask", trace_summary.optional_text_mask},
           {"abstention", trace_summary.subtitle_abstention},
           {"held_with_depth", trace_summary.subtitle_held_with_depth},
         }},
@@ -3760,37 +3714,30 @@ namespace sbs_bench {
     }
     const std::size_t completed_frame_count =
       o.follow ? processed_frame_count : frames.size();
-    if (o.direct_glyph_qualification) {
+    if (o.text_mask_qualification) {
       wchar_t module[32768] {};
       const auto length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
       const auto executable_digest = length != 0u && length < std::size(module) ?
                                        sha256_file_hex(fs::path(module)) :
                                        std::string {};
-      const auto copied_timeline = fs::path(o.out) / "direct-glyph" / "observation.timeline";
+      const auto copied_timeline = fs::path(o.out) / "text-mask" / "observation.timeline";
       fs::copy_file(o.observation_timeline, copied_timeline, fs::copy_options::none, ec);
-      if (ec || executable_digest.empty() || qualified_direct_glyph_frames.size() != completed_frame_count || sha256_file_hex(copied_timeline) != observation_timeline_sha256 || !est.raw_model_provenance) {
+      if (ec || executable_digest.empty() || qualified_text_mask_frames.size() != completed_frame_count || sha256_file_hex(copied_timeline) != observation_timeline_sha256 || !est.raw_model_provenance) {
         BOOST_LOG(error) << "sbs-bench: cannot publish incomplete selected-compositor qualification";
         return 8;
       }
       {
-        namespace shader = models::host_sbs_shader_cache;
-        const auto tile = models::host_sbs_direct_glyph_gpu::palette_tile;
-        const auto engine_digest = sha256_file_hex(estimator->direct_glyph_engine_path_for_evaluation());
-        if (engine_digest.empty() || !publish_json_atomically(fs::path(o.out) / "direct_glyph_qualification.json", {
-              {"schema", 6u}, {"status", "COMPLETE"},
-              {"role", "file-fed-actual-completed-direct-glyph"},
+        const auto weights_digest = sha256_file_hex(estimator->text_mask_weights_path_for_evaluation());
+        if (weights_digest.empty() || !publish_json_atomically(fs::path(o.out) / "text_mask_qualification.json", {
+              {"schema", 8u}, {"status", "COMPLETE"},
+              {"role", "file-fed-actual-completed-text-mask"},
               {"source_transfer", "encoded-srgb"}, {"frame_count", completed_frame_count}, {"executable_sha256", executable_digest},
-              {"observation_timeline", {"direct-glyph/observation.timeline", observation_timeline_sha256}},
-              {"model", {{"checkpoint", models::direct_glyph_checkpoint_sha256}, {"onnx", models::direct_glyph_onnx_sha256},
-                         {"engine", engine_digest}, {"cutoff_alpha8", models::host_sbs_direct_glyph_publication::cutoff_alpha8}}},
-              {"profile_width_height", {tile.width, tile.height}},
-              {"tiles_per_submission", models::host_sbs_direct_glyph_gpu::tile_capacity},
-              {"shader_source_closures", {{"plan", shader::direct_glyph_plan_source_closure_sha256},
-                   {"transport", shader::direct_glyph_palette_source_closure_sha256},
-                   {"prepare", shader::direct_glyph_prepare_source_closure_sha256}}},
-              {"frames", qualified_direct_glyph_frames}
+              {"observation_timeline", {"text-mask/observation.timeline", observation_timeline_sha256}},
+              {"model", {{"network_onnx", models::text_mask_model_artifact_onnx_sha256}, {"weights", weights_digest},
+                         {"cutoff_alpha8", models::host_sbs_text_mask::cutoff_alpha8}}},
+              {"frames", qualified_text_mask_frames}
             })) {
-          BOOST_LOG(error) << "sbs-bench: cannot publish complete direct glyph evidence";
+          BOOST_LOG(error) << "sbs-bench: cannot publish complete text mask evidence";
           return 8;
         }
       }

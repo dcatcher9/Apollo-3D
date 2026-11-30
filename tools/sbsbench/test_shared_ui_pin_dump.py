@@ -1,4 +1,4 @@
-"""Actual-map readbacks must never inherit the legacy analytic map's authority."""
+"""Actual-map readbacks must never inherit the Base map diagnostic's authority."""
 
 import copy
 import hashlib
@@ -23,26 +23,31 @@ class SharedUiPinDumpTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.closure = pin.LEGACY_COMBINED_CLOSURE
+        # The current producer's draw: the completed kind at its registered closure, schema-2
+        # attribution and evidence, and the band once per eye.
+        self.closure = pin._expected_closure(pin.COMPLETED_KIND)
         self.manifest = {
             "matched_frame_id": 42, "matched_observation_timestamp_us": 100001,
             "renderer": {"mapping_artifacts_match_selected_renderer": False,
-                "actual_draw_renderer": {"kind": pin.KIND,
+                "actual_draw_renderer": {"schema": 2, "kind": pin.COMPLETED_KIND,
                     "source_closure_sha256": self.closure,
-                    "legacy_mapping_role": pin.LEGACY_ROLE, "evidence_artifact": pin.EVIDENCE}},
+                    "mapping_role": pin.SHARED_ROLE, "evidence_artifact": pin.EVIDENCE}},
             "dimensions": {"source": {"width": 8, "height": 4},
                 "packed_sbs": {"width": 16, "height": 4}}, "artifacts": {},
         }
-        self.evidence = {"captured": True, "conversion_frame": 999, "model_frame": 42,
-            "observation_us": 100001, "pixel_shader_closure": self.closure,
+        self.evidence = {"schema": 2, "captured": True, "conversion_frame": 999, "model_frame": 42,
+            "observation_us": 100001, "program": pin.COMPLETED_KIND,
+            "pixel_shader_closure": self.closure,
+            "binding_roles": {"t3": "actual_draw_M.u32"},
             "shared_pin": {"selected": True, "source_closure_sha256": self.closure,
                 "source_shape": [8, 4, 1, 2], "map_artifact": pin.ARTIFACTS[4],
                 "boundary_artifact": pin.ARTIFACTS[5],
                 "map_layout": "packed-output row-major float32-le RGBA: sourceU,sourceV,pinnedRow,contentValid",
                 "boundary_layout": "packed-output row-major float32-le RGBA: finiteSourceBoundary,0,0,1"},
             "artifacts": {}}
-        weights = np.zeros((2, 8), dtype="<f4")
-        weights[0, 3] = 1
+        # Two band rows of eight pixels, as the left eye is drawn and then as the right eye is.
+        weights = np.zeros((pin.EYE_COPIES, 2, 8), dtype="<f4")
+        weights[0, 0, 3] = 1
         field = np.zeros_like(weights)
         rows = np.array([1, 0, 1], dtype="<u4")
         mapping = np.zeros((4, 16, 4), dtype="<f4")
@@ -55,7 +60,7 @@ class SharedUiPinDumpTests(unittest.TestCase):
         for name, value, shape in zip(pin.ARTIFACTS,
                 (weights.tobytes(), field.tobytes(), rows.tobytes(), struct.pack("<4I", 8, 4, 1, 2),
                  mapping.tobytes(), boundary.tobytes()),
-                ((8, 2, 41), (8, 2, 41), (1, 3, 42), None, (16, 4, 2), (16, 4, 2))):
+                ((8, 4, 41), (8, 4, 41), (1, 3, 42), None, (16, 4, 2), (16, 4, 2))):
             self.save(name, value, shape)
         self.seal()
 
@@ -79,153 +84,93 @@ class SharedUiPinDumpTests(unittest.TestCase):
     def test_exact_readbacks_and_actual_map_selection(self):
         summary = pin.verify(self.root, self.manifest)
         self.assertTrue(summary["actual_map_verified"])
+        self.assertEqual(summary["kind"], pin.COMPLETED_KIND)
+        self.assertEqual(summary["evidence_schema"], 2)
+        self.assertEqual(summary["eye_copies"], 2)
         self.assertEqual(summary["authorized_native_pixels"], 1)
+        self.assertEqual(summary["pinned_native_rows"], 1)
+        self.assertTrue(summary["pin_authorized"])
         self.assertFalse(summary["legacy_map_has_render_authority"])
         self.assertEqual(pin.load_actual_map(self.root, self.manifest).shape, (4, 16))
 
-    def test_legacy_packages_keep_their_original_attribution(self):
-        self.assertFalse(pin.verify(self.root, {"renderer": {}})["shared_pin_selected"])
-
-    def current_attribution(self, kind=pin.KIND, *, archived_closures=None):
-        closure = archived_closures[kind] if archived_closures else pin._expected_closure(kind)
-        eyes = 1 if archived_closures == pin.SINGLE_BAND_SPLIT_CLOSURES or kind == pin.KIND else 2
-        for name in pin.ARTIFACTS[:2]:
-            band = (self.root / name).read_bytes()[:2 * 8 * 4]
-            self.save(name, band * eyes, (8, 2 * eyes, 41))
-        self.manifest["schema"] = 52
-        self.manifest["renderer"]["actual_draw_renderer"] = {
-            "schema": 2, "kind": kind, "source_closure_sha256": closure,
-            "mapping_role": pin.SHARED_ROLE, "evidence_artifact": pin.EVIDENCE}
-        self.evidence["schema"] = 2
-        self.evidence["binding_roles"] = {"t3": "actual_draw_M.u32"}
-        self.evidence.update(program=kind, pixel_shader_closure=closure)
-        self.evidence["shared_pin"]["source_closure_sha256"] = closure
-        self.seal()
-
-    def test_current_shared_draw_has_versioned_base_diagnostic_attribution(self):
-        self.current_attribution()
+    def test_draw_has_no_prepare_of_its_own_and_no_receipt(self):
         summary = pin.verify(self.root, self.manifest)
-        self.assertTrue(summary["actual_map_verified"])
-        self.assertEqual(summary["evidence_schema"], 2)
-
-    def use_model_prepare(self, kind=4, algorithm=4, prepare=None):
-        receipt = [0] * 64
-        receipt[:4] = (0x31534D53, 1, kind, 0)
-        receipt[60:] = (7, 8, algorithm, 0)
-        self.evidence["shared_pin"]["model_prepare_source_closure_sha256"] = (
-            prepare if prepare is not None else pin.DIRECT_GLYPH_PREPARE_GROUP.source_closure_sha256)
-        self.evidence["binding_roles"]["t7"] = pin.SELECTED_RECEIPT
-        self.evidence["selected_receipt_header"] = receipt[:4]
-        self.evidence["selected_receipt_token_algorithm"] = receipt[60:]
-        self.save(pin.SELECTED_RECEIPT, struct.pack("<64I", *receipt))
+        self.assertNotIn("model_prepare_source_closure_sha256", summary)
+        self.assertNotIn("verified_text_matte_kind", summary)
+        self.assertNotIn("t7", self.evidence["binding_roles"])
+        # Evidence that names a prepare stage of its own is not the current producer's.
+        self.evidence["shared_pin"]["model_prepare_source_closure_sha256"] = "0" * 64
         self.seal()
-
-    def test_model_prepare_binds_the_drawn_receipt_and_distinguishes_fallback(self):
-        self.current_attribution(pin.COMPLETED_KIND)
-        for kind, algorithm, expected in ((4, 4, "direct-glyph"), (1, 1, "legacy-fallback")):
-            with self.subTest(kind=kind):
-                self.use_model_prepare(kind, algorithm)
-                summary = pin.verify(self.root, self.manifest)
-                self.assertTrue(summary["actual_map_verified"])
-                self.assertEqual(summary["verified_selected_matte_kind"], expected)
-
-    def test_completed_draw_binds_prepare_generation_and_receipt_algorithm(self):
-        # Archived generations pair a RawMatte prepare with a Direct Glyph prepare; the current
-        # one has the Direct Glyph prepare only.
-        previous = (pin.SINGLE_BAND_RAW_PREPARE, pin.SINGLE_BAND_DIRECT_PREPARE)
-        current = (pin.DIRECT_GLYPH_PREPARE_GROUP.source_closure_sha256,)
-        generations = ((pin.SINGLE_BAND_SPLIT_CLOSURES, previous, 1),
-                       (pin.FIRST_PER_EYE_CLOSURES, pin.FIRST_PER_EYE_PREPARES, 2),
-                       (None, current, 2))
-        for closures, prepares, eyes in generations:
-            with self.subTest(closures=closures):
-                self.current_attribution(pin.COMPLETED_KIND, archived_closures=closures)
-                *raw, direct = prepares
-                for prepare, algorithm, role in (*((p, 3, "hybrid") for p in raw), (direct, 4, "direct-glyph")):
-                    self.use_model_prepare(algorithm=algorithm, prepare=prepare)
-                    result = pin.verify(self.root, self.manifest)
-                    self.assertEqual(result["eye_copies"], eyes)
-                    self.assertEqual(result["verified_selected_matte_kind"], role)
-                for prepare in raw:
-                    self.use_model_prepare(algorithm=4, prepare=prepare)
-                    with self.assertRaisesRegex(ValueError, "unexpected selected receipt"):
-                        pin.verify(self.root, self.manifest)
-                wrong_prepares = [p for _, other, _ in generations if other != prepares for p in other]
-                for prepare in [*wrong_prepares, "0" * 64]:
-                    self.use_model_prepare(prepare=prepare)
-                    with self.assertRaisesRegex(ValueError, "unknown source or route"):
-                        pin.verify(self.root, self.manifest)
-
-    def test_model_prepare_rejects_another_route_or_another_receipt_kind(self):
-        self.current_attribution(pin.KIND)
-        self.use_model_prepare()
         with self.assertRaisesRegex(ValueError, "model prepare has an unknown source or route"):
             pin.verify(self.root, self.manifest)
-        self.current_attribution(pin.COMPLETED_KIND)
-        self.use_model_prepare(3, 2)
-        with self.assertRaisesRegex(ValueError, "unexpected selected receipt"):
-            pin.verify(self.root, self.manifest)
 
-    def test_model_prepare_requires_the_exact_literal_receipt(self):
-        self.current_attribution(pin.COMPLETED_KIND)
-        self.use_model_prepare()
-        self.evidence["selected_receipt_token_algorithm"][0] ^= 1
+    def test_the_band_is_held_once_per_eye(self):
+        # One copy of the band is not this producer's layout.
+        for name in pin.ARTIFACTS[:2]:
+            band = (self.root / name).read_bytes()[:2 * 8 * 4]
+            self.save(name, band, (8, 2, 41))
         self.seal()
-        with self.assertRaisesRegex(ValueError, "receipt disagrees"):
+        with self.assertRaisesRegex(ValueError, "exact texture layout"):
             pin.verify(self.root, self.manifest)
 
-    def test_split_routes_keep_their_own_closures_and_retained_combined_identity(self):
-        for kind in (pin.COMPLETED_KIND, pin.KIND):
-            with self.subTest(kind=kind):
-                self.current_attribution(kind)
-                summary = pin.verify(self.root, self.manifest)
-                self.assertTrue(summary["actual_map_verified"])
-                self.assertEqual(summary["kind"], kind)
-                attribution = self.manifest["renderer"]["actual_draw_renderer"]
-                previous_kind = attribution["kind"]
-                attribution["kind"] = pin.KIND if kind == pin.COMPLETED_KIND else pin.COMPLETED_KIND
+    def test_only_the_completed_kind_at_its_registered_closure_is_shared(self):
+        attribution = self.manifest["renderer"]["actual_draw_renderer"]
+        for change in ({"kind": "shared-ui-pin-v1"}, {"kind": "legacy-analytic-v1"},
+                       {"source_closure_sha256": "a" * 64}, {"mapping_role": pin.BASE_ROLE}):
+            with self.subTest(change=change):
+                previous = dict(attribution)
+                attribution.update(change)
                 with self.assertRaisesRegex(ValueError, "unknown source or map"):
                     pin.verify(self.root, self.manifest)
-                attribution["kind"] = previous_kind
+                attribution.clear()
+                attribution.update(previous)
 
-    def test_split_route_cannot_certify_draw_with_inconsistent_route_metadata(self):
-        self.current_attribution(pin.COMPLETED_KIND)
-        for key, invalid_value in (("program", pin.KIND), ("program", "ordinary-base-v1")):
-            with self.subTest(key=key, value=invalid_value):
-                previous = self.evidence[key]
-                self.evidence[key] = invalid_value
+    def test_draw_evidence_names_its_attributed_route(self):
+        for program in ("shared-ui-pin-v1", pin.BASE_KIND, None):
+            with self.subTest(program=program):
+                self.evidence["program"] = program
                 self.seal()
                 with self.assertRaisesRegex(ValueError, "attributed shared pin route"):
                     pin.verify(self.root, self.manifest)
-                self.evidence[key] = previous
 
-    def test_current_ordinary_base_cannot_be_relabelled_as_legacy_fallback(self):
-        self.current_attribution()
+    def test_ordinary_base_draw_has_no_shared_map(self):
         value = self.manifest["renderer"]["actual_draw_renderer"]
-        value.update(kind="ordinary-base-v1", source_closure_sha256="", mapping_role=pin.BASE_ROLE)
+        value.update(kind=pin.BASE_KIND, source_closure_sha256="", mapping_role=pin.BASE_ROLE)
         summary = pin.verify(self.root, self.manifest)
-        self.assertEqual(summary["kind"], "ordinary-base-v1")
+        self.assertEqual(summary["kind"], pin.BASE_KIND)
         self.assertFalse(summary["shared_pin_selected"])
         self.assertFalse(summary["actual_map_verified"])
-        value["kind"] = "legacy-analytic-v1"
+        value["source_closure_sha256"] = self.closure
         with self.assertRaisesRegex(ValueError, "unknown source or map"):
             pin.verify(self.root, self.manifest)
 
-    def test_current_dump_requires_versioned_renderer_and_evidence(self):
-        historical = copy.deepcopy(self.manifest)
-        historical["schema"] = 51
-        with self.assertRaisesRegex(ValueError, "unknown schema"):
-            pin.verify(self.root, historical)
-        self.current_attribution()
+    def test_renderer_attribution_and_evidence_are_versioned(self):
+        missing = copy.deepcopy(self.manifest)
+        del missing["renderer"]["actual_draw_renderer"]
+        with self.assertRaisesRegex(ValueError, "requires versioned"):
+            pin.verify(self.root, missing)
+        for attribution in (
+                {"kind": pin.COMPLETED_KIND, "source_closure_sha256": self.closure,
+                 "legacy_mapping_role": pin.SHARED_ROLE, "evidence_artifact": pin.EVIDENCE},
+                {**self.manifest["renderer"]["actual_draw_renderer"], "schema": 1},
+                {**self.manifest["renderer"]["actual_draw_renderer"], "schema": True}):
+            with self.subTest(attribution=attribution):
+                unversioned = copy.deepcopy(self.manifest)
+                unversioned["renderer"]["actual_draw_renderer"] = attribution
+                with self.assertRaisesRegex(ValueError, "unknown schema"):
+                    pin.verify(self.root, unversioned)
         for schema in (None, True, 1, 3):
             with self.subTest(schema=schema):
                 self.evidence["schema"] = schema
                 self.seal()
                 with self.assertRaisesRegex(ValueError, "evidence schema"):
                     pin.verify(self.root, self.manifest)
+        del self.evidence["schema"]
+        self.seal()
+        with self.assertRaisesRegex(ValueError, "evidence schema"):
+            pin.verify(self.root, self.manifest)
 
     def test_current_evidence_rejects_retired_t8_role_and_artifact(self):
-        self.current_attribution()
         self.evidence["binding_roles"]["t8"] = "actual_original_legacy_M.u32"
         self.seal()
         with self.assertRaisesRegex(ValueError, "retired legacy t8"):

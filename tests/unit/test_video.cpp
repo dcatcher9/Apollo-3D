@@ -18,9 +18,9 @@
 #include <limits>
 #include <src/depth_coordinate_v2.h>
 #include <src/generated/sbs_adaptive_state_contract.h>
-#include <src/host_sbs_contour_history_readback.h>
 #include <src/host_sbs_shader_cache.h>
 #include <src/host_sbs_subtitle_plane.h>
+#include <src/host_sbs_subtitle_publication.h>
 #include <src/host_subtitle_context.h>
 #include <src/model_manager.h>
 #include <src/nvenc/nvenc_base.h>
@@ -465,11 +465,12 @@ TEST(DirectxShaderTest, ProductionV2ShadersArePermanentPrewarmSet) {
       }
     );
   };
-  EXPECT_TRUE(has_producer_shader(cache::host_sbs_ocr_preprocess));
-  EXPECT_TRUE(has_producer_shader(cache::host_sbs_ocr_cells));
-  EXPECT_TRUE(has_producer_shader(cache::host_sbs_ocr_resolve));
-  EXPECT_TRUE(has_producer_shader(cache::host_sbs_subtitle_locator_resolve));
-  EXPECT_TRUE(has_producer_shader(cache::host_sbs_subtitle_condition));
+  // The mask network's input pass and the four passes of the text protection.
+  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_mask_preprocess));
+  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_plane_begin));
+  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_mask_resolve));
+  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_plane_count));
+  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_plane_resolve));
   EXPECT_TRUE(has_producer_shader(cache::host_sbs_near_identical_fused_preprocess));
   EXPECT_TRUE(has_producer_shader(cache::host_sbs_near_identical_tiled_preprocess));
 
@@ -1112,48 +1113,7 @@ TEST(ParallaxV2RendererTest, SubtitleEligibilityRestrictsDumpToEligibleVideoCont
   EXPECT_TRUE(depth_optional_work_suppresses_subtitle(depth_optional_work_mode_e::disable_subtitle));
 }
 
-TEST(ParallaxV2RendererTest, OcrSignatureRefreshRequiresAnEligibleForceChild) {
-  using models::depth_optional_work_mode_e;
-  using models::ocr_signature_refresh_satisfied;
-
-  EXPECT_FALSE(ocr_signature_refresh_satisfied(
-    true,
-    true,
-    true,
-    depth_optional_work_mode_e::suppress_subtitle,
-    false
-  ));
-  EXPECT_FALSE(ocr_signature_refresh_satisfied(
-    true,
-    true,
-    true,
-    depth_optional_work_mode_e::disable_subtitle,
-    false
-  ));
-  EXPECT_FALSE(ocr_signature_refresh_satisfied(
-    true,
-    true,
-    false,
-    depth_optional_work_mode_e::ordinary,
-    true
-  ));
-  EXPECT_TRUE(ocr_signature_refresh_satisfied(
-    true,
-    true,
-    true,
-    depth_optional_work_mode_e::ordinary,
-    true
-  ));
-  EXPECT_TRUE(ocr_signature_refresh_satisfied(
-    true,
-    false,
-    false,
-    depth_optional_work_mode_e::ordinary,
-    false
-  ));
-}
-
-TEST(ParallaxV2RendererTest, OptionalOcrWrapperTopologyDoesNotTrackPerFrameWorkMode) {
+TEST(ParallaxV2RendererTest, OptionalTextMaskWrapperTopologyDoesNotTrackPerFrameWorkMode) {
   using models::conditional_optional_child_policy_e;
   using models::conditional_optional_topology_selection_t;
   using models::select_conditional_optional_topology;
@@ -1180,7 +1140,7 @@ TEST(ParallaxV2RendererTest, OptionalOcrWrapperTopologyDoesNotTrackPerFrameWorkM
       .build_with_optional = false,
     })
   );
-  // A changed base signature may not instantiate an OCR graph from unmapped stale operands.
+  // A changed base signature may not instantiate a text mask graph from unmapped stale operands.
   EXPECT_EQ(
     select_conditional_optional_topology(
       false, true, false,
@@ -1191,7 +1151,7 @@ TEST(ParallaxV2RendererTest, OptionalOcrWrapperTopologyDoesNotTrackPerFrameWorkM
       .build_with_optional = false,
     })
   );
-  // A mapped, validated OCR child upgrades depth-only and replaces a different OCR signature.
+  // A mapped, validated text mask child upgrades depth-only and replaces a different text mask signature.
   EXPECT_TRUE(select_conditional_optional_topology(
     true, false, false,
     conditional_optional_child_policy_e::build_ready
@@ -1204,7 +1164,7 @@ TEST(ParallaxV2RendererTest, OptionalOcrWrapperTopologyDoesNotTrackPerFrameWorkM
     true, true, true,
     conditional_optional_child_policy_e::build_ready
   ).reuse_existing);
-  // Permanent OCR loss removes a retained sibling exactly once.
+  // Permanent text mask loss removes a retained sibling exactly once.
   EXPECT_EQ(
     select_conditional_optional_topology(
       true, true, false,
@@ -1261,9 +1221,9 @@ TEST(TensorRtContextLifecycleTest, JoinedCudaFailuresFailClosedAtTheCorrectLifet
     (policy_t {
       .terminal = true,
       .quarantine_depth = true,
-      .quarantine_ocr = true,
+      .quarantine_text_mask = true,
     })
-  ) << "Once OCR was armed, a late CUDA failure has ambiguous joined-root ownership";
+  ) << "Once text mask was armed, a late CUDA failure has ambiguous joined-root ownership";
 }
 
 TEST(TensorRtContextLifecycleTest, TeardownReleasesOnlyAReadyStreamBeforeTheDeadline) {
@@ -1300,23 +1260,23 @@ TEST(TensorRtContextLifecycleTest, CudaTeardownChainNeverRecoversAfterFirstFailu
   EXPECT_FALSE(may_continue(false, false));
 }
 
-TEST(TensorRtContextLifecycleTest, PoisonedBridgeFailureInheritsHistoricalAndCurrentOcr) {
-  const auto quarantines_ocr = models::detail::bridge_failure_quarantines_ocr;
+TEST(TensorRtContextLifecycleTest, PoisonedBridgeFailureInheritsHistoricalAndCurrentTextMask) {
+  const auto quarantines_text_mask = models::detail::bridge_failure_quarantines_text_mask;
 
-  EXPECT_FALSE(quarantines_ocr(false, true));
-  EXPECT_FALSE(quarantines_ocr(true, false));
+  EXPECT_FALSE(quarantines_text_mask(false, true));
+  EXPECT_FALSE(quarantines_text_mask(true, false));
 
   constexpr bool current_suppressed = false;
-  constexpr bool historical_ocr_participated = true;
-  EXPECT_TRUE(quarantines_ocr(
-    true, historical_ocr_participated || current_suppressed
-  )) << "Current suppression cannot erase an earlier OCR launch from the same stream";
+  constexpr bool historical_text_mask_participated = true;
+  EXPECT_TRUE(quarantines_text_mask(
+    true, historical_text_mask_participated || current_suppressed
+  )) << "Current suppression cannot erase an earlier text mask launch from the same stream";
 
-  constexpr bool current_ocr_may_be_partially_submitted = true;
-  constexpr bool no_historical_ocr = false;
-  EXPECT_TRUE(quarantines_ocr(
-    true, no_historical_ocr || current_ocr_may_be_partially_submitted
-  )) << "A failed current root launch is not proof that its OCR child never started";
+  constexpr bool current_text_mask_may_be_partially_submitted = true;
+  constexpr bool no_historical_text_mask = false;
+  EXPECT_TRUE(quarantines_text_mask(
+    true, no_historical_text_mask || current_text_mask_may_be_partially_submitted
+  )) << "A failed current root launch is not proof that its text mask child never started";
 }
 
 TEST(TensorRtContextLifecycleTest, ConditionalLaunchFailurePublishesLifetimeBeforeCudaCall) {
@@ -1330,9 +1290,9 @@ TEST(TensorRtContextLifecycleTest, ConditionalLaunchFailurePublishesLifetimeBefo
   ASSERT_NE(helper_begin, std::string::npos);
   ASSERT_NE(helper_end, std::string::npos);
   const auto helper = source.substr(helper_begin, helper_end - helper_begin);
-  EXPECT_NE(helper.find("bridge_failure_quarantines_ocr("), std::string::npos);
+  EXPECT_NE(helper.find("bridge_failure_quarantines_text_mask("), std::string::npos);
   EXPECT_NE(
-    helper.find("joined_stream_ocr_ever_submitted_or_armed"),
+    helper.find("joined_stream_text_mask_ever_submitted_or_armed"),
     std::string::npos
   );
   EXPECT_NE(
@@ -1341,11 +1301,11 @@ TEST(TensorRtContextLifecycleTest, ConditionalLaunchFailurePublishesLifetimeBefo
   );
 
   const auto launch_begin = source.find(
-    "const bool launch_ocr_may_participate ="
+    "const bool launch_text_mask_may_participate ="
   );
   const auto launch_call = source.find("cuda.cuGraphLaunch(", launch_begin);
   const auto lifetime = source.find(
-    "joined_stream_ocr_ever_submitted_or_armed =",
+    "joined_stream_text_mask_ever_submitted_or_armed =",
     launch_begin
   );
   const auto failure = source.find(
@@ -1472,8 +1432,8 @@ TEST(TensorRtContextLifecycleTest, EstimatorDestructorUsesOnlyBoundedNonblocking
     "destroy_inference_graph(cuda, depth_inference_graph)",
     decision_interop_destroy
   );
-  const auto ocr_graph_destroy = destructor.find(
-    "destroy_inference_graph(cuda, ocr_inference_graph)",
+  const auto text_mask_graph_destroy = destructor.find(
+    "destroy_inference_graph(cuda, text_mask_inference_graph)",
     depth_graph_destroy
   );
   const auto stream_destroy = destructor.find("cuda.cuStreamDestroy(cu_stream)");
@@ -1485,17 +1445,17 @@ TEST(TensorRtContextLifecycleTest, EstimatorDestructorUsesOnlyBoundedNonblocking
     "unregister_cuda_graphics_resource(cuda, cuda_out_res)",
     depth_input_unregister
   );
-  const auto ocr_input_unregister = destructor.find(
-    "unregister_cuda_graphics_resource(cuda, cuda_ocr_in_res)",
+  const auto text_mask_input_unregister = destructor.find(
+    "unregister_cuda_graphics_resource(cuda, cuda_text_mask_in_res)",
     depth_output_unregister
   );
-  const auto ocr_output_unregister = destructor.find(
-    "unregister_cuda_graphics_resource(cuda, cuda_ocr_out_res)",
-    ocr_input_unregister
+  const auto text_mask_output_unregister = destructor.find(
+    "unregister_cuda_graphics_resource(cuda, cuda_text_mask_out_res)",
+    text_mask_input_unregister
   );
   const auto chain_failure = destructor.find(
     "if (!cuda_teardown_may_continue)",
-    ocr_output_unregister
+    text_mask_output_unregister
   );
   ASSERT_NE(chain_begin, std::string::npos);
   ASSERT_NE(known_context_failure, std::string::npos);
@@ -1503,25 +1463,25 @@ TEST(TensorRtContextLifecycleTest, EstimatorDestructorUsesOnlyBoundedNonblocking
   ASSERT_NE(inference_event_destroy, std::string::npos);
   ASSERT_NE(decision_interop_destroy, std::string::npos);
   ASSERT_NE(depth_graph_destroy, std::string::npos);
-  ASSERT_NE(ocr_graph_destroy, std::string::npos);
+  ASSERT_NE(text_mask_graph_destroy, std::string::npos);
   ASSERT_NE(stream_destroy, std::string::npos);
   ASSERT_NE(depth_input_unregister, std::string::npos);
   ASSERT_NE(depth_output_unregister, std::string::npos);
-  ASSERT_NE(ocr_input_unregister, std::string::npos);
-  ASSERT_NE(ocr_output_unregister, std::string::npos);
+  ASSERT_NE(text_mask_input_unregister, std::string::npos);
+  ASSERT_NE(text_mask_output_unregister, std::string::npos);
   ASSERT_NE(chain_failure, std::string::npos);
   EXPECT_LT(chain_begin, known_context_failure);
   EXPECT_LT(known_context_failure, event_destroy);
   EXPECT_LT(event_destroy, inference_event_destroy);
   EXPECT_LT(inference_event_destroy, decision_interop_destroy);
   EXPECT_LT(decision_interop_destroy, depth_graph_destroy);
-  EXPECT_LT(depth_graph_destroy, ocr_graph_destroy);
-  EXPECT_LT(ocr_graph_destroy, stream_destroy);
+  EXPECT_LT(depth_graph_destroy, text_mask_graph_destroy);
+  EXPECT_LT(text_mask_graph_destroy, stream_destroy);
   EXPECT_LT(stream_destroy, depth_input_unregister);
   EXPECT_LT(depth_input_unregister, depth_output_unregister);
-  EXPECT_LT(depth_output_unregister, ocr_input_unregister);
-  EXPECT_LT(ocr_input_unregister, ocr_output_unregister);
-  EXPECT_LT(ocr_output_unregister, chain_failure);
+  EXPECT_LT(depth_output_unregister, text_mask_input_unregister);
+  EXPECT_LT(text_mask_input_unregister, text_mask_output_unregister);
+  EXPECT_LT(text_mask_output_unregister, chain_failure);
   EXPECT_EQ(
     destructor.find("const bool output_unregistered", chain_begin),
     std::string::npos
@@ -1554,11 +1514,11 @@ TEST(TensorRtContextLifecycleTest, EstimatorDestructorUsesOnlyBoundedNonblocking
   EXPECT_LT(chain_failure, wrapper_abandoned_after_failure);
   EXPECT_NE(
     destructor.find(
-      "if (joined_stream_ocr_ever_submitted_or_armed)",
+      "if (joined_stream_text_mask_ever_submitted_or_armed)",
       chain_failure
     ),
     std::string::npos
-  ) << "A late teardown fault quarantines OCR only when OCR participated in this stream.";
+  ) << "A late teardown fault quarantines text mask only when text mask participated in this stream.";
 
   const auto reset_begin = source.find(
     "[[nodiscard]] bool reset_depth_conditional_graph()"
@@ -1649,10 +1609,10 @@ TEST(TensorRtContextLifecycleTest, PrivateBootstrapSubmissionOwnsLateCudaFailure
   ASSERT_FALSE(source.empty());
 
   const auto depth_begin = source.find("bool prepare_depth_inference_graph(");
-  const auto ocr_begin = source.find("bool prepare_ocr_inference_graph(", depth_begin);
+  const auto text_mask_begin = source.find("bool prepare_text_mask_inference_graph(", depth_begin);
   ASSERT_NE(depth_begin, std::string::npos);
-  ASSERT_NE(ocr_begin, std::string::npos);
-  const auto depth = source.substr(depth_begin, ocr_begin - depth_begin);
+  ASSERT_NE(text_mask_begin, std::string::npos);
+  const auto depth = source.substr(depth_begin, text_mask_begin - depth_begin);
   const auto depth_enqueue = depth.find("if (!exec_context->enqueueV3(cu_stream))");
   const auto depth_lineage = depth.find(
     "joined_stream_work_ever_submitted = true;",
@@ -1668,28 +1628,28 @@ TEST(TensorRtContextLifecycleTest, PrivateBootstrapSubmissionOwnsLateCudaFailure
   EXPECT_LT(depth_enqueue, depth_lineage);
   EXPECT_LT(depth_lineage, depth_warmed);
 
-  const auto ocr_end = source.find("bool prepare_", ocr_begin + 5u);
-  const auto ocr = source.substr(ocr_begin, ocr_end - ocr_begin);
-  const auto ocr_enqueue = ocr.find("if (!ocr_exec_context->enqueueV3(cu_stream))");
-  const auto ocr_work_lineage = ocr.find(
+  const auto text_mask_end = source.find("bool prepare_", text_mask_begin + 5u);
+  const auto text_mask = source.substr(text_mask_begin, text_mask_end - text_mask_begin);
+  const auto text_mask_enqueue = text_mask.find("if (!text_mask_exec_context->enqueueV3(cu_stream))");
+  const auto text_mask_work_lineage = text_mask.find(
     "joined_stream_work_ever_submitted = true;",
-    ocr_enqueue
+    text_mask_enqueue
   );
-  const auto ocr_lineage = ocr.find(
-    "joined_stream_ocr_ever_submitted_or_armed = true;",
-    ocr_work_lineage
+  const auto text_mask_lineage = text_mask.find(
+    "joined_stream_text_mask_ever_submitted_or_armed = true;",
+    text_mask_work_lineage
   );
-  const auto ocr_warmed = ocr.find(
-    "ocr_inference_graph.policy.signature_warmed = true;",
-    ocr_lineage
+  const auto text_mask_warmed = text_mask.find(
+    "text_mask_inference_graph.policy.signature_warmed = true;",
+    text_mask_lineage
   );
-  ASSERT_NE(ocr_enqueue, std::string::npos);
-  ASSERT_NE(ocr_work_lineage, std::string::npos);
-  ASSERT_NE(ocr_lineage, std::string::npos);
-  ASSERT_NE(ocr_warmed, std::string::npos);
-  EXPECT_LT(ocr_enqueue, ocr_work_lineage);
-  EXPECT_LT(ocr_work_lineage, ocr_lineage);
-  EXPECT_LT(ocr_lineage, ocr_warmed);
+  ASSERT_NE(text_mask_enqueue, std::string::npos);
+  ASSERT_NE(text_mask_work_lineage, std::string::npos);
+  ASSERT_NE(text_mask_lineage, std::string::npos);
+  ASSERT_NE(text_mask_warmed, std::string::npos);
+  EXPECT_LT(text_mask_enqueue, text_mask_work_lineage);
+  EXPECT_LT(text_mask_work_lineage, text_mask_lineage);
+  EXPECT_LT(text_mask_lineage, text_mask_warmed);
 }
 
 TEST(TensorRtContextLifecycleTest, ReleasesWarmupOperandsOnlyAfterProvenQuiescence) {
@@ -1714,9 +1674,10 @@ namespace {
     EXPECT_FALSE(observation.depth_health_state);
     EXPECT_FALSE(observation.final_parallax());
     EXPECT_FALSE(observation.shadow_state);
-    EXPECT_FALSE(observation.subtitle_contour_identity);
-    EXPECT_FALSE(observation.subtitle_contour_source);
-    EXPECT_FALSE(observation.subtitle_glyph_matte);
+    EXPECT_FALSE(observation.text_identity);
+    EXPECT_FALSE(observation.text_band);
+    EXPECT_FALSE(observation.text_matte);
+    EXPECT_FALSE(observation.subtitle_draw_publication);
     EXPECT_FALSE(observation.subtitle_condition_params);
     EXPECT_FALSE(observation.raw_model_provenance);
     EXPECT_FALSE(observation.composite_depth_runtime_provenance);
@@ -1800,7 +1761,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   expect_empty_depth_observation(initially_idle.observation);
   EXPECT_FALSE(initially_idle.submission.inference_enqueued);
   EXPECT_FALSE(initially_idle.submission.gpu_undecided_transaction_enqueued);
-  EXPECT_FALSE(initially_idle.submission.subtitle_ocr_inference_enqueued);
+  EXPECT_FALSE(initially_idle.submission.text_mask_inference_enqueued);
   EXPECT_FALSE(initially_idle.completion.input_domain_reset);
 
   // The first exact signature performs its private non-authoritative warm/capture bootstrap and
@@ -1809,7 +1770,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   // state before measuring the same eight-millisecond cap used by production.
   constexpr std::uint64_t warm_frame_base = 0xabc000u;
   constexpr std::uint64_t warm_observations = 8u;
-  bool observed_ocr_child_armed = false;
+  bool observed_text_mask_child_armed = false;
   for (std::uint64_t i = 1u; i <= warm_observations; ++i) {
     const auto warm_frame_id = warm_frame_base + i;
     const auto warm = estimator.estimate_depth(
@@ -1819,8 +1780,8 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     );
     ASSERT_TRUE(warm.submission.inference_enqueued);
     expect_empty_depth_observation(warm.observation);
-    observed_ocr_child_armed =
-      observed_ocr_child_armed || warm.submission.subtitle_ocr_inference_enqueued;
+    observed_text_mask_child_armed =
+      observed_text_mask_child_armed || warm.submission.text_mask_inference_enqueued;
     const auto warmed = estimator.finish_pending_depth_for_evaluation();
     ASSERT_TRUE(warmed.observation.completed_frame_valid);
     ASSERT_EQ(warmed.observation.completed_frame_id, warm_frame_id);
@@ -1866,8 +1827,8 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     );
     ASSERT_TRUE(submitted.submission.inference_enqueued);
     expect_empty_depth_observation(submitted.observation);
-    observed_ocr_child_armed =
-      observed_ocr_child_armed || submitted.submission.subtitle_ocr_inference_enqueued;
+    observed_text_mask_child_armed =
+      observed_text_mask_child_armed || submitted.submission.text_mask_inference_enqueued;
 
     // An expired budget still performs exactly one nonblocking joined query. If it is busy, the
     // second call exercises the production eight-millisecond cap. A timeout is valid under external
@@ -1914,7 +1875,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     EXPECT_EQ(consumed_once.result.status.cuda_graph_active, submitted.status.cuda_graph_active);
     EXPECT_FALSE(consumed_once.result.submission.inference_enqueued);
     EXPECT_FALSE(consumed_once.result.submission.gpu_undecided_transaction_enqueued);
-    EXPECT_FALSE(consumed_once.result.submission.subtitle_ocr_inference_enqueued);
+    EXPECT_FALSE(consumed_once.result.submission.text_mask_inference_enqueued);
     EXPECT_FALSE(consumed_once.result.completion.input_domain_reset);
     EXPECT_EQ(consumed_once.query_count, 0u);
     (void) estimator.poll_publication_receipts();
@@ -1927,10 +1888,10 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     << "No hot observation completed inside the production eight-millisecond poll cap.";
 
   // Exercise the integrated D3D proposal -> CUDA conditional child -> final D3D receipt path.
-  // Ordinary OCR-ready frames deliberately force a fresh observation, so use a legal thin
-  // foreground region whose one-pixel OCR crop cannot project onto distinct safe field rows.
+  // Ordinary text mask-ready frames deliberately force a fresh observation, so use a legal thin
+  // foreground region whose one-pixel band is shorter than one field cell.
   // The retained source still selects the same authenticated model profile and the earlier
-  // ordinary observations have already warmed the real OCR child in this same estimator.
+  // ordinary observations have already warmed the real text mask child in this same estimator.
   constexpr UINT conditional_width = 1920u, conditional_height = 1080u;
   const auto coarse_shape = models::fit_host_sbs_v2_depth_tensor_shape(
     conditional_width, conditional_height
@@ -1946,9 +1907,12 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   const auto high_shape = models::host_sbs_convex2x_field_shape(coarse_shape);
   ASSERT_TRUE(high_content);
   ASSERT_TRUE(high_shape);
-  ASSERT_FALSE(models::fit_subtitle_analysis_geometry(
+  ASSERT_TRUE(models::subtitle_analysis_field_valid(
     thin_plan->source_rect.width(), thin_plan->source_rect.height(), *high_shape, *high_content
-  ).valid());
+  ));
+  ASSERT_FALSE(models::subtitle_band_covers_a_field_cell(
+    thin_plan->source_rect.width(), thin_plan->source_rect.height(), *high_content
+  ));
   const models::depth_input_region_t conditional_region {
     .source_width = conditional_width, .source_height = conditional_height,
     .left = 0u, .top = 0u, .right = 1u, .bottom = conditional_height,
@@ -2002,10 +1966,10 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     } while (std::chrono::steady_clock::now() < deadline);
     return std::nullopt;
   };
-  if (const auto *expected_ocr_graph = std::getenv("SUNSHINE_EXPECT_OCR_GRAPH_LEGAL");
-      expected_ocr_graph && std::string_view {expected_ocr_graph} == "1") {
-    ASSERT_TRUE(observed_ocr_child_armed)
-      << "The real-OCR superset-retention case requires an armed production OCR child";
+  if (const auto *expected_text_mask_graph = std::getenv("SUNSHINE_EXPECT_TEXT_MASK_GRAPH_LEGAL");
+      expected_text_mask_graph && std::string_view {expected_text_mask_graph} == "1") {
+    ASSERT_TRUE(observed_text_mask_child_armed)
+      << "The real-text mask superset-retention case requires an armed production text mask child";
   }
   ASSERT_TRUE(wait_until_reusable());
   const std::uint64_t conditional_frame_id = observed_frame_base + 0x100u;
@@ -2018,12 +1982,13 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     {.observation_timestamp_us = baseline_frame_id}
   );
   ASSERT_TRUE(baseline.submission.inference_enqueued);
-  ASSERT_FALSE(baseline.submission.subtitle_ocr_inference_enqueued);
+  ASSERT_FALSE(baseline.submission.text_mask_inference_enqueued);
   const auto baseline_completed = estimator.finish_pending_depth_for_evaluation();
   ASSERT_TRUE(baseline_completed.observation.completed_frame_valid);
   ASSERT_TRUE(baseline_completed.observation.parallax_v2_producer_active);
-  // An unprojectable OCR crop still completes valid depth. Its exact-current abstention must
-  // clear every box and every protection diagnostic, with the published Final copying Base.
+  // A band shorter than one field cell still completes valid depth. The mask network
+  // does not run for it: the plane's record names this frame and says that nothing is protected,
+  // the condition the draw reads holds nothing at a plane, and the scene's field is Base.
   const auto read_words = [&](ID3D11ShaderResourceView *view, std::vector<std::uint32_t> &words) {
     if (!view) return false;
     ComPtr<ID3D11Resource> resource;
@@ -2071,48 +2036,30 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     return true;
   };
   namespace v2 = models::depth_coordinate_v2;
-  std::vector<std::uint32_t> ocr_words;
-  ASSERT_TRUE(read_words(baseline_completed.observation.ocr_box_record.Get(), ocr_words));
-  std::vector<std::uint32_t> abstention(v2::subtitle_ocr_record_word_count, 0u);
-  abstention[0u] = v2::subtitle_ocr_record_schema;
-  abstention[1u] = v2::subtitle_ocr_record_tag;
-  abstention[5u] = static_cast<std::uint32_t>(baseline_frame_id);
-  abstention[6u] = static_cast<std::uint32_t>(baseline_frame_id >> 32u);
-  abstention[7u] = static_cast<std::uint32_t>(conditional_region.analysis_generation);
-  abstention[8u] = static_cast<std::uint32_t>(conditional_region.analysis_generation >> 32u);
-  abstention[9u] = conditional_region.width();
-  abstention[10u] = conditional_region.height();
-  abstention[11u] = static_cast<std::uint32_t>(high_shape->width);
-  abstention[12u] = static_cast<std::uint32_t>(high_shape->height);
-  EXPECT_EQ(ocr_words, abstention);
-  std::vector<std::uint32_t> locator_words;
-  ASSERT_TRUE(read_words(baseline_completed.observation.subtitle_locator_state.Get(), locator_words));
-  ASSERT_EQ(locator_words.size(), v2::subtitle_plane_state_word_count);
-  EXPECT_EQ(models::host_sbs_subtitle_plane::join(locator_words.data() + v2::subtitle_plane_frame_offset),
+  std::vector<std::uint32_t> plane_state_words;
+  ASSERT_TRUE(read_words(baseline_completed.observation.subtitle_plane_state.Get(), plane_state_words));
+  ASSERT_EQ(plane_state_words.size(), v2::subtitle_plane_state_word_count);
+  EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane_state_words.data() + v2::subtitle_plane_frame_offset),
     baseline_frame_id);
-  EXPECT_EQ(models::host_sbs_subtitle_plane::join(locator_words.data() + v2::subtitle_plane_analysis_generation_offset),
+  EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane_state_words.data() + v2::subtitle_plane_analysis_generation_offset),
     conditional_region.analysis_generation);
-  EXPECT_EQ(models::host_sbs_subtitle_plane::join(locator_words.data() + v2::subtitle_plane_observation_timestamp_offset),
+  EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane_state_words.data() + v2::subtitle_plane_observation_timestamp_offset),
     baseline_frame_id);
-  EXPECT_TRUE(std::equal(baseline_completed.observation.publication.subtitle_domain.begin(), baseline_completed.observation.publication.subtitle_domain.end(), locator_words.begin() + v2::subtitle_plane_source_extent_offset));
-  EXPECT_EQ(locator_words[v2::subtitle_plane_flags_word], 0u);
-  EXPECT_EQ(locator_words[v2::subtitle_plane_current_slot_mask_word], 0u);
-  for (auto *view : {
-         baseline_completed.observation.subtitle_contour_support.Get(),
-         baseline_completed.observation.subtitle_contour_field_pin.Get(),
-         baseline_completed.observation.subtitle_gaussian_weight.Get(),
-       }) {
-    ASSERT_NE(view, nullptr);
-    std::vector<std::uint32_t> protection;
-    ASSERT_TRUE(read_words(view, protection));
-    EXPECT_TRUE(std::all_of(protection.begin(), protection.end(), [](auto word) { return word == 0u; }));
-  }
+  EXPECT_TRUE(std::equal(baseline_completed.observation.publication.subtitle_domain.begin(), baseline_completed.observation.publication.subtitle_domain.end(), plane_state_words.begin() + v2::subtitle_plane_source_extent_offset));
+  EXPECT_EQ(plane_state_words[v2::subtitle_plane_flags_word], 0u);
+  EXPECT_EQ(plane_state_words[v2::subtitle_plane_current_slot_mask_word], 0u);
+  std::vector<std::uint32_t> condition_words, identity_words;
+  ASSERT_TRUE(read_words(baseline_completed.observation.subtitle_condition_params.Get(), condition_words));
+  ASSERT_EQ(condition_words.size(), v2::subtitle_condition_param_word_count);
+  EXPECT_EQ(condition_words[0u], v2::subtitle_condition_param_schema);
+  EXPECT_EQ(condition_words[1u], v2::subtitle_condition_param_tag);
+  EXPECT_TRUE(std::all_of(condition_words.begin() + 2u, condition_words.end(), [](auto word) { return word == 0u; }));
+  ASSERT_TRUE(read_words(baseline_completed.observation.text_identity.Get(), identity_words));
+  ASSERT_EQ(identity_words.size(), v2::text_identity_word_count);
+  EXPECT_EQ(identity_words[2u], 0u);
+  EXPECT_EQ(identity_words[v2::text_identity_matte_valid_word], 0u);
   ASSERT_NE(baseline_completed.observation.shadow_base_final_parallax.Get(), nullptr);
-  ASSERT_TRUE(baseline_completed.observation.shadow_conditioned_final_parallax);
-  std::vector<std::uint32_t> base_words, final_words;
-  ASSERT_TRUE(read_words(baseline_completed.observation.shadow_base_final_parallax.Get(), base_words));
-  ASSERT_TRUE(read_words(baseline_completed.observation.final_parallax(), final_words));
-  EXPECT_EQ(final_words, base_words);
+  EXPECT_EQ(baseline_completed.observation.final_parallax(), baseline_completed.observation.shadow_base_final_parallax.Get());
   // An idle encode/presentation iteration drains the shared readback without submitting another
   // frame. The next functional caller still receives the exact completed proof from the cache.
   context->Flush();
@@ -2142,7 +2089,6 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   ASSERT_TRUE(baseline_receipt);
   ASSERT_TRUE(baseline_receipt->depth_cache_authorized());
   ASSERT_EQ(baseline_receipt->depth_owner_frame_id, baseline_frame_id);
-  estimator.set_subtitle_conditioning_diagnostics_always(false);
   ASSERT_TRUE(wait_until_reusable());
   const auto conditional = estimator.estimate_depth(
     conditional_source.Get(),
@@ -2150,7 +2096,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     conditional_frame_id,
     false,
     conditional_region,
-    // The OCR-ineligible ordinary route retains actual device-owned infer/reuse decisions.
+    // The text mask-ineligible ordinary route retains actual device-owned infer/reuse decisions.
     models::depth_optional_work_mode_e::ordinary,
     models::gpu_adaptive_reuse_request {
       .authorize_gpu_undecided_reuse = true,
@@ -2161,15 +2107,13 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   );
   ASSERT_TRUE(conditional.submission.gpu_undecided_transaction_enqueued);
   EXPECT_FALSE(conditional.submission.inference_enqueued);
-  EXPECT_FALSE(conditional.submission.subtitle_ocr_inference_enqueued);
+  EXPECT_FALSE(conditional.submission.text_mask_inference_enqueued);
 
   const auto conditional_completed = estimator.finish_pending_depth_for_evaluation();
   ASSERT_TRUE(conditional_completed.observation.completed_frame_valid);
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(conditional_completed.observation));
   EXPECT_FALSE(conditional_completed.observation.depth);
   EXPECT_FALSE(conditional_completed.observation.ema_motion_mask);
-  EXPECT_FALSE(conditional_completed.observation.subtitle_conditioning_diagnostics_current);
-  EXPECT_FALSE(conditional_completed.observation.shadow_conditioned_final_parallax);
   EXPECT_EQ(conditional_completed.observation.final_parallax(), conditional_completed.observation.shadow_base_final_parallax.Get());
   EXPECT_FALSE(estimator.publication_is_current(baseline_completed.observation.publication));
   const auto conditional_receipt = wait_for_publication(conditional_completed.observation);
@@ -2203,7 +2147,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_FALSE(followup.observation.completed_frame_valid);
   EXPECT_FALSE(followup.submission.inference_enqueued);
   EXPECT_TRUE(followup.submission.gpu_undecided_transaction_enqueued);
-  EXPECT_FALSE(followup.submission.subtitle_ocr_inference_enqueued);
+  EXPECT_FALSE(followup.submission.text_mask_inference_enqueued);
 
   const auto followup_completed = estimator.finish_pending_depth_for_evaluation();
   ASSERT_TRUE(followup_completed.observation.completed_frame_valid);
@@ -2286,8 +2230,6 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(changed_completed.observation));
   EXPECT_FALSE(changed_completed.observation.depth);
   EXPECT_FALSE(changed_completed.observation.ema_motion_mask);
-  EXPECT_FALSE(changed_completed.observation.subtitle_conditioning_diagnostics_current);
-  EXPECT_FALSE(changed_completed.observation.shadow_conditioned_final_parallax);
   EXPECT_EQ(changed_completed.observation.final_parallax(), changed_completed.observation.shadow_base_final_parallax.Get());
   const auto changed_receipt = wait_for_publication(changed_completed.observation);
   ASSERT_TRUE(changed_receipt);
@@ -2333,7 +2275,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_EQ(ordinary_receipt->depth_owner_frame_id, ordinary_frame_id);
   EXPECT_TRUE(ordinary_receipt->subtitle_is_current());
 
-  // A changed subtitle epoch must force inference even when OCR geometry is ineligible and an
+  // A changed subtitle epoch must force inference even when text mask geometry is ineligible and an
   // exact same-domain request could otherwise select the detector's identical-input reuse.
   ASSERT_TRUE(wait_until_reusable());
   const auto scope_baseline_frame = ordinary_frame_id + 1u;
@@ -2482,7 +2424,9 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_FALSE(estimator.has_terminal_failure());
 }
 
-TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThirteenViewTuple) {
+// Admitting observation N+1 while N's views are still held must not change any of N's seven
+// published text views.
+TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenViewTuple) {
   const auto *enabled = std::getenv("APOLLO_RUN_TENSORRT_TESTS");
   if (!enabled || std::string_view {enabled} != "1") {
     GTEST_SKIP() << "Set APOLLO_RUN_TENSORRT_TESTS=1 for the local NVIDIA/TensorRT integration check.";
@@ -2518,7 +2462,7 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     out.width = width;
     out.height = height;
     out.pixels.resize(static_cast<std::size_t>(width) * height);
-    // Deterministic nonuniform RGB exercises real depth and OCR without an external image asset.
+    // Deterministic nonuniform RGB exercises real depth and the mask network without an external image asset.
     // The follower uses different scene and glyph colors, so its crop cannot match N's.
     for (UINT y = 0u; y < height; ++y) {
       for (UINT x = 0u; x < width; ++x) {
@@ -2530,8 +2474,8 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
           0xff000000u | (follower ? (rgb ^ 0x00ffffffu) : rgb);
       }
     }
-    // Author readable light glyphs with dark outlines inside the canonical bottom OCR band.
-    // This is input fixture construction, not a CPU contour/conditioner oracle.
+    // Author readable light glyphs with dark outlines inside the picture's bottom band.
+    // This is input fixture construction, not a CPU mask oracle.
     constexpr std::array<std::array<std::uint8_t, 7u>, 10u> glyphs {{
       {{14, 17, 17, 31, 17, 17, 17}}, // A
       {{30, 17, 17, 30, 16, 16, 16}}, // P
@@ -2591,11 +2535,13 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     UINT width = 0u, height = 0u, element_stride = 0u;
     std::vector<std::uint8_t> bytes;
   };
-  using tuple_t = std::array<payload_t, 16u>;
-  constexpr std::array<const char *, 16u> names {
-    "support", "field pin", "distance", "identity", "history", "source", "probability",
-    "Gaussian weight", "Gaussian blend", "Gaussian vertical conditioned", "Gaussian control",
-    "Final", "OCR8", "UIP4", "native glyph matte", "SCP4"
+  // What one completed observation publishes for text and its draw: the observation's identity,
+  // the band the mask was made from, the scene's field, the plane's state, the matte and the
+  // condition the draw reads.
+  enum view_e : std::size_t { identity_view, band_view, base_view, plane_view, matte_view, condition_view, view_count };
+  using tuple_t = std::array<payload_t, view_count>;
+  constexpr std::array<const char *, view_count> names {
+    "identity", "band", "Base", "plane state", "matte", "condition"
   };
   const auto read_view = [&](ID3D11ShaderResourceView *view, payload_t &out) {
     if (!view) return false;
@@ -2654,15 +2600,10 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     return true;
   };
   const auto read_tuple = [&](const models::depth_observation_views_t &result, tuple_t &out) {
-    const std::array<ID3D11ShaderResourceView *, 16u> views {
-      result.subtitle_contour_support.Get(), result.subtitle_contour_field_pin.Get(),
-      result.subtitle_contour_distance.Get(), result.subtitle_contour_identity.Get(),
-      result.subtitle_contour_history.Get(), result.subtitle_contour_source.Get(),
-      result.subtitle_ocr_probability.Get(), result.subtitle_gaussian_weight.Get(),
-      result.subtitle_gaussian_blend.Get(), result.subtitle_gaussian_vertical_conditioned.Get(),
-      result.subtitle_gaussian_control.Get(), result.final_parallax(),
-      result.ocr_box_record.Get(), result.subtitle_locator_state.Get(),
-      result.subtitle_glyph_matte.Get(), result.subtitle_condition_params.Get()
+    const std::array<ID3D11ShaderResourceView *, view_count> views {
+      result.text_identity.Get(), result.text_band.Get(),
+      result.final_parallax(), result.subtitle_plane_state.Get(),
+      result.text_matte.Get(), result.subtitle_condition_params.Get()
     };
     for (std::size_t i = 0u; i < views.size(); ++i) {
       if (!read_view(views[i], out[i]))
@@ -2694,8 +2635,8 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     );
   };
 
-  // A serialized control supplies actual production probability/support bytes, not a CPU model.
-  // Release its physical engine context before constructing either pipelined estimator.
+  // A serialized control supplies the bytes the production chain really publishes, not a CPU
+  // model. Release its physical engine context before constructing either pipelined estimator.
   tuple_t expected, expected_dump;
   snapshots_t expected_snapshots;
   for (const bool request_dump : {false, true}) {
@@ -2705,12 +2646,12 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     ASSERT_TRUE(control.is_valid());
     const auto warm = submit_n(control, true);
     ASSERT_TRUE(warm.submission.inference_enqueued);
-    ASSERT_TRUE(warm.submission.subtitle_ocr_inference_enqueued);
+    ASSERT_TRUE(warm.submission.text_mask_inference_enqueued);
     ASSERT_TRUE(control.finish_pending_depth_for_evaluation().observation.completed_frame_valid);
     ASSERT_TRUE(wait_until_reusable(control));
     const auto submission = submit_n(control, false);
     ASSERT_TRUE(submission.submission.inference_enqueued);
-    ASSERT_TRUE(submission.submission.subtitle_ocr_inference_enqueued);
+    ASSERT_TRUE(submission.submission.text_mask_inference_enqueued);
     const auto expected_metadata = control.finish_pending_depth_for_evaluation(
       models::input_color_space::srgb,
       request_dump
@@ -2723,7 +2664,7 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     }
   }
 
-  const UINT crop_height = models::subtitle_ocr_source_crop_height(source_width, source_height);
+  const UINT crop_height = models::text_mask_source_crop_height(source_width, source_height);
   const auto half_unorm8 = [](std::uint32_t channel) -> std::uint16_t {
     if (channel == 0u) return 0u;
     const auto bits = std::bit_cast<std::uint32_t>(static_cast<float>(channel) / 255.0f);
@@ -2743,13 +2684,14 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
       expected_source[index + 3u] = 0x3c00u;
     }
   }
-  ASSERT_EQ(expected[5u].bytes.size(), expected_source.size() * sizeof(std::uint16_t));
-  ASSERT_EQ(std::memcmp(expected[5u].bytes.data(), expected_source.data(), expected[5u].bytes.size()), 0)
+  ASSERT_EQ(expected[band_view].bytes.size(), expected_source.size() * sizeof(std::uint16_t));
+  ASSERT_EQ(std::memcmp(expected[band_view].bytes.data(), expected_source.data(), expected[band_view].bytes.size()), 0)
     << "The control must publish actual native source pixels, not a zeroed/ineligible snapshot.";
-  ASSERT_EQ(expected[6u].bytes.size(), 960u * 160u * sizeof(float));
-  ASSERT_TRUE(std::any_of(expected[6u].bytes.begin(), expected[6u].bytes.end(),
-                          [](std::uint8_t byte) { return byte != 0u; }))
-    << "A zero probability placeholder cannot serve as the detector oracle.";
+  // The control's mask is of this observation: its identity says the mask network ran for it.
+  ASSERT_EQ(expected[identity_view].bytes.size(), v2::text_identity_word_count * sizeof(std::uint32_t));
+  std::uint32_t control_mask_current = 0u;
+  std::memcpy(&control_mask_current, expected[identity_view].bytes.data() + 2u * sizeof(std::uint32_t), sizeof(control_mask_current));
+  ASSERT_EQ(control_mask_current, 1u) << "An observation without a mask cannot serve as the oracle.";
 
   struct follower_case_t {
     UINT width, height;
@@ -2781,13 +2723,13 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     ASSERT_TRUE(estimator.is_valid());
     const auto warm = submit_n(estimator, true);
     ASSERT_TRUE(warm.submission.inference_enqueued);
-    ASSERT_TRUE(warm.submission.subtitle_ocr_inference_enqueued);
+    ASSERT_TRUE(warm.submission.text_mask_inference_enqueued);
     expect_empty_depth_observation(warm.observation);
     ASSERT_TRUE(estimator.finish_pending_depth_for_evaluation().observation.completed_frame_valid);
     ASSERT_TRUE(wait_until_reusable(estimator));
     const auto pending_n = submit_n(estimator, false);
     ASSERT_TRUE(pending_n.submission.inference_enqueued);
-    ASSERT_TRUE(pending_n.submission.subtitle_ocr_inference_enqueued);
+    ASSERT_TRUE(pending_n.submission.text_mask_inference_enqueued);
     expect_empty_depth_observation(pending_n.observation);
     // Query readiness only. The next estimate consumes N and may admit N+1 only when its
     // context does not need to clear any singleton resource belonging to N's publication.
@@ -2828,7 +2770,7 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     ASSERT_TRUE(completed_n.observation.completed_frame_valid);
     ASSERT_EQ(completed_n.observation.completed_frame_id, frame_n);
     ASSERT_EQ(completed_n.submission.inference_enqueued, !defer_context_admission);
-    ASSERT_EQ(completed_n.submission.subtitle_ocr_inference_enqueued, !defer_context_admission && test_case.optional_work == models::depth_optional_work_mode_e::ordinary);
+    ASSERT_EQ(completed_n.submission.text_mask_inference_enqueued, !defer_context_admission && test_case.optional_work == models::depth_optional_work_mode_e::ordinary);
     ASSERT_FALSE(completed_n.submission.gpu_undecided_transaction_enqueued);
     ASSERT_FALSE(completed_n.observation.subtitle_work_suppressed);
     ASSERT_TRUE(models::subtitle_evidence_is_exact_frame(completed_n.observation));
@@ -2859,11 +2801,13 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
 
     tuple_t before, after;
     ASSERT_TRUE(read_tuple(completed_n.observation, before));
-    ASSERT_EQ(before[3u].bytes.size(), v2::subtitle_contour_history_word_count * sizeof(std::uint32_t));
-    std::array<std::uint32_t, v2::subtitle_contour_history_word_count> identity {};
-    std::memcpy(identity.data(), before[3u].bytes.data(), before[3u].bytes.size());
-    EXPECT_EQ(identity[0u], v2::subtitle_contour_schema);
-    EXPECT_EQ(identity[1u], v2::subtitle_contour_history_tag);
+    ASSERT_EQ(before[identity_view].bytes.size(), v2::text_identity_word_count * sizeof(std::uint32_t));
+    std::array<std::uint32_t, v2::text_identity_word_count> identity {};
+    std::memcpy(identity.data(), before[identity_view].bytes.data(), before[identity_view].bytes.size());
+    EXPECT_EQ(identity[0u], v2::text_identity_schema);
+    EXPECT_EQ(identity[1u], v2::text_identity_tag);
+    EXPECT_EQ(identity[2u], 1u);
+    EXPECT_EQ(identity[v2::text_identity_matte_valid_word], 1u);
     EXPECT_EQ(identity[4u], static_cast<std::uint32_t>(frame_n));
     EXPECT_EQ(identity[5u], static_cast<std::uint32_t>(frame_n >> 32u));
     EXPECT_EQ(identity[6u], 0u);
@@ -2876,24 +2820,35 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     EXPECT_EQ(identity[13u], static_cast<UINT>(completed_n.observation.field_height));
     EXPECT_EQ(identity[20u], static_cast<std::uint32_t>(clock_n));
     EXPECT_EQ(identity[21u], static_cast<std::uint32_t>(clock_n >> 32u));
-    EXPECT_EQ(identity[22u], v2::subtitle_contour_recipe);
-    for (const auto index : {0u, 4u, 5u, 14u}) {
+    EXPECT_EQ(identity[22u], v2::text_identity_recipe);
+    // The band and the matte are the picture's bottom rows at native size.
+    for (const auto index : {band_view, matte_view}) {
       EXPECT_EQ(before[index].width, source_width) << names[index];
       EXPECT_EQ(before[index].height, crop_height) << names[index];
     }
-    EXPECT_EQ(before[4u].format, DXGI_FORMAT_R16G16B16A16_FLOAT);
-    EXPECT_EQ(before[4u].element_stride, 4u * sizeof(std::uint16_t));
-    EXPECT_EQ(before[4u].bytes.size(), std::size_t(source_width) * crop_height * 4u * sizeof(std::uint16_t));
-    EXPECT_EQ(before[14u].format, DXGI_FORMAT_R32_UINT);
-    ASSERT_EQ(before[15u].dimension, D3D11_RESOURCE_DIMENSION_BUFFER);
-    ASSERT_EQ(before[15u].bytes.size(), v2::subtitle_condition_param_word_count * sizeof(std::uint32_t));
-    EXPECT_EQ(before[15u].element_stride, sizeof(std::uint32_t));
+    EXPECT_EQ(before[band_view].format, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    EXPECT_EQ(before[band_view].element_stride, 4u * sizeof(std::uint16_t));
+    EXPECT_EQ(before[band_view].bytes.size(), std::size_t(source_width) * crop_height * 4u * sizeof(std::uint16_t));
+    EXPECT_EQ(before[matte_view].format, DXGI_FORMAT_R32_UINT);
+    ASSERT_EQ(before[condition_view].dimension, D3D11_RESOURCE_DIMENSION_BUFFER);
+    ASSERT_EQ(before[condition_view].bytes.size(), v2::subtitle_condition_param_word_count * sizeof(std::uint32_t));
+    EXPECT_EQ(before[condition_view].element_stride, sizeof(std::uint32_t));
     models::host_sbs_subtitle_plane::words_t plane {};
     models::host_sbs_subtitle_plane::condition_words_t condition {};
-    ASSERT_EQ(before[13u].bytes.size(), sizeof(plane));
-    std::memcpy(plane.data(), before[13u].bytes.data(), sizeof(plane));
-    std::memcpy(condition.data(), before[15u].bytes.data(), sizeof(condition));
+    ASSERT_EQ(before[plane_view].bytes.size(), sizeof(plane));
+    std::memcpy(plane.data(), before[plane_view].bytes.data(), sizeof(plane));
+    std::memcpy(condition.data(), before[condition_view].bytes.data(), sizeof(condition));
+    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_frame_offset), frame_n);
+    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset), clock_n);
+    EXPECT_LE(plane[v2::subtitle_plane_current_slot_mask_word], 1u);
     EXPECT_TRUE(models::host_sbs_subtitle_plane::condition_words_match_plane(condition, plane, true));
+    // The matte is of this observation's mask: the identity checked above says so in words 2
+    // and 23, and the draw's copies of the two are taken together.
+    ASSERT_TRUE(completed_n.observation.subtitle_draw_publication);
+    EXPECT_EQ(completed_n.observation.text_matte.Get(),
+              completed_n.observation.subtitle_draw_publication->srv[models::subtitle_publication::matte].Get());
+    EXPECT_EQ(completed_n.observation.text_identity.Get(),
+              completed_n.observation.subtitle_draw_publication->srv[models::subtitle_publication::identity].Get());
     const auto &expected_tuple = test_case.request_dump ? expected_dump : expected;
     for (std::size_t i = 0u; i < before.size(); ++i) {
       SCOPED_TRACE(names[i]);
@@ -2905,7 +2860,8 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
       EXPECT_EQ(before[i].bytes, expected_tuple[i].bytes);
     }
     // N+1 may finish CUDA or remain unadmitted. Neither case may replace N's complete published
-    // tuple, including Final/OCR8/UIP4, before the next admission or completion is consumed.
+    // tuple, including the scene's field and the plane's state, before the next admission or
+    // completion is consumed.
     ASSERT_TRUE(wait_until_reusable(estimator));
     ASSERT_TRUE(estimator.publication_is_current(completed_n.observation.publication));
     ASSERT_TRUE(read_tuple(completed_n.observation, after));
@@ -2933,7 +2889,7 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
       expect_empty_depth_observation(no_pending.observation);
       EXPECT_EQ(no_pending.status.cuda_graph_active, completed_n.status.cuda_graph_active);
       EXPECT_FALSE(no_pending.submission.inference_enqueued);
-      EXPECT_FALSE(no_pending.submission.subtitle_ocr_inference_enqueued);
+      EXPECT_FALSE(no_pending.submission.text_mask_inference_enqueued);
       EXPECT_FALSE(no_pending.completion.input_domain_reset);
       ASSERT_TRUE(estimator.publication_is_current(completed_n.observation.publication));
       const auto admitted_follower = estimator.estimate_depth(
@@ -2945,7 +2901,7 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
       expect_empty_depth_observation(admitted_follower.observation);
       ASSERT_TRUE(admitted_follower.submission.inference_enqueued);
       ASSERT_FALSE(admitted_follower.submission.gpu_undecided_transaction_enqueued);
-      EXPECT_EQ(admitted_follower.submission.subtitle_ocr_inference_enqueued, test_case.optional_work == models::depth_optional_work_mode_e::ordinary);
+      EXPECT_EQ(admitted_follower.submission.text_mask_inference_enqueued, test_case.optional_work == models::depth_optional_work_mode_e::ordinary);
       EXPECT_FALSE(estimator.publication_is_current(completed_n.observation.publication));
     }
     // A new publication ends N's borrowed view lifetime. Never claim that saved SRVs
@@ -2962,37 +2918,47 @@ TEST(TensorRtContourPublicationGpuTest, PipelinedAdmissionPreservesCompletedThir
     }
     EXPECT_EQ(completed_follower.observation.subtitle_work_suppressed, models::depth_optional_work_suppresses_subtitle(test_case.optional_work));
     EXPECT_FALSE(estimator.publication_is_current(completed_n.observation.publication));
-    if (test_case.optional_work == models::depth_optional_work_mode_e::disable_subtitle) {
-      tuple_t disabled;
-      ASSERT_TRUE(read_tuple(completed_follower.observation, disabled));
-      for (const auto index : {0u, 4u, 5u, 14u}) {
-        SCOPED_TRACE(names[index]);
-        EXPECT_EQ(disabled[index].width, 1u);
-        EXPECT_EQ(disabled[index].height, 1u);
-      }
-      for (const auto index : {14u, 15u}) {
-        SCOPED_TRACE(names[index]);
-        EXPECT_TRUE(std::all_of(disabled[index].bytes.begin(), disabled[index].bytes.end(),
+    if (models::depth_optional_work_suppresses_subtitle(test_case.optional_work)) {
+      // A completion without subtitle work publishes the scene's field and hands no matte and
+      // no draw input to the renderer.
+      ASSERT_TRUE(completed_follower.observation.shadow_base_final_parallax);
+      EXPECT_EQ(completed_follower.observation.final_parallax(), completed_follower.observation.shadow_base_final_parallax.Get());
+      EXPECT_FALSE(completed_follower.observation.text_matte);
+      EXPECT_FALSE(completed_follower.observation.subtitle_draw_publication);
+      EXPECT_FALSE(models::subtitle_evidence_is_exact_frame(completed_follower.observation));
+      payload_t follower_plane;
+      ASSERT_TRUE(read_view(completed_follower.observation.subtitle_plane_state.Get(), follower_plane));
+      ASSERT_EQ(follower_plane.bytes.size(), before[plane_view].bytes.size());
+      if (test_case.optional_work == models::depth_optional_work_mode_e::disable_subtitle) {
+        // Entering a context that excludes subtitle work empties the plane's state.
+        EXPECT_TRUE(std::all_of(follower_plane.bytes.begin(), follower_plane.bytes.end(),
           [](std::uint8_t value) { return value == 0u; }));
-      }
-    }
-    if (test_case.optional_work == models::depth_optional_work_mode_e::suppress_subtitle) {
-      tuple_t suppressed;
-      ASSERT_TRUE(read_tuple(completed_follower.observation, suppressed));
-      // No subtitle observation occurred: native backing and its retained pixels survive.
-      for (const auto index : {0u, 3u, 4u, 5u, 6u, 14u, 15u}) {
-        SCOPED_TRACE(names[index]);
-        EXPECT_EQ(suppressed[index].width, before[index].width);
-        EXPECT_EQ(suppressed[index].height, before[index].height);
-        EXPECT_EQ(suppressed[index].bytes, before[index].bytes);
+      } else {
+        // A suppressed observation leaves the text state alone: the plane's state, the
+        // identity, the band and the condition are still observation N's.
+        EXPECT_EQ(follower_plane.bytes, before[plane_view].bytes);
+        const std::array<std::pair<view_e, ID3D11ShaderResourceView *>, 3u> kept {{
+          {identity_view, completed_follower.observation.text_identity.Get()},
+          {band_view, completed_follower.observation.text_band.Get()},
+          {condition_view, completed_follower.observation.subtitle_condition_params.Get()},
+        }};
+        for (const auto &[index, view] : kept) {
+          SCOPED_TRACE(names[index]);
+          payload_t retained;
+          ASSERT_TRUE(read_view(view, retained));
+          EXPECT_EQ(retained.width, before[index].width);
+          EXPECT_EQ(retained.height, before[index].height);
+          EXPECT_EQ(retained.bytes, before[index].bytes);
+        }
       }
     }
     EXPECT_FALSE(estimator.has_terminal_failure());
   }
 }
 
-// Actual joined observations, native count history and publication; no CPU contour/warp oracle.
-TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHoldIdleTupleAndResetScopeAndExtent) {
+// Actual joined observations of a committed frame with a subtitle, and their publication; no
+// CPU mask or warp oracle.
+TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdleTupleAndResetScopeAndExtent) {
   const auto *enabled = std::getenv("APOLLO_RUN_TENSORRT_TESTS");
   if (!enabled || std::string_view {enabled} != "1") {
     GTEST_SKIP() << "Set APOLLO_RUN_TENSORRT_TESTS=1 for the local NVIDIA/TensorRT integration check.";
@@ -3083,14 +3049,19 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
     UINT width = 0u, height = 0u, stride = 0u;
     std::vector<std::uint8_t> bytes;
   };
-  constexpr std::array<const char *, 26u> names {
-    "depth", "depth health", "depth frame state", "raw model depth", "candidate", "vertical majorant",
-    "vertical conditioned", "Base", "Final", "camera", "frame statistics", "OCR", "SLR",
-    "support", "field pin", "distance", "contour identity", "contour history", "source", "Pmap",
-    "Gaussian weight", "Gaussian blend", "Gaussian vertical conditioned", "Gaussian control",
-    "native glyph matte", "SCP4"
+  // Everything one completed observation publishes: depth, the scene's field with its
+  // intermediates, the camera, and the text protection of the same observation.
+  enum view_e : std::size_t {
+    depth_view, depth_health_view, depth_frame_state_view, raw_model_depth_view, candidate_view,
+    vertical_majorant_view, vertical_conditioned_view, base_view, camera_view, frame_statistics_view,
+    plane_view, identity_view, band_view, matte_view, condition_view, view_count
   };
-  using tuple_t = std::array<payload_t, names.size()>;
+  constexpr std::array<const char *, view_count> names {
+    "depth", "depth health", "depth frame state", "raw model depth", "candidate", "vertical majorant",
+    "vertical conditioned", "Base", "camera", "frame statistics", "plane state", "identity", "band",
+    "matte", "condition"
+  };
+  using tuple_t = std::array<payload_t, view_count>;
   const auto read_view = [&](ID3D11ShaderResourceView *view, payload_t &out) {
     if (!view) return false;
     out = {};
@@ -3140,18 +3111,14 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
     return true;
   };
   const auto read_tuple = [&](const models::depth_observation_views_t &result, tuple_t &out) {
-    const std::array<ID3D11ShaderResourceView *, names.size()> views {
+    const std::array<ID3D11ShaderResourceView *, view_count> views {
       result.depth.Get(), result.depth_health_state.Get(), result.depth_frame_state.Get(), result.raw_model_depth.Get(),
       result.shadow_candidate_parallax.Get(), result.shadow_vertical_majorant.Get(),
-      result.shadow_vertical_conditioned.Get(), result.shadow_base_final_parallax.Get(),
-      result.final_parallax(), result.shadow_state.Get(), result.shadow_frame_stats.Get(),
-      result.ocr_box_record.Get(), result.subtitle_locator_state.Get(), result.subtitle_contour_support.Get(),
-      result.subtitle_contour_field_pin.Get(), result.subtitle_contour_distance.Get(),
-      result.subtitle_contour_identity.Get(), result.subtitle_contour_history.Get(),
-      result.subtitle_contour_source.Get(), result.subtitle_ocr_probability.Get(),
-      result.subtitle_gaussian_weight.Get(), result.subtitle_gaussian_blend.Get(),
-      result.subtitle_gaussian_vertical_conditioned.Get(), result.subtitle_gaussian_control.Get(),
-      result.subtitle_glyph_matte.Get(), result.subtitle_condition_params.Get()
+      result.shadow_vertical_conditioned.Get(), result.final_parallax(),
+      result.shadow_state.Get(), result.shadow_frame_stats.Get(),
+      result.subtitle_plane_state.Get(), result.text_identity.Get(),
+      result.text_band.Get(), result.text_matte.Get(),
+      result.subtitle_condition_params.Get()
     };
     for (std::size_t i = 0u; i < views.size(); ++i) {
       if (!read_view(views[i], out[i]))
@@ -3166,149 +3133,53 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
     }
     return value;
   };
-  const auto any_words = [&](const payload_t &payload, bool distance) {
-    for (std::size_t i = 0u; i < payload.bytes.size() / sizeof(std::uint32_t); ++i) {
-      const auto bits = word(payload, i);
-      const auto q = std::bit_cast<float>(bits);
-      if (distance ? std::isfinite(q) && q >= 0.0f && bits != 0x80000000u : bits != 0u) {
-        return true;
-      }
+  const auto protected_pixels = [&](const payload_t &matte) {
+    std::size_t count = 0u;
+    for (std::size_t pixel = 0u; pixel < matte.bytes.size() / sizeof(std::uint32_t); ++pixel) {
+      count += word(matte, pixel) == 1u;
     }
-    return false;
+    return count;
   };
+  // Text is protected and held: the plane's state says the mask and the depth are usable and
+  // that a pixel is protected, the matte marks one, and the condition holds it at the plane.
   const auto nonempty = [&](const tuple_t &tuple) {
-    return word(tuple[12u], v2::subtitle_plane_flags_word) == v2::subtitle_plane_current_valid_flag &&
-      word(tuple[12u], v2::subtitle_plane_current_slot_mask_word) != 0u && any_words(tuple[13u], false) &&
-      any_words(tuple[14u], false) && any_words(tuple[15u], true) &&
-      tuple[7u].bytes != tuple[8u].bytes && any_words(tuple[24u], false) &&
-      word(tuple[25u], v2::subtitle_condition_param_active_word) == v2::subtitle_condition_param_fully_active_value;
+    return word(tuple[plane_view], v2::subtitle_plane_flags_word) == v2::subtitle_plane_current_valid_flag &&
+      word(tuple[plane_view], v2::subtitle_plane_current_slot_mask_word) == 1u &&
+      protected_pixels(tuple[matte_view]) != 0u &&
+      word(tuple[condition_view], v2::subtitle_condition_param_current_count_word) == 1u &&
+      word(tuple[condition_view], v2::subtitle_condition_param_active_word) == v2::subtitle_condition_param_fully_active_value;
   };
-  // This adapter is used only when interpreting feature lanes. The tuple still owns
-  // the exact physical readback, including signed-zero bits, for bytewise hold checks.
-  const auto history_word = [](const payload_t &payload, std::size_t index) {
-    if (payload.format != DXGI_FORMAT_R16G16B16A16_FLOAT ||
-        payload.stride != 4u * sizeof(std::uint16_t) ||
-        index >= payload.bytes.size() / sizeof(std::uint16_t)) {
-      ADD_FAILURE() << "History lane is outside the authenticated physical FP16 payload";
+  // A binary16 value as binary32 bits; signed zero, subnormals, infinities and NaN payloads kept.
+  const auto half_bits = [](const std::uint16_t value) -> std::uint32_t {
+    const std::uint32_t sign = static_cast<std::uint32_t>(value & 0x8000u) << 16u;
+    const std::uint32_t exponent = (value >> 10u) & 0x1fu;
+    std::uint32_t mantissa = value & 0x03ffu;
+    if (exponent == 0u) {
+      if (mantissa == 0u) {
+        return sign;
+      }
+      int binary32_exponent = 127 - 14;
+      while ((mantissa & 0x0400u) == 0u) {
+        mantissa <<= 1u;
+        --binary32_exponent;
+      }
+      return sign | (static_cast<std::uint32_t>(binary32_exponent) << 23u) | ((mantissa & 0x03ffu) << 13u);
+    }
+    if (exponent == 0x1fu) {
+      return sign | 0x7f800000u | (mantissa << 13u);
+    }
+    return sign | ((exponent + 112u) << 23u) | (mantissa << 13u);
+  };
+  // One lane of a band pixel, as FP32 bits. The band's physical layout is checked by the caller.
+  const auto band_lane = [half_bits](const payload_t &band, std::size_t pixel, std::size_t lane) {
+    const auto offset = (pixel * 4u + lane) * sizeof(std::uint16_t);
+    if (band.format != DXGI_FORMAT_R16G16B16A16_FLOAT || offset + sizeof(std::uint16_t) > band.bytes.size()) {
+      ADD_FAILURE() << "Band lane is outside the physical FP16 payload";
       return std::uint32_t {0u};
     }
-    const auto offset = index * sizeof(std::uint16_t);
-    const auto half = static_cast<std::uint16_t>(payload.bytes[offset]) |
-      (static_cast<std::uint16_t>(payload.bytes[offset + 1u]) << 8u);
-    return models::contour_history_readback::binary16_to_binary32_bits(
-      static_cast<std::uint16_t>(half));
-  };
-  const auto feature_count = [&](const tuple_t &tuple, std::size_t pixel) {
-    const auto code = std::bit_cast<float>(history_word(tuple[17u], pixel * 4u + 3u));
-    constexpr auto maximum_code = v2::subtitle_contour_history_feature_valid_bit |
-      (v2::subtitle_contour_history_confirmation_observations <<
-        v2::subtitle_contour_history_feature_count_shift) |
-      v2::subtitle_contour_history_feature_mask_bit;
-    if (!std::isfinite(code) || code < 0.0f || code > static_cast<float>(maximum_code)) return 0u;
-    const auto integer = static_cast<std::uint32_t>(code);
-    const auto count = integer >> v2::subtitle_contour_history_feature_count_shift;
-    const auto expected_code = v2::subtitle_contour_history_feature_valid_bit |
-      (count << v2::subtitle_contour_history_feature_count_shift) |
-      (count == v2::subtitle_contour_history_confirmation_observations ?
-         v2::subtitle_contour_history_feature_mask_bit : 0u);
-    return code == static_cast<float>(expected_code) ? count : 0u;
-  };
-  // This wrapper test verifies snapshots across reuse/context transitions. Native shader
-  // tests independently verify the interpolation threshold, support and Gaussian equations.
-  const auto current_pixel_support = [&](const tuple_t &tuple, std::size_t pixel) {
-    const auto width = tuple[17u].width, height = tuple[17u].height;
-    const auto count = word(tuple[11u], 4u);
-    if (width == 0u || height == 0u || pixel >= std::size_t(width) * height ||
-        word(tuple[16u], 2u) != 1u || word(tuple[11u], 2u) != 1u ||
-        count == 0u || count > v2::subtitle_ocr_final_box_capacity ||
-        tuple[18u].bytes.size() != std::size_t(width) * height * 8u ||
-        tuple[19u].bytes.size() != std::size_t(v2::subtitle_ocr_output_width) * v2::subtitle_ocr_output_height * sizeof(float)) {
-      return std::uint32_t {0u};
-    }
-    const auto source_height = word(tuple[16u], 9u), crop_top = word(tuple[16u], 10u);
-    const auto content_left = word(tuple[16u], 16u), content_top = word(tuple[16u], 17u);
-    const auto content_right = word(tuple[16u], 18u), content_bottom = word(tuple[16u], 19u);
-    if (source_height == 0u || content_left >= content_right || content_top >= content_bottom) return std::uint32_t {0u};
-    const auto source_x = pixel % width, source_y = pixel / width;
-    const auto sx = 2ull * content_left * width + (2ull * source_x + 1u) * (content_right - content_left);
-    const auto sy = 2ull * content_top * source_height +
-      (2ull * (source_y + crop_top) + 1u) * (content_bottom - content_top);
-    bool in_search = false;
-    for (std::uint32_t slot = 0u; slot < count; ++slot) {
-      const auto cover = v2::subtitle_ocr_final_box_offset + slot * v2::subtitle_ocr_box_word_count;
-      const auto core = v2::subtitle_ocr_raw_box_offset + slot * v2::subtitle_ocr_box_word_count;
-      auto top = word(tuple[11u], cover + 1u), bottom = word(tuple[11u], cover + 3u);
-      if ((word(tuple[11u], core + 5u) & v2::subtitle_ocr_box_flag_ribbon) == 0u) {
-        const auto core_top = word(tuple[11u], core + 1u), core_bottom = word(tuple[11u], core + 3u);
-        if (core_top >= core_bottom) return std::uint32_t {0u};
-        const auto pad = ((core_bottom - core_top) * v2::subtitle_contour_ordinary_search_pad_height_numerator +
-          v2::subtitle_contour_ordinary_search_pad_height_denominator - 1u) /
-          v2::subtitle_contour_ordinary_search_pad_height_denominator;
-        top = std::max(top, core_top > pad ? core_top - pad : 0u);
-        bottom = std::min(bottom, core_bottom + pad);
-      }
-      in_search |= sx >= 2ull * word(tuple[11u], cover) * width &&
-        sx < 2ull * word(tuple[11u], cover + 2u) * width &&
-        sy >= 2ull * top * source_height && sy < 2ull * bottom * source_height;
-    }
-    if (!in_search) return std::uint32_t {0u};
-    const auto x = static_cast<float>(pixel % width), y = static_cast<float>(pixel / width);
-    const float ratio_x = float(v2::subtitle_ocr_output_width) / width;
-    const float ratio_y = float(v2::subtitle_ocr_output_height) / height;
-    const float centered_x = x + .5f, centered_y = y + .5f;
-    const volatile float scaled_x = centered_x * ratio_x, scaled_y = centered_y * ratio_y;
-    const float detector_x = scaled_x - .5f, detector_y = scaled_y - .5f;
-    const auto left = static_cast<int>(std::floor(detector_x)), top = static_cast<int>(std::floor(detector_y));
-    const auto sample = [&](int dx, int dy) {
-      const auto px = static_cast<std::size_t>(std::clamp(left + dx, 0, int(v2::subtitle_ocr_output_width) - 1));
-      const auto py = static_cast<std::size_t>(std::clamp(top + dy, 0, int(v2::subtitle_ocr_output_height) - 1));
-      return std::bit_cast<float>(word(tuple[19u], py * v2::subtitle_ocr_output_width + px));
-    };
-    const auto tl = sample(0, 0), tr = sample(1, 0), bl = sample(0, 1), br = sample(1, 1);
-    for (const auto contributor : {tl, tr, bl, br}) {
-      if (!std::isfinite(contributor) || contributor < 0.0f || contributor > 1.0f) return std::uint32_t {0u};
-    }
-    const auto bx = detector_x - std::floor(detector_x), by = detector_y - std::floor(detector_y);
-    const float upper_delta = tr - tl, lower_delta = br - bl;
-    const volatile float upper_product = upper_delta * bx, lower_product = lower_delta * bx;
-    const float upper = tl + upper_product, lower = bl + lower_product;
-    const float vertical_delta = lower - upper;
-    const volatile float vertical_product = vertical_delta * by;
-    const float probability = upper + vertical_product;
-    const auto source_color = [&](int px, int py, std::array<float, 4u> &color) {
-      if (px < 0 || py < 0 || px >= int(width) || py >= int(height)) {
-        return false;
-      }
-      std::array<std::uint16_t, 4u> half {};
-      std::memcpy(half.data(), tuple[18u].bytes.data() + (std::size_t(py) * width + px) * 8u, 8u);
-      for (std::size_t lane = 0u; lane < 4u; ++lane) {
-        const auto exponent = (half[lane] >> 10u) & 31u;
-        if (exponent == 31u) {
-          return false;
-        }
-        const auto mantissa = half[lane] & 1023u;
-        const float value = exponent ? std::ldexp(float(1024u + mantissa), int(exponent) - 25) :
-          std::ldexp(float(mantissa), -24);
-        color[lane] = (half[lane] & 0x8000u) ? -value : value;
-        if (color[lane] < 0.f || color[lane] > 1.f) {
-          return false;
-        }
-      }
-      return color[3u] == 1.f;
-    };
-    std::array<float, 4u> current {};
-    if (!source_color(int(x), int(y), current)) return std::uint32_t {0u};
-    bool edge = false;
-    constexpr auto radius = int(v2::subtitle_contour_spatial_edge_radius_source_pixels);
-    for (const auto delta : std::array<std::array<int, 2u>, 4u> {{{-radius, 0}, {radius, 0}, {0, -radius}, {0, radius}}}) {
-      std::array<float, 4u> neighbor {};
-      if (source_color(int(x) + delta[0u], int(y) + delta[1u], neighbor)) {
-        edge |= std::max({std::abs(current[0u] - neighbor[0u]), std::abs(current[1u] - neighbor[1u]),
-                  std::abs(current[2u] - neighbor[2u])}) > v2::subtitle_contour_spatial_edge_rgb_distance;
-      }
-    }
-    return std::uint32_t(feature_count(tuple, pixel) != 0u &&
-      (probability > v2::subtitle_ocr_active_probability_threshold || edge));
+    const auto half = static_cast<std::uint16_t>(band.bytes[offset]) |
+      (static_cast<std::uint16_t>(band.bytes[offset + 1u]) << 8u);
+    return half_bits(static_cast<std::uint16_t>(half));
   };
   const auto assets = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
   models::video_depth_estimator estimator {
@@ -3347,6 +3218,56 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
   models::depth_step_result_t baseline;
   std::optional<receipt::receipt_t> owner;
   tuple_t expected;
+  // What every published text tuple must satisfy, whatever the picture: the identity and the
+  // plane's state name the observation, the identity says whether the mask network ran for
+  // it, the matte is the band's size and holds only 0 and 1, the plane's count of protected
+  // pixels is the matte's, and the condition agrees with the plane's state.
+  const auto expect_consistent_text_tuple = [&](
+                                              const tuple_t &tuple,
+                                              std::uint64_t frame,
+                                              std::uint64_t clock,
+                                              bool mask_network_ran
+                                            ) {
+    ASSERT_EQ(tuple[identity_view].bytes.size(), v2::text_identity_word_count * sizeof(std::uint32_t));
+    EXPECT_EQ(word(tuple[identity_view], 2u), mask_network_ran ? 1u : 0u);
+    // Word 23 repeats word 2: with either at 0 the draw does not read the matte as this
+    // observation's.
+    EXPECT_EQ(word(tuple[identity_view], v2::text_identity_matte_valid_word), mask_network_ran ? 1u : 0u);
+    EXPECT_EQ(word(tuple[identity_view], 4u), static_cast<std::uint32_t>(frame));
+    EXPECT_EQ(word(tuple[identity_view], 5u), static_cast<std::uint32_t>(frame >> 32u));
+    EXPECT_EQ(word(tuple[identity_view], 20u), static_cast<std::uint32_t>(clock));
+    EXPECT_EQ(word(tuple[identity_view], 21u), static_cast<std::uint32_t>(clock >> 32u));
+    ASSERT_EQ(tuple[band_view].format, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    ASSERT_EQ(tuple[band_view].stride, 4u * sizeof(std::uint16_t));
+    ASSERT_EQ(tuple[band_view].bytes.size(), std::size_t(tuple[band_view].width) * tuple[band_view].height * tuple[band_view].stride);
+    ASSERT_EQ(tuple[matte_view].format, DXGI_FORMAT_R32_UINT);
+    EXPECT_EQ(tuple[matte_view].width, tuple[band_view].width);
+    EXPECT_EQ(tuple[matte_view].height, tuple[band_view].height);
+    ASSERT_EQ(tuple[condition_view].dimension, D3D11_RESOURCE_DIMENSION_BUFFER);
+    ASSERT_EQ(tuple[condition_view].bytes.size(), v2::subtitle_condition_param_word_count * sizeof(std::uint32_t));
+    EXPECT_EQ(tuple[condition_view].stride, sizeof(std::uint32_t));
+    models::host_sbs_subtitle_plane::words_t plane {};
+    models::host_sbs_subtitle_plane::condition_words_t condition {};
+    ASSERT_EQ(tuple[plane_view].bytes.size(), sizeof(plane));
+    std::memcpy(plane.data(), tuple[plane_view].bytes.data(), sizeof(plane));
+    std::memcpy(condition.data(), tuple[condition_view].bytes.data(), sizeof(condition));
+    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_frame_offset), frame);
+    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset), clock);
+    EXPECT_LE(plane[v2::subtitle_plane_current_slot_mask_word], 1u);
+    EXPECT_EQ(plane[v2::subtitle_plane_identity_reserved_word], 0u);
+    EXPECT_EQ(plane[v2::subtitle_plane_warmup_word], 0u);
+    EXPECT_TRUE(models::host_sbs_subtitle_plane::state_words_are_canonical(plane, v2::display_budget()));
+    EXPECT_TRUE(models::host_sbs_subtitle_plane::condition_words_match_plane(condition, plane, true));
+    bool binary_matte = true;
+    for (std::size_t pixel = 0u; pixel < tuple[matte_view].bytes.size() / sizeof(std::uint32_t); ++pixel) {
+      binary_matte &= word(tuple[matte_view], pixel) <= 1u;
+    }
+    EXPECT_TRUE(binary_matte);
+    if (plane[v2::subtitle_plane_flags_word] == v2::subtitle_plane_current_valid_flag) {
+      // The counts are source pixels: the protected ones are exactly the matte's.
+      EXPECT_EQ(plane[v2::subtitle_plane_adaptive_offset + 13u], protected_pixels(tuple[matte_view]));
+    }
+  };
   const auto observe = [&](ID3D11ShaderResourceView *input) {
     ASSERT_TRUE(wait_until_reusable());
     const auto request = owner ? models::make_gpu_adaptive_request(
@@ -3366,10 +3287,11 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
       subtitle_context_generation);
     ASSERT_TRUE(submitted.submission.inference_enqueued);
     ASSERT_FALSE(submitted.submission.gpu_undecided_transaction_enqueued);
-    ASSERT_TRUE(submitted.submission.subtitle_ocr_inference_enqueued);
+    ASSERT_TRUE(submitted.submission.text_mask_inference_enqueued);
     baseline = estimator.finish_pending_depth_for_evaluation();
     ASSERT_TRUE(models::subtitle_evidence_is_exact_frame(baseline.observation));
     EXPECT_EQ(baseline.observation.completed_frame_id, frame_id);
+    EXPECT_EQ(baseline.observation.final_parallax(), baseline.observation.shadow_base_final_parallax.Get());
     if (owner) {
       EXPECT_FALSE(estimator.publication_is_current(old_publication));
     }
@@ -3382,78 +3304,20 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
     EXPECT_EQ(owner->depth_owner_timestamp_us, clock_us);
     EXPECT_EQ(owner->subtitle_frame_id, frame_id);
     ASSERT_TRUE(read_tuple(baseline.observation, expected));
-    ASSERT_EQ(expected[17u].format, DXGI_FORMAT_R16G16B16A16_FLOAT);
-    ASSERT_EQ(expected[17u].stride, 4u * sizeof(std::uint16_t));
-    ASSERT_EQ(expected[17u].bytes.size(), std::size_t(expected[17u].width) * expected[17u].height * expected[17u].stride);
-    EXPECT_EQ(word(expected[16u], 20u), static_cast<std::uint32_t>(clock_us));
-    EXPECT_EQ(word(expected[16u], 21u), static_cast<std::uint32_t>(clock_us >> 32u));
-    ASSERT_EQ(expected[24u].format, DXGI_FORMAT_R32_UINT);
-    EXPECT_EQ(expected[24u].width, expected[18u].width);
-    EXPECT_EQ(expected[24u].height, expected[18u].height);
-    ASSERT_EQ(expected[25u].dimension, D3D11_RESOURCE_DIMENSION_BUFFER);
-    ASSERT_EQ(expected[25u].bytes.size(), v2::subtitle_condition_param_word_count * sizeof(std::uint32_t));
-    EXPECT_EQ(expected[25u].stride, sizeof(std::uint32_t));
-    models::host_sbs_subtitle_plane::words_t plane {};
-    models::host_sbs_subtitle_plane::condition_words_t condition {};
-    ASSERT_EQ(expected[12u].bytes.size(), sizeof(plane));
-    std::memcpy(plane.data(), expected[12u].bytes.data(), sizeof(plane));
-    std::memcpy(condition.data(), expected[25u].bytes.data(), sizeof(condition));
-    EXPECT_TRUE(models::host_sbs_subtitle_plane::condition_words_match_plane(condition, plane, true));
-    bool binary_matte = true, contains_current_seeds = true;
-    ASSERT_EQ(expected[24u].bytes.size(), expected[13u].bytes.size());
-    for (std::size_t pixel = 0u; pixel < expected[24u].bytes.size() / sizeof(std::uint32_t); ++pixel) {
-      const auto matte = word(expected[24u], pixel);
-      binary_matte &= matte <= 1u;
-      contains_current_seeds &= word(expected[13u], pixel) == 0u || matte == 1u;
-    }
-    EXPECT_TRUE(binary_matte);
-    EXPECT_TRUE(contains_current_seeds);
-    if (condition[v2::subtitle_condition_param_active_word] == 0u) {
-      EXPECT_FALSE(any_words(expected[24u], false));
-      EXPECT_EQ(condition[v2::subtitle_condition_param_target_word], 0u);
-    }
+    ASSERT_NO_FATAL_FAILURE(expect_consistent_text_tuple(expected, frame_id, clock_us, true));
   };
-  std::optional<std::size_t> witness;
-  for (unsigned observation = 0u; observation < 8u; ++observation) {
-    observe(source.Get());
-    ASSERT_FALSE(HasFatalFailure());
-    // Select native count-one history inside a current OCR cover, with room for the authored
-    // patch. Green must differ from all possible old anchors, rather than assuming no jitter.
-    for (UINT y = 2u; !witness && y + 2u < expected[17u].height; ++y) {
-      for (UINT x = 2u; !witness && x + 2u < expected[17u].width; ++x) {
-        bool eligible = true;
-        for (int dy = -2; eligible && dy <= 2; ++dy) {
-          for (int dx = -2; eligible && dx <= 2; ++dx) {
-            const auto p = static_cast<std::size_t>(int(y) + dy) * expected[17u].width + int(x) + dx;
-            const auto red = std::bit_cast<float>(history_word(expected[17u], p * 4u));
-            const auto green = std::bit_cast<float>(history_word(expected[17u], p * 4u + 1u));
-            const auto blue = std::bit_cast<float>(history_word(expected[17u], p * 4u + 2u));
-            eligible = feature_count(expected, p) == 1u &&
-              std::max({std::abs(red), std::abs(1.0f - green), std::abs(blue)}) >
-                v2::subtitle_contour_history_rgb_distance;
-          }
-        }
-        if (eligible) witness = static_cast<std::size_t>(y) * expected[17u].width + x;
-      }
+  // The committed frame carries a subtitle. The mask network must protect it and the plane
+  // must hold it; a few observations are allowed for the depth and its camera to settle.
+  bool acquired = false;
+  for (unsigned observation = 0u; observation < 8u && !acquired; ++observation) {
+    if (observation != 0u) {
+      ++frame_id; clock_us += 100000u;
     }
-    if (witness) break;
-    ++frame_id; clock_us += 100000u;
-  }
-  ASSERT_TRUE(witness) << "The real detector must acquire a current-cover count-one pixel.";
-  const auto subtitle_slot_mask = word(expected[12u], v2::subtitle_plane_current_slot_mask_word);
-  ASSERT_NE(subtitle_slot_mask, 0u);
-  EXPECT_EQ(feature_count(expected, *witness), 1u);
-  EXPECT_EQ(word(expected[13u], *witness), current_pixel_support(expected, *witness));
-  for (std::uint32_t count = 2u; count <= v2::subtitle_contour_history_confirmation_observations; ++count) {
-    ++frame_id; clock_us += 100000u;
     observe(source.Get());
     ASSERT_FALSE(HasFatalFailure());
-    EXPECT_EQ(word(expected[12u], v2::subtitle_plane_current_slot_mask_word), subtitle_slot_mask);
-    EXPECT_EQ(feature_count(expected, *witness), count);
-    EXPECT_EQ(word(expected[13u], *witness), current_pixel_support(expected, *witness));
+    acquired = nonempty(expected);
   }
-  ASSERT_TRUE(nonempty(expected))
-    << "Current text probability must produce nonzero support/pins and conditioned Final.";
+  ASSERT_TRUE(acquired) << "The subtitle of the committed frame must be protected and held at the plane.";
   const auto original_owner_frame = owner->depth_owner_frame_id;
   const auto original_owner_clock = owner->depth_owner_timestamp_us;
   const auto verify_idle_hold = [&]() {
@@ -3493,42 +3357,42 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
   ASSERT_FALSE(HasFatalFailure());
   EXPECT_EQ(owner->depth_owner_frame_id, original_owner_frame);
   EXPECT_EQ(owner->depth_owner_timestamp_us, original_owner_clock);
+
+  // Change the picture under a protected pixel, with room for the authored five-by-five patch.
+  std::optional<std::size_t> witness;
+  const auto band_width = expected[band_view].width, band_height = expected[band_view].height;
+  for (UINT y = 2u; !witness && y + 2u < band_height; ++y) {
+    for (UINT x = 2u; !witness && x + 2u < band_width; ++x) {
+      const auto pixel = static_cast<std::size_t>(y) * band_width + x;
+      if (word(expected[matte_view], pixel) == 1u) witness = pixel;
+    }
+  }
+  ASSERT_TRUE(witness) << "A protected pixel must lie two pixels inside the band.";
   ComPtr<ID3D11ShaderResourceView> changed_source;
   const std::array<UINT, 2u> patch_center {
-    static_cast<UINT>(*witness % expected[17u].width),
-    static_cast<UINT>(*witness / expected[17u].width) + source_height - expected[17u].height,
+    static_cast<UINT>(*witness % band_width),
+    static_cast<UINT>(*witness / band_width) + source_height - band_height,
   };
   ASSERT_TRUE(create_source(source_width, source_height, changed_source, patch_center));
   RecordProperty("authored_changed_patch", std::to_string(patch_center[0u]) + "," +
     std::to_string(patch_center[1u]) + ":5x5 BGRA ff00ff00");
-  const auto old_source = expected[18u].bytes;
+  const auto old_band = expected[band_view].bytes;
   ++frame_id; clock_us += 100000u;
   observe(changed_source.Get());
   ASSERT_FALSE(HasFatalFailure());
   EXPECT_FALSE(baseline.completion.input_domain_reset);
-  EXPECT_EQ(word(expected[12u], v2::subtitle_plane_current_slot_mask_word), subtitle_slot_mask);
-  EXPECT_NE(expected[18u].bytes, old_source);
-  EXPECT_EQ(feature_count(expected, *witness), 1u);
-  EXPECT_EQ(word(expected[13u], *witness), current_pixel_support(expected, *witness));
-  EXPECT_EQ(history_word(expected[17u], *witness * 4u), std::bit_cast<std::uint32_t>(0.0f));
-  EXPECT_EQ(history_word(expected[17u], *witness * 4u + 1u), std::bit_cast<std::uint32_t>(1.0f));
-  EXPECT_EQ(history_word(expected[17u], *witness * 4u + 2u), std::bit_cast<std::uint32_t>(0.0f));
+  // The published band is the changed picture's: the patch's centre is the authored green.
+  EXPECT_NE(expected[band_view].bytes, old_band);
+  EXPECT_EQ(band_lane(expected[band_view], *witness, 0u), std::bit_cast<std::uint32_t>(0.0f));
+  EXPECT_EQ(band_lane(expected[band_view], *witness, 1u), std::bit_cast<std::uint32_t>(1.0f));
+  EXPECT_EQ(band_lane(expected[band_view], *witness, 2u), std::bit_cast<std::uint32_t>(0.0f));
   verify_idle_hold();
   ASSERT_FALSE(HasFatalFailure());
-
-  for (std::uint32_t count = 2u; count <= v2::subtitle_contour_history_confirmation_observations; ++count) {
-    ++frame_id; clock_us += 100000u;
-    observe(changed_source.Get());
-    ASSERT_FALSE(HasFatalFailure());
-    EXPECT_EQ(word(expected[12u], v2::subtitle_plane_current_slot_mask_word), subtitle_slot_mask);
-    EXPECT_EQ(feature_count(expected, *witness), count);
-    EXPECT_EQ(word(expected[13u], *witness), current_pixel_support(expected, *witness));
-  }
-  verify_idle_hold();
-  ASSERT_FALSE(HasFatalFailure());
+  const auto changed_matte = expected[matte_view].bytes;
+  const bool changed_nonempty = nonempty(expected);
 
   // A scope rejection can happen without changing the caller's semantic epoch. Hard disable
-  // must still clear mature subtitle history, skip OCR even for Dump, and publish Base exactly.
+  // must still empty the text state, skip the mask network even for Dump, and publish Base.
   ASSERT_TRUE(wait_until_reusable());
   ++frame_id; clock_us += 100000u;
   const auto scope_domain = baseline.observation.publication.domain_tag;
@@ -3539,7 +3403,7 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
     subtitle_context_generation);
   ASSERT_TRUE(disabled.submission.inference_enqueued);
   EXPECT_FALSE(disabled.submission.gpu_undecided_transaction_enqueued);
-  EXPECT_FALSE(disabled.submission.subtitle_ocr_inference_enqueued);
+  EXPECT_FALSE(disabled.submission.text_mask_inference_enqueued);
   baseline = estimator.finish_pending_depth_for_evaluation();
   ASSERT_TRUE(baseline.observation.completed_frame_valid);
   EXPECT_TRUE(baseline.observation.subtitle_work_suppressed);
@@ -3549,46 +3413,40 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
   owner = wait_for_receipt(baseline.observation);
   ASSERT_TRUE(owner);
   EXPECT_EQ(owner->subtitle, receipt::subtitle_disposition_e::suppressed);
-  ASSERT_TRUE(read_tuple(baseline.observation, expected));
-  EXPECT_EQ(expected[7u].bytes, expected[8u].bytes);
-  for (std::size_t index = 11u; index < expected.size(); ++index) {
-    SCOPED_TRACE(names[index]);
-    EXPECT_TRUE(std::all_of(expected[index].bytes.begin(), expected[index].bytes.end(),
-      [](const std::uint8_t byte) { return byte == 0u; }));
-  }
+  ASSERT_TRUE(baseline.observation.shadow_base_final_parallax);
+  EXPECT_EQ(baseline.observation.final_parallax(), baseline.observation.shadow_base_final_parallax.Get());
+  EXPECT_FALSE(baseline.observation.text_matte);
+  EXPECT_FALSE(baseline.observation.subtitle_draw_publication);
+  payload_t disabled_plane;
+  ASSERT_TRUE(read_view(baseline.observation.subtitle_plane_state.Get(), disabled_plane));
+  EXPECT_TRUE(std::all_of(disabled_plane.bytes.begin(), disabled_plane.bytes.end(),
+    [](const std::uint8_t byte) { return byte == 0u; }));
 
-  // Returning to ordinary work under that same epoch also resets. The unchanged source cannot
-  // borrow mature counts or a prior UIP4 plane, and current evidence can protect reentry immediately.
+  // Returning to ordinary work under that same epoch starts from the emptied state. The mask
+  // has no memory, so the same picture gives the same matte at once, and the text it protects
+  // is held at once as well.
   owner.reset();
   ++frame_id; clock_us += 100000u;
   observe(changed_source.Get());
   ASSERT_FALSE(HasFatalFailure());
   EXPECT_FALSE(baseline.completion.input_domain_reset);
   EXPECT_EQ(baseline.observation.publication.domain_tag, scope_domain);
-  EXPECT_EQ(feature_count(expected, *witness), 1u);
-  EXPECT_EQ(word(expected[13u], *witness), current_pixel_support(expected, *witness));
-  for (std::uint32_t count = 2u; count <= v2::subtitle_contour_history_confirmation_observations; ++count) {
-    ++frame_id; clock_us += 100000u;
-    observe(changed_source.Get());
-    ASSERT_FALSE(HasFatalFailure());
-    EXPECT_EQ(feature_count(expected, *witness), count);
-    EXPECT_EQ(word(expected[13u], *witness), current_pixel_support(expected, *witness));
-  }
+  EXPECT_EQ(expected[matte_view].bytes, changed_matte);
+  EXPECT_EQ(nonempty(expected), changed_nonempty);
 
   // An intervening disabled desktop may have been dropped while inference was busy. A later
-  // changed epoch must reset even when both admitted transactions are ordinary and same-domain.
+  // changed epoch must force a fresh inference even when both admitted transactions are
+  // ordinary and same-domain; observe() requires that it was not offered for reuse.
   ++subtitle_context_generation;
   ++frame_id; clock_us += 100000u;
   observe(changed_source.Get());
   ASSERT_FALSE(HasFatalFailure());
   EXPECT_FALSE(baseline.completion.input_domain_reset);
   EXPECT_EQ(baseline.observation.publication.domain_tag, scope_domain);
-  EXPECT_EQ(feature_count(expected, *witness), 1u);
-  EXPECT_EQ(word(expected[13u], *witness), current_pixel_support(expected, *witness));
+  EXPECT_EQ(expected[matte_view].bytes, changed_matte);
 
   // An old-domain receipt is otherwise valid. A changed source extent must force/reset rather
-  // than carry the mature old contour into a newly sized observation. The new current OCR
-  // evidence can protect immediately while its diagnostic pixel history restarts.
+  // than carry the old band's text state into a newly sized observation.
   ASSERT_TRUE(wait_until_reusable());
   ++frame_id; clock_us += 100000u;
   const auto old_domain = baseline.observation.publication.domain_tag;
@@ -3611,50 +3469,14 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
   EXPECT_EQ(owner->depth_owner_frame_id, frame_id);
   EXPECT_EQ(owner->depth_owner_timestamp_us, clock_us);
   ASSERT_TRUE(read_tuple(baseline.observation, expected));
-  EXPECT_EQ(expected[18u].width, 1920u);
-  EXPECT_EQ(expected[18u].height, models::subtitle_ocr_source_crop_height(1920u, 1080u));
-  EXPECT_EQ(expected[24u].format, DXGI_FORMAT_R32_UINT);
-  EXPECT_EQ(expected[24u].width, expected[18u].width);
-  EXPECT_EQ(expected[24u].height, expected[18u].height);
-  EXPECT_EQ(expected[25u].bytes.size(), v2::subtitle_condition_param_word_count * sizeof(std::uint32_t));
-  EXPECT_EQ(word(expected[16u], 8u), 1920u);
-  EXPECT_EQ(word(expected[16u], 9u), 1080u);
-  EXPECT_EQ(word(expected[16u], 20u), static_cast<std::uint32_t>(clock_us));
-  EXPECT_EQ(word(expected[16u], 21u), static_cast<std::uint32_t>(clock_us >> 32u));
-  EXPECT_EQ(word(expected[12u], v2::subtitle_plane_identity_reserved_word), 0u);
-  EXPECT_EQ(word(expected[16u], 3u), 0u);
-  bool canonical_empty_distance = true;
-  for (std::size_t index = 0u; index < expected[15u].bytes.size() / sizeof(std::uint32_t); ++index) {
-    canonical_empty_distance &= word(expected[15u], index) == v2::subtitle_contour_distance_empty_bits;
-  }
-  EXPECT_EQ(canonical_empty_distance, !any_words(expected[13u], false));
-  bool canonical_reset_history = true;
-  std::uint32_t maximum_reset_count = 0u;
-  for (std::size_t pixel = 0u; pixel < expected[17u].bytes.size() / (4u * sizeof(std::uint16_t)); ++pixel) {
-    const auto code = std::bit_cast<float>(history_word(expected[17u], pixel * 4u + 3u));
-    constexpr auto valid = v2::subtitle_contour_history_feature_valid_bit;
-    constexpr auto first = valid | (1u << v2::subtitle_contour_history_feature_count_shift);
-    canonical_reset_history &= code == 0.0f || code == static_cast<float>(valid) ||
-      code == static_cast<float>(first);
-    maximum_reset_count = std::max(maximum_reset_count, feature_count(expected, pixel));
-  }
-  EXPECT_TRUE(canonical_reset_history);
-  EXPECT_LE(maximum_reset_count, 1u);
-  const auto reset_slot_mask = word(expected[12u], v2::subtitle_plane_current_slot_mask_word);
-  const auto reset_warmup = word(expected[12u], v2::subtitle_plane_warmup_word);
-  if (reset_slot_mask != 0u) {
-    EXPECT_EQ(word(expected[12u], v2::subtitle_plane_flags_word), v2::subtitle_plane_current_valid_flag);
-    EXPECT_EQ(maximum_reset_count, 1u);
-    EXPECT_EQ(reset_warmup, 0u);
-    EXPECT_EQ(any_words(expected[20u], false), any_words(expected[13u], false));
-  } else {
-    EXPECT_EQ(maximum_reset_count, 0u);
-    EXPECT_EQ(reset_warmup, 0u);
-    EXPECT_EQ(expected[7u].bytes, expected[8u].bytes);
-    EXPECT_FALSE(any_words(expected[24u], false));
-    EXPECT_EQ(word(expected[25u], v2::subtitle_condition_param_active_word), 0u);
-    EXPECT_EQ(word(expected[25u], v2::subtitle_condition_param_target_word), 0u);
-  }
+  ASSERT_NO_FATAL_FAILURE(expect_consistent_text_tuple(
+    expected, frame_id, clock_us, resized.submission.text_mask_inference_enqueued
+  ));
+  EXPECT_EQ(expected[band_view].width, 1920u);
+  EXPECT_EQ(expected[band_view].height, models::text_mask_source_crop_height(1920u, 1080u));
+  EXPECT_EQ(word(expected[identity_view], 8u), 1920u);
+  EXPECT_EQ(word(expected[identity_view], 9u), 1080u);
+  EXPECT_EQ(word(expected[identity_view], 3u), 0u);
 
   bool admitted = false;
   for (unsigned observation = 0u; observation < 8u; ++observation) {
@@ -3668,33 +3490,6 @@ TEST(TensorRtContourPublicationGpuTest, FreshEligibleObservationsConfirmPixelsHo
   EXPECT_NE(owner->depth_owner_timestamp_us, original_owner_clock);
   verify_idle_hold();
   ASSERT_FALSE(HasFatalFailure());
-
-  // The actual OCR child and native matte still publish for live presentation after the
-  // diagnostic conditioner is disabled. The preceding conditioned view must stay out of it.
-  estimator.set_subtitle_conditioning_diagnostics_always(false);
-  ASSERT_TRUE(wait_until_reusable());
-  ++frame_id;
-  clock_us += 100000u;
-  const auto live = estimator.estimate_depth(larger_source.Get(), models::input_color_space::srgb,
-    frame_id, false, {}, models::depth_optional_work_mode_e::ordinary,
-    {.observation_timestamp_us = clock_us}, subtitle_context_generation);
-  ASSERT_TRUE(live.submission.inference_enqueued);
-  ASSERT_TRUE(live.submission.subtitle_ocr_inference_enqueued);
-  const auto live_completed = estimator.finish_pending_depth_for_evaluation();
-  const auto &live_observation = live_completed.observation;
-  ASSERT_TRUE(models::parallax_v2_result_is_authenticated(live_observation));
-  EXPECT_EQ(live_observation.completed_frame_id, frame_id);
-  EXPECT_FALSE(live_observation.subtitle_conditioning_diagnostics_current);
-  EXPECT_FALSE(live_observation.shadow_conditioned_final_parallax);
-  EXPECT_EQ(live_observation.final_parallax(), live_observation.shadow_base_final_parallax.Get());
-  ASSERT_TRUE(models::subtitle_evidence_is_exact_frame(live_observation));
-  payload_t live_matte;
-  ASSERT_TRUE(read_view(live_observation.subtitle_glyph_matte.Get(), live_matte));
-  EXPECT_TRUE(any_words(live_matte, false));
-  const auto live_receipt = wait_for_receipt(live_observation);
-  ASSERT_TRUE(live_receipt);
-  EXPECT_TRUE(live_receipt->subtitle_is_current());
-  EXPECT_EQ(live_receipt->subtitle_frame_id, frame_id);
 }
 
 TEST(TensorRtConditionalWrapperGpuTest, AllAuthenticatedShapesBuildAndExecute) {
@@ -4239,7 +4034,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   const auto create_field_views = [&create_r32_float_view](
     const UINT width,
     const UINT height,
-    std::array<ComPtr<ID3D11ShaderResourceView>, 5u> &views
+    std::array<ComPtr<ID3D11ShaderResourceView>, 4u> &views
   ) {
     for (auto &field_view : views) {
       if (!create_r32_float_view(width, height, field_view)) {
@@ -4249,7 +4044,8 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     return true;
   };
 
-  std::array<ComPtr<ID3D11ShaderResourceView>, 5u> coarse_field_views;
+  // The candidate, the vertical majorant, the vertical share and Base, each its own texture.
+  std::array<ComPtr<ID3D11ShaderResourceView>, 4u> coarse_field_views;
   ASSERT_TRUE(create_field_views(770u, 434u, coarse_field_views));
 
   const auto &calibration = v2::model_calibrations.front();
@@ -4258,12 +4054,9 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   result.shadow_vertical_majorant = coarse_field_views[1];
   result.shadow_vertical_conditioned = coarse_field_views[2];
   result.shadow_base_final_parallax = coarse_field_views[3];
-  result.shadow_conditioned_final_parallax = coarse_field_views[4];
-  result.subtitle_conditioning_diagnostics_current = true;
   result.shadow_state = view;
   result.shadow_frame_stats = view;
-  result.ocr_box_record = view;
-  result.subtitle_locator_state = view;
+  result.subtitle_plane_state = view;
   result.raw_model_provenance =
     std::make_shared<const models::raw_model_provenance_t>(
       models::raw_model_provenance_t {
@@ -4334,14 +4127,13 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   fused_result.refined_width = 1540;
   fused_result.refined_height = 868;
 
-  std::array<ComPtr<ID3D11ShaderResourceView>, 5u> refined_field_views;
+  std::array<ComPtr<ID3D11ShaderResourceView>, 4u> refined_field_views;
   ASSERT_TRUE(create_field_views(1540u, 868u, refined_field_views));
   auto refined_result = fused_result;
   refined_result.shadow_candidate_parallax = refined_field_views[0];
   refined_result.shadow_vertical_majorant = refined_field_views[1];
   refined_result.shadow_vertical_conditioned = refined_field_views[2];
   refined_result.shadow_base_final_parallax = refined_field_views[3];
-  refined_result.shadow_conditioned_final_parallax = refined_field_views[4];
   refined_result.raw_width = 1540;
   refined_result.raw_height = 868;
   refined_result.field_width = 1540;
@@ -4447,14 +4239,13 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   coarse_content_on_high_grid.field_content = coarse_video_plan->tensor_content;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(coarse_content_on_high_grid));
 
-  std::array<ComPtr<ID3D11ShaderResourceView>, 5u> portrait_field_views;
+  std::array<ComPtr<ID3D11ShaderResourceView>, 4u> portrait_field_views;
   ASSERT_TRUE(create_field_views(868u, 1540u, portrait_field_views));
   auto fused_portrait_fallback = fused_result;
   fused_portrait_fallback.shadow_candidate_parallax = portrait_field_views[0];
   fused_portrait_fallback.shadow_vertical_majorant = portrait_field_views[1];
   fused_portrait_fallback.shadow_vertical_conditioned = portrait_field_views[2];
   fused_portrait_fallback.shadow_base_final_parallax = portrait_field_views[3];
-  fused_portrait_fallback.shadow_conditioned_final_parallax = portrait_field_views[4];
   fused_portrait_fallback.raw_width = 868;
   fused_portrait_fallback.raw_height = 1540;
   fused_portrait_fallback.field_width = 868;
@@ -4529,8 +4320,6 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
 
   auto subtitle_suppressed = refined_result;
   subtitle_suppressed.subtitle_work_suppressed = true;
-  subtitle_suppressed.subtitle_conditioning_diagnostics_current = false;
-  subtitle_suppressed.shadow_conditioned_final_parallax.Reset();
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(subtitle_suppressed));
   EXPECT_FALSE(models::subtitle_evidence_is_exact_frame(subtitle_suppressed));
 
@@ -4540,20 +4329,12 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   EXPECT_FALSE(models::subtitle_evidence_is_exact_frame(gpu_undecided))
     << "the CPU cannot distinguish an exact infer tuple from a held reuse tuple";
 
-  auto missing_final = refined_result;
-  missing_final.shadow_conditioned_final_parallax.Reset();
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_final));
-
-  auto live_base_only = missing_final;
-  live_base_only.subtitle_conditioning_diagnostics_current = false;
-  EXPECT_TRUE(models::parallax_v2_result_is_authenticated(live_base_only));
-  EXPECT_EQ(live_base_only.final_parallax(), live_base_only.shadow_base_final_parallax.Get());
-  live_base_only.shadow_base_final_parallax.Reset();
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(live_base_only));
-
-  auto final_aliases_base = refined_result;
-  final_aliases_base.shadow_conditioned_final_parallax = refined_result.shadow_base_final_parallax;
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(final_aliases_base));
+  // The scene's field is Base, and a result without it is rejected.
+  auto missing_base = refined_result;
+  EXPECT_EQ(missing_base.final_parallax(), missing_base.shadow_base_final_parallax.Get());
+  missing_base.shadow_base_final_parallax.Reset();
+  EXPECT_FALSE(missing_base.final_parallax());
+  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_base));
 
   auto wrong_field_extent = refined_result;
   wrong_field_extent.shadow_candidate_parallax = view;
@@ -4605,7 +4386,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(refined_field_uses_coarse_texture));
 
   auto refined_field_aliases_stage = refined_result;
-  refined_field_aliases_stage.shadow_conditioned_final_parallax =
+  refined_field_aliases_stage.shadow_base_final_parallax =
     refined_field_aliases_stage.shadow_vertical_conditioned;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(refined_field_aliases_stage));
 
@@ -4644,12 +4425,8 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   missing_vertical_conditioned.shadow_vertical_conditioned.Reset();
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_vertical_conditioned));
 
-  auto missing_ocr_record = refined_result;
-  missing_ocr_record.ocr_box_record.Reset();
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_ocr_record));
-
   auto missing_subtitle_state = refined_result;
-  missing_subtitle_state.subtitle_locator_state.Reset();
+  missing_subtitle_state.subtitle_plane_state.Reset();
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_subtitle_state));
 
   struct supported_shape_t {
@@ -4686,7 +4463,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     supported_shape_t {1080u, 2424u, 868, 1960},
   };
   for (const auto &[source_width, source_height, width, height] : supported_shapes) {
-    std::array<ComPtr<ID3D11ShaderResourceView>, 5u> supported_field_views;
+    std::array<ComPtr<ID3D11ShaderResourceView>, 4u> supported_field_views;
     ASSERT_TRUE(create_field_views(
       static_cast<UINT>(width),
       static_cast<UINT>(height),
@@ -4697,7 +4474,6 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     supported_shape.shadow_vertical_majorant = supported_field_views[1];
     supported_shape.shadow_vertical_conditioned = supported_field_views[2];
     supported_shape.shadow_base_final_parallax = supported_field_views[3];
-    supported_shape.shadow_conditioned_final_parallax = supported_field_views[4];
     supported_shape.raw_width = width;
     supported_shape.raw_height = height;
     supported_shape.field_width = width;
@@ -7369,7 +7145,7 @@ TEST(DirectxShaderSourceTest, PackedPresentationCannotSeedSemanticLineage) {
   for (const auto *forbidden_authority : {
          "latest_v2_lineage.",
          "latest_v2_lineage =",
-         "reusable_ocr_input",
+         "reusable_text_mask_input",
          "gpu_observation_barrier",
          "unchanged_roi_proof",
          "depth_reuse_authorization",
@@ -8494,68 +8270,58 @@ TEST(AsyncTeardownLifecycleSourceTests, DrainsTrackedOwnersBeforeProcessGlobals)
   EXPECT_EQ(quit_scope.find(".detach()"), std::string::npos);
 }
 
-TEST(DirectxShaderSourceTest, OcrResolveConstantsAppendReferenceAndSourceObservationToExactPrefix) {
+TEST(DirectxShaderSourceTest, TextMaskResolveConstantsNameOnlyTheFieldTheFinalizerCompares) {
   const auto estimator =
     read_source_file(SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp");
   ASSERT_FALSE(estimator.empty());
   EXPECT_NE(
-    estimator.find("using ocr_resolve_constants_t = std::array<std::uint32_t, 24u>"),
+    estimator.find("using text_mask_resolve_constants_t = std::array<std::uint32_t, 8u>"),
     std::string::npos
   );
   EXPECT_NE(
-    estimator.find("static_assert(sizeof(ocr_resolve_constants_t) == 96u)"),
+    estimator.find("static_assert(sizeof(text_mask_resolve_constants_t) == 32u)"),
     std::string::npos
   );
   EXPECT_NE(
-    estimator.find("ensure_subtitle_constant_buffer(sizeof(ocr_resolve_constants_t), ocr_resolve_cbuffer)"),
+    estimator.find("ensure_subtitle_constant_buffer(sizeof(text_mask_resolve_constants_t), text_mask_resolve_cbuffer)"),
     std::string::npos
   );
 
-  const auto function = estimator.find("bool update_pending_ocr_constants(const bool input_domain_reset)");
+  const auto function = estimator.find("bool update_pending_text_mask_constants()");
   const auto initializer = estimator.find(
-    "const ocr_resolve_constants_t constants {", function
+    "const text_mask_resolve_constants_t constants {", function
   );
   const auto initializer_end = estimator.find("};", initializer);
   ASSERT_NE(function, std::string::npos);
   ASSERT_NE(initializer, std::string::npos);
   ASSERT_NE(initializer_end, std::string::npos);
   const auto layout = estimator.substr(initializer, initializer_end - initializer);
+  // The field's extent, two zero words, and the picture's cells in it: what the finalizer
+  // compares with the depth history's own field. No frame, clock or row interval is in it.
   std::size_t cursor = 0u;
   for (const auto *word : {
-         "static_cast<std::uint32_t>(pending_root->frame_id)",
-         "static_cast<std::uint32_t>(pending_root->frame_id >> 32u)",
-         "static_cast<std::uint32_t>(pending_root->input_region.analysis_generation)",
-         "static_cast<std::uint32_t>(pending_root->input_region.analysis_generation >> 32u)",
-         "source_width", "source_height",
          "static_cast<std::uint32_t>(target_w)",
          "static_cast<std::uint32_t>(target_h)",
-         "source_height - crop_height", "crop_height",
-         "roi.roi_top", "roi.roi_bottom",
+         "0u,", "0u,",
          "tensor_content->left", "tensor_content->top",
          "tensor_content->right", "tensor_content->bottom",
-         "std::bit_cast<std::uint32_t>(line_reference->center_twice_source)",
-         "line_reference->width",
-         "std::bit_cast<std::uint32_t>(line_reference->search_top_source)",
-         "static_cast<std::uint32_t>(pending_root->subtitle_line_policy)",
-         "static_cast<std::uint32_t>(pending_root->observation_timestamp_us)",
-         "static_cast<std::uint32_t>(pending_root->observation_timestamp_us >> 32u)",
-         "input_domain_reset ? 1u : 0u",
-         "0u",
        }) {
     cursor = layout.find(word, cursor);
     ASSERT_NE(cursor, std::string::npos) << word;
     cursor += std::char_traits<char>::length(word);
   }
-  // Classifier learning uses the matched source clock and the admitted domain reset. A CPU
-  // wall-clock sample or a default reset would let an older layout learn from the wrong owner.
+  for (const auto *absent : {"frame_id", "analysis_generation", "observation_timestamp_us", "input_domain_reset", "roi", "crop_height"}) {
+    EXPECT_EQ(layout.find(absent), std::string::npos) << absent;
+  }
+  // A subtitle publication is finalized only with these constants written.
   EXPECT_NE(
-    estimator.find("!update_pending_ocr_constants(input_domain_reset)"),
+    estimator.find("!update_pending_text_mask_constants()"),
     std::string::npos
   );
   const auto normalize = estimator.find("bool normalize_depth_output(");
   ASSERT_NE(normalize, std::string::npos);
   EXPECT_NE(
-    estimator.find("!dispatch_near_identical_finalizer(input_domain_reset)", normalize),
+    estimator.find("!dispatch_near_identical_finalizer()", normalize),
     std::string::npos
   );
 }

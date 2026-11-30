@@ -34,9 +34,9 @@ namespace models::host_sbs_gpu_completion_receipt {
   inline constexpr std::size_t transaction_word_count = 64u;
   inline constexpr std::size_t history_owner_begin = 64u;
   inline constexpr std::size_t history_owner_word_count = 10u;
-  inline constexpr std::size_t subtitle_locator_begin = 74u;
-  inline constexpr std::size_t subtitle_locator_word_count = v2::subtitle_plane_state_word_count;
-  inline constexpr std::size_t subtitle_condition_begin = subtitle_locator_begin + subtitle_locator_word_count;
+  inline constexpr std::size_t subtitle_plane_begin = 74u;
+  inline constexpr std::size_t subtitle_plane_word_count = v2::subtitle_plane_state_word_count;
+  inline constexpr std::size_t subtitle_condition_begin = subtitle_plane_begin + subtitle_plane_word_count;
   inline constexpr std::size_t subtitle_condition_word_count = v2::subtitle_condition_param_word_count;
   inline constexpr std::size_t parallax_state_begin = subtitle_condition_begin + subtitle_condition_word_count;
   inline constexpr std::size_t parallax_state_word_count = v2::state_float_count;
@@ -95,7 +95,7 @@ namespace models::host_sbs_gpu_completion_receipt {
       return geometry_valid && depth_owner_valid;
     }
     [[nodiscard]] bool subtitle_is_current() const noexcept {
-      return (subtitle == subtitle_disposition_e::optional_ocr || subtitle == subtitle_disposition_e::abstention) &&
+      return (subtitle == subtitle_disposition_e::optional_text_mask || subtitle == subtitle_disposition_e::abstention) &&
              subtitle_frame_id == expected.frame_id && subtitle_domain_tag == expected.domain_tag;
     }
   };
@@ -219,11 +219,12 @@ namespace models::host_sbs_gpu_completion_receipt {
         return std::nullopt;
       }
     }
-    const bool current_subtitle = subtitle == subtitle_disposition_e::optional_ocr || subtitle == subtitle_disposition_e::abstention;
-    const bool optional = subtitle == subtitle_disposition_e::optional_ocr;
-    if (!dispatch_matches(44u, current_subtitle ? grid_x : 0u, current_subtitle ? grid_y : 1u) ||
-        !dispatch_matches(48u, optional ? (v2::subtitle_ocr_output_width / 8u + 31u) / 32u : 0u,
-          optional ? (v2::subtitle_ocr_output_height + 3u) / 4u : 1u) ||
+    const bool current_subtitle = subtitle == subtitle_disposition_e::optional_text_mask || subtitle == subtitle_disposition_e::abstention;
+    const bool optional = subtitle == subtitle_disposition_e::optional_text_mask;
+    // Words 44..51 (bytes 176..207) are reserved: the finalizer publishes them as zero.
+    const bool reserved_zero = std::all_of(transaction.begin() + 44u, transaction.begin() + 52u,
+      [](const std::uint32_t word) { return word == 0u; });
+    if (!reserved_zero ||
         !dispatch_matches(52u, optional ? 1u : 0u) ||
         !dispatch_matches(56u, subtitle == subtitle_disposition_e::abstention ? 1u : 0u) ||
         !dispatch_matches(60u, current_subtitle ? 1u : 0u)) {
@@ -279,7 +280,7 @@ namespace models::host_sbs_gpu_completion_receipt {
     }
     if (subtitle != subtitle_disposition_e::suppressed) {
       host_sbs_subtitle_plane::words_t plane {};
-      std::copy_n(words.begin() + subtitle_locator_begin, plane.size(), plane.begin());
+      std::copy_n(words.begin() + subtitle_plane_begin, plane.size(), plane.begin());
       const auto frame = host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_frame_offset);
       const auto generation = host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_analysis_generation_offset);
       const auto timestamp = host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset);
@@ -345,6 +346,6 @@ namespace models::host_sbs_gpu_completion_receipt {
 
   static_assert(snapshot_byte_count == 672u);
   static_assert(transaction_word_count == trace::transaction_word_count);
-  static_assert(subtitle_locator_word_count == v2::subtitle_plane_state_word_count);
+  static_assert(subtitle_plane_word_count == v2::subtitle_plane_state_word_count);
   static_assert(parallax_state_word_count == v2::state_words_t {}.size());
 }  // namespace models::host_sbs_gpu_completion_receipt

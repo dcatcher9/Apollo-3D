@@ -105,7 +105,7 @@ namespace cuda_conditional_graph {
     xor.b32 %r30, %r23, %r28;
 
     // Stage the resolved record with an invalid tag. A valid request plus any malformed proposal
-    // still selects infer, but only a valid preprocess-ready proposal may arm OCR. The parent
+    // still selects infer, but only a valid preprocess-ready proposal may arm text mask. The parent
     // commit node publishes CBRG only after BOTH conditional siblings have completed.
     st.global.u32 [%rd3+24], 0;
     membar.gl;

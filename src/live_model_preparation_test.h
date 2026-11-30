@@ -14,7 +14,7 @@ namespace models::testing {
     worker_enter,
     depth_building,
     depth_finished,
-    ocr_finished,
+    text_mask_finished,
     worker_exit,
   };
 
@@ -23,7 +23,7 @@ namespace models::testing {
     std::function<void(preparation_stage_e)> observe;
     /** Empty together selects the real native calls; CPU substitutes must supply both. */
     std::function<bool(const std::filesystem::path &, const config::depth_model_info &, const std::string &)> prepare_depth;
-    std::function<bool(const std::filesystem::path &, const std::string &)> prepare_ocr;
+    std::function<bool(const std::filesystem::path &, const std::string &)> prepare_text_mask;
     /** Optional finite CPU-prewarm override; absent with paired CPU operations skips compilation. */
     std::function<bool(const std::filesystem::path &)> prewarm_shaders;
     /** Runs at the real launch edge, after once-slot and building publication. It may throw. */

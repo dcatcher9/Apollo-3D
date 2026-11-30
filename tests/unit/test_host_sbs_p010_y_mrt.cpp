@@ -301,15 +301,15 @@ namespace {
           std::bit_cast<std::uint32_t>(2.0f / static_cast<float>(source_width)),
         };
         std::array<std::uint32_t, 32u> identity {};
-        identity[0] = v2::subtitle_contour_schema; identity[1] = v2::subtitle_contour_history_tag;
+        identity[0] = v2::text_identity_schema; identity[1] = v2::text_identity_tag;
         identity[2] = 1u; identity[3] = 0u;
         identity[4] = 1u; identity[6] = 7u;
         identity[8] = source_width; identity[9] = source_height; identity[11] = source_height;
-        identity[12] = depth_width; identity[13] = depth_height; identity[15] = depth_height;
+        identity[12] = depth_width; identity[13] = depth_height;
         identity[18] = depth_width; identity[19] = depth_height;
         identity[20] = state[v2::gain_last_observation_low];
         identity[21] = state[v2::gain_last_observation_high];
-        identity[22] = v2::subtitle_contour_recipe; identity[23] = 1u;
+        identity[22] = v2::text_identity_recipe; identity[23] = 1u;
         const auto words = [&](const auto &value, ComPtr<ID3D11Buffer> &buffer,
                                ComPtr<ID3D11ShaderResourceView> &view) {
           D3D11_BUFFER_DESC desc {};

@@ -141,7 +141,7 @@ as an invalid changed-source successor, and immediately force inference again fo
 pixels. The host now consumes that existing completion once, or redelivers its already-packed image.
 It reuses the existing slots, presentation cache and opaque anchor; no second resource cache or queue
 was added. The [Host SBS contract](host-sbs.md) owns the exact source/route/epoch and invalidation gates.
-The opaque observation barrier, actual inference owner, OCR/cut state and changing-source fallback
+The opaque observation barrier, actual inference owner, text mask/cut state and changing-source fallback
 remain intact. Four new deterministic tests cover late completion, long repeated delivery, cursor
 changes and source/transfer/authority changes. Live cadence improvement still needs qualification.
 

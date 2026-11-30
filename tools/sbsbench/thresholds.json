@@ -330,7 +330,7 @@
       "better": "higher",
       "rel_tol": 0.0,
       "abs_floor": 0.5,
-      "note": "Diagnostic of the scored Base output. run_eval renders no subtitle route, so this measures how burned-in glyphs follow scene depth without subtitle protection and raises no warning. The live route is exercised by the harness's Direct Glyph qualification."
+      "note": "Diagnostic of the scored Base output. run_eval renders no subtitle route, so this measures how burned-in glyphs follow scene depth without subtitle protection and raises no warning. The live route is exercised by the harness's text mask qualification."
     },
     "subtitle_constant_plane_rms_error_pct": {
       "scope": "gt-only",

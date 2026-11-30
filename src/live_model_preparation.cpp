@@ -28,7 +28,7 @@ namespace models {
     thread_local const testing::preparation_hooks_t *active_preparation_hooks = nullptr;
 
     testing::preparation_hooks_t checked_hooks(testing::preparation_hooks_t hooks) {
-      if (static_cast<bool>(hooks.prepare_depth) != static_cast<bool>(hooks.prepare_ocr)) {
+      if (static_cast<bool>(hooks.prepare_depth) != static_cast<bool>(hooks.prepare_text_mask)) {
         throw std::invalid_argument("preparation CPU substitutes must supply both native operations");
       }
       return hooks;
@@ -141,22 +141,22 @@ namespace models {
 #endif
             try {
 #ifdef SUNSHINE_TESTS
-              const bool prepared = hooks.prepare_ocr ? hooks.prepare_ocr(SUNSHINE_ASSETS_DIR, adapter_name) : models::prepare_ocr_tensorrt_model(SUNSHINE_ASSETS_DIR, adapter_name);
+              const bool prepared = hooks.prepare_text_mask ? hooks.prepare_text_mask(SUNSHINE_ASSETS_DIR, adapter_name) : models::prepare_text_mask_tensorrt_model(SUNSHINE_ASSETS_DIR, adapter_name);
 #else
-              const bool prepared = models::prepare_ocr_tensorrt_model(SUNSHINE_ASSETS_DIR, adapter_name);
+              const bool prepared = models::prepare_text_mask_tensorrt_model(SUNSHINE_ASSETS_DIR, adapter_name);
 #endif
               if (!prepared) {
                 BOOST_LOG(warning)
-                  << "Startup PP-OCRv6 tiny preparation failed; Host SBS will run without subtitle "sv
+                  << "Startup text mask network preparation failed; Host SBS will run without subtitle "sv
                      "conditioning."sv;
               }
             } catch (const std::exception &exception) {
-              BOOST_LOG(warning) << "Optional live PP-OCRv6 tiny preparation failed: " << exception.what();
+              BOOST_LOG(warning) << "Optional live text mask network preparation failed: " << exception.what();
             } catch (...) {
-              BOOST_LOG(warning) << "Optional live PP-OCRv6 tiny preparation failed with an unknown exception.";
+              BOOST_LOG(warning) << "Optional live text mask network preparation failed with an unknown exception.";
             }
 #ifdef SUNSHINE_TESTS
-            testing::observe_preparation_stage_for_test(testing::preparation_stage_e::ocr_finished);
+            testing::observe_preparation_stage_for_test(testing::preparation_stage_e::text_mask_finished);
 #endif
           } catch (const std::exception &exception) {
             if (tensorrt_model_prepare_status(model) != engine_build_status::ready) {
@@ -172,7 +172,7 @@ namespace models {
 #ifdef SUNSHINE_TESTS
           testing::observe_preparation_stage_for_test(testing::preparation_stage_e::worker_exit);
 #endif
-          // The captured counted live lease survives the complete depth -> optional OCR sequence.
+          // The captured counted live lease survives the complete depth -> optional text mask sequence.
           // Joining the actual worker also proves its closure (and therefore the lease) retired.
         });
       } catch (const std::exception &exception) {

@@ -176,7 +176,7 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
 - Host SBS model, state, shaders, and harness: the pass shared by live Host 3D and the offline
   native pass in `src/platform/windows/host_sbs_pipeline.*`, Host 3D's authority decisions in
   `src/platform/windows/host_sbs_authority_tracker.*`, and `src/video_depth_estimator.*` with
-  `src/tensorrt_engine_pool.*`, `src/host_sbs_direct_glyph_*`, `src/host_sbs_publication_readback.*`
+  `src/tensorrt_engine_pool.*`, `src/host_sbs_text_mask_*`, `src/host_sbs_publication_readback.*`
   and `src/host_sbs_depth_gpu_timing.*`; `src_assets/windows/assets/shaders/directx/`, and
   `src/sbs_bench_harness.*`.
 

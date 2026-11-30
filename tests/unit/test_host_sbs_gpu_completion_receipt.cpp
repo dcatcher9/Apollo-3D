@@ -22,33 +22,35 @@ namespace {
     grouped_limiter_shape_t {1540u, 868u, 193u, 109u},
   };
 
+  // Makes the receipt's plane state one whose mask and depth are usable, with protected text
+  // held at a plane; the condition and the geometry are left as they are.
   void publish_retained_coverage(receipt::snapshot_words_t &words) {
     std::array<std::uint32_t, receipt::parallax_state_word_count> geometry_before;
     std::array<std::uint32_t, receipt::subtitle_condition_word_count> condition_before;
     std::copy_n(words.begin() + receipt::parallax_state_begin, geometry_before.size(), geometry_before.begin());
     std::copy_n(words.begin() + receipt::subtitle_condition_begin, condition_before.size(), condition_before.begin());
-    const auto locator = receipt::subtitle_locator_begin;
-    // The complete40-word controller is inside the receipt, before condition and geometry.
-    static_assert(receipt::subtitle_locator_word_count == 40u);
-    words[locator + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
-    words[locator + v2::subtitle_plane_current_slot_mask_word] = 1u;
-    words[locator + v2::subtitle_plane_adaptive_offset] = 1u;
-    words[locator + v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(0.01f);
-    words[locator + v2::subtitle_plane_adaptive_offset + 12u] = std::bit_cast<std::uint32_t>(v2::display_budget());
+    const auto plane_state = receipt::subtitle_plane_begin;
+    // The complete 40-word plane state is inside the receipt, before condition and geometry.
+    static_assert(receipt::subtitle_plane_word_count == 40u);
+    words[plane_state + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
+    words[plane_state + v2::subtitle_plane_current_slot_mask_word] = 1u;
+    words[plane_state + v2::subtitle_plane_adaptive_offset] = 1u;
+    words[plane_state + v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(0.01f);
+    words[plane_state + v2::subtitle_plane_adaptive_offset + 12u] = std::bit_cast<std::uint32_t>(v2::display_budget());
     EXPECT_TRUE(std::equal(geometry_before.begin(), geometry_before.end(), words.begin() + receipt::parallax_state_begin));
     EXPECT_TRUE(std::equal(condition_before.begin(), condition_before.end(), words.begin() + receipt::subtitle_condition_begin));
   }
 
   void publish_active_condition(receipt::snapshot_words_t &words) {
-    const auto locator = receipt::subtitle_locator_begin;
+    const auto plane_state = receipt::subtitle_plane_begin;
     const auto condition = receipt::subtitle_condition_begin;
     words[condition] = v2::subtitle_condition_param_schema;
     words[condition + 1u] = v2::subtitle_condition_param_tag;
-    words[locator + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
-    words[locator + v2::subtitle_plane_current_slot_mask_word] = 1u;
+    words[plane_state + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
+    words[plane_state + v2::subtitle_plane_current_slot_mask_word] = 1u;
     words[condition + 2u] = 1u;
     words[condition + 4u] = 2u;
-    words[condition + 5u] = words[locator + v2::subtitle_plane_adaptive_offset + 3u];
+    words[condition + 5u] = words[plane_state + v2::subtitle_plane_adaptive_offset + 3u];
   }
 
   void publish_zero_condition(receipt::snapshot_words_t &words) {
@@ -56,8 +58,8 @@ namespace {
       receipt::subtitle_condition_word_count, 0u);
     words[receipt::subtitle_condition_begin] = v2::subtitle_condition_param_schema;
     words[receipt::subtitle_condition_begin + 1u] = v2::subtitle_condition_param_tag;
-    words[receipt::subtitle_locator_begin + v2::subtitle_plane_flags_word] = 0u;
-    words[receipt::subtitle_locator_begin + v2::subtitle_plane_current_slot_mask_word] = 0u;
+    words[receipt::subtitle_plane_begin + v2::subtitle_plane_flags_word] = 0u;
+    words[receipt::subtitle_plane_begin + v2::subtitle_plane_current_slot_mask_word] = 0u;
   }
 
   TEST(HostSbsGpuCompletionReceipt, ConditionalInferAuthenticatesNativeGroupedLimiterCounts) {
@@ -139,7 +141,7 @@ namespace {
 
   TEST(HostSbsGpuCompletionReceipt, JointReuseDoesNotExpireItsAuthenticatedAnalysisOwner) {
     constexpr std::uint64_t owner_timestamp_us = 1'000'000u;
-    for (const auto work : {graph::work_flag_e::optional_ocr, graph::work_flag_e::subtitle_observation}) {
+    for (const auto work : {graph::work_flag_e::optional_text_mask, graph::work_flag_e::subtitle_observation}) {
       for (const auto gap : std::array<std::uint64_t, 3u> {3u, 65'536u, std::uint64_t {1u} << 40u}) {
         SCOPED_TRACE(gap);
         auto expected = fixture::expected(work);
@@ -148,7 +150,7 @@ namespace {
         expected.observation_timestamp_us = owner_timestamp_us + gap * 60'000u;
         auto words = fixture::snapshot(expected);
         fixture::put_u64(words, receipt::history_owner_begin + 8u, owner_timestamp_us);
-        fixture::put_u64(words, receipt::subtitle_locator_begin + v2::subtitle_plane_observation_timestamp_offset, owner_timestamp_us);
+        fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_observation_timestamp_offset, owner_timestamp_us);
         v2::state_words_t state {};
         std::copy_n(words.begin() + receipt::parallax_state_begin, state.size(), state.begin());
         state[v2::gain_last_observation_low] = static_cast<std::uint32_t>(owner_timestamp_us);
@@ -169,7 +171,7 @@ namespace {
   }
 
   TEST(HostSbsGpuCompletionReceipt, InferWithoutHistoryAdvanceCannotCreateAnOwner) {
-    const auto expected = fixture::expected(graph::work_flag_e::optional_ocr);
+    const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
     auto words = fixture::snapshot(expected, graph::branch_e::infer);
     words[receipt::history_owner_begin] = 0u;
     words[receipt::depth_frame_state_begin + 3u] = std::bit_cast<std::uint32_t>(0.0f);
@@ -183,7 +185,7 @@ namespace {
   }
 
   TEST(HostSbsGpuCompletionReceipt, CollapsedGeometryClearsCurrentSlotsWithZeroConditioning) {
-    const auto expected = fixture::expected(graph::work_flag_e::optional_ocr);
+    const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
     auto words = fixture::snapshot(expected, graph::branch_e::infer);
     auto state = v2::state_initial_words;
     std::copy_n(words.begin() + receipt::parallax_state_begin, state.size(), state.begin());
@@ -206,7 +208,7 @@ namespace {
     ASSERT_TRUE(receipt::decode(words, expected));  // Invalid geometry itself is a valid receipt.
 
     publish_retained_coverage(words);
-    EXPECT_FALSE(receipt::decode(words, expected));  // Current slots cannot survive invalid geometry.
+    EXPECT_FALSE(receipt::decode(words, expected));  // Protected text cannot survive invalid geometry.
     publish_zero_condition(words);
     const auto decoded = receipt::decode(words, expected);
     EXPECT_TRUE(decoded);  // The shader copies exact Base and publishes SCP4 with zero payload.
@@ -259,21 +261,21 @@ namespace {
       publish_retained_coverage(words);
       publish_active_condition(words);
       ASSERT_TRUE(receipt::decode(words, expected));
-      // Mandatory geometry and locator words own this relation. Diagnostic depth-health bytes
+      // Mandatory geometry and plane_state words own this relation. Diagnostic depth-health bytes
       // deliberately remain unchanged, so they cannot supply or revoke functional authority.
       words[receipt::parallax_state_begin + v2::control_reserved_0] = 1u;
       EXPECT_FALSE(receipt::decode(words, expected));
       publish_zero_condition(words);
       EXPECT_TRUE(receipt::decode(words, expected));
       words[receipt::parallax_state_begin + v2::control_reserved_0] = 0u;
-      words[receipt::subtitle_locator_begin + v2::subtitle_plane_identity_reserved_word] = 1u;
+      words[receipt::subtitle_plane_begin + v2::subtitle_plane_identity_reserved_word] = 1u;
       publish_active_condition(words);
       EXPECT_FALSE(receipt::decode(words, expected));
     }
   }
 
   TEST(HostSbsGpuCompletionReceipt, CurrentActiveCoverageUsesV2ValidityWithoutNormalizationAuthority) {
-    const auto expected = fixture::expected(graph::work_flag_e::optional_ocr);
+    const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
     auto words = fixture::snapshot(expected, graph::branch_e::infer);
     // Signed finite raw depth can initialize V2 while the independent nonnegative normalization
     // population is unavailable. That bars comparison reuse, but does not bar the UI conditioner.
@@ -289,12 +291,12 @@ namespace {
     EXPECT_FALSE(decoded->depth_cache_authorized());
     EXPECT_TRUE(decoded->subtitle_is_current());
     publish_zero_condition(words);
-    publish_retained_coverage(words);  // Preserve claimed current slots while forging inactive SCP4.
+    publish_retained_coverage(words);  // Keep the claim of protected text while forging an inactive condition.
     EXPECT_FALSE(receipt::decode(words, expected));
   }
 
   TEST(HostSbsGpuCompletionReceipt, BothBranchesKeepDepthAndSubtitleOwnershipTogether) {
-    for (const auto work : {graph::work_flag_e::optional_ocr, graph::work_flag_e::subtitle_observation}) {
+    for (const auto work : {graph::work_flag_e::optional_text_mask, graph::work_flag_e::subtitle_observation}) {
       const auto expected = fixture::expected(work);
       const auto held = receipt::decode(fixture::snapshot(expected), expected);
       ASSERT_TRUE(held);
@@ -315,7 +317,7 @@ namespace {
     ASSERT_TRUE(receipt::decode(good, expected));
     for (const auto subtitle_frame : {6u, 8u, 11u, 12u}) {
       auto words = good;
-      fixture::put_u64(words, receipt::subtitle_locator_begin + v2::subtitle_plane_frame_offset, subtitle_frame);
+      fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_frame_offset, subtitle_frame);
       EXPECT_FALSE(receipt::decode(words, expected));
     }
     for (const auto retired_work : {8u, 16u}) {
@@ -356,10 +358,17 @@ namespace {
   TEST(HostSbsGpuCompletionReceipt, TokenAndFinalizerVerdictsMustMatchTheCompletedUnit) {
     const auto expected = fixture::expected();
     const auto good = fixture::snapshot(expected);
-    for (const auto corrupt_word : {2u, 6u, 8u, 12u, 20u, 40u, 44u, 48u, 52u, 60u}) {
+    for (const auto corrupt_word : {2u, 6u, 8u, 12u, 20u, 40u, 52u, 60u}) {
       auto words = good;
       words[corrupt_word] ^= 1u;
       EXPECT_FALSE(receipt::decode(words, expected)) << corrupt_word;
+    }
+    // Words 44..51 are reserved: a record with any of them set is refused.
+    for (std::size_t reserved_word = 44u; reserved_word < 52u; ++reserved_word) {
+      EXPECT_EQ(good[reserved_word], 0u) << reserved_word;
+      auto words = good;
+      words[reserved_word] = 1u;
+      EXPECT_FALSE(receipt::decode(words, expected)) << reserved_word;
     }
     auto other = expected;
     ++other.transaction_token;
@@ -414,19 +423,19 @@ namespace {
     expected.analysis_generation = 0u;  // Full-source domains legitimately use generation zero.
     auto words = fixture::snapshot(expected, graph::branch_e::infer);
     ASSERT_TRUE(receipt::decode(words, expected));
-    fixture::put_u64(words, receipt::subtitle_locator_begin + v2::subtitle_plane_analysis_generation_offset, expected.domain_tag);
+    fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_analysis_generation_offset, expected.domain_tag);
     EXPECT_FALSE(receipt::decode(words, expected));
     words = fixture::snapshot(expected, graph::branch_e::infer);
-    fixture::put_u64(words, receipt::subtitle_locator_begin + v2::subtitle_plane_frame_offset, expected.frame_id - 1u);
+    fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_frame_offset, expected.frame_id - 1u);
     EXPECT_FALSE(receipt::decode(words, expected));
     words = fixture::snapshot(expected, graph::branch_e::infer);
-    words[receipt::subtitle_locator_begin + 2u] |= 1u << 31u;
+    words[receipt::subtitle_plane_begin + 2u] |= 1u << 31u;
     EXPECT_FALSE(receipt::decode(words, expected));
   }
 
   TEST(HostSbsGpuCompletionReceipt, ConditionPublicationMustMatchFullCurrentController) {
     const auto expected = fixture::expected();
-    const auto locator = receipt::subtitle_locator_begin;
+    const auto plane_state = receipt::subtitle_plane_begin;
     const auto condition = receipt::subtitle_condition_begin;
     auto words = fixture::snapshot(expected);
     ASSERT_TRUE(receipt::decode(words, expected));  // Legal empty has schema/tag and zero payload.
@@ -448,67 +457,101 @@ namespace {
            v2::subtitle_plane_adaptive_offset + 12u,
            v2::subtitle_plane_adaptive_offset + 14u}) {
       auto corrupt = words;
-      corrupt[locator + offset] = 0xffffffffu;
+      corrupt[plane_state + offset] = 0xffffffffu;
       EXPECT_FALSE(receipt::decode(corrupt, expected));
     }
-    words[locator + v2::subtitle_plane_current_slot_mask_word] = 5u;
-    EXPECT_FALSE(receipt::decode(words, expected));  // Every current slot must be contiguous.
+    // Word 3 says whether a pixel is protected, 0 or 1; 5 is not a value it takes.
+    words[plane_state + v2::subtitle_plane_current_slot_mask_word] = 5u;
+    EXPECT_FALSE(receipt::decode(words, expected));
   }
 
-  TEST(HostSbsGpuCompletionReceipt, AbstentionCannotClaimAnExecutedValidEmptyOcrRecord) {
+  // The plane state's counts (tail words 13, 14 and 15) are protected pixels of the source
+  // picture, so the area they are a share of is the source's width by its height.
+  TEST(HostSbsGpuCompletionReceipt, PlaneCountsAreSharesOfTheSourcePicture) {
+    const auto expected = fixture::expected();
+    constexpr auto tail = receipt::subtitle_plane_begin + v2::subtitle_plane_adaptive_offset;
+    const auto source_area = expected.subtitle_domain[0u] * expected.subtitle_domain[1u];
+    const auto field_area = expected.subtitle_domain[2u] * expected.subtitle_domain[3u];
+    ASSERT_GT(source_area, field_area);
+    ASSERT_EQ(source_area % 50u, 0u);
+    auto words = fixture::snapshot(expected, graph::branch_e::infer);
+    publish_retained_coverage(words);
+    publish_active_condition(words);
+    ASSERT_TRUE(receipt::decode(words, expected));
+
+    // More pixels can be protected than the field has cells, up to every pixel of the picture.
+    words[tail + 13u] = field_area + 1u;
+    EXPECT_TRUE(receipt::decode(words, expected));
+    words[tail + 13u] = source_area;
+    EXPECT_TRUE(receipt::decode(words, expected));
+    words[tail + 13u] = source_area + 1u;
+    EXPECT_FALSE(receipt::decode(words, expected));
+
+    // The pixels no level clears reach the bound's flag (4) only above a fiftieth of the
+    // picture's pixels, while they stay under a fifth of the protected ones.
+    words[tail + 13u] = source_area;
+    words[tail + 14u] = source_area / 50u;
+    EXPECT_TRUE(receipt::decode(words, expected));
+    words[tail + 14u] = source_area / 50u + 1u;
+    EXPECT_FALSE(receipt::decode(words, expected));
+    words[tail + 1u] = 4u;
+    EXPECT_TRUE(receipt::decode(words, expected));
+  }
+
+  TEST(HostSbsGpuCompletionReceipt, AbstentionCannotClaimAnExecutedValidEmptyTextMaskRecord) {
     const auto expected = fixture::expected(graph::work_flag_e::subtitle_observation);
     auto words = fixture::snapshot(expected, graph::branch_e::infer, false);
     ASSERT_TRUE(receipt::decode(words, expected));
-    words[receipt::subtitle_locator_begin + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
+    words[receipt::subtitle_plane_begin + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
     EXPECT_FALSE(receipt::decode(words, expected));
   }
 
   TEST(HostSbsGpuCompletionReceipt, CurrentHistoryResetMaskIsAnEightBitSubsetOfCurrentSlots) {
     const auto expected = fixture::expected();
-    const auto locator = receipt::subtitle_locator_begin;
+    const auto plane_state = receipt::subtitle_plane_begin;
     auto words = fixture::snapshot(expected, graph::branch_e::infer);
     publish_retained_coverage(words);
     publish_active_condition(words);
-    words[locator + v2::subtitle_plane_history_reset_mask_word] = 1u;
+    words[plane_state + v2::subtitle_plane_history_reset_mask_word] = 1u;
     const auto valid = receipt::decode(words, expected);
     ASSERT_TRUE(valid);
     EXPECT_TRUE(valid->subtitle_is_current());
     // This proves header integrity, not the reduction or prior-P witness that produced the bit.
     for (const auto forged : {2u, 256u, 0xffffffffu}) {
       auto corrupt = words;
-      corrupt[locator + v2::subtitle_plane_history_reset_mask_word] = forged;
+      corrupt[plane_state + v2::subtitle_plane_history_reset_mask_word] = forged;
       EXPECT_FALSE(receipt::decode(corrupt, expected)) << "mask=" << forged;
     }
     for (auto reserved = v2::subtitle_plane_reserved_offset;
          reserved < v2::subtitle_plane_reserved_offset + v2::subtitle_plane_reserved_word_count; ++reserved) {
       auto corrupt = words;
-      corrupt[locator + reserved] = 1u;
+      corrupt[plane_state + reserved] = 1u;
       EXPECT_FALSE(receipt::decode(corrupt, expected));
     }
     for (const auto malformed : {5u, 6u, 7u, 13u, 14u, 15u, 16u}) {
       auto malformed_warmup = words;
-      malformed_warmup[locator + v2::subtitle_plane_warmup_word] = malformed;
+      malformed_warmup[plane_state + v2::subtitle_plane_warmup_word] = malformed;
       EXPECT_FALSE(receipt::decode(malformed_warmup, expected)) << "warmup=" << malformed;
     }
     for (const auto legal : {0u, 1u, 2u, 3u, 4u, 8u, 9u, 10u, 11u, 12u}) {
       auto retired_warmup = words;
-      retired_warmup[locator + v2::subtitle_plane_warmup_word] = legal;
+      retired_warmup[plane_state + v2::subtitle_plane_warmup_word] = legal;
       EXPECT_EQ(bool(receipt::decode(retired_warmup, expected)), legal == 0u)
         << "only canonical zero remains legal, warmup=" << legal;
     }
     publish_zero_condition(words);
-    EXPECT_FALSE(receipt::decode(words, expected)); // No slots cannot carry a reset witness.
-    words[locator + v2::subtitle_plane_history_reset_mask_word] = 0u;
+    EXPECT_FALSE(receipt::decode(words, expected)); // A state without protected text cannot carry a reset bit.
+    words[plane_state + v2::subtitle_plane_history_reset_mask_word] = 0u;
     EXPECT_TRUE(receipt::decode(words, expected));
   }
 
   TEST(HostSbsGpuCompletionReceipt, WholeTupleReuseMayHoldItsOwnersResetMaskWithoutANewObservation) {
     const auto expected = fixture::expected();
-    const auto locator = receipt::subtitle_locator_begin;
+    const auto plane_state = receipt::subtitle_plane_begin;
     auto words = fixture::snapshot(expected, graph::branch_e::reuse);
     publish_retained_coverage(words);
     publish_active_condition(words);
-    words[locator + v2::subtitle_plane_history_reset_mask_word] = 1u;
+    words[plane_state + v2::subtitle_plane_history_reset_mask_word] = 1u;
     const auto held = receipt::decode(words, expected);
     ASSERT_TRUE(held);
     EXPECT_EQ(held->subtitle, receipt::subtitle_disposition_e::held_with_depth);
@@ -520,7 +563,7 @@ namespace {
     const auto expected = fixture::expected();
     auto words = fixture::snapshot(expected);
     fixture::put_u64(words, receipt::history_owner_begin + 8u, expected.observation_timestamp_us);
-    fixture::put_u64(words, receipt::subtitle_locator_begin + v2::subtitle_plane_observation_timestamp_offset,
+    fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_observation_timestamp_offset,
       expected.observation_timestamp_us);
     v2::state_words_t state {};
     std::copy_n(words.begin() + receipt::parallax_state_begin, state.size(), state.begin());
@@ -539,7 +582,7 @@ namespace {
 
   TEST(HostSbsGpuCompletionReceipt, RetiredApproachStateCannotAuthorizeCurrentOrHeldProtection) {
     const auto expected = fixture::expected();
-    constexpr auto tail = receipt::subtitle_locator_begin + v2::subtitle_plane_adaptive_offset;
+    constexpr auto tail = receipt::subtitle_plane_begin + v2::subtitle_plane_adaptive_offset;
     for (const auto branch : {graph::branch_e::infer, graph::branch_e::reuse}) {
       auto good = fixture::snapshot(expected, branch);
       publish_retained_coverage(good);
@@ -566,11 +609,11 @@ namespace {
       ASSERT_TRUE(receipt::decode(good, expected));
       for (std::size_t index = 0u; index < expected.subtitle_domain.size(); ++index) {
         auto bad = good;
-        bad[receipt::subtitle_locator_begin + v2::subtitle_plane_source_extent_offset + index] ^= 1u;
+        bad[receipt::subtitle_plane_begin + v2::subtitle_plane_source_extent_offset + index] ^= 1u;
         EXPECT_FALSE(receipt::decode(bad, expected));
       }
       auto bad = good;
-      ++bad[receipt::subtitle_locator_begin + v2::subtitle_plane_observation_timestamp_offset];
+      ++bad[receipt::subtitle_plane_begin + v2::subtitle_plane_observation_timestamp_offset];
       EXPECT_FALSE(receipt::decode(bad, expected));
     }
   }
@@ -591,11 +634,13 @@ namespace {
            v2::subtitle_plane_observation_timestamp_offset,
            v2::subtitle_plane_source_extent_offset,
            v2::subtitle_plane_field_extent_offset,
-           v2::subtitle_plane_roi_offset,
+           // The two reserved words after the field extent.
+           v2::subtitle_plane_field_extent_offset + 2u,
+           v2::subtitle_plane_field_extent_offset + 3u,
            v2::subtitle_plane_content_offset,
          }) {
       auto stale = words;
-      stale[receipt::subtitle_locator_begin + offset] ^= 1u;
+      stale[receipt::subtitle_plane_begin + offset] ^= 1u;
       EXPECT_FALSE(receipt::decode(stale,expected)) << offset;
     }
     for (const auto offset : {
@@ -606,7 +651,7 @@ namespace {
            v2::subtitle_plane_adaptive_offset,
          }) {
       auto active = words;
-      active[receipt::subtitle_locator_begin + offset] = 1u;
+      active[receipt::subtitle_plane_begin + offset] = 1u;
       EXPECT_FALSE(receipt::decode(active,expected)) << offset;
     }
     auto active_condition = words;
@@ -620,13 +665,13 @@ namespace {
     auto words = fixture::snapshot(expected, graph::branch_e::infer);
     publish_retained_coverage(words);
     publish_active_condition(words);
-    const auto tail = receipt::subtitle_locator_begin + v2::subtitle_plane_adaptive_offset;
+    const auto tail = receipt::subtitle_plane_begin + v2::subtitle_plane_adaptive_offset;
     words[tail + 13u] = 1000u;
     words[tail + 15u] = 1u;
     EXPECT_FALSE(receipt::decode(words, expected));  // Invalid Base samples cannot condition.
     std::fill_n(words.begin() + receipt::subtitle_condition_begin + 2u, 4u, 0u);
     ASSERT_TRUE(receipt::decode(words, expected));
-    EXPECT_EQ(words[receipt::subtitle_locator_begin + v2::subtitle_plane_current_slot_mask_word], 1u);
+    EXPECT_EQ(words[receipt::subtitle_plane_begin + v2::subtitle_plane_current_slot_mask_word], 1u);
     words[receipt::subtitle_condition_begin + 5u] = words[tail + 3u];
     EXPECT_FALSE(receipt::decode(words, expected));  // Inactive target must be positive zero.
   }

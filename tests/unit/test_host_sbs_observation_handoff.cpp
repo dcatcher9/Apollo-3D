@@ -57,14 +57,14 @@ namespace {
   void expect_no_submission(const models::depth_submission_t &submission) {
     EXPECT_FALSE(submission.inference_enqueued);
     EXPECT_FALSE(submission.gpu_undecided_transaction_enqueued);
-    EXPECT_FALSE(submission.subtitle_ocr_inference_enqueued);
+    EXPECT_FALSE(submission.text_mask_inference_enqueued);
   }
 
   TEST(HostSbsObservationHandoffTest, SelectPreservesAdmissionAndStatusWithoutAnObservation) {
     handoff_t handoff;
     auto working = step_for(17u, 7u, false);
     working.submission.inference_enqueued = true;
-    working.submission.subtitle_ocr_inference_enqueued = true;
+    working.submission.text_mask_inference_enqueued = true;
     working.status.cuda_graph_active = true;
     handoff.select(working);
 
@@ -74,7 +74,7 @@ namespace {
     EXPECT_FALSE(selected.observation.raw_model_provenance);
     expect_observation(selected.observation, working.observation);
     EXPECT_TRUE(selected.submission.inference_enqueued);
-    EXPECT_TRUE(selected.submission.subtitle_ocr_inference_enqueued);
+    EXPECT_TRUE(selected.submission.text_mask_inference_enqueued);
     EXPECT_FALSE(selected.submission.gpu_undecided_transaction_enqueued);
     EXPECT_FALSE(selected.completion.input_domain_reset);
     EXPECT_TRUE(selected.status.cuda_graph_active);
@@ -89,12 +89,12 @@ namespace {
 
     auto submitted = step_for(18u, 7u, false);
     submitted.submission.inference_enqueued = true;
-    submitted.submission.subtitle_ocr_inference_enqueued = true;
+    submitted.submission.text_mask_inference_enqueued = true;
     ASSERT_TRUE(handoff.accept_submission(submitted, true));
     expect_observation(handoff.step().observation, completed_n.observation);
     EXPECT_TRUE(handoff.step().completion.input_domain_reset);
     EXPECT_TRUE(handoff.step().submission.inference_enqueued);
-    EXPECT_TRUE(handoff.step().submission.subtitle_ocr_inference_enqueued);
+    EXPECT_TRUE(handoff.step().submission.text_mask_inference_enqueued);
     EXPECT_FALSE(handoff.step().submission.gpu_undecided_transaction_enqueued);
 
     auto next_submission = step_for(19u, 7u, false);
@@ -103,7 +103,7 @@ namespace {
     expect_observation(handoff.step().observation, completed_n.observation);
     EXPECT_TRUE(handoff.step().completion.input_domain_reset);
     EXPECT_FALSE(handoff.step().submission.inference_enqueued);
-    EXPECT_FALSE(handoff.step().submission.subtitle_ocr_inference_enqueued);
+    EXPECT_FALSE(handoff.step().submission.text_mask_inference_enqueued);
     EXPECT_TRUE(handoff.step().submission.gpu_undecided_transaction_enqueued);
   }
 
@@ -150,7 +150,7 @@ namespace {
     EXPECT_FALSE(handoff.step().completion.input_domain_reset);
     EXPECT_TRUE(handoff.step().submission.inference_enqueued);
     EXPECT_FALSE(handoff.step().submission.gpu_undecided_transaction_enqueued);
-    EXPECT_FALSE(handoff.step().submission.subtitle_ocr_inference_enqueued);
+    EXPECT_FALSE(handoff.step().submission.text_mask_inference_enqueued);
   }
 
   TEST(HostSbsObservationHandoffTest, IncomingCompletionReplacesEarlierCompletionAndStatus) {
@@ -161,14 +161,14 @@ namespace {
     handoff.select(earlier);
     auto incoming = step_for(18u, 8u, true);
     incoming.submission.inference_enqueued = true;
-    incoming.submission.subtitle_ocr_inference_enqueued = true;
+    incoming.submission.text_mask_inference_enqueued = true;
 
     ASSERT_FALSE(handoff.accept_submission(incoming, true));
     expect_observation(handoff.step().observation, incoming.observation);
     EXPECT_FALSE(handoff.step().status.cuda_graph_active);
     EXPECT_FALSE(handoff.step().completion.input_domain_reset);
     EXPECT_TRUE(handoff.step().submission.inference_enqueued);
-    EXPECT_TRUE(handoff.step().submission.subtitle_ocr_inference_enqueued);
+    EXPECT_TRUE(handoff.step().submission.text_mask_inference_enqueued);
     EXPECT_FALSE(handoff.step().submission.gpu_undecided_transaction_enqueued);
   }
 
@@ -190,7 +190,7 @@ namespace {
     auto source = step_for(17u, 7u, true);
     source.submission.inference_enqueued = true;
     source.submission.gpu_undecided_transaction_enqueued = true;
-    source.submission.subtitle_ocr_inference_enqueued = true;
+    source.submission.text_mask_inference_enqueued = true;
     source.completion.input_domain_reset = true;
     source.status.cuda_graph_active = true;
     const auto expected = source.observation;
@@ -213,7 +213,7 @@ namespace {
     auto selected = step_for(17u, 7u, true);
     selected.submission.inference_enqueued = true;
     selected.submission.gpu_undecided_transaction_enqueued = true;
-    selected.submission.subtitle_ocr_inference_enqueued = true;
+    selected.submission.text_mask_inference_enqueued = true;
     selected.completion.input_domain_reset = true;
     selected.status.cuda_graph_active = true;
     const auto metadata = std::weak_ptr {selected.observation.raw_model_provenance};

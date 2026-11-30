@@ -381,11 +381,11 @@ namespace platf::dxgi {
       host_sbs_depth_reuse_kind_e kind = host_sbs_depth_reuse_kind_e::none;
       std::uint64_t baseline_frame_id = 0u;
       std::uint64_t current_frame_id = 0u;
-      bool ocr_safe = false;
+      bool text_mask_safe = false;
 
       [[nodiscard]] constexpr bool valid() const noexcept {
         if (
-          kind == host_sbs_depth_reuse_kind_e::none || !ocr_safe ||
+          kind == host_sbs_depth_reuse_kind_e::none || !text_mask_safe ||
           baseline_frame_id == 0u || current_frame_id <= baseline_frame_id
         ) {
           return false;
@@ -406,13 +406,13 @@ namespace platf::dxgi {
       const host_sbs_depth_reuse_kind_e kind,
       const std::uint64_t baseline_frame_id,
       const std::uint64_t current_frame_id,
-      const bool ocr_safe
+      const bool text_mask_safe
     ) noexcept {
       host_sbs_depth_reuse_authorization_t result {
         .kind = kind,
         .baseline_frame_id = baseline_frame_id,
         .current_frame_id = current_frame_id,
-        .ocr_safe = ocr_safe,
+        .text_mask_safe = text_mask_safe,
       };
       return result.valid() ? result : host_sbs_depth_reuse_authorization_t {};
     }

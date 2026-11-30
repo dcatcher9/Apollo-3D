@@ -51,21 +51,11 @@ namespace {
     return bytes;
   }
 
-  std::vector<std::uint8_t> repeated_word_bytes(const std::uint32_t value, const std::size_t count) {
-    const std::vector<std::uint32_t> words(count, value);
-    std::vector<std::uint8_t> bytes(count * sizeof(value));
-    std::memcpy(bytes.data(), words.data(), bytes.size());
-    return bytes;
-  }
-
-  bool subtitle_records_match_frame(
-    const std::vector<std::uint8_t> &ocr,
-    const std::vector<std::uint8_t> &locator,
+  bool plane_state_matches_frame(
+    const models::host_sbs_subtitle_plane::words_t &plane,
     const platf::sbs_debug::frame &frame
   ) {
-    return dump_detail::subtitle_records_match_frame(
-      ocr, locator, frame
-    );
+    return dump_detail::subtitle_plane_state_matches_frame(word_bytes(plane), frame);
   }
 
   platf::sbs_debug::frame subtitle_frame(
@@ -126,17 +116,14 @@ namespace {
   }
 
   models::host_sbs_subtitle_plane::words_t current_subtitle_plane(
-    const platf::sbs_debug::frame &frame, const std::uint32_t count,
+    const platf::sbs_debug::frame &frame, const bool text_held,
     const bool current_valid = true, const float target = 0.001f
   ) {
     models::host_sbs_subtitle_plane::words_t words {};
-    const auto geometry = models::fit_subtitle_analysis_geometry(
-      frame.depth_input_region.width(), frame.depth_input_region.height(),
-      {frame.field_width, frame.field_height}, frame.field_content);
     words[0u] = v2::subtitle_plane_state_schema;
     words[1u] = v2::subtitle_plane_state_tag;
     words[v2::subtitle_plane_flags_word] = current_valid ? v2::subtitle_plane_current_valid_flag : 0u;
-    words[v2::subtitle_plane_current_slot_mask_word] = current_valid ? (1u << count) - 1u : 0u;
+    words[v2::subtitle_plane_current_slot_mask_word] = current_valid && text_held ? 1u : 0u;
     const auto put64 = [&words](const std::size_t index, const std::uint64_t value) {
       words[index] = static_cast<std::uint32_t>(value);
       words[index + 1u] = static_cast<std::uint32_t>(value >> 32u);
@@ -148,15 +135,14 @@ namespace {
     words[v2::subtitle_plane_source_extent_offset + 1u] = frame.depth_input_region.height();
     words[v2::subtitle_plane_field_extent_offset] = static_cast<std::uint32_t>(frame.field_width);
     words[v2::subtitle_plane_field_extent_offset + 1u] = static_cast<std::uint32_t>(frame.field_height);
-    words[v2::subtitle_plane_roi_offset] = geometry.roi_top;
-    words[v2::subtitle_plane_roi_offset + 1u] = geometry.roi_bottom;
+    // The two words after the field extent are reserved and stay zero.
     words[v2::subtitle_plane_content_offset] = frame.field_content.left;
     words[v2::subtitle_plane_content_offset + 1u] = frame.field_content.top;
     words[v2::subtitle_plane_content_offset + 2u] = frame.field_content.right;
     words[v2::subtitle_plane_content_offset + 3u] = frame.field_content.bottom;
     const auto a = v2::subtitle_plane_adaptive_offset;
     words[a] = 1u; words[a + 1u] = 8u;
-    words[a + 3u] = std::bit_cast<std::uint32_t>(current_valid && count == 0u ? 0.0f : target);
+    words[a + 3u] = std::bit_cast<std::uint32_t>(current_valid && !text_held ? 0.0f : target);
     put64(a + 4u, frame.matched_observation_timestamp_us);
     words[a + 12u] = std::bit_cast<std::uint32_t>(v2::display_budget());
     return words;
@@ -190,7 +176,7 @@ namespace {
     };
     constexpr std::uint64_t token = 0x1020304050607080ull;
     const auto request = cuda_conditional_graph::make_request(
-      token, cuda_conditional_graph::work_flag_e::optional_ocr
+      token, cuda_conditional_graph::work_flag_e::optional_text_mask
     );
     const auto proposal = cuda_conditional_graph::make_proposal(branch, token);
     const auto receipt = cuda_conditional_graph::resolve_proposal(
@@ -232,7 +218,7 @@ namespace {
                                     static_cast<std::uint32_t>(gpu_trace::depth_disposition_e::reuse));
     set(gpu_trace::record_word_e::expected_work,
         cuda_conditional_graph::work_flags_value(
-          cuda_conditional_graph::work_flag_e::optional_ocr));
+          cuda_conditional_graph::work_flag_e::optional_text_mask));
     const bool branch_gated =
       submission_class == gpu_trace::submission_class_e::gpu_undecided;
     const bool subtitle_held =
@@ -243,13 +229,13 @@ namespace {
       gpu_trace::record_word_e::subtitle_disposition,
       static_cast<std::uint32_t>(
         subtitle_held ? gpu_trace::subtitle_disposition_e::held_with_depth :
-        subtitle_current ? gpu_trace::subtitle_disposition_e::optional_ocr :
+        subtitle_current ? gpu_trace::subtitle_disposition_e::optional_text_mask :
                            gpu_trace::subtitle_disposition_e::abstention
       )
     );
     const auto flags =
       (branch_gated ? gpu_trace::subtitle_branch_gated :
-                      gpu_trace::ocr_record_submitted | gpu_trace::condition_executed) |
+                      gpu_trace::text_mask_record_submitted | gpu_trace::condition_executed) |
       (frame.input_domain_reset ? gpu_trace::input_domain_reset : 0u);
     set(gpu_trace::record_word_e::flags, flags);
     set(gpu_trace::record_word_e::host_subtitle_outcome,
@@ -276,8 +262,8 @@ namespace {
       &request,
       sizeof(request)
     );
-    const auto locator =
-      base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_locator_begin);
+    const auto plane_state =
+      base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
     auto publication = frame;
     if (subtitle_held) {
       --publication.matched_frame_id;
@@ -285,9 +271,9 @@ namespace {
     }
     const auto target = std::bit_cast<std::uint32_t>(0.01f);
     const auto plane = current_subtitle_plane(
-      publication, subtitle_current || subtitle_held ? 1u : 0u,
+      publication, subtitle_current || subtitle_held,
       subtitle_current || subtitle_held, 0.01f);
-    std::copy(plane.begin(), plane.end(), words.begin() + locator);
+    std::copy(plane.begin(), plane.end(), words.begin() + plane_state);
     const auto condition = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_condition_begin);
     words[condition] = v2::subtitle_condition_param_schema;
     words[condition + 1u] = v2::subtitle_condition_param_tag;
@@ -321,101 +307,49 @@ namespace {
     std::memcpy(bytes.data() + index * sizeof(value), &value, sizeof(value));
   }
 
-  std::array<std::uint32_t, v2::subtitle_ocr_record_word_count> empty_ocr(
-    const platf::sbs_debug::frame &frame,
-    const models::subtitle_analysis_geometry_t geometry
+  // A usable observation with `covered` protected source pixels held at the plane.
+  models::host_sbs_subtitle_plane::words_t protected_subtitle_plane(
+    const platf::sbs_debug::frame &frame, const std::uint32_t covered = 4000u
   ) {
-    std::array<std::uint32_t, v2::subtitle_ocr_record_word_count> words {};
-    words[0] = v2::subtitle_ocr_record_schema;
-    words[1] = v2::subtitle_ocr_record_tag;
-    words[5] = static_cast<std::uint32_t>(frame.matched_frame_id);
-    words[6] = static_cast<std::uint32_t>(frame.matched_frame_id >> 32u);
-    words[7] = static_cast<std::uint32_t>(frame.depth_input_region.analysis_generation);
-    words[8] = static_cast<std::uint32_t>(
-      frame.depth_input_region.analysis_generation >> 32u
-    );
-    words[9] = frame.depth_input_region.width();
-    words[10] = frame.depth_input_region.height();
-    words[11] = static_cast<std::uint32_t>(frame.field_width);
-    words[12] = static_cast<std::uint32_t>(frame.field_height);
-    words[13] = geometry.roi_top;
-    words[14] = geometry.roi_bottom;
+    auto words = current_subtitle_plane(frame, true);
+    words[v2::subtitle_plane_adaptive_offset + 13u] = covered;
     return words;
   }
 
-  using subtitle_rect_t = std::array<std::uint32_t, 4>;
-
-  void store_ocr_pair(
-    std::array<std::uint32_t, v2::subtitle_ocr_record_word_count> &words,
-    const std::uint32_t slot,
-    const subtitle_rect_t core,
-    const subtitle_rect_t cover
+  // The six words the draw reads for a plane state that holds text at its plane.
+  models::host_sbs_subtitle_plane::condition_words_t active_condition(
+    const models::host_sbs_subtitle_plane::words_t &plane
   ) {
-    const auto raw = v2::subtitle_ocr_raw_box_offset +
-      static_cast<std::size_t>(slot) * v2::subtitle_ocr_box_word_count;
-    const auto final = v2::subtitle_ocr_final_box_offset +
-      static_cast<std::size_t>(slot) * v2::subtitle_ocr_box_word_count;
-    for (std::size_t index = 0u; index < core.size(); ++index) {
-      words[raw + index] = core[index];
-      words[final + index] = cover[index];
-    }
-    words[raw + 4u] = std::bit_cast<std::uint32_t>(0.9f);
-    words[raw + 5u] = 0u;
-    words[raw + 6u] = 1u;
-    words[raw + 7u] = 0u;
-    std::copy_n(words.begin() + raw + 4u, 4u, words.begin() + final + 4u);
-  }
-
-  models::host_sbs_subtitle_plane::words_t two_line_subtitle_state(
-    const platf::sbs_debug::frame &frame,
-    const subtitle_rect_t first, const subtitle_rect_t second
-  ) {
-    auto words = current_subtitle_plane(frame, 2u);
-    const auto overlap_width = std::max(0, static_cast<int>(std::min(first[2u], second[2u])) - static_cast<int>(std::max(first[0u], second[0u])));
-    const auto overlap_height = std::max(0, static_cast<int>(std::min(first[3u], second[3u])) - static_cast<int>(std::max(first[1u], second[1u])));
-    words[v2::subtitle_plane_adaptive_offset + 13u] =
-      (first[2u] - first[0u]) * (first[3u] - first[1u]) +
-      (second[2u] - second[0u]) * (second[3u] - second[1u]) -
-      static_cast<std::uint32_t>(overlap_width * overlap_height);
+    models::host_sbs_subtitle_plane::condition_words_t words {};
+    words[0u] = v2::subtitle_condition_param_schema;
+    words[1u] = v2::subtitle_condition_param_tag;
+    words[v2::subtitle_condition_param_current_count_word] = 1u;
+    words[v2::subtitle_condition_param_active_word] = v2::subtitle_condition_param_fully_active_value;
+    words[v2::subtitle_condition_param_target_word] = plane[v2::subtitle_plane_adaptive_offset + 3u];
     return words;
   }
 
-  struct contour_dump_fixture {
+  struct text_protection_fixture {
     platf::sbs_debug::frame completed;
-    std::array<std::uint32_t, v2::subtitle_ocr_record_word_count> ocr;
-    std::array<std::uint32_t, v2::subtitle_plane_state_word_count> locator;
-    std::array<std::uint32_t, v2::subtitle_contour_history_word_count> identity {};
+    models::host_sbs_subtitle_plane::words_t plane {};
+    std::array<std::uint32_t, v2::text_identity_word_count> identity {};
     std::vector<float> state;
   };
 
-  contour_dump_fixture current_contour_dump_fixture(
-    const std::uint32_t first_width = 240u,
-    const std::uint32_t second_width = 240u
-  ) {
-    contour_dump_fixture fixture;
+  // One completed observation whose mask is current and protects pixels: its plane state, the
+  // identity that names it, and a scene state published for the same source time.
+  text_protection_fixture current_text_protection_fixture() {
+    text_protection_fixture fixture;
     auto &completed = fixture.completed;
     completed = subtitle_frame({24u, 0u, 746u, 434u}, 1280u, 720u);
     completed.matched_frame_id = 0x200000041ull;
     completed.matched_observation_timestamp_us = 0x300000001ull;
     completed.depth_input_region.analysis_generation = 0x400000011ull;
-    const auto geometry = models::fit_subtitle_analysis_geometry(
-      completed.depth_input_region.width(), completed.depth_input_region.height(),
-      {completed.field_width, completed.field_height}, completed.field_content);
-    const subtitle_rect_t first {120u, geometry.roi_top + 2u, 120u + first_width, geometry.roi_bottom - 4u};
-    const subtitle_rect_t second {450u, geometry.roi_top + 3u, 450u + second_width, geometry.roi_bottom - 3u};
-    fixture.ocr = empty_ocr(completed, geometry);
-    fixture.ocr[2u] = 1u;
-    fixture.ocr[3u] = fixture.ocr[4u] = 2u;
-    store_ocr_pair(fixture.ocr, 0u, first, first);
-    store_ocr_pair(fixture.ocr, 1u, second, second);
-    fixture.locator = two_line_subtitle_state(completed, first, second);
-    constexpr auto adaptive = v2::subtitle_plane_adaptive_offset;
-    fixture.locator[adaptive + 4u] = static_cast<std::uint32_t>(completed.matched_observation_timestamp_us);
-    fixture.locator[adaptive + 5u] = static_cast<std::uint32_t>(completed.matched_observation_timestamp_us >> 32u);
+    fixture.plane = protected_subtitle_plane(completed);
 
     auto &identity = fixture.identity;
-    identity[0u] = v2::subtitle_contour_schema;
-    identity[1u] = v2::subtitle_contour_history_tag;
+    identity[0u] = v2::text_identity_schema;
+    identity[1u] = v2::text_identity_tag;
     identity[2u] = 1u;
     identity[3u] = 0u;
     identity[4u] = static_cast<std::uint32_t>(completed.matched_frame_id);
@@ -424,23 +358,22 @@ namespace {
     identity[7u] = static_cast<std::uint32_t>(completed.depth_input_region.analysis_generation >> 32u);
     identity[8u] = completed.depth_input_region.width();
     identity[9u] = completed.depth_input_region.height();
-    identity[11u] = models::subtitle_ocr_source_crop_height(identity[8u], identity[9u]);
+    identity[11u] = models::text_mask_source_crop_height(identity[8u], identity[9u]);
     identity[10u] = identity[9u] - identity[11u];
     identity[12u] = static_cast<std::uint32_t>(completed.field_width);
     identity[13u] = static_cast<std::uint32_t>(completed.field_height);
-    identity[14u] = geometry.roi_top;
-    identity[15u] = geometry.roi_bottom;
+    // Words 14 and 15 are reserved and stay zero.
     identity[16u] = completed.field_content.left;
     identity[17u] = completed.field_content.top;
     identity[18u] = completed.field_content.right;
     identity[19u] = completed.field_content.bottom;
-    identity[20u] = fixture.locator[adaptive + 4u];
-    identity[21u] = fixture.locator[adaptive + 5u];
-    identity[22u] = v2::subtitle_contour_recipe;
-    identity[v2::subtitle_contour_history_snapshot_valid_word] = 1u;
+    identity[20u] = static_cast<std::uint32_t>(completed.matched_observation_timestamp_us);
+    identity[21u] = static_cast<std::uint32_t>(completed.matched_observation_timestamp_us >> 32u);
+    identity[22u] = v2::text_identity_recipe;
+    identity[v2::text_identity_matte_valid_word] = 1u;
 
-    // The existing camera-authentication tests validate its seal separately; these tests join
-    // contour evidence to the exact full-sized completed state without emulating a renderer.
+    // The scene-state tests validate its seal separately; these tests join the identity to
+    // a full-sized completed state.
     fixture.state.resize(v2::state_float_count, 0.0f);
     fixture.state[v2::frame_valid] = 1.0f;
     fixture.state[v2::renderer_authorization_bits] = std::bit_cast<float>(v2::contract_tag);
@@ -450,10 +383,9 @@ namespace {
     return fixture;
   }
 
-  bool contour_identity_matches(const contour_dump_fixture &fixture) {
-    return dump_detail::subtitle_contour_identity_matches_completion(
-      word_bytes(fixture.identity), word_bytes(fixture.ocr), word_bytes(fixture.locator),
-      fixture.state, fixture.completed);
+  bool identity_matches(const text_protection_fixture &fixture) {
+    return dump_detail::text_identity_matches_completion(
+      word_bytes(fixture.identity), word_bytes(fixture.plane), fixture.state, fixture.completed);
   }
 
   class scoped_dump_trigger_environment {
@@ -723,22 +655,11 @@ namespace {
       completed.depth_input_region.right = test_case.source_width;
       completed.depth_input_region.bottom = test_case.source_height;
       completed.depth_input_region.tensor_content = completed.field_content;
-      completed.ocr_box_record = resource;
-      completed.subtitle_locator_state = resource;
-      completed.shadow_base_final_parallax = resource;
-      completed.subtitle_contour_support = resource;
-      completed.subtitle_glyph_matte = resource;
+      completed.shadow_final_parallax = resource;
+      completed.subtitle_plane_state = resource;
       completed.subtitle_condition_params = resource;
-      completed.subtitle_contour_field_pin = resource;
-      completed.subtitle_contour_distance = resource;
-      completed.subtitle_contour_identity = resource;
-      completed.subtitle_contour_history = resource;
-      completed.subtitle_contour_source = resource;
-      completed.subtitle_ocr_probability = resource;
-      completed.subtitle_gaussian_weight = resource;
-      completed.subtitle_gaussian_blend = resource;
-      completed.subtitle_gaussian_vertical_conditioned = resource;
-      completed.subtitle_gaussian_control = resource;
+      completed.text_identity = resource;
+      completed.text_band = resource;
       SCOPED_TRACE(
         std::to_string(test_case.field_width) + "x" +
         std::to_string(test_case.field_height)
@@ -746,710 +667,214 @@ namespace {
       ASSERT_TRUE(dump_detail::capture_tensor_grid_is_authenticated(completed));
       EXPECT_TRUE(dump_detail::subtitle_capture_resources_are_authenticated(completed));
       for (auto member : {
-             &platf::sbs_debug::frame::subtitle_contour_support,
-             &platf::sbs_debug::frame::subtitle_glyph_matte,
+             &platf::sbs_debug::frame::shadow_final_parallax,
              &platf::sbs_debug::frame::subtitle_condition_params,
-             &platf::sbs_debug::frame::subtitle_contour_field_pin,
-             &platf::sbs_debug::frame::subtitle_contour_distance,
-             &platf::sbs_debug::frame::subtitle_contour_identity,
-             &platf::sbs_debug::frame::subtitle_contour_history,
-             &platf::sbs_debug::frame::subtitle_contour_source,
-             &platf::sbs_debug::frame::subtitle_ocr_probability,
-             &platf::sbs_debug::frame::subtitle_gaussian_weight,
-             &platf::sbs_debug::frame::subtitle_gaussian_blend,
-             &platf::sbs_debug::frame::subtitle_gaussian_vertical_conditioned,
-             &platf::sbs_debug::frame::subtitle_gaussian_control,
+             &platf::sbs_debug::frame::text_band,
            }) {
-        auto partial_contour = completed;
-        partial_contour.*member = nullptr;
-        EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(partial_contour));
+        auto partial = completed;
+        partial.*member = nullptr;
+        EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(partial));
       }
+      auto uncalibrated = completed;
+      --uncalibrated.model_width;
+      EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(uncalibrated));
       completed.subtitle_work_suppressed = true;
-      completed.subtitle_contour_source = nullptr;
+      completed.text_band = nullptr;
       EXPECT_TRUE(dump_detail::subtitle_capture_resources_are_authenticated(completed))
-        << "suppressed subtitle work keeps the existing none descriptor";
+        << "a completion that did no subtitle work has no subtitle evidence to complete";
     }
 
-    auto partial = gpu_trace_frame();
-    partial.ocr_box_record = resource;
-    EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(partial));
+    auto none = gpu_trace_frame();
+    EXPECT_TRUE(dump_detail::subtitle_capture_resources_are_authenticated(none));
 
-    auto missing_base = gpu_trace_frame();
-    missing_base.ocr_box_record = resource;
-    missing_base.subtitle_locator_state = resource;
-    EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(missing_base));
+    auto state_only = gpu_trace_frame();
+    state_only.subtitle_plane_state = resource;
+    EXPECT_TRUE(dump_detail::subtitle_capture_resources_are_authenticated(state_only))
+      << "a plane state with no identity is a frame nothing was published for";
+
+    auto identity_only = gpu_trace_frame();
+    identity_only.text_identity = resource;
+    EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(identity_only));
+
+    auto missing_rest = gpu_trace_frame();
+    missing_rest.subtitle_plane_state = resource;
+    missing_rest.text_identity = resource;
+    EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(missing_rest));
   }
 
-  TEST(SbsDebugDumpContourTest, JoinsCurrentSct5ToCropDomainAndSourceClock) {
-    const auto too_tall = current_contour_dump_fixture(180u, 200u);
-    ASSERT_TRUE(dump_detail::subtitle_ocr_record_is_canonical_for_frame(
-      word_bytes(too_tall.ocr), too_tall.completed));
-    EXPECT_TRUE(subtitle_records_match_frame(
-      word_bytes(too_tall.ocr), word_bytes(too_tall.locator), too_tall.completed))
-      << "all producer-qualified current OCR pairs are retained, including tall cores";
-    const auto fixture = current_contour_dump_fixture();
-    ASSERT_TRUE(subtitle_records_match_frame(
-      word_bytes(fixture.ocr), word_bytes(fixture.locator), fixture.completed));
-    ASSERT_TRUE(contour_identity_matches(fixture));
-    for (const std::size_t index : {
-           0u, 1u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u,
-           14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u, 22u, 23u, 24u, 25u, 26u, 31u,
-         }) {
+  TEST(SbsDebugDumpTextProtectionTest, IdentityNamesTheObservationOfThePlaneState) {
+    const auto fixture = current_text_protection_fixture();
+    ASSERT_TRUE(plane_state_matches_frame(fixture.plane, fixture.completed));
+    ASSERT_TRUE(identity_matches(fixture));
+    for (std::size_t index = 0u; index < fixture.identity.size(); ++index) {
       auto forged = fixture;
       forged.identity[index] ^= 1u;
-      EXPECT_FALSE(contour_identity_matches(forged)) << "SCT5 word " << index;
+      EXPECT_FALSE(identity_matches(forged)) << "identity word " << index;
     }
     auto forged = fixture;
-    forged.identity[2u] = 2u;
-    EXPECT_FALSE(contour_identity_matches(forged));
-    forged = fixture;
-    forged.state[v2::gain_last_observation_low] = std::bit_cast<float>(fixture.identity[20u] + 1u);
-    EXPECT_FALSE(contour_identity_matches(forged));
+    forged.identity[2u] = forged.identity[v2::text_identity_matte_valid_word] = 2u;
+    EXPECT_FALSE(identity_matches(forged));
     forged = fixture;
     forged.state[v2::control_reserved_0] = std::bit_cast<float>(1u);
-    EXPECT_FALSE(contour_identity_matches(forged));
+    EXPECT_FALSE(identity_matches(forged));
     forged = fixture;
-    forged.state[v2::frame_valid] = 0.0f;
-    EXPECT_FALSE(contour_identity_matches(forged));
-    forged.identity[2u] = forged.identity[3u] = 0u;
-    forged.identity[v2::subtitle_contour_history_snapshot_valid_word] = 0u;
-    forged.state[v2::renderer_authorization_bits] = 0.0f;
-    forged.locator[v2::subtitle_plane_flags_word] = 0u;
-    forged.locator[v2::subtitle_plane_current_slot_mask_word] = 0u;
-    EXPECT_TRUE(contour_identity_matches(forged)) << "invalid geometry can publish canonical empty contour evidence";
+    forged.identity.back() = 1u;
+    EXPECT_FALSE(identity_matches(forged));
+    EXPECT_FALSE(dump_detail::text_identity_matches_completion(
+      std::vector<std::uint8_t>(word_bytes(fixture.identity).size() - 4u),
+      word_bytes(fixture.plane), fixture.state, fixture.completed));
   }
 
-  TEST(SbsDebugDumpContourTest, CurrentCoversCannotForgeInactivePixelAuthority) {
-    auto fixture = current_contour_dump_fixture();
-    ASSERT_TRUE(contour_identity_matches(fixture));
-    fixture.identity[2u] = 0u;
-    EXPECT_FALSE(contour_identity_matches(fixture));
+  TEST(SbsDebugDumpTextProtectionTest, MaskWordAgreesWithThePlaneStateAndTheScene) {
+    const auto fixture = current_text_protection_fixture();
+    constexpr auto mask_current = 2u;
+    constexpr auto mask_current_copy = v2::text_identity_matte_valid_word;
+
+    // The mask is current and the scene is usable, so the plane state must say both are.
+    auto unusable = fixture;
+    unusable.plane[v2::subtitle_plane_flags_word] = 0u;
+    unusable.plane[v2::subtitle_plane_current_slot_mask_word] = 0u;
+    EXPECT_FALSE(identity_matches(unusable));
+
+    // A current mask can protect nothing.
+    auto nothing_protected = fixture;
+    nothing_protected.plane = current_subtitle_plane(fixture.completed, false);
+    EXPECT_TRUE(identity_matches(nothing_protected));
+
+    // The mask network did not run for the observation: the plane state cannot be usable.
+    auto no_mask = fixture;
+    no_mask.identity[mask_current] = no_mask.identity[mask_current_copy] = 0u;
+    EXPECT_FALSE(identity_matches(no_mask));
+    no_mask.plane = current_subtitle_plane(fixture.completed, false, false);
+    EXPECT_TRUE(identity_matches(no_mask));
+
+    // The scene's state is not published for this source time: nothing is usable either.
+    auto stale_scene = fixture;
+    stale_scene.state[v2::gain_last_observation_low] = std::bit_cast<float>(fixture.identity[20u] + 1u);
+    EXPECT_FALSE(identity_matches(stale_scene));
+    stale_scene.plane = current_subtitle_plane(fixture.completed, false, false);
+    EXPECT_TRUE(identity_matches(stale_scene)) << "the mask stays current while the depth is not usable";
+
+    auto invalid_scene = fixture;
+    invalid_scene.state[v2::frame_valid] = 0.0f;
+    EXPECT_FALSE(identity_matches(invalid_scene));
+    invalid_scene.state[v2::renderer_authorization_bits] = 0.0f;
+    invalid_scene.plane = current_subtitle_plane(fixture.completed, false, false);
+    EXPECT_TRUE(identity_matches(invalid_scene));
+
+    // A picture too large for the mask cannot have a current one.
+    auto too_large = fixture;
+    too_large.completed.depth_input_region.source_width =
+      too_large.completed.depth_input_region.right = v2::text_band_max_extent + 1u;
+    EXPECT_FALSE(identity_matches(too_large));
   }
 
-  TEST(SbsDebugDumpContourTest, ReadyActualOcrCannotForgeCurrentPlaneAbstention) {
-    auto fixture = current_contour_dump_fixture();
-    ASSERT_TRUE(contour_identity_matches(fixture));
-    fixture.locator[v2::subtitle_plane_flags_word] = 0u;
-    fixture.locator[v2::subtitle_plane_current_slot_mask_word] = 0u;
-    fixture.identity[2u] = 0u;
-    EXPECT_FALSE(contour_identity_matches(fixture))
-      << "a ready actual nonempty OCR record grants all current slots even if support is cleared";
-
-    auto empty = current_contour_dump_fixture();
-    empty.ocr[3u] = empty.ocr[4u] = 0u;
-    std::fill(empty.ocr.begin() + v2::subtitle_ocr_raw_box_offset, empty.ocr.end(), 0u);
-    empty.locator[v2::subtitle_plane_current_slot_mask_word] = 0u;
-    empty.identity[2u] = 0u;
-    ASSERT_TRUE(contour_identity_matches(empty))
-      << "ready authoritative empty OCR retains a valid current publication without pins";
-    empty.locator[v2::subtitle_plane_flags_word] = 0u;
-    EXPECT_FALSE(contour_identity_matches(empty));
-
-    auto invalid_probe = current_contour_dump_fixture();
-    invalid_probe.locator[v2::subtitle_plane_adaptive_offset + 15u] = 1u;
-    invalid_probe.identity[2u] = 0u;
-    EXPECT_TRUE(contour_identity_matches(invalid_probe))
-      << "invalid Base probe suppresses pins while retaining exact current OCR slots";
-  }
-
-  TEST(SbsDebugDumpContourTest, ControllerClockIsIndependentButInvalidProbeAbstains) {
-    auto fixture = current_contour_dump_fixture();
-    const auto a = v2::subtitle_plane_adaptive_offset;
-    fixture.locator[a + 4u] = 1234u;
-    fixture.locator[a + 5u] = 0u;
-    ASSERT_TRUE(contour_identity_matches(fixture));
-    fixture.locator[a + 1u] = 0u;
-    fixture.locator[a + 4u] = 0u;
-    ASSERT_TRUE(contour_identity_matches(fixture));
-    fixture.locator[a + 15u] = 1u;
-    EXPECT_FALSE(contour_identity_matches(fixture));
-    fixture.identity[2u] = 0u;
-    EXPECT_TRUE(contour_identity_matches(fixture));
-    EXPECT_EQ(fixture.identity[v2::subtitle_contour_history_snapshot_valid_word], 1u);
-  }
-
-  TEST(SbsDebugDumpContourTest, HeldTupleUsesRetainedSourceClockAndCannotFreshStampIdentity) {
-    auto held = current_contour_dump_fixture();
+  TEST(SbsDebugDumpTextProtectionTest, HeldIdentityKeepsItsOwnFrameAndSourceTime) {
+    auto held = current_text_protection_fixture();
     ++held.completed.matched_frame_id;
     held.completed.matched_observation_timestamp_us += 33333u;
     held.completed.gpu_undecided_completion = true;
-    // subtitle_records_match_completion additionally proves the older OCR8/UIP1 tuple from the
-    // committed completion ring. SCT5 must independently join that same older frame and clock.
-    ASSERT_TRUE(contour_identity_matches(held));
+    // subtitle_plane_state_matches_completion additionally proves the older state from the
+    // committed completion ring. The identity must name that same older frame and time.
+    ASSERT_TRUE(identity_matches(held));
     auto forged = held;
     forged.identity[4u] = static_cast<std::uint32_t>(held.completed.matched_frame_id);
     forged.identity[5u] = static_cast<std::uint32_t>(held.completed.matched_frame_id >> 32u);
-    EXPECT_FALSE(contour_identity_matches(forged));
+    EXPECT_FALSE(identity_matches(forged));
     forged = held;
     forged.identity[20u] = static_cast<std::uint32_t>(held.completed.matched_observation_timestamp_us);
     forged.identity[21u] = static_cast<std::uint32_t>(held.completed.matched_observation_timestamp_us >> 32u);
-    EXPECT_FALSE(contour_identity_matches(forged));
+    EXPECT_FALSE(identity_matches(forged));
     held.completed.gpu_undecided_completion = false;
-    EXPECT_FALSE(contour_identity_matches(held));
+    EXPECT_FALSE(identity_matches(held));
   }
 
-  TEST(SbsDebugDumpContourTest, HeldOlderFrameMayRetainTheCurrentSourceTimestamp) {
-    auto held = current_contour_dump_fixture();
+  TEST(SbsDebugDumpTextProtectionTest, HeldOlderFrameMayKeepTheCurrentSourceTime) {
+    auto held = current_text_protection_fixture();
     ++held.completed.matched_frame_id;
     held.completed.gpu_undecided_completion = true;
-    // The source timeline is nondecreasing. Equal PTS belongs to the frozen older tuple;
-    // it does not create another RGB confirmation or spend adaptive controller time.
-    ASSERT_TRUE(contour_identity_matches(held));
+    // The source timeline is nondecreasing: an equal time belongs to the held older state.
+    ASSERT_TRUE(identity_matches(held));
     auto future = held;
     --future.completed.matched_observation_timestamp_us;
-    EXPECT_FALSE(contour_identity_matches(future));
+    EXPECT_FALSE(identity_matches(future));
     held.identity[4u] = static_cast<std::uint32_t>(held.completed.matched_frame_id);
     held.identity[5u] = static_cast<std::uint32_t>(held.completed.matched_frame_id >> 32u);
-    EXPECT_FALSE(contour_identity_matches(held));
+    EXPECT_FALSE(identity_matches(held));
   }
 
-  TEST(SbsDebugDumpContourTest, TextureAbiRequiresExactTypedBytesAndUnsupportedPlaceholder) {
-    using role_e = dump_detail::subtitle_contour_texture_e;
-    auto completed = current_contour_dump_fixture().completed;
-    const auto verify = [&](role_e role, DXGI_FORMAT format, std::uint32_t width,
-                            std::uint32_t height, std::size_t pixel_bytes) {
-      const auto row_bytes = static_cast<std::size_t>(width) * pixel_bytes;
-      const auto byte_count = row_bytes * height;
-      EXPECT_TRUE(dump_detail::subtitle_contour_texture_layout_is_authenticated(
-        role, format, width, height, row_bytes, byte_count, completed));
-      EXPECT_FALSE(dump_detail::subtitle_contour_texture_layout_is_authenticated(
-        role, format == DXGI_FORMAT_R32_FLOAT ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R32_FLOAT,
-        width, height, row_bytes, byte_count, completed));
-      EXPECT_FALSE(dump_detail::subtitle_contour_texture_layout_is_authenticated(
-        role, format, width, height, row_bytes + 4u, byte_count, completed));
-      EXPECT_FALSE(dump_detail::subtitle_contour_texture_layout_is_authenticated(
-        role, format, width, height, row_bytes, byte_count - 1u, completed));
-      EXPECT_FALSE(dump_detail::subtitle_contour_texture_layout_is_authenticated(
-        role, format, width + 1u, height, row_bytes, byte_count, completed));
+  TEST(SbsDebugDumpTextProtectionTest, BandLayoutIsNativeDisplayColourOrOnePixel) {
+    auto completed = current_text_protection_fixture().completed;
+    const auto accepts = [&](const DXGI_FORMAT format, const std::uint32_t width, const std::uint32_t height,
+                             const std::size_t row_bytes, const std::size_t byte_count) {
+      return dump_detail::subtitle_band_layout_is_authenticated(
+        format, width, height, row_bytes, byte_count, completed);
     };
-    const auto crop_height = models::subtitle_ocr_source_crop_height(1280u, 720u);
-    verify(role_e::support, DXGI_FORMAT_R32_UINT, 1280u, crop_height, 4u);
-    verify(role_e::history, DXGI_FORMAT_R32G32B32A32_FLOAT, 1280u, crop_height, 16u);
-    verify(role_e::source, DXGI_FORMAT_R16G16B16A16_FLOAT, 1280u, crop_height, 8u);
-    verify(role_e::field_pin, DXGI_FORMAT_R32_UINT, 770u, 434u, 4u);
-    verify(role_e::distance, DXGI_FORMAT_R32_FLOAT, 770u, 434u, 4u);
-    verify(role_e::gaussian_weight, DXGI_FORMAT_R32_FLOAT, 770u, 434u, 4u);
-    verify(role_e::gaussian_blend, DXGI_FORMAT_R32_FLOAT, 770u, 434u, 4u);
-    verify(role_e::gaussian_vertical_conditioned, DXGI_FORMAT_R32_FLOAT, 770u, 434u, 4u);
+    const auto band_height = models::text_mask_source_crop_height(1280u, 720u);
+    constexpr std::size_t row_bytes = 1280u * 8u;
+    const auto byte_count = row_bytes * band_height;
+    EXPECT_TRUE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1280u, band_height, row_bytes, byte_count));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R32G32B32A32_FLOAT, 1280u, band_height, row_bytes * 2u, byte_count * 2u));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R32_UINT, 1280u, band_height, row_bytes / 2u, byte_count / 2u));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1280u, band_height, row_bytes + 8u, byte_count));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1280u, band_height, row_bytes, byte_count - 1u));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1281u, band_height, row_bytes, byte_count));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1280u, band_height + 1u, row_bytes, byte_count));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 1u, 8u, 8u));
+
     completed.depth_input_region.source_width = completed.depth_input_region.right =
-      v2::subtitle_contour_source_max_extent + 1u;
-    verify(role_e::support, DXGI_FORMAT_R32_UINT, 1u, 1u, 4u);
-    verify(role_e::history, DXGI_FORMAT_R32G32B32A32_FLOAT, 1u, 1u, 16u);
-    verify(role_e::source, DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 1u, 8u);
-    verify(role_e::field_pin, DXGI_FORMAT_R32_UINT, 770u, 434u, 4u);
-    verify(role_e::distance, DXGI_FORMAT_R32_FLOAT, 770u, 434u, 4u);
-    verify(role_e::gaussian_weight, DXGI_FORMAT_R32_FLOAT, 770u, 434u, 4u);
-    verify(role_e::gaussian_blend, DXGI_FORMAT_R32_FLOAT, 770u, 434u, 4u);
-    verify(role_e::gaussian_vertical_conditioned, DXGI_FORMAT_R32_FLOAT, 770u, 434u, 4u);
-    EXPECT_FALSE(dump_detail::subtitle_contour_texture_layout_is_authenticated(
-      role_e::source, DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 2u, 8u, 16u, completed));
-    EXPECT_FALSE(dump_detail::subtitle_contour_texture_layout_is_authenticated(
-      role_e::support, DXGI_FORMAT_R32_UINT, 1280u, crop_height, 5120u,
-      5120u * crop_height, completed));
+      v2::text_band_max_extent + 1u;
+    EXPECT_TRUE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 1u, 8u, 8u));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 2u, 8u, 16u));
+    EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1280u, band_height, row_bytes, byte_count));
   }
 
-  TEST(SbsDebugDumpContourTest, EmptyContourGatePreservesIndependentLegalEmptyDetectorSnapshot) {
-    auto fixture = current_contour_dump_fixture();
-    fixture.identity[2u] = 0u;
-    fixture.ocr[3u] = fixture.ocr[4u] = 0u;
-    std::fill(fixture.ocr.begin() + v2::subtitle_ocr_raw_box_offset, fixture.ocr.end(), 0u);
-    const auto native_pixels = static_cast<std::size_t>(fixture.identity[8u]) * fixture.identity[11u];
-    const auto field_pixels = static_cast<std::size_t>(fixture.identity[12u]) * fixture.identity[13u];
-    std::vector<std::uint8_t> support(native_pixels * 4u), pin(field_pixels * 4u);
-    std::vector<std::uint8_t> history(native_pixels * 16u), source(native_pixels * 8u);
-    std::vector<std::uint8_t> probability(v2::subtitle_ocr_output_width * v2::subtitle_ocr_output_height * 4u);
-    auto distance = repeated_word_bytes(v2::subtitle_contour_distance_empty_bits, field_pixels);
-    source[1u] = 0x38u;  // RGBA16F red=0.5, alpha=1, matching the finite display-crop ABI.
-    source[7u] = 0x3cu;
-    history[3u] = 0x3fu;  // RGB red=0.5 from the same source pixel.
-    history[14u] = 0x00u; history[15u] = 0x40u;  // Valid RGB, empty UI mask: code2.
-    probability[3u] = 0x3fu;  // Opaque float32 detector probability=0.5.
-    const auto valid = [&]() {
-      return dump_detail::subtitle_contour_clear_policy_is_authenticated(
-        word_bytes(fixture.identity), word_bytes(fixture.ocr), fixture.state,
-        support, pin, distance, history, source, probability);
+  TEST(SbsDebugDumpTextProtectionTest, ConditionWordsAgreeWithThePlaneState) {
+    const auto frame = subtitle_frame({0u, 0u, 770u, 434u}, 1920u, 1080u);
+    const auto matches = [](const models::host_sbs_subtitle_plane::condition_words_t &condition,
+                            const models::host_sbs_subtitle_plane::words_t &plane) {
+      return dump_detail::subtitle_condition_matches_plane_state(word_bytes(condition), word_bytes(plane));
     };
-    ASSERT_TRUE(valid()) << "legal empty OCR is valid evidence before any current cover is admitted";
-    for (auto *payload : {&support, &pin, &history}) {
-      (*payload)[0u] = 1u;
-      EXPECT_FALSE(valid());
-      (*payload)[0u] = 0u;
+    const auto held = protected_subtitle_plane(frame);
+    const auto active = active_condition(held);
+    ASSERT_TRUE(matches(active, held));
+    for (const auto &[word, value] : std::array<std::pair<std::size_t, std::uint32_t>, 6u> {{
+           {0u, v2::subtitle_condition_param_schema + 1u},
+           {1u, 0u},
+           {v2::subtitle_condition_param_current_count_word, 2u},
+           {v2::subtitle_condition_param_current_kind_mask_word, 1u},
+           {v2::subtitle_condition_param_active_word, 1u},
+           {v2::subtitle_condition_param_target_word, active[v2::subtitle_condition_param_target_word] ^ 1u},
+         }}) {
+      auto changed = active;
+      changed[word] = value;
+      EXPECT_FALSE(matches(changed, held)) << "condition word " << word;
     }
-    distance[0u] = 1u;
-    EXPECT_FALSE(valid());
-    distance = repeated_word_bytes(v2::subtitle_contour_distance_empty_bits, field_pixels);
-    fixture.ocr[2u] = 0u;
-    EXPECT_FALSE(valid()) << "globally invalid detector output cannot authorize raw snapshots";
-    std::fill(source.begin(), source.end(), 0u);
-    std::fill(probability.begin(), probability.end(), 0u);
-    std::fill(history.begin(), history.end(), 0u);
-    fixture.identity[v2::subtitle_contour_history_snapshot_valid_word] = 0u;
-    fixture.identity[3u] = 0u;
-    EXPECT_TRUE(valid());
-    fixture.ocr[2u] = 1u;
-    fixture.state[v2::gain_last_observation_low] = std::bit_cast<float>(fixture.identity[20u] + 1u);
-    probability[0u] = 1u;
-    EXPECT_FALSE(valid()) << "a stale geometry clock cannot authorize the next Pmap";
-    probability[0u] = 0u;
-    EXPECT_TRUE(valid());
-  }
 
-  TEST(SbsDebugDumpContourTest, UnsupportedSourceAcceptsOnlyCanonicalEmptySeedPayloads) {
-    auto fixture = current_contour_dump_fixture();
-    fixture.identity[2u] = fixture.identity[3u] = 0u;
-    fixture.identity[v2::subtitle_contour_history_snapshot_valid_word] = 0u;
-    fixture.identity[8u] = v2::subtitle_contour_source_max_extent + 1u;
-    const auto field_pixels = static_cast<std::size_t>(fixture.identity[12u]) * fixture.identity[13u];
-    std::vector<std::uint8_t> support(4u), pin(field_pixels * 4u), history(16u), source(8u);
-    std::vector<std::uint8_t> probability(v2::subtitle_ocr_output_width * v2::subtitle_ocr_output_height * 4u);
-    const auto distance = repeated_word_bytes(v2::subtitle_contour_distance_empty_bits, field_pixels);
-    const auto valid = [&]() {
-      return dump_detail::subtitle_contour_clear_policy_is_authenticated(
-        word_bytes(fixture.identity), word_bytes(fixture.ocr), fixture.state,
-        support, pin, distance, history, source, probability);
-    };
-    ASSERT_TRUE(valid());
-    for (auto *payload : {&support, &pin, &history, &source, &probability}) {
-      (*payload)[0u] = 1u;
-      EXPECT_FALSE(valid());
-      (*payload)[0u] = 0u;
-    }
-    source.push_back(0u);
-    EXPECT_FALSE(valid()) << "even cleared unsupported snapshots require the exact placeholder byte count";
-    source.pop_back();
-    fixture.identity[2u] = 1u;
-    EXPECT_FALSE(valid());
-  }
+    // With nothing held at a plane the payload is zero under a fresh schema and tag.
+    models::host_sbs_subtitle_plane::condition_words_t inactive {};
+    inactive[0u] = v2::subtitle_condition_param_schema;
+    inactive[1u] = v2::subtitle_condition_param_tag;
+    EXPECT_FALSE(matches(inactive, held));
+    const auto nothing_protected = current_subtitle_plane(frame, false);
+    EXPECT_TRUE(matches(inactive, nothing_protected));
+    EXPECT_FALSE(matches(active, nothing_protected));
+    const auto unusable = current_subtitle_plane(frame, false, false);
+    EXPECT_TRUE(matches(inactive, unusable));
+    EXPECT_FALSE(matches({}, unusable)) << "a dumped condition always has its schema and tag";
 
-  TEST(SbsDebugDumpContourTest, GaussianFieldsRequireJoinedControlEndpointsAndExactEmptyBase) {
-    // This isolates saved-field admission; real q/plane production is covered by native shaders.
-    auto fixture = current_contour_dump_fixture();
-    fixture.identity[12u] = 3u; fixture.identity[13u] = 2u;
-    fixture.identity[16u] = 1u; fixture.identity[17u] = 0u;
-    fixture.identity[18u] = 2u; fixture.identity[19u] = 2u;
-    auto locator = fixture.locator;
-    locator[v2::subtitle_plane_current_slot_mask_word] = 1u;
-    locator[v2::subtitle_plane_field_extent_offset] = 3u;
-    locator[v2::subtitle_plane_field_extent_offset + 1u] = 2u;
-    locator[v2::subtitle_plane_content_offset] = 1u;
-    locator[v2::subtitle_plane_content_offset + 1u] = 0u;
-    locator[v2::subtitle_plane_content_offset + 2u] = 2u;
-    locator[v2::subtitle_plane_content_offset + 3u] = 2u;
-    locator[v2::subtitle_plane_adaptive_offset + 13u] = 2u;
-    constexpr auto target_bits = 0x80000000u;
-    locator[v2::subtitle_plane_adaptive_offset + 3u] = target_bits;
-    auto distance = repeated_word_bytes(v2::subtitle_contour_distance_empty_bits, 6u);
-    auto weight = repeated_word_bytes(0u, 6u);
-    auto base = repeated_word_bytes(std::bit_cast<std::uint32_t>(0.01234567f), 6u);
-    const auto store_word = [](auto &bytes, std::size_t index, std::uint32_t value) {
-      std::memcpy(bytes.data() + index * sizeof(value), &value, sizeof(value));
-    };
-    // Distinct padding and signed-zero content must all survive an empty publication exactly.
-    store_word(base, 1u, target_bits);
-    auto blend = base, vertical = base, final = base;
-    auto control = repeated_word_bytes(0u, 1u);
-    const auto valid = [&]() {
-      return dump_detail::subtitle_gaussian_fields_are_authenticated(
-        word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, weight, blend,
-        vertical, control, base, final);
-    };
-    ASSERT_TRUE(valid());
-    for (auto *payload : {&blend, &vertical, &final}) {
-      (*payload)[0u] ^= 1u;
-      EXPECT_FALSE(valid());
-      (*payload)[0u] ^= 1u;
-    }
-    weight[0u] = 1u;
-    EXPECT_FALSE(valid());
-    weight[0u] = 0u;
-    control[0u] = 1u;
-    EXPECT_FALSE(valid()) << "empty q cannot run shared conditioning";
-    control[0u] = 0u;
-    control.push_back(0u);
-    EXPECT_FALSE(valid()) << "control is exactly one uint32";
-    control.pop_back();
+    // Protected pixels over a scene sample that is not a number hold nothing at a plane.
+    auto invalid_sample = held;
+    invalid_sample[v2::subtitle_plane_adaptive_offset + 15u] = 1u;
+    EXPECT_FALSE(matches(active, invalid_sample));
+    EXPECT_TRUE(matches(inactive, invalid_sample));
 
-    for (std::size_t i : {1u, 4u}) store_word(distance, i, 0u);
-    weight = repeated_word_bytes(std::bit_cast<std::uint32_t>(1.0f), 6u);
-    blend = repeated_word_bytes(target_bits, 6u);
-    vertical = blend; final = blend; control[0u] = 1u;
-    ASSERT_TRUE(valid()) << "q0/M1 retains signed target, including nearest-content padding";
-    for (auto *payload : {&weight, &blend}) {
-      (*payload)[0u] ^= 1u;
-      EXPECT_FALSE(valid());
-      (*payload)[0u] ^= 1u;
-    }
-    store_word(distance, 1u, target_bits);
-    EXPECT_FALSE(valid()) << "q zero is positive, not signed depth zero";
-    store_word(distance, 1u, 0u);
-    locator[v2::subtitle_plane_flags_word] = 0u;
-    EXPECT_FALSE(valid()) << "current full-strength plane authority is required";
-  }
-
-  TEST(SbsDebugDumpContourTest, CompletionBudgetAuthenticatesDirectProposalAndFeasibleBase) {
-    // Isolated admission samples: D is in parallax pixels, not squared source distance.
-    auto fixture = current_contour_dump_fixture();
-    fixture.identity[12u] = 3u; fixture.identity[13u] = 2u;
-    fixture.identity[16u] = 1u; fixture.identity[17u] = 0u;
-    fixture.identity[18u] = 2u; fixture.identity[19u] = 2u;
-    auto locator = fixture.locator;
-    locator[v2::subtitle_plane_current_slot_mask_word] = 1u;
-    locator[v2::subtitle_plane_field_extent_offset] = 3u;
-    locator[v2::subtitle_plane_field_extent_offset + 1u] = 2u;
-    locator[v2::subtitle_plane_content_offset] = 1u;
-    locator[v2::subtitle_plane_content_offset + 1u] = 0u;
-    locator[v2::subtitle_plane_content_offset + 2u] = 2u;
-    locator[v2::subtitle_plane_content_offset + 3u] = 2u;
-    locator[v2::subtitle_plane_adaptive_offset + 13u] = 2u;
-    constexpr float target = 0.015625f;  // 20 px at the fixture's source width 1280.
-    locator[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(target);
-    auto distance = repeated_word_bytes(v2::subtitle_contour_distance_empty_bits, 6u);
-    const auto store_word = [](auto &bytes, std::size_t index, std::uint32_t value) {
-      std::memcpy(bytes.data() + index * sizeof(value), &value, sizeof(value));
-    };
-    for (const float b : {0.0078125f, 0.0234375f}) {  // Ten pixels below/above the UI.
-      SCOPED_TRACE(b);
-      const auto base = repeated_word_bytes(std::bit_cast<std::uint32_t>(b), 6u);
-      auto weight = repeated_word_bytes(std::bit_cast<std::uint32_t>(0.5f), 6u);
-      const float direct = b < target ? 0.01171875f : 0.01953125f;
-      auto blend = repeated_word_bytes(std::bit_cast<std::uint32_t>(direct), 6u);
-      auto vertical = blend, final = blend;
-      const auto control = repeated_word_bytes(1u, 1u);
-      for (std::size_t i : {1u, 4u}) store_word(distance, i, std::bit_cast<std::uint32_t>(5.0f));
-      const auto valid = [&]() {
-        return dump_detail::subtitle_gaussian_fields_are_authenticated(
-          word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, weight,
-          blend, vertical, control, base, final);
-      };
-      ASSERT_TRUE(valid()) << "D5 completes either ten-pixel Base gap directly, including padding";
-      constexpr float admitted_weight = 0.500001f;
-      weight = repeated_word_bytes(std::bit_cast<std::uint32_t>(admitted_weight), 6u);
-      ASSERT_TRUE(valid()) << "admitted M error must not perturb the direct budget proposal";
-      const volatile float inverse = 1.0f - admitted_weight;
-      const volatile float base_term = inverse * b;
-      const volatile float ui_term = admitted_weight * target;
-      const float obsolete_lerp = base_term + ui_term;
-      ASSERT_NE(std::bit_cast<std::uint32_t>(obsolete_lerp), std::bit_cast<std::uint32_t>(direct));
-      blend = repeated_word_bytes(std::bit_cast<std::uint32_t>(obsolete_lerp), 6u);
-      EXPECT_FALSE(valid()) << "a lerp reconstructed from rounded M is not the direct proposal";
-      blend = repeated_word_bytes(std::bit_cast<std::uint32_t>(direct), 6u);
-      weight = repeated_word_bytes(std::bit_cast<std::uint32_t>(0.500004f), 6u);
-      EXPECT_FALSE(valid()) << "the generated M error ceiling still applies";
-      for (const float d : {10.0f, 11.0f}) {
-        for (std::size_t i : {1u, 4u}) store_word(distance, i, std::bit_cast<std::uint32_t>(d));
-        weight = repeated_word_bytes(0u, 6u);
-        blend = base; vertical = base; final = base;
-        ASSERT_TRUE(valid()) << "D at or above the immutable Base gap has no influence";
-        weight[0u] = 1u;
-        EXPECT_FALSE(valid()) << "feasible Base requires exact +0 M, not a tiny positive weight";
-      }
-    }
-    // Equal numerical UI/Base depths still follow the Base-copy branch when D>0.
-    locator[v2::subtitle_plane_adaptive_offset + 3u] = 0x80000000u;
-    for (std::size_t i : {1u, 4u}) store_word(distance, i, std::bit_cast<std::uint32_t>(1.0f));
-    const auto zero = repeated_word_bytes(0u, 6u);
-    auto blend = zero;
-    ASSERT_TRUE(dump_detail::subtitle_gaussian_fields_are_authenticated(
-      word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, zero,
-      blend, zero, repeated_word_bytes(1u, 1u), zero, zero));
-    store_word(blend, 0u, 0x80000000u);
-    EXPECT_FALSE(dump_detail::subtitle_gaussian_fields_are_authenticated(
-      word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, zero,
-      blend, zero, repeated_word_bytes(1u, 1u), zero, zero));
-
-    struct near_endpoint_t {
-      std::uint32_t source_width;
-      float base;
-      float target;
-    };
-    for (const auto sample : {near_endpoint_t {315u, -0.04f, 12.0f / 315.0f},
-                             near_endpoint_t {2365u, 0.015083770267665386f, 0.005073995795100927f}}) {
-      SCOPED_TRACE(sample.source_width);
-      fixture.identity[8u] = sample.source_width;
-      locator[v2::subtitle_plane_source_extent_offset] = sample.source_width;
-      locator[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(sample.target);
-      const volatile float difference = sample.target - sample.base;
-      const volatile float gap = std::abs(difference) * static_cast<float>(sample.source_width);
-      const float d = std::nextafter(static_cast<float>(gap), 0.0f);
-      const volatile float remaining = d / gap;
-      const float m = 1.0f - remaining;
-      ASSERT_GT(m, 0.0f);
-      ASSERT_LT(m, 1.0f);
-      const volatile float normalized = d / static_cast<float>(sample.source_width);
-      const float unclamped = difference > 0.0f ?
-        sample.target - normalized : sample.target + normalized;
-      if (difference > 0.0f) EXPECT_LT(unclamped, sample.base);
-      else EXPECT_GT(unclamped, sample.base);
-      for (std::size_t i : {1u, 4u}) store_word(distance, i, std::bit_cast<std::uint32_t>(d));
-      const auto base = repeated_word_bytes(std::bit_cast<std::uint32_t>(sample.base), 6u);
-      const auto weight = repeated_word_bytes(std::bit_cast<std::uint32_t>(m), 6u);
-      auto proposal = base;
-      const auto valid = [&]() {
-        return dump_detail::subtitle_gaussian_fields_are_authenticated(
-          word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, weight,
-          proposal, base, repeated_word_bytes(1u, 1u), base, base);
-      };
-      ASSERT_TRUE(valid()) << "interior M may complete to exact Base after endpoint clamping";
-      proposal = repeated_word_bytes(std::bit_cast<std::uint32_t>(unclamped), 6u);
-      EXPECT_FALSE(valid()) << "one-ULP overshoot beyond Base is never an admitted proposal";
-    }
-    // Actual saved SM5 output at W854 uses D * float(1/W), which can differ from
-    // a correctly rounded D/W followed by subtraction. Both signs are admitted.
-    for (const float b : {0.004588784649968147f, 0.03f}) {
-      constexpr std::uint32_t source_width = 854u;
-      constexpr float ui = 0.014051521196961403f, d = 6.206886291503906f;
-      fixture.identity[8u] = source_width;
-      locator[v2::subtitle_plane_source_extent_offset] = source_width;
-      locator[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(ui);
-      const volatile float difference = ui - b;
-      const volatile float gap = std::abs(difference) * static_cast<float>(source_width);
-      const volatile float remaining = d / gap;
-      const float m = 1.0f - remaining;
-      const volatile float reciprocal = 1.0f / static_cast<float>(source_width);
-      const volatile float normalized = d * reciprocal;
-      const float native = difference > 0.0f ? ui - normalized : ui + normalized;
-      if (b < ui) {
-        EXPECT_EQ(std::bit_cast<std::uint32_t>(native), 1004423210u);
-      }
-      for (std::size_t i : {1u, 4u}) store_word(distance, i, std::bit_cast<std::uint32_t>(d));
-      const auto base = repeated_word_bytes(std::bit_cast<std::uint32_t>(b), 6u);
-      const auto weight = repeated_word_bytes(std::bit_cast<std::uint32_t>(m), 6u);
-      const auto proposal = repeated_word_bytes(std::bit_cast<std::uint32_t>(native), 6u);
-      EXPECT_TRUE(dump_detail::subtitle_gaussian_fields_are_authenticated(
-        word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, weight,
-        proposal, proposal, repeated_word_bytes(1u, 1u), base, proposal));
-    }
-    // The representational enclosure remains specific to the direct budget operation.
-    // This retired weighted-blend witness lies beyond even the legal reciprocal path.
-    fixture.identity[8u] = 120u;
-    locator[v2::subtitle_plane_source_extent_offset] = 120u;
-    locator[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(0.01f);
-    for (std::size_t i : {1u, 4u}) store_word(distance, i, std::bit_cast<std::uint32_t>(2.863717794418335f));
-    const auto negative_base = repeated_word_bytes(std::bit_cast<std::uint32_t>(-0.014353686012327671f), 6u);
-    const auto negative_weight = repeated_word_bytes(std::bit_cast<std::uint32_t>(0.02009439468383789f), 6u);
-    const auto direct = repeated_word_bytes(std::bit_cast<std::uint32_t>(-0.013864316046237946f), 6u);
-    const auto obsolete = repeated_word_bytes(std::bit_cast<std::uint32_t>(-0.013864313252270222f), 6u);
-    EXPECT_TRUE(dump_detail::subtitle_gaussian_fields_are_authenticated(
-      word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, negative_weight,
-      direct, direct, repeated_word_bytes(1u, 1u), negative_base, direct));
-    EXPECT_FALSE(dump_detail::subtitle_gaussian_fields_are_authenticated(
-      word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, negative_weight,
-      obsolete, direct, repeated_word_bytes(1u, 1u), negative_base, direct));
-  }
-
-  TEST(SbsDebugDumpContourTest, HorizontalOnlyActiveLowerRowPreservesInfRowsAndDistinctPaddingBits) {
-    // Isolated presentation authentication: first content row is empty, later row is active.
-    // Unchanged non-Q30 Base rows must survive the horizontal guard without quantization.
-    auto fixture = current_contour_dump_fixture();
-    const auto store_word = set_trace_word;
-    constexpr std::uint32_t width = 40u, height = 3u;
-    fixture.identity[12u] = width; fixture.identity[13u] = height;
-    fixture.identity[16u] = 3u; fixture.identity[17u] = 1u;
-    fixture.identity[18u] = 37u; fixture.identity[19u] = 3u;
-    auto locator = fixture.locator;
-    locator[v2::subtitle_plane_current_slot_mask_word] = 1u;
-    locator[v2::subtitle_plane_field_extent_offset] = width;
-    locator[v2::subtitle_plane_field_extent_offset + 1u] = height;
-    locator[v2::subtitle_plane_content_offset] = 3u;
-    locator[v2::subtitle_plane_content_offset + 1u] = 1u;
-    locator[v2::subtitle_plane_content_offset + 2u] = 37u;
-    locator[v2::subtitle_plane_content_offset + 3u] = 3u;
-    locator[v2::subtitle_plane_adaptive_offset + 13u] = 68u;
-    constexpr auto target = std::bit_cast<std::uint32_t>(0.015625f);
-    locator[v2::subtitle_plane_adaptive_offset + 3u] = target;
-    auto distance = repeated_word_bytes(v2::subtitle_contour_distance_empty_bits, width * height);
-    for (std::size_t x = 3u; x < 37u; ++x) store_word(distance, 2u * width + x, 0u);
-    auto base = repeated_word_bytes(std::bit_cast<std::uint32_t>(0.0001234567f), width * height);
-    store_word(base, 0u, 0x80000000u);
-    store_word(base, 1u, std::bit_cast<std::uint32_t>(0.03f));
-    auto weight = repeated_word_bytes(0u, width * height);
-    auto proposal = base;
-    for (std::size_t x = 0u; x < width; ++x) {
-      store_word(weight, 2u * width + x, std::bit_cast<std::uint32_t>(1.f));
-      store_word(proposal, 2u * width + x, target);
-    }
-    auto vertical = proposal, final = proposal;
-    const auto control = repeated_word_bytes(1u, 1u);
-    const auto valid = [&]() {
-      return dump_detail::subtitle_gaussian_fields_are_authenticated(
-        word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr), distance, weight,
-        proposal, vertical, control, base, final);
-    };
-    ASSERT_TRUE(valid()) << "any eligible row enables horizontal-only completion";
-    store_word(weight, 0u, std::bit_cast<std::uint32_t>(1.f));
-    EXPECT_FALSE(valid()) << "anInf budget row requires exact zero influence";
-    store_word(weight, 0u, 0u);
-    store_word(proposal, 0u, std::bit_cast<std::uint32_t>(0.0001234567f));
-    EXPECT_FALSE(valid()) << "localInf padding copies original Base signed zero, never a clamped neighbor";
-    proposal = base;
-    for (std::size_t x = 0u; x < width; ++x) store_word(proposal, 2u * width + x, target);
-    store_word(vertical, width + 4u, target);
-    EXPECT_FALSE(valid()) << "vertical subtitle output must be the exact proposal copy";
-    vertical = proposal;
-    store_word(final, width + 4u, std::bit_cast<std::uint32_t>(0.0001234567f) + 1u);
-    EXPECT_FALSE(valid()) << "an unchanged row cannot acquire a horizontal-Q30 roundoff edit";
-  }
-
-  TEST(SbsDebugDumpContourTest, RetiredWarmupCannotAuthorizeRectangleGaussianWithEmptyNativeQ) {
-    auto fixture = current_contour_dump_fixture();
-    auto locator = fixture.locator;
-    locator[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(0.0f);
-    const auto width = fixture.identity[12u], height = fixture.identity[13u];
-    const auto pixels = static_cast<std::size_t>(width) * height;
-    const auto distance = repeated_word_bytes(v2::subtitle_contour_distance_empty_bits, pixels);
-    auto weight = repeated_word_bytes(0u, pixels);
-    const auto zero = repeated_word_bytes(0u, pixels);
-    auto control = repeated_word_bytes(0u, 1u);
-    const auto valid = [&]() {
-      return dump_detail::subtitle_gaussian_fields_are_authenticated(
-        word_bytes(fixture.identity), word_bytes(locator), word_bytes(fixture.ocr),
-        distance, weight, zero, zero, control, zero, zero);
-    };
-    ASSERT_TRUE(valid()) << "empty current support publishes exact Base";
-    for (const auto packed : {1u, 2u, 3u, 4u, 8u, 9u, 10u, 11u, 12u, 5u, 6u, 7u, 13u, 14u, 15u, 16u, 0xffffffffu}) {
-      locator[v2::subtitle_plane_warmup_word] = packed;
-      EXPECT_FALSE(valid()) << "no retired countdown or cue value has presentation authority";
-    }
-    locator[v2::subtitle_plane_warmup_word] = 0u;
-    weight = repeated_word_bytes(std::bit_cast<std::uint32_t>(1.f), pixels);
-    EXPECT_FALSE(valid()) << "current covers cannot add protection to an empty native mask";
-    control[0u] = 1u;
-    EXPECT_FALSE(valid()) << "an active flag cannot override empty native distance";
-  }
-
-  TEST(SbsDebugDumpContourTest, CurrentEvidenceBindsSupportIndependentlyOfDiagnosticConfirmationCodes) {
-    auto fixture = current_contour_dump_fixture();
-    const auto native_pixels = static_cast<std::size_t>(fixture.identity[8u]) * fixture.identity[11u];
-    const auto field_pixels = static_cast<std::size_t>(fixture.identity[12u]) * fixture.identity[13u];
-    // A genuine current-core palette-grid sample, with an actual current native edge.
-    // A flat P-filled rectangle must never satisfy the current glyph-mask contract.
-    const auto core = v2::subtitle_ocr_raw_box_offset;
-    const auto cw = fixture.identity[18u] - fixture.identity[16u];
-    const auto ch = fixture.identity[19u] - fixture.identity[17u];
-    constexpr auto columns = v2::subtitle_contour_palette_grid_columns;
-    constexpr auto rows = v2::subtitle_contour_palette_grid_rows;
-    const auto px = (((fixture.ocr[core] - fixture.identity[16u]) * (2u * columns) +
-      (columns - 1u) * (fixture.ocr[core + 2u] - fixture.ocr[core])) * fixture.identity[8u]) / (2u * columns * cw);
-    const auto py = (((fixture.ocr[core + 1u] - fixture.identity[17u]) * (2u * rows) +
-      (rows - 1u) * (fixture.ocr[core + 3u] - fixture.ocr[core + 1u])) * fixture.identity[9u]) / (2u * rows * ch) - fixture.identity[10u];
-    const auto pixel = py * static_cast<std::size_t>(fixture.identity[8u]) + px;
-    std::vector<std::uint8_t> support(native_pixels * 4u), pin(field_pixels * 4u);
-    std::vector<std::uint8_t> history(native_pixels * 16u), source(native_pixels * 8u);
-    std::vector<std::uint8_t> probability(v2::subtitle_ocr_output_width * v2::subtitle_ocr_output_height * 4u);
-    const auto distance = repeated_word_bytes(v2::subtitle_contour_distance_empty_bits, field_pixels);
-    const std::array<std::uint16_t, 4u> color {0x3800u, 0x3800u, 0x3800u, 0x3c00u};
-    std::memcpy(source.data() + pixel * sizeof(color), color.data(), sizeof(color));
-    const auto neighbor = pixel + v2::subtitle_contour_spatial_edge_radius_source_pixels;
-    const std::array<std::uint16_t, 4u> dark_color {0u, 0u, 0u, 0x3c00u};
-    const std::array<float, 4u> dark_history {0.f, 0.f, 0.f, 2.f};
-    std::memcpy(source.data() + neighbor * sizeof(color), dark_color.data(), sizeof(color));
-    std::memcpy(history.data() + neighbor * sizeof(dark_history), dark_history.data(), sizeof(dark_history));
-    const auto set_history = [&](const std::array<float, 4u> &feature) {
-      std::memcpy(history.data() + pixel * sizeof(feature), feature.data(), sizeof(feature));
-    };
-    const auto set_mask = [&](const std::uint32_t value) {
-      std::memcpy(support.data() + pixel * sizeof(value), &value, sizeof(value));
-    };
-    const auto valid = [&]() {
-      return dump_detail::subtitle_contour_clear_policy_is_authenticated(
-        word_bytes(fixture.identity), word_bytes(fixture.ocr), fixture.state,
-        support, pin, distance, history, source, probability);
-    };
-    // Typed admission checks current evidence, not a fabricated temporal confirmation chain.
-    const auto threshold = v2::subtitle_ocr_active_probability_threshold;
-    for (const auto current_probability : {0.f, threshold, std::nextafter(threshold, 1.f), .9f}) {
-      probability = repeated_word_bytes(std::bit_cast<std::uint32_t>(current_probability),
-        v2::subtitle_ocr_output_width * v2::subtitle_ocr_output_height);
-      for (std::uint32_t count = 0u; count <= v2::subtitle_contour_history_confirmation_observations; ++count) {
-        const auto mask = static_cast<std::uint32_t>(count != 0u && current_probability > threshold);
-        const auto code = v2::subtitle_contour_history_feature_valid_bit |
-          (count << v2::subtitle_contour_history_feature_count_shift) |
-          (count == v2::subtitle_contour_history_confirmation_observations ? v2::subtitle_contour_history_feature_mask_bit : 0u);
-        set_mask(mask);
-        set_history({0.5f, 0.5f, 0.5f, static_cast<float>(code)});
-        ASSERT_TRUE(valid()) << "legal diagnostic count " << count << ", P=" << current_probability;
-        set_mask(1u - mask);
-        EXPECT_FALSE(valid()) << "support disagrees with current evidence at count " << count;
-        set_mask(mask);
-        set_history({0.5625f, 0.5f, 0.5f, static_cast<float>(code)});
-        EXPECT_EQ(valid(), count >= 2u) << "fixed anchor is permitted only at count2+";
-      }
-    }
-    probability = repeated_word_bytes(std::bit_cast<std::uint32_t>(.9f),
-      v2::subtitle_ocr_output_width * v2::subtitle_ocr_output_height);
-    set_mask(1u);
-    set_history({0.5f, 0.5f, 0.5f, 6.0f}); // First genuine observation can already supply support.
-    ASSERT_TRUE(valid());
-    const auto detector_x = static_cast<int>(std::floor((static_cast<float>(px) + .5f) *
-      (static_cast<float>(v2::subtitle_ocr_output_width) / fixture.identity[8u]) - .5f));
-    const auto detector_y = static_cast<int>(std::floor((static_cast<float>(py) + .5f) *
-      (static_cast<float>(v2::subtitle_ocr_output_height) / fixture.identity[11u]) - .5f));
-    for (const auto contributor : {
-           std::size_t(detector_y) * v2::subtitle_ocr_output_width + detector_x,
-           std::size_t(detector_y) * v2::subtitle_ocr_output_width + detector_x + 1u,
-           std::size_t(detector_y + 1) * v2::subtitle_ocr_output_width + detector_x,
-           std::size_t(detector_y + 1) * v2::subtitle_ocr_output_width + detector_x + 1u}) {
-      for (const auto invalid : {-1.f, 1.01f, std::numeric_limits<float>::infinity(),
-             std::numeric_limits<float>::quiet_NaN()}) {
-        std::memcpy(probability.data() + contributor * sizeof(float), &invalid, sizeof(float));
-        EXPECT_FALSE(valid()) << "all four current contributors must authorize the positive count/support";
-        set_mask(0u);
-        set_history({0.5f, 0.5f, 0.5f, 2.0f});
-        EXPECT_TRUE(valid()) << "invalid probability is retained diagnostic evidence without support";
-        const float restored = .9f;
-        std::memcpy(probability.data() + contributor * sizeof(float), &restored, sizeof(float));
-        set_mask(1u);
-        set_history({0.5f, 0.5f, 0.5f, 6.0f});
-      }
-    }
-    set_mask(0u);
-    probability = repeated_word_bytes(0u, v2::subtitle_ocr_output_width * v2::subtitle_ocr_output_height);
-    for (const auto code : {0.0f, 1.0f, 3.0f, 7.0f, 11.0f, 15.0f, 18.0f, 22.0f,
-                           2.5f, -0.0f, std::numeric_limits<float>::infinity(),
-                           std::numeric_limits<float>::quiet_NaN()}) {
-      set_history({0.5f, 0.5f, 0.5f, code});
-      EXPECT_FALSE(valid()) << "unknown/mismatched code " << code;
-    }
-    for (const auto anchor : {0.625f, -0.001f, 1.001f, std::numeric_limits<float>::infinity(),
-                             std::numeric_limits<float>::quiet_NaN()}) {
-      set_history({anchor, 0.5f, 0.5f, 10.0f});
-      EXPECT_FALSE(valid()) << "invalid/distant count2 anchor " << anchor;
-    }
-    set_history({0.5625f, 0.5f, 0.5f, 10.0f});
-    ASSERT_TRUE(valid());
-    fixture.identity[2u] = 0u;
-    EXPECT_FALSE(valid()) << "no current authority may carry a confirmation streak";
-    set_history({0.5f, 0.5f, 0.5f, 2.0f});
-    EXPECT_TRUE(valid()) << "empty current covers still retains current RGB at count0";
-    source[pixel * sizeof(color) + 7u] = 0u;
-    EXPECT_FALSE(valid()) << "alpha-zero source with nonzero RGB is not canonical";
-    std::fill(source.begin() + pixel * sizeof(color), source.begin() + (pixel + 1u) * sizeof(color), 0u);
-    set_history({0.0f, 0.0f, 0.0f, 0.0f});
-    EXPECT_TRUE(valid());
-    set_history({0.0f, 0.0f, 0.0f, -0.0f});
-    EXPECT_FALSE(valid()) << "invalid source must have bitwise zero history";
-
-    fixture.identity[2u] = 1u;
-    std::memcpy(source.data() + pixel * sizeof(color), color.data(), sizeof(color));
-    set_history({0.5f, 0.5f, 0.5f, 6.0f});
-    const std::array<std::uint16_t, 4u> contrasting_color {0x3b00u, 0x3b00u, 0x3b00u, 0x3c00u};
-    std::memcpy(source.data() + neighbor * sizeof(color), contrasting_color.data(), sizeof(color));
-    const std::array<float, 4u> neighbor_history {.875f, .875f, .875f, 2.f};
-    std::memcpy(history.data() + neighbor * sizeof(neighbor_history), neighbor_history.data(), sizeof(neighbor_history));
-    set_mask(0u);
-    ASSERT_TRUE(valid()) << "unanchored current contrast cannot invent a text palette";
-    set_mask(1u);
-    EXPECT_FALSE(valid()) << "current edge alone cannot override the absent palette";
-    probability = repeated_word_bytes(std::bit_cast<std::uint32_t>(.9f),
-      v2::subtitle_ocr_output_width * v2::subtitle_ocr_output_height);
-    ASSERT_TRUE(valid()) << "the current palette and stroke admit support on this observation";
-    set_mask(0u);
-    std::memcpy(source.data() + neighbor * sizeof(color), color.data(), sizeof(color));
-    const std::array<float, 4u> flat_neighbor_history {.5f, .5f, .5f, 2.f};
-    std::memcpy(history.data() + neighbor * sizeof(flat_neighbor_history), flat_neighbor_history.data(), sizeof(flat_neighbor_history));
-    ASSERT_TRUE(valid()) << "withdrawn current edge clears support with the cover and count retained";
-    set_mask(1u);
-    EXPECT_FALSE(valid()) << "retained history cannot replace withdrawn current evidence";
+    auto short_condition = word_bytes(active);
+    short_condition.pop_back();
+    EXPECT_FALSE(dump_detail::subtitle_condition_matches_plane_state(short_condition, word_bytes(held)));
+    auto corrupt_plane = held;
+    corrupt_plane[v2::subtitle_plane_current_slot_mask_word] = 3u;
+    EXPECT_FALSE(matches(active, corrupt_plane));
   }
 
   TEST(SbsDebugDumpTensorGridTest, SingleHighRoiRetainsCoarsePlannerAndDoublesContent) {
@@ -1524,76 +949,53 @@ namespace {
     EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(high_grid_planner));
   }
 
-  TEST(SbsDebugDumpGpuTraceTest, HeldOrdinaryReuseAuthenticatesTheOlderPublishedSubtitleTuple) {
+  TEST(SbsDebugDumpGpuTraceTest, HeldOrdinaryReuseAuthenticatesTheOlderPlaneState) {
     auto completed = gpu_trace_frame();
     completed.gpu_undecided_completion = true;
     auto evidence = completed;
     --evidence.matched_frame_id;
     --evidence.matched_observation_timestamp_us;
-    const auto geometry = models::fit_subtitle_analysis_geometry(
-      evidence.depth_input_region.width(),
-      evidence.depth_input_region.height(),
-      {evidence.model_width, evidence.model_height},
-      evidence.depth_input_region.tensor_content
-    );
-    ASSERT_TRUE(geometry.valid());
-    auto ocr = empty_ocr(evidence, geometry);
-    const subtitle_rect_t first {120u, 350u, 300u, 400u};
-    const subtitle_rect_t second {320u, 350u, 650u, 400u};
-    store_ocr_pair(ocr, 0u, first, first);
-    store_ocr_pair(ocr, 1u, second, second);
-    ocr[2u] = 1u;
-    ocr[3u] = 2u;
-    ocr[4u] = 2u;
-    const auto locator = two_line_subtitle_state(evidence, first, second);
+    const auto plane = protected_subtitle_plane(evidence);
 
     auto ring = canonical_gpu_trace_ring(
       completed,
       gpu_trace::submission_class_e::gpu_undecided,
       cuda_conditional_graph::branch_e::reuse
     );
-    auto falsely_current_ocr = empty_ocr(completed, geometry);
-    store_ocr_pair(falsely_current_ocr, 0u, first, first);
-    store_ocr_pair(falsely_current_ocr, 1u, second, second);
-    falsely_current_ocr[2u] = 1u;
-    falsely_current_ocr[3u] = 2u;
-    falsely_current_ocr[4u] = 2u;
-    const auto falsely_current_locator = two_line_subtitle_state(
-      completed, first, second
-    );
-    EXPECT_FALSE(dump_detail::subtitle_records_match_completion(
-      word_bytes(falsely_current_ocr), word_bytes(falsely_current_locator), ring,
-      completed
-    )) << "an authenticated ordinary reuse may not fresh-stamp its frozen subtitle tuple";
+    const auto falsely_current_plane = protected_subtitle_plane(completed);
+    EXPECT_FALSE(dump_detail::subtitle_plane_state_matches_completion(
+      word_bytes(falsely_current_plane), ring, completed
+    )) << "an authenticated ordinary reuse may not fresh-stamp its held plane state";
 
     const auto base = gpu_trace::record_base(0u);
-    const auto locator_base = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_locator_begin
+    const auto plane_state_base = base + gpu_trace::word_index(
+      gpu_trace::record_word_e::subtitle_plane_begin
     );
-    for (std::size_t index = 0u; index < locator.size(); ++index) {
-      set_trace_word(ring, locator_base + index, locator[index]);
+    for (std::size_t index = 0u; index < plane.size(); ++index) {
+      set_trace_word(ring, plane_state_base + index, plane[index]);
     }
     const auto condition_base = base + gpu_trace::word_index(
       gpu_trace::record_word_e::subtitle_condition_begin
     );
-    set_trace_word(ring, condition_base + 0u, v2::subtitle_condition_param_schema);
-    set_trace_word(ring, condition_base + 1u, v2::subtitle_condition_param_tag);
-    set_trace_word(ring, condition_base + 2u, 2u);
-    set_trace_word(ring, condition_base + 3u, 0u);
-    set_trace_word(ring, condition_base + 4u, 2u);
-    set_trace_word(ring, condition_base + 5u, locator[v2::subtitle_plane_adaptive_offset + 3u]);
+    const auto condition = active_condition(plane);
+    for (std::size_t index = 0u; index < condition.size(); ++index) {
+      set_trace_word(ring, condition_base + index, condition[index]);
+    }
     ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(ring, completed));
-    EXPECT_TRUE(dump_detail::subtitle_records_match_completion(
-      word_bytes(ocr), word_bytes(locator), ring, completed
+    EXPECT_TRUE(dump_detail::subtitle_plane_state_matches_completion(
+      word_bytes(plane), ring, completed
     ));
 
-    set_trace_word(
-      ring,
-      locator_base + v2::subtitle_plane_current_slot_mask_word,
-      locator[v2::subtitle_plane_current_slot_mask_word] + 1u
-    );
-    EXPECT_FALSE(dump_detail::subtitle_records_match_completion(
-      word_bytes(ocr), word_bytes(locator), ring, completed
+    constexpr auto covered = v2::subtitle_plane_adaptive_offset + 13u;
+    set_trace_word(ring, plane_state_base + covered, plane[covered] + 1u);
+    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(ring, completed));
+    EXPECT_FALSE(dump_detail::subtitle_plane_state_matches_completion(
+      word_bytes(plane), ring, completed
+    )) << "the dumped state must be the trace row's state word for word";
+
+    completed.gpu_undecided_completion = false;
+    EXPECT_FALSE(dump_detail::subtitle_plane_state_matches_completion(
+      word_bytes(plane), ring, completed
     ));
   }
 
@@ -1604,8 +1006,8 @@ namespace {
     const auto transaction = base + gpu_trace::word_index(
       gpu_trace::record_word_e::transaction_begin
     );
-    const auto locator = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_locator_begin
+    const auto plane_state = base + gpu_trace::word_index(
+      gpu_trace::record_word_e::subtitle_plane_begin
     );
     const auto condition = base + gpu_trace::word_index(
       gpu_trace::record_word_e::subtitle_condition_begin
@@ -1631,17 +1033,18 @@ namespace {
       ) ^ 1u
     );
     reject(condition + 5u, trace_word(canonical, condition + 5u) ^ 1u);
-    reject(locator + 2u, trace_word(canonical, locator + 2u) | 0x10u);
-    reject(locator + v2::subtitle_plane_current_slot_mask_word, 1u << v2::subtitle_plane_cover_capacity);
+    reject(plane_state + 2u, trace_word(canonical, plane_state + 2u) | 0x10u);
+    reject(plane_state + v2::subtitle_plane_current_slot_mask_word, 3u);
+    reject(plane_state + v2::subtitle_plane_history_reset_mask_word, 1u);
   }
 
-  TEST(SbsDebugDumpGpuTraceTest, AbstentionCannotClaimTheAuthorityOfAnExecutedEmptyOcrChild) {
+  TEST(SbsDebugDumpGpuTraceTest, AbstentionCannotClaimAUsableObservationWithNothingProtected) {
     const auto frame = gpu_trace_frame();
     const auto abstention = canonical_gpu_trace_ring(
       frame, gpu_trace::submission_class_e::force_infer,
       cuda_conditional_graph::branch_e::infer, true, false);
     const auto base = gpu_trace::record_base(0u);
-    const auto plane = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_locator_begin);
+    const auto plane = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
     const auto condition = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_condition_begin);
     ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(abstention, frame));
     EXPECT_EQ(trace_word(abstention, plane + v2::subtitle_plane_flags_word), 0u);
@@ -1650,11 +1053,11 @@ namespace {
     auto forged_empty_authority = abstention;
     set_trace_word(forged_empty_authority, plane + v2::subtitle_plane_flags_word, v2::subtitle_plane_current_valid_flag);
     EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(forged_empty_authority, frame))
-      << "no optional OCR child cannot claim even valid-empty current OCR authority";
+      << "a root without the mask network's child cannot claim a usable observation, even an empty one";
     auto forged_active = canonical_gpu_trace_ring(frame);
     std::memcpy(forged_active.data() + base * sizeof(std::uint32_t),
                 abstention.data() + base * sizeof(std::uint32_t),
-                gpu_trace::word_index(gpu_trace::record_word_e::subtitle_locator_begin) * sizeof(std::uint32_t));
+                gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin) * sizeof(std::uint32_t));
     EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(forged_active, frame));
 
     auto valid_empty = canonical_gpu_trace_ring(frame);
@@ -1662,34 +1065,25 @@ namespace {
     for (std::size_t index = 2u; index < v2::subtitle_condition_param_word_count; ++index)
       set_trace_word(valid_empty, condition + index, 0u);
     EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(valid_empty, frame))
-      << "an executed OCR child may publish a valid current empty record";
+      << "a root whose mask network ran may publish a usable observation that protects nothing";
   }
 
-  TEST(SbsDebugDumpGpuTraceTest, HeldOlderTupleAllowsEqualTimestampWithoutItsOriginInTheRing) {
+  TEST(SbsDebugDumpGpuTraceTest, HeldOlderStateAllowsEqualTimestampWithoutItsOriginInTheRing) {
     auto completed = gpu_trace_frame();
     completed.gpu_undecided_completion = true;
     auto evidence = completed;
     --evidence.matched_frame_id;
-    const auto geometry = models::fit_subtitle_analysis_geometry(
-      evidence.depth_input_region.width(), evidence.depth_input_region.height(),
-      {evidence.model_width, evidence.model_height}, evidence.depth_input_region.tensor_content);
-    ASSERT_TRUE(geometry.valid());
-    auto ocr = empty_ocr(evidence, geometry);
-    const subtitle_rect_t cover {120u, 350u, 650u, 400u};
-    store_ocr_pair(ocr, 0u, cover, cover);
-    ocr[2u] = 1u;
-    ocr[3u] = ocr[4u] = 1u;
-    const auto plane = current_subtitle_plane(evidence, 1u, true, 0.01f);
+    const auto plane = current_subtitle_plane(evidence, true, true, 0.01f);
     auto ring = canonical_gpu_trace_ring(
       completed, gpu_trace::submission_class_e::gpu_undecided,
       cuda_conditional_graph::branch_e::reuse);
     const auto base = gpu_trace::record_base(0u);
-    const auto plane_base = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_locator_begin);
+    const auto plane_base = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
     for (std::size_t index = 0u; index < plane.size(); ++index)
       set_trace_word(ring, plane_base + index, plane[index]);
     ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(ring, completed));
-    EXPECT_TRUE(dump_detail::subtitle_records_match_completion(
-      word_bytes(ocr), word_bytes(plane), ring, completed));
+    EXPECT_TRUE(dump_detail::subtitle_plane_state_matches_completion(
+      word_bytes(plane), ring, completed));
     auto future = ring;
     set_trace_word(future, plane_base + v2::subtitle_plane_observation_timestamp_offset,
                    static_cast<std::uint32_t>(completed.matched_observation_timestamp_us + 1u));
@@ -1741,27 +1135,27 @@ namespace {
     ));
     EXPECT_EQ(
       trace_word(reused, flags) &
-        (gpu_trace::ocr_record_submitted | gpu_trace::condition_executed |
+        (gpu_trace::text_mask_record_submitted | gpu_trace::condition_executed |
          gpu_trace::subtitle_branch_gated),
       gpu_trace::subtitle_branch_gated
     );
     ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(reused, frame));
 
-    const auto locator =
-      base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_locator_begin);
-    EXPECT_EQ(trace_word(reused, locator + v2::subtitle_plane_frame_offset), frame.matched_frame_id - 1u);
-    auto falsely_current_locator = reused;
+    const auto plane_state =
+      base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
+    EXPECT_EQ(trace_word(reused, plane_state + v2::subtitle_plane_frame_offset), frame.matched_frame_id - 1u);
+    auto falsely_current_plane_state = reused;
     set_trace_word(
-      falsely_current_locator,
-      locator + v2::subtitle_plane_frame_offset,
+      falsely_current_plane_state,
+      plane_state + v2::subtitle_plane_frame_offset,
       static_cast<std::uint32_t>(frame.matched_frame_id)
     );
     EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(
-      falsely_current_locator, frame
+      falsely_current_plane_state, frame
     ));
 
     for (const auto forbidden_host_claim : {
-           gpu_trace::ocr_record_submitted, gpu_trace::condition_executed,
+           gpu_trace::text_mask_record_submitted, gpu_trace::condition_executed,
          }) {
       auto false_execution_proof = reused;
       set_trace_word(
@@ -1821,14 +1215,14 @@ namespace {
     ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(held, frame));
 
     auto changed = held;
-    const auto current_locator = current_base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_locator_begin
+    const auto current_plane_state = current_base + gpu_trace::word_index(
+      gpu_trace::record_word_e::subtitle_plane_begin
     );
     const auto current_condition = current_base + gpu_trace::word_index(
       gpu_trace::record_word_e::subtitle_condition_begin
     );
-    const auto changed_target = trace_word(changed, current_locator + v2::subtitle_plane_adaptive_offset + 3u) ^ 1u;
-    set_trace_word(changed, current_locator + v2::subtitle_plane_adaptive_offset + 3u, changed_target);
+    const auto changed_target = trace_word(changed, current_plane_state + v2::subtitle_plane_adaptive_offset + 3u) ^ 1u;
+    set_trace_word(changed, current_plane_state + v2::subtitle_plane_adaptive_offset + 3u, changed_target);
     set_trace_word(changed, current_condition + 5u, changed_target);
     EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(changed, frame));
   }
@@ -1858,7 +1252,7 @@ namespace {
       gpu_trace::subtitle_branch_gated
     );
     EXPECT_NE(
-      contract.at("record_sections").at("subtitle_locator").at("validity")
+      contract.at("record_sections").at("subtitle_plane").at("validity")
         .get<std::string>().find("held_with_depth"),
       std::string::npos
     );
@@ -1897,7 +1291,7 @@ namespace {
     EXPECT_TRUE(infer_record.at("subtitle_condition").at("active"));
     const auto &adaptive = infer_record.at("subtitle_plane").at("adaptive");
     EXPECT_EQ(adaptive.at("current_entry_requirement_level"), adaptive.at("current_level"));
-    EXPECT_EQ(adaptive.at("retreat_time_constant_ms"), v2::subtitle_plane_retreat_time_constant_ms);
+    EXPECT_FALSE(adaptive.contains("retreat_time_constant_ms"));
     for (const auto key : {"approach_since_us", "retreat_since_us", "approach_level", "retreat_level"})
       EXPECT_EQ(adaptive.at(key), 0u) << key;
   }
@@ -1906,7 +1300,7 @@ namespace {
     const auto frame = gpu_trace_frame();
     const auto canonical = canonical_gpu_trace_ring(frame);
     const auto base = gpu_trace::record_base(0u);
-    const auto plane = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_locator_begin);
+    const auto plane = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
     const auto condition = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_condition_begin);
     auto inactive = canonical;
     set_trace_word(inactive, plane + v2::subtitle_plane_flags_word, 0u);
@@ -1924,7 +1318,7 @@ namespace {
     set_trace_word(invalid_probe, plane + v2::subtitle_plane_adaptive_offset + 13u, 100u);
     set_trace_word(invalid_probe, plane + v2::subtitle_plane_adaptive_offset + 15u, 1u);
     EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(invalid_probe, frame))
-      << "canonical invalid Base sample cannot retain active SCP4";
+      << "a scene sample that is not a number cannot leave the condition active";
     for (std::size_t index = 2u; index < v2::subtitle_condition_param_word_count; ++index)
       set_trace_word(invalid_probe, condition + index, 0u);
     EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(invalid_probe, frame));
@@ -1950,9 +1344,9 @@ namespace {
         set_trace_word(ring, gpu_trace::word_index(gpu_trace::header_word_e::next_slot), 2u);
         set_trace_word(ring, gpu_trace::word_index(gpu_trace::header_word_e::committed_count), 2u);
       }
-      auto empty = current_subtitle_plane(now, 0u);
+      auto empty = current_subtitle_plane(now, false);
       empty[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(hidden);
-      const auto plane = current_base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_locator_begin);
+      const auto plane = current_base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
       std::memcpy(ring.data() + plane * sizeof(std::uint32_t), empty.data(), sizeof(empty));
       const auto condition = current_base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_condition_begin);
       for (std::size_t word = 2u; word < v2::subtitle_condition_param_word_count; ++word)
@@ -2062,14 +1456,14 @@ namespace {
       base + gpu_trace::word_index(gpu_trace::record_word_e::host_subtitle_outcome),
       static_cast<std::uint32_t>(gpu_trace::host_subtitle_outcome_e::suppressed)
     );
-    const auto locator = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_locator_begin
+    const auto plane_state = base + gpu_trace::word_index(
+      gpu_trace::record_word_e::subtitle_plane_begin
     );
     const auto condition = base + gpu_trace::word_index(
       gpu_trace::record_word_e::subtitle_condition_begin
     );
-    set_trace_word(suppressed, locator, 0xffffffffu);
-    set_trace_word(suppressed, locator + 2u, 0xffffffffu);
+    set_trace_word(suppressed, plane_state, 0xffffffffu);
+    set_trace_word(suppressed, plane_state + 2u, 0xffffffffu);
     set_trace_word(suppressed, condition, 0xffffffffu);
     EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(suppressed, reset_frame))
       << "explicit suppression remains distinct even when depth authentically reuses";
@@ -2305,117 +1699,108 @@ namespace {
     );
   }
 
-  TEST(SbsDebugDumpAsyncTest, DirectCurrentPublicationRetainsEveryPairedOcrSlot) {
+  TEST(SbsDebugDumpAsyncTest, PlaneStateBelongsToItsFrameAndProtectsPixelsNotLines) {
     const auto frame = subtitle_frame({0u, 0u, 770u, 434u}, 1920u, 1080u);
-    const auto geometry = models::fit_subtitle_analysis_geometry(
-      frame.depth_input_region.width(), frame.depth_input_region.height(),
-      {frame.field_width, frame.field_height}, frame.field_content);
-    ASSERT_TRUE(geometry.valid());
-    auto ocr = empty_ocr(frame, geometry);
-    ocr[2u] = 1u; ocr[3u] = ocr[4u] = v2::subtitle_plane_cover_capacity;
-    auto plane = current_subtitle_plane(frame, v2::subtitle_plane_cover_capacity);
-    for (std::uint32_t slot = 0u; slot < v2::subtitle_plane_cover_capacity; ++slot) {
-      const subtitle_rect_t core {4u + slot * 80u, geometry.roi_top + 2u,
-        14u + slot * 80u, geometry.roi_top + 22u};
-      const subtitle_rect_t cover {core[0u] - 2u, core[1u] - 1u, core[2u] + 2u, core[3u] + 1u};
-      store_ocr_pair(ocr, slot, core, cover);
-    }
-    ASSERT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
-    // Current producer order may change; no winner geometry is duplicated in UIP1.
-    for (const auto offset : {v2::subtitle_ocr_raw_box_offset, v2::subtitle_ocr_final_box_offset}) {
-      for (std::size_t word = 0u; word < v2::subtitle_ocr_box_word_count; ++word)
-        std::swap(ocr[offset + word], ocr[offset + 7u * v2::subtitle_ocr_box_word_count + word]);
-    }
-    EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
-    auto missing_slot = plane;
-    missing_slot[v2::subtitle_plane_current_slot_mask_word] = 127u;
-    EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(missing_slot), frame));
-    auto mismatched_pair = ocr;
-    mismatched_pair[v2::subtitle_ocr_final_box_offset + 4u] ^= 1u;
-    EXPECT_FALSE(subtitle_records_match_frame(word_bytes(mismatched_pair), word_bytes(plane), frame));
+    const auto plane = protected_subtitle_plane(frame);
+    ASSERT_TRUE(plane_state_matches_frame(plane, frame));
     for (const auto index : {v2::subtitle_plane_frame_offset, v2::subtitle_plane_analysis_generation_offset,
         v2::subtitle_plane_observation_timestamp_offset, v2::subtitle_plane_source_extent_offset,
-        v2::subtitle_plane_field_extent_offset, v2::subtitle_plane_roi_offset,
-        v2::subtitle_plane_content_offset, v2::subtitle_plane_identity_reserved_word, v2::subtitle_plane_reserved_offset}) {
+        v2::subtitle_plane_field_extent_offset,
+        // The two reserved words after the field extent.
+        v2::subtitle_plane_field_extent_offset + 2u, v2::subtitle_plane_field_extent_offset + 3u,
+        v2::subtitle_plane_content_offset, v2::subtitle_plane_identity_reserved_word,
+        v2::subtitle_plane_history_reset_mask_word, v2::subtitle_plane_warmup_word,
+        v2::subtitle_plane_reserved_offset}) {
       auto corrupt = plane; corrupt[index] ^= 1u;
-      EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(corrupt), frame)) << index;
+      EXPECT_FALSE(plane_state_matches_frame(corrupt, frame)) << index;
     }
-    // Legal empty has exact current identity; invalid OCR can publish only no-current authority.
-    ocr = empty_ocr(frame, geometry); ocr[2u] = 1u;
-    plane = current_subtitle_plane(frame, 0u);
-    EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
-    ocr[2u] = 0u;
-    EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
-    plane[v2::subtitle_plane_flags_word] = 0u;
-    EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
+    for (const auto index : {0u, 1u}) {
+      auto corrupt = plane; corrupt[index] ^= 1u;
+      EXPECT_FALSE(plane_state_matches_frame(corrupt, frame)) << index;
+    }
+    auto short_state = word_bytes(plane);
+    short_state.pop_back();
+    EXPECT_FALSE(dump_detail::subtitle_plane_state_matches_frame(short_state, frame));
+
+    // One word says whether a pixel is protected; it is zero or one.
+    for (const auto more_than_one : {2u, 3u, 255u}) {
+      auto corrupt = plane;
+      corrupt[v2::subtitle_plane_current_slot_mask_word] = more_than_one;
+      EXPECT_FALSE(plane_state_matches_frame(corrupt, frame)) << more_than_one;
+    }
+    // A usable observation can protect nothing; an unusable one cannot protect anything.
+    EXPECT_TRUE(plane_state_matches_frame(current_subtitle_plane(frame, false), frame));
+    auto unusable = plane;
+    unusable[v2::subtitle_plane_flags_word] = 0u;
+    EXPECT_FALSE(plane_state_matches_frame(unusable, frame));
+    unusable[v2::subtitle_plane_current_slot_mask_word] = 0u;
+    EXPECT_TRUE(plane_state_matches_frame(unusable, frame));
+    auto unknown_flag = plane;
+    unknown_flag[v2::subtitle_plane_flags_word] |= 2u;
+    EXPECT_FALSE(plane_state_matches_frame(unknown_flag, frame));
+
+    auto other_frame = frame;
+    ++other_frame.matched_frame_id;
+    EXPECT_FALSE(plane_state_matches_frame(plane, other_frame));
+    other_frame = frame;
+    ++other_frame.matched_observation_timestamp_us;
+    EXPECT_FALSE(plane_state_matches_frame(plane, other_frame));
   }
 
-  TEST(SbsDebugDumpAsyncTest, NativeSubtitleValidationUsesVerticallyPaddedContent) {
+  TEST(SbsDebugDumpAsyncTest, PlaneStateCountsAreSourcePixelsOfTheWholePicture) {
+    const auto frame = subtitle_frame({0u, 0u, 770u, 434u}, 1920u, 1080u);
+    constexpr auto a = v2::subtitle_plane_adaptive_offset;
+    constexpr std::uint32_t field_cells = 770u * 434u;
+    constexpr std::uint32_t source_pixels = 1920u * 1080u;
+    // More protected pixels than the field has cells, up to every pixel of the picture.
+    EXPECT_TRUE(plane_state_matches_frame(protected_subtitle_plane(frame, field_cells + 1u), frame));
+    EXPECT_TRUE(plane_state_matches_frame(protected_subtitle_plane(frame, source_pixels), frame));
+    EXPECT_FALSE(plane_state_matches_frame(protected_subtitle_plane(frame, source_pixels + 1u), frame));
+
+    auto plane = protected_subtitle_plane(frame, 1000u);
+    plane[a + 14u] = 200u;  // a fifth of the protected pixels is still within the limit
+    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
+    plane[a + 14u] = 201u;
+    EXPECT_FALSE(plane_state_matches_frame(plane, frame)) << "past a fifth the capped flag is required";
+    plane[a + 1u] |= 4u;
+    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
+    plane[a + 14u] = 1001u;
+    EXPECT_FALSE(plane_state_matches_frame(plane, frame)) << "no more conflicts than protected pixels";
+
+    // A fiftieth of the picture's source pixels is the other limit.
+    plane = protected_subtitle_plane(frame, source_pixels);
+    plane[a + 14u] = source_pixels / 50u;
+    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
+    ++plane[a + 14u];
+    EXPECT_FALSE(plane_state_matches_frame(plane, frame));
+    plane[a + 1u] |= 4u;
+    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
+
+    plane = protected_subtitle_plane(frame, 1000u);
+    plane[a + 15u] = 1000u;
+    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
+    plane[a + 15u] = 1001u;
+    EXPECT_FALSE(plane_state_matches_frame(plane, frame)) << "no more unusable samples than protected pixels";
+  }
+
+  TEST(SbsDebugDumpAsyncTest, PlaneStateOfVerticallyPaddedContentKeepsItsReservedWordsZero) {
     const auto frame = subtitle_frame({0u, 0u, 770u, 433u}, 2536u, 1427u);
-    const auto geometry = models::fit_subtitle_analysis_geometry(
+    ASSERT_TRUE(models::subtitle_analysis_field_valid(
       frame.depth_input_region.width(), frame.depth_input_region.height(),
       {frame.model_width, frame.model_height}, frame.depth_input_region.tensor_content
-    );
-    ASSERT_TRUE(geometry.valid());
-    ASSERT_EQ(geometry.roi_top, 324u);
-    ASSERT_EQ(geometry.ribbon_min_bottom, 428u);
-    ASSERT_EQ(geometry.roi_bottom, 429u);
-
-    auto ocr = empty_ocr(frame, geometry);
-    EXPECT_TRUE(dump_detail::subtitle_ocr_record_is_canonical_for_frame(
-      word_bytes(ocr), frame
     ));
 
-    // The pre-Dump29 whole-field validator expected these rows and rejected the real record.
-    ocr[13] = 325u;
-    ocr[14] = 430u;
-    EXPECT_FALSE(dump_detail::subtitle_ocr_record_is_canonical_for_frame(
-      word_bytes(ocr), frame
-    ));
-  }
+    const auto plane = current_subtitle_plane(frame, false);
+    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
 
-  TEST(SbsDebugDumpAsyncTest, NativeSubtitleValidationConfinesRibbonToContent) {
-    constexpr models::depth_tensor_content_rect_t content {111u, 0u, 659u, 434u};
-    const auto frame = subtitle_frame(content, 1862u, 1473u);
-    const auto geometry = models::fit_subtitle_analysis_geometry(
-      frame.depth_input_region.width(), frame.depth_input_region.height(),
-      {frame.model_width, frame.model_height}, content
-    );
-    ASSERT_TRUE(geometry.valid());
-
-    auto ocr = empty_ocr(frame, geometry);
-    ocr[2] = 1u;
-    ocr[3] = 1u;
-    ocr[4] = 1u;
-    const std::uint32_t core_left = content.left + 20u;
-    const std::uint32_t core_right = content.right - 20u;
-    const std::uint32_t core_top = geometry.ribbon_min_bottom - 10u;
-    const std::uint32_t core_bottom = geometry.ribbon_min_bottom + 1u;
-    for (const auto offset : {v2::subtitle_ocr_raw_box_offset,
-                              v2::subtitle_ocr_final_box_offset}) {
-      ocr[offset] = core_left;
-      ocr[offset + 1u] = core_top;
-      ocr[offset + 2u] = core_right;
-      ocr[offset + 3u] = core_bottom;
-      ocr[offset + 4u] = std::bit_cast<std::uint32_t>(0.9f);
-      ocr[offset + 5u] = v2::subtitle_ocr_box_flag_ribbon;
-      ocr[offset + 6u] = v2::subtitle_ocr_ribbon_min_structural_gaps + 1u;
-      ocr[offset + 7u] = v2::subtitle_ocr_ribbon_min_structural_gaps;
+    // The words after the field extent once held a row interval of the field. They are
+    // reserved: neither that interval nor any other value is accepted in them.
+    for (const auto &rows : {std::array {324u, 429u}, std::array {325u, 430u}, std::array {0u, 434u}, std::array {1u, 0u}}) {
+      auto changed = plane;
+      changed[v2::subtitle_plane_field_extent_offset + 2u] = rows[0];
+      changed[v2::subtitle_plane_field_extent_offset + 3u] = rows[1];
+      EXPECT_FALSE(plane_state_matches_frame(changed, frame)) << rows[0] << ".." << rows[1];
     }
-    ocr[v2::subtitle_ocr_final_box_offset] = content.left;
-    ocr[v2::subtitle_ocr_final_box_offset + 2u] = content.right;
-    ocr[v2::subtitle_ocr_final_box_offset + 3u] = content.bottom;
-
-    EXPECT_TRUE(dump_detail::subtitle_ocr_record_is_canonical_for_frame(
-      word_bytes(ocr), frame
-    ));
-
-    // A whole-field ribbon cover is outside the authenticated pillarbox content.
-    ocr[v2::subtitle_ocr_final_box_offset] = 0u;
-    ocr[v2::subtitle_ocr_final_box_offset + 2u] = 770u;
-    EXPECT_FALSE(dump_detail::subtitle_ocr_record_is_canonical_for_frame(
-      word_bytes(ocr), frame
-    ));
   }
 
 
@@ -2424,51 +1809,49 @@ namespace {
     auto frame = subtitle_frame(content, 3840u, 2160u);
     frame.parallax_v2_joint_plane_mode = 3u;
     frame.parallax_v2_requested_gain = 0.0065625f;
-    const auto geometry = models::fit_subtitle_analysis_geometry(
+    ASSERT_TRUE(models::subtitle_analysis_field_valid(
       frame.depth_input_region.width(), frame.depth_input_region.height(),
-      {frame.field_width, frame.field_height}, content);
-    ASSERT_TRUE(geometry.valid());
-    const auto ocr = empty_ocr(frame, geometry);
-    auto locator = current_subtitle_plane(frame, 0u, false);
+      {frame.field_width, frame.field_height}, content));
+    auto plane_state = current_subtitle_plane(frame, false, false);
     constexpr auto a = v2::subtitle_plane_adaptive_offset;
-    locator[a] = 1u;
-    locator[a + 1u] = 8u;
-    locator[a + 4u] = 1234u;
+    plane_state[a] = 1u;
+    plane_state[a + 1u] = 8u;
+    plane_state[a + 4u] = 1234u;
     const auto cap = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
-    locator[a + 12u] = cap;
-    ASSERT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), frame));
+    plane_state[a + 12u] = cap;
+    ASSERT_TRUE(plane_state_matches_frame(plane_state, frame));
     for (const auto wrong_cap : {cap - 1u, cap + 1u, 0x7fc00000u, 0x7f800000u}) {
-      locator[a + 12u] = wrong_cap;
-      EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), frame));
+      plane_state[a + 12u] = wrong_cap;
+      EXPECT_FALSE(plane_state_matches_frame(plane_state, frame));
     }
-    locator[a + 12u] = cap;
+    plane_state[a + 12u] = cap;
     const auto maximum_level = (frame.depth_input_region.width() + 99u) / 100u;
-    locator[a + 2u] = maximum_level;
-    locator[a + 3u] = cap;  // Current goal and presentation each remain within their own range.
-    EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), frame));
-    ++locator[a + 2u];
-    EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), frame));
-    locator[a + 2u] = 0u;
+    plane_state[a + 2u] = maximum_level;
+    plane_state[a + 3u] = cap;  // Current goal and presentation each remain within their own range.
+    EXPECT_TRUE(plane_state_matches_frame(plane_state, frame));
+    ++plane_state[a + 2u];
+    EXPECT_FALSE(plane_state_matches_frame(plane_state, frame));
+    plane_state[a + 2u] = 0u;
     for (const auto mode : {0u, 1u, 2u, 4u}) {
       auto wrong_mode = frame;
       wrong_mode.parallax_v2_joint_plane_mode = mode;
-      EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), wrong_mode));
+      EXPECT_FALSE(plane_state_matches_frame(plane_state, wrong_mode));
     }
     // Depth strength is independent of the full Host UI representation guard.
     frame.parallax_v2_requested_gain = 0.03f;
-    EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), frame));
+    EXPECT_TRUE(plane_state_matches_frame(plane_state, frame));
     for (const auto gain : {0.0f, -0.001f, std::numeric_limits<float>::infinity(),
            std::numeric_limits<float>::quiet_NaN()}) {
       auto wrong_gain = frame;
       wrong_gain.parallax_v2_requested_gain = gain;
-      EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), wrong_gain));
+      EXPECT_FALSE(plane_state_matches_frame(plane_state, wrong_gain));
     }
     // The capped-conflict bit must agree with the observed top-candidate counters.
-    locator[a + 13u] = 100u;
-    locator[a + 14u] = 21u;
-    EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), frame));
-    locator[a + 1u] |= 4u;
-    EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(locator), frame));
+    plane_state[a + 13u] = 100u;
+    plane_state[a + 14u] = 21u;
+    EXPECT_FALSE(plane_state_matches_frame(plane_state, frame));
+    plane_state[a + 1u] |= 4u;
+    EXPECT_TRUE(plane_state_matches_frame(plane_state, frame));
   }
 
   TEST(SbsDebugDumpAsyncTest, CurrentGoalAllowsSlewedPresentationWithinAuthenticatedRange) {
@@ -2480,34 +1863,29 @@ namespace {
            example_t {2536u, 1427u, 0x3b4ebcf8u}, example_t {1920u, 1080u, 0x3b888888u}}) {
       SCOPED_TRACE(example.width);
       auto frame = subtitle_frame(content, example.width, example.height);
-      const auto geometry = models::fit_subtitle_analysis_geometry(example.width, example.height,
-        {frame.field_width, frame.field_height}, content);
-      ASSERT_TRUE(geometry.valid());
-      auto ocr = empty_ocr(frame, geometry);
-      ocr[2u] = 1u; ocr[3u] = ocr[4u] = 1u;
-      store_ocr_pair(ocr, 0u, {350u, geometry.roi_top + 4u, 420u, geometry.roi_top + 14u},
-        {348u, geometry.roi_top + 3u, 422u, geometry.roi_top + 15u});
-      auto plane = current_subtitle_plane(frame, 1u);
+      ASSERT_TRUE(models::subtitle_analysis_field_valid(example.width, example.height,
+        {frame.field_width, frame.field_height}, content));
+      auto plane = current_subtitle_plane(frame, true);
       constexpr auto a = v2::subtitle_plane_adaptive_offset;
       plane[a + 2u] = 2u;
       plane[a + 1u] |= v2::subtitle_plane_adaptive_presented_flag;
       plane[a + 3u] = example.lower_bits;
-      EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
+      EXPECT_TRUE(plane_state_matches_frame(plane, frame));
       --plane[a + 3u];
-      EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
+      EXPECT_TRUE(plane_state_matches_frame(plane, frame));
       plane[a + 3u] = std::bit_cast<std::uint32_t>(20.0f / example.width);
-      EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame))
+      EXPECT_TRUE(plane_state_matches_frame(plane, frame))
         << "a filtered presentation may also remain above a falling current goal";
       plane[a + 2u] = (example.width + 99u) / 100u;
       plane[a + 3u] = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
-      EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
+      EXPECT_TRUE(plane_state_matches_frame(plane, frame));
       --plane[a + 3u];
-      EXPECT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame))
+      EXPECT_TRUE(plane_state_matches_frame(plane, frame))
         << "the goal can be the cap while current presentation is still catching up";
       for (const auto invalid : {std::bit_cast<std::uint32_t>(-0.001f),
              std::bit_cast<std::uint32_t>(0.05f), 0x7fc00000u}) {
         plane[a + 3u] = invalid;
-        EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(plane), frame));
+        EXPECT_FALSE(plane_state_matches_frame(plane, frame));
       }
     }
   }
@@ -2515,11 +1893,8 @@ namespace {
   TEST(SbsDebugDumpAsyncTest, AllRetiredUiDwellFlagsAndWordsAreRejected) {
     constexpr models::depth_tensor_content_rect_t content {0u, 0u, 770u, 434u};
     const auto frame = subtitle_frame(content, 1920u, 1080u);
-    const auto geometry = models::fit_subtitle_analysis_geometry(1920u, 1080u,
-      {frame.field_width, frame.field_height}, content);
-    auto ocr = empty_ocr(frame, geometry); ocr[2u] = 1u;
-    const auto canonical = current_subtitle_plane(frame, 0u);
-    ASSERT_TRUE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(canonical), frame));
+    const auto canonical = current_subtitle_plane(frame, false);
+    ASSERT_TRUE(plane_state_matches_frame(canonical, frame));
     constexpr auto a = v2::subtitle_plane_adaptive_offset;
     const std::array<std::pair<std::uint32_t, std::uint32_t>, 8u> retired {{
       {1u, 1u}, {1u, 2u}, {6u, 1u}, {7u, 1u}, {8u, 1u}, {9u, 1u}, {10u, 1u}, {11u, 1u}}};
@@ -2527,7 +1902,7 @@ namespace {
         SCOPED_TRACE(word);
         SCOPED_TRACE(value);
       auto corrupt = canonical; corrupt[a + word] |= value;
-      EXPECT_FALSE(subtitle_records_match_frame(word_bytes(ocr), word_bytes(corrupt), frame));
+      EXPECT_FALSE(plane_state_matches_frame(corrupt, frame));
     }
   }
 
@@ -2688,13 +2063,11 @@ namespace {
   TEST(SbsDebugDumpAsyncTest, NativeSubtitleValidationAcceptsOnlyNonnegativeUiPlaneWithinContainer) {
     constexpr models::depth_tensor_content_rect_t content {0u, 0u, 770u, 434u};
     const auto frame = subtitle_frame(content, 3440u, 1440u);
-    const auto geometry = models::fit_subtitle_analysis_geometry(
+    ASSERT_TRUE(models::subtitle_analysis_field_valid(
       frame.depth_input_region.width(), frame.depth_input_region.height(),
       {frame.model_width, frame.model_height}, content
-    );
-    ASSERT_TRUE(geometry.valid());
-    const auto ocr = empty_ocr(frame, geometry);
-    auto locator = current_subtitle_plane(frame, 0u, false);
+    ));
+    auto plane_state = current_subtitle_plane(frame, false, false);
 
     const float local_plane = 4.0f / 3440.0f;
     for (const float candidate : {
@@ -2702,10 +2075,8 @@ namespace {
            local_plane,
            v2::direct_container_limit,
          }) {
-      locator[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(candidate);
-      EXPECT_TRUE(subtitle_records_match_frame(
-        word_bytes(ocr), word_bytes(locator), frame
-      ));
+      plane_state[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(candidate);
+      EXPECT_TRUE(plane_state_matches_frame(plane_state, frame));
     }
     for (const float candidate : {
            -local_plane,
@@ -2720,10 +2091,8 @@ namespace {
            ),
            std::numeric_limits<float>::quiet_NaN(),
          }) {
-      locator[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(candidate);
-      EXPECT_FALSE(subtitle_records_match_frame(
-        word_bytes(ocr), word_bytes(locator), frame
-      ));
+      plane_state[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(candidate);
+      EXPECT_FALSE(plane_state_matches_frame(plane_state, frame));
     }
   }
 

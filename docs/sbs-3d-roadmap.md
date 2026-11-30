@@ -1,15 +1,14 @@
 # SBS 3D status and roadmap
 
 Current Host rendering uses the [shared Game 3D pin-band warp](host-sbs-review-followups.md#p15-production-shared-ui-warp).
-Original RGB moves through one conditioned field instead of subtitle background reconstruction.
-The shipped subtitle route is [Direct Glyph](host-sbs.md#direct-glyph-subtitle-mask): OCR finds the
-text line boxes, and the Direct Glyph model decides which pixels inside them are subtitle. Live
-Host 3D and Convert Video use the same configuration. There is no rule-based fallback; when
-Direct Glyph is unavailable or fails, the picture is ordinary Base stereo.
+Original RGB moves through one pinned displacement field instead of subtitle background reconstruction.
+The shipped subtitle route is the [text mask](host-sbs.md#text-mask): one network marks the text
+pixels of the picture's bottom band, and every marked pixel is protected. There are no lines,
+boxes or rectangles. Live Host 3D and Convert Video use the same configuration. There is no
+rule-based fallback; when the mask is unavailable, the picture is ordinary Base stereo.
 Browser admission distinguishes an ordinary full-client video from a full-monitor client and maps
 semantic video independently of a spanning browser's nearest monitor. These fixes do not establish complete decoration recovery or semantic rejection
-of every scene object. Asymmetric video clipping still needs separately authenticated full-element
-reference geometry to preserve the original caption-centering prior.
+of every scene object.
 
 The only manual development launcher is `E:\ApolloDev\run-dev.cmd`. Physical monitor
 recovery, live XR acceptance and live FPS remain unqualified by the headless checks. Shared pinning
@@ -84,9 +83,10 @@ The complete implementation contract is in [Host SBS pipeline](host-sbs.md).
   fill.
 - No CPU depth fallback or best-effort use of an unauthenticated model/shape.
 - No timer-forced refresh of a valid near-identical depth/subtitle tuple. Geometry and UI adaptation
-  consume genuine observations. Exact DDup/redelivery, or authorized changed-frame reuse with OCR
+  consume genuine observations. Exact DDup/redelivery, or authorized changed-frame reuse with text mask
   unavailable or ineligible, can freeze unfinished adaptation indefinitely. A genuinely admitted
-  ordinary source with eligible current OCR work uses the existing joined force-infer path.
+  ordinary source with eligible current text mask work uses the existing joined force-infer path.
+  The text mask network is the optional child of the conditional root; no text is recognised.
 
 The extra model, routing and renderer exclusions are architectural boundaries. The sole adaptive
 geometry and subtitle-plane policy is owned by [Host SBS](host-sbs.md#adaptive-geometry-and-subtitle-plane).
@@ -102,7 +102,7 @@ tensor pixels on the main subject do not guarantee a better boundary. Synthetic 
 influence monocular analysis. The
 window-region route therefore uses only the exact client/video pixels: its edge-replicated tensor
 padding is excluded from depth statistics, history comparison/authority, and
-OCR authority, although the fused map copies the complete raw padded tuple with exclusion `1`.
+the text mask's band, although the fused map copies the complete raw padded tuple with exclusion `1`.
 
 ### Foreground window-region ROI boundary
 
@@ -128,169 +128,41 @@ The helper reports strict windowed evidence as `ok` and relaxed full-client evid
 `ok-fullscreen`. The latter can never authorize a mapped subrectangle as an ROI and canonicalizes to
 the full-source domain only after exact capture mapping.
 
-The route has no compositor-visible-region oracle. The current subtitle treatment therefore uses
-every producer-admitted paired current OCR8 cover and compact UIP4 current-publication state
-at the authenticated active field shape. It does not retain the retired row-history or general overlay-detector pipelines.
+The route has no compositor-visible-region oracle. The subtitle treatment is the
+[text mask](host-sbs.md#text-mask) over the bottom band of the analysed picture, with one plane
+state (UIP4) at the authenticated active field shape. It keeps no line, box or cover record.
 Unsupported identities and shapes preserve ordinary V2 exactly. Dump and replay accept only the
-current UIP4/OCR8 schema. The host does not reconstruct hidden video.
+current schema. The host does not reconstruct hidden video.
 
-The historical candidate115 subtitle pipeline passed native regression checks,
-same-input real-clip comparisons, authenticated production-dump inspection, and the user's Galaxy XR
-live check, which reported normal character edges. Later live testing exposed delayed protection
-at subtitle changes and protection after disappearance. Historical schema 118/OCR 30 retained immediate
-current-evidence support in place of RGB-confirmation gating and provisional whole-cover protection.
-It additionally makes the current authorized histogram's entry-budget UI-plane candidate an
-immediate forward floor, removing approach dwell and the forward rate ramp that delayed placement
-on the observed transition. Delayed backward retreat remains. The
-candidate115 acceptance does not qualify this policy or establish complete glyph recall, a
-production false-positive rate, or performance across devices and workloads. OCR30 additionally
-classifies local text lines before protection using native line orientation and independent-episode
-layout history. This targets false current detections such as printed badges and document text;
-current empty evidence still clears protection immediately. The classifier's experimental thresholds
-and first-entry unknown/angled-caption recall require qualification; it adds no text recognizer or
-motion model. Canonical parameters and history ownership live in the subtitle section linked below.
-Historical recipe 25 bounded ordinary native support vertically around the classified raw core and used a
-quartic radial falloff to reduce nearby scene deformation while retaining near-glyph weight. This
-is a presentation hypothesis requiring native field, full-glyph recall and paired quality checks;
-a continuous slope-limited collar can still affect immediately adjacent content.
-
-The first OCR30/recipe25 comparison is screening evidence, not release acceptance. The two CJK
-probes retain 100% glyph-plane inliers; the tall bilingual stack remains below its recall target
-and loses some incidental falloff coverage above the admitted crop/search region. Its full-frame
-audit also exposed a new in-search middle-line rejection: strict envelope orientation confused
-uneven character ink with line tilt. Exact native replay and a fresh paired comparison verify that
-bounded current stack assistance restores that line without changing learned history or admitting
-the outlying false fragments. The separate upper-crop and falloff limitation remains. The disjoint
-layout improves but also remains below target. Exact native replays remove the observed badge
-protection and substantially reduce the original paper-region effect, while a narrow collar near
-the caption still affects adjacent price text. A separate cold replay retains nearly horizontal
-photographed-page text as well as its real caption. Orientation and learned position are therefore
-useful evidence rather than a complete scene-text classifier. Actual first-entry short-caption
-recall and live onset/release still require qualification.
-
-Historical schema 119/OCR 31 additionally constrained ambiguous prior-assisted candidates by their current line
-geometry. Captured device/hand false positives had qualified position/height memory but diverging
-or excessive envelope slopes; location history must not override that current evidence. Recipe26
-replaces the Gaussian plateau/tail with the nearest slope-feasible interval around completed current
-native footprints. It preserved immediate support/empty-mask release and shared numerical
-guards. Native replays and its fresh full-estimator twelve-observation sequence preserved all
-457,079 authored body, outline and antialiased glyph pixels, including first entry and replacement;
-all four empty observations copied Base exactly. Both captured device/hand fixture cases produced zero
-support and exact Base. Same-input native fixture background displacement above the captured subtitle fell from
-6.45 to 0.97 pixels per eye at the 95th percentile. Some low-resolution collars widen, residual
-boundary warping remains, and captions outside current covers/crop remain unsupported. The paired
-screening reports retain those limitations. These are Build 119 results and do not qualify Build 120.
-The user's subsequent Build 119 live test rejected its halo behavior and exposed a missed leading
-Chinese stroke and visibly warped lower gray strokes. The captured UI plane remained at 36 pixels
-per eye while its current release candidate was much lower. Passing the
-authored sequence did not establish complete real glyph recall or live halo/comfort acceptance.
-
-Schema 120/OCR 32/recipe 27 addresses those observed failures with separately testable changes.
-Ordinary OCR search covers gain horizontal and vertical search margin without changing their
-tight cores into masks. The UI plane retains the immediate current entry floor, resets invisible
-history on genuinely newer valid empty evidence, and adapts backward toward the current release
-candidate with a 100 ms source-time exponential response rather than repeated dwell/staircase goals.
-Pixel selection learns current core color modes and admits matching short strokes or locally
-witnessed dark outlines within center-guided bounded ordinary search and full ribbon search;
-high probability is palette-anchor
-evidence and cannot directly authorize a filled word rectangle. Native field, full-glyph/AA,
-negative-region, paired full-estimator and live checks remain required. Earlier acceptance or
-fixture results are not silently promoted to this policy.
-
-The 2026-10-25 native fragment replay passes 21 current contour/presentation cases after 20
-genuine current OCR replays. All 457,079 authored nonzero-alpha glyph pixels, including 63,851
-antialiased pixels, retain zero budget, unit influence and exact UI-plane words at all four
-sampling contributors. Nine empty cases preserve complete Base bits. At identical UI targets,
-the authored alpha-zero background displacement sum falls 34.98% from Build 119, and the area
-changing more than one native pixel falls 26.51%; every individual AA case is nonincreasing.
-The current live leading-stroke witness and lower gray-stroke witnesses also retain all four
-protected contributors. Those live labels are partial witnesses, not complete semantic ground truth.
-
-These native replays freeze source/probability/Base and fixture UI authority. Holding the captured
-36-pixel plane still leaves horizontal influence near the gold background; the separately authored
-4-pixel alternative is not a real controller run. The paper close-up was not present in the latest
-six live captures.
-
-The subsequent full-estimator comparison passes four formal clips and the 12-frame AA sequence,
-with neutral screening decisions and no hard, evidence or conformance failures. All 457,079 AA
-sequence glyph pixels retain exact zero budget, unit influence and UI proposal. Final matches the
-published horizontal guard exactly; two frames use the required half-Q30 upward rounding rather
-than literal raw UI words (about 0.0000012 native pixels). All seven valid-empty observations clear
-hidden controller state and copy complete Base bits. The full AA sequence's alpha-zero background
-displacement sum falls 39.72% and its area over one pixel falls 29.60%. The subset with identical
-actual UI targets falls 29.80% and 21.32%, respectively. The complete sequence includes legitimate
-controller target changes, so its improvement is an end-to-end result. Formal upper/off-crop and
-off-cover warnings remain recorded; these results do not establish global subtitle recall.
-
-A fresh serial 24-frame comparison uses private frozen Build 119 assets and the same engine,
-source frames and clocks under the shared GPU lock. OCR median remains about 0.776 ms. Subtitle
-median increases from 0.604 to 0.694 ms, while mean falls from 1.057 to 0.936 ms and p95 from
-2.731 to 2.085 ms. Earlier timing outliers are retained as diagnostic data, rather than used as a
-matched speed reference. This supports the bounded user test; live halo/comfort acceptance remains
-pending.
-
-OCR supplies current search covers and geometric subtitle eligibility. Nearby boxes can form a
-line for the eligibility check, while distant columns cannot borrow each other's center. The
-reference comes from a matched video ROI when available and otherwise from the captured screen.
-An ordinary cover includes four producer cells of horizontal guard and a vertical half-tight-height
-guard added to DB expansion for omitted end or lower strokes. None of these
-operations replaces pixel protection with a line-union rectangle. The authoritative center,
-lower-region, grouping, capacity and guard rules remain in
-[native subtitle contours and UI plane](host-sbs.md#native-subtitle-contours-and-ui-plane).
-
-Within that current search, native pixels require valid current RGB, all four finite
-unit-range probability contributors, and current palette/stroke or local dark-outline evidence.
-Strong detector probability plus native contrast selects palette anchors; it is not a direct
-per-pixel protection bypass. Mode matching, bounded color-coherent tangents and fixed outline
-neighbors reject some unrelated scene edges without adding a frame confirmation wait. Positive
-diagnostic count preserves duplicate admission. Supported pixels seed the bounded same-frame native
-matte, which is a diagnostic output. The rendered subtitle pixels come from Direct Glyph, which
-reads the source colour inside the OCR boxes. Actual rendering uses one shared pin field over that
-selected matte and the surrounding
+Actual rendering uses one shared pin field over the text matte and the surrounding
 scene; ordinary Base remains the fallback when subtitle preparation or authority is unavailable.
-The analytic subtitle selector is removed. The former interval extension and horizontal guard
-remain independently checked diagnostics, not the rendered subtitle mask.
+The analytic subtitle selector is removed.
 Ordinary scene depth retains both axis guards.
-The plane's current clearance goal uses the existing cover-histogram conflict budgets; it is not
+The plane's current clearance goal uses the conflict budgets of the shared plane rule; it is not
 an instantaneous continuation floor, the maximum scene depth, a guarantee of clearance for every
-glyph, or a comfort qualification. Its entry, continuation and reset policy is owned by the
-same canonical subtitle section.
-The fixed-RGB four-confirmation history and current-core change cues remain diagnostic; they do not
-delay support or extend protection. There is no provisional whole-cover term. Whole-tuple reuse
-holds the completed observation. The current route retains neither the former cover-owner tracker
-nor a second subtitle pipeline. Its current support, diagnostic history and interval semantics are
-owned by the same canonical subtitle section.
+glyph, or a comfort qualification. Its entry, continuation and reset policy is owned by
+[Host SBS](host-sbs.md#adaptive-geometry-and-subtitle-plane). Whole-tuple reuse
+holds the completed observation. There is no second subtitle pipeline.
 
-The boxes and current evidence do not identify semantic glyphs. Scene texture that matches a current
-palette/stroke or outline witness inside a false cover can still receive support; probability,
-RGB stability and cover membership alone cannot protect it. This bounded overlay-color/stroke assumption is not a calibrated semantic
-guarantee. A busy text region can discard
-smaller candidates; detector omissions beyond the guard and off-center captions without a matched
-video ROI can still be missed. Low-probability, low-contrast antialiasing, fades and thin strokes can
-fail the current glyph-evidence tests. Broader font, color, HDR, transition and false-positive qualification remains
+The mask is a learned estimate and does not identify semantic dialogue. Text it misses gets no
+protection, a scene pixel it marks is held at the text plane, and a caption above the bottom band
+is not seen. Broader font, color, HDR, transition and false-positive qualification remains
 required for the current policy.
 
-The private subtitle research that preceded Direct Glyph has been removed from the host: the
-inner-fill, cohort and matte-guard masks, the temporal source census, the current-RGB cue and
-current-source snapshot helpers, the joined-completion, pending-current-colour and queued
-same-source presentation probes, and the disabled queued converter route with its shared UI warp
-shader. None of them reached
-live streaming or Convert Video. Their recorded outcomes remain in the repository history. Every
-rule-based mask variant either left background inside the fixed margin or lost required thin-font
-and startup inner fill, and presenting current colour under an old mask lingered after text changed
-because it cannot discover new glyphs. Current-frame glyph detection is therefore a prerequisite for
-any later presentation route of that kind.
+The earlier subtitle routes (the line finder with its covers and contour passes, the rule-based
+masks, and the text mask model) have been removed from the host. Their recorded outcomes
+remain in the repository history.
 The CUDA branch receipt commits only after both conditional children complete.
 
 Damage reuse is deliberately DDup-only and fail-open. Dirty and move metadata is semantic only as a
 proof that the exact current ROI pixels did not change: damage outside the crop may save inference,
 whereas an intersecting move source or destination, a sequence gap, metadata failure, protected
 content, route movement, authority change, or WGC forces the wrapper's inference path. Reuse freezes the
-depth/camera/OCR/UIP4 observation state and always warps the current capture color rather than
+depth, camera and text plane observation state and always warps the current capture color rather than
 repeating a packed SBS frame. This exact-current DDup proof is distinct from the presentation-only
 fallback below, which is eligible only when no matched completion reaches the render deadline.
 
-When changed B reuses the complete tuple owned by A through the OCR-unavailable or ineligible
+When changed B reuses the complete tuple owned by A through the text mask-unavailable or ineligible
 GPU-undecided route and then stays static, exact continuity from
 B's authenticated publication may retain A indefinitely. There is no idle-tail correction or
 periodic refresh. B remains the completed color and A remains the depth/subtitle owner; the next
@@ -298,20 +170,20 @@ changed candidate compares against A. Local and remote display conversion share 
 
 GPU adaptive reuse is always part of the Host SBS depth pipeline. Exact cache reuse remains higher
 priority; otherwise host-only route, identity and complete DDup history classify a changed frame as
-either force-infer or GPU-undecided. Eligible ordinary OCR work uses the existing force-infer request;
-only the remaining OCR-unavailable or ineligible changed candidate may be GPU-undecided. Eligibility
-uses host-owned resource, work-mode and source-geometry facts, without reading image-derived OCR
+either force-infer or GPU-undecided. Eligible ordinary text mask work uses the existing force-infer request;
+only the remaining text mask-unavailable or ineligible changed candidate may be GPU-undecided. Eligibility
+uses host-owned resource, work-mode and source-geometry facts, without reading image-derived text mask
 evidence. No host motion-size/shape heuristic applies. The dense atomics-free model-space detector
 compares every admitted current NCHW texel with the authenticated state-1 history and applies finite,
 global medium/strong, and supported-tile local bounds. For GPU-undecided work, the GPU selects the
 DAV2 infer/reuse branch without a CPU decision poll or wait. Only after final D3D publication may a
 nonblocking receipt report the completed outcome to the CPU. Depth and subtitle use one joint
-observation policy. Current-ready OCR (`1`) or current
+observation policy. Current-ready text mask (`1`) or current
 ineligible abstention (`2`) publishes only on valid infer; native USER32 suppression (`0`) advances
-neither OCR nor plane state. Every reuse preserves depth/camera/V2 Base and the complete
-OCR8/UIP4/conditioned-final tuple. No mode relabels
-retained boxes as a new OCR observation, and there is no adaptive OCR-band, localized subtitle or
-SLR-state veto.
+neither the mask nor the plane state. Every reuse preserves depth/camera/V2 Base and the complete
+text-protection tuple: plane state, condition, identity, band and matte. No mode relabels
+a retained mask as a new observation, and there is no adaptive text-band, localized subtitle or
+plane-state veto.
 
 Reprojection consumes the complete atomic final field directly with current capture color. A
 validated completed-publication receipt distinguishes completed color from the actual depth and
@@ -324,7 +196,7 @@ that fixed comparison baseline, and neither elapsed time nor hold count forces i
 Without receipt proof, a completed draw may retain its already-rendered packed SBS pixels only for
 bounded presentation continuity. If the next root misses the same-frame completion budget, that
 image can be redelivered on the unchanged route/domain instead of flashing flat; packed pixels alone
-carry no depth, OCR, UIP4, damage or adaptive-submission authority. Invalid ownership, route/proof
+carry no depth, text-protection, damage or adaptive-submission authority. Invalid ownership, route/proof
 failure, or interop-signature drift still forces CPU-known inference. Diagnostic traces and aggregate
 outcome counters remain separate from production receipt authority.
 
@@ -335,9 +207,9 @@ sub-threshold depth-reuse risk and reset matrix are in
 [Host SBS frame attribution](host-sbs.md#frame-attribution-and-failure-behavior).
 
 Depth and subtitle share one joined disposition, with no time/count expiration. A genuinely admitted
-ordinary source with eligible OCR work uses force-infer; the remaining GPU-undecided work shares the
-device detector decision. Current-ready OCR uses `1`; an ineligible OCR input/interop/child uses `2`
-and publishes current abstention on valid infer. A suppressed completion cannot authorize ordinary
+ordinary source with eligible text mask work uses force-infer; the remaining GPU-undecided work shares the
+device detector decision. Current-ready text mask uses `1`; an ineligible text mask input/interop/child uses `2`
+and publishes on valid infer that no mask is usable. A suppressed completion cannot authorize ordinary
 joint reuse without a complete ordinary owner under the current route. Exact unchanged DDup proof
 bypasses admission and submits no root.
 Dump 3D always forces a complete ordinary observation.
@@ -346,27 +218,25 @@ Dump 3D always forces a complete ordinary observation.
 
 The presentation-only packed-SBS fallback is deliberately narrower than semantic cache reuse:
 already-rendered packed pixels may provide bounded continuity after a missed render deadline without
-becoming DAV2, OCR, UIP4, damage, telemetry, or adaptive-submission authority. Same-frame polling is
+becoming DAV2, text-protection, damage, telemetry, or adaptive-submission authority. Same-frame polling is
 therefore a freshness/latency optimization rather than a geometry-correctness boundary.
 
 Completed in schema 67: the schedule-coupled three-phase display recurrence was removed and the
-complete atomic conditioned final field is rendered directly. The recurrence was introduced for the
+complete atomic final field is rendered directly. The recurrence was introduced for the
 earlier infer/reuse clocking hypothesis; removing it eliminates a persistent full-field resource and
 pass, effective field lag, and rendering semantics coupled to reuse-owner age. Keep the GPU history
-owner and diagnostic trace. The subtitle route uses exact current OCR8 covers without historical
-cover ownership. It completes immediate current glyph-support footprints toward the adaptive UI
-plane only within the minimum slope-budget interval, followed by the shared numerical guards.
-Fixed-RGB confirmation remains diagnostic apart from duplicate admission. Historical compatible-handoff
-fading from an old depth field and provisional whole-cover protection remain retired.
+owner and diagnostic trace. The subtitle route is the [text mask](host-sbs.md#text-mask); the
+only state it keeps between observations is the text plane's. Historical compatible-handoff
+fading from an old depth field remains retired.
 
 The current policy is schema 6: detector-only joint depth/subtitle reuse, legal work `0`/`1`/`2`,
-and whole-tuple holds. The earlier independent due-OCR work `8`/`16`, host age/count budget and
+and whole-tuple holds. The earlier independent due-text mask work `8`/`16`, host age/count budget and
 stable-tail forced observation have been removed. Live and offline replay share the same detector
 admission and joined completion proof. Every candidate compares cumulatively against the real last
 infer owner; reuse does not advance it. The offline replay authenticates long changed-source holds
 and their exact retained fields, but supplies no live DDup idle-tail evidence. A small semantic
 change may remain unobserved indefinitely while the detector approves it.
-Do not restore the retired host motion-size, OCR-band, localized-tile or SLR-state inference vetoes.
+Do not restore the retired host motion-size, text-band, localized-tile or plane-state inference vetoes.
 
 The completed-publication receipt reuses existing finalized GPU records through bounded nonblocking
 copies, with no new shader pass, model call or calibration change. Local presentation, remote
@@ -377,21 +247,17 @@ GPU inference or higher FPS. Receipt readiness, saturated-slot fallback, final S
 weak-GPU contention still require measurement under the shared qualification workflow. The full
 transport contract is owned by [Host SBS](host-sbs.md#gpu-owned-near-identical-transaction).
 
-For latency, keep DAV2 and OCR as siblings of the same CUDA root; do not add another stream or graph.
+For latency, keep DAV2 and text mask as siblings of the same CUDA root; do not add another stream or graph.
 Diagnostic-only parent event nodes now measure both sibling conditional completions from one common
 post-setter start. They include scheduling and skipped bodies, are consumed only after exact current
-root completion, and do not establish isolated model time or OCR slack. Their semantics are owned
-by [Host SBS performance observations](host-sbs.md#performance-observations). If profiling shows OCR
-slack, the first candidate is its buffer-only probability-cell reduction and OCR8 candidate resolve moved into an OCR
-child tail after TensorRT. Keep shared RGB-to-NCHW and similarity work before the root, and keep
-UIP4/conditioning/warp after the join. Port OCR crop preprocessing only if its measured benefit
-exceeds the source-texture interop cost. This is expected to offer only a modest critical-path saving,
-not a utilization claim, and must pass a weak-GPU contention gate. Remove each superseded HLSL
-implementation after corpus parity rather than maintaining duplicate live/offline algorithms.
-Saved common-start observations show earlier OCR conditional completion, but a source audit finds
-that both OCR interop release and the shared transaction proof remain behind the full graph on
+root completion, and do not establish isolated model time or text mask slack. Their semantics are owned
+by [Host SBS performance observations](host-sbs.md#performance-observations). Keep shared
+RGB-to-NCHW and similarity work before the root, and keep the text mask, text plane and warp passes
+after the join.
+Saved common-start observations show earlier text mask conditional completion, but a source audit finds
+that both text mask interop release and the shared transaction proof remain behind the full graph on
 the existing host stream. An earlier diagnostic event alone therefore cannot publish a D3D-readable
-current OCR result. The observations do not qualify independent release, current-mask readiness or
+current text mask result. The observations do not qualify independent release, current-mask readiness or
 an end-to-end latency saving.
 
 The policy no longer forces an inference after four deliveries or `100 ms`. Qualify prolonged
@@ -408,17 +274,38 @@ priority repairs, rejected findings, and the ordinary evaluator's live-composite
 Geometry-sensitive subtitle identity, missing-detector failure isolation and native-player caption
 references are qualified there separately from interactive move/size and glyph-quality work.
 
-Subtitle pixels are selected by [Direct Glyph](host-sbs.md#direct-glyph-subtitle-mask). The
-earlier rule-based pixel stage and its maintenance experiments were removed with it. Complete glyph
-recall, temporal stability, live latency and GPU speed of the current route remain unqualified by
-headless checks; the file-fed
-[Direct Glyph qualification](../tools/sbsbench/README.md#direct-glyph-qualification) is the
-only harness evidence for it.
+Subtitle pixels are selected by the [text mask](host-sbs.md#text-mask). The line finder, the
+contour passes and the earlier glyph model were removed with it. The mask protects all level
+text the network marks in the band, not only captions; whether that is right for on-screen text
+that is not a caption is a question for live viewing. Complete glyph recall, temporal stability,
+live latency and GPU speed of the current route remain unqualified by headless checks; the
+file-fed [qualification](../tools/sbsbench/README.md#text-mask-qualification) is the only
+harness evidence for it.
 
 Normal subtitle quality takes priority over player-control overlap. A simple local compatibility
 fallback may cover controls as well as text, but must leave ordinary no-controls output unchanged;
 the [pipeline owner](host-sbs.md) records its evidence and regression requirements. This lower-priority
 case remains deferred while no reliable current-controls visibility signal is available.
+
+### Open observations from the first live text mask session
+
+One live session on 29 November 2026 (Galaxy XR, browser video, `diagnostics = enabled`) finished
+with no invalid result, busy drop or wait failure, and the owner judged the picture good. Three
+observations from its log are not explained yet:
+
+- **Late pictures while the browser was not full screen.** With the browser in the right half of
+  the capture, 3-9% of the outputs in each five-second report repeated the previous picture
+  because the encode cadence left no budget to wait for the new picture's depth
+  (`cadence_ineligible_busy` 9-28 and `eligible_timeout` 0-7 of about 170 submissions, matched
+  frame age up to 14.9 ms). With the same build and the video in full screen the share was 0-1%.
+  The depth job took 4.4 ms in both stretches. Whether the source's frame timing or the host
+  causes the difference is not proven.
+- **The browser-video context flickers when playback starts and ends.** The subtitle context
+  switched on, off again after 0.8 s with `browser-authority-unavailable`, and on 0.2 s later; the
+  same pair appeared when playback ended. Text is unprotected while the context is disabled.
+- **Two flat pictures after the mask network first armed.** The five-second report that contains
+  the first arming counted two flat outputs and one `flat_pending_miss`; later armings in the same
+  session counted none.
 
 ### Foreground crowns and disocclusion
 
@@ -475,22 +362,18 @@ with five seconds of a static image; the [pipeline contract](host-sbs.md) owns t
   instead of comparing incompatible history.
 - Enter both the semantic Chromium fullscreen and the generic exact-full-capture foreground-client
   routes; each must keep ordinary full-frame continuity instead of creating an ROI transition.
-- Land an input-domain reset on visible static subtitles. Valid current pixel evidence must give
-  immediate support without a four-count wait or pre-reset support reuse.
-- Keep a subtitle on screen across an editorial cut. Its UI-plane filter memory and pixel
-  confirmation history must persist.
+- Land an input-domain reset on visible static subtitles. The mask must protect the text in the
+  first observation, and the plane must take its goal at once without pre-reset state.
+- Keep a subtitle on screen across an editorial cut. Its plane must persist.
 - Let a caption disappear. A genuine newer valid-empty observation must clear hidden controller
   state; repeated clocks and reuse must hold rather than spend time or manufacture a reset.
-- Introduce moving scene text inside admitted OCR covers, and static non-subtitle text. Moving RGB
-  must not inherit mature diagnostic counts; false current probabilities and textured scenery
-  inside false current covers remain declared false-positive boundaries.
-- Append and remove a second line, reorder or split OCR boxes, and repeat an observation.
-  Still-covered qualifying same-pixel fixed RGB references keep their history, newly admitted
-  diagnostic pixels start at one, empty or invalid current authority returns exact Base, and
-  duplicate identities add no diagnostic confirmations.
+- Introduce moving scene text and static non-subtitle text in the bottom band. Scene pixels the
+  mask marks remain a declared false-positive boundary.
+- Append and remove a second line, and repeat an observation. An observation that protects
+  nothing must return exact Base, and a repeated observation must change nothing.
 - Replace one real subtitle cue with another, including similarly colored glyphs and a genuine
-  disappearance. Pixels must lose support when current evidence fails, and a false cover alone
-  must not retain protection after disappearance.
+  disappearance. A pixel must lose protection when the mask no longer marks it or the picture no
+  longer shows the band's colour there.
 
 Repeat representative cases in SDR and HDR and across authenticated landscape, ultrawide, and
 portrait tensor shapes.
@@ -498,8 +381,7 @@ portrait tensor shapes.
 The immediate priority is to qualify the single-high fused adaptive pipeline
 across paired dumps and Galaxy XR, including high-grid temporal/reuse behavior and the
 small-source bilinear-upscale exception. The producer shares its raw histogram traversal with private
-normalization while preserving both populations and quantile policies; current-cover UI probes
-also retain their exact visits through cached group scratch and add/carry coordinates. These are
+normalization while preserving both populations and quantile policies. These are
 work reductions requiring paired output and timing evidence, not a new distortion or gain policy.
 
 The frozen ZipDepth branch already uses guarded FP16 feature/mask weights with FP32 public I/O and

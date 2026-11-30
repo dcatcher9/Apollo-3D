@@ -7,7 +7,6 @@
 StructuredBuffer<NearIdenticalTileEvidence> NearIdenticalTileInput : register(t2);
 StructuredBuffer<uint> NearIdenticalHistoryOwner : register(t3);
 Texture2D<float> NearIdenticalPreviousDepth : register(t5);
-RWStructuredBuffer<uint> NearIdenticalOcrRecord : register(u1);
 RWByteAddressBuffer NearIdenticalDecision : register(u3);
 RWTexture2D<float> NearIdenticalReuseDepthOutput : register(u4);
 
@@ -16,31 +15,13 @@ RWTexture2D<float> NearIdenticalReuseDepthOutput : register(u4);
 #include "include/host_sbs_near_identical_constants.hlsl"
 #include "include/host_sbs_near_identical_history_owner.hlsl"
 
-// Bound only for the detector finalizer's exact-current OCR8 abstention publication. Keeping this
-// publication in the independently authenticated detector closure avoids changing the canonical
-// OCR producer closure.
-cbuffer NearIdenticalOcrConstants : register(b2) {
-    uint near_identical_ocr_frame_low;
-    uint near_identical_ocr_frame_high;
-    uint near_identical_ocr_analysis_generation_low;
-    uint near_identical_ocr_analysis_generation_high;
-    uint near_identical_ocr_source_width;
-    uint near_identical_ocr_source_height;
-    uint near_identical_ocr_field_width;
-    uint near_identical_ocr_field_height;
-    uint near_identical_ocr_crop_top;
-    uint near_identical_ocr_crop_height;
-    uint near_identical_ocr_roi_top;
-    uint near_identical_ocr_roi_bottom;
-    uint4 near_identical_ocr_tensor_content;
-    int near_identical_ocr_line_center_twice_source;
-    uint near_identical_ocr_line_reference_width;
-    int near_identical_ocr_line_search_top_source;
-    uint near_identical_ocr_line_reserved;
-    uint near_identical_ocr_observation_timestamp_low;
-    uint near_identical_ocr_observation_timestamp_high;
-    uint near_identical_ocr_input_domain_reset;
-    uint near_identical_ocr_observation_reserved;
+// The field the mask network's observation was made for, which the finalizer compares with the
+// depth history's own: its extent, two zero words, and the picture's cells in it.
+cbuffer NearIdenticalTextMaskConstants : register(b2) {
+    uint near_identical_text_mask_field_width;
+    uint near_identical_text_mask_field_height;
+    uint2 near_identical_text_mask_reserved;
+    uint4 near_identical_text_mask_tensor_content;
 };
 
 // The single-high finalizer binds the same immutable high-grid depth constants at b0 and b3.
@@ -106,9 +87,9 @@ uint NearIdenticalTileAxisGroups(uint dimension) {
 #define NEAR_IDENTICAL_INFER_COLUMNS_OFFSET 128u
 #define NEAR_IDENTICAL_INFER_ROWS_OFFSET 144u
 #define NEAR_IDENTICAL_REUSE_GRID16_OFFSET 160u
-#define NEAR_IDENTICAL_OPTIONAL_PREPROCESS_OFFSET 176u
-#define NEAR_IDENTICAL_SUBTITLE_CONDITION_GRID16_OFFSET 176u
-#define NEAR_IDENTICAL_OPTIONAL_CELLS_OFFSET 192u
+// Bytes 176..207 are reserved. The finalizer publishes them as zero for every root.
+#define NEAR_IDENTICAL_RESERVED_176_OFFSET 176u
+#define NEAR_IDENTICAL_RESERVED_192_OFFSET 192u
 #define NEAR_IDENTICAL_OPTIONAL_ONE_OFFSET 208u
 #define NEAR_IDENTICAL_SUBTITLE_RECORD_ONE_OFFSET 224u
 #define NEAR_IDENTICAL_OBSERVATION_ONE_OFFSET 240u
@@ -216,26 +197,27 @@ bool NearIdenticalPublicationConstantsValid() {
         return true;
     }
     return
-        near_identical_ocr_field_width == near_identical_geometry_width &&
-        near_identical_ocr_field_height == near_identical_geometry_height &&
-        all(near_identical_ocr_tensor_content == uint4(
+        near_identical_text_mask_field_width == near_identical_geometry_width &&
+        near_identical_text_mask_field_height == near_identical_geometry_height &&
+        all(near_identical_text_mask_tensor_content == uint4(
             near_identical_geometry_content_left,
             near_identical_geometry_content_top,
             near_identical_geometry_content_right,
             near_identical_geometry_content_bottom)) &&
-        V2SubtitleOcrFieldIsCalibrated(
-            near_identical_ocr_field_width, near_identical_ocr_field_height);
+        V2TextMaskFieldIsCalibrated(
+            near_identical_text_mask_field_width, near_identical_text_mask_field_height);
 }
 
 // Authenticate the complete joint request/receipt pair without CPU readback. A CPU-known force
-// transaction may still publish an exact-current abstention when this proof is malformed.
+// transaction still completes its observation, without the mask network, when this proof is
+// malformed.
 bool NearIdenticalReceiptValid(
     out uint decision,
-    out bool optional_ocr) {
+    out bool optional_text_mask) {
     decision = NearIdenticalDecision.Load(NEAR_IDENTICAL_DECISION_OFFSET);
     uint request_work = NearIdenticalDecision.Load(
         NEAR_IDENTICAL_REQUEST_WORK_FLAGS_OFFSET);
-    optional_ocr = false;
+    optional_text_mask = false;
     uint decision_token_low = NearIdenticalDecision.Load(
         NEAR_IDENTICAL_DECISION_TOKEN_LOW_OFFSET);
     uint decision_token_high = NearIdenticalDecision.Load(
@@ -276,9 +258,9 @@ bool NearIdenticalReceiptValid(
             (decision_token_high ^ NEAR_IDENTICAL_TOKEN_HIGH_COOKIE) &&
         (optional_marker == 0u ||
          (optional_marker == NEAR_IDENTICAL_OPTIONAL_RECEIPT_MAGIC &&
-          request_work == NEAR_IDENTICAL_WORK_OPTIONAL_OCR &&
+          request_work == NEAR_IDENTICAL_WORK_OPTIONAL_TEXT_MASK &&
           decision == NEAR_IDENTICAL_DECISION_INFER));
-    optional_ocr = receipt_valid &&
+    optional_text_mask = receipt_valid &&
         optional_marker == NEAR_IDENTICAL_OPTIONAL_RECEIPT_MAGIC;
     return receipt_valid;
 }
@@ -296,25 +278,6 @@ bool NearIdenticalDepthConstantsValid() {
         near_identical_stream_frame_delta > 0u &&
         near_identical_stream_frame_delta <= 65535u &&
         NearIdenticalOwnerIsNewer();
-}
-
-void NearIdenticalWriteOcrAbstention() {
-    [loop]
-    for (uint word = 0u; word < V2_OCR_RECORD_WORD_COUNT; ++word) {
-        NearIdenticalOcrRecord[word] = 0u;
-    }
-    NearIdenticalOcrRecord[0u] = V2_OCR_RECORD_SCHEMA;
-    NearIdenticalOcrRecord[1u] = V2_OCR_RECORD_TAG;
-    NearIdenticalOcrRecord[5u] = near_identical_ocr_frame_low;
-    NearIdenticalOcrRecord[6u] = near_identical_ocr_frame_high;
-    NearIdenticalOcrRecord[7u] = near_identical_ocr_analysis_generation_low;
-    NearIdenticalOcrRecord[8u] = near_identical_ocr_analysis_generation_high;
-    NearIdenticalOcrRecord[9u] = near_identical_ocr_source_width;
-    NearIdenticalOcrRecord[10u] = near_identical_ocr_source_height;
-    NearIdenticalOcrRecord[11u] = near_identical_ocr_field_width;
-    NearIdenticalOcrRecord[12u] = near_identical_ocr_field_height;
-    NearIdenticalOcrRecord[13u] = near_identical_ocr_roi_top;
-    NearIdenticalOcrRecord[14u] = near_identical_ocr_roi_bottom;
 }
 
 // The CPU has already published the complete current RQST and cleared this proposal/args record
@@ -454,17 +417,6 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
              NEAR_IDENTICAL_RESOLVE_FLAG_LOCAL_VETO) == 0u;
         uint proposal = all_finite && global_quiet && supported_tiles_quiet ?
             NEAR_IDENTICAL_DECISION_REUSE : NEAR_IDENTICAL_DECISION_INFER;
-        uint requested_work = NearIdenticalDecision.Load(
-            NEAR_IDENTICAL_REQUEST_WORK_FLAGS_OFFSET);
-        // Depth and subtitle analysis share one branch: reuse holds both; infer refreshes both.
-        bool optional_preprocess = request_authorized &&
-            proposal == NEAR_IDENTICAL_DECISION_INFER &&
-            requested_work == NEAR_IDENTICAL_WORK_OPTIONAL_OCR;
-        NearIdenticalWriteDispatchArgs(
-            NEAR_IDENTICAL_OPTIONAL_PREPROCESS_OFFSET,
-            optional_preprocess ? (V2_OCR_INPUT_WIDTH + 15u) / 16u : 0u,
-            optional_preprocess ? (V2_OCR_INPUT_HEIGHT + 15u) / 16u : 1u,
-            1u);
         // Publish the 32-byte proposal as two naturally aligned vectors, with the tag lane zero.
         // This is also the exact pair of 128-bit records consumed by the CUDA bridge.
         NearIdenticalDecision.Store4(
@@ -482,9 +434,9 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
                 0u,
                 0u));
         DeviceMemoryBarrier();
-        // CUDA cannot revalidate the detector constants that authorized optional preprocessing.
-        // Publish PROP only when that same authority was valid; otherwise the missing tag makes
-        // the setter fail depth open to infer while keeping the optional OCR handle off.
+        // CUDA cannot revalidate the detector constants. Publish PROP only when the request was
+        // authorized; otherwise the missing tag makes the setter fail depth open to infer while
+        // keeping the optional text mask handle off.
         if (request_authorized) {
             NearIdenticalDecision.Store(
                 NEAR_IDENTICAL_DECISION_MAGIC_OFFSET,
@@ -493,17 +445,18 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
     }
 }
 
-// Every interop resource has been unmapped. One direct finalizer
-// validates the joint refresh authority, publishes every postprocess shape, and
-// writes an exact-current abstention whenever no authenticated optional OCR receipt may be
-// consumed. CPU-completed force work keeps its host-authored direct shapes. Queue-only force
-// work instead authenticates the post-child receipt and uses the same indirect shapes as infer.
+// Every interop resource has been unmapped. One direct finalizer validates the joint refresh
+// authority and writes the argument records the postprocess passes run from. For the text
+// protection it writes three proof records and no subtitle state: the mask network's child ran
+// (208), an observation completed without it (224), an observation completed (240). A forced
+// root keeps its host-authored direct depth dispatches; only a GPU-undecided root has its depth
+// argument records written here.
 [numthreads(1, 1, 1)]
 void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
     uint decision;
-    bool optional_ocr;
+    bool optional_text_mask;
     bool receipt_valid = NearIdenticalReceiptValid(
-        decision, optional_ocr);
+        decision, optional_text_mask);
     bool force_exact_publication =
         near_identical_request_flags == NEAR_IDENTICAL_REQUEST_FORCE_INFER &&
         NearIdenticalPublicationConstantsValid() &&
@@ -514,21 +467,14 @@ void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
     bool run_observation = near_identical_expected_work != 0u &&
         (run_infer || force_exact_publication);
     bool run_optional = run_observation &&
-        near_identical_expected_work == NEAR_IDENTICAL_WORK_OPTIONAL_OCR &&
-        receipt_valid && optional_ocr;
+        near_identical_expected_work == NEAR_IDENTICAL_WORK_OPTIONAL_TEXT_MASK &&
+        receipt_valid && optional_text_mask;
     bool run_record = run_observation && !run_optional;
-    // This slot held the pre-CUDA OCR-preprocess args. Republish it now as the full-field
-    // conditioner grid only for the authenticated infer observation.
-    NearIdenticalWriteDispatchArgs(
-        NEAR_IDENTICAL_SUBTITLE_CONDITION_GRID16_OFFSET,
-        run_observation ? (near_identical_geometry_width + 15u) / 16u : 0u,
-        run_observation ? (near_identical_geometry_height + 15u) / 16u : 1u,
-        1u);
-    NearIdenticalWriteDispatchArgs(
-        NEAR_IDENTICAL_OPTIONAL_CELLS_OFFSET,
-        run_optional ? (V2_OCR_OUTPUT_WIDTH / 8u + 31u) / 32u : 0u,
-        run_optional ? (V2_OCR_OUTPUT_HEIGHT + 3u) / 4u : 1u,
-        1u);
+    // Reserved: zero for a reused, an inferred and a forced root alike.
+    NearIdenticalDecision.Store4(
+        NEAR_IDENTICAL_RESERVED_176_OFFSET, uint4(0u, 0u, 0u, 0u));
+    NearIdenticalDecision.Store4(
+        NEAR_IDENTICAL_RESERVED_192_OFFSET, uint4(0u, 0u, 0u, 0u));
     NearIdenticalWriteDispatchArgs(
         NEAR_IDENTICAL_OPTIONAL_ONE_OFFSET,
         run_optional ? 1u : 0u,
@@ -544,9 +490,6 @@ void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
         run_observation ? 1u : 0u,
         1u,
         1u);
-    if (run_record) {
-        NearIdenticalWriteOcrAbstention();
-    }
 
     // A force-infer root runs every depth postprocess stage with host-authored direct dispatches.
     // Only an opaque GPU-undecided root may replace these records with receipt-gated arguments.
@@ -554,7 +497,7 @@ void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
         // The depth textures are rotated before these arguments are consumed. A malformed opaque
         // receipt cannot authorize current inference state, but it must still restore the retained
         // normalized field into the new target. This bounded hold advances no inference, scene,
-        // history, OCR, SLR, or ownership state.
+        // history, text mask, plane, or ownership state.
         bool hold_previous_depth = !run_infer;
         NearIdenticalWriteDispatchArgs(
             NEAR_IDENTICAL_INFER_REDUCE_OFFSET,

@@ -187,11 +187,6 @@ namespace {
     EXPECT_FALSE(context::is_native_kind(kind_e::browser_video));
     EXPECT_FALSE(context::is_native_kind(kind_e::disabled));
     EXPECT_EQ(context::kind_name(kind_e::foreground_app), "foreground-app");
-    // Only the owner-enabled application drops the video centering rule.
-    EXPECT_FALSE(context::requires_centered_lines(kind_e::foreground_app));
-    EXPECT_TRUE(context::requires_centered_lines(kind_e::browser_video));
-    EXPECT_TRUE(context::requires_centered_lines(kind_e::registered_video_player));
-    EXPECT_TRUE(context::requires_centered_lines(kind_e::disabled));
   }
 
   TEST(HostSubtitleContextTest, ForegroundAppIsARootAndProcessIdentity) {

@@ -61,13 +61,13 @@ namespace platf::sbs_debug {
     std::uint64_t conversion_frame = 0, model_frame = 0, observation_us = 0;
     std::uint64_t owner_serial = 0, context_address = 0, pixel_shader_address = 0;
     std::array<std::uint64_t, 4> colour_key {};
-    std::array<std::uint64_t, 7> actual_role_pointers {};
+    /// The source view and its resource, the matte, the band, the identity, the context.
+    std::array<std::uint64_t, 6> actual_role_pointers {};
     std::array<std::uint32_t, 4> analysis_source_rect {}, analysis_shape {};
     std::string program = "not-observed", pixel_shader_closure;
     std::string shared_pin_source_closure;
-    std::string shared_pin_model_prepare_closure;
     std::string unavailable_reason = "no successful attributable draw";
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> matte, selected_receipt;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> matte;
     Microsoft::WRL::ComPtr<ID3D11Buffer> geometry_constants, subtitle_constants;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shared_pin_weights, shared_pin_field, shared_pin_rows;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shared_pin_mapping, shared_pin_boundary;
@@ -76,7 +76,7 @@ namespace platf::sbs_debug {
     std::shared_ptr<text_game_pin_evidence> text_game_pin;
 
     void release_resources() noexcept {
-      matte.Reset(); selected_receipt.Reset();
+      matte.Reset();
       geometry_constants.Reset(); subtitle_constants.Reset();
       shared_pin_weights.Reset(); shared_pin_field.Reset(); shared_pin_rows.Reset();
       shared_pin_mapping.Reset(); shared_pin_boundary.Reset(); shared_pin_geometry.Reset();
@@ -122,20 +122,20 @@ namespace platf::sbs_debug {
    *        belong to it.
    *
    * model_input and raw_depth are immutable estimator snapshots. warp_depth is a non-owning alias
-   * used only to prove that production V2 consumed ordinary Base (or its unconditioned Final alias); it is never
-   * staged or serialized separately. Ordinary geometry authority is immutable Base plus the
-   * depth_input_region scale/outside-collar embedding for ROI-local source-U. The separately
-   * protected Final field never supplies ordinary render authority. The
+   * used only to prove that production V2 consumed shadow_final_parallax; it is never staged or
+   * serialized separately. Geometry authority is that field plus the depth_input_region
+   * scale/outside-collar embedding for ROI-local source-U. The
    * adaptive_state/depth_frame_state pair is optional comparison-only evidence from the retained
    * depth-health state; it never authorizes a dump or controls live geometry. The immutable V2
    * candidate feeds shadow_vertical_majorant (the exact upper-envelope diagnostic) and
    * shadow_vertical_conditioned (the fixed 75/25 vertical share), then the row majorant produces
-   * shadow_base_final_parallax. When OCR8 and UIP4 are active, the compact publication record,
-   * current UI-plane state, and exact native contour support condition that Base into shadow_final_parallax;
-   * empty current authority copies Base bit for bit. That field remains an independently
-   * authenticated diagnostic. Live subtitles use a separately prepared shared pin field; missing
-   * subtitle authority preserves ordinary Base. In ROI mode the diagnostic field remains
-   * crop-local and is not by itself a full-source position field.
+   * shadow_final_parallax, the scene's field. Text is never written into a field: the text mask
+   * marks the band pixels that are text, every marked pixel is protected by the draw, and the
+   * plane the draw holds them at comes from the scene under them. The subtitle members below are
+   * the records of that protection: the plane's state, the condition the draw reads, the
+   * identity of the observation the mask is of, and the band the mask was made from. The matte
+   * itself is recorded with the actual draw. In ROI mode the field remains crop-local and is not
+   * by itself a full-source position field.
    * shadow_coordinate is allocated and written only for this explicit
    * dump; it is never a live resource. V2 supplies an exact fixed-point inverse warp_map when its
    * matching dump-only
@@ -159,23 +159,16 @@ namespace platf::sbs_debug {
     ID3D11ShaderResourceView *shadow_candidate_parallax = nullptr;
     ID3D11ShaderResourceView *shadow_vertical_majorant = nullptr;
     ID3D11ShaderResourceView *shadow_vertical_conditioned = nullptr;
-    ID3D11ShaderResourceView *shadow_base_final_parallax = nullptr;
+    /** The scene's parallax field after the limiter. Text is never written into it. */
     ID3D11ShaderResourceView *shadow_final_parallax = nullptr;
-    ID3D11ShaderResourceView *ocr_box_record = nullptr;
-    ID3D11ShaderResourceView *subtitle_locator_state = nullptr;
-    ID3D11ShaderResourceView *subtitle_contour_support = nullptr;
-    ID3D11ShaderResourceView *subtitle_glyph_matte = nullptr;
+    /** The text plane's state: 40 words. */
+    ID3D11ShaderResourceView *subtitle_plane_state = nullptr;
+    /** The condition the draw reads: 6 words, with the plane the text is held at. */
     ID3D11ShaderResourceView *subtitle_condition_params = nullptr;
-    ID3D11ShaderResourceView *subtitle_contour_field_pin = nullptr;
-    ID3D11ShaderResourceView *subtitle_contour_distance = nullptr;
-    ID3D11ShaderResourceView *subtitle_contour_identity = nullptr;
-    ID3D11ShaderResourceView *subtitle_contour_history = nullptr;
-    ID3D11ShaderResourceView *subtitle_contour_source = nullptr;
-    ID3D11ShaderResourceView *subtitle_ocr_probability = nullptr;
-    ID3D11ShaderResourceView *subtitle_gaussian_weight = nullptr;
-    ID3D11ShaderResourceView *subtitle_gaussian_blend = nullptr;
-    ID3D11ShaderResourceView *subtitle_gaussian_vertical_conditioned = nullptr;
-    ID3D11ShaderResourceView *subtitle_gaussian_control = nullptr;
+    /** The identity of the observation the text mask is of: 32 words. */
+    ID3D11ShaderResourceView *text_identity = nullptr;
+    /** The band the mask was made from, at native size, as display colour. */
+    ID3D11ShaderResourceView *text_band = nullptr;
     ID3D11ShaderResourceView *gpu_trace_ring = nullptr;
     ID3D11ShaderResourceView *shadow_state = nullptr;
     ID3D11ShaderResourceView *shadow_frame_stats = nullptr;
@@ -204,7 +197,7 @@ namespace platf::sbs_debug {
     bool input_domain_reset = false;
     /** True when the completed depth branch remains device-owned and needs the trace for proof. */
     bool gpu_undecided_completion = false;
-    /** True when native interaction published Base as target without advancing OCR8/UIP4. */
+    /** True when this completion did no subtitle work and left the plane state as it was. */
     bool subtitle_work_suppressed = false;
     /** Exact b3 draw permission, independent of retained subtitle observation authority. */
     bool subtitle_render_enabled = false;

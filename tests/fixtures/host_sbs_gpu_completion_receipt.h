@@ -10,7 +10,7 @@ namespace host_sbs_gpu_completion_receipt_fixture {
   namespace v2 = models::depth_coordinate_v2;
 
   inline receipt::expected_t expected(
-    graph::work_flag_e work = graph::work_flag_e::optional_ocr,
+    graph::work_flag_e work = graph::work_flag_e::optional_text_mask,
     receipt::submission_class_e submission = receipt::submission_class_e::gpu_undecided
   ) {
     const bool suppressed = work == graph::work_flag_e::none;
@@ -25,13 +25,14 @@ namespace host_sbs_gpu_completion_receipt_fixture {
       .baseline_frame_id = submission == receipt::submission_class_e::gpu_undecided ? 11u : 0u,
       .width = 770u,
       .height = 434u,
-      .subtitle_domain = {1920u, 1080u, 770u, 434u, 325u, 424u, 1u, 1u, 769u, 433u},
+      // Source extent, field extent, two reserved zero words, content.
+      .subtitle_domain = {1920u, 1080u, 770u, 434u, 0u, 0u, 1u, 1u, 769u, 433u},
       .raw_coordinate_scale = 4.0f,
       .expected_work = graph::work_flags_value(work),
       .submission_class = submission,
       .flags = suppressed ? trace::subtitle_suppressed : submission == receipt::submission_class_e::gpu_undecided ?
                                                           trace::subtitle_branch_gated :
-                                                          trace::ocr_record_submitted | trace::condition_executed,
+                                                          trace::text_mask_record_submitted | trace::condition_executed,
       .host_subtitle_outcome = suppressed ? trace::host_subtitle_outcome_e::suppressed : trace::host_subtitle_outcome_e::ordinary_record,
     };
   }
@@ -82,11 +83,9 @@ namespace host_sbs_gpu_completion_receipt_fixture {
       expected.transaction_token, expected.expected_work, expected.submission_class
     );
     const auto subtitle = trace::classify_subtitle_disposition(expected.expected_work, expected.host_subtitle_outcome, authentication, expected.flags);
-    const bool observation = subtitle == receipt::subtitle_disposition_e::optional_ocr || subtitle == receipt::subtitle_disposition_e::abstention;
-    const bool optional = subtitle == receipt::subtitle_disposition_e::optional_ocr;
-    dispatch(44u, observation ? grid_x : 0u, observation ? grid_y : 1u);
-    dispatch(48u, optional ? (v2::subtitle_ocr_output_width / 8u + 31u) / 32u : 0u,
-      optional ? (v2::subtitle_ocr_output_height + 3u) / 4u : 1u);
+    const bool observation = subtitle == receipt::subtitle_disposition_e::optional_text_mask || subtitle == receipt::subtitle_disposition_e::abstention;
+    const bool optional = subtitle == receipt::subtitle_disposition_e::optional_text_mask;
+    // Words 44..51 are reserved and stay zero.
     dispatch(52u, optional ? 1u : 0u);
     dispatch(56u, subtitle == receipt::subtitle_disposition_e::abstention ? 1u : 0u);
     dispatch(60u, observation ? 1u : 0u);
@@ -100,17 +99,17 @@ namespace host_sbs_gpu_completion_receipt_fixture {
     words[owner + 7u] = expected.height;
     put_u64(words, owner + 8u, infer ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
     if (subtitle != receipt::subtitle_disposition_e::suppressed) {
-      const auto locator = receipt::subtitle_locator_begin;
-      words[locator] = v2::subtitle_plane_state_schema;
-      words[locator + 1u] = v2::subtitle_plane_state_tag;
-      words[locator + v2::subtitle_plane_flags_word] = subtitle == receipt::subtitle_disposition_e::abstention ?
+      const auto plane_state = receipt::subtitle_plane_begin;
+      words[plane_state] = v2::subtitle_plane_state_schema;
+      words[plane_state + 1u] = v2::subtitle_plane_state_tag;
+      words[plane_state + v2::subtitle_plane_flags_word] = subtitle == receipt::subtitle_disposition_e::abstention ?
         0u : v2::subtitle_plane_current_valid_flag;
-      put_u64(words, locator + v2::subtitle_plane_analysis_generation_offset, expected.analysis_generation);
-      put_u64(words, locator + v2::subtitle_plane_frame_offset, observation ? expected.frame_id : expected.baseline_frame_id);
-      put_u64(words, locator + v2::subtitle_plane_observation_timestamp_offset,
+      put_u64(words, plane_state + v2::subtitle_plane_analysis_generation_offset, expected.analysis_generation);
+      put_u64(words, plane_state + v2::subtitle_plane_frame_offset, observation ? expected.frame_id : expected.baseline_frame_id);
+      put_u64(words, plane_state + v2::subtitle_plane_observation_timestamp_offset,
         observation ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
       std::copy(expected.subtitle_domain.begin(), expected.subtitle_domain.end(),
-        words.begin() + locator + v2::subtitle_plane_source_extent_offset);
+        words.begin() + plane_state + v2::subtitle_plane_source_extent_offset);
       words[receipt::subtitle_condition_begin] = v2::subtitle_condition_param_schema;
       words[receipt::subtitle_condition_begin + 1u] = v2::subtitle_condition_param_tag;
     }

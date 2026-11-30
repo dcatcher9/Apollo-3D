@@ -99,18 +99,6 @@ namespace {
       bytecodes
     );
     groups::authenticate_group(
-      "direct subtitle publication", shader_root, cache::direct_glyph_plan_specs,
-      cache::direct_glyph_plan_source_closure_sha256, bytecodes
-    );
-    groups::authenticate_group(
-      "native subtitle palette", shader_root, cache::direct_glyph_palette_specs,
-      cache::direct_glyph_palette_source_closure_sha256, bytecodes
-    );
-    groups::authenticate_group(
-      "direct subtitle draw", shader_root, cache::direct_glyph_prepare_specs,
-      cache::direct_glyph_prepare_source_closure_sha256, bytecodes
-    );
-    groups::authenticate_group(
       "Game 3D text UI",
       shader_root,
       cache::text_game_ui_warp_specs,

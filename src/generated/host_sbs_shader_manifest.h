@@ -33,22 +33,11 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec depth_coordinate_v2_limit {"depth_coordinate_v2_limit_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_vertical_limit_compact {"depth_coordinate_v2_vertical_limit_cs.hlsl", "compact_main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_limit_compact {"depth_coordinate_v2_limit_cs.hlsl", "compact_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_ocr_preprocess {"host_sbs_ocr_preprocess_cs.hlsl", "main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_ocr_cells {"host_sbs_ocr_boxes_cs.hlsl", "cells_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_ocr_resolve {"host_sbs_ocr_boxes_cs.hlsl", "resolve_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_locator_resolve {"host_sbs_subtitle_locator_cs.hlsl", "resolve_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_condition {"host_sbs_subtitle_locator_cs.hlsl", "condition_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_palette {"host_sbs_subtitle_contour_cs.hlsl", "shared_palette_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_temporal {"host_sbs_subtitle_contour_cs.hlsl", "temporal_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_dense {"host_sbs_subtitle_contour_cs.hlsl", "dense_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_project {"host_sbs_subtitle_contour_cs.hlsl", "project_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_history {"host_sbs_subtitle_contour_cs.hlsl", "history_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_history_identity {"host_sbs_subtitle_contour_cs.hlsl", "history_identity_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_horizontal {"host_sbs_subtitle_contour_distance_cs.hlsl", "horizontal_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_vertical {"host_sbs_subtitle_contour_distance_cs.hlsl", "vertical_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_contour_snapshot {"host_sbs_subtitle_contour_cs.hlsl", "snapshot_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_gaussian_vertical_limit {"depth_coordinate_v2_vertical_limit_cs.hlsl", "subtitle_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_subtitle_gaussian_horizontal_limit {"depth_coordinate_v2_limit_cs.hlsl", "subtitle_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_mask_preprocess {"host_sbs_text_mask_preprocess_cs.hlsl", "main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_plane_begin {"host_sbs_text_plane_cs.hlsl", "begin_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_mask_resolve {"host_sbs_text_mask_cs.hlsl", "main_cs", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_plane_count {"host_sbs_text_plane_cs.hlsl", "count_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_plane_resolve {"host_sbs_text_plane_cs.hlsl", "resolve_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_fused_preprocess {"rgb_to_nchw_near_identical_cs.hlsl", "fused_domain_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_tiled_preprocess {"rgb_to_nchw_near_identical_cs.hlsl", "fused_tiled_domain_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_resolve {"host_sbs_near_identical_detector_cs.hlsl", "resolve_main", "cs_5_0"};
@@ -61,27 +50,6 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec parallax_v2_live_mask {"sbs_reprojection_v2_diagnostics_ps.hlsl", "mask_ps", "ps_5_0"};
   inline constexpr shader_spec sbs_reprojection_vertex {"sbs_reprojection_vs.hlsl", "main_vs", "vs_5_0"};
   inline constexpr shader_spec sbs_flat_identity {"sbs_flat_identity_ps.hlsl", "main_ps", "ps_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_plan {"host_sbs_subtitle_direct_glyph_cs.hlsl", "plan_direct_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_publish {"host_sbs_subtitle_direct_glyph_cs.hlsl", "publish_direct_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_gate {"host_sbs_subtitle_direct_glyph_cs.hlsl", "gate_direct_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_pack_rgb {"host_sbs_direct_glyph_palette_cs.hlsl", "pack_rgb", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_pack_tile {"host_sbs_direct_glyph_palette_cs.hlsl", "pack_tile", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_export_roles {"host_sbs_direct_glyph_palette_cs.hlsl", "export_roles", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_coarse {"host_sbs_direct_glyph_palette_cs.hlsl", "coarse", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_make_hist {"host_sbs_direct_glyph_palette_cs.hlsl", "make_hist", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_smooth_hist {"host_sbs_direct_glyph_palette_cs.hlsl", "smooth_hist", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_choose_colors {"host_sbs_direct_glyph_palette_cs.hlsl", "choose_colors", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_make_moments {"host_sbs_direct_glyph_palette_cs.hlsl", "make_moments", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_smooth_moments {"host_sbs_direct_glyph_palette_cs.hlsl", "smooth_moments", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_prototypes {"host_sbs_direct_glyph_palette_cs.hlsl", "prototypes", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_palette_decode_palette {"host_sbs_direct_glyph_palette_cs.hlsl", "decode_palette", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_begin_history {"host_sbs_direct_glyph_history_cs.hlsl", "begin_history", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_confirm_history {"host_sbs_direct_glyph_history_cs.hlsl", "confirm_history", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_finish_windows {"host_sbs_direct_glyph_history_cs.hlsl", "finish_windows", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_confirm_mask_history {"host_sbs_direct_glyph_history_cs.hlsl", "confirm_mask_history", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_publish_line {"host_sbs_direct_glyph_history_cs.hlsl", "publish_line", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_finish_history {"host_sbs_direct_glyph_history_cs.hlsl", "finish_history", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_direct_glyph_prepare {"host_sbs_shared_ui_warp_direct_glyph.hlsl", "prepare_direct_glyph_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_shared_ui_warp_initialize {"host_sbs_shared_ui_warp.hlsl", "initialize_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_shared_ui_warp_pin {"host_sbs_shared_ui_warp.hlsl", "HostBinaryPinCS", "cs_5_0"};
   inline constexpr shader_spec host_sbs_shared_ui_warp_prepare {"host_sbs_shared_ui_warp.hlsl", "prepare_main", "cs_5_0"};
@@ -117,25 +85,14 @@ namespace models::host_sbs_shader_cache {
     depth_coordinate_v2_limit,
     depth_coordinate_v2_vertical_limit_compact,
     depth_coordinate_v2_limit_compact,
-    host_sbs_ocr_preprocess,
-    host_sbs_ocr_cells,
-    host_sbs_ocr_resolve,
-    host_sbs_subtitle_locator_resolve,
-    host_sbs_subtitle_condition,
-    host_sbs_subtitle_contour_palette,
-    host_sbs_subtitle_contour_temporal,
-    host_sbs_subtitle_contour_dense,
-    host_sbs_subtitle_contour_project,
-    host_sbs_subtitle_contour_history,
-    host_sbs_subtitle_contour_history_identity,
-    host_sbs_subtitle_contour_horizontal,
-    host_sbs_subtitle_contour_vertical,
-    host_sbs_subtitle_contour_snapshot,
-    host_sbs_subtitle_gaussian_vertical_limit,
-    host_sbs_subtitle_gaussian_horizontal_limit,
+    host_sbs_text_mask_preprocess,
+    host_sbs_text_plane_begin,
+    host_sbs_text_mask_resolve,
+    host_sbs_text_plane_count,
+    host_sbs_text_plane_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7";
+    "aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9";
 
   inline constexpr std::array parallax_v2_replay_resolve_specs {
     depth_coordinate_v2_quantiles,
@@ -161,7 +118,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "7092c821696d20987e56ba65d74bf4c586601c43daaaac5a5db2c690864a567b";
+    "0d7e84371f005a610222f353250a4355ebdb72541d8eb3d300e3cccaa07e5656";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,
@@ -175,36 +132,6 @@ namespace models::host_sbs_shader_cache {
   inline constexpr std::array parallax_v2_live_diagnostic_specs {
     parallax_v2_live_mapping,
     parallax_v2_live_mask,
-  };
-
-  inline constexpr std::array direct_glyph_plan_specs {
-    host_sbs_direct_glyph_plan,
-    host_sbs_direct_glyph_publish,
-    host_sbs_direct_glyph_gate,
-  };
-
-  inline constexpr std::array direct_glyph_palette_specs {
-    host_sbs_direct_glyph_palette_pack_rgb,
-    host_sbs_direct_glyph_palette_pack_tile,
-    host_sbs_direct_glyph_palette_export_roles,
-    host_sbs_direct_glyph_palette_coarse,
-    host_sbs_direct_glyph_palette_make_hist,
-    host_sbs_direct_glyph_palette_smooth_hist,
-    host_sbs_direct_glyph_palette_choose_colors,
-    host_sbs_direct_glyph_palette_make_moments,
-    host_sbs_direct_glyph_palette_smooth_moments,
-    host_sbs_direct_glyph_palette_prototypes,
-    host_sbs_direct_glyph_palette_decode_palette,
-    host_sbs_direct_glyph_begin_history,
-    host_sbs_direct_glyph_confirm_history,
-    host_sbs_direct_glyph_finish_windows,
-    host_sbs_direct_glyph_confirm_mask_history,
-    host_sbs_direct_glyph_publish_line,
-    host_sbs_direct_glyph_finish_history,
-  };
-
-  inline constexpr std::array direct_glyph_prepare_specs {
-    host_sbs_direct_glyph_prepare,
   };
 
   inline constexpr std::array shared_ui_warp_completed_specs {

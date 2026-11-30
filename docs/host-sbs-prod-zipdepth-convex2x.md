@@ -243,7 +243,7 @@ It is never fitted a second time. Source rectangle, authority kind/identity, and
 dimensions own the analysis domain; changing only its deterministic coarse/high raster realization
 does not create a new scene.
 
-All authenticated landscape and portrait shapes are supported, including OCR8/SLR13 projection
+All authenticated landscape and portrait shapes are supported, including the text band projection
 and Dump 3D authentication. The vertical limiter no longer stores four
 full-height arrays. It retains the two forward-envelope arrays plus bounded carry state and
 deterministically rereads the immutable candidate during replay/backward scans. The exact Q30

@@ -1,9 +1,10 @@
 # Dump 3D format
 
 Dump 3D is one atomic, matched-frame diagnostic package for the authenticated Host SBS V2 path.
-The canonical geometry/metric reader accepts schema 52 only. Earlier schemas 44/45/46/47/48/49/50/51 and presentation-experiment
-schemas 41/42/43 remain historical artifacts and are rejected by the current reader. Retired SLR3--SLR9,
-GST/OGR/ORS, and offline overlay-detector packages are intentionally unsupported.
+The canonical geometry/metric reader accepts schema 53 only. Schema 52 and every earlier schema
+are historical artifacts and are rejected by the current reader: they describe subtitles as lines
+and rectangles, which the host no longer produces. Retired SLR3--SLR9, GST/OGR/ORS, and offline
+overlay-detector packages are intentionally unsupported.
 
 ## Current package
 
@@ -31,39 +32,33 @@ The core package contains:
 | `shadow_candidate_parallax.f32` | Pre-limiter V2 candidate |
 | `shadow_vertical_majorant.f32` | Vertical upper-envelope diagnostic |
 | `shadow_vertical_conditioned.f32` | Fixed vertical-share result |
-| `shadow_base_final_parallax.f32` | Required in active UIP4 packages; ordinary post-limiter field before subtitle conditioning |
-| `shadow_final_parallax.f32` | Protected conditioned model-domain diagnostic; no live renderer authority |
+| `shadow_final_parallax.f32` | The scene's field after the limiter: the one final field, and the field the ordinary mapping reads. Text is never in it |
 | `shadow_state.json`, `shadow_frame_stats.json` | Typed V2 state and current-frame statistics |
 | `warp_map.f32` | Legacy analytic selected pre-saturation source-U diagnostic; dimensions, layout, validity, clamp, and derivation semantics live in manifest `warp_map_contract`; required for ROI packages. Shared-warp packages explicitly deny it actual-render authority. |
 | `warp_mask.png` | Authenticated finite-source boundary evidence; required with `warp_map.f32` for ROI packages |
 | `window_region.json` | Required semantic observation for ROI packages |
 | `sbs.png` | Packed stereo preview |
-| `subtitle_conditioning.json` | Required current subtitle-authority descriptor; canonical `none` or `subtitle-contours-v1` |
-| `subtitle_ocr_record.u32` | Active-only OCR8 record for the atomic target's authenticated subtitle-publication frame: current on infer, older on whole-tuple reuse |
-| `subtitle_locator_state.u32` | Active-only compact UIP4 state in generated-contract word order |
-| `contour_support.u32`, `contour_history.rgba32f` | Active-only binary current-evidence support and diagnostic fixed-reference RGB/valid-bit/count/legacy count-four-bit history |
-| `subtitle_glyph_matte.u32`, `subtitle_glyph_matte.json` | Native literal 0/1 matte and generated recipe/source/identity binding |
-| `subtitle_condition_params.u32`, `subtitle_condition_params.json` | Six raw SCP4 words and tuple binding; required independently of optional GPU trace |
-| `render_source.bin` | Exact tightly packed rendered native color; manifest format/dimensions preserve FP16 HDR revocation inputs |
-| `contour_field_pin.u32`, `contour_distance.f32` | Active-only projected field pins and native five-center rectangular-footprint slope budget D in parallax pixels |
-| `gaussian_weight.f32`, `gaussian_blend.f32` | Actual equivalent depth influence M and precise out-of-place minimum-slope-budget UI/Base proposal; names retained for compatibility |
-| `gaussian_vertical_conditioned.f32`, `gaussian_control.u32` | Bit-exact subtitle proposal copy under the compatibility name, and one-word conditioning decision |
-| `contour_identity.u32` | Active-only exact 32-word SCT5 source/crop/domain/clock identity with reserved words24..31 zero, with independent current-pin and RGB-snapshot validity |
-| `contour_source.rgba16f`, `ocr_probability.f32` | Active-only joined completed source display crop and verbatim detector probability snapshot |
+| `subtitle_conditioning.json` | Required descriptor of what protects text in the frame: canonical `none`, or `text-mask-v1` |
+| `subtitle_plane_state.u32` | Only when text protection is active: the 40 words of the text plane's state |
+| `subtitle_condition_params.u32`, `subtitle_condition_params.json` | Only when active: the six words the draw reads, and the sidecar that binds them to the identity |
+| `text_identity.u32` | Only when active: the 32 words that name the observation the text mask is of |
+| `text_band.rgba16f` | Only when active: the band the mask was made from, at native size, as display colour |
+| `render_source.bin` | Only when active: exact tightly packed rendered native color; the manifest keeps its format and dimensions |
+| `actual_draw_M.u32` | Optional: the text matte the actual draw read (1 where a pixel is protected); see [Actual shared UI warp observation](#actual-shared-ui-warp-observation) |
 | `gpu_trace_ring.u32` | Optional raw diagnostic history of the last 300 accepted-root completions; available only when diagnostics was enabled before reproduction |
 | `gpu_trace.json` | Optional chronological decode of the authenticated raw GPU trace |
 | `gpu_trace_contract.json` | Optional exact trace offsets, enums, receipt ABI, and shader provenance |
 
-Scalar `.f32` files are little-endian float32; `.u32`, `.rgba32f`, and `.rgba16f` contain raw
-little-endian uint32, float32 RGBA, and float16 RGBA respectively. Schema 52 accepts the canonical
-inactive descriptor or the one current `subtitle-contours-v1` package. It binds the exact current generated Depth Coordinate V2
-identity, producer and renderer closures, OCR model provenance, entrypoints, the four existing artifact
-roles (OCR record, locator state, Base field, atomic final field), all eleven diagnostic contour roles, and both analytic-render tuple roles with
-typed dimensions, exact byte counts and SHA-256 hashes. The generated contract is the sole
-owner of those live identities and numeric policy values. The
-[Host SBS native subtitle contours and UI plane](../../docs/host-sbs.md#native-subtitle-contours-and-ui-plane) is the
-sole owner of their runtime and state-machine semantics; this dump-format document copies neither.
-No retired layout is preserved or reinterpreted.
+Scalar `.f32` files are little-endian float32; `.u32` and `.rgba16f` contain raw little-endian
+uint32 and float16 RGBA respectively. Schema 53 accepts the canonical inactive descriptor or the
+one current `text-mask-v1` package. An active descriptor binds the exact current generated Depth
+Coordinate V2 identity and producer closure, the text mask network's provenance, the passes that
+make the mask and the plane, and five artifact roles (plane state, condition, identity, band,
+scene field) with typed dimensions, exact byte counts and SHA-256 hashes. The generated contract
+is the sole owner of those live identities and numeric policy values, and
+[Host SBS](../../docs/host-sbs.md) is the sole owner of the runtime behaviour; this dump-format
+document copies neither. No retired layout is preserved or reinterpreted: a manifest that names
+an artifact of the line-and-rectangle chain is rejected.
 
 The current typed `shadow_frame_stats.json` schema `3` binds twelve words: the existing eight
 statistic words and a four-word P05/P95/validity/bin-width tail. The generated geometry contract
@@ -71,49 +66,37 @@ owns their exact names, order and meaning. The tail is the GPU histogram result,
 recomputed by the dump writer; unavailable tail authority is canonical zero. This frame-statistics
 schema is separate from the shared `warp_map_contract` schema described below.
 
-Schema 52 authenticates one capture grid across `model_input`, `raw_depth`, and every V2 field. A
+Schema 53 authenticates one capture grid across `model_input`, `raw_depth`, and every V2 field. A
 production package uses one exact supported convex-2x high shape; halving both dimensions must
 recover an exact calibrated embedded DAV2 shape. The capture-time model provenance continues to authenticate that embedded DAV2
 identity and derived coarse calibration, while the public numeric artifacts remain high-resolution.
 A split coarse/high package, an arbitrary enlarged grid, or a high package without this exact
 half-shape relation is rejected rather than reinterpreted.
 
-## Selected map and independent Final diagnostic
+## Selected map and the scene's field
 
 The required `selected_map` object binds schema 2's ordinary authenticated Base inverse.
 It describes `warp_map.f32`, which is an independent Base diagnostic when the actual draw uses
 the shared subtitle field. Its required boolean `render_enabled` records the observed shared
-subtitle permission independently of retained OCR/SCP authority; it does not add a selector to
-ordinary rendering. `warp_map_contract` schema 3 retains the normalized pre-clamp U encoding,
-and `warp_mask.png` classifies the boundary from that same ordinary Base U. Registration metrics
-retain their existing geometry and image-quality checks.
+subtitle permission independently of the dumped text-protection records; it does not add a
+selector to ordinary rendering. `warp_map_contract` schema 3 retains the normalized pre-clamp U
+encoding, and `warp_mask.png` classifies the boundary from that same ordinary Base U.
+Registration metrics retain their existing geometry and image-quality checks.
 
-The `final_parallax` object binds diagnostic schema 4. Its `warp_input_artifact` is null and its
-relation explicitly denies render authority. The verifier still replays the ordinary limiter and
-all existing native support/projection/distance/M/proposal/shared-horizontal-limit checks into
-`shadow_final_parallax.f32`. Active packages additionally authenticate native dense matte against
-the generated same-observation recipe, and SCP4 against current UIP4/OCR8 even if GPU trace is
-absent. Matte and condition sidecars reject unknown recipes or tuple bindings.
-
-Infer atomically publishes Base/state/matte/SCT5/SCP4/joined-source plus diagnostics; reuse retains
-the actual older owner. Source and probability snapshots belong to that infer owner and do not
-become current through a newer presentation. Exact native current source is preserved separately
-from `source.png`; only same-texel display conversion and FP16 roundtrip can revoke old matte during
-a draw. Preview equality cannot authenticate that decision. New empty OCR publishes zero matte
-and inactive SCP4 immediately. No extra observation wait is added.
+There is one final field. `shadow_final_parallax.f32` is the scene's field after the limiter, and
+the `final_parallax` object names it as both `artifact` and `warp_input_artifact`. The verifier
+replays the limiter from the candidate and requires this field bit for bit, with or without
+text: text is never written into a field. A package holds no second "Base" field, and a manifest
+that names one is rejected.
 
 ### Actual shared UI warp observation
 
-Schema 52 requires version 2 of `renderer.actual_draw_renderer`. Its `ordinary-base-v1`
+Schema 53 requires version 2 of `renderer.actual_draw_renderer`. Its `ordinary-base-v1`
 kind names the authenticated ordinary Base diagnostic. The kind `shared-ui-pin-completed-v2`
 binds its production shader closure. When `actual_draw_evidence.json` captures the draw, its
-schema-2 `program` repeats the kind. The older `shared-ui-pin-v1`
-kind continues to bind its historical combined closure. For schema-52 captures from before the
-per-eye limiter, the reader recognizes the recorded Base and diagnostic shaders, split draw
-shader, and composite ONNX together. Those draws carry one displacement band. The per-eye
-shaders require two bands in left-then-right order. The reader accepts recordings from
-before and after the 64-bit/GDI text-game update and checks each build's draw and prepare
-shader hashes as a pair.
+schema-2 `program` repeats the kind. The canonical reader rejects every package of schema 52 or
+earlier, and `shared_ui_pin_dump` rejects unversioned attribution and every shared draw of
+another kind or shader closure. The per-eye shaders require two bands in left-then-right order.
 
 #### Text-game pin observation
 
@@ -127,27 +110,22 @@ earlier observation (texels judged, their two sums as `verdict_layout` scales th
 own counts are still on the GPU when the package is taken. The package adds no file for this
 route, and the manifest's `renderer.actual_draw_renderer` does not name it.
 
-For an observed completed Direct Glyph draw, `shared_pin.model_prepare_source_closure_sha256`
-in `actual_draw_evidence.json` identifies the authenticated model prepare. The draw uses
-the ordinary completed pixel shader. The prepare must match the draw's shader generation.
-For the current generation the only accepted model prepare is the Direct Glyph prepare.
-Archived generations keep their stored closure literals and still verify with their RawMatte
-("hybrid") or Direct Glyph prepare. The reader identifies the selected-matte kind from the literal
-`actual_selected_receipt.u32` and the GPU's authorization word: Direct Glyph, an archived hybrid
-receipt, or the legacy fallback. Algorithm 4 requires the Direct Glyph prepare.
+A completed text mask draw has one prepare stage, in the draw's own shader closure, and no
+receipt: the identity (`text_identity.u32`) authorizes the draw. Its
+`actual_draw_evidence.json` has no `shared_pin.model_prepare_source_closure_sha256`, no `t7`
+binding role and no `actual_selected_receipt.u32`, and `shared_ui_pin_dump` rejects a draw that
+names a prepare stage of its own.
 
-For all shared kinds, `mapping_artifacts_match_selected_renderer` is false because `warp_map.f32`
+For the shared kind, `mapping_artifacts_match_selected_renderer` is false because `warp_map.f32`
 remains the independent Base diagnostic. Its geometry-chain and ROI exterior checks cannot score
-or explain the actual shared render. The standalone reader also supports historical schema-50
-exports and their unversioned analytic attribution. The canonical reader requires the current
-dump schema.
+or explain the actual shared render.
 
 Schema-2 draw evidence removes the unused `t8` role and `actual_original_legacy_M.u32` artifact.
 Current schema-2 evidence also omits the retired `t9`/`t11`/`b4` background roles, their
 `actual_background*` artifacts and `background_*` fields, the never-bound `actual_source_C24.u32`
 copy with its `source_C24_*` comparison, and `transport_serial`. No draw shader reads those slots.
 Readers ignore these keys in older schema-2 captures.
-The original dense matte required by independent diagnostics remains available.
+`actual_draw_M.u32` is the only copy of the text matte in the package.
 Failure to prepare shared subtitles, or invalid selected authority, preserves usable ordinary Base
 with subtitle permission disabled. Invalid or unavailable depth retains the independent flat path.
 
@@ -160,19 +138,20 @@ no diagnostic readback or additional queue wait.
 |---|---|
 | `actual_shared_pin_weights.f32` | t12, authorized current native binary pin weights |
 | `actual_shared_pin_field.f32` | t13, actual native band after the shared pin scan |
-| `actual_shared_pin_rows.u32` | t14, one row flag per native band row, then one selected-receipt header word |
+| `actual_shared_pin_rows.u32` | t14, one row flag per native band row, then one header word: 1 when the draw's pin is selected |
 | `actual_shared_pin_geometry.u32` | b6, four uint32 words: full-source width/height, native band top/height |
 | `actual_shared_pin_map.rgba32f` | Dump-only invocation of the actual shared inverse, packed-output RGBA: pre-clamp source U, source V, contributing pin row, content-valid bit |
 | `actual_shared_pin_boundary.rgba32f` | Same inverse's finite-source boundary, RGBA: boundary bit, zero, zero, one |
 
 Fields and weights are `R32_FLOAT` at full-source width by twice the native band height: the
 band as the left eye is drawn, then as the right eye is drawn, each built from that eye's field of
-the eye-specific limiter ([Host SBS](../../docs/host-sbs.md)). Dumps written before that limiter
-hold the band once; the reader accepts both and reports `eye_copies`. Rows are
+the eye-specific limiter ([Host SBS](../../docs/host-sbs.md)). The reader requires both copies
+and reports `eye_copies` as 2. Rows are
 `R32_UINT`, width one by band-height-plus-one. Map and boundary are `RGBA32F` at the exact packed
 output dimensions. Invalid content map pixels carry `(-1,-1,0,0)`; boundary pixels always have
-alpha one. The row header records selected-receipt validity for that immutable draw; it does not
-replace state/SCT/SCP/source/colour authorization. Every diagnostic has its own availability,
+alpha one. The row header records whether the state, SCT, SCP and source authorized the pin for
+that immutable draw; the per-pixel colour check still decides each pixel. The reader reports it
+as `pin_authorized`. Every diagnostic has its own availability,
 byte count, layout and SHA-256. Optional staging failure is recorded as unavailable and never
 authorizes substitution of the legacy map.
 
@@ -183,21 +162,84 @@ rejects incomplete readbacks. It does not implement a CPU pin-scan replica or cl
 background truth. `replay_depth_mapping_v2.py` remains a fresh raw-depth experiment, not an exact
 replay of this captured compositor; its capture summary retains the shared-renderer attribution.
 
+## Text protection
+
+Text is protected per pixel. The text mask network marks the pixels of the picture's bottom band
+that are text, and the matte made from its output holds 1 where a pixel is protected. Every
+marked pixel is protected directly by the draw, which holds it at one plane in front of the
+scene. There are no lines, boxes or rectangles anywhere in the package, and no record of text
+positions other than the matte.
+
+The plane comes from the scene under the protected pixels: each protected source pixel reads the
+scene's field at the cell its centre falls in, and the plane is the first level that leaves few
+enough of those pixels behind the scene. [Host SBS](../../docs/host-sbs.md) owns that rule.
+
+An active package (`subtitle_conditioning.mode` is `text-mask-v1`) records:
+
+- **The plane's state**, `subtitle_plane_state.u32`: 40 little-endian words, tag `UIP4`.
+  Word 2 is 1 when the observation's mask and depth are both usable. Word 3 is 1 when at least
+  one pixel is protected and held at the plane, otherwise 0. Words 4..19 are the observation's
+  identity: frame, analysis generation, source time, source extent, field extent, two reserved
+  words (14 and 15, zero), and the content rectangle. Words 20..23 are zero. The 16-word tail from
+  word 24 follows the plane over time: in-use word, flags, goal level, plane applied, the clock
+  it was applied at, the bound, and three counts. The counts are **source pixels**: protected
+  pixels, protected pixels no plane level clears, and protected pixels whose scene sample is
+  not a number. The picture they are a share of is the analysed source, source width times
+  source height (words 10 and 11).
+- **The condition the draw reads**, `subtitle_condition_params.u32`: six words, tag `SCP4`.
+  Word 2 is 1 when text is held at the plane and 0 otherwise, word 3 is always 0, word 4 is 2
+  when active, and word 5 is the plane as float bits. An inactive payload is zero under a fresh
+  schema and tag. `subtitle_condition_params.json` binds the six words to the identity artifact.
+- **The identity**, `text_identity.u32`: 32 words, schema 5, tag `SCT5`. Word 2 is 1 when the
+  mask network ran for the observation and its mask is current; it can be 1 while nothing is
+  protected. Word 3 is 0. Words 4..7 are the frame and the analysis generation, 8..11 the source
+  width and height and the band's top row and height, 12..13 the field width and height, 16..19
+  the content rectangle, 20..21 the observation's source time, word 22 the recipe, and word 23
+  repeats word 2. Words 14..15 and 24..31 are zero.
+- **The band**, `text_band.rgba16f`: the band the mask was made from, at native size, as
+  display colour (`R16G16B16A16_FLOAT`). It is the analysed source's width by the band height.
+  A source wider or taller than 5120 pixels has no band: the artifact is then one texel and
+  nothing is protected.
+- **The rendered source**, `render_source.bin`: the exact native colour the draw sampled.
+
+The matte itself (`R32_UINT`, 1 where protected) is part of the actual-draw evidence:
+`actual_draw_M.u32`. The draw reads it together with the identity of the observation it is of.
+Because that evidence is optional, the reader reports instead of rejecting: how many pixels the
+matte marks and, when the dumped observation's mask and depth are usable, whether that is the
+count the plane state recorded.
+
+The reader checks that the plane state is canonical and belongs to the completed frame, that
+the condition agrees with the plane state, that the identity names the same frame, generation,
+source, band, field, content and source time, and that the plane state says "usable" exactly
+when the identity says the mask is current and the scene's state is published for the same
+source time. A missing mask network, a missing mask or an unusable scene leaves the condition
+inactive and the picture unprotected; it never moves the scene's field.
+
+A completion that reuses the previous depth holds the previous observation's records instead of
+making new ones. Its plane state, condition and identity then name that earlier frame and source
+time, and the package is accepted only with the GPU trace that proves the hold word for word.
+
 ## Diagnostic GPU completion trace
 
-Schema 52 may carry a diagnostic-only 300-slot GPU completion ring. It records completed accepted
+Schema 53 may carry a diagnostic-only 300-slot GPU completion ring. It records completed accepted
 depth roots, not source frames, presentation frames, busy drops, or every captured desktop update.
 Each 136-word (544-byte) record binds an exact trace ordinal, matched frame, analysis generation,
 analysis-domain tag, transaction token, analysis-source and live-field extents, the immutable
-64-word postprocessed transaction snapshot, all 40 UIP4 words, and all six condition-parameter
-words. The authenticated RQST/CBRG token, cookies, work disposition, optional OOCR marker, and
-submission class determine `infer`, `reuse`, or `invalid`; a force-class reuse receipt is invalid,
-never inferred as reuse. Legal work is `0` for native subtitle suppression, `1` for current-ready OCR,
-or `2` for current abstention. `OOCR` is valid only for work `1` on infer and is absent for work `0`/`2`.
-Retired independent due values `8`/`16` are invalid. Subtitle disposition is cross-checked against
-expected work, host outcome, raw flags and the authenticated device receipt. Every ordinary reuse is
-`held_with_depth`: OCR8, 40-word UIP4, condition6, the complete contour tuple and the atomic conditioned target remain the prior coherent
-tuple. Authenticated reuse cannot claim a direct current subtitle publication.
+64-word postprocessed transaction snapshot, all 40 words of the text plane's state, and all six
+condition words. The authenticated RQST/CBRG token, cookies, work disposition, optional OOCR
+marker, and submission class determine `infer`, `reuse`, or `invalid`; a force-class reuse receipt
+is invalid, never inferred as reuse. Legal work is `0` for a completion that does no subtitle
+work, `1` for a root whose mask network runs, or `2` for a root without it. `OOCR` is valid only
+for work `1` on infer and is absent for work `0`/`2`. Retired independent due values `8`/`16` are
+invalid. Subtitle disposition is cross-checked against expected work, host outcome, raw flags and
+the authenticated device receipt. Every ordinary reuse is `held_with_depth`: the plane state, the
+condition, the identity, the band and the matte remain the prior coherent set. Authenticated
+reuse cannot claim a direct current subtitle publication.
+
+The trace format keeps its names. The flag `text_mask_record_submitted` says that the mask network's
+child of the root was consumed. The disposition and work value named `optional_text_mask` is the root
+whose mask network ran, and `abstention` is the root without it, which cannot claim a usable
+observation.
 
 The shared live/offline policy lets the near-identical detector decide joint reuse without a time
 or hold-count expiry. Every changed candidate names the true infer owner, never the newer completed
@@ -216,22 +258,20 @@ extent, field extent, and domain-reset bit. `dump_forced_at_enqueue` is perturba
 it is false when a dump request harvests a root that was already pending, and is therefore not a
 requirement for the matched record.
 
-For non-suppressed subtitle publications, UIP4 and SCP4 are captured after the ordered
-resolver and conditioner. A held reuse records the identical prior tuple, including the
+For non-suppressed subtitle publications, the plane state and the condition are captured after
+the passes that write them. A held reuse records the identical prior pair, including the
 original publication frame and source clock. When the predecessor is still in the ring, both
-tuples must be byte-identical. The raw ring is schema5, its contract schema6, and the decoded
-JSON schema8. The 40 UIP4 words contain current source/domain identity and the independent
-16-word adaptive controller; they contain no historical OCR rectangles. Historical trace rows
-authenticate controller structure and condition parameters, not missing OCR geometry or camera
-validity. The matched package separately joins the actual OCR8 paired covers, geometry, contour
-snapshots and original source clock.
+pairs must be byte-identical. The raw ring is schema5, its contract schema6, and the decoded
+JSON schema8. A trace row carries the plane state and the condition of its observation and
+nothing of the mask itself; the matched package separately joins the identity, the band and the
+original source clock.
 
-Dispatched SCP4 always has its schema/tag. Its payload is either the exact current count/kind
-mask, full-strength value2 and bit-identical applied UI plane, or positive-zero words2..5 when
-conditioning is unavailable. Invalid Base probes retain the current UIP4 cover union while
-disarming conditioning; unavailable geometry clears granted UIP4 slots. The controller's
-accepted clock is distinct from the current source clock. Suppression freezes the subtitle
-tuple, skips conditioning and publishes immutable Base; trace subtitle sections are marked
+A dispatched condition always has its schema and tag. Its payload is either count one, kinds
+zero, full-strength value2 and the bit-identical applied plane, or positive-zero words2..5 when
+nothing is held at a plane. Protected pixels over a scene sample that is not a number keep the
+observation's identity while nothing is held; an unusable scene clears the usable word. The
+plane's accepted clock is distinct from the current source clock. Suppression freezes the
+subtitle records and publishes the scene's field unchanged; trace subtitle sections are marked
 unused. The raw ring, decoded JSON and trace contract are SHA-256-bound, including the shader
 closure, offsets, enum values, receipt cookies and embedded state schema.
 
@@ -241,97 +281,24 @@ trace shader/resources are not created and no append, copy, or dispatch runs; en
 afterward cannot recover prior history. With diagnostics enabled, the trace still adds no per-frame
 CPU map, readback, query, or synchronization and has no rendering authority.
 
-## OCR8 and UIP4 records
+## Plane state over time
 
-Coordinate schema 135/OCR 38/contour recipe 27 publishes only classified current subtitle pairs.
-Its schema-4 OCR8 buffer is 256 words:
-the original 208-word header/core/cover prefix plus a 48-word classifier history tail. Both producer
-and resolver descriptors bind the complete generated classifier policy. The tail's SCL1 identity
-binds its current source clock/frame/generation and source/crop/field/content/reference geometry,
-independent-entry counter, blank clock, trusted height/span, and 16 bounded position votes. A zero
-tail means no retained prior; abstention requires zero. Current empty OCR can retain a valid prior
-but publishes no covers and no protection. Prior bytes are never mask or geometry authority.
-Validators check serialized history identity and bounds; a single dump cannot replay the historical
-classification decisions that produced its vote counters. The authenticated producer owns those
-decisions. The local-line scratch buffer is temporary and is not a dump artifact.
+The plane's 16-word tail is the only state the protection keeps between observations. Text that
+appears takes its goal at once. While it stays, the plane follows its goal both ways, smoothed
+over the contract's time constant and no faster than the contract's slew, and never past the
+goal; the goal and the plane applied are therefore separate words and the reader does not treat
+one as a bound of the other. A newer usable observation that protects nothing clears the plane,
+its goal and its counts while keeping its accepted clock; an observation without a usable mask
+or scene keeps the plane and the goal and drops the clock, so the next usable observation only
+rearms it. A repeated or missing source time cannot spend time. The tail's known flag mask is
+`28`; flags `1`/`2` and relative words 6..11 are canonical zero. Relative word 2 and decoded
+`current_entry_requirement_level` describe the current goal level.
 
-The generated `subtitle_ocr.ocr_record` contract owns OCR8's schema, tag, word counts, offsets,
-capacities, flags, and numeric detector/box policy values. The dump serializes exactly that fixed
-word array as little-endian uint32 values. Its frame, analysis generation, analysis-source extent,
-tensor-content geometry, projected ROI, paired core/cover records, topology metadata, canonical
-unused slots and valid classifier history must all agree with the atomic target's publication frame. That is the matched frame for
-infer, and the trace-authenticated older tuple frame for whole-tuple reuse. See the
-[live OCR8 contract](../../docs/host-sbs.md#native-subtitle-contours-and-ui-plane) for producer semantics.
-
-The current OCR policy binds lower-quarter, approximately centered line
-eligibility with native-source horizontal adjacency before the existing eight-pair capacity selection. A line's tight union is only an
-eligibility witness; the record retains independent original core/cover pairs. The current reader
-authenticates this producer policy through the contract and source closure. It does not claim to
-independently reconstruct preselection geometry from retained pairs, because capacity selection
-can omit members of the original line.
-
-Ordinary paired covers bind the canonical four-producer-cell horizontal line-end guard and a
-vertical guard of half the tight detector height, added to DB expansion before coordinate mapping.
-The UI-plane probe, diagnostic RGB history and recipe 27 native glyph search use the whole
-producer-published cover. There is no second core-relative vertical clipping step. An expanded
-search cover grants no blanket pixel protection. These policies are authenticated with the
-coordinate contract and producer source closure, as defined by the live owner document.
-
-Both box counts describe the retained paired candidates, not the number discovered. The generated
-`subtitle_ocr.candidate_selection` policy retains at most eight pairs by tight-core area, with
-earlier raster discovery winning ties, and publishes them in discovery order. Capacity pressure
-does not change the fixed record layout or introduce an overflow flag or dropped-count field.
-
-The generated `subtitle_ocr.plane_state` contract owns the UIP4 schema/tag, 40-word layout
-and eight current slots. Every admitted valid OCR8 paired cover participates directly; there
-is no secondary component winner, ownership tracker, corner filter, pending state or box-count
-history reset. Covers remain in the exact current OCR8 record. The fixed-RGB history counts
-four genuine eligible observations for diagnostics; current palette/stroke or local dark-outline
-evidence admits support immediately. Live and Convert Video observations that no diagnostic reads
-keep no support or feature history, so a live Dump 3D records the count accumulated since the
-first dump-armed observation: one on its first observation instead of up to four. Positive count preserves duplicate admission without a
-four-count wait. This history is not a new stable temporal subtitle classifier. SCT5 preserves source/domain history without
-encoding OCR group identity; its reserved words24..31 are canonical zero.
-
-The independent UI controller probes the current cover union using its existing conflict
-histogram. Under the authenticated `current-authorized-clearance-floor-immediate-forward-current-release-exponential-source-time-empty-reset-v2`
-policy, that current histogram's entry-budget candidate is an immediate forward floor. Backward
-adaptation follows the current release-budget candidate with a 100 ms source-time exponential
-time constant and at most 250 ms integrated per observation, without a dwell or historical maximum.
-The applied plane is only in its 16-word tail. A genuine newer valid-empty observation clears
-invisible plane/requirement/probe state while retaining its accepted clock; invalid or repeated
-clocks cannot authorize that reset. The floor is budgeted cover evidence, not maximum-scene or
-all-glyph clearance. The adaptive known flag mask is `12`; retired flags `1`/`2` and relative
-words 6..11 are canonical zero. Relative word 2 and decoded `current_entry_requirement_level`
-describe the current entry requirement. Compatibility delay/dwell/rate metadata is zero in both
-directions, with `retreat_time_constant_ms=100`. Invalid source clocks or interrupted authority
-cannot spend missing time; duplicates and reuse hold the controller. Empty or unconditioned output remains exact
-Base, including original padding bits. Contour recipe 27 uses current glyph evidence within
-center-guided bounded ordinary search, retaining the full published ribbon search. Its horizontal
-minimum slope-budget interval and rectangular field-footprint completion are bound by the
-generated contour policy. Compatibility Gaussian names
-remain; M records equivalent depth influence and is not a color alpha. The legacy sigma divisor
-does not select a falloff in this recipe.
-The independent diagnostic minimum slope-budget interval projects immutable Base toward that plane only where required,
-with an explicit closed Base/UI endpoint clamp for FP32 roundoff, followed by the shared horizontal
-guard. The compatibility vertical field is an exact proposal copy. The live native matte uses current-evidence-supported pixels without a per-pixel
-fade or rectangular fallback. UIP4 word22 is canonical zero. Missing,
-collapsed or stale geometry preserves the controller plane/goal but clears granted current
-slots, timing authority and conditioning. A valid OCR8 record may still contain covers;
-those are not usable protection authority without the current geometry join.
-
-The reader validates exact source/frame/generation/time/ROI/content identity, zero reserved
-identity words (UIP4 word 20 and the state's `control_reserved_0`), current slot
-mask, reserved words, complete controller and SCP4 parameters. Current covers come from the
-actual captured OCR8 record. Historical trace rows have no OCR8 payload and therefore cannot
-prove exact historical cover geometry. See the
-[live subtitle contract](../../docs/host-sbs.md#native-subtitle-contours-and-ui-plane).
-
-The Python conditioner replay below is deliberately an independent dump-integrity verifier. It
-recomputes the frozen SM5 operation order, including the bounded one-ULP division alternatives, to
-reject corrupt or internally inconsistent packages. It is not a second production policy and is
-not the shader regression gate; live behavior remains qualified by the generated contract and the
-native WARP/GPU tests.
+The reader validates the exact frame, generation, source time, source and field extents and
+content identity, the zero words 14..15 and 20..23 and the state's `control_reserved_0`, the
+protected word, the complete tail, and the condition words. Historical trace rows carry the
+plane state and the condition only, so they prove the plane over time and nothing about which
+pixels were protected.
 
 ## Analysis domains and window provenance
 
@@ -340,7 +307,7 @@ analysis generation, the exact uncropped source rectangle, tensor extent, center
 contain-fit `tensor_content_rect_px`, edge-replicated excluded padding fraction, unit conversion,
 and outside-only video-inverse collar in `depth_input_region.json` schema `4`. The source rectangle is never
 stretched or trimmed: a wider region pads above/below and a taller region pads left/right. Padding
-does not participate in model statistics, OCR, or subtitle state;
+does not participate in model statistics or in the text plane's counts;
 ordinary published fields extend the nearest content boundary through it. The renderer clamps
 sampling to centers of the real-content rectangle, so synthetic padding cannot change edge-video
 geometry. Crop-local depth must never be interpreted as a full-source field. Ordinary required
@@ -356,7 +323,7 @@ separation is twice a symmetric one-eye offset; these units must not be mixed.
 
 The sole adaptive policy (diagnostic identity3) uses the authenticated linear Candidate
 `clamp(requested_gain*(raw-zero)/D, -0.04, +0.04)`, with no depth curve or soft envelope.
-Candidate, post-limiter Base, and conditioned Final remain separate actual numeric artifacts.
+Candidate and the post-limiter field remain separate actual numeric artifacts.
 The signed hard endpoint is in analysis-source U; it does not bypass the native slope/shear guards.
 Older with-curve experiment artifacts retain their original geometry identity and mapping and
 cannot be relabeled as the linear candidate.
@@ -406,28 +373,25 @@ The maintained reader:
 4. replays the schema-selected limiter from the candidate over the full tensor: serial float32 for
    lines up to 32 elements, otherwise conservative Q30 upper/lower envelopes and horizontal
    majorant with the authenticated 75/25 float32 share, using content width for both steps;
-5. authenticates `shadow_final_parallax.f32` as an independent protected-field diagnostic, and binds
-   the selected-map schema and exact boolean draw permission;
+5. requires `shadow_final_parallax.f32` to be that exact limiter replay, with or without text, and
+   binds the selected-map schema and exact boolean draw permission;
 6. validates ROI placement, authority-specific window identity, inverse-map geometry, and the exterior
    zero-plane evidence; and
-7. validates canonical inactive metadata, or the exact authenticated current-subtitle-publication/
-   held-reuse OCR8/UIP4 model, shader, record, state, and artifact identities;
-8. replays the ordinary V2 chain into `shadow_base_final_parallax.f32` when UIP4 is active, then
-   validates exact contour-support bilinear projection and the independent native five-center rectangular-footprint
-   horizontal slope-budget oracle with exact rational Y-footprint membership and its FP32 X
-   arithmetic envelope, authenticates equivalent M and direct two-sided interval proposal,
-   verifies the exact compatibility copy, then replays shared horizontalQ30 into
-   `shadow_final_parallax.f32`. Empty/invalid control and whole unchanged rows must copy Base
-   exactly. Infinite local content budget publishes zero M and original Base, including padding;
-   finite active padding extends its nearest-content values. The compatibility intermediate
-   is authenticated independently of original Base diagnostics;
-9. replays the same-observation native matte recipe, authenticates separate SCP4 and tuple sidecars,
-   and validates exact native render-source layout and bytes without substituting preview equality; and
+7. validates canonical inactive metadata, or the exact current text-mask descriptor: mask network
+   provenance, the mask's and the plane's passes, artifact roles, dimensions, byte counts and hashes;
+8. when text protection is active, validates the plane state against the completed frame, or
+   against the held earlier frame the GPU trace proves; validates the condition against the plane
+   state and the identity against the same frame, generation, source, band, field, content and
+   source time; and requires the plane state's usable word to agree with the identity's mask word
+   and the scene's state;
+9. validates the band's and the exact native render source's layout and bytes without substituting
+   preview equality, and reports the actual draw's matte against the dumped observation; and
 10. when the optional GPU trace is available, authenticates all three hashes, the exact trace shader
-   closure and ABI document, chronological wrap/commit structure, raw branch/OCR proof, matched
-   analysis domain, and bit-for-bit decoded JSON. An unavailable trace remains valid optional state.
+   closure and ABI document, chronological wrap/commit structure, raw branch/mask-network proof,
+   matched analysis domain, and bit-for-bit decoded JSON. An unavailable trace remains valid
+   optional state.
 
-Use `.f32` artifacts for quantitative work. Schema 52 does not package scalar/heat preview PNGs or
+Use `.f32` artifacts for quantitative work. Schema 53 does not package scalar/heat preview PNGs or
 per-field shape sidecars. The sole retained shape sidecar, `model_input_shape.json`, is calibrated
 preprocess authority rather than a preview description. On a fused capture it describes the sole
 high input; the embedded DAV2 calibration is derived from its exact half shape. Float dimensions live in
@@ -466,21 +430,3 @@ E:\ApolloDev\modelopt-py312\Scripts\python.exe -m unittest tools.sbsbench.test_d
 
 Score a capture set with `tools/sbsbench/sbsbench.py`; see [README.md](README.md) for the maintained
 evaluation commands and [METRICS.md](METRICS.md) for metric authority.
-
-UIP4 words22 and23 are canonical zero. The former provisional-cover countdown and cue latch grant
-no authority. Native support and slope-budget distance describe current cover pixels with valid RGB,
-all four finite unit-range bilinear probability contributors, and positive diagnostic count for
-duplicate admission. Detector probability above `0.2` and radius-two current native contrast above
-`0.08` select palette anchors on each paired core's exact 64-by-8 grid. Q16 color bins retain
-their brightest actual anchor with earliest-index ties. They are ordered by representative
-brightness, count and bin index; dimmer modes with matching normalized Q12 hue are pruned before the eight-mode
-cap. Probability is never a direct per-pixel bypass. A foreground pixel must match a current
-mode, have current contrast and pass the bounded color-coherent tangent test. A dark low-chroma
-outline instead needs current contrast and a contrasting palette-colored neighbor at one of eight
-fixed radius-six offsets; this is not mask dilation. Source and neighbor RGBA must be finite,
-RGB unit-range, alpha exactly one and inside the exact native crop; invalid or outside neighbors
-are ignored. Neighbors may lie outside the paired cover. The generated contract owns exact
-integer matching, brightness pruning and stroke bounds. This overlay-color/stroke hypothesis
-does not identify semantic dialogue or guarantee complete glyph alpha. The retained count-four
-feature bit is diagnostic. Readers recompute the current support rule and verify its five-center
-footprint, minimum slope budget, actual M/proposal and final guards without a whole-cover term.

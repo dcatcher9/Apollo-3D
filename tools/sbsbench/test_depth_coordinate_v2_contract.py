@@ -161,7 +161,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # Build133 removes an unused subtitle-only UAV write. The full source
             # identity changes; the independently pinned semantic GPU tag below does not.
             124: "e8fdaa554e81f349cd3dc883835d493284d8422e1757fe81cc6ef76df66ed0f2",
-            # Build141 tightens current OCR group centering to two percent.
+            # Build141 tightens current text mask group centering to two percent.
             125: "9f880740eeef58299845a23542cd8dbff63bb2066d4f7f3b4c393207a34f350d",
             # Native foreground-client pictures share Chromium's crop-local subtitle reference.
             126: "9229139554b939eab1f9d33660122770106cdca38af601256d967fa5107dca0c",
@@ -175,7 +175,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             129: "084289418305d5e20c32abe893fc1a8f92446762f4fac8e91ccd54ec81c12494",
             # Unique repeated fill, independent of old support, with cropped-cover publication.
             130: "cf4df4bfd198df89a10619049289dee64399c563d82971b8a0d460ff14586979",
-            # OCR resolve word 19 becomes the line-center policy: an owner-enabled foreground
+            # text mask resolve word 19 becomes the line-center policy: an owner-enabled foreground
             # application accepts off-center horizontal lines; video keeps both center rules.
             131: "e96fe7e252a2525e055fd8779a19951a655400bf2c8c124764e1abf2edc47f76",
             # Word 6 of the V2 state and UIP4 word 20 are reserved zero; the depth-health state
@@ -202,6 +202,10 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # The horizontal limiter writes each texel once using exact Q30 checkpoints.
             # The live subtitle line has no contour prepass: its band copy publishes the identity.
             135: "9d72f70c86e601ed0cba87fe5a88c255784534ed1c79b37d7b3c28408ff4ae33",
+            # The subtitle section describes the text mask: every pixel the mask network marks
+            # is protected and held at one plane. Lines, rectangles, ribbons, the centre rule
+            # and the box records left the contract with their producer passes.
+            136: "301047f2c1664cc396e037e998427f0d05cc76675224f3386bcf9adaf55281c5",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -209,14 +213,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0xC932B35D)
+        self.assertEqual(generator.contract_tag(contract), 0x440D9002)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "c932b35dde631550e24e078a4af292252a2960c4f0a76663d3ec7495c7bda2bc",
+            "440d9002146c05a8b41dce352debbcca86a45887e8540d352097d7ea3e8f4b9f",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "c04f828974e1009bc2933066a7d47d96f504ebae1b51724728accbc744fb04a7",
+            "aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -384,186 +388,114 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertIsNone(python_contract.find_model_calibration(
             calibration.depth_model, calibration.depth_model_url, "0" * 64))
 
-    def test_subtitle_ocr_contract_binds_model_profile_tensor_and_record_abis(self):
-        ocr = python_contract.SUBTITLE_OCR
-        self.assertEqual(ocr.schema, 38)
+    def test_text_mask_contract_binds_model_profile_tensor_and_record_abis(self):
+        text_mask = python_contract.TEXT_MASK
+        self.assertEqual(text_mask.schema, 39)
         self.assertEqual(
-            ocr.classifier_policy["policy"],
-            "current-local-lines-envelope-orientation-bracketed-stack-and-tight-two-percent-group-center-span-before-protection-v6")
+            text_mask.geometry_authority, "text-mask-pixels-held-at-one-plane-with-ordinary-base")
+        self.assertEqual(text_mask.logical_model, "text_mask_small_modelopt_fp16")
+        self.assertEqual(text_mask.asset_path, "models/text_mask_small_mixed_fp16_fp32io.onnx")
         self.assertEqual(
-            ocr.classifier_policy["ordinary_group_center_policy"],
-            "current-ordinary-tight-group-must-contain-signed-reference-center-half-open-before-horizontal-current-line-or-prior-admission-ribbons-exempt-v1")
+            text_mask.artifact_onnx_sha256,
+            "68e5c66914c91461f6e4c75a55f796c74c7ee8b910914de9658a4f3a55a0d398")
         self.assertEqual(
-            ocr.classifier_policy["prior_only_group_center_policy"],
-            "current-half-open-group-must-contain-signed-reference-center-without-borrowing-prior-location-as-current-line-evidence-v1")
-        self.assertEqual(ocr.logical_model, "ppocrv6_tiny_det_modelopt_fp16")
-        self.assertEqual(
-            ocr.asset_path,
-            "models/ppocrv6_tiny_det_modelopt045_mixed_fp16_fp32io.onnx")
-        self.assertEqual(
-            ocr.artifact_onnx_sha256,
-            "169a233ba0ff7cac27f8ec7dccb6a406e614b25b21fe6a5638c423bf2118bb44")
-        self.assertEqual(
-            ocr.source_onnx_sha256,
-            "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8")
-        self.assertIn("2ba1506c0380b8f0b03dd142459aac66d4421f6c", ocr.source_url)
-        self.assertEqual((ocr.conversion_tool, ocr.conversion_version),
+            text_mask.source_onnx_sha256,
+            "4a51eab5d020b35c298fccc6e676247cd3b118ccf779b05b3608a0a815c41b9e")
+        self.assertEqual(text_mask.source_url, "local-training://mask-own-20261129/claude-a13/step-16000")
+        self.assertEqual((text_mask.conversion_tool, text_mask.conversion_version),
                          ("nvidia-modelopt", "0.45.0"))
         self.assertEqual(
-            ocr.conversion_recipe,
+            text_mask.conversion_recipe,
             "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1")
         self.assertEqual(
-            ocr.conversion_calibration_profile,
-            "apollo-live8-bottom960x160-v1")
+            text_mask.conversion_calibration_profile,
+            "apollo-text-mask-bands-960x160-v1")
         self.assertEqual(
-            ocr.engine_recipe,
+            text_mask.engine_recipe,
             "trt-strong-modelopt045-fp16-iofp32-tf32-fixed960x160-level5-v2")
         self.assertEqual(
-            ocr.preprocess_profile,
-            "apollo-ppocrv6-bottom-6x1-bgr-imagenet-v1")
-        self.assertEqual(ocr.source_crop, "bottom-6:1")
-        self.assertEqual(ocr.input_name, "x")
-        self.assertEqual((ocr.input_dtype, ocr.input_layout), ("float32", "NCHW"))
-        self.assertEqual(ocr.input_shape, (1, 3, 160, 960))
-        self.assertEqual(ocr.input_channels, ("B", "G", "R"))
-        self.assertEqual(ocr.imagenet_mean, (0.485, 0.456, 0.406))
-        self.assertEqual(ocr.imagenet_std, (0.229, 0.224, 0.225))
-        self.assertEqual(ocr.output_name, "fetch_name_0")
-        self.assertEqual((ocr.output_dtype, ocr.output_layout), ("float32", "NCHW"))
-        self.assertEqual(ocr.output_shape, (1, 1, 160, 960))
-        self.assertEqual(ocr.detector_active_probability_threshold, 0.2)
-        self.assertEqual(ocr.detector_min_mean_score, 0.4)
+            text_mask.preprocess_profile,
+            "apollo-text-mask-bottom-6x1-area-mean-rgb-unit-v1")
+        self.assertEqual(text_mask.source_crop, "bottom-6:1")
+        self.assertEqual(text_mask.input_name, "band")
+        self.assertEqual((text_mask.input_dtype, text_mask.input_layout), ("float32", "NCHW"))
+        self.assertEqual(text_mask.input_shape, (1, 3, 160, 960))
+        self.assertEqual(text_mask.input_channels, ("R", "G", "B"))
+        # The band is fed as plain zero-to-one colour, which the preprocess profile names: the
+        # contract carries no mean and no scale for it.
+        self.assertEqual(text_mask.output_name, "maps")
+        self.assertEqual((text_mask.output_dtype, text_mask.output_layout), ("float32", "NCHW"))
+        self.assertEqual(text_mask.output_shape, (1, 11, 160, 960))
+        self.assertEqual((text_mask.source_crop_aspect_width, text_mask.source_crop_aspect_height), (6, 1))
+        # The mask's pixels are the protection: the contract carries no line, rectangle,
+        # ribbon, centre rule or row interval and no record of boxes.
+        retired = ("line_", "ribbon_", "ordinary_cover_", "box_", "raw_box_", "final_box_",
+                   "record_", "classifier", "detector_", "text_join_", "imagenet_", "text_mask_safe_row_",
+                   "plane_roi_", "plane_adaptive_retired_", "plane_retreat_")
+        self.assertFalse([name for name in python_contract.TextMaskContract.__dataclass_fields__
+                          if name.startswith(retired)])
+        self.assertEqual((text_mask.plane_schema, text_mask.plane_tag), (4, 0x34504955))
         self.assertEqual(
-            (ocr.ocr_safe_row_top, ocr.ocr_safe_row_bottom,
-             ocr.source_crop_aspect_width, ocr.source_crop_aspect_height),
-            (24, 155, 6, 1))
+            text_mask.ui_plane_policy,
+            "current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3")
+        self.assertEqual((text_mask.plane_adaptive_known_flags, text_mask.plane_adaptive_presented_flag), (28, 16))
         self.assertEqual(
-            (ocr.text_join_gap_cells, ocr.ribbon_join_gap_cells),
-            (4, 12))
-        self.assertEqual(ocr.ordinary_cover_horizontal_guard_cells, 4)
+            (text_mask.plane_word_count, text_mask.plane_header_word_count, text_mask.plane_adaptive_offset,
+             text_mask.plane_adaptive_word_count), (40, 24, 24, 16))
         self.assertEqual(
-            ocr.ordinary_cover_horizontal_guard_policy,
-            "ordinary-only-four-producer-cell-horizontal-guard-and-ceil-half-tight-detector-height-vertical-guard-add-db-unclip-clamp-before-map-current-cover-search-no-rectangle-protection-ribbon-unchanged-v2")
+            (text_mask.condition_param_schema, text_mask.condition_param_tag,
+             text_mask.condition_param_word_count), (4, 0x34504353, 6))
         self.assertEqual(
-            (ocr.line_group_min_vertical_iou_numerator,
-             ocr.line_group_min_vertical_iou_denominator), (1, 2))
-        self.assertEqual(
-            (ocr.line_group_max_horizontal_gap_height_numerator,
-             ocr.line_group_max_horizontal_gap_height_denominator), (4, 1))
-        self.assertEqual(
-            ocr.line_group_horizontal_gap_metric,
-            "native-source-horizontal-gap-to-current-union-edge-relative-to-max-candidate-and-fixed-anchor-height-exact-cross-multiplied-v1")
-        self.assertEqual(
-            (ocr.line_center_tolerance_numerator,
-             ocr.line_center_tolerance_denominator), (1, 50))
-        self.assertEqual(
-            (ocr.line_search_bottom_height_numerator,
-             ocr.line_search_bottom_height_denominator), (1, 4))
-        self.assertIn("intersect-existing-safe-detector-crop", ocr.line_search_region)
-        self.assertEqual(ocr.line_group_policy, generator.CANONICAL_SUBTITLE_OCR[
-            "field_policy"]["line_group_policy"])
-        self.assertIn("fixed-span", ocr.line_group_policy)
-        self.assertIn("centered-native-line-union", ocr.line_group_policy)
-        self.assertIn("before-classified-capacity", ocr.line_group_policy)
-        self.assertIn("full-screen", ocr.line_center_reference)
-        self.assertIn("chromium-video-or-foreground-client-roi", ocr.line_center_reference)
-        self.assertIn("prefix19-then-line-policy", ocr.line_center_reference_params)
-        self.assertIn("source-clock-low-high-domain-reset", ocr.line_center_reference_params)
-        self.assertIn("96bytes", ocr.line_center_reference_params)
-        self.assertGreater(ocr.text_join_gap_cells, 0)
-        self.assertLess(ocr.text_join_gap_cells, ocr.ribbon_join_gap_cells)
-        self.assertGreaterEqual(
-            ocr.ribbon_join_gap_cells,
-            ocr.ribbon_structural_gap_min_cells)
-        self.assertEqual((ocr.record_schema, ocr.record_tag), (4, 0x3852434F))
-        self.assertEqual((ocr.record_word_count, ocr.raw_box_offset), (256, 16))
-        self.assertEqual((ocr.final_box_offset, ocr.final_box_capacity), (144, 8))
-        self.assertEqual((ocr.plane_schema, ocr.plane_tag), (4, 0x34504955))
-        self.assertEqual(ocr.ui_plane_policy, "current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3")
-        self.assertEqual((ocr.plane_adaptive_known_flags, ocr.plane_adaptive_retired_approach_flag), (28, 1))
-        self.assertEqual(ocr.plane_warmup_remaining_mask, 7)
-        self.assertEqual(ocr.plane_warmup_observations, generator.CANONICAL_SUBTITLE_OCR["contour_policy"]["history_confirmation_observations"])
-        self.assertEqual(
-            (ocr.plane_word_count, ocr.plane_header_word_count,
-             ocr.plane_cover_capacity, ocr.plane_adaptive_offset,
-             ocr.plane_adaptive_word_count), (40, 24, 8, 24, 16))
-        self.assertEqual(
-            (ocr.condition_param_schema, ocr.condition_param_tag,
-             ocr.condition_param_word_count), (4, 0x34504353, 6))
-        self.assertEqual(
-            (ocr.condition_param_current_count_word,
-             ocr.condition_param_current_kind_mask_word,
-             ocr.condition_param_active_word,
-             ocr.condition_param_fully_active_value,
-             ocr.condition_param_target_word), (2, 3, 4, 2, 5))
+            (text_mask.condition_param_current_count_word,
+             text_mask.condition_param_current_kind_mask_word,
+             text_mask.condition_param_active_word,
+             text_mask.condition_param_fully_active_value,
+             text_mask.condition_param_target_word), (2, 3, 4, 2, 5))
 
         contract = generator.load_contract(verify_shader_source_closure=False)
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 135u',
+                'contract_schema = 136u',
+                'text_mask_contract_schema = 39u',
+                'text_mask_model_name = "text_mask_small_modelopt_fp16"',
+                'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
+                'text_mask_artifact_onnx_sha256 = "68e5c66914c91461f6e4c75a55f796c74c7ee8b910914de9658a4f3a55a0d398"',
+                'text_mask_source_onnx_sha256 = "4a51eab5d020b35c298fccc6e676247cd3b118ccf779b05b3608a0a815c41b9e"',
+                'text_mask_preprocess_profile = "apollo-text-mask-bottom-6x1-area-mean-rgb-unit-v1"',
+                'text_mask_input_name = "band"',
+                'text_mask_output_name = "maps"',
+                'text_mask_output_c = 11u',
                 'final_parallax_contract_schema = 4u',
-                'final_parallax_authority = '
-                '"authenticated-subtitle-conditioned-r32f-diagnostic-only"',
-                'final_parallax_publication_policy = '
-                '"atomic-joined-publication-retains-independent-final-diagnostic"',
+                'final_parallax_authority = "authenticated-subtitle-conditioned-r32f-diagnostic-only"',
+                'final_parallax_publication_policy = "atomic-joined-publication-retains-independent-final-diagnostic"',
                 'final_parallax_reuse_policy = '
                 '"reuse-holds-complete-base-state-matte-sct-scp-source-and-diagnostics-tuple"',
-                'subtitle_ocr_contract_schema = 38u',
-                'subtitle_ui_plane_policy = "current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3"',
+                'subtitle_ui_plane_policy = '
+                '"current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3"',
                 'subtitle_plane_adaptive_known_flags = 28u',
-                'subtitle_plane_adaptive_retired_approach_flag = 1u',
-                'subtitle_contour_recipe = 27u',
-                'subtitle_contour_distance_completion_source_pixels = 3u',
-                'subtitle_contour_spatial_edge_radius_source_pixels = 2u',
-                'subtitle_contour_spatial_edge_rgb_distance = 0.08f',
-                'subtitle_contour_schema = 5u',
-                'subtitle_contour_history_snapshot_valid_word = 23u',
-                'subtitle_contour_history_feature_valid_bit = 2u',
-                'subtitle_contour_history_feature_mask_bit = 1u',
-                'subtitle_contour_history_rgb_distance = 0.08f',
-                'subtitle_contour_probability_change_ratio = 0.125f',
-                'subtitle_contour_history_confirmation_observations = 4u',
-                'subtitle_contour_history_feature_count_shift = 2u',
-                'subtitle_contour_gaussian_center_offset_source_pixels = 2u',
-                'subtitle_contour_gaussian_sigma_short_side_divisor = 120.0f',
-                'subtitle_ocr_model_name = "ppocrv6_tiny_det_modelopt_fp16"',
-                'subtitle_ocr_asset_path = '
-                '"models/ppocrv6_tiny_det_modelopt045_mixed_fp16_fp32io.onnx"',
-                'subtitle_ocr_artifact_onnx_sha256 = '
-                '"169a233ba0ff7cac27f8ec7dccb6a406e614b25b21fe6a5638c423bf2118bb44"',
-                'subtitle_ocr_source_onnx_sha256 = '
-                '"193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"',
-                'subtitle_ocr_conversion_tool = "nvidia-modelopt"',
-                'subtitle_ocr_conversion_version = "0.45.0"',
-                'subtitle_ocr_conversion_recipe = '
-                '"nvidia-modelopt-autocast-fp16-keep-io-fp32-v1"',
-                'subtitle_ocr_preprocess_profile = '
-                '"apollo-ppocrv6-bottom-6x1-bgr-imagenet-v1"',
-                'subtitle_ocr_input_name = "x"',
-                'subtitle_ocr_output_name = "fetch_name_0"',
-                'std::array<double, 3> subtitle_ocr_imagenet_mean {{0.485, 0.456, 0.406}}',
-                'subtitle_ocr_output_width = 960u',
-                'subtitle_ocr_record_tag = 0x3852434Fu',
+                'text_identity_recipe = 27u',
+                'text_identity_schema = 5u',
+                'text_identity_matte_valid_word = 23u',
+                'text_mask_conversion_tool = "nvidia-modelopt"',
+                'text_mask_conversion_version = "0.45.0"',
+                'text_mask_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1"',
+                'text_mask_output_width = 960u',
                 'subtitle_plane_state_schema = 4u',
                 'subtitle_plane_state_tag = 0x34504955u',
                 'subtitle_plane_state_word_count = 40u',
                 'subtitle_plane_header_word_count = 24u',
-                'subtitle_plane_cover_capacity = 8u',
                 'subtitle_plane_current_valid_flag = 1u',
                 'subtitle_plane_current_slot_mask_word = 3u',
                 'subtitle_plane_history_reset_mask_word = 21u',
                 'subtitle_plane_warmup_word = 22u',
-                'subtitle_plane_warmup_observations = 4u',
-                'subtitle_plane_warmup_cue_bit = 8u',
-                'subtitle_plane_warmup_remaining_mask = subtitle_plane_warmup_cue_bit - 1u',
                 'subtitle_plane_reserved_offset = 23u',
                 'subtitle_plane_reserved_word_count = 1u',
                 'subtitle_plane_adaptive_offset = 24u',
                 'subtitle_plane_adaptive_word_count = 16u',
-                'subtitle_contour_history_reserved_offset = 24u',
-                'subtitle_contour_history_reserved_word_count = 8u',
-                'constexpr std::uint32_t subtitle_ocr_field_cell_scale(',
+                'text_identity_reserved_offset = 24u',
+                'text_identity_reserved_word_count = 8u',
+                'constexpr std::uint32_t text_mask_field_cell_scale(',
                 'subtitle_condition_param_schema = 4u',
                 'subtitle_condition_param_tag = 0x34504353u',
                 'subtitle_condition_param_word_count = 6u',
@@ -575,82 +507,28 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'limiter_container_q_limit = 42949672',
                 'limiter_horizontal_step_q_numerator = 536870912u',
                 'limiter_vertical_step_q_numerator = 2147483648u',
-                'subtitle_ocr_safe_row_top = 24u',
-                'subtitle_ocr_safe_row_bottom = 155u',
-                'subtitle_ocr_crop_aspect_width = 6u',
-                'subtitle_ocr_crop_aspect_height = 1u',
-                'subtitle_ocr_text_join_gap_cells = 4u',
-                'subtitle_ocr_ordinary_cover_horizontal_guard_cells = 4u',
-                'subtitle_ocr_ordinary_cover_horizontal_guard_policy = '
-                '"ordinary-only-four-producer-cell-horizontal-guard-and-ceil-half-tight-detector-height-vertical-guard-add-db-unclip-clamp-before-map-current-cover-search-no-rectangle-protection-ribbon-unchanged-v2"',
-                'subtitle_ocr_line_group_min_vertical_iou_numerator = 1u',
-                'subtitle_ocr_line_group_min_vertical_iou_denominator = 2u',
-                'subtitle_ocr_line_group_max_horizontal_gap_height_numerator = 4u',
-                'subtitle_ocr_line_group_max_horizontal_gap_height_denominator = 1u',
-                'subtitle_ocr_line_group_horizontal_gap_metric = '
-                '"native-source-horizontal-gap-to-current-union-edge-relative-to-max-candidate-and-fixed-anchor-height-exact-cross-multiplied-v1"',
-                'subtitle_ocr_line_center_tolerance_numerator = 1u',
-                'subtitle_ocr_line_center_tolerance_denominator = 50u',
-                'subtitle_ocr_line_search_bottom_height_numerator = 1u',
-                'subtitle_ocr_line_search_bottom_height_denominator = 4u',
-                'subtitle_ocr_ribbon_join_gap_cells = 12u',
-                'subtitle_ocr_active_probability_threshold = 0.2f',
-                'subtitle_ocr_min_mean_score = 0.4f',
-                'subtitle_ocr_classifier_stack_max_gap_height_numerator = 1u',
-                'subtitle_ocr_classifier_stack_max_gap_height_denominator = 1u',
-                'constexpr bool subtitle_ocr_field_is_calibrated('):
+                'text_mask_crop_aspect_width = 6u',
+                'text_mask_crop_aspect_height = 1u',
+                'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 135u',
+                '#define V2_CONTRACT_SCHEMA 136u',
                 '#define V2_SUBTITLE_PLANE_ADAPTIVE_KNOWN_FLAGS 28u',
-                '#define V2_SUBTITLE_PLANE_ADAPTIVE_RETIRED_APPROACH_FLAG 1u',
-                '#define V2_SUBTITLE_CONTOUR_RECIPE 27u',
-                '#define V2_SUBTITLE_CONTOUR_DISTANCE_COMPLETION_SOURCE_PIXELS 3u',
-                '#define V2_SUBTITLE_CONTOUR_SPATIAL_EDGE_RADIUS_SOURCE_PIXELS 2u',
-                '#define V2_SUBTITLE_CONTOUR_SPATIAL_EDGE_RGB_DISTANCE 0.08f',
-                '#define V2_SUBTITLE_CONTOUR_SCHEMA 5u',
-                '#define V2_SUBTITLE_CONTOUR_HISTORY_SNAPSHOT_VALID_WORD 23u',
-                '#define V2_SUBTITLE_CONTOUR_HISTORY_FEATURE_VALID_BIT 2u',
-                '#define V2_SUBTITLE_CONTOUR_HISTORY_FEATURE_MASK_BIT 1u',
-                '#define V2_SUBTITLE_CONTOUR_HISTORY_RGB_DISTANCE 0.08f',
-                '#define V2_SUBTITLE_CONTOUR_PROBABILITY_CHANGE_RATIO 0.125f',
-                '#define V2_SUBTITLE_CONTOUR_HISTORY_CONFIRMATION_OBSERVATIONS 4u',
-                '#define V2_SUBTITLE_CONTOUR_HISTORY_FEATURE_COUNT_SHIFT 2u',
-                '#define V2_SUBTITLE_CONTOUR_GAUSSIAN_CENTER_OFFSET_SOURCE_PIXELS 2u',
-                '#define V2_SUBTITLE_OCR_CONTRACT_SCHEMA 38u',
-                '#define V2_OCR_CLASSIFIER_STACK_MAX_GAP_HEIGHT_NUMERATOR 1u',
-                '#define V2_OCR_CLASSIFIER_STACK_MAX_GAP_HEIGHT_DENOMINATOR 1u',
-                '#define V2_OCR_ORDINARY_COVER_HORIZONTAL_GUARD_CELLS 4u',
-                '#define V2_OCR_LINE_GROUP_MIN_VERTICAL_IOU_NUMERATOR 1u',
-                '#define V2_OCR_LINE_GROUP_MIN_VERTICAL_IOU_DENOMINATOR 2u',
-                '#define V2_OCR_LINE_GROUP_MAX_HORIZONTAL_GAP_HEIGHT_NUMERATOR 4u',
-                '#define V2_OCR_LINE_GROUP_MAX_HORIZONTAL_GAP_HEIGHT_DENOMINATOR 1u',
-                '#define V2_OCR_LINE_CENTER_TOLERANCE_NUMERATOR 1u',
-                '#define V2_OCR_LINE_CENTER_TOLERANCE_DENOMINATOR 50u',
-                '#define V2_OCR_LINE_SEARCH_BOTTOM_HEIGHT_NUMERATOR 1u',
-                '#define V2_OCR_LINE_SEARCH_BOTTOM_HEIGHT_DENOMINATOR 4u',
-                '#define V2_OCR_INPUT_WIDTH 960u',
-                '#define V2_OCR_OUTPUT_WIDTH 960u',
-                '#define V2_OCR_IMAGENET_MEAN_B 0.485f',
-                '#define V2_OCR_IMAGENET_STD_R 0.225f',
-                '#define V2_OCR_RECORD_TAG 0x3852434Fu',
+                '#define V2_TEXT_IDENTITY_RECIPE 27u',
+                '#define V2_TEXT_IDENTITY_SCHEMA 5u',
+                '#define V2_TEXT_IDENTITY_MATTE_VALID_WORD 23u',
+                '#define V2_TEXT_BAND_RGB_DISTANCE 0.08f',
+                '#define V2_TEXT_MASK_INPUT_WIDTH 960u',
+                '#define V2_TEXT_MASK_OUTPUT_WIDTH 960u',
                 '#define V2_SUBTITLE_PLANE_STATE_SCHEMA 4u',
                 '#define V2_SUBTITLE_PLANE_STATE_TAG 0x34504955u',
                 '#define V2_SUBTITLE_PLANE_STATE_WORD_COUNT 40u',
                 '#define V2_SUBTITLE_PLANE_HEADER_WORD_COUNT 24u',
-                '#define V2_SUBTITLE_PLANE_COVER_CAPACITY 8u',
                 '#define V2_SUBTITLE_PLANE_CURRENT_VALID_FLAG 1u',
                 '#define V2_SUBTITLE_PLANE_CURRENT_SLOT_MASK_WORD 3u',
-                '#define V2_SUBTITLE_PLANE_HISTORY_RESET_MASK_WORD 21u',
-                '#define V2_SUBTITLE_PLANE_WARMUP_OBSERVATIONS 4u',
-                '#define V2_SUBTITLE_PLANE_WARMUP_CUE_BIT 8u',
-                '#define V2_SUBTITLE_PLANE_WARMUP_REMAINING_MASK (V2_SUBTITLE_PLANE_WARMUP_CUE_BIT - 1u)',
-                '#define V2_SUBTITLE_PLANE_RESERVED_OFFSET 23u',
-                '#define V2_SUBTITLE_PLANE_RESERVED_WORD_COUNT 1u',
                 '#define V2_SUBTITLE_PLANE_ADAPTIVE_OFFSET 24u',
                 '#define V2_SUBTITLE_PLANE_ADAPTIVE_WORD_COUNT 16u',
-                '#define V2_SUBTITLE_CONTOUR_HISTORY_RESERVED_OFFSET 24u',
-                '#define V2_SUBTITLE_CONTOUR_HISTORY_RESERVED_WORD_COUNT 8u',
+                '#define V2_TEXT_IDENTITY_RESERVED_OFFSET 24u',
                 '#define V2_SUBTITLE_CONDITION_PARAM_SCHEMA 4u',
                 '#define V2_SUBTITLE_CONDITION_PARAM_TAG 0x34504353u',
                 '#define V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT 6u',
@@ -669,151 +547,119 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_6 434u',
                 '#define V2_MODEL_CALIBRATED_SHAPE_WIDTH_23 434u',
                 '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_23 980u',
-                '#define V2_OCR_SAFE_ROW_TOP 24u',
-                '#define V2_OCR_SAFE_ROW_BOTTOM 155u',
-                '#define V2_OCR_CROP_ASPECT_WIDTH 6u',
-                '#define V2_OCR_CROP_ASPECT_HEIGHT 1u',
-                '#define V2_OCR_TEXT_JOIN_GAP_CELLS 4u',
-                '#define V2_OCR_RIBBON_JOIN_GAP_CELLS 12u',
-                '#define V2_OCR_ACTIVE_PROBABILITY_THRESHOLD 0.2f',
-                '#define V2_OCR_MIN_MEAN_SCORE 0.4f',
-                'uint V2SubtitleOcrFieldCellScale(',
-                'bool V2SubtitleOcrFieldIsCalibrated('):
+                '#define V2_TEXT_MASK_CROP_ASPECT_WIDTH 6u',
+                '#define V2_TEXT_MASK_CROP_ASPECT_HEIGHT 1u',
+                'uint V2TextMaskFieldCellScale(',
+                'bool V2TextMaskFieldIsCalibrated('):
             self.assertIn(token, hlsl)
-        self.assertNotIn("subtitle_ocr_join_gap_cells", cpp)
-        self.assertNotIn("V2_OCR_JOIN_GAP_CELLS", hlsl)
+        for retired_name in ("text_mask_join_gap_cells", "text_mask_record_", "text_mask_line_",
+                             "text_mask_ribbon_", "text_mask_classifier_", "text_mask_ordinary_cover_",
+                             "subtitle_plane_cover_capacity", "subtitle_plane_warmup_observations",
+                             "text_identity_gaussian_", "text_identity_distance_",
+                             # The row interval of the old detector, and what only it used.
+                             "text_mask_safe_row_", "text_mask_dynamic_roi", "text_mask_project_row_ceil",
+                             "text_mask_roi_t", "text_mask_projected_row_t", "subtitle_plane_roi_offset",
+                             # Numbers nothing read.
+                             "text_mask_imagenet_", "text_identity_policy_json",
+                             "text_band_rgb_distance",
+                             "subtitle_plane_adaptive_retired_", "subtitle_plane_retreat_time_constant_ms"):
+            self.assertNotIn(retired_name, cpp)
+        for retired_name in ("V2_TEXT_MASK_JOIN_GAP_CELLS", "V2_TEXT_MASK_RECORD_", "V2_TEXT_MASK_LINE_", "V2_TEXT_MASK_RIBBON_",
+                             "V2_TEXT_MASK_CLASSIFIER_", "V2_TEXT_MASK_ORDINARY_COVER_", "V2_SUBTITLE_PLANE_COVER_CAPACITY",
+                             "V2_SUBTITLE_PLANE_WARMUP_OBSERVATIONS", "V2_TEXT_IDENTITY_GAUSSIAN_",
+                             "V2_TEXT_IDENTITY_DISTANCE_",
+                             "V2_TEXT_MASK_SAFE_ROW_", "V2TextMaskProjectContentRowCeil", "V2_SUBTITLE_PLANE_ROI_OFFSET",
+                             "V2_TEXT_MASK_IMAGENET_",
+                             "V2_SUBTITLE_PLANE_ADAPTIVE_RETIRED_", "V2_SUBTITLE_PLANE_RETREAT_TIME_CONSTANT_MS",
+                             # Macros no shader read; their C++ constants remain.
+                             "V2_TEXT_MASK_CONTRACT_SCHEMA", "V2_TEXT_MASK_OUTPUT_N", "V2_TEXT_MASK_OUTPUT_C ",
+                             "V2_SUBTITLE_LIVE_FIELD_SHAPE_COUNT", "V2_TEXT_IDENTITY_RESERVED_WORD_COUNT",
+                             "V2_SUBTITLE_PLANE_HISTORY_RESET_MASK_WORD", "V2_SUBTITLE_PLANE_WARMUP_WORD",
+                             "V2_SUBTITLE_PLANE_RESERVED_", "V2_TEXT_MASK_SHADER_CONTRACT_GENERATED"):
+            self.assertNotIn(retired_name, hlsl)
 
     def test_direct_current_plane_has_no_historical_cover_authority(self):
         contract = generator.load_contract(verify_shader_source_closure=False)
-        ocr = contract["subtitle_ocr"]
-        self.assertEqual(ocr["plane_state"], {
+        text_mask = contract["text_mask"]
+        self.assertEqual(text_mask["plane_state"], {
             "schema": 4, "tag": 0x34504955, "word_count": 40,
-            "header_word_count": 24, "cover_capacity": 8,
+            "header_word_count": 24,
             "flags_word": 2, "current_valid_flag": 1,
             "current_slot_mask_word": 3, "frame_offset": 4,
             "analysis_generation_offset": 6, "observation_timestamp_offset": 8,
             "source_extent_offset": 10, "field_extent_offset": 12,
-            "roi_offset": 14, "content_offset": 16, "identity_reserved_word": 20,
-            "history_reset_mask_word": 21, "warmup_word": 22, "warmup_observations": 4,
-            "warmup_cue_bit": 8, "reserved_offset": 23, "reserved_word_count": 1,
+            "content_offset": 16, "identity_reserved_word": 20,
+            "history_reset_mask_word": 21, "warmup_word": 22,
+            "reserved_offset": 23, "reserved_word_count": 1,
             "adaptive_offset": 24, "adaptive_word_count": 16,
-            "adaptive_known_flags": 28, "adaptive_retired_approach_flag": 1,
-            "adaptive_retired_retreat_flag": 2, "retreat_time_constant_ms": 100,
+            "adaptive_known_flags": 28,
             "adaptive_presented_flag": 16, "smoothing_time_constant_ms": 100,
             "slew_source_pixels_per_second": 30, "max_tick_gap_ms": 50,
         })
-        self.assertNotIn("locator_state", ocr)
-        self.assertFalse(any(key.startswith("locator_") for key in ocr["field_policy"]))
-        self.assertFalse(any(key.startswith("locator_") for key in
-                             python_contract.SubtitleOcrContract.__dataclass_fields__))
-        self.assertEqual(ocr["contour_policy"]["history_reserved_offset"], 24)
-        self.assertEqual(ocr["contour_policy"]["history_reserved_word_count"], 8)
+        self.assertNotIn("classifier", text_mask)
+        self.assertEqual(
+            set(text_mask["field_policy"]),
+            {"live_field_shapes", "source_crop_aspect_width", "source_crop_aspect_height"})
+        self.assertEqual(text_mask["identity_policy"]["reserved_offset"], 24)
+        self.assertEqual(text_mask["identity_policy"]["reserved_word_count"], 8)
         for key in ("history_owner_generation_word", "history_current_count_word",
                     "history_current_kind_mask_word", "history_group_policy"):
-            self.assertNotIn(key, ocr["contour_policy"])
-        self.assertNotIn("subtitle_locator_", generator.render_cpp(contract))
-        self.assertNotIn("V2_SUBTITLE_LOCATOR_", generator.render_hlsl(contract))
-        for key, value in ocr["plane_state"].items():
-            self.assertEqual(getattr(python_contract.SUBTITLE_OCR, "plane_" + key), value)
+            self.assertNotIn(key, text_mask["identity_policy"])
+        for key, value in text_mask["plane_state"].items():
+            self.assertEqual(getattr(python_contract.TEXT_MASK, "plane_" + key), value)
 
-    def test_subtitle_ocr_dynamic_roi_covers_all_calibrated_fields(self):
+    def test_subtitle_field_cell_scale_covers_all_calibrated_fields(self):
         cases = (
-            ((1920, 1080, 770, 434), (325, 430), 429, 1),
-            ((2560, 1080, 1022, 434), (289, 429), 427, 1),
-            ((3440, 1440, 1036, 434), (287, 429), 427, 1),
-            ((1080, 1920, 434, 770), (709, 768), 767, 1),
-            ((1080, 2560, 434, 1022), (961, 1020), 1019, 1),
-            ((1440, 3440, 434, 1036), (975, 1034), 1033, 1),
-            ((1920, 1080, 1540, 868), (650, 860), 857, 2),
-            ((2560, 1080, 2044, 868), (577, 858), 853, 2),
-            ((3440, 1440, 2072, 868), (574, 858), 853, 2),
-            ((1080, 1920, 868, 1540), (1418, 1536), 1534, 2),
-            ((1080, 2560, 868, 2044), (1922, 2040), 2038, 2),
-            ((1440, 3440, 868, 2072), (1950, 2068), 2066, 2),
+            ((770, 434), 1),
+            ((1022, 434), 1),
+            ((1036, 434), 1),
+            ((434, 770), 1),
+            ((434, 1022), 1),
+            ((434, 1036), 1),
+            ((1540, 868), 2),
+            ((2044, 868), 2),
+            ((2072, 868), 2),
+            ((868, 1540), 2),
+            ((868, 2044), 2),
+            ((868, 2072), 2),
         )
-        for arguments, expected_roi, expected_ribbon_bottom, expected_scale in cases:
-            with self.subTest(arguments=arguments):
-                self.assertEqual(
-                    python_contract.subtitle_ocr_field_cell_scale(
-                        arguments[2], arguments[3]),
-                    expected_scale)
-                self.assertTrue(
-                    python_contract.subtitle_ocr_field_is_calibrated(
-                        arguments[2], arguments[3]))
-                self.assertEqual(
-                    python_contract.subtitle_ocr_dynamic_roi(*arguments), expected_roi)
-                self.assertEqual(
-                    python_contract.subtitle_ocr_ribbon_min_bottom(*arguments),
-                    expected_ribbon_bottom)
-                self.assertEqual(
-                    python_contract.subtitle_ocr_project_row_ceil(
-                        *arguments,
-                        python_contract.SUBTITLE_OCR.ocr_safe_row_bottom -
-                        python_contract.SUBTITLE_OCR.ribbon_bottom_tolerance_pixels),
-                    expected_ribbon_bottom)
+        for field, expected_scale in cases:
+            with self.subTest(field=field):
+                self.assertEqual(python_contract.text_mask_field_cell_scale(*field), expected_scale)
+                self.assertTrue(python_contract.text_mask_field_is_calibrated(*field))
         self.assertEqual(
-            python_contract.subtitle_ocr_field_cell_scale(768, 432), 0)
-        self.assertFalse(python_contract.subtitle_ocr_field_is_calibrated(768, 432))
-        self.assertIsNone(
-            python_contract.subtitle_ocr_dynamic_roi(1920, 1080, 768, 432))
-        self.assertIsNone(
-            python_contract.subtitle_ocr_ribbon_min_bottom(1920, 1080, 768, 432))
+            python_contract.text_mask_field_cell_scale(768, 432), 0)
+        self.assertFalse(python_contract.text_mask_field_is_calibrated(768, 432))
+        # The mask covers the whole band: no row interval of the field is part of the contract.
+        self.assertFalse(hasattr(python_contract, "text_mask_dynamic_roi"))
+        self.assertFalse(hasattr(python_contract, "text_mask_project_row_ceil"))
 
-    def test_generated_ocr_assertions_do_not_compare_float_macros_in_preprocessor(self):
-        assertions = generator.render_hlsl_ocr_assertions()
-        self.assertIn(
-            f"V2_SUBTITLE_CONTOUR_RECIPE != {python_contract.EXPECTED_SUBTITLE_OCR['contour_policy']['recipe']}u",
-            assertions)
-        self.assertIn("!defined(V2_SUBTITLE_PLANE_STATE_SCHEMA)", assertions)
-        self.assertIn("V2_SUBTITLE_PLANE_STATE_WORD_COUNT != 40u", assertions)
-        self.assertIn("V2_SUBTITLE_CONTOUR_HISTORY_RESERVED_OFFSET != 24u", assertions)
-        self.assertIn("V2_ADAPTIVE_POLICY_ID != 3u", assertions)
-        self.assertNotIn("SUBTITLE_LOCATOR", assertions)
-        integer_start = assertions.index("#if V2_ADAPTIVE_POLICY_ID")
-        integer_end = assertions.index('#error "Generated V2 OCR8 producer invariants', integer_start)
-        for macro in ("V2_DIRECT_CONTAINER_LIMIT", "V2_ADAPTIVE_TIME_CONSTANT_SECONDS",
-                      "V2_HOST_PERCENTILE_LOW", "V2_SUBTITLE_CONTOUR_HISTORY_RGB_DISTANCE"):
-            self.assertNotIn(macro, assertions[integer_start:integer_end])
-
-    def test_gaussian_presentation_policy_and_generated_constants(self):
+    def test_identity_policy_holds_only_the_identity_record(self):
         original = generator.load_contract(verify_shader_source_closure=False)
-        policy = original["subtitle_ocr"]["contour_policy"]
-        self.assertIs(type(policy["gaussian_center_offset_source_pixels"]), int)
-        self.assertEqual(policy["gaussian_center_offset_source_pixels"], 2)
-        self.assertEqual(policy["gaussian_sigma_short_side_divisor"], 120.0)
-        self.assertEqual(policy["recipe"], 27)
-        self.assertIs(type(policy["distance_completion_source_pixels"]), int)
-        self.assertEqual(policy["distance_completion_source_pixels"], 3)
-        self.assertIn("exact-rational-y-slab-horizontal-q30-parallax-pixel-budget", policy["distance_policy"])
-        self.assertIn("no-vertical-cost-or-cross-row-transition", policy["distance_axis_policy"])
-        self.assertIn("inclusive-exact-integer-rational-field-node", policy["distance_row_policy"])
-        self.assertIn("any-finite-nonnegative-first-content-column-budget-row", policy["conditioning_control_policy"])
-        self.assertIn("vertical-proposal-bit-copy-unchanged-rows", policy["conditioning"])
-        self.assertIn("closed-base-ui-roundoff-clamp-bit-exact-endpoints", policy["gaussian_blend_policy"])
-        self.assertEqual((policy["ordinary_search_pad_height_numerator"],
-                          policy["ordinary_search_pad_height_denominator"]), (1, 2))
-        self.assertEqual(policy["distance_empty_bits"], 0x7f800000)
-        self.assertNotIn("presentation_margin_field_cells", policy)
-        self.assertNotIn("distance_horizontal_weight", policy)
-        self.assertNotIn("local_contrast_distance", policy)
-        self.assertNotIn("local_contrast_radius_detector_pixels", policy)
-        self.assertNotIn("subtitle_contour_local_contrast", generator.render_cpp(original))
-        self.assertNotIn("V2_SUBTITLE_CONTOUR_LOCAL_CONTRAST", generator.render_hlsl(original))
-        self.assertIn("subtitle_contour_gaussian_center_offset_source_pixels = 2u", generator.render_cpp(original))
-        self.assertIn("#define V2_SUBTITLE_CONTOUR_GAUSSIAN_SIGMA_SHORT_SIDE_DIVISOR 120.0f", generator.render_hlsl(original))
-        mutations = [("gaussian_center_offset_source_pixels", value) for value in
-                     (2.0, True, -1, 3, None, "2", 0, 1)]
-        mutations += [(key, value) for key in
-                      ("gaussian_sigma_short_side_divisor", "gaussian_weight_absolute_error_limit")
-                      for value in (True, 0.0, -1.0, float("nan"), float("inf"), None, "120", 1.0)]
-        mutations += [("presentation_margin_field_cells", 2)]
-        mutations += [("local_contrast_distance", 0.16),
-                      ("local_contrast_radius_detector_pixels", 2)]
-        mutations += [("gaussian_sigma_short_side_divisor", 60.0)]
+        policy = original["text_mask"]["identity_policy"]
+        self.assertEqual(policy, {
+            "schema": 5, "recipe": 27, "band_max_extent": 5120,
+            "tag": 0x35544353, "word_count": 32,
+            "matte_valid_word": 23, "band_rgb_distance": 0.08,
+            "reserved_offset": 24, "reserved_word_count": 8,
+        })
+        cpp = generator.render_cpp(original)
+        hlsl = generator.render_hlsl(original)
+        for retired in ("gaussian", "local_contrast", "distance_completion", "spatial_edge"):
+            self.assertNotIn("text_identity_" + retired, cpp)
+            self.assertNotIn("V2_TEXT_IDENTITY_" + retired.upper(), hlsl)
+        mutations = [
+            ("gaussian_center_offset_source_pixels", 2), ("gaussian_sigma_short_side_divisor", 120.0),
+            ("distance_completion_source_pixels", 3), ("presentation_margin_field_cells", 2),
+            ("local_contrast_distance", 0.16), ("history_confirmation_observations", 4),
+            ("recipe", 28), ("word_count", 64), ("schema", 5.0),
+            # The second schema word the section once carried is not accepted back.
+            ("history_schema", 5),
+        ]
         for key, value in mutations:
             with self.subTest(key=key, value=value):
                 changed = copy.deepcopy(original)
-                changed["subtitle_ocr"]["contour_policy"][key] = value
+                changed["text_mask"]["identity_policy"][key] = value
                 with self.assertRaises(ValueError):
                     generator.validate_contract(changed, verify_shader_source_closure=False)
                 with tempfile.TemporaryDirectory() as temporary:
@@ -822,135 +668,98 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         python_contract.load_contract(path)
 
-    def test_subtitle_ocr_contract_rejects_model_tensor_profile_and_abi_drift(self):
+    def test_text_mask_contract_rejects_model_tensor_profile_and_abi_drift(self):
         original = generator.load_contract(verify_shader_source_closure=False)
         mutations = {
-            "geometry-authority": lambda value: value["subtitle_ocr"].update(
+            "geometry-authority": lambda value: value["text_mask"].update(
                 {"geometry_authority": "unsealed-flat-field-is-current-evidence"}),
-            "artifact-hash": lambda value: value["subtitle_ocr"].update(
+            "artifact-hash": lambda value: value["text_mask"].update(
                 {"artifact_onnx_sha256": "0" * 64}),
-            "source-hash": lambda value: value["subtitle_ocr"].update(
+            "source-hash": lambda value: value["text_mask"].update(
                 {"source_onnx_sha256": "0" * 64}),
-            "conversion-recipe": lambda value: value["subtitle_ocr"].update(
+            "conversion-recipe": lambda value: value["text_mask"].update(
                 {"conversion_recipe": "unreviewed-fp16"}),
-            "profile": lambda value: value["subtitle_ocr"].update(
+            "profile": lambda value: value["text_mask"].update(
                 {"preprocess_profile": "generic-rgb"}),
-            "channels": lambda value: value["subtitle_ocr"]["input_tensor"].update(
-                {"channels": ["R", "G", "B"]}),
-            "output-width": lambda value: value["subtitle_ocr"]["output_tensor"].update(
-                {"shape": [1, 1, 160, 120]}),
-            "safe-row": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"ocr_safe_row_top": 23}),
-            "crop-aspect": lambda value: value["subtitle_ocr"]["field_policy"].update(
+            "channels": lambda value: value["text_mask"]["input_tensor"].update(
+                {"channels": ["B", "G", "R"]}),
+            "old-input-scaling": lambda value: value["text_mask"]["input_tensor"].update(
+                {"imagenet_mean": [0.0, 0.0, 0.0], "imagenet_std": [1.0, 1.0, 1.0]}),
+            "output-width": lambda value: value["text_mask"]["output_tensor"].update(
+                {"shape": [1, 11, 160, 120]}),
+            "output-planes": lambda value: value["text_mask"]["output_tensor"].update(
+                {"shape": [1, 1, 160, 960]}),
+            "old-safe-rows": lambda value: value["text_mask"]["field_policy"].update(
+                {"text_mask_safe_row_top": 24, "text_mask_safe_row_bottom": 155}),
+            "old-plane-rows": lambda value: value["text_mask"]["plane_state"].update(
+                {"roi_offset": 14}),
+            "old-plane-retired-flags": lambda value: value["text_mask"]["plane_state"].update(
+                {"adaptive_retired_approach_flag": 1, "adaptive_retired_retreat_flag": 2,
+                 "retreat_time_constant_ms": 100}),
+            "crop-aspect": lambda value: value["text_mask"]["field_policy"].update(
                 {"source_crop_aspect_width": 7}),
-            "line-search-bool": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_search_bottom_height_numerator": True}),
-            "line-search-float": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_search_bottom_height_denominator": 4.0}),
-            "locator-max-width": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"locator_max_width_numerator": 8}),
-            "locator-corner-edge": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"locator_corner_edge_divisor": 31}),
-            "locator-corner-bottom": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"locator_corner_bottom_rows": 15}),
-            "text-join-gap": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"text_join_gap_cells": 5}),
-            "ordinary-cover-no-guard": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"ordinary_cover_horizontal_guard_cells": 0}),
-            "ordinary-cover-extra-guard": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"ordinary_cover_horizontal_guard_cells": 2}),
-            "ordinary-cover-bool-guard": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"ordinary_cover_horizontal_guard_cells": True}),
-            "ordinary-cover-float-guard": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"ordinary_cover_horizontal_guard_cells": 1.0}),
-            "ordinary-cover-vertical-and-ribbon-guard": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"ordinary_cover_horizontal_guard_policy": "expand-both-axes-and-ribbons"}),
-            "ordinary-cover-separate-mask": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"ordinary_cover_horizontal_guard_policy": "separate-gaussian-only-guard"}),
-            "line-center-tolerance": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_center_tolerance_denominator": 8}),
-            "line-search-height": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_search_bottom_height_denominator": 3}),
-            "line-search-model-crop-change": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_search_region": "new-model-crop-bottom-quarter"}),
-            "line-center-bool-ratio": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_center_tolerance_numerator": True}),
-            "line-center-float-ratio": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_center_tolerance_denominator": 10.0}),
-            "line-group-iou": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_min_vertical_iou_denominator": 3}),
-            "line-group-bool-ratio": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_min_vertical_iou_numerator": True}),
-            "line-group-float-ratio": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_min_vertical_iou_denominator": 2.0}),
-            "line-group-horizontal-gap-ratio": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_max_horizontal_gap_height_numerator": 5}),
-            "line-group-horizontal-gap-bool-ratio": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_max_horizontal_gap_height_denominator": True}),
-            "line-group-horizontal-gap-float-ratio": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_max_horizontal_gap_height_numerator": 4.0}),
-            "line-group-horizontal-gap-zero-denominator": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_max_horizontal_gap_height_denominator": 0}),
-            "line-group-horizontal-gap-grid-metric": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_horizontal_gap_metric": "detector-grid-pixels"}),
-            "line-group-horizontal-gap-growing-height": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_horizontal_gap_metric": "native-source-gap-relative-to-growing-group-height"}),
-            "line-group-growing-anchor": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_group_policy": "transitive-growing-union-anchor"}),
-            "line-center-foreground-reference": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_center_reference": "foreground-window-center"}),
-            "line-center-params-prefix": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"line_center_reference_params": "unsigned-center-64bytes"}),
-            "ribbon-join-gap": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"ribbon_join_gap_cells": 11}),
-            "target-iqr": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"locator_target_max_row_iqr_binocular_source_pixels": 9.0}),
-            "target-row-median": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"locator_target_max_row_median_delta_binocular_source_pixels": 5.0}),
-            "target-residual": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"locator_target_max_residual_binocular_source_pixels": 9.0}),
-            "target-holds": lambda value: value["subtitle_ocr"]["field_policy"].update(
-                {"locator_target_max_unreliable_holds": 3}),
-            "ocr-tag": lambda value: value["subtitle_ocr"]["ocr_record"].update(
-                {"tag": 0}),
-            "plane-words": lambda value: value["subtitle_ocr"]["plane_state"].update(
+            "old-line-search": lambda value: value["text_mask"]["field_policy"].update(
+                {"line_search_bottom_height_numerator": 1}),
+            "old-line-center": lambda value: value["text_mask"]["field_policy"].update(
+                {"line_center_tolerance_denominator": 50}),
+            "old-line-group": lambda value: value["text_mask"]["field_policy"].update(
+                {"line_group_min_vertical_iou_denominator": 2}),
+            "old-cover-guard": lambda value: value["text_mask"]["field_policy"].update(
+                {"ordinary_cover_horizontal_guard_cells": 4}),
+            "old-text-join": lambda value: value["text_mask"]["field_policy"].update(
+                {"text_join_gap_cells": 4}),
+            "old-ribbon": lambda value: value["text_mask"]["field_policy"].update(
+                {"ribbon_join_gap_cells": 12}),
+            "old-detector-threshold": lambda value: value["text_mask"]["field_policy"].update(
+                {"detector_active_probability_threshold": 0.2}),
+            "old-plane_state": lambda value: value["text_mask"]["field_policy"].update(
+                {"plane_state_max_width_numerator": 8}),
+            "old-classifier": lambda value: value["text_mask"].update(
+                {"classifier": {"policy": "centered-lines"}}),
+            "old-box-record": lambda value: value["text_mask"].update(
+                {"text_mask_record": {"schema": 4, "tag": 0x3852434F, "word_count": 256}}),
+            "plane-cover-slots": lambda value: value["text_mask"]["plane_state"].update(
+                {"cover_capacity": 8}),
+            "plane-warmup-count": lambda value: value["text_mask"]["plane_state"].update(
+                {"warmup_observations": 4}),
+            "plane-words": lambda value: value["text_mask"]["plane_state"].update(
                 {"word_count": 96}),
-            "plane-bool-schema": lambda value: value["subtitle_ocr"]["plane_state"].update(
+            "plane-bool-schema": lambda value: value["text_mask"]["plane_state"].update(
                 {"schema": True}),
-            "plane-float-schema": lambda value: value["subtitle_ocr"]["plane_state"].update(
+            "plane-float-schema": lambda value: value["text_mask"]["plane_state"].update(
                 {"schema": 1.0}),
-            "old-locator-state": lambda value: value["subtitle_ocr"].update(
-                {"locator_state": {"schema": 14, "word_count": 96}}),
-            "plane-extra-owner": lambda value: value["subtitle_ocr"]["plane_state"].update(
+            "old-plane_state-state": lambda value: value["text_mask"].update(
+                {"plane_state": {"schema": 14, "word_count": 96}}),
+            "plane-extra-owner": lambda value: value["text_mask"]["plane_state"].update(
                 {"owner_offset": 32}),
-            "plane-mask-word": lambda value: value["subtitle_ocr"]["plane_state"].update(
+            "plane-mask-word": lambda value: value["text_mask"]["plane_state"].update(
                 {"current_slot_mask_word": 31}),
-            "plane-reserved": lambda value: value["subtitle_ocr"]["plane_state"].update(
+            "plane-reserved": lambda value: value["text_mask"]["plane_state"].update(
                 {"reserved_word_count": 4}),
-            "old-condition": lambda value: value["subtitle_ocr"]["condition_params"].update(
+            "old-condition": lambda value: value["text_mask"]["condition_params"].update(
                 {"schema": 3, "tag": 0x33504353}),
-            "condition-fade-alias": lambda value: value["subtitle_ocr"]["condition_params"].update(
+            "condition-fade-alias": lambda value: value["text_mask"]["condition_params"].update(
                 {"fade_word": 4}),
-            "condition-float-active": lambda value: value["subtitle_ocr"]["condition_params"].update(
+            "condition-float-active": lambda value: value["text_mask"]["condition_params"].update(
                 {"fully_active_value": 2.0}),
-            "history-owner-identity": lambda value: value["subtitle_ocr"]["contour_policy"].update(
+            "history-owner-identity": lambda value: value["text_mask"]["identity_policy"].update(
                 {"history_owner_generation_word": 24}),
-            "history-reserved": lambda value: value["subtitle_ocr"]["contour_policy"].update(
-                {"history_reserved_offset": 25}),
-            "history-float-schema": lambda value: value["subtitle_ocr"]["contour_policy"].update(
-                {"history_schema": 5.0}),
+            "history-reserved": lambda value: value["text_mask"]["identity_policy"].update(
+                {"reserved_offset": 25}),
+            "identity-float-schema": lambda value: value["text_mask"]["identity_policy"].update(
+                {"schema": 5.0}),
         }
         for name, mutate in mutations.items():
             with self.subTest(name=name):
                 changed = copy.deepcopy(original)
                 mutate(changed)
-                with self.assertRaisesRegex(ValueError, "subtitle_ocr"):
+                with self.assertRaisesRegex(ValueError, "text_mask"):
                     generator.validate_contract(
                         changed, verify_shader_source_closure=False)
                 with tempfile.TemporaryDirectory() as temporary:
                     path = Path(temporary) / "contract.json"
                     path.write_text(json.dumps(changed), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, "subtitle_ocr"):
+                    with self.assertRaisesRegex(ValueError, "text_mask"):
                         python_contract.load_contract(path)
 
     def test_generated_native_and_hlsl_contracts_are_current(self):
@@ -965,30 +774,22 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
 
     def test_generation_owns_the_only_production_hlsl_contract_copy(self):
         contract = generator.load_contract()
-        for target, expected in (
-                (generator.HLSL_TARGET, generator.render_hlsl(contract)),
-                (generator.HLSL_OCR_ASSERT_TARGET, generator.render_hlsl_ocr_assertions())):
-            with self.subTest(name=target.name):
-                self.assertEqual(set(generator.SHADER_ROOT.rglob(target.name)), {target})
-                self.assertEqual(target.read_text(encoding="utf-8"), expected, str(target))
+        target = generator.HLSL_TARGET
+        self.assertEqual(set(generator.SHADER_ROOT.rglob(target.name)), {target})
+        self.assertEqual(target.read_text(encoding="utf-8"), generator.render_hlsl(contract), str(target))
+        self.assertFalse(list(generator.SHADER_ROOT.rglob("depth_coordinate_v2_text_mask_assert.generated.hlsl")))
 
-    def test_generated_hlsl_check_rejects_drift_in_each_output(self):
+    def test_generated_hlsl_check_rejects_drift(self):
         contract = generator.load_contract()
         hlsl = generator.render_hlsl(contract)
-        assertions = generator.render_hlsl_ocr_assertions()
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            target = root / generator.HLSL_TARGET.relative_to(generator.SHADER_ROOT)
-            assertion_target = root / generator.HLSL_OCR_ASSERT_TARGET.relative_to(generator.SHADER_ROOT)
-            with mock.patch.object(generator, "HLSL_TARGET", target), \
-                    mock.patch.object(generator, "HLSL_OCR_ASSERT_TARGET", assertion_target):
-                self.assertTrue(generator._write_hlsl_outputs(hlsl, assertions, False))
-                for output in (target, assertion_target):
-                    with self.subTest(target=str(output)), mock.patch("sys.stderr"):
-                        output.write_text("// stale generated contract\n", encoding="utf-8")
-                        self.assertFalse(generator._write_hlsl_outputs(hlsl, assertions, True))
-                        self.assertTrue(generator._write_hlsl_outputs(hlsl, assertions, False))
-                        self.assertTrue(generator._write_hlsl_outputs(hlsl, assertions, True))
+            target = Path(temporary) / generator.HLSL_TARGET.relative_to(generator.SHADER_ROOT)
+            self.assertTrue(generator._write_or_check(target, hlsl, False))
+            with mock.patch("sys.stderr"):
+                target.write_text("// stale generated contract\n", encoding="utf-8")
+                self.assertFalse(generator._write_or_check(target, hlsl, True))
+                self.assertTrue(generator._write_or_check(target, hlsl, False))
+                self.assertTrue(generator._write_or_check(target, hlsl, True))
 
     def test_host_sbs_identity_paragraph_matches_generated_contract(self):
         contract = generator.load_contract()
@@ -1078,7 +879,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertNotEqual(generator.render_hlsl(original), generator.render_hlsl(changed))
         self._assert_stale_check_fails(changed)
 
-    def test_shared_gaussian_limiter_bounds_are_independent_of_presentation_sigma(self):
+    def test_limiter_accepts_each_reviewed_vertical_shear_bound(self):
         original = generator.load_contract()
         for vertical_bound in (0.25, 0.5, 1.0, 2.0):
             with self.subTest(vertical_bound=vertical_bound):
@@ -1089,7 +890,6 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                     path.write_text(json.dumps(changed), encoding="utf-8")
                     generator.validate_contract(changed)
                     self.assertEqual(python_contract.load_contract(path), changed)
-                    self.assertEqual(changed["subtitle_ocr"]["contour_policy"]["gaussian_sigma_short_side_divisor"], 120.0)
 
     def test_vertical_share_rejects_values_that_round_to_float32_endpoints(self):
         original = generator.load_contract()
@@ -1318,17 +1118,15 @@ class GeneratedContractWriteTests(unittest.TestCase):
             manifest.write_text(manifest_text, encoding="utf-8", newline="\n")
             cpp = root / "view.h"
             hlsl = root / "base.hlsl"
-            assertions = root / "assert.hlsl"
             # Exercise the real refresh writer orchestration with temporary targets only.
             # Rendering/source authentication have separate tests; they do not belong to IO.
             replacements = {
-                "CPP_TARGET": cpp, "HLSL_TARGET": hlsl, "HLSL_OCR_ASSERT_TARGET": assertions,
+                "CPP_TARGET": cpp, "HLSL_TARGET": hlsl,
                 "SHADER_MANIFEST": copy.deepcopy(generator.SHADER_MANIFEST),
                 "validate_renderer_source_closure_pins": lambda: None,
                 "load_contract": lambda *args, **kwargs: {},
                 "render_cpp": lambda contract: "// C++ caf\u00e9\n",
                 "render_hlsl": lambda contract: "// HLSL caf\u00e9\n",
-                "render_hlsl_ocr_assertions": lambda: "// assertions\n",
             }
             for name, replacement in replacements.items():
                 patches.enter_context(mock.patch.object(generator, name, replacement))
@@ -1348,7 +1146,7 @@ class GeneratedContractWriteTests(unittest.TestCase):
                 shader_generator, "_write_utf8_if_changed", side_effect=write_temporary_output))
             refresh = ["--refresh-shader-identity", "--manifest", str(manifest)]
             self.assertEqual(generator.main(refresh), 0)
-            paths = (manifest, cpp, hlsl, assertions)
+            paths = (manifest, cpp, hlsl)
             expected = {path: path.read_bytes() for path in paths}
             for path in paths:
                 os.utime(path, ns=(1600000000000000000, 1600000000000000000))
@@ -1401,7 +1199,7 @@ class GeneratedContractWriteTests(unittest.TestCase):
             outputs = tuple(map(staged, (
                 generator.MANIFEST, shader_generator.MANIFEST, generator.CPP_TARGET,
                 shader_generator.CPP_TARGET, shader_generator.PYTHON_TARGET, shader_generator.DOC_TARGET,
-                generator.HLSL_TARGET, generator.HLSL_OCR_ASSERT_TARGET,
+                generator.HLSL_TARGET,
             )))
             timestamp = 1600000000000000000
             for path in outputs:

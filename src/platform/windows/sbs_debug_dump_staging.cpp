@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -18,7 +17,6 @@
 
 // local includes
 #include "src/depth_coordinate_v2.h"
-#include "src/host_sbs_contour_history_readback.h"
 #include "debug_dump_common.h"
 
 namespace platf::sbs_debug {
@@ -98,37 +96,6 @@ namespace platf::sbs_debug {
         );
       }
       return poll_is_empty ? std::min(remaining_bytes, alignment) : 0;
-    }
-
-    // Called only on the publication worker after bounded raw-row collection has retired
-    // every GPU operand. Failed conversion leaves the owned snapshot unmodified.
-    bool normalize_contour_history_for_publication(captured_dump_job &job) {
-      auto &history = job.contour_history;
-      if (history.desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT) return true;
-      if (history.desc.MipLevels != 1u || history.desc.ArraySize != 1u ||
-          history.desc.SampleDesc.Count != 1u ||
-          !contour_texture_capture_layout_is_authenticated(
-            detail::subtitle_contour_texture_e::history,
-            history.desc.Format, history.desc.Width, history.desc.Height,
-            history.row_bytes, history.bytes.size(), job.completed
-          )) return false;
-      const auto logical_row_bytes = history.row_bytes * 2u;
-      std::vector<std::uint8_t> logical(history.bytes.size() * 2u);
-      for (std::size_t row = 0u; row < history.desc.Height; ++row) {
-        const std::span<const std::uint8_t> physical_row(
-          history.bytes.data() + row * history.row_bytes, history.row_bytes
-        );
-        const std::span<std::uint8_t> logical_row(
-          logical.data() + row * logical_row_bytes, logical_row_bytes
-        );
-        if (!models::contour_history_readback::expand_rgba16f_row_to_rgba32f(
-              physical_row, logical_row
-            )) return false;
-      }
-      history.bytes = std::move(logical);
-      history.row_bytes = logical_row_bytes;
-      history.desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-      return true;
     }
 
     bool stage_buffer(ID3D11Device *device, ID3D11DeviceContext *ctx,
@@ -217,11 +184,10 @@ namespace platf::sbs_debug {
       return true;
     }
 
-    bool stage_contour_texture(
+    bool stage_band_texture(
       ID3D11Device *device,
       ID3D11DeviceContext *ctx,
       ID3D11ShaderResourceView *srv,
-      const detail::subtitle_contour_texture_e role,
       const frame &completed,
       staged_texture &staging
     ) {
@@ -237,8 +203,8 @@ namespace platf::sbs_debug {
       const auto row_bytes = static_cast<std::size_t>(desc.Width) * format_bytes_per_pixel(desc.Format);
       if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Format != desc.Format ||
           view.Texture2D.MostDetailedMip != 0u || view.Texture2D.MipLevels != 1u ||
-          !contour_texture_capture_layout_is_authenticated(
-            role, desc.Format, desc.Width, desc.Height, row_bytes,
+          !subtitle_band_layout_is_authenticated(
+            desc.Format, desc.Width, desc.Height, row_bytes,
             row_bytes * desc.Height, completed)) return false;
       return stage_texture(device, ctx, srv, staging);
     }

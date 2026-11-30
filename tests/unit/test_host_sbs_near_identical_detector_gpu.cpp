@@ -27,9 +27,8 @@ TEST(HostSbsNearIdenticalPolicyTest, RawDecisionLayoutMatchesCudaBridge) {
   EXPECT_EQ(models::near_identical_gpu_infer_columns_byte_offset, 128u);
   EXPECT_EQ(models::near_identical_gpu_infer_rows_byte_offset, 144u);
   EXPECT_EQ(models::near_identical_gpu_reuse_grid16_byte_offset, 160u);
-  EXPECT_EQ(models::near_identical_gpu_optional_preprocess_byte_offset, 176u);
-  EXPECT_EQ(models::near_identical_gpu_subtitle_condition_grid16_byte_offset, 176u);
-  EXPECT_EQ(models::near_identical_gpu_optional_cells_byte_offset, 192u);
+  EXPECT_EQ(models::near_identical_gpu_reserved_byte_offset, 176u);
+  EXPECT_EQ(models::near_identical_gpu_reserved_word_count, 8u);
   EXPECT_EQ(models::near_identical_gpu_optional_one_byte_offset, 208u);
   EXPECT_EQ(models::near_identical_gpu_infer_without_optional_one_byte_offset, 224u);
   EXPECT_EQ(models::near_identical_gpu_subtitle_record_one_byte_offset, 224u);
@@ -40,7 +39,7 @@ TEST(HostSbsNearIdenticalPolicyTest, RawDecisionLayoutMatchesCudaBridge) {
   EXPECT_EQ(models::near_identical_history_owner_contract_tag, 0x3142484Eu);
   EXPECT_EQ(models::near_identical_history_owner_contract_schema, 2u);
   EXPECT_EQ(models::near_identical_history_owner_word_count, 10u);
-  EXPECT_EQ(models::near_identical_work_optional_ocr, 1u);
+  EXPECT_EQ(models::near_identical_work_optional_text_mask, 1u);
   EXPECT_EQ(models::near_identical_work_subtitle_observation, 2u);
 }
 
@@ -436,38 +435,16 @@ TEST(HostSbsNearIdenticalPolicyTest, ProducerOutputsMatchCanonicalShaderOrder) {
                std::string_view {"depth_coordinate_v2_vertical_limit_compact_cs"}},
     std::pair {std::string_view {"depth_coordinate_v2_limit_compact"},
                std::string_view {"depth_coordinate_v2_limit_compact_cs"}},
-    std::pair {std::string_view {"host_sbs_ocr_preprocess"},
-               std::string_view {"ocr_preprocess_cs"}},
-    std::pair {std::string_view {"host_sbs_ocr_cells"},
-               std::string_view {"ocr_box_cells_cs"}},
-    std::pair {std::string_view {"host_sbs_ocr_resolve"},
-               std::string_view {"ocr_box_resolve_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_locator_resolve"},
-               std::string_view {"subtitle_locator_resolve_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_condition"},
-               std::string_view {"subtitle_condition_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_palette"},
-               std::string_view {"subtitle_contour_palette_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_temporal"},
-               std::string_view {"subtitle_contour_temporal_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_dense"},
-               std::string_view {"subtitle_glyph_matte_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_project"},
-               std::string_view {"subtitle_contour_project_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_history"},
-               std::string_view {"subtitle_contour_history_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_history_identity"},
-               std::string_view {"subtitle_contour_history_identity_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_horizontal"},
-               std::string_view {"subtitle_contour_horizontal_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_vertical"},
-               std::string_view {"subtitle_contour_vertical_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_contour_snapshot"},
-               std::string_view {"subtitle_contour_snapshot_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_gaussian_vertical_limit"},
-               std::string_view {"subtitle_gaussian_vertical_limit_cs"}},
-    std::pair {std::string_view {"host_sbs_subtitle_gaussian_horizontal_limit"},
-               std::string_view {"subtitle_gaussian_horizontal_limit_cs"}},
+    std::pair {std::string_view {"host_sbs_text_mask_preprocess"},
+               std::string_view {"text_mask_preprocess_cs"}},
+    std::pair {std::string_view {"host_sbs_text_plane_begin"},
+               std::string_view {"text_plane_begin_cs"}},
+    std::pair {std::string_view {"host_sbs_text_mask_resolve"},
+               std::string_view {"text_mask_cs"}},
+    std::pair {std::string_view {"host_sbs_text_plane_count"},
+               std::string_view {"text_plane_count_cs"}},
+    std::pair {std::string_view {"host_sbs_text_plane_resolve"},
+               std::string_view {"text_plane_resolve_cs"}},
   };
   EXPECT_EQ(
     static_cast<std::size_t>(std::count(specs.begin(), specs.end(), ',')),
@@ -569,8 +546,8 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
       "        cuda_in_res,\n"
       "        cuda_out_res,\n"
       "        cuda_near_identical_decision_res,\n"
-      "        cuda_ocr_in_res,\n"
-      "        cuda_ocr_out_res,"
+      "        cuda_text_mask_in_res,\n"
+      "        cuda_text_mask_out_res,"
     ),
     std::string::npos
   );
@@ -578,36 +555,27 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     estimator.find("constexpr unsigned int depth_resource_count = 3u;"),
     std::string::npos
   );
-  EXPECT_NE(estimator.find("constexpr unsigned int ocr_resource_count = 2u;"), std::string::npos);
-  EXPECT_NE(estimator.find("depth_resource_count + (ocr_frame_eligible ? ocr_resource_count : 0u)"), std::string::npos);
+  EXPECT_NE(estimator.find("constexpr unsigned int text_mask_resource_count = 2u;"), std::string::npos);
+  EXPECT_NE(estimator.find("depth_resource_count + (text_mask_frame_eligible ? text_mask_resource_count : 0u)"), std::string::npos);
   EXPECT_NE(estimator.find("cuGraphicsMapResources(\n        interop_resource_count, interop_resources.data(), cu_stream"), std::string::npos);
   EXPECT_NE(estimator.find("near_identical_transaction.dispatch"), std::string::npos);
-  // Only OCR preprocessing consumes the proposal's pre-CUDA indirect arguments. Depth-only
-  // admission must leave the twin alone until the authoritative receipt finalizer copies it.
+  // No argument record of the root is read before CUDA. The band cut of a root the mask network
+  // may run on is a direct dispatch, and the twin is left alone until the finalizer copies it.
   const auto proposal_begin = estimator.find("const bool transaction_published =");
   const auto map_begin = estimator.find("std::array<CUgraphicsResource, 5> interop_resources", proposal_begin);
   ASSERT_NE(proposal_begin, std::string::npos);
   ASSERT_NE(map_begin, std::string::npos);
   const auto prepare = estimator.substr(proposal_begin, map_begin - proposal_begin);
-  const auto optional_begin = prepare.find("if (ocr_frame_eligible) {");
+  const auto optional_begin = prepare.find("if (text_mask_frame_eligible) {");
   const auto optional_end = prepare.find("\n      }", optional_begin);
-  const auto proposal_copy = prepare.find("context->CopyResource(");
-  const auto optional_dispatch = prepare.find("context->DispatchIndirect(", optional_begin);
   ASSERT_NE(optional_begin, std::string::npos);
   ASSERT_NE(optional_end, std::string::npos);
-  ASSERT_NE(proposal_copy, std::string::npos);
-  ASSERT_NE(optional_dispatch, std::string::npos);
-  EXPECT_LT(optional_begin, proposal_copy);
-  EXPECT_LT(proposal_copy, optional_dispatch);
-  EXPECT_LT(optional_dispatch, optional_end);
-  EXPECT_EQ(prepare.find("context->CopyResource(", proposal_copy + 1u), std::string::npos);
-  const auto proposal_copy_end = prepare.find(");", proposal_copy);
-  ASSERT_NE(proposal_copy_end, std::string::npos);
-  const auto proposal_copy_call = prepare.substr(proposal_copy, proposal_copy_end - proposal_copy);
-  EXPECT_NE(proposal_copy_call.find("near_identical_transaction.dispatch.Get()"), std::string::npos);
-  EXPECT_NE(proposal_copy_call.find("near_identical_transaction.buffer.Get()"), std::string::npos);
-  EXPECT_NE(prepare.substr(optional_dispatch, optional_end - optional_dispatch).find(
-              "near_identical_gpu_optional_preprocess_byte_offset"), std::string::npos);
+  EXPECT_NE(prepare.substr(optional_begin, optional_end - optional_begin).find(
+              "context->Dispatch((text_mask_engine_width + 15u) / 16u, (text_mask_engine_height + 15u) / 16u, 1u);"),
+            std::string::npos);
+  EXPECT_EQ(prepare.find("context->CopyResource("), std::string::npos);
+  EXPECT_EQ(prepare.find("DispatchIndirect("), std::string::npos);
+  EXPECT_EQ(estimator.find("near_identical_gpu_reserved_byte_offset"), std::string::npos);
 
   EXPECT_NE(
     estimator.find("desc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS"),
@@ -625,7 +593,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     estimator.find("fit_near_identical_subtitle_tile_band("), std::string::npos
   );
   EXPECT_NE(estimator.find("prepare_depth_inference_graph("), std::string::npos);
-  EXPECT_NE(estimator.find("prepare_ocr_inference_graph("), std::string::npos);
+  EXPECT_NE(estimator.find("prepare_text_mask_inference_graph("), std::string::npos);
   const auto submit_begin = estimator.find(
     "if (bindings_ok && !is_terminal() && !dropped_for_signature_change)"
   );
@@ -638,7 +606,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     std::string::npos
   );
   EXPECT_NE(
-    unified_submit.find("prepare_ocr_inference_graph(\n                cuda, allow_private_bootstrap"),
+    unified_submit.find("prepare_text_mask_inference_graph(\n                cuda, allow_private_bootstrap"),
     std::string::npos
   );
   EXPECT_NE(unified_submit.find("ensure_depth_conditional_graph("), std::string::npos);
@@ -658,7 +626,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     std::string::npos
   );
   EXPECT_NE(
-    unified_submit.find("subtitle_work == cuda_conditional_graph::work_flag_e::optional_ocr"),
+    unified_submit.find("subtitle_work == cuda_conditional_graph::work_flag_e::optional_text_mask"),
     std::string::npos
   );
   EXPECT_NE(estimator.find(".subtitle_work = subtitle_work"), std::string::npos);
@@ -781,7 +749,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   const auto prepare_body = estimator.substr(prepare_begin, prepare_end - prepare_begin);
   EXPECT_NE(prepare_body.find("private bootstrap only"), std::string::npos);
   EXPECT_NE(prepare_body.find("exec_context->enqueueV3(cu_stream)"), std::string::npos);
-  EXPECT_NE(prepare_body.find("ocr_exec_context->enqueueV3(cu_stream)"), std::string::npos);
+  EXPECT_NE(prepare_body.find("text_mask_exec_context->enqueueV3(cu_stream)"), std::string::npos);
   EXPECT_EQ(prepare_body.find("cuGraphInstantiateWithFlags"), std::string::npos);
 
   const auto wrapper_launch = estimator.find(
@@ -802,10 +770,10 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   // A CPU-completed force-infer still launches the wrapper. Depth postprocess is direct, but every
   // optional observation is receipt-gated: force failure emits infer-without-optional while an
   // opaque invalid receipt restores only the retained normalized depth and freezes all infer,
-  // scene, history, OCR, and SLR authority.
+  // scene, history, text mask, and plane authority.
   const auto dispatch_begin = estimator.find("void dispatch_infer_postprocess(");
   const auto dispatch_end = estimator.find(
-    "bool dispatch_near_identical_finalizer(const bool input_domain_reset)",
+    "bool dispatch_near_identical_finalizer()",
     dispatch_begin
   );
   ASSERT_NE(dispatch_begin, std::string::npos);
@@ -818,7 +786,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   EXPECT_NE(dispatch_body.find("context->Dispatch(direct_x, direct_y, direct_z)"), std::string::npos);
   EXPECT_NE(dispatch_body.find("context->DispatchIndirect("), std::string::npos);
   const auto finalizer_begin = estimator.find(
-    "bool dispatch_near_identical_finalizer(const bool input_domain_reset)"
+    "bool dispatch_near_identical_finalizer()"
   );
   const auto finalizer_end = estimator.find(
     "void dispatch_near_identical_reuse_depth()", finalizer_begin
@@ -846,37 +814,47 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     finalizer_body.find("near_identical_finalize_cs.Get()"),
     std::string::npos
   );
+  // The finalizer's only output is the transaction: u0, u1 and u2 stay empty.
   EXPECT_NE(
-    finalizer_body.find("ocr_box_record_uav.Get()"),
+    finalizer_body.find(
+      "ID3D11UnorderedAccessView *outputs[4] = {\n"
+      "        nullptr,\n"
+      "        nullptr,\n"
+      "        nullptr,\n"
+      "        near_identical_transaction.uav.Get(),\n"
+      "      };"
+    ),
     std::string::npos
   );
-  EXPECT_NE(finalizer_body.find("update_pending_ocr_constants(input_domain_reset)"), std::string::npos);
-  const auto ocr_constants_begin = shader.find("cbuffer NearIdenticalOcrConstants : register(b2)");
-  const auto ocr_constants_end = shader.find("};", ocr_constants_begin);
-  ASSERT_NE(ocr_constants_begin, std::string::npos);
-  ASSERT_NE(ocr_constants_end, std::string::npos);
-  const auto ocr_constants = shader.substr(ocr_constants_begin, ocr_constants_end - ocr_constants_begin);
-  std::size_t ocr_word = 0u;
+  EXPECT_NE(finalizer_body.find("update_pending_text_mask_constants()"), std::string::npos);
+  const auto text_mask_constants_begin = shader.find("cbuffer NearIdenticalTextMaskConstants : register(b2)");
+  const auto text_mask_constants_end = shader.find("};", text_mask_constants_begin);
+  ASSERT_NE(text_mask_constants_begin, std::string::npos);
+  ASSERT_NE(text_mask_constants_end, std::string::npos);
+  const auto text_mask_constants = shader.substr(text_mask_constants_begin, text_mask_constants_end - text_mask_constants_begin);
+  // Eight words, in this order: the field's extent, two zero words, the picture's cells.
+  std::size_t text_mask_word = 0u;
   for (const auto *field : {
-         "uint near_identical_ocr_line_reserved;",
-         "uint near_identical_ocr_observation_timestamp_low;",
-         "uint near_identical_ocr_observation_timestamp_high;",
-         "uint near_identical_ocr_input_domain_reset;",
-         "uint near_identical_ocr_observation_reserved;",
+         "uint near_identical_text_mask_field_width;",
+         "uint near_identical_text_mask_field_height;",
+         "uint2 near_identical_text_mask_reserved;",
+         "uint4 near_identical_text_mask_tensor_content;",
        }) {
-    ocr_word = ocr_constants.find(field, ocr_word);
-    ASSERT_NE(ocr_word, std::string::npos) << field;
-    ocr_word += std::char_traits<char>::length(field);
+    text_mask_word = text_mask_constants.find(field, text_mask_word);
+    ASSERT_NE(text_mask_word, std::string::npos) << field;
+    text_mask_word += std::char_traits<char>::length(field);
+  }
+  EXPECT_EQ(std::count(text_mask_constants.begin(), text_mask_constants.end(), ';'), 4);
+  for (const auto *retired : {"_frame_", "_analysis_generation_", "_source_", "_crop_", "_roi_", "_observation_", "_input_domain_reset"}) {
+    EXPECT_EQ(text_mask_constants.find(retired), std::string::npos) << retired;
   }
   EXPECT_NE(shader.find("void finalize_main("), std::string::npos);
   EXPECT_NE(
     shader.find("[numthreads(1, 1, 1)]\nvoid finalize_main"),
     std::string::npos
   );
-  EXPECT_NE(
-    shader.find("word < V2_OCR_RECORD_WORD_COUNT"),
-    std::string::npos
-  );
+  // The finalizer writes no record of its own at u1.
+  EXPECT_EQ(shader.find("register(u1)"), std::string::npos);
   EXPECT_EQ(shader.find("NEAR_IDENTICAL_FINALIZE_THREADS"), std::string::npos);
   EXPECT_EQ(shader.find("NearIdenticalFinalizeRunRecord"), std::string::npos);
   EXPECT_EQ(estimator.find("completed_input_domain_reset = true"), std::string::npos);
@@ -890,7 +868,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   EXPECT_EQ(shader.find("NEAR_IDENTICAL_SUBTITLE_STRONG_PERCENT"), std::string::npos);
   EXPECT_EQ(shader.find("NearIdenticalResolveSubtitle"), std::string::npos);
   EXPECT_EQ(
-    shader.find("NearIdenticalSubtitleLocatorState : register(t6)"),
+    shader.find("NearIdenticalSubtitlePlaneState : register(t6)"),
     std::string::npos
   );
   EXPECT_NE(
@@ -910,7 +888,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   EXPECT_EQ(shader.find("NearIdenticalSubtitleStateSteady"), std::string::npos);
   EXPECT_NE(shader.find("near_identical_expected_work"), std::string::npos);
   EXPECT_NE(shader.find("force_exact_publication"), std::string::npos);
-  EXPECT_EQ(shader.find("void ocr_restamp_main"), std::string::npos);
+  EXPECT_EQ(shader.find("void text_mask_restamp_main"), std::string::npos);
   EXPECT_NE(shader.find("tile.admitted >= 64u"), std::string::npos);
   EXPECT_NE(
     shader.find("tile.strong_changed * 4u > tile.admitted * 3u"),
@@ -972,9 +950,6 @@ namespace {
 
   using decision_words_t =
     std::array<std::uint32_t, models::near_identical_gpu_decision_word_count>;
-  using ocr_record_words_t = std::array<
-    std::uint32_t,
-    models::depth_coordinate_v2::subtitle_ocr_record_word_count>;
   using tile_evidence_t = std::array<std::uint32_t, 4>;
   using tile_records_t = std::array<tile_evidence_t, tile_group_count>;
 
@@ -1116,9 +1091,9 @@ namespace {
         error = "could not create source-region constant buffer";
         return initialize_result_e::failed;
       }
-      constants_desc.ByteWidth = 24u * sizeof(std::uint32_t);
-      if (FAILED(device_->CreateBuffer(&constants_desc, nullptr, &ocr_constants_))) {
-        error = "could not create OCR finalizer constant buffer";
+      constants_desc.ByteWidth = 8u * sizeof(std::uint32_t);
+      if (FAILED(device_->CreateBuffer(&constants_desc, nullptr, &text_mask_constants_))) {
+        error = "could not create text mask finalizer constant buffer";
         return initialize_result_e::failed;
       }
       const auto create_fused_mode = [&] (
@@ -1151,13 +1126,6 @@ namespace {
             history_owner_buffer_,
             history_owner_srv_,
             history_owner_uav_
-          ) ||
-          !create_structured_output(
-            models::depth_coordinate_v2::subtitle_ocr_record_word_count,
-            sizeof(std::uint32_t),
-            ocr_record_buffer_,
-            ocr_record_srv_,
-            ocr_record_uav_
           )) {
         error = "could not create near-identical GPU buffers";
         return initialize_result_e::failed;
@@ -1707,7 +1675,7 @@ namespace {
         decision_buffer_.Get(), 0u, nullptr, decision.data(), 0u, 0u
       );
       update_depth_constants();
-      update_ocr_constants();
+      update_text_mask_constants();
       update_detector_constants(
         1u,
         tile_group_width,
@@ -1720,14 +1688,14 @@ namespace {
         reduce_groups
       );
       ID3D11Buffer *constants[4] = {
-        depth_constants_.Get(), detector_constants_.Get(), ocr_constants_.Get(),
+        depth_constants_.Get(), detector_constants_.Get(), text_mask_constants_.Get(),
         depth_constants_.Get(),
       };
       ID3D11ShaderResourceView *inputs[4] = {
         nullptr, nullptr, nullptr, history_owner_srv_.Get(),
       };
       ID3D11UnorderedAccessView *outputs[6] = {
-        nullptr, ocr_record_uav_.Get(), nullptr, decision_uav_.Get(), nullptr,
+        nullptr, nullptr, nullptr, decision_uav_.Get(), nullptr,
         nullptr,
       };
       context_->CSSetShader(finalize_shader_.Get(), nullptr, 0u);
@@ -1748,6 +1716,23 @@ namespace {
       return read_decision(decision, error);
     }
 
+    // Puts a value no pass may leave behind into the record's eight reserved words.
+    bool poison_reserved_words(std::string &error) {
+      decision_words_t decision {};
+      if (!read_decision(decision, error)) {
+        return false;
+      }
+      std::fill_n(
+        decision.begin() + models::near_identical_gpu_reserved_byte_offset / sizeof(std::uint32_t),
+        models::near_identical_gpu_reserved_word_count,
+        0xa5a5a5a5u
+      );
+      context_->UpdateSubresource(
+        decision_buffer_.Get(), 0u, nullptr, decision.data(), 0u, 0u
+      );
+      return true;
+    }
+
     bool finalize_subtitle_receipt(
       const models::near_identical_gpu_branch_e branch,
       const bool valid_receipt,
@@ -1757,11 +1742,11 @@ namespace {
       std::string &error,
       const std::uint64_t record_token = request_token,
       const std::uint64_t constants_token = request_token,
-      const std::uint32_t request_work = models::near_identical_work_optional_ocr,
+      const std::uint32_t request_work = models::near_identical_work_optional_text_mask,
       const bool bind_optional_cookie = true,
       const std::uint32_t expected_work = std::numeric_limits<std::uint32_t>::max(),
       const std::uint32_t reduce_groups = subtitle_reduction_group_count,
-      const bool valid_ocr_shape = true,
+      const bool valid_text_mask_shape = true,
       const std::uint32_t completion_mode_override = 0u,
       const std::uint32_t receipt_magic_override = std::numeric_limits<std::uint32_t>::max()
     ) {
@@ -1811,7 +1796,7 @@ namespace {
       update_depth_constants(
         subtitle_content, subtitle_field_width, subtitle_field_height
       );
-      update_ocr_constants(valid_ocr_shape);
+      update_text_mask_constants(valid_text_mask_shape);
       const std::array<std::uint32_t, models::near_identical_history_owner_word_count>
         owner {
           models::near_identical_history_owner_contract_tag,
@@ -1851,14 +1836,15 @@ namespace {
       ID3D11Buffer *constants[4] = {
         depth_constants_.Get(),
         detector_constants_.Get(),
-        ocr_constants_.Get(),
+        text_mask_constants_.Get(),
         depth_constants_.Get(),
       };
       ID3D11ShaderResourceView *inputs[4] = {
         nullptr, nullptr, nullptr, history_owner_srv_.Get(),
       };
+      // The transaction at u3 is the finalizer's only output.
       ID3D11UnorderedAccessView *outputs[4] = {
-        nullptr, ocr_record_uav_.Get(), nullptr, decision_uav_.Get(),
+        nullptr, nullptr, nullptr, decision_uav_.Get(),
       };
       context_->CSSetShader(finalize_shader_.Get(), nullptr, 0u);
       context_->CSSetConstantBuffers(0u, 4u, constants);
@@ -1867,18 +1853,6 @@ namespace {
       context_->Dispatch(1u, 1u, 1u);
       unbind(4u, 4u, 4u);
       return read_decision(decision, error);
-    }
-
-    void seed_ocr_record(const std::uint32_t value) {
-      ocr_record_words_t words {};
-      words.fill(value);
-      context_->UpdateSubresource(
-        ocr_record_buffer_.Get(), 0u, nullptr, words.data(), 0u, 0u
-      );
-    }
-
-    bool read_ocr_record(ocr_record_words_t &words, std::string &error) {
-      return read_buffer(ocr_record_buffer_.Get(), words, error);
     }
 
   private:
@@ -2111,36 +2085,20 @@ namespace {
       );
     }
 
-    void update_ocr_constants(const bool valid_shape = true) {
-      constexpr std::uint64_t analysis_generation = 0x1020304050607080ull;
-      const std::array<std::uint32_t, 24u> constants {
-        static_cast<std::uint32_t>(current_frame_id),
-        static_cast<std::uint32_t>(current_frame_id >> 32u),
-        static_cast<std::uint32_t>(analysis_generation),
-        static_cast<std::uint32_t>(analysis_generation >> 32u),
-        1920u,
-        1080u,
+    // The finalizer's b2: the field's extent, two zero words, and the picture's cells in it.
+    void update_text_mask_constants(const bool valid_shape = true) {
+      const std::array<std::uint32_t, 8u> constants {
         valid_shape ? subtitle_field_width : subtitle_field_width + 1u,
         subtitle_field_height,
-        900u,
-        180u,
-        325u,
-        430u,
+        0u,
+        0u,
         subtitle_content.left,
         subtitle_content.top,
         subtitle_content.right,
         subtitle_content.bottom,
-        1920u,
-        1920u,
-        810u,
-        0u,
-        static_cast<std::uint32_t>(current_observation_timestamp_us),
-        static_cast<std::uint32_t>(current_observation_timestamp_us >> 32u),
-        0u,
-        0u,
       };
       context_->UpdateSubresource(
-        ocr_constants_.Get(), 0u, nullptr, constants.data(), 0u, 0u
+        text_mask_constants_.Get(), 0u, nullptr, constants.data(), 0u, 0u
       );
     }
 
@@ -2409,7 +2367,7 @@ namespace {
     ComPtr<ID3D11Buffer> depth_constants_;
     ComPtr<ID3D11Buffer> detector_constants_;
     ComPtr<ID3D11Buffer> v2_constants_;
-    ComPtr<ID3D11Buffer> ocr_constants_;
+    ComPtr<ID3D11Buffer> text_mask_constants_;
     ComPtr<ID3D11Buffer> source_region_constants_;
     ComPtr<ID3D11Buffer> fused_force_constants_;
     ComPtr<ID3D11Buffer> fused_compare_constants_;
@@ -2419,9 +2377,6 @@ namespace {
     ComPtr<ID3D11Buffer> history_owner_buffer_;
     ComPtr<ID3D11ShaderResourceView> history_owner_srv_;
     ComPtr<ID3D11UnorderedAccessView> history_owner_uav_;
-    ComPtr<ID3D11Buffer> ocr_record_buffer_;
-    ComPtr<ID3D11ShaderResourceView> ocr_record_srv_;
-    ComPtr<ID3D11UnorderedAccessView> ocr_record_uav_;
     ComPtr<ID3D11Buffer> decision_buffer_;
     ComPtr<ID3D11ShaderResourceView> decision_srv_;
     ComPtr<ID3D11UnorderedAccessView> decision_uav_;
@@ -2537,6 +2492,16 @@ namespace {
   ) {
     return fixture.initialize(error);
   }
+
+  // Bytes 176..207 of the record are reserved and zero.
+  void expect_reserved_words_zero(const decision_words_t &decision) {
+    const auto begin = models::near_identical_gpu_reserved_byte_offset / sizeof(std::uint32_t);
+    for (std::size_t index = begin;
+         index < begin + models::near_identical_gpu_reserved_word_count;
+         ++index) {
+      EXPECT_EQ(decision[index], 0u) << "reserved word " << index;
+    }
+  }
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest, PublishesAuthenticatedQuietProposalOnly) {
@@ -2628,7 +2593,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReductionGroupCountMustMatchTensorShap
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);
 }
 
-TEST(HostSbsNearIdenticalDetectorGpuTest, OptionalPreprocessRequiresAuthenticatedProposalAndWork) {
+TEST(HostSbsNearIdenticalDetectorGpuTest, ProposalWritesNoArgumentRecordAndNeedsAnAuthenticatedRequest) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
   const auto initialized = initialize_fixture(fixture, error);
@@ -2638,18 +2603,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OptionalPreprocessRequiresAuthenticate
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
   decision_words_t decision {};
   ASSERT_TRUE(fixture.initialize_and_read_transaction(true, decision, error)) << error;
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)],
-    0u
-  );
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_y)],
-    0u
-  );
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_z)],
-    0u
-  );
+  expect_reserved_words_zero(decision);
 
   const auto previous = uniform_model_input();
   ASSERT_TRUE(fixture.run_detector(
@@ -2665,18 +2619,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OptionalPreprocessRequiresAuthenticate
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::reuse)
   );
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)],
-    0u
-  ) << "ordinary DAV2 reuse must hold the coherent OCR/SLR/condition tuple";
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_y)],
-    1u
-  );
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_z)],
-    1u
-  );
+  expect_reserved_words_zero(decision);
 
   for (const auto retired_work : {8u, 16u}) {
     ASSERT_TRUE(fixture.run_detector(
@@ -2684,7 +2627,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OptionalPreprocessRequiresAuthenticate
       reduction_group_count, retired_work
     )) << error;
     EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::decision_magic)], 0u);
-    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)], 0u);
+    expect_reserved_words_zero(decision);
   }
 
   ASSERT_TRUE(fixture.run_detector(
@@ -2700,10 +2643,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OptionalPreprocessRequiresAuthenticate
     decision[word(models::near_identical_gpu_decision_word_e::decision_magic)],
     0u
   ) << "retired flag 4 is not authenticated";
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)],
-    0u
-  );
+  expect_reserved_words_zero(decision);
 
   auto changed = previous;
   add_first_content_pixel_deltas(changed, 786u, 0.02f);
@@ -2720,18 +2660,13 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OptionalPreprocessRequiresAuthenticate
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)
   );
+  // An inferring proposal prepares no band cut. The host dispatches that itself, and only for a
+  // forced root.
   EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)],
-    60u
+    decision[word(models::near_identical_gpu_decision_word_e::decision_magic)],
+    models::near_identical_proposal_magic
   );
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_y)],
-    10u
-  );
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_z)],
-    1u
-  );
+  expect_reserved_words_zero(decision);
 
   ASSERT_TRUE(fixture.run_detector(
     changed,
@@ -2742,14 +2677,11 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OptionalPreprocessRequiresAuthenticate
     reduction_group_count + 1u,
     true
   )) << error;
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)],
-    0u
-  ) << "A malformed detector request must not prepare stale OCR input";
+  expect_reserved_words_zero(decision);
   EXPECT_EQ(
     decision[word(models::near_identical_gpu_decision_word_e::decision_magic)],
     0u
-  ) << "Detector authority and optional-preprocess authority must publish atomically";
+  ) << "A malformed detector request publishes no proposal";
 
   const cuda_conditional_graph::decision_record_t proposal {
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
@@ -2778,9 +2710,9 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OptionalPreprocessRequiresAuthenticate
     receipt.decision,
     static_cast<std::uint32_t>(cuda_conditional_graph::branch_e::infer)
   );
-  EXPECT_FALSE(cuda_conditional_graph::authenticated_optional_ocr_receipt(
+  EXPECT_FALSE(cuda_conditional_graph::authenticated_optional_text_mask_receipt(
     receipt, request
-  )) << "The CUDA setter must fail depth open without running OCR";
+  )) << "The CUDA setter must fail depth open without running text mask";
   EXPECT_EQ(receipt.reserved, 0u);
 }
 
@@ -2804,7 +2736,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
     decision,
     error,
     reduction_group_count,
-    models::near_identical_work_optional_ocr,
+    models::near_identical_work_optional_text_mask,
     current_frame_id - 4u,
     owner_observation_timestamp_us,
     owner_observation_timestamp_us + 99'999u
@@ -2817,10 +2749,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
     decision[word(models::near_identical_gpu_decision_word_e::decision_magic)],
     models::near_identical_proposal_magic
   );
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)],
-    0u
-  );
+  expect_reserved_words_zero(decision);
 
   // Crossing the former frame-count limit retains the same owner.
   ASSERT_TRUE(fixture.run_detector(
@@ -2948,7 +2877,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchanged
              candidate.tiles, decision, error, reduction_group_count,
              tile_group_width, tile_group_height, tile_group_count,
              baseline_frame_id + step, owner_observation_timestamp_us + step * 60'000u,
-             models::near_identical_work_optional_ocr
+             models::near_identical_work_optional_text_mask
            );
   };
   // Both stages consume real shader output. The first candidate crosses 33 ms; many later
@@ -2958,7 +2887,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchanged
     ASSERT_TRUE(observe(0.505f, step, owner.previous_model_input)) << error;
     ASSERT_EQ(decision[word(models::near_identical_gpu_decision_word_e::decision)],
               static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::reuse));
-    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)], 0u);
   }
   std::array<std::uint32_t, models::near_identical_history_owner_word_count> held_owner {};
   ASSERT_TRUE(fixture.read_history_owner(held_owner, error)) << error;
@@ -2974,7 +2902,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchanged
     ASSERT_TRUE(observe(level, 64u + step, owner.previous_model_input)) << error;
     if (decision[word(models::near_identical_gpu_decision_word_e::decision)] ==
         static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)) {
-      EXPECT_GT(decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)], 0u);
       ASSERT_TRUE(observe(level, 64u + step, previous_candidate)) << error;
       EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::decision)],
                 static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::reuse))
@@ -2982,7 +2909,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchanged
       inferred = true;
       break;
     }
-    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)], 0u);
     previous_candidate = candidate.tensor;
   }
   EXPECT_TRUE(inferred);
@@ -3018,7 +2944,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, FusedMapAdvancesCompleteTupleAndOwnerF
       tile_group_height,
       false,
       0u,
-      models::near_identical_work_optional_ocr
+      models::near_identical_work_optional_text_mask
     )) << error;
     EXPECT_EQ(result.previous_model_input, inputs.model_input);
     ASSERT_EQ(result.owner.size(), models::near_identical_history_owner_word_count);
@@ -3271,20 +3197,16 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
   decision_words_t decision {};
   ASSERT_TRUE(fixture.initialize_and_read_transaction(
-    models::near_identical_work_optional_ocr, decision, error
+    models::near_identical_work_optional_text_mask, decision, error
   )) << error;
 
+  // The three proof records, and the reserved words every finalizer run publishes as zero.
   const auto expect_gates = [&decision](
-    const std::uint32_t optional_cells_x,
     const std::uint32_t optional_one_x,
     const std::uint32_t record_x,
-    const std::uint32_t observation_x,
-    const std::uint32_t condition_grid_x
+    const std::uint32_t observation_x
   ) {
-    EXPECT_EQ(
-      decision[word(models::near_identical_gpu_decision_word_e::optional_cells_x)],
-      optional_cells_x
-    );
+    expect_reserved_words_zero(decision);
     EXPECT_EQ(
       decision[word(models::near_identical_gpu_decision_word_e::optional_one_x)],
       optional_one_x
@@ -3299,12 +3221,10 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
       decision[word(models::near_identical_gpu_decision_word_e::observation_one_x)],
       observation_x
     );
-    EXPECT_EQ(
-      decision[word(models::near_identical_gpu_decision_word_e::optional_preprocess_x)],
-      condition_grid_x
-    );
   };
 
+  // An inferred root: the finalizer overwrites whatever the reserved words held.
+  ASSERT_TRUE(fixture.poison_reserved_words(error)) << error;
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     true,
@@ -3313,13 +3233,10 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     decision,
     error
   )) << error;
-  expect_gates(4u, 1u, 0u, 1u, subtitle_tile_group_width);
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::optional_cells_y)],
-    40u
-  );
+  expect_gates(1u, 0u, 1u);
 
   // This is a correctly cookied forged OOCR marker, not merely a missing optional receipt.
+  ASSERT_TRUE(fixture.poison_reserved_words(error)) << error;
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
     true,
@@ -3328,7 +3245,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     decision,
     error
   )) << error;
-  expect_gates(0u, 0u, 0u, 0u, 0u);
+  expect_gates(0u, 0u, 0u);
 
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
@@ -3338,7 +3255,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     decision,
     error
   )) << error;
-  expect_gates(0u, 0u, 0u, 0u, 0u);
+  expect_gates(0u, 0u, 0u);
 
   for (const auto retired_work : {8u, 16u}) {
     for (const auto branch : {models::near_identical_gpu_branch_e::reuse, models::near_identical_gpu_branch_e::infer}) {
@@ -3346,7 +3263,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
         branch, true, false, false, decision, error,
         request_token, request_token, retired_work
       )) << error;
-      expect_gates(0u, 0u, 0u, 0u, 0u);
+      expect_gates(0u, 0u, 0u);
     }
   }
 
@@ -3358,8 +3275,10 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     decision,
     error
   )) << error;
-  expect_gates(0u, 0u, 0u, 0u, 0u);
+  expect_gates(0u, 0u, 0u);
 
+  // A forced root has them zeroed as well.
+  ASSERT_TRUE(fixture.poison_reserved_words(error)) << error;
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     false,
@@ -3368,7 +3287,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     decision,
     error
   )) << error;
-  expect_gates(0u, 0u, 1u, 1u, subtitle_tile_group_width);
+  expect_gates(0u, 1u, 1u);
 
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
@@ -3381,7 +3300,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     request_token,
     models::near_identical_work_subtitle_observation
   )) << error;
-  expect_gates(0u, 0u, 1u, 1u, subtitle_tile_group_width);
+  expect_gates(0u, 1u, 1u);
 
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
@@ -3395,7 +3314,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     true,
     false
   )) << error;
-  expect_gates(0u, 0u, 0u, 0u, 0u);
+  expect_gates(0u, 0u, 0u);
 
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
@@ -3407,7 +3326,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     0u,
     0u
   )) << error;
-  expect_gates(0u, 0u, 0u, 0u, 0u);
+  expect_gates(0u, 0u, 0u);
 
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
@@ -3420,7 +3339,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     request_token,
     0u
   )) << error;
-  expect_gates(0u, 0u, 0u, 0u, 0u);
+  expect_gates(0u, 0u, 0u);
 
   // The retired flag-4 mode is correctly cookied but outside the exact work allowlist.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
@@ -3434,7 +3353,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     request_token,
     1u << 2u
   )) << error;
-  expect_gates(0u, 0u, 0u, 0u, 0u);
+  expect_gates(0u, 0u, 0u);
 
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
@@ -3447,7 +3366,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     request_token,
     models::near_identical_work_subtitle_observation
   )) << error;
-  expect_gates(0u, 0u, 0u, 0u, 0u);
+  expect_gates(0u, 0u, 0u);
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest,
@@ -3460,40 +3379,25 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
   }
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
 
-  constexpr std::uint32_t poison = 0xa5a5a5a5u;
-  const auto expect_poisoned_record = [&]() {
-    ocr_record_words_t record {};
-    ASSERT_TRUE(fixture.read_ocr_record(record, error)) << error;
-    for (std::size_t index = 0u; index < record.size(); ++index) {
-      EXPECT_EQ(record[index], poison) << "OCR word " << index;
-    }
-  };
-  const auto expect_exact_abstention = [&]() {
-    ocr_record_words_t record {};
-    ASSERT_TRUE(fixture.read_ocr_record(record, error)) << error;
-    EXPECT_EQ(record[0], models::depth_coordinate_v2::subtitle_ocr_record_schema);
-    EXPECT_EQ(record[1], models::depth_coordinate_v2::subtitle_ocr_record_tag);
-    EXPECT_EQ(record[5], static_cast<std::uint32_t>(current_frame_id));
-    EXPECT_EQ(record[6], static_cast<std::uint32_t>(current_frame_id >> 32u));
-    EXPECT_EQ(record[7], 0x50607080u);
-    EXPECT_EQ(record[8], 0x10203040u);
-    EXPECT_EQ(record[9], 1920u);
-    EXPECT_EQ(record[10], 1080u);
-    EXPECT_EQ(record[11], subtitle_field_width);
-    EXPECT_EQ(record[12], subtitle_field_height);
-    EXPECT_EQ(record[13], 325u);
-    EXPECT_EQ(record[14], 430u);
-    for (std::size_t index = 2u; index < record.size(); ++index) {
-      if (index >= 5u && index <= 14u) continue;
-      EXPECT_EQ(record[index], 0u) << "OCR word " << index;
-    }
+  decision_words_t decision {};
+  // The finalizer says three things about the text observation, each as one argument record:
+  // the observation runs, the mask network's steps run, or the observation abstains from them.
+  const auto expect_observation = [&](
+                                    const std::uint32_t observation,
+                                    const std::uint32_t optional,
+                                    const std::uint32_t abstention
+                                  ) {
+    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::observation_one_x)], observation);
+    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::optional_one_x)], optional);
+    EXPECT_EQ(
+      decision[word(models::near_identical_gpu_decision_word_e::infer_without_optional_one_x)],
+      abstention
+    );
   };
 
-  decision_words_t decision {};
   ASSERT_TRUE(fixture.initialize_and_read_transaction(
     models::near_identical_work_subtitle_observation, decision, error
   )) << error;
-  fixture.seed_ocr_record(poison);
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     true,
@@ -3505,14 +3409,13 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
     request_token,
     models::near_identical_work_subtitle_observation
   )) << error;
-  expect_exact_abstention();
+  expect_observation(1u, 0u, 1u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 1u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 0u);
   const auto host_depth_args = decision;
 
-  // A CPU-known force with malformed receipt proof publishes its exact abstention but must not
+  // A CPU-known force with malformed receipt proof still publishes its abstention but must not
   // overwrite any depth dispatch record: force depth stages remain host-authored direct work.
-  fixture.seed_ocr_record(poison);
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     false,
@@ -3524,7 +3427,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
     request_token,
     models::near_identical_work_subtitle_observation
   )) << error;
-  expect_exact_abstention();
+  expect_observation(1u, 0u, 1u);
   for (std::size_t index =
          word(models::near_identical_gpu_decision_word_e::infer_reduce_x);
        index <= word(models::near_identical_gpu_decision_word_e::reuse_grid16_padding);
@@ -3532,8 +3435,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
     EXPECT_EQ(decision[index], host_depth_args[index]) << "depth arg word " << index;
   }
 
-  // An authenticated optional receipt enables OCR postprocess without pre-publishing abstention.
-  fixture.seed_ocr_record(poison);
+  // An authenticated optional receipt runs the mask network's steps and no abstention.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     true,
@@ -3542,15 +3444,9 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
     decision,
     error
   )) << error;
-  expect_poisoned_record();
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::optional_one_x)], 1u);
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::infer_without_optional_one_x)],
-    0u
-  );
+  expect_observation(1u, 1u, 0u);
 
-  // A stale token rejects both domains and cannot modify the retained OCR record.
-  fixture.seed_ocr_record(poison);
+  // A stale token rejects both domains: no observation, no abstention, and the depth is held.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     true,
@@ -3562,17 +3458,15 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
     request_token + 1u,
     models::near_identical_work_subtitle_observation
   )) << error;
-  expect_poisoned_record();
+  expect_observation(0u, 0u, 0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
   EXPECT_EQ(
     decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)],
     subtitle_tile_group_width
   );
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::observation_one_x)], 0u);
 
   // Malformed depth authority cannot advance either half of the joint cached result.
   // The retained-field copy and frozen subtitle tuple remain coherent.
-  fixture.seed_ocr_record(poison);
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     true,
@@ -3587,13 +3481,12 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
     models::near_identical_work_subtitle_observation,
     reduction_group_count + 1u
   )) << error;
-  expect_poisoned_record();
+  expect_observation(0u, 0u, 0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
   EXPECT_EQ(
     decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)],
     subtitle_tile_group_width
   );
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::observation_one_x)], 0u);
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest, OnlyIssuedPostprocessRequestsAuthorizeAJointRefresh) {
@@ -3608,13 +3501,11 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OnlyIssuedPostprocessRequestsAuthorize
   }
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
 
-  constexpr std::uint32_t poison = 0xa5a5a5a5u;
   for (const std::uint32_t mode : {3u, 4u}) {
     SCOPED_TRACE(mode);
     decision_words_t decision {};
     ASSERT_TRUE(fixture.initialize_and_read_transaction(
       models::near_identical_work_subtitle_observation, decision, error)) << error;
-    fixture.seed_ocr_record(poison);
     ASSERT_TRUE(fixture.finalize_subtitle_receipt(
       models::near_identical_gpu_branch_e::infer,
       true,
@@ -3638,21 +3529,16 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OnlyIssuedPostprocessRequestsAuthorize
            models::near_identical_gpu_decision_word_e::infer_grid16_x,
            models::near_identical_gpu_decision_word_e::infer_grid16_y,
            models::near_identical_gpu_decision_word_e::observation_one_x,
-           models::near_identical_gpu_decision_word_e::optional_preprocess_x,
            models::near_identical_gpu_decision_word_e::optional_one_x,
            models::near_identical_gpu_decision_word_e::infer_without_optional_one_x,
          }) {
       EXPECT_EQ(decision[word(field)], 0u) << static_cast<std::uint32_t>(field);
     }
-    ocr_record_words_t record {};
-    ASSERT_TRUE(fixture.read_ocr_record(record, error)) << error;
-    for (std::size_t index = 0u; index < record.size(); ++index) {
-      EXPECT_EQ(record[index], poison) << "A rejected request changed OCR word " << index;
-    }
+    expect_reserved_words_zero(decision);
   }
 }
 
-TEST(HostSbsNearIdenticalDetectorGpuTest, JointRefreshRejectsBadOcrShapeButSuppressionDoesNotRequireOcr) {
+TEST(HostSbsNearIdenticalDetectorGpuTest, JointRefreshRejectsBadTextMaskShapeButSuppressionDoesNotRequireTextMask) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
   const auto initialized = initialize_fixture(fixture, error);
@@ -3662,10 +3548,11 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, JointRefreshRejectsBadOcrShapeButSuppr
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
   decision_words_t decision {};
   ASSERT_TRUE(fixture.initialize_and_read_transaction(0u, decision, error)) << error;
-  constexpr std::uint32_t poison = 0xFFFFFFFFu;
-  for (const auto work : {models::near_identical_work_optional_ocr,
+  // The finalizer's field shape disagrees with the depth grid's. Requested text work then
+  // refreshes nothing, and a request without text work does not look at that shape.
+  for (const auto work : {models::near_identical_work_optional_text_mask,
                          models::near_identical_work_subtitle_observation, 0u}) {
-    fixture.seed_ocr_record(poison);
+    SCOPED_TRACE(work);
     ASSERT_TRUE(fixture.finalize_subtitle_receipt(
       models::near_identical_gpu_branch_e::infer, true, false, false,
       decision, error, request_token, request_token, work, true, work,
@@ -3673,11 +3560,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, JointRefreshRejectsBadOcrShapeButSuppr
     )) << error;
     EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], work == 0u ? 1u : 0u);
     EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::observation_one_x)], 0u);
-    ocr_record_words_t record {};
-    ASSERT_TRUE(fixture.read_ocr_record(record, error)) << error;
-    for (const auto value : record) {
-      EXPECT_EQ(value, poison);
-    }
+    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::optional_one_x)], 0u);
+    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_without_optional_one_x)], 0u);
   }
 }
 

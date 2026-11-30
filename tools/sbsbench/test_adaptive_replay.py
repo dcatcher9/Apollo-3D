@@ -219,14 +219,12 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     (replay.TRACE_RECORD_FIELD_WIDTH, field_shape[0]),
                     (replay.TRACE_RECORD_FIELD_HEIGHT, field_shape[1])):
                 self.mutate_trace_word(treatment, frame_id, word, value)
-            policy = replay.depth_coordinate_v2_contract.SUBTITLE_OCR
-            roi = replay.depth_coordinate_v2_contract.subtitle_ocr_dynamic_roi(
-                *source_shape, *field_shape)
-            self.assertIsNotNone(roi)
+            policy = replay.depth_coordinate_v2_contract.TEXT_MASK
+            self.assertTrue(replay.depth_coordinate_v2_contract.text_mask_field_is_calibrated(*field_shape))
+            # The two words after the field extent are reserved and stay zero.
             for offset, values in (
                     (policy.plane_source_extent_offset, source_shape),
                     (policy.plane_field_extent_offset, field_shape),
-                    (policy.plane_roi_offset, roi),
                     (policy.plane_content_offset, (0, 0, *field_shape))):
                 for index, value in enumerate(values):
                     self.mutate_trace_word(treatment, frame_id,
@@ -306,7 +304,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             },
         }), encoding="utf-8")
 
-        force_count = sum(mode in ("force", "force_no_ocr", "suppress") for mode in modes)
+        force_count = sum(mode in ("force", "force_no_text_mask", "suppress") for mode in modes)
         gpu_count = len(modes) - force_count
         (treatment / "contract.json").write_text(json.dumps({
             **shared, "schema": replay.CONDITIONAL_HARNESS_SCHEMA,
@@ -332,18 +330,16 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             frame_count + 1, 0, frame_count, frame_count,
         ]
         plane = [0] * replay.TRACE_PLANE_WORDS
-        policy = replay.depth_coordinate_v2_contract.SUBTITLE_OCR
+        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
         plane[:2] = [policy.plane_schema, policy.plane_tag]
         plane[policy.plane_analysis_generation_offset:policy.plane_analysis_generation_offset + 2] = [
             analysis_generation & 0xFFFFFFFF, analysis_generation >> 32]
         plane[policy.plane_source_extent_offset:policy.plane_source_extent_offset + 2] = [1920, 1080]
         plane[policy.plane_field_extent_offset:policy.plane_field_extent_offset + 2] = [770, 434]
-        plane[policy.plane_roi_offset:policy.plane_roi_offset + 2] = list(
-            replay.depth_coordinate_v2_contract.subtitle_ocr_dynamic_roi(1920, 1080, 770, 434))
         plane[policy.plane_content_offset:policy.plane_content_offset + 4] = [0, 0, 770, 434]
         condition = [0] * replay.TRACE_CONDITION_WORDS
         subtitle_counts = {
-            "suppressed": 0, "optional_ocr": 0,
+            "suppressed": 0, "optional_text_mask": 0,
             "abstention": 0, "held_with_depth": 0,
         }
         infer_count = 0
@@ -367,29 +363,29 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 infer_count += 1
                 subtitle_counts["suppressed"] += 1
             else:
-                is_force = mode in ("force", "force_no_ocr")
+                is_force = mode in ("force", "force_no_text_mask")
                 is_reuse = mode.startswith("reuse")
                 if mode not in (
-                        "force", "force_no_ocr", "opaque", "reset",
-                        "reuse", "opaque_no_ocr", "reuse_no_ocr"):
+                        "force", "force_no_text_mask", "opaque", "reset",
+                        "reuse", "opaque_no_text_mask", "reuse_no_text_mask"):
                     raise AssertionError(mode)
                 submission = (replay.TRACE_SUBMISSION_FORCE if is_force else
                               replay.TRACE_SUBMISSION_GPU_UNDECIDED)
                 depth = replay.TRACE_DEPTH_REUSE if is_reuse else replay.TRACE_DEPTH_INFER
-                optional_ready = not mode.endswith("_no_ocr")
-                expected_work = (replay.WORK_OPTIONAL_OCR if optional_ready else
+                optional_ready = not mode.endswith("_no_text_mask")
+                expected_work = (replay.WORK_OPTIONAL_TEXT_MASK if optional_ready else
                                  replay.WORK_SUBTITLE_OBSERVATION)
                 optional_executed = optional_ready and depth == replay.TRACE_DEPTH_INFER
                 if depth == replay.TRACE_DEPTH_REUSE:
                     subtitle = replay.TRACE_SUBTITLE_HELD_WITH_DEPTH
                     subtitle_counts["held_with_depth"] += 1
                 elif optional_executed:
-                    subtitle = replay.TRACE_SUBTITLE_OPTIONAL_OCR
-                    subtitle_counts["optional_ocr"] += 1
+                    subtitle = replay.TRACE_SUBTITLE_OPTIONAL_TEXT_MASK
+                    subtitle_counts["optional_text_mask"] += 1
                 else:
                     subtitle = replay.TRACE_SUBTITLE_ABSTENTION
                     subtitle_counts["abstention"] += 1
-                flags = (replay.TRACE_FLAG_OCR_RECORD_SUBMITTED |
+                flags = (replay.TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
                          replay.TRACE_FLAG_CONDITION_EXECUTED if is_force else
                          replay.TRACE_FLAG_SUBTITLE_BRANCH_GATED)
                 host_outcome = replay.TRACE_HOST_SUBTITLE_ORDINARY
@@ -441,7 +437,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             words[base + replay.TRACE_RECORD_TRANSACTION_WORDS] = replay.TRACE_TRANSACTION_WORDS
             token = frame_id
             branch = 0 if depth == replay.TRACE_DEPTH_REUSE else 1
-            optional_marker = (replay.OPTIONAL_OCR_RECEIPT_MAGIC
+            optional_marker = (replay.OPTIONAL_TEXT_MASK_RECEIPT_MAGIC
                                if optional_executed else 0)
             transaction = [0] * replay.TRACE_TRANSACTION_WORDS
             transaction[:8] = [
@@ -662,7 +658,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                              {"2": 1, "3": 2, "5": 1})
             self.assertEqual(checks["held_previous_final_parallax_bit_exact_frames"], 3)
             self.assertEqual([row["expected_work"] for row in records],
-                             [replay.WORK_OPTIONAL_OCR] * 5)
+                             [replay.WORK_OPTIONAL_TEXT_MASK] * 5)
 
     def test_joint_reuse_has_no_source_age_or_hold_count_expiration(self):
         count = 66
@@ -742,10 +738,10 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(replay.EvidenceError, "time ordering"):
                     replay._authenticated_reuse_owner_ages(records)
 
-    def test_force_without_ocr_infers_and_publishes_current_abstention(self):
+    def test_force_without_text_mask_infers_and_publishes_current_abstention(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(
-                Path(directory), modes=("force", "force_no_ocr"), timestamps=[1, 40_001])
+                Path(directory), modes=("force", "force_no_text_mask"), timestamps=[1, 40_001])
             metadata, records, checks = self.validate_pair(control, treatment, 2)
             self.assertEqual(records[1]["expected_work"], replay.WORK_SUBTITLE_OBSERVATION)
             self.assertEqual(records[1]["depth"], replay.TRACE_DEPTH_INFER)
@@ -850,7 +846,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             for record in records:
                 self.assertEqual(len(record["subtitle_plane"]), 40)
                 self.assertEqual(record["subtitle_plane"][24:40], tuple(tail))
-                policy = replay.depth_coordinate_v2_contract.SUBTITLE_OCR
+                policy = replay.depth_coordinate_v2_contract.TEXT_MASK
                 self.assertEqual(record["condition"], (policy.condition_param_schema,
                     policy.condition_param_tag, 1, 0, 2, applied))
             self.assertEqual([row["observation_timestamp_us"] for row in records], [1, 16668])
@@ -878,14 +874,16 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     replay._validate_contract_and_trace(control, treatment, 2)
 
     def test_rejects_current_plane_mixed_source_domain_and_controller_payloads(self):
-        policy = replay.depth_coordinate_v2_contract.SUBTITLE_OCR
+        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
         mutations = (
             (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_frame_offset, 1),
             (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_observation_timestamp_offset, 1),
             (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_analysis_generation_offset, 10),
             (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_source_extent_offset, 1919),
             (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_field_extent_offset, 769),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_roi_offset, 1),
+            # The two reserved words after the field extent.
+            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_field_extent_offset + 2, 1),
+            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_field_extent_offset + 3, 430),
             (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_reserved_offset, 1),
             (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_current_slot_mask_word, 5),
             (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_adaptive_offset + 2, 21),
@@ -902,7 +900,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     replay._validate_contract_and_trace(control, treatment, 2)
 
     def test_invalid_probe_requires_inactive_positive_zero_condition(self):
-        policy = replay.depth_coordinate_v2_contract.SUBTITLE_OCR
+        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(Path(directory), modes=('force', 'opaque'))
             self.mutate_trace_word(treatment, 2,
@@ -916,19 +914,19 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             with self.assertRaisesRegex(replay.EvidenceError, 'inactive payload'):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
-    def test_abstaining_ocr_cannot_forge_an_otherwise_valid_current_union(self):
-        policy = replay.depth_coordinate_v2_contract.SUBTITLE_OCR
+    def test_abstaining_text_mask_cannot_forge_an_otherwise_valid_current_union(self):
+        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
         with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(Path(directory), modes=('force_no_ocr', 'opaque_no_ocr'))
+            control, treatment = self.make_pair(Path(directory), modes=('force_no_text_mask', 'opaque_no_text_mask'))
             for offset in (policy.plane_flags_word, policy.plane_current_slot_mask_word):
                 self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_PLANE_BEGIN + offset, 1)
             for offset, value in ((2, 1), (4, 2), (5, struct.unpack('<I', struct.pack('<f', .01))[0])):
                 self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_CONDITION_BEGIN + offset, value)
-            with self.assertRaisesRegex(replay.EvidenceError, 'abstaining OCR'):
+            with self.assertRaisesRegex(replay.EvidenceError, 'abstaining text mask'):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
     def test_controller_clock_can_hold_independently_from_current_source_time(self):
-        policy = replay.depth_coordinate_v2_contract.SUBTITLE_OCR
+        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(Path(directory), modes=('force', 'opaque'))
             self.mutate_trace_word(treatment, 2,
@@ -1106,11 +1104,9 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     treatment, frame_id, replay.TRACE_RECORD_FIELD_WIDTH, 770)
                 self.mutate_trace_word(
                     treatment, frame_id, replay.TRACE_RECORD_FIELD_HEIGHT, 434)
-                policy = replay.depth_coordinate_v2_contract.SUBTITLE_OCR
-                roi = replay.depth_coordinate_v2_contract.subtitle_ocr_dynamic_roi(1920, 1080, 770, 434)
+                policy = replay.depth_coordinate_v2_contract.TEXT_MASK
                 for offset, values in (
                         (policy.plane_field_extent_offset, (770, 434)),
-                        (policy.plane_roi_offset, roi),
                         (policy.plane_content_offset, (0, 0, 770, 434))):
                     for index, value in enumerate(values):
                         self.mutate_trace_word(treatment, frame_id,
@@ -1201,18 +1197,18 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             models.mkdir(parents=True)
             onnx = b"contract-onnx"
             onnx_sha = hashlib.sha256(onnx).hexdigest()
-            (models / "ocr.onnx").write_bytes(onnx)
-            (assets / "ocr.engine").write_bytes(b"engine")
-            (assets / "ocr.active-engine.json").write_text(json.dumps({
+            (models / "text_mask.onnx").write_bytes(onnx)
+            (assets / "text_mask.engine").write_bytes(b"engine")
+            (assets / "text_mask.active-engine.json").write_text(json.dumps({
                 "schema": 1,
-                "model": "ocr",
-                "engine": "ocr.engine",
+                "model": "text_mask",
+                "engine": "text_mask.engine",
                 "onnx_sha256": onnx_sha,
             }), encoding="utf-8")
             provenance = replay.model_artifact_provenance(
-                build, "ocr", "models/ocr.onnx", onnx_sha)
+                build, "text_mask", "models/text_mask.onnx", onnx_sha)
             self.assertEqual(provenance["onnx_sha256"], onnx_sha)
-            self.assertEqual(provenance["engine_name"], "ocr.engine")
+            self.assertEqual(provenance["engine_name"], "text_mask.engine")
 
 
 if __name__ == "__main__":

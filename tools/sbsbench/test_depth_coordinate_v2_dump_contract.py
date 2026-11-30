@@ -71,38 +71,78 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "legacy analytic map"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
-    def test_live_dump_resolver_lists_the_canonical_producer_stages(self):
+    @staticmethod
+    def _native_contract_body(function):
         source = (REPO / "src/platform/windows/sbs_debug_dump_package.cpp").read_text()
-        resolver = source.split("nlohmann::json subtitle_plane_resolver_contract_json(", 1)[1]
-        resolver = resolver.split("bool subtitle_target_is_representable(", 1)[0]
-        native_specs = tuple(re.findall(
-            r'\{"source_file", "([^"]+)"\},\s*'
-            r'\{"entrypoint", "([^"]+)"\},\s*'
-            r'\{"target", "([^"]+)"\}', resolver))
-        self.assertEqual(native_specs, dump_contract._SUBTITLE_PLANE_SHADER_SPECS)
+        return source.split("nlohmann::json " + function + "(", 1)[1].split("\n    }\n", 1)[0]
 
-    def test_live_dump_resolver_step_metadata_matches_canonical_reader(self):
+    def test_live_dump_lists_the_producer_subtitle_passes_in_closure_order(self):
+        import host_sbs_shader_manifest as shader_manifest
+
+        for function, expected in (
+                ("subtitle_mask_contract_json", dump_contract._SUBTITLE_MASK_SHADER_SPECS),
+                ("subtitle_plane_contract_json", dump_contract._SUBTITLE_PLANE_SHADER_SPECS)):
+            names = re.findall(r"shader_spec_json\(shaders::(\w+)\)",
+                               self._native_contract_body(function))
+            specs = [getattr(shader_manifest, name.upper()) for name in names]
+            native = tuple((spec.source_file, spec.source_entrypoint, spec.source_target)
+                           for spec in specs)
+            with self.subTest(function=function):
+                self.assertEqual(native, expected)
+        # The mask's two passes and the plane's three are the producer's own subtitle passes.
+        subtitle_passes = (dump_contract._SUBTITLE_MASK_SHADER_SPECS +
+                           dump_contract._SUBTITLE_PLANE_SHADER_SPECS)
+        self.assertEqual(
+            sorted(subtitle_passes, key=coordinate.SHADER_SOURCE_SPECS.index),
+            [spec for spec in coordinate.SHADER_SOURCE_SPECS if spec[0].startswith("host_sbs_")])
+        self.assertEqual(len(subtitle_passes), 5)
+
+    def test_live_dump_plane_rule_and_schema_match_the_canonical_reader(self):
+        body = self._native_contract_body("subtitle_plane_contract_json")
+        rule = dump_contract._subtitle_plane_contract()["rule"]
+        for field in ("clearance_per_eye_source_pixels", "behind_text_divisor",
+                      "behind_picture_divisor"):
+            with self.subTest(field=field):
+                literals = re.findall(r'\{"' + field + r'",\s*(\d+)u\}', body)
+                self.assertEqual(len(literals), 1, "native rule number missing or repeated")
+                self.assertEqual(int(literals[0]), rule[field])
+        for field in ("units", "clock", "first_visible"):
+            with self.subTest(field=field):
+                literals = re.findall(r'\{"' + field + r'",\s*("[^"]*")\}', body)
+                self.assertEqual(len(literals), 1, "native rule text missing or repeated")
+                self.assertEqual(json.loads(literals[0]), rule[field])
         source = (REPO / "src/platform/windows/sbs_debug_dump_package.cpp").read_text()
-        resolver = source.split("nlohmann::json subtitle_plane_resolver_contract_json(", 1)[1]
-        resolver = resolver.split("bool subtitle_target_is_representable(", 1)[0]
-        expected = dump_contract._subtitle_plane_resolver_contract()
-        policies = (
-            ("host_model_policy", expected["adaptive_ui"]["host_model_policy"], (
-                "candidate_step_per_eye_source_pixels", "candidate_step_scope")),
-            ("target_policy", expected["target_policy"], (
-                "candidate_step_per_eye_source_pixels",
-                "coarse_diagnostic_step_per_eye_source_pixels")),
-        )
-        for name, canonical, fields in policies:
-            block = resolver.split('{"' + name + '", {', 1)[1].split("}}", 1)[0]
-            for field in fields:
-                with self.subTest(policy=name, field=field):
-                    literals = re.findall(
-                        r'\{"' + re.escape(field) + r'",\s*("[^"]*"|\d+u)\}', block)
-                    self.assertEqual(len(literals), 1, "native descriptor field missing or repeated")
-                    literal = literals[0]
-                    value = json.loads(literal) if literal.startswith('"') else int(literal[:-1])
-                    self.assertEqual(value, canonical[field])
+        schema = re.search(r'nlohmann::json manifest \{\s*\{"schema", (\d+)\}', source)
+        self.assertIsNotNone(schema)
+        self.assertEqual(int(schema.group(1)), dump_contract.DUMP_MANIFEST_SCHEMA)
+        self.assertIn('{"mode", "' + dump_contract._SUBTITLE_MODE_TEXT_MASK + '"}', source)
+        self.assertIn(json.dumps(dump_contract._SUBTITLE_PROTECTION), source)
+
+    def test_live_dump_writes_the_names_and_texts_the_canonical_reader_requires(self):
+        source = (REPO / "src/platform/windows/sbs_debug_dump_package.cpp").read_text()
+        sections = dump_contract._gpu_trace_contract_expected_sections()["record_sections"]
+        plane = dump_contract._subtitle_plane_contract()
+        mask = dump_contract._subtitle_mask_contract()
+        required = [
+            *dump_contract._SUBTITLE_ARTIFACT_FILES.values(),
+            *dump_contract._SUBTITLE_ARTIFACT_STAGES.values(),
+            *dump_contract._SUBTITLE_SIDECAR_STAGES,
+            *dump_contract._SUBTITLE_SIDECAR_STAGES.values(),
+            *dump_contract._SUBTITLE_ARTIFACT_FILES,
+            "subtitle protection descriptor",
+            "parallax-v2 final displacement field of the scene",
+            "the scene's field the ordinary mapping reads; text is not in it",
+            "the scene's field keeps its slope bounds; text is never in a field: the draw's "
+            "shared pin field holds the protected pixels at their plane",
+            sections["subtitle_plane"]["validity"],
+            sections["subtitle_condition"]["validity"],
+            plane["state"]["count_unit"], plane["state"]["count_area"],
+            *(key for block in ("state", "condition", "identity", "rule") for key in plane[block]),
+            *mask["matte"], *mask["matte"].values(),
+        ]
+        for text in required:
+            with self.subTest(text=text):
+                self.assertIn(json.dumps(text), source)
 
     def test_renderer_closure_constants_match_native_authenticated_pins(self):
         pins = generator.validate_renderer_source_closure_pins()
@@ -377,13 +417,13 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "shadow_vertical_conditioned.f32":
                 ("parallax-v2 orientation-selective vertical conditioner", False),
             "shadow_final_parallax.f32":
-                ("parallax-v2 independent protected final displacement diagnostic", True),
+                ("parallax-v2 final displacement field of the scene", True),
         }
         subtitle_none = {
             "mode": "none",
-            "request": None,
-            "producer": None,
-            "resolver": None,
+            "protection": None,
+            "mask": None,
+            "plane": None,
             "artifacts": {},
         }
         self.manifest = {
@@ -419,7 +459,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     "fixed 75/25 share of column upper/lower envelopes; may raise or lower "
                     "candidate and feeds the row majorant",
                 "parallax_v2_conditioner_role":
-                    'ordinary Base retains its existing slope bounds; protected Final is an independent diagnostic; shared pin field alone adds subtitle displacement',
+                    "the scene's field keeps its slope bounds; text is never in a field: the draw's shared pin field holds the protected pixels at their plane",
                 "parallax_v2_inverse":
                     "at-most-11-step authenticated Base inverse; no subtitle selector or synthetic fill",
                 "collar_defocus": {
@@ -537,13 +577,13 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "final_parallax": {
                 "contract_schema": coordinate.FINAL_PARALLAX.schema,
                 "artifact": "shadow_final_parallax.f32",
-                "warp_input_artifact": None,
+                "warp_input_artifact": "shadow_final_parallax.f32",
                 "authority": coordinate.FINAL_PARALLAX.authority,
                 "publication_policy": coordinate.FINAL_PARALLAX.publication_policy,
                 "reuse_policy": coordinate.FINAL_PARALLAX.reuse_policy,
                 "invalid_policy": coordinate.FINAL_PARALLAX.invalid_policy,
                 "current_rgb_policy": coordinate.FINAL_PARALLAX.current_rgb_policy,
-                "warp_relation": "independent diagnostic; ordinary mapping consumes immutable Base only",
+                "warp_relation": "the scene's field the ordinary mapping reads; text is not in it",
             },
             "selected_map": dict(coordinate.SELECTED_MAP, render_enabled=True),
             "warp_map_contract": {
@@ -556,8 +596,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "subtitle_conditioning.json": {
                 "available": True,
                 "required": True,
-                "stage": "subtitle conditioning authority",
-                "description": "canonical current-schema ordinary subtitle state",
+                "stage": "subtitle protection descriptor",
+                "description": "canonical current-schema descriptor of a frame that protects no text",
                 "sha256": hashlib.sha256(
                     json.dumps(subtitle_none).encode("utf-8")).hexdigest(),
             },
@@ -782,33 +822,25 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 dump_contract.validate_v2_dump_manifest_document(changed)
 
 
-    def test_schema52_binds_archived_renderer_draw_and_fused_model_as_one_capture(self):
-        pin = dump_contract.shared_ui_pin_dump
-        archived = copy.deepcopy(self.manifest)
-        self._set_manifest_capture_grid(archived, 1540, 868)
-        renderer = archived["renderer"]
-        live = renderer["live_shader_source"]
-        live["source_closure_sha256"], live["diagnostic_source_closure_sha256"] = (
-            dump_contract._SINGLE_BAND_RENDERER_SOURCES)
-        draw = renderer["actual_draw_renderer"]
-        draw.update(kind=pin.COMPLETED_KIND, mapping_role=pin.SHARED_ROLE,
-                    source_closure_sha256=pin.SINGLE_BAND_SPLIT_CLOSURES[pin.COMPLETED_KIND])
+    def test_a_renderer_of_another_generation_is_not_a_current_capture(self):
+        # The reader knows one generation: its own schema, shaders and fused model.
+        other = copy.deepcopy(self.manifest)
+        live = other["renderer"]["live_shader_source"]
+        live["source_closure_sha256"], live["diagnostic_source_closure_sha256"] = "a" * 64, "b" * 64
+        with self.assertRaisesRegex(ValueError, "unknown V2 conditioner attribution"):
+            dump_contract.validate_v2_dump_manifest_document(other)
+        other = copy.deepcopy(self.manifest)
+        other["renderer"]["actual_draw_renderer"]["source_closure_sha256"] = "c" * 64
+        with self.assertRaisesRegex(ValueError, "unknown source or map attribution"):
+            dump_contract.validate_v2_dump_manifest_document(other)
+        other = copy.deepcopy(self.manifest)
+        other["schema"] = 52
+        with self.assertRaisesRegex(ValueError, "unknown serialization schema"):
+            dump_contract.validate_v2_dump_manifest_document(other)
         proof = self._composite_runtime_provenance()
-        current_model = proof["onnx_sha256"]
-        proof["onnx_sha256"] = dump_contract._SINGLE_BAND_FUSED_ONNX
-        archived["composite_runtime_provenance"] = proof
-        self.assertEqual(dump_contract.validate_v2_dump_manifest_document(archived)["capture_grid_kind"],
-                         "single-high-convex2x")
+        proof["onnx_sha256"] = "d" * 64
         with self.assertRaisesRegex(ValueError, "unauthenticated.*composite"):
             dump_contract.validate_composite_runtime_provenance(proof)
-        for obj, key, replacement, reason in (
-                (live, "source_closure_sha256", dump_contract.LIVE_RENDERER_SOURCE_CLOSURE_SHA256, "conditioner attribution"),
-                (live, "diagnostic_source_closure_sha256", dump_contract.DIAGNOSTIC_SOURCE_CLOSURE_SHA256, "conditioner attribution"),
-                (draw, "source_closure_sha256", pin._expected_closure(pin.COMPLETED_KIND), "generations"),
-                (proof, "onnx_sha256", current_model, "unauthenticated.*composite")):
-            with self.subTest(key=key), mock.patch.dict(obj, {key: replacement}):
-                with self.assertRaisesRegex(ValueError, reason):
-                    dump_contract.validate_v2_dump_manifest_document(archived)
 
     def test_schema46_accepts_exact_single_high_grid_and_rejects_split_or_arbitrary_high(self):
         high = copy.deepcopy(self.manifest)
@@ -820,7 +852,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual(
             (summary["embedded_dav2_width"], summary["embedded_dav2_height"]),
             (770, 434))
-        subtitle_high = self._active_uip1_manifest(high)
+        subtitle_high = self._active_text_mask_manifest(high)
         self.assertTrue(dump_contract.validate_v2_dump_manifest_document(
             subtitle_high)["subtitle_conditioning"]["live"])
 
@@ -945,624 +977,440 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
 
     @staticmethod
-    def _valid_ocr_record_words():
-        words = [0] * dump_contract.SUBTITLE_OCR_RECORD_WORD_COUNT
-        words[:16] = [
-            dump_contract.SUBTITLE_OCR_RECORD_SCHEMA,
-            dump_contract.SUBTITLE_OCR_RECORD_TAG,
-            1, 1, 1,
-            41, 0,
-            17, 0,
-            1920, 1080,
-            770, 434,
-            325, 430,
-            0,
-        ]
-        score_bits = struct.unpack("<I", struct.pack("<f", 0.875))[0]
-        box = [120, 350, 650, 401, score_bits, 0, 1, 0]
-        raw = dump_contract.SUBTITLE_OCR_RAW_BOX_WORD_OFFSET
-        final = dump_contract.SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET
-        words[raw:raw + len(box)] = box
-        words[final:final + len(box)] = box
-        return words
-
-    @staticmethod
     def _pack_uint32_words(words):
         return struct.pack(f"<{len(words)}I", *words)
 
-    def _active_uip1_manifest(self, base_manifest=None):
+    def _active_text_mask_manifest(self, base_manifest=None):
+        """A manifest whose frame protects text: the mask, the plane and their artifacts."""
         manifest = copy.deepcopy(
             self.manifest if base_manifest is None else base_manifest)
         subtitle = {
-            "mode": "subtitle-contours-v1",
-            "request": True,
-            "producer": dump_contract._subtitle_ocr_producer_contract(),
-            "resolver": dump_contract._subtitle_plane_resolver_contract(),
-            "artifacts": {
-                "ocr_record": "subtitle_ocr_record.u32",
-                "locator_state": "subtitle_locator_state.u32",
-                "base_field": "shadow_base_final_parallax.f32",
-                "conditioned_field": "shadow_final_parallax.f32",
-                **dump_contract._SUBTITLE_CONTOUR_ARTIFACT_FILES,
-                **dump_contract._SUBTITLE_RENDER_ARTIFACT_FILES,
-            },
+            "mode": "text-mask-v1",
+            "protection": dump_contract._SUBTITLE_PROTECTION,
+            "mask": dump_contract._subtitle_mask_contract(),
+            "plane": dump_contract._subtitle_plane_contract(),
+            "artifacts": dict(dump_contract._SUBTITLE_ARTIFACT_FILES),
         }
         manifest["subtitle_conditioning"] = subtitle
-        manifest["dimensions"]["shadow_base_final_parallax"] = copy.deepcopy(
-            manifest["dimensions"]["shadow_final_parallax"])
-        manifest["artifacts"].update({
-            "subtitle_ocr_record.u32": {
-                "available": True,
-                "required": True,
-                "stage": "OCR8 subtitle boxes for atomic target",
-                "description": "authenticated test OCR8 record",
-                "sha256": "0" * 64,
-            },
-            "subtitle_locator_state.u32": {
-                "available": True,
-                "required": True,
-                "stage": "compact UIP4 current subtitle plane state",
-                "description": "authenticated test UIP4 state",
-                "sha256": "0" * 64,
-            },
-            "shadow_base_final_parallax.f32": {
-                "available": True,
-                "required": True,
-                "stage": "ordinary post-limiter V2 field before UIP4 conditioning",
-                "description": "authenticated test unconditioned base field",
-                "sha256": "0" * 64,
-            },
-        })
-        layouts = dump_contract._subtitle_contour_artifact_layouts(
-            manifest["dimensions"]["analysis_source"]["width"],
-            manifest["dimensions"]["analysis_source"]["height"],
-            manifest["dimensions"]["shadow_final_parallax"]["width"],
-            manifest["dimensions"]["shadow_final_parallax"]["height"])
+        analysed = manifest["dimensions"]["analysis_source"]
+        layouts = dump_contract._subtitle_artifact_layouts(analysed["width"], analysed["height"])
         for role, (layout, byte_count) in layouts.items():
-            manifest["dimensions"][role] = layout
-            manifest["artifacts"][dump_contract._SUBTITLE_CONTOUR_ARTIFACT_FILES[role]] = {
+            if layout is not None:
+                manifest["dimensions"][dump_contract._SUBTITLE_ARTIFACT_DIMENSIONS[role]] = layout
+            manifest["artifacts"][dump_contract._SUBTITLE_ARTIFACT_FILES[role]] = {
                 "available": True, "required": True,
-                "stage": dump_contract._SUBTITLE_CONTOUR_ARTIFACT_STAGES[role],
-                "description": "complete independently authored test contour tuple",
+                "stage": dump_contract._SUBTITLE_ARTIFACT_STAGES[role],
+                "description": "authored test text-protection record",
                 "sha256": "0" * 64, "byte_count": byte_count,
             }
-        for role, (layout, byte_count) in dump_contract._subtitle_render_artifact_layouts(
-                manifest["dimensions"]["analysis_source"]["width"], manifest["dimensions"]["analysis_source"]["height"],
-                manifest["dimensions"]["shadow_final_parallax"]["width"], manifest["dimensions"]["shadow_final_parallax"]["height"]).items():
-            manifest["dimensions"][role] = layout
-            manifest["artifacts"][dump_contract._SUBTITLE_RENDER_ARTIFACT_FILES[role]] = {
-                "available": True, "required": True, "stage": dump_contract._SUBTITLE_RENDER_ARTIFACT_STAGES[role],
-                "description": "authored analytic renderer tuple", "sha256": "0" * 64, "byte_count": byte_count}
-        manifest["dimensions"]["render_source"] = dict(manifest["dimensions"]["source"])
-        for name, stage in (("subtitle_glyph_matte.json", "native glyph matte recipe metadata"),
-                            ("subtitle_condition_params.json", "joined analytic plane params metadata"),
-                            ("render_source.bin", "exact rendered native color source")):
-            metadata = dump_contract._subtitle_render_metadata().get(name)
-            byte_count = (len(json.dumps(metadata).encode("utf-8")) if metadata is not None else
-                          manifest["dimensions"]["source"]["width"] *
-                          manifest["dimensions"]["source"]["height"] *
-                          (8 if manifest["dimensions"]["source"]["format_value"] == 10 else 4))
-            manifest["artifacts"][name] = {"available": True, "required": True, "stage": stage,
+        native = manifest["dimensions"]["source"]
+        manifest["dimensions"]["render_source"] = dict(native)
+        sidecar_bytes = {
+            "subtitle_condition_params.json": len(json.dumps(
+                dump_contract._subtitle_condition_metadata()).encode("utf-8")),
+            "render_source.bin": (native["width"] * native["height"] *
+                                  (8 if native["format_value"] == 10 else 4)),
+        }
+        for name, stage in dump_contract._SUBTITLE_SIDECAR_STAGES.items():
+            manifest["artifacts"][name] = {
+                "available": True, "required": True, "stage": stage,
                 "description": "authored selected-map metadata", "sha256": "0" * 64,
-                "byte_count": byte_count}
-        manifest["renderer"]["parallax_v2_conditioner_role"] = (
-            'ordinary Base retains its existing slope bounds; protected Final is an independent diagnostic; shared pin field alone adds subtitle displacement')
+                "byte_count": sidecar_bytes[name]}
         payload = json.dumps(subtitle).encode("utf-8")
         manifest["artifacts"]["subtitle_conditioning.json"]["sha256"] = (
             hashlib.sha256(payload).hexdigest())
         return manifest
 
+    def test_text_mask_manifest_is_accepted_and_names_no_line_artifact(self):
+        manifest = self._active_text_mask_manifest()
+        summary = dump_contract.validate_v2_dump_manifest_document(manifest)
+        subtitle = summary["subtitle_conditioning"]
+        self.assertEqual(subtitle["mode"], "text-mask-v1")
+        self.assertTrue(subtitle["live"])
+        self.assertTrue(subtitle["subtitle_evidence_complete"])
+        self.assertEqual(subtitle["artifact_files"], {
+            "plane_state": "subtitle_plane_state.u32",
+            "condition": "subtitle_condition_params.u32",
+            "identity": "text_identity.u32",
+            "band": "text_band.rgba16f",
+            "scene_field": "shadow_final_parallax.f32",
+        })
+        self.assertEqual(manifest["dimensions"]["text_band"], {
+            "width": 1920, "height": 320,
+            "format": "DXGI_FORMAT_R16G16B16A16_FLOAT", "format_value": 10})
+        self.assertEqual(manifest["artifacts"]["subtitle_plane_state.u32"]["byte_count"], 160)
+        self.assertEqual(manifest["artifacts"]["subtitle_condition_params.u32"]["byte_count"], 24)
+        self.assertEqual(manifest["artifacts"]["text_identity.u32"]["byte_count"], 128)
+        self.assertEqual(manifest["artifacts"]["text_band.rgba16f"]["byte_count"], 1920 * 320 * 8)
+        self.assertEqual(summary["position_authority"], [
+            "shadow_final_parallax", "text_band", "subtitle_condition_params",
+            "text_identity", "render_source"])
+        matte = manifest["subtitle_conditioning"]["mask"]["matte"]
+        self.assertEqual(matte["artifact"], "actual_draw_M.u32")
+        self.assertNotIn("receipt_artifact", matte)
 
-    def test_current_uip1_manifest_rejects_provenance_roles_and_base_field_drift(self):
+    def test_text_mask_manifest_rejects_provenance_role_and_layout_drift(self):
+        def drop_first_mask_pass(manifest):
+            del manifest["subtitle_conditioning"]["mask"]["shader_contract"]["source_specs"][0]
+
+        def reorder_plane_passes(manifest):
+            manifest["subtitle_conditioning"]["plane"]["shader_contract"]["source_specs"].reverse()
+
         mutations = {
             "retired-mode": (
                 lambda manifest: manifest["subtitle_conditioning"].update(
-                    {"mode": "subtitle-slr8"}),
-                "unsupported subtitle-conditioning authority"),
-            "request": (
-                lambda manifest: manifest["subtitle_conditioning"].update({"request": False}),
-                "enabled request"),
-            "target-policy": (
-                lambda manifest: manifest["subtitle_conditioning"]["resolver"][
-                    "target_policy"].update(
-                        {"approach_dwell_us": 99999}),
-                "resolver provenance"),
-            "current-cover-policy": (
-                lambda manifest: manifest["subtitle_conditioning"]["resolver"][
-                    "current_cover_policy"].update({"selection": "largest-component-only"}),
-                "resolver provenance"),
+                    {"mode": "subtitle-contours-v1"}),
+                "unsupported subtitle-protection authority"),
+            "protection": (
+                lambda manifest: manifest["subtitle_conditioning"].update(
+                    {"protection": "the rectangles of the lines found"}),
+                "what it protects"),
+            "extra-key": (
+                lambda manifest: manifest["subtitle_conditioning"].update({"request": True}),
+                "invalid subtitle-protection contract"),
             "model": (
-                lambda manifest: manifest["subtitle_conditioning"]["producer"]["model"].update(
+                lambda manifest: manifest["subtitle_conditioning"]["mask"]["model"].update(
                     {"artifact_onnx_sha256": "0" * 64}),
-                "OCR8 provenance"),
-            "resolver": (
-                lambda manifest: manifest["subtitle_conditioning"]["resolver"].update(
-                    {"state_tag": 0}),
-                "resolver provenance"),
+                "mask-network provenance"),
+            "matte": (
+                lambda manifest: manifest["subtitle_conditioning"]["mask"]["matte"].update(
+                    {"artifact": "subtitle_glyph_matte.u32"}),
+                "mask-network provenance"),
+            "mask-passes": (drop_first_mask_pass, "mask-network provenance"),
+            "plane-state": (
+                lambda manifest: manifest["subtitle_conditioning"]["plane"]["state"].update(
+                    {"tag": 0}),
+                "plane provenance"),
+            "plane-counts": (
+                lambda manifest: manifest["subtitle_conditioning"]["plane"]["state"].update(
+                    {"count_area": "field content cells"}),
+                "plane provenance"),
+            "plane-rule": (
+                lambda manifest: manifest["subtitle_conditioning"]["plane"]["rule"].update(
+                    {"behind_text_divisor": 4}),
+                "plane provenance"),
+            "plane-passes": (reorder_plane_passes, "plane provenance"),
             "artifact-role": (
                 lambda manifest: manifest["subtitle_conditioning"]["artifacts"].update(
                     {"plane_state": "wrong.u32"}),
                 "artifact roles"),
             "artifact-stage": (
-                lambda manifest: manifest["artifacts"]["subtitle_ocr_record.u32"].update(
+                lambda manifest: manifest["artifacts"]["subtitle_plane_state.u32"].update(
                     {"stage": "diagnostic only"}),
                 "misattributes"),
-            "base-dimension": (
-                lambda manifest: manifest["dimensions"]
-                ["shadow_base_final_parallax"].update({"width": 769}),
+            "state-bytes": (
+                lambda manifest: manifest["artifacts"]["subtitle_plane_state.u32"].update(
+                    {"byte_count": 164}),
+                "byte_count"),
+            "band-dimension": (
+                lambda manifest: manifest["dimensions"]["text_band"].update({"height": 319}),
                 "dimensions disagree"),
-            "retired-base-preview": (
+            "band-bytes": (
+                lambda manifest: manifest["artifacts"]["text_band.rgba16f"].update(
+                    {"byte_count": 1920 * 320 * 4}),
+                "byte_count"),
+            "identity-words": (
+                lambda manifest: manifest["dimensions"]["text_identity"].update(
+                    {"word_count": 31}),
+                "dimensions disagree"),
+            "missing-sidecar": (
+                lambda manifest: manifest["artifacts"].pop("render_source.bin"),
+                "artifact descriptor"),
+            "render-source": (
+                lambda manifest: manifest["dimensions"]["render_source"].update({"width": 1}),
+                "rendered source dimensions"),
+            "second-field": (
+                lambda manifest: manifest["dimensions"].update({
+                    "shadow_base_final_parallax": dict(
+                        manifest["dimensions"]["shadow_final_parallax"])}),
+                "second scene field"),
+            "retired-preview": (
                 lambda manifest: manifest["artifacts"].update({
-                    "shadow_base_final_parallax.png": {
+                    "shadow_final_parallax.png": {
                         "available": True, "required": False,
                         "stage": "retired preview", "description": "retired"}}),
                 "retired schema-38 artifact"),
         }
         for name, (mutate, error) in mutations.items():
             with self.subTest(name=name):
-                manifest = self._active_uip1_manifest()
+                manifest = self._active_text_mask_manifest()
                 mutate(manifest)
                 with self.assertRaisesRegex(ValueError, error):
                     dump_contract.validate_v2_dump_manifest_document(manifest)
 
-    def test_current_contour_manifest_requires_complete_ordered_temporal_roots(self):
-        for fault in ("missing-temporal", "legacy-seed", "reordered-temporal"):
-            with self.subTest(fault=fault):
-                manifest = self._active_uip1_manifest()
-                specs = manifest["subtitle_conditioning"]["resolver"]["shader_contract"]["source_specs"]
-                index = next(i for i, spec in enumerate(specs) if spec["entrypoint"] == "temporal_main")
-                if fault == "missing-temporal":
-                    del specs[index]
-                elif fault == "legacy-seed":
-                    specs[index]["entrypoint"] = "seed_main"
-                else:
-                    specs[index], specs[index + 1] = specs[index + 1], specs[index]
-                with self.assertRaisesRegex(ValueError, "resolver provenance"):
-                    dump_contract.validate_v2_dump_manifest_document(manifest)
+    def test_frame_without_text_protection_is_canonical_and_exposes_no_record(self):
+        summary = dump_contract.validate_v2_dump_manifest_document(self.manifest)
+        self.assertEqual(summary["subtitle_conditioning"], {
+            "mode": "none", "live": False, "artifact_files": {},
+            "subtitle_evidence_complete": False})
+        self.assertEqual(summary["position_authority"], ["shadow_final_parallax"])
+        for key, value in (("protection", "none"), ("mask", {}), ("plane", {}),
+                           ("artifacts", {"plane_state": "subtitle_plane_state.u32"})):
+            changed = copy.deepcopy(self.manifest)
+            changed["subtitle_conditioning"][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "not canonical"):
+                dump_contract.validate_v2_dump_manifest_document(changed)
+        active = self._active_text_mask_manifest()
+        for name in ("subtitle_plane_state.u32", "subtitle_condition_params.u32",
+                     "text_identity.u32", "text_band.rgba16f",
+                     "subtitle_condition_params.json", "render_source.bin"):
+            changed = copy.deepcopy(self.manifest)
+            changed["artifacts"][name] = active["artifacts"][name]
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "exposes text-protection"):
+                dump_contract.validate_v2_dump_manifest_document(changed)
+        misattributed = copy.deepcopy(self.manifest)
+        misattributed["artifacts"]["subtitle_conditioning.json"]["stage"] = "subtitle conditioning authority"
+        with self.assertRaisesRegex(ValueError, "misattributes subtitle_conditioning.json"):
+            dump_contract.validate_v2_dump_manifest_document(misattributed)
 
-    def test_classifier_history_is_bound_to_current_identity_and_never_creates_covers(self):
-        policy = coordinate.SUBTITLE_OCR.classifier_policy
-        words = self._valid_ocr_record_words()
-        offset = policy["history_offset"]
-        tail = [0] * policy["history_word_count"]
-        tail[0:4] = [policy["history_tag"], policy["history_schema"], 1, 1]
-        tail[4:10] = [1000001, 0, 41, 0, 17, 0]
-        tail[10:20] = [1920, 1080, 760, 320, 770, 434, 0, 0, 770, 434]
-        tail[20:24] = [1920, 1920, 810, 1]
-        tail[27] = struct.unpack("<I", struct.pack("<f", 10.0))[0]
-        tail[28:30] = [100, 110]
-        tail[41] = 4
-        words[offset:] = tail
-
-        def decode(payload):
-            return dump_contract.validate_subtitle_ocr_record(
-                self._pack_uint32_words(payload), matched_frame_id=41,
-                analysis_generation=17, source_width=1920, source_height=1080,
-                field_width=770, field_height=434, roi_top=325, roi_bottom=430)
-
-        decoded = decode(words)
-        self.assertTrue(decoded["classifier_history"]["initialized"])
-        self.assertEqual(decoded["classifier_history"]["episodes"], 1)
-        empty = list(words)
-        empty[3:5] = [0, 0]
-        empty[dump_contract.SUBTITLE_OCR_RAW_BOX_WORD_OFFSET:offset] = (
-            [0] * (offset - dump_contract.SUBTITLE_OCR_RAW_BOX_WORD_OFFSET))
-        decoded_empty = decode(empty)
-        self.assertEqual(decoded_empty["final_count"], 0)
-        self.assertEqual(decoded_empty["final_boxes"], [])
-        self.assertEqual(decoded_empty["classifier_history"]["votes"],
-                         decoded["classifier_history"]["votes"])
-        for index, value in ((2, 2), (4, 0), (6, 42), (10, 0), (23, 2),
-                             (24, 1), (27, 0x7fc00000), (30, 1), (41, 256)):
-            with self.subTest(index=index):
-                corrupt = list(words)
-                corrupt[offset + index] = value
-                with self.assertRaisesRegex(ValueError, "classifier history"):
-                    decode(corrupt)
-        abstaining = list(empty)
-        abstaining[2] = 0
-        with self.assertRaisesRegex(ValueError, "classifier history"):
-            decode(abstaining)
-
-    def test_classifier_reference_uses_the_authorized_picture_domain(self):
-        local_reference = {
-            "center_twice_source": 1920, "width_source": 1920,
-            "search_top_source": 810,
-        }
-        screen_reference = {
-            "center_twice_source": 3640, "width_source": 3840,
-            "search_top_source": 1520,
-        }
-        for authority in ("chromium-video", "foreground-client"):
-            with self.subTest(authority=authority):
-                region = {
-                    "source_width": 3840, "source_height": 2160,
-                    "inference_rect": (100, 100, 2020, 1180),
-                    "authorization": {"authority_kind": authority},
-                }
-                dump_contract._validate_subtitle_classifier_reference(
-                    local_reference, 1920, 1080, region)
-                with self.assertRaisesRegex(ValueError, "picture/capture domain"):
-                    dump_contract._validate_subtitle_classifier_reference(
-                        screen_reference, 1920, 1080, region)
-        full_region = {
-            "source_width": 3840, "source_height": 2160,
-            "inference_rect": (0, 0, 3840, 2160), "authorization": None,
-        }
-        dump_contract._validate_subtitle_classifier_reference(
-            {"center_twice_source": 3840, "width_source": 3840,
-             "search_top_source": 1620}, 3840, 2160, full_region)
-        with self.assertRaisesRegex(ValueError, "picture/capture domain"):
-            dump_contract._validate_subtitle_classifier_reference(
-                local_reference, 3840, 2160, full_region)
-
-    def test_current_ocr8_record_validates_exact_identity_boxes_and_empty_authority(self):
-        decoded = dump_contract.validate_subtitle_ocr_record(
-            self._pack_uint32_words(self._valid_ocr_record_words()),
-            matched_frame_id=41,
-            analysis_generation=17,
-            source_width=1920,
-            source_height=1080,
-            field_width=770,
-            field_height=434,
-            roi_top=325,
-            roi_bottom=430)
-        self.assertTrue(decoded["authoritative"])
-        self.assertEqual(decoded["raw_count"], 1)
-        self.assertEqual(decoded["final_count"], 1)
-        self.assertEqual(
-            decoded["ordinary_cover_horizontal_guard"], {
-                "cells": 4,
-                "policy": "ordinary-only-four-producer-cell-horizontal-guard-and-ceil-half-tight-detector-height-vertical-guard-add-db-unclip-clamp-before-map-current-cover-search-no-rectangle-protection-ribbon-unchanged-v2",
-            })
-        self.assertEqual(decoded["line_centering"]["minimum_vertical_span_iou_ratio"], [1, 2])
-        self.assertEqual(decoded["line_centering"]["maximum_horizontal_gap_height_ratio"], [4, 1])
-        self.assertEqual(
-            decoded["line_centering"]["horizontal_gap_metric"],
-            "native-source-horizontal-gap-to-current-union-edge-relative-to-max-candidate-and-fixed-anchor-height-exact-cross-multiplied-v1")
-        self.assertEqual(decoded["line_centering"]["center_tolerance_ratio"], [1, 50])
-        self.assertEqual(decoded["line_centering"]["search_bottom_height_ratio"], [1, 4])
-        self.assertFalse(decoded["line_centering"]["preselection_geometry_verified"])
-        self.assertIn("full-screen", decoded["line_centering"]["center_reference"])
-        self.assertEqual(
-            decoded["final_boxes"][0], {
-                "left": 120,
-                "top": 350,
-                "right": 650,
-                "bottom": 401,
-                "score": 0.875,
-                "score_bits": struct.unpack("<I", struct.pack("<f", 0.875))[0],
-                "box_flags": 0,
-                "kind": "text",
-                "island_count": 1,
-                "structural_gap_count": 0,
-            })
-
-        empty = self._valid_ocr_record_words()
-        empty[3] = 0
-        empty[4] = 0
-        empty[dump_contract.SUBTITLE_OCR_RAW_BOX_WORD_OFFSET:] = [
-            0
-        ] * (dump_contract.SUBTITLE_OCR_RECORD_WORD_COUNT -
-             dump_contract.SUBTITLE_OCR_RAW_BOX_WORD_OFFSET)
-        decoded = dump_contract.validate_subtitle_ocr_record(
-            self._pack_uint32_words(empty),
-            matched_frame_id=41,
-            analysis_generation=17,
-            source_width=1920,
-            source_height=1080,
-            field_width=770,
-            field_height=434,
-            roi_top=325,
-            roi_bottom=430)
-        self.assertTrue(decoded["authoritative"])
-        self.assertEqual(decoded["final_boxes"], [])
-
-
-    def test_current_ocr8_record_rejects_identity_capacity_slots_and_box_corruption(self):
-        mutations = {
-            "tag": (lambda words: words.__setitem__(1, 0), "schema or tag"),
-            "frame": (lambda words: words.__setitem__(5, 42), "identity"),
-            "capacity": (
-                lambda words: words.__setitem__(3, 17), "fixed box capacity"),
-            "final-count": (
-                lambda words: words.__setitem__(4, 2), "must match exactly"),
-            "unused-slot": (
-                lambda words: words.__setitem__(
-                    dump_contract.SUBTITLE_OCR_RAW_BOX_WORD_OFFSET +
-                    dump_contract.SUBTITLE_OCR_BOX_WORD_COUNT, 1),
-                "canonical zero"),
-            "outside-roi": (
-                lambda words: words.__setitem__(
-                    dump_contract.SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET + 1, 100),
-                "inside the field"),
-            "nan-score": (
-                lambda words: words.__setitem__(
-                    dump_contract.SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET + 4,
-                    0x7FC00000),
-                "finite float32"),
-            "low-score": (
-                lambda words: words.__setitem__(
-                    dump_contract.SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET + 4,
-                    struct.unpack("<I", struct.pack("<f", 0.2))[0]),
-                r"\[0.4,1.0\]"),
-            "box-flags": (
-                lambda words: words.__setitem__(
-                    dump_contract.SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET + 5, 1),
-                "ribbon topology"),
-        }
-        for name, (mutate, error) in mutations.items():
-            with self.subTest(name=name):
-                words = self._valid_ocr_record_words()
-                mutate(words)
-                with self.assertRaisesRegex(ValueError, error):
-                    dump_contract.validate_subtitle_ocr_record(
-                        self._pack_uint32_words(words),
-                        matched_frame_id=41,
-                        analysis_generation=17,
-                        source_width=1920,
-                        source_height=1080,
-                        field_width=770,
-                        field_height=434,
-                        roi_top=325,
-                        roi_bottom=430)
+    def test_band_layout_is_native_display_colour_or_one_pixel(self):
+        layouts = dump_contract._subtitle_artifact_layouts(1920, 1080)
+        self.assertEqual(set(layouts), {"plane_state", "condition", "identity", "band"})
+        self.assertEqual(layouts["plane_state"], (None, 160))
+        self.assertEqual(layouts["band"][0]["height"], 320)
+        # A source narrower than six times its height keeps the whole picture as its band.
+        self.assertEqual(dump_contract._subtitle_artifact_layouts(1280, 200)["band"][0]["height"], 200)
+        self.assertEqual(dump_contract._subtitle_artifact_layouts(1921, 1080)["band"][0]["height"], 321)
+        too_large = dump_contract._subtitle_artifact_layouts(5121, 1080)["band"]
+        self.assertEqual((too_large[0]["width"], too_large[0]["height"], too_large[1]), (1, 1, 8))
+        for extent in ((0, 1080), (1920, 0), (1920.0, 1080), (True, 1080), (None, None)):
+            with self.subTest(extent=extent), self.assertRaisesRegex(ValueError, "source extent"):
+                dump_contract._subtitle_artifact_layouts(*extent)
 
     @staticmethod
-    def _valid_uip1_state_words(*, frame=41, generation=17, timestamp=1000001,
-                               source=(1920, 1080), field=(770, 434), content=None,
-                               count=1, current_valid=True, invalid_probe=0):
+    def _valid_plane_state_words(*, frame=41, generation=17, timestamp=1000001,
+                                 source=(1920, 1080), field=(770, 434), content=None,
+                                 protected=True, usable=True, invalid_probe=0, covered=None):
+        """The 40 words of a text plane's state.
+
+        ``usable`` says the observation's mask and depth are both usable; ``protected`` that
+        at least one pixel is protected and held at the plane.
+        """
         content = (0, 0, *field) if content is None else content
-        roi = dump_contract._subtitle_dynamic_roi(*source, content)
-        assert roi is not None
-        # A filtered plane may remain above a current entry requirement of zero.
-        # A genuine valid-empty fixture, however, starts with no hidden plane.
-        target = struct.unpack("<I", struct.pack("<f", 0.0 if current_valid and count == 0 else 0.00075))[0]
+        protected = bool(protected and usable)
+        # A plane can stay above a goal of zero while it follows it. A usable observation
+        # that protects nothing has no plane at all.
+        target = struct.unpack("<I", struct.pack("<f", 0.0 if usable and not protected else 0.00075))[0]
         limit = struct.unpack("<I", struct.pack("<f", 0.04))[0]
-        mask = (1 << count) - 1 if current_valid else 0
+        covered = max(int(protected), invalid_probe) if covered is None else covered
         words = [dump_contract.SUBTITLE_PLANE_STATE_SCHEMA, dump_contract.SUBTITLE_PLANE_STATE_TAG,
-                 int(current_valid), mask, frame & 0xffffffff, frame >> 32,
+                 int(usable), int(protected), frame & 0xffffffff, frame >> 32,
                  generation & 0xffffffff, generation >> 32, timestamp & 0xffffffff, timestamp >> 32,
-                 *source, *field, *roi, *content, 0, 0, 0, 0,
+                 *source, *field, 0, 0, *content, 0, 0, 0, 0,
                  1, 8, 0, target, timestamp & 0xffffffff, timestamp >> 32, 0, 0, 0, 0,
-                 0, 0, limit, max(count, invalid_probe), 0, invalid_probe]
+                 0, 0, limit, covered, 0, invalid_probe]
         assert len(words) == 40
         return words
 
     @staticmethod
-    def _uip1_context(*, source=(1920, 1080), field=(770, 434), content=None):
+    def _plane_context(*, source=(1920, 1080), field=(770, 434), content=None):
         return {"matched_frame_id": 41, "analysis_generation": 17,
                 "source_width": source[0], "source_height": source[1],
                 "field_width": field[0], "field_height": field[1],
                 "tensor_content": (0, 0, *field) if content is None else content,
                 "expected_observation_timestamp_us": 1000001}
 
-    def _parse_uip1_ocr_pairs(self, pairs=(), *, authoritative=True,
-                              source=(1920, 1080), field=(770, 434), content=None):
-        """Author current OCR8 bytes, then pass through its independent strict reader."""
+    @staticmethod
+    def _valid_identity_words(*, frame=41, generation=17, timestamp=1000001,
+                              source=(1920, 1080), field=(770, 434), content=None,
+                              mask_current=True):
+        """The 32 words that name the observation a text mask is of."""
         content = (0, 0, *field) if content is None else content
-        roi = dump_contract._subtitle_dynamic_roi(*source, content)
-        words = [0] * dump_contract.SUBTITLE_OCR_RECORD_WORD_COUNT
-        words[:16] = [dump_contract.SUBTITLE_OCR_RECORD_SCHEMA,
-                      dump_contract.SUBTITLE_OCR_RECORD_TAG, int(authoritative),
-                      len(pairs), len(pairs), 41, 0, 17, 0, *source, *field, *roi, 0]
-        score_bits = struct.unpack("<I", struct.pack("<f", 0.875))[0]
-        for slot, (core, cover, ribbon) in enumerate(pairs):
-            metadata = [score_bits, int(ribbon), 4 if ribbon else 1, 3 if ribbon else 0]
-            for offset, rectangle in ((dump_contract.SUBTITLE_OCR_RAW_BOX_WORD_OFFSET, core),
-                                      (dump_contract.SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET, cover)):
-                begin = offset + slot * dump_contract.SUBTITLE_OCR_BOX_WORD_COUNT
-                words[begin:begin + 8] = [*rectangle, *metadata]
-        return dump_contract.validate_subtitle_ocr_record(
-            self._pack_uint32_words(words), matched_frame_id=41, analysis_generation=17,
-            source_width=source[0], source_height=source[1],
-            field_width=field[0], field_height=field[1], roi_top=roi[0], roi_bottom=roi[1],
-            tensor_content=content)
+        band_height = min(source[1], (source[0] + 5) // 6)
+        words = [dump_contract.SUBTITLE_IDENTITY_SCHEMA, dump_contract.SUBTITLE_IDENTITY_TAG,
+                 int(mask_current), 0, frame & 0xffffffff, frame >> 32,
+                 generation & 0xffffffff, generation >> 32,
+                 *source, source[1] - band_height, band_height, *field, 0, 0, *content,
+                 timestamp & 0xffffffff, timestamp >> 32, dump_contract.SUBTITLE_IDENTITY_RECIPE,
+                 int(mask_current), *([0] * 8)]
+        assert len(words) == 32
+        return words
 
-    def test_uip1_grants_every_current_pair_including_short_square_disjoint_and_ribbon(self):
-        pairs = [((10 + 80 * slot, 335 + 7 * slot, 12 + 80 * slot, 337 + 7 * slot),
-                  (9 + 80 * slot, 334 + 7 * slot, 13 + 80 * slot, 338 + 7 * slot), False)
-                 for slot in range(7)]
-        pairs.append(((100, 420, 670, 430), (0, 418, 770, 434), True))
-        ocr = self._parse_uip1_ocr_pairs(pairs)
-        words = self._valid_uip1_state_words(count=8)
-        snapshot = dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(words), **self._uip1_context())
-        self.assertEqual(snapshot["current_count"], 8)
-        self.assertFalse(snapshot["cover_geometry_verified"])
-        self.assertNotIn("current_rectangles", snapshot)
-        state = dump_contract.validate_subtitle_plane_state(
-            self._pack_uint32_words(words), ocr_record=ocr, **self._uip1_context())
-        self.assertTrue(state["cover_geometry_verified"])
-        self.assertEqual(state["current_slot_mask"], 255)
-        self.assertEqual(state["current_rectangles"], ocr["final_boxes"])
-        self.assertEqual(state["current_ribbon_mask"], 128)
-        # UIP4 current geometry may refresh while controller statistics remain held.
-        self.assertEqual(state["adaptive"]["covered_count"], 8)
-        params = [4, coordinate.SUBTITLE_OCR.condition_param_tag, 8, 128, 2, words[27]]
-        dump_contract.validate_subtitle_condition_words(
-            self._pack_uint32_words(params), plane_state=state, geometry_ready=True)
-        with self.assertRaisesRegex(ValueError, "actual current OCR8 covers"):
-            dump_contract.validate_subtitle_condition_words(
-                self._pack_uint32_words(params), plane_state=snapshot, geometry_ready=True)
+    @staticmethod
+    def _identity_context(*, source=(1920, 1080), field=(770, 434), content=None):
+        return {"evidence_frame_id": 41, "analysis_generation": 17,
+                "source_width": source[0], "source_height": source[1],
+                "field_width": field[0], "field_height": field[1],
+                "tensor_content": (0, 0, *field) if content is None else content,
+                "observation_timestamp_us": 1000001}
 
-    def test_uip1_preserves_current_ocr_slot_order_without_a_component_winner(self):
-        pairs = [((600, 330, 605, 335), (598, 329, 607, 337), False),
-                 ((40, 390, 45, 395), (38, 388, 47, 397), False),
-                 ((300, 350, 304, 354), (298, 348, 306, 356), False)]
-        words = self._valid_uip1_state_words(count=3)
-        for ordered in (pairs, list(reversed(pairs))):
-            ocr = self._parse_uip1_ocr_pairs(ordered)
-            state = dump_contract.validate_subtitle_plane_state(
-                self._pack_uint32_words(words), ocr_record=ocr, **self._uip1_context())
-            self.assertEqual(state["current_rectangles"], ocr["final_boxes"])
-            self.assertEqual(state["current_count"], 3)
+    def test_plane_state_says_whether_pixels_are_protected_and_names_no_line(self):
+        state = dump_contract.validate_subtitle_plane_snapshot(
+            self._pack_uint32_words(self._valid_plane_state_words()), **self._plane_context())
+        self.assertTrue(state["current_valid"])
+        self.assertTrue(state["protected"])
+        self.assertEqual((state["current_slot_mask"], state["current_count"]), (1, 1))
+        self.assertEqual(state["adaptive"]["covered_count"], 1)
+        for retired in ("current_rectangles", "current_ribbon_mask", "cover_geometry_verified",
+                        "history_reset_mask", "warmup_packed", "warmup_remaining"):
+            self.assertNotIn(retired, state)
+        nothing = dump_contract.validate_subtitle_plane_snapshot(
+            self._pack_uint32_words(self._valid_plane_state_words(protected=False)),
+            **self._plane_context())
+        self.assertTrue(nothing["current_valid"])
+        self.assertFalse(nothing["protected"])
+        self.assertEqual(nothing["current_count"], 0)
+        unusable = dump_contract.validate_subtitle_plane_snapshot(
+            self._pack_uint32_words(self._valid_plane_state_words(usable=False)),
+            **self._plane_context())
+        self.assertFalse(unusable["current_valid"])
+        self.assertFalse(unusable["protected"])
 
-    def test_uip1_valid_empty_abstention_invalid_geometry_and_invalid_probe_are_distinct(self):
-        empty = self._parse_uip1_ocr_pairs()
-        abstention = self._parse_uip1_ocr_pairs(authoritative=False)
-        nonempty = self._parse_uip1_ocr_pairs([
-            ((120, 350, 650, 401), (120, 350, 650, 401), False)])
-        cases = [(empty, True, 0, 0, True), (abstention, False, 0, 0, True),
-                 (nonempty, False, 0, 0, False), (nonempty, True, 1, 1, True)]
-        for ocr, current_valid, count, invalid_probe, geometry_ready in cases:
-            with self.subTest(authoritative=ocr["authoritative"], count=count,
-                              current_valid=current_valid, invalid_probe=invalid_probe):
-                words = self._valid_uip1_state_words(count=count, current_valid=current_valid,
-                                                      invalid_probe=invalid_probe)
-                state = dump_contract.validate_subtitle_plane_state(
-                    self._pack_uint32_words(words), ocr_record=ocr, **self._uip1_context())
-                self.assertEqual(state["current_valid"], current_valid)
-                self.assertEqual(state["current_count"], count)
-                self.assertEqual(len(state["current_rectangles"]), count)
-                params = [4, coordinate.SUBTITLE_OCR.condition_param_tag, 0, 0, 0, 0]
-                dump_contract.validate_subtitle_condition_words(
-                    self._pack_uint32_words(params), plane_state=state,
-                    geometry_ready=geometry_ready)
-
-    def test_uip1_current_mask_must_match_all_exact_current_ocr8_pairs(self):
-        one = self._parse_uip1_ocr_pairs([
-            ((120, 350, 650, 401), (120, 350, 650, 401), False)])
-        for count, ocr in ((0, one), (2, one), (1, self._parse_uip1_ocr_pairs()),
-                           (1, self._parse_uip1_ocr_pairs(authoritative=False))):
-            with self.subTest(count=count, final_count=ocr["final_count"]):
-                with self.assertRaisesRegex(ValueError, "authoritative current OCR8"):
-                    dump_contract.validate_subtitle_plane_state(
-                        self._pack_uint32_words(self._valid_uip1_state_words(count=count)),
-                        ocr_record=ocr, **self._uip1_context())
-
-    def test_uip4_header_authenticates_exact_current_identity_and_reserved_words(self):
-        good = self._valid_uip1_state_words()
-        # Words 21/22 are the current reset mask and packed warmup; tested separately.
-        for index in (0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-                      16, 17, 18, 19, 20, 23):
+    def test_plane_state_header_names_its_exact_observation_and_keeps_reserved_words_zero(self):
+        good = self._valid_plane_state_words()
+        for index in (0, 1, *range(4, 24)):
             changed = good.copy()
             changed[index] ^= 1
             with self.subTest(word=index), self.assertRaises(ValueError):
                 dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(changed), **self._uip1_context())
-        for packed in (0,):
-            changed = good.copy()
-            changed[coordinate.SUBTITLE_OCR.plane_warmup_word] = packed
-            decoded = dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(changed), **self._uip1_context())
-            self.assertEqual(decoded["warmup_packed"], packed)
-            self.assertEqual(decoded["warmup_remaining"], packed & coordinate.SUBTITLE_OCR.plane_warmup_remaining_mask)
-        for packed in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0xffffffff):
-            changed = good.copy()
-            changed[coordinate.SUBTITLE_OCR.plane_warmup_word] = packed
-            with self.subTest(packed=packed), self.assertRaises(ValueError):
-                dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(changed), **self._uip1_context())
+                    self._pack_uint32_words(changed), **self._plane_context())
+        for index in (20, 21, 22, 23):
+            for value in (1, 2, 8, 0xffffffff):
+                changed = good.copy()
+                changed[index] = value
+                with self.subTest(word=index, value=value), self.assertRaisesRegex(ValueError, "reserved words"):
+                    dump_contract.validate_subtitle_plane_snapshot(
+                        self._pack_uint32_words(changed), **self._plane_context())
         payload = self._pack_uint32_words(good)
         for bad in (payload[:-4], payload + bytes(4), list(good)):
             with self.subTest(kind=type(bad).__name__, length=len(bad)), self.assertRaises(ValueError):
-                dump_contract.validate_subtitle_plane_snapshot(bad, **self._uip1_context())
-
-    def test_uip1_rejects_unknown_flag_and_noncanonical_current_slot_masks(self):
-        for flags, mask in ((2, 1), (3, 1), (0, 1), (1, 2), (1, 5), (1, 256), (1, 511)):
-            words = self._valid_uip1_state_words()
-            words[2:4] = [flags, mask]
-            with self.subTest(flags=flags, mask=mask), self.assertRaisesRegex(ValueError, "flags/slot mask"):
+                dump_contract.validate_subtitle_plane_snapshot(bad, **self._plane_context())
+        for key, value in (("matched_frame_id", 42), ("analysis_generation", 18),
+                           ("source_width", 1921), ("field_height", 433),
+                           ("tensor_content", (1, 0, 770, 434)),
+                           ("expected_observation_timestamp_us", 1000002)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
                 dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(words), **self._uip1_context())
+                    payload, **{**self._plane_context(), key: value})
 
-    def test_uip1_full_state_requires_current_ocr8_source_domain_join(self):
-        one = self._parse_uip1_ocr_pairs([
-            ((120, 350, 650, 401), (120, 350, 650, 401), False)])
-        for key in ("matched_frame_id", "analysis_generation", "source_width", "source_height",
-                    "field_width", "field_height", "roi_top", "roi_bottom", "tensor_content_rect"):
-            changed = copy.deepcopy(one)
-            changed[key] = (1, 0, 770, 434) if key == "tensor_content_rect" else changed[key] + 1
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "frame/domain identity"):
-                dump_contract.validate_subtitle_plane_state(
-                    self._pack_uint32_words(self._valid_uip1_state_words()),
-                    ocr_record=changed, **self._uip1_context())
+    def test_plane_state_rejects_unknown_flags_and_more_than_one_protected_word(self):
+        for flags, protected in ((2, 1), (3, 1), (0, 1), (1, 2), (1, 3), (1, 255), (1, 0xffffffff)):
+            words = self._valid_plane_state_words()
+            words[2:4] = [flags, protected]
+            with self.subTest(flags=flags, protected=protected), self.assertRaisesRegex(
+                    ValueError, "flags/protected word"):
+                dump_contract.validate_subtitle_plane_snapshot(
+                    self._pack_uint32_words(words), **self._plane_context())
 
-    def test_uip1_accepts_independent_held_or_disarmed_controller_clock(self):
+    def test_plane_state_accepts_independent_held_or_disarmed_plane_clock(self):
         for accepted_clock, flags in ((999900, 8), (0, 0)):
-            words = self._valid_uip1_state_words()
+            words = self._valid_plane_state_words()
             words[25], words[28], words[29] = flags, accepted_clock, 0
             state = dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._uip1_context())
+                self._pack_uint32_words(words), **self._plane_context())
             self.assertEqual(state["observation_timestamp_us"], 1000001)
             self.assertEqual(state["adaptive"]["accepted_observation_timestamp_us"], accepted_clock)
             self.assertEqual(state["current_count"], 1)
 
-    def test_uip4_presented_flag_survives_clock_abstention_but_is_not_an_empty_cue(self):
+    def test_plane_presented_flag_survives_a_dropped_clock_but_is_not_an_empty_state(self):
         for flags, clock in ((24, 999900), (16, 0)):
-            words = self._valid_uip1_state_words()
+            words = self._valid_plane_state_words()
             words[25], words[28], words[29] = flags, clock, 0
             state = dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._uip1_context())
+                self._pack_uint32_words(words), **self._plane_context())
             self.assertTrue(state["adaptive"]["presented_active"])
-        words = self._valid_uip1_state_words(count=0)
-        words[25] |= coordinate.SUBTITLE_OCR.plane_adaptive_presented_flag
+        words = self._valid_plane_state_words(protected=False)
+        self.assertTrue(dump_contract._subtitle_ui_empty_has_no_hidden_plane(tuple(words)))
+        words[25] |= coordinate.TEXT_MASK.plane_adaptive_presented_flag
         self.assertFalse(dump_contract._subtitle_ui_empty_has_no_hidden_plane(tuple(words)))
 
-    def test_uip1_adaptive_controller_flags_clocks_levels_and_counts_are_canonical(self):
+    def test_plane_tail_flags_clocks_levels_and_counts_are_canonical(self):
         float_bits = lambda value: struct.unpack("<I", struct.pack("<f", value))[0]
         faults = ((24, 2), (25, 16), (25, 1), (25, 9), (25, 3), (26, 21), (27, 0x7fc00000),
                   (27, float_bits(-0.001)), (27, float_bits(0.05)), (28, 0),
                   (30, 1), (31, 1), (32, 1), (34, 1), (34, 21), (35, 21), (36, float_bits(0.039)),
-                  (37, 770 * 434 + 1), (38, 2), (39, 2), (25, 12))
+                  (37, 1920 * 1080 + 1), (38, 2), (39, 2), (25, 12))
         for index, value in faults:
-            words = self._valid_uip1_state_words()
+            words = self._valid_plane_state_words()
             words[index] = value
             with self.subTest(word=index, value=value), self.assertRaisesRegex(ValueError, "adaptive UI"):
                 dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(words), **self._uip1_context())
+                    self._pack_uint32_words(words), **self._plane_context())
         for flagged, offset in ((10, 32),):
-            words = self._valid_uip1_state_words()
+            words = self._valid_plane_state_words()
             words[25], words[offset] = flagged, 1000002
             with self.subTest(flags=flagged), self.assertRaisesRegex(ValueError, "adaptive UI"):
                 dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(words), **self._uip1_context())
+                    self._pack_uint32_words(words), **self._plane_context())
 
-    def test_uip4_goal_metadata_has_immediate_entry_empty_and_symmetric_bounded_presentation(self):
-        import numpy as np
+    def test_plane_counts_are_source_pixels_of_the_whole_picture(self):
+        field_cells, source_pixels = 770 * 434, 1920 * 1080
 
-        resolver = dump_contract._subtitle_plane_resolver_contract()
-        policy = coordinate.SUBTITLE_OCR.ui_plane_policy
-        adaptive = resolver["adaptive_ui"]
-        self.assertEqual(adaptive["forward_policy"], policy)
-        self.assertEqual(adaptive["known_flags"], 28)
-        self.assertEqual(adaptive["approach_delay_ms"], 0)
-        self.assertEqual(adaptive["approach_source_u_per_second"], 0.0)
-        self.assertEqual(adaptive["retreat_delay_ms"], 0)
-        self.assertEqual(adaptive["retreat_source_u_per_second"], 0.0)
-        self.assertEqual(adaptive["retreat_time_constant_ms"], 100)
-        self.assertEqual(adaptive["smoothing_time_constant_ms"], 100)
-        self.assertEqual(adaptive["slew_per_eye_source_pixels_per_second"], 30)
-        self.assertEqual(adaptive["first_visible_policy"], "current-goal-immediate")
-        self.assertFalse(adaptive["current_clearance_is_presentation_floor"])
-        self.assertEqual(adaptive["rate_tick_cap_us"], 50000)
-        self.assertEqual(adaptive["release_covered_fraction"], 0)
-        self.assertEqual(adaptive["release_content_fraction"], 0)
-        self.assertFalse(adaptive["host_model_policy"]["retreat_requires_applied_target"])
-        target = resolver["target_policy"]
-        self.assertEqual(target["forward_policy"], policy)
-        self.assertEqual(target["approach_dwell_us"], 0)
-        self.assertEqual(target["approach_rate_source_u_per_second"], 0.0)
-        self.assertEqual(target["retreat_dwell_us"], 0)
-        self.assertEqual(target["retreat_rate_source_u_per_second"], 0.0)
-        self.assertEqual(target["retreat_time_constant_ms"], 100)
-        self.assertEqual(target["rate_tick_cap_us"], 50000)
-        self.assertFalse(target["current_clearance_is_presentation_floor"])
-        self.assertEqual(target["slew_per_eye_source_pixels_per_second"], 30)
+        def validate(covered, conflicts=0, invalid=0, capped=False):
+            words = self._valid_plane_state_words(covered=covered)
+            words[38], words[39] = conflicts, invalid
+            if capped:
+                words[25] |= 4
+            return dump_contract.validate_subtitle_plane_snapshot(
+                self._pack_uint32_words(words), **self._plane_context())
 
-    def test_uip4_current_goal_is_not_an_instantaneous_presentation_floor(self):
+        # More protected pixels than the field has cells, up to every pixel of the picture.
+        self.assertEqual(validate(field_cells + 1)["adaptive"]["covered_count"], field_cells + 1)
+        validate(source_pixels)
+        with self.assertRaisesRegex(ValueError, "adaptive UI range, clock, or count"):
+            validate(source_pixels + 1)
+        # No plane level clears more than a fifth of the text: the capped flag follows.
+        validate(1000, conflicts=200)
+        with self.assertRaisesRegex(ValueError, "capped-conflict"):
+            validate(1000, conflicts=201)
+        validate(1000, conflicts=201, capped=True)
+        with self.assertRaisesRegex(ValueError, "capped-conflict"):
+            validate(1000, conflicts=200, capped=True)
+        # Or more than a fiftieth of the picture's source pixels.
+        validate(source_pixels, conflicts=source_pixels // 50)
+        with self.assertRaisesRegex(ValueError, "capped-conflict"):
+            validate(source_pixels, conflicts=source_pixels // 50 + 1)
+        validate(source_pixels, conflicts=source_pixels // 50 + 1, capped=True)
+        # A fiftieth of the field's cells is not the limit.
+        validate(source_pixels // 5, conflicts=field_cells // 50 + 1)
+        validate(1000, invalid=1000)
+        with self.assertRaisesRegex(ValueError, "adaptive UI range, clock, or count"):
+            validate(1000, invalid=1001)
+        with self.assertRaisesRegex(ValueError, "adaptive UI range, clock, or count"):
+            validate(1000, conflicts=1001, capped=True)
+
+    def test_plane_contract_describes_the_rule_and_the_three_records(self):
+        plane = dump_contract._subtitle_plane_contract()
+        self.assertEqual(set(plane), {"state", "condition", "identity", "rule", "shader_contract"})
+        state = plane["state"]
+        self.assertEqual((state["word_count"], state["tail_offset"], state["tail_word_count"]),
+                         (40, 24, 16))
+        self.assertEqual(state["tail_known_flags"], 28)
+        self.assertEqual(state["count_unit"], "protected source pixels")
+        self.assertEqual(state["count_area"], "source width times source height")
+        self.assertEqual((plane["condition"]["word_count"], plane["condition"]["active_value"]), (6, 2))
+        self.assertEqual((plane["identity"]["schema"], plane["identity"]["word_count"],
+                          plane["identity"]["recipe"]), (5, 32, 27))
+        self.assertEqual(plane["identity"]["tag"], 0x35544353)
+        rule = plane["rule"]
+        self.assertEqual(rule["maximum_plane_source_u"], dump_contract._float32(0.04))
+        self.assertEqual((rule["clearance_per_eye_source_pixels"], rule["behind_text_divisor"],
+                          rule["behind_picture_divisor"]), (2, 5, 50))
+        self.assertEqual((rule["smoothing_time_constant_ms"],
+                          rule["slew_per_eye_source_pixels_per_second"],
+                          rule["longest_tick_ms"]), (100, 30, 50))
+        self.assertEqual(rule["first_visible"], "takes its goal at once")
+        self.assertEqual([spec["entrypoint"] for spec in plane["shader_contract"]["source_specs"]],
+                         ["begin_main", "count_main", "resolve_main"])
+        mask = dump_contract._subtitle_mask_contract()
+        self.assertEqual(set(mask), {"contract_schema", "model", "matte", "shader_contract"})
+        self.assertEqual(mask["model"]["name"], coordinate.TEXT_MASK.logical_model)
+        self.assertEqual([spec["source_file"] for spec in mask["shader_contract"]["source_specs"]],
+                         ["host_sbs_text_mask_preprocess_cs.hlsl", "host_sbs_text_mask_cs.hlsl"])
+
+    def test_plane_goal_is_not_an_instantaneous_floor_of_the_applied_plane(self):
         for width, height, lower_bits in ((854, 480, 0x3c197ae7),
                                            (2536, 1427, 0x3b4ebcf8),
                                            (1920, 1080, 0x3b888888)):
-            words = self._valid_uip1_state_words(source=(width, height))
+            words = self._valid_plane_state_words(source=(width, height))
             words[26], words[27] = 2, lower_bits
-            context = self._uip1_context(source=(width, height))
+            context = self._plane_context(source=(width, height))
             decoded = dump_contract.validate_subtitle_plane_snapshot(
                 self._pack_uint32_words(words), **context)
             self.assertEqual(decoded["adaptive"]["current_entry_requirement_level"], 2)
-            self.assertEqual(decoded["adaptive"]["retreat_time_constant_ms"], 100)
+            self.assertNotIn("retreat_time_constant_ms", decoded["adaptive"])
             words[27] -= 1
-            # A valid continuing cue may be below its current goal while smoothing.
+            # Text that stays may be below its current goal while the plane follows it.
             dump_contract.validate_subtitle_plane_snapshot(self._pack_uint32_words(words), **context)
             words[26] = (width + 99) // 100
             words[27] = struct.unpack("<I", struct.pack("<f", .04))[0]
@@ -1573,51 +1421,28 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "adaptive UI range"):
                 dump_contract.validate_subtitle_plane_snapshot(self._pack_uint32_words(words), **context)
 
-    def test_uip4_history_reset_mask_is_bound_to_current_slots(self):
-        words = self._valid_uip1_state_words(count=8)
-        words[coordinate.SUBTITLE_OCR.plane_history_reset_mask_word] = 0b10001001
-        plane = dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(words), **self._uip1_context())
-        self.assertEqual(plane["history_reset_mask"], 0b10001001)
-        self.assertEqual(plane["current_slot_mask"], 255)
-        for count, reset in ((0, 1), (1, 2), (8, 256), (8, 0xffffffff)):
-            changed = self._valid_uip1_state_words(count=count)
-            changed[coordinate.SUBTITLE_OCR.plane_history_reset_mask_word] = reset
-            with self.subTest(count=count, reset=reset), self.assertRaisesRegex(ValueError, "canonical"):
-                dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(changed), **self._uip1_context())
-
-    def test_uip4_invalid_base_probe_cannot_publish_history_reset(self):
-        words = self._valid_uip1_state_words()
-        words[coordinate.SUBTITLE_OCR.plane_history_reset_mask_word] = 1
-        words[coordinate.SUBTITLE_OCR.plane_adaptive_offset + 15] = 1
-        with self.assertRaisesRegex(ValueError, "invalid Base probe"):
-            dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._uip1_context())
-
-    def test_uip1_inactive_controller_is_canonical_and_cannot_grant_current_covers(self):
-        words = self._valid_uip1_state_words(count=0)
+    def test_plane_state_without_a_tail_is_zero_and_protects_nothing(self):
+        words = self._valid_plane_state_words(protected=False)
         words[24:] = [0] * 16
         dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(words), **self._uip1_context())
+            self._pack_uint32_words(words), **self._plane_context())
         for index in range(25, 40):
             changed = words.copy()
             changed[index] = 1
             with self.subTest(word=index), self.assertRaisesRegex(ValueError, "inactive adaptive"):
                 dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(changed), **self._uip1_context())
+                    self._pack_uint32_words(changed), **self._plane_context())
         words[3] = 1
         with self.assertRaisesRegex(ValueError, "active adaptive UI tail"):
             dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._uip1_context())
+                self._pack_uint32_words(words), **self._plane_context())
 
-    def test_scp4_active_params_require_exact_count_kind_level_and_applied_target_bits(self):
-        ocr = self._parse_uip1_ocr_pairs([
-            ((120, 350, 650, 401), (120, 350, 650, 401), False)])
-        plane = dump_contract.validate_subtitle_plane_state(
-            self._pack_uint32_words(self._valid_uip1_state_words()),
-            ocr_record=ocr, **self._uip1_context())
-        params = [4, coordinate.SUBTITLE_OCR.condition_param_tag, 1, 0, 2, plane["target_bits"]]
+    def test_condition_holds_text_at_the_applied_plane_with_count_one_and_no_kind(self):
+        plane = dump_contract.validate_subtitle_plane_snapshot(
+            self._pack_uint32_words(self._valid_plane_state_words()), **self._plane_context())
+        params = [4, coordinate.TEXT_MASK.condition_param_tag, 1, 0, 2, plane["target_bits"]]
+        self.assertEqual(dump_contract.validate_subtitle_condition_words(
+            self._pack_uint32_words(params), plane_state=plane, geometry_ready=True), tuple(params))
         for index, value in ((0, 3), (1, 0), (2, 0), (2, 2), (3, 1), (3, 2),
                              (4, 1), (4, 3), (5, plane["target_bits"] ^ 1)):
             changed = params.copy()
@@ -1625,57 +1450,126 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             with self.subTest(word=index), self.assertRaisesRegex(ValueError, "SCP4"):
                 dump_contract.validate_subtitle_condition_words(
                     self._pack_uint32_words(changed), plane_state=plane, geometry_ready=True)
+        with self.assertRaisesRegex(ValueError, "positive zero"):
+            dump_contract.validate_subtitle_condition_words(
+                self._pack_uint32_words(params), plane_state=plane, geometry_ready=False)
 
-    def test_scp4_inactive_payload_is_fresh_tagged_positive_zero(self):
-        plane = dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(self._valid_uip1_state_words(count=0)), **self._uip1_context())
-        params = [4, coordinate.SUBTITLE_OCR.condition_param_tag, 0, 0, 0, 0]
-        for index in range(2, 6):
-            for value in (1, 0x80000000):
-                changed = params.copy()
-                changed[index] = value
-                with self.subTest(word=index, value=value), self.assertRaisesRegex(ValueError, "positive zero"):
+    def test_condition_is_fresh_tagged_positive_zero_when_nothing_is_held(self):
+        inactive = [4, coordinate.TEXT_MASK.condition_param_tag, 0, 0, 0, 0]
+        states = {
+            "nothing-protected": self._valid_plane_state_words(protected=False),
+            "unusable": self._valid_plane_state_words(usable=False),
+            "sample-not-a-number": self._valid_plane_state_words(invalid_probe=1),
+        }
+        for name, words in states.items():
+            plane = dump_contract.validate_subtitle_plane_snapshot(
+                self._pack_uint32_words(words), **self._plane_context())
+            with self.subTest(state=name):
+                dump_contract.validate_subtitle_condition_words(
+                    self._pack_uint32_words(inactive), plane_state=plane, geometry_ready=True)
+                for index in range(2, 6):
+                    for value in (1, 0x80000000):
+                        changed = inactive.copy()
+                        changed[index] = value
+                        with self.assertRaisesRegex(ValueError, "positive zero"):
+                            dump_contract.validate_subtitle_condition_words(
+                                self._pack_uint32_words(changed), plane_state=plane,
+                                geometry_ready=True)
+                with self.assertRaisesRegex(ValueError, "schema/tag"):
                     dump_contract.validate_subtitle_condition_words(
-                        self._pack_uint32_words(changed), plane_state=plane, geometry_ready=True)
-        with self.assertRaisesRegex(ValueError, "schema/tag"):
-            dump_contract.validate_subtitle_condition_words(bytes(24), plane_state=plane, geometry_ready=True)
+                        bytes(24), plane_state=plane, geometry_ready=True)
 
-    def test_uip1_ocr_projection_covers_all_calibrated_source_shapes_and_native_grids(self):
+    def test_plane_and_identity_cover_all_calibrated_source_shapes_and_native_grids(self):
         for source_width, source_height, logical_width, logical_height in PRODUCTION_SOURCE_PROFILE_CASES:
             for multiplier in (1, 2):
                 source = (source_width, source_height)
                 field = (logical_width * multiplier, logical_height * multiplier)
                 with self.subTest(source=source, field=field):
-                    ocr = self._parse_uip1_ocr_pairs(source=source, field=field)
-                    words = self._valid_uip1_state_words(source=source, field=field, count=0)
-                    state = dump_contract.validate_subtitle_plane_state(
-                        self._pack_uint32_words(words), ocr_record=ocr,
-                        **self._uip1_context(source=source, field=field))
-                    self.assertEqual((state["roi_top"], state["roi_bottom"]),
-                                     (ocr["roi_top"], ocr["roi_bottom"]))
-                    self.assertEqual(state["current_rectangles"], [])
+                    plane_words = self._valid_plane_state_words(source=source, field=field, protected=False)
+                    state = dump_contract.validate_subtitle_plane_snapshot(
+                        self._pack_uint32_words(plane_words),
+                        **self._plane_context(source=source, field=field))
+                    self.assertEqual((state["field_width"], state["field_height"]), field)
+                    self.assertNotIn("roi_top", state)
+                    identity_words = self._valid_identity_words(source=source, field=field)
+                    identity = dump_contract.validate_subtitle_identity_words(
+                        self._pack_uint32_words(identity_words),
+                        **self._identity_context(source=source, field=field))
+                    self.assertNotIn("roi_top", identity)
+                    self.assertEqual(identity["band_top"] + identity["band_height"], source_height)
+                    # The two words after the field extent are reserved: no row interval of
+                    # the field is accepted in them.
+                    for word in (14, 15):
+                        for value in (1, field[1]):
+                            changed = plane_words.copy()
+                            changed[word] = value
+                            with self.assertRaisesRegex(ValueError, "reserved identity"):
+                                dump_contract.validate_subtitle_plane_snapshot(
+                                    self._pack_uint32_words(changed),
+                                    **self._plane_context(source=source, field=field))
+                            changed = identity_words.copy()
+                            changed[word] = value
+                            with self.assertRaisesRegex(ValueError, "SCT5 identity"):
+                                dump_contract.validate_subtitle_identity_words(
+                                    self._pack_uint32_words(changed),
+                                    **self._identity_context(source=source, field=field))
 
-    def test_fresh_resolver_metadata_rejects_retired_owner_qualification_and_provisional_policy(self):
-        for key in ("qualification", "owner_policy", "pending_policy", "provisional_current_policy"):
-            manifest = self._active_uip1_manifest()
-            manifest["subtitle_conditioning"]["resolver"][key] = {"enabled": True}
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "resolver provenance"):
-                dump_contract.validate_v2_dump_manifest_document(manifest)
+    def test_identity_names_the_observation_word_for_word(self):
+        good = self._valid_identity_words()
+        identity = dump_contract.validate_subtitle_identity_words(
+            self._pack_uint32_words(good), **self._identity_context())
+        self.assertTrue(identity["mask_current"])
+        self.assertEqual((identity["band_top"], identity["band_height"]), (760, 320))
+        self.assertEqual(identity["words"], tuple(good))
+        for index in range(32):
+            changed = good.copy()
+            changed[index] ^= 1
+            with self.subTest(word=index), self.assertRaisesRegex(ValueError, "SCT5 identity"):
+                dump_contract.validate_subtitle_identity_words(
+                    self._pack_uint32_words(changed), **self._identity_context())
+        payload = self._pack_uint32_words(good)
+        for bad in (payload[:-4], payload + bytes(4), list(good)):
+            with self.subTest(kind=type(bad).__name__, length=len(bad)), self.assertRaises(ValueError):
+                dump_contract.validate_subtitle_identity_words(bad, **self._identity_context())
+        for key, value in (("evidence_frame_id", 40), ("analysis_generation", 18),
+                           ("observation_timestamp_us", 1000002), ("source_width", 1921),
+                           ("source_height", 1081), ("field_width", 771),
+                           ("tensor_content", (1, 0, 770, 434))):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "SCT5 identity"):
+                dump_contract.validate_subtitle_identity_words(
+                    payload, **{**self._identity_context(), key: value})
+        for key in ("evidence_frame_id", "observation_timestamp_us"):
+            with self.subTest(zero=key), self.assertRaisesRegex(ValueError, "no frame, source time"):
+                dump_contract.validate_subtitle_identity_words(
+                    payload, **{**self._identity_context(), key: 0})
 
-    def test_retired_locator_owner_and_rectangular_fade_apis_are_removed(self):
-        for name in ("validate_subtitle_locator_state", "SUBTITLE_LOCATOR_STATE_SCHEMA",
-                     "SUBTITLE_LOCATOR_FLAG_OWNER", "SUBTITLE_LOCATOR_FLAG_PENDING",
-                     "_subtitle_selected_ocr_indices", "_subtitle_qualified_ocr_core",
-                     "_replay_slr13_conditioner", "_replay_slr13_conditioner_sm5_candidates"):
-            with self.subTest(name=name):
-                self.assertFalse(hasattr(dump_contract, name))
+    def test_identity_mask_word_says_only_that_the_mask_is_current(self):
+        absent = self._valid_identity_words(mask_current=False)
+        identity = dump_contract.validate_subtitle_identity_words(
+            self._pack_uint32_words(absent), **self._identity_context())
+        self.assertFalse(identity["mask_current"])
+        for first, copy_word in ((1, 0), (0, 1), (2, 2)):
+            changed = absent.copy()
+            changed[2], changed[23] = first, copy_word
+            with self.subTest(word2=first, word23=copy_word), self.assertRaisesRegex(
+                    ValueError, "SCT5 identity"):
+                dump_contract.validate_subtitle_identity_words(
+                    self._pack_uint32_words(changed), **self._identity_context())
+        # A picture too large for the mask cannot have a current one.
+        large = {"source": (5121, 1080)}
+        dump_contract.validate_subtitle_identity_words(
+            self._pack_uint32_words(self._valid_identity_words(mask_current=False, **large)),
+            **self._identity_context(**large))
+        with self.assertRaisesRegex(ValueError, "too large"):
+            dump_contract.validate_subtitle_identity_words(
+                self._pack_uint32_words(self._valid_identity_words(**large)),
+                **self._identity_context(**large))
 
-
-    def test_production_ui_state_cannot_inherit_an_adaptive_tail(self):
-        words = self._valid_uip1_state_words()
+    def test_production_plane_state_cannot_inherit_a_tail_of_another_mode(self):
+        words = self._valid_plane_state_words()
         with self.assertRaisesRegex(ValueError, "invalid joint plane mode"):
             dump_contract._validate_adaptive_ui_tail(
-                tuple(words), 1920, (0, 0, 770, 434), joint_plane_mode=0)
+                tuple(words), 1920, 1080, joint_plane_mode=0)
 
 
     def test_depth_input_region_accepts_real_integer_floor_roi_and_float32_fitter(self):
@@ -1878,8 +1772,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
     def _write_hashed_payload(root, manifest, name, payload):
         (root / name).write_bytes(payload)
         manifest["artifacts"][name]["sha256"] = hashlib.sha256(payload).hexdigest()
-        # These three descriptors use the actual serialized file size in the C++ exporter.
-        if name in ("subtitle_glyph_matte.json", "subtitle_condition_params.json", "render_source.bin"):
+        # These two descriptors use the actual serialized file size in the C++ exporter.
+        if name in ("subtitle_condition_params.json", "render_source.bin"):
             manifest["artifacts"][name]["byte_count"] = len(payload)
 
     def _gpu_trace_ring_payload(
@@ -1920,14 +1814,14 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             0,
         ]
         timestamp = self.manifest["matched_observation_timestamp_us"]
-        locator = self._valid_uip1_state_words(
+        plane_state = self._valid_plane_state_words(
             frame=self.manifest["matched_frame_id"], generation=parsed["analysis_generation"],
             timestamp=timestamp, source=(parsed["inference_width"], parsed["inference_height"]),
             field=(field_width, field_height), content=parsed["tensor_content_rect"],
-            count=0, current_valid=False)
-        condition = [coordinate.SUBTITLE_OCR.condition_param_schema,
-                     coordinate.SUBTITLE_OCR.condition_param_tag, 0, 0, 0, 0]
-        flags = (dump_contract.GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED |
+            protected=False, usable=False)
+        condition = [coordinate.TEXT_MASK.condition_param_schema,
+                     coordinate.TEXT_MASK.condition_param_tag, 0, 0, 0, 0]
+        flags = (dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
                  dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED)
         if parsed["input_domain_reset"]:
             flags |= dump_contract.GPU_TRACE_FLAG_INPUT_DOMAIN_RESET
@@ -1962,7 +1856,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         ]
         record[24:88] = transaction
         offsets = dump_contract.GPU_TRACE_RECORD_OFFSETS
-        record[offsets["subtitle_locator_begin"]:offsets["subtitle_condition_begin"]] = locator
+        record[offsets["subtitle_plane_begin"]:offsets["subtitle_condition_begin"]] = plane_state
         record[offsets["subtitle_condition_begin"]:offsets["observation_timestamp_low"]] = condition
         observation_timestamp_us = self.manifest["matched_observation_timestamp_us"]
         record[offsets["observation_timestamp_low"]] = observation_timestamp_us & 0xFFFFFFFF
@@ -1996,23 +1890,23 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         if work == dump_contract.GPU_TRACE_WORK_NONE:
             disposition = 0
             words[flags] &= ~(
-                dump_contract.GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED |
+                dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
                 dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED |
                 dump_contract.GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED)
             words[flags] |= dump_contract.GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED
         else:
             words[flags] &= ~(
-                dump_contract.GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED |
+                dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
                 dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED)
             words[flags] |= dump_contract.GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED
             disposition = 5
-            locator = base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
-                "subtitle_locator_begin"]
+            plane_state = base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
+                "subtitle_plane_begin"]
             frame = words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS["frame_low"]]
-            words[locator + 4] = frame - 1
-            words[locator + 5] = 0
-            words[locator + 8] -= 1
-            words[locator + 28] -= 1
+            words[plane_state + 4] = frame - 1
+            words[plane_state + 5] = 0
+            words[plane_state + 8] -= 1
+            words[plane_state + 28] -= 1
         words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
             "subtitle_disposition"]] = disposition
         words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS["host_subtitle_outcome"]] = (
@@ -2137,133 +2031,50 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             json.dumps(manifest), encoding="utf-8")
         return manifest, fields
 
-    def _write_synthetic_contour_tuple(
-            self, root, manifest, ocr, locator, *, geometry_ready=True):
-        import numpy as np
+    def _activate_synthetic_text_mask_dump(
+            self, root, manifest, *, protected=False, mask_current=True):
+        """Add the text protection's records of the completed observation to a synthetic dump.
 
-        policy = coordinate.EXPECTED_SUBTITLE_OCR["contour_policy"]
-        source_width = manifest["dimensions"]["analysis_source"]["width"]
-        source_height = manifest["dimensions"]["analysis_source"]["height"]
-        field_width = manifest["dimensions"]["shadow_final_parallax"]["width"]
-        field_height = manifest["dimensions"]["shadow_final_parallax"]["height"]
-        crop_height = min(source_height, (source_width + 5) // 6)
-        crop_top = source_height - crop_height
-        region = json.loads((root / "depth_input_region.json").read_text(encoding="utf-8"))
-        content = tuple(region["analysis"]["tensor_content_rect_px"][key]
-                        for key in ("left", "top", "right", "bottom"))
-        eligible = max(source_width, source_height) <= policy["source_max_extent"]
-        shape = ((crop_height, source_width) if eligible else (1, 1))
-        snapshot_gate = eligible and geometry_ready and ocr[2] == 1
-        valid = bool(snapshot_gate and locator[2] == 1 and locator[3] and locator[39] == 0)
-        support = np.zeros(shape, dtype="<u4")
-        source = np.zeros((*shape, 4), dtype="<f2")
-        history = np.zeros((*shape, 4), dtype="<f4")
-        probability = np.zeros(coordinate.SUBTITLE_OCR.output_shape, dtype="<f4")
-        if snapshot_gate:
-            source[..., :3] = np.float16(0.25)
-            source[..., 3] = np.float16(1)
-            probability.fill(np.float32(0.6))
-        if valid:
-            offset = dump_contract.SUBTITLE_OCR_RAW_BOX_WORD_OFFSET
-            left, top, right, bottom = ocr[offset:offset + 4]
-            # An independently authored actual stroke at one generated raw-core grid sample.
-            columns, rows = policy["palette_grid_columns"], policy["palette_grid_rows"]
-            px = (((left - content[0]) * (2 * columns) + (columns - 1) * (right - left)) * source_width //
-                  (2 * columns * (content[2] - content[0])))
-            py = (((top - content[1]) * (2 * rows) + (rows - 1) * (bottom - top)) * source_height //
-                  (2 * rows * (content[3] - content[1]))) - crop_top
-            support[py, px] = 1
-            source[py, px, :3] = np.float16(0.875)
-        if snapshot_gate:
-            history[..., :3] = source[..., :3].astype(np.float32)
-            history[..., 3] = np.float32(policy["history_feature_valid_bit"])
-            history[..., 3][support != 0] = np.float32(
-                policy["history_feature_valid_bit"] | policy["history_feature_mask_bit"] |
-                (policy["history_confirmation_observations"] << policy["history_feature_count_shift"]))
-        pin = (dump_contract._subtitle_contour_project_support(
-            support != 0, source_height, crop_top, field_width, field_height, content)
-               if valid else np.zeros((field_height, field_width), dtype=bool))
-        distance = dump_contract._subtitle_contour_slope_budget(
-            support != 0, source_width, source_height, crop_top, field_width, field_height, content).astype("<f4")
-        timestamp = manifest["matched_observation_timestamp_us"]
-        identity = [policy["history_schema"], policy["history_tag"], int(valid), 0,
-                    ocr[5], ocr[6], ocr[7], ocr[8], source_width, source_height, crop_top, crop_height,
-                    field_width, field_height, ocr[13], ocr[14], *content,
-                    timestamp & 0xffffffff, timestamp >> 32, policy["recipe"], int(snapshot_gate), *([0] * 8)]
-        payloads = {
-            "contour_support": support.tobytes(), "contour_field_pin": pin.astype("<u4").tobytes(),
-            "contour_distance": distance.astype("<f4").tobytes(), "contour_identity": self._pack_uint32_words(identity),
-            "contour_history": history.tobytes(), "contour_source": source.tobytes(), "ocr_probability": probability.tobytes(),
+        The mask is current unless ``mask_current`` is false; ``protected`` says it marks pixels.
+        """
+        manifest = self._active_text_mask_manifest(manifest)
+        analysed = manifest["dimensions"]["analysis_source"]
+        field = manifest["dimensions"]["shadow_final_parallax"]
+        observation = {
+            "frame": manifest["matched_frame_id"], "generation": 0,
+            "timestamp": manifest["matched_observation_timestamp_us"],
+            "source": (analysed["width"], analysed["height"]),
+            "field": (field["width"], field["height"]),
         }
-        base = np.frombuffer((root / "shadow_base_final_parallax.f32").read_bytes(), dtype="<f4").reshape(field_height, field_width)
-        cx = np.clip(np.arange(field_width), content[0], content[2] - 1)
-        cy = np.clip(np.arange(field_height), content[1], content[3] - 1)
-        joined_base = base[np.ix_(cy, cx)]
-        enabled = bool(valid and np.isfinite(distance[content[1]:content[3], content[0]]).any())
-        target = np.asarray(locator[27], dtype=np.uint32).view(np.float32)
-        if enabled:
-            joined_distance = distance[np.ix_(cy, cx)]
-            effective_base = np.where(np.isfinite(joined_distance), joined_base, base).astype(np.float32)
-            weight, proposal = dump_contract._subtitle_completion_weight_and_proposal(
-                effective_base, joined_distance, target, source_width)
-        else:
-            weight, proposal = np.zeros_like(base), base.copy()
-        if enabled:
-            vertical = proposal.copy()
-            final = dump_contract._replay_subtitle_horizontal_conditioner(proposal, base, content[2] - content[0])
-        else:
-            vertical = final = base.copy()
-        payloads.update(gaussian_weight=weight.astype("<f4").tobytes(), gaussian_blend=proposal.astype("<f4").tobytes(),
-            gaussian_vertical_conditioned=vertical.astype("<f4").tobytes(), gaussian_control=struct.pack("<I", int(enabled)))
-        for role, payload in payloads.items():
-            self._write_hashed_payload(root, manifest, dump_contract._SUBTITLE_CONTOUR_ARTIFACT_FILES[role], payload)
-        self._write_hashed_payload(root, manifest, "shadow_final_parallax.f32", final.astype("<f4").tobytes())
-        dense = dump_contract.subtitle_dense_glyph_matte(support, source) if valid else np.zeros_like(support)
-        self._write_hashed_payload(root, manifest, "subtitle_glyph_matte.u32", dense.astype("<u4").tobytes())
-        kinds = sum(1 << slot for slot in range(locator[3]) if ocr[coordinate.SUBTITLE_OCR.final_box_offset + slot * coordinate.SUBTITLE_OCR.box_word_count + 5] & 1)
-        condition = [coordinate.SUBTITLE_OCR.condition_param_schema, coordinate.SUBTITLE_OCR.condition_param_tag,
-            locator[3] if valid else 0, kinds if valid else 0, 2 if valid else 0, locator[27] if valid else 0]
-        self._write_hashed_payload(root, manifest, "subtitle_condition_params.u32", self._pack_uint32_words(condition))
-        for name, value in dump_contract._subtitle_render_metadata().items():
-            self._write_hashed_payload(root, manifest, name, json.dumps(value).encode())
-        source_layout = manifest["dimensions"]["source"]
-        native_source = np.zeros((source_layout["height"], source_layout["width"], 4), dtype="<f2") if source_layout["format_value"] == 10 else np.zeros((source_layout["height"], source_layout["width"], 4), dtype=np.uint8)
-        self._write_hashed_payload(root, manifest, "render_source.bin", native_source.tobytes())
-        return distance, valid
-
-
-    def _activate_synthetic_uip1_dump(self, root, manifest, fields):
-        manifest = self._active_uip1_manifest(manifest)
-        self._write_hashed_payload(root, manifest, "shadow_base_final_parallax.f32",
-                                   fields["shadow_final_parallax"].astype("<f4").tobytes())
-        ocr = [0] * dump_contract.SUBTITLE_OCR_RECORD_WORD_COUNT
-        ocr[:16] = [dump_contract.SUBTITLE_OCR_RECORD_SCHEMA, dump_contract.SUBTITLE_OCR_RECORD_TAG,
-                    1, 0, 0, 41, 0, 0, 0, 1920, 1080, 770, 434, 325, 430, 0]
-        plane = self._valid_uip1_state_words(generation=0, count=0,
-                                             timestamp=manifest["matched_observation_timestamp_us"])
-        for name, words in (("subtitle_ocr_record.u32", ocr), ("subtitle_locator_state.u32", plane)):
-            self._write_hashed_payload(root, manifest, name, self._pack_uint32_words(words))
-        self._write_synthetic_contour_tuple(root, manifest, ocr, plane)
+        plane = self._valid_plane_state_words(
+            **observation, protected=protected, usable=mask_current)
+        identity = self._valid_identity_words(**observation, mask_current=mask_current)
+        held = bool(plane[3])
+        condition = [coordinate.TEXT_MASK.condition_param_schema,
+                     coordinate.TEXT_MASK.condition_param_tag,
+                     int(held), 0, 2 if held else 0, plane[27] if held else 0]
+        band_bytes = dump_contract._subtitle_artifact_layouts(
+            analysed["width"], analysed["height"])["band"][1]
+        native = manifest["dimensions"]["source"]
+        payloads = {
+            "subtitle_plane_state.u32": self._pack_uint32_words(plane),
+            "subtitle_condition_params.u32": self._pack_uint32_words(condition),
+            "text_identity.u32": self._pack_uint32_words(identity),
+            "text_band.rgba16f": bytes(band_bytes),
+            "subtitle_condition_params.json": json.dumps(
+                dump_contract._subtitle_condition_metadata()).encode("utf-8"),
+            "render_source.bin": bytes(native["width"] * native["height"] *
+                                       (8 if native["format_value"] == 10 else 4)),
+        }
+        for name, payload in payloads.items():
+            self._write_hashed_payload(root, manifest, name, payload)
         self._write_subtitle_conditioning_document(root, manifest)
         (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        return manifest
+        return manifest, plane, identity
 
-
-    def _activate_synthetic_uip1_current_dump(self, root, manifest, fields):
-        import numpy as np
-
-        manifest = self._activate_synthetic_uip1_dump(root, manifest, fields)
-        ocr = self._valid_ocr_record_words()
-        ocr[7:9] = [0, 0]
-        plane = self._valid_uip1_state_words(generation=0,
-                                             timestamp=manifest["matched_observation_timestamp_us"])
-        for name, words in (("subtitle_ocr_record.u32", ocr), ("subtitle_locator_state.u32", plane)):
-            self._write_hashed_payload(root, manifest, name, self._pack_uint32_words(words))
-        self._write_synthetic_contour_tuple(root, manifest, ocr, plane)
-        conditioned = np.frombuffer((root / "shadow_final_parallax.f32").read_bytes(), dtype="<f4").reshape(fields["shadow_final_parallax"].shape)
-        self._write_subtitle_conditioning_document(root, manifest)
+    def _rewrite_words(self, root, manifest, name, words):
+        self._write_hashed_payload(root, manifest, name, self._pack_uint32_words(words))
         (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        return manifest, conditioned, plane, ocr
 
 
     def _write_synthetic_roi_geometry_dump(self, root, *, near_full=False):
@@ -2295,7 +2106,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "parallax_v2_position_field":
                 'ordinary Base inverse + depth_input_region embedding',
             "parallax_v2_conditioner_role":
-                'ordinary Base retains its existing slope bounds; protected Final is an independent diagnostic; shared pin field alone adds subtitle displacement',
+                "the scene's field keeps its slope bounds; text is never in a field: the draw's shared pin field holds the protected pixels at their plane",
         })
         manifest["dimensions"].update({
             "source": {
@@ -2809,36 +2620,53 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exact-frame statistics"):
                 dump_contract.verify_v2_dump_geometry(root)
 
-    def test_geometry_verifier_accepts_current_uip1_empty_authority_as_exact_base(self):
+    def test_geometry_verifier_accepts_a_current_mask_that_protects_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, fields = self._write_synthetic_geometry_dump(
                 root,
                 width=770,
                 height=434)
-            self._activate_synthetic_uip1_dump(root, manifest, fields)
+            self._activate_synthetic_text_mask_dump(root, manifest)
 
             summary = dump_contract.verify_v2_dump_geometry(root)
 
             subtitle = summary["subtitle_conditioning"]
-            self.assertEqual(subtitle["mode"], "subtitle-contours-v1")
+            self.assertEqual(subtitle["mode"], "text-mask-v1")
             self.assertTrue(subtitle["subtitle_evidence_verified"])
-            self.assertTrue(subtitle["ocr_authoritative"])
-            self.assertEqual(subtitle["ocr_ordinary_cover_horizontal_guard"]["cells"], 4)
-            self.assertIn(
-                "vertical-guard",
-                subtitle["ocr_ordinary_cover_horizontal_guard"]["policy"])
-            self.assertEqual(subtitle["current_count"], 0)
-            self.assertIn(
-                "shadow_base_final_parallax",
-                summary["chain_fields_verified"])
+            self.assertTrue(subtitle["mask_current"])
+            self.assertTrue(subtitle["scene_ready"])
+            self.assertTrue(subtitle["current_valid"])
+            self.assertFalse(subtitle["protected"])
+            self.assertEqual(subtitle["protected_pixels"], 0)
+            self.assertEqual(subtitle["active_level"], 0)
+            self.assertEqual((subtitle["band_top"], subtitle["band_height"]), (760, 320))
+            self.assertEqual(subtitle["matte"], {
+                "available": False, "protected_pixels": None, "count_matches_plane_state": None})
+            # The scene's field is the one field, with or without text.
+            self.assertEqual(summary["chain_fields_verified"],
+                             list(dump_contract._GEOMETRY_CHAIN_FIELDS))
+            self.assertNotIn("shadow_base_final_parallax", summary["chain_fields_verified"])
 
-    def test_dump46_geometry_verifier_authenticates_every_contour_artifact_hash_and_byte_count(self):
+    def test_geometry_verifier_accepts_an_observation_whose_mask_network_did_not_run(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest, fields = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest = self._activate_synthetic_uip1_dump(root, manifest, fields)
-            for role, name in dump_contract._SUBTITLE_CONTOUR_ARTIFACT_FILES.items():
+            manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+            self._activate_synthetic_text_mask_dump(root, manifest, mask_current=False)
+            subtitle = dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]
+            self.assertFalse(subtitle["mask_current"])
+            self.assertTrue(subtitle["scene_ready"])
+            self.assertFalse(subtitle["current_valid"])
+            self.assertFalse(subtitle["protected"])
+            self.assertEqual(subtitle["active_level"], 0)
+
+    def test_geometry_verifier_authenticates_every_text_protection_artifact_hash_and_byte_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+            manifest, _, _ = self._activate_synthetic_text_mask_dump(root, manifest, protected=True)
+            for role in ("plane_state", "condition", "identity", "band"):
+                name = dump_contract._SUBTITLE_ARTIFACT_FILES[role]
                 original = (root / name).read_bytes()
                 changed = bytearray(original)
                 changed[0] ^= 1
@@ -2851,44 +2679,42 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     dump_contract.verify_v2_dump_geometry(root)
                 self._write_hashed_payload(root, manifest, name, original)
                 (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-            self.assertTrue(dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]["contour"]["tuple_verified"])
+            self.assertTrue(dump_contract.verify_v2_dump_geometry(root)[
+                "subtitle_conditioning"]["subtitle_evidence_verified"])
 
-    def test_full_current_uip1_artifacts_preserve_independent_controller_clock(self):
+    def test_protected_dump_keeps_an_independent_plane_clock(self):
         for accepted_clock, clock_flags in ((999900, 8), (0, 0)):
             with self.subTest(accepted_clock=accepted_clock), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                manifest, fields = self._write_synthetic_geometry_dump(root, width=770, height=434)
-                manifest, _, plane, _ = self._activate_synthetic_uip1_current_dump(root, manifest, fields)
+                manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+                manifest, plane, _ = self._activate_synthetic_text_mask_dump(
+                    root, manifest, protected=True)
                 plane[25], plane[28], plane[29] = clock_flags, accepted_clock, 0
-                self._write_hashed_payload(root, manifest, "subtitle_locator_state.u32",
-                                           self._pack_uint32_words(plane))
-                (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
                 result = dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]
-                self.assertTrue(result["geometry_ready"])
+                self.assertTrue(result["scene_ready"])
+                self.assertTrue(result["protected"])
                 self.assertEqual(result["active_level"], 2)
-                self.assertEqual(result["geometry_publication_timestamp_us"], 1000001)
+                self.assertEqual(result["publication_timestamp_us"], 1000001)
                 self.assertEqual(result["adaptive"]["accepted_observation_timestamp_us"], accepted_clock)
-                self.assertEqual(result["adaptive"]["covered_count"], 1)
+                self.assertEqual(result["protected_pixels"], 1)
 
-    def test_full_held_uip1_artifacts_accept_equal_source_clock_and_independently_retained_ocr(self):
+    def test_held_dump_names_the_older_observation_in_state_identity_and_trace(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest, fields = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest, _, plane, ocr = self._activate_synthetic_uip1_current_dump(root, manifest, fields)
-            plane[4], ocr[5] = 40, 40
-            self._write_hashed_payload(root, manifest, "subtitle_locator_state.u32", self._pack_uint32_words(plane))
-            self._write_hashed_payload(root, manifest, "subtitle_ocr_record.u32", self._pack_uint32_words(ocr))
-            identity_name = dump_contract._SUBTITLE_CONTOUR_ARTIFACT_FILES["contour_identity"]
-            identity = list(struct.unpack("<32I", (root / identity_name).read_bytes()))
-            identity[4] = 40
-            self._write_hashed_payload(root, manifest, identity_name, self._pack_uint32_words(identity))
+            manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+            manifest, plane, identity = self._activate_synthetic_text_mask_dump(
+                root, manifest, protected=True)
+            plane[4], identity[4] = 40, 40
+            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
+            self._rewrite_words(root, manifest, "text_identity.u32", identity)
             input_region = json.loads((root / "depth_input_region.json").read_text(encoding="utf-8"))
             raw, _ = self._attach_gpu_trace(root, manifest, input_region, 770, 434)
             words = list(struct.unpack(f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
             base, _ = self._set_gpu_trace_reuse(
                 words, work=dump_contract.GPU_TRACE_WORK_SUBTITLE_OBSERVATION, host_outcome=1)
             words[base + 88:base + 128] = plane
-            words[base + 128:base + 134] = [4, coordinate.SUBTITLE_OCR.condition_param_tag,
+            words[base + 128:base + 134] = [4, coordinate.TEXT_MASK.condition_param_tag,
                                            1, 0, 2, plane[27]]
             raw = self._pack_uint32_words(words)
             parsed = dump_contract.validate_depth_input_region_document(
@@ -2906,9 +2732,21 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             result = dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]
             self.assertTrue(result["held_with_depth"])
             self.assertEqual(result["evidence_frame_id"], 40)
-            self.assertEqual(result["geometry_publication_timestamp_us"], 1000001)
-            self.assertEqual(result["current_count"], 1)
-            self.assertTrue(result["contour"]["tuple_verified"])
+            self.assertEqual(result["publication_timestamp_us"], 1000001)
+            self.assertTrue(result["protected"])
+
+            # The identity cannot be stamped with the completion's own frame.
+            identity[4] = 41
+            self._rewrite_words(root, manifest, "text_identity.u32", identity)
+            with self.assertRaisesRegex(ValueError, "SCT5 identity"):
+                dump_contract.verify_v2_dump_geometry(root)
+            identity[4] = 40
+            self._rewrite_words(root, manifest, "text_identity.u32", identity)
+            # Nor can the dumped state differ from the trace row's by one word.
+            plane[37] += 1
+            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
+            with self.assertRaisesRegex(ValueError, "held UIP4 artifact differs"):
+                dump_contract.verify_v2_dump_geometry(root)
 
 
     def test_schema46_requires_an_independent_positive_publication_clock(self):
@@ -2923,105 +2761,131 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 dump_contract.validate_v2_dump_manifest_document(changed)
 
 
-    def test_geometry_verifier_rejects_uip1_record_identity_and_nonbase_empty_output(self):
+    def test_geometry_verifier_rejects_text_protection_records_of_another_observation(self):
+        condition_name = "subtitle_condition_params.u32"
+        faults = {
+            "state-frame": ("subtitle_plane_state.u32", 4, 42, "UIP4 frame/time/source/field/reserved"),
+            "state-time": ("subtitle_plane_state.u32", 8, 1000002, "observation timestamp differs"),
+            "state-protected-word": ("subtitle_plane_state.u32", 3, 3, "flags/protected word"),
+            "state-reserved-word": ("subtitle_plane_state.u32", 21, 1, "reserved words"),
+            "state-tail": ("subtitle_plane_state.u32", 24, 0, "inactive adaptive UI tail"),
+            "identity-frame": ("text_identity.u32", 4, 42, "SCT5 identity"),
+            "identity-band": ("text_identity.u32", 11, 319, "SCT5 identity"),
+            "identity-recipe": ("text_identity.u32", 22, 26, "SCT5 identity"),
+            "condition-count": (condition_name, 2, 2, "SCP4 active payload"),
+            "condition-kind": (condition_name, 3, 1, "SCP4 active payload"),
+            "condition-plane": (condition_name, 5, 0, "SCP4 active payload"),
+            "condition-tag": (condition_name, 1, 999, "SCP4 condition has an invalid schema/tag"),
+        }
+        for name, (artifact, index, value, expected) in faults.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+                manifest, _, _ = self._activate_synthetic_text_mask_dump(
+                    root, manifest, protected=True)
+                payload = (root / artifact).read_bytes()
+                words = list(struct.unpack(f"<{len(payload) // 4}I", payload))
+                words[index] = value
+                self._rewrite_words(root, manifest, artifact, words)
+                with self.assertRaisesRegex(ValueError, expected):
+                    dump_contract.verify_v2_dump_geometry(root)
+
+    def test_geometry_verifier_joins_the_mask_word_to_the_plane_state_and_the_scene(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+            manifest, plane, identity = self._activate_synthetic_text_mask_dump(
+                root, manifest, protected=True)
+            # A usable plane state needs a current mask.
+            identity[2] = identity[23] = 0
+            self._rewrite_words(root, manifest, "text_identity.u32", identity)
+            with self.assertRaisesRegex(ValueError, "usable verdict"):
+                dump_contract.verify_v2_dump_geometry(root)
+            # And a current mask over a usable scene needs a usable plane state.
+            identity[2] = identity[23] = 1
+            self._rewrite_words(root, manifest, "text_identity.u32", identity)
+            unusable = self._valid_plane_state_words(generation=0, usable=False)
+            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", unusable)
+            with self.assertRaisesRegex(ValueError, "usable verdict"):
+                dump_contract.verify_v2_dump_geometry(root)
+
+    def test_geometry_verifier_rejects_rehashed_sidecar_corruption(self):
+        corruptions = {
+            "source-size": ("render_source.bin", lambda data: data[:-1], "native source"),
+            "condition-binding": (
+                "subtitle_condition_params.json",
+                lambda data: data.replace(b'text_identity.u32', b'foreign_identity.u32'),
+                "unknown tuple binding"),
+            "condition-json": ("subtitle_condition_params.json", lambda data: data[:-1], "invalid JSON"),
+        }
+        for name, (artifact, corrupt, expected) in corruptions.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+                manifest, _, _ = self._activate_synthetic_text_mask_dump(root, manifest)
+                original = (root / artifact).read_bytes()
+                self._write_hashed_payload(root, manifest, artifact, corrupt(original))
+                (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, expected):
+                    dump_contract.verify_v2_dump_geometry(root)
+
+    def test_final_field_stays_the_limiter_replay_while_text_is_protected(self):
         import numpy as np
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest, fields = self._write_synthetic_geometry_dump(
-                root,
-                width=770,
-                height=434)
-            manifest = self._activate_synthetic_uip1_dump(root, manifest, fields)
-
-            record = list(struct.unpack(
-                f"<{dump_contract.SUBTITLE_OCR_RECORD_WORD_COUNT}I",
-                (root / "subtitle_ocr_record.u32").read_bytes()))
-            record[5] = 42
-            self._write_hashed_payload(
-                root, manifest, "subtitle_ocr_record.u32",
-                self._pack_uint32_words(record))
-            (root / "dump_manifest.json").write_text(
-                json.dumps(manifest), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "identity disagrees"):
-                dump_contract.verify_v2_dump_geometry(root)
-
-            record[5] = 41
-            self._write_hashed_payload(
-                root, manifest, "subtitle_ocr_record.u32",
-                self._pack_uint32_words(record))
+            manifest, fields = self._write_synthetic_geometry_dump(root, width=770, height=434)
+            manifest, _, _ = self._activate_synthetic_text_mask_dump(
+                root, manifest, protected=True)
+            dump_contract.verify_v2_dump_geometry(root)
+            # Text is held at its plane by the draw. A field that moved under the band is not
+            # the scene's field.
             changed = fields["shadow_final_parallax"].copy()
-            changed[0, 0] = np.nextafter(
-                changed[0, 0], np.float32(np.inf), dtype=np.float32)
+            changed[400, 300] = np.nextafter(changed[400, 300], np.float32(np.inf), dtype=np.float32)
             self._write_hashed_payload(
-                root, manifest, "shadow_final_parallax.f32",
-                changed.astype("<f4").tobytes())
-            (root / "dump_manifest.json").write_text(
-                json.dumps(manifest), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "inactive Base copy"):
+                root, manifest, "shadow_final_parallax.f32", changed.astype("<f4").tobytes())
+            (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "exact recurrence/serial-Q30 limiter replay"):
                 dump_contract.verify_v2_dump_geometry(root)
 
-    def test_geometry_verifier_replays_gaussian_chain_and_rejects_controller_and_wrong_ocr(self):
+    def test_actual_draw_matte_is_summarized_against_the_dumped_observation(self):
         import numpy as np
+
+        def descriptor(payload):
+            return {"available": True, "required": False,
+                    "stage": "actual draw binding observation",
+                    "description": "authored test draw observation",
+                    "sha256": hashlib.sha256(payload).hexdigest(), "byte_count": len(payload),
+                    "unavailable_reason": ""}
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest, fields = self._write_synthetic_geometry_dump(
-                root,
-                width=770,
-                height=434)
-            manifest, fade_one, locator, ocr = (
-                self._activate_synthetic_uip1_current_dump(
-                    root, manifest, fields))
+            manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+            manifest, plane, identity = self._activate_synthetic_text_mask_dump(
+                root, manifest, protected=True)
+            plane[37] = 3
+            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
+            matte = np.zeros((320, 1920), dtype="<u4")
+            matte[5, 10:13] = 1
 
-            summary = dump_contract.verify_v2_dump_geometry(root)
-            self.assertEqual(summary["subtitle_conditioning"]["current_count"], 1)
-            base = fields["shadow_final_parallax"]
-            self.assertTrue(np.array_equal(fade_one[0, 0], base[0, 0]))
-            self.assertTrue(np.any(
-                fade_one[350:401, 120:650] != base[350:401, 120:650]))
+            def publish(matte_values):
+                payload = matte_values.tobytes()
+                (root / "actual_draw_M.u32").write_bytes(payload)
+                manifest["artifacts"]["actual_draw_M.u32"] = descriptor(payload)
+                (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                return dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]["matte"]
 
-            locator[24] = 0
-            self._write_hashed_payload(
-                root, manifest, "subtitle_locator_state.u32",
-                self._pack_uint32_words(locator))
-            (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "inactive adaptive UI tail"):
-                dump_contract.verify_v2_dump_geometry(root)
-            locator[24] = 1
-            self._write_hashed_payload(
-                root, manifest, "subtitle_locator_state.u32",
-                self._pack_uint32_words(locator))
-            # Restore authenticated full strength; actual Gaussian M/proposal/C75 are saved
-            # independently. Final is the shared post-conditioned field, not a repeated pin.
-            fade_two = fade_one.copy()
-            fade_two_payload = fade_two.astype("<f4").tobytes()
-            (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-            summary = dump_contract.verify_v2_dump_geometry(root)
-            self.assertEqual(summary["subtitle_conditioning"]["active_level"], 2)
-            self.assertTrue(summary["subtitle_conditioning"]["gaussian"]["gaussian_final_verified"])
-
-            tampered = fade_two.copy()
-            tampered[360, 200] = np.nextafter(
-                tampered[360, 200], np.float32(np.inf), dtype=np.float32)
-            tampered_payload = tampered.astype("<f4").tobytes()
-            self._write_hashed_payload(
-                root, manifest, "shadow_final_parallax.f32", tampered_payload)
-            (root / "dump_manifest.json").write_text(
-                json.dumps(manifest), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "Gaussian Final"):
-                dump_contract.verify_v2_dump_geometry(root)
-
-            self._write_hashed_payload(
-                root, manifest, "shadow_final_parallax.f32", fade_two_payload)
-            final = dump_contract.SUBTITLE_OCR_FINAL_BOX_WORD_OFFSET
-            ocr[final] += 1
-            self._write_hashed_payload(
-                root, manifest, "subtitle_ocr_record.u32",
-                self._pack_uint32_words(ocr))
-            (root / "dump_manifest.json").write_text(
-                json.dumps(manifest), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "does not contain|not exact"):
+            self.assertEqual(publish(matte), {
+                "available": True, "protected_pixels": 3, "count_matches_plane_state": True})
+            # A matte that marks another count than the plane state recorded is reported.
+            matte[6, 10] = 1
+            self.assertEqual(publish(matte), {
+                "available": True, "protected_pixels": 4, "count_matches_plane_state": False})
+            # A texture that is not a 0/1 matte of the band is not summarized as one.
+            self.assertFalse(publish(np.full((320, 1920), 2, dtype="<u4"))["available"])
+            self.assertFalse(publish(np.zeros((1, 1920), dtype="<u4"))["available"])
+            (root / "actual_draw_M.u32").write_bytes(bytes(8))
+            with self.assertRaisesRegex(ValueError, "content hash mismatch"):
                 dump_contract.verify_v2_dump_geometry(root)
 
 
@@ -3502,7 +3366,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual(dump_contract.GPU_TRACE_CONTRACT_SCHEMA, 6)
         self.assertEqual(dump_contract.GPU_TRACE_DECODED_SCHEMA, 8)
         self.assertEqual(summary["record_words"], 136)
-        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_locator_begin"], 88)
+        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"], 88)
         self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_condition_begin"], 128)
         self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["observation_timestamp_low"], 134)
         self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["observation_timestamp_high"], 135)
@@ -3618,9 +3482,9 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertTrue(record["subtitle_condition"]["held_with_depth"])
         self.assertEqual(record["subtitle_plane"]["frame_id"], 40)
 
-        locator = base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
-            "subtitle_locator_begin"]
-        words[locator + 4] = 41
+        plane_state = base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
+            "subtitle_plane_begin"]
+        words[plane_state + 4] = 41
         with self.assertRaisesRegex(ValueError, "invalid finalized UIP4|UIP4"):
             dump_contract.validate_gpu_trace_ring(
                 struct.pack(f"<{len(words)}I", *words),
@@ -3648,11 +3512,11 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         words[oldest_base + 3] = 0
         words[oldest_base + 4] = 40
         words[oldest_base + 5] = 0
-        oldest_locator = oldest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
-            "subtitle_locator_begin"]
-        words[oldest_locator + 4] = 40
-        words[oldest_locator + 8] = 1_000_000
-        words[oldest_locator + 28] = 1_000_000
+        oldest_plane_state = oldest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
+            "subtitle_plane_begin"]
+        words[oldest_plane_state + 4] = 40
+        words[oldest_plane_state + 8] = 1_000_000
+        words[oldest_plane_state + 28] = 1_000_000
         words[oldest_base + 134] = 1_000_000
         words[oldest_base + 135] = 0
         words[4:8] = [3, 0, 1, 2]
@@ -3672,9 +3536,9 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "held-with-depth")
 
         changed = words.copy()
-        newest_locator = newest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
-            "subtitle_locator_begin"]
-        changed[newest_locator + 27] ^= 1
+        newest_plane_state = newest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
+            "subtitle_plane_begin"]
+        changed[newest_plane_state + 27] ^= 1
         with self.assertRaisesRegex(ValueError, "immediately prior record"):
             dump_contract.validate_gpu_trace_ring(
                 struct.pack(f"<{len(changed)}I", *changed),
@@ -3692,7 +3556,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         words = list(struct.unpack(f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
         base, _ = self._set_gpu_trace_reuse(
             words, work=dump_contract.GPU_TRACE_WORK_SUBTITLE_OBSERVATION, host_outcome=1)
-        plane = base + dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_locator_begin"]
+        plane = base + dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"]
         words[plane + 8] = self.manifest["matched_observation_timestamp_us"]
         decoded = dump_contract.validate_gpu_trace_ring(
             self._pack_uint32_words(words), matched_frame_id=41, analysis_generation=0,
@@ -3710,7 +3574,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 source_width=1920, source_height=1080, field_width=16, field_height=12,
                 expected_domain_tag=domain_tag, input_domain_reset=False)
 
-    def test_gpu_trace_abstention_cannot_grant_current_uip1_slots(self):
+    def test_gpu_trace_abstention_cannot_claim_a_usable_observation(self):
         input_region = copy.deepcopy(self.depth_input_region)
         input_region["analysis"]["tensor_extent_px"] = {"width": 16, "height": 12}
         input_region["analysis"]["tensor_content_rect_px"] = {
@@ -3721,13 +3585,13 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         for mask in (0, 1):
             changed = words.copy()
             changed[plane + 2], changed[plane + 3] = 1, mask
-            with self.subTest(mask=mask), self.assertRaisesRegex(ValueError, "abstention cannot grant"):
+            with self.subTest(mask=mask), self.assertRaisesRegex(ValueError, "abstention cannot claim"):
                 dump_contract.validate_gpu_trace_ring(
                     self._pack_uint32_words(changed), matched_frame_id=41, analysis_generation=0,
                     source_width=1920, source_height=1080, field_width=16, field_height=12,
                     expected_domain_tag=domain_tag, input_domain_reset=False)
 
-    def test_gpu_trace_optional_current_tuple_authenticates_layout_without_inventing_covers(self):
+    def test_gpu_trace_current_tuple_holds_text_with_count_one_and_no_kind(self):
         input_region = copy.deepcopy(self.depth_input_region)
         input_region["analysis"]["tensor_extent_px"] = {"width": 16, "height": 12}
         input_region["analysis"]["tensor_content_rect_px"] = {
@@ -3736,7 +3600,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         words = list(struct.unpack(f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
         base = dump_contract.GPU_TRACE_HEADER_WORD_COUNT
         transaction = base + 24
-        work = dump_contract.GPU_TRACE_WORK_OPTIONAL_OCR
+        work = dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK
         words[base + 14], words[base + 15] = work, 1
         words[transaction + 7] = dump_contract.GPU_TRACE_OPTIONAL_RECEIPT_MAGIC
         words[transaction + 1] = (1 ^ dump_contract.GPU_TRACE_DECISION_COOKIE ^
@@ -3744,19 +3608,17 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         words[transaction + 13] = work
         words[transaction + 14] = work ^ dump_contract.GPU_TRACE_WORK_FLAGS_COOKIE
         words[base + 90], words[base + 91] = 1, 1
-        words[base + 128:base + 134] = [4, coordinate.SUBTITLE_OCR.condition_param_tag,
-                                       1, 1, 2, words[base + 88 + 27]]
+        words[base + 128:base + 134] = [4, coordinate.TEXT_MASK.condition_param_tag,
+                                       1, 0, 2, words[base + 88 + 27]]
         decoded = dump_contract.validate_gpu_trace_ring(
             self._pack_uint32_words(words), matched_frame_id=41, analysis_generation=0,
             source_width=1920, source_height=1080, field_width=16, field_height=12,
             expected_domain_tag=domain_tag, input_domain_reset=False)
         row = decoded["decoded"]["records"][0]
-        self.assertEqual(row["subtitle_disposition"]["name"], "optional-ocr")
+        self.assertEqual(row["subtitle_disposition"]["name"], "optional-text-mask")
         self.assertTrue(row["subtitle_condition"]["active"])
         self.assertEqual(row["subtitle_plane"]["current_count"], 1)
         self.assertNotIn("current_rectangles", row["subtitle_plane"])
-        self.assertNotIn("subtitle_locator", row)
-        self.assertNotIn("subtitle_locator_words", row)
 
     def test_gpu_trace_rejects_all_retired_approach_and_retreat_fields(self):
         input_region = copy.deepcopy(self.depth_input_region)
@@ -3766,8 +3628,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         raw, _, domain_tag = self._gpu_trace_ring_payload(input_region, 16, 12)
         original = list(struct.unpack(f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
         adaptive = (dump_contract.GPU_TRACE_HEADER_WORD_COUNT +
-                    dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_locator_begin"] +
-                    coordinate.SUBTITLE_OCR.plane_adaptive_offset)
+                    dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"] +
+                    coordinate.TEXT_MASK.plane_adaptive_offset)
         for field in (1, 6, 7, 8, 9, 10, 11):
             words = original.copy()
             words[adaptive + field] |= 1
@@ -3798,15 +3660,15 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         def record(frame, sequence, clock, count, target):
             row = template[h:h + n].copy()
             row[2:6] = [sequence, 0, frame, 0]
-            work, marker = dump_contract.GPU_TRACE_WORK_OPTIONAL_OCR, dump_contract.GPU_TRACE_OPTIONAL_RECEIPT_MAGIC
+            work, marker = dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK, dump_contract.GPU_TRACE_OPTIONAL_RECEIPT_MAGIC
             row[14], row[15] = work, 1
             row[25] = 1 ^ dump_contract.GPU_TRACE_DECISION_COOKIE ^ marker
             row[31], row[37], row[38] = marker, work, work ^ dump_contract.GPU_TRACE_WORK_FLAGS_COOKIE
-            plane = self._valid_uip1_state_words(frame=frame, generation=0, timestamp=clock,
-                source=(1920, 1080), field=(16, 12), count=count, current_valid=True)
+            plane = self._valid_plane_state_words(frame=frame, generation=0, timestamp=clock,
+                source=(1920, 1080), field=(16, 12), protected=bool(count), usable=True)
             plane[27] = float_bits(target)
             row[88:128] = plane
-            row[128:134] = [4, coordinate.SUBTITLE_OCR.condition_param_tag,
+            row[128:134] = [4, coordinate.TEXT_MASK.condition_param_tag,
                              count, 0, 2 if count else 0, plane[27] if count else 0]
             row[134:136] = [clock & 0xffffffff, clock >> 32]
             return row
@@ -3833,7 +3695,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "newer empty UI"):
             check(timestamp, .01, reset=True, prior=False)
 
-    def test_gpu_trace_rejects_retired_due_work_and_ocr_on_reuse(self):
+    def test_gpu_trace_rejects_retired_due_work_and_text_mask_on_reuse(self):
         input_region = copy.deepcopy(self.depth_input_region)
         input_region["analysis"]["tensor_extent_px"] = {"width": 16, "height": 12}
         input_region["analysis"]["tensor_content_rect_px"] = {
@@ -3855,7 +3717,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         words = list(struct.unpack(
             f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
         base, transaction = self._set_gpu_trace_reuse(
-            words, work=dump_contract.GPU_TRACE_WORK_OPTIONAL_OCR, host_outcome=1)
+            words, work=dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK, host_outcome=1)
         marker = dump_contract.GPU_TRACE_OPTIONAL_RECEIPT_MAGIC
         words[transaction + 1] = dump_contract.GPU_TRACE_DECISION_COOKIE ^ marker
         words[transaction + 7] = marker
@@ -3881,12 +3743,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 expected_domain_tag=domain_tag, input_domain_reset=False)
 
     def test_gpu_trace_reuse_cannot_claim_direct_subtitle_publication(self):
-        for work in (dump_contract.GPU_TRACE_WORK_OPTIONAL_OCR,
+        for work in (dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK,
                      dump_contract.GPU_TRACE_WORK_SUBTITLE_OBSERVATION):
             with self.subTest(work=work):
                 self.assertEqual(dump_contract._gpu_trace_subtitle_disposition(
                     work, 1, 1, True, False,
-                    dump_contract.GPU_TRACE_FLAG_OCR_RECORD_SUBMITTED |
+                    dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
                     dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED), 6)
                 self.assertEqual(dump_contract._gpu_trace_subtitle_disposition(
                     work, 1, 1, True, False,
@@ -3923,16 +3785,16 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         words[oldest_base + 3] = 0
         words[oldest_base + 4] = 40
         words[oldest_base + 5] = 0
-        oldest_locator = oldest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
-            "subtitle_locator_begin"]
-        words[oldest_locator + 4] = 40
+        oldest_plane_state = oldest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
+            "subtitle_plane_begin"]
+        words[oldest_plane_state + 4] = 40
         newer_timestamp = 1_000_041
         older_timestamp = newer_timestamp + 1
-        words[oldest_locator + 8] = older_timestamp
-        words[oldest_locator + 28] = older_timestamp
-        newest_locator = newest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_locator_begin"]
-        words[newest_locator + 8] = newer_timestamp
-        words[newest_locator + 28] = newer_timestamp
+        words[oldest_plane_state + 8] = older_timestamp
+        words[oldest_plane_state + 28] = older_timestamp
+        newest_plane_state = newest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"]
+        words[newest_plane_state + 8] = newer_timestamp
+        words[newest_plane_state + 28] = newer_timestamp
         words[oldest_base + 134] = older_timestamp
         words[oldest_base + 135] = 0
         words[newest_base + 134] = newer_timestamp
@@ -4055,7 +3917,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 else:
                     path = root / "gpu_trace_contract.json"
                     document = json.loads(path.read_text())
-                    document["record_word_offsets"]["subtitle_locator_begin"] += 1
+                    document["record_word_offsets"]["subtitle_plane_begin"] += 1
                     payload = json.dumps(document).encode()
                     path.write_bytes(payload)
                     manifest["artifacts"]["gpu_trace_contract.json"]["sha256"] = (
@@ -4682,41 +4544,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             dump_contract.validate_shadow_frame_stats_document(changed)
 
 
-    def test_schema51_dense_matte_is_same_observation_bounded_and_clears_empty(self):
-        import numpy as np
-        source = np.full((21, 25, 4), np.float16(.8), dtype="<f2")
-        source[..., 3] = np.float16(1)
-        support = np.zeros((21, 25), dtype="<u4")
-        support[10, 12] = 1
-        dense = dump_contract.subtitle_dense_glyph_matte(support, source)
-        self.assertEqual(dense[10, 18], 1)  # three same-frame body steps plus native collar3
-        self.assertEqual(dense[10, 19], 0)  # strict maximum horizontal expansion6
-        self.assertEqual(dense[16, 18], 0)  # collar is37-offset shape, never a7x7 square
-        self.assertFalse(dump_contract.subtitle_dense_glyph_matte(np.zeros_like(support), source).any())
-        source[10, 13, 3] = np.float16(0)
-        self.assertEqual(dump_contract.subtitle_dense_glyph_matte(support, source)[10, 13], 0)
-        source[10, 13, 3] = np.float16(1)
-        source[10, 13, 0] = np.float16(1.25)
-        self.assertEqual(dump_contract.subtitle_dense_glyph_matte(support, source)[10, 13], 0)
-        source[10, 12, 0] = np.float16(-.25)
-        with self.assertRaisesRegex(ValueError, "valid joined display pixel"):
-            dump_contract.subtitle_dense_glyph_matte(support, source)
-        source[10, 12, 0] = np.float16(.8)
-        support[0, 0] = 2
-        with self.assertRaisesRegex(ValueError, "literal zero or one"):
-            dump_contract.subtitle_dense_glyph_matte(support, source)
-
-    def test_schema51_brightness_barrier_limits_body_but_keeps_native_collar(self):
-        import numpy as np
-        source = np.full((9, 19, 4), np.float16(.3), dtype="<f2")
-        source[..., 3] = np.float16(1)
-        source[:, :8, :3] = np.float16(.8)
-        support = np.zeros((9, 19), dtype="<u4")
-        support[4, 7] = 1
-        dense = dump_contract.subtitle_dense_glyph_matte(support, source)
-        self.assertEqual(dense[4, 10], 1)
-        self.assertEqual(dense[4, 11], 0)
-
     def test_schema51_rejects_unknown_selected_map_even_with_valid_final_diagnostic(self):
         manifest = copy.deepcopy(self.manifest)
         manifest["selected_map"]["combined_map"] = "continuous-final-inverse"
@@ -4736,16 +4563,16 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             dump_contract.validate_v2_dump_manifest_document(manifest)
         for enabled in (False, True):
             with self.subTest(enabled=enabled):
-                manifest = self._active_uip1_manifest(self.manifest)
+                manifest = self._active_text_mask_manifest(self.manifest)
                 manifest["selected_map"]["render_enabled"] = enabled
                 decoded = dump_contract.validate_v2_dump_manifest_document(manifest)
                 self.assertIs(decoded["subtitle_render_enabled"], enabled)
                 self.assertTrue(decoded["subtitle_conditioning"]["live"])
-                self.assertNotIn("shadow_final_parallax", decoded["position_authority"])
+                self.assertIn("shadow_final_parallax", decoded["position_authority"])
 
     def test_schema51_selected_map_metadata_requires_exported_byte_counts(self):
-        names = ("subtitle_glyph_matte.json", "subtitle_condition_params.json", "render_source.bin")
-        valid = self._active_uip1_manifest(self.manifest)
+        names = ("subtitle_condition_params.json", "render_source.bin")
+        valid = self._active_text_mask_manifest(self.manifest)
         dump_contract.validate_v2_dump_manifest_document(valid)
         for name in names:
             for bad in (None, True, False, 0, -1, 1.5, "907"):
@@ -4774,7 +4601,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
     def test_schema51_selected_map_metadata_authenticates_actual_length_and_hash(self):
         payloads = {
-            "subtitle_glyph_matte.json": b'{"schema": 1}\n',
             "subtitle_condition_params.json": b'{"artifact": "subtitle_condition_params.u32"}\n',
             "render_source.bin": b"\x00" * 16,
         }
@@ -4802,1086 +4628,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     descriptor["sha256"] = "0" * 64
                     with self.assertRaisesRegex(ValueError, "content hash mismatch"):
                         dump_contract._read_hashed_artifact(root, artifacts, name)
-
-    def test_schema51_analytic_inputs_reject_independently_rehashed_corruption(self):
-        import tempfile
-        from pathlib import Path
-        corruptions = {
-            "matte": ("subtitle_glyph_matte.u32", lambda data: struct.pack("<I", 2) + data[4:], "native glyph matte"),
-            "condition": ("subtitle_condition_params.u32", lambda data: struct.pack("<I", 999) + data[4:], "SCP4 condition"),
-            "source-size": ("render_source.bin", lambda data: data[:-1], "native source"),
-            "matte-recipe": ("subtitle_glyph_matte.json", lambda data: data.replace(b'"schema": 1', b'"schema": 2', 1), "unknown recipe"),
-            "condition-binding": ("subtitle_condition_params.json", lambda data: data.replace(b'contour_identity.u32', b'foreign_identity.u32'), "unknown recipe"),
-        }
-        for name, (artifact, corrupt, expected) in corruptions.items():
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                manifest, fields = self._write_synthetic_geometry_dump(root, width=770, height=434)
-                manifest = self._activate_synthetic_uip1_dump(root, manifest, fields)
-                original = (root / artifact).read_bytes()
-                self._write_hashed_payload(root, manifest, artifact, corrupt(original))
-                (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, expected):
-                    dump_contract.verify_v2_dump_geometry(root)
-
-
-class SubtitleContourTupleContractTests(unittest.TestCase):
-    """Small independently authored tuple fixtures; no detector or native-renderer replica."""
-
-    @staticmethod
-    def _legacy_word(kind, dx=0, dy=0, weak=False):
-        return kind | (int(weak) << 3) | ((dx + 4) << 4) | ((dy + 4) << 8)
-
-    def _tuple(self, *, rectangles=True, ocr_authoritative=True, geometry_ready=True,
-               source_width=24, source_height=12, invalid_probe=False, current_kind_mask=0):
-        from fractions import Fraction
-        import numpy as np
-
-        policy = coordinate.EXPECTED_SUBTITLE_OCR["contour_policy"]
-        content = (1, 1, 6, 5)
-        field_width, field_height = 7, 6
-        crop_height = min(source_height, (source_width + 5) // 6)
-        crop_top = source_height - crop_height
-        eligible = max(source_width, source_height) <= policy["source_max_extent"]
-        snapshot = eligible and ocr_authoritative and geometry_ready
-        current_count = int(rectangles and snapshot)
-        valid = bool(snapshot and current_count and not invalid_probe)
-        shape = ((crop_height, source_width) if eligible else (1, 1))
-        source = np.zeros((*shape, 4), dtype="<f2")
-        history = np.zeros((*shape, 4), dtype="<f4")
-        support = np.zeros(shape, dtype="<u4")
-        probability = np.zeros(coordinate.SUBTITLE_OCR.output_shape, dtype="<f4")
-        if snapshot:
-            source[..., :3] = np.float16(0.25)
-            source[..., 3] = np.float16(1)
-            probability.fill(np.float32(0.6))
-        if valid:
-            support[1, 12] = 1
-            support[1, 13] = 1
-            support[1, 15] = 1
-            probability.fill(0)
-            # Exact integer detector scale in this small fixture gives independent bilinear
-            # contributor indices. Positive-count diagnostic pixels elsewhere remain unprotected.
-            for py, px in ((1, 12), (1, 13), (1, 15)):
-                dx = int((px + .5) * 960 / source_width - .5)
-                dy = int((py + .5) * 160 / crop_height - .5)
-                probability[0, 0, dy:dy + 2, dx:dx + 2] = np.float32(.6)
-            # Three actual bright stroke samples with current contrast and learned palette.
-            # Probability alone no longer authorizes a flat filled word rectangle.
-            source[1, (12, 13, 15), :3] = np.float16(0.875)
-        if snapshot:
-            history[..., :3] = source[..., :3].astype(np.float32)
-            history[..., 3] = np.float32(policy["history_feature_valid_bit"])
-            history[..., 3][support != 0] = np.float32(
-                policy["history_feature_valid_bit"] | policy["history_feature_mask_bit"] |
-                (policy["history_confirmation_observations"] << policy["history_feature_count_shift"]))
-        # Brute geometric intersection of each source pixel's rational area with each node's
-        # open +/-1 sampling support. This does not use the reader's summed-area gather.
-        pin = np.zeros((field_height, field_width), dtype="<u4")
-        for py, px in zip(*np.nonzero(support)):
-            xlow = content[0] + Fraction(int(px) * 5, source_width) - Fraction(1, 2)
-            xhigh = content[0] + Fraction((int(px) + 1) * 5, source_width) - Fraction(1, 2)
-            ylow = content[1] + Fraction((int(py) + crop_top) * 4, source_height) - Fraction(1, 2)
-            yhigh = content[1] + Fraction((int(py) + crop_top + 1) * 4, source_height) - Fraction(1, 2)
-            for y in range(content[1], content[3]):
-                for x in range(content[0], content[2]):
-                    if xlow < x + 1 and xhigh > x - 1 and ylow < y + 1 and yhigh > y - 1:
-                        pin[y, x] = 1
-        distance = np.full(pin.shape, np.inf, dtype="<f4")
-        offset = policy["gaussian_center_offset_source_pixels"]
-        centers = [(int(px) + dx, int(py) + dy) for py, px in zip(*np.nonzero(support))
-                   for dx, dy in ((0, 0), (-offset, 0), (offset, 0), (0, -offset), (0, offset))]
-        for y in range(content[1], content[3]):
-            for x in range(content[0], content[2]):
-                if centers:
-                    qx = (x - content[0] + .5) * source_width / (content[2] - content[0]) - .5
-                    qy = (y - content[1] + .5) * source_height / (content[3] - content[1]) - .5 - crop_top
-                    cw, ch = content[2] - content[0], content[3] - content[1]
-                    rx = source_width / cw + policy["distance_completion_source_pixels"]
-                    ry = source_height / ch + policy["distance_completion_source_pixels"]
-                    cx = ((1 << 29) // cw) / (1 << 30) * cw
-                    rational_y = Fraction((2 * (y - content[1]) + 1) * source_height,
-                                          2 * ch) - Fraction(1, 2) - crop_top
-                    rational_radius_y = Fraction(source_height, ch) + policy["distance_completion_source_pixels"]
-                    eligible = [(px, py) for px, py in centers if abs(rational_y - py) <= rational_radius_y]
-                    if eligible:
-                        distance[y, x] = min(max(abs(qx - px) - rx, 0) * cx for px, py in eligible)
-        cx = np.clip(np.arange(field_width), content[0], content[2] - 1)
-        cy = np.clip(np.arange(field_height), content[1], content[3] - 1)
-        # Tuple-only proof has no Base. Author exact mandatory D0 endpoints; Base-dependent
-        # M/direct-proposal proof is exercised separately with the joined immutable field.
-        weight = ((distance[np.ix_(cy, cx)] == 0).astype("<f4")
-                  if centers else np.zeros(pin.shape, dtype="<f4"))
-        common = {"evidence_frame_id": 17, "analysis_generation": (1 << 32) + 2,
-                  "source_width": source_width, "source_height": source_height,
-                  "field_width": field_width, "field_height": field_height, "tensor_content": content,
-                  "roi_top": 2, "roi_bottom": 5,
-                  "observation_timestamp_us": (1 << 32) + 1234,
-                  "geometry_ready": geometry_ready, "ocr_authoritative": ocr_authoritative,
-                  "current_rectangles": ([{"left": 2, "top": 3, "right": 5, "bottom": 5}]
-                                         if current_count else [])}
-        common["plane_state"] = {
-            "current_count": current_count, "current_slot_mask": (1 << current_count) - 1,
-            "current_ribbon_mask": current_kind_mask, "flags": int(snapshot),
-            "warmup_packed": 0,
-            "current_valid": bool(snapshot), "cover_geometry_verified": True,
-            "current_rectangles": copy.deepcopy(common["current_rectangles"]),
-            "matched_frame_id": common["evidence_frame_id"],
-            "observation_timestamp_us": common["observation_timestamp_us"],
-            "analysis_generation": common["analysis_generation"],
-            "source_width": source_width, "source_height": source_height,
-            "field_width": field_width, "field_height": field_height, "tensor_content_rect": content,
-            "adaptive": {"invalid_count": int(invalid_probe)},
-        }
-        # This authored contour fixture uses equal raw cores/covers. Integration fixtures pass
-        # the independently decoded OCR raw cores, including their narrower vertical search.
-        common["current_cores"] = copy.deepcopy(common["current_rectangles"])
-        identity = [policy["history_schema"], policy["history_tag"], int(valid), 0,
-                    17, 0, 2, 1, source_width, source_height, crop_top, crop_height, 7, 6, 2, 5,
-                    *content, 1234, 1, policy["recipe"], int(snapshot), *([0] * 8)]
-        payloads = {"contour_support": support.tobytes(), "contour_field_pin": pin.tobytes(),
-                    "contour_distance": distance.tobytes(), "contour_identity": struct.pack("<32I", *identity),
-                    "contour_history": history.tobytes(), "contour_source": source.tobytes(),
-                    "ocr_probability": probability.tobytes(), "gaussian_weight": weight.tobytes(),
-                    "gaussian_blend": bytes(field_width * field_height * 4),
-                    "gaussian_vertical_conditioned": bytes(field_width * field_height * 4),
-                    "gaussian_control": struct.pack("<I", int(bool(centers)))}
-        return payloads, common
-
-
-    def test_nonempty_tuple_matches_independent_rational_footprint_and_exhaustive_distance(self):
-        payloads, common = self._tuple()
-        result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-        self.assertTrue(result["tuple_verified"])
-        self.assertTrue(result["authority_valid"])
-        self.assertEqual(result["support_pixels"], 3)
-        self.assertEqual(result["weak_support_pixels"], 0)
-        self.assertEqual(result["history_rgb_valid_pixels"], 96)
-        self.assertEqual(result["history_confirmation_count_histogram"],
-                         {"0": 93, "1": 0, "2": 0, "3": 0, "4": 3})
-        self.assertEqual(result["history_anchor_current_bit_mismatch_pixels"], 0)
-        self.assertFalse(result["history_confirmation_chain_verified"])
-        self.assertIn("not-semantic-text", result["support_semantics"])
-        self.assertTrue(result["integer_bilinear_projection_verified"])
-        self.assertTrue(result["slope_budget_verified"])
-        self.assertEqual(result["inference_owner_frame_id"], 17)
-        self.assertEqual(result["inference_owner_observation_timestamp_us"], (1 << 32) + 1234)
-        self.assertIn("no-current-presentation", result["source_pixel_relation"])
-
-    def test_all_eleven_roles_reject_missing_extra_truncated_appended_and_untyped_payloads(self):
-        payloads, common = self._tuple()
-        for role in payloads:
-            for fault in ("missing", "short", "long", "untyped"):
-                changed = dict(payloads)
-                if fault == "missing":
-                    changed.pop(role)
-                elif fault == "short":
-                    changed[role] = changed[role][:-1]
-                elif fault == "long":
-                    changed[role] += b"\x00"
-                else:
-                    changed[role] = list(changed[role])
-                with self.subTest(role=role, fault=fault), self.assertRaisesRegex(ValueError, "eleven|byte length/type"):
-                    dump_contract.validate_subtitle_contour_tuple(changed, **common)
-        changed = {**payloads, "alpha": b""}
-        with self.assertRaisesRegex(ValueError, "eleven"):
-            dump_contract.validate_subtitle_contour_tuple(changed, **common)
-
-    def test_every_sct5_identity_word_binds_source_clock_shape_roi_recipe_snapshot_and_reserved_zero(self):
-        payloads, common = self._tuple()
-        words = list(struct.unpack("<32I", payloads["contour_identity"]))
-        for index in range(32):
-            changed = dict(payloads)
-            modified = words.copy()
-            modified[index] ^= 1
-            changed["contour_identity"] = struct.pack("<32I", *modified)
-            with self.subTest(word=index), self.assertRaisesRegex(ValueError, "SCT5 temporal-mask identity"):
-                dump_contract.validate_subtitle_contour_tuple(changed, **common)
-
-    def test_sct5_confirmation_snapshot_does_not_depend_on_slot_order_count_kind_or_split(self):
-        payloads, common = self._tuple()
-        whole = common["current_rectangles"]
-        split = [{"left": 2, "top": 3, "right": 4, "bottom": 5},
-                 {"left": 4, "top": 3, "right": 5, "bottom": 5}]
-        expanded = [{"left": 1, "top": 3, "right": 6, "bottom": 5}]
-        for rectangles, kinds in ((whole, 1), (split, 0), (list(reversed(split)), 3),
-                                  (expanded, 0), (whole * 8, 255)):
-            context = copy.deepcopy(common)
-            context["current_rectangles"] = copy.deepcopy(rectangles)
-            context["current_cores"] = copy.deepcopy(rectangles)
-            plane = context["plane_state"]
-            plane["current_rectangles"] = copy.deepcopy(rectangles)
-            plane["current_count"] = len(rectangles)
-            plane["current_slot_mask"] = (1 << len(rectangles)) - 1
-            plane["current_ribbon_mask"] = kinds
-            with self.subTest(rectangles=rectangles, kinds=kinds):
-                result = dump_contract.validate_subtitle_contour_tuple(payloads, **context)
-                self.assertEqual(result["support_pixels"], 3)
-                self.assertEqual(result["history_confirmation_count_histogram"]["4"], 3)
-                self.assertFalse(result["history_confirmation_chain_verified"])
-        self.assertEqual(struct.unpack("<32I", payloads["contour_identity"])[24:], (0,) * 8)
-
-    def test_contour_requires_actual_current_ocr_geometry_and_exact_uip1_header_context(self):
-        payloads, common = self._tuple()
-        mutations = {"no-ocr-geometry": ("cover_geometry_verified", False),
-                     "frame": ("matched_frame_id", 18),
-                     "clock": ("observation_timestamp_us", (1 << 32) + 1235),
-                     "generation": ("analysis_generation", 3),
-                     "source": ("source_width", 25), "field": ("field_height", 7),
-                     "content": ("tensor_content_rect", (0, 1, 6, 5)),
-                     "count": ("current_count", 0), "mask": ("current_slot_mask", 2),
-                     "flag": ("flags", 0), "current-verdict": ("current_valid", False),
-                     "covers": ("current_rectangles", [])}
-        for name, (key, value) in mutations.items():
-            context = copy.deepcopy(common)
-            context["plane_state"][key] = value
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "authenticated UIP4"):
-                dump_contract.validate_subtitle_contour_tuple(payloads, **context)
-
-    def test_invalid_base_probe_retains_current_covers_and_source_rgb_but_no_confirmation_or_gaussian(self):
-        payloads, common = self._tuple(invalid_probe=True)
-        result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-        self.assertTrue(common["plane_state"]["current_valid"])
-        self.assertEqual(common["plane_state"]["current_count"], 1)
-        self.assertFalse(result["authority_valid"])
-        self.assertEqual(result["history_rgb_valid_pixels"], 96)
-        self.assertEqual(result["support_pixels"], 0)
-        self.assertEqual(result["history_confirmation_count_histogram"]["0"], 96)
-        self.assertFalse(result["gaussian_smoothing_enabled"])
-        identity = struct.unpack("<32I", payloads["contour_identity"])
-        self.assertEqual((identity[2], identity[23]), (0, 1))
-
-
-    def test_native_binary_support_rejects_legacy_kinds_ages_anchors_and_reserved_bits(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        original = np.frombuffer(payloads["contour_support"], dtype="<u4").reshape(4, 24)
-        faults = {"kind-two": 2, "kind-four": 4, "weak": 8,
-                  "reserved": 1 | (1 << 12), "all-ones": 0xffffffff,
-                  "legacy-self-body": self._legacy_word(1),
-                  "legacy-outline": self._legacy_word(3, dx=-1),
-                  "legacy-weak-shadow": self._legacy_word(4, dx=-3, weak=True)}
-        for fault, word in faults.items():
-            changed = dict(payloads)
-            values = original.copy()
-            values[1, 13] = word
-            changed["contour_support"] = values.tobytes()
-            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, "nonbinary support"):
-                dump_contract.validate_subtitle_contour_tuple(changed, **common)
-        changed = dict(payloads)
-        values = original.copy()
-        values[0, 0] = 1
-        changed["contour_support"] = values.tobytes()
-        with self.assertRaisesRegex(ValueError, "escapes current covers"):
-            dump_contract.validate_subtitle_contour_tuple(changed, **common)
-
-    def test_pin_distance_and_history_reject_same_sized_unjoined_payloads(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        for role in ("contour_field_pin", "contour_distance", "contour_history"):
-            changed = dict(payloads)
-            if role == "contour_history":
-                values = np.frombuffer(payloads[role], dtype="<u4").copy()
-                values[0] ^= 1
-            elif role == "contour_distance":
-                values = np.frombuffer(payloads[role], dtype="<f4").copy()
-                values[2 * 7 + 3] += np.float32(.05)
-            else:
-                values = np.frombuffer(payloads[role], dtype="<u4").copy()
-                values[2 * 7 + 3] ^= 1
-            changed[role] = values.tobytes()
-            with self.subTest(role=role), self.assertRaisesRegex(ValueError, "footprint|IEEE coordinate bound|history"):
-                dump_contract.validate_subtitle_contour_tuple(changed, **common)
-
-    def test_valid_empty_source_snapshots_preserve_opaque_probability_fault_bits(self):
-        import numpy as np
-
-        payloads, common = self._tuple(rectangles=False)
-        probability = np.frombuffer(payloads["ocr_probability"], dtype="<u4").copy()
-        fault_words = np.array([0x7fc12345, 0x7f800000, 0xff800000, 0xbf800000, 0x40000000], dtype="<u4")
-        probability[:5] = fault_words
-        payloads["ocr_probability"] = probability.tobytes()
-        result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-        self.assertFalse(result["authority_valid"])
-        self.assertTrue(result["snapshot_gate_valid"])
-        self.assertEqual(result["history_rgb_valid_pixels"], 96)
-        identity = struct.unpack("<32I", payloads["contour_identity"])
-        self.assertEqual((identity[2], identity[3], identity[23]), (0, 0, 1))
-        self.assertEqual(result["probability_nonfinite_words"], 3)
-        self.assertEqual(result["probability_out_of_range_finite_words"], 2)
-        self.assertTrue(np.array_equal(np.frombuffer(payloads["ocr_probability"], dtype="<u4")[:5], fault_words))
-        self.assertIn("not-glyph-alpha", result["probability_semantics"])
-
-    def test_valid_empty_mask_keeps_source_history_and_empty_distance(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        source = np.frombuffer(payloads["contour_source"], dtype="<f2").reshape(4, 24, 4)
-        history = np.zeros((4, 24, 4), dtype="<f4")
-        history[..., :3] = source[..., :3].astype(np.float32)
-        history[..., 3] = np.float32(coordinate.EXPECTED_SUBTITLE_OCR["contour_policy"]["history_feature_valid_bit"])
-        payloads["contour_support"] = bytes(4 * 24 * 4)
-        payloads["contour_field_pin"] = bytes(7 * 6 * 4)
-        payloads["contour_distance"] = np.full((6, 7), np.inf, dtype="<f4").tobytes()
-        payloads["contour_history"] = history.tobytes()
-        payloads["gaussian_weight"] = bytes(6 * 7 * 4)
-        payloads["gaussian_control"] = struct.pack("<I", 0)
-        result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-        self.assertTrue(result["authority_valid"])
-        self.assertFalse(result["gaussian_smoothing_enabled"])
-        self.assertEqual(result["support_pixels"], 0)
-        self.assertEqual(result["field_pin_nodes"], 0)
-
-    def test_empty_rgb_history_is_required_without_pin_authority_and_does_not_authorize_support(self):
-        import numpy as np
-
-        payloads, common = self._tuple(rectangles=False)
-        result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-        self.assertFalse(result["authority_valid"])
-        self.assertEqual(result["support_pixels"], 0)
-        self.assertEqual(result["history_rgb_valid_pixels"], 96)
-        with self.assertRaisesRegex(ValueError, "temporal history"):
-            dump_contract.validate_subtitle_contour_tuple(
-                {**payloads, "contour_history": bytes(96 * 16)}, **common)
-        support = np.frombuffer(payloads["contour_support"], dtype="<u4").copy()
-        support[0] = 1
-        with self.assertRaisesRegex(ValueError, "invalid contour pin authority"):
-            dump_contract.validate_subtitle_contour_tuple(
-                {**payloads, "contour_support": support.tobytes()}, **common)
-
-    def test_history_confirmation_codes_reject_unknown_states_and_count_zero_cannot_authorize_support(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        original = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4)
-        self.assertEqual((float(original[0, 0, 3]), float(original[1, 12, 3])), (2.0, 19.0))
-        for y, x, code in ((0, 0, 0), (0, 0, 1), (0, 0, 3),
-                           (0, 0, 18), (0, 0, 19), (0, 0, 22),
-                           (0, 0, 2.5), (0, 0, 11), (0, 0, float("nan")),
-                           (0, 0, float("inf")), (0, 0, -0.0)):
-            changed = original.copy()
-            changed[y, x, 3] = np.float32(code)
-            with self.subTest(pixel=(y, x), code=code), self.assertRaisesRegex(ValueError, "temporal history"):
-                dump_contract.validate_subtitle_contour_tuple(
-                    {**payloads, "contour_history": changed.tobytes()}, **common)
-        changed = original.copy()
-        changed[1, 12, 3] = 2
-        with self.assertRaisesRegex(ValueError, "native support"):
-            dump_contract.validate_subtitle_contour_tuple(
-                {**payloads, "contour_history": changed.tobytes()}, **common)
-        changed = original.view(np.uint32).copy()
-        changed[0, 0, 0] ^= 1
-        with self.assertRaisesRegex(ValueError, "temporal history"):
-            dump_contract.validate_subtitle_contour_tuple(
-                {**payloads, "contour_history": changed.tobytes()}, **common)
-
-    def test_current_palette_stroke_support_is_immediate_for_every_positive_diagnostic_count(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        original = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4)
-        for code in (6, 10, 14, 19):
-            history = original.copy()
-            history[1, (12, 13, 15), 3] = np.float32(code)
-            result = dump_contract.validate_subtitle_contour_tuple(
-                {**payloads, "contour_history": history.tobytes()}, **common)
-            self.assertEqual(result["support_pixels"], 3)
-
-    def test_current_probability_withdraws_support_despite_mature_rgb_and_current_cover(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        source = np.frombuffer(payloads["contour_source"], dtype="<f2").reshape(4, 24, 4).copy()
-        source[..., :3] = np.float16(.25)
-        history = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4).copy()
-        history[..., :3] = source[..., :3].astype(np.float32)
-        payloads.update(contour_source=source.tobytes(), contour_history=history.tobytes())
-        payloads.update(contour_support=bytes(4 * 24 * 4), contour_field_pin=bytes(7 * 6 * 4),
-                        contour_distance=np.full((6, 7), np.inf, dtype="<f4").tobytes(),
-                        gaussian_weight=bytes(7 * 6 * 4), gaussian_control=struct.pack("<I", 0))
-        for probability in (0.0, coordinate.SUBTITLE_OCR.detector_active_probability_threshold):
-            payloads["ocr_probability"] = np.full(coordinate.SUBTITLE_OCR.output_shape, probability, dtype="<f4").tobytes()
-            result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-            self.assertEqual(result["history_confirmation_count_histogram"]["4"], 3)
-            self.assertEqual(result["support_pixels"], 0)
-            self.assertFalse(result["gaussian_smoothing_enabled"])
-
-    def test_current_palette_supports_model_missed_matching_strokes_without_four_observations(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        history = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4).copy()
-        history[1, (12, 13, 15), 3] = np.float32(6)
-        probability = np.zeros(coordinate.SUBTITLE_OCR.output_shape, dtype="<f4")
-        # Only the first stroke is detector evidence. The matching current strokes at13/15
-        # remain eligible immediately from its palette, with no direct P bypass.
-        probability[0, 0, 59:61, 499:501] = np.float32(.6)
-        payloads.update(contour_history=history.tobytes(), ocr_probability=probability.tobytes())
-        result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-        self.assertEqual(result["support_pixels"], 3)
-        self.assertEqual(result["history_confirmation_count_histogram"]["1"], 3)
-
-    def test_spatial_edge_uses_only_valid_in_crop_axial_neighbors_with_strict_threshold(self):
-        import numpy as np
-
-        source = np.full((5, 5, 4), np.float32(.25))
-        source[..., 3] = 1
-        for delta, expected in ((.079, False), (.081, True)):
-            changed = source.copy()
-            changed[2, 4, 0] += np.float32(delta)
-            self.assertEqual(bool(dump_contract._subtitle_current_spatial_edge(changed)[2, 2]), expected)
-        equality = source.copy()
-        equality[..., :3] = 0
-        equality[2, 4, 0] = np.float32(.08)
-        self.assertFalse(dump_contract._subtitle_current_spatial_edge(equality)[2, 2])
-        diagonal = source.copy()
-        diagonal[4, 4, :3] = 1
-        self.assertFalse(dump_contract._subtitle_current_spatial_edge(diagonal)[2, 2])
-        for value in (float("nan"), float("inf"), -1, 2):
-            changed = source.copy()
-            changed[2, 4, :3] = np.float32(value)
-            self.assertFalse(dump_contract._subtitle_current_spatial_edge(changed)[2, 2])
-        changed = source.copy()
-        changed[2, 4] = (1, 1, 1, 0)
-        self.assertFalse(dump_contract._subtitle_current_spatial_edge(changed)[2, 2])
-        tiny = source[:1, :1].copy()
-        self.assertFalse(dump_contract._subtitle_current_spatial_edge(tiny).any())
-
-    def test_palette_rejects_flat_probability_and_unanchored_edges(self):
-        import numpy as np
-
-        source = np.ones((24, 64, 4), dtype=np.float32)
-        source[..., :3] = .875
-        probability = np.ones((24, 64), dtype=np.float32)
-        rect = {"left": 0, "top": 0, "right": 64, "bottom": 24}
-        args = ([rect], [rect], 24, 0, (0, 0, 64, 24))
-        evidence = lambda p: dump_contract._subtitle_current_glyph_evidence(
-            source, np.ones((24, 64), dtype=bool), p, *args)
-        self.assertFalse(evidence(probability).any())
-        source[10:13, 20:23, :3] = 0
-        self.assertTrue(dump_contract._subtitle_current_spatial_edge(source).any())
-        self.assertFalse(evidence(np.zeros_like(probability)).any())
-
-    def test_palette_reuses_current_color_for_missed_strokes_and_fixed_outline_not_scene_color(self):
-        import numpy as np
-
-        source = np.ones((32, 128, 4), dtype=np.float32)
-        source[..., :3] = (.2, .3, .4)  # Non-neutral background is not a dark outline.
-        source[2:5, 10:13, :3] = .875  # Actual strong current palette anchor inside raw core.
-        source[14:17, 110:113, :3] = .875  # Model-missed matching current glyph fragment.
-        source[14:17, 80:83, :3] = (.1, .8, .8)  # Different-colored scene edge.
-        source[20, 110, :3] = 0  # Exactly six pixels from the matching foreground.
-        source[21, 110, :3] = 0  # Seven pixels away has no fixed-six palette witness.
-        probability = np.zeros((32, 128), dtype=np.float32)
-        probability[2:5, 10:13] = 1
-        core = {"left": 0, "top": 0, "right": 128, "bottom": 8}
-        cover = {"left": 0, "top": 0, "right": 128, "bottom": 32}
-        result = dump_contract._subtitle_current_glyph_evidence(source,
-            np.ones((32, 128), dtype=bool), probability, [core], [cover], 32, 0, (0, 0, 128, 32))
-        self.assertTrue(result[15, 111])
-        self.assertFalse(result[15, 81])
-        self.assertTrue(result[20, 110])
-        # Row15 also contains white, so row21 has its own genuine six-pixel witness.
-        self.assertTrue(result[21, 110])
-        source[22, 110, :3] = 0
-        result = dump_contract._subtitle_current_glyph_evidence(source,
-            np.ones((32, 128), dtype=bool), probability, [core], [cover], 32, 0, (0, 0, 128, 32))
-        self.assertTrue(result[22, 110])  # Row16 is also a current palette pixel.
-        source[23, 110, :3] = 0
-        result = dump_contract._subtitle_current_glyph_evidence(source,
-            np.ones((32, 128), dtype=bool), probability, [core], [cover], 32, 0, (0, 0, 128, 32))
-        self.assertFalse(result[23, 110])
-
-    def test_palette_short_tangent_rejects_long_scene_rule_but_retains_bounded_glyph(self):
-        import numpy as np
-
-        source = np.ones((32, 128, 4), dtype=np.float32)
-        source[..., :3] = (.2, .3, .4)
-        source[2:5, 10:13, :3] = .875
-        source[14:16, 10:101, :3] = .875  #91pixel same-color rule, coreheight8 gives limit24.
-        source[14:17, 110:113, :3] = .875
-        probability = np.zeros((32, 128), dtype=np.float32)
-        probability[2:5, 10:13] = 1
-        core = {"left": 0, "top": 0, "right": 128, "bottom": 8}
-        cover = {"left": 0, "top": 0, "right": 128, "bottom": 32}
-        result = dump_contract._subtitle_current_glyph_evidence(source,
-            np.ones((32, 128), dtype=bool), probability, [core], [cover], 32, 0, (0, 0, 128, 32))
-        self.assertFalse(result[14, 50])
-        self.assertTrue(result[15, 111])
-
-    def test_palette_strict_symmetric_match_rejects_retired_common_brightening_cone(self):
-        import numpy as np
-
-        source = np.ones((32, 128, 4), dtype=np.float32)
-        source[..., :3] = (.2, .3, .4)
-        source[2:5, 10:13, :3] = .625
-        source[14:17, 80:83, :3] = .875  # Common+.25 brightening is outside strict symmetric.15.
-        source[14:17, 90:93, :3] = (.875, .625, .625)  #+.25 only red fails bounded spread.
-        probability = np.zeros((32, 128), dtype=np.float32)
-        probability[2:5, 10:13] = 1
-        core = {"left": 0, "top": 0, "right": 128, "bottom": 8}
-        cover = {"left": 0, "top": 0, "right": 128, "bottom": 32}
-        result = dump_contract._subtitle_current_glyph_evidence(source,
-            np.ones((32, 128), dtype=bool), probability, [core], [cover], 32, 0, (0, 0, 128, 32))
-        self.assertFalse(result[15, 81])
-        self.assertFalse(result[15, 91])
-
-    def test_palette_uses_actual_peak_representative_with_earliest_grid_ties_not_bin_mean(self):
-        import numpy as np
-
-        core = {"left": 0, "top": 0, "right": 128, "bottom": 8}
-        cover = {"left": 0, "top": 0, "right": 128, "bottom": 32}
-        source = np.ones((32, 128, 4), dtype=np.float32)
-        source[..., :3] = (.2, .3, .4)
-        source[2:5, 10:41, :3] = .75
-        source[2:5, 50:53, :3] = .875  # Same RGB bin, rare actual brighter representative.
-        source[14:17, 90:93, :3] = .625  # Would match the dominant bin mean, not the representative.
-        probability = np.zeros((32, 128), dtype=np.float32)
-        probability[2:5, 10:53] = 1
-        evidence = lambda: dump_contract._subtitle_current_glyph_evidence(source,
-            np.ones((32, 128), dtype=bool), probability, [core], [cover], 32, 0, (0, 0, 128, 32))
-        self.assertFalse(evidence()[15, 91])
-        source[2:5, 10:41, :3] = (.875, .75, .75)
-        source[2:5, 50:53, :3] = (.75, .875, .75)  # Equal maxQ16: earliest row-major anchor wins.
-        source[14:17, 90:93, :3] = (.875, .625, .625)
-        source[14:17, 100:103, :3] = (.625, .875, .625)
-        result = evidence()
-        self.assertTrue(result[15, 91])
-        self.assertFalse(result[15, 101])
-
-    def test_current_center_search_has_strict_cell_boundary_signed_reference_and_clamped_sides(self):
-        rect = lambda left, top, right, bottom: dict(zip(("left", "top", "right", "bottom"),
-                                                         (left, top, right, bottom)))
-        cover = rect(300, 10, 660, 100)
-        search = lambda core, ref=None, wide=cover: dump_contract._subtitle_current_search_rectangles(
-            [core], [wide], 960, (0, 0, 960, 160), ref)[0]
-        self.assertEqual(search(rect(400, 30, 560, 50)), rect(324, 20, 636, 100))
-        self.assertEqual(search(rect(408, 30, 568, 50))["left"], 324)  # Exactly one8px cell is not corrective.
-        self.assertEqual(search(rect(409, 30, 569, 50))["left"], 300)
-        self.assertEqual(search(rect(391, 30, 551, 50))["right"], 660)
-        self.assertEqual(search(rect(400, 30, 560, 50), -100)["left"], 300)
-        self.assertEqual(search(rect(400, 30, 560, 50), wide=rect(0, 10, 960, 100)),
-                         rect(0, 20, 960, 100))
-        self.assertEqual(search(rect(400, 30, 560, 50), wide=rect(400, 30, 560, 50)),
-                         rect(400, 30, 560, 50))  # Narrow authored covers cannot trim their raw core.
-        with self.assertRaisesRegex(ValueError, "signed center"):
-            search(rect(400, 30, 560, 50), True)
-
-    def test_current_center_search_uses_fixed_half_iou_line_union_and_preserves_ribbons(self):
-        rect = lambda left, top, right, bottom: dict(zip(("left", "top", "right", "bottom"),
-                                                         (left, top, right, bottom)))
-        cores = [rect(400, 30, 440, 50), rect(520, 36, 560, 56), rect(800, 40, 840, 60)]
-        covers = [rect(300, 10, 660, 100)] * 3
-        result = dump_contract._subtitle_current_search_rectangles(cores, covers, 960, (0, 0, 960, 160))
-        # Slot0 groups slot1; slot2 overlaps slot1 enough but not the fixed slot0 anchor.
-        self.assertEqual(result[0]["left"], 324)
-        self.assertEqual(result[0]["right"], 636)
-        ribbons = dump_contract._subtitle_current_search_rectangles(
-            cores, covers, 960, (0, 0, 960, 160), current_ribbon_mask=2)
-        self.assertEqual(ribbons[1], covers[1])
-        self.assertEqual(ribbons[0]["right"], 660)  # Ribbon cannot balance an ordinary line center.
-
-    def test_palette_keeps_distinct_current_colors_and_prunes_redundant_dimmer_mode(self):
-        import numpy as np
-
-        source = np.ones((32, 128, 4), dtype=np.float32)
-        source[..., :3] = (.2, .3, .4)
-        source[2:5, 10:13, :3] = .75
-        source[2:5, 30:33, :3] = (.875, .875, .0625)
-        source[2:5, 50:53, :3] = .5  # Within.3 of the brighter neutral mode; must be pruned.
-        source[14:17, 80:83, :3] = .75
-        source[14:17, 90:93, :3] = (.875, .875, .0625)
-        source[14:17, 100:103, :3] = .375  # Would match the redundant.5 mode, not.75.
-        probability = np.zeros((32, 128), dtype=np.float32)
-        for left in (10, 30, 50):
-            probability[2:5, left:left + 3] = 1
-        core = {"left": 0, "top": 0, "right": 128, "bottom": 8}
-        cover = {"left": 0, "top": 0, "right": 128, "bottom": 32}
-        result = dump_contract._subtitle_current_glyph_evidence(source,
-            np.ones((32, 128), dtype=bool), probability, [core], [cover], 32, 0, (0, 0, 128, 32))
-        self.assertTrue(result[15, 81])
-        self.assertTrue(result[15, 91])
-        self.assertFalse(result[15, 101])
-
-    def test_all_four_probability_contributors_must_be_valid_for_current_support(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        original = np.frombuffer(payloads["ocr_probability"], dtype="<f4").reshape(1, 1, 160, 960)
-        for value in (float("nan"), float("inf"), -.01, 1.01):
-            changed = original.copy()
-            changed[0, 0, 59, 499] = np.float32(value)
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "probability contributors"):
-                dump_contract.validate_subtitle_contour_tuple(
-                    {**payloads, "ocr_probability": changed.tobytes()}, **common)
-
-    def test_nonuniform_probability_near_threshold_uses_separate_fp32_interpolation_steps(self):
-        import numpy as np
-
-        probability = np.zeros((160, 960), dtype=np.float32)
-        # For native162x27, pixel31,13 maps to detector186.16665649414062,79.5.
-        # Contracting the horizontal multiply/add would round this positive witness to exactly.2.
-        probability[79:81, 186] = np.float32(.12226862460374832)
-        probability[79:81, 187] = np.float32(.5886853933334351)
-        valid, sampled = dump_contract._subtitle_current_probability(probability, 162, 27)
-        self.assertTrue(valid[13, 31])
-        self.assertEqual(int(sampled[13, 31].view(np.uint32)), 0x3e4cccce)
-        self.assertGreater(sampled[13, 31], np.float32(.2))
-
-    def test_legal_streaks_keep_current_first_anchor_then_bounded_fixed_anchor_and_report_counts(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        source = np.frombuffer(payloads["contour_source"], dtype="<f2").reshape(4, 24, 4).copy()
-        source[..., :3] = np.float16(.25)
-        source[1, (12, 13, 15), :3] = np.float16(.875)
-        payloads["contour_source"] = source.tobytes()
-        history = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4).copy()
-        history[..., :3] = source[..., :3].astype(np.float32)
-        for y, code in ((1, 6), (2, 10), (3, 14)):
-            history[y, 11, 3] = np.float32(code)
-        history[2, 11, 0] += np.float32(0.0625)
-        history[3, 11, 1] -= np.float32(0.0625)
-        history[1, 12, 0] -= np.float32(0.0625)
-        result = dump_contract.validate_subtitle_contour_tuple(
-            {**payloads, "contour_history": history.tobytes()}, **common)
-        self.assertEqual(result["history_confirmation_count_histogram"],
-                         {"0": 90, "1": 1, "2": 1, "3": 1, "4": 3})
-        self.assertEqual(result["history_anchor_current_bit_mismatch_pixels"], 3)
-        self.assertEqual(result["history_anchor_current_numeric_mismatch_pixels"], 3)
-        self.assertFalse(result["history_confirmation_chain_verified"])
-        for y, x, lane, value in ((1, 11, 0, 0.3125), (2, 11, 0, 0.375),
-                                  (3, 11, 1, -0.001), (1, 12, 0, float("nan")),
-                                  (1, 12, 0, float("inf")), (1, 12, 0, 1.001)):
-            changed = history.copy()
-            changed[y, x, lane] = np.float32(value)
-            with self.subTest(pixel=(y, x), lane=lane, value=value), self.assertRaisesRegex(ValueError, "temporal history"):
-                dump_contract.validate_subtitle_contour_tuple(
-                    {**payloads, "contour_history": changed.tobytes()}, **common)
-
-    def test_streak_requires_current_cover_and_empty_snapshots_only_admit_count_zero(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        history = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4).copy()
-        history[0, 0, 3] = np.float32(6)
-        with self.assertRaisesRegex(ValueError, "streak escapes current covers"):
-            dump_contract.validate_subtitle_contour_tuple(
-                {**payloads, "contour_history": history.tobytes()}, **common)
-        payloads, common = self._tuple(rectangles=False)
-        history = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4).copy()
-        for code in (6, 10, 14):
-            history[1, 11, 3] = np.float32(code)
-            with self.subTest(code=code), self.assertRaisesRegex(ValueError, "count0 only"):
-                dump_contract.validate_subtitle_contour_tuple(
-                    {**payloads, "contour_history": history.tobytes()}, **common)
-
-    def test_color_agnostic_binary_support_has_no_body_kind_or_anchor_requirement(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        source = np.frombuffer(payloads["contour_source"], dtype="<f2").reshape(4, 24, 4).copy()
-        for color in ((0, 0, 0), (1, 1, 1), (1, 0, 0), (0, 1, 0), (0.2, 0.1, 0.9)):
-            source[1, 12:16, :3] = np.array(color, dtype=np.float16)
-            history = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4).copy()
-            history[..., :3] = source[..., :3].astype(np.float32)
-            with self.subTest(color=color):
-                result = dump_contract.validate_subtitle_contour_tuple(
-                    {**payloads, "contour_source": source.tobytes(), "contour_history": history.tobytes()}, **common)
-                self.assertEqual(result["support_pixels"], 3)
-
-    def test_invalid_source_pixel_has_canonical_zero_history_and_valid_signed_zero_is_preserved(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        source = np.frombuffer(payloads["contour_source"], dtype="<f2").reshape(4, 24, 4).copy()
-        history = np.frombuffer(payloads["contour_history"], dtype="<f4").reshape(4, 24, 4).copy()
-        source[0, 0] = 0
-        history[0, 0] = 0
-        source[0, 1, :3] = np.array((-0.0, 0.5, 1.0), dtype=np.float16)
-        history[0, 1, :3] = source[0, 1, :3].astype(np.float32)
-        joined = {**payloads, "contour_source": source.tobytes(), "contour_history": history.tobytes()}
-        result = dump_contract.validate_subtitle_contour_tuple(joined, **common)
-        self.assertEqual(result["history_rgb_valid_pixels"], 95)
-        changed = history.copy()
-        changed[0, 0, 3] = -0.0
-        with self.assertRaisesRegex(ValueError, "temporal history"):
-            dump_contract.validate_subtitle_contour_tuple({**joined, "contour_history": changed.tobytes()}, **common)
-        changed = history.copy()
-        changed[0, 1, 0] = 0.0
-        with self.assertRaisesRegex(ValueError, "temporal history"):
-            dump_contract.validate_subtitle_contour_tuple({**joined, "contour_history": changed.tobytes()}, **common)
-
-    def test_globally_invalid_gates_require_bitwise_cleared_snapshots_and_empty_tuple(self):
-        for options in ({"ocr_authoritative": False}, {"geometry_ready": False},
-                        {"source_width": coordinate.EXPECTED_SUBTITLE_OCR["contour_policy"]["source_max_extent"] + 1}):
-            payloads, common = self._tuple(**options)
-            result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-            self.assertFalse(result["authority_valid"])
-            self.assertFalse(result["snapshot_gate_valid"])
-            if "source_width" in options:
-                self.assertEqual((result["native_width"], result["native_height"]), (1, 1))
-                self.assertFalse(result["native_source_eligible"])
-            for role in ("contour_support", "contour_field_pin", "contour_history", "contour_source", "ocr_probability"):
-                changed = dict(payloads)
-                # Negative zero also cannot masquerade as a canonical cleared snapshot.
-                values = bytearray(changed[role])
-                values[-1] = 0x80
-                changed[role] = bytes(values)
-                with self.subTest(gate=options, role=role), self.assertRaises(ValueError):
-                    dump_contract.validate_subtitle_contour_tuple(changed, **common)
-
-    def test_source_alpha_zero_requires_canonical_zero_and_cannot_authorize_support(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        source = np.frombuffer(payloads["contour_source"], dtype="<f2").reshape(4, 24, 4).copy()
-        source[1, 12, 3] = np.float16(0)
-        changed = {**payloads, "contour_source": source.tobytes()}
-        with self.assertRaisesRegex(ValueError, "alpha-zero"):
-            dump_contract.validate_subtitle_contour_tuple(changed, **common)
-        source[1, 12] = np.float16(0)
-        changed["contour_source"] = source.tobytes()
-        with self.assertRaisesRegex(ValueError, "valid current source"):
-            dump_contract.validate_subtitle_contour_tuple(changed, **common)
-
-    def test_minimum_completion_two_sided_interval_and_exact_signed_endpoints(self):
-        import numpy as np
-
-        base = np.full((12, 24), np.float32(0.0395))
-        q = np.full(base.shape, np.inf, dtype=np.float32)
-        q[2, 2] = np.float32(1e8)
-        q[5, 10:14] = np.array((0, .01, 1, 12), dtype=np.float32)
-        for target_bits in (0, 0x80000000):
-            subtitle = {"contour": {"authority_valid": True}, "joint_plane_mode": 3,
-                        "tensor_content_rect": (2, 2, 22, 10), "source_width": 120, "source_height": 120,
-                        "target": np.asarray(target_bits, dtype=np.uint32).view(np.float32), "active_level": 2}
-            original = base.copy()
-            result = dump_contract._replay_subtitle_contour_conditioner(base, subtitle, q)
-            self.assertEqual(int(result[5, 10].view(np.uint32)), target_bits)
-            self.assertGreater(float(result[5, 11]), 0)
-            self.assertLess(float(result[5, 11]), float(base[5, 11]))
-            weight, direct = dump_contract._subtitle_completion_weight_and_proposal(base, q, subtitle["target"], 120)
-            self.assertEqual(int(weight[5, 13].view(np.uint32)), 0)  # Base already inside UI +/- D/W.
-            self.assertEqual(int(direct[5, 13].view(np.uint32)), int(base[5, 13].view(np.uint32)))
-            self.assertEqual(int(result[6, 14].view(np.uint32)), int(base[6, 14].view(np.uint32)))
-            self.assertEqual(int(weight[2, 2].view(np.uint32)), 0)  # Finite underflow is legal.
-            self.assertTrue(np.array_equal(original.view(np.uint32), base.view(np.uint32)))
-            self.assertTrue(np.array_equal(result[0].view(np.uint32), result[2].view(np.uint32)))
-
-    def test_retired_whole_cover_protection_cannot_authorize_a_tuple(self):
-        payloads, common = self._tuple()
-        for packed in (1, 2, 3, 4, 8, 9, 10, 11, 12, 5, 6, 7, 13, 14, 15, 16, 0xffffffff):
-            common["plane_state"]["warmup_packed"] = packed
-            with self.subTest(packed=packed), self.assertRaisesRegex(ValueError, "warmup word"):
-                dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-        del common["plane_state"]["warmup_packed"]
-        with self.assertRaisesRegex(ValueError, "packed warmup"):
-            dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-
-    def test_gaussian_own_q_exp_and_control_faults_reject_without_changing_temporal_admission(self):
-        import numpy as np
-
-        payloads, common = self._tuple()
-        result = dump_contract.validate_subtitle_contour_tuple(payloads, **common)
-        self.assertTrue(result["slope_budget_verified"])
-        self.assertTrue(result["gaussian_weight_endpoints_verified"])
-        self.assertTrue(result["gaussian_weight_base_join_required"])
-        for role, values in (("contour_distance", (float("nan"), -1, -float("inf"))),
-                             ("gaussian_weight", (float("nan"), -1, 1.01)),
-                             ("gaussian_blend", (float("inf"), .041)),
-                             ("gaussian_vertical_conditioned", (float("nan"), -.041))):
-            original = np.frombuffer(payloads[role], dtype="<f4").copy()
-            for value in values:
-                changed = original.copy(); changed[8] = np.float32(value)
-                with self.subTest(role=role, value=value), self.assertRaises(ValueError):
-                    dump_contract.validate_subtitle_contour_tuple({**payloads, role: changed.tobytes()}, **common)
-        for control in (0, 2, 0xffffffff):
-            with self.subTest(control=control), self.assertRaisesRegex(ValueError, "control"):
-                dump_contract.validate_subtitle_contour_tuple({**payloads, "gaussian_control": struct.pack("<I", control)}, **common)
-        q = np.frombuffer(payloads["contour_distance"], dtype="<f4").reshape(6, 7).copy()
-        q[3, 3] += np.float32(.05)
-        with self.assertRaisesRegex(ValueError, "IEEE coordinate bound"):
-            dump_contract.validate_subtitle_contour_tuple({**payloads, "contour_distance": q.tobytes()}, **common)
-        q = np.frombuffer(payloads["contour_distance"], dtype="<f4").reshape(6, 7).copy()
-        q[0, 0] = np.float32(0)
-        with self.assertRaisesRegex(ValueError, "empty/padding"):
-            dump_contract.validate_subtitle_contour_tuple({**payloads, "contour_distance": q.tobytes()}, **common)
-
-    def test_actual_saved_blend_vertical_copy_and_horizontal_final_does_not_repin(self):
-        import numpy as np
-
-        payloads, _ = self._tuple()
-        base = np.full((12, 24), np.float32(.0395))
-        m = np.zeros_like(base); m[5, 10] = np.float32(1); m[5, 11] = np.float32(.5)
-        subtitle = {"contour": {"authority_valid": True, "gaussian_smoothing_enabled": True},
-                    "joint_plane_mode": 3, "tensor_content_rect": (0, 0, 24, 12),
-                    "source_width": 120, "source_height": 120, "target": np.float32(0), "active_level": 2}
-        distance = np.full_like(base, np.float32(100))
-        distance[5, 10] = np.float32(0)
-        distance[5, 11] = np.float32(.0395 * 120 * .5)
-        m, proposal = dump_contract._subtitle_completion_weight_and_proposal(base, distance, subtitle["target"], 120)
-        vertical = proposal.copy()
-        final = dump_contract._replay_subtitle_horizontal_conditioner(proposal, base, 24)
-        payloads.update(contour_distance=distance.tobytes(), gaussian_weight=m.tobytes(), gaussian_blend=proposal.tobytes(),
-            gaussian_vertical_conditioned=vertical.tobytes(), gaussian_control=struct.pack("<I", 1))
-        result = dump_contract.validate_subtitle_gaussian_fields(payloads, base, subtitle, final_field=final)
-        self.assertTrue(result["gaussian_final_verified"])
-        self.assertGreater(float(final[5, 10]), 0)  # A post-smoothing center need not stay target.
-        for role in ("gaussian_blend", "gaussian_vertical_conditioned"):
-            changed = np.frombuffer(payloads[role], dtype="<f4").copy()
-            changed[5 * 24 + 10] += np.float32(.001)
-            with self.subTest(role=role), self.assertRaises(ValueError):
-                dump_contract.validate_subtitle_gaussian_fields({**payloads, role: changed.tobytes()}, base, subtitle, final_field=final)
-        changed = final.copy(); changed[5, 10] = np.float32(0)
-        with self.assertRaisesRegex(ValueError, "Final"):
-            dump_contract.validate_subtitle_gaussian_fields(payloads, base, subtitle, final_field=changed)
-
-    def test_direct_completion_rejects_weighted_roundtrip_and_wrong_endpoint_sign(self):
-        import numpy as np
-
-        payloads, _ = self._tuple()
-        base = np.full((6, 7), np.float32(-0.014353686012327671))
-        distance = np.full_like(base, np.float32(2.863717794418335))
-        target = np.float32(.01)
-        m, direct = dump_contract._subtitle_completion_weight_and_proposal(base, distance, target, 120)
-        # Deliberately author the retired alternate arithmetic: it must not be admitted
-        # merely because its displayed M is numerically equivalent to the direct clamp.
-        weighted = np.add(np.multiply(np.subtract(np.float32(1),m,dtype=np.float32),base,dtype=np.float32),
-                          np.multiply(m,target,dtype=np.float32),dtype=np.float32)
-        self.assertTrue(np.all(weighted != direct))
-        subtitle = {"contour": {"authority_valid": True, "gaussian_smoothing_enabled": True},
-                    "joint_plane_mode": 3, "tensor_content_rect": (0, 0, 7, 6),
-                    "source_width": 120, "source_height": 120, "target": target, "active_level": 2}
-        vertical = direct.copy()
-        final = dump_contract._replay_subtitle_horizontal_conditioner(direct, base, 7)
-        payloads.update(contour_distance=distance.tobytes(), gaussian_weight=m.tobytes(), gaussian_blend=direct.tobytes(),
-            gaussian_vertical_conditioned=vertical.tobytes(), gaussian_control=struct.pack("<I", 1))
-        self.assertTrue(dump_contract.validate_subtitle_gaussian_fields(payloads, base, subtitle,
-            final_field=final)["gaussian_final_verified"])
-        with self.assertRaisesRegex(ValueError, "arithmetic"):
-            dump_contract.validate_subtitle_gaussian_fields({**payloads, "gaussian_blend": weighted.tobytes()},
-                base, subtitle, final_field=final)
-        wrong_m = m.copy(); wrong_m[2, 2] += np.float32(3e-6)
-        with self.assertRaisesRegex(ValueError, "weight"):
-            dump_contract.validate_subtitle_gaussian_fields({**payloads, "gaussian_weight": wrong_m.tobytes()},
-                base, subtitle, final_field=final)
-        base.fill(np.float32(0)); distance.fill(np.float32(100))
-        m, direct = dump_contract._subtitle_completion_weight_and_proposal(base, distance, target, 120)
-        payloads.update(contour_distance=distance.tobytes(), gaussian_weight=m.tobytes(), gaussian_blend=direct.tobytes(),
-                        gaussian_vertical_conditioned=direct.tobytes())
-        negative = direct.copy(); negative.view(np.uint32)[2, 2] = 0x80000000
-        with self.assertRaisesRegex(ValueError, "endpoints"):
-            dump_contract.validate_subtitle_gaussian_fields({**payloads, "gaussian_blend": negative.tobytes()},
-                base, subtitle, final_field=direct)
-        negative_m = m.copy(); negative_m.view(np.uint32)[2,2] = 0x80000000
-        with self.assertRaisesRegex(ValueError,"weight"):
-            dump_contract.validate_subtitle_gaussian_fields({**payloads,"gaussian_weight":negative_m.tobytes()},
-                base,subtitle,final_field=direct)
-
-    def test_horizontal_budget_matches_exhaustive_exact_vertical_slab_boundary_cases(self):
-        from fractions import Fraction
-        import numpy as np
-
-        policy = coordinate.EXPECTED_SUBTITLE_OCR["contour_policy"]
-        offset = policy["gaussian_center_offset_source_pixels"]
-        completion = policy["distance_completion_source_pixels"]
-        for sw, sh, fw, fh, content in ((162, 91, 31, 23, (3, 2, 29, 21)),
-                                        (91, 162, 23, 31, (2, 3, 21, 29)),
-                                        (53, 29, 17, 11, (0, 0, 17, 11))):
-            ch = min(sh, (sw + 5) // 6); crop_top = sh - ch
-            native = np.zeros((ch, sw), bool)
-            for y, x in ((0, 0), (ch - 1, sw - 1), (ch // 2, sw // 3)):
-                native[y, x] = True
-            centers = [(int(x)+dx, int(y)+dy) for y, x in zip(*np.nonzero(native))
-                       for dx, dy in ((0,0),(-offset,0),(offset,0),(0,-offset),(0,offset))]
-            got = dump_contract._subtitle_contour_slope_budget(native, sw, sh, crop_top, fw, fh, content)
-            cw, height = content[2]-content[0], content[3]-content[1]
-            lx = ((1 << 29) // cw) * cw / (1 << 30)
-            rx, ry = sw/cw+completion, sh/height+completion
-            expected = np.full((fh,fw), np.inf)
-            for y in range(content[1],content[3]):
-                py = Fraction((2 * (y-content[1]) + 1) * sh, 2 * height) - Fraction(1,2) - crop_top
-                radius_y = Fraction(sh, height) + completion
-                eligible = [(cx,cy) for cx,cy in centers if abs(py-cy) <= radius_y]
-                for x in range(content[0],content[2]):
-                    px = (x-content[0]+.5)*sw/cw-.5
-                    if eligible:
-                        expected[y,x] = min(lx*max(abs(px-cx)-rx,0) for cx,cy in eligible)
-            with self.subTest(source=(sw,sh),content=content):
-                self.assertTrue(np.array_equal(np.isfinite(got),np.isfinite(expected)))
-                np.testing.assert_allclose(got[np.isfinite(got)],expected[np.isfinite(expected)],rtol=0,atol=1e-12)
-                pins = dump_contract._subtitle_contour_project_support(native,sh,crop_top,fw,fh,content)
-                self.assertTrue(np.all(got[pins] == 0))
-
-    def test_completion_weight_uses_base_gap_two_sides_and_rounded_endpoints(self):
-        import numpy as np
-
-        base = np.array([[-.03,.03,.01,0.,-.0]],dtype=np.float32)
-        distance = np.array([[.6,.6,.1,0.,.1]],dtype=np.float32)
-        weight, proposal = dump_contract._subtitle_completion_weight_and_proposal(base,distance,np.float32(.01),120)
-        self.assertLess(float(proposal[0,0]),.01)
-        self.assertGreater(float(proposal[0,1]),.01)
-        self.assertEqual(int(weight[0,2].view(np.uint32)),0)
-        self.assertEqual(int(proposal[0,2].view(np.uint32)),int(base[0,2].view(np.uint32)))
-        self.assertEqual(int(proposal[0,3].view(np.uint32)),int(np.float32(.01).view(np.uint32)))
-        tiny = np.full_like(base,np.float32(1e-30))
-        weight, proposal = dump_contract._subtitle_completion_weight_and_proposal(base,tiny,np.float32(.01),120)
-        self.assertEqual(int(weight[0,0].view(np.uint32)),int(np.float32(1).view(np.uint32)))
-        self.assertEqual(int(proposal[0,0].view(np.uint32)),int(np.float32(.01).view(np.uint32)))
-
-    def test_horizontal_budget_has_inclusive_exact_slab_boundary_and_no_vertical_ramp(self):
-        import numpy as np
-
-        native = np.zeros((4,24), dtype=bool)
-        native[1,12] = True
-        distance = dump_contract._subtitle_contour_slope_budget(native,24,12,8,7,12,(1,0,6,12))
-        # Global centers are7,9,11 after the existing virtualÂ±2 cross. RadiusY is1+3.
-        # Row3 touches the lower exact rectangle boundary; row2 has no eligible center.
-        self.assertTrue(np.isposinf(distance[2]).all())
-        self.assertTrue(np.isfinite(distance[3,1:6]).all())
-        self.assertTrue(np.isposinf(distance[0]).all())
-        self.assertTrue(np.isposinf(distance[:,0]).all())
-
-    def test_active_horizontal_only_completion_copies_inf_rows_and_restores_unchanged_q30_rows(self):
-        import numpy as np
-
-        payloads,_ = self._tuple()
-        base = np.full((5,64), np.float32(.0001234567))
-        base[0,0] = np.float32(-0.0)
-        base[0,1] = np.float32(.03)
-        base[2,0] = np.float32(.025)
-        content = (1,1,63,4)
-        distance = np.full(base.shape,np.inf,dtype=np.float32)
-        distance[2,1:63] = 100
-        distance[2,4] = 0
-        x = np.clip(np.arange(64),1,62)
-        y = np.clip(np.arange(5),1,3)
-        joined_distance = distance[np.ix_(y,x)]
-        effective_base = np.where(np.isfinite(joined_distance),base[np.ix_(y,x)],base).astype(np.float32)
-        target = np.float32(.02)
-        weight,proposal = dump_contract._subtitle_completion_weight_and_proposal(effective_base,joined_distance,target,120)
-        vertical = proposal.copy()
-        final = dump_contract._replay_subtitle_horizontal_conditioner(proposal,base,62)
-        subtitle = {"contour":{"authority_valid":True,"gaussian_smoothing_enabled":True},
-            "joint_plane_mode":3,"tensor_content_rect":content,"source_width":120,
-            "source_height":120,"target":target,"active_level":2}
-        payloads.update(contour_distance=distance.tobytes(),gaussian_weight=weight.tobytes(),
-            gaussian_blend=proposal.tobytes(),gaussian_vertical_conditioned=vertical.tobytes(),
-            gaussian_control=struct.pack('<I',1))
-        self.assertTrue(dump_contract.validate_subtitle_gaussian_fields(payloads,base,subtitle,
-            final_field=final)['gaussian_final_verified'])
-        self.assertTrue(np.array_equal(final[[0,1,3,4]].view(np.uint32),base[[0,1,3,4]].view(np.uint32)))
-        self.assertFalse(np.array_equal(final[2].view(np.uint32),proposal[2].view(np.uint32)))
-        changed = final.copy(); changed.view(np.uint32)[1,10] += 1
-        with self.assertRaisesRegex(ValueError,'Final'):
-            dump_contract.validate_subtitle_gaussian_fields(payloads,base,subtitle,final_field=changed)
-        changed = vertical.copy(); changed[1,4] = target
-        with self.assertRaisesRegex(ValueError,'vertical output'):
-            dump_contract.validate_subtitle_gaussian_fields({**payloads,'gaussian_vertical_conditioned':changed.tobytes()},
-                base,subtitle,final_field=final)
-        changed = proposal.copy(); changed[0,0] = base[1,1]  # Illegal clamping on anInf padding row.
-        with self.assertRaisesRegex(ValueError,'endpoints'):
-            dump_contract.validate_subtitle_gaussian_fields({**payloads,'gaussian_blend':changed.tobytes()},
-                base,subtitle,final_field=final)
-
-    def test_direct_completion_clamps_roundoff_to_exact_base_at_both_sides(self):
-        import numpy as np
-
-        # The FP32 difference/product rounds gap upward. Its preceding float is still
-        # strictly inside gap, yet direct UI +/- D/W crosses Base by one ulp.
-        for width, base_value, target_value, budget_value in (
-                (315, -.04, 12 / 315, 24.600000381469727),
-                (2365, .015083770267665386, .005073995795100927, 23.67311668395996)):
-            base = np.full((6,7),np.float32(base_value))
-            target, budget = np.float32(target_value), np.full_like(base,np.float32(budget_value))
-            difference = np.subtract(target,base,dtype=np.float32)
-            gap = np.multiply(np.abs(difference),np.float32(width),dtype=np.float32)
-            self.assertTrue(np.all(budget < gap))
-            normalized = np.divide(budget,np.float32(width),dtype=np.float32)
-            raw = (np.subtract(target,normalized,dtype=np.float32) if difference[0,0]>0 else
-                   np.add(target,normalized,dtype=np.float32))
-            self.assertTrue(np.all((raw<np.minimum(base,target))|(raw>np.maximum(base,target))))
-            weight, proposal = dump_contract._subtitle_completion_weight_and_proposal(base,budget,target,width)
-            self.assertTrue(np.all((weight>0)&(weight<1)))
-            self.assertTrue(np.array_equal(proposal.view(np.uint32),base.view(np.uint32)))
-            payloads,_=self._tuple()
-            vertical=proposal.copy()
-            final=dump_contract._replay_subtitle_horizontal_conditioner(proposal,base,7)
-            payloads.update(contour_distance=budget.tobytes(),gaussian_weight=weight.tobytes(),
-                gaussian_blend=proposal.tobytes(),gaussian_vertical_conditioned=vertical.tobytes(),
-                gaussian_control=struct.pack('<I',1))
-            subtitle={'contour':{'authority_valid':True,'gaussian_smoothing_enabled':True},
-                      'joint_plane_mode':3,'tensor_content_rect':(0,0,7,6),'source_width':width,
-                      'source_height':120,'target':target,'active_level':2}
-            with self.subTest(source_width=width):
-                self.assertTrue(dump_contract.validate_subtitle_gaussian_fields(payloads,base,subtitle,
-                    final_field=final)['gaussian_final_verified'])
-                # Near-one division has the declared M admission bound. A rounded/clamped
-                # M0 must select canonical Base, even while the nominal M is tiny and positive.
-                self.assertTrue(dump_contract.validate_subtitle_gaussian_fields(
-                    {**payloads,'gaussian_weight':np.zeros_like(weight).tobytes()},base,subtitle,
-                    final_field=final)['gaussian_final_verified'])
-                with self.assertRaises(ValueError):
-                    dump_contract.validate_subtitle_gaussian_fields({**payloads,'gaussian_blend':raw.tobytes()},
-                        base,subtitle,final_field=final)
-
-    def test_sm5_reciprocal_division_witnesses_are_attributed_and_interval_is_bounded(self):
-        import numpy as np
-
-        # Actual native119 W854 output at field(641,710) uses reciprocal then multiply.
-        # Its word is outside the adjacent exact-quotient bracket, but within SM5 3.1.3.2.
-        width=854; target=np.float32(.014051521196961403)
-        for base_value in (.004588784649968147,.03):
-            base=np.full((6,7),np.float32(base_value))
-            budget=np.full_like(base,np.float32(6.206886291503906))
-            m,_=dump_contract._subtitle_completion_weight_and_proposal(base,budget,target,width)
-            normalized=np.multiply(budget,np.divide(np.float32(1),np.float32(width),dtype=np.float32),dtype=np.float32)
-            proposal=(np.subtract(target,normalized,dtype=np.float32) if target>base_value else
-                      np.add(target,normalized,dtype=np.float32))
-            if target>base_value:
-                self.assertEqual(int(proposal[0,0].view(np.uint32)),1004423210)
-            vertical=proposal.copy()
-            final=dump_contract._replay_subtitle_horizontal_conditioner(proposal,base,7)
-            payloads,_=self._tuple()
-            payloads.update(contour_distance=budget.tobytes(),gaussian_weight=m.tobytes(),gaussian_blend=proposal.tobytes(),
-                            gaussian_vertical_conditioned=vertical.tobytes(),gaussian_control=struct.pack('<I',1))
-            subtitle={'contour':{'authority_valid':True,'gaussian_smoothing_enabled':True},'joint_plane_mode':3,
-                      'tensor_content_rect':(0,0,7,6),'source_width':width,'source_height':480,
-                      'target':target,'active_level':2}
-            with self.subTest(base=base_value):
-                self.assertTrue(dump_contract.validate_subtitle_gaussian_fields(payloads,base,subtitle,
-                    final_field=final)['gaussian_final_verified'])
-                lo,hi=dump_contract._subtitle_completion_proposal_interval(base,budget,target,width)
-                for outside in (np.nextafter(lo,np.float32(-np.inf)),np.nextafter(hi,np.float32(np.inf))):
-                    with self.assertRaisesRegex(ValueError,'arithmetic'):
-                        dump_contract.validate_subtitle_gaussian_fields({**payloads,'gaussian_blend':outside.tobytes()},
-                            base,subtitle,final_field=final)
-
-    def test_disabled_gaussian_keeps_full_base_bits_including_distinct_padding(self):
-        import numpy as np
-
-        payloads, _ = self._tuple(rectangles=False)
-        base = np.full((6, 7), np.asarray(0x33000001, dtype=np.uint32).view(np.float32))
-        base[2, 2] = np.float32(-0.0)
-        base[0] = np.float32(.03)
-        subtitle = {"contour": {"authority_valid": False, "gaussian_smoothing_enabled": False},
-                    "tensor_content_rect": (1, 1, 6, 5)}
-        # Author the expected copy directly from the immutable input, not the verifier helper.
-        # The distinct top padding and signed zero must both survive the inactive path.
-        payloads.update(gaussian_blend=base.tobytes(), gaussian_vertical_conditioned=base.tobytes())
-        result = dump_contract.validate_subtitle_gaussian_fields(payloads, base, subtitle, final_field=base)
-        self.assertFalse(result["gaussian_smoothing_enabled"])
-        for role in ("gaussian_blend", "gaussian_vertical_conditioned"):
-            changed = np.frombuffer(payloads[role], dtype="<u4").copy(); changed[2 * 7 + 2] = 0
-            with self.subTest(role=role), self.assertRaisesRegex(ValueError, "exact Base"):
-                dump_contract.validate_subtitle_gaussian_fields({**payloads, role: changed.tobytes()}, base, subtitle, final_field=base)
-            clamped = base.copy(); clamped[0] = base[1]
-            with self.subTest(role=role, fault="padding-clamped"), self.assertRaisesRegex(ValueError, "exact Base"):
-                dump_contract.validate_subtitle_gaussian_fields(
-                    {**payloads, role: clamped.tobytes()}, base, subtitle, final_field=base)
 
 
 class WindowRegionDumpContractTests(unittest.TestCase):

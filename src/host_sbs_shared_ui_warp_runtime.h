@@ -25,7 +25,7 @@ namespace models::host_sbs_shared_ui_warp {
   // The completed, diagnostic and text-game route programs are the `shared_ui_warp_completed`,
   // `shared_ui_warp_completed_diagnostic` and `text_game_ui_warp` registry closure groups.
   // The text-game route's pin weight is the text coverage a game's own helper reports, so it
-  // reads no subtitle matte, receipt or condition; everything after the weight is shared.
+  // reads no subtitle matte or condition; everything after the weight is shared.
   inline constexpr std::string_view renderer_kind = "shared-ui-pin-completed-v2";
 
   struct program_t {
@@ -77,8 +77,6 @@ namespace models::host_sbs_shared_ui_warp {
       ComPtr<ID3D11PixelShader> pixel;
     };
     route_t route_;
-    ComPtr<ID3D11ComputeShader> direct_glyph_prepare_;
-    std::string_view model_prepare_closure_;
     route_t text_game_;
     ComPtr<ID3D11ComputeShader> text_game_verify_, text_game_columns_;
     std::array<ComPtr<ID3D11PixelShader>, 3u> diagnostics_;
@@ -115,39 +113,6 @@ namespace models::host_sbs_shared_ui_warp {
         return true;
       } catch (const std::exception &exception) {
         error = route_error_ = exception.what();
-        return false;
-      }
-    }
-
-    // The Direct Glyph route replaces only the prepare stage. Initialize, pin and draw
-    // still use the already authenticated completed programs on the same device.
-    bool load_direct_glyph_completed(ID3D11Device *device, const std::filesystem::path &root, std::string &error) {
-      error.clear();
-      try {
-        ComPtr<ID3D11Device> completed_device;
-        if (route_.pixel) route_.pixel->GetDevice(&completed_device);
-        if (!device || !ready() || completed_device.Get() != device) {
-          error = "Direct glyph shared-warp device does not match its completed programs";
-          return false;
-        }
-        const auto &specs = cache::direct_glyph_prepare_specs;
-        const auto closure = cache::direct_glyph_prepare_source_closure_sha256;
-        const auto source = cache::snapshot_sources(root, specs);
-        if (!source || cache::source_closure_sha256(source) != closure) {
-          error = "Direct glyph shared-warp prepare source mismatch";
-          return false;
-        }
-        const auto code = cache::get(source, specs[0]);
-        ComPtr<ID3D11ComputeShader> next;
-        if (!code || code->empty() || FAILED(device->CreateComputeShader(code->data(), code->size(), nullptr, &next))) {
-          error = "Direct glyph shared-warp prepare creation failed";
-          return false;
-        }
-        direct_glyph_prepare_ = std::move(next);
-        model_prepare_closure_ = closure;
-        return true;
-      } catch (const std::exception &exception) {
-        error = exception.what();
         return false;
       }
     }
@@ -239,14 +204,6 @@ namespace models::host_sbs_shared_ui_warp {
       return {route_.compute[0].Get(), route_.compute[1].Get(), route_.compute[2].Get(), route_.pixel.Get()};
     }
 
-    [[nodiscard]] bool direct_glyph_completed_ready() const noexcept { return ready() && direct_glyph_prepare_; }
-    [[nodiscard]] std::string_view model_prepare_closure() const noexcept { return model_prepare_closure_; }
-    [[nodiscard]] program_t direct_glyph_completed_program() const noexcept {
-      auto result = program();
-      result.prepare = direct_glyph_prepare_.Get();
-      return result;
-    }
-
     [[nodiscard]] ID3D11PixelShader *mapping() const noexcept {
       return diagnostics_[0u].Get();
     }
@@ -261,10 +218,10 @@ namespace models::host_sbs_shared_ui_warp {
   };
 
   struct request_t {
-    std::array<ID3D11ShaderResourceView *, 8u> draw_srvs {}; // literal t0..7, including the selected mask receipt
+    std::array<ID3D11ShaderResourceView *, 7u> draw_srvs {}; // literal t0..6
     ID3D11Buffer *geometry_constants = nullptr, *subtitle_constants = nullptr;
     ID3D11SamplerState *sampler = nullptr;
-    // Text-game route: t3..7 stay unbound, and the weight comes from this coverage and rectangle.
+    // Text-game route: t3..6 stay unbound, and the weight comes from this coverage and rectangle.
     bool text_game = false;
     ID3D11ShaderResourceView *text_game_coverage = nullptr;
     ID3D11Buffer *text_game_constants = nullptr;
@@ -308,7 +265,7 @@ namespace models::host_sbs_shared_ui_warp {
     std::array<UINT, 4u> shape_ {};
     host_sbs_compute_program_lease::group_t<2u> programs_;
     host_sbs_compute_program_lease::group_t<1u> prepare_program_;
-    std::array<ComPtr<ID3D11ShaderResourceView>, 8u> inputs_;
+    std::array<ComPtr<ID3D11ShaderResourceView>, 7u> inputs_;
     ComPtr<ID3D11Buffer> draw_geometry_, draw_subtitle_, text_game_constants_;
     ComPtr<ID3D11ShaderResourceView> text_game_coverage_;
     ComPtr<ID3D11SamplerState> sampler_;
@@ -423,7 +380,7 @@ namespace models::host_sbs_shared_ui_warp {
     bool ensure(ID3D11Device *device, const std::array<UINT, 4u> &shape, std::string &error) {
       issued_ = false;
       error.clear();
-      // The rows plane needs one extra texel for the selected-receipt header.
+      // The rows plane needs one extra texel for the header that says the pin is selected.
       if (!device || shape[0] < 8u || shape[0] > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
           shape[1] == 0u || shape[1] > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
           shape[2] >= shape[1] || shape[3] == 0u || shape[3] > shape[1] - shape[2] ||
@@ -501,7 +458,7 @@ namespace models::host_sbs_shared_ui_warp {
 
   private:
     // Serial immediate-context submission only. CPU shape/resource checks grant no mask
-    // authority; the GPU validates the current SCT/SCP/state/receipt/RGB for this draw.
+    // authority; the GPU validates the current SCT/SCP/state/identity/RGB for this draw.
     // Keep all operands immutable until the matching draw, before any subsequent queue.
     // Preparation leaves its compute bindings clear; the draw command binds the planes.
     bool queue_draw(ID3D11DeviceContext *context, const program_t &program, const request_t &request, std::string &error,
@@ -520,7 +477,7 @@ namespace models::host_sbs_shared_ui_warp {
       ComPtr<ID3D11Resource> standalone_source;
       for (std::size_t slot = 0u; slot < request.draw_srvs.size(); ++slot) {
         auto *view = request.draw_srvs[slot];
-        // The text-game route has no subtitle operands: its t3..7 must be absent, not optional.
+        // The text-game route has no subtitle operands: its t3..6 must be absent, not optional.
         if (request.text_game && slot >= 3u) {
           if (view) { error = "Text-game UI warp takes no subtitle operand"; return false; }
           continue;

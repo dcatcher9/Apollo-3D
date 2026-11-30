@@ -108,12 +108,11 @@ namespace platf::sbs_debug {
       staged_texture &staging
     );
 
-    /** Queue a contour texture after authenticating its view and captured layout. */
-    bool stage_contour_texture(
+    /** Queue the text band after authenticating its view and captured layout. */
+    bool stage_band_texture(
       ID3D11Device *device,
       ID3D11DeviceContext *ctx,
       ID3D11ShaderResourceView *srv,
-      subtitle_contour_texture_e role,
       const frame &completed,
       staged_texture &staging
     );
@@ -142,9 +141,6 @@ namespace platf::sbs_debug {
       texture_snapshot &snapshot,
       collection_budget &budget
     );
-
-    /** Expand compact RGBA16F contour history to the RGBA32F package layout. */
-    bool normalize_contour_history_for_publication(captured_dump_job &job);
 
   }  // namespace detail
 }  // namespace platf::sbs_debug

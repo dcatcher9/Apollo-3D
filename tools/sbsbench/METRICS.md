@@ -167,23 +167,25 @@ must remain visible without turning that expected behavior into a false hard fai
 map samples do not vote, and the clip aggregate keeps the minimum visibility over non-empty frames.
 
 The soft-plane diagnostic makes no assumption about subtitle line count. It projects tight-mask row
-occupancy into the 434-row locator domain, joins nearby occupied rows into bands, and scores every
+occupancy into the 434-row reference domain, joins nearby occupied rows into bands, and scores every
 remaining connected vertical band independently. Each band fits an output-area-weighted median
 disparity within five binocular eye pixels. Using binocular eye-pixel units and then converting
 through the reference-aspect disparity function keeps the score resolution independent; taking the
 worst band prevents a large dialogue row from hiding a damaged shorter row.
 
 `run_eval.py` scores Base only and renders no subtitle route (see the
-[README](README.md#direct-glyph-qualification)), so this score shows how burned-in glyphs follow
+[README](README.md#text-mask-qualification)), so this score shows how burned-in glyphs follow
 scene depth without subtitle protection. A cue over a depth edge, such as the near table leg behind
 cue D in `subtitle_cjk_highres_transitions`, therefore scores low by construction. The score raises
-no warning and is no qualification of subtitle protection; the live route is exercised by the
-harness's Direct Glyph qualification. It reports every authored band, including the top note in
+no warning and is no qualification of subtitle protection; the live route, the text mask, is
+exercised by the harness run with `--text-mask-qualification`. It reports every authored band, including the top note in
 `subtitle_top_bottom_disjoint`.
 
 The cleanup build does not authenticate subtitle authority or pre/post conditioning artifacts.
-Glyph visibility and soft-plane metrics score the final renderer output only. Authority/effect
-qualification resumes when the replacement OCR-box contract and its dump ABI are frozen.
+Glyph visibility and soft-plane metrics score the final renderer output only. There is no
+text mask-box contract any more: text is protected by the
+[text mask](../../docs/host-sbs.md#text-mask), and the evaluator has no authority/effect
+qualification of it.
 
 Disparity is derived from exact mutually visible inverse-warp correspondences, not image matching,
 and is resolution-normalized. The global constant-plane residual and variance remain diagnostics for
