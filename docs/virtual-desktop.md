@@ -171,7 +171,15 @@ For ordinary desktop delivery, Desktop Duplication copies the acquired bitmap di
 shared capture image and blends the visible cursor there. Pointer-only acquisitions supply the
 same desktop bitmap. Cursor movement and removal can therefore publish fresh pixels while
 retaining the content timestamp and damage identity. Hidden pointer updates on an already
-cursor-free desktop leave the published image alone. [Desktop Duplication acquisition](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutputduplication-acquirenextframe)
+cursor-free desktop leave the published image alone. A paced capture takes one image for each
+frame interval and wakes two milliseconds before a picture is due. A pointer update that is
+already waiting at that wake does not take the interval from the picture: the capture keeps
+looking until one millisecond after the picture's moment and hands on the picture when it comes,
+with the pointer where it is by then, and the pointer-only image otherwise. Where captures run at
+the display's own refresh rate, a picture that was already waiting at the wake (presented more
+than a millisecond before it was expected, as after a pacing group that a pointer-only capture
+started) restarts the pacing from its own present time. With diagnostics the capture thread logs
+`Capture pacing:` every 20 seconds in which either happened. [Desktop Duplication acquisition](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutputduplication-acquirenextframe)
 
 ## Display restoration
 

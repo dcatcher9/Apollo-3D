@@ -125,6 +125,63 @@ namespace {
     EXPECT_TRUE(capture_wait_policy_t::waited_for_source(capture_wait_policy_t {}.source_timeout()));
   }
 
+  TEST(WindowsCapturePicturePacingTest, APointerOnlyCaptureIsToldFromAPicture) {
+    using pacing = capture_picture_pacing_t;
+    const pacing::time_point_t presented {100ms};
+    // The same content time as the picture before: only the pointer moved.
+    EXPECT_FALSE(pacing::new_picture(presented, presented));
+    EXPECT_TRUE(pacing::new_picture(presented + 11ms, presented));
+    // The first picture, and a backend that does not tell the two apart.
+    EXPECT_TRUE(pacing::new_picture(presented, std::nullopt));
+    EXPECT_TRUE(pacing::new_picture(std::nullopt, presented));
+    EXPECT_TRUE(pacing::new_picture(std::nullopt, std::nullopt));
+  }
+
+  TEST(WindowsCapturePicturePacingTest, APointerOnlyCaptureLooksForThePictureUntilJustAfterItIsDue) {
+    using pacing = capture_picture_pacing_t;
+    const pacing::time_point_t due {200ms};
+    // The wake is two milliseconds before the picture is due; a present a little late is
+    // ordinary, so the look goes on for the grace after it and no longer.
+    EXPECT_TRUE(pacing::keep_looking(due - 2ms, due));
+    EXPECT_TRUE(pacing::keep_looking(due, due));
+    EXPECT_TRUE(pacing::keep_looking(due + pacing::grace - 1ns, due));
+    EXPECT_FALSE(pacing::keep_looking(due + pacing::grace, due));
+  }
+
+  TEST(WindowsCapturePicturePacingTest, AGroupStartsAgainFromAPictureThatWasWaiting) {
+    using pacing = capture_picture_pacing_t;
+    const pacing::time_point_t expected {300ms};
+    // In step: the picture was presented at about the moment the group expected it.
+    EXPECT_FALSE(pacing::restart_from(expected, expected, true));
+    EXPECT_FALSE(pacing::restart_from(expected - pacing::step_tolerance, expected, true));
+    // A group that a pointer-only capture started some milliseconds after a present finds
+    // every picture waiting that long: it starts again from the picture.
+    EXPECT_TRUE(pacing::restart_from(expected - pacing::step_tolerance - 1ns, expected, true));
+    EXPECT_TRUE(pacing::restart_from(expected - 9ms, expected, true));
+    // A picture presented after it was expected is in step by the next wake.
+    EXPECT_FALSE(pacing::restart_from(expected + 1ms, expected, true));
+    // An image that does not say when its picture was presented cannot move the group.
+    EXPECT_FALSE(pacing::restart_from(std::nullopt, expected, true));
+    // A display faster than the capture always has a picture waiting; following it would
+    // capture more often than the client asked for.
+    EXPECT_FALSE(pacing::restart_from(expected - 9ms, expected, false));
+  }
+
+  TEST(WindowsCapturePicturePacingTest, OnlyACaptureAtTheDisplaysOwnRateFollowsThePictures) {
+    using pacing = capture_picture_pacing_t;
+    EXPECT_TRUE(pacing::at_display_rate(90u, 1u, 90u, 1u));
+    EXPECT_TRUE(pacing::at_display_rate(90u, 1u, 90000u, 1001u));
+    EXPECT_TRUE(pacing::at_display_rate(60000u, 1001u, 60u, 1u));
+    // A stream slower than the display, by a whole factor or not.
+    EXPECT_FALSE(pacing::at_display_rate(60u, 1u, 120u, 1u));
+    EXPECT_FALSE(pacing::at_display_rate(60u, 1u, 165058u, 1000u));
+    EXPECT_FALSE(pacing::at_display_rate(90u, 1u, 120u, 1u));
+    // A display whose rate is not known decides nothing.
+    EXPECT_FALSE(pacing::at_display_rate(90u, 1u, 0u, 1u));
+    EXPECT_FALSE(pacing::at_display_rate(90u, 1u, 90u, 0u));
+    EXPECT_FALSE(pacing::at_display_rate(0u, 1u, 90u, 1u));
+  }
+
   TEST(WindowsLocalPresenterTimingTest, OnlyShortenedLocalPacingProbesRebaseTheGroup) {
     const capture_wait_policy_t pending {true};
     EXPECT_TRUE(pending.rebase_after_pacing_snapshot(16ms));

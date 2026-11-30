@@ -848,6 +848,9 @@ namespace models {
       const CUresult end = cuda.cuStreamEndCapture(cu_stream, &captured);
       if (captured_enqueue && end == CUDA_SUCCESS && captured) {
         text_mask_inference_graph.graph = captured;
+#ifdef SUNSHINE_TESTS
+        ++text_mask_graph_capture_count;
+#endif
         BOOST_LOG(info)
           << "The text mask network private source graph captured for fixed "
           << text_mask_engine_width << 'x' << text_mask_engine_height
@@ -1144,6 +1147,8 @@ namespace models {
 #ifdef SUNSHINE_TESTS
     std::unique_ptr<joined_completion_test_gate::controller_t> completion_test_gate;
     bool benchmark_joined_completion_gate_configuration_seen = false;
+    // How often this estimator captured the mask network's source graph.
+    std::uint32_t text_mask_graph_capture_count = 0u;
 #endif
     bool near_identical_detector_available = false;
     bool near_identical_detector_error_logged = false;
@@ -1196,6 +1201,8 @@ namespace models {
     bool completion_dump_snapshot_requested = false;
     std::uint64_t force_infer_transaction_sequence = 0u;
     bool gpu_undecided_requires_force_infer_refresh = false;
+    // A forced root that does not run the mask network was given the capture of its graph.
+    bool text_mask_graph_early_capture_attempted = false;
     bool text_mask_shape_bound = false;
     bool text_mask_output_size_validated = false;
     bool text_mask_error_logged = false;
@@ -6585,6 +6592,20 @@ namespace models {
         gpu_undecided_host_candidate ?
           adaptive_reuse_request.gpu_reuse_decision_token :
           next_force_infer_transaction_token();
+      // The mask network's source graph is captured once for its mapped addresses, with a
+      // private enqueue and a stream capture on this thread. A forced root that does not run the
+      // network captures it all the same while it is missing, so the stream's first root, which
+      // already pays the depth graph's capture, takes that work and the first root that arms
+      // the network only runs it. Only the mapping and the wrapper's topology differ for such
+      // a root: its request, work flags and records are those of a root without the network,
+      // the band is not cut for it, and nothing reads the private run's output. A root whose
+      // text is given and a Dump 3D root are left alone; the capture inside the first armed
+      // root remains for them and for a later change of the mapped addresses.
+      const bool text_mask_graph_capture_only =
+        !text_mask_frame_eligible && !given_text && !snapshot_raw_model_depth &&
+        accepted_submission_class == submission_class_e::force_infer &&
+        text_mask_interop_available && !text_mask_graph_early_capture_attempted &&
+        !text_mask_inference_graph.graph && !text_mask_inference_graph.policy.capture_failed;
 
       if (gpu_undecided_host_candidate && !prepare_near_identical_detector(
             adaptive_reuse_request,
@@ -6724,13 +6745,16 @@ namespace models {
       };
       constexpr unsigned int depth_resource_count = 3u;
       constexpr unsigned int text_mask_resource_count = 2u;
+      // The mask network's buffers are mapped for a root that may run it and for one that only
+      // captures its graph.
+      const bool text_mask_map_requested = text_mask_frame_eligible || text_mask_graph_capture_only;
       const unsigned int interop_resource_count =
-        depth_resource_count + (text_mask_frame_eligible ? text_mask_resource_count : 0u);
+        depth_resource_count + (text_mask_map_requested ? text_mask_resource_count : 0u);
       const auto map_res = cuda.cuGraphicsMapResources(
         interop_resource_count, interop_resources.data(), cu_stream
       );
       if (map_res != CUDA_SUCCESS) {
-        if (text_mask_frame_eligible) {
+        if (text_mask_map_requested) {
           text_mask_available = false;
           mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
@@ -6739,13 +6763,17 @@ namespace models {
         // A failed multi-resource call does not prove that none of its resources mapped.
         // Keep the terminal teardown/quarantine policy; never retry individual resources.
         (void) observe_joined_cuda_failure(
-          text_mask_frame_eligible ?
+          text_mask_map_requested ?
             "joined depth/text mask interop map" : "depth interop map",
           map_res, true
         );
         return make_result(completed);
       }
-      const bool text_mask_mapped = text_mask_frame_eligible;
+      const bool text_mask_mapped = text_mask_map_requested;
+      // One attempt for the stream: a root that could not bind the network for the capture
+      // leaves it to the first armed root, as before.
+      text_mask_graph_early_capture_attempted =
+        text_mask_graph_early_capture_attempted || text_mask_graph_capture_only;
       if (is_terminal()) {
         text_mask_frame_eligible = false;
       }
@@ -7057,8 +7085,11 @@ namespace models {
             text_mask_bound_output = d_text_mask_out;
           }
         }
-        if (text_mask_mapped && !text_mask_bindings_ok && !dropped_for_signature_change &&
-            !is_terminal()) {
+        // A root that only captures the graph does not need the network: when it cannot be bound,
+        // nothing of it was enqueued, the root goes on without it and the first armed root
+        // meets the same binding.
+        if (text_mask_mapped && !text_mask_graph_capture_only && !text_mask_bindings_ok &&
+            !dropped_for_signature_change && !is_terminal()) {
           text_mask_available = false;
           mark_text_mask_context_failure(
             detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
@@ -7330,6 +7361,10 @@ namespace models {
   video_depth_estimator::joined_completion_gate_status_for_benchmark() const noexcept {
     if (!pimpl || !pimpl->completion_test_gate) return std::nullopt;
     return pimpl->completion_test_gate->snapshot();
+  }
+
+  std::uint32_t video_depth_estimator::text_mask_graph_capture_count_for_test() const noexcept {
+    return pimpl ? pimpl->text_mask_graph_capture_count : 0u;
   }
 #endif
 

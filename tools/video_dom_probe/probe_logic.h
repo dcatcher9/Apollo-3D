@@ -648,6 +648,44 @@ namespace video_dom_probe {
            );
   }
 
+  // What the exact refresh of a retained selection found.
+  enum class cached_refresh_e {
+    matches,  // The same objects with the same geometry: the selection stays.
+    moved,  // The same available document and video; the video reports another element rectangle.
+    lost,  // Anything else: an object that does not authenticate, another window, other geometry.
+  };
+
+  // The caller has authenticated the retained document and video and the unchanged foreground
+  // client. Only a video that reports another element rectangle has moved: an unchanged
+  // rectangle whose visible part differs is not taken as that.
+  [[nodiscard]] inline cached_refresh_e authenticated_refresh_outcome(
+    bool geometry_matches,
+    const rect_t &cached_element_rect,
+    const rect_t &current_video_rect
+  ) noexcept {
+    if (geometry_matches) {
+      return cached_refresh_e::matches;
+    }
+    return current_video_rect == cached_element_rect ? cached_refresh_e::lost : cached_refresh_e::moved;
+  }
+
+  // A selection dropped only because its video moved is staged again in the tick that drops it,
+  // from the same retained objects and with the geometry they have now. That tick still
+  // publishes `changed`, and the next tick's exact refresh must read the same geometry again
+  // before anything is published: one tick without authority instead of two. Every other
+  // failure, a foreground change, and a selection that is not remembered wait for the next tick
+  // or the census as before.
+  [[nodiscard]] inline constexpr bool restage_in_failing_tick(
+    cached_refresh_e refreshed,
+    machine_event_policy_t events,
+    bool established_once,
+    unsigned restages_without_establishing
+  ) noexcept {
+    return refreshed == cached_refresh_e::moved &&
+           !events.discard_completed_scan && !events.invalidate_semantic_state &&
+           selection_worth_remembering(established_once, restages_without_establishing);
+  }
+
   [[nodiscard]] inline const char *selection_reason_name(selection_reason_e reason) noexcept {
     switch (reason) {
       case selection_reason_e::none:

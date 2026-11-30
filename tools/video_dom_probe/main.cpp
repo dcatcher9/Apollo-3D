@@ -1079,7 +1079,8 @@ namespace {
     };
   }
 
-  [[nodiscard]] bool refresh_cached_selection(const cached_selection_t &cached) {
+  // The exact refresh of a retained selection, and what a failed one failed on.
+  [[nodiscard]] probe::cached_refresh_e refresh_outcome(const cached_selection_t &cached) {
     const auto foreground_generation = foreground_change_generation.load(std::memory_order_relaxed);
     const auto foreground_current = [&]() {
       pump_messages();
@@ -1094,7 +1095,7 @@ namespace {
              (!cached.fullscreen || !cached.client_fills_monitor || client_fills_monitor(cached.window, cached.client_rect));
     };
     if (!foreground_current()) {
-      return false;
+      return probe::cached_refresh_e::lost;
     }
 
     const auto document = snapshot_accessible(
@@ -1113,27 +1114,30 @@ namespace {
     // geometry. Pump events and recheck the original foreground epoch plus Win32 authority after
     // querying the retained semantic objects.
     if (!document || !video || !foreground_current()) {
-      return false;
+      return probe::cached_refresh_e::lost;
     }
 
-    if (cached.fullscreen) {
-      return probe::fullscreen_cache_refresh_matches(
+    const bool geometry_matches = cached.fullscreen ?
+      probe::fullscreen_cache_refresh_matches(
         cached.video_unique_id,
         video->unique_id,
         cached.visible_rect,
         cached.client_rect,
         video->rect,
         coordinate_rounding_tolerance
+      ) :
+      probe::windowed_cache_refresh_matches(
+        cached.element_rect,
+        cached.visible_rect,
+        cached.client_rect,
+        document->rect,
+        video->rect
       );
-    }
+    return probe::authenticated_refresh_outcome(geometry_matches, cached.element_rect, video->rect);
+  }
 
-    return probe::windowed_cache_refresh_matches(
-      cached.element_rect,
-      cached.visible_rect,
-      cached.client_rect,
-      document->rect,
-      video->rect
-    );
+  [[nodiscard]] bool refresh_cached_selection(const cached_selection_t &cached) {
+    return refresh_outcome(cached) == probe::cached_refresh_e::matches;
   }
 
   [[nodiscard]] std::string rect_string(const probe::rect_t &rect) {
@@ -1660,6 +1664,33 @@ namespace {
         }
       }
     };
+    // Stages the selection remembered for the window in front again, without a census.
+    const auto stage_remembered = [&]() {
+      std::erase_if(remembered, [](const remembered_t &entry) {
+        return std::chrono::steady_clock::now() - entry.at > remembered_selection_lifetime;
+      });
+      const HWND foreground = GetForegroundWindow();
+      const HWND root = foreground ? GetAncestor(foreground, GA_ROOT) : nullptr;
+      const auto entry = std::find_if(remembered.begin(), remembered.end(), [&](const remembered_t &candidate) {
+        return candidate.selection.window == root;
+      });
+      if (!root || entry == remembered.end()) {
+        return false;
+      }
+      // One attempt: objects that no longer answer are not asked again.
+      auto staged = restage_remembered_selection(entry->selection);
+      remembered.erase(entry);
+      if (!staged) {
+        return false;
+      }
+      cached = std::move(staged);
+      // The census that audits it follows the exact refresh of the next tick.
+      next_full_scan = std::chrono::steady_clock::now();
+      if (options.trace) {
+        std::cerr << "staged again without a census" << std::endl;
+      }
+      return true;
+    };
     publish(current, true);
 
     while (keep_running.load(std::memory_order_relaxed)) {
@@ -1680,31 +1711,10 @@ namespace {
         continue;
       }
 
-      if (!cached && !remembered.empty()) {
-        std::erase_if(remembered, [](const remembered_t &entry) {
-          return std::chrono::steady_clock::now() - entry.at > remembered_selection_lifetime;
-        });
-        const HWND foreground = GetForegroundWindow();
-        const HWND root = foreground ? GetAncestor(foreground, GA_ROOT) : nullptr;
-        const auto entry = std::find_if(remembered.begin(), remembered.end(), [&](const remembered_t &candidate) {
-          return candidate.selection.window == root;
-        });
-        if (root && entry != remembered.end()) {
-          // One attempt: objects that no longer answer are not asked again.
-          auto staged = restage_remembered_selection(entry->selection);
-          remembered.erase(entry);
-          if (staged) {
-            cached = std::move(staged);
-            // The census that audits it follows the exact refresh of the next tick.
-            next_full_scan = std::chrono::steady_clock::now();
-            if (options.trace) {
-              std::cerr << "staged again without a census" << std::endl;
-            }
-            publish(invalid_machine_record("warming"));
-            std::this_thread::sleep_for(options.interval);
-            continue;
-          }
-        }
+      if (!cached && !remembered.empty() && stage_remembered()) {
+        publish(invalid_machine_record("warming"));
+        std::this_thread::sleep_for(options.interval);
+        continue;
       }
 
       const auto now = std::chrono::steady_clock::now();
@@ -1729,14 +1739,23 @@ namespace {
         next_full_scan = std::min(next_full_scan, earliest_event_audit);
       }
       if (cached) {
+        const auto refreshed = refresh_outcome(*cached);
         const auto refresh_policy = probe::cached_refresh_policy(
           cached->phase,
-          refresh_cached_selection(*cached),
+          refreshed == probe::cached_refresh_e::matches,
           tick_event_policy
         );
         if (!refresh_policy.retain_selection) {
+          const bool restage_now = probe::restage_in_failing_tick(
+            refreshed, tick_event_policy, cached->established_once, cached->restages
+          );
           set_aside();
           next_full_scan = now;
+          if (restage_now) {
+            // The page only moved the video. What was just set aside is staged again at once and
+            // stays unpublished: the next tick must read the same geometry before `ok`.
+            stage_remembered();
+          }
           publish(invalid_machine_record("changed"), true);
           std::this_thread::sleep_for(options.interval);
           continue;

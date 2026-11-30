@@ -1269,6 +1269,8 @@ namespace models {
     /** Pure CPU gate/query diagnostics for the converter test observer, never a source clock. */
     [[nodiscard]] std::optional<joined_completion_test_gate::snapshot_t>
       joined_completion_gate_status_for_benchmark() const noexcept;
+    /** How often this estimator captured the mask network's source graph. A count, no authority. */
+    [[nodiscard]] std::uint32_t text_mask_graph_capture_count_for_test() const noexcept;
 #endif
 
     /** True only when every mandatory engine, shader, and session resource initialized. */

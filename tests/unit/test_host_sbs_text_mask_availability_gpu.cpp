@@ -527,3 +527,149 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
     }
   }
 }
+
+// The stream's first forced root has no subtitle context and does not run the mask network. It
+// captures the network's graph all the same, so the first root that arms the network only runs
+// it, and it publishes what the same root publishes on a host without the network.
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphAndPublishesAsWithoutTheNetwork) {
+  namespace plane_words = models::host_sbs_subtitle_plane;
+  using estimator_t = models::video_depth_estimator;
+  const auto packaged = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
+  if (!std::filesystem::is_regular_file(packaged / std::filesystem::path {models::text_mask_model_asset_path})) {
+    GTEST_SKIP() << "The packaged text mask network is not here; the capture needs it.";
+  }
+  const auto &calibration = v2::model_calibrations.front();
+  const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
+
+  // What a completed root published, without the identities that differ between two estimators.
+  struct published_t {
+    bool mask_armed = false;
+    bool subtitle_work_suppressed = false, exact_frame_evidence = false, draw_publication = false, text_matte = false;
+    std::uint32_t expected_work = 0u, flags = 0u, width = 0u, height = 0u;
+    receipt::submission_class_e submission_class = receipt::submission_class_e::invalid;
+    receipt::host_subtitle_outcome_e host_subtitle_outcome = receipt::host_subtitle_outcome_e::suppressed;
+    bool depth_only_history = false, text_given = false;
+    receipt::depth_disposition_e depth = receipt::depth_disposition_e::invalid;
+    receipt::subtitle_disposition_e subtitle = receipt::subtitle_disposition_e::invalid;
+    bool depth_cache_authorized = false, subtitle_is_current = false, text_protected = false;
+    std::uint64_t depth_owner_frame = 0u, depth_owner_clock = 0u;
+    std::vector<std::uint32_t> plane;
+
+    bool operator==(const published_t &) const = default;
+  };
+  const auto complete = [&](estimator_t &target, std::uint64_t frame, std::uint64_t clock, models::depth_optional_work_mode_e mode, published_t &published) {
+    const auto reusable_deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
+    while (!target.can_accept_frame() && !target.has_terminal_failure() && std::chrono::steady_clock::now() < reusable_deadline) {
+      std::this_thread::yield();
+    }
+    ASSERT_TRUE(target.can_accept_frame());
+    const auto submitted = target.estimate_depth(source.Get(), models::input_color_space::srgb, frame, false, {}, mode, {.observation_timestamp_us = clock}, 1u);
+    ASSERT_TRUE(submitted.submission.inference_enqueued);
+    ASSERT_FALSE(submitted.submission.gpu_undecided_transaction_enqueued);
+    published.mask_armed = submitted.submission.text_mask_inference_enqueued;
+    const auto completed = target.finish_pending_depth_for_evaluation();
+    ASSERT_FALSE(target.has_terminal_failure());
+    ASSERT_TRUE(completed.observation.completed_frame_valid);
+    ASSERT_EQ(completed.observation.completed_frame_id, frame);
+    ASSERT_TRUE(models::parallax_v2_result_is_authenticated(completed.observation));
+    const auto &observation = completed.observation;
+    published.subtitle_work_suppressed = observation.subtitle_work_suppressed;
+    published.exact_frame_evidence = models::subtitle_evidence_is_exact_frame(observation);
+    published.draw_publication = static_cast<bool>(observation.subtitle_draw_publication);
+    published.text_matte = static_cast<bool>(observation.text_matte);
+    published.expected_work = observation.publication.expected_work;
+    published.flags = observation.publication.flags;
+    published.width = observation.publication.width;
+    published.height = observation.publication.height;
+    published.submission_class = observation.publication.submission_class;
+    published.host_subtitle_outcome = observation.publication.host_subtitle_outcome;
+    published.depth_only_history = observation.publication.depth_only_history;
+    published.text_given = observation.publication.text_given;
+
+    context->Flush();
+    std::optional<receipt::receipt_t> publication;
+    const auto receipt_deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
+    do {
+      const auto batch = target.poll_publication_receipts();
+      ASSERT_FALSE(batch.failed);
+      if (batch.current_publication && receipt::matches_publication(*batch.current_publication, observation.publication)) {
+        publication = batch.current_publication;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds {1});
+    } while (std::chrono::steady_clock::now() < receipt_deadline);
+    ASSERT_TRUE(publication);
+    published.depth = publication->depth;
+    published.subtitle = publication->subtitle;
+    published.depth_cache_authorized = publication->depth_cache_authorized();
+    published.subtitle_is_current = publication->subtitle_is_current();
+    published.text_protected = publication->text_protected;
+    published.depth_owner_frame = publication->depth_owner_frame_id;
+    published.depth_owner_clock = publication->depth_owner_timestamp_us;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.subtitle_plane_state.Get(), published.plane));
+    ASSERT_EQ(published.plane.size(), v2::subtitle_plane_state_word_count);
+  };
+
+  constexpr std::uint64_t first_frame = 0x300000001ull, first_clock = 0x400000000ull + 33333u;
+  constexpr auto no_context = models::depth_optional_work_mode_e::disable_subtitle;
+
+  // The same first root on a host without the network. Only one TensorRT context is admitted
+  // per model, so this estimator is released before the next one is made.
+  published_t without_network;
+  {
+    estimator_t reference {device, context, assets.path, config::video_t::sbs_t {}, model,
+                           estimator_t::normalized_depth_diagnostics_e::disabled};
+    ASSERT_TRUE(reference.is_valid());
+    ASSERT_NO_FATAL_FAILURE(complete(reference, first_frame, first_clock, no_context, without_network));
+    EXPECT_EQ(reference.text_mask_graph_capture_count_for_test(), 0u);
+  }
+  EXPECT_FALSE(without_network.mask_armed);
+  EXPECT_TRUE(without_network.subtitle_work_suppressed);
+
+  estimator_t estimator {device, context, packaged, config::video_t::sbs_t {}, model,
+                         estimator_t::normalized_depth_diagnostics_e::disabled};
+  ASSERT_TRUE(estimator.is_valid());
+  EXPECT_EQ(estimator.text_mask_graph_capture_count_for_test(), 0u);
+
+  // The first forced root: the graph is captured, the network is not armed, and every record is
+  // the one of the host without the network. The text state is left alone.
+  published_t first;
+  ASSERT_NO_FATAL_FAILURE(complete(estimator, first_frame, first_clock, no_context, first));
+  ASSERT_EQ(estimator.text_mask_graph_capture_count_for_test(), 1u)
+    << "The first forced root captures the mask network's graph";
+  EXPECT_FALSE(first.mask_armed);
+  EXPECT_EQ(first, without_network);
+  EXPECT_TRUE(first.subtitle_work_suppressed);
+  EXPECT_FALSE(first.exact_frame_evidence);
+  EXPECT_FALSE(first.draw_publication);
+  EXPECT_FALSE(first.text_matte);
+  EXPECT_EQ(first.expected_work, 0u);
+  EXPECT_EQ(first.depth, receipt::depth_disposition_e::infer);
+  EXPECT_TRUE(first.depth_cache_authorized);
+  EXPECT_EQ(first.depth_owner_frame, first_frame);
+  EXPECT_EQ(first.depth_owner_clock, first_clock);
+  EXPECT_FALSE(first.text_protected);
+  EXPECT_NE(plane_words::join(first.plane.data() + v2::subtitle_plane_frame_offset), first_frame);
+  EXPECT_EQ(first.plane[v2::subtitle_plane_flags_word], 0u);
+  EXPECT_EQ(first.plane[v2::subtitle_plane_current_slot_mask_word], 0u);
+
+  // A second forced root without a context neither maps the network nor captures again, and
+  // leaves the same text state.
+  published_t second;
+  ASSERT_NO_FATAL_FAILURE(complete(estimator, first_frame + 1u, first_clock + 33333u, no_context, second));
+  EXPECT_EQ(estimator.text_mask_graph_capture_count_for_test(), 1u);
+  EXPECT_FALSE(second.mask_armed);
+  EXPECT_EQ(second.expected_work, first.expected_work);
+  EXPECT_EQ(second.subtitle, first.subtitle);
+  EXPECT_EQ(second.plane, first.plane);
+
+  // The first root that arms the network finds its graph captured and only runs it.
+  published_t armed;
+  ASSERT_NO_FATAL_FAILURE(complete(estimator, first_frame + 2u, first_clock + 66666u, models::depth_optional_work_mode_e::ordinary, armed));
+  ASSERT_TRUE(armed.mask_armed) << "This source and context arm the mask network";
+  EXPECT_EQ(estimator.text_mask_graph_capture_count_for_test(), 1u)
+    << "The first armed root does not capture the mask network's graph again";
+  EXPECT_FALSE(armed.subtitle_work_suppressed);
+  EXPECT_EQ(armed.expected_work & models::near_identical_work_optional_text_mask, models::near_identical_work_optional_text_mask);
+  EXPECT_TRUE(armed.subtitle_is_current);
+}

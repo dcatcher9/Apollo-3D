@@ -1073,11 +1073,17 @@ GPU-undecided root and flag `2` for force inference.
 The conditional executable has one setter followed by two sibling conditional nodes and their
 common receipt-commit kernel. The first conditional
 contains the already-captured DAV2 TensorRT graph as its inference child; the second contains the
-captured text mask TensorRT graph when optional work is available. A valid reuse proposal leaves DAV2
+captured text mask TensorRT graph once the network is available. A forced root captures that graph
+while it is missing, also when the root does not run the network: the stream's first root, which
+pays for the DAV2 capture while the output is still flat, normally takes that work, so the first
+root that arms the network only runs it. Such a root's request, work flags and records are those
+of a root without the network. A root whose text is given and a Dump 3D root leave the capture to
+the first armed root, which also captures again after a change of the mapped addresses. A valid reuse proposal leaves DAV2
 dormant; a valid infer proposal selects DAV2. Either may select current-ready
 text mask under the same authenticated request. The production root maps and releases its active
 interop buffers together on the CUDA root stream. The depth and decision buffers are always in
-that batch, and a text mask-eligible observation adds the text mask input and output buffers. A single
+that batch; a text mask-eligible observation, and the forced root that only captures the network's
+graph, add the text mask input and output buffers. A single
 completion event follows the release and covers both children and all participating resources.
 A force-infer request uses the same wrapper for every post-bootstrap DAV2 call.
 
@@ -1900,7 +1906,11 @@ viewport. A changed visible region revokes positioned authority even if the vide
 unchanged. A fullscreen refresh instead requires the same available retained video identity to
 keep covering the unchanged
 foreground client; document-rectangle clipping and harmless element overscan changes are not
-fullscreen revocations. A failed refresh emits `changed` and requests an immediate new census. A
+fullscreen revocations. A failed refresh emits `changed` and requests an immediate new census.
+When it failed only because the same available document and video report another element
+rectangle for the video, as when a page resizes or moves its player, the helper stages the
+selection again from them in that same tick; the next tick's exact refresh publishes `ok` if it
+reads the same geometry, so such a move costs one tick without authority instead of two. A
 complete no-video or windowed ambiguity revokes an existing selection immediately. Foreground
 changes are hard vetoes, while unrelated descendant-object churn only requests a coalesced
 three-second audit. An uncached incomplete traversal retries within one second; confirmed

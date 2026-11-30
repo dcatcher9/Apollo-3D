@@ -287,25 +287,37 @@ fallback may cover controls as well as text, but must leave ordinary no-controls
 the [pipeline owner](host-sbs.md) records its evidence and regression requirements. This lower-priority
 case remains deferred while no reliable current-controls visibility signal is available.
 
-### Open observations from the first live text mask session
+### Observations from the first live text mask session
 
 One live session on 29 November 2026 (Galaxy XR, browser video, `diagnostics = enabled`) finished
 with no invalid result, busy drop or wait failure, and the owner judged the picture good. Three
-observations from its log are not explained yet:
+observations from its log were traced on 30 November and changed in the code; none of the changes
+has been seen on a stream yet.
 
-- **Late pictures while the browser was not full screen.** With the browser in the right half of
-  the capture, 3-9% of the outputs in each five-second report repeated the previous picture
-  because the encode cadence left no budget to wait for the new picture's depth
-  (`cadence_ineligible_busy` 9-28 and `eligible_timeout` 0-7 of about 170 submissions, matched
-  frame age up to 14.9 ms). With the same build and the video in full screen the share was 0-1%.
-  The depth job took 4.4 ms in both stretches. Whether the source's frame timing or the host
-  causes the difference is not proven.
-- **The browser-video context flickers when playback starts and ends.** The subtitle context
-  switched on, off again after 0.8 s with `browser-authority-unavailable`, and on 0.2 s later; the
-  same pair appeared when playback ended. Text is unprotected while the context is disabled.
-- **Two flat pictures after the mask network first armed.** The five-second report that contains
-  the first arming counted two flat outputs and one `flat_pending_miss`; later armings in the same
-  session counted none.
+- **Late pictures in one stretch (3-9% of outputs repeated the previous picture).** Not the
+  window's place and not the depth job, which took 4.4 ms throughout: a later stretch with the
+  browser in the same half of the screen was clean. In the bad stretch about a tenth of the new
+  desktop pictures reached the encoder 9 to 11 ms after Windows presented them (`Video capture:
+  new content age at handoff` averaged 1.05 ms against 0.2 ms), which leaves no budget to wait
+  for the picture's depth (`cadence_ineligible_busy`, `eligible_timeout`). The paced capture
+  took one capture for each frame interval, and a pointer update that was waiting at its wake
+  was that capture; the picture presented a moment later then waited for the next wake, and so
+  did the pictures after it. The capture now keeps the interval for the picture and follows the
+  pictures' own present times (see [Virtual desktop](virtual-desktop.md)). That pointer updates
+  were the trigger in that stretch is inferred from the timing, not shown by the log: the next
+  live log's `Capture pacing:` line and the handoff age confirm or refute it.
+- **The browser-video context switched off and on when playback started and ended.** The page
+  resized or moved its player. The browser helper answered a changed video rectangle by dropping
+  its selection for two of its ticks (about 0.2 s), during which the host has no browser
+  authority and text is unprotected. It now stages the moved video again in the failing tick, so
+  the gap is one tick. The context still changes across that tick, and the text plane starts
+  again after it: keeping the context alive would not keep the text state, which belongs to the
+  analysed region.
+- **Flat pictures in the report that contained the first arming of the mask network.** One was
+  the first armed root capturing the network's CUDA graph inside its own submission, which used
+  up that frame's wait budget (`flat_pending_miss`); the stream's first forced root now captures
+  it. The other is the flat output after any subtitle-context change, which is intended
+  ([Host SBS](host-sbs.md)) and also appeared at two later context changes in the same log.
 
 ### Foreground crowns and disocclusion
 

@@ -313,6 +313,109 @@ TEST(VideoDomProbeLogic, ASelectionThatKeepsFailingItsRefreshIsNotRememberedForE
   EXPECT_FALSE(probe::selection_worth_remembering(true, probe::maximum_restages_without_establishing));
 }
 
+// Only another element rectangle of the same authenticated video counts as a moved video.
+TEST(VideoDomProbeLogic, AuthenticatedRefreshTellsAMovedVideoFromOtherGeometryFailures) {
+  using enum probe::cached_refresh_e;
+  constexpr probe::rect_t video {200, 150, 1480, 870};
+  constexpr probe::rect_t scrolled {200, 18, 1480, 738};
+  const auto windowed = [&](const probe::rect_t &document, const probe::rect_t &now_video) {
+    return probe::authenticated_refresh_outcome(
+      probe::windowed_cache_refresh_matches(video, video, browser, document, now_video), video, now_video
+    );
+  };
+  EXPECT_EQ(windowed(browser, video), matches);
+  EXPECT_EQ(windowed(browser, scrolled), moved);
+  // The rectangle is the one it was and only the document shows less of it: not a moved video.
+  EXPECT_EQ(windowed({0, 200, 1920, 1080}, video), lost);
+  // A fullscreen video that no longer covers the client reports another rectangle.
+  constexpr probe::rect_t shrunk {100, 100, 1820, 980};
+  EXPECT_EQ(
+    probe::authenticated_refresh_outcome(
+      probe::fullscreen_cache_refresh_matches(42, 42, browser, browser, shrunk), browser, shrunk
+    ),
+    moved
+  );
+}
+
+// The page moved the player: the new geometry is staged in the tick that drops the old one, and
+// the next tick publishes it when it reads the same geometry again.
+TEST(VideoDomProbeLogic, AMovedVideoIsStagedAgainInTheFailingTickAndPublishedOnTheNextSameReading) {
+  constexpr probe::rect_t old_video {73, 209, 1192, 838};
+  constexpr probe::rect_t new_video {177, 209, 1715, 1069};
+  const auto refreshed = probe::authenticated_refresh_outcome(
+    probe::windowed_cache_refresh_matches(old_video, old_video, browser, browser, new_video), old_video, new_video
+  );
+  ASSERT_EQ(refreshed, probe::cached_refresh_e::moved);
+  const auto dropped = probe::cached_refresh_policy(
+    probe::cached_selection_phase_e::established, refreshed == probe::cached_refresh_e::matches, {}
+  );
+  // The failing tick publishes nothing positive: the old selection is dropped as before.
+  EXPECT_FALSE(dropped.retain_selection);
+  EXPECT_FALSE(dropped.publish_ok);
+  EXPECT_TRUE(probe::restage_in_failing_tick(refreshed, {}, true, 0u));
+
+  // Staged again from the same objects, as a census stages it: provisional and unpublished.
+  const std::array candidates {candidate(-654267, new_video)};
+  const auto selection = probe::select_authority_candidate(candidates, browser);
+  ASSERT_TRUE(probe::selection_can_stage_provisional(selection));
+  const auto authority = probe::selection_authority_rect(candidates, selection, browser);
+  ASSERT_TRUE(authority);
+
+  // One tick later the same reading confirms it.
+  const auto confirmed = probe::cached_refresh_policy(
+    probe::cached_selection_phase_e::provisional,
+    probe::windowed_cache_refresh_matches(new_video, *authority, browser, browser, new_video),
+    {}
+  );
+  EXPECT_TRUE(confirmed.retain_selection);
+  EXPECT_EQ(confirmed.next_phase, probe::cached_selection_phase_e::established);
+  EXPECT_TRUE(confirmed.publish_ok);
+}
+
+// A rectangle read once is never published: a video still moving on the next tick is staged
+// again, and after the bound of restages the census takes over.
+TEST(VideoDomProbeLogic, ASecondDifferentRectangleOnTheNextTickDoesNotPublish) {
+  constexpr probe::rect_t staged_video {177, 209, 1715, 1069};
+  constexpr probe::rect_t next_video {177, 77, 1715, 937};
+  const auto refreshed = probe::authenticated_refresh_outcome(
+    probe::windowed_cache_refresh_matches(staged_video, staged_video, browser, browser, next_video),
+    staged_video,
+    next_video
+  );
+  EXPECT_EQ(refreshed, probe::cached_refresh_e::moved);
+  const auto policy = probe::cached_refresh_policy(
+    probe::cached_selection_phase_e::provisional, refreshed == probe::cached_refresh_e::matches, {}
+  );
+  EXPECT_FALSE(policy.retain_selection);
+  EXPECT_FALSE(policy.publish_ok);
+  EXPECT_TRUE(probe::restage_in_failing_tick(refreshed, {}, true, 1u));
+  EXPECT_FALSE(probe::restage_in_failing_tick(refreshed, {}, true, probe::maximum_restages_without_establishing));
+}
+
+// Everything but a moved video keeps the old path: `changed` now, the remembered objects or the
+// census on a later tick.
+TEST(VideoDomProbeLogic, OnlyAMovedRememberedVideoIsStagedAgainInTheFailingTick) {
+  using enum probe::cached_refresh_e;
+  // An object that does not authenticate, or other geometry than the video's rectangle.
+  EXPECT_FALSE(probe::restage_in_failing_tick(lost, {}, true, 0u));
+  // A refresh that matched has nothing to stage again.
+  EXPECT_FALSE(probe::restage_in_failing_tick(matches, {}, true, 0u));
+  // A foreground change is a hard veto, also for a video that only moved.
+  const auto foreground_changed = probe::machine_event_policy(
+    {.foreground = 5, .object = 10},
+    {.foreground = 6, .object = 10}
+  );
+  EXPECT_FALSE(probe::restage_in_failing_tick(moved, foreground_changed, true, 0u));
+  // Object churn on the page is advisory and does not hold it back.
+  const auto object_churn = probe::machine_event_policy(
+    {.foreground = 5, .object = 10},
+    {.foreground = 5, .object = 11}
+  );
+  EXPECT_TRUE(probe::restage_in_failing_tick(moved, object_churn, true, 0u));
+  // A selection that was never established is not remembered, so there is nothing to stage.
+  EXPECT_FALSE(probe::restage_in_failing_tick(moved, {}, false, 0u));
+}
+
 TEST(VideoDomProbeLogic, ForegroundAbaDuringLongCensusCannotRefreshOrPublishAuthority) {
   using namespace std::chrono_literals;
   ASSERT_EQ(probe::census_checkpoint_policy(3s, 100ms, 1500, 20000, 15s, 100ms),

@@ -794,8 +794,10 @@ namespace platf::dxgi {
     DXGI_RATIONAL client_frame_rate_adjusted = adjust_client_frame_rate();
     std::optional<std::chrono::steady_clock::time_point> frame_pacing_group_start;
     uint32_t frame_pacing_group_frames = 0;
-    const auto start_frame_pacing_group = [&](const std::shared_ptr<img_t> &image) {
-      frame_pacing_group_start = image->frame_timestamp;
+    // `from_picture`: the group follows the moment the image's picture was presented, where the
+    // image says it, instead of the capture's own time.
+    const auto start_frame_pacing_group = [&](const std::shared_ptr<img_t> &image, const bool from_picture = false) {
+      frame_pacing_group_start = from_picture && image->content_timestamp ? image->content_timestamp : image->frame_timestamp;
       if (!frame_pacing_group_start) {
         BOOST_LOG(warning) << "snapshot() provided image without timestamp";
         frame_pacing_group_start = std::chrono::steady_clock::now();
@@ -820,6 +822,15 @@ namespace platf::dxgi {
     const bool retain_snapshot_until_next_acquire = capture_backend() == capture_backend_e::ddup;
 
     sleep_overshoot_logger.reset();
+
+    using picture_pacing_t = detail::capture_picture_pacing_t;
+    // The content time of the last picture handed on: a capture that carries the same one only
+    // moved the pointer.
+    picture_pacing_t::optional_time_t delivered_picture;
+    // With diagnostics: how often a pointer-only capture kept looking for the picture that was
+    // due, how often it got it, and how often a group started again from a waiting picture.
+    unsigned pointer_only_waits = 0u, pointer_only_waits_met = 0u, picture_restarts = 0u;
+    auto picture_pacing_logged_at = std::chrono::steady_clock::now();
 
     while (true) {
       // A live 0x3007 video-mode change republishes the client cadence while this capture session
@@ -877,8 +888,52 @@ namespace platf::dxgi {
 
           status = snapshot(pull_free_image_cb, img_out, elastic ? 2ms : std::chrono::duration_cast<std::chrono::milliseconds>(sleep_period), *cursor);
 
+          if (status == capture_e::ok && img_out && !picture_pacing_t::new_picture(img_out->content_timestamp, delivered_picture)) {
+            // Only the pointer moved, and that update was waiting at the wake. It does not take
+            // the interval from the picture that is due now: the picture is looked for until
+            // just after its moment and is the interval's capture when it comes. Its image has
+            // the pointer where it is by then.
+            ++pointer_only_waits;
+            while (picture_pacing_t::keep_looking(std::chrono::steady_clock::now(), sleep_target)) {
+              std::shared_ptr<img_t> later;
+              const auto later_status = snapshot(pull_free_image_cb, later, 1ms, *cursor);
+              if (later_status == capture_e::timeout) {
+                continue;
+              }
+              if (later_status != capture_e::ok) {
+                status = later_status;
+                break;
+              }
+              if (!later) {
+                continue;
+              }
+              // The capture it replaces is never handed on, so a conversion it asked for is kept.
+              later->conversion_needed = later->conversion_needed || img_out->conversion_needed;
+              img_out = std::move(later);
+              if (picture_pacing_t::new_picture(img_out->content_timestamp, delivered_picture)) {
+                ++pointer_only_waits_met;
+                break;
+              }
+            }
+          }
+
           if (status == capture_e::ok && img_out) {
-            if (wait_policy.rebase_after_pacing_snapshot(requested_sleep)) {
+            // A picture that was already waiting at the wake was presented before the group
+            // expected it; the group then follows the pictures again from this one.
+            const bool restart_from_picture =
+              picture_pacing_t::new_picture(img_out->content_timestamp, delivered_picture) &&
+              picture_pacing_t::restart_from(
+                img_out->content_timestamp,
+                sleep_target,
+                picture_pacing_t::at_display_rate(
+                  client_frame_rate_adjusted.Numerator, client_frame_rate_adjusted.Denominator,
+                  display_refresh_rate.Numerator, display_refresh_rate.Denominator
+                )
+              );
+            if (restart_from_picture) {
+              ++picture_restarts;
+              start_frame_pacing_group(img_out, true);
+            } else if (wait_policy.rebase_after_pacing_snapshot(requested_sleep)) {
               start_frame_pacing_group(img_out);
             } else {
               frame_pacing_group_frames += 1;
@@ -937,6 +992,9 @@ namespace platf::dxgi {
           }
           break;
         case platf::capture_e::ok:
+          if (img_out && img_out->content_timestamp) {
+            delivered_picture = img_out->content_timestamp;
+          }
           if (!push_captured_image_cb(std::move(img_out), true)) {
             return capture_e::ok;
           }
@@ -950,6 +1008,17 @@ namespace platf::dxgi {
         status = release_snapshot();
         if (status != platf::capture_e::ok) {
           return status;
+        }
+      }
+
+      if (config::sunshine.diagnostics_enabled && (pointer_only_waits != 0u || picture_restarts != 0u)) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - picture_pacing_logged_at >= 20s) {
+          picture_pacing_logged_at = now;
+          BOOST_LOG(info) << "Capture pacing: pointer-only captures that looked for the picture due="sv << pointer_only_waits
+                          << " got it="sv << pointer_only_waits_met
+                          << " groups restarted from a waiting picture="sv << picture_restarts;
+          pointer_only_waits = pointer_only_waits_met = picture_restarts = 0u;
         }
       }
     }

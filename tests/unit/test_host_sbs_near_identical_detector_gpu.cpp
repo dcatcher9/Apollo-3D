@@ -556,8 +556,43 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     std::string::npos
   );
   EXPECT_NE(estimator.find("constexpr unsigned int text_mask_resource_count = 2u;"), std::string::npos);
-  EXPECT_NE(estimator.find("depth_resource_count + (text_mask_frame_eligible ? text_mask_resource_count : 0u)"), std::string::npos);
+  EXPECT_NE(estimator.find("depth_resource_count + (text_mask_map_requested ? text_mask_resource_count : 0u)"), std::string::npos);
   EXPECT_NE(estimator.find("cuGraphicsMapResources(\n        interop_resource_count, interop_resources.data(), cu_stream"), std::string::npos);
+  // A forced root that does not run the mask network captures the network's graph while it is
+  // missing, once for the stream, so the first root that arms the network only runs it. Such a
+  // root maps the network's buffers; its work flags still come from the eligibility alone.
+  EXPECT_NE(
+    estimator.find(
+      "const bool text_mask_graph_capture_only =\n"
+      "        !text_mask_frame_eligible && !given_text && !snapshot_raw_model_depth &&\n"
+      "        accepted_submission_class == submission_class_e::force_infer &&\n"
+      "        text_mask_interop_available && !text_mask_graph_early_capture_attempted &&\n"
+      "        !text_mask_inference_graph.graph && !text_mask_inference_graph.policy.capture_failed;"
+    ),
+    std::string::npos
+  );
+  EXPECT_NE(
+    estimator.find("const bool text_mask_map_requested = text_mask_frame_eligible || text_mask_graph_capture_only;"),
+    std::string::npos
+  );
+  EXPECT_NE(estimator.find("const bool text_mask_mapped = text_mask_map_requested;"), std::string::npos);
+  EXPECT_NE(
+    estimator.find(
+      "const auto subtitle_work = subtitle_transaction_work(\n"
+      "        accepted_optional_work,\n"
+      "        text_mask_frame_eligible\n"
+      "      );"
+    ),
+    std::string::npos
+  );
+  // A capture-only root that cannot bind the network goes on without it.
+  EXPECT_NE(
+    estimator.find(
+      "if (text_mask_mapped && !text_mask_graph_capture_only && !text_mask_bindings_ok &&\n"
+      "            !dropped_for_signature_change && !is_terminal()) {"
+    ),
+    std::string::npos
+  );
   EXPECT_NE(estimator.find("near_identical_transaction.dispatch"), std::string::npos);
   // No argument record of the root is read before CUDA. The band cut of a root the mask network
   // may run on is a direct dispatch, and the twin is left alone until the finalizer copies it.

@@ -173,4 +173,68 @@ namespace platf::dxgi::detail {
     }
   };
 
+  /**
+   * How a paced capture keeps in step with the pictures it captures.
+   *
+   * Inside a pacing group the capture thread wakes shortly before each picture is due and takes
+   * one capture for the interval. A pointer update is a capture too. One that was waiting at
+   * the wake used to take the interval and leave the picture, presented a moment later, until
+   * the next wake: most of a frame interval late, and every picture after it as late until the
+   * source skipped a frame. These rules keep the interval for the picture.
+   */
+  struct capture_picture_pacing_t {
+    using time_point_t = std::chrono::steady_clock::time_point;
+    using optional_time_t = std::optional<time_point_t>;
+
+    /** How long past the moment a picture is due a capture that has only a pointer update keeps looking for it. */
+    static constexpr std::chrono::milliseconds grace {1};
+    /** How far before the expected moment a picture may have been presented while the group keeps its step. */
+    static constexpr std::chrono::milliseconds step_tolerance {1};
+
+    /**
+     * Whether an image carries a desktop picture newer than the last one delivered. A capture
+     * that only moves the pointer keeps the content time of the picture before it. A backend
+     * that does not tell the two apart leaves the content time empty: each of its images is a
+     * picture.
+     */
+    [[nodiscard]] static constexpr bool new_picture(const optional_time_t content, const optional_time_t delivered) noexcept {
+      return !content || !delivered || *content != *delivered;
+    }
+
+    /** Whether a capture that has only a pointer update keeps looking for the picture due at `due`. */
+    [[nodiscard]] static constexpr bool keep_looking(const time_point_t now, const time_point_t due) noexcept {
+      return now < due + grace;
+    }
+
+    /**
+     * Whether the group starts again from this picture. It was presented more than the tolerance
+     * before the group expected it, so it was already waiting at the wake, and every later
+     * picture would wait as long. Only where captures are paced at the display's own rate: a
+     * faster display always has a picture waiting, and following it would capture more often
+     * than the client asked for.
+     */
+    [[nodiscard]] static constexpr bool restart_from(
+      const optional_time_t presented,
+      const time_point_t expected,
+      const bool at_display_rate
+    ) noexcept {
+      return at_display_rate && presented && *presented + step_tolerance < expected;
+    }
+
+    /** Whether a capture rate is the display's refresh rate, within one percent. */
+    [[nodiscard]] static constexpr bool at_display_rate(
+      const std::uint32_t capture_numerator,
+      const std::uint32_t capture_denominator,
+      const std::uint32_t display_numerator,
+      const std::uint32_t display_denominator
+    ) noexcept {
+      if (capture_numerator == 0u || capture_denominator == 0u || display_numerator == 0u || display_denominator == 0u) {
+        return false;
+      }
+      const auto capture = static_cast<std::uint64_t>(capture_numerator) * display_denominator;
+      const auto display = static_cast<std::uint64_t>(display_numerator) * capture_denominator;
+      return (capture > display ? capture - display : display - capture) * 100u <= display;
+    }
+  };
+
 }  // namespace platf::dxgi::detail
