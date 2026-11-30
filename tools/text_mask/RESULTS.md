@@ -1,12 +1,131 @@
 # Text mask model: measured results
 
-All numbers were measured on 29 November 2026 on one machine (RTX 5080) with the scripts in this
+All numbers were measured on 29 and 30 November 2026 on one machine (RTX 5080) with the scripts in this
 folder, at the host's cutoff of 38 of 255. "H52" is the released mask of the earlier line-based
 chain, scored by the same script on the same frames. The meaning of each count is in
 [README.md](README.md#scoring). Nothing here is a product guarantee; the owner's live judgement and
 the open questions are in the [roadmap](../../docs/sbs-3d-roadmap.md).
 
-## The packaged model (round a13, step 16000)
+## The packaged model (round a19, step 12000)
+
+| File | SHA-256 |
+|---|---|
+| `weights/text_mask_small_a19_step12000.pt` | `ef29ad16b4407eeed09d3fc03becb7d3a57e580bc61a149051c8d85c9336352b` |
+| exported `text_mask.onnx` (FP32) | `d0fec2743c71fde9508c28926de4850cf0932761def71d45df9ca5adcb2e5b30` |
+| packaged `text_mask_small_mixed_fp16_fp32io.onnx` | `6229be182a5815e1d50225e23c9f69b9b8ae800e6aebd41280327a291831e1a7` |
+| packaged `text_mask_small_weights.bin` | `0752118d1e8b08a630723eaef5a1c4f46964d5c31eb90627c4261af113f96afa` |
+
+Round a19 starts from a13 (kept in `weights/` as its starting point) and adds three things to its
+recipe, measured on 30 November 2026:
+
+- Bands of pictures narrower than 16:9, read as the host reads them: the bottom 8/27 of the
+  picture, stretched to the 6:1 input (`MASK_ASPECT=.3`).
+- Line drawings and flat illustration as 5% of the backgrounds (`MASK_DRAWN=.05`), whose strokes
+  may be ink but stand in no text line (`MASK_DRAWN_ROLE=level`).
+- Tilted text drawn by the angle the network sees (`MASK_TILT_INPUT=1`), so that "level" means the
+  same in every picture shape.
+
+How each was found is under [every round](#every-round). Against a13:
+
+| Count | a13 | a19 |
+|---|---|---|
+| Line drawings without text, protected pixels in the 16:9 band (152 frames) | 445,746 on 66 frames | 130,370 on 46 frames |
+| The same in a 9:16 picture's band | 55,359 | 16,569 |
+| dev visible ink / gaps / closed | 98.04% / 25,615 / 695 | 98.11% / 21,588 / 781 |
+| diag visible ink / gaps / closed | 98.37% / 2,861 / 83 | 98.40% / 2,749 / 89 |
+| diag solid ink at 200 or more | 97.55% | 97.38% |
+| dev blank frames, protected pixels (119 frames) | 143,570 | 134,985 |
+| diag blank frames, protected pixels (52 frames) | 26,772 | 27,613 |
+| moving 60-frame sequence, F1 / flips on stable ink | 94.58% / 1.98% | 94.46% / 2.13% |
+| a line turned 4 degrees in a 16:9 picture | 93.5% | 94.9% |
+| a level caption in a 9:16 picture | 90.4% | 97.6% |
+| corner logos whole in the logo mask (of 120) / caption ink in the logo mask | 97 / 2,768 pixels | 94 / 678 pixels |
+
+Small letters, HDR and compressed pictures (`small_test.py`, `robust_test.py`) are within a few
+tenths of a point of a13 in every row.
+
+### Line drawings
+
+The training pictures of a13 were all frames of live-action video, and drawn explainer videos were
+marked where their drawings stood in a row: feet, chairs, crowds, a tuk-tuk. A test set without
+text was cut from seven Commons videos no round trains on (five Simpleshow Foundation explainers,
+CC BY-SA; two Caminandes shorts, CC BY): a frame every 4 seconds, 152 of 185 kept after dropping by
+eye every frame with text of any kind. Protected pixels in the band the host reads (16:9 frame; 4:3
+and 1:1 the middle of it; 9:16 the middle enlarged to 1080x1920):
+
+| Round | 16:9 | 4:3 | 1:1 | 9:16 |
+|---|---|---|---|---|
+| a13 | 445,746 | 326,376 | 175,435 | 55,359 |
+| a15 (narrow bands) | 471,007 | 354,848 | 244,912 | 132,057 |
+| a16 (+ 5% drawn backgrounds) | 269,743 | 183,434 | 92,668 | 40,184 |
+| a17 (+ doodles in rows, filled, hatched) | 137,174 | 94,326 | 33,593 | 18,671 |
+| a18 (+ drawings in no text line) | 120,332 | 83,977 | 28,400 | 16,104 |
+| a19 (+ tilt by the network's angle) | 130,370 | 90,364 | 31,081 | 16,569 |
+
+The drawn backgrounds: 58 text-free frames of six Commons films (Morevna Project episode 3 and
+Pepper&Carrot episodes 3 and 6, CC BY and CC BY-SA; a Creative Commons whiteboard film, the WMO El
+Nino explainer and the Ellen MacArthur Foundation's circular economy film, CC BY 3.0), and 600
+pictures composed of Quick, Draw! doodles (Google, CC BY 4.0): 300 scattered, 300 with doodles of
+60 to 170 px side by side in rows across the band's top edge, filled or hatched. None of them is in
+the test set. Where the two parts of the mask stand on the test frames (cells of the 960x160 grid;
+ink = the ink maps at 0.5 or more, row = the level-line region at 0.5 or more):
+
+| Round | ink cells | row cells | both |
+|---|---|---|---|
+| a13 | 221,965 | 379,668 | 110,178 |
+| a17 | 99,438 | 152,443 | 33,539 |
+| a18 | 164,231 | 96,267 | 28,353 |
+| a19 | 172,810 | 103,245 | 31,034 |
+
+From a18 on the ink maps may mark a drawing's strokes and the level-line region says they are no
+line of text. The test set was looked at to choose what to draw (rows, fills, hatching), so it is
+no longer independent of these rounds.
+
+### Tilted text in every picture shape
+
+`tilt_test.py`, share of a line protected as it is turned; with `--shape` in the band of a narrower
+picture as the host cuts it, by the line's angle in the picture:
+
+| Picture, round | 0 | 4 | 6 | 8 | 12 | 20 |
+|---|---|---|---|---|---|---|
+| 16:9, a13 | 98.3% | 93.5% | 28.4% | 5.5% | 0.3% | 0.0% |
+| 16:9, a18 | 98.1% | 86.3% | 24.1% | 8.3% | 2.5% | 0.3% |
+| 16:9, a19 | 98.1% | 94.9% | 33.7% | 7.4% | 1.8% | 0.2% |
+| 9:16, a13 | 90.4% | 88.9% | 88.2% | 87.6% | 76.9% | 16.2% |
+| 9:16, a18 | 97.6% | 96.0% | 95.8% | 92.7% | 37.8% | 3.5% |
+| 9:16, a19 | 97.6% | 96.4% | 96.6% | 96.0% | 83.0% | 8.7% |
+
+A narrower picture's band is squashed more in height than in width, which flattens a slanted line:
+8 degrees in a 9:16 picture reach the network as 2.5. Labelled by the angle in the picture, tilted
+text in narrow bands taught the network that lines a few degrees off level are no text, also in
+16:9 pictures; a control of the same training without narrow bands kept 93.5% at 4 degrees. a19
+labels by the angle the network sees: 16:9 is back, and in a 9:16 picture a line up to about 12
+degrees is taken for level, as a13 did.
+
+### Other aspect ratios
+
+`aspect_test.py`, captions in the band the host cuts (12 lines a cell, letters 2.2%, 3% and 4.5% of
+the height, outlined and plain), share of the ink protected:
+
+| Picture | a13 | a19 |
+|---|---|---|
+| 21:9, 2560x1080 | 96.6-99.9% | 96.0-99.9% |
+| 16:9, 1920x1080 | 97.7-99.9% | 97.8-99.8% |
+| 4:3, 1440x1080 | 98.2-99.9% | 98.4-99.9% |
+| 1:1, 1080x1080 | 98.4-99.7% | 98.3-99.7% |
+| 9:16, 1080x1920 | 94.1-98.6% | 94.1-99.6% |
+
+### In the host
+
+- The band the network reads (`host_sbs_text_mask_preprocess_cs.hlsl`) is the exact area mean of
+  the host's rows for 1920x1080, 1440x1080, 1080x1080 and 1080x1920 pictures, the last three
+  squashed more in height than in width (`HostSbsTextMaskGpuTest`, largest difference under 1e-5).
+- The native pass against `Mask.predict`: on one real 3056x510 band with 101,585 protected
+  pixels, largest difference 4 of 255 and no protect decision differs; on its middle 1128 columns,
+  the band of a narrower picture, 95,011 protected pixels, largest difference 5 and 3 decisions
+  differ (the fixtures `export.py` writes).
+
+## The previous packaged model (round a13, step 16000)
 
 | File | SHA-256 |
 |---|---|
@@ -114,6 +233,29 @@ trial the model was not trained for, at 1920x320:
 The 960x160 input holds down to letters of about 24 px at 1920 wide and 40 px at 3840 wide;
 smaller letters lose 4 to 9 points.
 
+### Other aspect ratios
+
+The host reads the bottom rows of the analysed picture: a sixth of its width, and at least 8/27
+of its height (the share of a 16:9 picture); a band whose rows follow from the height is stretched
+to the network's 6:1 input. Before that rule the band was a sixth of the width alone. a13
+(`aspect_test.py`, 12 lines a cell, centred between 75% and 93% of the height, letters 2.2%, 3% and
+4.5% of the height, outlined and plain), share of the ink protected:
+
+| Picture | Band before (share of height) | Before | Stretched |
+|---|---|---|---|
+| 21:9, 2560x1080 | 40% | 96.6-99.9% | unchanged |
+| 16:9, 1920x1080 | 30% | 97.7-99.9% | unchanged |
+| 4:3, 1440x1080 | 22% | 70.0-94.4% | 98.2-99.9% |
+| 1:1, 1080x1080 | 17% | 22.8-81.0% | 98.4-99.7% |
+| 9:16, 1080x1920 | 9% | 2.0-30.6% | 94.1-98.6% |
+| 16:9, 854x480 | 30% | 96.1-99.7% | unchanged |
+
+What the narrower pictures lost before was captions above their short band. Fitting the band into
+the 6:1 input in the middle of a strip of black instead of stretching it was measured too
+(95.9-99.9%) and not kept: a corner logo then stands away from the input's corner, where the logo
+mask looks for it. A smooth enlargement of a band narrower than 960 gained at most one point and is
+not used. Captions placed higher than 70% of a portrait picture's height were not measured.
+
 ### HDR and compressed pictures
 
 The 52 diagnostic captions changed before the model sees them, labels kept (`robust_test.py`):
@@ -179,12 +321,18 @@ and never scored.
 | a10 | 98.45% | 2,986 | 87 | 97.65% | 98.40% | 38,957 | 151,193 | 2.26% |
 | a11 | 98.35% | 2,958 | 100 | 97.56% | 97.75% | 24,692 | 35,659 | 2.26% |
 | a12 | 98.37% | 2,847 | 89 | 97.45% | 98.18% | 25,735 | 32,389 | 2.16% |
-| **a13 (packaged)** | 98.37% | 2,861 | 83 | 97.55% | 98.04% | 25,615 | 26,772 | 1.98% |
+| a13 (packaged before a19) | 98.37% | 2,861 | 83 | 97.55% | 98.04% | 25,615 | 26,772 | 1.98% |
 | a14c | 98.17% | 2,382 | 84 | 93.71% | 98.24% | 63,020 | 34,552 | 1.71% |
 | a14s | 98.17% | 3,935 | 150 | 90.58% | 97.97% | 82,979 | 35,002 | 1.66% |
 | a15g | 98.12% | 2,842 | 103 | 96.86% | 98.02% | 21,788 | 31,596 | 2.05% |
 | a15m | 98.25% | 2,436 | 102 | 97.13% | 98.07% | 21,675 | 25,376 | 2.15% |
 | a15bn | 98.28% | 3,556 | 123 | 97.42% | 97.94% | 27,254 | 37,792 | 2.12% |
+| a14 | 98.36% | 2,765 | 93 | 97.28% | 98.10% | 23,240 | 35,245 | 2.06% |
+| a15 | 98.39% | 2,781 | 86 | 97.48% | 97.96% | 22,093 | 30,919 | 2.06% |
+| a16 | 98.40% | 2,771 | 91 | 97.42% | 98.12% | 21,341 | 29,189 | 2.14% |
+| a17 | 98.40% | 2,760 | 91 | 97.28% | 98.09% | 21,096 | 26,320 | 2.16% |
+| a18 | 98.41% | 2,774 | 93 | 97.37% | 98.11% | 21,216 | 26,317 | 2.14% |
+| **a19 (packaged)** | 98.40% | 2,749 | 89 | 97.38% | 98.11% | 21,588 | 27,613 | 2.13% |
 
 Tilt test by round (share protected at 0, 4, 6, 8, 12 and 20 degrees):
 
@@ -198,6 +346,13 @@ Tilt test by round (share protected at 0, 4, 6, 8, 12 and 20 degrees):
 | a12 | the same, wider region | 98.4% | 95.2% | 43.2% | 13.1% | 2.9% | 0.2% |
 | a13 | the same, with the logo mask | 98.3% | 93.5% | 28.4% | 5.5% | 0.3% | 0.0% |
 | a14c | the same | 98.8% | 94.5% | 22.5% | 2.2% | 0.6% | 0.1% |
+| a14c, aspect control | the same | 97.8% | 93.5% | 26.3% | 4.6% | 0.7% | 0.1% |
+| a14 | the same, narrow bands | 98.0% | 90.1% | 24.9% | 4.2% | 1.6% | 1.0% |
+| a15 | the same | 97.8% | 88.0% | 22.0% | 3.3% | 1.1% | 0.3% |
+| a16 | the same, drawn backgrounds | 98.1% | 83.2% | 22.0% | 6.8% | 2.5% | 0.3% |
+| a17 | the same | 98.1% | 85.0% | 23.8% | 8.5% | 2.6% | 0.3% |
+| a18 | the same | 98.1% | 86.3% | 24.1% | 8.3% | 2.5% | 0.3% |
+| a19 | tilt by the network's angle | 98.1% | 94.9% | 33.7% | 7.4% | 1.8% | 0.2% |
 
 ### What each round tried, and what was learned
 
@@ -224,6 +379,13 @@ How the rounds of the kept chain were run is in [README.md](README.md#training).
 | a15m | a13 | 12000 | `MASK_PAIR=1 MASK_AUG=0 MASK_TWIN=shift` | Twin = the same picture moved a few pixels | Harmless, gaps a little lower, flips not lower (2.15%). |
 | a15p | a13 | stopped | `MASK_PAIR=1 MASK_AUG=0` | Twin on another picture, alone | Stopped at step 5000 when the twin rule changed. |
 | a15bn | a13 | 12000 | `MASK_AUG=1 MASK_BN=1` | Train the backbone's batch normalization (the publisher's fine-tunable weights) | No gain over a15g; the fused backbone stays. |
+| a14 | a13 | 12000 | `MASK_ASPECT=.3` (4:3, 1:1, 9:16), seed 14 | Bands of narrower pictures, stretched as the host does | 9:16 captions 95-99.6% in the host's band; diag blank pixels 35k; 4-degree tilt 90.1%. |
+| a14c, aspect control | a13 | 12000 | `MASK_ASPECT=0`, seed 14 | The same training without narrow bands, run in the folder of the pair round above and replacing its checkpoints (that round's scores are from before) | Restarting the training alone moves blank pixels on a few graphic frames by tens of thousands; tilt as a13 (93.5%). |
+| a15 | a13 | 12000 | `MASK_ASPECT=.3`, any shape from 9:16 to 16:9, real captions cut to 4:3-16:10, seed 15 | Narrow bands, closer to a13 | The base of the next rounds; 4-degree tilt 88.0%; line drawings as bad as a13. |
+| a16 | a13 | 12000 | a15 and `MASK_DRAWN=.05` | Line drawings and flat illustration as 5% of the backgrounds | Line drawings 40% fewer protected pixels. |
+| a17 | a13 | 12000 | the same, 300 more doodle pictures | Doodles in rows, filled and hatched | Line drawings 69% fewer protected pixels than a13. |
+| a18 | a13 | 12000 | a17 and `MASK_DRAWN_ROLE=level` | A drawing's strokes may be ink; only the level-line region must say no (owner's rule) | Level-line cells on drawings 37% fewer than a17; line drawings 73% fewer protected pixels than a13. |
+| a19 | a13 | 12000 | a18 and `MASK_TILT_INPUT=1` | Tilted text drawn by the angle the network sees | 16:9 tilt back to 94.9%; the rest as a18. Packaged. |
 
 Across all rounds the flips on stable ink stay between 2.0% and 2.3% unless ink quality is given
 up for them.

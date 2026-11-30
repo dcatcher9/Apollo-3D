@@ -117,13 +117,11 @@ TEST(HostSbsResolutionTest, AdmitsEveryAuthenticatedCoarseSubtitleField) {
       {test_case.field_width, test_case.field_height},
       whole(test_case.field_width, test_case.field_height)
     ));
-    // Every admitted source has a band for the mask, tall enough for the mask network.
+    // Every admitted source has a band for the mask, at least one field cell tall.
     const auto band = models::text_mask_source_crop_height(test_case.source_width, test_case.source_height);
     EXPECT_GT(band, 0u);
     EXPECT_LE(band, test_case.source_height);
-    EXPECT_TRUE(models::subtitle_band_covers_a_field_cell(
-      test_case.source_width, test_case.source_height, whole(test_case.field_width, test_case.field_height)
-    ));
+    EXPECT_GE(static_cast<std::uint64_t>(band) * test_case.field_height, test_case.source_height);
   }
 
   EXPECT_FALSE(models::subtitle_analysis_field_valid(1920u, 1080u, {1008, 434}, whole(1008, 434)));
@@ -332,23 +330,24 @@ TEST(HostSbsResolutionTest, SubtitleFieldAcceptsPaddedContentAndRefusesContentOu
   EXPECT_FALSE(models::subtitle_analysis_field_valid(1920u, 1080u, {770, 434}, {0u, 0u, 770u, 435u}));
 }
 
-TEST(HostSbsResolutionTest, MaskNetworkNeedsABandAtLeastOneFieldCellTall) {
-  constexpr models::depth_tensor_content_rect_t coarse {0u, 0u, 770u, 434u};
-  static_assert(models::subtitle_band_covers_a_field_cell(1920u, 1080u, coarse));
-  static_assert(models::subtitle_band_covers_a_field_cell(2536u, 1427u, {0u, 0u, 770u, 433u}));
-  static_assert(models::subtitle_band_covers_a_field_cell(900u, 900u, {168u, 0u, 602u, 434u}));
-  // A window region one pixel wide has a band of one pixel: less than a cell of even the
-  // doubled field, so its observations publish that nothing is protected.
-  static_assert(models::text_mask_source_crop_height(1u, 1080u) == 1u);
-  static_assert(!models::subtitle_band_covers_a_field_cell(1u, 1080u, {768u, 0u, 770u, 868u}));
-  // The boundary is exact: the band's rows times the content's rows reach the source's rows.
-  static_assert(models::text_mask_source_crop_height(12u, 1080u) == 2u);
-  static_assert(!models::subtitle_band_covers_a_field_cell(12u, 1080u, coarse));
-  static_assert(models::text_mask_source_crop_height(13u, 1080u) == 3u);
-  static_assert(models::subtitle_band_covers_a_field_cell(13u, 1080u, coarse));
-  EXPECT_FALSE(models::subtitle_band_covers_a_field_cell(0u, 1080u, coarse));
-  EXPECT_FALSE(models::subtitle_band_covers_a_field_cell(1920u, 0u, coarse));
-  EXPECT_FALSE(models::subtitle_band_covers_a_field_cell(1920u, 1080u, {}));
+TEST(HostSbsResolutionTest, TheMaskReadsAsMuchOfTheBottomAsA169PictureOrMore) {
+  // 16:9 and wider pictures keep the rows their width gives.
+  static_assert(models::text_mask_source_crop_height(1920u, 1080u) == 320u);
+  static_assert(models::text_mask_source_crop_height(3840u, 2160u) == 640u);
+  static_assert(models::text_mask_source_crop_height(1280u, 720u) == 214u);
+  static_assert(models::text_mask_source_crop_height(2560u, 1080u) == 427u);
+  static_assert(models::text_mask_source_crop_height(1919u, 1080u) == 320u);
+  // Narrower ones read their bottom 8/27.
+  static_assert(models::text_mask_source_crop_height(1914u, 1080u) == 320u);
+  static_assert(models::text_mask_source_crop_height(1440u, 1080u) == 320u);
+  static_assert(models::text_mask_source_crop_height(1080u, 1080u) == 320u);
+  static_assert(models::text_mask_source_crop_height(1080u, 1920u) == 569u);
+  // A window region one pixel wide still has the bottom 8/27 of its height as its band.
+  static_assert(models::text_mask_source_crop_height(1u, 1080u) == 320u);
+  // Never more rows than the picture has.
+  static_assert(models::text_mask_source_crop_height(1u, 1u) == 1u);
+  static_assert(models::text_mask_source_crop_height(1920u, 1u) == 1u);
+  static_assert(models::text_mask_source_crop_height(0u, 1080u) == 0u);
 }
 
 TEST(HostSbsResolutionTest, RejectsInvalidGeometryAndUnauthenticatedTensorOnly) {

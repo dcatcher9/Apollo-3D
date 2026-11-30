@@ -1293,7 +1293,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         Words 10..11 are the rows the mask covers: the bottom band, or ``given_rows``.
         """
         content = (0, 0, *field) if content is None else content
-        band_height = min(source[1], (source[0] + 5) // 6)
+        band_height = min(source[1], max((source[0] + 5) // 6, (8 * source[1] + 26) // 27))
         band_top, band_height = given_rows or (source[1] - band_height, band_height)
         words = [dump_contract.SUBTITLE_IDENTITY_SCHEMA, dump_contract.SUBTITLE_IDENTITY_TAG,
                  int(mask_current), 0, frame & 0xffffffff, frame >> 32,

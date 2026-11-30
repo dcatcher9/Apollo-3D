@@ -80,7 +80,7 @@ class TextMaskModelAssetTests(unittest.TestCase):
         source = self.provenance["source"]
         for name, expected in (
             ("pp_ocrv6_small_stem_neck.onnx", source["backbone_onnx_sha256"]),
-            ("text_mask_small_a13_step16000.pt", source["checkpoint_sha256"]),
+            ("text_mask_small_a19_step12000.pt", source["checkpoint_sha256"]),
         ):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((weights / name).read_bytes()).hexdigest(), expected)

@@ -366,6 +366,17 @@ def tilt_angle(rng):
     return float(rng.choice([-1, 1]) * (rng.uniform(8, 55) if rng.random() < .65 else rng.uniform(55, 90)))
 
 
+def picture_angle(ang, W, H):
+    """With MASK_TILT_INPUT=1 a tilt is meant as the network sees it. A band taller than 6:1 (a narrower
+    picture's) is squashed more in height than in width on its way to 960x160, which flattens a slanted
+    line; the angle drawn in the band is steeper by as much, so that 'level' and 'tilted' mean the same
+    in every picture shape. A 6:1 band, and every band with the switch off, is drawn as before."""
+    if os.environ.get('MASK_TILT_INPUT') != '1' or H == int(math.ceil(W / 6)):
+        return ang
+    r = math.radians(ang)
+    return math.degrees(math.atan2(math.sin(r), math.cos(r) * W / (6 * H)))
+
+
 def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None):
     """Other text: tilted text of the scene, or level text drawn on the screen (a clock, a name, a credit).
     With alpha given the text is ink and is added to it; without, it is part of the picture."""
@@ -395,7 +406,7 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None):
             fill_t, both_t = Image.new('L', (tw, th), 0), Image.new('L', (tw, th), 0)
             ImageDraw.Draw(fill_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, spacing=gap, align='center')
             ImageDraw.Draw(both_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, spacing=gap, align='center', stroke_width=ow, stroke_fill=255)
-            ang = 0. if stacked else tilt_angle(rng)
+            ang = 0. if stacked else picture_angle(tilt_angle(rng), W, H)
             fill_t = np.asarray(fill_t.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC), np.float32) / 255
             both_t = np.asarray(both_t.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC), np.float32) / 255
             th, tw = both_t.shape
@@ -417,7 +428,7 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None):
             x = int(rng.uniform(0, .16) * W) if u < .3 else int(W - tw - rng.uniform(0, .16) * W) if u < .6 else int(rng.uniform(0, 1) * max(1, W - tw))
             y = int(rng.uniform(0, 1) * max(1, H - th))
         else:
-            tile = tile.rotate(tilt_angle(rng), expand=True, resample=Image.Resampling.BICUBIC)
+            tile = tile.rotate(picture_angle(tilt_angle(rng), W, H), expand=True, resample=Image.Resampling.BICUBIC)
             if rng.random() < .6:
                 tile = tile.filter(ImageFilter.GaussianBlur(float(rng.uniform(.3, 1.6))))
             tw, th = tile.size
@@ -436,9 +447,15 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None):
 
 
 class Bands:
-    """item(i) -> (rgb uint8 HxWx3, alpha uint8 HxW, kind).  The width of item i follows i // batch."""
+    """item(i) -> (rgb uint8 HxWx3, alpha uint8 HxW, kind).  The size of item i follows i // batch."""
 
     WIDTHS = [1280, 1920, 1920, 2560, 3840, 3840]
+    # A picture narrower than 16:9 has as its band its bottom 8/27 (the host's rule), which the
+    # network reads stretched to 6:1. MASK_ASPECT is the share of batches of such bands.
+    NARROW_WIDTHS = [1080, 1440, 1920]
+    # Half of the narrower pictures have a common shape (16:10 screens, 3:2, 4:3, 5:4, square, the
+    # 4:5 and 9:16 of vertical video); the other half any shape from 9:16 to 16:9.
+    NARROW_ASPECTS = [16 / 10, 3 / 2, 4 / 3, 5 / 4, 1., 4 / 5, 9 / 16]
 
     def __init__(self, batch, seed=1, real_share=.22):
         self.batch, self.seed, self.real_share = batch, seed, real_share
@@ -447,6 +464,9 @@ class Bands:
         if drop.exists():
             gone = set(json.loads(drop.read_text())['drop'])
             self.plates = [f for f in self.plates if f.name not in gone]
+        self.drawn = sorted((paths.work() / 'plates-drawn').glob('*.jpg'))
+        if float(os.environ.get('MASK_DRAWN', '0')) > 0:
+            assert self.drawn, 'MASK_DRAWN needs plates-drawn/'
         self.real = []
         for ds in REAL_PANELS:
             for row in json.loads((LAB / ds / 'alignment.json').read_text(encoding='utf8')):
@@ -459,22 +479,52 @@ class Bands:
     def __len__(self):
         return 1 << 30
 
-    def plate(self, rng, W, H):
-        if rng.random() < .25:
+    def size(self, i):
+        """The band's width and height for item i: those of a picture 16:9 or wider (H = ceil(W / 6)),
+        or, in a share MASK_ASPECT of the batches, the bottom 8/27 of a narrower picture."""
+        r = np.random.default_rng([self.seed, i // self.batch, 7])
+        W = self.WIDTHS[r.integers(len(self.WIDTHS))]
+        narrow = float(os.environ.get('MASK_ASPECT', '0'))
+        if narrow > 0 and r.random() < narrow:
+            W = self.NARROW_WIDTHS[r.integers(len(self.NARROW_WIDTHS))]
+            if r.random() < .5:
+                aspect = self.NARROW_ASPECTS[r.integers(len(self.NARROW_ASPECTS))]
+            else:
+                aspect = math.exp(r.uniform(math.log(9 / 16), math.log(16 / 9)))
+            picture_height = int(round(W / aspect))
+            return W, max(int(math.ceil(W / 6)), int(math.ceil(8 * picture_height / 27)))
+        return W, int(math.ceil(W / 6))
+
+    def plate(self, rng, W, H, source=False):
+        # MASK_DRAWN is the share of backgrounds taken from line drawings and flat illustration
+        # (plates-drawn/), which the video frames lack; off, every item is as before. With source
+        # the answer is (plate, whether it is drawn).
+        drawn = float(os.environ.get('MASK_DRAWN', '0'))
+        is_drawn = drawn > 0 and rng.random() < drawn
+        if is_drawn:
+            im = cv2.imread(str(self.drawn[int(rng.integers(len(self.drawn)))]))
+        elif rng.random() < .25:
             im = cv2.imread(str(self.real[int(rng.integers(len(self.real)))][1]))
         else:
             im = cv2.imread(str(self.plates[int(rng.integers(len(self.plates)))]))
         im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
         fh, fw = im.shape[:2]
+        # The frame is cut to the band's own shape; a 6:1 band as always.
+        wide = H == int(math.ceil(W / 6))
+
+        def rows(cw):
+            return int(math.ceil(cw / 6)) if wide else int(math.ceil(cw * H / W))
         if rng.random() < .6:
-            cw = fw
-            y0 = fh - int(math.ceil(fw / 6))
-            x0 = 0
+            cw = fw if wide or rows(fw) <= fh else int(fh * W / H)
+            y0 = fh - rows(cw)
+            x0 = 0 if wide else (fw - cw) // 2
         else:
             cw = int(fw * rng.uniform(.45, 1.))
-            ch = int(math.ceil(cw / 6))
+            if not wide and rows(cw) > fh:
+                cw = int(fh * W / H)
+            ch = rows(cw)
             x0, y0 = int(rng.integers(0, fw - cw + 1)), int(rng.integers(0, fh - ch + 1))
-        crop = im[y0:y0 + int(math.ceil(cw / 6)), x0:x0 + cw]
+        crop = im[y0:y0 + rows(cw), x0:x0 + cw]
         if rng.random() < .5:
             crop = crop[:, ::-1]
         out = cv2.resize(crop, (W, H), interpolation=cv2.INTER_AREA if cw > W else int(rng.choice([cv2.INTER_LINEAR, cv2.INTER_CUBIC])))
@@ -483,7 +533,37 @@ class Bands:
             out[int(H * rng.uniform(.25, .8)):] = rng.uniform(0, 6)
         if rng.random() < .3:
             out = np.clip((out - 127) * rng.uniform(.6, 1.35) + 127 + rng.uniform(-35, 35), 0, 255)
-        return out
+        return (out, is_drawn) if source else out
+
+    def real_narrow(self, rng, W, H):
+        """A real caption in the band of a narrower picture: a window of its 16:9 frame as wide as such
+        a picture of the frame's height, whose bottom 8/27 are the frame's bottom 320 rows. None when
+        the caption is wider than the window or the picture would be taller than the frame allows."""
+        cap, clean, af = self.real[int(rng.integers(len(self.real)))]
+        caption = cv2.cvtColor(cv2.imread(str(cap)), cv2.COLOR_BGR2RGB)[-320:]
+        fw = caption.shape[1]
+        cw = int(round(320 * W / H))
+        if cw >= fw:
+            return None
+        full = np.asarray(Image.open(af))[-320:].astype(np.float32)
+        xs = np.flatnonzero(full.max(0) >= 5)
+        if len(xs) and xs[-1] - xs[0] + 1 > cw:
+            return None
+        lo, hi = (max(0, xs[-1] - cw + 1), min(xs[0], fw - cw)) if len(xs) else (0, fw - cw)
+        x0 = int(rng.integers(lo, hi + 1))
+        cut = np.s_[:, x0:x0 + cw]
+        bg = cv2.cvtColor(cv2.imread(str(clean)), cv2.COLOR_BGR2RGB)[-320:]
+        if rng.random() < .25:  # the same picture without its caption
+            rgb, alpha = bg[cut], np.zeros((320, cw), np.uint8)
+        else:
+            rgb = caption[cut]
+            alpha = np.rint(visible(full[cut], rgb.astype(np.float32), bg[cut].astype(np.float32))).astype(np.uint8)
+        if rng.random() < .5:
+            rgb = np.clip(rgb.astype(np.float32) * rng.uniform(.8, 1.15) + rng.uniform(-12, 12), 0, 255).astype(np.uint8)
+        if (W, H) != (cw, 320):
+            inter = cv2.INTER_AREA if W < cw else int(rng.choice([cv2.INTER_LINEAR, cv2.INTER_CUBIC]))
+            rgb, alpha = cv2.resize(np.ascontiguousarray(rgb), (W, H), interpolation=inter), cv2.resize(np.ascontiguousarray(alpha), (W, H), interpolation=inter)
+        return np.ascontiguousarray(rgb), np.ascontiguousarray(alpha), 0, np.zeros(alpha.shape, np.uint8), np.zeros(alpha.shape, np.uint8)
 
     def remix(self, rng, W, H, plate):
         """A real caption's own pixels, lifted off its picture and laid on another one."""
@@ -533,9 +613,13 @@ class Bands:
 
     def _item(self, i, view=0):
         rng = np.random.default_rng([self.seed, i])
-        W = self.WIDTHS[np.random.default_rng([self.seed, i // self.batch, 7]).integers(len(self.WIDTHS))]
-        H = int(math.ceil(W / 6))
-        if rng.random() < self.real_share:
+        W, H = self.size(i)
+        wide = H == int(math.ceil(W / 6))
+        if not wide and rng.random() < self.real_share:
+            real = self.real_narrow(rng, W, H)
+            if real is not None:
+                return real
+        if wide and rng.random() < self.real_share:
             cap, clean, af = self.real[int(rng.integers(len(self.real)))]
             if rng.random() < .25:  # the same picture without its caption
                 rgb = cv2.cvtColor(cv2.imread(str(clean)), cv2.COLOR_BGR2RGB)[-320:]
@@ -550,9 +634,12 @@ class Bands:
                 inter = cv2.INTER_AREA if W < rgb.shape[1] else int(rng.choice([cv2.INTER_LINEAR, cv2.INTER_CUBIC]))
                 rgb, alpha = cv2.resize(rgb, (W, H), interpolation=inter), cv2.resize(alpha, (W, H), interpolation=inter)
             return np.ascontiguousarray(rgb), np.ascontiguousarray(alpha), 0, np.zeros(alpha.shape, np.uint8), np.zeros(alpha.shape, np.uint8)
-        plate = self.plate(rng, W, H)
+        plate, drawn = self.plate(rng, W, H, True)
+        # Kind 3: generated on a drawn background, whose strokes are ink of a kind but in no text line.
+        drawn_kind = 3 if drawn else None
         if view and os.environ.get('MASK_TWIN', 'shift') == 'other':  # the twin on a different picture altogether
-            plate = self.plate(np.random.default_rng([self.seed, i, 99]), W, H)
+            plate, drawn = self.plate(np.random.default_rng([self.seed, i, 99]), W, H, True)
+            drawn_kind = 3 if drawn else None
         elif view:  # the twin as the next frame would be: the picture behind has moved a little, the caption has not
             r2 = np.random.default_rng([self.seed, i, 99])
             move = np.float32([[1, 0, r2.uniform(-10, 10) * W / 1920], [0, 1, r2.uniform(-5, 5) * W / 1920]])
@@ -564,7 +651,8 @@ class Bands:
         if tilt == 'neg' and rng.random() < .22:
             distract(rng, W, H, plate, None, tilted=True)  # tilted text of the scene: part of the picture
         if rng.random() < .16:
-            return self.remix(rng, W, H, plate)
+            item = self.remix(rng, W, H, plate)
+            return item[:2] + (drawn_kind,) + item[3:] if drawn_kind else item
         logos = float(os.environ.get('MASK_LOGO', '.2'))
         if logos > 0 and rng.random() < .14:
             for _ in range(int(rng.integers(1, 4))):
@@ -606,7 +694,7 @@ class Bands:
         if rng.random() < .45:
             ok, buf = cv2.imencode('.jpg', rgb[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(18 if hard else 45, 96))])
             rgb = cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1]
-        return np.ascontiguousarray(rgb), np.rint(alpha * 255).astype(np.uint8), 1, np.rint(tilt_alpha * 255).astype(np.uint8), np.rint(logo_alpha * 255).astype(np.uint8)
+        return np.ascontiguousarray(rgb), np.rint(alpha * 255).astype(np.uint8), drawn_kind or 1, np.rint(tilt_alpha * 255).astype(np.uint8), np.rint(logo_alpha * 255).astype(np.uint8)
 
 
 if __name__ == '__main__':

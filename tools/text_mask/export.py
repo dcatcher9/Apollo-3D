@@ -10,6 +10,9 @@ and, when the caption study is at hand (TEXT_MASK_STUDY),
   fixture/              one real band with everything a test of the shader needs: the band as the
                         host's display colour (RGBA float32), the maps, the two expected masks, and
                         meta.json with the sizes and constants
+  fixture-narrow/       the same for the middle 1128 columns of that band, all its rows: the band of a
+                        narrower picture (1128x1721, about 2:3), which the network reads squashed more in height
+                        than in width
 after checking the row layout by evaluating the small networks from the rows alone."""
 import json
 import sys
@@ -81,33 +84,37 @@ def from_rows(r, a, b, x):
 sys.path.insert(1, str(paths.study()))
 from full_line_source import get  # noqa: E402
 
-(out / 'fixture').mkdir(exist_ok=True)
-_, im, _, _ = get('live043')
-H, W = im.shape[:2]
-rgb = torch.from_numpy(np.ascontiguousarray(im)).float()[None] / 255
-with torch.no_grad():
-    maps = net(to_band(rgb, 'area'))
-    idx = torch.arange(H * W)
-    ys, xs = (idx // W)[None], (idx % W)[None]
-    worst = 0.
-    for name, planes, head, r in (('text', maps[:, 1:9], m.head, text_rows), ('logo', torch.cat((maps[:, 9:11], maps[:, 3:9]), 1), m.head_logo, logo_rows)):
-        lo, hi, samp = bounds_and_features(planes, ys, xs, H, W)
-        need = ((hi[0] - lo[0]) > .5 / 255) & (hi[0] >= .1)
-        x = head_inputs(rgb, ys[:, need], xs[:, need], samp[:, need])[0]
-        if len(x):
-            worst = max(worst, float(np.abs(from_rows(r, A, B, x.numpy()) - head(x).numpy()).max()))
-text = m.predict(torch.from_numpy(np.ascontiguousarray(im)))[0]
-logo = m.predict(torch.from_numpy(np.ascontiguousarray(im)), logo=True)[0]
-fx = out / 'fixture'
-np.concatenate([im.astype('f4') / 255, np.ones((H, W, 1), 'f4')], 2).tofile(fx / 'band_rgba_f32.bin')
-maps[0].numpy().astype('f4').tofile(fx / 'maps_f32.bin')
-text.tofile(fx / 'text_mask.u8')
-logo.tofile(fx / 'logo_mask.u8')
-r = radii(W)
-meta = dict(band_width=W, band_height=H, radius_third=r[2], radius_fourth=r[3], hidden_first=A, hidden_second=B, skip=.1, opacity_gain=1.,
-            map_width=GW, map_height=GH, planes=11, features=FEATS, weight_rows=int(len(weights)), rows_per_head=int(len(text_rows)),
-            text_protected=int((text >= 38).sum()), logo_protected=int((logo >= 38).sum()), checkpoint=ckpt.name)
-(fx / 'meta.json').write_text(json.dumps(meta, indent=1))
-# For the host's test, which reads plain numbers: width height radius3 radius4 hidden1 hidden2 weight-rows
-(fx / 'meta.txt').write_text(f'{W} {H} {r[2]} {r[3]} {A} {B} {len(weights)}' + chr(10))
-print(f'fixture: band {W}x{H}, radii {r}; small networks from the rows differ from PyTorch by at most {worst:.2e}')
+_, band, _, _ = get('live043')
+cut = (band.shape[1] - 1128) // 2
+for folder, im in (('fixture', band), ('fixture-narrow', band[:, cut:cut + 1128])):
+    im = np.ascontiguousarray(im)
+    fx = out / folder
+    fx.mkdir(exist_ok=True)
+    H, W = im.shape[:2]
+    rgb = torch.from_numpy(im).float()[None] / 255
+    with torch.no_grad():
+        maps = net(to_band(rgb, 'area'))
+        idx = torch.arange(H * W)
+        ys, xs = (idx // W)[None], (idx % W)[None]
+        worst = 0.
+        for name, planes, head, r in (('text', maps[:, 1:9], m.head, text_rows), ('logo', torch.cat((maps[:, 9:11], maps[:, 3:9]), 1), m.head_logo, logo_rows)):
+            lo, hi, samp = bounds_and_features(planes, ys, xs, H, W)
+            need = ((hi[0] - lo[0]) > .5 / 255) & (hi[0] >= .1)
+            x = head_inputs(rgb, ys[:, need], xs[:, need], samp[:, need])[0]
+            if len(x):
+                worst = max(worst, float(np.abs(from_rows(r, A, B, x.numpy()) - head(x).numpy()).max()))
+    text = m.predict(torch.from_numpy(im))[0]
+    logo = m.predict(torch.from_numpy(im), logo=True)[0]
+    np.concatenate([im.astype('f4') / 255, np.ones((H, W, 1), 'f4')], 2).tofile(fx / 'band_rgba_f32.bin')
+    maps[0].numpy().astype('f4').tofile(fx / 'maps_f32.bin')
+    text.tofile(fx / 'text_mask.u8')
+    logo.tofile(fx / 'logo_mask.u8')
+    r = radii(W)
+    meta = dict(band_width=W, band_height=H, radius_third=r[2], radius_fourth=r[3], hidden_first=A, hidden_second=B, skip=.1, opacity_gain=1.,
+                map_width=GW, map_height=GH, planes=11, features=FEATS, weight_rows=int(len(weights)), rows_per_head=int(len(text_rows)),
+                text_protected=int((text >= 38).sum()), logo_protected=int((logo >= 38).sum()), checkpoint=ckpt.name)
+    (fx / 'meta.json').write_text(json.dumps(meta, indent=1))
+    # For the host's test, which reads plain numbers: width height radius3 radius4 hidden1 hidden2 weight-rows
+    (fx / 'meta.txt').write_text(f'{W} {H} {r[2]} {r[3]} {A} {B} {len(weights)}' + chr(10))
+    print(f'{folder}: band {W}x{H}, radii {r}, {int((text >= 38).sum())} text pixels protected; '
+          f'small networks from the rows differ from PyTorch by at most {worst:.2e}')

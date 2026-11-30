@@ -90,7 +90,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_text_plane_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "8c27bb14c856e4c80eb9990149e3726375626474d61162b55b18893cdbe51430";
+    "9beb1cead8561e7fe4335e8cadd2e2105b6765ebe082432324e2f8bcbed3531f";
 
   inline constexpr std::array parallax_v2_replay_resolve_specs {
     depth_coordinate_v2_quantiles,
@@ -116,7 +116,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "87213e301060f2d7d368cc49161a65b605abb9a4ac727d976d5adc800dd9477a";
+    "e1937fec2c3c462abfdac755c8723cd238dc0c271048b25f74daae8a11efb60d";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,

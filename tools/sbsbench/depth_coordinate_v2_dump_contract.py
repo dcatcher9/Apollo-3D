@@ -370,11 +370,17 @@ def _subtitle_tensor_content(
 
 
 def _subtitle_band_height(source_width: int, source_height: int) -> int:
-    """Height of the band: the picture's bottom rows the mask network's input is cut from."""
+    """Height of the band: the picture's bottom rows the mask network's input is cut from.
+
+    As many as one sixth of the width, and at least 8/27 of the height (the share of a 16:9
+    picture).
+    """
     policy = coordinate_contract.TEXT_MASK
-    requested = -(-source_width * policy.source_crop_aspect_height //
-                  policy.source_crop_aspect_width)
-    return min(source_height, requested)
+    width_rows = -(-source_width * policy.source_crop_aspect_height //
+                   policy.source_crop_aspect_width)
+    height_rows = -(-source_height * policy.source_crop_min_height_numerator //
+                    policy.source_crop_min_height_denominator)
+    return min(source_height, max(width_rows, height_rows))
 
 
 def _subtitle_mask_rows(

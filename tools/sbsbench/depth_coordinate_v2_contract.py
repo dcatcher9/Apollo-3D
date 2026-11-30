@@ -89,19 +89,19 @@ EXPECTED_FINAL_PARALLAX = {'schema': 4,
  'reuse_policy': 'reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame',
  'invalid_policy': 'fail-closed-flat',
  'current_rgb_policy': 'bounded-matched-color-reuse-current-draw-can-only-revoke-matte'}
-EXPECTED_TEXT_MASK = {'schema': 39,
+EXPECTED_TEXT_MASK = {'schema': 40,
  'logical_model': 'text_mask_small_modelopt_fp16',
  'asset_path': 'models/text_mask_small_mixed_fp16_fp32io.onnx',
- 'artifact_onnx_sha256': '68e5c66914c91461f6e4c75a55f796c74c7ee8b910914de9658a4f3a55a0d398',
- 'source_url': 'local-training://mask-own-20261129/claude-a13/step-16000',
- 'source_onnx_sha256': '4a51eab5d020b35c298fccc6e676247cd3b118ccf779b05b3608a0a815c41b9e',
+ 'artifact_onnx_sha256': '6229be182a5815e1d50225e23c9f69b9b8ae800e6aebd41280327a291831e1a7',
+ 'source_url': 'local-training://mask-own-20261129/claude-a19/step-12000',
+ 'source_onnx_sha256': 'd0fec2743c71fde9508c28926de4850cf0932761def71d45df9ca5adcb2e5b30',
  'conversion_tool': 'nvidia-modelopt',
  'conversion_version': '0.45.0',
  'conversion_recipe': 'nvidia-modelopt-autocast-fp16-keep-io-fp32-v1',
  'conversion_calibration_profile': 'apollo-text-mask-bands-960x160-v1',
  'engine_recipe': 'trt-strong-modelopt045-fp16-iofp32-tf32-fixed960x160-level5-v2',
- 'preprocess_profile': 'apollo-text-mask-bottom-6x1-area-mean-rgb-unit-v1',
- 'source_crop': 'bottom-6:1',
+ 'preprocess_profile': 'apollo-text-mask-bottom-6x1-or-8x27h-stretched-area-mean-rgb-unit-v2',
+ 'source_crop': 'bottom-6:1-or-8/27-height-stretched',
  'input_tensor': {'name': 'band',
                   'dtype': 'float32',
                   'layout': 'NCHW',
@@ -133,7 +133,9 @@ EXPECTED_TEXT_MASK = {'schema': 39,
                                         {'width': 868, 'height': 1932},
                                         {'width': 868, 'height': 1960}],
                   'source_crop_aspect_width': 6,
-                  'source_crop_aspect_height': 1},
+                  'source_crop_aspect_height': 1,
+                  'source_crop_min_height_numerator': 8,
+                  'source_crop_min_height_denominator': 27},
  'condition_params': {'schema': 4,
                       'word_count': 6,
                       'current_count_word': 2,
@@ -279,6 +281,8 @@ class TextMaskContract:
     output_shape: tuple[int, int, int, int]
     source_crop_aspect_width: int
     source_crop_aspect_height: int
+    source_crop_min_height_numerator: int
+    source_crop_min_height_denominator: int
     plane_schema: int
     plane_word_count: int
     plane_header_word_count: int
@@ -365,6 +369,8 @@ def _text_mask_contract(contract: dict[str, Any]) -> TextMaskContract:
         output_shape=tuple(output_tensor["shape"]),
         source_crop_aspect_width=field_policy["source_crop_aspect_width"],
         source_crop_aspect_height=field_policy["source_crop_aspect_height"],
+        source_crop_min_height_numerator=field_policy["source_crop_min_height_numerator"],
+        source_crop_min_height_denominator=field_policy["source_crop_min_height_denominator"],
         plane_schema=plane["schema"],
         plane_word_count=plane["word_count"],
         plane_header_word_count=plane["header_word_count"],

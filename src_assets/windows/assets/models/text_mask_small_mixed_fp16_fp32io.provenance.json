@@ -3,21 +3,21 @@
   "artifact": {
     "path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
     "bytes": 5194443,
-    "sha256": "68e5c66914c91461f6e4c75a55f796c74c7ee8b910914de9658a4f3a55a0d398",
+    "sha256": "6229be182a5815e1d50225e23c9f69b9b8ae800e6aebd41280327a291831e1a7",
     "self_contained": true
   },
   "weights": {
     "path": "models/text_mask_small_weights.bin",
     "bytes": 33056,
-    "sha256": "75c8847532afac749d0b3d04925dd8b5c87ab08c2a6d2e80b4db46b732e1b9e9",
+    "sha256": "0752118d1e8b08a630723eaef5a1c4f46964d5c31eb90627c4261af113f96afa",
     "layout": "rows of four float32: the text head, then the logo head; each 59 inputs, 48 and 24 hidden units"
   },
   "source": {
     "logical_model": "text_mask_small",
-    "url": "local-training://mask-own-20261129/claude-a13/step-16000",
+    "url": "local-training://mask-own-20261129/claude-a19/step-12000",
     "bytes": 10123980,
-    "sha256": "4a51eab5d020b35c298fccc6e676247cd3b118ccf779b05b3608a0a815c41b9e",
-    "checkpoint_sha256": "681b035c0a68009cbe709f6c8bdc0738dcea527abb2d7124eb646af0a084a35a",
+    "sha256": "d0fec2743c71fde9508c28926de4850cf0932761def71d45df9ca5adcb2e5b30",
+    "checkpoint_sha256": "ef29ad16b4407eeed09d3fc03becb7d3a57e580bc61a149051c8d85c9336352b",
     "backbone": "PP-OCRv6 small text detector (stem and neck), fine-tuned",
     "backbone_onnx_sha256": "422abe6e40a039b7776234b5c20439235c4ba1f432b62a27ed6abf6a1c9467dc",
     "license": "Apache-2.0"

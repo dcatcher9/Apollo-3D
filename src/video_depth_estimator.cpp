@@ -4754,11 +4754,6 @@ namespace models {
       }
       const std::uint32_t source_width = pending_root->input_region.width();
       const std::uint32_t source_height = pending_root->input_region.height();
-      // A band shorter than one field cell cannot have run the mask network.
-      if (!subtitle_band_covers_a_field_cell(source_width, source_height, *tensor_content) &&
-          pending_root->subtitle_work != cuda_conditional_graph::work_flag_e::subtitle_observation) {
-        return false;
-      }
       const std::uint32_t crop_height = text_mask_source_crop_height(
         source_width,
         source_height
@@ -6435,18 +6430,13 @@ namespace models {
       // resource/geometry state only. GPU-undecided must publish its RQST before the fused
       // preprocess can generate image-derived tile evidence.
       const auto current_field_content = live_field_content(input_region);
-      // The mask network runs only for a field the contract lists and a band at least one
-      // field cell tall.
+      // The mask network runs only for a field the contract lists. Its band, at least 8/27 of
+      // the picture's rows or all of them, always covers a field cell of such a field.
       const bool current_text_mask_field_valid =
         subtitle_analysis_field_valid(
           input_region.width(),
           input_region.height(),
           live_field_shape(),
-          current_field_content.value_or(depth_tensor_content_rect_t {})
-        ) &&
-        subtitle_band_covers_a_field_cell(
-          input_region.width(),
-          input_region.height(),
           current_field_content.value_or(depth_tensor_content_rect_t {})
         );
       // A frame whose text mask is given, a text game's own text, takes that mask in the mask

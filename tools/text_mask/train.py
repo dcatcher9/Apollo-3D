@@ -84,6 +84,7 @@ def main():
     dev = torch.device('cuda')
     model = Mask().to(dev)
     pair = os.environ.get('MASK_PAIR') == '1'
+    drawn_role = os.environ.get('MASK_DRAWN_ROLE') == 'level'
     if args.init:
         state = torch.load(args.init, map_location=dev, weights_only=True)['model']
         if model.slim and state['coarse.out.weight'].shape[1] != model.coarse.out.weight.shape[1]:
@@ -129,10 +130,14 @@ def main():
         on = F.max_pool2d(F.adaptive_max_pool2d(level_ink[:, None], (GH // 4, GW // 4)), (3, 7), 1, (1, 3))
         off = F.max_pool2d(F.adaptive_max_pool2d(tilted[:, None], (GH // 4, GW // 4)), (3, 5), 1, (1, 2))
         lev_t = (on > .3).float()
-        l_lev = (F.binary_cross_entropy_with_logits(level, lev_t, reduction='none') * (1 + 6 * lev_t + 3 * ((off > .3).float() * (1 - lev_t)))).mean()
+        # MASK_DRAWN_ROLE=level: the strokes of a drawn background (kind 3) may be ink, but they are in no
+        # text line; the ink maps are not asked about them, and the level-line region is asked harder.
+        drawn = (kind.to(dev) == 3).float()[:, None, None] if drawn_role else torch.zeros((B, 1, 1), device=dev)
+        free = 1 - drawn * (hi_t < .05).float()
+        l_lev = (F.binary_cross_entropy_with_logits(level, lev_t, reduction='none') * (1 + 6 * lev_t + 3 * ((off > .3).float() * (1 - lev_t)) + 4 * drawn[:, None] * (1 - lev_t))).mean()
         # Cells that are all ink are few; doubting one is weighed up so that the middle of a stroke comes out solid.
-        l_lo = (F.binary_cross_entropy_with_logits(raw[:, 0], lo_t, reduction='none') * (1 + 2 * (lo_t < .1) + 2 * (lo_t > .9))).mean()
-        l_hi = (F.binary_cross_entropy_with_logits(raw[:, 1], hi_t, reduction='none') * (1 + 2 * (hi_t > .5))).mean()
+        l_lo = (F.binary_cross_entropy_with_logits(raw[:, 0], lo_t, reduction='none') * (1 + 2 * (lo_t < .1) + 2 * (lo_t > .9)) * free).mean()
+        l_hi = (F.binary_cross_entropy_with_logits(raw[:, 1], hi_t, reduction='none') * (1 + 2 * (hi_t > .5)) * free).mean()
         if pair:  # twins are asked at the same places
             ys, xs, weight = (torch.cat((v, v)) for v in sample_points(ink[:B // 2], args.points, radii(W)[-1]))
         else:

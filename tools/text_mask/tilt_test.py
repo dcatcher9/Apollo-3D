@@ -1,8 +1,10 @@
 """How much of a line of text is protected as it is turned from level to steep?
 
-Usage: tilt_test.py <checkpoint.pt> [more checkpoints]
+Usage: tilt_test.py [--shape=4:3|1:1|9:16] <checkpoint.pt> [more checkpoints]
 The same caption-like lines (light fill, dark outline, 1920-wide band) are drawn at each angle
 over caption-free frames; the share of their ink at or above the cutoff of 38 is printed.
+With --shape the band is that of a narrower picture as the host reads it (its bottom 8/27, which the
+network reads stretched to 6:1), and the angles are those of the lines in the picture.
 """
 import sys
 from pathlib import Path
@@ -18,7 +20,10 @@ from synth import EN_FONTS, JA_FONTS, ZH_FONTS, Bands, font, phrase  # noqa: E40
 
 ANGLES = [0, 2, 4, 6, 8, 12, 20, 35, 50]
 N = 36
-W, H = 1920, 320
+SHAPES = {'16:9': (1920, 320), '4:3': (1440, 320), '1:1': (1080, 320), '9:16': (1080, 569)}
+shape = next((a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--shape=')), '16:9')
+checkpoints = [a for a in sys.argv[1:] if not a.startswith('--')]
+W, H = SHAPES[shape]
 ds = Bands(1, seed=777)
 dev = torch.device('cuda')
 
@@ -29,7 +34,7 @@ def item(i, angle):
     lang = ['zh', 'en', 'ja'][i % 3]
     size = int(H * rng.uniform(.11, .19))
     fnt = font(str(rng.choice({'zh': ZH_FONTS, 'ja': JA_FONTS, 'en': EN_FONTS}[lang])), size)
-    s = phrase(rng, lang)[:14]
+    s = phrase(rng, lang)[:14 if W >= 1920 else 9]
     ow = max(1, int(size * rng.uniform(.04, .09)))
     box = fnt.getbbox(s, stroke_width=ow)
     tw, th = box[2] - box[0] + 8, box[3] - box[1] + 8
@@ -52,8 +57,9 @@ def item(i, angle):
 
 
 cases = {a: [c for c in (item(i, a) for i in range(N)) if c is not None] for a in ANGLES}
+print(f'{shape} picture, angle in the picture')
 print('angle        ' + ''.join(f'{a:>7d}' for a in ANGLES))
-for c in sys.argv[1:]:
+for c in checkpoints:
     m = Mask().to(dev).eval()
     m.load_state_dict(torch.load(c, map_location=dev, weights_only=True)['model'])
     row = []

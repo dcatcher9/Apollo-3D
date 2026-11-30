@@ -1888,8 +1888,9 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     << "No hot observation completed inside the production eight-millisecond poll cap.";
 
   // Exercise the integrated D3D proposal -> CUDA conditional child -> final D3D receipt path
-  // for a root that asks for an observation without the mask network: a legal thin foreground
-  // region whose one-pixel band is shorter than one field cell.
+  // for a root that asks for an observation without the mask network: a frame whose text is
+  // given to the host, as a text game's helper gives it, and for which nothing is given. The
+  // mask network does not run for it; the estimator makes an empty given mask instead.
   // The retained source still selects the same authenticated model profile and the earlier
   // ordinary observations have already warmed the real text mask child in this same estimator.
   constexpr UINT conditional_width = 1920u, conditional_height = 1080u;
@@ -1897,30 +1898,34 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     conditional_width, conditional_height
   );
   ASSERT_EQ(coarse_shape, models::fit_host_sbs_v2_depth_tensor_shape(width, height));
-  const auto thin_plan = models::plan_host_sbs_v2_video_region(
-    {0u, 0u, 1u, conditional_height}, conditional_width, conditional_height, coarse_shape
+  // A video in a window of the picture: a whole picture is the ordinary full-frame domain and has
+  // no plan of its own.
+  constexpr UINT video_left = 160u, video_top = 60u, video_right = 1120u, video_bottom = 660u;
+  const auto conditional_plan = models::plan_host_sbs_v2_video_region(
+    {video_left, video_top, video_right, video_bottom}, conditional_width, conditional_height, coarse_shape
   );
-  ASSERT_TRUE(thin_plan);
+  ASSERT_TRUE(conditional_plan);
   const auto high_content = models::host_sbs_convex2x_content_rect(
-    thin_plan->tensor_content, coarse_shape
+    conditional_plan->tensor_content, coarse_shape
   );
   const auto high_shape = models::host_sbs_convex2x_field_shape(coarse_shape);
   ASSERT_TRUE(high_content);
   ASSERT_TRUE(high_shape);
+  // A given mask is made only for a field the contract lists.
   ASSERT_TRUE(models::subtitle_analysis_field_valid(
-    thin_plan->source_rect.width(), thin_plan->source_rect.height(), *high_shape, *high_content
-  ));
-  ASSERT_FALSE(models::subtitle_band_covers_a_field_cell(
-    thin_plan->source_rect.width(), thin_plan->source_rect.height(), *high_content
+    conditional_plan->source_rect.width(), conditional_plan->source_rect.height(), *high_shape, *high_content
   ));
   const models::depth_input_region_t conditional_region {
     .source_width = conditional_width, .source_height = conditional_height,
-    .left = 0u, .top = 0u, .right = 1u, .bottom = conditional_height,
-    .tensor_content = thin_plan->tensor_content,
+    .left = video_left, .top = video_top, .right = video_right, .bottom = video_bottom,
+    .tensor_content = conditional_plan->tensor_content,
     .analysis_generation = 1u,
     .authority = models::depth_analysis_authority_e::foreground_client,
   };
   ASSERT_TRUE(conditional_region.valid());
+  // Text is given for this context, and nothing is given for any of its frames.
+  const models::given_text_mask_t nothing_given {};
+  ASSERT_EQ(nothing_given.coverage, nullptr);
   const std::vector<std::uint32_t> conditional_pixels(
     static_cast<std::size_t>(conditional_width) * conditional_height, 0xff304050u
   );
@@ -1979,16 +1984,19 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     conditional_source.Get(), models::input_color_space::srgb, baseline_frame_id,
     false, conditional_region,
     models::depth_optional_work_mode_e::ordinary,
-    {.observation_timestamp_us = baseline_frame_id}
+    {.observation_timestamp_us = baseline_frame_id},
+    0u, &nothing_given
   );
   ASSERT_TRUE(baseline.submission.inference_enqueued);
   ASSERT_FALSE(baseline.submission.text_mask_inference_enqueued);
+  EXPECT_TRUE(baseline.submission.given_text_mask_taken);
   const auto baseline_completed = estimator.finish_pending_depth_for_evaluation();
   ASSERT_TRUE(baseline_completed.observation.completed_frame_valid);
   ASSERT_TRUE(baseline_completed.observation.parallax_v2_producer_active);
-  // A band shorter than one field cell still completes valid depth. The mask network
-  // does not run for it: the plane's record names this frame and says that nothing is protected,
-  // the condition the draw reads holds nothing at a plane, and the scene's field is Base.
+  // A frame for which nothing is given still completes valid depth. The mask network does not
+  // run for it; its mask is an empty given one: the identity says this frame has a mask, the
+  // plane's record names this frame and says that nothing is protected, the condition the draw
+  // reads holds nothing at a plane, and the scene's field is Base.
   const auto read_words = [&](ID3D11ShaderResourceView *view, std::vector<std::uint32_t> &words) {
     if (!view) return false;
     ComPtr<ID3D11Resource> resource;
@@ -2046,7 +2054,6 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane_state_words.data() + v2::subtitle_plane_observation_timestamp_offset),
     baseline_frame_id);
   EXPECT_TRUE(std::equal(baseline_completed.observation.publication.subtitle_domain.begin(), baseline_completed.observation.publication.subtitle_domain.end(), plane_state_words.begin() + v2::subtitle_plane_source_extent_offset));
-  EXPECT_EQ(plane_state_words[v2::subtitle_plane_flags_word], 0u);
   EXPECT_EQ(plane_state_words[v2::subtitle_plane_current_slot_mask_word], 0u);
   std::vector<std::uint32_t> condition_words, identity_words;
   ASSERT_TRUE(read_words(baseline_completed.observation.subtitle_condition_params.Get(), condition_words));
@@ -2056,8 +2063,12 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_TRUE(std::all_of(condition_words.begin() + 2u, condition_words.end(), [](auto word) { return word == 0u; }));
   ASSERT_TRUE(read_words(baseline_completed.observation.text_identity.Get(), identity_words));
   ASSERT_EQ(identity_words.size(), v2::text_identity_word_count);
-  EXPECT_EQ(identity_words[2u], 0u);
-  EXPECT_EQ(identity_words[v2::text_identity_matte_valid_word], 0u);
+  EXPECT_EQ(identity_words[2u], 1u) << "an empty given mask is a mask";
+  // The matte-valid word is the same "mask current" fact as word 2.
+  EXPECT_EQ(identity_words[v2::text_identity_matte_valid_word], 1u);
+  // Before any given mask of this width, the empty one lies over the top 16 rows.
+  EXPECT_EQ(identity_words[10u], 0u);
+  EXPECT_EQ(identity_words[11u], 16u);
   ASSERT_NE(baseline_completed.observation.shadow_base_final_parallax.Get(), nullptr);
   EXPECT_EQ(baseline_completed.observation.final_parallax(), baseline_completed.observation.shadow_base_final_parallax.Get());
   // An idle encode/presentation iteration drains the shared readback without submitting another
@@ -2096,14 +2107,16 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     conditional_frame_id,
     false,
     conditional_region,
-    // The text mask-ineligible ordinary route retains actual device-owned infer/reuse decisions.
+    // The ordinary route of a frame whose text is given retains actual device-owned
+    // infer/reuse decisions: text does not decide about depth.
     models::depth_optional_work_mode_e::ordinary,
     models::gpu_adaptive_reuse_request {
       .authorize_gpu_undecided_reuse = true,
       .baseline_frame_id = baseline_frame_id,
       .gpu_reuse_decision_token = conditional_token,
       .observation_timestamp_us = conditional_frame_id,
-    }
+    },
+    0u, &nothing_given
   );
   ASSERT_TRUE(conditional.submission.gpu_undecided_transaction_enqueued);
   EXPECT_FALSE(conditional.submission.inference_enqueued);
@@ -2122,8 +2135,9 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_EQ(conditional_receipt->depth,
             models::host_sbs_gpu_completion_receipt::depth_disposition_e::reuse);
   EXPECT_EQ(conditional_receipt->depth_owner_frame_id, baseline_frame_id);
-  // The depth is kept from A; the text is B's own observation. This region cannot run the mask
-  // network, so its request asks for an observation without it.
+  // The depth is kept from A; the text is B's own observation. B's text is given, so the mask
+  // network does not run for it and its request asks for an observation without it. Nothing
+  // was given, so nothing is protected.
   EXPECT_TRUE(conditional_receipt->subtitle_is_current());
   EXPECT_EQ(conditional_receipt->subtitle_frame_id, conditional_frame_id);
   EXPECT_EQ(conditional_receipt->expected.expected_work,
@@ -2131,6 +2145,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
               cuda_conditional_graph::work_flag_e::subtitle_observation));
   EXPECT_EQ(conditional_receipt->subtitle,
             models::host_sbs_gpu_completion_receipt::subtitle_disposition_e::abstention);
+  EXPECT_FALSE(conditional_receipt->text_protected);
 
   // Completed color B retained infer owner A. The next ordinary request names A and can reuse
   // again; it does not relabel B as an inferred owner or manufacture an opaque follow-up class.
@@ -2148,7 +2163,8 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
       .baseline_frame_id = conditional_receipt->depth_owner_frame_id,
       .gpu_reuse_decision_token = conditional_token + 1u,
       .observation_timestamp_us = followup_frame_id,
-    }
+    },
+    0u, &nothing_given
   );
   EXPECT_FALSE(followup.observation.completed_frame_valid);
   EXPECT_FALSE(followup.submission.inference_enqueued);
@@ -2176,7 +2192,8 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
       .baseline_frame_id = baseline_frame_id,
       .gpu_reuse_decision_token = conditional_token + 3u,
       .observation_timestamp_us = forced_frame_id,
-    }
+    },
+    0u, &nothing_given
   );
   EXPECT_FALSE(forced.observation.completed_frame_valid);
   EXPECT_TRUE(forced.submission.inference_enqueued);
@@ -2225,7 +2242,8 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
       .baseline_frame_id = forced_frame_id,
       .gpu_reuse_decision_token = conditional_token + 4u,
       .observation_timestamp_us = changed_frame_id,
-    }
+    },
+    0u, &nothing_given
   );
   ASSERT_TRUE(changed.submission.gpu_undecided_transaction_enqueued);
   EXPECT_FALSE(changed.submission.inference_enqueued);
@@ -2281,14 +2299,15 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_EQ(ordinary_receipt->depth_owner_frame_id, ordinary_frame_id);
   EXPECT_TRUE(ordinary_receipt->subtitle_is_current());
 
-  // A changed subtitle epoch must force inference even when text mask geometry is ineligible and an
-  // exact same-domain request could otherwise select the detector's identical-input reuse.
+  // A changed subtitle epoch must force inference even when the frame's text is given (the mask
+  // network does not run) and an exact same-domain request could otherwise select the detector's
+  // identical-input reuse.
   ASSERT_TRUE(wait_until_reusable());
   const auto scope_baseline_frame = ordinary_frame_id + 1u;
   const auto scope_baseline = estimator.estimate_depth(
     conditional_source.Get(), models::input_color_space::srgb, scope_baseline_frame,
     false, conditional_region, models::depth_optional_work_mode_e::ordinary,
-    {.observation_timestamp_us = scope_baseline_frame}
+    {.observation_timestamp_us = scope_baseline_frame}, 0u, &nothing_given
   );
   ASSERT_TRUE(scope_baseline.submission.inference_enqueued);
   const auto scope_baseline_completed = estimator.finish_pending_depth_for_evaluation();
@@ -2302,7 +2321,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   const auto scoped = estimator.estimate_depth(
     conditional_source.Get(), models::input_color_space::srgb, scope_frame,
     false, conditional_region, models::depth_optional_work_mode_e::ordinary,
-    scope_request, 1u
+    scope_request, 1u, &nothing_given
   );
   ASSERT_TRUE(scoped.submission.inference_enqueued);
   EXPECT_FALSE(scoped.submission.gpu_undecided_transaction_enqueued);
@@ -2322,7 +2341,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   const auto scoped_followup = estimator.estimate_depth(
     conditional_source.Get(), models::input_color_space::srgb, scoped_followup_frame,
     false, conditional_region, models::depth_optional_work_mode_e::ordinary,
-    scoped_followup_request, 1u
+    scoped_followup_request, 1u, &nothing_given
   );
   ASSERT_TRUE(scoped_followup.submission.gpu_undecided_transaction_enqueued);
   EXPECT_FALSE(scoped_followup.submission.inference_enqueued);
@@ -2417,7 +2436,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_FALSE(reentry_request.authorize_gpu_undecided_reuse);
   const auto reentry = estimator.estimate_depth(
     conditional_source.Get(), models::input_color_space::srgb, reentry_frame,
-    false, conditional_region, optional_work::ordinary, reentry_request, 1u
+    false, conditional_region, optional_work::ordinary, reentry_request, 1u, &nothing_given
   );
   ASSERT_TRUE(reentry.submission.inference_enqueued);
   EXPECT_FALSE(reentry.submission.gpu_undecided_transaction_enqueued);

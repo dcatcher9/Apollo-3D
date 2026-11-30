@@ -3,8 +3,8 @@
 #ifndef DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 #define DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 
-#define V2_CONTRACT_SCHEMA 137u
-#define V2_CONTRACT_TAG 0x01C7B25Cu
+#define V2_CONTRACT_SCHEMA 138u
+#define V2_CONTRACT_TAG 0xE9EAE420u
 #define V2_SHADOW_STATE_WORD_COUNT 28u
 #define V2_SHADOW_STATE_VECTOR_COUNT 7u
 #define V2_TEXT_IDENTITY_SCHEMA 5u
@@ -129,6 +129,8 @@
 #define V2_SUBTITLE_LIVE_FIELD_HEIGHT_23 1960u
 #define V2_TEXT_MASK_CROP_ASPECT_WIDTH 6u
 #define V2_TEXT_MASK_CROP_ASPECT_HEIGHT 1u
+#define V2_TEXT_MASK_CROP_MIN_HEIGHT_NUMERATOR 8u
+#define V2_TEXT_MASK_CROP_MIN_HEIGHT_DENOMINATOR 27u
 #define V2_SUBTITLE_PLANE_STATE_SCHEMA 4u
 #define V2_SUBTITLE_PLANE_STATE_WORD_COUNT 40u
 #define V2_SUBTITLE_PLANE_HEADER_WORD_COUNT 24u
@@ -236,21 +238,34 @@ bool V2TextMaskFieldIsCalibrated(uint field_width, uint field_height) {
     return V2TextMaskFieldCellScale(field_width, field_height) != 0u;
 }
 
-// Resolve the authenticated bottom crop without uint64 arithmetic.
+// The strip's rows that follow from the picture's width alone: ceil(width * 1/6), without
+// uint64 arithmetic. Zero when they cannot be represented.
+uint V2TextMaskWidthRows(uint source_width) {
+    uint crop_quotient = source_width / V2_TEXT_MASK_CROP_ASPECT_WIDTH;
+    uint crop_remainder = source_width % V2_TEXT_MASK_CROP_ASPECT_WIDTH;
+    if (crop_quotient > 0xffffffffu / V2_TEXT_MASK_CROP_ASPECT_HEIGHT ||
+        crop_remainder > 0xffffffffu / V2_TEXT_MASK_CROP_ASPECT_HEIGHT) return 0u;
+    return crop_quotient * V2_TEXT_MASK_CROP_ASPECT_HEIGHT +
+        (crop_remainder * V2_TEXT_MASK_CROP_ASPECT_HEIGHT +
+         V2_TEXT_MASK_CROP_ASPECT_WIDTH - 1u) / V2_TEXT_MASK_CROP_ASPECT_WIDTH;
+}
+
+// Resolve the authenticated bottom crop without uint64 arithmetic: as many rows as one
+// sixth of the width, and at least 8/27 of the height, the share a 16:9 picture has.
 bool V2TextMaskComputeCrop(
     uint source_width, uint source_height, out uint crop_top, out uint crop_height) {
     crop_top = 0u;
     crop_height = 0u;
     if (source_width == 0u || source_height == 0u) return false;
-    uint crop_quotient = source_width / V2_TEXT_MASK_CROP_ASPECT_WIDTH;
-    uint crop_remainder = source_width % V2_TEXT_MASK_CROP_ASPECT_WIDTH;
-    if (crop_quotient > 0xffffffffu / V2_TEXT_MASK_CROP_ASPECT_HEIGHT ||
-        crop_remainder > 0xffffffffu / V2_TEXT_MASK_CROP_ASPECT_HEIGHT) return false;
-    crop_height = min(
-        source_height,
-        crop_quotient * V2_TEXT_MASK_CROP_ASPECT_HEIGHT +
-        (crop_remainder * V2_TEXT_MASK_CROP_ASPECT_HEIGHT +
-         V2_TEXT_MASK_CROP_ASPECT_WIDTH - 1u) / V2_TEXT_MASK_CROP_ASPECT_WIDTH);
+    uint width_rows = V2TextMaskWidthRows(source_width);
+    uint height_quotient = source_height / V2_TEXT_MASK_CROP_MIN_HEIGHT_DENOMINATOR;
+    uint height_remainder = source_height % V2_TEXT_MASK_CROP_MIN_HEIGHT_DENOMINATOR;
+    if (width_rows == 0u ||
+        height_quotient > 0xffffffffu / V2_TEXT_MASK_CROP_MIN_HEIGHT_NUMERATOR) return false;
+    uint height_rows = height_quotient * V2_TEXT_MASK_CROP_MIN_HEIGHT_NUMERATOR +
+        (height_remainder * V2_TEXT_MASK_CROP_MIN_HEIGHT_NUMERATOR +
+         V2_TEXT_MASK_CROP_MIN_HEIGHT_DENOMINATOR - 1u) / V2_TEXT_MASK_CROP_MIN_HEIGHT_DENOMINATOR;
+    crop_height = min(source_height, max(width_rows, height_rows));
     crop_top = source_height - crop_height;
     return crop_height != 0u;
 }

@@ -10,7 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BACKBONE = HERE / 'weights' / 'pp_ocrv6_small_stem_neck.onnx'
-CHECKPOINT = HERE / 'weights' / 'text_mask_small_a13_step16000.pt'
+CHECKPOINT = HERE / 'weights' / 'text_mask_small_a19_step12000.pt'
 PLATES_WITH_TEXT = HERE / 'plates_with_text.json'
 PACKAGED = HERE.parents[1] / 'src_assets' / 'windows' / 'assets' / 'models'
 # The publisher's weights with the batch normalization kept apart; only the MASK_BN=1 trial reads them.

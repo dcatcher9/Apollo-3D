@@ -39,7 +39,7 @@ namespace models::host_sbs_text_protection {
 
   inline constexpr std::string_view weights_path = "models/text_mask_small_weights.bin";
   // The per-pixel weights that belong to the packaged mask network; another file is refused.
-  inline constexpr std::string_view weights_sha256 = "75c8847532afac749d0b3d04925dd8b5c87ab08c2a6d2e80b4db46b732e1b9e9";
+  inline constexpr std::string_view weights_sha256 = "0752118d1e8b08a630723eaef5a1c4f46964d5c31eb90627c4261af113f96afa";
 
   // The step record begin writes: state and reason, then the groups of the mask and the count pass.
   inline constexpr UINT step_bytes = layout::TEXT_STEP_BYTES;

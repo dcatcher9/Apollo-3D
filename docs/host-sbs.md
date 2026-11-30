@@ -81,8 +81,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 137/tag `0x01C7B25C`, canonical SHA-256
-`a1a6af8ae57ef0b5cccbadeb7ef953b4aa5c31a49de1bb50760b3df9812c653f`. It binds the
+schema 138/tag `0xE9EAE420`, canonical SHA-256
+`9696375cb8597008c597c72876b17493ff9f27767961c972446a279248704705`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `8c27bb14c856e4c80eb9990149e3726375626474d61162b55b18893cdbe51430` |
-| `parallax_v2_live_renderer` | 2 | `87213e301060f2d7d368cc49161a65b605abb9a4ac727d976d5adc800dd9477a` |
+| `parallax_v2_producer` | 19 | `9beb1cead8561e7fe4335e8cadd2e2105b6765ebe082432324e2f8bcbed3531f` |
+| `parallax_v2_live_renderer` | 2 | `e1937fec2c3c462abfdac755c8723cd238dc0c271048b25f74daae8a11efb60d` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -383,27 +383,34 @@ other reason. The band is the assumption of where a video's subtitles are, and i
 mask network looks. A [Game 3D text game's text](#given-text-mask) needs no such assumption: its
 mask is given with its own place, and takes the same chain from the matte on.
 
-**The band.** The bottom rows of the analysed picture, a sixth of its width high and no higher
-than the picture. `host_sbs_text_mask_preprocess_cs.hlsl` reduces it to the network's 960x160 input:
-each cell is the plain mean of the band pixels it covers, as display colour held to 0..1, planes
-R, G, B. The same pass keeps the band at native size (`RGBA16F`, display colour, alpha 1 where
+**The band.** The bottom rows of the analysed picture: a sixth of its width, at least 8/27 of its
+height (the share of a 16:9 picture's band) and no more than the picture
+(`V2TextMaskComputeCrop`, `text_mask_source_crop_height`). A picture 16:9 or wider has the rows its
+width gives; a narrower one, up to a portrait picture, has its bottom 8/27.
+`host_sbs_text_mask_preprocess_cs.hlsl` reduces the band to the network's 960x160 input whatever
+its shape, so a taller band is shrunk more in height than in width; the model is trained on such
+bands. Each cell is the plain mean of the band pixels it covers, as display colour held to 0..1,
+planes R, G, B. The measurements behind the rule are in
+[the text mask results](../tools/text_mask/RESULTS.md#other-aspect-ratios). The same pass keeps the band at native size (`RGBA16F`, display colour, alpha 1 where
 the captured value is a number) for the native pass and for the draw. The mask covers the whole
-band: no interval of its rows, and no interval of the field's rows, is singled out. The network
-runs only when the band is at least one field cell tall
-(`subtitle_band_covers_a_field_cell` in `src/host_sbs_resolution.h`); a shorter band, such as
-that of a window region a few pixels wide, publishes that nothing is protected.
+band: no interval of its rows, and no interval of the field's rows, is singled out. With at
+least 8/27 of the picture's rows, or all of them, the band covers a field cell of every field the
+contract lists, also for a window region a few pixels wide.
 
 **The network.** `models/text_mask_small_mixed_fp16_fp32io.onnx` runs beside the depth model as
 the optional child of the same conditional root. Its output is eleven planes of the input's
 size. The native pass reads ten of them: for text, a lower and an upper bound of the ink in each
 cell and six features; for corner logos, a lower and an upper bound. Plane 0, the network's
 level-line region, is not read by the host. Inside the network, text outside a level line is
-already removed from the bounds, so tilted and scene text does not reach the mask. How the
+already removed from the bounds, so tilted and scene text, and the strokes of line drawings,
+do not reach the mask. How the
 network was trained, scored and packaged, and how to rebuild the packaged files, is owned by
 [the text mask model's own folder](../tools/text_mask/README.md).
 
 **The native pass.** `host_sbs_text_mask_cs.hlsl` writes one opacity per band pixel. For a pixel,
-L is the least lower bound and H the greatest upper bound of the four cells around it. The
+L is the least lower bound and H the greatest upper bound of the four cells around it; the
+band's width and its height each map to the grid on their own, which undoes a narrower picture's
+stretch. The
 opacity is 0 where H is under 0.1, L where the bounds agree, and otherwise L + (H - L) * s, where
 s comes from a small network (59 inputs, 48 and 24 hidden units, weights in
 `models/text_mask_small_weights.bin`) that reads the pixel's colour, its differences to sixteen
@@ -2096,10 +2103,10 @@ transpose.
   rectangles, and one more than a fiftieth of whose width or height is off the monitor, do not
   authorize an ROI. A window that owns the dialog in front of it keeps its ROI only while that
   dialog lies wholly on its client; an unowned window of the same application is its own root.
-- The [text mask](#text-mask) runs only for the calibrated live fields the contract lists, and
-  only for a band at least one field cell tall. For any other fitted tensor, or a shorter band,
-  the mask network does not run and no text is protected.
-- Text is protected only in the bottom band of the analysed picture. Without a matched
+- The [text mask](#text-mask) runs only for the calibrated live fields the contract lists. For
+  any other fitted tensor the mask network does not run and no text is protected.
+- Text is protected only in the bottom band of the analysed picture: its bottom 30% for a 16:9
+  or narrower picture, more for a wider one. Without a matched
   Chromium-video or foreground-client picture ROI that band is the bottom of the full screen, so a
   subtitle of a video embedded higher up lies outside it.
 - A pixel is protected exactly when the mask marks it. The mask is a learned estimate and the host

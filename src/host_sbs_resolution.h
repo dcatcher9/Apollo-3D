@@ -247,7 +247,22 @@ namespace models {
            tensor_content.valid(field) && source_width != 0u && source_height != 0u;
   }
 
-  /** Height, in source pixels, of the exact bottom crop consumed by fixed-shape subtitle text mask. */
+  /** The strip's rows that follow from the picture's width alone: one sixth of it, rounded up. */
+  inline constexpr std::uint64_t text_mask_width_rows(const std::uint32_t source_width) noexcept {
+    return depth_coordinate_v2::text_mask_ceil_div(
+      static_cast<std::uint64_t>(source_width) *
+        depth_coordinate_v2::text_mask_crop_aspect_height,
+      depth_coordinate_v2::text_mask_crop_aspect_width
+    );
+  }
+
+  /**
+   * Height, in source pixels, of the exact bottom crop the subtitle text mask reads: as many rows
+   * as one sixth of the width, and at least 8/27 of the height, the share of a 16:9 picture. So a
+   * picture 16:9 or wider keeps the rows its width gives, and a narrower one, up to a portrait
+   * picture, has its bottom 8/27 read. The network's input is 6:1 whatever the band's shape: a
+   * taller band is shrunk more in height than in width, as the model was trained to read it.
+   */
   inline constexpr std::uint32_t text_mask_source_crop_height(
     const std::uint32_t source_width,
     const std::uint32_t source_height
@@ -255,28 +270,14 @@ namespace models {
     if (source_width == 0u || source_height == 0u) {
       return 0u;
     }
-    const auto requested = depth_coordinate_v2::text_mask_ceil_div(
-      static_cast<std::uint64_t>(source_width) *
-        depth_coordinate_v2::text_mask_crop_aspect_height,
-      depth_coordinate_v2::text_mask_crop_aspect_width
+    const auto height_rows = depth_coordinate_v2::text_mask_ceil_div(
+      static_cast<std::uint64_t>(source_height) *
+        depth_coordinate_v2::text_mask_crop_min_height_numerator,
+      depth_coordinate_v2::text_mask_crop_min_height_denominator
     );
-    return static_cast<std::uint32_t>(std::min<std::uint64_t>(requested, source_height));
-  }
-
-  /**
-   * Whether the band is at least one field cell tall. A shorter band (a window region a few
-   * pixels wide) does not run the mask network: its observation publishes that nothing is
-   * protected.
-   */
-  inline constexpr bool subtitle_band_covers_a_field_cell(
-    const std::uint32_t source_width,
-    const std::uint32_t source_height,
-    const depth_tensor_content_rect_t tensor_content
-  ) noexcept {
-    const std::uint64_t band = text_mask_source_crop_height(source_width, source_height);
-    return band != 0u && tensor_content.right > tensor_content.left &&
-           tensor_content.bottom > tensor_content.top &&
-           band * (tensor_content.bottom - tensor_content.top) >= source_height;
+    return static_cast<std::uint32_t>(
+      std::min<std::uint64_t>(std::max(text_mask_width_rows(source_width), height_rows), source_height)
+    );
   }
 
   /** Fit the exact source tensor requested by the fixed live Host SBS V2 calibration. */
