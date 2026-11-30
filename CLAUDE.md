@@ -85,6 +85,8 @@ Read these owners before changing Host SBS:
 - [sbsbench](tools/sbsbench/README.md) owns the evaluation workflow and links its non-overlapping
   [dump](tools/sbsbench/DUMP_FORMAT.md), [dataset](tools/sbsbench/DATASETS.md),
   [metric](tools/sbsbench/METRICS.md), and [oracle](tools/sbsbench/ORACLES.md) contracts.
+- [Text mask model](tools/text_mask/README.md) owns the training, scoring and packaging of the
+  subtitle mask network; its measured rounds are in [RESULTS.md](tools/text_mask/RESULTS.md).
 
 The CPU warpsim and pre-V2 renderer were removed. Do not validate a shader change with a
 hand-maintained replica or treat headset inspection as the regression gate.

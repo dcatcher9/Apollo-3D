@@ -22,7 +22,10 @@ SHA-256 identities of the backbone, the trained model and the bundled file are
 recorded in the adjacent model provenance file; the generated Depth Coordinate
 V2 contract records the trained model and the bundled file. PaddlePaddle
 distributes the source model under the Apache License 2.0; a copy is installed
-at assets/licenses/PP-OCRv6-Apache-2.0.txt.
+at assets/licenses/PP-OCRv6-Apache-2.0.txt. The source tree also carries that
+stem and neck as tools/text_mask/weights/pp_ocrv6_small_stem_neck.onnx (cut
+from the publisher's inference graph, otherwise unchanged) and the trained
+checkpoint derived from it.
 
 IAccessible2 ABI declarations
 ------------------------------

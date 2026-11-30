@@ -73,6 +73,18 @@ class TextMaskModelAssetTests(unittest.TestCase):
         self.assertIn(f'weights_path = "{weights["path"]}"', host)
         self.assertIn(f'weights_sha256 = "{weights["sha256"]}"', host)
 
+    def test_training_sources_in_the_repository_are_the_ones_the_provenance_names(self):
+        # tools/text_mask/convert.py rebuilds the packaged files from these two; a new model
+        # must replace the checkpoint with the files it was exported to.
+        weights = REPO_ROOT / "tools" / "text_mask" / "weights"
+        source = self.provenance["source"]
+        for name, expected in (
+            ("pp_ocrv6_small_stem_neck.onnx", source["backbone_onnx_sha256"]),
+            ("text_mask_small_a13_step16000.pt", source["checkpoint_sha256"]),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(hashlib.sha256((weights / name).read_bytes()).hexdigest(), expected)
+
     def test_model_is_self_contained_fp16_compute_with_fp32_boundaries(self):
         model = onnx.load(self.asset_path, load_external_data=False)
         onnx.checker.check_model(model)

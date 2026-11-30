@@ -390,7 +390,9 @@ the optional child of the same conditional root. Its output is eleven planes of 
 size. The native pass reads ten of them: for text, a lower and an upper bound of the ink in each
 cell and six features; for corner logos, a lower and an upper bound. Plane 0, the network's
 level-line region, is not read by the host. Inside the network, text outside a level line is
-already removed from the bounds, so tilted and scene text does not reach the mask.
+already removed from the bounds, so tilted and scene text does not reach the mask. How the
+network was trained, scored and packaged, and how to rebuild the packaged files, is owned by
+[the text mask model's own folder](../tools/text_mask/README.md).
 
 **The native pass.** `host_sbs_text_mask_cs.hlsl` writes one opacity per band pixel. For a pixel,
 L is the least lower bound and H the greatest upper bound of the four cells around it. The

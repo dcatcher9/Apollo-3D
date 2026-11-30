@@ -5,3 +5,6 @@ max-line-length = 120
 extend-exclude =
     .venv/
     venv/
+# The text mask training scripts keep one statement per line of the method they implement.
+per-file-ignores =
+    tools/text_mask/*.py: E501

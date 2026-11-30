@@ -1,0 +1,113 @@
+"""What the host needs of a checkpoint.  Usage: export.py <out-dir> [checkpoint.pt]
+
+Without a checkpoint the one in weights/ is exported.  Writes
+  text_mask.onnx        the network: band 1x3x160x960 RGB 0..1 in, maps 1x11x160x960 out (FP32; convert.py
+                        makes the packaged file of it): plane 0 the line region as a probability, 1 and 2
+                        text lo and hi, 3 to 8 the features, 9 and 10 logo lo and hi
+  text_mask_weights.bin the two small networks as rows of four float32, in the order the shader
+                        host_sbs_text_mask_cs.hlsl reads them (text, then logo)
+and, when the caption study is at hand (TEXT_MASK_STUDY),
+  fixture/              one real band with everything a test of the shader needs: the band as the
+                        host's display colour (RGBA float32), the maps, the two expected masks, and
+                        meta.json with the sizes and constants
+after checking the row layout by evaluating the small networks from the rows alone."""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+
+import paths  # noqa: E402
+from model import FEATS, GH, GW, Mask, bounds_and_features, head_inputs, radii, to_band  # noqa: E402
+
+out = Path(sys.argv[1])
+ckpt = Path(sys.argv[2]) if len(sys.argv) > 2 else paths.CHECKPOINT
+out.mkdir(parents=True, exist_ok=True)
+m = Mask().eval()
+m.load_state_dict(torch.load(ckpt, map_location='cpu', weights_only=True)['model'])
+assert m.coarse.gate and m.coarse.logo, 'this checkpoint has no logo mask; the shader expects eleven planes'
+
+
+class Both(torch.nn.Module):
+    def __init__(self, c):
+        super().__init__()
+        self.c = c
+
+    def forward(self, band):
+        raw, level, logo_raw, area = self.c.parts(band)
+        return torch.cat((self.c.line_region(level, area), self.c.gated(raw, level, area), self.c.logo_maps(raw, logo_raw, area)[:, :2]), 1)
+
+
+net = Both(m.coarse).eval()
+torch.onnx.export(net, (torch.rand(1, 3, GH, GW),), str(out / 'text_mask.onnx'), input_names=['band'], output_names=['maps'], opset_version=17, dynamo=False)
+
+
+def rows(head):
+    """One small network as rows of four, as the shader indexes them."""
+    w1, b1, w2, b2, w3, b3 = [p.detach().numpy().astype('f4') for p in head.parameters()]
+    a, b = w1.shape[0], w2.shape[0]
+    assert a % 4 == 0 and b % 4 == 0 and w1.shape[1] == 59
+    parts = [np.pad(w1, ((0, 0), (0, 1))).reshape(a * 15, 4), b1.reshape(a // 4, 4), w2.reshape(b * (a // 4), 4), b2.reshape(b // 4, 4), w3.reshape(b // 4, 4),
+             np.array([[b3[0], 0, 0, 0]], 'f4')]
+    return np.concatenate(parts), a, b
+
+
+text_rows, A, B = rows(m.head)
+logo_rows, _, _ = rows(m.head_logo)
+weights = np.concatenate([text_rows, logo_rows])
+weights.tofile(out / 'text_mask_weights.bin')
+print(f'exported to {out}: weights {len(weights)} rows ({A}/{B} hidden)')
+if not paths.has_study():
+    print('TEXT_MASK_STUDY is not set: no fixture written, and the row layout was not checked against PyTorch')
+    sys.exit(0)
+
+
+def from_rows(r, a, b, x):
+    """The small network evaluated from the rows alone, with the shader's own offsets."""
+    q1, q2 = a // 4, b // 4
+    xin = np.pad(x, ((0, 0), (0, 1)))
+    w1 = r[:a * 15].reshape(a, 60)
+    o = a * 15
+    h1 = np.maximum(xin @ w1.T + r[o:o + q1].reshape(-1), 0)
+    o += q1
+    h2 = np.maximum(h1 @ r[o:o + b * q1].reshape(b, a).T + r[o + b * q1:o + b * q1 + q2].reshape(-1), 0)
+    o += b * q1 + q2
+    return h2 @ r[o:o + q2].reshape(-1) + r[o + q2, 0]
+
+
+sys.path.insert(1, str(paths.study()))
+from full_line_source import get  # noqa: E402
+
+(out / 'fixture').mkdir(exist_ok=True)
+_, im, _, _ = get('live043')
+H, W = im.shape[:2]
+rgb = torch.from_numpy(np.ascontiguousarray(im)).float()[None] / 255
+with torch.no_grad():
+    maps = net(to_band(rgb, 'area'))
+    idx = torch.arange(H * W)
+    ys, xs = (idx // W)[None], (idx % W)[None]
+    worst = 0.
+    for name, planes, head, r in (('text', maps[:, 1:9], m.head, text_rows), ('logo', torch.cat((maps[:, 9:11], maps[:, 3:9]), 1), m.head_logo, logo_rows)):
+        lo, hi, samp = bounds_and_features(planes, ys, xs, H, W)
+        need = ((hi[0] - lo[0]) > .5 / 255) & (hi[0] >= .1)
+        x = head_inputs(rgb, ys[:, need], xs[:, need], samp[:, need])[0]
+        if len(x):
+            worst = max(worst, float(np.abs(from_rows(r, A, B, x.numpy()) - head(x).numpy()).max()))
+text = m.predict(torch.from_numpy(np.ascontiguousarray(im)))[0]
+logo = m.predict(torch.from_numpy(np.ascontiguousarray(im)), logo=True)[0]
+fx = out / 'fixture'
+np.concatenate([im.astype('f4') / 255, np.ones((H, W, 1), 'f4')], 2).tofile(fx / 'band_rgba_f32.bin')
+maps[0].numpy().astype('f4').tofile(fx / 'maps_f32.bin')
+text.tofile(fx / 'text_mask.u8')
+logo.tofile(fx / 'logo_mask.u8')
+r = radii(W)
+meta = dict(band_width=W, band_height=H, radius_third=r[2], radius_fourth=r[3], hidden_first=A, hidden_second=B, skip=.1, opacity_gain=1.,
+            map_width=GW, map_height=GH, planes=11, features=FEATS, weight_rows=int(len(weights)), rows_per_head=int(len(text_rows)),
+            text_protected=int((text >= 38).sum()), logo_protected=int((logo >= 38).sum()), checkpoint=ckpt.name)
+(fx / 'meta.json').write_text(json.dumps(meta, indent=1))
+# For the host's test, which reads plain numbers: width height radius3 radius4 hidden1 hidden2 weight-rows
+(fx / 'meta.txt').write_text(f'{W} {H} {r[2]} {r[3]} {A} {B} {len(weights)}' + chr(10))
+print(f'fixture: band {W}x{H}, radii {r}; small networks from the rows differ from PyTorch by at most {worst:.2e}')
