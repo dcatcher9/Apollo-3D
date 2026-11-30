@@ -246,6 +246,10 @@ namespace platf::dxgi {
     attribution.subtitle_context_suppression_eligible =
       attribution.observed_authority.interactive_move_size && subtitle_context_.eligible();
     attribution.test_instance = test_context ? test_context->instance : 0u;
+    attribution.subtitle_text_given = subtitle_context_.kind() == models::host_subtitle_context::kind_e::game_text;
+    // A text game's text is positioned text like a video's: its frames need the Host path's
+    // window region of the game, which is what keeps or revokes a completed result when the
+    // game's picture moves.
     attribution.subtitle_context_eligible = test_context ?
       subtitle_context_.eligible() && source_desc.Width == test_context->width && source_desc.Height == test_context->height :
       subtitle_context_.eligible() && attribution.window_region &&
@@ -280,7 +284,7 @@ namespace platf::dxgi {
     foreground_window::snapshot_t observed;
     if (content_timestamp) {
       // The picture in front: the game or player stays the root while its own dialog is in
-      // front of it, as it does for the text-game pin.
+      // front of it, as it does where a text game's own text is taken (text_game_text.cpp).
       const auto observation = revalidate_expected ?
                                  foreground_window::sample_picture_root_after_copy(
                                    *revalidate_expected
@@ -570,11 +574,22 @@ namespace platf::dxgi {
     const bool browser_video = admission.browser_key.kind == kind_e::browser_video;
     if (browser_video) {
       next = admission.browser_key;
+    } else if (const auto text_game = admission.registered_player_candidate ?
+                 models::host_subtitle_context::text_game_key(
+                   foreground.window, foreground.process_id, inputs.text_game_window, inputs.text_game_process_id
+                 ) :
+                 std::nullopt) {
+      // The text of a Game 3D text game with a helper is protected where its helper reports it
+      // and the picture shows it, and nowhere else: not on its title screen, not in its menus,
+      // and not while its helper sees no text. Its frames take the same text chain as a
+      // video's, with the helper's mask in place of the mask network's; the host never looks
+      // for its text. So the registry and the owner's list are never asked about its process,
+      // also for the moment a new window of the game is in front that its text has not been
+      // taken for yet: those frames have no text context at all. A text game without a helper
+      // is not named here and gains nothing by being one: only an owner who lists its
+      // executable admits it, as for any other application.
+      next = *text_game;
     } else if (admission.registered_player_candidate) {
-      // A Game 3D text game gains nothing here by being one. Its text is protected where its
-      // helper reports it and the picture shows it, and nowhere else: not on its title screen,
-      // not in its menus, and not in a game whose helper sees no text. Only an owner who lists
-      // its executable admits it, as for any other application.
       const auto registered_executables = inputs.registry ?
         inputs.registry->executables_if_ready() : std::span<const std::wstring> {};
       const auto executable = subtitle_process_image_path(foreground, now);
@@ -597,6 +612,8 @@ namespace platf::dxgi {
       reason = "registered-player-authorized";
     } else if (subtitle_context_.kind() == kind_e::foreground_app) {
       reason = "foreground-app-authorized";
+    } else if (subtitle_context_.kind() == kind_e::game_text) {
+      reason = "game-text-authorized";
     } else if (!live_window_authority) {
       reason = "foreground-root-unavailable";
     } else if (!foreground_usable) {

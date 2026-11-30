@@ -57,11 +57,9 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec host_sbs_shared_ui_warp_mapping {"host_sbs_shared_ui_warp.hlsl", "shared_pin_mapping_ps", "ps_5_0"};
   inline constexpr shader_spec host_sbs_shared_ui_warp_coverage {"host_sbs_shared_ui_warp.hlsl", "shared_pin_coverage_ps", "ps_5_0"};
   inline constexpr shader_spec host_sbs_shared_ui_warp_boundary {"host_sbs_shared_ui_warp.hlsl", "shared_pin_boundary_ps", "ps_5_0"};
-  inline constexpr shader_spec host_sbs_text_game_ui_warp_initialize {"host_sbs_text_game_ui_warp.hlsl", "initialize_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_text_game_ui_warp_apply {"host_sbs_text_game_ui_warp.hlsl", "SunshineApplyUICS", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_text_game_ui_warp_draw {"host_sbs_text_game_ui_warp.hlsl", "shared_pin_main_ps", "ps_5_0"};
-  inline constexpr shader_spec host_sbs_text_game_ui_warp_verify {"host_sbs_text_game_ui_warp.hlsl", "text_game_verify_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_text_game_ui_warp_columns {"host_sbs_text_game_ui_warp.hlsl", "text_game_columns_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_given_mask_observe {"host_sbs_text_given_mask_cs.hlsl", "given_observe_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_given_mask_judge {"host_sbs_text_given_mask_cs.hlsl", "given_judge_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_given_mask_matte {"host_sbs_text_given_mask_cs.hlsl", "given_matte_main", "cs_5_0"};
 
   inline constexpr std::array preprocess_specs {
     host_sbs_near_identical_fused_preprocess,
@@ -92,7 +90,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_text_plane_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9";
+    "8c27bb14c856e4c80eb9990149e3726375626474d61162b55b18893cdbe51430";
 
   inline constexpr std::array parallax_v2_replay_resolve_specs {
     depth_coordinate_v2_quantiles,
@@ -118,7 +116,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "0d7e84371f005a610222f353250a4355ebdb72541d8eb3d300e3cccaa07e5656";
+    "87213e301060f2d7d368cc49161a65b605abb9a4ac727d976d5adc800dd9477a";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,
@@ -147,12 +145,10 @@ namespace models::host_sbs_shader_cache {
     host_sbs_shared_ui_warp_boundary,
   };
 
-  inline constexpr std::array text_game_ui_warp_specs {
-    host_sbs_text_game_ui_warp_initialize,
-    host_sbs_text_game_ui_warp_apply,
-    host_sbs_text_game_ui_warp_draw,
-    host_sbs_text_game_ui_warp_verify,
-    host_sbs_text_game_ui_warp_columns,
+  inline constexpr std::array text_given_mask_specs {
+    host_sbs_text_given_mask_observe,
+    host_sbs_text_given_mask_judge,
+    host_sbs_text_given_mask_matte,
   };
 
 }  // namespace models::host_sbs_shader_cache

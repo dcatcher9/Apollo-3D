@@ -244,9 +244,18 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             },
         }
 
-    def make_pair(self, root: Path, modes=("force", "reuse"), corrupt_hold=False,
-                  invalid_hold_disposition=False, corrupt_target_hold=False,
-                  corrupt_display=False, timestamps=None, analysis_generation=9):
+    def make_pair(self, root: Path, modes=("force", "reuse"), corrupt_reuse_plane=False,
+                  invalid_reuse_disposition=False, corrupt_target_hold=False,
+                  corrupt_display=False, timestamps=None, analysis_generation=9,
+                  retired_held_reuse=False):
+        """Write one control/treatment pair.
+
+        A reuse row observes its own frame's text against the kept depth: its plane and
+        condition are this row's, exactly as an infer row's. ``retired_held_reuse`` writes the
+        retired shape instead, where a reuse held the previous row's plane and condition under
+        the retired held disposition (5). The summary has no count for it, so the fixture
+        counts that row as the abstention its root proves.
+        """
         control = root / "control"
         treatment = root / "treatment"
         control.mkdir()
@@ -338,15 +347,11 @@ class AdaptiveReplayContractTests(unittest.TestCase):
         plane[policy.plane_field_extent_offset:policy.plane_field_extent_offset + 2] = [770, 434]
         plane[policy.plane_content_offset:policy.plane_content_offset + 4] = [0, 0, 770, 434]
         condition = [0] * replay.TRACE_CONDITION_WORDS
-        subtitle_counts = {
-            "suppressed": 0, "optional_text_mask": 0,
-            "abstention": 0, "held_with_depth": 0,
-        }
+        subtitle_counts = {"suppressed": 0, "optional_text_mask": 0, "abstention": 0}
         infer_count = 0
         reuse_count = 0
         previous_plane = plane.copy()
         previous_condition = condition.copy()
-        row_subtitles = []
         for slot, mode in enumerate(modes):
             frame_id = slot + 1
             timestamp = timestamps[slot]
@@ -375,10 +380,12 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 optional_ready = not mode.endswith("_no_text_mask")
                 expected_work = (replay.WORK_OPTIONAL_TEXT_MASK if optional_ready else
                                  replay.WORK_SUBTITLE_OBSERVATION)
-                optional_executed = optional_ready and depth == replay.TRACE_DEPTH_INFER
-                if depth == replay.TRACE_DEPTH_REUSE:
-                    subtitle = replay.TRACE_SUBTITLE_HELD_WITH_DEPTH
-                    subtitle_counts["held_with_depth"] += 1
+                retired_hold = retired_held_reuse and is_reuse
+                # The mask network runs with every proposal that asks for it, on reuse too.
+                optional_executed = optional_ready and not retired_hold
+                if retired_hold:
+                    subtitle = replay.TRACE_SUBTITLE_RETIRED_HELD
+                    subtitle_counts["abstention"] += 1
                 elif optional_executed:
                     subtitle = replay.TRACE_SUBTITLE_OPTIONAL_TEXT_MASK
                     subtitle_counts["optional_text_mask"] += 1
@@ -395,7 +402,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     infer_count += 1
                 else:
                     reuse_count += 1
-                if subtitle != replay.TRACE_SUBTITLE_HELD_WITH_DEPTH:
+                if not retired_hold:
                     row_plane[replay.TRACE_PLANE_FRAME_WORD] = frame_id
                     row_plane[replay.TRACE_PLANE_FRAME_WORD + 1] = 0
                     row_plane[policy.plane_flags_word] = policy.plane_current_valid_flag if optional_executed else 0
@@ -411,8 +418,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                         1, 0, 2, applied] if optional_executed else [
                         policy.condition_param_schema, policy.condition_param_tag, 0, 0, 0, 0]
 
-            authentic_subtitle = subtitle
-            if invalid_hold_disposition and subtitle == replay.TRACE_SUBTITLE_HELD_WITH_DEPTH:
+            if invalid_reuse_disposition and mode.startswith("reuse"):
                 subtitle = replay.TRACE_SUBTITLE_INVALID
             base = replay.TRACE_HEADER_WORDS + slot * record_words
             words[base] = replay.TRACE_RING_SCHEMA
@@ -454,7 +460,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 base + replay.TRACE_RECORD_TRANSACTION_BEGIN:
                 base + replay.TRACE_RECORD_TRANSACTION_BEGIN + replay.TRACE_TRANSACTION_WORDS
             ] = transaction
-            if corrupt_hold and authentic_subtitle == replay.TRACE_SUBTITLE_HELD_WITH_DEPTH:
+            if corrupt_reuse_plane and mode.startswith("reuse"):
                 row_plane[0] += 1
             words[
                 base + replay.TRACE_RECORD_PLANE_BEGIN:
@@ -468,7 +474,6 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             words[base + replay.TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH] = timestamp >> 32
             previous_plane = row_plane
             previous_condition = row_condition
-            row_subtitles.append(authentic_subtitle)
         trace_name = "device_conditional_gpu_trace_ring.u32"
         (treatment / trace_name).write_bytes(struct.pack(f"<{len(words)}I", *words))
         metadata = {
@@ -498,7 +503,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 "field_width": 770,
                 "field_height": 434,
                 "domain_tag": 0x1234,
-                "input_domain_reset": bool(row_subtitles and
+                "input_domain_reset": bool(modes and
                     words[replay.TRACE_HEADER_WORDS +
                           (frame_count - 1) * record_words +
                           replay.TRACE_RECORD_FLAGS] &
@@ -518,7 +523,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
 
         treatment_final = None
         previous_raw = None
-        for frame_id, (mode, row_subtitle) in enumerate(zip(modes, row_subtitles), 1):
+        for frame_id, mode in enumerate(modes, 1):
             raw = np.full(4, frame_id / 100.0, dtype="<f4")
             if mode.startswith("reuse"):
                 raw = previous_raw
@@ -529,7 +534,8 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 parallax_step / 1000.0, -parallax_step / 1200.0,
                 parallax_step / 1400.0, -parallax_step / 1600.0,
             ], dtype="<f4")
-            if row_subtitle != replay.TRACE_SUBTITLE_HELD_WITH_DEPTH:
+            # The scene's final field has no text in it: a reuse keeps it with the depth.
+            if not mode.startswith("reuse"):
                 treatment_final = control_final.copy()
             elif corrupt_target_hold:
                 treatment_final = treatment_final.copy()
@@ -591,10 +597,54 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     checks["transition_metrics"]["treatment"]
                     ["final_step_mae"]["count"], 1)
 
-    def test_rejects_non_bit_exact_ordinary_reuse_plane_hold(self):
+    def test_reuse_observes_its_own_text_against_the_kept_depth(self):
+        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
+        timestamps = [1, 11_112, 22_223]
+        for reuse_mode, disposition, name, executed in (
+                ("reuse", replay.TRACE_SUBTITLE_OPTIONAL_TEXT_MASK, "optional_text_mask", True),
+                ("reuse_no_text_mask", replay.TRACE_SUBTITLE_ABSTENTION, "abstention", False)):
+            with self.subTest(mode=reuse_mode), tempfile.TemporaryDirectory() as directory:
+                control, treatment = self.make_pair(
+                    Path(directory), modes=("force", reuse_mode, reuse_mode),
+                    timestamps=timestamps)
+                metadata, records, checks = self.validate_pair(control, treatment, 3)
+                expected_counts = {"suppressed": 0, "optional_text_mask": 1, "abstention": 0}
+                expected_counts[name] += 2
+                self.assertEqual(
+                    metadata["authenticated_subtitle_dispositions"], expected_counts)
+                for record, timestamp in zip(records[1:], timestamps[1:]):
+                    self.assertEqual(record["depth"], replay.TRACE_DEPTH_REUSE)
+                    self.assertEqual(record["submission"], replay.TRACE_SUBMISSION_GPU_UNDECIDED)
+                    self.assertEqual(record["subtitle"], disposition)
+                    self.assertEqual(record["optional_text_mask_executed"], executed)
+                    plane = record["subtitle_plane"]
+                    # The plane names the reuse's own frame and clock, not the depth owner's.
+                    self.assertEqual(plane[replay.TRACE_PLANE_FRAME_WORD], record["frame_id"])
+                    self.assertEqual(plane[replay.TRACE_PLANE_TIMESTAMP_WORD], timestamp)
+                    self.assertEqual(plane[policy.plane_flags_word],
+                                     policy.plane_current_valid_flag if executed else 0)
+                self.assertNotEqual(records[1]["subtitle_plane"], records[2]["subtitle_plane"])
+                # The depth and the scene's final field are still kept exactly.
+                self.assertEqual(checks["authenticated_reuse_owner_ages"], {"2": 1, "3": 2})
+                self.assertEqual(checks["reuse_previous_raw_bit_exact_frames"], 2)
+                self.assertEqual(checks["held_previous_final_parallax_bit_exact_frames"], 2)
+
+    def test_rejects_the_retired_held_reuse_shape(self):
         with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(Path(directory), corrupt_hold=True)
-            with self.assertRaisesRegex(replay.EvidenceError, "bit-exactly hold"):
+            control, treatment = self.make_pair(Path(directory), retired_held_reuse=True)
+            with self.assertRaisesRegex(replay.EvidenceError, "retired held subtitle disposition"):
+                replay._validate_contract_and_trace(control, treatment, 2)
+            # Renaming the disposition does not rescue a plane that still names the depth
+            # owner's frame: the root carries no marker, so the record claims an abstention.
+            self.mutate_trace_word(
+                treatment, 2, replay.TRACE_RECORD_SUBTITLE, replay.TRACE_SUBTITLE_ABSTENTION)
+            with self.assertRaisesRegex(replay.EvidenceError, "not bound to the current frame"):
+                replay._validate_contract_and_trace(control, treatment, 2)
+
+    def test_rejects_reuse_plane_that_is_not_a_canonical_current_observation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            control, treatment = self.make_pair(Path(directory), corrupt_reuse_plane=True)
+            with self.assertRaisesRegex(replay.EvidenceError, "subtitle plane publication"):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
     def test_rejects_treatment_infer_raw_that_differs_from_force_control(self):
@@ -606,10 +656,10 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             with self.assertRaisesRegex(replay.EvidenceError, "differs from force control"):
                 replay.validate_adaptive_artifacts(control, treatment, records)
 
-    def test_rejects_ordinary_reuse_without_held_with_depth_disposition(self):
+    def test_rejects_reuse_whose_disposition_is_not_its_own_text_observation(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(
-                Path(directory), invalid_hold_disposition=True)
+                Path(directory), invalid_reuse_disposition=True)
             with self.assertRaisesRegex(replay.EvidenceError, "disposition disagrees"):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
@@ -646,7 +696,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             with self.assertRaisesRegex(replay.EvidenceError, "misaligned"):
                 replay.validate_adaptive_artifacts(control, treatment, records)
 
-    def test_real_infer_replaces_the_owner_for_later_joint_reuse(self):
+    def test_real_infer_replaces_the_owner_for_later_reuse(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(
                 Path(directory), modes=("force", "reuse", "reuse", "force", "reuse"),
@@ -660,7 +710,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual([row["expected_work"] for row in records],
                              [replay.WORK_OPTIONAL_TEXT_MASK] * 5)
 
-    def test_joint_reuse_has_no_source_age_or_hold_count_expiration(self):
+    def test_reuse_has_no_source_age_or_hold_count_expiration(self):
         count = 66
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(
@@ -685,7 +735,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual(checks["authenticated_reuse_owner_ages"],
                              {"2": 1, "3": 2, "4": 3})
 
-    def test_long_joint_hold_still_rejects_changed_depth_or_final_field(self):
+    def test_long_reuse_chain_still_rejects_changed_depth_or_final_field(self):
         for prefix, error in (
                 ("raw_", "retain previous raw depth"),
                 ("final_parallax_", "atomic final field")):
@@ -700,14 +750,14 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(replay.EvidenceError, error):
                     self.validate_pair(control, treatment, 9)
 
-    def test_long_joint_hold_still_rejects_changed_subtitle_state(self):
+    def test_long_reuse_chain_still_rejects_condition_that_disagrees_with_its_plane(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(
                 Path(directory), modes=("force",) + ("reuse",) * 8,
                 timestamps=[1 + index * 1_000_000 for index in range(9)])
             self.mutate_trace_word(
                 treatment, 9, replay.TRACE_RECORD_CONDITION_BEGIN, 999)
-            with self.assertRaisesRegex(replay.EvidenceError, "bit-exactly hold"):
+            with self.assertRaisesRegex(replay.EvidenceError, "subtitle plane publication"):
                 self.validate_pair(control, treatment, 9)
 
     def test_offline_joint_replay_still_rejects_subtitle_suppression(self):
@@ -827,7 +877,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
         ), (5, 136, 40, 88, 128, 134, 135, 136))
         self.assertEqual((replay.CONTROL_HARNESS_SCHEMA, replay.CONDITIONAL_HARNESS_SCHEMA), (31, 30))
         self.assertEqual((replay.depth_coordinate_v2_dump_contract.GPU_TRACE_CONTRACT_SCHEMA,
-                          replay.depth_coordinate_v2_dump_contract.GPU_TRACE_DECODED_SCHEMA), (6, 8))
+                          replay.depth_coordinate_v2_dump_contract.GPU_TRACE_DECODED_SCHEMA), (7, 9))
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(Path(directory))
             trace = treatment / replay.TRACE_FILENAME
@@ -835,7 +885,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             applied = struct.unpack('<I', struct.pack('<f', .01))[0]
             limit = struct.unpack('<I', struct.pack('<f', .04))[0]
             # Current entry requirement2 and a filtered plane above it. The accepted
-            # controller clock remains1 while the held publication's root clock advances.
+            # controller clock remains1 while the reuse's own source clock advances.
             tail = [1, 8, 2, applied, 1, 0, 0, 0, 0, 0, 0, 0, limit, 1000, 1, 0]
             for slot in (0, 1):
                 base = replay.TRACE_HEADER_WORDS + slot * replay.TRACE_RECORD_WORDS
@@ -852,25 +902,25 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual([row["observation_timestamp_us"] for row in records], [1, 16668])
             self.assertEqual([row["subtitle_plane"][28:30] for row in records], [(1, 0), (1, 0)])
 
-    def test_rejects_retired_ui_dwell_fields_even_when_reuse_holds_them_exactly(self):
+    def test_rejects_retired_ui_dwell_fields_even_when_infer_and_reuse_carry_them_alike(self):
         adaptive = replay.TRACE_RECORD_PLANE_BEGIN + 24
         for word, value in ((1, 9), (1, 10), (6, 1), (7, 1), (8, 1),
                             (9, 1), (10, 1), (11, 1)):
             with self.subTest(word=word, value=value), tempfile.TemporaryDirectory() as directory:
                 control, treatment = self.make_pair(Path(directory))
-                # Forge both publications identically: this must fail current UI semantics,
-                # rather than merely failing the complete-tuple reuse equality check.
+                # Forge both publications identically: each row must fail current UI
+                # semantics on its own, whether its depth was inferred or kept.
                 for frame in (1, 2):
                     self.mutate_trace_word(treatment, frame, adaptive + word, value)
                 with self.assertRaisesRegex(replay.EvidenceError, "adaptive UI"):
                     replay._validate_contract_and_trace(control, treatment, 2)
 
-    def test_rejects_changed_first_or_last_adaptive_tail_word_on_reuse(self):
+    def test_rejects_noncanonical_first_or_last_adaptive_tail_word_on_reuse(self):
         for tail_word in (24, 39):
             with self.subTest(word=tail_word), tempfile.TemporaryDirectory() as directory:
                 control, treatment = self.make_pair(Path(directory))
                 self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_PLANE_BEGIN + tail_word, 0x40000000)
-                with self.assertRaisesRegex(replay.EvidenceError, "bit-exactly hold UIP2/40"):
+                with self.assertRaisesRegex(replay.EvidenceError, "adaptive UI"):
                     replay._validate_contract_and_trace(control, treatment, 2)
 
     def test_rejects_current_plane_mixed_source_domain_and_controller_payloads(self):
@@ -935,29 +985,30 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual(records[1]['subtitle_plane'][policy.plane_observation_timestamp_offset], 16668)
             self.assertEqual(records[1]['subtitle_plane'][policy.plane_adaptive_offset + 4], 1)
 
-    def test_reuse_source_clock_must_match_authenticated_depth_owner(self):
-        plane = [0] * replay.TRACE_PLANE_WORDS
-        plane[replay.TRACE_PLANE_FRAME_WORD] = 1
-        plane[replay.TRACE_PLANE_TIMESTAMP_WORD] = 11
-        records = [
-            {'frame_id': 1, 'depth': replay.TRACE_DEPTH_INFER,
-             'observation_timestamp_us': 10, 'flags': 0},
-            {'frame_id': 2, 'depth': replay.TRACE_DEPTH_REUSE,
-             'observation_timestamp_us': 20, 'flags': 0, 'subtitle_plane': tuple(plane)},
-        ]
-        with self.assertRaisesRegex(replay.EvidenceError, 'source clock.*depth owner'):
-            replay._authenticated_reuse_owner_ages(records)
+    def test_reuse_source_clock_must_be_its_own_observation_not_the_depth_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            control, treatment = self.make_pair(Path(directory), timestamps=(10, 20))
+            # The depth owner's clock (10) in the reuse's plane is the retired relation.
+            self.mutate_trace_word(
+                treatment, 2,
+                replay.TRACE_RECORD_PLANE_BEGIN + replay.TRACE_PLANE_TIMESTAMP_WORD, 10)
+            with self.assertRaisesRegex(replay.EvidenceError, 'observation timestamp differs'):
+                replay._validate_contract_and_trace(control, treatment, 2)
 
-    def test_equal_source_clock_holds_tuple_without_a_new_time_observation(self):
+    def test_equal_source_clock_reuse_is_still_its_own_frames_observation(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(Path(directory), timestamps=(10, 10))
             _, records, checks = self.validate_pair(control, treatment, 2)
-            self.assertEqual(records[0]['subtitle_plane'], records[1]['subtitle_plane'])
+            self.assertEqual(
+                [row['subtitle_plane'][replay.TRACE_PLANE_FRAME_WORD] for row in records], [1, 2])
+            self.assertEqual(
+                [row['subtitle_plane'][replay.TRACE_PLANE_TIMESTAMP_WORD] for row in records],
+                [10, 10])
             self.assertEqual(records[0]['condition'], records[1]['condition'])
             self.assertEqual(checks['authenticated_reuse_owner_ages'], {'2': 1})
             records[1]['observation_timestamp_us'] = 9
-            with self.assertRaisesRegex(replay.EvidenceError, 'source clock is newer'):
-                replay._validate_subtitle_record(records[1], records[0])
+            with self.assertRaisesRegex(replay.EvidenceError, 'observation timestamp differs'):
+                replay._validate_subtitle_record(records[1])
 
     def test_decodes_shifted_timestamp_low_and_high_words_and_rejects_mutations(self):
         timestamps = [(1 << 32) + 1, (1 << 32) + 33334]

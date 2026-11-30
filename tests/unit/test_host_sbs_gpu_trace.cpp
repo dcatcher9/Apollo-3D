@@ -86,7 +86,6 @@ namespace {
       "#define GPU_TRACE_SUBTITLE_SUPPRESSED 0u",
       "#define GPU_TRACE_SUBTITLE_OPTIONAL_TEXT_MASK 1u",
       "#define GPU_TRACE_SUBTITLE_ABSTENTION 2u",
-      "#define GPU_TRACE_SUBTITLE_HELD_WITH_DEPTH 5u",
       "#define GPU_TRACE_SUBTITLE_INVALID 6u",
       "#define GPU_TRACE_HOST_SUPPRESSED 0u",
       "#define GPU_TRACE_HOST_ORDINARY_RECORD 1u",
@@ -156,10 +155,12 @@ namespace {
     return words;
   }
 
-  TEST(HostSbsGpuTraceContractTest, AuthenticatedReuseHoldsTheJointSubtitleTuple) {
-    static_assert(static_cast<std::uint32_t>(
-                    trace::subtitle_disposition_e::held_with_depth) == 5u);
+  TEST(HostSbsGpuTraceContractTest, AuthenticatedReuseObservesItsOwnSubtitle) {
+    // The text of a frame is observed whether its depth was inferred or kept. The value 5 of the
+    // retired held disposition has no enumerator and the values around it keep their numbers.
+    static_assert(static_cast<std::uint32_t>(trace::subtitle_disposition_e::abstention) == 2u);
     static_assert(static_cast<std::uint32_t>(trace::subtitle_disposition_e::invalid) == 6u);
+    static_assert(trace::dump_contract_schema == 7u && trace::decoded_trace_schema == 9u);
     constexpr std::uint64_t token = 0x1020304050607080ull;
     struct case_t {
       cuda_conditional_graph::work_flag_e work;
@@ -172,19 +173,19 @@ namespace {
         cuda_conditional_graph::work_flag_e::optional_text_mask,
         trace::host_subtitle_outcome_e::ordinary_record,
         true,
-        trace::subtitle_disposition_e::held_with_depth,
+        trace::subtitle_disposition_e::optional_text_mask,
       },
       case_t {
         cuda_conditional_graph::work_flag_e::optional_text_mask,
         trace::host_subtitle_outcome_e::ordinary_record,
         false,
-        trace::subtitle_disposition_e::held_with_depth,
+        trace::subtitle_disposition_e::abstention,
       },
       case_t {
         cuda_conditional_graph::work_flag_e::subtitle_observation,
         trace::host_subtitle_outcome_e::ordinary_record,
         false,
-        trace::subtitle_disposition_e::held_with_depth,
+        trace::subtitle_disposition_e::abstention,
       },
     };
     constexpr auto flags = trace::subtitle_branch_gated;
@@ -202,13 +203,40 @@ namespace {
       );
       ASSERT_TRUE(receipt.receipt_valid);
       ASSERT_EQ(receipt.depth, trace::depth_disposition_e::reuse);
-      EXPECT_FALSE(receipt.optional_text_mask_executed);
+      EXPECT_EQ(
+        receipt.optional_text_mask_executed,
+        test.optional_child &&
+          test.work == cuda_conditional_graph::work_flag_e::optional_text_mask
+      );
       EXPECT_EQ(
         trace::classify_subtitle_disposition(
           cuda_conditional_graph::work_flags_value(test.work),
           test.host_outcome,
           receipt,
           flags
+        ),
+        test.expected
+      );
+      EXPECT_EQ(
+        trace::classify_subtitle_disposition(
+          cuda_conditional_graph::work_flags_value(test.work),
+          test.host_outcome,
+          receipt,
+          flags | trace::condition_executed
+        ),
+        trace::subtitle_disposition_e::invalid
+      ) << "opaque execution proof must come from the authenticated receipt";
+      // A reuse and an infer of the same request are classified alike.
+      const auto infer_receipt = trace::authenticate_receipt(
+        transaction(token, cuda_conditional_graph::branch_e::infer, test.work, test.optional_child),
+        token,
+        cuda_conditional_graph::work_flags_value(test.work),
+        trace::submission_class_e::gpu_undecided
+      );
+      ASSERT_TRUE(infer_receipt.receipt_valid);
+      EXPECT_EQ(
+        trace::classify_subtitle_disposition(
+          cuda_conditional_graph::work_flags_value(test.work), test.host_outcome, infer_receipt, flags
         ),
         test.expected
       );
@@ -278,7 +306,9 @@ namespace {
     }
   }
 
-  TEST(HostSbsGpuTraceContractTest, ReuseCannotClaimASeparateCurrentSubtitlePublication) {
+  TEST(HostSbsGpuTraceContractTest, ReuseCannotClaimAHostProvedSubtitlePublication) {
+    // A reuse observes its text only through the receipt-gated path. The flags of a
+    // host-authored record belong to a forced root, which never reuses.
     constexpr std::uint64_t token = 0x1020304050607080ull;
     for (const auto work : {cuda_conditional_graph::work_flag_e::optional_text_mask,
                            cuda_conditional_graph::work_flag_e::subtitle_observation}) {
@@ -412,26 +442,62 @@ namespace {
     );
   }
 
-  TEST(HostSbsGpuTraceContractTest, ForgedOrdinaryReuseOptionalReceiptIsRejected) {
+  TEST(HostSbsGpuTraceContractTest, ReuseOptionalReceiptNeedsItsBoundCookieAndRequestedWork) {
     constexpr std::uint64_t token = 0x8877665544332211ull;
-    auto words = transaction(
+    constexpr auto optional_work = cuda_conditional_graph::work_flags_value(
+      cuda_conditional_graph::work_flag_e::optional_text_mask
+    );
+    constexpr auto observation_work = cuda_conditional_graph::work_flags_value(
+      cuda_conditional_graph::work_flag_e::subtitle_observation
+    );
+    const auto genuine = transaction(
+      token,
+      cuda_conditional_graph::branch_e::reuse,
+      cuda_conditional_graph::work_flag_e::optional_text_mask,
+      true
+    );
+    const auto reuse_with_text_mask = trace::authenticate_receipt(
+      genuine, token, optional_work, trace::submission_class_e::gpu_undecided
+    );
+    EXPECT_TRUE(reuse_with_text_mask.receipt_valid);
+    EXPECT_EQ(reuse_with_text_mask.depth, trace::depth_disposition_e::reuse);
+    EXPECT_TRUE(reuse_with_text_mask.optional_text_mask_executed);
+
+    // The marker without its cookie binding is a torn or forged record.
+    auto unbound = transaction(
       token,
       cuda_conditional_graph::branch_e::reuse,
       cuda_conditional_graph::work_flag_e::optional_text_mask,
       false
     );
-    words[7u] = cuda_conditional_graph::optional_text_mask_receipt_magic;
-    words[1u] = words[0u] ^ cuda_conditional_graph::decision_cookie ^ words[7u];
-    const auto receipt = trace::authenticate_receipt(
-      words,
-      token,
-      cuda_conditional_graph::work_flags_value(
-        cuda_conditional_graph::work_flag_e::optional_text_mask
-      ),
-      trace::submission_class_e::gpu_undecided
+    unbound[7u] = cuda_conditional_graph::optional_text_mask_receipt_magic;
+    const auto unbound_receipt = trace::authenticate_receipt(
+      unbound, token, optional_work, trace::submission_class_e::gpu_undecided
     );
-    EXPECT_FALSE(receipt.receipt_valid);
-    EXPECT_FALSE(receipt.optional_text_mask_executed);
+    EXPECT_FALSE(unbound_receipt.receipt_valid);
+    EXPECT_FALSE(unbound_receipt.optional_text_mask_executed);
+
+    // A correctly cookied marker on a request that did not ask for the mask network is forged.
+    auto unrequested = transaction(
+      token,
+      cuda_conditional_graph::branch_e::reuse,
+      cuda_conditional_graph::work_flag_e::subtitle_observation,
+      false
+    );
+    unrequested[7u] = cuda_conditional_graph::optional_text_mask_receipt_magic;
+    unrequested[1u] = unrequested[0u] ^ cuda_conditional_graph::decision_cookie ^ unrequested[7u];
+    const auto unrequested_receipt = trace::authenticate_receipt(
+      unrequested, token, observation_work, trace::submission_class_e::gpu_undecided
+    );
+    EXPECT_FALSE(unrequested_receipt.receipt_valid);
+    EXPECT_FALSE(unrequested_receipt.optional_text_mask_executed);
+
+    // A forced submission cannot reuse, with or without the marker.
+    const auto forced = trace::authenticate_receipt(
+      genuine, token, optional_work, trace::submission_class_e::force_infer
+    );
+    EXPECT_FALSE(forced.receipt_valid);
+    EXPECT_FALSE(forced.optional_text_mask_executed);
   }
 
   TEST(HostSbsGpuTraceWarpTest, AppendsAuthenticatesWrapsAndRepairsCommittedRing) {
@@ -678,9 +744,10 @@ namespace {
               trace::record_tag);
     EXPECT_EQ(ring[first + trace::word_index(trace::record_word_e::depth_disposition)],
               static_cast<std::uint32_t>(trace::depth_disposition_e::reuse));
+    // The reuse's mask network child ran: its text is this frame's own observation.
     EXPECT_EQ(ring[first + trace::word_index(trace::record_word_e::subtitle_disposition)],
               static_cast<std::uint32_t>(
-                trace::subtitle_disposition_e::held_with_depth));
+                trace::subtitle_disposition_e::optional_text_mask));
     EXPECT_EQ(ring[first + trace::word_index(
                           trace::record_word_e::observation_timestamp_low)],
               0x89abcdefu);

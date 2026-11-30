@@ -239,33 +239,21 @@
       "source_target": "ps_5_0"
     },
     {
-      "name": "host_sbs_text_game_ui_warp_initialize",
-      "source_file": "host_sbs_text_game_ui_warp.hlsl",
-      "source_entrypoint": "initialize_main",
+      "name": "host_sbs_text_given_mask_observe",
+      "source_file": "host_sbs_text_given_mask_cs.hlsl",
+      "source_entrypoint": "given_observe_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_text_game_ui_warp_apply",
-      "source_file": "host_sbs_text_game_ui_warp.hlsl",
-      "source_entrypoint": "SunshineApplyUICS",
+      "name": "host_sbs_text_given_mask_judge",
+      "source_file": "host_sbs_text_given_mask_cs.hlsl",
+      "source_entrypoint": "given_judge_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_text_game_ui_warp_draw",
-      "source_file": "host_sbs_text_game_ui_warp.hlsl",
-      "source_entrypoint": "shared_pin_main_ps",
-      "source_target": "ps_5_0"
-    },
-    {
-      "name": "host_sbs_text_game_ui_warp_verify",
-      "source_file": "host_sbs_text_game_ui_warp.hlsl",
-      "source_entrypoint": "text_game_verify_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_text_game_ui_warp_columns",
-      "source_file": "host_sbs_text_game_ui_warp.hlsl",
-      "source_entrypoint": "text_game_columns_main",
+      "name": "host_sbs_text_given_mask_matte",
+      "source_file": "host_sbs_text_given_mask_cs.hlsl",
+      "source_entrypoint": "given_matte_main",
       "source_target": "cs_5_0"
     }
   ],
@@ -303,7 +291,7 @@
         "host_sbs_text_plane_count",
         "host_sbs_text_plane_resolve"
       ],
-      "source_closure_sha256": "aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9"
+      "source_closure_sha256": "8c27bb14c856e4c80eb9990149e3726375626474d61162b55b18893cdbe51430"
     },
     {
       "name": "parallax_v2_replay_resolve",
@@ -343,7 +331,7 @@
         "parallax_v2_live_renderer",
         "sbs_reprojection_vertex"
       ],
-      "source_closure_sha256": "0d7e84371f005a610222f353250a4355ebdb72541d8eb3d300e3cccaa07e5656"
+      "source_closure_sha256": "87213e301060f2d7d368cc49161a65b605abb9a4ac727d976d5adc800dd9477a"
     },
     {
       "name": "parallax_v2_p010_y",
@@ -388,14 +376,12 @@
       ]
     },
     {
-      "name": "text_game_ui_warp",
-      "description": "Game 3D text-game route: pins the coverage a game's text helper reports through the shared warp.",
+      "name": "text_given_mask",
+      "description": "A mask the host is given (a Game 3D text game's helper): its matte for the shared text chain.",
       "specs": [
-        "host_sbs_text_game_ui_warp_initialize",
-        "host_sbs_text_game_ui_warp_apply",
-        "host_sbs_text_game_ui_warp_draw",
-        "host_sbs_text_game_ui_warp_verify",
-        "host_sbs_text_game_ui_warp_columns"
+        "host_sbs_text_given_mask_observe",
+        "host_sbs_text_given_mask_judge",
+        "host_sbs_text_given_mask_matte"
       ]
     }
   ]

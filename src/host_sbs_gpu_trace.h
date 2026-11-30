@@ -13,8 +13,8 @@
 
 namespace models::host_sbs_gpu_trace {
   inline constexpr std::uint32_t ring_schema = 5u;
-  inline constexpr std::uint32_t dump_contract_schema = 6u;
-  inline constexpr std::uint32_t decoded_trace_schema = 8u;
+  inline constexpr std::uint32_t dump_contract_schema = 7u;
+  inline constexpr std::uint32_t decoded_trace_schema = 9u;
   inline constexpr std::uint32_t ring_tag = 0x48525447u;  // GTRH in little-endian memory.
   inline constexpr std::uint32_t record_tag = 0x31525447u;  // GTR1.
   inline constexpr std::uint32_t capacity = 300u;
@@ -90,7 +90,8 @@ namespace models::host_sbs_gpu_trace {
     suppressed = 0u,
     optional_text_mask = 1u,
     abstention = 2u,
-    held_with_depth = 5u,
+    // 5 was a reuse that held the earlier frame's text. It is retired: nothing writes it and a
+    // reader rejects a record that carries it. The values around it keep their numbers.
     invalid = 6u,
   };
 
@@ -220,18 +221,15 @@ namespace models::host_sbs_gpu_trace {
           suppressed || record_published || conditioned) {
         return subtitle_disposition_e::invalid;
       }
-      const bool infer_coupled =
+      const bool observation_asked =
         (expected_work == work_flags_value(work_flag_e::optional_text_mask) ||
          expected_work == work_flags_value(work_flag_e::subtitle_observation)) &&
         host_outcome == host_subtitle_outcome_e::ordinary_record;
-      if (!infer_coupled) {
+      if (!observation_asked) {
         return subtitle_disposition_e::invalid;
       }
-      if (receipt.depth == depth_disposition_e::reuse) {
-        return !receipt.optional_text_mask_executed ?
-          subtitle_disposition_e::held_with_depth : subtitle_disposition_e::invalid;
-      }
-      if (receipt.depth != depth_disposition_e::infer) {
+      // The text of a frame is observed whether its depth was inferred or kept.
+      if (receipt.depth != depth_disposition_e::infer && receipt.depth != depth_disposition_e::reuse) {
         return subtitle_disposition_e::invalid;
       }
       if (expected_work == work_flags_value(work_flag_e::optional_text_mask)) {

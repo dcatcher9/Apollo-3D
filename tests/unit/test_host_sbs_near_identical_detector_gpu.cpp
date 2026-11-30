@@ -646,6 +646,45 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     estimator.find("!detail::cuda_graph_signature_matches("),
     std::string::npos
   );
+  // Text does not decide about depth. The candidate route does not read the mask network's
+  // eligibility, and a candidate whose mask graph would need a capture is dropped like one whose
+  // depth graph signature changed: only a forced root captures either graph.
+  const auto candidate_begin = estimator.find("const bool gpu_undecided_host_candidate =");
+  const auto candidate_end = estimator.find("auto accepted_submission_class =", candidate_begin);
+  ASSERT_NE(candidate_begin, std::string::npos);
+  ASSERT_NE(candidate_end, std::string::npos);
+  EXPECT_EQ(
+    estimator.substr(candidate_begin, candidate_end - candidate_begin).find("text_mask_frame_eligible"),
+    std::string::npos
+  ) << "A frame the mask network runs on may keep its depth like any other";
+  EXPECT_NE(
+    estimator.find(
+      "const bool text_mask_needs_capture =\n"
+      "          text_mask_mapped && text_mask_pointer_contract_valid && text_mask_available &&\n"
+      "          (!text_mask_inference_graph.graph ||\n"
+      "           !detail::cuda_graph_signature_matches(text_mask_inference_graph.policy, text_mask_signature));"
+    ),
+    std::string::npos
+  );
+  EXPECT_NE(
+    estimator.find(
+      "accepted_submission_class == submission_class_e::gpu_undecided &&\n"
+      "          (!detail::cuda_graph_signature_matches(\n"
+      "             depth_inference_graph.policy, depth_signature\n"
+      "           ) ||\n"
+      "           text_mask_needs_capture);"
+    ),
+    std::string::npos
+  );
+  EXPECT_NE(
+    estimator.find(
+      "<< (text_mask_needs_capture ? \"The text mask graph is not captured for\"sv :\n"
+      "                                          \"The DAV2 interop address changed during\"sv)\n"
+      "            << \" a GPU-undecided candidate; dropping it and rebuilding on the next force-infer transaction.\"sv;"
+    ),
+    std::string::npos
+  );
+  EXPECT_NE(estimator.find("it now runs only as the authenticated optional child."), std::string::npos);
   EXPECT_NE(estimator.find("gpu_undecided_baseline_authorized("), std::string::npos);
   EXPECT_NE(
     estimator.find("request.baseline_frame_id == cached_current_publication->depth_owner_frame_id"),
@@ -2660,8 +2699,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ProposalWritesNoArgumentRecordAndNeeds
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)
   );
-  // An inferring proposal prepares no band cut. The host dispatches that itself, and only for a
-  // forced root.
+  // A proposal prepares no band cut, whichever branch it names. The host dispatches that itself,
+  // for a forced root and for one the GPU decides alike.
   EXPECT_EQ(
     decision[word(models::near_identical_gpu_decision_word_e::decision_magic)],
     models::near_identical_proposal_magic
@@ -3187,7 +3226,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InvalidSuccessorClearsPreviouslyValidO
   );
 }
 
-TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInferBranch) {
+TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitleObservationRunsOnEveryAuthenticatedBranch) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
   const auto initialized = initialize_fixture(fixture, error);
@@ -3235,7 +3274,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
   )) << error;
   expect_gates(1u, 0u, 1u);
 
-  // This is a correctly cookied forged OOCR marker, not merely a missing optional receipt.
+  // A reused root whose mask network child ran: the text of the frame is observed against the
+  // depth that is kept.
   ASSERT_TRUE(fixture.poison_reserved_words(error)) << error;
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
@@ -3245,8 +3285,9 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     decision,
     error
   )) << error;
-  expect_gates(0u, 0u, 0u);
+  expect_gates(1u, 0u, 1u);
 
+  // A reused root whose mask network child did not run still records its observation.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
     true,
@@ -3255,7 +3296,36 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     decision,
     error
   )) << error;
+  expect_gates(0u, 1u, 1u);
+  const auto valid_reuse = decision;
+
+  // A malformed reuse receipt of the same request observes nothing. It holds the previous depth
+  // through the same depth records as the valid reuse: the two differ in the proof records only.
+  ASSERT_TRUE(fixture.finalize_subtitle_receipt(
+    models::near_identical_gpu_branch_e::reuse,
+    false,
+    true,
+    false,
+    decision,
+    error
+  )) << error;
   expect_gates(0u, 0u, 0u);
+  for (std::size_t index =
+         word(models::near_identical_gpu_decision_word_e::infer_reduce_x);
+       index <= word(models::near_identical_gpu_decision_word_e::reuse_grid16_padding);
+       ++index) {
+    EXPECT_EQ(decision[index], valid_reuse[index]) << "depth arg word " << index;
+  }
+
+  // This is a correctly cookied forged OOCR marker on a request that did not ask for the mask
+  // network, not merely a missing optional receipt.
+  for (const auto branch : {models::near_identical_gpu_branch_e::reuse, models::near_identical_gpu_branch_e::infer}) {
+    ASSERT_TRUE(fixture.finalize_subtitle_receipt(
+      branch, true, true, false, decision, error,
+      request_token, request_token, models::near_identical_work_subtitle_observation
+    )) << error;
+    expect_gates(0u, 0u, 0u);
+  }
 
   for (const auto retired_work : {8u, 16u}) {
     for (const auto branch : {models::near_identical_gpu_branch_e::reuse, models::near_identical_gpu_branch_e::infer}) {
@@ -3355,6 +3425,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
   )) << error;
   expect_gates(0u, 0u, 0u);
 
+  // A reused root that asked for an observation without the mask network records one.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
     true,
@@ -3365,6 +3436,20 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitlePublicationRequiresTheJointInf
     request_token,
     request_token,
     models::near_identical_work_subtitle_observation
+  )) << error;
+  expect_gates(0u, 1u, 1u);
+
+  // A reused root that asked for no text work observes nothing.
+  ASSERT_TRUE(fixture.finalize_subtitle_receipt(
+    models::near_identical_gpu_branch_e::reuse,
+    true,
+    false,
+    false,
+    decision,
+    error,
+    request_token,
+    request_token,
+    0u
   )) << error;
   expect_gates(0u, 0u, 0u);
 }
@@ -3445,6 +3530,41 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
     error
   )) << error;
   expect_observation(1u, 1u, 0u);
+
+  // A kept depth does not hold back the text. An authenticated reuse copies the previous depth
+  // and still runs the observation: with the mask network's steps when its child ran, as an
+  // abstention when the request asked for none.
+  ASSERT_TRUE(fixture.finalize_subtitle_receipt(
+    models::near_identical_gpu_branch_e::reuse,
+    true,
+    true,
+    false,
+    decision,
+    error
+  )) << error;
+  expect_observation(1u, 1u, 0u);
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
+  EXPECT_EQ(
+    decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)],
+    subtitle_tile_group_width
+  );
+  ASSERT_TRUE(fixture.finalize_subtitle_receipt(
+    models::near_identical_gpu_branch_e::reuse,
+    true,
+    false,
+    false,
+    decision,
+    error,
+    request_token,
+    request_token,
+    models::near_identical_work_subtitle_observation
+  )) << error;
+  expect_observation(1u, 0u, 1u);
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
+  EXPECT_EQ(
+    decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)],
+    subtitle_tile_group_width
+  );
 
   // A stale token rejects both domains: no observation, no abstention, and the depth is held.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
@@ -3802,6 +3922,15 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 7u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);
+  // This request asked for no text work, so a valid reuse and a malformed root agree in every
+  // record: the observation records of a reuse are written only for a request that asks.
+  const auto expect_no_observation = [&decision]() {
+    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::optional_one_x)], 0u);
+    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_without_optional_one_x)], 0u);
+    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::observation_one_x)], 0u);
+  };
+  expect_no_observation();
+  const auto valid_reuse = decision;
 
   ASSERT_TRUE(fixture.run_detector(input, input, health_state(), decision, error)) << error;
   ASSERT_TRUE(fixture.finalize_depth_receipt(
@@ -3810,6 +3939,13 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 7u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);
+  expect_no_observation();
+  for (std::size_t index =
+         word(models::near_identical_gpu_decision_word_e::infer_reduce_x);
+       index <= word(models::near_identical_gpu_decision_word_e::reuse_grid16_padding);
+       ++index) {
+    EXPECT_EQ(decision[index], valid_reuse[index]) << "depth arg word " << index;
+  }
 
   ASSERT_TRUE(fixture.run_detector(input, input, health_state(), decision, error)) << error;
   ASSERT_TRUE(fixture.finalize_depth_receipt(

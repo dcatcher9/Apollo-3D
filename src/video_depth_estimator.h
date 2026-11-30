@@ -875,6 +875,19 @@ namespace models {
    * raw_model_depth can change during subsequent inference and gpu_trace_ring is rolling
    * storage. Consumers must still validate the exact current publication before rendering.
    */
+  /**
+   * The text of one frame as the host is given it: the coverage of the text a Game 3D text
+   * game's helper reports, placed on the captured texture. With ordinary optional work it is
+   * this frame's text mask in place of the mask network's.
+   */
+  struct given_text_mask_t {
+    ID3D11ShaderResourceView *coverage = nullptr;  ///< Premultiplied; alpha is coverage.
+    std::array<float, 4u> rect {};  ///< The game's picture in captured pixels: left, top, 1/width, 1/height.
+    std::uint32_t top = 0u, rows = 0u;  ///< The captured rows the mask is to cover.
+    std::uint32_t text_first = 0u, text_end = 0u;  ///< The captured rows the coverage is current in.
+    float sdr_white = 0.0f;  ///< Of an HDR capture, in scRGB units.
+  };
+
   struct depth_observation_views_t {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth;  ///< Normalized-depth diagnostics.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_health_state;  ///< Tagged depth-health state shared with telemetry and coordinate production.
@@ -897,8 +910,8 @@ namespace models {
     // diagnostics. base_final_parallax is the independently observable post-limiter field for
     // explicit diagnostics and padded ROI. No pass writes text into a scene field, so Base is
     // immutable. The renderer uses Base plus the text mask's matte and one plane for the
-    // protected pixels. Adaptive reuse holds the complete depth, mask and plane tuple; a shared
-    // refresh updates the analysis bundle together. In ROI mode
+    // protected pixels. Adaptive reuse keeps the depth and its fields; the mask and the plane
+    // are observed for every submitted frame, against the depth that is kept. In ROI mode
     // both are crop-local producer q; Base and the mask tuple become renderer authority through
     // input_region's authenticated scale/collar embedding. coordinate is an optional
     // Dump-3D-only snapshot, never a live resource or authentication prerequisite. The legacy
@@ -921,8 +934,13 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_plane_state;  ///< The text plane's state of this observation.
     // The text protection of the same observation: the matte of the band (1 where a pixel is
     // text), the band it was made from, the plane the draw holds the text at, and the
-    // observation's identity. Reuse holds all of them.
+    // observation's identity. They are this frame's also when its depth is a kept one.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte;
+    // The first row of the analysed picture the matte covers: the bottom band's for the mask
+    // network, the text's own rows for a mask the host was given.
+    std::uint32_t text_rows_top = 0u;
+    // How many rows a given mask covers; zero when the matte is the mask network's band.
+    std::uint32_t text_rows_given = 0u;
     // Retained draws hold this lease while sampling a completed publication.
     std::shared_ptr<const subtitle_publication::views_t> subtitle_draw_publication;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_condition_params;
@@ -967,6 +985,7 @@ namespace models {
     bool inference_enqueued = false;  ///< This call submitted a force-infer wrapper transaction.
     bool gpu_undecided_transaction_enqueued = false;  ///< This call submitted a GPU-conditional transaction; its branch remains device-owned.
     bool text_mask_inference_enqueued = false;  ///< This call requested text mask participation in the shared inference decision.
+    bool given_text_mask_taken = false;  ///< This call's frame takes the text mask it was given, also an empty one.
   };
 
   struct depth_completion_events_t {
@@ -1066,7 +1085,7 @@ namespace models {
    * sampling geometry. Subtitle-suppressed completions still authenticate their live geometry,
    * but their text mask and plane views are not exact-frame evidence. A device-conditional completion also
    * cannot expose exact-current CPU text mask lineage before its shared infer/reuse outcome is known.
-   * Reuse holds the complete prior analysis bundle; the completed receipt and GPU trace identify
+   * Reuse keeps the prior depth bundle and observes this frame's text; the completed receipt and GPU trace identify
    * the outcome, and subtitle_evidence_is_exact_frame() tells exact-frame text mask and plane evidence apart.
    */
   bool parallax_v2_result_is_authenticated(const depth_observation_views_t &result);
@@ -1295,7 +1314,8 @@ namespace models {
       depth_input_region_t input_region = {},
       depth_optional_work_mode_e optional_work = depth_optional_work_mode_e::ordinary,
       gpu_adaptive_reuse_request adaptive_reuse = {},
-      std::uint64_t subtitle_context_generation = 0u
+      std::uint64_t subtitle_context_generation = 0u,
+      const given_text_mask_t *given_text = nullptr
     );
 
     /**

@@ -244,29 +244,19 @@ HOST_SBS_SHARED_UI_WARP_BOUNDARY = ShaderSpec(
     source_entrypoint="shared_pin_boundary_ps",
     source_target="ps_5_0",
 )
-HOST_SBS_TEXT_GAME_UI_WARP_INITIALIZE = ShaderSpec(
-    source_file="host_sbs_text_game_ui_warp.hlsl",
-    source_entrypoint="initialize_main",
+HOST_SBS_TEXT_GIVEN_MASK_OBSERVE = ShaderSpec(
+    source_file="host_sbs_text_given_mask_cs.hlsl",
+    source_entrypoint="given_observe_main",
     source_target="cs_5_0",
 )
-HOST_SBS_TEXT_GAME_UI_WARP_APPLY = ShaderSpec(
-    source_file="host_sbs_text_game_ui_warp.hlsl",
-    source_entrypoint="SunshineApplyUICS",
+HOST_SBS_TEXT_GIVEN_MASK_JUDGE = ShaderSpec(
+    source_file="host_sbs_text_given_mask_cs.hlsl",
+    source_entrypoint="given_judge_main",
     source_target="cs_5_0",
 )
-HOST_SBS_TEXT_GAME_UI_WARP_DRAW = ShaderSpec(
-    source_file="host_sbs_text_game_ui_warp.hlsl",
-    source_entrypoint="shared_pin_main_ps",
-    source_target="ps_5_0",
-)
-HOST_SBS_TEXT_GAME_UI_WARP_VERIFY = ShaderSpec(
-    source_file="host_sbs_text_game_ui_warp.hlsl",
-    source_entrypoint="text_game_verify_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_TEXT_GAME_UI_WARP_COLUMNS = ShaderSpec(
-    source_file="host_sbs_text_game_ui_warp.hlsl",
-    source_entrypoint="text_game_columns_main",
+HOST_SBS_TEXT_GIVEN_MASK_MATTE = ShaderSpec(
+    source_file="host_sbs_text_given_mask_cs.hlsl",
+    source_entrypoint="given_matte_main",
     source_target="cs_5_0",
 )
 
@@ -310,11 +300,9 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "host_sbs_shared_ui_warp_mapping": HOST_SBS_SHARED_UI_WARP_MAPPING,
     "host_sbs_shared_ui_warp_coverage": HOST_SBS_SHARED_UI_WARP_COVERAGE,
     "host_sbs_shared_ui_warp_boundary": HOST_SBS_SHARED_UI_WARP_BOUNDARY,
-    "host_sbs_text_game_ui_warp_initialize": HOST_SBS_TEXT_GAME_UI_WARP_INITIALIZE,
-    "host_sbs_text_game_ui_warp_apply": HOST_SBS_TEXT_GAME_UI_WARP_APPLY,
-    "host_sbs_text_game_ui_warp_draw": HOST_SBS_TEXT_GAME_UI_WARP_DRAW,
-    "host_sbs_text_game_ui_warp_verify": HOST_SBS_TEXT_GAME_UI_WARP_VERIFY,
-    "host_sbs_text_game_ui_warp_columns": HOST_SBS_TEXT_GAME_UI_WARP_COLUMNS,
+    "host_sbs_text_given_mask_observe": HOST_SBS_TEXT_GIVEN_MASK_OBSERVE,
+    "host_sbs_text_given_mask_judge": HOST_SBS_TEXT_GIVEN_MASK_JUDGE,
+    "host_sbs_text_given_mask_matte": HOST_SBS_TEXT_GIVEN_MASK_MATTE,
 }
 
 PREPROCESS_GROUP = ClosureGroup(
@@ -357,7 +345,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_TEXT_PLANE_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9",
+    pinned_source_closure_sha256="8c27bb14c856e4c80eb9990149e3726375626474d61162b55b18893cdbe51430",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(
@@ -421,7 +409,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_REPROJECTION_VERTEX,
     ),
     root="",
-    pinned_source_closure_sha256="0d7e84371f005a610222f353250a4355ebdb72541d8eb3d300e3cccaa07e5656",
+    pinned_source_closure_sha256="87213e301060f2d7d368cc49161a65b605abb9a4ac727d976d5adc800dd9477a",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(
@@ -491,17 +479,15 @@ SHARED_UI_WARP_COMPLETED_DIAGNOSTIC_GROUP = ClosureGroup(
     pinned_source_closure_sha256=None,
 )
 
-TEXT_GAME_UI_WARP_GROUP = ClosureGroup(
-    name="text_game_ui_warp",
+TEXT_GIVEN_MASK_GROUP = ClosureGroup(
+    name="text_given_mask",
     description=(
-        "Game 3D text-game route: pins the coverage a game's text helper reports through the shared warp."
+        "A mask the host is given (a Game 3D text game's helper): its matte for the shared text chain."
     ),
     specs=(
-        HOST_SBS_TEXT_GAME_UI_WARP_INITIALIZE,
-        HOST_SBS_TEXT_GAME_UI_WARP_APPLY,
-        HOST_SBS_TEXT_GAME_UI_WARP_DRAW,
-        HOST_SBS_TEXT_GAME_UI_WARP_VERIFY,
-        HOST_SBS_TEXT_GAME_UI_WARP_COLUMNS,
+        HOST_SBS_TEXT_GIVEN_MASK_OBSERVE,
+        HOST_SBS_TEXT_GIVEN_MASK_JUDGE,
+        HOST_SBS_TEXT_GIVEN_MASK_MATTE,
     ),
     root="",
     pinned_source_closure_sha256=None,
@@ -520,5 +506,5 @@ CLOSURE_GROUPS: Dict[str, ClosureGroup] = {
     "parallax_v2_live_diagnostic": PARALLAX_V2_LIVE_DIAGNOSTIC_GROUP,
     "shared_ui_warp_completed": SHARED_UI_WARP_COMPLETED_GROUP,
     "shared_ui_warp_completed_diagnostic": SHARED_UI_WARP_COMPLETED_DIAGNOSTIC_GROUP,
-    "text_game_ui_warp": TEXT_GAME_UI_WARP_GROUP,
+    "text_given_mask": TEXT_GIVEN_MASK_GROUP,
 }

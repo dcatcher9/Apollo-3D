@@ -96,17 +96,16 @@ namespace cuda_conditional_graph {
 
     setp.eq.u32 %p20, %r14, 1;
     setp.eq.u32 %p22, %r31, 1;
-    setp.eq.u32 %p25, %r22, 1;
-    and.pred %p27, %p20, %p25;
-    and.pred %p21, %p17, %p27;
+    and.pred %p21, %p17, %p20;
     and.pred %p21, %p21, %p22;
     selp.u32 %r28, 0x52434f4f, 0, %p21;
     selp.u32 %r29, 1, 0, %p21;
     xor.b32 %r30, %r23, %r28;
 
     // Stage the resolved record with an invalid tag. A valid request plus any malformed proposal
-    // still selects infer, but only a valid preprocess-ready proposal may arm text mask. The parent
-    // commit node publishes CBRG only after BOTH conditional siblings have completed.
+    // still selects infer, but only a valid preprocess-ready proposal may arm text mask: it does
+    // so for a reuse as for an infer. The parent commit node publishes CBRG only after BOTH
+    // conditional siblings have completed.
     st.global.u32 [%rd3+24], 0;
     membar.gl;
     st.global.v4.u32 [%rd3], {%r22, %r30, %r9, %r10};
@@ -186,10 +185,8 @@ namespace cuda_conditional_graph {
     setp.eq.u32 %p14, %r7, 0;
     setp.eq.u32 %p15, %r8, 0;
     setp.eq.u32 %p24, %r8, 0x52434f4f;
-    setp.eq.u32 %p25, %r1, 1;
     setp.eq.u32 %p22, %r31, 1;
     and.pred %p24, %p24, %p20;
-    and.pred %p24, %p24, %p25;
     and.pred %p24, %p24, %p22;
     or.pred %p15, %p15, %p24;
     and.pred %p16, %p8, %p9;

@@ -788,8 +788,8 @@ namespace models {
     }
 
     // Capture only the text mask TensorRT source graph. It is never instantiated or launched raw:
-    // build() embeds it under the authenticated optional-infer handle beside DAV2, and one root
-    // event therefore joins both isolated execution contexts without a branch readback.
+    // build() embeds it under the authenticated handle of the optional mask inference, and one
+    // root event therefore joins both isolated execution contexts without a branch readback.
     bool prepare_text_mask_inference_graph(
       cuda_driver_api &cuda,
       const bool allow_private_bootstrap
@@ -851,7 +851,7 @@ namespace models {
         BOOST_LOG(info)
           << "The text mask network private source graph captured for fixed "
           << text_mask_engine_width << 'x' << text_mask_engine_height
-          << "; it now runs only under authenticated optional inference.";
+          << "; it now runs only as the authenticated optional child.";
         return true;
       }
 
@@ -983,7 +983,12 @@ namespace models {
     struct completed_text_views_t {
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> identity, source, condition_params;
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte;
+      std::uint32_t rows_top = 0u;  // the first row of the analysed picture the matte covers
+      std::uint32_t rows_given = 0u;  // the rows of a given mask; zero for the mask network's band
     } completed_text;
+    // The passes of a mask the host is given are loaded when one is first given.
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> given_text_sampler;
+    bool given_text_passes_failed = false;
     subtitle_publication::pool_t subtitle_draw_pool;
     std::weak_ptr<const subtitle_publication::views_t> completed_subtitle_draw;
     bool subtitle_draw_copy_failure_logged = false;
@@ -1176,6 +1181,9 @@ namespace models {
       bool depth_only_history;
       bool dump_forced;
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> submitted_source;
+      // The frame's mask is a given one, made at submission for these rows of the analysed picture.
+      bool text_given;
+      std::uint32_t text_given_top, text_given_rows;
     };
     std::optional<accepted_inference_t> pending_root;
     // Admission compares the completed subtitle context. Private diagnostics also need the
@@ -3903,8 +3911,9 @@ namespace models {
     }
 
     // Queues the pending observation's text protection behind its completed root: whether the
-    // mask network ran for it, the mask of the whole band, the scene under the masked pixels,
-    // and the plane with the records the draw reads. Nothing here names a line or a rectangle.
+    // mask network ran for it, the mask of the whole band or the given mask's rows, the scene
+    // under the masked pixels, and the plane with the records the draw reads. Nothing here
+    // names a line or a rectangle.
     bool dispatch_text_protection(const bool input_domain_reset) {
       if (!ensure_text_protection() || !subtitle_plane_state_uav || !subtitle_condition_params_uav ||
           !text_identity.ready() || !near_identical_transaction.dispatch ||
@@ -3916,14 +3925,17 @@ namespace models {
       const std::uint32_t source_width = region.width();
       const std::uint32_t source_height = region.height();
       const auto content = live_field_content(region).value_or(depth_tensor_content_rect_t {});
-      // The one-pixel placeholder of a source without a band is no band.
+      const bool given = pending_root->text_given;
+      const std::uint32_t band_height = given ? pending_root->text_given_rows :
+                                                text_mask_source_crop_height(source_width, source_height);
+      // A source too large for a band has only a one-pixel placeholder, which is no band.
       const bool has_band = text_band.ready() &&
         source_width <= depth_coordinate_v2::text_band_max_extent &&
         source_height <= depth_coordinate_v2::text_band_max_extent;
       const host_sbs_text_protection::frame_t frame {
         .source_width = source_width,
         .source_height = source_height,
-        .band_height = text_mask_source_crop_height(source_width, source_height),
+        .band_height = band_height,
         .field_width = field_w > 0 ? static_cast<std::uint32_t>(field_w) : 0u,
         .field_height = field_h > 0 ? static_cast<std::uint32_t>(field_h) : 0u,
         .content = {content.left, content.top, content.right, content.bottom},
@@ -3934,6 +3946,9 @@ namespace models {
         .postprocess_mode = pending_near_identical_postprocess_mode(),
         .expected_work = cuda_conditional_graph::work_flags_value(pending_root->subtitle_work),
         .input_domain_reset = input_domain_reset,
+        .given = given,
+        .given_top = given ? pending_root->text_given_top : 0u,
+        .given_rows = given ? pending_root->text_given_rows : 0u,
         // Without the band or the network's output the observation publishes no protection.
         .band = has_band ? text_band.srv.Get() : nullptr,
         .maps = text_mask_output_srv.Get(),
@@ -3952,16 +3967,55 @@ namespace models {
       if (!text_protection.dispatch(context.Get(), frame)) {
         return false;
       }
-      // The band is the one the network read: it is written only when the network runs, and
-      // the draw's copy of it is taken before the next observation is admitted.
+      // The band is the picture's copy under the mask's rows, made when the frame was
+      // submitted. The draw's copy of it is taken before the next observation is admitted.
       const auto views = text_protection.views();
       completed_text = {};
       completed_text.identity = text_identity.srv;
       completed_text.source = text_band.ready() ? text_band.srv : nullptr;
       completed_text.condition_params = subtitle_condition_params_srv;
       completed_text.text_matte = views.matte;
+      completed_text.rows_top = given ? pending_root->text_given_top :
+                                        source_height - std::min(band_height, source_height);
+      completed_text.rows_given = given ? pending_root->text_given_rows : 0u;
       text_matte_commands = static_cast<bool>(views.matte);
       return true;
+    }
+
+    // The passes of a mask the host is given, loaded the first time one is given. Without them
+    // a text game's text is not protected; everything else is as it was.
+    bool ensure_given_text_passes() {
+      if (text_protection.given_ready()) {
+        return true;
+      }
+      if (given_text_passes_failed) {
+        return false;
+      }
+      bool ok = false;
+      try {
+        namespace cache = host_sbs_shader_cache;
+        const auto source = cache::snapshot_sources(shader_root, cache::text_given_mask_specs);
+        ok = source && cache::source_closure_sha256(source) == cache::text_given_mask_source_closure_sha256;
+        std::array<Microsoft::WRL::ComPtr<ID3D11ComputeShader>, 3u> passes;
+        for (std::size_t index = 0u; ok && index < passes.size(); ++index) {
+          const auto code = cache::get(source, cache::text_given_mask_specs[index]);
+          ok = code && !code->empty() &&
+               SUCCEEDED(device->CreateComputeShader(code->data(), code->size(), nullptr, &passes[index]));
+        }
+        D3D11_SAMPLER_DESC sampler {};
+        sampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sampler.MaxLOD = D3D11_FLOAT32_MAX;
+        ok = ok && SUCCEEDED(device->CreateSamplerState(&sampler, &given_text_sampler)) &&
+             text_protection.prepare_given({passes[0].Get(), passes[1].Get(), passes[2].Get()});
+      } catch (const std::exception &) {
+        ok = false;
+      }
+      if (!ok) {
+        given_text_passes_failed = true;
+        BOOST_LOG(warning) << "Host SBS cannot use a given text mask; a text game's text is not protected.";
+      }
+      return ok;
     }
 
     // The text protection's passes and buffers, made once. The plane passes are needed by
@@ -4048,11 +4102,14 @@ namespace models {
       return true;
     }
 
+    // `given_rows`: the frame's mask is a given one of that many rows, and the band is theirs.
     bool ensure_text_band_textures(
       const std::uint32_t source_width,
-      const std::uint32_t source_height
+      const std::uint32_t source_height,
+      const std::uint32_t given_rows = 0u
     ) {
-      const auto crop_height = text_mask_source_crop_height(source_width, source_height);
+      const auto crop_height = given_rows != 0u ? given_rows :
+                                                  text_mask_source_crop_height(source_width, source_height);
       const bool crop_valid = source_width != 0u &&
                               source_width <= depth_coordinate_v2::text_band_max_extent &&
                               source_height <= depth_coordinate_v2::text_band_max_extent &&
@@ -4772,6 +4829,7 @@ namespace models {
         .flags = pending_gpu_completion_flags(pending_gpu_trace_append),
         .host_subtitle_outcome = pending_gpu_trace_append.host_subtitle_outcome,
         .depth_only_history = pending_root->depth_only_history,
+        .text_given = pending_root->text_given,
       };
     }
 
@@ -5126,6 +5184,8 @@ namespace models {
             host_sbs_v2_depth_shape_is_authenticated(*calibration_shape)) {
           r.subtitle_plane_state = subtitle_plane_state_srv;
           r.text_matte = completed_text.text_matte;
+          r.text_rows_top = completed_text.rows_top;
+          r.text_rows_given = completed_text.rows_given;
           r.subtitle_condition_params = completed_text.condition_params;
           r.text_identity = completed_text.identity;
           r.text_band = completed_text.source;
@@ -5993,7 +6053,8 @@ namespace models {
       depth_input_region_t input_region,
       depth_optional_work_mode_e optional_work,
       const gpu_adaptive_reuse_request &adaptive_reuse_request,
-      const std::uint64_t subtitle_context_generation
+      const std::uint64_t subtitle_context_generation,
+      const given_text_mask_t *given_text
     ) {
       if (!is_operational() || !input_srv) {
         return {};
@@ -6381,6 +6442,67 @@ namespace models {
           input_region.height(),
           current_field_content.value_or(depth_tensor_content_rect_t {})
         );
+      // A frame whose text mask is given, a text game's own text, takes that mask in the mask
+      // network's place. Its rows and rectangle are in the captured texture's pixels; here they
+      // become the analysed picture's, cut to it.
+      std::optional<host_sbs_text_protection::given_t> given_mask;
+      if (given_text &&
+          accepted_optional_work == depth_optional_work_mode_e::ordinary &&
+          current_field_content &&
+          subtitle_analysis_field_valid(
+            input_region.width(), input_region.height(), live_field_shape(), *current_field_content
+          ) &&
+          input_region.width() <= depth_coordinate_v2::text_band_max_extent &&
+          input_region.height() <= depth_coordinate_v2::text_band_max_extent &&
+          ensure_text_protection() && text_protection_enabled && ensure_given_text_passes()) {
+        const auto local_row = [&](const std::uint64_t captured_row) {
+          return static_cast<std::uint32_t>(std::clamp<std::int64_t>(
+            static_cast<std::int64_t>(captured_row) - static_cast<std::int64_t>(input_region.top),
+            0, static_cast<std::int64_t>(input_region.height())
+          ));
+        };
+        std::uint32_t top = 0u, end = 0u, text_first = 0u, text_end = 0u;
+        if (given_text->coverage) {
+          top = local_row(given_text->top);
+          end = local_row(static_cast<std::uint64_t>(given_text->top) + given_text->rows);
+          text_first = std::max(local_row(given_text->text_first), top);
+          text_end = std::min(local_row(given_text->text_end), end);
+        }
+        const bool text = end > top && text_end > text_first;
+        if (!text) {
+          // Nothing is given for this frame, or none of it lies on the analysed picture. That is
+          // a mask all the same, an empty one: the records say there is no text, as they do for
+          // text the picture does not show. It lies over the rows the last mask covered, so the
+          // planes keep their size while lines come and go; before the first mask, over a few
+          // rows at the top.
+          const auto last = text_protection.given_rows(input_region.width());
+          const bool kept = last && (*last)[0] <= input_region.height() && (*last)[1] <= input_region.height() - (*last)[0];
+          top = kept ? (*last)[0] : 0u;
+          end = top + (kept ? (*last)[1] : std::min<std::uint32_t>(16u, input_region.height()));
+          text_first = text_end = top;
+        }
+        given_mask = host_sbs_text_protection::given_t {
+          .coverage = text ? given_text->coverage : nullptr,
+          .sampler = given_text_sampler.Get(),
+          .source_width = input_region.width(),
+          .source_height = input_region.height(),
+          .source_left = input_region.left,
+          .source_top = input_region.top,
+          .top = top,
+          .rows = end - top,
+          .text_first = text_first,
+          .text_end = text_end,
+          .rect = {
+            given_text->rect[0] - static_cast<float>(input_region.left),
+            given_text->rect[1] - static_cast<float>(input_region.top),
+            // An empty mask's rectangle is not read; it only has to be one.
+            text ? given_text->rect[2] : 1.0f,
+            text ? given_text->rect[3] : 1.0f,
+          },
+          .colour_mode = static_cast<std::uint32_t>(color_space),
+          .sdr_white = given_text->sdr_white,
+        };
+      }
       // Hard exclusion never consumes native subtitle evidence. Keep only initialized
       // placeholders, including when retiring a formerly eligible context. Temporary
       // suppression instead keeps that context's backing untouched until ordinary work
@@ -6389,7 +6511,9 @@ namespace models {
         accepted_optional_work == depth_optional_work_mode_e::suppress_subtitle ||
         (subtitle_context.disabled ?
            ensure_text_band_placeholders() :
-           ensure_text_band_textures(input_region.width(), input_region.height()));
+           ensure_text_band_textures(
+             input_region.width(), input_region.height(), given_mask ? given_mask->rows : 0u
+           ));
       if (!text_band_resources_ready) {
         mark_terminal_failure();
         mark_d3d_pre_start(d3d_timer);
@@ -6414,6 +6538,9 @@ namespace models {
         text_mask_available && text_mask_exec_context && text_mask_input_uav && text_mask_output_srv &&
         cuda_text_mask_in_res && cuda_text_mask_out_res;
       bool text_mask_frame_eligible =
+        // A frame whose text is given does not run the mask network, also when nothing was
+        // given for it: the host does not look for a text game's text.
+        !given_text &&
         accepted_optional_work == depth_optional_work_mode_e::ordinary &&
         text_mask_interop_available && text_mask_preprocess_cs && text_mask_preprocess_cbuffer &&
         near_identical_finalize_cs && text_mask_resolve_cbuffer &&
@@ -6444,10 +6571,8 @@ namespace models {
         frame_id > adaptive_reuse_request.baseline_frame_id &&
         !gpu_undecided_requires_force_infer_refresh &&
         !subtitle_context_changed &&
-        // Every new source observation the mask network may run on takes the joined depth and
-        // mask path. Both complete as one tuple, so similarity reuse would also hold back the
-        // mask for a caption that appears on a similar frame.
-        !text_mask_frame_eligible &&
+        // Text does not decide about depth: a frame the mask network runs on may keep its depth
+        // like any other, and its text is observed against the depth that is kept.
         depth_optional_work_allows_gpu_undecided(accepted_optional_work, adaptive_reuse_request.depth_only_history) &&
         !snapshot_raw_model_depth && current_shape_matches &&
         processed_input_domain.matches_analysis_domain(input_region, color_space) &&
@@ -6541,8 +6666,9 @@ namespace models {
       }
 
       if (text_mask_frame_eligible) {
-        // A root the mask network may run on is always a forced one, so the host knows the band
-        // cut runs and dispatches it directly. No argument record of the root is read here.
+        // The mask network runs for a forced root and for one the GPU decides alike, so the
+        // host knows the band cut runs and dispatches it directly. No argument record of the
+        // root is read here.
         const std::array<std::uint32_t, 8> text_mask_constants {
           input_region.width(),
           input_region.height(),
@@ -6569,6 +6695,15 @@ namespace models {
         context->CSSetShaderResources(0, 1, null_srvs);
         ID3D11Buffer *null_cbuffer = nullptr;
         context->CSSetConstantBuffers(0, 1, &null_cbuffer);
+      }
+      if (given_mask) {
+        // The given mask needs this frame's picture, so its matte is made now. The passes
+        // behind the completed root then only count the scene under it and place the plane.
+        given_mask->picture = analysis_input_srv;
+        given_mask->band = text_band.uav.Get();
+        if (!text_protection.observe_given(context.Get(), *given_mask)) {
+          given_mask.reset();
+        }
       }
 
       end_d3d_perf(d3d_timer);
@@ -6755,16 +6890,27 @@ namespace models {
           target_h,
           selected_profile.value_or(0u),
         };
+        const detail::cuda_graph_signature_t text_mask_signature {
+          d_text_mask_in, d_text_mask_out, text_mask_engine_width, text_mask_engine_height
+        };
+        // The mask network's graph holds its mapped addresses as the depth's does, and it too
+        // is captured only by a forced root.
+        const bool text_mask_needs_capture =
+          text_mask_mapped && text_mask_pointer_contract_valid && text_mask_available &&
+          (!text_mask_inference_graph.graph ||
+           !detail::cuda_graph_signature_matches(text_mask_inference_graph.policy, text_mask_signature));
         const bool dropped_for_signature_change =
           accepted_submission_class == submission_class_e::gpu_undecided &&
-          !detail::cuda_graph_signature_matches(
-            depth_inference_graph.policy, depth_signature
-          );
+          (!detail::cuda_graph_signature_matches(
+             depth_inference_graph.policy, depth_signature
+           ) ||
+           text_mask_needs_capture);
         if (dropped_for_signature_change) {
           gpu_undecided_requires_force_infer_refresh = true;
           BOOST_LOG(info)
-            << "DAV2 interop address changed during a GPU-undecided candidate; "
-               "dropping it and rebuilding on the next force-infer transaction.";
+            << (text_mask_needs_capture ? "The text mask graph is not captured for"sv :
+                                          "The DAV2 interop address changed during"sv)
+            << " a GPU-undecided candidate; dropping it and rebuilding on the next force-infer transaction."sv;
         }
         if (!is_terminal() && !dropped_for_signature_change &&
             !select_inference_graph_signature(
@@ -6864,11 +7010,8 @@ namespace models {
             << " bytes.";
           text_mask_bindings_ok = false;
         }
-        const detail::cuda_graph_signature_t text_mask_signature {
-          d_text_mask_in, d_text_mask_out, text_mask_engine_width, text_mask_engine_height
-        };
-        // The mask network is mapped only for a forced root, which may recapture a changed
-        // signature. A GPU-undecided root never maps it.
+        // Only a forced root recaptures a changed signature; a GPU-undecided root that would
+        // need it was dropped above.
         if (text_mask_bindings_ok && !dropped_for_signature_change) {
           // TensorRT graph nodes retain the execution context's bound addresses. Tear down a
           // graph for the previous D3D mapping before mutating those bindings.
@@ -7094,6 +7237,9 @@ namespace models {
           .depth_only_history = depth_only_history,
           .dump_forced = snapshot_raw_model_depth,
           .submitted_source = {},
+          .text_given = given_mask.has_value(),
+          .text_given_top = given_mask ? given_mask->top : 0u,
+          .text_given_rows = given_mask ? given_mask->rows : 0u,
         };
         if (text_protection_enabled) {
           // Only the descriptor is needed after admission; immutable RGB is the text mask snapshot.
@@ -7128,6 +7274,7 @@ namespace models {
                                                 accepted_submission_class == submission_class_e::gpu_undecided,
           .text_mask_inference_enqueued = enqueued && text_mask_armed &&
                                              accepted_optional_work == depth_optional_work_mode_e::ordinary,
+          .given_text_mask_taken = enqueued && given_mask.has_value(),
         }
       );
     }
@@ -7202,7 +7349,8 @@ namespace models {
     depth_input_region_t input_region,
     depth_optional_work_mode_e optional_work,
     gpu_adaptive_reuse_request adaptive_reuse,
-    std::uint64_t subtitle_context_generation
+    std::uint64_t subtitle_context_generation,
+    const given_text_mask_t *given_text
   ) {
     pimpl->configuration_locked = true;
     return pimpl->estimate(
@@ -7213,7 +7361,8 @@ namespace models {
       input_region,
       optional_work,
       adaptive_reuse,
-      subtitle_context_generation
+      subtitle_context_generation,
+      given_text
     );
   }
 

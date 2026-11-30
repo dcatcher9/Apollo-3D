@@ -153,7 +153,7 @@ namespace {
     source.work.depth_completion_pending = true;
     source.expect_service();
 
-    // B completed using A's joint analysis, then B stopped changing. Both adapters retain
+    // B completed keeping A's depth, then B stopped changing. Both adapters retain
     // their completed output indefinitely; only unfinished work is conversion demand.
     source.work.depth_completion_pending = false;
     source.presenter.record_converted();
@@ -163,7 +163,8 @@ namespace {
     ASSERT_TRUE(held);
     ASSERT_TRUE(held->depth_cache_authorized());
     ASSERT_NE(held->depth_owner_frame_id, publication.frame_id);
-    ASSERT_EQ(held->subtitle_frame_id, held->depth_owner_frame_id);
+    // The text is B's own observation, made against the depth it kept.
+    ASSERT_EQ(held->subtitle_frame_id, publication.frame_id);
     for (unsigned idle = 0u; idle < 1000u; ++idle) {
       source.expect_idle();
     }

@@ -67,21 +67,22 @@ horizontal row transitions can remain visible. Unavailable shared preparation or
 authority preserves ordinary Base rendering without subtitle displacement. The old selected
 analytic renderer and its shader copies have been removed.
 Text is never written into a scene field.
-Reuse retains Base, ParallaxState, the matte, SCT5, SCP4 and the band as one
-tuple; the draw-owned pin resources are not a new temporal observation.
+A committed reuse retains Base and ParallaxState and observes the frame's own text against that
+kept depth, so the matte, SCT5, SCP4 and the band are that frame's. Exact reuse, which submits no
+root, keeps all of them. The draw-owned pin resources are not a new temporal observation.
 
 One owner, `pass_t` in `src/platform/windows/host_sbs_pipeline.h`, holds this pass for live Host 3D
 and for the offline native pass that the evaluator and Convert Video run. Both callers authenticate
 the renderer closure, prepare the shared-warp programs, upload b2 and b3, assemble the draw
-operands, and select the text pin or its ordinary-Base fallback through it, in the same order. The converter keeps capture, pacing, presentation authority, the Game 3D text-game pin,
+operands, and select the text pin or its ordinary-Base fallback through it, in the same order. The converter keeps capture, pacing, presentation authority, a Game 3D text game's given text mask,
 the fused P010 luma target and NVENC. The harness keeps file I/O, timelines, qualification evidence
 and timing.
 
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 136/tag `0x440D9002`, canonical SHA-256
-`301047f2c1664cc396e037e998427f0d05cc76675224f3386bcf9adaf55281c5`. It binds the
+schema 137/tag `0x01C7B25C`, canonical SHA-256
+`a1a6af8ae57ef0b5cccbadeb7ef953b4aa5c31a49de1bb50760b3df9812c653f`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -100,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9` |
-| `parallax_v2_live_renderer` | 2 | `0d7e84371f005a610222f353250a4355ebdb72541d8eb3d300e3cccaa07e5656` |
+| `parallax_v2_producer` | 19 | `8c27bb14c856e4c80eb9990149e3726375626474d61162b55b18893cdbe51430` |
+| `parallax_v2_live_renderer` | 2 | `87213e301060f2d7d368cc49161a65b605abb9a4ac727d976d5adc800dd9477a` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -176,8 +177,8 @@ units. The sealed 64-bit source clock is in microseconds. Zero, repeated or regr
 authorize adaptation; the first valid observation after interruption or a gap over 250 ms rearms
 without spending the missing interval. The controller has no scene-cut input. A true input-domain reset
 reinitializes the complete 28-word state to its sealed initial values. Authenticated reuse freezes
-the complete depth and text-protection tuple and
-controller state, so a static input can pause unfinished adaptation.
+the depth and this controller state, so a static input can pause unfinished adaptation. It does
+not freeze the text protection, which is observed on every committed root.
 
 The shader names this zero/scale/clock payload `V2AdaptiveCameraState`. Its four integer vectors
 and historical state-tail wire names retain their existing layout and checksum order. Requested
@@ -225,7 +226,7 @@ one-pixel index divided by four. The existing UIP4 layout and coarse-index valid
 A Base sample conflicts above candidate minus two per-eye analysis-source pixels. Entry uses
 more than 20% of the protected pixels or 2% of the analysed picture. The levels, this clearance,
 these limits and the following below are held in `include/text_plane_rule.hlsl`, which the
-[text-game pin](#text-game-pin) reads too. Under
+plane pass reads. Under
 `current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3`,
 this current histogram candidate is a clearance **goal**, not an instantaneous presentation floor.
 First visible entry after an observation that protects nothing or an input-domain reset uses that
@@ -233,7 +234,9 @@ goal immediately; protection and empty clearing have no confirmation wait. Durin
 both directions use `alpha = 1-exp(-min(source_dt,50ms)/100ms)` and clamp each update to
 `30 native pixels/second * min(source_dt,50ms)`. No post-filter floor restores the forward snap.
 A changing subtitle alone does not reset presentation.
-Duplicate observations and reuse spend no time. A missing or repeated clock, a protected pixel over
+Duplicate observations and exact reuse, which submits no root, spend no time; a committed depth
+reuse is an observation of its own frame and spends its source time like any other. A missing or
+repeated clock, a protected pixel over
 a Base sample that is not a number, or an observation without a usable mask or scene drops the
 accepted clock and keeps the plane and its goal. A continuing cue's first ready observation only
 rearms its clock, while a newer usable observation that protects nothing clears the plane
@@ -252,8 +255,11 @@ Input-domain and live subtitle-context changes reset the plane's memory; an edit
 A subtitle that stays on screen across an editorial cut keeps its plane. A valid genuinely newer
 observation that protects nothing clears the applied plane, its goal and its counts,
 while retaining its accepted source clock. The next cue therefore starts from its own current goal.
-Reuse freezes the complete plane state. Probing and time advance also require the complete
-sealed ParallaxState at `t0` to authorize the same source observation alongside the tagged depth-health state. Missing,
+A committed depth reuse does not freeze the plane state: the frame's text is observed against the
+kept depth, and the plane keeps following over time. Probing and time advance also require the
+complete sealed ParallaxState to authorize the scene the observation was made against, alongside
+the tagged depth-health state: on an inference the state at `t0` of the same source observation,
+on a reuse the kept state of the depth's owner, whose clock is never newer than `t0`. Missing,
 stale, collapsed or invalid depth holds the plane and goal and clears the accepted clock.
 The next valid observation rearms without spending time from that gap.
 UIP4 retains the same 16-word adaptive tail after its 24-word header. A full guard is not a comfort
@@ -373,7 +379,9 @@ points and their transitive includes. Actual-map capture prepares the completed 
 
 Text in the picture's bottom band is protected pixel by pixel. There are no lines, boxes or
 rectangles anywhere in the chain: a pixel is protected because the text mask marks it, and for no
-other reason.
+other reason. The band is the assumption of where a video's subtitles are, and it is where the
+mask network looks. A [Game 3D text game's text](#given-text-mask) needs no such assumption: its
+mask is given with its own place, and takes the same chain from the matte on.
 
 **The band.** The bottom rows of the analysed picture, a sixth of its width high and no higher
 than the picture. `host_sbs_text_mask_preprocess_cs.hlsl` reduces it to the network's 960x160 input:
@@ -425,7 +433,8 @@ and the count words) are written once, in
 **What the draw gets.** The matte, the band, the plane state (40 words), the condition (6 words:
 whether text is held, and the plane) and the identity (32 words). The identity says whether the
 matte of this observation was made (words 2 and 23) and names the observation: frame, analysis
-generation, source and band size, field size, content and source time. Words 14 and 15 of the
+generation, source and band size, field size, content and the clock of the scene it was observed
+against (its own source time, or on a depth reuse the kept depth's). Words 14 and 15 of the
 identity, and the two words after the field size in the plane state, are reserved and zero. The
 plane pass, the host's completion receipt and the Dump 3D readers refuse a plane state with
 another value there, and the Dump 3D readers refuse such an identity. The host copies the
@@ -439,25 +448,39 @@ Everything is decided on the GPU in the queue behind the completed root. Nothing
 nothing waits: `models::host_sbs_text_protection::protection_t::dispatch` queues begin, mask,
 count and resolve in one call.
 
-#### Text-game pin
+#### Given text mask
 
-`host_sbs_text_game_ui_warp.hlsl` is the same adapter compiled with `HOST_SBS_TEXT_GAME_PIN` for a
-[Game 3D text game](reshade-sbs.md#text-games). Its compute passes read rendered native color,
-ordinary Base and ParallaxState only; their t3..t6 must be absent. Its pin weight is the coverage
-picture a game's text helper publishes (t11, premultiplied BGRA in the game's own colours, mapped
-onto the game's client rectangle by the 48-byte b7 constants), and only in the source rows whose
-samples lie wholly inside the rows the host read for the current text. Its programs are the
-separate `text_game_ui_warp` closure group; a failure to prepare them leaves the subtitle routes
-unchanged. On the host, `text_game_pin_controller_t`
-(`src/platform/windows/text_game_pin_controller.h`) owns the game in front, the helper's text, the
-verdict readback, the band and the plane; the converter selects the route and records the draw.
+A [Game 3D text game](reshade-sbs.md#text-games) supplies its own text: the helper loaded into it
+publishes the coverage of every piece of text the game draws. That picture is the frame's text
+mask in place of the [mask network's](#text-mask). Nothing else about a text game's text is its
+own: the plane, the identity, the condition, the reuse rule and the draw are the ones above, and
+they do not know where the matte came from. The host never looks for such a game's text in the
+picture. A frame for which the helper gives nothing has a mask all the same, an empty one over
+the rows the last mask covered: its records say that there is no text, exactly as they do for
+text the picture does not show, and the planes keep their size while lines come and go.
 
-Whenever the helper reports text, `text_game_verify_main` observes the draw. The helper knows
-when a game draws text, not when it shows it: a game types a line in, fades each letter in as it
-types it, draws a line before the screen has it, and hides its dialogue without drawing
-anything. So text is pinned only where the picture shows it, and the pass measures that the same
-way for every kind of text: a letter is on screen when the picture differs inside the letter
-from just outside it, the way the letter's colour says it should.
+On the host, `text_game_text_t` (`src/platform/windows/text_game_text.h`)
+owns the game in front and the helper's text on the device. While a game with a loaded helper
+is in front the subtitle context is of kind `game-text`, keyed by the game's root HWND and
+process; the registry and the owner's list are then not asked about that process. A text game
+nothing is loaded into has no such context: to the text chain it is an application like any
+other, admitted only where the owner lists its executable. A given mask is written into the
+mask pass's own planes, so it needs the text protection as a whole; where that is unavailable
+no text is protected, given or found. For each
+frame of that context the converter hands the estimator the coverage picture (premultiplied
+BGRA in the game's own colours), the game's client rectangle in the captured picture, and the
+rows the text is in. There is no band: the mask covers the text's rows and no others. The rows
+are only counted in steps of 16 and kept while the game's picture stays in place, so that lines
+of different height share one set of planes, and are given up once the text has needed less
+than half of them for three seconds.
+
+`host_sbs_text_given_mask_cs.hlsl` makes the matte when the frame is submitted, because it needs
+that frame's picture. The helper knows when a game draws text, not when it shows it: a game
+types a line in, fades each letter in as it types it, draws a line before the screen has it, and
+hides its dialogue without drawing anything. So text is protected only where the picture shows
+it, and the pass measures that the same way for every kind of text: a letter is on screen when
+the picture differs inside the letter from just outside it, the way the letter's colour says it
+should.
 
 For a texel inside a glyph, the nearest texel that is clear of every glyph and has another
 clear texel beyond it, looked for up to twelve coverage texels away in the four directions,
@@ -476,76 +499,40 @@ together, and what a scene adds by chance cancels over the texels instead of pas
 one. Text the colour of what is behind it adds nothing: it cannot be judged, and cannot be seen
 either.
 
-A texel of the text has a coverage of an eighth or more; it is counted, judged and pinned
-exactly from there, so a letter fading in is on the plane while it is still faint and carries
-its coverage as its weight. The rule asks for no second colour, so plain text is judged like
-outlined text. It holds at any opacity, whether the helper's picture fades with the screen or
-is ahead of it. A scene that merely has the letter's colour, inside and outside alike, measures
-0, and so does hidden text. Texels whose four neighbours have their coverage and colour are the
-interior of a stroke: a picture one texel off still has them inside the letter, and the
-reference keeps a clear texel between itself and the glyph for the same reason. Solid texels
-(coverage 0.95 or more) that are not interior are summed apart and stand in where strokes are
-too thin to have an interior.
+A texel of the text has the opacity every text mask protects from, 38 of 255. The rule asks for
+no second colour, so plain text is judged like outlined text. It holds at any opacity, whether
+the helper's picture fades with the screen or is ahead of it. A scene that merely has the
+letter's colour, inside and outside alike, measures 0, and so does hidden text. Texels whose
+four neighbours have their coverage and colour are the interior of a stroke: a picture one texel
+off still has them inside the letter, and the reference keeps a clear texel between itself and
+the glyph for the same reason. Solid texels (coverage 0.95 or more) that are not interior are
+summed apart and stand in where strokes are too thin to have an interior.
 
-Text answers stretch by stretch. A cell is one band row of one block of 64 columns, which is
-one group of `text_game_columns_main`; the pass keeps for each cell its texels of the text and
-the count and two sums of its judged texels of both sorts. A stretch is a run of rows that hold
-texels of the text in a block or in the block on either side, and it is judged over those three
-blocks. There is enough to judge with 16 texels whose squares sum to 2, about what 16 texels
-of white text on black would do at a fifth of full strength. A stretch is shown when a quarter
-of what its interior texels would do is there; without enough of those the other solid texels
-are summed with them; and a stretch without enough of either is left to the whole text, by the
-same quarter. So each letter of a line being typed is pinned as it appears, the block ahead of
+Text answers stretch by stretch. A cell is one row of one block of 64 columns; the first pass
+(`given_observe_main`) keeps for each cell its texels of the text and the count and two sums of
+its judged texels of both sorts. A stretch is a run of rows that hold texels of the text in a
+block or in the block on either side, and `given_judge_main` judges it over those three blocks.
+There is enough to judge with 16 texels whose squares sum to 2, about what 16 texels of white
+text on black would do at a fifth of full strength. A stretch is shown when a quarter of what
+its interior texels would do is there; without enough of those the other solid texels are
+summed with them; and a stretch without enough of either is left to the whole text, by the same
+quarter. So each letter of a line being typed is protected as it appears, the block ahead of
 the letters with them, a line the game has hidden beside one it still shows is let go, a letter
-the screen does not have yet is not pinned on account of its neighbours further along, and a
-line the screen is still bringing in is pinned from a quarter of its strength. The draw takes
-the pinned route's planes when some stretch is shown; the host counts the text as shown, for
-its route and for the helper's service, when there is enough to judge in the whole text and an
-eighth of what it would do is there.
-The same pass counts each texel of the text at the first plane level that clears the scene
-under it, which is Base before any pinning. The host reads these words back without waiting.
-They place the text plane, and they select the route of the following draws.
+the screen does not have yet is not protected on account of its neighbours further along, and a
+line the screen is still bringing in is protected from a quarter of its strength.
 
-The text plane follows the rule of the [subtitle plane](#adaptive-geometry-and-subtitle-plane).
-The rule is held once, in `include/text_plane_rule.hlsl`: its levels of whole source pixels up
-to the display bound, the clearance of two source pixels, the limits of a fifth of the text and
-a fiftieth of the picture left in conflict, and the smoothed, slew-limited following of the
-goal. That file is written in what HLSL and C++ have in common. The subtitle plane pass
-(`host_sbs_text_plane_cs.hlsl`), this pass and the host's `text_game_plane_t`
-(`src/platform/windows/text_game_plane.h`) all read it,
-so a change to the rule reaches subtitles and text games together. The bound of a text game is
-4% of the width of the game's picture. The two differ only in where the plane is placed: the
-subtitle plane is placed on the GPU within its own observation, while the text plane is
-placed in host code from counts that are a frame or two old. So text that has gone leaves the
-text plane where it was instead of at the screen, the first frames of the next line are drawn
-there, and that line takes its own goal at once when its counts arrive. A draw on the
-pinned route decides from its own observation whether that very frame is pinned; a frame it
-refuses is the ordinary draw, bit for bit. The route is taken while the latest words read back
-show the text, and kept through findings that they do not for as long as the helper serves the
-game, which is three seconds ([Without the helper's text](reshade-sbs.md#text-games)): the words are a frame or
-two old, so a route chosen from them alone would unpin the frames that follow each hidden one
-and bring the text back as late again. Otherwise a draw only makes this observation and keeps
-its ordinary geometry. The subtitle pin is in force for a text game only where its owner has
-listed the game's executable; there it keeps its place until the words show the text. A frame taken for a Dump 3D package is drawn like any other, so the
-package's packed picture shows the pin
-([Text-game pin observation](../tools/sbsbench/DUMP_FORMAT.md#text-game-pin-observation)).
+`given_matte_main` writes the matte of the rows: 1 where the coverage reaches the cutoff and the
+picture shows the pixel's stretch. It keeps the opacity for the same pixels, and copies the
+picture under the rows as display colour, which the draw compares with the picture it is about
+to warp, as it does for the mask network's band. Behind the completed root the shared passes
+count the scene under the protected pixels and place the plane; the mask network's own pass does
+not run. The identity names the text's rows, and the draw takes them from there.
 
-Two more compute passes precede the shared pin pass on a pinned draw:
-
-- `text_game_columns_main` leaves, for every texel of the band, the number of rows to the nearest
-  texel of the text in a stretch that is shown, in its column.
-- `initialize_main` clamps the scene field to within `0.5 * max(rows - 1, 0) / W` of the plane,
-  the pin band's own distance rule taken down the columns. A glyph texel carries its coverage as
-  weight; a texel that clamp moved carries 1/1024, so the shared pass takes its bound as slack and
-  continues the rule along the row. The field therefore changes by at most half a pixel per pixel
-  in both directions, where a pin of the glyph rows alone tears at depth edges above and below
-  the text.
-
-The band is the text rows and, above and below, four times the display bound in pixels, which
-is as far as the rule can still bound the scene for a plane anywhere up to that bound; the band
-does not follow the plane. It grows while
-the game's picture stays in place, so lines of different height share one set of planes, and is
-given up once the text has needed less than half of it for three seconds.
+What follows from the shared chain: a text game's text has the plane rule and the display bound
+of a video subtitle; its depth is kept or inferred by the same decision as any other frame's,
+and its text is observed for every submitted frame either way; the pin is the binary one, which
+moves the scene along each row with protected pixels and leaves the rows above and below the
+text as they are. A Dump 3D package of a text game's frame is the ordinary Host package.
 
 Field construction uses explicit FP32 interpolation of Base, including the existing continuous
 ROI embedding. Hardware-filtered coarse-to-native construction is not equivalent: quantised
@@ -557,8 +544,7 @@ contributors are considered when choosing between a pin row and the exact Base i
 The subtitle initializer checks each native glyph texel once for both eyes and samples the two
 scene fields independently. Its pin pass skips unmarked rows and packs each marked eye row's
 binary weights in thread-group memory. Each field texel clamps once using the shared distance to
-the nearest covered texel and writes only when its bits change. The text-game route uses the
-shared directional slack scans for its fractional weights.
+the nearest covered texel and writes only when its bits change.
 The inverse retains the at-most-eleven-step, exact-bit-settle rule and original SDR/HDR sample.
 No generated outline, new matte support, RGB erasure or RGB reconstruction is introduced.
 
@@ -584,7 +570,8 @@ The removed analytic selector and RGB-repair experiments remain documented in th
 SCT5 must bind the retained state's owner observation clock and retired zero epoch word, the b3 analysis
 generation, exact source/crop/field/content shape and current recipe, with valid bits exactly one
 and reserved words zero. SCP4 must match current count/kinds/fully-active target. A reused color
-publication B can retain depth/matte owner A; B's completed-frame identifier never relabels A's
+publication B can retain an earlier depth owner and an earlier matte observation, which need not
+be the same frame; B's completed-frame identifier never relabels either
 owner or becomes an equality requirement. Current color can revoke old matte only when a draw
 actually runs. Repeating packed output runs no new gate. Preserve the bounded matched-color
 presentation deadline and exact-unchanged indefinite reuse; add no frame delay or dwell. A new
@@ -612,8 +599,10 @@ process. It carries no video evidence: the owner's per-application choice is its
 it changes admission only. The [text mask](#text-mask) and the plane are the same for every
 context kind; there is no per-kind text rule. Registration is evaluated first, so a
 registered player keeps its kind. A browser window whose helper identity matches still requires
-its own video evidence and never falls through to this route. Game 3D does not use this mask
-or protection path.
+its own video evidence and never falls through to this route. A Game 3D text game the session
+converts is a `game-text` context while it is in front, whatever the list says: its text is the
+[mask it gives](#given-text-mask), and the mask network does not run for it. Game 3D with the
+add-on does not use this mask or protection path.
 
 The live subtitle-context generation is independent of the depth analysis domain. Context loss or
 identity change revokes pending completions, retained analysis lineage and packed output, including
@@ -916,39 +905,43 @@ frame can use the bounded same-frame completion query below. Each reused deliver
 composited color. The separate changing-source presentation fallback has a `250 ms` limit.
 
 If A was analyzed, changed color B reused A, and the source then stays at B, the current publication
-still names A as the depth and subtitle owner. Exact continuity from B can retain that authenticated
-tuple indefinitely. It does not claim that B was inferred, promote B into comparison history, or
+still names A as the depth owner, while its text observation is B's own. Exact continuity from B
+can retain that depth and that observation indefinitely. It does not claim that B was inferred, promote B into comparison history, or
 schedule a final refresh merely because capture becomes idle. A later changed candidate C still
 compares against A. Pending or missing receipt proof cannot authorize new cache lineage; normal
 completion and admission keep their existing conservative behavior without extra waits or a
 receipt-driven conversion demand. Local AR and remote Host SBS use this same display path.
 
 This metadata proof does not compare model pixels. If an application presents identical pixels as
-fresh dirty content, eligible ordinary text mask work takes the force-infer path. With text mask unavailable or
-currently ineligible, the authorized GPU near-identical route can still compare against the last
-real inference under its unchanged similarity and authority checks. WGC supplies no DDup candidate
+fresh dirty content, the authorized GPU near-identical route can still compare against the last
+real inference under its unchanged similarity and authority checks, whether or not text mask work
+is eligible. WGC supplies no DDup candidate
 authority. There is no separate exact-RGB model-output memoization branch
 in the host conditional graph. Visually paused content with capture noise or pixel changes is also
 outside the exact unchanged proof.
 
-Exact DDup cache reuse submits no new root and creates no depth or subtitle observation. Other
+Exact DDup cache reuse submits no new root and creates no depth or subtitle observation: it keeps
+both. Other
 authority-valid changed DDup frames with complete retained damage history and an authenticated
-completed publication may reach the GPU-owned detector only when current text mask work is unavailable or
-ineligible. Eligible ordinary text mask work submits force-infer. The host does not classify motion by size,
+completed publication may reach the GPU-owned detector whether or not current text mask work is
+eligible. Text never forces a depth inference: an eligible frame carries its text mask work on the
+GPU-undecided root. The host does not classify motion by size,
 shape, elapsed time or hold count. Device history compares each candidate against the last actual
 infer owner. Reuse never promotes a candidate into that history, so small pairwise changes cannot
 hide cumulative change. Missing, regressed or mismatched ownership forces inference.
 
 ### GPU-owned near-identical transaction
 
-Request policy schema `6` lets the near-identical detector decide depth and subtitle reuse together
-for GPU-undecided requests. The host first
+Request policy schema `7` lets the near-identical detector decide depth reuse
+for GPU-undecided requests. The text of a frame is observed on every valid root that asks for it,
+whether its depth is inferred or kept. The host first
 makes a three-way disposition using CPU-resident metadata only. An exact DDup
 content-clock or ROI-damage proof may use the authenticated completed cache. A frame that must be
 observed, or that lacks complete candidate authority, submits an authenticated force-infer
-request. A genuinely admitted ordinary source with eligible current text mask work also submits force-infer,
+request. Eligible current text mask work does not make a frame forced: the frame stays
+GPU-undecided and its root carries that work,
 using the same conditional root and joined completion. Only the remaining changed frame is
-GPU-undecided. Missing or ineligible text mask does not by itself remove otherwise valid detector
+GPU-undecided. Neither eligible nor missing or ineligible text mask removes otherwise valid detector
 authority. Completed-publication receipts supply
 ownership metadata; the CPU never reads depth-health, model-input, appearance, depth or text mask tensor
 values to classify the current frame. After private per-signature warmup and graph capture, every actual DAV2 submission uses
@@ -965,7 +958,7 @@ history continuity without inspecting rectangle geometry. Exact ROI reuse checks
 retained damage rectangle overlaps the ROI after validating the whole interval.
 Observation ordering must not regress. Bottom text mask-crop damage is not admission authority: neither a
 clean nor dirty crop changes the host-owned text mask eligibility rule, and either may enter the
-GPU-undecided path when current text mask work is unavailable or ineligible. Missing, late, stale or invalid completion
+GPU-undecided path, with or without eligible current text mask work. Missing, late, stale or invalid completion
 proof rejects reuse and returns to the ordinary force-infer path without waiting for a receipt.
 
 Every submitted root selects one of two authenticated fused programs for one full-grid dispatch,
@@ -1017,11 +1010,12 @@ value is finite, and all of these inclusive limits hold:
 - every tile with at least `64` admitted texels has a strong-change ratio of at most `75%`.
 
 The detector deliberately has no text-band, localized subtitle-transition, or plane-state veto.
-Host-owned current text mask eligibility selects force-infer before image-derived comparison.
-When text mask is unavailable or
-ineligible, a GPU-undecided change that remains within the detector limits against the true inference
-owner may retain the old depth and subtitle tuple indefinitely. There is no elapsed-time refresh
-deadline; only a real inference observes new subtitle state.
+Host-owned current text mask eligibility does not select force-infer and does not change the
+detector's decision.
+A GPU-undecided change that remains within the detector limits against the true inference
+owner may retain the old depth indefinitely. There is no elapsed-time refresh
+deadline. New subtitle state does not wait for an inference: every committed root that asks for
+it, a reuse included, observes the frame's own text.
 
 The request, proposal/receipt, and indirect arguments are carried in a private 256-byte raw GPU
 transaction. Its first 32 bytes are the proposal/eventual receipt, the next 32 bytes are the
@@ -1034,16 +1028,20 @@ work-mode-gated optional-text mask handle. One parent kernel depending on both c
 validates the staged fields and current request before publishing `CBRG` last. Invalid requests
 remain uncommitted; a valid request with a malformed proposal still selects infer without text mask.
 The tag establishes post-child execution ordering, not numeric model validity or CPU publication.
-text mask is infer-only; reuse leaves both children dormant. D3D11 buffers marked `DRAWINDIRECT_ARGS` are not
+The text mask child is not tied to the depth branch: it runs with every authenticated proposal of
+a request that asks for it, so a reuse leaves the DAV2 child dormant and still runs the text mask
+child. D3D11 buffers marked `DRAWINDIRECT_ARGS` are not
 CUDA-registerable on the production driver, so the registerable transaction has a same-sized
-D3D-only indirect twin. Nothing reads the twin before CUDA: an observation the mask network may
-run on is always a forced root, and the host dispatches its band preprocess directly. After CUDA
+D3D-only indirect twin. Nothing reads the twin before CUDA: the mask network runs for a forced
+root and for a GPU-undecided one alike, so the host knows its band preprocess runs and dispatches
+it directly. After CUDA
 unmap, one direct
 one-thread detector finalizer validates the depth receipt, geometry constants and requested
 subtitle proof together before authorizing any
-infer postprocess shape. A valid inference whose mask network did not run still completes its
+infer postprocess shape. A committed reuse is an observation too, of the frame's text against the
+depth that is kept. A valid inference or reuse whose mask network did not run still completes its
 observation: the text plane pass then publishes that no mask is usable, and nothing is protected.
-Malformed conditional authority holds both depth and subtitle. It never writes force-infer depth shapes; those stages remain host-authored direct
+Malformed or unauthenticated conditional authority holds both depth and subtitle. It never writes force-infer depth shapes; those stages remain host-authored direct
 dispatches. D3D then copies the finalized transaction once for all indirect consumers. From byte
 64 the record holds twelve 16-byte argument records: `reduce`, `one`, `grid16`, an unused record
 at byte 112, `columns`, `rows`, `reuse_grid16`, two reserved records at bytes 176..207, optional
@@ -1060,7 +1058,7 @@ Tokens, work-flag cookies, reserved-zero words and tags must all match. With a v
 missing, stale or malformed proposal fails the depth handle open to inference but cannot select the
 optional text mask child. The host also carries the exact one-hot expected subtitle disposition and its
 cookie in the postprocess constants. Malformed `PROP`/`RQST`/`CBRG`/`OOCR` evidence therefore cannot
-authorize TensorRT output. Ordinary work can publish only on valid infer; without its optional
+authorize TensorRT output. Ordinary work publishes on a valid infer and on a valid reuse alike; without its optional
 receipt it publishes that no mask is usable. Work `1` consumes text mask only with a valid `OOCR` marker;
 work `2` requires the marker to remain zero. Suppression publishes no observation. A CPU-known force
 root always has exact current Base, so with malformed receipt proof the observation still completes
@@ -1076,7 +1074,7 @@ The conditional executable has one setter followed by two sibling conditional no
 common receipt-commit kernel. The first conditional
 contains the already-captured DAV2 TensorRT graph as its inference child; the second contains the
 captured text mask TensorRT graph when optional work is available. A valid reuse proposal leaves DAV2
-dormant and also leaves text mask dormant. A valid infer proposal selects DAV2 and may select current-ready
+dormant; a valid infer proposal selects DAV2. Either may select current-ready
 text mask under the same authenticated request. The production root maps and releases its active
 interop buffers together on the CUDA root stream. The depth and decision buffers are always in
 that batch, and a text mask-eligible observation adds the text mask input and output buffers. A single
@@ -1113,14 +1111,16 @@ plane's state (UIP4) from immutable Base and writes the condition.
 Evaluation harness runs retain normalized depth and the EMA motion mask. Convert Video, Analyze
 Only and ordinary live sessions, including Dump 3D, omit these diagnostic textures and passes.
 
-A reuse receipt preserves the raw-depth range, camera, model-input history, DAV2/V2 Base, UIP4,
-condition parameters, native matte, SCT5 and the band
-byte for byte. The evaluator restores the previous normalized-depth field into its rotated
+A reuse receipt preserves the raw-depth range, camera, model-input history and DAV2/V2 Base
+byte for byte. Its subtitle work runs as on an inference, against that kept Base: it writes the
+matte or publishes that no mask is usable, writes the identity with the kept scene's clock, then
+advances UIP4 with the frame's own source time and writes the condition. The evaluator restores the previous normalized-depth field into its rotated
 target when that diagnostic is enabled. Native USER32 suppression produces no text
 observation and disables subtitle pinning for that draw.
 A failure to publish the complete joined tuple is
-terminal and produces no nominal completion. Optional text mask readiness remains independently checked,
-but depth and subtitle advance or hold as one coherent transaction.
+terminal and produces no nominal completion. Optional text mask readiness remains independently checked.
+The subtitle observation completes with every committed root, whether its depth advances or is
+kept; a malformed or unauthenticated root holds both.
 
 Each authenticated DAV2 shape captures two serialized 8-byte pageable-host scalar reset seeds. The
 observed values match height/14 and width/14 (`31x55` for `770x434`); their destinations are mutable
@@ -1169,9 +1169,9 @@ their existing owners.
 Consumers service ready receipts before the next admission. A valid receipt can establish known
 completed lineage; pending, missing, stale or malformed proof cannot authorize reuse. The latest
 completed color publication, actual depth owner, and subtitle observation retain distinct identities.
-For example, color publication B can reuse the complete depth and subtitle tuple owned by A.
-If B remains unchanged, exact continuity from its authenticated publication can retain A
-indefinitely. A later changed-source GPU candidate still names A as its comparison owner until a
+For example, color publication B can reuse the depth owned by A while its subtitle observation is B's own.
+If B remains unchanged, exact continuity from its authenticated publication can retain A's depth
+and B's observation indefinitely. A later changed-source GPU candidate still names A as its comparison owner until a
 real inference replaces A. There is no
 separate opaque-follow-up anchor or persistent observation barrier after completion. Ordinary pending
 work, publication identity and route validation provide the remaining guards. The receipt mechanism
@@ -1237,8 +1237,8 @@ proof may establish reusable lineage; receiving an older valid receipt cannot re
 authority.
 
 The successor's input preparation cannot overwrite the already-published V2 field. It does not
-synthetically reset temporal state: authenticated inference advances the complete depth/subtitle
-observation and every reuse freezes both. The history-owner record's frame/domain/dimension/timestamp words refresh only
+synthetically reset temporal state: authenticated inference advances the depth
+observation, every reuse freezes it, and the subtitle observation advances with either. The history-owner record's frame/domain/dimension/timestamp words refresh only
 in the same fused map dispatch as the receipt-authorized infer and shared depth-validity
 gate that advances the NCHW comparison tensor. A non-advancing infer leaves a zero owner tag. An
 `A -> B -> C` sequence therefore compares C against B when B advanced valid inference history and against A
@@ -1263,10 +1263,10 @@ identity, and observed status, then leaves Host SBS flat.
 The device-only malformed-SRV check remains nonblocking and fail-to-infer; authenticated diagnostic
 trace validation exposes it without adding a CPU decision or reading comparison evidence.
 
-For GPU-undecided work with text mask unavailable or currently ineligible, the detector prefers reuse
+For GPU-undecided work, with or without eligible text mask work, the detector prefers reuse
 within the stated similarity bounds. A thin, small, localized or sub-threshold semantic change can
-retain old geometry and subtitle state indefinitely while the comparison against the fixed real
-owner remains within those bounds. Eligible ordinary text mask work instead takes the force-infer path.
+retain old geometry indefinitely while the comparison against the fixed real
+owner remains within those bounds. The text is still observed on each of those roots.
 Cumulative change may select
 inference, but there is no age/count deadline and becoming static does not force a final observation.
 The corpus did not justify the retired text-band, localized `2x4` or plane-state inference vetoes.
@@ -1312,7 +1312,7 @@ The Windows build embeds the completed shared UI bytecode and the Game 3D text-g
 The producer inventory and shader compiler policy are shared with the runtime. The device build
 authenticates the installed source closures before selecting bytecode keyed to those closures.
 Entries without matching embedded bytecode use the existing writable cache and compiler. The
-optional Game 3D text programs prepare only for an eligible packed Game 3D session.
+passes of a given mask are loaded the first time a mask is given.
 There is no separate literal text-matte pixel shader or preparation task. Per-frame shared
 failure disables b3 subtitle permission and clears selected authority before recording an ordinary
 Base draw. The shared shader imports only canonical Base/ROI/packed geometry and current glyph
@@ -1335,12 +1335,15 @@ layout and its schema.
 
 The package root `matched_observation_timestamp_us` records the completed source transaction's
 clock. A fresh publication must bind that clock to the full sealed geometry state before the text
-plane can be verified. Conditional reuse retains an older geometry/UI owner; the authenticated
-GPU trace must identify that owner's original observation, whose clock remains in the retained
-state. The current transaction clock never relabels reused geometry as a new depth observation.
-The retained frame identity must be older; its positive source clock may equal the current clock
-under the nondecreasing timestamp ABI, but cannot be newer. Equal-clock reuse still freezes the
-tuple and supplies no new subtitle observation or UI time.
+plane can be verified. Conditional reuse retains an older geometry owner, whose clock remains in
+the retained state, and observes the completed frame's text against it: the text plane names the
+completed frame and its clock, and the identity carries the retained state's clock. When the
+authenticated GPU trace still holds that owner's completion, the retained state counts as usable
+only if its clock is that completion's source time. The current transaction clock never relabels reused geometry as a new depth observation.
+The retained state's positive source clock may equal the current clock
+under the nondecreasing timestamp ABI, but cannot be newer. Equal-clock reuse is still a subtitle
+observation of its own frame; it supplies no new UI time, because the plane follows only a source
+time that advances.
 
 The manual Dump 3D button works independently of performance diagnostics. File-trigger polling
 requires diagnostics to be enabled; a manual dump does not enable it.
@@ -1349,13 +1352,14 @@ When diagnostics were enabled before reproduction, an optional GPU ring retains 
 completed accepted roots. Diagnostics-off production does not compile the trace shader, allocate
 its resources, append/copy/dispatch trace work, or expose a ring; enabling Dump 3D afterward cannot
 recover earlier history. With diagnostics enabled, a one-thread GPU pass runs only after the root's
-receipt and the infer-updated or reuse-held UIP4/condition tuple is finalized, before
+receipt and the UIP4/condition pair of its observation is finalized, before
 the receipt copy and production postprocess end marker; it copies the immutable 64-word
 transaction, the 40-word UIP4, condition6, matched frame/domain identity, and authenticated depth/subtitle
 dispositions into a tag-last 136-word record. It reads the finalized transaction through its existing
 raw SRV; immediate-context ordering and explicit UAV/SRV unbinding remove the need for a separate
-diagnostic transaction buffer or copy. `held_with_depth` records the prior UIP4 frame
-identity and exact frozen condition tuple for ordinary reuse; branch-gated infer derives execution
+diagnostic transaction buffer or copy. A reuse records its own UIP4 frame
+identity and condition exactly as an infer does; the former held-with-depth disposition (value 5)
+is retired, and a reader rejects a record that carries it. A branch-gated root, infer or reuse, derives execution
 from the authenticated `CBRG` receipt rather than host dispatch-attempt booleans. It performs no CPU readback
 or query. Suppression is
 marked explicitly: UIP4/condition words are then frozen or stale and unused, and the scene field
@@ -1382,7 +1386,7 @@ plane. An observation that holds nothing at a plane instead requires canonical i
 observation without a usable mask or scene remains distinct from a usable one that protects nothing,
 even though neither pins a pixel. A trace's UIP4 snapshot proves
 layout, source identity and controller state; it holds nothing of the mask itself. Trace ring schema `5`, dump-contract
-schema `6`, and decoded-trace schema `8` bind the 136-word record: UIP4 words 88--127, SCP4
+schema `7`, and decoded-trace schema `9` bind the 136-word record: UIP4 words 88--127, SCP4
 words 128--133, and the source observation timestamp at words 134--135.
 
 ROI observer, rectangle, planner, or source-region authentication failure selects ordinary
@@ -1615,8 +1619,8 @@ enqueues and completions. Attempts can include retained-source retries, so they 
 capture FPS nor actual model invocation rate. They also split CPU-known force-infer roots from GPU-undecided roots and report
 host-side optional text mask as *armed*. When diagnostics were enabled, the authenticated GPU trace is
 the exact source for the depth infer/reuse disposition and the authenticated subtitle result:
-optional text mask, abstention, held-with-depth, or suppression. It distinguishes infer-coupled
-text mask/abstention work and whole-tuple reuse. Exact content/damage reuse counts remain host-side
+optional text mask, abstention, or suppression. A depth reuse reports optional text mask or
+abstention like an infer. Exact content/damage reuse counts remain host-side
 work-avoidance evidence.
 
 With `diagnostics = enabled`, that same authenticated trace pass increments a small GPU buffer of

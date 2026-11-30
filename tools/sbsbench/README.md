@@ -148,23 +148,25 @@ first requires and verifies the current `sunshine` target, then binds the execut
 runtime shader tree, production composite
 engine/ONNX, text mask engine/contract ONNX, and generated coordinate contract across both serial legs.
 The default gate requires at least one actual reuse and proves that every reuse retained the
-preceding fused `refined_depth`, UIP4 source/controller state, condition parameters and
-`final_parallax_<frame-id>.f32` bit-exactly. Native geometry replay authenticates the paired source
-snapshot hash but receives no source texture, color mode or HDR scale. Every reuse holds the whole
-depth/text mask/UIP4/final tuple; only valid infer publishes current text mask or abstention. The runner derives
+preceding fused `refined_depth` and `final_parallax_<frame-id>.f32` bit-exactly, while its text
+plane state and condition parameters are the observation of its own frame. Native geometry replay authenticates the paired source
+snapshot hash but receives no source texture, color mode or HDR scale. Every reuse keeps the depth and
+the final field; the text of a frame is observed on either branch, as a current text mask or an
+abstention. The runner derives
 GPU history-owner age from frame identity and the exact source-observation timeline, not processing
 speed or a host baseline delta. Reuse preserves the actual infer owner. Every infer raw field must
 match the same-frame force control.
 
-Request policy schema `6` lets the near-identical detector decide depth and subtitle reuse together.
+Request policy schema `7` lets the near-identical detector decide depth reuse; text does not take
+part in that decision and never forces inference.
 Elapsed source time and hold count never force inference; each candidate still compares against the
 actual last infer owner. Legal work values are `0`/`1`/`2`; old policy `5` and independent due values
 `8`/`16` are rejected. Exact unchanged DDup reuse submits no root, even after the current color reused
 older analysis, but the offline replay supplies no DDup proof or live idle-tail coverage.
-The default gate still requires actual joint reuse. `--allow-zero-reuse` remains an explicit option
+The default gate still requires actual reuse. `--allow-zero-reuse` remains an explicit option
 for a comparison whose footage does not qualify; there is no frame-rate-based exemption. Missing,
 extra, wrong-sized or misidentified artifacts fail closed. Long holds retain the same byte-exact
-raw depth, subtitle state and final field checks. These invariants use no image-tuned thresholds or
+raw depth and final field checks. These invariants use no image-tuned thresholds or
 headset judgment.
 
 The report measures final-field step and jerk for both force control and adaptive treatment. Every
@@ -179,7 +181,7 @@ Request formation, bounded nonblocking completion receipts, known actual-owner l
 GPU trace are the same
 production code, so the offline path does not maintain a second infer/reuse state machine.
 The runner uses private replay harness schemas 31 (force oracle) and 30 (conditional treatment),
-plus metadata schema 3, leaving formal `run_eval.py` schema 22 and its baseline evidence untouched.
+plus metadata schema 4, leaving formal `run_eval.py` schema 22 and its baseline evidence untouched.
 Formal old-code/new-code reports use `--report-allow-executable-diff` (or the report launcher's
 `--allow-executable-diff`) for the binary and HLSL difference. Each run still authenticates its source,
 model/preprocess identity, scored artifacts and numeric remeasurement under the same metric, label
@@ -201,8 +203,8 @@ owns their layout. Retired packages, including those of the line-and-rectangle c
 accepted as live or replay authority.
 The generated coordinate contract owns the current schema numbers. The text plane takes its goal
 at once when text appears, follows it over source time afterwards, and is cleared by a genuinely
-newer usable observation that protects nothing. Duplicate clocks and whole-tuple
-reuse hold state. These rules do not by themselves qualify live timing, glyph recall or comfort.
+newer usable observation that protects nothing. A duplicate clock holds state; a reuse keeps
+the depth and observes its own frame's text. These rules do not by themselves qualify live timing, glyph recall or comfort.
 
 ## Reports and comparisons
 

@@ -10,8 +10,12 @@
 
 namespace models {
 
-  /** Version of the completed-publication request policy attested by offline replay artifacts. */
-  inline constexpr std::uint32_t gpu_adaptive_transaction_policy_schema = 6u;
+  /**
+   * Version of the completed-publication request policy attested by offline replay artifacts.
+   * Schema 7: text does not decide about depth. A frame with text mask work may keep its depth
+   * like any other, and its text is observed on either branch.
+   */
+  inline constexpr std::uint32_t gpu_adaptive_transaction_policy_schema = 7u;
 
   /** Host-only prefilter command for the device-owned adaptive reuse transaction. */
   struct gpu_adaptive_reuse_request {

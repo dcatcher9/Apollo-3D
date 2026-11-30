@@ -1268,13 +1268,15 @@ namespace {
         .frame_id = 11u, .transaction_token = 11u, .domain_tag = 1u,
         .observation_timestamp_us = 1100000u, .baseline_frame_id = 10u,
         .width = 320u, .height = 180u, .raw_coordinate_scale = 1.0f,
+        .expected_work = 2u,
         .submission_class = receipts::submission_class_e::gpu_undecided,
       },
       .depth = receipts::depth_disposition_e::reuse,
       .geometry_valid = true, .depth_owner_valid = true,
       .depth_owner_frame_id = 10u, .depth_owner_timestamp_us = 1000000u,
-      .subtitle = receipts::subtitle_disposition_e::held_with_depth,
-      .subtitle_frame_id = 10u, .subtitle_domain_tag = 1u,
+      // A reuse keeps its depth owner (10) and observes its own frame's text (11).
+      .subtitle = receipts::subtitle_disposition_e::abstention,
+      .subtitle_frame_id = 11u, .subtitle_domain_tag = 1u,
     };
     const proof_t completed {11u, captured, true};
     EXPECT_EQ(host_sbs_completed_source_action(captured, admission, completed, {}), action_e::render_matched);
@@ -1283,7 +1285,7 @@ namespace {
     }
     EXPECT_EQ(host_sbs_completed_source_action(captured + 40ms, admission, {}, completed), action_e::observe);
     // Even after long idle time, a new eligible dirty image goes to the detector. Time and
-    // delivery count never force a full update of the legally held depth/subtitle tuple.
+    // delivery count never force a full update of the legally kept depth.
     const auto changed = models::make_gpu_adaptive_request(
       1012u, true, &publication, publication.expected, 3601140000u
     );

@@ -56,6 +56,8 @@ TEST(HostSbsAuthorityTrackerTest, FixtureRenderAuthorityFollowsTheContextInstanc
   tracker.attribute_subtitles(slot, desc);
   EXPECT_EQ(slot.test_instance, 7u);
   EXPECT_TRUE(slot.subtitle_context_eligible);
+  // The fixture's context is a player's: its text is found by the host, not given to it.
+  EXPECT_FALSE(slot.subtitle_text_given);
   EXPECT_EQ(slot.subtitle_context_generation, tracker.subtitle_context().generation());
   EXPECT_TRUE(tracker.window_region_authorized_for_render(slot));
 
@@ -92,4 +94,25 @@ TEST(HostSbsAuthorityTrackerTest, ResetForgetsTheSubtitleContext) {
   EXPECT_EQ(tracker.subtitle_context().generation(), subtitle::tracker_t {}.generation());
   EXPECT_FALSE(tracker.registry_ready_observed());
   EXPECT_EQ(tracker.presentation_authority(), subtitle::presentation_authority_t {});
+}
+
+// The window in front is read from Windows itself, so a test cannot put the text game there:
+// only the side without one is proved here.
+TEST(HostSbsAuthorityTrackerTest, ATextGamesIdsAloneGrantNoSubtitleContext) {
+  host_sbs_authority_tracker_t tracker;
+  const auto desc = source(1920, 1080);
+  const auto generation = tracker.subtitle_context().generation();
+  // No frame content is observed, so no window in front is sampled: naming the text game's
+  // window and process is not what gives its text a context.
+  const auto observed = tracker.observe(desc, std::nullopt, {.text_game_window = 0x5150u, .text_game_process_id = 0x7ffffe20u});
+  EXPECT_FALSE(observed.effects.subtitle_context_changed);
+  EXPECT_FALSE(tracker.subtitle_context().eligible());
+  EXPECT_EQ(tracker.subtitle_context().kind(), subtitle::kind_e::disabled);
+  EXPECT_EQ(tracker.subtitle_context().generation(), generation);
+
+  host_sbs_region_attribution_t slot;
+  tracker.select_depth_input_region(slot, desc);
+  tracker.attribute_subtitles(slot, desc);
+  EXPECT_FALSE(slot.subtitle_context_eligible);
+  EXPECT_FALSE(slot.subtitle_text_given);
 }

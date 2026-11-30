@@ -82,10 +82,10 @@ The complete implementation contract is in [Host SBS pipeline](host-sbs.md).
 - No forward-owner render, multi-root visibility selector, post-warp blur, or synthetic hidden-pixel
   fill.
 - No CPU depth fallback or best-effort use of an unauthenticated model/shape.
-- No timer-forced refresh of a valid near-identical depth/subtitle tuple. Geometry and UI adaptation
-  consume genuine observations. Exact DDup/redelivery, or authorized changed-frame reuse with text mask
-  unavailable or ineligible, can freeze unfinished adaptation indefinitely. A genuinely admitted
-  ordinary source with eligible current text mask work uses the existing joined force-infer path.
+- No timer-forced refresh of a kept depth. Geometry adaptation consumes genuine depth
+  observations. Exact DDup/redelivery or an authorized changed-frame reuse can keep a depth, and
+  with it unfinished camera adaptation, indefinitely. Text does not decide about depth: the text
+  of every submitted frame is observed, against the frame's own depth or the kept one.
   The text mask network is the optional child of the conditional root; no text is recognised.
 
 The extra model, routing and renderer exclusions are architectural boundaries. The sole adaptive
@@ -141,8 +141,8 @@ Ordinary scene depth retains both axis guards.
 The plane's current clearance goal uses the conflict budgets of the shared plane rule; it is not
 an instantaneous continuation floor, the maximum scene depth, a guarantee of clearance for every
 glyph, or a comfort qualification. Its entry, continuation and reset policy is owned by
-[Host SBS](host-sbs.md#adaptive-geometry-and-subtitle-plane). Whole-tuple reuse
-holds the completed observation. There is no second subtitle pipeline.
+[Host SBS](host-sbs.md#adaptive-geometry-and-subtitle-plane). A reuse keeps the depth and
+observes its own frame's text. There is no second subtitle pipeline.
 
 The mask is a learned estimate and does not identify semantic dialogue. Text it misses gets no
 protection, a scene pixel it marks is held at the text plane, and a caption above the bottom band
@@ -162,18 +162,17 @@ depth, camera and text plane observation state and always warps the current capt
 repeating a packed SBS frame. This exact-current DDup proof is distinct from the presentation-only
 fallback below, which is eligible only when no matched completion reaches the render deadline.
 
-When changed B reuses the complete tuple owned by A through the text mask-unavailable or ineligible
-GPU-undecided route and then stays static, exact continuity from
-B's authenticated publication may retain A indefinitely. There is no idle-tail correction or
-periodic refresh. B remains the completed color and A remains the depth/subtitle owner; the next
-changed candidate compares against A. Local and remote display conversion share this behavior.
+When changed B keeps the depth owned by A through the GPU-undecided route and then stays static,
+exact continuity from B's authenticated publication may retain A's depth indefinitely. There is no
+idle-tail correction or periodic refresh. B remains the completed color and the owner of its own
+text observation, and A remains the depth owner; the next changed candidate compares against A. Local and remote display conversion share this behavior.
 
 GPU adaptive reuse is always part of the Host SBS depth pipeline. Exact cache reuse remains higher
 priority; otherwise host-only route, identity and complete DDup history classify a changed frame as
-either force-infer or GPU-undecided. Eligible ordinary text mask work uses the existing force-infer request;
-only the remaining text mask-unavailable or ineligible changed candidate may be GPU-undecided. Eligibility
-uses host-owned resource, work-mode and source-geometry facts, without reading image-derived text mask
-evidence. No host motion-size/shape heuristic applies. The dense atomics-free model-space detector
+either force-infer or GPU-undecided. Text mask work does not change that classification: a frame
+the mask network runs on, or one with a given mask, may be GPU-undecided like any other. The
+classification uses host-owned resource, work-mode and source-geometry facts, without reading
+image-derived text mask evidence. No host motion-size/shape heuristic applies. The dense atomics-free model-space detector
 compares every admitted current NCHW texel with the authenticated state-1 history and applies finite,
 global medium/strong, and supported-tile local bounds. For GPU-undecided work, the GPU selects the
 DAV2 infer/reuse branch without a CPU decision poll or wait. Only after final D3D publication may a
@@ -206,10 +205,10 @@ terminal flat rather than a hidden raw-TensorRT fallback. The canonical threshol
 sub-threshold depth-reuse risk and reset matrix are in
 [Host SBS frame attribution](host-sbs.md#frame-attribution-and-failure-behavior).
 
-Depth and subtitle share one joined disposition, with no time/count expiration. A genuinely admitted
-ordinary source with eligible text mask work uses force-infer; the remaining GPU-undecided work shares the
-device detector decision. Current-ready text mask uses `1`; an ineligible text mask input/interop/child uses `2`
-and publishes on valid infer that no mask is usable. A suppressed completion cannot authorize ordinary
+The depth disposition has no time/count expiration, and the text of a frame is observed on
+either branch. Current-ready text mask work uses `1`; an ineligible text mask input/interop/child,
+and a frame whose mask is a given one, use `2`: on a valid root the first publishes that no mask is
+usable, the second its given mask. A suppressed completion cannot authorize ordinary
 joint reuse without a complete ordinary owner under the current route. Exact unchanged DDup proof
 bypasses admission and submits no root.
 Dump 3D always forces a complete ordinary observation.
@@ -229,8 +228,9 @@ owner and diagnostic trace. The subtitle route is the [text mask](host-sbs.md#te
 only state it keeps between observations is the text plane's. Historical compatible-handoff
 fading from an old depth field remains retired.
 
-The current policy is schema 6: detector-only joint depth/subtitle reuse, legal work `0`/`1`/`2`,
-and whole-tuple holds. The earlier independent due-text mask work `8`/`16`, host age/count budget and
+The current policy is schema 7: the detector alone decides whether depth is kept, legal work is
+`0`/`1`/`2`, and text is observed for every submitted frame whether its depth is inferred or
+kept. The earlier independent due-text mask work `8`/`16`, host age/count budget and
 stable-tail forced observation have been removed. Live and offline replay share the same detector
 admission and joined completion proof. Every candidate compares cumulatively against the real last
 infer owner; reuse does not advance it. The offline replay authenticates long changed-source holds

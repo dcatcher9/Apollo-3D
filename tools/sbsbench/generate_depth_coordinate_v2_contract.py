@@ -100,7 +100,7 @@ CANONICAL_SELECTED_MAP = {'schema': 2,
 CANONICAL_FINAL_PARALLAX = {'schema': 4,
  'authority': 'authenticated-subtitle-conditioned-r32f-diagnostic-only',
  'publication_policy': 'atomic-joined-publication-retains-independent-final-diagnostic',
- 'reuse_policy': 'reuse-holds-complete-base-state-matte-sct-scp-source-and-diagnostics-tuple',
+ 'reuse_policy': 'reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame',
  'invalid_policy': 'fail-closed-flat',
  'current_rgb_policy': 'bounded-matched-color-reuse-current-draw-can-only-revoke-matte'}
 CANONICAL_TEXT_MASK = {'schema': 39,

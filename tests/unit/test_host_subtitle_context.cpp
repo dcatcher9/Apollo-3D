@@ -26,6 +26,12 @@ namespace {
     return key;
   }
 
+  constexpr context::key_t game_text() {
+    auto key = video_player();
+    key.kind = context::kind_e::game_text;
+    return key;
+  }
+
   TEST(HostSubtitleContextTest, StartsDisabledWithNonzeroGeneration) {
     context::tracker_t tracker;
     EXPECT_FALSE(tracker.eligible());
@@ -137,7 +143,7 @@ namespace {
   }
 
   TEST(HostSubtitleContextTest, MalformedOrUnknownEligibleIdentityFailsClosed) {
-    for (const auto valid : std::array {browser_video(), video_player()}) {
+    for (const auto valid : std::array {browser_video(), video_player(), game_text()}) {
       auto missing_window = valid;
       missing_window.window = 0u;
       auto missing_process = valid;
@@ -211,6 +217,84 @@ namespace {
     // Turning the switch off for the same window is a hard disable.
     other_process.kind = context::native_kind(false, false);
     EXPECT_TRUE(tracker.update(other_process));
+    EXPECT_FALSE(tracker.eligible());
+  }
+
+  TEST(HostSubtitleContextTest, GameTextIsANativeKindThatNoOwnerSwitchSelects) {
+    using context::kind_e;
+    EXPECT_TRUE(context::is_native_kind(kind_e::game_text));
+    EXPECT_EQ(context::kind_name(kind_e::game_text), "game-text");
+    // Registration and the owner's switch never name a text game: only its helper's game does.
+    for (const bool registered : {false, true}) {
+      for (const bool owner_enabled : {false, true}) {
+        EXPECT_NE(context::native_kind(registered, owner_enabled), kind_e::game_text);
+      }
+    }
+  }
+
+  TEST(HostSubtitleContextTest, ATextGameWithAHelperIsNeverAskedAboutInTheRegistryOrTheList) {
+    using context::kind_e;
+    constexpr std::uint64_t game_window = 0x5150u;
+    constexpr std::uint32_t game = 0x7ffffe20u;
+    // Its window in front is the one its text is taken for: the given-text context.
+    const auto in_front = context::text_game_key(game_window, game, game_window, game);
+    ASSERT_TRUE(in_front);
+    EXPECT_EQ(*in_front, (context::key_t {kind_e::game_text, game_window, game}));
+    // Another window of the game, as right after it made a new one: decided, and no context.
+    // The registry and the owner's list are not asked, whatever they hold for its executable.
+    const auto other_window = context::text_game_key(0x6160u, game, game_window, game);
+    ASSERT_TRUE(other_window);
+    EXPECT_EQ(other_window->kind, kind_e::disabled);
+    const auto no_window_yet = context::text_game_key(game_window, game, 0u, game);
+    ASSERT_TRUE(no_window_yet);
+    EXPECT_EQ(no_window_yet->kind, kind_e::disabled);
+    // Another process, or no text game with a helper in front: the ordinary rule decides.
+    EXPECT_FALSE(context::text_game_key(game_window, game + 1u, game_window, game));
+    EXPECT_FALSE(context::text_game_key(game_window, game, game_window, 0u));
+    EXPECT_FALSE(context::text_game_key(game_window, 0u, game_window, 0u));
+    // Handles are compared as the 32 bits they are in either process.
+    EXPECT_TRUE(context::text_game_key(0xffffffff00005150ull, game, game_window, game)->kind == kind_e::game_text);
+  }
+
+  TEST(HostSubtitleContextTest, GameTextIsARootAndProcessIdentity) {
+    context::tracker_t tracker;
+    ASSERT_TRUE(tracker.update(game_text()));
+    EXPECT_TRUE(tracker.eligible());
+    EXPECT_EQ(tracker.kind(), context::kind_e::game_text);
+    const auto generation = tracker.generation();
+    // Browser identity is no part of it: the key is kept without one.
+    auto browser_noise = game_text();
+    browser_noise.document_id = 7;
+    browser_noise.video_id = 8;
+    EXPECT_FALSE(tracker.update(browser_noise));
+    EXPECT_EQ(tracker.key(), game_text());
+    EXPECT_EQ(tracker.key().document_id, 0);
+    EXPECT_EQ(tracker.key().video_id, 0);
+    EXPECT_TRUE(tracker.matches(generation));
+    // The same window as a listed application or a player is another context: text the host
+    // found there is not the text the game's helper gives, and the other way round.
+    auto app = game_text();
+    app.kind = context::kind_e::foreground_app;
+    EXPECT_TRUE(tracker.update(app));
+    EXPECT_FALSE(tracker.matches(generation));
+    EXPECT_TRUE(tracker.update(game_text()));
+    EXPECT_TRUE(tracker.update(video_player()));
+    ASSERT_TRUE(tracker.update(game_text()));
+    // Another window or process of a text game is another context.
+    auto other_window = game_text();
+    ++other_window.window;
+    EXPECT_TRUE(tracker.update(other_window));
+    auto other_process = other_window;
+    ++other_process.process_id;
+    EXPECT_TRUE(tracker.update(other_process));
+    // It needs both a window and a process.
+    auto no_window = game_text();
+    no_window.window = 0u;
+    EXPECT_TRUE(tracker.update(no_window));
+    EXPECT_FALSE(tracker.eligible());
+    auto no_process = game_text();
+    no_process.process_id = 0u;
+    EXPECT_FALSE(tracker.update(no_process));
     EXPECT_FALSE(tracker.eligible());
   }
 
@@ -651,6 +735,28 @@ namespace {
     // The modal loop cannot admit a foreground app that was not already admitted.
     EXPECT_FALSE(evaluate(0u).registered_player_candidate);
     root.window++;
+    EXPECT_FALSE(evaluate(0u, tracker.key()).registered_player_candidate);
+  }
+
+  TEST_F(BrowserSubtitleContextPolicyTest, ModalGameTextRetainsOnlyItsOwnExistingContext) {
+    root.client_screen_rect.left = 100;
+    root.frame_screen_rect.left = 90;
+    context::tracker_t tracker;
+    const context::key_t game {context::kind_e::game_text, root.window, root.process_id};
+    ASSERT_TRUE(tracker.update(game));
+    const auto accepted_generation = tracker.generation();
+    begin_modal_move();
+    // A text game dragged by its title bar keeps its context as the other native kinds do; the
+    // caller still rechecks that its helper's game is the one in front.
+    const auto retained = evaluate(0u, tracker.key());
+    EXPECT_TRUE(retained.registered_player_candidate);
+    EXPECT_TRUE(retained.retained_for_interactive_move_size);
+    EXPECT_FALSE(retained.browser_mapping);
+    EXPECT_FALSE(tracker.update(game));
+    EXPECT_TRUE(tracker.matches(accepted_generation));
+    // The modal loop cannot admit a text game that was not already admitted.
+    EXPECT_FALSE(evaluate(0u).registered_player_candidate);
+    root.process_id++;
     EXPECT_FALSE(evaluate(0u, tracker.key()).registered_player_candidate);
   }
 

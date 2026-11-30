@@ -170,6 +170,31 @@ namespace platf::sbs_debug {
       };
     }
 
+    // A mask the host was given, a Game 3D text game's own text: where it comes from and the
+    // passes that make its matte. Those passes are a source closure of their own.
+    nlohmann::json subtitle_given_mask_contract_json() {
+      namespace shaders = models::host_sbs_shader_cache;
+      auto specs = nlohmann::json::array();
+      for (const auto &spec : shaders::text_given_mask_specs) {
+        specs.push_back(shader_spec_json(spec));
+      }
+      return {
+        {"source", "the coverage of its own text that a Game 3D text game's helper reports"},
+        {"matte", {
+          {"format", "R32_UINT at the size of the mask's rows; 1 where a pixel is protected"},
+          {"artifact", "actual_draw_M.u32"},
+          {"recorded_with", "actual_draw_evidence.json"},
+        }},
+        {"shader_contract", {
+          {"source_closure_schema", shaders::source_closure_schema},
+          {"source_compile_flags", shaders::shader_compile_flags},
+          {"source_macro_count", shaders::source_macro_count},
+          {"source_closure_sha256", std::string {shaders::text_given_mask_source_closure_sha256}},
+          {"source_specs", std::move(specs)},
+        }},
+      };
+    }
+
     // The plane the protected pixels are held at: the layout of its records, the rule's
     // numbers, and the passes that write the records.
     nlohmann::json subtitle_plane_contract_json(
@@ -1014,24 +1039,6 @@ namespace platf::sbs_debug {
         {"analysis_shape_layout", e.shared_pin_selected ? "fullSourceWidth,fullSourceHeight,nativeBandTop,nativeBandHeight" : "analysisWidth,analysisHeight,cropTop,bandHeight"},
         {"artifacts", entries},
       };
-      if (const auto &text = e.text_game_pin) {
-        // A Game 3D text game's draw: where the helper's text was placed. The packed picture
-        // shows the pin itself.
-        metadata["text_game_pin"] = {
-          {"selected", text->selected},
-          {"selected_meaning", "the draw took the pinned route; its shader judged from this frame's picture which lines are pinned"},
-          {"text_shown_before", text->text_shown},
-          {"verdict_before", text->verdict},
-          {"verdict_layout", "texels judged against the picture beside them; how much of what the text would do the picture holds, in 128ths plus 384 a texel judged; what the text would do, in 256ths; glyph texels; the latest earlier observation read back, a frame or two older than this draw"},
-          {"client_rect_px", text->client},
-          {"client_rect_layout", "left,top,right,bottom of the game's picture in full-source pixels"},
-          {"text_rows_px", text->text_rows},
-          {"band_rows_px", text->band_rows},
-          {"rows_layout", "first and end full-source row"},
-          {"plane_u", text->plane},
-          {"sdr_white_scrgb", text->sdr_white},
-        };
-      }
       const auto path = dir / "actual_draw_evidence.json";
       const bool written = write_json(path, metadata);
       const auto digest = written ? models::file_sha256_hex(path) : std::string {};
@@ -1077,8 +1084,6 @@ namespace platf::sbs_debug {
           return "optional-text-mask";
         case subtitle_disposition_e::abstention:
           return "abstention";
-        case subtitle_disposition_e::held_with_depth:
-          return "held-with-depth";
         default:
           return "invalid";
       }
@@ -1217,12 +1222,12 @@ namespace platf::sbs_debug {
           {"subtitle_plane", {
             {"word_offset", offset(record_word_e::subtitle_plane_begin)},
             {"word_count", subtitle_plane_word_count},
-            {"validity", "the text plane's state after an authenticated subtitle observation; held_with_depth preserves the byte-identical immediately prior state and frame identity; subtitle_suppressed bytes are frozen/unused"},
+            {"validity", "the text plane's state after the authenticated subtitle observation of the record's own frame, whether its depth was inferred or kept; subtitle_suppressed bytes are frozen/unused"},
           }},
           {"subtitle_condition", {
             {"word_offset", offset(record_word_e::subtitle_condition_begin)},
             {"word_count", models::depth_coordinate_v2::subtitle_condition_param_word_count},
-            {"validity", "the condition the draw reads after an authenticated subtitle observation; an active payload is count one, kinds zero, value two and the state's applied plane, an inactive payload is zero with fresh schema/tag; held_with_depth preserves the byte-identical immediately prior words; suppressed words are unused"},
+            {"validity", "the condition the draw reads after the authenticated subtitle observation of the record's own frame; an active payload is count one, kinds zero, value two and the state's applied plane, an inactive payload is zero with fresh schema/tag; suppressed words are unused"},
           }},
           {"observation_timestamp", {
             {"word_offset", offset(record_word_e::observation_timestamp_low)},
@@ -1274,8 +1279,10 @@ namespace platf::sbs_debug {
           {"depth_disposition", {{"invalid", 0u}, {"reuse", 1u}, {"infer", 2u}}},
           {"subtitle_disposition", {
             {"suppressed", 0u}, {"optional_text_mask", 1u}, {"abstention", 2u},
-            {"held_with_depth", 5u}, {"invalid", 6u},
+            {"invalid", 6u},
           }},
+          // 5 was a reuse holding the earlier frame's text: never written, rejected when read.
+          {"retired_subtitle_disposition_values", nlohmann::json::array({5u})},
           {"host_subtitle_outcome", {
             {"suppressed", 0u}, {"ordinary_record", 1u},
           }},
@@ -1380,16 +1387,12 @@ namespace platf::sbs_debug {
         const auto subtitle_disposition = static_cast<subtitle_disposition_e>(
           word(record_word_e::subtitle_disposition)
         );
-        const bool subtitle_held_with_depth =
-          subtitle_disposition == subtitle_disposition_e::held_with_depth;
         const bool subtitle_observation_executed =
           subtitle_disposition == subtitle_disposition_e::optional_text_mask ||
           subtitle_disposition == subtitle_disposition_e::abstention;
         const bool condition_was_executed = condition_executed_host_proven ||
           (branch_gated && subtitle_observation_executed);
-        const bool condition_was_published =
-          condition_was_executed || subtitle_held_with_depth;
-        const bool condition_active = condition_was_published && condition_valid &&
+        const bool condition_active = condition_was_executed && condition_valid &&
           condition_word(2u) != 0u &&
           condition_word(4u) == 2u &&
           subtitle_target_is_representable(condition_target);
@@ -1484,7 +1487,6 @@ namespace platf::sbs_debug {
               {"active", condition_active},
               {"valid", condition_valid},
               {"executed", condition_was_executed},
-              {"held_with_depth", subtitle_held_with_depth},
               {"unused", false},
               {"schema", condition_word(0u)},
               {"tag", condition_word(1u)},
@@ -1932,13 +1934,21 @@ namespace platf::sbs_debug {
         // The text protection's records are captured together or not at all.
         const bool subtitle_plane_active =
           !job.subtitle_plane_state.empty() && !job.text_identity.empty();
+        // The rows of the analysed picture the matte and the band cover: the mask network's
+        // bottom band, or the rows of a mask the host was given (a text game's own text).
+        nlohmann::json mask_rows = nullptr;
+        bool mask_given = false;
+        if (const auto rows = text_mask_rows(completed); subtitle_plane_active && rows) {
+          mask_rows = {{"top", rows->top}, {"count", rows->count}, {"given", rows->given}};
+          mask_given = rows->given;
+        }
         const nlohmann::json subtitle_conditioning = subtitle_plane_active ?
           nlohmann::json {
             {"mode", "text-mask-v1"},
             {"protection", "every band pixel the text matte marks is held at the plane; there are no lines and no rectangles"},
-            {"mask", subtitle_mask_contract_json(
-              *completed.parallax_v2_shader_provenance
-            )},
+            {"mask_rows", mask_rows},
+            {"mask", mask_given ? subtitle_given_mask_contract_json() :
+                                  subtitle_mask_contract_json(*completed.parallax_v2_shader_provenance)},
             {"plane", subtitle_plane_contract_json(
               *completed.parallax_v2_shader_provenance
             )},
@@ -1953,6 +1963,7 @@ namespace platf::sbs_debug {
           nlohmann::json {
             {"mode", "none"},
             {"protection", nullptr},
+            {"mask_rows", nullptr},
             {"mask", nullptr},
             {"plane", nullptr},
             {"artifacts", nlohmann::json::object()},
@@ -2111,16 +2122,6 @@ namespace platf::sbs_debug {
         const auto gpu_trace = publish_gpu_trace_artifacts(
           job, paths.temporary
         );
-        const bool held_subtitle_evidence = subtitle_plane_active &&
-          detail::subtitle_u64(job.subtitle_plane_state, subtitle_plane_frame_offset) !=
-            completed.matched_frame_id;
-        if (subtitle_plane_active && held_subtitle_evidence &&
-            !gpu_trace.available) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: a held text-plane state requires its authenticated "sv
-               "GPU trace artifact; publication aborted."sv;
-          break;
-        }
         // Bind provenance to the exact bytes that were successfully written into this
         // transaction directory. Hashing the files (rather than reconstructed vectors) also
         // covers byte order and the canonical JSON serialization of the input-shape contract.
@@ -2713,7 +2714,7 @@ namespace platf::sbs_debug {
         auto selected_map = nlohmann::json::parse(models::depth_coordinate_v2::selected_map_contract_json);
         selected_map["render_enabled"] = completed.subtitle_render_enabled;
         nlohmann::json manifest {
-          {"schema", 53},
+          {"schema", 54},
           {"capture", "one matched, completed Host-SBS frame"},
           {"capture_status", "complete"},
           {"published_atomically", true},

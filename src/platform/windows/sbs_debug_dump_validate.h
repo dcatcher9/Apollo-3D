@@ -50,23 +50,18 @@ namespace platf::sbs_debug {
       const frame &completed
     );
 
-    /**
-     * Accept the plane state of the completed frame, or a held one: the state of an earlier
-     * observation that a device-decided depth reuse kept, as the GPU trace proves.
-     */
-    bool subtitle_plane_state_matches_completion(
-      const std::vector<std::uint8_t> &plane,
-      const std::vector<std::uint8_t> &ring,
-      const frame &completed
-    );
-
     /** True when the six condition words the draw reads agree with the captured plane state. */
     bool subtitle_condition_matches_plane_state(
       const std::vector<std::uint8_t> &condition,
       const std::vector<std::uint8_t> &plane
     );
 
-    /** Validate one optional diagnostic completion ring and require the dump's matched root. */
+    /**
+     * Validate one optional diagnostic completion ring and require the dump's matched root.
+     * Every record carries the text observation of its own frame. The mask network's abstention
+     * holds no text; a root that asked for an observation without the network may hold the text
+     * of a mask it was given, and the dump's own root only when `completed` has given rows.
+     */
     bool gpu_trace_ring_is_canonical(
       const std::vector<std::uint8_t> &ring,
       const frame &completed
@@ -82,9 +77,23 @@ namespace platf::sbs_debug {
     /** Bind a high-grid dump to the exact schema-2 fused composite runtime identity. */
     bool composite_runtime_provenance_is_authenticated(const frame &completed) noexcept;
 
+    /** The rows of the analysed picture that a frame's text matte and band cover. */
+    struct text_mask_rows_t {
+      std::uint32_t top = 0u;  ///< The first row.
+      std::uint32_t count = 0u;  ///< How many rows.
+      bool given = false;  ///< The rows of a mask the host was given, not the bottom band.
+    };
+
+    /**
+     * The mask network's bottom band, or the rows of a mask the host was given
+     * (`frame::text_rows_given` is then not zero). Nothing when the picture is empty or the
+     * given rows do not lie inside it.
+     */
+    std::optional<text_mask_rows_t> text_mask_rows(const frame &completed) noexcept;
+
     /**
      * The layout of the captured band texture: display colour as RGBA16F, the analysed picture's
-     * width by its band height, or one pixel when the picture is too large to have a band.
+     * width by its mask rows, or one pixel when the picture is too large to have a band.
      */
     bool subtitle_band_layout_is_authenticated(
       DXGI_FORMAT format,
@@ -96,10 +105,10 @@ namespace platf::sbs_debug {
     ) noexcept;
 
     /**
-     * True when the 32 identity words name the observation the plane state is of (the completed
-     * frame, or the held earlier one) with the completion's analysis generation, source, band,
-     * field, content and source time, and their mask word agrees with the plane state and the
-     * scene's state.
+     * True when the 32 identity words name the observation the plane state is of, the completed
+     * frame's, with the completion's analysis generation, source, mask rows, field and content,
+     * their clock is the completed frame's or a kept depth's earlier one that the scene's state
+     * carries, and their mask word agrees with the plane state and the scene's state.
      */
     bool text_identity_matches_completion(
       const std::vector<std::uint8_t> &identity,

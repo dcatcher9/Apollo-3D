@@ -97,7 +97,7 @@ cbuffer TraceConstants : register(b0) {
 #define GPU_TRACE_SUBTITLE_SUPPRESSED 0u
 #define GPU_TRACE_SUBTITLE_OPTIONAL_TEXT_MASK 1u
 #define GPU_TRACE_SUBTITLE_ABSTENTION 2u
-#define GPU_TRACE_SUBTITLE_HELD_WITH_DEPTH 5u
+// 5 was a reuse that held the earlier frame's text; nothing writes it any more.
 #define GPU_TRACE_SUBTITLE_INVALID 6u
 #define GPU_TRACE_HOST_SUPPRESSED 0u
 #define GPU_TRACE_HOST_ORDINARY_RECORD 1u
@@ -190,7 +190,7 @@ bool TraceReceiptValid(out bool optional_text_mask, out uint decision) {
         TraceTransactionWord(6u) == GPU_TRACE_RECEIPT_MAGIC &&
         (optional_marker == 0u ||
          (optional_marker == GPU_TRACE_OPTIONAL_RECEIPT_MAGIC &&
-          trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK && decision == 1u));
+          trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK));
     optional_text_mask = receipt_valid && optional_marker == GPU_TRACE_OPTIONAL_RECEIPT_MAGIC;
     return receipt_valid;
 }
@@ -208,19 +208,16 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_t
     bool branch_gated =
         (trace_flags & GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED) != 0u;
     if (branch_gated) {
-        bool infer_coupled =
+        bool observation_asked =
             (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK ||
              trace_expected_work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION) &&
             trace_host_subtitle_outcome == GPU_TRACE_HOST_ORDINARY_RECORD;
         if (!receipt_valid || trace_expected_work == 0u || suppressed ||
-            record_submitted || conditioned || !infer_coupled) {
+            record_submitted || conditioned || !observation_asked) {
             return GPU_TRACE_SUBTITLE_INVALID;
         }
-        if (decision == 0u) {
-            return !optional_text_mask ? GPU_TRACE_SUBTITLE_HELD_WITH_DEPTH :
-                GPU_TRACE_SUBTITLE_INVALID;
-        }
-        if (decision != 1u) {
+        // The text of a frame is observed whether its depth was inferred or kept.
+        if (decision != 0u && decision != 1u) {
             return GPU_TRACE_SUBTITLE_INVALID;
         }
         if (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK) {

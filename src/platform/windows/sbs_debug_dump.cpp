@@ -639,9 +639,9 @@ namespace platf::sbs_debug {
               );
               return;
             }
-            if (pending.subtitle_plane_active && !detail::subtitle_plane_state_matches_completion(
+            // The plane state is the completed frame's own, also when its depth was kept.
+            if (pending.subtitle_plane_active && !detail::subtitle_plane_state_matches_frame(
                   job.subtitle_plane_state,
-                  job.gpu_trace_ring,
                   job.completed
                 )) {
               finish_poll();

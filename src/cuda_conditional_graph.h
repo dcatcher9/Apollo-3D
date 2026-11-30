@@ -25,7 +25,9 @@ namespace cuda_conditional_graph {
   inline constexpr std::uint32_t receipt_magic = 0x47524243u;  // CBRG
   inline constexpr std::uint32_t optional_text_mask_receipt_magic = 0x52434f4fu;  // OOCR
   // Compatibility name for the stable transaction ABI. The marker authenticates execution of
-  // the optional text mask sibling, which executes only with an authenticated infer branch.
+  // the optional text mask sibling. It executes with every authenticated proposal of a request
+  // that asks for it, whether the depth is inferred or reused: the text of a frame is made fresh
+  // even when its depth is kept.
   inline constexpr std::uint32_t optional_infer_receipt_magic =
     optional_text_mask_receipt_magic;
 
@@ -59,11 +61,9 @@ namespace cuda_conditional_graph {
   }
 
   [[nodiscard]] constexpr bool optional_text_mask_executes(
-    const std::uint32_t flags,
-    const branch_e resolved
+    const std::uint32_t flags
   ) noexcept {
-    return flags == work_flags_value(work_flag_e::optional_text_mask) &&
-           resolved == branch_e::infer;
+    return flags == work_flags_value(work_flag_e::optional_text_mask);
   }
 
   /** GPU producer proposal, overwritten in place by CUDA with the resolved receipt.
@@ -194,7 +194,7 @@ namespace cuda_conditional_graph {
                             branch_e::infer;
     const auto value = static_cast<std::uint32_t>(resolved);
     const bool optional_text_mask = optional_child_present && proposal_valid &&
-                              optional_text_mask_executes(request.work_flags, resolved);
+                              optional_text_mask_executes(request.work_flags);
     return {
       value,
       value ^ decision_cookie ^
@@ -214,10 +214,7 @@ namespace cuda_conditional_graph {
   ) noexcept {
     const bool optional_receipt = receipt.reserved == 0u ||
                                   (receipt.reserved == optional_text_mask_receipt_magic &&
-                                   optional_text_mask_executes(
-                                     request.work_flags,
-                                     static_cast<branch_e>(receipt.decision)
-                                   ));
+                                   optional_text_mask_executes(request.work_flags));
     return authenticated_request(request) &&
            (receipt.decision == static_cast<std::uint32_t>(branch_e::reuse) ||
             receipt.decision == static_cast<std::uint32_t>(branch_e::infer)) &&
@@ -303,11 +300,10 @@ namespace cuda_conditional_graph {
   struct build_desc_t {
     CUcontext context = nullptr;
     CUgraph infer_child = nullptr;
-    // Optional sibling IF child. An authenticated, preprocess-ready request runs it only
-    // when DAV2 resolves to infer. It has no dependency on infer_child, so CUDA may schedule both
-    // graphs concurrently and the root joins them before completion. Host SBS uses this for the
-    // isolated text mask TensorRT context while
-    // keeping the published depth, text mask and plane tuple atomic across reuse.
+    // Optional sibling IF child. An authenticated, preprocess-ready request that asks for it
+    // runs it whether DAV2 resolves to infer or to reuse. It has no dependency on infer_child, so
+    // CUDA may schedule both graphs concurrently and the root joins them before completion. Host
+    // SBS uses this for the isolated text mask TensorRT context.
     CUgraph optional_infer_child = nullptr;
     CUgraph reuse_child = nullptr;  // Optional IF/ELSE false body; null means skip on reuse.
     CUdeviceptr decision_record = 0u;  // Both records must be 16-byte aligned.

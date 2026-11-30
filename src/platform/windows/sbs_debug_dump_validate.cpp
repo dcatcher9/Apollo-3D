@@ -269,26 +269,15 @@ namespace platf::sbs_debug {
             static_cast<std::uint32_t>(subtitle_disposition)) {
           return false;
         }
-        const bool subtitle_held_with_depth =
-          subtitle_disposition == subtitle_disposition_e::held_with_depth;
-        if (subtitle_held_with_depth && ordinal != 0u) {
-          const auto previous_slot = (oldest_slot + ordinal - 1u) % capacity;
-          const auto previous_base = record_base(previous_slot);
-          for (std::size_t index = 0u; index < subtitle_plane_word_count; ++index) {
-            if (word(base + word_index(record_word_e::subtitle_plane_begin) + index) !=
-                word(previous_base +
-                     word_index(record_word_e::subtitle_plane_begin) + index)) {
-              return false;
-            }
-          }
-          for (std::size_t index = 0u; index < models::depth_coordinate_v2::subtitle_condition_param_word_count; ++index) {
-            if (word(base + word_index(record_word_e::subtitle_condition_begin) + index) !=
-                word(previous_base +
-                     word_index(record_word_e::subtitle_condition_begin) + index)) {
-              return false;
-            }
-          }
-        }
+        // The mask network's abstention holds no text and is not usable. A root that asked for
+        // an observation without the network may have been given its mask (a text game's own
+        // text), and such an observation can hold text. The ring does not record that a mask
+        // was given: the dump's own root is held to the package's given rows, an earlier root
+        // only to the work it asked for.
+        const bool observation_without_network = record(record_word_e::expected_work) ==
+          cuda_conditional_graph::work_flags_value(cuda_conditional_graph::work_flag_e::subtitle_observation);
+        const bool text_may_be_given = observation_without_network &&
+          (!matched_frame || completed.text_rows_given != 0u);
 
         const bool suppressed = (flags & subtitle_suppressed) != 0u;
         if (!suppressed) {
@@ -310,16 +299,15 @@ namespace platf::sbs_debug {
             {static_cast<int>(plane[subtitle_plane_field_extent_offset]), static_cast<int>(plane[subtitle_plane_field_extent_offset + 1u])}, content);
           if (!subtitle_plane_words_are_canonical(plane) ||
               !field_valid ||
-              (subtitle_disposition == subtitle_disposition_e::abstention &&
+              (subtitle_disposition == subtitle_disposition_e::abstention && !text_may_be_given &&
                (plane[subtitle_plane_flags_word] != 0u || plane[subtitle_plane_current_slot_mask_word] != 0u)) ||
               ui::join(plane.data() + subtitle_plane_analysis_generation_offset) != analysis_generation ||
               plane[subtitle_plane_source_extent_offset] != record(record_word_e::source_width) ||
               plane[subtitle_plane_source_extent_offset + 1u] != record(record_word_e::source_height) ||
               plane[subtitle_plane_field_extent_offset] != record(record_word_e::field_width) ||
               plane[subtitle_plane_field_extent_offset + 1u] != record(record_word_e::field_height) ||
-              (subtitle_held_with_depth ? published_frame == 0u || published_frame >= frame_id ||
-                 published_time == 0u || published_time > observation_timestamp_us :
-                 published_frame != frame_id || published_time != observation_timestamp_us) ||
+              // The observation is the record's own frame's, also when its depth was kept.
+              published_frame != frame_id || published_time != observation_timestamp_us ||
               !ui::condition_words_match_plane(condition, plane, true)) return false;
           // A standalone snapshot cannot distinguish a genuine empty from a clock-fault
           // redispatch with held hidden state. Only a proven new current observation (or an
@@ -330,8 +318,7 @@ namespace platf::sbs_debug {
             previous_ui_domain_tag == domain_tag &&
             published_frame != ui::join(previous_ui_plane->data() + subtitle_plane_frame_offset) &&
             published_time > ui::join(previous_ui_plane->data() + subtitle_plane_adaptive_offset + 4u);
-          if (!subtitle_held_with_depth &&
-              plane[subtitle_plane_flags_word] == subtitle_plane_current_valid_flag &&
+          if (plane[subtitle_plane_flags_word] == subtitle_plane_current_valid_flag &&
               ui::current_count(plane) == 0u &&
               ui::join(plane.data() + subtitle_plane_adaptive_offset + 4u) == published_time &&
               (explicit_reset || genuinely_newer) && !subtitle_ui_empty_has_no_hidden_plane(plane)) return false;
@@ -361,6 +348,9 @@ namespace platf::sbs_debug {
                 static_cast<std::uint32_t>(completed.field_height) ||
               (completed.matched_observation_timestamp_us != 0u &&
                observation_timestamp_us != completed.matched_observation_timestamp_us) ||
+              // A given mask takes the mask network's place: its root asks for an observation
+              // without the network.
+              (completed.text_rows_given != 0u && !observation_without_network) ||
               ((flags & input_domain_reset) != 0u) != completed.input_domain_reset) {
             return false;
           }
@@ -368,106 +358,6 @@ namespace platf::sbs_debug {
         }
       }
       return matched_frame_present;
-    }
-
-    bool subtitle_plane_state_matches_completion(
-      const std::vector<std::uint8_t> &plane,
-      const std::vector<std::uint8_t> &ring,
-      const frame &completed
-    ) {
-      using namespace models::host_sbs_gpu_trace;
-      if (subtitle_plane_state_matches_frame(plane, completed)) {
-        if (!completed.gpu_undecided_completion ||
-            !gpu_trace_ring_is_canonical(ring, completed)) {
-          return true;
-        }
-        const auto word = [&ring](const std::size_t index) {
-          std::uint32_t value = 0u;
-          std::memcpy(
-            &value, ring.data() + index * sizeof(std::uint32_t), sizeof(value)
-          );
-          return value;
-        };
-        const auto next_slot = word(word_index(header_word_e::next_slot));
-        const auto count = word(word_index(header_word_e::committed_count));
-        const auto oldest_slot = (next_slot + capacity - count) % capacity;
-        for (std::uint32_t ordinal = 0u; ordinal < count; ++ordinal) {
-          const auto base = record_base((oldest_slot + ordinal) % capacity);
-          if (join_u64(
-                word(base + word_index(record_word_e::frame_low)),
-                word(base + word_index(record_word_e::frame_high))
-              ) == completed.matched_frame_id) {
-            return static_cast<subtitle_disposition_e>(word(
-              base + word_index(record_word_e::subtitle_disposition)
-            )) != subtitle_disposition_e::held_with_depth;
-          }
-        }
-        return false;
-      }
-      if (!completed.gpu_undecided_completion ||
-          !gpu_trace_ring_is_canonical(ring, completed) ||
-          plane.size() != subtitle_plane_state_word_count * sizeof(std::uint32_t)) {
-        return false;
-      }
-      const auto held_frame_id = subtitle_u64(plane, subtitle_plane_frame_offset);
-      if (held_frame_id == 0u || held_frame_id >= completed.matched_frame_id) {
-        return false;
-      }
-      frame held = completed;
-      held.matched_frame_id = held_frame_id;
-      held.matched_observation_timestamp_us = subtitle_u64(plane, subtitle_plane_observation_timestamp_offset);
-      if (held.matched_observation_timestamp_us == 0u ||
-          held.matched_observation_timestamp_us > completed.matched_observation_timestamp_us) return false;
-      held.input_domain_reset = false;
-      held.gpu_undecided_completion = false;
-      if (!subtitle_plane_state_matches_frame(plane, held)) {
-        return false;
-      }
-
-      const auto word = [&ring](const std::size_t index) {
-        std::uint32_t value = 0u;
-        std::memcpy(
-          &value, ring.data() + index * sizeof(std::uint32_t), sizeof(value)
-        );
-        return value;
-      };
-      const auto next_slot = word(word_index(header_word_e::next_slot));
-      const auto count = word(word_index(header_word_e::committed_count));
-      const auto oldest_slot = (next_slot + capacity - count) % capacity;
-      std::optional<std::size_t> matched_plane_state_base;
-      for (std::uint32_t ordinal = 0u; ordinal < count; ++ordinal) {
-        const auto base = record_base((oldest_slot + ordinal) % capacity);
-        if (join_u64(
-              word(base + word_index(record_word_e::frame_low)),
-              word(base + word_index(record_word_e::frame_high))
-            ) == completed.matched_frame_id) {
-          matched_plane_state_base =
-            base + word_index(record_word_e::subtitle_plane_begin);
-        }
-      }
-      if (!matched_plane_state_base) {
-        return false;
-      }
-      const auto matched_record_base = *matched_plane_state_base -
-        word_index(record_word_e::subtitle_plane_begin);
-      if (static_cast<submission_class_e>(word(
-            matched_record_base + word_index(record_word_e::submission_class)
-          )) != submission_class_e::gpu_undecided ||
-          static_cast<depth_disposition_e>(word(
-            matched_record_base + word_index(record_word_e::depth_disposition)
-          )) != depth_disposition_e::reuse ||
-          static_cast<subtitle_disposition_e>(word(
-            matched_record_base + word_index(record_word_e::subtitle_disposition)
-          )) != subtitle_disposition_e::held_with_depth) {
-        return false;
-      }
-      for (std::size_t index = 0u; index < subtitle_plane_state_word_count;
-           ++index) {
-        if (word(*matched_plane_state_base + index) != subtitle_word(plane, index)) {
-          return false;
-        }
-      }
-      return true;
     }
 
     bool parallax_v2_state_matches_frame(
@@ -564,6 +454,17 @@ namespace platf::sbs_debug {
       }
     }
 
+    std::optional<text_mask_rows_t> text_mask_rows(const frame &completed) noexcept {
+      const auto source_width = completed.depth_input_region.width();
+      const auto source_height = completed.depth_input_region.height();
+      const bool given = completed.text_rows_given != 0u;
+      const auto count = given ? completed.text_rows_given :
+                                 models::text_mask_source_crop_height(source_width, source_height);
+      const auto top = given ? completed.text_rows_top : source_height - std::min(count, source_height);
+      if (count == 0u || top > source_height || count > source_height - top) return std::nullopt;
+      return text_mask_rows_t {top, count, given};
+    }
+
     bool subtitle_band_layout_is_authenticated(
       const DXGI_FORMAT format,
       const std::uint32_t width,
@@ -580,11 +481,12 @@ namespace platf::sbs_debug {
       // A picture too large for the mask has a one-pixel band.
       const bool has_band = source_width <= text_band_max_extent &&
                             source_height <= text_band_max_extent;
+      const auto rows = text_mask_rows(completed);
+      if (!rows) return false;
       const auto expected_width = has_band ? source_width : 1u;
-      const auto expected_height = has_band ?
-        models::text_mask_source_crop_height(source_width, source_height) : 1u;
+      const auto expected_height = has_band ? rows->count : 1u;
       constexpr std::size_t pixel_bytes = 4u * sizeof(std::uint16_t);
-      return format == DXGI_FORMAT_R16G16B16A16_FLOAT && expected_height != 0u &&
+      return format == DXGI_FORMAT_R16G16B16A16_FLOAT &&
              width == expected_width && height == expected_height &&
              row_bytes == static_cast<std::size_t>(expected_width) * pixel_bytes &&
              byte_count == row_bytes * expected_height;
@@ -603,14 +505,15 @@ namespace platf::sbs_debug {
       const auto word = [&identity](std::size_t index) { return subtitle_word(identity, index); };
       state_words_t scene {};
       std::memcpy(scene.data(), state.data(), sizeof(scene));
-      // The observation the plane state is of: the completed frame, or the earlier one a held
-      // completion keeps.
+      // The observation the plane state is of: the completed frame.
       const auto owner_frame = subtitle_u64(plane, subtitle_plane_frame_offset);
       const auto scene_clock = static_cast<std::uint64_t>(scene[gain_last_observation_low]) |
         (static_cast<std::uint64_t>(scene[gain_last_observation_high]) << 32u);
       const auto source_width = completed.depth_input_region.width();
       const auto source_height = completed.depth_input_region.height();
-      const auto band_height = models::text_mask_source_crop_height(source_width, source_height);
+      // The rows the mask covers: the mask network's bottom band, or a given mask's own rows.
+      const auto rows = text_mask_rows(completed);
+      if (!rows) return false;
       const bool field_valid = models::subtitle_analysis_field_valid(
         source_width, source_height, {completed.field_width, completed.field_height}, completed.field_content);
       // Word 2 says the mask network ran for the observation and its mask is current; it can be
@@ -624,7 +527,7 @@ namespace platf::sbs_debug {
           subtitle_u64(identity, 4u) != owner_frame ||
           subtitle_u64(identity, 6u) != completed.depth_input_region.analysis_generation ||
           word(8u) != source_width || word(9u) != source_height ||
-          word(10u) != source_height - band_height || word(11u) != band_height ||
+          word(10u) != rows->top || word(11u) != rows->count ||
           word(12u) != static_cast<std::uint32_t>(completed.field_width) ||
           word(13u) != static_cast<std::uint32_t>(completed.field_height) ||
           word(14u) != 0u || word(15u) != 0u ||
@@ -635,20 +538,19 @@ namespace platf::sbs_debug {
       }
       if (mask_current == 1u && (source_width > text_band_max_extent ||
                                  source_height > text_band_max_extent)) return false;
-      const bool current = owner_frame == completed.matched_frame_id;
+      // The text is the completed frame's. The identity's clock is the one of the depth the
+      // mask was observed against: the frame's own, or with a kept depth the earlier one the
+      // scene state still carries, which only a root the GPU decided can have.
       const auto clock = subtitle_u64(identity, 20u);
-      if (owner_frame == 0u || clock == 0u ||
-          clock != subtitle_u64(plane, subtitle_plane_observation_timestamp_offset) ||
-          (current ? clock != completed.matched_observation_timestamp_us :
-            (!completed.gpu_undecided_completion || owner_frame >= completed.matched_frame_id ||
-             clock > completed.matched_observation_timestamp_us || clock != scene_clock))) return false;
-      frame published = completed;
-      published.matched_frame_id = owner_frame;
-      published.matched_observation_timestamp_us = clock;
-      if (!subtitle_plane_state_matches_frame(plane, published) || scene[control_reserved_0] != 0u) return false;
+      const auto plane_clock = subtitle_u64(plane, subtitle_plane_observation_timestamp_offset);
+      if (owner_frame == 0u || owner_frame != completed.matched_frame_id || clock == 0u ||
+          plane_clock != completed.matched_observation_timestamp_us ||
+          (clock != plane_clock &&
+           (!completed.gpu_undecided_completion || clock > plane_clock || clock != scene_clock))) return false;
+      if (!subtitle_plane_state_matches_frame(plane, completed) || scene[control_reserved_0] != 0u) return false;
       // The caller authenticates the complete sealed scene state before this join. The plane
       // state says the mask and the depth are both usable exactly when the mask is current and
-      // the scene's state is published for the same observation.
+      // the scene's state is the one the mask was observed against.
       const bool scene_ready = state[frame_valid] == 1.0f &&
         scene[renderer_authorization_bits] == contract_tag &&
         scene[joint_plane_mode_bits] == adaptive_policy_id && clock == scene_clock;

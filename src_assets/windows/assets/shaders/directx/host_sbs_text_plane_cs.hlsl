@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The subtitle protection of one completed observation, from the text mask alone.
 //
-// There are no lines and no rectangles here. The text mask (host_sbs_text_mask_cs.hlsl) marks
-// the band pixels that are text; every marked pixel is protected. What this file adds is the
+// There are no lines and no rectangles here. The text mask marks the pixels that are text;
+// every marked pixel is protected. The mask is the mask network's over the picture's bottom
+// band (host_sbs_text_mask_cs.hlsl), or one the host is given for the rows its text is in
+// (host_sbs_text_given_mask_cs.hlsl); nothing here depends on which. What this file adds is the
 // one number the protection needs, the plane the text is held at, and the records that tie the
 // mask to its observation:
 //
 //   begin_main    one thread, every completion. Reads the root: a held root changes nothing;
 //                 otherwise it says whether the mask network ran for this observation, arms the
 //                 mask and count passes (or leaves them unarmed), clears the counts and writes
-//                 the observation's identity.
+//                 the observation's identity. An observation is of one frame's text. Its depth
+//                 is either inferred for the same frame or kept from an earlier one; then the
+//                 identity names the clock of the depth it was made against.
 //   count_main    every band pixel, armed by begin_main. For each protected pixel, the scene's
 //                 parallax under it names the first plane level that clears it; the level's
 //                 bucket is counted.
@@ -28,7 +32,8 @@ Texture2D<float> BaseField : register(t2);
 Texture2D<uint> TextMatte : register(t3);     // the band at native size: 1 where protected
 ByteAddressBuffer ActualRoot : register(t4);  // the conditional root of this completion
 
-// Step: [0] state, [4] reason; [16] the mask pass's groups, [32] the count pass's groups.
+// Step: [0] state, [4] reason, [8] 1 when the depth of this observation is a kept one;
+// [16] the mask pass's groups, [32] the count pass's groups.
 RWByteAddressBuffer Step : register(u0);
 RWStructuredBuffer<uint> PlaneCounts : register(u1);
 RWStructuredBuffer<uint> PlaneState : register(u2);
@@ -41,7 +46,8 @@ cbuffer TextPlaneConstants : register(b2) {
     uint4 plane_frame;       // source frame lo/hi, analysis generation lo/hi
     uint4 plane_content;     // the picture's cells in the field, half open
     uint4 plane_observation; // source time lo/hi, transaction token lo/hi
-    uint4 plane_request;     // postprocess mode, expected work, 1 when the mask pass can run, 0
+    uint4 plane_request;     // postprocess mode, expected work, 1 when the mask can be used, the mask's source
+    uint4 plane_rows;        // a given mask's first row and row count in the analysed picture, 0, 0
 };
 
 static const uint ADAPTIVE = V2_SUBTITLE_PLANE_ADAPTIVE_OFFSET;
@@ -62,8 +68,15 @@ bool PolicyValid() {
                   v2_joint_observation_timestamp_high) == plane_observation.xy);
 }
 
-// The band: the picture's bottom rows, as the mask network's input is cut.
+// The rows the mask covers: the picture's bottom rows as the mask network's input is cut, or
+// the rows a given mask says its text is in.
 bool Band(out uint top, out uint height) {
+    if (plane_request.w == TEXT_SOURCE_GIVEN) {
+        top = plane_rows.x;
+        height = plane_rows.y;
+        return height != 0u && top <= plane_source.y && height <= plane_source.y - top &&
+            plane_rows.z == 0u && plane_rows.w == 0u;
+    }
     return V2TextMaskComputeCrop(plane_source.x, plane_source.y, top, height) && height != 0u;
 }
 
@@ -81,7 +94,7 @@ bool SourceValid() {
         plane_content.z <= plane_field.x && plane_content.w <= plane_field.y &&
         all(plane_content == DepthAnalysisContentCells()) &&
         any(plane_frame.xy != 0u) && any(plane_observation.xy != 0u) &&
-        plane_request.z <= 1u && plane_request.w == 0u;
+        plane_request.z <= 1u && plane_request.w <= TEXT_SOURCE_GIVEN;
 }
 
 // The picture also has a band and the field is one the contract lists: only then can text be
@@ -92,28 +105,37 @@ bool GeometryValid() {
         V2TextMaskFieldIsCalibrated(plane_field.x, plane_field.y) && Band(top, height);
 }
 
-// The root is this completion's own, it ran the depth and, with `network`, the mask network.
-// The host sends mode 1 (the GPU decided) or 2 (forced). Asked work 1 is the mask network; work
-// 2 is an observation without it, whose root carries no network marker.
-bool RootCurrent(out bool network) {
+// The root is this completion's own. It ran the depth, or with `kept` it kept the depth of an
+// earlier frame, and with `network` it ran the mask network. The host sends mode 1 (the GPU
+// decided) or 2 (forced); only the GPU can decide to keep. Asked work 1 is the mask network;
+// work 2 is an observation without it, whose root carries no network marker.
+bool RootCurrent(out bool network, out bool kept) {
     uint mode = plane_request.x, expected = plane_request.y;
     uint2 token = plane_observation.zw, cookie = token ^ uint2(0xa3756c91u, 0x5c8a936eu);
+    uint decision = ActualRoot.Load(0u);
     uint marker = ActualRoot.Load(28u);
     network = marker == 0x52434f4fu;
-    if ((mode != 1u && mode != 2u) || expected > 2u ||
+    kept = decision == 0u;
+    if ((mode != 1u && mode != 2u) || expected > 2u || decision > 1u || (kept && mode != 1u) ||
         (marker != 0u && (!network || expected != 1u))) return false;
-    if (any(ActualRoot.Load4(0u) != uint4(1u, 1u ^ 0xd1ec15a5u ^ marker, token)) ||
+    if (any(ActualRoot.Load4(0u) != uint4(decision, decision ^ 0xd1ec15a5u ^ marker, token)) ||
         any(ActualRoot.Load4(16u) != uint4(cookie, 0x47524243u, marker)) ||
         any(ActualRoot.Load4(32u) != uint4(token, cookie)) ||
         any(ActualRoot.Load4(48u) != uint4(0x54535152u, expected, expected != 0u ? (expected ^ 0x6f435257u) : 0u, 0u)))
         return false;
     uint4 head = uint4(1u, 1u, 1u, 0u);
-    return all(ActualRoot.Load4(80u) == (mode == 2u ? uint4(0u, 0u, 0u, 0u) : head)) &&
+    uint4 inferred = mode == 2u ? uint4(0u, 0u, 0u, 0u) : kept ? uint4(0u, 1u, 1u, 0u) : head;
+    return all(ActualRoot.Load4(80u) == inferred) &&
         all(ActualRoot.Load4(240u) == head) &&
         all(ActualRoot.Load4(network ? 208u : 224u) == head);
 }
 
-uint IdentityWord(uint word, bool current, uint band_top, uint band_height) {
+// The clock of the scene state in force: the observation the kept depth was inferred for.
+uint2 SceneClock() {
+    return GeometryState[V2_STATE_VECTOR_GAIN_LAST_OBSERVATION_LOW].xy;
+}
+
+uint IdentityWord(uint word, bool current, bool kept, uint band_top, uint band_height) {
     if (word == 0u) return V2_TEXT_IDENTITY_SCHEMA;
     if (word == 1u) return V2_TEXT_IDENTITY_TAG;
     if (word == 2u) return current ? 1u : 0u;
@@ -125,8 +147,9 @@ uint IdentityWord(uint word, bool current, uint band_top, uint band_height) {
     if (word == 12u) return plane_field.x;
     if (word == 13u) return plane_field.y;
     if (word >= 16u && word < 20u) return plane_content[word - 16u];
-    if (word == 20u) return plane_observation.x;
-    if (word == 21u) return plane_observation.y;
+    // The draw binds the mask to the scene by this clock. A kept depth has its own.
+    if (word == 20u) return kept ? SceneClock().x : plane_observation.x;
+    if (word == 21u) return kept ? SceneClock().y : plane_observation.y;
     if (word == 22u) return V2_TEXT_IDENTITY_RECIPE;
     if (word == V2_TEXT_IDENTITY_MATTE_VALID_WORD) return current ? 1u : 0u;
     return 0u;
@@ -141,20 +164,27 @@ void begin_main() {
     if (any(ActualRoot.Load3(240u) == 0u)) return;
 
     uint band_top = 0u, band_height = 0u;
-    bool network = false;
+    bool network = false, kept = false;
     bool geometry = GeometryValid() && Band(band_top, band_height);
-    bool root = geometry && RootCurrent(network);
-    bool current = root && network && plane_request.z == 1u;
+    bool root = geometry && RootCurrent(network, kept);
+    // A given mask was made when the frame was submitted and needs no network; the network's
+    // mask needs the network to have run for this root.
+    bool given = plane_request.w == TEXT_SOURCE_GIVEN;
+    bool source = given ? !network : network;
+    bool current = root && source && plane_request.z == 1u;
+    kept = root && kept;
     Step.Store4(0u, uint4(current ? TEXT_STEP_CURRENT : TEXT_STEP_UNAVAILABLE,
-                          !geometry ? 1u : !root ? 2u : !network ? 3u : !current ? 4u : 0u, 0u, 0u));
+                          !geometry ? 1u : !root ? 2u : !source ? 3u : !current ? 4u : 0u,
+                          kept ? 1u : 0u, 0u));
     [loop]
     for (uint word = 0u; word < TEXT_COUNT_WORDS; ++word) PlaneCounts[word] = 0u;
     [loop]
     for (uint identity = 0u; identity < V2_TEXT_IDENTITY_WORD_COUNT; ++identity)
-        Identity[identity] = IdentityWord(identity, current, band_top, band_height);
+        Identity[identity] = IdentityWord(identity, current, kept, band_top, band_height);
     if (!current) return;
-    Step.Store4(TEXT_STEP_MASK_ARGUMENTS, uint4((plane_source.x + TEXT_MASK_TILE - 1u) / TEXT_MASK_TILE,
-                                                (band_height + TEXT_MASK_TILE - 1u) / TEXT_MASK_TILE, 1u, 0u));
+    if (!given)
+        Step.Store4(TEXT_STEP_MASK_ARGUMENTS, uint4((plane_source.x + TEXT_MASK_TILE - 1u) / TEXT_MASK_TILE,
+                                                    (band_height + TEXT_MASK_TILE - 1u) / TEXT_MASK_TILE, 1u, 0u));
     Step.Store4(TEXT_STEP_COUNT_ARGUMENTS, uint4((plane_source.x + TEXT_COUNT_TILE - 1u) / TEXT_COUNT_TILE,
                                                  (band_height + TEXT_COUNT_TILE - 1u) / TEXT_COUNT_TILE, 1u, 0u));
 }
@@ -278,8 +308,9 @@ bool HeaderValid(uint state[V2_SUBTITLE_PLANE_STATE_WORD_COUNT], bool exact_fram
     return TailValid(state);
 }
 
-// The scene's own state is published for this observation and usable.
-bool SceneReady() {
+// The scene's own state is usable for this observation: published for it, or with `kept` the
+// state of the earlier observation whose depth is kept, which is never newer than this one.
+bool SceneReady(bool kept) {
     uint vector_count, stride;
     GeometryState.GetDimensions(vector_count, stride);
     if (vector_count * 4u != V2_SHADOW_STATE_WORD_COUNT || stride != 16u || !PolicyValid()) return false;
@@ -295,7 +326,9 @@ bool SceneReady() {
     return V2CameraStateWithAdaptiveStateValid(active, control, mapping, camera) &&
         V2_STATE_FRAME_VALID(control) == 1.0f &&
         mapping.y == V2_CONTRACT_TAG && mapping.z == V2_ADAPTIVE_POLICY_ID &&
-        any(now != 0u) && all(camera.clock.xy == now) &&
+        any(now != 0u) &&
+        (kept ? any(camera.clock.xy != 0u) && !V2ClockAfter(camera.clock.xy, now) :
+                all(camera.clock.xy == now)) &&
         asuint(SBS_STATE_CONTRACT_TAG_BITS(
             DepthHealth[SBS_STATE_VECTOR_CONTRACT_TAG_BITS])) == SBS_ADAPTIVE_STATE_CONTRACT_TAG &&
         asuint(V2_STATE_CONTROL_RESERVED_0(control)) == 0u;
@@ -424,7 +457,7 @@ void resolve_main() {
         Previous[V2_SUBTITLE_PLANE_FRAME_OFFSET] != plane_frame.x ||
         Previous[V2_SUBTITLE_PLANE_FRAME_OFFSET + 1u] != plane_frame.y;
     bool mask = domain && Step.Load(0u) == TEXT_STEP_CURRENT;
-    bool scene = domain && health && SceneReady();
+    bool scene = domain && health && SceneReady(Step.Load(8u) == 1u);
 
     [unroll]
     for (uint clear = 0u; clear < V2_SUBTITLE_PLANE_STATE_WORD_COUNT; ++clear) Current[clear] = 0u;

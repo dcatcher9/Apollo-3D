@@ -99,10 +99,10 @@ namespace {
       bytecodes
     );
     groups::authenticate_group(
-      "Game 3D text UI",
+      "Given text mask",
       shader_root,
-      cache::text_game_ui_warp_specs,
-      cache::text_game_ui_warp_source_closure_sha256,
+      cache::text_given_mask_specs,
+      cache::text_given_mask_source_closure_sha256,
       bytecodes
     );
     // Display shaders use the build's source closure as their resource key. Runtime can

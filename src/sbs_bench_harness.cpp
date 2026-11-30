@@ -1341,7 +1341,6 @@ namespace sbs_bench {
       std::size_t subtitle_suppressed = 0u;
       std::size_t optional_text_mask = 0u;
       std::size_t subtitle_abstention = 0u;
-      std::size_t subtitle_held_with_depth = 0u;
       std::uint64_t newest_frame_id = 0u;
       std::uint64_t newest_analysis_generation = 0u;
       std::uint64_t newest_domain_tag = 0u;
@@ -1509,8 +1508,6 @@ namespace sbs_bench {
           ++summary.optional_text_mask;
         } else if (subtitle == subtitle_disposition_e::abstention) {
           ++summary.subtitle_abstention;
-        } else if (subtitle == subtitle_disposition_e::held_with_depth) {
-          ++summary.subtitle_held_with_depth;
         }
 
         if (ordinal + 1u == summary.committed_count) {
@@ -1536,9 +1533,8 @@ namespace sbs_bench {
              summary.gpu_undecided_submissions == expected_gpu_submissions &&
              summary.force_submissions + summary.gpu_undecided_submissions == expected_count &&
              summary.depth_infer + summary.depth_reuse == expected_count &&
-             summary.subtitle_held_with_depth <= summary.depth_reuse &&
              summary.subtitle_suppressed + summary.optional_text_mask +
-                 summary.subtitle_abstention + summary.subtitle_held_with_depth ==
+                 summary.subtitle_abstention ==
                expected_count &&
              summary.newest_frame_id == expected_newest_frame_id &&
              summary.newest_analysis_generation == expected_analysis_generation &&
@@ -3648,7 +3644,7 @@ namespace sbs_bench {
 
       using namespace models::host_sbs_gpu_trace;
       const nlohmann::ordered_json replay_trace_contract {
-        {"schema", 3},
+        {"schema", 4},
         {"role", "shared production estimator joint analysis refresh; offline ordered full-frame admission"},
         {"raw_trace", raw_trace_path.filename().string()},
         {"ring", {
@@ -3681,7 +3677,6 @@ namespace sbs_bench {
           {"suppressed", trace_summary.subtitle_suppressed},
           {"optional_text_mask", trace_summary.optional_text_mask},
           {"abstention", trace_summary.subtitle_abstention},
-          {"held_with_depth", trace_summary.subtitle_held_with_depth},
         }},
         {"per_frame_artifact_scope", {
           {"current_output", "sbs_*.png and authenticated final_parallax_*.f32"},

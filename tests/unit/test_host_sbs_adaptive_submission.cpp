@@ -27,8 +27,10 @@ namespace {
       .depth_owner_valid = true,
       .depth_owner_frame_id = 40u,
       .depth_owner_timestamp_us = 1000u,
-      .subtitle = receipt::subtitle_disposition_e::held_with_depth,
-      .subtitle_frame_id = 40u,
+      // A reuse keeps its depth owner and observes its own frame's text (work 2: without the
+      // mask network).
+      .subtitle = receipt::subtitle_disposition_e::abstention,
+      .subtitle_frame_id = 42u,
       .subtitle_domain_tag = 9u,
     };
   }
@@ -54,17 +56,19 @@ namespace {
     }
   };
 
-  TEST(HostSbsAdaptiveSubmissionTest, ReuseKeepsOneAnalysisOwnerApartFromCurrentColor) {
+  TEST(HostSbsAdaptiveSubmissionTest, ReuseKeepsItsDepthOwnerApartFromCurrentColorAndText) {
     const auto completed = completed_reuse();
     const publication_adapter_t adapter {completed.expected};
     const auto request = adapter.admit(&completed);
     ASSERT_TRUE(request.authorize_gpu_undecided_reuse);
+    // The next comparison names the kept depth's owner, not the frame whose text was observed.
     EXPECT_EQ(request.baseline_frame_id, 40u);
     EXPECT_EQ(request.gpu_reuse_decision_token, 43u);
     EXPECT_EQ(completed.expected.frame_id, 42u);
     EXPECT_EQ(completed.depth_owner_timestamp_us, 1000u);
-    EXPECT_FALSE(completed.subtitle_is_current());
-    EXPECT_EQ(completed.subtitle_frame_id, completed.depth_owner_frame_id);
+    EXPECT_TRUE(completed.subtitle_is_current());
+    EXPECT_EQ(completed.subtitle_frame_id, completed.expected.frame_id);
+    EXPECT_NE(completed.subtitle_frame_id, completed.depth_owner_frame_id);
   }
 
 
@@ -171,15 +175,17 @@ namespace {
       EXPECT_EQ(request.baseline_frame_id, 40u);
       EXPECT_EQ(models::classify_gpu_adaptive_submission(frame, request, false, true),
                 models::gpu_adaptive_submission_class_e::gpu_undecided);
-      // Model another authenticated near-reuse completion: color advances, while the full
-      // depth/subtitle tuple still belongs to the same original analyzed image.
+      // Model another authenticated near-reuse completion: color and text advance, while the
+      // depth still belongs to the same original analyzed image.
       completed.expected.frame_id = frame;
       completed.expected.transaction_token = frame;
       ++completed.expected.publication_sequence;
       completed.expected.observation_timestamp_us = timestamp;
+      completed.subtitle_frame_id = frame;
     }
     EXPECT_EQ(completed.depth_owner_frame_id, 40u);
-    EXPECT_EQ(completed.subtitle_frame_id, 40u);
+    EXPECT_EQ(completed.subtitle_frame_id, completed.expected.frame_id);
+    EXPECT_TRUE(completed.subtitle_is_current());
     EXPECT_EQ(completed.depth_owner_timestamp_us, 1000u);
   }
 

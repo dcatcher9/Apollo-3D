@@ -206,6 +206,10 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # is protected and held at one plane. Lines, rectangles, ribbons, the centre rule
             # and the box records left the contract with their producer passes.
             136: "301047f2c1664cc396e037e998427f0d05cc76675224f3386bcf9adaf55281c5",
+            # Text does not decide about depth: the mask network runs with every authenticated
+            # proposal that asks for it, a kept depth is an observation of the text too, and a
+            # mask the host is given takes the same chain for the rows its text is in.
+            137: "a1a6af8ae57ef0b5cccbadeb7ef953b4aa5c31a49de1bb50760b3df9812c653f",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -213,14 +217,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0x440D9002)
+        self.assertEqual(generator.contract_tag(contract), 0x01C7B25C)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "440d9002146c05a8b41dce352debbcca86a45887e8540d352097d7ea3e8f4b9f",
+            "01c7b25cc69a4afadfd88fd180bb94d2b0c7bd54c5e8a72c361b02c5e60c25ce",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9",
+            "8c27bb14c856e4c80eb9990149e3726375626474d61162b55b18893cdbe51430",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -456,7 +460,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 136u',
+                'contract_schema = 137u',
                 'text_mask_contract_schema = 39u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
@@ -470,7 +474,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'final_parallax_authority = "authenticated-subtitle-conditioned-r32f-diagnostic-only"',
                 'final_parallax_publication_policy = "atomic-joined-publication-retains-independent-final-diagnostic"',
                 'final_parallax_reuse_policy = '
-                '"reuse-holds-complete-base-state-matte-sct-scp-source-and-diagnostics-tuple"',
+                '"reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame"',
                 'subtitle_ui_plane_policy = '
                 '"current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3"',
                 'subtitle_plane_adaptive_known_flags = 28u',
@@ -512,7 +516,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 136u',
+                '#define V2_CONTRACT_SCHEMA 137u',
                 '#define V2_SUBTITLE_PLANE_ADAPTIVE_KNOWN_FLAGS 28u',
                 '#define V2_TEXT_IDENTITY_RECIPE 27u',
                 '#define V2_TEXT_IDENTITY_SCHEMA 5u',

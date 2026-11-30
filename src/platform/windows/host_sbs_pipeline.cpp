@@ -99,6 +99,7 @@ namespace platf::dxgi::host_sbs_pipeline {
       .display_band = completed.text_band.Get(),
       .condition_params = completed.subtitle_condition_params.Get(),
       .text_identity = completed.text_identity.Get(),
+      .rows_top = completed.text_rows_top,
     };
   }
 
@@ -192,7 +193,8 @@ namespace platf::dxgi::host_sbs_pipeline {
     models::host_sbs_subtitle_render_constants_t &constants,
     const bool materialize_inactive,
     subtitle_pin_t &pin,
-    std::string &error
+    std::string &error,
+    const std::uint32_t rows_top
   ) {
     namespace shared_warp = models::host_sbs_shared_ui_warp;
     pin = {};
@@ -211,7 +213,7 @@ namespace platf::dxgi::host_sbs_pipeline {
       const auto program = programs_.program();
       if (warp_.prepare_subtitle(
             device, context, program, request,
-            {constants.source_width, constants.source_height, constants.source_top},
+            {constants.source_width, constants.source_height, constants.source_top, rows_top},
             error
           ) &&
           warp_.matches(context, request)) {

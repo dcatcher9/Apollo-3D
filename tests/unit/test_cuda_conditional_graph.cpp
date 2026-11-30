@@ -1285,7 +1285,7 @@ TEST(CudaConditionalGraphContract, ResolvesOnlyExactCurrentReuseProposal) {
   EXPECT_FALSE(authenticated_receipt(reuse, request)) << "PROP is never a resolved receipt";
 }
 
-TEST(CudaConditionalGraphContract, AuthenticatesOptionalTextMaskOnlyOnInfer) {
+TEST(CudaConditionalGraphContract, AuthenticatesOptionalTextMaskOnInferAndReuse) {
   constexpr std::uint64_t token = 0x8877665544332211ull;
   const auto request = make_request(token, work_flag_e::optional_text_mask);
   ASSERT_TRUE(authenticated_request(request));
@@ -1306,14 +1306,39 @@ TEST(CudaConditionalGraphContract, AuthenticatesOptionalTextMaskOnlyOnInfer) {
     make_proposal(branch_e::reuse, token), request
   );
   EXPECT_TRUE(authenticated_receipt(reuse_receipt, request));
-  EXPECT_FALSE(authenticated_optional_text_mask_receipt(reuse_receipt, request));
-  EXPECT_EQ(reuse_receipt.reserved, 0u);
+  EXPECT_TRUE(authenticated_optional_text_mask_receipt(reuse_receipt, request))
+    << "The text of a frame is observed when its depth is kept";
+  EXPECT_EQ(reuse_receipt.decision, static_cast<std::uint32_t>(branch_e::reuse));
+  EXPECT_EQ(reuse_receipt.reserved, optional_text_mask_receipt_magic);
+  EXPECT_EQ(
+    reuse_receipt.decision_cookie,
+    static_cast<std::uint32_t>(branch_e::reuse) ^ decision_cookie ^
+      optional_text_mask_receipt_magic
+  );
 
-  auto forged_reuse_text_mask = reuse_receipt;
-  forged_reuse_text_mask.reserved = optional_text_mask_receipt_magic;
-  forged_reuse_text_mask.decision_cookie ^= optional_text_mask_receipt_magic;
-  EXPECT_FALSE(authenticated_receipt(forged_reuse_text_mask, request))
-    << "Ordinary text mask may not authenticate on a reuse receipt";
+  auto unbound_reuse_text_mask = reuse_receipt;
+  unbound_reuse_text_mask.decision_cookie ^= optional_text_mask_receipt_magic;
+  EXPECT_FALSE(authenticated_receipt(unbound_reuse_text_mask, request))
+    << "The text mask-run disposition is bound into the reuse receipt cookie too";
+  auto unmarked_reuse = reuse_receipt;
+  unmarked_reuse.reserved = 0u;
+  EXPECT_FALSE(authenticated_receipt(unmarked_reuse, request));
+
+  const auto child_absent_reuse = resolve_proposal(
+    make_proposal(branch_e::reuse, token), request, false
+  );
+  EXPECT_TRUE(authenticated_receipt(child_absent_reuse, request));
+  EXPECT_EQ(child_absent_reuse.decision, static_cast<std::uint32_t>(branch_e::reuse));
+  EXPECT_EQ(child_absent_reuse.reserved, 0u);
+  EXPECT_FALSE(authenticated_optional_text_mask_receipt(child_absent_reuse, request));
+
+  auto malformed_reuse = make_proposal(branch_e::reuse, token);
+  malformed_reuse.decision_cookie ^= 1u;
+  const auto fail_open_reuse = resolve_proposal(malformed_reuse, request);
+  EXPECT_TRUE(authenticated_receipt(fail_open_reuse, request));
+  EXPECT_EQ(fail_open_reuse.decision, static_cast<std::uint32_t>(branch_e::infer));
+  EXPECT_EQ(fail_open_reuse.reserved, 0u)
+    << "A malformed proposal infers without the text mask, whichever branch it named";
 
   auto malformed = make_proposal(branch_e::infer, token);
   malformed.decision_cookie ^= 1u;
@@ -1367,7 +1392,7 @@ TEST(CudaConditionalGraphContract, RetiredIndependentSubtitleWorkIsRejected) {
   }
 }
 
-TEST(CudaConditionalGraphContract, SubtitleAbstentionRemainsCoupledToTheDepthBranch) {
+TEST(CudaConditionalGraphContract, SubtitleAbstentionNeverCarriesTheTextMaskMarker) {
   constexpr std::uint64_t token = 0x6b5a493827160f1eull;
   const auto request = make_request(token, work_flag_e::subtitle_observation);
   ASSERT_TRUE(authenticated_request(request));
@@ -1436,15 +1461,23 @@ TEST(CudaConditionalGraphContract, EmbeddedPtxStagesThenCommitsAfterChildren) {
   EXPECT_EQ(ptx.find("setp.eq.u32 %p30, %r14, 16"), std::string_view::npos);
   EXPECT_EQ(ptx.find("setp.eq.u32 %p26, %r14, 8"), std::string_view::npos);
   EXPECT_NE(ptx.find("setp.eq.u32 %p20, %r14, 1"), std::string_view::npos);
-  EXPECT_NE(ptx.find("setp.eq.u32 %p25, %r22, 1"), std::string_view::npos);
-  EXPECT_NE(ptx.find("and.pred %p27, %p20, %p25"), std::string_view::npos)
-    << "The text mask sibling requires both optional work and the infer branch";
-  EXPECT_EQ(ptx.find("or.pred %p27"), std::string_view::npos)
-    << "No independent subtitle mode can bypass the joint infer branch";
+  EXPECT_NE(ptx.find("and.pred %p21, %p17, %p20"), std::string_view::npos)
+    << "The text mask sibling requires an authenticated proposal and optional work";
+  EXPECT_NE(ptx.find("and.pred %p21, %p21, %p22"), std::string_view::npos)
+    << "The text mask sibling requires its child to be present";
+  EXPECT_EQ(ptx.find("%p25"), std::string_view::npos)
+    << "The resolved depth branch does not gate the text mask sibling or its receipt";
+  EXPECT_EQ(ptx.find("%p27"), std::string_view::npos)
+    << "The resolved depth branch does not gate the text mask sibling or its receipt";
   const auto commit_entry = ptx.find(".visible .entry commit_after_children");
   ASSERT_NE(commit_entry, std::string_view::npos);
   const auto setter = ptx.substr(0u, commit_entry);
   const auto commit = ptx.substr(commit_entry);
+  EXPECT_NE(setter.find("selp.u32 %r29, 1, 0, %p21"), std::string_view::npos);
+  EXPECT_NE(commit.find("setp.eq.u32 %p24, %r8, 0x52434f4f"), std::string_view::npos);
+  EXPECT_NE(commit.find("and.pred %p24, %p24, %p20"), std::string_view::npos)
+    << "The commit accepts the marker only for a request that asked for the text mask";
+  EXPECT_NE(commit.find("and.pred %p24, %p24, %p22"), std::string_view::npos);
   EXPECT_NE(setter.find("st.global.u32 [%rd3+24], 0"), std::string_view::npos);
   EXPECT_EQ(setter.find("0x47524243"), std::string_view::npos);
   EXPECT_NE(commit.find("setp.eq.u32 %p14, %r7, 0"), std::string_view::npos);
@@ -2218,7 +2251,8 @@ TEST(CudaConditionalGraphHardware, ReceiptStaysUncommittedInsideEitherSiblingOrd
         for (const auto branch : {branch_e::reuse, branch_e::infer}) {
           const auto request = make_request(token, work);
           const bool depth_ran = branch == branch_e::infer;
-          const bool optional_ran = optional && depth_ran && work == work_flag_e::optional_text_mask;
+          // The text mask sibling runs beside a kept depth as beside an inferred one.
+          const bool optional_ran = optional && work == work_flag_e::optional_text_mask;
           const auto proposal = make_proposal(branch, token);
           if (optional) {
             ASSERT_TRUE(fixture.run_optional(proposal, request, depth_ran ? conditional_hardware_fixture_t::infer_marker : 0u, optional_ran ? conditional_hardware_fixture_t::optional_infer_marker : 0u, branch, true, optional_ran));
@@ -2312,11 +2346,11 @@ TEST(CudaConditionalGraphHardware, OptionalSiblingRequiresAuthenticatedProposalA
     make_proposal(branch_e::reuse, token),
     request,
     0u,
-    0u,
+    conditional_hardware_fixture_t::optional_infer_marker,
     branch_e::reuse,
     true,
-    false
-  ));
+    true
+  )) << "An authenticated reuse keeps its depth and still runs the optional text mask";
 
   for (const auto work : {8u, 16u}) {
     const auto retired_request = make_request(token, static_cast<work_flag_e>(work));
@@ -2348,6 +2382,17 @@ TEST(CudaConditionalGraphHardware, OptionalSiblingRequiresAuthenticatedProposalA
     true,
     false
   )) << "Malformed PROP must fail depth open while leaving optional text mask off";
+  auto malformed_reuse = make_proposal(branch_e::reuse, token);
+  malformed_reuse.decision_cookie ^= 1u;
+  EXPECT_TRUE(fixture.run_optional(
+    malformed_reuse,
+    request,
+    conditional_hardware_fixture_t::infer_marker,
+    0u,
+    branch_e::infer,
+    true,
+    false
+  )) << "A malformed reuse PROP infers and leaves optional text mask off";
 
   auto invalid_request = request;
   invalid_request.magic = 0u;
@@ -2389,7 +2434,7 @@ TEST(CudaConditionalGraphHardware, ParentBranchTimingCoversInferReuseAndSuppress
   for (const auto work : {work_flag_e::optional_text_mask, work_flag_e::subtitle_observation,
                          work_flag_e::none}) {
     for (const auto branch : {branch_e::infer, branch_e::reuse}) {
-      const bool optional_executes = optional_text_mask_executes(work_flags_value(work), branch);
+      const bool optional_executes = optional_text_mask_executes(work_flags_value(work));
       const auto request = make_request(token, work);
       ASSERT_TRUE(fixture.run_optional(
         make_proposal(branch, token), request,
@@ -2740,6 +2785,10 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtTextMaskTopology) {
     cuda.cuMemcpyHtoD(device_output, &output_sentinel, sizeof(output_sentinel)),
     CUDA_SUCCESS
   );
+  ASSERT_EQ(
+    cuda.cuMemcpyHtoD(mandatory_marker, &zero_marker, sizeof(zero_marker)),
+    CUDA_SUCCESS
+  );
   ASSERT_EQ(cuda.cuGraphLaunch(wrapper.get(), stream), CUDA_SUCCESS);
   ASSERT_EQ(cuda.cuStreamSynchronize(stream), CUDA_SUCCESS);
   ASSERT_EQ(
@@ -2747,14 +2796,21 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtTextMaskTopology) {
   );
   EXPECT_TRUE(authenticated_receipt(receipt, request));
   EXPECT_EQ(receipt.decision, static_cast<std::uint32_t>(branch_e::reuse));
-  EXPECT_FALSE(authenticated_optional_text_mask_receipt(receipt, request));
-  std::uint32_t reused_output_word = 0u;
+  EXPECT_TRUE(authenticated_optional_text_mask_receipt(receipt, request));
+  std::uint32_t reused_depth_word = 0x51u;
+  ASSERT_EQ(
+    cuda.cuMemcpyDtoH(&reused_depth_word, mandatory_marker, sizeof(reused_depth_word)),
+    CUDA_SUCCESS
+  );
+  EXPECT_EQ(reused_depth_word, 0u)
+    << "Authenticated reuse must keep the mandatory infer child dormant";
+  std::uint32_t reused_output_word = output_sentinel;
   ASSERT_EQ(
     cuda.cuMemcpyDtoH(&reused_output_word, device_output, sizeof(reused_output_word)),
     CUDA_SUCCESS
   );
-  EXPECT_EQ(reused_output_word, output_sentinel)
-    << "Authenticated reuse must keep the optional text mask child dormant";
+  EXPECT_NE(reused_output_word, output_sentinel)
+    << "Authenticated reuse must still execute the real text mask graph for its frame";
   EXPECT_TRUE(wrapper.reset());
   EXPECT_EQ(cuda.cuGraphDestroy(mandatory_graph), CUDA_SUCCESS);
   EXPECT_EQ(cuda.cuModuleUnload(marker_module), CUDA_SUCCESS);

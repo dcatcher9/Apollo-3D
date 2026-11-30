@@ -97,6 +97,7 @@ namespace platf::dxgi::host_sbs_pipeline {
     ID3D11ShaderResourceView *display_band = nullptr;  ///< t4: the text band of the completed observation
     ID3D11ShaderResourceView *condition_params = nullptr;  ///< t5: SCP
     ID3D11ShaderResourceView *text_identity = nullptr;  ///< t6: SCT
+    std::uint32_t rows_top = 0u;  ///< The first row of the analysed picture the matte covers.
 
     /** The band, condition and identity a glyph-enabled draw requires. */
     [[nodiscard]] bool complete() const noexcept {
@@ -155,7 +156,7 @@ namespace platf::dxgi::host_sbs_pipeline {
       return subtitles_ready_;
     }
 
-    /** Programs for routes outside this pass that share them (text-game pin, diagnostics). */
+    /** The programs, for what outside this pass shares them (readiness, Dump 3D diagnostics). */
     [[nodiscard]] models::host_sbs_shared_ui_warp::programs_t &programs() noexcept {
       return programs_;
     }
@@ -220,7 +221,8 @@ namespace platf::dxgi::host_sbs_pipeline {
       models::host_sbs_subtitle_render_constants_t &constants,
       bool materialize_inactive,
       subtitle_pin_t &pin,
-      std::string &error
+      std::string &error,
+      std::uint32_t rows_top = models::host_sbs_shared_ui_warp::subtitle_domain_t::bottom_rows
     );
 
   private:

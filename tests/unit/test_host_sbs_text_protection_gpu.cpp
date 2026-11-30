@@ -233,20 +233,23 @@ namespace {
     }
 
     // One completed observation. `network`: the mask network's child of the root ran.
-    // `held`: the root publishes nothing new. `mode` 1 is a root the GPU decided, 2 the forced
-    // root every live observation with a mask takes. `asked` is the optional work the host
-    // asked of the root; by default the network (1) when it ran, else an observation without
-    // it (2), which is what the host sends when the network may not run.
+    // `held`: the root publishes nothing new. `mode` 1 is a root the GPU decided, 2 a forced
+    // one. `asked` is the optional work the host asked of the root; by default the network (1)
+    // when it ran, else an observation without it (2), which is what the host sends when the
+    // network may not run. `kept_since_us`: the root kept the depth of the observation at that
+    // time, so the scene state is that observation's and not this one's.
     bool observe(std::uint64_t frame, std::uint64_t time_us, bool network = true, bool held = false,
-                 std::uint32_t mode = 2u, int asked = -1) {
+                 std::uint32_t mode = 2u, int asked = -1, std::uint64_t kept_since_us = 0u) {
+      const bool kept = kept_since_us != 0u;
+      const std::uint64_t scene_time_us = kept ? kept_since_us : time_us;
       const std::uint64_t token = 0x1000u + frame;
       const std::uint32_t t0 = static_cast<std::uint32_t>(token), t1 = static_cast<std::uint32_t>(token >> 32u);
       const std::uint32_t c0 = t0 ^ 0xa3756c91u, c1 = t1 ^ 0x5c8a936eu;
       const std::uint32_t marker = network ? 0x52434f4fu : 0u;
       const std::uint32_t expected = asked >= 0 ? static_cast<std::uint32_t>(asked) : network ? 1u : 2u;
       std::array<std::uint32_t, 64u> root {};
-      root[0] = 1u;
-      root[1] = 1u ^ 0xd1ec15a5u ^ marker;
+      root[0] = kept ? 0u : 1u;
+      root[1] = root[0] ^ 0xd1ec15a5u ^ marker;
       root[2] = t0;
       root[3] = t1;
       root[4] = c0;
@@ -265,6 +268,9 @@ namespace {
       };
       if (mode != 2u) {
         head(80u);
+        if (kept) {
+          root[80u / 4u] = 0u;  // the depth stages of a kept root run no group
+        }
       }
       if (!held) {
         head(240u);
@@ -293,15 +299,15 @@ namespace {
       scene[v2::contract_tag_bits] = v2::contract_tag;
       scene[v2::renderer_authorization_bits] = v2::contract_tag;
       scene[v2::joint_plane_mode_bits] = v2::adaptive_policy_id;
-      clock(v2::gain_last_observation_low, time_us);
+      clock(v2::gain_last_observation_low, scene_time_us);
       scene[v2::gain_clock_armed] = 1u;
       scene[v2::gain_seed_count] = 1u;
       put(v2::gain_target_zero, 0.0f);
       put(v2::gain_target_inverse_scale, 1.0f / coordinate_.raw_coordinate_scale);
       put(v2::gain_target_nearest, coordinate_.raw_coordinate_scale);
       put(v2::gain_display_limit, v2::direct_container_limit);
-      clock(v2::gain_seed_first_low, time_us);
-      clock(v2::gain_seed_last_low, time_us);
+      clock(v2::gain_seed_first_low, scene_time_us);
+      clock(v2::gain_seed_last_low, scene_time_us);
       put(v2::gain_seed_mean_nearest, coordinate_.raw_coordinate_scale);
       put(v2::gain_seed_mean_zero, 0.0f);
       scene[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(scene);
@@ -321,7 +327,10 @@ namespace {
         .postprocess_mode = mode,
         .expected_work = expected,
         .input_domain_reset = false,
-        .band = band_srv_.Get(),
+        .given = given_rows_ != 0u,
+        .given_top = given_top_,
+        .given_rows = given_rows_,
+        .band = given_rows_ != 0u ? given_band_srv_.Get() : band_srv_.Get(),
         .maps = maps_srv_.Get(),
         .root = root_srv_.Get(),
         .root_arguments = root_.Get(),
@@ -345,8 +354,134 @@ namespace {
       std::uint32_t width = 0u;
       matte_ = read(views.matte.Get(), width);
       step_ = read(views.step.Get());
-      return state_words_.size() == v2::subtitle_plane_state_word_count && matte_.size() == static_cast<std::size_t>(source_w) * band_h;
+      return state_words_.size() == v2::subtitle_plane_state_word_count &&
+             matte_.size() == static_cast<std::size_t>(source_w) * (given_rows_ != 0u ? given_rows_ : band_h);
     }
+
+    // ---- A mask the host is given: a text game's own text ----
+    //
+    // The helper's text is two lines of upright bars, eight pixels wide and eight apart, white.
+    // The captured picture is mid grey and shows the lines it is told to.
+    static constexpr std::uint32_t given_top = 784u, given_rows = 144u;
+    static constexpr std::uint32_t line_left = 600u, line_right = 1304u;
+    static constexpr std::array<std::array<std::uint32_t, 2u>, 2u> lines {{{800u, 840u}, {880u, 920u}}};
+
+    [[nodiscard]] static bool on_bar(std::uint32_t x) {
+      return x >= line_left && x < line_right && ((x - line_left) / 8u) % 2u == 0u;
+    }
+
+    [[nodiscard]] static int line_of(std::uint32_t y) {
+      for (std::size_t line = 0u; line < lines.size(); ++line) {
+        if (y >= lines[line][0] && y < lines[line][1]) {
+          return static_cast<int>(line);
+        }
+      }
+      return -1;
+    }
+
+    void prepare_given() {
+      namespace cache = models::host_sbs_shader_cache;
+      const auto sources = cache::snapshot_sources(SUNSHINE_SHADERS_DIR, cache::text_given_mask_specs);
+      ASSERT_TRUE(sources);
+      std::array<ComPtr<ID3D11ComputeShader>, 3u> passes;
+      for (std::size_t index = 0u; index < passes.size(); ++index) {
+        const auto code = cache::get(sources, cache::text_given_mask_specs[index]);
+        ASSERT_TRUE(code && !code->empty());
+        ASSERT_TRUE(SUCCEEDED(device_->CreateComputeShader(code->data(), code->size(), nullptr, &passes[index])));
+      }
+      ASSERT_TRUE(unit_.prepare_given({passes[0].Get(), passes[1].Get(), passes[2].Get()}));
+      // The helper's picture of its text: premultiplied white, alpha is coverage.
+      std::vector<std::uint32_t> coverage(static_cast<std::size_t>(source_w) * source_h, 0u);
+      for (std::uint32_t y = 0u; y < source_h; ++y) {
+        for (std::uint32_t x = 0u; x < source_w; ++x) {
+          if (line_of(y) >= 0 && on_bar(x)) {
+            coverage[static_cast<std::size_t>(y) * source_w + x] = 0xffffffffu;
+          }
+        }
+      }
+      ASSERT_TRUE(texture(source_w, source_h, DXGI_FORMAT_B8G8R8A8_UNORM, coverage.data(), source_w * 4u, coverage_srv_));
+      D3D11_SAMPLER_DESC sampler {};
+      sampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+      sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+      sampler.MaxLOD = D3D11_FLOAT32_MAX;
+      ASSERT_TRUE(SUCCEEDED(device_->CreateSamplerState(&sampler, &sampler_)));
+      D3D11_TEXTURE2D_DESC band {};
+      band.Width = source_w;
+      band.Height = given_rows;
+      band.MipLevels = band.ArraySize = band.SampleDesc.Count = 1u;
+      band.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+      band.Usage = D3D11_USAGE_DEFAULT;
+      band.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+      ComPtr<ID3D11Texture2D> made;
+      ASSERT_TRUE(SUCCEEDED(device_->CreateTexture2D(&band, nullptr, &made)));
+      ASSERT_TRUE(SUCCEEDED(device_->CreateShaderResourceView(made.Get(), nullptr, &given_band_srv_)));
+      ASSERT_TRUE(SUCCEEDED(device_->CreateUnorderedAccessView(made.Get(), nullptr, &given_band_uav_)));
+    }
+
+    // The captured picture: mid grey, with the helper's bars in white on the lines `shown` names,
+    // as far along each line as `shown_before`.
+    void set_picture(std::array<bool, 2u> shown, std::uint32_t shown_before = source_w) {
+      std::vector<std::uint32_t> picture(static_cast<std::size_t>(source_w) * source_h, 0xff808080u);
+      for (std::uint32_t y = 0u; y < source_h; ++y) {
+        const int line = line_of(y);
+        for (std::uint32_t x = 0u; x < source_w && line >= 0; ++x) {
+          if (shown[static_cast<std::size_t>(line)] && on_bar(x) && x < shown_before) {
+            picture[static_cast<std::size_t>(y) * source_w + x] = 0xffffffffu;
+          }
+        }
+      }
+      picture_srv_.Reset();
+      ASSERT_TRUE(texture(source_w, source_h, DXGI_FORMAT_R8G8B8A8_UNORM, picture.data(), source_w * 4u, picture_srv_));
+    }
+
+    // Makes the given matte for the picture, as the estimator does when it submits the frame.
+    // Without `text` nothing is given for the frame: the mask is an empty one over the same rows.
+    bool give(const bool text = true) {
+      given_top_ = given_top;
+      given_rows_ = given_rows;
+      return unit_.observe_given(context_.Get(), {
+        .picture = picture_srv_.Get(),
+        .coverage = text ? coverage_srv_.Get() : nullptr,
+        .sampler = sampler_.Get(),
+        .band = given_band_uav_.Get(),
+        .source_width = source_w,
+        .source_height = source_h,
+        .source_left = 0u,
+        .source_top = 0u,
+        .top = given_top,
+        .rows = given_rows,
+        .text_first = text ? lines[0][0] : given_top,
+        .text_end = text ? lines[1][1] : given_top,
+        .rect = {0.0f, 0.0f, 1.0f / static_cast<float>(source_w), 1.0f / static_cast<float>(source_h)},
+        .colour_mode = 0u,
+        .sdr_white = 0.0f,
+      });
+    }
+
+    // The matte's protected pixels on each line's bars, and those anywhere else.
+    struct given_counts_t {
+      std::array<std::size_t, 2u> on_line {};
+      std::size_t elsewhere = 0u;
+    };
+
+    [[nodiscard]] given_counts_t count_given() const {
+      given_counts_t counts;
+      for (std::uint32_t row = 0u; row < given_rows; ++row) {
+        const int line = line_of(given_top + row);
+        for (std::uint32_t x = 0u; x < source_w; ++x) {
+          if (matte_[static_cast<std::size_t>(row) * source_w + x] == 1u) {
+            ++(line >= 0 && on_bar(x) ? counts.on_line[static_cast<std::size_t>(line)] : counts.elsewhere);
+          }
+        }
+      }
+      return counts;
+    }
+
+    static constexpr std::size_t bar_pixels_per_line = static_cast<std::size_t>((line_right - line_left) / 2u) * 40u;
+    std::uint32_t given_top_ = 0u, given_rows_ = 0u;
+    ComPtr<ID3D11ShaderResourceView> coverage_srv_, picture_srv_, given_band_srv_;
+    ComPtr<ID3D11UnorderedAccessView> given_band_uav_;
+    ComPtr<ID3D11SamplerState> sampler_;
 
     [[nodiscard]] float plane() const {
       return std::bit_cast<float>(condition_words_[v2::subtitle_condition_param_target_word]);
@@ -462,15 +597,87 @@ namespace {
     expect_records_agree();
   }
 
-  // The mask network only runs on a forced root, which is this fixture's default. A root the GPU
-  // decided never has it: the observation then publishes that no mask is current.
-  TEST_F(HostSbsTextProtectionGpuTest, ARootTheGpuDecidedHasNoMask) {
+  // A root the GPU decided is an observation like a forced one: with the network its mask is
+  // current, without it the observation publishes that no mask is.
+  TEST_F(HostSbsTextProtectionGpuTest, ARootTheGpuDecidedIsObservedLikeAForcedOne) {
     set_maps(true);
     set_scene(0.01f, 0.03f);
-    ASSERT_TRUE(observe(1u, 1'000'000u, false, false, 1u));
+    ASSERT_TRUE(observe(1u, 1'000'000u, true, false, 1u));
+    EXPECT_EQ(step_[0u], protection::step_current);
+    EXPECT_EQ(step_[2u], 0u) << "its depth is its own";
+    EXPECT_EQ(identity_words_[2u], 1u);
+    EXPECT_EQ(identity_words_[20u], 1'000'000u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], v2::subtitle_condition_param_fully_active_value);
+    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
+    expect_records_agree();
+
+    ASSERT_TRUE(observe(2u, 1'016'667u, false, false, 1u));
     EXPECT_NE(step_[0u], protection::step_current);
     EXPECT_EQ(identity_words_[2u], 0u);
-    EXPECT_EQ(identity_words_[4u], 1u) << "the identity still names the observation";
+    EXPECT_EQ(identity_words_[4u], 2u) << "the identity still names the observation";
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
+    expect_records_agree();
+  }
+
+  // The text of a frame is observed also when the root keeps the depth of an earlier frame. The
+  // mask is this frame's, the plane is taken from the kept depth under it and keeps following
+  // over time, and the identity names the clock of the depth the mask was observed against.
+  TEST_F(HostSbsTextProtectionGpuTest, AKeptDepthStillGetsThisFramesText) {
+    set_maps(false);
+    set_scene(0.03f, 0.0f);
+    ASSERT_TRUE(observe(1u, 1'000'000u));
+    ASSERT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
+
+    // Text appears on a frame whose depth is kept: it is protected at once.
+    set_maps(true);
+    ASSERT_TRUE(observe(2u, 1'016'667u, true, false, 1u, -1, 1'000'000u));
+    EXPECT_EQ(step_[0u], protection::step_current);
+    EXPECT_EQ(step_[2u], 1u) << "the step says the depth is a kept one";
+    EXPECT_GT(std::count(matte_.begin(), matte_.end(), 1u), 0);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], v2::subtitle_condition_param_fully_active_value);
+    EXPECT_FLOAT_EQ(plane(), level_for(0.03f));
+    EXPECT_EQ(identity_words_[2u], 1u);
+    EXPECT_EQ(identity_words_[4u], 2u) << "the mask is frame 2's";
+    EXPECT_EQ(identity_words_[20u], 1'000'000u) << "observed against the depth of the first observation";
+    EXPECT_EQ(identity_words_[21u], 0u);
+    EXPECT_EQ(identity_words_[23u], 1u);
+    EXPECT_EQ(state_words_[v2::subtitle_plane_frame_offset], 2u);
+    EXPECT_EQ(state_words_[v2::subtitle_plane_observation_timestamp_offset], 1'016'667u);
+    expect_records_agree();
+
+    // The plane follows over the frames' own time while the depth stays the kept one.
+    set_scene(0.01f, 0.0f);
+    ASSERT_TRUE(observe(3u, 1'033'334u, true, false, 1u, -1, 1'000'000u));
+    EXPECT_LT(plane(), level_for(0.03f));
+    EXPECT_GT(plane(), level_for(0.01f));
+    EXPECT_EQ(identity_words_[4u], 3u);
+    EXPECT_EQ(identity_words_[20u], 1'000'000u);
+    expect_records_agree();
+
+    // The text goes: the kept depth's observation says so for this frame.
+    set_maps(false);
+    ASSERT_TRUE(observe(4u, 1'050'001u, true, false, 1u, -1, 1'000'000u));
+    EXPECT_EQ(std::count(matte_.begin(), matte_.end(), 1u), 0);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
+    EXPECT_EQ(identity_words_[2u], 1u);
+    expect_records_agree();
+  }
+
+  // Only the GPU can decide to keep a depth, and a kept depth is never newer than the frame.
+  TEST_F(HostSbsTextProtectionGpuTest, AKeptDepthMustBeTheGpusDecisionAndNotNewerThanTheFrame) {
+    set_maps(true);
+    set_scene(0.01f, 0.03f);
+    // A forced root cannot have kept its depth: the root is not this completion's own.
+    ASSERT_TRUE(observe(1u, 1'016'667u, true, false, 2u, -1, 1'000'000u));
+    EXPECT_NE(step_[0u], protection::step_current);
+    EXPECT_EQ(step_[1u], 2u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
+    expect_records_agree();
+    // A scene newer than the frame is not the depth this frame was observed against.
+    ASSERT_TRUE(observe(2u, 1'033'334u, true, false, 1u, -1, 1'050'000u));
+    EXPECT_EQ(step_[0u], protection::step_current) << "the mask itself is this frame's";
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
     EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
     expect_records_agree();
   }
@@ -556,6 +763,171 @@ namespace {
       EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u) << asked;
       expect_records_agree();
     }
+  }
+
+  // A mask the host is given, a text game's own text, is the frame's text mask in place of the
+  // mask network's. Each line answers for itself: a line the picture shows is protected, a line
+  // the helper still reports but the picture no longer shows is let go. The plane, the identity
+  // and the condition are the shared chain's, and the identity names the rows the text is in.
+  TEST_F(HostSbsTextProtectionGpuTest, AGivenMaskProtectsTheLinesThePictureShows) {
+    prepare_given();
+    set_maps(false);  // the network has nothing to say here, and is not asked
+    std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, 0.01f);
+    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
+
+    // Both lines are on screen.
+    set_picture({true, true});
+    ASSERT_TRUE(give());
+    ASSERT_TRUE(observe(1u, 1'000'000u, false));
+    EXPECT_EQ(step_[0u], protection::step_current);
+    auto counts = count_given();
+    EXPECT_EQ(counts.on_line[0u], bar_pixels_per_line);
+    EXPECT_EQ(counts.on_line[1u], bar_pixels_per_line);
+    EXPECT_EQ(counts.elsewhere, 0u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], v2::subtitle_condition_param_fully_active_value);
+    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
+    EXPECT_EQ(identity_words_[2u], 1u);
+    EXPECT_EQ(identity_words_[8u], source_w);
+    EXPECT_EQ(identity_words_[9u], source_h);
+    EXPECT_EQ(identity_words_[10u], given_top) << "the rows are the text's own, not the bottom band";
+    EXPECT_EQ(identity_words_[11u], given_rows);
+    EXPECT_EQ(identity_words_[23u], 1u);
+    EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], 2u * bar_pixels_per_line);
+    expect_records_agree();
+
+    // The second line goes from the picture while the helper still reports it: only it is let go.
+    set_picture({true, false});
+    ASSERT_TRUE(give());
+    ASSERT_TRUE(observe(2u, 1'016'667u, false));
+    counts = count_given();
+    EXPECT_EQ(counts.on_line[0u], bar_pixels_per_line);
+    EXPECT_EQ(counts.on_line[1u], 0u);
+    EXPECT_EQ(counts.elsewhere, 0u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+    expect_records_agree();
+
+    // The same on a frame whose depth is a kept one: the text is this frame's all the same.
+    set_picture({false, true});
+    ASSERT_TRUE(give());
+    ASSERT_TRUE(observe(3u, 1'033'334u, false, false, 1u, -1, 1'016'667u));
+    EXPECT_EQ(step_[2u], 1u);
+    counts = count_given();
+    EXPECT_EQ(counts.on_line[0u], 0u);
+    EXPECT_EQ(counts.on_line[1u], bar_pixels_per_line);
+    EXPECT_EQ(counts.elsewhere, 0u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+    expect_records_agree();
+
+    // Hidden text over the scene: nothing is protected, and the observation says so.
+    set_picture({false, false});
+    ASSERT_TRUE(give());
+    ASSERT_TRUE(observe(4u, 1'050'001u, false));
+    counts = count_given();
+    EXPECT_EQ(counts.on_line[0u] + counts.on_line[1u] + counts.elsewhere, 0u);
+    EXPECT_EQ(step_[0u], protection::step_current) << "the empty mask is still this observation's";
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
+    expect_records_agree();
+  }
+
+  // A game types a line in: the helper already has the whole line, the picture only its first
+  // letters. The line answers stretch by stretch, so the letters on screen are protected and
+  // those the screen does not have yet, further along, are not.
+  TEST_F(HostSbsTextProtectionGpuTest, AGivenLineIsProtectedOnlyAsFarAsThePictureShowsIt) {
+    prepare_given();
+    set_maps(false);
+    std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, 0.01f);
+    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
+    constexpr std::uint32_t typed_to = 896u;  // a boundary of the 64-column blocks stretches are judged in
+    set_picture({true, true}, typed_to);
+    ASSERT_TRUE(give());
+    ASSERT_TRUE(observe(1u, 1'000'000u, false));
+    EXPECT_EQ(step_[0u], protection::step_current);
+    std::size_t typed_missing = 0u, untyped_marked = 0u, off_text = 0u;
+    for (std::uint32_t row = 0u; row < given_rows; ++row) {
+      const bool on_line = line_of(given_top + row) >= 0;
+      for (std::uint32_t x = 0u; x < source_w; ++x) {
+        const bool marked = matte_[static_cast<std::size_t>(row) * source_w + x] == 1u;
+        if (!(on_line && on_bar(x))) {
+          off_text += marked;
+        } else if (x < typed_to) {
+          typed_missing += !marked;
+        } else if (x >= typed_to + 128u) {
+          // The block right after the last letter goes with it; two blocks on nothing is shown.
+          untyped_marked += marked;
+        }
+      }
+    }
+    EXPECT_EQ(typed_missing, 0u);
+    EXPECT_EQ(untyped_marked, 0u);
+    EXPECT_EQ(off_text, 0u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+    expect_records_agree();
+  }
+
+  // A frame of a text game for which the helper gives nothing has a mask all the same, an empty
+  // one over the rows the last mask covered. Its records say there is no text, so the plane of
+  // the line before is not left over for the next line, and the planes keep their size.
+  TEST_F(HostSbsTextProtectionGpuTest, AFrameWithNothingGivenHasAnEmptyMaskOverTheSameRows) {
+    prepare_given();
+    set_maps(false);
+    std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, 0.01f);
+    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
+    EXPECT_FALSE(unit_.given_rows(source_w)) << "no mask was made yet";
+    set_picture({true, true});
+    ASSERT_TRUE(give());
+    ASSERT_TRUE(observe(1u, 1'000'000u, false));
+    ASSERT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+    ASSERT_FLOAT_EQ(plane(), level_for(0.01f));
+    const auto kept = unit_.given_rows(source_w);
+    ASSERT_TRUE(kept);
+    EXPECT_EQ(*kept, (std::array<UINT, 2u> {given_top, given_rows}));
+    EXPECT_FALSE(unit_.given_rows(source_w + 16u)) << "the rows are of this picture's width";
+
+    // The line goes and the helper reports nothing.
+    set_picture({false, false});
+    ASSERT_TRUE(give(false));
+    ASSERT_TRUE(observe(2u, 1'016'667u, false));
+    EXPECT_EQ(step_[0u], protection::step_current) << "an empty mask is a mask";
+    const auto counts = count_given();
+    EXPECT_EQ(counts.on_line[0u] + counts.on_line[1u] + counts.elsewhere, 0u);
+    EXPECT_EQ(identity_words_[2u], 1u);
+    EXPECT_EQ(identity_words_[10u], given_top);
+    EXPECT_EQ(identity_words_[11u], given_rows);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
+    EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], 0u);
+    expect_records_agree();
+    EXPECT_EQ(unit_.given_rows(source_w), kept);
+
+    // The next line appears over a nearer scene: it takes its own plane at once.
+    std::fill(base.begin(), base.end(), 0.03f);
+    base_srv_.Reset();
+    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
+    set_picture({true, true});
+    ASSERT_TRUE(give());
+    ASSERT_TRUE(observe(3u, 1'033'334u, false));
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+    EXPECT_FLOAT_EQ(plane(), level_for(0.03f));
+    expect_records_agree();
+  }
+
+  // A given mask belongs to the frame it was made for: an observation that names other rows, or
+  // one for which no mask was made, has no mask.
+  TEST_F(HostSbsTextProtectionGpuTest, AGivenMaskIsOnlyTheFramesItWasMadeFor) {
+    prepare_given();
+    set_maps(false);
+    std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, 0.01f);
+    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
+    set_picture({true, true});
+    ASSERT_TRUE(give());
+    given_top_ = given_top + 16u;  // the completion names other rows than the mask was made for
+    ASSERT_TRUE(observe(1u, 1'000'000u, false));
+    EXPECT_NE(step_[0u], protection::step_current);
+    EXPECT_EQ(identity_words_[2u], 0u);
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
+    expect_records_agree();
   }
 
   // A held root publishes nothing: every record and the matte stay the previous observation's.

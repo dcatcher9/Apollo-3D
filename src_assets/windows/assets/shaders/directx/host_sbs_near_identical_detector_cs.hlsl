@@ -258,8 +258,7 @@ bool NearIdenticalReceiptValid(
             (decision_token_high ^ NEAR_IDENTICAL_TOKEN_HIGH_COOKIE) &&
         (optional_marker == 0u ||
          (optional_marker == NEAR_IDENTICAL_OPTIONAL_RECEIPT_MAGIC &&
-          request_work == NEAR_IDENTICAL_WORK_OPTIONAL_TEXT_MASK &&
-          decision == NEAR_IDENTICAL_DECISION_INFER));
+          request_work == NEAR_IDENTICAL_WORK_OPTIONAL_TEXT_MASK));
     optional_text_mask = receipt_valid &&
         optional_marker == NEAR_IDENTICAL_OPTIONAL_RECEIPT_MAGIC;
     return receipt_valid;
@@ -448,9 +447,11 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
 // Every interop resource has been unmapped. One direct finalizer validates the joint refresh
 // authority and writes the argument records the postprocess passes run from. For the text
 // protection it writes three proof records and no subtitle state: the mask network's child ran
-// (208), an observation completed without it (224), an observation completed (240). A forced
-// root keeps its host-authored direct depth dispatches; only a GPU-undecided root has its depth
-// argument records written here.
+// (208), an observation completed without it (224), an observation completed (240). The text
+// of a frame is observed whether its depth was inferred or kept: a committed reuse is an
+// observation too, made against the depth that is kept. A forced root keeps its host-authored
+// direct depth dispatches; only a GPU-undecided root has its depth argument records written
+// here.
 [numthreads(1, 1, 1)]
 void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
     uint decision;
@@ -464,8 +465,11 @@ void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
     bool run_infer = receipt_valid &&
         decision == NEAR_IDENTICAL_DECISION_INFER &&
         NearIdenticalDepthConstantsValid();
+    bool run_reuse = receipt_valid &&
+        decision == NEAR_IDENTICAL_DECISION_REUSE &&
+        NearIdenticalDepthConstantsValid();
     bool run_observation = near_identical_expected_work != 0u &&
-        (run_infer || force_exact_publication);
+        (run_infer || run_reuse || force_exact_publication);
     bool run_optional = run_observation &&
         near_identical_expected_work == NEAR_IDENTICAL_WORK_OPTIONAL_TEXT_MASK &&
         receipt_valid && optional_text_mask;

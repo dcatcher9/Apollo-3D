@@ -38,22 +38,6 @@ namespace platf::sbs_debug {
 
   struct frame;
 
-  /**
-   * The Game 3D text pin of a dumped draw: where the host placed the text its helper reported.
-   * The frame is drawn as every other frame is, so `sbs.png` shows the pin.
-   */
-  struct text_game_pin_evidence {
-    bool selected = false;  ///< The draw took the pinned route; its shader still judged the frame.
-    bool text_shown = false;  ///< The answer of the latest earlier observation read back.
-    std::array<std::int32_t, 4> client {};  ///< The game's picture in source pixels: left, top, right, bottom.
-    std::array<std::uint32_t, 2> text_rows {};  ///< First and end source row of the current text.
-    std::array<std::uint32_t, 2> band_rows {};  ///< First and end source row of the pin planes.
-    float plane = 0.0f;  ///< The text plane (full-source U).
-    float sdr_white = 0.0f;  ///< SDR white of an HDR capture (scRGB).
-    /// Texels judged, their two sums, glyph texels: the latest earlier observation.
-    std::array<std::uint32_t, 4> verdict {};
-  };
-
   /** Optional requested-dump observation of one successful draw, not UI authority. */
   struct actual_draw_evidence {
     bool requested = false, captured = false, selected_shader = false;
@@ -72,8 +56,6 @@ namespace platf::sbs_debug {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shared_pin_weights, shared_pin_field, shared_pin_rows;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shared_pin_mapping, shared_pin_boundary;
     Microsoft::WRL::ComPtr<ID3D11Buffer> shared_pin_geometry;
-    /// The text pin of a Game 3D text game's draw; null for every other draw.
-    std::shared_ptr<text_game_pin_evidence> text_game_pin;
 
     void release_resources() noexcept {
       matte.Reset();
@@ -169,6 +151,11 @@ namespace platf::sbs_debug {
     ID3D11ShaderResourceView *text_identity = nullptr;
     /** The band the mask was made from, at native size, as display colour. */
     ID3D11ShaderResourceView *text_band = nullptr;
+    /**
+     * A mask the host was given (a text game's own text) covers these rows of the analysed
+     * picture: the first row and how many. Zero rows: the mask network's bottom band.
+     */
+    std::uint32_t text_rows_top = 0u, text_rows_given = 0u;
     ID3D11ShaderResourceView *gpu_trace_ring = nullptr;
     ID3D11ShaderResourceView *shadow_state = nullptr;
     ID3D11ShaderResourceView *shadow_frame_stats = nullptr;
@@ -195,7 +182,7 @@ namespace platf::sbs_debug {
     std::optional<models::depth_video_region_plan_t> depth_video_plan;
     /** True when this completion was the first frame after its analysis domain was rearmed. */
     bool input_domain_reset = false;
-    /** True when the completed depth branch remains device-owned and needs the trace for proof. */
+    /** True when the GPU decided whether this completion's depth was inferred or kept. */
     bool gpu_undecided_completion = false;
     /** True when this completion did no subtitle work and left the plane state as it was. */
     bool subtitle_work_suppressed = false;

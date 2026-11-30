@@ -1,5 +1,5 @@
 {
-  "schema": 136,
+  "schema": 137,
   "vector_width": 4,
   "capture_provenance": {
     "schema": 3,
@@ -204,7 +204,7 @@
     "schema": 4,
     "authority": "authenticated-subtitle-conditioned-r32f-diagnostic-only",
     "publication_policy": "atomic-joined-publication-retains-independent-final-diagnostic",
-    "reuse_policy": "reuse-holds-complete-base-state-matte-sct-scp-source-and-diagnostics-tuple",
+    "reuse_policy": "reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame",
     "invalid_policy": "fail-closed-flat",
     "current_rgb_policy": "bounded-matched-color-reuse-current-draw-can-only-revoke-matte"
   },
@@ -309,7 +309,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "aa8cbc5c86bcad497cae3c7ecfe3a19e0f08684263d876b9140f2655dada6db9"
+    "source_closure_sha256": "8c27bb14c856e4c80eb9990149e3726375626474d61162b55b18893cdbe51430"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,

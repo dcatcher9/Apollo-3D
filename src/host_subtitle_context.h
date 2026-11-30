@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace models::host_subtitle_context {
@@ -14,6 +15,7 @@ namespace models::host_subtitle_context {
     browser_video,
     registered_video_player,
     foreground_app,
+    game_text,  ///< A Game 3D text game: its text is a mask its helper gives, not one the host finds.
   };
 
   [[nodiscard]] constexpr std::string_view kind_name(const kind_e kind) noexcept {
@@ -24,6 +26,8 @@ namespace models::host_subtitle_context {
         return "registered-video-player";
       case kind_e::foreground_app:
         return "foreground-app";
+      case kind_e::game_text:
+        return "game-text";
       default:
         return "disabled";
     }
@@ -45,7 +49,8 @@ namespace models::host_subtitle_context {
 
   /** Native kinds identify a root window and process only; they share retention rules. */
   [[nodiscard]] constexpr bool is_native_kind(const kind_e kind) noexcept {
-    return kind == kind_e::registered_video_player || kind == kind_e::foreground_app;
+    return kind == kind_e::registered_video_player || kind == kind_e::foreground_app ||
+           kind == kind_e::game_text;
   }
 
   /** Semantic subtitle authority. Fullscreen and windowed content use the same identity rules. */
@@ -60,6 +65,29 @@ namespace models::host_subtitle_context {
 
     [[nodiscard]] constexpr bool operator==(const key_t &) const = default;
   };
+
+  /**
+   * What a Game 3D text game whose helper gives its text makes of a native foreground candidate.
+   * Empty when the candidate is not that game's process: the registry and the owner's switch
+   * then decide as for any application. For the game's process they are never asked. It is the
+   * game's given-text context while its window in front is the one its text is taken for, and
+   * no context at all for another window of it, as for the moment after it made a new one.
+   * Window handles are 32 bits in either process.
+   */
+  [[nodiscard]] constexpr std::optional<key_t> text_game_key(
+    const std::uint64_t window,
+    const std::uint32_t process_id,
+    const std::uint64_t text_game_window,
+    const std::uint32_t text_game_process_id
+  ) noexcept {
+    if (text_game_process_id == 0u || process_id != text_game_process_id) {
+      return std::nullopt;
+    }
+    if (text_game_window == 0u || static_cast<std::uint32_t>(window) != static_cast<std::uint32_t>(text_game_window)) {
+      return key_t {};
+    }
+    return key_t {kind_e::game_text, window, process_id};
+  }
 
   /** Positioned presentation authority is separate from the retained semantic video identity. */
   struct presentation_authority_t {
@@ -134,6 +162,7 @@ namespace models::host_subtitle_context {
           return candidate.document_id != 0 && candidate.video_id != 0 ? candidate : key_t {};
         case kind_e::registered_video_player:
         case kind_e::foreground_app:
+        case kind_e::game_text:
           candidate.document_id = 0;
           candidate.video_id = 0;
           return candidate;

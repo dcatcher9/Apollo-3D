@@ -28,7 +28,7 @@ namespace {
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
   };
 
-  TEST_F(HostSbsGpuCompletionReadbackTest, JointReuseSnapshotSurvivesSourceOverwriteAndFullSlots) {
+  TEST_F(HostSbsGpuCompletionReadbackTest, ReuseSnapshotSurvivesSourceOverwriteAndFullSlots) {
     const auto expected = fixture::expected();
     const auto snapshot = fixture::snapshot(expected);
     ASSERT_TRUE(receipt::decode(snapshot, expected));
@@ -55,26 +55,33 @@ namespace {
       EXPECT_EQ(actual.depth, receipt::depth_disposition_e::reuse);
       EXPECT_TRUE(actual.depth_cache_authorized());
       EXPECT_EQ(actual.depth_owner_frame_id, expected.baseline_frame_id);
-      EXPECT_EQ(actual.subtitle, receipt::subtitle_disposition_e::held_with_depth);
-      EXPECT_EQ(actual.subtitle_frame_id, actual.depth_owner_frame_id);
-      EXPECT_FALSE(actual.subtitle_is_current());
+      // The depth is the kept one; the text is this frame's own observation.
+      EXPECT_EQ(actual.subtitle, receipt::subtitle_disposition_e::optional_text_mask);
+      EXPECT_EQ(actual.subtitle_frame_id, expected.frame_id);
+      EXPECT_NE(actual.subtitle_frame_id, actual.depth_owner_frame_id);
+      EXPECT_TRUE(actual.subtitle_is_current());
     }
   }
 
-  TEST_F(HostSbsGpuCompletionReadbackTest, OrdinaryReuseKeepsThePreviousSubtitleObservation) {
-    const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
-    const auto observed = models::detail::publication_receipt_readback_for_test(
-      device.Get(), context.Get(), fixture::snapshot(expected), expected
-    );
-    ASSERT_TRUE(observed.completed);
-    ASSERT_FALSE(observed.result.failed);
-    ASSERT_EQ(observed.result.count, receipt::slot_count);
-    for (std::size_t i = 0u; i < observed.result.count; ++i) {
-      const auto &actual = observed.result.receipts[i];
-      EXPECT_EQ(actual.depth_owner_frame_id, expected.baseline_frame_id);
-      EXPECT_EQ(actual.subtitle, receipt::subtitle_disposition_e::held_with_depth);
-      EXPECT_EQ(actual.subtitle_frame_id, expected.frame_id - 1u);
-      EXPECT_FALSE(actual.subtitle_is_current());
+  TEST_F(HostSbsGpuCompletionReadbackTest, OrdinaryReuseObservesItsOwnSubtitleBesideTheKeptDepth) {
+    for (const bool optional_child : {true, false}) {
+      SCOPED_TRACE(optional_child);
+      const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
+      const auto observed = models::detail::publication_receipt_readback_for_test(
+        device.Get(), context.Get(), fixture::snapshot(expected, graph::branch_e::reuse, optional_child), expected
+      );
+      ASSERT_TRUE(observed.completed);
+      ASSERT_FALSE(observed.result.failed);
+      ASSERT_EQ(observed.result.count, receipt::slot_count);
+      for (std::size_t i = 0u; i < observed.result.count; ++i) {
+        const auto &actual = observed.result.receipts[i];
+        EXPECT_EQ(actual.depth, receipt::depth_disposition_e::reuse);
+        EXPECT_EQ(actual.depth_owner_frame_id, expected.baseline_frame_id);
+        EXPECT_EQ(actual.subtitle, optional_child ?
+          receipt::subtitle_disposition_e::optional_text_mask : receipt::subtitle_disposition_e::abstention);
+        EXPECT_EQ(actual.subtitle_frame_id, expected.frame_id);
+        EXPECT_TRUE(actual.subtitle_is_current());
+      }
     }
   }
 

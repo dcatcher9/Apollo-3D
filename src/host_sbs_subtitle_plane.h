@@ -79,13 +79,9 @@ namespace models::host_sbs_subtitle_plane {
 
   [[nodiscard]] inline bool condition_words_match_plane(
     const condition_words_t &condition, const words_t &plane,
-    const bool geometry_ready, const bool allow_unpublished = false
+    const bool geometry_ready
   ) noexcept {
     const auto count = current_count(plane);
-    if (count == 0u && allow_unpublished && std::all_of(condition.begin(), condition.end(),
-          [](auto value) { return value == 0u; })) {
-      return true;
-    }
     if (condition[0u] != v2::subtitle_condition_param_schema ||
         condition[1u] != v2::subtitle_condition_param_tag) return false;
     // Protected pixels can lie over a sample of the scene that is not a number. The

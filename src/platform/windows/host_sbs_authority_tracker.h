@@ -55,6 +55,8 @@ namespace platf::dxgi {
     models::host_subtitle_context::presentation_authority_t observed_authority;
     std::uint64_t subtitle_context_generation = 0u;
     bool subtitle_context_eligible = false;
+    // The context's text is a mask the host is given (a text game's), not one it finds.
+    bool subtitle_text_given = false;
     // Semantic retention during a freshly verified modal loop permits no positioned glyph
     // authority. Keep it separate from the normal per-frame eligibility used by rendering.
     bool subtitle_context_suppression_eligible = false;
@@ -93,6 +95,9 @@ namespace platf::dxgi {
       const video_player::registry_t *registry = nullptr;
       /** The estimator's pending root is an ROI completion. */
       bool pending_roi_completion = false;
+      /** The Game 3D text game in front whose helper gives its text, when this session converts one. */
+      std::uint64_t text_game_window = 0u;
+      std::uint32_t text_game_process_id = 0u;
     };
 
     struct observation_t {

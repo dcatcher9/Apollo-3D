@@ -17,6 +17,18 @@ TEXT_PROTECTION_CONSTANT TEXT_MASK_CUTOFF_ALPHA8 = 38u;
 TEXT_PROTECTION_CONSTANT TEXT_MASK_TILE = 8u;
 TEXT_PROTECTION_CONSTANT TEXT_COUNT_TILE = 16u;
 
+// Where an observation's mask comes from: the mask network's maps over the picture's bottom
+// band, or a mask the host is given for the rows its text is in.
+TEXT_PROTECTION_CONSTANT TEXT_SOURCE_NETWORK = 0u;
+TEXT_PROTECTION_CONSTANT TEXT_SOURCE_GIVEN = 1u;
+
+// A given mask's record of its stretches: one cell of this many words for each block of columns
+// of each row, up to these many rows and blocks, then one word for the text as a whole.
+TEXT_PROTECTION_CONSTANT TEXT_GIVEN_CELL_WORDS = 3u;
+TEXT_PROTECTION_CONSTANT TEXT_GIVEN_BLOCK_COLUMNS = 64u;
+TEXT_PROTECTION_CONSTANT TEXT_GIVEN_BLOCK_LIMIT = 64u;
+TEXT_PROTECTION_CONSTANT TEXT_GIVEN_ROW_LIMIT = 4096u;
+
 // The step record begin_main writes: the state and the reason, then the thread groups of the
 // mask pass and of the count pass as indirect arguments.
 TEXT_PROTECTION_CONSTANT TEXT_STEP_BYTES = 48u;

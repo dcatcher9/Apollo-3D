@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 136u;
-  inline constexpr std::uint32_t contract_tag = 0x440D9002u;
-  inline constexpr std::string_view contract_canonical_sha256 = "301047f2c1664cc396e037e998427f0d05cc76675224f3386bcf9adaf55281c5";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "440d9002146c05a8b41dce352debbcca86a45887e8540d352097d7ea3e8f4b9f";
+  inline constexpr std::uint32_t contract_schema = 137u;
+  inline constexpr std::uint32_t contract_tag = 0x01C7B25Cu;
+  inline constexpr std::string_view contract_canonical_sha256 = "a1a6af8ae57ef0b5cccbadeb7ef953b4aa5c31a49de1bb50760b3df9812c653f";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "01c7b25cc69a4afadfd88fd180bb94d2b0c7bd54c5e8a72c361b02c5e60c25ce";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -27,7 +27,7 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t final_parallax_contract_schema = 4u;
   inline constexpr std::string_view final_parallax_authority = "authenticated-subtitle-conditioned-r32f-diagnostic-only";
   inline constexpr std::string_view final_parallax_publication_policy = "atomic-joined-publication-retains-independent-final-diagnostic";
-  inline constexpr std::string_view final_parallax_reuse_policy = "reuse-holds-complete-base-state-matte-sct-scp-source-and-diagnostics-tuple";
+  inline constexpr std::string_view final_parallax_reuse_policy = "reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame";
   inline constexpr std::string_view final_parallax_invalid_policy = "fail-closed-flat";
   inline constexpr std::string_view final_parallax_current_rgb_policy = "bounded-matched-color-reuse-current-draw-can-only-revoke-matte";
   inline constexpr std::string_view selected_map_contract_json = "{\"schema\":2,\"authority\":\"authenticated-ordinary-base-inverse-v2\",\"base_inverse\":\"at-most-11-step-contractive-fixed-point-on-ordinary-base-with-existing-roi-embedding\",\"sample_policy\":\"one-native-bilinear-color-sample-at-authenticated-base-uv\",\"subtitle_policy\":\"ordinary-renderers-have-no-subtitle-selector\",\"shared_map\":\"separate-authenticated-same-draw-native-shared-pin-field-and-inverse-not-this-base-diagnostic\",\"invalid_subtitle_policy\":\"preserve-authorized-base-with-subtitle-permission-disabled\",\"invalid_depth_policy\":\"independent-flat-identity-renderer\",\"empty_policy\":\"joined-new-empty-matte-zero-scp-inactive-immediate-base-no-added-frame-delay\"}";

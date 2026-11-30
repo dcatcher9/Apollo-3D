@@ -48,7 +48,7 @@
 #include "packed_output_fit.h"
 #include "reshade_bridge.h"
 #include "sbs_debug_dump.h"
-#include "text_game_pin_controller.h"
+#include "text_game_text.h"
 #include "utils.h"
 #include "src/capture_image_pool.h"
 #include "src/config.h"
@@ -673,7 +673,7 @@ namespace platf::dxgi {
         // so the flat fallback is never repeated at stream cadence.
         // Its picture comes from capture, and a still one would otherwise never be converted
         // again: a few times a second the conversion looks again at which window is in front
-        // and at the owner's consent, and reports what protects the text.
+        // and at the owner's consent, and tells the setup card what protects the text.
         return text_game_ai_active && (depth_work_needs_service() || std::chrono::steady_clock::now() - text_game_serviced_at >= std::chrono::milliseconds(250));
       }
       if (white_query_due) {
@@ -784,7 +784,7 @@ namespace platf::dxgi {
         // only while this session can really convert it, so the client never widens for nothing.
         bool text_game_in_front = false;
         if (!game_source && text_game_eligible && models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer)) {
-          game_source = text_game_pin.observe(
+          game_source = text_game_text.observe(
             std::chrono::steady_clock::now(),
             {display->screen_x, display->screen_y, display->screen_x + display->width, display->screen_y + display->height}
           );
@@ -803,7 +803,7 @@ namespace platf::dxgi {
           // moves between the Host AI path and the export or flat path. Both draw into the same
           // packed intermediate and encoder input: pixels and geometry of one route must never
           // be repeated or reused as the other's.
-          if (text_game_pin.switch_route(text_game_ai_active)) {
+          if (text_game_text.switch_route(text_game_ai_active)) {
             matched_presentation_cache.reset();
             latest_v2_lineage.reset();
             host_sbs_encoder_input_state.reset();
@@ -1569,11 +1569,25 @@ namespace platf::dxgi {
                 if (late && diagnostics_enabled && !latest_v2_lineage.receipt) {
                   ++matched_stats_publication_late_ready;
                 }
+                if (text_game_ai_active && !latest_v2_lineage.receipt) {
+                  // What the GPU found for a text game's frame, for the setup card and the log.
+                  // Only a mask its helper gave is the game's own text.
+                  text_game_text.note_observation(
+                    receipt.expected.frame_id,
+                    receipt.expected.text_given && receipt.text_protected,
+                    std::chrono::steady_clock::now()
+                  );
+                }
                 latest_v2_lineage.receipt = receipt;
               }
             }
           };
           consume_publications(false);
+          if (text_game_ai_active) {
+            // Every conversion, also the few a second of a still picture: the card forgets what
+            // it is not told again.
+            text_game_text.report(std::chrono::steady_clock::now(), diagnostics_enabled);
+          }
 
           // Retire a ready prior root before deriving this frame's DDup/adaptive proof. Its new
           // field publication invalidates the old borrowed aliases; a later nonblocking receipt
@@ -1861,9 +1875,9 @@ namespace platf::dxgi {
                     *matched_candidate_slot,
                     live_source_desc
                   );
-                // This only permits the detector to decide reuse. The estimator still forces every
-                // observation the mask network may run on, so a root is GPU-undecided only when
-                // that network may not run. Native USER32 suppression is excluded above.
+                // This only permits the detector to decide reuse. Text does not decide about
+                // depth: a frame with a text mask may keep its depth like any other, and its text
+                // is observed all the same. Native USER32 suppression is excluded above.
                 const auto adaptive_request =
                   models::make_gpu_adaptive_request(
                     frame_id,
@@ -1892,6 +1906,27 @@ namespace platf::dxgi {
                   test_native_pacing_gate_configured = true;
                 }
 #endif
+                // A text game's frame takes its text from the game's helper: the mask the
+                // estimator is given in place of the mask network's. A frame of such a game for
+                // which the helper gives nothing has no text mask; the host never looks for one.
+                std::optional<models::given_text_mask_t> given_text;
+                bool text_given = false;
+                if (text_game_ai_active && matched_candidate_slot->attribution.subtitle_text_given) {
+                  given_text.emplace();
+                  if (optional_work == models::depth_optional_work_mode_e::ordinary) {
+                    Microsoft::WRL::ComPtr<ID3D11Resource> captured_resource;
+                    Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_texture;
+                    matched_candidate_slot->analysis_input_srv()->GetResource(&captured_resource);
+                    if (SUCCEEDED(captured_resource.As(&captured_texture))) {
+                      D3D11_TEXTURE2D_DESC captured_desc {};
+                      captured_texture->GetDesc(&captured_desc);
+                      if (auto text = text_game_text.give_text(device.get(), device_ctx.get(), captured_desc, default_source_sdr_white_scrgb, std::chrono::steady_clock::now())) {
+                        given_text = *text;
+                        text_given = true;
+                      }
+                    }
+                  }
+                }
                 auto submitted = depth_estimator->estimate_depth(
                   matched_candidate_slot->analysis_input_srv(),
                   input_color_space,
@@ -1900,8 +1935,17 @@ namespace platf::dxgi {
                   matched_candidate_slot->attribution.depth_input_region,
                   optional_work,
                   adaptive_request,
-                  matched_candidate_slot->attribution.subtitle_context_generation
+                  matched_candidate_slot->attribution.subtitle_context_generation,
+                  given_text ? &*given_text : nullptr
                 );
+                if (text_game_ai_active) {
+                  // The Host path serves the game's text when its draw is ready and the frame
+                  // that was submitted took the mask it was given.
+                  const bool refused = text_given &&
+                    (submitted.submission.inference_enqueued || submitted.submission.gpu_undecided_transaction_enqueued) &&
+                    !submitted.submission.given_text_mask_taken;
+                  text_game_text.note_submission(frame_id, host_sbs_pass.subtitles_ready() && !refused, text_given, diagnostics_enabled);
+                }
                 if (completion_finalized_before_admission &&
                     !depth_estimator->publication_is_current(step_observation.publication)) {
                   // Admission can reset subtitle state without changing the depth domain.
@@ -2498,51 +2542,16 @@ namespace platf::dxgi {
 
             const bool subtitle_pin_candidate = host_sbs_pass.subtitles_ready() && geometry.subtitles.text_matte &&
               host_sbs_pass.programs().ready();
-            // A frame taken for a Dump 3D package is drawn as every other frame is, text pin
-            // included: the package's packed picture is what the owner saw.
-            const bool text_pin_candidate = text_game_ai_active && host_sbs_pass.programs().text_game_ready() &&
-              v2_live_warp_selected && draw_colour.srv;
             Microsoft::WRL::ComPtr<ID3D11Predicate> predicate;
-            if (subtitle_pin_candidate || text_pin_candidate) {
+            if (subtitle_pin_candidate) {
               BOOL value = FALSE;
               device_ctx->GetPredication(&predicate, &value);
-            }
-            // A text game's text is protected while the picture shows it in the colours its
-            // helper reports, and not otherwise. Whenever the helper reports text, that is
-            // checked against the picture; until it holds, the draw stays as it was. Subtitle
-            // protection is in force for it only where the owner has listed its executable.
-            std::array<UINT, 4u> text_pin_shape {};
-            bool text_pin_prepared = false;
-            if (text_pin_candidate && !predicate) {
-              Microsoft::WRL::ComPtr<ID3D11Resource> colour_resource;
-              Microsoft::WRL::ComPtr<ID3D11Texture2D> colour_texture;
-              draw_colour.srv->GetResource(&colour_resource);
-              if (SUCCEEDED(colour_resource.As(&colour_texture))) {
-                D3D11_TEXTURE2D_DESC colour_desc {};
-                colour_texture->GetDesc(&colour_desc);
-                auto text_pin_dump = dump_actual_draw ? std::make_shared<sbs_debug::text_game_pin_evidence>() : nullptr;
-                text_pin_prepared = text_game_pin.prepare(device.get(), device_ctx.get(), colour_desc, default_source_sdr_white_scrgb, text_pin_shape, text_pin_dump.get());
-                if (text_pin_prepared && dump_actual_draw) {
-                  dump_actual_draw->text_game_pin = std::move(text_pin_dump);
-                }
-              }
-            }
-            // The pinned route decides for its own frame whether the picture shows the text. It
-            // is kept while the helper serves the game, unless the subtitle pin is in force for
-            // this draw: that one keeps its place until the text is known to be shown.
-            const auto text_pin_now = std::chrono::steady_clock::now();
-            const bool subtitle_pin_in_force = subtitle_pin_candidate && subtitle_constants.enabled == 1u;
-            bool text_pin_selected = text_pin_prepared &&
-                                     (subtitle_pin_in_force ? text_game_pin.text_shown() : text_game_pin.pin_route(text_pin_now));
-            if (text_game_ai_active && !predicate) {
-              text_game_pin.note_protection(text_pin_candidate, text_pin_prepared, text_pin_selected, text_pin_now);
             }
             // The shared pin is prepared only for an enabled subtitle band (below). Without one
             // this is the ordinary draw from the start, so it keeps the fused P010 luma target
             // instead of giving it up for a pin that is then never prepared.
-            auto *text_matte = subtitle_pin_candidate && subtitle_constants.enabled == 1u &&
-                                       !text_pin_selected && !predicate ?
-                                     geometry.subtitles.text_matte : nullptr;
+            auto *text_matte = subtitle_pin_candidate && subtitle_constants.enabled == 1u && !predicate ?
+                                 geometry.subtitles.text_matte : nullptr;
             bool selected_draw = text_matte != nullptr;
             // Only an authenticated V2 stream selects the production warp. Awaiting, stale, and
             // terminal failure states use the independent current-frame identity shader, so V2
@@ -2561,7 +2570,7 @@ namespace platf::dxgi {
                 native_luma != nullptr
               );
             const bool p010_y_mrt_selected =
-              !selected_draw && !text_pin_selected && p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
+              !selected_draw && p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
             if (p010_y_mrt_selected && diagnostics_enabled) {
               ++matched_stats_output_p010_y_mrt;
             }
@@ -2592,7 +2601,8 @@ namespace platf::dxgi {
               std::string shared_error;
               if (!host_sbs_pass.select_subtitle_pin(
                     device.get(), device_ctx.get(), draw_command, text_matte,
-                    subtitle_constants, snapshot_debug_inputs, subtitle_pin, shared_error
+                    subtitle_constants, snapshot_debug_inputs, subtitle_pin, shared_error,
+                    geometry.subtitles.rows_top
                   )) {
                 return -1;
               }
@@ -2602,33 +2612,6 @@ namespace platf::dxgi {
             if (!shared_warp_selected) {
               // Finalize before the recorder binding and evidence.
               selected_draw = false;
-            }
-            shared_warp::views_t text_pin_views;
-            if (text_pin_prepared) {
-              shared_warp::request_t request;
-              for (std::size_t slot = 0u; slot < 3u; ++slot) {
-                request.draw_srvs[slot] = draw_command.shader_resources[slot];
-              }
-              request.geometry_constants = draw_command.geometry_constants;
-              request.subtitle_constants = draw_command.subtitle_constants;
-              request.sampler = draw_command.sampler;
-              const auto program = host_sbs_pass.programs().text_game_program();
-              auto text_pin_draw = text_game_pin.queue(device.get(), device_ctx.get(), program, request, text_pin_shape, text_pin_selected, diagnostics_enabled);
-              text_pin_selected = text_pin_draw.selected;
-              if (text_pin_selected) {
-                text_pin_views = std::move(text_pin_draw.views);
-                draw_command.pixel_shader = program.pixel;
-              }
-              if (dump_actual_draw && dump_actual_draw->text_game_pin) {
-                dump_actual_draw->text_game_pin->selected = text_pin_selected;
-              }
-            }
-            // A selected subtitle pin already bound its planes; the text pin binds its own.
-            if (!shared_warp_selected && text_pin_selected) {
-              draw_command.shared_pin = host_sbs_v2_shared_pin_bindings_t {
-                {text_pin_views.weights.Get(), text_pin_views.field.Get(), text_pin_views.rows.Get()},
-                text_pin_views.geometry.Get(),
-              };
             }
             bool draw_recorded = false;
             {
@@ -2664,8 +2647,6 @@ namespace platf::dxgi {
                   if (e.shared_pin_selected) {
                     e.program = shared_warp::renderer_kind;
                     e.pixel_shader_closure = models::host_sbs_shader_cache::shared_ui_warp_completed_source_closure_sha256;
-                  } else if (text_pin_selected && actual_shader.Get() == draw_command.pixel_shader) {
-                    e.program = "text-game-pin";
                   } else if (actual_shader.Get() == sbs_reprojection_v2_live_ps.get()) {
                     e.program = "ordinary-v2";
                     e.pixel_shader_closure = sbs_reprojection_v2_live_source_closure_sha256;
@@ -2979,6 +2960,8 @@ namespace platf::dxgi {
                 dump_frame.subtitle_render_enabled = dump_subtitle_render_enabled;
                 dump_frame.text_identity = est.text_identity.Get();
                 dump_frame.text_band = est.text_band.Get();
+                dump_frame.text_rows_top = est.text_rows_top;
+                dump_frame.text_rows_given = est.text_rows_given;
                 dump_frame.gpu_trace_ring = est.gpu_trace_ring.Get();
                 dump_frame.shadow_state = est.shadow_state.Get();
                 dump_frame.shadow_frame_stats = est.shadow_frame_stats.Get();
@@ -3464,14 +3447,12 @@ namespace platf::dxgi {
       const auto normalized_depth_diagnostics = test_context ?
                                                   normalized_depth_diagnostics_e::enabled :
                                                   normalized_depth_diagnostics_e::disabled;
-      const bool prepare_text_game_programs = sbs_mode == ::video::SBS_GAME_SBS && text_game_eligible;
       depth_estimator_build_task_t build_task([dev = std::move(dev),
                                                ctx = std::move(ctx),
                                                active,
                                                sbs_cfg,
                                                normalized_depth_diagnostics,
-                                               prepare_live_subtitles,
-                                               prepare_text_game_programs]() mutable {
+                                               prepare_live_subtitles]() mutable {
         depth_pipeline_build_result_t result;
         result.estimator = std::make_unique<models::video_depth_estimator>(
           dev,
@@ -3488,11 +3469,6 @@ namespace platf::dxgi {
           result.text_matte = host_sbs_pipeline::prepare_subtitle_programs(
             *result.estimator, dev.Get(), completed_subtitles::canonical_configuration(root)
           );
-          // Keep the optional program creation on the background worker for packed Game 3D,
-          // including its early local warmup before a text game appears.
-          if (std::string error; prepare_text_game_programs && !result.text_matte.shared_warp.load_text_game(dev.Get(), root, error)) {
-            BOOST_LOG(warning) << "Game 3D text-game pin unavailable; a text game's text is not protected: " << error;
-          }
         }
         return result;
       });
@@ -4573,6 +4549,8 @@ namespace platf::dxgi {
         .registry = video_player_registry.get(),
         .pending_roi_completion =
           pending_matched_frame && pending_matched_frame->attribution.depth_input_region.is_video_region(),
+        .text_game_window = text_game_ai_active ? text_game_text.window() : 0u,
+        .text_game_process_id = text_game_ai_active ? text_game_text.process_id() : 0u,
       };
     }
 
@@ -5275,7 +5253,7 @@ namespace platf::dxgi {
       cursor_scissor_raster.Reset();
       sbs_reprojection_v2_live_ps.reset();
       host_sbs_pass.reset_warp();
-      text_game_pin.reset();
+      text_game_text.reset();
       sbs_reprojection_v2_p010_y_ps.reset();
       sbs_debug_v2_mapping_ps.Reset();
       sbs_debug_v2_mask_ps.Reset();
@@ -5370,7 +5348,7 @@ namespace platf::dxgi {
       // makes this Game 3D session unable to convert one; it stays valid for add-on games.
       text_game_eligible = ::video::is_game_mode(sbs_mode) && game_export.source_supported && host_sbs_rejection.empty() && !test_context;
       text_game_ai_active = false;
-      text_game_pin.restart_session();
+      text_game_text.restart_session();
       const bool depth_path_on = ai_on || (sbs_mode == ::video::SBS_GAME_SBS && text_game_eligible);
       if (ai_on && !host_sbs_rejection.empty()) {
         // Launch, RTSP, and live controls have already preflighted the negotiated mode. Reaching
@@ -6090,7 +6068,7 @@ namespace platf::dxgi {
     std::shared_ptr<std::atomic<bool>> dump_button_request;
     /// The latest conversion that looked at which window is in front; see needs_conversion_poll().
     std::chrono::steady_clock::time_point text_game_serviced_at {};
-    text_game_pin_controller_t text_game_pin;  ///< The game in front, its helper's text and its pin.
+    text_game_text_t text_game_text;  ///< The game in front and the text mask its helper gives.
     bool diagnostics_enabled = false;  ///< Cached once per device; the disabled hot path only branches.
     safe::mail_raw_t::event_t<int> sbs_depth_status_event;
     std::shared_ptr<safe::event_t<bool>> sbs_depth_pipeline_ready_event;
@@ -6565,7 +6543,6 @@ namespace platf::dxgi {
         result.estimator_valid = result.estimator_present && converter_->depth_estimator->is_valid();
         result.estimator_terminal = result.estimator_present && converter_->depth_estimator->has_terminal_failure();
         result.subtitle_warp_ready = converter_->host_sbs_pass.subtitles_ready();
-        result.text_game_warp_ready = converter_->host_sbs_pass.programs().text_game_ready();
         result.v2_live_warp_seen = converter_->v2_live_warp_seen;
         result.latest_lineage_authenticated = converter_->latest_v2_lineage.authenticated();
         result.latest_lineage_known_depth = converter_->latest_v2_lineage.known_depth();

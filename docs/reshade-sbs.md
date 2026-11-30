@@ -7845,41 +7845,46 @@ returns the session to the flat fallback. Earlier depth work is retired on each 
 While the text game is in front the stream is paced as a Host 3D stream is: every captured frame
 and every completed depth is served at once. The Game stream's own pacing, which polls an add-on
 game's export at stream cadence, would hold each captured frame for several stream intervals.
-While the game's window is dragged or resized it stays converted, without its text pin. A dialog
-of the game that lies on its picture, and a picture that reaches slightly past the display, leave
-conversion and pin as they are. A dialog that reaches past the picture, or that the game's
-window does not own, is in front itself: the Host path's window region is then the dialog's, and
-the game's text is not pinned
+While the game's window is dragged or resized it stays converted, without protection of its text.
+A dialog of the game that lies on its picture, and a picture that reaches slightly past the
+display, leave conversion and protection as they are. A dialog that reaches past the picture, or
+that the game's window does not own, is in front itself: the Host path's window region is then
+the dialog's, and the game's text is not protected
 ([Foreground window-region ROI](host-sbs.md#foreground-window-region-roi)). A game
 whose helper could not be loaded, or sees no text, is converted all the same. Dump 3D follows the
-route: with a text game in front the button produces the Host package, whose frame is drawn
-with the text pin like every other frame. The pin itself is described under
-[Text-game pin](host-sbs.md#text-game-pin).
+route: with a text game in front the button produces the Host package, as for any Host 3D frame.
 
-**Without the helper's text.** The helper's text is used only while the picture confirms it,
-and nothing else protects a text game's text. Before the helper has shown anything, on a title
-screen or in a menu whose lettering the helper does not see, and in a game no helper answers
-in, the text is not protected: it takes the depth of the scene behind it, and the host spends
-no work looking for it. The Host subtitle search, which finds text in the picture, is not run
-for a text game on its being one. An owner who wants it for one game lists that game's
-executable in [`sbs_3d_subtitle_apps`](configuration.md#sbs_3d_subtitle_apps), as for any
-other application. The pinned route is kept through three seconds of findings that the picture
-does not show the helper's text, or that the helper reports none, so that a pause between two
-lines costs nothing; it is given up at once when the helper reports that it is unsure of what
-it follows. Only findings count: a still picture, which is not looked at, says nothing against
-the helper. While a confirmed game is in front on a stream, the **Game 3D setup** card says
-whether the game's text is protected, and if not why. The
-capture path reports it about once a second, also for a still picture, which it looks at four
-times a second for this, for the window in front and for the owner's consent; the card shows
-nothing once the report is three seconds old.
+**The text.** The helper's text is the frame's text mask in the Host 3D text chain, in place of
+the mask the host's own network makes for a video. From there on a text game's text is treated
+exactly as a video subtitle is: the same plane rule, the same pin, the same rule for keeping or
+inferring depth. How the helper's picture becomes the mask is described under
+[Given text mask](host-sbs.md#given-text-mask).
 
-**Text depth.** The text plane follows the rule of the Host 3D subtitle plane, which the two
-share in one file ([Text-game pin](host-sbs.md#text-game-pin)): the first plane, in whole source
-pixels in front of the screen and no further than 4% of the width of the game's picture, that
-leaves no more than a fifth of the text behind the scene under it. Text that appears takes that
-plane at once; while it stays, the plane follows the scene smoothly both ways. The host places
-it from the scene under the text's own texels, read back without waiting, and the plane moves
-only while frames are converted.
+**Without the helper's text.** In a game with a loaded helper, the helper's text is used only
+where the picture confirms it, and nothing else protects the game's text. Before the helper has
+shown anything, and on a title screen or in a menu whose lettering the helper does not see, the
+text is not protected: it takes the depth of the scene behind it, and the host spends no work
+looking for it. The host's mask network, which finds text in the picture, never runs for such a
+game, whether or not its executable is listed in
+[`sbs_3d_subtitle_apps`](configuration.md#sbs_3d_subtitle_apps). A text game nothing is loaded
+into is, to the text chain, an application like any other: its text is looked for in the
+picture only where the owner lists its executable there. Each frame answers for itself: a frame
+for which the helper reports no text, or is unsure of what it follows, has an empty text mask,
+and the next frame with text is protected at once. While a confirmed game is in front on a
+stream, the **Game 3D setup** card says whether the game's text is protected, and if not why.
+It counts the text as protected until frames have been observed for three seconds without the
+picture showing it, so that a pause between two lines does not flicker on the card; a still
+picture is not observed and changes nothing. The capture path reports
+about once a second while frames are converted; the card shows nothing once the report is three
+seconds old.
+
+**Text depth.** The text plane is the Host 3D subtitle plane
+([Adaptive geometry and subtitle plane](host-sbs.md#adaptive-geometry-and-subtitle-plane)): the
+first plane, in whole source pixels in front of the screen and no further than the display
+bound, that the plane rule there admits over the scene under the text. Text that appears
+takes that plane at once; while it stays, the plane follows the scene smoothly both ways. It is
+placed on the GPU for the same frame the text is in, from the scene under the protected pixels,
+whether that frame's depth was inferred or kept from an earlier frame.
 
 **Limits.** The helper sees text only where the game hands it to Direct2D or GDI to draw, or
 loads it into a texture and draws it with Direct3D 11. It follows GDI text only through GDI's

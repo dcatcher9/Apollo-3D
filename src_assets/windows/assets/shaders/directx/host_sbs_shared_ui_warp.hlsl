@@ -15,7 +15,6 @@ RWTexture2D<float> SunshineHostFinalStore : register(u0);
 RWTexture2D<float> SharedPinWeightStore : register(u1);
 RWTexture2D<uint> SharedPinRowStore : register(u2);
 
-#if !defined(HOST_SBS_TEXT_GAME_PIN)
 // Per-draw preparation: initialize args at byte 0, row-pin args at byte 16, and
 // {pin selected, subtitle authorized, Base warp authorized, reserved zero} at byte 32. The pin
 // is selected exactly when the subtitle is authorized, so the first two words are equal.
@@ -45,330 +44,7 @@ void prepare_main(uint3 id : SV_DispatchThreadID) {
     // selected: without it, and on empty rows, the draw is the exact ordinary Base inverse.
     SharedPinRowStore[uint2(0u,PinSourceShape.w)] = subtitle_authorized;
 }
-#endif
 
-#if defined(HOST_SBS_TEXT_GAME_PIN)
-// A Game 3D text game supplies its own text: the helper loaded into it publishes the coverage of
-// every piece of text the game draws. That picture is the pin weight, so no part of the Host
-// subtitle detection or its matte takes part in this variant.
-// The glyphs themselves are pinned, as a video subtitle's matte and a game's UI alpha are. Beside
-// a pinned texel the pin pass lets the scene field leave the plane by its distance rule,
-// 0.5 * max(d - 1, 0) / W at d pixels, along the row. This variant applies the same rule down
-// each column first, so a depth edge also leaves the text gradually above and below it instead
-// of tearing between a row with a glyph and the next row without one.
-cbuffer TextGamePin : register(b7) {
-    float4 TextGameRect;   // the game's picture in source pixels: left, top, 1/width, 1/height
-    uint4 TextGameControl; // enabled, UI plane (float bits, full-source U), first and end source row of the current text
-    float4 TextGameScene;  // the scene's positive display bound (full-source U), SDR white of an HDR capture (scRGB), reserved
-};
-Texture2D<float4> TextGameCoverage : register(t11);
-float3 DepthColorToSrgb(float3 c, uint color_mode);
-float3 DepthLinearToSrgb(float3 c);
-// The captured picture as the display code values the game drew. An HDR capture holds SDR
-// content scaled by the desktop's SDR white, which is undone exactly; the tone curve the depth
-// input uses there would move a colour by more than the comparison allows.
-float3 TextGameShownColour(float3 c) {
-    uint mode = subtitle_render_control.y;
-    float white = TextGameScene.y;
-    if (mode == 2u && isfinite(white) && white > 0.0f) return DepthLinearToSrgb(max(c, 0.0f) / white);
-    return DepthColorToSrgb(c, mode);
-}
-// The helper knows when a game draws text, not when the game shows it: an engine draws a whole
-// line at once and reveals it glyph by glyph, fades each glyph in as it types it, and hides its
-// dialogue without drawing anything. So the text is trusted only where the picture shows it.
-//
-// A letter is on screen when the picture differs inside the letter from just outside it, the way
-// the letter's colour says it should. For a texel inside a glyph the nearest texel clear of every
-// glyph stands for the picture without the text. With coverage c and colour t the text would move
-// the picture from that reference r by c * (t - r); the picture has moved by its own colour less
-// r. How much of the first the second holds is how far the letter is there: 0 not at all, 1 as
-// the helper drew it. It asks for no second colour, so plain text is judged like outlined text;
-// it holds at any opacity, so a letter is judged while it fades; and a scene that only has the
-// letter's colour, inside and outside alike, measures 0.
-//
-// No texel answers alone. Over the texels of a stretch the two are summed: what the text would
-// do to the picture, as the square of that move, and how much of it the picture holds, as the
-// product of the two moves. Their ratio is how far the stretch is there. A faint letter adds
-// little to either sum and a solid one much, so letters still fading in are judged from their
-// first frames once enough of them stand together, and what the scene adds by chance cancels
-// over the texels instead of passing one by one. Text the colour of what is behind it adds
-// nothing: it cannot be judged, and cannot be seen either.
-//
-// The texels judged have a coverage of an eighth or more. Those whose four neighbours have
-// their coverage and colour are the interior of a stroke: a picture one texel off still has
-// them inside the letter, and the reference keeps a clear texel between itself and the glyph
-// for the same reason. Solid texels that are not interior are summed apart, and stand in where
-// strokes are too thin to have any.
-StructuredBuffer<uint> TextGameVerdict : register(t10);
-RWStructuredBuffer<uint> TextGameVerdictStore : register(u3);
-// A texel of the text has a coverage of an eighth or more: it is counted, judged and pinned
-// exactly from there, so a letter fading in is on the plane while it is still faint.
-//
-// The observation's first words: the texels judged, the two sums over them (TextGameThereWord
-// and TextGameWouldWord), and the texels of the text.
-//
-// The words after them place the text plane, by the rule this text shares with Host 3D
-// subtitles (include/text_plane_rule.hlsl, which host_sbs_text_game_ui_warp.hlsl includes ahead
-// of this file; the host's text_game_plane.h takes it from here).
-// Each texel of the text is counted at the first level that clears the scene under it: one
-// word for the texels counted, then one for each level, and after the last level one for the
-// texels that no plane within the scene's display bound clears. The scene is Base before any
-// pinning, the one field that is the same for both eyes, so the plane never measures its own
-// correction.
-static const uint TextGamePlaneLevels = 512u;
-static const uint TextGameVerdictWords = 4u + 1u + TextGamePlaneLevels + 1u;
-// A game types a line in, hides one line and leaves another, and shows a name while the words
-// under it are still coming. So text answers for itself stretch by stretch: a cell is one band
-// row of one block of 64 columns, which is one group of the column pass. Its first word holds,
-// a byte each, the texels of the text, the interior texels judged and the other solid texels
-// judged, and in its top bit the cell's answer. The second word holds the interior texels' two
-// sums, 16 bits each, and the third the other solid texels'. One word after the last cell says
-// whether any stretch is shown.
-static const uint TextGameCellWords = 3u;
-static const uint TextGameBlockColumns = 64u;
-static const uint TextGameBlockLimit = 64u;
-static const uint TextGameRowLimit = 4096u;
-RWStructuredBuffer<uint> TextGameCellStore : register(u4);
-uint TextGameCell(uint row, uint block) {
-    return (row * TextGameBlockLimit + block) * TextGameCellWords;
-}
-static const uint TextGameAnyShown = TextGameRowLimit * TextGameBlockLimit * TextGameCellWords;
-float SharedOriginalParallax(float2 uv, uint eye);
-// The helper's picture at a source pixel, premultiplied; nothing outside the rows it is current
-// for or outside the game's picture.
-bool TextGameInText(int2 pixel) {
-    if (pixel.x < 0 || pixel.y < (int)TextGameControl.z || pixel.y >= (int)TextGameControl.w || pixel.x >= (int)PinSourceShape.x) return false;
-    float2 uv = (float2(pixel) + 0.5f - TextGameRect.xy) * TextGameRect.zw;
-    return all(uv >= 0.0f) && all(uv < 1.0f);
-}
-float4 TextGameDrawn(int2 pixel) {
-    float2 uv = (float2(pixel) + 0.5f - TextGameRect.xy) * TextGameRect.zw;
-    return TextGameCoverage.SampleLevel(LinearSampler, uv, 0);
-}
-// How far a texel looks for the picture without the text, in texels of the coverage picture.
-static const uint TextGameReach = 12u;
-// One texel's part of the two sums, as whole numbers so that texels add them in any order. Both
-// moves are within the display's range in each of three colours, so their product is within 3
-// either way and the square within 3: the product is kept in 128ths above an offset of 384 for
-// each texel, and the square in 256ths. Neither passes 768, and the 64 texels of a cell fit 16
-// bits.
-uint TextGameThereWord(float product) {
-    return (uint)round(clamp(product, -3.0f, 3.0f) * 128.0f + 384.0f);
-}
-uint TextGameWouldWord(float square) {
-    return (uint)round(min(square, 3.0f) * 256.0f);
-}
-// Enough to judge: 16 texels, and between them about what 16 texels of white text on black
-// would do at a fifth of full strength. Less leaves the answer to more text.
-bool TextGameJudged(uint judged, uint would) {
-    return judged >= 16u && would >= 512u;
-}
-// A quarter of what the text would do must be there: where a line is being typed the stretch
-// ahead of the letters is pinned with them, and no letter waits for the next. Hidden text over
-// a scene measures about nothing, and a line the screen is still bringing in passes at a
-// quarter of its strength.
-bool TextGameQuarterThere(uint judged, uint there, uint would) {
-    float held = (float)((int)there - 384 * (int)judged) / 128.0f;
-    return held >= 0.25f * (float)would / 256.0f;
-}
-static const int2 TextGameAround[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
-[numthreads(16,16,1)]
-void text_game_verify_main(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= PinSourceShape.x || id.y >= PinSourceShape.w) return;
-    int2 pixel = int2(id.x, id.y + PinSourceShape.z);
-    // Only the current text counts: glyphs of earlier lines left in other rows of the coverage
-    // picture match a reference without text and would vouch for text that is not there.
-    if (!TextGameInText(pixel)) return;
-    float4 text = TextGameDrawn(pixel);
-    float coverage = text.a;
-    uint block = id.x / TextGameBlockColumns;
-    bool counted = id.y < TextGameRowLimit && block < TextGameBlockLimit;
-    uint cell = TextGameCell(id.y, block);
-    if (coverage < 0.125f) return;
-    InterlockedAdd(TextGameVerdictStore[3u], 1u);
-    if (counted) InterlockedAdd(TextGameCellStore[cell], 1u);
-    float cap = TextGameScene.x;
-    float scene = SharedOriginalParallax((float2(pixel) + 0.5f) / float2(PinSourceShape.xy), 2u);
-    // The bound is the game's picture's: 4% of its width, which the host hands over as `cap`.
-    uint last = TextPlaneLastLevel((uint)round(1.0f / TextGameRect.z));
-    if (isfinite(cap) && cap >= 0.0f && isfinite(scene) && last < TextGamePlaneLevels) {
-        uint level = TextPlaneFirstClearLevel(scene + TextPlaneClearance(PinSourceShape.x), cap, last, PinSourceShape.x);
-        InterlockedAdd(TextGameVerdictStore[4u], 1u);
-        InterlockedAdd(TextGameVerdictStore[5u + level], 1u);
-    }
-    // One texel of the coverage picture in source pixels, where the game's picture is enlarged.
-    uint coverage_width, coverage_height;
-    TextGameCoverage.GetDimensions(coverage_width, coverage_height);
-    int texel = (int)max(1.0f, round(1.0f / (TextGameRect.z * float(max(coverage_width, 1u)))));
-    float3 colour = saturate(text.rgb / coverage);
-    bool interior = true;
-    [unroll] for (uint side = 0u; side < 4u; ++side) {
-        int2 beside = pixel + TextGameAround[side] * texel;
-        float4 other = TextGameInText(beside) ? TextGameDrawn(beside) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-        interior = interior && other.a > 0.0f && abs(other.a - coverage) <= 0.1f &&
-            all(abs(saturate(other.rgb / max(other.a, 1.0e-4f)) - colour) <= 0.1f);
-    }
-    if (!interior && coverage < 0.95f) return;
-    // The nearest clear texel that has another clear texel beyond it, nearest first in the four
-    // directions. That one is the reference.
-    bool found = false;
-    int2 outside = pixel;
-    [loop] for (uint probe = 0u; probe < 4u * TextGameReach; ++probe) {
-        int2 step = TextGameAround[probe & 3u] * texel;
-        int2 at = pixel + step * (int)(probe / 4u + 1u);
-        int2 beyond = at + step;
-        if (!TextGameInText(at) || !TextGameInText(beyond)) continue;
-        if (TextGameDrawn(at).a > 0.02f || TextGameDrawn(beyond).a > 0.02f) continue;
-        outside = beyond;
-        found = true;
-        break;
-    }
-    if (!found) return;
-    // Both sides as display code values, whatever the capture's transfer. The text is within
-    // the display's range, so a highlight beyond it counts as white.
-    float3 reference = TextGameShownColour(SourceColor.Load(int3(outside, 0)).rgb);
-    float3 picture = TextGameShownColour(SourceColor.Load(int3(pixel, 0)).rgb);
-    if (!all(isfinite(reference)) || !all(isfinite(picture))) return;
-    reference = saturate(reference);
-    float3 predicted = coverage * (colour - reference);
-    float3 change = saturate(picture) - reference;
-    float square = dot(predicted, predicted);
-    // More than the text can do at a texel is the scene's doing, either way: no texel holds
-    // more than one and a half times its own part.
-    uint there = TextGameThereWord(clamp(dot(change, predicted), -1.5f * square, 1.5f * square));
-    uint would = TextGameWouldWord(square);
-    InterlockedAdd(TextGameVerdictStore[0u], 1u);
-    InterlockedAdd(TextGameVerdictStore[1u], there);
-    InterlockedAdd(TextGameVerdictStore[2u], would);
-    if (counted) {
-        InterlockedAdd(TextGameCellStore[cell], interior ? 0x100u : 0x10000u);
-        InterlockedAdd(TextGameCellStore[cell + (interior ? 1u : 2u)], (there << 16u) | would);
-    }
-}
-// The draw takes the pin when the picture shows some stretch of the text. Which is each
-// stretch's answer.
-bool TextGameTextVisible() {
-    uint count, stride; TextGameVerdict.GetDimensions(count, stride);
-    if (count != TextGameVerdictWords || stride != 4u) return false;
-    return TextGameCellStore[TextGameAnyShown] != 0u;
-}
-bool TextGamePinAuthorized() {
-    float plane = asfloat(TextGameControl.y);
-    return TextGameControl.x == 1u && TextGameControl.z < TextGameControl.w && WarpAuthorized() &&
-        isfinite(plane) && plane >= 0.0f && plane <= V2_DIRECT_CONTAINER_LIMIT &&
-        all(isfinite(TextGameRect)) && all(TextGameRect.zw > 0.0f);
-}
-// Text coverage at a source pixel. The coverage picture is current only in the rows of the current
-// text; its other rows still hold earlier lines and are never read.
-float TextGameCoverageAt(uint2 pixel) {
-    if (pixel.y < TextGameControl.z || pixel.y >= TextGameControl.w) return 0.0f;
-    float2 uv = (float2(pixel) + 0.5f - TextGameRect.xy) * TextGameRect.zw;
-    if (any(uv < 0.0f) || any(uv > 1.0f)) return 0.0f;
-    return saturate(TextGameCoverage.SampleLevel(LinearSampler, uv, 0).a);
-}
-static const float TextGameNoGlyph = 1.0e6f;
-// A stretch is a run of band rows that hold texels of the text in a block or in the block on
-// either side of it, and it is judged over those three blocks. Its interior texels decide; where
-// they are not enough to judge the other solid texels are summed with them; and a stretch with
-// too little of either is left to the whole text, which must then be there by the same quarter.
-groupshared uint TextGameLineBits[TextGameRowLimit / 32u];
-groupshared uint TextGameGlyphBits[TextGameRowLimit / 32u];
-bool TextGameRowVisible(uint row) {
-    return row >= TextGameRowLimit || (TextGameLineBits[row >> 5u] & (1u << (row & 31u))) != 0u;
-}
-bool TextGameRowHasGlyphs(uint row) {
-    return (TextGameGlyphBits[row >> 5u] & (1u << (row & 31u))) != 0u;
-}
-void TextGameJudgeStretches(uint block) {
-    uint rows = min(PinSourceShape.w, TextGameRowLimit);
-    [loop] for (uint word = 0u; word < TextGameRowLimit / 32u; ++word) {
-        TextGameLineBits[word] = 0u;
-        TextGameGlyphBits[word] = 0u;
-    }
-    if (block >= TextGameBlockLimit) {
-        // Past the record: left to the whole text.
-        bool all_shown = TextGameJudged(TextGameVerdict[0u], TextGameVerdict[2u]) &&
-            TextGameQuarterThere(TextGameVerdict[0u], TextGameVerdict[1u], TextGameVerdict[2u]);
-        [loop] for (uint filled = 0u; filled < TextGameRowLimit / 32u; ++filled) TextGameLineBits[filled] = all_shown ? 0xffffffffu : 0u;
-        if (all_shown) InterlockedOr(TextGameCellStore[TextGameAnyShown], 1u);
-        return;
-    }
-    uint blocks = min((PinSourceShape.x + TextGameBlockColumns - 1u) / TextGameBlockColumns, TextGameBlockLimit);
-    uint first = block > 0u ? block - 1u : 0u;
-    uint last = min(block + 1u, blocks - 1u);
-    bool whole = TextGameJudged(TextGameVerdict[0u], TextGameVerdict[2u]) &&
-        TextGameQuarterThere(TextGameVerdict[0u], TextGameVerdict[1u], TextGameVerdict[2u]);
-    // Judged texels, how much is there and how much would be: the interior's, then with the
-    // other solid texels.
-    uint3 interior = uint3(0u, 0u, 0u), every = uint3(0u, 0u, 0u);
-    bool in_run = false;
-    [loop] for (uint row = 0u; row < rows; ++row) {
-        uint glyphs = 0u;
-        uint3 row_interior = uint3(0u, 0u, 0u), row_solid = uint3(0u, 0u, 0u);
-        [loop] for (uint beside = first; beside <= last; ++beside) {
-            uint base = TextGameCell(row, beside);
-            uint counts = TextGameCellStore[base], inside = TextGameCellStore[base + 1u], others = TextGameCellStore[base + 2u];
-            glyphs += counts & 0xffu;
-            row_interior += uint3((counts >> 8u) & 0xffu, inside >> 16u, inside & 0xffffu);
-            row_solid += uint3((counts >> 16u) & 0xffu, others >> 16u, others & 0xffffu);
-        }
-        if (glyphs != 0u) {
-            TextGameGlyphBits[row >> 5u] |= 1u << (row & 31u);
-            interior += row_interior;
-            every += row_interior + row_solid;
-            in_run = true;
-        }
-        // The last row of a run carries its answer.
-        if (in_run && (glyphs == 0u || row + 1u >= rows)) {
-            uint answer_row = glyphs != 0u ? row : row - 1u;
-            bool shown = TextGameJudged(interior.x, interior.z) ? TextGameQuarterThere(interior.x, interior.y, interior.z) :
-                         TextGameJudged(every.x, every.z) ? TextGameQuarterThere(every.x, every.y, every.z) : whole;
-            if (shown) {
-                TextGameLineBits[answer_row >> 5u] |= 1u << (answer_row & 31u);
-                InterlockedOr(TextGameCellStore[TextGameAnyShown], 1u);
-            }
-            interior = uint3(0u, 0u, 0u); every = uint3(0u, 0u, 0u);
-            in_run = false;
-        }
-    }
-    // Every other row of the stretch takes the answer of the row below it.
-    [loop] for (uint back = rows; back > 0u; --back) {
-        uint at = back - 1u;
-        if (TextGameRowHasGlyphs(at) && back < rows && TextGameRowHasGlyphs(back) && TextGameRowVisible(back))
-            TextGameLineBits[at >> 5u] |= 1u << (at & 31u);
-        if (TextGameRowHasGlyphs(at) && TextGameRowVisible(at))
-            InterlockedOr(TextGameCellStore[TextGameCell(at, block)], 0x80000000u);
-    }
-}
-// One thread walks one column of the pinned rows down and back up, and leaves in the field plane
-// the number of rows from each texel to the nearest glyph texel of its column, once in each eye's
-// rows. The initializer reads its own texel's distance and replaces it with that eye's field.
-// Each group is one block: it judges that block's stretches and leaves their answers in the
-// record for the initializer.
-[numthreads(64,1,1)]
-void text_game_columns_main(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID, uint3 group : SV_GroupID) {
-    if (lane.x == 0u) TextGameJudgeStretches(group.x);
-    GroupMemoryBarrierWithGroupSync();
-    if (id.x >= PinSourceShape.x) return;
-    float distance = TextGameNoGlyph;
-    [loop] for (uint row = 0u; row < PinSourceShape.w; ++row) {
-        bool glyph = TextGameRowVisible(row) && TextGameCoverageAt(uint2(id.x, row + PinSourceShape.z)) >= 0.125f;
-        distance = glyph ? 0.0f : min(distance + 1.0f, TextGameNoGlyph);
-        SunshineHostFinalStore[uint2(id.x, row)] = distance;
-        SunshineHostFinalStore[uint2(id.x, row + PinSourceShape.w)] = distance;
-    }
-    distance = TextGameNoGlyph;
-    [loop] for (uint back = PinSourceShape.w; back > 0u; --back) {
-        uint2 at = uint2(id.x, back - 1u);
-        float down = SunshineHostFinalStore[at];
-        distance = down == 0.0f ? 0.0f : min(distance + 1.0f, TextGameNoGlyph);
-        if (distance < down) {
-            SunshineHostFinalStore[at] = distance;
-            SunshineHostFinalStore[uint2(at.x, at.y + PinSourceShape.w)] = distance;
-        }
-    }
-}
-#endif
 
 // The scene field of one eye (0 left, 1 right) from the eye-specific limiter's store, whose rows
 // are the left eye's and then the right eye's. Eye 2, or a draw without that store, reads Base.
@@ -393,13 +69,9 @@ float SharedNativeBaseSample(float2 uv, uint eye) {
     return lerp(lerp(a,b,fraction.x),lerp(c,d,fraction.x),fraction.y);
 }
 float SharedOriginalParallax(float2 uv, uint eye) {
-#if defined(HOST_SBS_TEXT_GAME_PIN)
-    if (!WarpAuthorized()) return 0.0f;
-#else
     // Preparation and initialization share immutable draw operands. Pixel shaders still
     // evaluate their independent live authorization.
     if (SharedPinGroupWarpAuthorized == 0u) return 0.0f;
-#endif
     if (video_roi_active == 0.0f) return SharedNativeBaseSample(uv, eye);
     uint2 field_size; BaseParallax.GetDimensions(field_size.x, field_size.y);
     if (!VideoRoiRectValid() || !VideoRoiContentValid(field_size)) return 0.0f;
@@ -425,61 +97,27 @@ groupshared uint SharedPinGroupTextAuthorized;
 [numthreads(16,16,1)]
 void initialize_main(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID) {
     if (all(lane.xy == 0u)) {
-#if defined(HOST_SBS_TEXT_GAME_PIN)
-        uint2 source_size; SourceColor.GetDimensions(source_size.x, source_size.y);
-        SharedPinGroupTextAuthorized = TextGamePinAuthorized() && TextGameTextVisible() && all(source_size == PinSourceShape.xy) ? 1u : 0u;
-        SharedPinGroupAuthorized = SharedPinGroupTextAuthorized;
-#else
         uint4 prepared = SharedPinPreparation.Load4(32u);
         bool valid = all(prepared.xyz <= 1u) && prepared.w == 0u;
         SharedPinGroupTextAuthorized = valid && prepared.x == 1u ? 1u : 0u;
         SharedPinGroupWarpAuthorized = valid && prepared.z == 1u ? 1u : 0u;
         SharedPinGroupAuthorized = valid && prepared.y == 1u &&
             SharedPinGroupTextAuthorized != 0u && SharedPinGroupWarpAuthorized != 0u ? 1u : 0u;
-#endif
     }
     GroupMemoryBarrierWithGroupSync();
     if (id.x >= PinSourceShape.x) return;
-#if defined(HOST_SBS_TEXT_GAME_PIN)
-    if (id.y >= 2u * PinSourceShape.w) return;
-    // The scene-dependent column clamp can produce a different weight for each eye.
-    uint eye = id.y >= PinSourceShape.w ? 1u : 0u;
-    uint band_row = id.y - eye * PinSourceShape.w;
-#else
     if (id.y >= PinSourceShape.w) return;
     uint band_row = id.y;
-#endif
     // One owned per-draw header avoids repeating the long immutable authorization check in the PS.
     if (all(id.xy == 0u)) SharedPinRowStore[uint2(0u,PinSourceShape.w)] = SharedPinGroupTextAuthorized;
     uint2 pixel = uint2(id.x, band_row + PinSourceShape.z);
     float2 uv = (float2(pixel) + 0.5f) / float2(PinSourceShape.xy);
-#if defined(HOST_SBS_TEXT_GAME_PIN)
-    float rows_to_glyph = SunshineHostFinalStore[id.xy];
-    float original = SharedOriginalParallax(uv, eye);
-    float bounded = original, weight = 0.0f;
-    if (SharedPinGroupAuthorized != 0u) {
-        float text_plane = asfloat(TextGameControl.y);
-        float bound = 0.5f * max(rows_to_glyph - 1.0f, 0.0f) / (float)PinSourceShape.x;
-        bounded = clamp(original, text_plane - bound, text_plane + bound);
-        // A glyph texel carries its coverage, as a UI texel carries its alpha. A texel the column
-        // rule moved lies exactly on its bound; the faintest weight makes that bound its slack, so
-        // the pin pass carries it along the row and no texel beside it can jump past it.
-        // Only a stretch the picture shows is pinned; see TextGameJudgeStretches.
-        uint pin_block = pixel.x / TextGameBlockColumns;
-        bool line_shown = band_row >= TextGameRowLimit || pin_block >= TextGameBlockLimit ||
-            (TextGameCellStore[TextGameCell(band_row, pin_block)] & 0x80000000u) != 0u;
-        weight = line_shown ? TextGameCoverageAt(pixel) : 0.0f;
-        if (weight <= 0.0f && asuint(bounded) != asuint(original)) weight = 1.0f / 1024.0f;
-    }
-    SunshineHostFinalStore[id.xy] = bounded;
-#else
     // Both eyes use the same current glyph witness. Sample their scene fields separately.
     uint2 right = id.xy + uint2(0u, PinSourceShape.w);
     SunshineHostFinalStore[id.xy] = SharedOriginalParallax(uv, 0u);
     SunshineHostFinalStore[right] = SharedOriginalParallax(uv, 1u);
     float weight = SharedPinGroupAuthorized != 0u && TextMatteContributor(int2(pixel)) ? 1.0f : 0.0f;
     SharedPinWeightStore[right] = weight;
-#endif
     SharedPinWeightStore[id.xy] = weight;
     if (weight > 0.0f) InterlockedOr(SharedPinRowStore[uint2(0u,band_row)], 1u);
 }
@@ -491,19 +129,10 @@ void initialize_main(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThread
 static const uint Sunshine_SourceAlphaUI = 1u;
 float SunshineUIPinWeight(uint x, uint y) { return SharedPinWeights.Load(int3(x,y,0)); }
 float SunshineUIPlaneParallax() {
-#if defined(HOST_SBS_TEXT_GAME_PIN)
-    return asfloat(TextGameControl.y);
-#else
     return asfloat(SubtitleCondition[5u]) * ((float)subtitle_render_source.z / (float)PinSourceShape.x);
-#endif
 }
-#if defined(HOST_SBS_TEXT_GAME_PIN)
-// The column pass deliberately produces fractional weights.
-#define SUNSHINE_UI_PIN_SOFT_ONLY
-#endif
 #include "include/ui_pin_band_shared.hlsl"
 
-#if !defined(HOST_SBS_TEXT_GAME_PIN)
 // One group owns a complete row of one eye. Neighboring lanes load and update
 // neighboring texels. Packed occupancy selects the nearest binary anchor.
 #define HOST_PIN_LANES 128u
@@ -581,7 +210,6 @@ void HostBinaryPinCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         if (asuint(pinned) != asuint(original)) SunshineHostFinalStore[at] = pinned;
     }
 }
-#endif
 
 bool SharedPinRowContributes(float source_v) {
     float y = saturate(source_v) * (float)PinSourceShape.y - 0.5f;

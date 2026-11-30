@@ -41,7 +41,7 @@ import host_sbs_shader_manifest  # noqa: E402
 
 CONTROL_HARNESS_SCHEMA = 31
 CONDITIONAL_HARNESS_SCHEMA = 30
-CONDITIONAL_METADATA_SCHEMA = 3
+CONDITIONAL_METADATA_SCHEMA = 4
 TRACE_HEADER_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_HEADER_WORD_COUNT
 TRACE_HEADER_RESERVED_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_HEADER_OFFSETS[
     "reserved_begin"]
@@ -86,7 +86,8 @@ TRACE_DEPTH_INFER = 2
 TRACE_SUBTITLE_OPTIONAL_TEXT_MASK = 1
 TRACE_SUBTITLE_ABSTENTION = 2
 TRACE_SUBTITLE_SUPPRESSED = 0
-TRACE_SUBTITLE_HELD_WITH_DEPTH = 5
+# A reuse that held the earlier frame's text. Retired: never written, rejected when read.
+TRACE_SUBTITLE_RETIRED_HELD = 5
 TRACE_SUBTITLE_INVALID = 6
 TRACE_HOST_SUBTITLE_SUPPRESSED = 0
 TRACE_HOST_SUBTITLE_ORDINARY = 1
@@ -108,7 +109,7 @@ OPTIONAL_TEXT_MASK_RECEIPT_MAGIC = 0x52434F4F
 PARALLAX_CONTAINER = np.float32(0.04)
 MAX_TRACE_FRAMES = depth_coordinate_v2_dump_contract.GPU_TRACE_CAPACITY
 UINT64_MAX = (1 << 64) - 1
-ADAPTIVE_REQUEST_POLICY_SCHEMA = 6
+ADAPTIVE_REQUEST_POLICY_SCHEMA = 7
 FRAME_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp"}
 from source_observation_timeline import (
     OBSERVATION_TIMELINE_MAGIC, OBSERVATION_TIMELINE_SCHEMA,
@@ -566,8 +567,12 @@ def decode_trace(path: Path, metadata: dict, expected_frames: int) -> list[dict]
 
 
 def _trace_subtitle_disposition(record: dict) -> int:
+    """The disposition the authenticated work and receipt prove for one record.
+
+    The text of a frame is observed whether its depth was inferred or kept, so a reuse is
+    classified exactly like an infer.
+    """
     work = record["expected_work"]
-    depth = record["depth"]
     optional = record["optional_text_mask_executed"]
     if work == WORK_NONE:
         if optional:
@@ -575,12 +580,6 @@ def _trace_subtitle_disposition(record: dict) -> int:
         return TRACE_SUBTITLE_SUPPRESSED
     if work == WORK_SUBTITLE_OBSERVATION and optional:
         raise EvidenceError("observation-only subtitle work carried an optional text mask receipt")
-    if work == WORK_OPTIONAL_TEXT_MASK and depth == TRACE_DEPTH_REUSE:
-        if optional:
-            raise EvidenceError("ordinary text mask executed on a depth-reuse branch")
-        return TRACE_SUBTITLE_HELD_WITH_DEPTH
-    if work == WORK_SUBTITLE_OBSERVATION and depth == TRACE_DEPTH_REUSE:
-        return TRACE_SUBTITLE_HELD_WITH_DEPTH
     if optional:
         return TRACE_SUBTITLE_OPTIONAL_TEXT_MASK
     return TRACE_SUBTITLE_ABSTENTION
@@ -596,7 +595,7 @@ def _validate_trace_transaction(record: dict) -> None:
             f"frame {record['frame_id']} trace transaction disagrees with its disposition")
 
 
-def _validate_subtitle_record(record: dict, previous: dict | None) -> None:
+def _validate_subtitle_record(record: dict) -> None:
     frame_id = record["frame_id"]
     submission = record["submission"]
     flags = record["flags"]
@@ -605,6 +604,10 @@ def _validate_subtitle_record(record: dict, previous: dict | None) -> None:
     conditioned = bool(flags & TRACE_FLAG_CONDITION_EXECUTED)
     suppressed = bool(flags & TRACE_FLAG_SUBTITLE_SUPPRESSED)
     work = record["expected_work"]
+    if record["subtitle"] == TRACE_SUBTITLE_RETIRED_HELD:
+        raise EvidenceError(
+            f"frame {frame_id} carries the retired held subtitle disposition; "
+            "a reuse observes its own frame's text")
     expected_subtitle = _trace_subtitle_disposition(record)
     if record["subtitle"] != expected_subtitle:
         raise EvidenceError(
@@ -627,40 +630,25 @@ def _validate_subtitle_record(record: dict, previous: dict | None) -> None:
     else:
         raise EvidenceError(f"frame {frame_id} has an invalid submission class")
 
+    if expected_subtitle not in (TRACE_SUBTITLE_OPTIONAL_TEXT_MASK, TRACE_SUBTITLE_ABSTENTION):
+        return  # A suppressed dispatch grants no current subtitle state authority.
     plane_frame = _join_u64(
         record["subtitle_plane"][TRACE_PLANE_FRAME_WORD],
         record["subtitle_plane"][TRACE_PLANE_FRAME_WORD + 1])
-    if expected_subtitle == TRACE_SUBTITLE_HELD_WITH_DEPTH:
-        if (previous is None or
-                (record["subtitle_plane"], record["condition"]) !=
-                (previous["subtitle_plane"], previous["condition"])):
-            raise EvidenceError(
-                f"ordinary reuse did not bit-exactly hold UIP2/{TRACE_PLANE_WORDS} + "
-                f"condition{TRACE_CONDITION_WORDS}")
-        if plane_frame == 0 or plane_frame >= frame_id:
-            raise EvidenceError("held subtitle tuple does not retain an older frame identity")
-    elif expected_subtitle in (TRACE_SUBTITLE_OPTIONAL_TEXT_MASK, TRACE_SUBTITLE_ABSTENTION):
-        if plane_frame != frame_id:
-            raise EvidenceError("published subtitle tuple is not bound to the current frame")
-    else:
-        return  # A suppressed dispatch grants no current subtitle state authority.
+    if plane_frame != frame_id:
+        raise EvidenceError("published subtitle tuple is not bound to the current frame")
 
     # Trace bytes prove a source-bound plane/controller publication, not actual text mask geometry.
-    # Held snapshots keep their original observation clock; only a current infer uses this row's
-    # clock. The adaptive controller's accepted clock may legitimately lag either source clock.
-    expected_time = (record["observation_timestamp_us"]
-                     if expected_subtitle != TRACE_SUBTITLE_HELD_WITH_DEPTH else
-                     _join_u64(previous["subtitle_plane"][TRACE_PLANE_TIMESTAMP_WORD],
-                               previous["subtitle_plane"][TRACE_PLANE_TIMESTAMP_WORD + 1]))
-    if expected_time > record["observation_timestamp_us"]:
-        raise EvidenceError("held subtitle source clock is newer than the current row")
+    # A reuse is an observation of this row's text made against the kept depth, so its plane
+    # names this row's frame and clock exactly as an infer's does. The adaptive controller's
+    # accepted clock may legitimately lag the source clock.
     try:
         plane = depth_coordinate_v2_dump_contract.validate_subtitle_plane_snapshot(
             struct.pack(f"<{TRACE_PLANE_WORDS}I", *record["subtitle_plane"]), matched_frame_id=plane_frame,
             analysis_generation=record["analysis_generation"],
             source_width=record["source_width"], source_height=record["source_height"],
             field_width=record["field_width"], field_height=record["field_height"],
-            expected_observation_timestamp_us=expected_time)
+            expected_observation_timestamp_us=record["observation_timestamp_us"])
         depth_coordinate_v2_dump_contract.validate_subtitle_condition_words(
             struct.pack(f"<{TRACE_CONDITION_WORDS}I", *record["condition"]), plane_state=plane,
             geometry_ready=plane["current_valid"])
@@ -770,9 +758,7 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
         raise EvidenceError("conditional submission counts do not cover the corpus")
     if depth.get("infer", 0) + depth.get("reuse", 0) != expected_frames:
         raise EvidenceError("authenticated depth dispositions do not cover the corpus")
-    expected_subtitle_keys = {
-        "suppressed", "optional_text_mask", "abstention", "held_with_depth",
-    }
+    expected_subtitle_keys = {"suppressed", "optional_text_mask", "abstention"}
     if set(subtitle) != expected_subtitle_keys or any(
             not isinstance(value, int) or isinstance(value, bool) or value < 0
             for value in subtitle.values()):
@@ -836,25 +822,21 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
             f"{capture['input_domain_reset']}")
     reuse_count = 0
     infer_count = 0
-    previous = None
-    decoded_subtitles = {
-        "suppressed": 0, "optional_text_mask": 0, "abstention": 0,
-        "held_with_depth": 0,
-    }
+    decoded_subtitles = {"suppressed": 0, "optional_text_mask": 0, "abstention": 0}
     subtitle_names = {
         TRACE_SUBTITLE_SUPPRESSED: "suppressed",
         TRACE_SUBTITLE_OPTIONAL_TEXT_MASK: "optional_text_mask",
         TRACE_SUBTITLE_ABSTENTION: "abstention",
-        TRACE_SUBTITLE_HELD_WITH_DEPTH: "held_with_depth",
     }
     for record in records:
         if record["expected_work"] not in (WORK_OPTIONAL_TEXT_MASK, WORK_SUBTITLE_OBSERVATION):
             raise EvidenceError("offline replay requires ordinary joint analysis work")
         _validate_trace_transaction(record)
-        _validate_subtitle_record(record, previous)
+        _validate_subtitle_record(record)
         decoded_subtitles[subtitle_names[record["subtitle"]]] += 1
         if record["depth"] == TRACE_DEPTH_REUSE:
             reuse_count += 1
+            # Only the GPU can decide to keep depth: a forced root's reuse receipt is invalid.
             if record["submission"] != TRACE_SUBMISSION_GPU_UNDECIDED:
                 raise EvidenceError("a reuse record was not a GPU-undecided submission")
         elif record["depth"] == TRACE_DEPTH_INFER:
@@ -864,7 +846,6 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
                 raise EvidenceError("infer record has an invalid submission class")
         else:
             raise EvidenceError("GPU trace contains an invalid depth disposition")
-        previous = record
     if (infer_count, reuse_count) != (depth.get("infer"), depth.get("reuse")):
         raise EvidenceError("decoded trace and disposition summary disagree")
     if decoded_subtitles != subtitle:
@@ -1076,15 +1057,8 @@ def _authenticated_reuse_owner_ages(records: list[dict]) -> dict[int, int]:
                     record["observation_timestamp_us"] <= 0 or observation_age < 0):
                 raise EvidenceError(
                     "reuse has invalid authenticated GPU history-owner time ordering")
-            plane = record["subtitle_plane"]
-            subtitle_frame = _join_u64(plane[TRACE_PLANE_FRAME_WORD],
-                                      plane[TRACE_PLANE_FRAME_WORD + 1])
-            if subtitle_frame != most_recent_infer_frame_id:
-                raise EvidenceError("reuse subtitle observation does not match its depth owner")
-            subtitle_time = _join_u64(plane[TRACE_PLANE_TIMESTAMP_WORD],
-                                      plane[TRACE_PLANE_TIMESTAMP_WORD + 1])
-            if subtitle_time != most_recent_infer_timestamp_us:
-                raise EvidenceError("reuse subtitle source clock does not match its depth owner")
+            # The text plane of a reuse names this row's own frame and clock, not the depth
+            # owner's; _validate_subtitle_record owns that binding.
             result[frame_id] = owner_age
         else:
             raise EvidenceError("cannot derive owner age for invalid depth disposition")
@@ -1172,8 +1146,8 @@ def validate_adaptive_artifacts(control_dir: Path, treatment_dir: Path,
             if previous_treatment_hash is None or treatment_hash != previous_treatment_hash:
                 raise EvidenceError(f"reuse frame {frame_id} did not retain previous raw depth")
             reuse_previous_equal += 1
-            if record["subtitle"] != TRACE_SUBTITLE_HELD_WITH_DEPTH:
-                raise EvidenceError(f"reuse frame {frame_id} did not hold the joint subtitle tuple")
+            # The text is observed again on a reuse (the trace check above holds every record
+            # to that); the scene's final field has no text in it and is kept with the depth.
             if (previous_treatment_final is None or
                     not _bit_exact(treatment_final_values, previous_treatment_final)):
                 raise EvidenceError(
@@ -1366,9 +1340,10 @@ th,td{border:1px solid #bbb;padding:.4rem;text-align:left}code{white-space:pre-w
 </style>
 <h1>Host SBS adaptive replay A/B</h1>
 <p><b>Verdict:</b> %s</p>
-<p>Every accepted depth reuse compares against the fixed last real-inference input and holds the complete
-depth/subtitle/final tuple exactly. The detector alone decides reuse for an authenticated candidate;
-source age and the number of holds never force inference. Exact unchanged DDup deliveries submit no
+<p>Every accepted depth reuse compares against the fixed last real-inference input and holds the depth
+and the scene's final field exactly; the frame's own text is observed again against the kept depth.
+The detector alone decides reuse for an authenticated candidate; source age, the number of holds
+and text never force inference. Exact unchanged DDup deliveries submit no
 new observation. The atomic final field is sampled directly by the production renderer.
 Image residuals are diagnostics; optional command-line bounds make them gates.</p>
 <table><thead><tr>

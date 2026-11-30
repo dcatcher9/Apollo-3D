@@ -205,6 +205,24 @@ namespace models::host_sbs_text_mask {
       return text_.texture.Get();
     }
 
+    /** The size the planes were last made for. */
+    [[nodiscard]] UINT width() const {
+      return width_;
+    }
+
+    [[nodiscard]] UINT height() const {
+      return height_;
+    }
+
+    /** The opacity and the protection as outputs, for a mask that is not made from the maps. */
+    ID3D11UnorderedAccessView *text_alpha8_output() const {
+      return text_.uav.Get();
+    }
+
+    ID3D11UnorderedAccessView *text_matte_output() const {
+      return matte_.uav.Get();
+    }
+
     /** The protection (R32_UINT): 1 where the opacity is at or above the cutoff. */
     ID3D11ShaderResourceView *text_matte() const {
       return matte_.srv.Get();

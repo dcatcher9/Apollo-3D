@@ -1887,9 +1887,9 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_GT(immediate_hits + bounded_hits, 0u)
     << "No hot observation completed inside the production eight-millisecond poll cap.";
 
-  // Exercise the integrated D3D proposal -> CUDA conditional child -> final D3D receipt path.
-  // Ordinary text mask-ready frames deliberately force a fresh observation, so use a legal thin
-  // foreground region whose one-pixel band is shorter than one field cell.
+  // Exercise the integrated D3D proposal -> CUDA conditional child -> final D3D receipt path
+  // for a root that asks for an observation without the mask network: a legal thin foreground
+  // region whose one-pixel band is shorter than one field cell.
   // The retained source still selects the same authenticated model profile and the earlier
   // ordinary observations have already warmed the real text mask child in this same estimator.
   constexpr UINT conditional_width = 1920u, conditional_height = 1080u;
@@ -2122,9 +2122,15 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_EQ(conditional_receipt->depth,
             models::host_sbs_gpu_completion_receipt::depth_disposition_e::reuse);
   EXPECT_EQ(conditional_receipt->depth_owner_frame_id, baseline_frame_id);
+  // The depth is kept from A; the text is B's own observation. This region cannot run the mask
+  // network, so its request asks for an observation without it.
+  EXPECT_TRUE(conditional_receipt->subtitle_is_current());
+  EXPECT_EQ(conditional_receipt->subtitle_frame_id, conditional_frame_id);
+  EXPECT_EQ(conditional_receipt->expected.expected_work,
+            cuda_conditional_graph::work_flags_value(
+              cuda_conditional_graph::work_flag_e::subtitle_observation));
   EXPECT_EQ(conditional_receipt->subtitle,
-            models::host_sbs_gpu_completion_receipt::subtitle_disposition_e::held_with_depth);
-  EXPECT_EQ(conditional_receipt->subtitle_frame_id, baseline_frame_id);
+            models::host_sbs_gpu_completion_receipt::subtitle_disposition_e::abstention);
 
   // Completed color B retained infer owner A. The next ordinary request names A and can reuse
   // again; it does not relabel B as an inferred owner or manufacture an opaque follow-up class.
@@ -3221,11 +3227,14 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   // What every published text tuple must satisfy, whatever the picture: the identity and the
   // plane's state name the observation, the identity says whether the mask network ran for
   // it, the matte is the band's size and holds only 0 and 1, the plane's count of protected
-  // pixels is the matte's, and the condition agrees with the plane's state.
+  // pixels is the matte's, and the condition agrees with the plane's state. `scene_clock` is
+  // the source time of the depth the text was observed against: the observation's own when its
+  // depth was inferred, the kept depth's owner's when it was kept.
   const auto expect_consistent_text_tuple = [&](
                                               const tuple_t &tuple,
                                               std::uint64_t frame,
                                               std::uint64_t clock,
+                                              std::uint64_t scene_clock,
                                               bool mask_network_ran
                                             ) {
     ASSERT_EQ(tuple[identity_view].bytes.size(), v2::text_identity_word_count * sizeof(std::uint32_t));
@@ -3235,8 +3244,17 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     EXPECT_EQ(word(tuple[identity_view], v2::text_identity_matte_valid_word), mask_network_ran ? 1u : 0u);
     EXPECT_EQ(word(tuple[identity_view], 4u), static_cast<std::uint32_t>(frame));
     EXPECT_EQ(word(tuple[identity_view], 5u), static_cast<std::uint32_t>(frame >> 32u));
-    EXPECT_EQ(word(tuple[identity_view], 20u), static_cast<std::uint32_t>(clock));
-    EXPECT_EQ(word(tuple[identity_view], 21u), static_cast<std::uint32_t>(clock >> 32u));
+    // Words 20 and 21 bind the mask to the scene by the clock of that depth. A kept depth's
+    // clock is authenticated as its owner's only while the plane holds text against it.
+    const auto identity_clock = static_cast<std::uint64_t>(word(tuple[identity_view], 20u)) |
+      (static_cast<std::uint64_t>(word(tuple[identity_view], 21u)) << 32u);
+    if (scene_clock == clock ||
+        word(tuple[plane_view], v2::subtitle_plane_flags_word) == v2::subtitle_plane_current_valid_flag) {
+      EXPECT_EQ(identity_clock, scene_clock);
+    } else {
+      EXPECT_NE(identity_clock, 0u);
+      EXPECT_LE(identity_clock, clock);
+    }
     ASSERT_EQ(tuple[band_view].format, DXGI_FORMAT_R16G16B16A16_FLOAT);
     ASSERT_EQ(tuple[band_view].stride, 4u * sizeof(std::uint16_t));
     ASSERT_EQ(tuple[band_view].bytes.size(), std::size_t(tuple[band_view].width) * tuple[band_view].height * tuple[band_view].stride);
@@ -3268,9 +3286,18 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
       EXPECT_EQ(plane[v2::subtitle_plane_adaptive_offset + 13u], protected_pixels(tuple[matte_view]));
     }
   };
-  const auto observe = [&](ID3D11ShaderResourceView *input) {
+  // How an observation is submitted. A fresh one names no earlier owner, so its depth is
+  // inferred. An offered one names the current owner: text does not decide about depth, so the
+  // GPU decides whether the frame keeps that owner's depth, and its text is observed either
+  // way. A changed subtitle context forces inference even for an offered one.
+  enum class admission_e { fresh, offered, offered_after_context_change };
+  const auto observe = [&](ID3D11ShaderResourceView *input, admission_e admission = admission_e::fresh) {
     ASSERT_TRUE(wait_until_reusable());
-    const auto request = owner ? models::make_gpu_adaptive_request(
+    const bool offer = admission != admission_e::fresh;
+    if (offer) {
+      ASSERT_TRUE(owner);
+    }
+    const auto request = offer ? models::make_gpu_adaptive_request(
                                    frame_id,
                                    true,
                                    &*owner,
@@ -3278,36 +3305,60 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
                                    clock_us
                                  ) :
                                  models::gpu_adaptive_reuse_request {.observation_timestamp_us = clock_us};
-    if (owner) {
+    if (offer) {
       ASSERT_TRUE(request.authorize_gpu_undecided_reuse);
     }
+    const auto previous_owner = owner;
     const auto old_publication = baseline.observation.publication;
     const auto submitted = estimator.estimate_depth(input, models::input_color_space::srgb,
       frame_id, false, {}, models::depth_optional_work_mode_e::ordinary, request,
       subtitle_context_generation);
-    ASSERT_TRUE(submitted.submission.inference_enqueued);
-    ASSERT_FALSE(submitted.submission.gpu_undecided_transaction_enqueued);
+    // Exactly one transaction is submitted, and the mask network takes part in it either way.
+    ASSERT_NE(submitted.submission.inference_enqueued, submitted.submission.gpu_undecided_transaction_enqueued);
+    if (admission == admission_e::offered) {
+      EXPECT_TRUE(submitted.submission.gpu_undecided_transaction_enqueued)
+        << "A frame the mask network runs on may keep its depth like any other";
+    } else {
+      ASSERT_TRUE(submitted.submission.inference_enqueued);
+    }
     ASSERT_TRUE(submitted.submission.text_mask_inference_enqueued);
+    const bool gpu_decides = submitted.submission.gpu_undecided_transaction_enqueued;
     baseline = estimator.finish_pending_depth_for_evaluation();
-    ASSERT_TRUE(models::subtitle_evidence_is_exact_frame(baseline.observation));
+    ASSERT_TRUE(baseline.observation.completed_frame_valid);
+    ASSERT_FALSE(baseline.observation.subtitle_work_suppressed);
+    ASSERT_TRUE(baseline.observation.subtitle_plane_state);
+    EXPECT_EQ(baseline.observation.gpu_undecided_completion, gpu_decides);
+    // The CPU learns a device-decided root's outcome only from its receipt, checked below.
+    EXPECT_EQ(models::subtitle_evidence_is_exact_frame(baseline.observation), !gpu_decides);
     EXPECT_EQ(baseline.observation.completed_frame_id, frame_id);
     EXPECT_EQ(baseline.observation.final_parallax(), baseline.observation.shadow_base_final_parallax.Get());
-    if (owner) {
+    if (previous_owner) {
       EXPECT_FALSE(estimator.publication_is_current(old_publication));
     }
     owner = wait_for_receipt(baseline.observation);
     ASSERT_TRUE(owner);
-    ASSERT_EQ(owner->depth, receipt::depth_disposition_e::infer);
     ASSERT_TRUE(owner->depth_cache_authorized());
+    // The text is this frame's own observation whether its depth was inferred or kept.
     ASSERT_TRUE(owner->subtitle_is_current());
-    EXPECT_EQ(owner->depth_owner_frame_id, frame_id);
-    EXPECT_EQ(owner->depth_owner_timestamp_us, clock_us);
     EXPECT_EQ(owner->subtitle_frame_id, frame_id);
+    EXPECT_EQ(owner->subtitle, receipt::subtitle_disposition_e::optional_text_mask);
+    if (owner->depth == receipt::depth_disposition_e::reuse) {
+      ASSERT_TRUE(gpu_decides) << "Only a device-decided root can keep a depth";
+      ASSERT_TRUE(previous_owner);
+      EXPECT_EQ(owner->depth_owner_frame_id, previous_owner->depth_owner_frame_id);
+      EXPECT_EQ(owner->depth_owner_timestamp_us, previous_owner->depth_owner_timestamp_us);
+    } else {
+      ASSERT_EQ(owner->depth, receipt::depth_disposition_e::infer);
+      EXPECT_EQ(owner->depth_owner_frame_id, frame_id);
+      EXPECT_EQ(owner->depth_owner_timestamp_us, clock_us);
+    }
     ASSERT_TRUE(read_tuple(baseline.observation, expected));
-    ASSERT_NO_FATAL_FAILURE(expect_consistent_text_tuple(expected, frame_id, clock_us, true));
+    ASSERT_NO_FATAL_FAILURE(expect_consistent_text_tuple(
+      expected, frame_id, clock_us, owner->depth_owner_timestamp_us, true
+    ));
   };
   // The committed frame carries a subtitle. The mask network must protect it and the plane
-  // must hold it; a few observations are allowed for the depth and its camera to settle.
+  // must hold it; a few fresh observations are allowed for the depth and its camera to settle.
   bool acquired = false;
   for (unsigned observation = 0u; observation < 8u && !acquired; ++observation) {
     if (observation != 0u) {
@@ -3358,6 +3409,27 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   EXPECT_EQ(owner->depth_owner_frame_id, original_owner_frame);
   EXPECT_EQ(owner->depth_owner_timestamp_us, original_owner_clock);
 
+  // Text does not decide about depth. Offered the same picture again, the frame is the GPU's to
+  // decide, and an unchanged picture keeps its depth. Its text is observed all the same: the
+  // mask network runs for this frame, and the text stays protected and held against the kept
+  // depth.
+  const auto acquired_matte = expected[matte_view].bytes;
+  ++frame_id; clock_us += 100000u;
+  observe(source.Get(), admission_e::offered);
+  ASSERT_FALSE(HasFatalFailure());
+  EXPECT_FALSE(baseline.completion.input_domain_reset);
+  EXPECT_EQ(owner->depth, receipt::depth_disposition_e::reuse) << "An unchanged picture keeps its depth";
+  if (owner->depth == receipt::depth_disposition_e::reuse) {
+    EXPECT_EQ(owner->depth_owner_frame_id, original_owner_frame);
+    EXPECT_EQ(owner->depth_owner_timestamp_us, original_owner_clock);
+    EXPECT_NE(owner->subtitle_frame_id, owner->depth_owner_frame_id);
+  }
+  EXPECT_EQ(expected[matte_view].bytes, acquired_matte)
+    << "The mask has no memory: the same picture gives the same matte beside a kept depth";
+  EXPECT_TRUE(nonempty(expected)) << "The subtitle must stay protected and held when the depth is kept.";
+  verify_idle_hold();
+  ASSERT_FALSE(HasFatalFailure());
+
   // Change the picture under a protected pixel, with room for the authored five-by-five patch.
   std::optional<std::size_t> witness;
   const auto band_width = expected[band_view].width, band_height = expected[band_view].height;
@@ -3378,7 +3450,9 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     std::to_string(patch_center[1u]) + ":5x5 BGRA ff00ff00");
   const auto old_band = expected[band_view].bytes;
   ++frame_id; clock_us += 100000u;
-  observe(changed_source.Get());
+  // The changed picture is offered like any other. Whether the GPU keeps the depth for so small
+  // a change or infers, the band and the mask are this frame's.
+  observe(changed_source.Get(), admission_e::offered);
   ASSERT_FALSE(HasFatalFailure());
   EXPECT_FALSE(baseline.completion.input_domain_reset);
   // The published band is the changed picture's: the patch's centre is the authored green.
@@ -3436,10 +3510,11 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
 
   // An intervening disabled desktop may have been dropped while inference was busy. A later
   // changed epoch must force a fresh inference even when both admitted transactions are
-  // ordinary and same-domain; observe() requires that it was not offered for reuse.
+  // ordinary and same-domain; the request offers reuse and observe() requires that inference
+  // was forced all the same.
   ++subtitle_context_generation;
   ++frame_id; clock_us += 100000u;
-  observe(changed_source.Get());
+  observe(changed_source.Get(), admission_e::offered_after_context_change);
   ASSERT_FALSE(HasFatalFailure());
   EXPECT_FALSE(baseline.completion.input_domain_reset);
   EXPECT_EQ(baseline.observation.publication.domain_tag, scope_domain);
@@ -3470,7 +3545,7 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   EXPECT_EQ(owner->depth_owner_timestamp_us, clock_us);
   ASSERT_TRUE(read_tuple(baseline.observation, expected));
   ASSERT_NO_FATAL_FAILURE(expect_consistent_text_tuple(
-    expected, frame_id, clock_us, resized.submission.text_mask_inference_enqueued
+    expected, frame_id, clock_us, clock_us, resized.submission.text_mask_inference_enqueued
   ));
   EXPECT_EQ(expected[band_view].width, 1920u);
   EXPECT_EQ(expected[band_view].height, models::text_mask_source_crop_height(1920u, 1080u));
@@ -4327,7 +4402,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   gpu_undecided.gpu_undecided_completion = true;
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(gpu_undecided));
   EXPECT_FALSE(models::subtitle_evidence_is_exact_frame(gpu_undecided))
-    << "the CPU cannot distinguish an exact infer tuple from a held reuse tuple";
+    << "the CPU cannot tell a device-decided root's own observation from a malformed root's held tuple before its receipt";
 
   // The scene's field is Base, and a result without it is rejected.
   auto missing_base = refined_result;

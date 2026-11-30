@@ -75,6 +75,9 @@ namespace models::host_sbs_gpu_completion_receipt {
     host_subtitle_outcome_e host_subtitle_outcome = host_subtitle_outcome_e::suppressed;
     // Host publication identity for a hard-disabled source with maintained comparison history.
     bool depth_only_history = false;
+    // The frame's text mask was given to the host. Its root asks for an observation without
+    // the mask network, and that observation can protect text.
+    bool text_given = false;
 
     bool operator==(const expected_t &) const = default;
   };
@@ -89,6 +92,9 @@ namespace models::host_sbs_gpu_completion_receipt {
     subtitle_disposition_e subtitle = subtitle_disposition_e::invalid;
     std::uint64_t subtitle_frame_id = 0u;
     std::uint64_t subtitle_domain_tag = 0u;
+    // The observation found text and holds it at its plane. Informative only: the draw decides
+    // from the GPU's own records.
+    bool text_protected = false;
 
     // A selected infer can complete without advancing valid comparison/depth history.
     [[nodiscard]] bool depth_cache_authorized() const noexcept {
@@ -162,6 +168,9 @@ namespace models::host_sbs_gpu_completion_receipt {
            expected.width != 0u && expected.height != 0u &&
            std::isfinite(expected.raw_coordinate_scale) && expected.raw_coordinate_scale > 0.0f &&
            cuda_conditional_graph::authenticated_work_flags(expected.expected_work) &&
+           (!expected.text_given ||
+            expected.expected_work ==
+              cuda_conditional_graph::work_flags_value(cuda_conditional_graph::work_flag_e::subtitle_observation)) &&
            (!expected.depth_only_history ||
             (expected.expected_work == 0u &&
              (expected.flags & trace::record_flag_e::subtitle_suppressed) != 0u)) &&
@@ -284,15 +293,18 @@ namespace models::host_sbs_gpu_completion_receipt {
       const auto frame = host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_frame_offset);
       const auto generation = host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_analysis_generation_offset);
       const auto timestamp = host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset);
-      const auto subtitle_timestamp = current_subtitle ? expected.observation_timestamp_us : result.depth_owner_timestamp_us;
+      // The observation is this frame's own. The scene it was made against is this frame's
+      // too, or with a kept depth the depth owner's.
+      const auto scene_timestamp = authenticated.depth == depth_disposition_e::infer ?
+        expected.observation_timestamp_us : result.depth_owner_timestamp_us;
       if (!host_sbs_subtitle_plane::state_words_are_canonical(plane, v2::display_budget()) ||
-          (subtitle == subtitle_disposition_e::abstention &&
+          // The mask network's abstention protects nothing; only a given mask can.
+          (subtitle == subtitle_disposition_e::abstention && !expected.text_given &&
             (plane[v2::subtitle_plane_flags_word] != 0u || plane[v2::subtitle_plane_current_slot_mask_word] != 0u)) ||
-          generation != expected.analysis_generation || timestamp != subtitle_timestamp ||
+          generation != expected.analysis_generation || timestamp != expected.observation_timestamp_us ||
           !std::equal(expected.subtitle_domain.begin(), expected.subtitle_domain.end(),
             plane.begin() + v2::subtitle_plane_source_extent_offset) ||
-          frame == 0u || (current_subtitle ? frame != expected.frame_id :
-            (!result.depth_owner_valid || frame != result.depth_owner_frame_id))) {
+          frame == 0u || frame != expected.frame_id) {
         return std::nullopt;
       }
       host_sbs_subtitle_plane::condition_words_t condition {};
@@ -302,16 +314,18 @@ namespace models::host_sbs_gpu_completion_receipt {
       // The full controller and current source domain are part of the completion proof.
       // Diagnostic depth-health bytes cannot grant authority; reuse retains its original clock.
       const bool subtitle_geometry_ready = std::bit_cast<float>(state[v2::frame_valid]) == 1.0f &&
-        subtitle_timestamp != 0u &&
-        geometry_timestamp == subtitle_timestamp && state[v2::control_reserved_0] == 0u &&
+        scene_timestamp != 0u &&
+        geometry_timestamp == scene_timestamp && state[v2::control_reserved_0] == 0u &&
         plane[v2::subtitle_plane_identity_reserved_word] == 0u;
       if ((plane[v2::subtitle_plane_flags_word] != 0u && !subtitle_geometry_ready) ||
-          !host_sbs_subtitle_plane::condition_words_match_plane(condition, plane,
-            subtitle_geometry_ready, !current_subtitle)) {
+          !host_sbs_subtitle_plane::condition_words_match_plane(condition, plane, subtitle_geometry_ready)) {
         return std::nullopt;
       }
       result.subtitle_frame_id = frame;
       result.subtitle_domain_tag = expected.domain_tag;
+      // Protected pixels over a scene that is not a number are held at no plane.
+      result.text_protected = plane[v2::subtitle_plane_current_slot_mask_word] == 1u &&
+        condition[v2::subtitle_condition_param_active_word] == v2::subtitle_condition_param_fully_active_value;
     }
     return result;
   }
