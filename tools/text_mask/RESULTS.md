@@ -1,12 +1,16 @@
 # Text mask model: measured results
 
-All numbers were measured on 29 and 30 November 2026 on one machine (RTX 5080) with the scripts in this
-folder, at the host's cutoff of 38 of 255. "H52" is the released mask of the earlier line-based
-chain, scored by the same script on the same frames. The meaning of each count is in
+All numbers were measured from 29 November to 1 December 2026 on one machine (RTX 5080) with the
+scripts in this folder. The band model's are at the host's cutoff of 38 of 255. The whole-picture
+model's are at a matched cutoff ([below](#whole-picture-model)). "H52" is the released mask of the
+earlier line-based chain, scored by the same script on the same frames. The meaning of each count is in
 [README.md](README.md#scoring). Nothing here is a product guarantee; the owner's live judgement and
 the open questions are in the [roadmap](../../docs/sbs-3d-roadmap.md).
 
-## The packaged model (round a19, step 12000)
+## The band model packaged before the whole-picture model (round a19, step 12000)
+
+The packaged model is now the [whole-picture model](#whole-picture-model); a19 is kept here as the
+bottom-band model it replaced and the start of the whole-picture lineage.
 
 | File | SHA-256 |
 |---|---|
@@ -125,7 +129,7 @@ the height, outlined and plain), share of the ink protected:
   the band of a narrower picture, 95,011 protected pixels, largest difference 5 and 3 decisions
   differ (the fixtures `export.py` writes).
 
-## The previous packaged model (round a13, step 16000)
+## The band model packaged before a19 (round a13, step 16000)
 
 | File | SHA-256 |
 |---|---|
@@ -332,7 +336,7 @@ and never scored.
 | a16 | 98.40% | 2,771 | 91 | 97.42% | 98.12% | 21,341 | 29,189 | 2.14% |
 | a17 | 98.40% | 2,760 | 91 | 97.28% | 98.09% | 21,096 | 26,320 | 2.16% |
 | a18 | 98.41% | 2,774 | 93 | 97.37% | 98.11% | 21,216 | 26,317 | 2.14% |
-| **a19 (packaged)** | 98.40% | 2,749 | 89 | 97.38% | 98.11% | 21,588 | 27,613 | 2.13% |
+| **a19 (packaged until the whole-picture model)** | 98.40% | 2,749 | 89 | 97.38% | 98.11% | 21,588 | 27,613 | 2.13% |
 
 Tilt test by round (share protected at 0, 4, 6, 8, 12 and 20 degrees):
 
@@ -389,3 +393,137 @@ How the rounds of the kept chain were run is in [README.md](README.md#training).
 
 Across all rounds the flips on stable ink stay between 2.0% and 2.3% unless ink quality is given
 up for them.
+
+## Whole-picture model
+
+This section covers the network that reads the whole picture at 960x544 ([README.md](README.md#whole-picture-model)).
+Everything in it was measured on 1 December 2026. The candidate is **round rcF27 at step 1000**,
+chosen by the owner on 1 December 2026, and it is the packaged model.
+
+| File | SHA-256 |
+|---|---|
+| `step-1000.pt` of run `claude-rcF27` (the candidate) | `38195ee111db79b35aadff62c5c0fbc6013caf8bd0dcda311d0c17601a5102c6` |
+| `step-6000.pt` of run `claude-h4` (its start) | `ac507db81e73fdaa06d95299d8cbeed8e0259d9c242c53191f4b3dec531b1429` |
+| `step-12000.pt` of run `claude-f2` (h4's start) | `2c4b88a0e68eae3d7dea7a79764c0f392abe87be71565f0d274d0ef7c03391c5` |
+
+`fingerprint.py 40` under each round's environment:
+
+| Round | Data, first 40 items | Model |
+|---|---|---|
+| f2 | `c1b47061...256b68b0` | |
+| h4 | `c1a76d02...50c3cf5c` | |
+| rcF27 | `acfaa0f2...1cf01ecd` | `8cabaaa5...631142d0` (the candidate) |
+
+These values were the same before and after the unused switches were taken out of the training code.
+They were the same again for rcF27 with the scripts in this folder, and with the eight switches that
+`MASK_QUOTA` does not read left out of its environment.
+
+How each number is measured is in [README.md](README.md#scoring-1). In short:
+
+- Every count is taken at the cutoff where the study's dev caption coverage is 98%.
+- **px/MP** is protected pixels per megapixel on text-free frames. The headline is the mean of the films,
+  simpleshow and caminandes groups. **band** is the same headline with protection counted only in the
+  host's bottom band.
+- The 'new' groups are the held-out pools of `build_pools.py`.
+- The overlay test gives the share of each kind's label protected. For 'tilted' it is the share
+  wrongly protected.
+- The real-title test has 54 frames of text over a picture ("scene") and 46 of text on black ("dark").
+
+### Full-length runs
+
+Seed 27, every test frame. h4 is the start of every round below. crF27 is round cr's recipe and rcF27 is
+round rc's, both trained on a 6000-step schedule. smF27 is rcF27's run with the network's input at
+768x448, stopped at step 1000.
+
+False protection, px/MP, and the dev-98% cutoff:
+
+| Checkpoint | Headline | Marked | Band | films | simpleshow | caminandes | new 3d | new 2d | new dense | new 2d-scene | Cutoff |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| h4, step 6000 | 850 | 21.0% | 320 | 1,715 | 605 | 229 | 60 | 11,342 | 4,587 | 5,900 | 43 |
+| crF27, step 6000 | 331 | 24.0% | 212 | 197 | 434 | 363 | 53 | 3,533 | 1,726 | 3,080 | 41 |
+| **rcF27, step 1000 (candidate)** | 403 | 19.4% | 171 | 184 | 756 | 268 | 40 | 4,333 | 1,800 | 2,881 | 40 |
+| rcF27, step 2000 | 669 | 28.7% | 397 | 197 | 1,312 | 500 | 85 | 6,718 | 3,021 | 4,568 | 24 |
+| rcF27, step 3000 | 573 | 25.7% | 350 | 177 | 1,251 | 289 | 47 | 5,100 | 2,308 | 4,190 | 32 |
+| rcF27, step 4000 | 518 | 26.7% | 313 | 229 | 879 | 447 | 85 | 6,503 | 3,248 | 5,166 | 29 |
+| rcF27, step 5000 | 488 | 25.3% | 327 | 254 | 673 | 535 | 80 | 4,944 | 2,187 | 4,115 | 26 |
+| rcF27, step 6000 | 530 | 26.9% | 336 | 317 | 723 | 549 | 98 | 5,454 | 2,560 | 4,629 | 27 |
+| smF27 (768x448), step 1000 | 1,176 | 37.0% | 493 | 548 | 2,066 | 914 | 192 | 10,609 | 4,209 | 6,788 | 38 |
+
+Overlay test and real-title test:
+
+| Checkpoint | sub | short | lower | title | vert | credit | mark | tilted | real scene | real dark |
+|---|---|---|---|---|---|---|---|---|---|---|
+| h4, step 6000 | 97.8% | 96.1% | 94.9% | 87.2% | 93.2% | 69.2% | 76.6% | 13.4% | 85.2% | 90.7% |
+| crF27, step 6000 | 98.3% | 98.4% | 98.7% | 87.4% | 98.3% | 76.9% | 84.3% | 13.4% | 80.5% | 93.3% |
+| **rcF27, step 1000 (candidate)** | 98.4% | 99.1% | 98.7% | 86.8% | 97.5% | 76.9% | 85.5% | 12.9% | 88.9% | 95.6% |
+| rcF27, step 2000 | 98.6% | 99.1% | 99.2% | 89.3% | 98.6% | 79.8% | 87.6% | 19.7% | 89.8% | 95.9% |
+| rcF27, step 3000 | 98.9% | 99.0% | 98.7% | 90.5% | 98.6% | 78.1% | 86.5% | 18.5% | 89.4% | 96.0% |
+| rcF27, step 4000 | 98.7% | 99.0% | 98.9% | 90.7% | 98.9% | 79.2% | 85.5% | 17.3% | 89.4% | 95.8% |
+| rcF27, step 5000 | 98.7% | 98.9% | 99.2% | 89.7% | 98.9% | 80.7% | 89.0% | 16.3% | 89.2% | 95.8% |
+| rcF27, step 6000 | 98.7% | 98.9% | 99.2% | 90.0% | 98.9% | 80.8% | 88.1% | 15.9% | 89.3% | 95.8% |
+| smF27 (768x448), step 1000 | 98.3% | 99.1% | 96.9% | 87.4% | 98.0% | 76.7% | 85.5% | 22.3% | 91.2% | 96.2% |
+
+At step 1000 rcF27 has the lowest marked share and band of its run, and the real-title coverage of
+step 6000. Later steps protect a little more title and credit ink for 85 to 266 more px/MP. The doodle
+groups, scored as errors (`FP_DOODLES=1`), give 1,119 px/MP for rows and 824 for columns at the
+candidate's step 1000, and 2,516 and 1,603 for smF27.
+
+### 500-step rounds
+
+Each round is trained for 500 steps from h4 on seeds 27, 28 and 29 and scored on every second caption
+row and test frame (`FP_QUICK=2`). The values are means of the three seeds, and the headline's range over
+the seeds is in brackets. The spread between seeds is as large as many of the changes, so rounds are
+compared seed by seed. These numbers are not on the same frames as the full-length runs above.
+
+| Round | What changed | Outcome |
+|---|---|---|
+| v | Independent draws: h4's recipe with more picture shapes, Openclipart explainer scenes, dense drawings, scene text, decorative titles, and the Blender frames and mined pictures as hard backgrounds (`MASK_HARD=.3`) | The base of q. |
+| q | The same data through the balanced sampler (`MASK_QUOTA`), with pools split by source from the new held-out groups | Kept: px/MP 486 to 363, band 230 to 148. |
+| bk | Overlays rendered by libass and brand marks (`MASK_OVERLAY_BANK`, `MASK_LOGO_BANK`) | Kept: px/MP 275. Titles fall (overlay test 89% to 85%, real scene 86% to 77%). |
+| tf | Level scene text always on a board; titles bigger and dressed; half the title recipe from the bank | Kept; real scene 78%. |
+| oc | Film credits over the picture (bank kind opening); half the subtitles from the bank | Kept; real scene 79%. |
+| wf | The train bank also in the common Windows faces; a third of the subtitles from the bank (`MASK_BANK_SUB=.3`) | Kept; px/MP 268. |
+| cr | End-credit blocks (bank kind roll) in the title recipe | Real titles 81% / 89% for px/MP 346. The owner chose its recipe for the first full-length run, crF27. |
+| bd | The broad bank: 833 decorative Google Fonts families and gradient or texture fills | Not kept: px/MP 434 for no clear gain. The candidate's bank has neither. |
+| rt | bd plus the real titles of six more films (labels from boxes, Otsu or text on black) as 35% of the real-caption slot | Real titles up to 89% / 96%, but px/MP 665. Not kept. |
+| rc | cr plus those real titles labelled by their boxes only (`train4`), as 15% of the slot | Real titles 88% / 95% at px/MP 368, close to cr. Its recipe is rcF27's. |
+| rp | rc plus repeated drawings of the scene (bands, ribbons, wallpapers) as picture | Not kept: px/MP 467, real scene 84%. |
+| ra | rc plus the words of scene graphics and text written on the picture's surface as picture, and gentler repeated drawings | Not kept: px/MP 458, title 77%. With the doodle groups scored, rows and columns were 464 and 716 px/MP (rc: 575 and 535). |
+
+The rounds before q drew every choice independently. Rounds bk to wf were trained on earlier states of
+the bank, which was rendered again as kinds and faces were added; from cr on they read the bank of
+README.md. The switches that only v's base and rounds bd, rp and ra used have been removed from the code.
+
+False protection, px/MP:
+
+| Round | Headline (seeds) | Marked | Band | films | simpleshow | caminandes | new 3d | new 2d | new dense | new 2d-scene |
+|---|---|---|---|---|---|---|---|---|---|---|
+| v | 486 (432-564) | 28.6% | 230 | 285 | 1,016 | 156 | 61 | 10,851 | 3,460 | 5,784 |
+| q | 363 (291-409) | 23.5% | 148 | 289 | 629 | 170 | 53 | 14,000 | 4,705 | 5,697 |
+| bk | 275 (212-393) | 21.1% | 162 | 225 | 505 | 94 | 25 | 6,406 | 1,122 | 2,566 |
+| tf | 281 (192-398) | 21.5% | 159 | 231 | 517 | 95 | 27 | 6,794 | 1,321 | 2,640 |
+| oc | 291 (224-382) | 21.5% | 157 | 223 | 556 | 93 | 29 | 6,795 | 1,409 | 2,676 |
+| wf | 268 (200-396) | 20.7% | 152 | 231 | 472 | 101 | 29 | 6,762 | 1,354 | 2,613 |
+| cr | 346 (280-466) | 21.2% | 162 | 237 | 691 | 110 | 39 | 7,412 | 1,794 | 3,075 |
+| bd | 434 (311-582) | 24.8% | 190 | 260 | 909 | 133 | 46 | 7,555 | 2,101 | 3,247 |
+| rt | 665 (470-882) | 31.0% | 277 | 374 | 1,410 | 212 | 87 | 11,159 | 3,577 | 4,803 |
+| rc | 368 (296-485) | 23.2% | 175 | 258 | 724 | 123 | 47 | 8,897 | 2,256 | 3,372 |
+| rp | 467 (443-485) | 29.3% | 231 | 348 | 867 | 185 | 72 | 6,282 | 1,932 | 3,326 |
+| ra | 458 (364-510) | 23.9% | 212 | 343 | 885 | 147 | 68 | 8,098 | 2,220 | 3,449 |
+
+Overlay test and real-title test:
+
+| Round | sub | short | lower | title | vert | credit | mark | tilted | real scene | real dark |
+|---|---|---|---|---|---|---|---|---|---|---|
+| v | 98.5% | 98.3% | 95.1% | 89.0% | 94.7% | 68.9% | 79.8% | 19.1% | 83.2% | 89.5% |
+| q | 98.5% | 97.3% | 95.1% | 88.7% | 93.1% | 69.0% | 77.9% | 13.5% | 85.6% | 91.3% |
+| bk | 98.4% | 97.3% | 97.5% | 84.7% | 97.3% | 72.3% | 81.6% | 15.7% | 76.5% | 84.7% |
+| tf | 98.1% | 97.8% | 96.9% | 84.8% | 97.2% | 70.4% | 82.0% | 15.5% | 78.1% | 86.9% |
+| oc | 98.0% | 97.7% | 96.5% | 84.8% | 97.0% | 70.0% | 81.8% | 15.2% | 79.1% | 86.7% |
+| wf | 97.9% | 97.5% | 96.3% | 85.0% | 96.7% | 69.4% | 82.3% | 14.8% | 79.2% | 86.6% |
+| cr | 97.9% | 97.7% | 96.6% | 84.6% | 96.7% | 70.4% | 82.5% | 15.5% | 81.0% | 89.2% |
+| bd | 97.8% | 98.0% | 96.7% | 85.3% | 96.6% | 70.8% | 81.8% | 16.7% | 81.5% | 89.5% |
+| rt | 98.7% | 98.7% | 97.7% | 87.6% | 97.8% | 75.6% | 85.1% | 19.5% | 89.2% | 95.9% |
+| rc | 98.1% | 98.0% | 97.0% | 84.8% | 97.1% | 72.4% | 83.7% | 15.5% | 88.0% | 95.4% |
+| rp | 98.3% | 98.3% | 97.0% | 84.0% | 97.5% | 72.2% | 82.1% | 17.5% | 84.4% | 95.4% |
+| ra | 97.1% | 97.5% | 96.7% | 76.6% | 97.8% | 72.9% | 83.2% | 16.7% | 84.9% | 95.3% |

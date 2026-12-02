@@ -343,7 +343,7 @@
     "essentials_tray": "Mantener Sunshine 3D en el área de notificación",
     "essentials_tray_desc": "Recomendado para un acceso rápido y el uso diario en segundo plano.",
     "subtitle_apps_title": "Subtítulos de Host 3D por aplicación",
-    "subtitle_apps_desc": "Protege el texto inferior de una aplicación elegida, como un juego 2D, durante Host 3D. Está desactivado para todas las aplicaciones hasta que lo active aquí, y un cambio surte efecto de inmediato. Los vídeos del navegador y los reproductores de vídeo registrados siempre están protegidos.",
+    "subtitle_apps_desc": "Protege el texto y los logotipos superpuestos a la imagen de una aplicación elegida, como un juego 2D, durante Host 3D. Está desactivado para todas las aplicaciones hasta que lo active aquí, y un cambio surte efecto de inmediato. Los vídeos del navegador y los reproductores de vídeo registrados siempre están protegidos.",
     "subtitle_apps_empty": "Aún no hay aplicaciones. Inicie una transmisión de Host 3D y traiga la aplicación al primer plano; aparecerá aquí.",
     "subtitle_apps_protect": "Proteger subtítulos en {app}",
     "subtitle_apps_read_failed": "No se pudo leer la lista de aplicaciones: {reason}",

@@ -343,7 +343,7 @@
     "essentials_tray": "Giữ Sunshine 3D trong khay hệ thống",
     "essentials_tray_desc": "Khuyên dùng để truy cập nhanh và chạy nền hằng ngày.",
     "subtitle_apps_title": "Phụ đề Host 3D theo ứng dụng",
-    "subtitle_apps_desc": "Bảo vệ chữ ở phía dưới của một ứng dụng được chọn, chẳng hạn trò chơi 2D, trong khi dùng Host 3D. Tính năng này tắt cho mọi ứng dụng cho đến khi bạn bật tại đây, và thay đổi có hiệu lực ngay. Video trong trình duyệt và trình phát video đã đăng ký luôn được bảo vệ.",
+    "subtitle_apps_desc": "Bảo vệ chữ và logo hiển thị đè lên hình ảnh của một ứng dụng được chọn, chẳng hạn trò chơi 2D, trong khi dùng Host 3D. Tính năng này tắt cho mọi ứng dụng cho đến khi bạn bật tại đây, và thay đổi có hiệu lực ngay. Video trong trình duyệt và trình phát video đã đăng ký luôn được bảo vệ.",
     "subtitle_apps_empty": "Chưa có ứng dụng nào. Hãy bắt đầu một luồng Host 3D và đưa ứng dụng lên trước; ứng dụng sẽ xuất hiện tại đây.",
     "subtitle_apps_protect": "Bảo vệ phụ đề trong {app}",
     "subtitle_apps_read_failed": "Không thể đọc danh sách ứng dụng: {reason}",

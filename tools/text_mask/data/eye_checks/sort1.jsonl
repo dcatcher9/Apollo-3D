@@ -1,0 +1,528 @@
+{"n": 0, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 1, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 4, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 5, "kind": "none"}
+{"n": 6, "kind": "unclear"}
+{"n": 8, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 9, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 10, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 15, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 17, "kind": "overlay", "what": ["watermark", "credit"], "tilted": false}
+{"n": 18, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 19, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 21, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 23, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 24, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 25, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 26, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 29, "kind": "none"}
+{"n": 30, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 31, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 33, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 34, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 39, "kind": "none"}
+{"n": 40, "kind": "scene"}
+{"n": 42, "kind": "unclear"}
+{"n": 44, "kind": "unclear"}
+{"n": 45, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 49, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 54, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 55, "kind": "unclear"}
+{"n": 64, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 67, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 69, "kind": "unclear"}
+{"n": 71, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 75, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 77, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 79, "kind": "none"}
+{"n": 80, "kind": "scene"}
+{"n": 81, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 82, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 85, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 90, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 91, "kind": "unclear"}
+{"n": 93, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 94, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 95, "kind": "none"}
+{"n": 97, "kind": "unclear"}
+{"n": 99, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 104, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 105, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 108, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 109, "kind": "scene"}
+{"n": 110, "kind": "both", "what": ["credit"], "tilted": false}
+{"n": 111, "kind": "scene"}
+{"n": 112, "kind": "none"}
+{"n": 113, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 114, "kind": "scene"}
+{"n": 115, "kind": "scene"}
+{"n": 116, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 119, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 124, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 129, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 131, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 132, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 133, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 135, "kind": "scene"}
+{"n": 136, "kind": "both", "what": ["signature", "credit"], "tilted": false}
+{"n": 140, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 142, "kind": "both", "what": ["credit"], "tilted": false}
+{"n": 143, "kind": "overlay", "what": ["signature", "seal"], "tilted": false}
+{"n": 144, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 146, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 147, "kind": "overlay", "what": ["title", "credit", "logo"], "tilted": false}
+{"n": 150, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 151, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 152, "kind": "none"}
+{"n": 154, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 155, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 156, "kind": "scene"}
+{"n": 160, "kind": "overlay", "what": ["credit", "logo"], "tilted": false}
+{"n": 165, "kind": "overlay", "what": ["title", "seal"], "tilted": false}
+{"n": 167, "kind": "scene"}
+{"n": 171, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 172, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 175, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 176, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 179, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 180, "kind": "scene"}
+{"n": 181, "kind": "unclear"}
+{"n": 183, "kind": "scene"}
+{"n": 184, "kind": "scene"}
+{"n": 187, "kind": "none"}
+{"n": 189, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 191, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 198, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 201, "kind": "scene"}
+{"n": 202, "kind": "none"}
+{"n": 204, "kind": "scene"}
+{"n": 205, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 207, "kind": "scene"}
+{"n": 208, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 211, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 212, "kind": "overlay", "what": ["watermark", "logo"], "tilted": false}
+{"n": 215, "kind": "scene"}
+{"n": 216, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 217, "kind": "unclear"}
+{"n": 218, "kind": "scene"}
+{"n": 219, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 220, "kind": "scene"}
+{"n": 221, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 222, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 223, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 224, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 229, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 230, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 233, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 234, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 235, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 236, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 237, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 240, "kind": "scene"}
+{"n": 242, "kind": "both", "what": ["credit"], "tilted": false}
+{"n": 244, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 246, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 248, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 249, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 251, "kind": "scene"}
+{"n": 253, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 254, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 257, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 262, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 264, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 265, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 266, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 267, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 268, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 269, "kind": "scene"}
+{"n": 270, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 271, "kind": "none"}
+{"n": 273, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 279, "kind": "overlay", "what": ["credit", "signature"], "tilted": false}
+{"n": 280, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 281, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 282, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 283, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 285, "kind": "scene"}
+{"n": 286, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 287, "kind": "none"}
+{"n": 289, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 290, "kind": "both", "what": ["credit"], "tilted": false}
+{"n": 291, "kind": "overlay", "what": ["title", "credit", "logo", "seal"], "tilted": false}
+{"n": 292, "kind": "overlay", "what": ["credit", "logo"], "tilted": false}
+{"n": 294, "kind": "scene"}
+{"n": 297, "kind": "none"}
+{"n": 298, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 300, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 302, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 303, "kind": "both", "what": ["credit", "signature"], "tilted": false}
+{"n": 304, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 306, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 308, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 310, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 312, "kind": "scene"}
+{"n": 313, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 314, "kind": "none"}
+{"n": 315, "kind": "scene"}
+{"n": 316, "kind": "unclear"}
+{"n": 317, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 319, "kind": "scene"}
+{"n": 320, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 321, "kind": "scene"}
+{"n": 322, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 323, "kind": "none"}
+{"n": 324, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 325, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 326, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 327, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 333, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 334, "kind": "unclear"}
+{"n": 337, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 338, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 339, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 341, "kind": "both", "what": ["credit"], "tilted": false}
+{"n": 342, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 345, "kind": "both", "what": ["credit", "logo"], "tilted": false}
+{"n": 350, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 351, "kind": "scene"}
+{"n": 352, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 353, "kind": "scene"}
+{"n": 355, "kind": "scene"}
+{"n": 357, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 358, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 359, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 363, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 364, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 365, "kind": "scene"}
+{"n": 369, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 370, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 372, "kind": "overlay", "what": ["credit", "logo"], "tilted": false}
+{"n": 373, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 374, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 383, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 387, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 388, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 391, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 392, "kind": "scene"}
+{"n": 394, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 397, "kind": "scene"}
+{"n": 398, "kind": "unclear"}
+{"n": 399, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 400, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 402, "kind": "scene"}
+{"n": 404, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 405, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 406, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 407, "kind": "overlay", "what": ["seal"], "tilted": false}
+{"n": 409, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 411, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 412, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 413, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 414, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 416, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 417, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 418, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 420, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 422, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 430, "kind": "scene"}
+{"n": 434, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 435, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 438, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 440, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 443, "kind": "unclear"}
+{"n": 445, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 446, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 447, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 451, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 454, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 456, "kind": "overlay", "what": ["seal"], "tilted": false}
+{"n": 457, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 458, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 459, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 460, "kind": "scene"}
+{"n": 461, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 465, "kind": "none"}
+{"n": 467, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 468, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 471, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 472, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 473, "kind": "unclear"}
+{"n": 475, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 477, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 478, "kind": "unclear"}
+{"n": 481, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 484, "kind": "scene"}
+{"n": 485, "kind": "overlay", "what": ["logo", "watermark"], "tilted": false}
+{"n": 487, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 489, "kind": "unclear"}
+{"n": 491, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 492, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 495, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 496, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 501, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 502, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 508, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 509, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 515, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 516, "kind": "scene"}
+{"n": 521, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 522, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 525, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 526, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 531, "kind": "unclear"}
+{"n": 534, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 535, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 536, "kind": "scene"}
+{"n": 537, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 538, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 539, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 540, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 543, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 544, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 545, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 546, "kind": "scene"}
+{"n": 547, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 551, "kind": "scene"}
+{"n": 552, "kind": "scene"}
+{"n": 554, "kind": "scene"}
+{"n": 557, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 558, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 559, "kind": "unclear"}
+{"n": 560, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 561, "kind": "none"}
+{"n": 562, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 565, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 567, "kind": "unclear"}
+{"n": 568, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 574, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 576, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 577, "kind": "scene"}
+{"n": 583, "kind": "scene"}
+{"n": 588, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 589, "kind": "unclear"}
+{"n": 591, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 596, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 598, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 599, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 602, "kind": "scene"}
+{"n": 605, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 606, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 609, "kind": "overlay", "what": ["credit", "signature"], "tilted": false}
+{"n": 610, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 611, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 612, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 615, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 616, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 628, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 630, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 631, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 634, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 636, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 637, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 638, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 640, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 641, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 642, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 643, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 645, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 647, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 648, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 650, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 651, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 652, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 658, "kind": "overlay", "what": ["credit", "logo"], "tilted": false}
+{"n": 660, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 662, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 663, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 667, "kind": "scene"}
+{"n": 669, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 670, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 671, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 674, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 675, "kind": "none"}
+{"n": 677, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 678, "kind": "scene"}
+{"n": 680, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 681, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 682, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 684, "kind": "scene"}
+{"n": 685, "kind": "scene"}
+{"n": 686, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 688, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 689, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 690, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 691, "kind": "both", "what": ["credit"], "tilted": false}
+{"n": 696, "kind": "unclear"}
+{"n": 697, "kind": "scene"}
+{"n": 698, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 700, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 701, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 702, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 704, "kind": "overlay", "what": ["credit", "logo"], "tilted": false}
+{"n": 705, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 710, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 711, "kind": "overlay", "what": ["seal"], "tilted": false}
+{"n": 712, "kind": "none"}
+{"n": 715, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 716, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 717, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 718, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 722, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 724, "kind": "unclear"}
+{"n": 725, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 731, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 733, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 734, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 737, "kind": "scene"}
+{"n": 740, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 741, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 742, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 745, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 746, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 748, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 755, "kind": "scene"}
+{"n": 759, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 761, "kind": "scene"}
+{"n": 762, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 763, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 765, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 768, "kind": "unclear"}
+{"n": 769, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 770, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 772, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 773, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 774, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 781, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 785, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 788, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 789, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 791, "kind": "overlay", "what": ["credit", "signature"], "tilted": false}
+{"n": 794, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 796, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 800, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 801, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 802, "kind": "scene"}
+{"n": 803, "kind": "overlay", "what": ["signature", "credit"], "tilted": false}
+{"n": 806, "kind": "scene"}
+{"n": 808, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 809, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 810, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 811, "kind": "scene"}
+{"n": 812, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 813, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 817, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 822, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 828, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 829, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 830, "kind": "scene"}
+{"n": 831, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 833, "kind": "scene"}
+{"n": 834, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 835, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 836, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 842, "kind": "unclear"}
+{"n": 844, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 849, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 852, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 854, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 859, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 860, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 864, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 868, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 869, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 870, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 872, "kind": "both", "what": ["logo", "credit"], "tilted": false}
+{"n": 876, "kind": "none"}
+{"n": 878, "kind": "overlay", "what": ["credit", "signature"], "tilted": false}
+{"n": 888, "kind": "scene"}
+{"n": 891, "kind": "scene"}
+{"n": 894, "kind": "unclear"}
+{"n": 896, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 898, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 900, "kind": "scene"}
+{"n": 901, "kind": "both", "what": ["logo", "credit"], "tilted": false}
+{"n": 905, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 906, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 907, "kind": "scene"}
+{"n": 909, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 912, "kind": "unclear"}
+{"n": 914, "kind": "scene"}
+{"n": 915, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 917, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 919, "kind": "none"}
+{"n": 922, "kind": "both", "what": ["credit", "signature"], "tilted": false}
+{"n": 925, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 926, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 927, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 929, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 931, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 933, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 937, "kind": "scene"}
+{"n": 948, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 952, "kind": "none"}
+{"n": 955, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 956, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 957, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 968, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 969, "kind": "scene"}
+{"n": 973, "kind": "scene"}
+{"n": 974, "kind": "overlay", "what": ["title", "signature"], "tilted": false}
+{"n": 975, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 976, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 977, "kind": "scene"}
+{"n": 980, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 982, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 984, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 985, "kind": "scene"}
+{"n": 986, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 988, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 989, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 991, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 996, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 1001, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1002, "kind": "scene"}
+{"n": 1003, "kind": "both", "what": ["credit"], "tilted": false}
+{"n": 1006, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 1007, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1008, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1012, "kind": "scene"}
+{"n": 1014, "kind": "overlay", "what": ["watermark"], "tilted": false}
+{"n": 1017, "kind": "none"}
+{"n": 1018, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 1021, "kind": "unclear"}
+{"n": 1022, "kind": "unclear"}
+{"n": 1024, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 1025, "kind": "overlay", "what": ["logo"], "tilted": false}
+{"n": 1029, "kind": "overlay", "what": ["seal"], "tilted": false}
+{"n": 1031, "kind": "scene"}
+{"n": 1036, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 1039, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 1042, "kind": "both", "what": ["credit"], "tilted": false}
+{"n": 1043, "kind": "overlay", "what": ["title", "credit"], "tilted": false}
+{"n": 1044, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 1047, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 1048, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1050, "kind": "scene"}
+{"n": 1052, "kind": "none"}
+{"n": 1054, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1057, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1060, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 1061, "kind": "scene"}
+{"n": 1064, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 1071, "kind": "both", "what": ["logo"], "tilted": false}
+{"n": 1072, "kind": "none"}
+{"n": 1077, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 1078, "kind": "overlay", "what": ["credit"], "tilted": false}
+{"n": 1081, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1082, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 1083, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1084, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1085, "kind": "overlay", "what": ["credit", "logo"], "tilted": false}
+{"n": 1087, "kind": "overlay", "what": ["logo", "credit"], "tilted": false}
+{"n": 1088, "kind": "overlay", "what": ["title"], "tilted": false}
+{"n": 1090, "kind": "scene"}
+{"n": 1091, "kind": "both", "what": ["signature"], "tilted": false}
+{"n": 1092, "kind": "scene"}
+{"n": 1093, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1095, "kind": "overlay", "what": ["signature"], "tilted": false}
+{"n": 1100, "kind": "overlay", "what": ["title", "credit"], "tilted": false}

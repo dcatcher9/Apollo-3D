@@ -343,7 +343,7 @@
     "essentials_tray": "Garder Sunshine 3D dans la zone de notification",
     "essentials_tray_desc": "Recommandé pour un accès rapide et une utilisation quotidienne en arrière-plan.",
     "subtitle_apps_title": "Sous-titres Host 3D par application",
-    "subtitle_apps_desc": "Protège le texte en bas de l'écran d'une application choisie, comme un jeu 2D, pendant Host 3D. La protection est désactivée pour chaque application jusqu'à ce que vous l'activiez ici, et une modification prend effet immédiatement. Les vidéos du navigateur et les lecteurs vidéo enregistrés sont toujours protégés.",
+    "subtitle_apps_desc": "Protège le texte et les logos superposés à l'image d'une application choisie, comme un jeu 2D, pendant Host 3D. La protection est désactivée pour chaque application jusqu'à ce que vous l'activiez ici, et une modification prend effet immédiatement. Les vidéos du navigateur et les lecteurs vidéo enregistrés sont toujours protégés.",
     "subtitle_apps_empty": "Aucune application pour l'instant. Lancez un stream Host 3D et mettez l'application au premier plan ; elle apparaîtra ici.",
     "subtitle_apps_protect": "Protéger les sous-titres dans {app}",
     "subtitle_apps_read_failed": "Impossible de lire la liste des applications : {reason}",

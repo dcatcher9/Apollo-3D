@@ -370,17 +370,10 @@ def _subtitle_tensor_content(
 
 
 def _subtitle_band_height(source_width: int, source_height: int) -> int:
-    """Height of the band: the picture's bottom rows the mask network's input is cut from.
-
-    As many as one sixth of the width, and at least 8/27 of the height (the share of a 16:9
-    picture).
-    """
-    policy = coordinate_contract.TEXT_MASK
-    width_rows = -(-source_width * policy.source_crop_aspect_height //
-                   policy.source_crop_aspect_width)
-    height_rows = -(-source_height * policy.source_crop_min_height_numerator //
-                    policy.source_crop_min_height_denominator)
-    return min(source_height, max(width_rows, height_rows))
+    """Height of the band the mask network's input is cut from: the whole picture."""
+    if not coordinate_contract.TEXT_MASK.source_crop_whole_picture:
+        raise ValueError("the text mask contract's crop is not the whole picture")
+    return source_height if source_width > 0 else 0
 
 
 def _subtitle_mask_rows(
@@ -388,7 +381,7 @@ def _subtitle_mask_rows(
         given_rows: tuple[int, int] | None = None) -> tuple[int, int]:
     """First row and row count of the analysed picture that a text matte and its band cover.
 
-    The mask network's matte covers the picture's bottom band. A mask the host was given (a
+    The mask network's matte covers the whole picture. A mask the host was given (a
     text game's own text) covers ``given_rows``, the text's own first row and row count.
     """
     if given_rows is None:
@@ -564,7 +557,7 @@ def validate_subtitle_identity_words(
     state and the recipe; the rest, words 14..15 among them, are zero. That clock is
     ``observation_timestamp_us``: the observation's own source time when its depth was
     inferred, the kept depth's when it was reused. The rows (words 10..11, first row and
-    count) are the bottom band, or ``given_rows`` for a mask the host was given.
+    count) are the whole picture, or ``given_rows`` for a mask the host was given.
     """
     words = _uint32_words(payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT5 identity")
     frame = _uint64(evidence_frame_id, "SCT5 frame")
@@ -1724,7 +1717,7 @@ def _subtitle_artifact_layouts(
     """The text protection's four own artifacts: manifest dimensions and byte length.
 
     The plane state has no entry of its own under the manifest's dimensions. The band has the
-    rows the mask covers: the bottom band, or ``given_rows`` for a mask the host was given.
+    rows the mask covers: the whole picture, or ``given_rows`` for a mask the host was given.
     """
     if any(type(value) is not int or not 0 < value <= 0xFFFFFFFF
            for value in (source_width, source_height)):
@@ -1885,7 +1878,7 @@ def _validate_subtitle_mask_rows(
 
     ``mask_rows`` is the first row (``top``) and the row count (``count``) of the analysed
     picture that the matte and the band cover, and whether those rows are the ones of a mask
-    the host was ``given`` (a text game's own text) instead of the mask network's bottom band.
+    the host was ``given`` (a text game's own text) instead of the mask network's whole picture.
     """
     if any(type(extent) is not int or not 0 < extent <= 0xFFFFFFFF
            for extent in (source_width, source_height)):
@@ -1896,7 +1889,7 @@ def _validate_subtitle_mask_rows(
         raise ValueError("active text protection does not say which rows its mask covers")
     if not value["given"]:
         if (value["top"], value["count"]) != _subtitle_mask_rows(source_width, source_height):
-            raise ValueError("the mask network's rows are not the picture's bottom band")
+            raise ValueError("the mask network's rows are not the whole picture")
         return None
     # A given mask needs a band, so its picture is never too large to have one.
     if max(source_width, source_height) > _SUBTITLE_BAND_MAX_EXTENT:
@@ -3300,7 +3293,7 @@ def _verify_subtitle_conditioning_artifacts(
     completed frame's source time or, with a kept depth, the scene state's earlier one, which a
     GPU trace of the completion must then call a reuse. The condition must agree with the plane
     state, and the band and the rendered source must have their exact layouts. The identity's
-    rows and the band's height are the bottom band's, or the manifest's given rows for a mask
+    rows and the band's height are the whole picture's, or the manifest's given rows for a mask
     the host was given.
     """
     import json

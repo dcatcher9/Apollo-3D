@@ -343,7 +343,7 @@
     "essentials_tray": "Manter o Sunshine 3D na área de notificação",
     "essentials_tray_desc": "Recomendado para acesso rápido e utilização diária em segundo plano.",
     "subtitle_apps_title": "Legendas do Host 3D por aplicação",
-    "subtitle_apps_desc": "Protege o texto inferior de uma aplicação escolhida, como um jogo 2D, durante o Host 3D. Está desligado para todas as aplicações até o ligar aqui, e uma alteração tem efeito imediato. Os vídeos do navegador e os leitores de vídeo registados estão sempre protegidos.",
+    "subtitle_apps_desc": "Protege o texto e os logótipos sobrepostos à imagem de uma aplicação escolhida, como um jogo 2D, durante o Host 3D. Está desligado para todas as aplicações até o ligar aqui, e uma alteração tem efeito imediato. Os vídeos do navegador e os leitores de vídeo registados estão sempre protegidos.",
     "subtitle_apps_empty": "Ainda não há aplicações. Inicie uma transmissão Host 3D e traga a aplicação para primeiro plano; ela aparecerá aqui.",
     "subtitle_apps_protect": "Proteger legendas em {app}",
     "subtitle_apps_read_failed": "Não foi possível ler a lista de aplicações: {reason}",

@@ -102,7 +102,7 @@ schema-2 `program` repeats the kind. The canonical reader rejects every package 
 earlier, and `shared_ui_pin_dump` rejects unversioned attribution and every shared draw of
 another kind or shader closure. The per-eye shaders require two bands in left-then-right order.
 The draw's own geometry (`actual_shared_pin_geometry.u32`) names the rows of its band, so the
-same readback serves the mask network's bottom band and the rows of a given mask.
+same readback serves the mask network's band (the whole picture) and the rows of a given mask.
 
 A completed text mask draw has one prepare stage, in the draw's own shader closure, and no
 receipt: the identity (`text_identity.u32`) authorizes the draw. Its
@@ -158,7 +158,7 @@ replay of this captured compositor; its capture summary retains the shared-rende
 
 ## Text protection
 
-Text is protected per pixel. The text mask network marks the pixels of the picture's bottom band
+Text is protected per pixel. The text mask network marks the pixels of the whole picture
 that are text, and the matte made from its output holds 1 where a pixel is protected. Every
 marked pixel is protected directly by the draw, which holds it at one plane in front of the
 scene. There are no lines, boxes or rectangles anywhere in the package, and no record of text
@@ -167,7 +167,7 @@ positions other than the matte.
 A Game 3D text game gives the host its own text instead ([Host SBS](../../docs/host-sbs.md) owns
 that route). Its package is the ordinary Host package: the same records, artifacts and checks,
 with no file or renderer kind of its own. Only the rows differ. The given mask covers the rows
-its text is in, not the bottom band, so `mask_rows.given` is `true`, the identity names those
+its text is in, not the whole picture, so `mask_rows.given` is `true`, the identity names those
 rows, and the band and the matte have that many rows. The mask network does not run for such a
 frame: its root asks for an observation without the network.
 
@@ -180,7 +180,7 @@ An active package (`subtitle_conditioning.mode` is `text-mask-v1`) records:
 - **The mask's rows**, `subtitle_conditioning.mask_rows`: `top` and `count` are the first row
   and the number of rows of the analysed picture that the matte and the band cover, and `given`
   says whether they are the rows of a mask the host was given. When `given` is `false` they are
-  the mask network's bottom band and the reader requires exactly that band. When it is `true`
+  the mask network's band, the whole picture, and the reader requires exactly that band. When it is `true`
   they must lie inside the picture, and the picture must be one that can have a band. An
   inactive package has `mask_rows` null.
 - **The plane's state**, `subtitle_plane_state.u32`: 40 little-endian words, tag `UIP4`.
@@ -407,7 +407,7 @@ The maintained reader:
 6. validates ROI placement, authority-specific window identity, inverse-map geometry, and the exterior
    zero-plane evidence; and
 7. validates canonical inactive metadata, or the exact current text-mask descriptor: mask network
-   provenance, the mask's and the plane's passes, the mask's rows (the bottom band, or given rows
+   provenance, the mask's and the plane's passes, the mask's rows (the whole picture, or given rows
    inside the picture), artifact roles, dimensions, byte counts and hashes;
 8. when text protection is active, validates the plane state against the completed frame, whether
    its depth was inferred or kept; validates the condition against the plane state and the

@@ -2,8 +2,9 @@
 
 Current Host rendering uses the [shared Game 3D pin-band warp](host-sbs-review-followups.md#p15-production-shared-ui-warp).
 Original RGB moves through one pinned displacement field instead of subtitle background reconstruction.
-The shipped subtitle route is the [text mask](host-sbs.md#text-mask): one network marks the text
-pixels of the picture's bottom band, and every marked pixel is protected. There are no lines,
+The shipped subtitle route is the [text mask](host-sbs.md#text-mask): one network reads the whole
+analysed picture and marks the pixels of text and corner logos drawn over it, and every marked
+pixel is protected. There are no lines,
 boxes or rectangles. Live Host 3D and Convert Video use the same configuration. There is no
 rule-based fallback; when the mask is unavailable, the picture is ordinary Base stereo.
 Browser admission distinguishes an ordinary full-client video from a full-monitor client and maps
@@ -129,7 +130,7 @@ The helper reports strict windowed evidence as `ok` and relaxed full-client evid
 the full-source domain only after exact capture mapping.
 
 The route has no compositor-visible-region oracle. The subtitle treatment is the
-[text mask](host-sbs.md#text-mask) over the bottom band of the analysed picture, with one plane
+[text mask](host-sbs.md#text-mask) over the whole analysed picture, with one plane
 state (UIP4) at the authenticated active field shape. It keeps no line, box or cover record.
 Unsupported identities and shapes preserve ordinary V2 exactly. Dump and replay accept only the
 current schema. The host does not reconstruct hidden video.
@@ -145,8 +146,9 @@ glyph, or a comfort qualification. Its entry, continuation and reset policy is o
 observes its own frame's text. There is no second subtitle pipeline.
 
 The mask is a learned estimate and does not identify semantic dialogue. Text it misses gets no
-protection, a scene pixel it marks is held at the text plane, and a caption above the bottom band
-is not seen. Broader font, color, HDR, transition and false-positive qualification remains
+protection, and a scene pixel it marks is held at the text plane. Every marked pixel, a caption's
+and a corner logo's alike, shares one plane, so text far apart in the picture is held at the depth
+of the whole set rather than of its own neighbourhood. Broader font, color, HDR, transition and false-positive qualification remains
 required for the current policy.
 
 The earlier subtitle routes (the line finder with its covers and contour passes, the rule-based
@@ -379,7 +381,7 @@ with five seconds of a static image; the [pipeline contract](host-sbs.md) owns t
 - Keep a subtitle on screen across an editorial cut. Its plane must persist.
 - Let a caption disappear. A genuine newer valid-empty observation must clear hidden controller
   state; repeated clocks and reuse must hold rather than spend time or manufacture a reset.
-- Introduce moving scene text and static non-subtitle text in the bottom band. Scene pixels the
+- Introduce moving scene text and static non-subtitle text anywhere in the picture. Scene pixels the
   mask marks remain a declared false-positive boundary.
 - Append and remove a second line, and repeat an observation. An observation that protects
   nothing must return exact Base, and a repeated observation must change nothing.

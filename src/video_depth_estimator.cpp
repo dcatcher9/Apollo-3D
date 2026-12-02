@@ -2972,7 +2972,8 @@ namespace models {
       if (!publish_active_engine_manifest(assets_dir, text_mask_model_name, artifact)) {
         BOOST_LOG(warning) << "Could not publish the active the text mask network engine manifest.";
       }
-      BOOST_LOG(info) << "The text mask network live context acquired (fixed 960x160).";
+      BOOST_LOG(info) << "The text mask network live context acquired (fixed " << text_mask_engine_width
+                      << 'x' << text_mask_engine_height << ").";
       return true;
     }
 
@@ -6430,8 +6431,8 @@ namespace models {
       // resource/geometry state only. GPU-undecided must publish its RQST before the fused
       // preprocess can generate image-derived tile evidence.
       const auto current_field_content = live_field_content(input_region);
-      // The mask network runs only for a field the contract lists. Its band, at least 8/27 of
-      // the picture's rows or all of them, always covers a field cell of such a field.
+      // The mask network runs only for a field the contract lists. Its band, the whole
+      // picture, always covers a field cell of such a field.
       const bool current_text_mask_field_valid =
         subtitle_analysis_field_valid(
           input_region.width(),

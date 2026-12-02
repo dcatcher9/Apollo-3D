@@ -153,7 +153,7 @@ namespace platf::sbs_debug {
     ID3D11ShaderResourceView *text_band = nullptr;
     /**
      * A mask the host was given (a text game's own text) covers these rows of the analysed
-     * picture: the first row and how many. Zero rows: the mask network's bottom band.
+     * picture: the first row and how many. Zero rows: the mask network's whole picture.
      */
     std::uint32_t text_rows_top = 0u, text_rows_given = 0u;
     ID3D11ShaderResourceView *gpu_trace_ring = nullptr;

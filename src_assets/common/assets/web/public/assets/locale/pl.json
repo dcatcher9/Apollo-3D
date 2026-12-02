@@ -343,7 +343,7 @@
     "essentials_tray": "Pozostaw Sunshine 3D w obszarze powiadomień",
     "essentials_tray_desc": "Zalecane dla szybkiego dostępu i codziennej pracy w tle.",
     "subtitle_apps_title": "Napisy Host 3D dla aplikacji",
-    "subtitle_apps_desc": "Chroni dolny tekst wybranej aplikacji, np. gry 2D, podczas Host 3D. Ochrona jest wyłączona dla każdej aplikacji, dopóki jej tu nie włączysz, a zmiana działa natychmiast. Filmy w przeglądarce i zarejestrowane odtwarzacze wideo są zawsze chronione.",
+    "subtitle_apps_desc": "Chroni tekst i logo nałożone na obraz wybranej aplikacji, np. gry 2D, podczas Host 3D. Ochrona jest wyłączona dla każdej aplikacji, dopóki jej tu nie włączysz, a zmiana działa natychmiast. Filmy w przeglądarce i zarejestrowane odtwarzacze wideo są zawsze chronione.",
     "subtitle_apps_empty": "Brak aplikacji. Uruchom strumień Host 3D i przenieś aplikację na pierwszy plan; pojawi się tutaj.",
     "subtitle_apps_protect": "Chroń napisy w {app}",
     "subtitle_apps_read_failed": "Nie udało się odczytać listy aplikacji: {reason}",

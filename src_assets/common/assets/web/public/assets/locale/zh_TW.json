@@ -343,7 +343,7 @@
     "essentials_tray": "將 Sunshine 3D 保留在系統匣中",
     "essentials_tray_desc": "建議用於快速存取與日常背景執行。",
     "subtitle_apps_title": "依應用程式設定 Host 3D 字幕",
-    "subtitle_apps_desc": "在 Host 3D 期間保護所選應用程式（例如 2D 遊戲）底部的文字。在此處開啟之前，所有應用程式皆為關閉，變更會立即生效。瀏覽器影片與已註冊的影片播放器一律受到保護。",
+    "subtitle_apps_desc": "在 Host 3D 期間保護所選應用程式（例如 2D 遊戲）畫面上疊加的文字與標誌。在此處開啟之前，所有應用程式皆為關閉，變更會立即生效。瀏覽器影片與已註冊的影片播放器一律受到保護。",
     "subtitle_apps_empty": "尚無應用程式。啟動 Host 3D 串流並將應用程式切換到前景，它就會出現在這裡。",
     "subtitle_apps_protect": "保護 {app} 中的字幕",
     "subtitle_apps_read_failed": "無法讀取應用程式清單：{reason}",

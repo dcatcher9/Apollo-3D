@@ -343,7 +343,7 @@
     "essentials_tray": "Sunshine 3D im Infobereich behalten",
     "essentials_tray_desc": "Empfohlen für schnellen Zugriff und den alltäglichen Hintergrundbetrieb.",
     "subtitle_apps_title": "Host 3D-Untertitel pro App",
-    "subtitle_apps_desc": "Schützt den unteren Text einer ausgewählten App, etwa eines 2D-Spiels, während Host 3D. Der Schutz ist für jede App aus, bis Sie ihn hier einschalten, und eine Änderung wirkt sofort. Browservideos und registrierte Videoplayer sind immer geschützt.",
+    "subtitle_apps_desc": "Schützt Text und Logos, die über das Bild einer ausgewählten App gelegt sind, etwa eines 2D-Spiels, während Host 3D. Der Schutz ist für jede App aus, bis Sie ihn hier einschalten, und eine Änderung wirkt sofort. Browservideos und registrierte Videoplayer sind immer geschützt.",
     "subtitle_apps_empty": "Noch keine Apps. Starten Sie einen Host 3D-Stream und holen Sie die App in den Vordergrund; sie erscheint dann hier.",
     "subtitle_apps_protect": "Untertitel in {app} schützen",
     "subtitle_apps_read_failed": "Die Anwendungsliste konnte nicht gelesen werden: {reason}",

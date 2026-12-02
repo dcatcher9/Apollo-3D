@@ -89,25 +89,25 @@ EXPECTED_FINAL_PARALLAX = {'schema': 4,
  'reuse_policy': 'reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame',
  'invalid_policy': 'fail-closed-flat',
  'current_rgb_policy': 'bounded-matched-color-reuse-current-draw-can-only-revoke-matte'}
-EXPECTED_TEXT_MASK = {'schema': 40,
+EXPECTED_TEXT_MASK = {'schema': 42,
  'logical_model': 'text_mask_small_modelopt_fp16',
  'asset_path': 'models/text_mask_small_mixed_fp16_fp32io.onnx',
- 'artifact_onnx_sha256': '6229be182a5815e1d50225e23c9f69b9b8ae800e6aebd41280327a291831e1a7',
- 'source_url': 'local-training://mask-own-20261129/claude-a19/step-12000',
- 'source_onnx_sha256': 'd0fec2743c71fde9508c28926de4850cf0932761def71d45df9ca5adcb2e5b30',
+ 'artifact_onnx_sha256': 'b0b537dc8175fa16c0499066cbfeeb5765fcf3d627017999d8a0abe326a7c762',
+ 'source_url': 'local-training://mask-own-20261129/claude-rcF27/step-1000',
+ 'source_onnx_sha256': '1ae7a0e4fd98ee062df2f30dccf2d87148b95cbfd307441021f8073d3a313ed6',
  'conversion_tool': 'nvidia-modelopt',
  'conversion_version': '0.45.0',
  'conversion_recipe': 'nvidia-modelopt-autocast-fp16-keep-io-fp32-v1',
- 'conversion_calibration_profile': 'apollo-text-mask-bands-960x160-v1',
- 'engine_recipe': 'trt-strong-modelopt045-fp16-iofp32-tf32-fixed960x160-level5-v2',
- 'preprocess_profile': 'apollo-text-mask-bottom-6x1-or-8x27h-stretched-area-mean-rgb-unit-v2',
- 'source_crop': 'bottom-6:1-or-8/27-height-stretched',
+ 'conversion_calibration_profile': 'apollo-text-mask-whole-960x544-v1',
+ 'engine_recipe': 'trt-strong-modelopt045-fp16-iofp32-tf32-fixed960x544-level5-v3',
+ 'preprocess_profile': 'apollo-text-mask-whole-picture-stretched-area-mean-rgb-unit-v3',
+ 'source_crop': 'whole-picture-stretched',
  'input_tensor': {'name': 'band',
                   'dtype': 'float32',
                   'layout': 'NCHW',
-                  'shape': [1, 3, 160, 960],
+                  'shape': [1, 3, 544, 960],
                   'channels': ['R', 'G', 'B']},
- 'output_tensor': {'name': 'maps', 'dtype': 'float32', 'layout': 'NCHW', 'shape': [1, 11, 160, 960]},
+ 'output_tensor': {'name': 'maps', 'dtype': 'float32', 'layout': 'NCHW', 'shape': [1, 17, 544, 960]},
  'field_policy': {'live_field_shapes': [{'width': 1540, 'height': 868},
                                         {'width': 2044, 'height': 868},
                                         {'width': 2072, 'height': 868},
@@ -132,10 +132,7 @@ EXPECTED_TEXT_MASK = {'schema': 40,
                                         {'width': 868, 'height': 1876},
                                         {'width': 868, 'height': 1932},
                                         {'width': 868, 'height': 1960}],
-                  'source_crop_aspect_width': 6,
-                  'source_crop_aspect_height': 1,
-                  'source_crop_min_height_numerator': 8,
-                  'source_crop_min_height_denominator': 27},
+                  'source_crop_whole_picture': True},
  'condition_params': {'schema': 4,
                       'word_count': 6,
                       'current_count_word': 2,
@@ -279,10 +276,7 @@ class TextMaskContract:
     output_dtype: str
     output_layout: str
     output_shape: tuple[int, int, int, int]
-    source_crop_aspect_width: int
-    source_crop_aspect_height: int
-    source_crop_min_height_numerator: int
-    source_crop_min_height_denominator: int
+    source_crop_whole_picture: bool
     plane_schema: int
     plane_word_count: int
     plane_header_word_count: int
@@ -325,6 +319,8 @@ def _text_mask_contract(contract: dict[str, Any]) -> TextMaskContract:
         raise ValueError(
             "depth-coordinate-v2 text_mask identity or ABI does not match the current "
             "authenticated text mask contract")
+    if value["field_policy"]["source_crop_whole_picture"] is not True:
+        raise ValueError("text_mask.field_policy.source_crop_whole_picture must be exactly true")
     for name in ("plane_state", "condition_params"):
         if any(type(word) is not int for word in value[name].values()):
             raise ValueError(f"text_mask.{name} layout words must be exact integers")
@@ -367,10 +363,7 @@ def _text_mask_contract(contract: dict[str, Any]) -> TextMaskContract:
         output_dtype=output_tensor["dtype"],
         output_layout=output_tensor["layout"],
         output_shape=tuple(output_tensor["shape"]),
-        source_crop_aspect_width=field_policy["source_crop_aspect_width"],
-        source_crop_aspect_height=field_policy["source_crop_aspect_height"],
-        source_crop_min_height_numerator=field_policy["source_crop_min_height_numerator"],
-        source_crop_min_height_denominator=field_policy["source_crop_min_height_denominator"],
+        source_crop_whole_picture=field_policy["source_crop_whole_picture"],
         plane_schema=plane["schema"],
         plane_word_count=plane["word_count"],
         plane_header_word_count=plane["header_word_count"],

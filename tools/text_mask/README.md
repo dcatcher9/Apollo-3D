@@ -30,8 +30,9 @@ quality, but the weights will differ.
 | File | What it is |
 |---|---|
 | `weights/pp_ocrv6_small_stem_neck.onnx` | The backbone: stem and neck of PaddlePaddle's PP-OCRv6 small text detector (Apache-2.0), cut from the publisher's inference graph. SHA-256 `422abe6e...67dc`. |
-| `weights/text_mask_small_a19_step12000.pt` | The trained checkpoint the packaged model is exported from (run `claude-a19`, step 12000). SHA-256 `ef29ad16...352b`. A PyTorch state dictionary; load it with `weights_only=True`. |
-| `weights/text_mask_small_a13_step16000.pt` | The checkpoint packaged before, and the one round a19 starts from (run `claude-a13`, step 16000). SHA-256 `681b035c...a35a`. |
+| `weights/text_mask_whole_rcF27_step1000.pt` | The trained checkpoint the packaged model is exported from: the whole-picture candidate (run `claude-rcF27`, step 1000; see [Whole-picture model](#whole-picture-model)). SHA-256 `38195ee1...02c6`. A PyTorch state dictionary; load it with `weights_only=True` and the section's five switches. |
+| `weights/text_mask_small_a19_step12000.pt` | The bottom-band checkpoint packaged before, and the one the whole-picture lineage starts from (run `claude-a19`, step 12000). SHA-256 `ef29ad16...352b`. |
+| `weights/text_mask_small_a13_step16000.pt` | The checkpoint packaged before a19, and the one round a19 starts from (run `claude-a13`, step 16000). SHA-256 `681b035c...a35a`. |
 | `model.py` | The model: coarse part (backbone, small decoder, level-line region, logo area) and the per-pixel head. `Mask.predict` is the reference for the host's native pass. |
 | `synth.py` | The picture generator (`Bands`): captions, tilted text, logos and scene text drawn over background frames, plus real captions of the study's fitting rows. |
 | `train.py` | Training. |
@@ -60,25 +61,35 @@ Run every script with `-I` and from this folder.
 
 ## Export and convert (no outside data)
 
+The packaged model is a whole-picture model, so both scripts need its switches (the five of
+[Whole-picture model](#whole-picture-model); `convert.py` reads only `MASK_GH`):
+
 ```
-<training python> -I export.py <out-dir>
-<modelopt python> -I convert.py <out-dir>
+MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_LOGO_ZONE=.28 <training python> -I export.py <out-dir>
+MASK_GH=544 <modelopt python> -I convert.py <out-dir>
 ```
 
-`export.py` writes `text_mask.onnx` (FP32, input `band` 1x3x160x960 RGB 0..1, output `maps`
-1x11x160x960) and `text_mask_weights.bin` (the two small networks as rows of four float32 in the
-order `host_sbs_text_mask_cs.hlsl` reads them). `convert.py` runs ModelOpt AutoCast (FP16 inside,
-FP32 input and output) with a calibration file it makes from numbers alone, and prints for each of
-the three files whether its SHA-256 is the one in the packaged provenance file. It exits 0 when all
-three are.
+`export.py` writes `text_mask.onnx` (FP32, input `band` 1x3x544x960 RGB 0..1, output `maps`
+1x17x544x960; 160 rows for a bottom-band checkpoint with `MASK_GH` unset; plane 0 the level-line
+region, 1 to 8 the text's lo, hi and six features, 9 to 16 the logo's lo, hi and six features) and `text_mask_weights.bin`
+(the two small networks as rows of four float32 in the order `host_sbs_text_mask_cs.hlsl` reads
+them). `convert.py` runs ModelOpt AutoCast (FP16 inside, FP32 input and output) with a calibration
+file it makes from numbers alone at the network's height, and prints for each of the three files
+whether its SHA-256 is the one in the packaged provenance file. It exits 0 when all three are.
 
 To package a new model: copy the two files into `src_assets/windows/assets/models/`, update the
 adjacent provenance file and the `text_mask` section of the Depth Coordinate V2 contract generator
-(the hashes are pinned there and in `tools/sbsbench/test_text_mask_model_asset.py`), rebuild, and
-run the host's `HostSbsTextMaskGpuTest` group with `SUNSHINE_TEXT_MASK_FIXTURE` set to the
-folder `export.py` writes when the study is at hand. That test compares the shader with PyTorch
-on one real band (`fixture/`) and on the middle of it, the band of a narrower picture that the
-network reads squashed more in height than in width (`fixture-narrow/`).
+(the hashes are pinned there, in its Python mirror and contract test, in
+`src/host_sbs_text_protection.h` and in `tools/sbsbench/test_text_mask_model_asset.py`), rebuild,
+and run the host's `HostSbsTextMaskGpuTest` group with `SUNSHINE_TEXT_MASK_FIXTURE` set to the
+folder `export.py` writes when the study (`TEXT_MASK_STUDY`) and the overlay test
+(`TEXT_MASK_OVERLAY_TEST`, the folder `make_overlay_test.py` writes) are at hand. That test compares
+the shader with PyTorch's protection (the greater of the text and logo masks, as `Mask.predict`
+gives it) on one real 16:9 caption frame of the study (`fixture/`), on its middle 720 columns, a
+2:3 picture the network reads stretched in width (`fixture-narrow/`), and on a 16:9 overlay-test
+picture with a corner logo (`fixture-logo/`, `mark/0002.png`). For a bottom-band checkpoint the
+first two are a real band and its middle, as before, and there is no logo fixture. The test runs on
+a hardware adapter: WARP does not run the native pass as compiled.
 
 ## Outside data
 
@@ -172,7 +183,7 @@ The chain that produced the packaged model, each round starting from the one bef
 | a11 | a10 step 16000 | 16000 | 11 | 8e-4 / 6e-5 | `MASK_TILT=both MASK_LOGO=0` | level-line region inside the network |
 | a12 | a11 step 16000 | 8000 | 12 | 5e-4 / 4e-5 | `MASK_TILT=both MASK_LOGO=0` | region reaches two cells further along the line |
 | a13 | a12 step 8000 | 16000 | 13 | 8e-4 / 6e-5 | `MASK_TILT=both MASK_LOGO=.25` | second mask for corner logos; packaged until a19 |
-| a19 | a13 step 16000 | 12000 | 15 | 5e-4 / 4e-5 | `MASK_TILT=both MASK_LOGO=.25 MASK_AUG=0 MASK_ASPECT=.3 MASK_DRAWN=.05 MASK_DRAWN_ROLE=level MASK_TILT_INPUT=1` | narrower pictures, drawn backgrounds, tilt by the network's angle; **packaged** |
+| a19 | a13 step 16000 | 12000 | 15 | 5e-4 / 4e-5 | `MASK_TILT=both MASK_LOGO=.25 MASK_AUG=0 MASK_ASPECT=.3 MASK_DRAWN=.05 MASK_DRAWN_ROLE=level MASK_TILT_INPUT=1` | narrower pictures, drawn backgrounds, tilt by the network's angle; packaged until the whole-picture model |
 
 One round of 16000 steps took about half an hour on the RTX 5080. The side rounds that were not
 kept are in RESULTS.md.
@@ -205,3 +216,285 @@ of 255:
 - **blank**: protected pixels on the same frames without their caption;
 - **flips**: on sixty frames of moving shots with a held caption, how often a true ink pixel changes
   its decision from one frame to the next.
+
+## Whole-picture model
+
+A second network of the same design reads the whole analysed picture instead of its bottom band. The
+candidate is round `rcF27` at step 1000, chosen by the owner on 1 December 2026, and it is the packaged
+model (`weights/text_mask_whole_rcF27_step1000.pt`). This section says how it
+was made and scored; its rounds and measurements are in [RESULTS.md](RESULTS.md#whole-picture-model).
+
+- **Input:** the whole picture as RGB 0..1, area-scaled to 960x544 (`MASK_GH=544`), so every picture
+  shape is stretched to the network's 960:544, as the band was to 6:1.
+- **Network:** five switches build it, and any script that loads one of its checkpoints needs them:
+  `MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_LOGO_ZONE=.28`.
+- **Output:** `Mask.predict` gives an opacity (0-255) per native pixel: the greater of the text mask and the
+  logo mask. The text mask covers ink in a level line or a vertical column. The logo mask covers marks in
+  the picture's corners: the outer 28% of its width and of its height.
+- **Training labels:** tilted text and text of the scene are drawn as ink of no line, so they are not
+  protected. Each `full_synth.Pictures` item holds the picture, the ink, its kind, the ink of no line,
+  the ink of a column and a logo's whole mark.
+
+### Files
+
+| File | What it is |
+|---|---|
+| `full_synth.py` | The picture generator (`Pictures`): whole background frames with captions, titles, vertical text, logos, scene text and look-alikes. With `MASK_QUOTA` it is the balanced sampler of the candidate. |
+| `fetch_blender.sh`, `fetch_bulk.sh`, `fetch_pd12m_meta.sh`, `pd12m_pick.py`, `fetch_pd12m_images.py`, `fetch_assets.sh`, `fetch_openclipart.sh`, `fetch_more.py` | The downloads. Each records the owner's approval in its header. |
+| `more_cut.py`, `blender_keep.py` | Frames of the Blender films, and the text-free ones kept after the eye check. |
+| `openclipart_keep.py`, `openclipart_drop.py` | The Openclipart drawings of the chosen subjects, and `keep.json` without those the eye check found letters in. |
+| `mine.py`, `mine_pictures.py`, `mine_export.py`, `mine_sort_export.py` | Mining with an earlier checkpoint, the sheets for the eye check, and the export of what it found. |
+| `build_pools.py` | The background pools of the balanced sampler and their held-out test groups. |
+| `overlay_bank.py`, `logo_bank.py` | Overlays rendered by libass, and brand marks rasterized from Simple Icons. |
+| `real_title_test.py`, `real_title_test2.py` | Real titles and credits of open films, labelled: the real-title test and the training set. |
+| `film_test_cut.py`, `test_fp_sets.py` | The 'films' test group, and the groups of the text-free test set. |
+| `make_overlay_test.py` | The overlay test. |
+| `curve.py`, `overlay_recall.py`, `one_pass_view.py` | Scoring: false protection against caption coverage over the cutoff, the overlay and real-title tests, and pictures of what a checkpoint protects. |
+| `matched_fp.py`, `title_fail.py`, `pair_diff.py`, `fp_diff.py`, `parts_view.py` | Diagnostics: title coverage at matched false protection, the overlay pictures a checkpoint fails, where two checkpoints differ (labelled tests and text-free frames), and the parts of the mask on one picture. |
+| `quota_preview.py`, `fingerprint.py` | The balanced sampler's shares and a contact sheet, and SHA-256 fingerprints of a recipe's data and of a checkpoint. |
+| `data_manifest.py` | Every file the candidate's training and scoring read, with its size and SHA-256 (`data/manifest.jsonl`); `--check` compares a machine's data with it. |
+
+### The data folder
+
+The pictures stay outside the repository: about 4.7 GB in 39,103 files, some of them not ours to
+redistribute (the caption study's film frames, anime-bg). What decides them is kept here instead, so that
+the downloads and scripts above rebuild the same data and the manifest proves it:
+
+| Path | Holds |
+|---|---|
+| `data/manifest.jsonl` | One line per file read: its group (training pool, bank, test group), the variable it lies under, its path there, bytes and SHA-256. |
+| `data/eye_checks/` | The eye checks of the mined pictures (`a*.jsonl`, `steamboat.jsonl`: text or not; `sort*.jsonl`: scene, overlay, both, none, unclear; `pd*.jsonl`: PD12M), as `mine_export.py`, `mine_sort_export.py` and `build_pools.py` read them from `TEXT_MASK_MINE/check/`. |
+| `data/real_titles/` | The frames found with overlay text and the boxes drawn on them: `test/` for the 100-frame test (with the Sintel boxes in `real_title_test.py`), `train/` for the 106-frame training set (`train3src/` under `TEXT_MASK_REAL_TITLES`). |
+| `data/lists/` | `pools.json` and `test_groups.json` with paths written as `$VARIABLE/...`; the Openclipart `keep.json`; the Blender cut's `keep.json` and `drop.txt`; PD12M's `pick.json`. |
+
+### Outside data
+
+These variables come in addition to the ones above. As before, a machine's values belong in its local
+`AGENTS.md`.
+
+| Variable | Holds |
+|---|---|
+| `TEXT_MASK_BLENDER` | The seven Blender films: `download/`, `cut/` (`more_cut.py`: `frames/`, `keep.json`, `drop.txt`) and `hard/` (the kept frames). |
+| `TEXT_MASK_MINE` | The mining runs, one folder per source (`animebg/`, `steamboat/`, `pd12m/`: `regions.json`, `pictures.json`, `pictures/`, `pictures-text/`), and `check/`, the eye checks' jsonl files. |
+| `TEXT_MASK_MINED` | The mined pictures the eye check found free of text (`animebg/`, `steamboat/`). |
+| `TEXT_MASK_SORTED` | The mined pictures with text, sorted by eye (`<source>/train`, `test-scene`, `test-overlay`). |
+| `TEXT_MASK_PD12M` | PD12M: `metadata/`, `pick.json` and `images/<style>/`. |
+| `TEXT_MASK_POOLS` | The output of `build_pools.py`: `pools.json` (`MASK_QUOTA`) and `test_groups.json`. |
+| `TEXT_MASK_REAL_TITLES` | Real titles: `frames/`, `frames2/` and `frames3/`, `stats.json`, the eye check's `find_*.jsonl` and `boxes_*.jsonl` (the training set's in `train3src/`), `empty/` (an `index.json` of `[]`), and the outputs `test/`, `test2/` and `train4/`. |
+| `TEXT_MASK_FP_TEST` | The text-free test groups `films/` (`frames/`, `keep.json`), `doodles-rows/test2/` and `doodles-cols/test3/`. |
+| `TEXT_MASK_DRAWINGS_TEST` | The line-drawing test: `drawings_cut.py`'s `frames/` and `exclude.txt`, the frames with text anywhere in the picture. This is a longer list than the band test's. |
+| `TEXT_MASK_OVERLAY_FONTS` | The 32 Google Fonts families of `fetch_assets.sh`, one folder each. |
+| `TEXT_MASK_OVERLAY_TEST` | The overlay test of `make_overlay_test.py`, one folder per kind. `export.py` takes its logo fixture from `mark/0002.png`. |
+
+`overlay_bank.py`, `more_cut.py` and `film_test_cut.py` run FFmpeg from `TEXT_MASK_FFMPEG`. The build's
+FFmpeg 8.1.2 has the libass filter that the bank needs. Two scripts need interpreters of their own:
+`pd12m_pick.py` needs `pyarrow` (26.0.1 was used) and `logo_bank.py` needs PyMuPDF (2.2, installed by
+`fetch_assets.sh`).
+
+### Data, in order
+
+Every download goes into a folder of its own. The downloads are untrusted input: PIL decodes the
+pictures, the approved FFmpeg decodes the videos, and every script runs with `-I`.
+
+**1. Downloads.**
+
+```
+bash fetch_blender.sh $TEXT_MASK_BLENDER/download
+bash fetch_bulk.sh <anime-bg> <steamboat>                  # deepghs/anime-bg, Steamboat Willie frames
+bash fetch_pd12m_meta.sh $TEXT_MASK_PD12M/metadata
+<pyarrow python> -I pd12m_pick.py $TEXT_MASK_PD12M/metadata $TEXT_MASK_PD12M/pick.json 1500
+python -I fetch_pd12m_images.py $TEXT_MASK_PD12M/pick.json $TEXT_MASK_PD12M/images 500
+bash fetch_assets.sh $TEXT_MASK_OVERLAY_FONTS <simple-icons> <pymupdf-venv>   # Simple Icons was 16.39.0
+bash fetch_openclipart.sh <openclipart>     # MASK_CLIPART_DIR = <openclipart>/unpacked/usr/share/openclipart/png
+python -I fetch_more.py <films2>            # six more open films, for the real titles to train on
+```
+
+**2. Frames and drawings, checked by eye.**
+
+```
+MORE_EVERY=5 MORE_PER=20 python -I more_cut.py $TEXT_MASK_BLENDER/download $TEXT_MASK_BLENDER/cut
+python -I blender_keep.py $TEXT_MASK_BLENDER/cut $TEXT_MASK_BLENDER/hard     # 514 of 632 frames
+python -I openclipart_keep.py $MASK_CLIPART_DIR <check>
+python -I openclipart_drop.py $MASK_CLIPART_DIR <check>                      # keep.json: 1,581 of 1,828
+```
+
+**3. Mining with round h4.** `mine.py` runs h4's step 6000 over pictures that should be free of text. A
+picture with 500 or more protected pixels at cutoff 45 is a hit, and `mine_pictures.py` draws the hits
+on sheets for the eye check.
+
+```
+python -I mine.py <h4 step-6000> 45 $TEXT_MASK_MINE/animebg animebg:<anime-bg>   # 8,057 pictures, 3,356 hits
+python -I mine.py <h4 step-6000> 45 $TEXT_MASK_MINE/steamboat dir:<steamboat>    # 470, 54
+python -I mine.py <h4 step-6000> 45 $TEXT_MASK_MINE/pd12m dir:$TEXT_MASK_PD12M/images   # 4,500, 1,234
+python -I mine_pictures.py $TEXT_MASK_MINE/<source> <source spec>
+python -I mine_export.py $TEXT_MASK_MINE/animebg animebg:<anime-bg> $TEXT_MASK_MINED/animebg check/a1.jsonl ... check/a5.jsonl
+python -I mine_export.py $TEXT_MASK_MINE/steamboat dir:<steamboat> $TEXT_MASK_MINED/steamboat check/steamboat.jsonl
+MINE_ONLY="check/a1.jsonl;..." python -I mine_pictures.py $TEXT_MASK_MINE/animebg animebg:<anime-bg>
+python -I mine_sort_export.py $TEXT_MASK_MINE/animebg animebg:<anime-bg> $TEXT_MASK_SORTED/animebg 1 check/sort1.jsonl check/sort2.jsonl check/sort3.jsonl
+python -I mine_sort_export.py $TEXT_MASK_MINE/steamboat dir:<steamboat> $TEXT_MASK_SORTED/steamboat 0 check/sort_steamboat.jsonl
+```
+
+(`check/` is `$TEXT_MASK_MINE/check`, and the mining commands need the network's five switches.) The
+first check marks the pictures with text on each sheet. Every other picture on a checked sheet becomes a
+hard background, 1,799 from anime-bg and 15 from Steamboat. The second check sorts the pictures with
+text: scene text only, overlay, both, none or unclear. The PD12M hits were sorted in `check/pd1.jsonl`
+and `check/pd2.jsonl`.
+
+**Eye checks.** Claude subagents did every check by eye: they read the contact sheets and wrote what
+they found. That is the jsonl files above, and `find_*.jsonl` and `boxes_*.jsonl` for the real titles;
+each script's docstring gives the format. The checks of the Openclipart drawings, the Blender frames and
+the 'films' test group are lists inside `openclipart_drop.py`, `blender_keep.py` and `film_test_cut.py`.
+
+**4. Pools and test groups.**
+
+```
+python -I build_pools.py $TEXT_MASK_POOLS $TEXT_MASK_MINE/check/pd1.jsonl $TEXT_MASK_MINE/check/pd2.jsonl
+python -I film_test_cut.py <the six drawn films> $TEXT_MASK_FP_TEST/films      # 70 of 262 frames
+python -I doodles_dense.py <quickdraw-dir> $TEXT_MASK_FP_TEST/doodles-rows 100 rows 7001
+python -I doodles_dense.py <quickdraw-dir> $TEXT_MASK_FP_TEST/doodles-cols 100 columns 7002
+```
+
+`build_pools.py` writes four pools, 3d (295 pictures), 2d (2,232), flat (900) and dense (652). Each has a
+held-out test group cut from other sources: 219, 296 and 215 pictures, and 121 scene-text pictures held
+out from anime-bg. The 'simpleshow' and 'caminandes' groups are the line-drawing test of
+`drawings_cut.py`, without its frames with text: 72 and 46 frames.
+
+**5. Banks.**
+
+```
+python -I overlay_bank.py <bank> train 1500
+BANK_KINDS=roll python -I overlay_bank.py <bank> train 1500
+python -I overlay_bank.py <bank> test 150
+<pymupdf python> -I logo_bank.py <simple-icons>/simple-icons-16.39.0.tgz <unpack-dir> <logos>
+(candidate's training environment) MASK_OVERLAY_BANK=<bank>/test MASK_LOGO_BANK=<logos>/test python -I make_overlay_test.py <overlay-test> 100
+```
+
+The roll kind was added after the other seven, and it was rendered from the split's own seed. Its
+second command makes the bank the candidate was trained on: the font of every one of its 11,999
+overlays is the one drawn again by the script. The test split and the overlay test (792 pictures) were
+rendered before the title kind was redrawn. Running them again gives the same sub, short and lower
+overlays but other title, vert and credit overlays, and adds opening and roll.
+
+**6. Real titles.** The frames are the first 120 s and the last 300 s of each film at one frame a
+second:
+
+```
+ffmpeg -t 120 -i <film> -vf fps=1 <dir>/<key>_head_%03d.png
+ffmpeg -sseof -300 -i <film> -vf fps=1 <dir>/<key>_tail_%03d.png
+```
+
+`frames/` holds Sintel (`sintel`) and Spring (`spring`). `frames2/` holds the other five Blender films
+(`bbb`, `charge`, `coffee`, `sprite`, `wingit`). `frames3/` holds the six films of `fetch_more.py` (`ed`,
+`tos`, `cosmos`, `hero`, `dweebs`, `glass`). `frames2/` and `frames3/` were cut with
+`fps=1,scale=1920:-2`.
+
+```
+python -I real_title_test.py frames test                                              # Sintel: 5 + 14
+python -I real_title_test2.py test2 test frames2 frames -- find_a.jsonl find_b.jsonl    # the test: 54 + 46
+python -I real_title_test2.py train4 empty frames3 -- train3src/find_c.jsonl train3src/find_d.jsonl   # training: 18 + 88
+```
+
+These commands run in `$TEXT_MASK_REAL_TITLES`. `real_title_test.py` writes `stats.json` there when it
+is missing.
+
+These scripts gave the inputs of the candidate's own round byte for byte on 1 December 2026: `pools.json`,
+`test_groups.json`, the three real-title sets, `keep.json` of the drawings and the 'films' group.
+
+### Training
+
+These switches come in addition to the band model's. `train.py` uses `full_synth.Pictures` when
+`MASK_GH` is not 160.
+
+| Variable | Meaning | Candidate |
+|---|---|---|
+| `MASK_GH` | The network's input height; `544` reads the whole picture at 960x544. | `544` |
+| `MASK_AXES` | `1`: the region the protection is confined to has two parts, level lines and vertical columns. Items carry a column plane. | `1` |
+| `MASK_LOGO_SEP` | `1`: a logo is not text ink. The text mask is taken out of logo areas, and the logo network protects a logo in the corners (`MASK_LOGO_ZONE`). The protection is the greater of the two masks. | `1` |
+| `MASK_BRANCH` | `1`: the tasks share only the backbone and neck. The columns have their own layers and the logo has its own decoder. A checkpoint without them starts from a copy of the shared ones. | `1` |
+| `MASK_LOGO_ZONE` | Where a logo may be protected: the outer share of the picture's width and of its height. | `.28` |
+| `MASK_QUOTA` | `pools.json`: the balanced sampler. Shares are fixed per block instead of drawn independently: per 10 batches 6 are 16:9, 2 portrait and 2 other shapes; per 20 pictures the backgrounds are live 5, 3d 3, 2d 4, flat 3, dense 2 and real captions 3, and the text recipes none 4, subtitle 7, title 3, logo 4 and vertical 2. | `pools.json` |
+| `MASK_OVERLAY_BANK` | The overlay bank's `train/`. It supplies subtitles (`MASK_BANK_SUB`), three quarters of the titles (titles, rolls, film credits and lower thirds), 60% of the vertical text, and the channel names beside marks. | bank `train/` |
+| `MASK_BANK_SUB` | The share of the subtitle recipe taken from the bank; the rest is drawn by `synth.caption`. | `.3` |
+| `MASK_LOGO_BANK` | The logo bank's `train/`. 60% of the logo recipe pastes a mark near a corner (the whole mark is the logo mask), half the time with a channel name. | logos `train/` |
+| `MASK_CLIPART_DIR` | The Openclipart PNGs with `keep.json`. They make 70% of the flat backgrounds (explainer scenes) and the dense drawings over film frames. | the Openclipart `png/` |
+| `MASK_REAL_TITLES` | A folder in `real_title_test2.py`'s layout. A share of the real-caption background slot is a real title frame, cut where half of its text is kept. | `train4/` |
+| `MASK_REAL_TITLE_SHARE` | That share. | `.15` |
+| `MASK_LEVEL_TILT` | A quarter of the captions are turned up to this many degrees; 0 turns a tenth up to 2. | `4` |
+| `MASK_OVERLAY_MAX` | The largest turn of a decorative title, capped at 25 degrees. | `4` |
+| `MASK_SHAPES2` | Adds 3840 to the 16:9 widths. Without `MASK_QUOTA` it also adds 16:10, 21:9 at 1440 and 32:9. | `1` |
+| `MASK_HARD_DIR`, `MASK_HARD` | Further text-free backgrounds (folders separated by `;`), read as drawn ones in the given share of the pictures. | set, not read |
+| `MASK_BLOBS` | `1`: soft shapes in the corners, which are not logos. | `1`, not read |
+| `MASK_SCENE_WORD` | `1`: the level words of scene graphics are text ink. | `1`, not read |
+
+With `MASK_QUOTA` the sampler does not read `MASK_ASPECT`, `MASK_DRAWN`, `MASK_HARD_DIR`, `MASK_HARD`,
+`MASK_LOGO`, `MASK_BLOBS`, `MASK_SCENE_WORD` or `MASK_TILT`. Without these eight switches the candidate's
+environment gives the same data fingerprint. The balanced sampler draws the corner shapes and the scene
+graphics' words itself.
+
+The lineage, each round from the one before (`--batch 6`; `--points` at its default of 40000):
+
+```
+# f2: the whole picture, from a19
+MASK_GH=544 MASK_TILT=both MASK_LOGO=.3 MASK_AUG=0 MASK_ASPECT=.4 MASK_DRAWN=.05 MASK_DRAWN_ROLE=level MASK_TILT_INPUT=1 \
+  python -I train.py <runs>/f2 --steps 12000 --batch 6 --workers 14 --seed 22 --init weights/text_mask_small_a19_step12000.pt --lr 5e-4 --blr 4e-5
+
+# h4: rows and columns, logos apart, own branches
+MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_BLOBS=1 MASK_LOGO_ZONE=.28 MASK_TILT=both MASK_LOGO=.3 \
+MASK_AUG=0 MASK_ASPECT=.4 MASK_DRAWN=.12 MASK_DRAWN_ROLE=level MASK_TILT_INPUT=1 MASK_LEVEL_TILT=4 \
+  python -I train.py <runs>/h4 --steps 6000 --batch 6 --workers 14 --seed 26 --init <runs>/f2/step-12000.pt --lr 5e-4 --blr 4e-5
+
+# rcF27: round rc's recipe, a 6000-step schedule; the candidate is its step-1000.pt
+MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_BLOBS=1 MASK_LOGO_ZONE=.28 MASK_TILT=both MASK_LOGO=.3 \
+MASK_AUG=0 MASK_ASPECT=.5 MASK_DRAWN=.12 MASK_DRAWN_ROLE=level MASK_TILT_INPUT=1 MASK_LEVEL_TILT=4 \
+MASK_HARD_DIR="$TEXT_MASK_BLENDER/hard;$TEXT_MASK_MINED/animebg;$TEXT_MASK_MINED/steamboat" MASK_HARD=.3 MASK_SHAPES2=1 \
+MASK_SCENE_WORD=1 MASK_OVERLAY_MAX=4 MASK_CLIPART_DIR=<openclipart>/unpacked/usr/share/openclipart/png MASK_BANK_SUB=.3 \
+MASK_REAL_TITLES=$TEXT_MASK_REAL_TITLES/train4 MASK_REAL_TITLE_SHARE=.15 MASK_QUOTA=$TEXT_MASK_POOLS/pools.json \
+MASK_OVERLAY_BANK=<bank>/train MASK_LOGO_BANK=<logos>/train \
+  python -I train.py <runs>/rcF27 --steps 6000 --batch 6 --workers 10 --seed 27 --init <runs>/h4/step-6000.pt --lr 3e-4 --blr 2.4e-5
+```
+
+The learning rate follows the 6000-step schedule. Step 1000 of this run is therefore not the end of a
+1000-step run, and the run can be stopped once `step-1000.pt` is written.
+
+`train.py` sets no deterministic mode, so a new run gives other weights from the same pictures.
+`fingerprint.py` shows that the pictures are the same: RESULTS.md has the lineage's values.
+
+f2 and h4 read `plates-drawn/` as it was then. By the files' times, f2 ran before the `qd3_`, `drawn3s_`
+and `more3s_` pictures were added, and h4 ran after. The last two were frames of the three training films
+of `film_frames.py`, one every 3 s, and of four Commons short films, both checked by eye, and the commands
+that made them are not in this folder. Round rc reads `plates-drawn/` only through `pools.json`.
+
+### Scoring
+
+```
+FP_NEW=1 FP_ALSO_BAND=1 python -I curve.py <checkpoint> <out>/<name>.json        # writes <name>-band.json too
+python -I overlay_recall.py <checkpoint> <out>/<name>.json <overlay-test>        # <name>-overlay.json
+python -I overlay_recall.py <checkpoint> <out>/real/<name>.json $TEXT_MASK_REAL_TITLES/test2
+python -I one_pass_view.py <view-dir> <checkpoint> <picture>...
+```
+
+All of these commands need the network's five switches. For the real-title test, copy `<name>.json` to
+`real/` first, because `overlay_recall.py` writes its result beside the curve it reads. `curve.py`
+measures the caption coverage of the study's dev and diag rows against false protection on the
+text-free test set at nine cutoffs:
+
+- **marked:** the share of frames with 500 or more protected pixels;
+- **px/MP:** protected pixels per megapixel.
+
+The headline is over the films, simpleshow and caminandes groups; px/MP is the mean of the three.
+Rounds are compared at the cutoff where dev coverage is 98%, interpolated over the sorted dev values:
+
+```
+d = [r['dev'] for r in curve]; k = argsort(d); np.interp(98, d[k], [r[key] for r in curve][k])
+```
+
+`overlay_recall.py` takes that cutoff, rounded, for the overlay test and the real-title test. It
+reports the share of label pixels protected per kind. For 'tilted' it reports the share wrongly
+protected, where lower is better.
+
+**500-step comparison.** A change is first trained for 500 steps from h4's step 6000 with the round's
+environment, `--workers 10 --lr 3e-4 --blr 2.4e-5`, on seeds 27, 28 and 29. Each seed is scored with
+`FP_NEW=1 FP_QUICK=2 FP_ALSO_BAND=1`, that is every second caption row and test frame, and against the
+overlay and real-title tests. Two scorings run at a time, and only when no training runs. Rounds are
+compared seed by seed at matched dev 98%. The spread between seeds of one recipe is as large as many
+changes; round rc's px/MP was 296, 485 and 323. Only a full-length run is scored on every frame.

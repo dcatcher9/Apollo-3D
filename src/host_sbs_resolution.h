@@ -231,7 +231,7 @@ namespace models {
   /**
    * Whether the text mask can be related to one analysis field: the source exists, the field is
    * one the contract lists, and the picture's cells lie inside it. The mask itself covers the
-   * whole bottom band; no row interval of the field belongs to it.
+   * whole picture; no row interval of the field belongs to it.
    */
   inline constexpr bool subtitle_analysis_field_valid(
     const std::uint32_t source_width,
@@ -247,37 +247,21 @@ namespace models {
            tensor_content.valid(field) && source_width != 0u && source_height != 0u;
   }
 
-  /** The strip's rows that follow from the picture's width alone: one sixth of it, rounded up. */
-  inline constexpr std::uint64_t text_mask_width_rows(const std::uint32_t source_width) noexcept {
-    return depth_coordinate_v2::text_mask_ceil_div(
-      static_cast<std::uint64_t>(source_width) *
-        depth_coordinate_v2::text_mask_crop_aspect_height,
-      depth_coordinate_v2::text_mask_crop_aspect_width
-    );
-  }
+  static_assert(
+    depth_coordinate_v2::text_mask_crop_whole_picture,
+    "the text mask crop below is the whole picture; another crop needs its own rule"
+  );
 
   /**
-   * Height, in source pixels, of the exact bottom crop the subtitle text mask reads: as many rows
-   * as one sixth of the width, and at least 8/27 of the height, the share of a 16:9 picture. So a
-   * picture 16:9 or wider keeps the rows its width gives, and a narrower one, up to a portrait
-   * picture, has its bottom 8/27 read. The network's input is 6:1 whatever the band's shape: a
-   * taller band is shrunk more in height than in width, as the model was trained to read it.
+   * Height, in source pixels, of the crop the subtitle text mask reads: the whole picture. Its
+   * top row is 0, and the network's input is the whole picture stretched to the input's size
+   * whatever the picture's shape.
    */
   inline constexpr std::uint32_t text_mask_source_crop_height(
     const std::uint32_t source_width,
     const std::uint32_t source_height
   ) noexcept {
-    if (source_width == 0u || source_height == 0u) {
-      return 0u;
-    }
-    const auto height_rows = depth_coordinate_v2::text_mask_ceil_div(
-      static_cast<std::uint64_t>(source_height) *
-        depth_coordinate_v2::text_mask_crop_min_height_numerator,
-      depth_coordinate_v2::text_mask_crop_min_height_denominator
-    );
-    return static_cast<std::uint32_t>(
-      std::min<std::uint64_t>(std::max(text_mask_width_rows(source_width), height_rows), source_height)
-    );
+    return source_width == 0u ? 0u : source_height;
   }
 
   /** Fit the exact source tensor requested by the fixed live Host SBS V2 calibration. */

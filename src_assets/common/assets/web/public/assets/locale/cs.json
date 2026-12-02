@@ -343,7 +343,7 @@
     "essentials_tray": "Ponechat Sunshine 3D v oznamovací oblasti",
     "essentials_tray_desc": "Doporučeno pro rychlý přístup a každodenní běh na pozadí.",
     "subtitle_apps_title": "Titulky Host 3D podle aplikace",
-    "subtitle_apps_desc": "Chrání spodní text vybrané aplikace, například 2D hry, během Host 3D. Ochrana je pro každou aplikaci vypnutá, dokud ji zde nezapnete, a změna se projeví okamžitě. Videa v prohlížeči a registrované přehrávače videa jsou chráněny vždy.",
+    "subtitle_apps_desc": "Chrání text a loga vykreslené přes obraz vybrané aplikace, například 2D hry, během Host 3D. Ochrana je pro každou aplikaci vypnutá, dokud ji zde nezapnete, a změna se projeví okamžitě. Videa v prohlížeči a registrované přehrávače videa jsou chráněny vždy.",
     "subtitle_apps_empty": "Zatím žádné aplikace. Spusťte stream Host 3D a přeneste aplikaci do popředí; objeví se zde.",
     "subtitle_apps_protect": "Chránit titulky v {app}",
     "subtitle_apps_read_failed": "Seznam aplikací se nepodařilo načíst: {reason}",

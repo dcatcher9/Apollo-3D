@@ -988,7 +988,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         """A manifest whose frame protects text: the mask, the plane and their artifacts.
 
         ``given_rows`` (first row, row count) makes the mask one the host was given, a text
-        game's own text, in place of the mask network's bottom band.
+        game's own text, in place of the mask network's whole picture.
         """
         manifest = copy.deepcopy(
             self.manifest if base_manifest is None else base_manifest)
@@ -1042,7 +1042,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertTrue(subtitle["live"])
         self.assertTrue(subtitle["subtitle_evidence_complete"])
         self.assertFalse(subtitle["mask_given"])
-        self.assertEqual(subtitle["mask_rows"], {"top": 760, "count": 320, "given": False})
+        self.assertEqual(subtitle["mask_rows"], {"top": 0, "count": 1080, "given": False})
         self.assertEqual(subtitle["artifact_files"], {
             "plane_state": "subtitle_plane_state.u32",
             "condition": "subtitle_condition_params.u32",
@@ -1051,12 +1051,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "scene_field": "shadow_final_parallax.f32",
         })
         self.assertEqual(manifest["dimensions"]["text_band"], {
-            "width": 1920, "height": 320,
+            "width": 1920, "height": 1080,
             "format": "DXGI_FORMAT_R16G16B16A16_FLOAT", "format_value": 10})
         self.assertEqual(manifest["artifacts"]["subtitle_plane_state.u32"]["byte_count"], 160)
         self.assertEqual(manifest["artifacts"]["subtitle_condition_params.u32"]["byte_count"], 24)
         self.assertEqual(manifest["artifacts"]["text_identity.u32"]["byte_count"], 128)
-        self.assertEqual(manifest["artifacts"]["text_band.rgba16f"]["byte_count"], 1920 * 320 * 8)
+        self.assertEqual(manifest["artifacts"]["text_band.rgba16f"]["byte_count"], 1920 * 1080 * 8)
         self.assertEqual(summary["position_authority"], [
             "shadow_final_parallax", "text_band", "subtitle_condition_params",
             "text_identity", "render_source"])
@@ -1078,20 +1078,20 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         def set_rows(**rows):
             return lambda changed: changed["subtitle_conditioning"]["mask_rows"].update(rows)
 
-        def bottom_band_sized(changed):
-            # The band of a given mask has the given rows, never the bottom band's 320.
-            changed["dimensions"]["text_band"]["height"] = 320
-            changed["artifacts"]["text_band.rgba16f"]["byte_count"] = 1920 * 320 * 8
+        def network_band_sized(changed):
+            # The band of a given mask has the given rows, never the whole picture's 1080.
+            changed["dimensions"]["text_band"]["height"] = 1080
+            changed["artifacts"]["text_band.rgba16f"]["byte_count"] = 1920 * 1080 * 8
 
         mutations = {
-            "bottom-band-sized": (bottom_band_sized, "byte_count"),
-            "bottom-band-dimension": (
-                lambda changed: changed["dimensions"]["text_band"].update({"height": 320}),
+            "network-band-sized": (network_band_sized, "byte_count"),
+            "network-band-dimension": (
+                lambda changed: changed["dimensions"]["text_band"].update({"height": 1080}),
                 "dimensions disagree"),
             "below-the-picture": (set_rows(top=1080 - 95), "inside the analysed picture"),
             "no-rows": (set_rows(count=0), "inside the analysed picture"),
             "negative-top": (set_rows(top=-1), "inside the analysed picture"),
-            "not-given-elsewhere": (set_rows(given=False), "bottom band"),
+            "not-given-elsewhere": (set_rows(given=False), "whole picture"),
             "given-not-boolean": (set_rows(given=1), "which rows its mask covers"),
             "float-rows": (set_rows(count=96.0), "which rows its mask covers"),
             "extra-key": (set_rows(text_rows_given=96), "which rows its mask covers"),
@@ -1105,10 +1105,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 mutate(changed)
                 with self.assertRaisesRegex(ValueError, error):
                     dump_contract.validate_v2_dump_manifest_document(changed)
-        # The mask network's rows are the bottom band and nothing else.
+        # The mask network's rows are the whole picture and nothing else.
         network = self._active_text_mask_manifest()
-        network["subtitle_conditioning"]["mask_rows"]["top"] = 759
-        with self.assertRaisesRegex(ValueError, "bottom band"):
+        network["subtitle_conditioning"]["mask_rows"]["top"] = 1
+        with self.assertRaisesRegex(ValueError, "whole picture"):
             dump_contract.validate_v2_dump_manifest_document(network)
         # A picture too large for a band is never given a mask.
         self.assertEqual(dump_contract._validate_subtitle_mask_rows(
@@ -1175,7 +1175,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 "dimensions disagree"),
             "band-bytes": (
                 lambda manifest: manifest["artifacts"]["text_band.rgba16f"].update(
-                    {"byte_count": 1920 * 320 * 4}),
+                    {"byte_count": 1920 * 1080 * 4}),
                 "byte_count"),
             "identity-words": (
                 lambda manifest: manifest["dimensions"]["text_identity"].update(
@@ -1213,7 +1213,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "subtitle_evidence_complete": False})
         self.assertEqual(summary["position_authority"], ["shadow_final_parallax"])
         for key, value in (("protection", "none"), ("mask", {}), ("plane", {}),
-                           ("mask_rows", {"top": 760, "count": 320, "given": False}),
+                           ("mask_rows", {"top": 0, "count": 1080, "given": False}),
                            ("artifacts", {"plane_state": "subtitle_plane_state.u32"})):
             changed = copy.deepcopy(self.manifest)
             changed["subtitle_conditioning"][key] = value
@@ -1236,10 +1236,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         layouts = dump_contract._subtitle_artifact_layouts(1920, 1080)
         self.assertEqual(set(layouts), {"plane_state", "condition", "identity", "band"})
         self.assertEqual(layouts["plane_state"], (None, 160))
-        self.assertEqual(layouts["band"][0]["height"], 320)
-        # A source narrower than six times its height keeps the whole picture as its band.
+        self.assertEqual(layouts["band"][0]["height"], 1080)
+        # Every source's band is the whole picture, whatever its shape.
         self.assertEqual(dump_contract._subtitle_artifact_layouts(1280, 200)["band"][0]["height"], 200)
-        self.assertEqual(dump_contract._subtitle_artifact_layouts(1921, 1080)["band"][0]["height"], 321)
+        self.assertEqual(dump_contract._subtitle_artifact_layouts(1080, 1920)["band"][0]["height"], 1920)
         # A mask the host was given has a band of its own rows.
         given = dump_contract._subtitle_artifact_layouts(1920, 1080, (640, 96))["band"]
         self.assertEqual((given[0]["width"], given[0]["height"], given[1]), (1920, 96, 1920 * 96 * 8))
@@ -1290,11 +1290,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                               mask_current=True, given_rows=None):
         """The 32 words that name the observation a text mask is of.
 
-        Words 10..11 are the rows the mask covers: the bottom band, or ``given_rows``.
+        Words 10..11 are the rows the mask covers: the whole picture, or ``given_rows``.
         """
         content = (0, 0, *field) if content is None else content
-        band_height = min(source[1], max((source[0] + 5) // 6, (8 * source[1] + 26) // 27))
-        band_top, band_height = given_rows or (source[1] - band_height, band_height)
+        band_top, band_height = given_rows or (0, source[1])
         words = [dump_contract.SUBTITLE_IDENTITY_SCHEMA, dump_contract.SUBTITLE_IDENTITY_TAG,
                  int(mask_current), 0, frame & 0xffffffff, frame >> 32,
                  generation & 0xffffffff, generation >> 32,
@@ -1597,7 +1596,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         identity = dump_contract.validate_subtitle_identity_words(
             self._pack_uint32_words(good), **self._identity_context())
         self.assertTrue(identity["mask_current"])
-        self.assertEqual((identity["band_top"], identity["band_height"]), (760, 320))
+        self.assertEqual((identity["band_top"], identity["band_height"]), (0, 1080))
         self.assertEqual(identity["words"], tuple(good))
         for index in range(32):
             changed = good.copy()
@@ -1627,7 +1626,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         identity = dump_contract.validate_subtitle_identity_words(
             self._pack_uint32_words(given), **self._identity_context(), given_rows=(640, 96))
         self.assertEqual((identity["band_top"], identity["band_height"]), (640, 96))
-        # The rows are the given ones exactly: neither the bottom band nor other rows.
+        # The rows are the given ones exactly: neither the whole picture nor other rows.
         with self.assertRaisesRegex(ValueError, "SCT5 identity"):
             dump_contract.validate_subtitle_identity_words(
                 self._pack_uint32_words(given), **self._identity_context())
@@ -2790,7 +2789,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertFalse(subtitle["protected"])
             self.assertEqual(subtitle["protected_pixels"], 0)
             self.assertEqual(subtitle["active_level"], 0)
-            self.assertEqual((subtitle["band_top"], subtitle["band_height"]), (760, 320))
+            self.assertEqual((subtitle["band_top"], subtitle["band_height"]), (0, 1080))
             self.assertEqual(subtitle["matte"], {
                 "available": False, "protected_pixels": None, "count_matches_plane_state": None})
             # The scene's field is the one field, with or without text.
@@ -3046,7 +3045,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertEqual(matched["subtitle_plane"]["current_count"], 1)
             self.assertTrue(verified["subtitle_conditioning"]["protected"])
 
-            # The matte the draw read has the given rows, not the bottom band's.
+            # The matte the draw read has the given rows, not the whole picture's.
             def publish(matte_values):
                 payload = matte_values.tobytes()
                 (root / "actual_draw_M.u32").write_bytes(payload)
@@ -3063,9 +3062,9 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             matte[5, 10] = 1
             self.assertEqual(publish(matte), {
                 "available": True, "protected_pixels": 1, "count_matches_plane_state": True})
-            self.assertFalse(publish(np.zeros((320, 1920), dtype="<u4"))["available"])
+            self.assertFalse(publish(np.zeros((1080, 1920), dtype="<u4"))["available"])
 
-    def test_given_mask_dump_rejects_bottom_band_sized_records(self):
+    def test_given_mask_dump_rejects_network_band_sized_records(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
@@ -3073,14 +3072,14 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 root, manifest, protected=True, given_rows=(640, 96))
             dump_contract.verify_v2_dump_geometry(root)
 
-            # A band of the bottom band's size is not the band of the given rows.
+            # A band of the whole picture's size is not the band of the given rows.
             given_band = (root / "text_band.rgba16f").read_bytes()
-            self._write_hashed_payload(root, manifest, "text_band.rgba16f", bytes(1920 * 320 * 8))
+            self._write_hashed_payload(root, manifest, "text_band.rgba16f", bytes(1920 * 1080 * 8))
             (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "byte_count"):
                 dump_contract.verify_v2_dump_geometry(root)
-            manifest["dimensions"]["text_band"]["height"] = 320
-            manifest["artifacts"]["text_band.rgba16f"]["byte_count"] = 1920 * 320 * 8
+            manifest["dimensions"]["text_band"]["height"] = 1080
+            manifest["artifacts"]["text_band.rgba16f"]["byte_count"] = 1920 * 1080 * 8
             (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "byte_count"):
                 dump_contract.verify_v2_dump_geometry(root)
@@ -3090,8 +3089,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             dump_contract.verify_v2_dump_geometry(root)
 
-            # Nor does the identity of a given mask name the bottom band.
-            identity[10:12] = [760, 320]
+            # Nor does the identity of a given mask name the whole picture.
+            identity[10:12] = [0, 1080]
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
             with self.assertRaisesRegex(ValueError, "SCT5 identity"):
                 dump_contract.verify_v2_dump_geometry(root)
@@ -3108,7 +3107,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            # The mask network's package: its rows are the bottom band, so nothing was given.
+            # The mask network's package: its rows are the whole picture, so nothing was given.
             manifest, plane, _ = self._activate_synthetic_text_mask_dump(
                 root, manifest, protected=True)
             dump_contract.verify_v2_dump_geometry(root)
@@ -3285,7 +3284,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 root, manifest, protected=True)
             plane[37] = 3
             self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
-            matte = np.zeros((320, 1920), dtype="<u4")
+            matte = np.zeros((1080, 1920), dtype="<u4")
             matte[5, 10:13] = 1
 
             def publish(matte_values):
@@ -3302,7 +3301,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertEqual(publish(matte), {
                 "available": True, "protected_pixels": 4, "count_matches_plane_state": False})
             # A texture that is not a 0/1 matte of the band is not summarized as one.
-            self.assertFalse(publish(np.full((320, 1920), 2, dtype="<u4"))["available"])
+            self.assertFalse(publish(np.full((1080, 1920), 2, dtype="<u4"))["available"])
             self.assertFalse(publish(np.zeros((1, 1920), dtype="<u4"))["available"])
             (root / "actual_draw_M.u32").write_bytes(bytes(8))
             with self.assertRaisesRegex(ValueError, "content hash mismatch"):

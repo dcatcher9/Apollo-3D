@@ -343,7 +343,7 @@
     "essentials_tray": "Behåll Sunshine 3D i meddelandefältet",
     "essentials_tray_desc": "Rekommenderas för snabb åtkomst och vardaglig användning i bakgrunden.",
     "subtitle_apps_title": "Host 3D-undertexter per app",
-    "subtitle_apps_desc": "Skyddar den nedre texten i en vald app, till exempel ett 2D-spel, under Host 3D. Skyddet är av för alla appar tills du slår på det här, och en ändring gäller direkt. Webbläsarvideor och registrerade videospelare skyddas alltid.",
+    "subtitle_apps_desc": "Skyddar text och logotyper som ligger över bilden i en vald app, till exempel ett 2D-spel, under Host 3D. Skyddet är av för alla appar tills du slår på det här, och en ändring gäller direkt. Webbläsarvideor och registrerade videospelare skyddas alltid.",
     "subtitle_apps_empty": "Inga appar ännu. Starta en Host 3D-ström och ta appen till förgrunden; den visas då här.",
     "subtitle_apps_protect": "Skydda undertexter i {app}",
     "subtitle_apps_read_failed": "Det gick inte att läsa programlistan: {reason}",

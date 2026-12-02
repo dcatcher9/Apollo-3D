@@ -1935,7 +1935,7 @@ namespace platf::sbs_debug {
         const bool subtitle_plane_active =
           !job.subtitle_plane_state.empty() && !job.text_identity.empty();
         // The rows of the analysed picture the matte and the band cover: the mask network's
-        // bottom band, or the rows of a mask the host was given (a text game's own text).
+        // whole picture, or the rows of a mask the host was given (a text game's own text).
         nlohmann::json mask_rows = nullptr;
         bool mask_given = false;
         if (const auto rows = text_mask_rows(completed); subtitle_plane_active && rows) {

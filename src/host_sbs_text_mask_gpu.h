@@ -5,9 +5,9 @@
  * The network runs beside the depth model and its input is made with the depth model's
  * (`host_sbs_text_mask_preprocess_cs.hlsl`). This unit owns what comes after it: `resolve` reads the
  * network's planes and the band at native size, and writes one opacity per pixel of that band,
- * 0 to 255, and the matte: 1 where the opacity is at or above `cutoff_alpha8`. That matte is the
- * protection; no line or rectangle limits it. The logo plane the model also gives is written
- * only when asked for.
+ * 0 to 255, and the matte: 1 where the opacity is at or above `cutoff_alpha8`. The opacity is the
+ * greater of the text's and the logo's, which the network keeps to the picture's corners. That
+ * matte is the protection; no line or rectangle limits it.
  */
 #pragma once
 
@@ -35,13 +35,13 @@ namespace models::host_sbs_text_mask {
 #undef TEXT_PROTECTION_CONSTANT
   }  // namespace layout
 
-  // The network's output, as the contract gives it: the line region, text lo, text hi, six
-  // features, logo lo, logo hi.
+  // The network's output, as the contract gives it: the line region, text lo, text hi, the text's
+  // six features, logo lo, logo hi, the logo's six features.
   inline constexpr UINT map_width = depth_coordinate_v2::text_mask_output_width;
   inline constexpr UINT map_height = depth_coordinate_v2::text_mask_output_height;
   inline constexpr UINT output_planes = depth_coordinate_v2::text_mask_output_c;
   inline constexpr UINT output_floats = output_planes * map_width * map_height;
-  static_assert(output_planes == 11u, "the native pass reads planes 1 to 10 of eleven");
+  static_assert(output_planes == 17u, "the native pass reads planes 1 to 16 of seventeen");
   inline constexpr UINT cutoff_alpha8 = layout::TEXT_MASK_CUTOFF_ALPHA8;
   inline constexpr float skip = 0.1f;
 
@@ -70,7 +70,7 @@ namespace models::host_sbs_text_mask {
     struct mask_constants_t {
       UINT band_width, band_height, radius_third, radius_fourth, hidden_first, hidden_second;
       float skip;
-      UINT write_logo;
+      UINT reserved;
     };
 
     struct plane_t {
@@ -79,13 +79,13 @@ namespace models::host_sbs_text_mask {
       ComPtr<ID3D11UnorderedAccessView> uav;
     };
 
-    using compute_state_t = host_sbs_compute_state::guard_t<3u, 3u, 1u>;
+    using compute_state_t = host_sbs_compute_state::guard_t<3u, 2u, 1u>;
 
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11ComputeShader> mask_shader_;
     ComPtr<ID3D11Buffer> weights_, mask_constants_;
     ComPtr<ID3D11ShaderResourceView> weights_srv_;
-    plane_t text_, logo_, matte_;
+    plane_t text_, matte_;
     UINT width_ = 0u, height_ = 0u;
 
     bool plane(UINT width, UINT height, DXGI_FORMAT format, plane_t &out) const {
@@ -159,7 +159,6 @@ namespace models::host_sbs_text_mask {
       width_ = height_ = 0u;
       if (!mask_shader_ || band_width == 0u || band_height == 0u ||
           !plane(band_width, band_height, DXGI_FORMAT_R32_UINT, text_) ||
-          !plane(band_width, band_height, DXGI_FORMAT_R8_UNORM, logo_) ||
           !plane(band_width, band_height, DXGI_FORMAT_R32_UINT, matte_)) {
         return false;
       }
@@ -170,15 +169,13 @@ namespace models::host_sbs_text_mask {
 
     /**
      * The opacities from the network's maps (`output_floats` floats, plane after plane) and the
-     * band at native size as display colour, of the size given to `resize`. The logo plane is
-     * computed and written only with `write_logo`. With `indirect`, the groups are read from
-     * that buffer at `indirect_offset` (`TEXT_MASK_TILE` pixels a side a group, or none), so a pass
-     * before this one decides on the GPU whether the masks are made.
+     * band at native size as display colour, of the size given to `resize`. With `indirect`, the
+     * groups are read from that buffer at `indirect_offset` (`TEXT_MASK_TILE` pixels a side a
+     * group, or none), so a pass before this one decides on the GPU whether the mask is made.
      */
-    void resolve(ID3D11DeviceContext *context, ID3D11ShaderResourceView *maps, ID3D11ShaderResourceView *display_band, bool write_logo = false,
-                 ID3D11Buffer *indirect = nullptr, UINT indirect_offset = 0u) {
+    void resolve(ID3D11DeviceContext *context, ID3D11ShaderResourceView *maps, ID3D11ShaderResourceView *display_band, ID3D11Buffer *indirect = nullptr, UINT indirect_offset = 0u) {
       const auto distance = neighbour_distances(width_);
-      const mask_constants_t values {width_, height_, distance[0], distance[1], hidden_first, hidden_second, skip, write_logo ? 1u : 0u};
+      const mask_constants_t values {width_, height_, distance[0], distance[1], hidden_first, hidden_second, skip, 0u};
       context->UpdateSubresource(mask_constants_.Get(), 0u, nullptr, &values, 0u, 0u);
       const compute_state_t restore(context);
       compute_state_t::unbind(context);
@@ -186,8 +183,8 @@ namespace models::host_sbs_text_mask {
       context->CSSetConstantBuffers(0u, 1u, mask_constants_.GetAddressOf());
       const std::array<ID3D11ShaderResourceView *, 3u> srvs {display_band, maps, weights_srv_.Get()};
       context->CSSetShaderResources(0u, 3u, srvs.data());
-      const std::array<ID3D11UnorderedAccessView *, 3u> uavs {text_.uav.Get(), logo_.uav.Get(), matte_.uav.Get()};
-      context->CSSetUnorderedAccessViews(0u, 3u, uavs.data(), nullptr);
+      const std::array<ID3D11UnorderedAccessView *, 2u> uavs {text_.uav.Get(), matte_.uav.Get()};
+      context->CSSetUnorderedAccessViews(0u, 2u, uavs.data(), nullptr);
       if (indirect) {
         context->DispatchIndirect(indirect, indirect_offset);
       } else {
@@ -196,7 +193,7 @@ namespace models::host_sbs_text_mask {
       }
     }
 
-    /** The text opacity of each band pixel, 0 to 255 (R32_UINT), as `resolve` last wrote it. */
+    /** The protection opacity of each band pixel, 0 to 255 (R32_UINT), as `resolve` last wrote it. */
     ID3D11ShaderResourceView *text_alpha8() const {
       return text_.srv.Get();
     }
@@ -230,15 +227,6 @@ namespace models::host_sbs_text_mask {
 
     ID3D11Texture2D *text_matte_texture() const {
       return matte_.texture.Get();
-    }
-
-    /** The logo mask (R8_UNORM); written only by a `resolve` with `write_logo`. */
-    ID3D11ShaderResourceView *logo_mask() const {
-      return logo_.srv.Get();
-    }
-
-    ID3D11Texture2D *logo_mask_texture() const {
-      return logo_.texture.Get();
     }
   };
 }  // namespace models::host_sbs_text_mask

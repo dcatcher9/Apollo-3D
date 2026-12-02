@@ -81,11 +81,11 @@ namespace platf::sbs_debug {
     struct text_mask_rows_t {
       std::uint32_t top = 0u;  ///< The first row.
       std::uint32_t count = 0u;  ///< How many rows.
-      bool given = false;  ///< The rows of a mask the host was given, not the bottom band.
+      bool given = false;  ///< The rows of a mask the host was given, not the network's.
     };
 
     /**
-     * The mask network's bottom band, or the rows of a mask the host was given
+     * The mask network's band, every row of the picture, or the rows of a mask the host was given
      * (`frame::text_rows_given` is then not zero). Nothing when the picture is empty or the
      * given rows do not lie inside it.
      */

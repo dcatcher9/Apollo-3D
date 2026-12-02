@@ -2499,7 +2499,7 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
           0xff000000u | (follower ? (rgb ^ 0x00ffffffu) : rgb);
       }
     }
-    // Author readable light glyphs with dark outlines inside the picture's bottom band.
+    // Author readable light glyphs with dark outlines near the picture's bottom.
     // This is input fixture construction, not a CPU mask oracle.
     constexpr std::array<std::array<std::uint8_t, 7u>, 10u> glyphs {{
       {{14, 17, 17, 31, 17, 17, 17}}, // A
@@ -2846,7 +2846,7 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
     EXPECT_EQ(identity[20u], static_cast<std::uint32_t>(clock_n));
     EXPECT_EQ(identity[21u], static_cast<std::uint32_t>(clock_n >> 32u));
     EXPECT_EQ(identity[22u], v2::text_identity_recipe);
-    // The band and the matte are the picture's bottom rows at native size.
+    // The band and the matte are the picture's rows the mask reads, at native size.
     for (const auto index : {band_view, matte_view}) {
       EXPECT_EQ(before[index].width, source_width) << names[index];
       EXPECT_EQ(before[index].height, crop_height) << names[index];

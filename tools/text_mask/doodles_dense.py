@@ -1,7 +1,11 @@
 """Compose denser line-drawing backgrounds from Quick, Draw! doodles (CC BY 4.0, Google): the kind of
 drawing the first composed set (doodles.py) lacks.
 
-Usage: python -I doodles_dense.py <download-dir> <out-dir> [count]
+Usage: python -I doodles_dense.py <download-dir> <out-dir> [count] [columns]
+
+With `columns` the rows stand upright instead: doodles of 60-170 px piled one above the other, as a
+stack of things or a standing crowd, negatives for the column part of the protect region (MASK_AXES);
+written to composed3/ as qd3_*.jpg.
 
 Besides scattered doodles as before, each picture has one to three of:
   rows     doodles of 60-170 px (taller than caption letters) packed side by side in a horizontal row, as a crowd or a shelf,
@@ -19,7 +23,11 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 src, dst = Path(sys.argv[1]), Path(sys.argv[2])
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 300
-out = dst / 'composed2'
+columns = len(sys.argv) > 4 and sys.argv[4] == 'columns'
+# A fifth argument is a seed of a held-out test set: its pictures go to test2/ or test3/ as qdt2_/qdt3_*.jpg.
+test_seed = int(sys.argv[5]) if len(sys.argv) > 5 else None
+out = dst / (('test3' if columns else 'test2') if test_seed is not None else 'composed3' if columns else 'composed2')
+prefix = ('qdt3' if columns else 'qdt2') if test_seed is not None else 'qd3' if columns else 'qd2'
 out.mkdir(parents=True, exist_ok=True)
 
 
@@ -56,7 +64,7 @@ def read(path):
 
 library = {f.stem: read(f) for f in sorted(src.glob('*.bin'))}
 cats = [c for c in library if library[c]]
-rng = np.random.default_rng(20261201)
+rng = np.random.default_rng(test_seed if test_seed is not None else 20261202 if columns else 20261201)
 S = 2
 W, H = 1920 * S, 1080 * S
 BAND_TOP = (1080 - 320) * S
@@ -134,7 +142,18 @@ for i in range(count):
     for _ in range(int(rng.integers(1, 6))):  # scattered doodles as before
         doodle(im, d, ink, width, rng.uniform(-.05, 1.05) * W, rng.uniform(-.05, 1.05) * H, rng.uniform(120, 620) * S,
                fill='fills' in modes and rng.random() < .5, hatch='hatching' in modes and rng.random() < .5)
-    if 'rows' in modes:
+    if 'rows' in modes and columns:
+        for _ in range(int(rng.integers(1, 4))):
+            size = rng.uniform(60, 170) * S
+            x = rng.uniform(.03, .97) * W
+            y = rng.uniform(-.1, .5) * H
+            end = y + rng.uniform(.25, .8) * H
+            w_row = max(S, int(width * rng.uniform(.4, 1.)))
+            while y < end:
+                doodle(im, d, ink, w_row, x + rng.uniform(-.15, .15) * size, y, size * rng.uniform(.8, 1.2),
+                       fill='fills' in modes and rng.random() < .4, hatch='hatching' in modes and rng.random() < .4)
+                y += size * rng.uniform(.45, 1.0)
+    elif 'rows' in modes:
         for _ in range(int(rng.integers(1, 3))):
             size = rng.uniform(60, 170) * S
             y = BAND_TOP + rng.uniform(-.6, .5) * size if rng.random() < .6 else rng.uniform(.1, 1.0) * H
@@ -145,7 +164,7 @@ for i in range(count):
                 doodle(im, d, ink, w_row, x, y + rng.uniform(-.15, .15) * size, size * rng.uniform(.8, 1.2),
                        fill='fills' in modes and rng.random() < .4, hatch='hatching' in modes and rng.random() < .4)
                 x += size * rng.uniform(.45, 1.0)
-    im.resize((1920, 1080), Image.LANCZOS).save(out / f'qd2_{i:04d}.jpg', quality=95)
+    im.resize((1920, 1080), Image.LANCZOS).save(out / f'{prefix}_{i:04d}.jpg', quality=95)
 
 font = ImageFont.truetype('C:/Windows/Fonts/segoeui.ttf', 20)
 names = sorted(p.name for p in out.glob('*.jpg'))

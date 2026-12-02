@@ -936,7 +936,7 @@ namespace models {
     // text), the band it was made from, the plane the draw holds the text at, and the
     // observation's identity. They are this frame's also when its depth is a kept one.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte;
-    // The first row of the analysed picture the matte covers: the bottom band's for the mask
+    // The first row of the analysed picture the matte covers: 0, the whole picture, for the mask
     // network, the text's own rows for a mask the host was given.
     std::uint32_t text_rows_top = 0u;
     // How many rows a given mask covers; zero when the matte is the mask network's band.

@@ -1,0 +1,35 @@
+{"frame": "bbb_head_002", "boxes": [[420, 240, 1510, 756, "dark"]]}
+{"frame": "bbb_tail_161", "boxes": [[580, 235, 1320, 312, "light"], [426, 392, 970, 892, "light"], [1050, 392, 1540, 892, "light"]]}
+{"frame": "bbb_tail_165", "boxes": [[606, 420, 1282, 620, "light"]]}
+{"frame": "bbb_tail_172", "boxes": [[722, 424, 1174, 1064, "light"]]}
+{"frame": "bbb_tail_180", "boxes": [[716, 0, 1174, 1070, "light"]]}
+{"frame": "bbb_tail_188", "boxes": [[716, 26, 1514, 1080, "light"]]}
+{"frame": "bbb_tail_196", "boxes": [[716, 16, 1502, 1050, "light"]]}
+{"frame": "bbb_tail_198", "boxes": [[718, 0, 1434, 1080, "light"]]}
+{"frame": "bbb_tail_201", "boxes": [[718, 40, 1164, 892, "light"], [716, 970, 1090, 1028, "light"]]}
+{"frame": "bbb_tail_205", "boxes": [[720, 6, 1164, 262, "light"], [716, 356, 1170, 670, "light"], [130, 726, 1786, 1080, "light"]]}
+{"frame": "bbb_tail_209", "boxes": [[856, 10, 1164, 46, "light"], [130, 102, 1786, 1080, "light"]]}
+{"frame": "bbb_tail_218", "boxes": [[130, 0, 1786, 1070, "light"]]}
+{"frame": "bbb_tail_227", "boxes": [[130, 4, 1786, 1080, "light"]]}
+{"frame": "bbb_tail_234", "boxes": [[130, 0, 1786, 748, "light"], [596, 946, 1274, 1054, "light"]]}
+{"frame": "bbb_tail_240", "boxes": [[596, 18, 1274, 132, "light"], [724, 176, 1170, 292, "light"], [604, 522, 1196, 704, "light"]]}
+{"frame": "bbb_tail_245", "boxes": [[580, 402, 1330, 526, "light"], [340, 562, 1028, 972, "light"], [1088, 562, 1662, 972, "light"]]}
+{"frame": "bbb_tail_250", "boxes": [[340, 10, 814, 206, "light"], [1088, 10, 1650, 206, "light"], [390, 308, 1510, 420, "light"], [130, 420, 1786, 1080, "light"]]}
+{"frame": "bbb_tail_256", "boxes": [[130, 0, 1786, 1080, "light"]]}
+{"frame": "bbb_tail_262", "boxes": [[130, 0, 1786, 1076, "light"]]}
+{"frame": "bbb_tail_268", "boxes": [[130, 0, 1786, 1080, "light"]]}
+{"frame": "charge_tail_194", "boxes": [[150, 366, 490, 456, "light"]]}
+{"frame": "charge_tail_201", "boxes": [[174, 236, 468, 324, "light"], [206, 500, 432, 590, "light"]]}
+{"frame": "charge_tail_205", "boxes": [[174, 236, 468, 324, "light"], [206, 500, 432, 590, "light"]]}
+{"frame": "charge_tail_209", "boxes": [[172, 240, 470, 322, "light"], [172, 502, 470, 590, "light"]]}
+{"frame": "charge_tail_214", "boxes": [[106, 92, 534, 740, "light"]]}
+{"frame": "charge_tail_221", "boxes": [[126, 44, 510, 92, "light"], [100, 120, 542, 766, "light"]]}
+{"frame": "charge_tail_229", "boxes": [[150, 60, 494, 108, "light"], [174, 148, 470, 722, "light"]]}
+{"frame": "charge_tail_234", "boxes": [[214, 52, 430, 100, "light"], [150, 130, 496, 372, "light"], [200, 462, 440, 508, "light"], [178, 540, 462, 730, "light"]]}
+{"frame": "charge_tail_241", "boxes": [[106, 230, 536, 324, "light"], [26, 446, 616, 592, "light"]]}
+{"frame": "coffee_head_002", "boxes": [[654, 350, 1266, 474, "dark"]]}
+{"frame": "coffee_head_006", "boxes": [[734, 280, 1190, 550, "dark"]]}
+{"frame": "coffee_tail_002", "boxes": [[654, 350, 1266, 474, "dark"]]}
+{"frame": "coffee_tail_006", "boxes": [[734, 280, 1190, 550, "dark"]]}
+{"frame": "coffee_tail_166", "boxes": [[594, 246, 950, 592, "light"], [970, 246, 1306, 592, "light"]]}
+{"frame": "coffee_tail_169", "boxes": [[380, 120, 950, 682, "light"], [970, 120, 1310, 682, "light"]]}

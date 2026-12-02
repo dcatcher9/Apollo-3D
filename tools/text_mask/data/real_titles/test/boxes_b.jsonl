@@ -1,0 +1,35 @@
+{"frame": "coffee_tail_172", "boxes": [[534, 286, 950, 346, "light"], [970, 286, 1300, 500, "light"]]}
+{"frame": "coffee_tail_175", "boxes": [[610, 270, 950, 334, "light"], [970, 270, 1434, 440, "light"], [738, 474, 950, 540, "light"], [970, 474, 1120, 540, "light"]]}
+{"frame": "coffee_tail_178", "boxes": [[710, 266, 1214, 326, "light"], [634, 326, 1290, 374, "light"], [566, 470, 914, 550, "light"], [1046, 470, 1350, 554, "light"]]}
+{"frame": "spring_tail_267", "boxes": [[830, 190, 1240, 302, "light"], [395, 399, 756, 504, "light"], [1240, 399, 1676, 504, "light"], [390, 546, 760, 651, "light"], [1291, 546, 1623, 651, "light"]]}
+{"frame": "spring_tail_271", "boxes": [[463, 275, 888, 372, "light"], [1189, 275, 1580, 372, "light"], [661, 516, 1452, 692, "light"]]}
+{"frame": "spring_tail_276", "boxes": [[555, 131, 990, 724, "light"], [1023, 131, 1490, 724, "light"]]}
+{"frame": "spring_tail_281", "boxes": [[849, 231, 1197, 287, "light"], [525, 296, 1463, 436, "light"], [736, 559, 1310, 707, "light"]]}
+{"frame": "spring_tail_286", "boxes": [[638, 135, 1408, 344, "light"], [218, 473, 779, 719, "light"], [1326, 473, 1863, 719, "light"]]}
+{"frame": "spring_tail_289", "boxes": [[915, 352, 1133, 457, "light"], [883, 680, 1163, 734, "light"]]}
+{"frame": "spring_tail_294", "boxes": [[642, 324, 1405, 436, "light"], [629, 612, 969, 692, "light"], [1140, 608, 1420, 692, "light"]]}
+{"frame": "sprite_head_008", "boxes": [[770, 356, 1150, 458, "light"]]}
+{"frame": "sprite_tail_225", "boxes": [[646, 214, 1324, 600, "red"]]}
+{"frame": "sprite_tail_230", "boxes": [[1096, 360, 1610, 486, "light"]]}
+{"frame": "sprite_tail_233", "boxes": [[222, 140, 814, 254, "light"], [282, 334, 756, 442, "light"], [334, 522, 704, 634, "light"]]}
+{"frame": "sprite_tail_236", "boxes": [[1156, 250, 1622, 368, "light"], [1152, 444, 1626, 556, "light"]]}
+{"frame": "sprite_tail_239", "boxes": [[74, 66, 302, 170, "light"], [530, 66, 1230, 170, "light"], [74, 218, 476, 318, "light"], [530, 218, 926, 318, "light"], [74, 370, 444, 474, "light"], [530, 370, 836, 474, "light"], [74, 574, 810, 740, "light"]]}
+{"frame": "sprite_tail_242", "boxes": [[734, 140, 892, 200, "light"], [144, 230, 1540, 650, "light"]]}
+{"frame": "sprite_tail_245", "boxes": [[74, 90, 390, 200, "light"], [1426, 90, 1834, 200, "light"], [74, 294, 704, 726, "light"], [1276, 466, 1834, 734, "light"]]}
+{"frame": "sprite_tail_248", "boxes": [[870, 82, 1834, 504, "light"], [980, 576, 1320, 680, "light"], [1412, 576, 1716, 680, "light"]]}
+{"frame": "sprite_tail_251", "boxes": [[98, 74, 950, 466, "light"], [98, 506, 466, 614, "light"], [558, 506, 864, 614, "light"], [98, 670, 1010, 734, "light"]]}
+{"frame": "sprite_tail_254", "boxes": [[224, 50, 542, 726, "light"], [1240, 90, 1810, 526, "light"], [1174, 586, 1874, 706, "light"]]}
+{"frame": "sprite_tail_257", "boxes": [[710, 344, 1190, 460, "light"]]}
+{"frame": "sprite_tail_265", "boxes": [[130, 14, 1810, 196, "light"], [130, 200, 1810, 300, "light"], [130, 304, 1810, 440, "light"], [130, 448, 1810, 610, "light"], [130, 612, 1810, 700, "light"], [130, 708, 1810, 800, "light"]]}
+{"frame": "sprite_tail_288", "boxes": [[604, 230, 1314, 340, "light"], [814, 374, 1110, 426, "light"], [604, 480, 1314, 580, "light"]]}
+{"frame": "wingit_head_005", "boxes": [[494, 246, 1396, 720, "light"], [740, 830, 1262, 1070, "light"]]}
+{"frame": "wingit_tail_005", "boxes": [[494, 246, 1396, 720, "light"], [740, 830, 1262, 1070, "light"]]}
+{"frame": "wingit_tail_186", "boxes": [[134, 486, 486, 626, "light"]]}
+{"frame": "wingit_tail_192", "boxes": [[156, 490, 490, 622, "light"]]}
+{"frame": "wingit_tail_197", "boxes": [[150, 350, 474, 546, "light"], [150, 610, 474, 734, "light"]]}
+{"frame": "wingit_tail_202", "boxes": [[50, 142, 594, 212, "light"], [50, 300, 594, 900, "light"]]}
+{"frame": "wingit_tail_207", "boxes": [[50, 234, 610, 780, "light"]]}
+{"frame": "wingit_tail_213", "boxes": [[50, 60, 600, 1014, "light"]]}
+{"frame": "wingit_tail_218", "boxes": [[174, 74, 454, 1010, "light"]]}
+{"frame": "wingit_tail_223", "boxes": [[134, 130, 520, 700, "light"], [134, 760, 520, 954, "light"]]}
+{"frame": "wingit_tail_229", "boxes": [[60, 234, 570, 400, "light"], [100, 514, 526, 580, "light"], [60, 706, 550, 870, "light"]]}

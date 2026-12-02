@@ -7,6 +7,7 @@ a box behind a caption, logos and clocks have opacity 0.
 import json
 import math
 import os
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -198,8 +199,12 @@ def caption(rng, W, H, plate):
         top = rng.uniform(.35, 1.) * room if rng.random() < .7 else rng.uniform(0, 1) * room
     origin = (cx, top - box[1])
     fill_im, both_im = layers(rng, lines, fnt, size, outline_px, spacing, (w, h), origin, 'center', heavy)
-    if rng.random() < .10:  # a caption need not be level to the last degree
-        ang = float(rng.uniform(-2., 2.))
+    # A caption need not be level to the last degree. MASK_LEVEL_TILT=a (a trial): a quarter of the
+    # captions turned up to a degrees, so that 'level' reaches the angle where 'tilted' (8 degrees and
+    # more) begins instead of leaving the angles between unasked.
+    level_tilt = float(os.environ.get('MASK_LEVEL_TILT', '0'))
+    if rng.random() < (.25 if level_tilt else .10):
+        ang = float(rng.uniform(-level_tilt, level_tilt) if level_tilt else rng.uniform(-2., 2.))
         same = both_im is fill_im
         fill_im = fill_im.rotate(ang, resample=Image.Resampling.BICUBIC)
         both_im = fill_im if same else both_im.rotate(ang, resample=Image.Resampling.BICUBIC)
@@ -267,8 +272,9 @@ def icon_glyphs(k):
     return _ICONS[k]
 
 
-def logo(rng, W, H, plate, alpha, logo_alpha=None):
-    """A logo, an icon or a watermark on the screen: ink, added to alpha."""
+def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None):
+    """A logo, an icon or a watermark on the screen: ink, added to alpha. With alpha None it is a graphic
+    of the scene away from the corners; word_alpha, if given, then takes its word as text ink."""
     k = int(rng.integers(len(ICON_FONTS)))
     name, enc, _ = ICON_FONTS[k]
     size = max(14, int(H * rng.uniform(.07, .34)))
@@ -331,6 +337,8 @@ def logo(rng, W, H, plate, alpha, logo_alpha=None):
     elif alpha is not None:  # the word of a logo is text ink; the whole mark, word and plate included, is the logo
         alpha[ss] = np.maximum(alpha[ss], word)
         logo_alpha[ss] = np.maximum(logo_alpha[ss], shape)
+    elif word_alpha is not None:  # a level word on a sign of the scene is text like any other
+        word_alpha[ss] = np.maximum(word_alpha[ss], word)
 
 
 def as_hdr_desktop(rgb, white):
@@ -377,9 +385,11 @@ def picture_angle(ang, W, H):
     return math.degrees(math.atan2(math.sin(r), math.cos(r) * W / (6 * H)))
 
 
-def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None):
+def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_alpha=None):
     """Other text: tilted text of the scene, or level text drawn on the screen (a clock, a name, a credit).
-    With alpha given the text is ink and is added to it; without, it is part of the picture."""
+    With alpha given the text is ink and is added to it; without, it is part of the picture. With
+    vert_alpha given (MASK_AXES), characters standing upright in a column are a protected column of
+    text, added there and not to tilt_alpha."""
     for _ in range(int(rng.integers(1, 4))):
         lang = str(rng.choice(['zh', 'en', 'en', 'ja']))
         corner = (rng.random() < .5) if tilted is None else not tilted
@@ -420,7 +430,9 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None):
             plate[y0:y1, x0:x1] = plate[y0:y1, x0:x1] * (1 - fill_t[cut][..., None]) + fill_t[cut][..., None] * fc
             if alpha is not None:
                 alpha[y0:y1, x0:x1] = np.maximum(alpha[y0:y1, x0:x1], both_t[cut])
-            if tilt_alpha is not None:
+            if stacked and vert_alpha is not None:
+                vert_alpha[y0:y1, x0:x1] = np.maximum(vert_alpha[y0:y1, x0:x1], both_t[cut])
+            elif tilt_alpha is not None:
                 tilt_alpha[y0:y1, x0:x1] = np.maximum(tilt_alpha[y0:y1, x0:x1], both_t[cut])
             continue
         if corner:
@@ -467,6 +479,11 @@ class Bands:
         self.drawn = sorted((paths.work() / 'plates-drawn').glob('*.jpg'))
         if float(os.environ.get('MASK_DRAWN', '0')) > 0:
             assert self.drawn, 'MASK_DRAWN needs plates-drawn/'
+        # MASK_HARD_DIR (a trial): more text-free backgrounds, read as drawn ones in MASK_HARD of the pictures;
+        # several folders separated by ';'.
+        hard = os.environ.get('MASK_HARD_DIR')
+        self.hard = sorted(f for d in hard.split(';') for f in Path(d).glob('*.jpg')) if hard else []
+        assert not hard or self.hard, 'MASK_HARD_DIR holds no pictures'
         self.real = []
         for ds in REAL_PANELS:
             for row in json.loads((LAB / ds / 'alignment.json').read_text(encoding='utf8')):

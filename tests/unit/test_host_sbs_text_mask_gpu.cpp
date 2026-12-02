@@ -14,12 +14,12 @@
 #include <cstdint>
 #include <cstdlib>
 #include <d3d11.h>
+#include <dxgi.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <random>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 #include <wrl/client.h>
@@ -48,6 +48,33 @@ namespace {
       constexpr D3D_FEATURE_LEVEL levels[] {D3D_FEATURE_LEVEL_11_0};
       D3D_FEATURE_LEVEL actual {};
       ASSERT_TRUE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u, levels, 1u, D3D11_SDK_VERSION, &device_, &actual, &context_)));
+    }
+
+    // Moves the test to the first hardware adapter (not Microsoft's software one), if there is one.
+    bool use_hardware_adapter() {
+      ComPtr<IDXGIFactory1> factory;
+      if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+        return false;
+      }
+      for (UINT index = 0u;; ++index) {
+        ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapters1(index, &adapter))) {
+          return false;
+        }
+        DXGI_ADAPTER_DESC1 description {};
+        if (FAILED(adapter->GetDesc1(&description)) || (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || description.VendorId == 0x1414u) {
+          continue;
+        }
+        constexpr D3D_FEATURE_LEVEL levels[] {D3D_FEATURE_LEVEL_11_0};
+        D3D_FEATURE_LEVEL actual {};
+        ComPtr<ID3D11Device> device;
+        ComPtr<ID3D11DeviceContext> context;
+        if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0u, levels, 1u, D3D11_SDK_VERSION, &device, &actual, &context))) {
+          device_ = device;
+          context_ = context;
+          return true;
+        }
+      }
     }
 
     // The pass as the producer's shader set names it, compiled for this device.
@@ -170,6 +197,8 @@ namespace {
       }
       std::fill_n(maps.begin() + static_cast<std::ptrdiff_t>(cells), cells, lo_logit);
       std::fill_n(maps.begin() + static_cast<std::ptrdiff_t>(2u * cells), cells, hi_logit);
+      // No logo anywhere, as the network gives outside the corners.
+      std::fill_n(maps.begin() + static_cast<std::ptrdiff_t>(9u * cells), 2u * cells, -20.0f);
       return maps;
     };
     const auto sigmoid = [](float v) {
@@ -207,6 +236,49 @@ namespace {
       EXPECT_EQ(outside, 0u) << "an opacity outside its two bounds, or a pixel of the last partial group left unwritten";
       EXPECT_EQ(matte_off, 0u);
       EXPECT_GT(*largest - *smallest, 16u) << "the small network gives every pixel the same share";
+
+      // The same maps with a certain logo in the top right corner. The protection is the greater
+      // of the text's and the logo's opacity: the logo's inside it, the text's where no logo is,
+      // and never less than the text's.
+      constexpr std::uint32_t logo_left = 840u, logo_bottom = 48u;
+      const float logo_logit = 3.0f;
+      auto with_logo = maps;
+      for (std::uint32_t cy = 0u; cy < text_mask::map_height; ++cy) {
+        for (std::uint32_t cx = 0u; cx < text_mask::map_width; ++cx) {
+          // The cell's centre in band pixels, (c + 0.5) * extent / grid, compared twice over.
+          const bool logo = (2u * cx + 1u) * w >= 2u * logo_left * text_mask::map_width && (2u * cy + 1u) * h < 2u * logo_bottom * text_mask::map_height;
+          if (logo) {
+            with_logo[9u * cells + cy * text_mask::map_width + cx] = logo_logit;
+            with_logo[10u * cells + cy * text_mask::map_width + cx] = logo_logit;
+          }
+        }
+      }
+      ComPtr<ID3D11Buffer> logo_buffer;
+      ComPtr<ID3D11ShaderResourceView> logo_srv;
+      ASSERT_TRUE(floats(with_logo.size(), with_logo.data(), logo_buffer, logo_srv));
+      pass.resolve(context_.Get(), logo_srv.Get(), band_srv.Get());
+      const auto both = texels<std::uint32_t>(pass.text_alpha8_texture(), 1u);
+      const auto both_matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
+      ASSERT_EQ(both.size(), alpha.size());
+      const auto certain = static_cast<std::uint32_t>(std::lround(sigmoid(logo_logit) * 255.0f));
+      ASSERT_GT(certain, most) << "the logo must be surer than any text pixel for this check";
+      std::size_t lowered = 0u, logo_off = 0u, text_off = 0u, logo_matte_off = 0u;
+      for (std::uint32_t y = 0u; y < h; ++y) {
+        for (std::uint32_t x = 0u; x < w; ++x) {
+          const std::size_t i = static_cast<std::size_t>(y) * w + x;
+          lowered += both[i] < alpha[i];
+          if (x >= logo_left + 2u && y + 2u < logo_bottom) {
+            logo_off += both[i] != certain;
+          } else if (x + 2u < logo_left || y >= logo_bottom + 2u) {
+            text_off += both[i] != alpha[i];
+          }
+          logo_matte_off += both_matte[i] != (both[i] >= text_mask::cutoff_alpha8 ? 1u : 0u);
+        }
+      }
+      EXPECT_EQ(lowered, 0u) << "a logo lowered a text opacity";
+      EXPECT_EQ(logo_off, 0u) << "a pixel inside the logo is not the logo's opacity";
+      EXPECT_EQ(text_off, 0u) << "a pixel away from the logo is not the text's opacity";
+      EXPECT_EQ(logo_matte_off, 0u);
     }
     {
       // No cell can reach the cutoff: nothing is computed and nothing is protected.
@@ -226,11 +298,10 @@ namespace {
     }
   }
 
-  // The band as the network reads it: the bottom rows the host's rule gives (a sixth of the width, at
-  // least 8/27 of the height), every cell the plain mean of the pixels it covers, from floor(i * W / 960)
-  // to ceil((i + 1) * W / 960) across and from floor(j * rows / 160) to ceil((j + 1) * rows / 160) down.
-  // That is PyTorch's "area" reduction, which the model was trained on, also where a narrower picture's
-  // band is squashed more in height than in width; and the native band beside it is the same rows.
+  // The band as the network reads it: the whole picture, every cell the plain mean of the pixels it
+  // covers, from floor(i * W / GW) to ceil((i + 1) * W / GW) across and from floor(j * H / GH) to
+  // ceil((j + 1) * H / GH) down, GW x GH the network's input. That is PyTorch's "area" reduction, which
+  // the model is trained on, whatever the picture's shape; and the native band beside it is the same rows.
   TEST_F(HostSbsTextMaskGpuTest, TheBandIsReadStretchedAsTheModelReadsIt) {
     namespace cache = models::host_sbs_shader_cache;
     const std::array specs {cache::host_sbs_text_mask_preprocess};
@@ -239,12 +310,13 @@ namespace {
     ASSERT_TRUE(code && !code->empty());
     ComPtr<ID3D11ComputeShader> shader;
     ASSERT_TRUE(SUCCEEDED(device_->CreateComputeShader(code->data(), code->size(), nullptr, &shader)));
-    constexpr std::uint32_t grid_w = 960u, grid_h = 160u;
+    constexpr std::uint32_t grid_w = models::depth_coordinate_v2::text_mask_input_width;
+    constexpr std::uint32_t grid_h = models::depth_coordinate_v2::text_mask_input_height;
 
     for (const auto &[w, h] : {std::pair {1920u, 1080u}, std::pair {1440u, 1080u}, std::pair {1080u, 1080u}, std::pair {1080u, 1920u}}) {
       SCOPED_TRACE(std::to_string(w) + "x" + std::to_string(h));
       const std::uint32_t rows = models::text_mask_source_crop_height(w, h);
-      ASSERT_EQ(rows, std::min<std::uint32_t>(h, std::max<std::uint32_t>((w + 5u) / 6u, (8u * h + 26u) / 27u)));
+      ASSERT_EQ(rows, h);
       std::mt19937 random(w * 7919u + h);
       std::uniform_real_distribution<float> unit(0.f, 1.f);
       std::vector<float> rgba(static_cast<std::size_t>(w) * h * 4u);
@@ -337,23 +409,33 @@ namespace {
           }
         }
       }
-      EXPECT_EQ(differ, 0u) << "the native band is not the picture's bottom rows";
+      EXPECT_EQ(differ, 0u) << "the native band is not the picture's rows";
     }
   }
 
-  // The native pass against the model it was exported from. The fixtures (one real band and its
-  // middle, each with the network's maps for it and the two masks PyTorch gives) are written by
+  // The native pass against the model it was exported from. The fixtures (three pictures, each with
+  // the network's maps for it and the two masks PyTorch gives) are written by
   // export.py; they are large, so the test runs where SUNSHINE_TEXT_MASK_FIXTURE names their folder
   // and is skipped elsewhere.
+  //
+  // It runs on a hardware adapter. WARP's code generation for this pass's dynamically indexed
+  // local arrays is wrong: the same compiled shader that matches PyTorch to one level on an RTX
+  // differs on WARP by up to 15 levels in some lanes of each thread group, and by up to 224 when
+  // only the last layer's loop is unrolled, though that changes nothing in what the shader computes.
+  // The other tests here stay on WARP.
   TEST_F(HostSbsTextMaskGpuTest, TheNativePassGivesTheMasksTheModelGives) {
     const char *where = std::getenv("SUNSHINE_TEXT_MASK_FIXTURE");
     if (!where || !*where) {
       GTEST_SKIP() << "SUNSHINE_TEXT_MASK_FIXTURE is not set";
     }
+    if (!use_hardware_adapter()) {
+      GTEST_SKIP() << "no hardware adapter: WARP does not run this pass as compiled";
+    }
     const std::filesystem::path root(where);
-    // The band of a 16:9 picture, and one of a narrower picture's band, which the network reads squashed
-    // more in height than in width: the native pass has to undo that, cell by cell.
-    for (const char *folder : {"fixture", "fixture-narrow"}) {
+    // A 16:9 picture with a caption, a narrower picture the network reads stretched differently (the
+    // native pass has to undo that, cell by cell), and a 16:9 picture with a corner logo, whose mask
+    // the logo's own small network and features decide.
+    for (const char *folder : {"fixture", "fixture-narrow", "fixture-logo"}) {
       SCOPED_TRACE(folder);
       const auto dir = root / folder;
       std::ifstream meta(dir / "meta.txt");
@@ -396,45 +478,40 @@ namespace {
         return out;
       };
 
-      // First as the host runs it for now, without the logo plane: the text mask is written, the logo
-      // plane is left as it was. Then with it, for both masks.
-      const std::vector<std::uint8_t> untouched(static_cast<std::size_t>(w) * h, 0x5au);
-      context_->UpdateSubresource(pass.logo_mask_texture(), 0u, nullptr, untouched.data(), w, 0u);
+      // The host's opacity is the protection: the greater of the text mask and the logo mask, as
+      // the model's own prediction is.
       pass.resolve(context_.Get(), maps_srv.Get(), band_srv.Get());
-      const auto text_alone = opacity();
-      EXPECT_EQ(texels<std::uint8_t>(pass.logo_mask_texture(), 1u), untouched) << "the logo plane was written though it was not asked for";
-      pass.resolve(context_.Get(), maps_srv.Get(), band_srv.Get(), true);
-      const auto text = opacity();
-      EXPECT_EQ(text, text_alone) << "the text mask depends on whether the logo plane is written";
+      const auto got = opacity();
       // The protection is the opacity at its cutoff, pixel for pixel, over the whole band.
       const auto matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
-      ASSERT_EQ(matte.size(), text.size());
+      ASSERT_EQ(matte.size(), got.size());
       std::size_t matte_off = 0u;
-      for (std::size_t i = 0u; i < text.size(); ++i) {
-        matte_off += matte[i] != (text[i] >= text_mask::cutoff_alpha8 ? 1u : 0u);
+      for (std::size_t i = 0u; i < got.size(); ++i) {
+        matte_off += matte[i] != (got[i] >= text_mask::cutoff_alpha8 ? 1u : 0u);
       }
       EXPECT_EQ(matte_off, 0u);
 
-      for (const auto &[name, got, want] : {std::tuple {"text", text, want_text}, std::tuple {"logo", texels<std::uint8_t>(pass.logo_mask_texture(), 1u), want_logo}}) {
-        SCOPED_TRACE(name);
-        ASSERT_EQ(got.size(), want.size());
-        std::size_t off_by_more_than_one = 0u, decisions = 0u, protected_pixels = 0u;
-        int worst = 0;
-        for (std::size_t i = 0u; i < got.size(); ++i) {
-          const int d = std::abs(static_cast<int>(got[i]) - static_cast<int>(want[i]));
-          worst = std::max(worst, d);
-          off_by_more_than_one += d > 1;
-          decisions += (got[i] >= text_mask::cutoff_alpha8) != (want[i] >= text_mask::cutoff_alpha8);
-          protected_pixels += want[i] >= text_mask::cutoff_alpha8;
-        }
-        std::cout << name << ": " << protected_pixels << " protected pixels, largest difference " << worst << ", off by more than one " << off_by_more_than_one << ", decisions at the cutoff that differ " << decisions << std::endl;
-        // The shader and PyTorch add the same numbers in another order, and the band reaches the
-        // shader in half precision: a few levels apart at a few pixels, and a value at the cutoff
-        // may fall to either side.
-        EXPECT_LE(worst, 6);
-        EXPECT_LE(off_by_more_than_one, got.size() / 2000u);
-        EXPECT_LE(decisions, protected_pixels / 2000u + 2u);
+      std::vector<std::uint8_t> want(want_text.size());
+      std::transform(want_text.begin(), want_text.end(), want_logo.begin(), want.begin(), [](std::uint8_t a, std::uint8_t b) {
+        return std::max(a, b);
+      });
+      ASSERT_EQ(got.size(), want.size());
+      std::size_t off_by_more_than_one = 0u, decisions = 0u, protected_pixels = 0u;
+      int worst = 0;
+      for (std::size_t i = 0u; i < got.size(); ++i) {
+        const int d = std::abs(static_cast<int>(got[i]) - static_cast<int>(want[i]));
+        worst = std::max(worst, d);
+        off_by_more_than_one += d > 1;
+        decisions += (got[i] >= text_mask::cutoff_alpha8) != (want[i] >= text_mask::cutoff_alpha8);
+        protected_pixels += want[i] >= text_mask::cutoff_alpha8;
       }
+      std::cout << "protection: " << protected_pixels << " protected pixels, largest difference " << worst << ", off by more than one " << off_by_more_than_one << ", decisions at the cutoff that differ " << decisions << std::endl;
+      // The shader and PyTorch add the same numbers in another order, and the band reaches the
+      // shader in half precision: a few levels apart at a few pixels, and a value at the cutoff
+      // may fall to either side.
+      EXPECT_LE(worst, 6);
+      EXPECT_LE(off_by_more_than_one, got.size() / 2000u);
+      EXPECT_LE(decisions, protected_pixels / 2000u + 2u);
     }
   }
 }  // namespace

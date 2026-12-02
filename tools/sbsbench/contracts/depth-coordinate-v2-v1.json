@@ -1,5 +1,5 @@
 {
-  "schema": 138,
+  "schema": 139,
   "vector_width": 4,
   "capture_provenance": {
     "schema": 3,
@@ -7,19 +7,19 @@
     "binding": "raw-depth-model-input-and-preprocess-source-produced-by-calibrated-identity-v3"
   },
   "text_mask": {
-    "schema": 40,
+    "schema": 42,
     "logical_model": "text_mask_small_modelopt_fp16",
     "asset_path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
-    "artifact_onnx_sha256": "6229be182a5815e1d50225e23c9f69b9b8ae800e6aebd41280327a291831e1a7",
-    "source_url": "local-training://mask-own-20261129/claude-a19/step-12000",
-    "source_onnx_sha256": "d0fec2743c71fde9508c28926de4850cf0932761def71d45df9ca5adcb2e5b30",
+    "artifact_onnx_sha256": "b0b537dc8175fa16c0499066cbfeeb5765fcf3d627017999d8a0abe326a7c762",
+    "source_url": "local-training://mask-own-20261129/claude-rcF27/step-1000",
+    "source_onnx_sha256": "1ae7a0e4fd98ee062df2f30dccf2d87148b95cbfd307441021f8073d3a313ed6",
     "conversion_tool": "nvidia-modelopt",
     "conversion_version": "0.45.0",
     "conversion_recipe": "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1",
-    "conversion_calibration_profile": "apollo-text-mask-bands-960x160-v1",
-    "engine_recipe": "trt-strong-modelopt045-fp16-iofp32-tf32-fixed960x160-level5-v2",
-    "preprocess_profile": "apollo-text-mask-bottom-6x1-or-8x27h-stretched-area-mean-rgb-unit-v2",
-    "source_crop": "bottom-6:1-or-8/27-height-stretched",
+    "conversion_calibration_profile": "apollo-text-mask-whole-960x544-v1",
+    "engine_recipe": "trt-strong-modelopt045-fp16-iofp32-tf32-fixed960x544-level5-v3",
+    "preprocess_profile": "apollo-text-mask-whole-picture-stretched-area-mean-rgb-unit-v3",
+    "source_crop": "whole-picture-stretched",
     "input_tensor": {
       "name": "band",
       "dtype": "float32",
@@ -27,7 +27,7 @@
       "shape": [
         1,
         3,
-        160,
+        544,
         960
       ],
       "channels": [
@@ -42,8 +42,8 @@
       "layout": "NCHW",
       "shape": [
         1,
-        11,
-        160,
+        17,
+        544,
         960
       ]
     },
@@ -146,10 +146,7 @@
           "height": 1960
         }
       ],
-      "source_crop_aspect_width": 6,
-      "source_crop_aspect_height": 1,
-      "source_crop_min_height_numerator": 8,
-      "source_crop_min_height_denominator": 27
+      "source_crop_whole_picture": true
     },
     "condition_params": {
       "schema": 4,
@@ -311,7 +308,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "9beb1cead8561e7fe4335e8cadd2e2105b6765ebe082432324e2f8bcbed3531f"
+    "source_closure_sha256": "1cfaf12d4598d4bf5c9424f8579605231598d87a6b9cf15d958449e3fe6243d4"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,

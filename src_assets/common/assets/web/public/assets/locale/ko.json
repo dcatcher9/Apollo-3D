@@ -343,7 +343,7 @@
     "essentials_tray": "Sunshine 3D를 시스템 트레이에 유지",
     "essentials_tray_desc": "빠른 액세스와 일상적인 백그라운드 사용에 권장됩니다.",
     "subtitle_apps_title": "앱별 Host 3D 자막",
-    "subtitle_apps_desc": "Host 3D 중에 2D 게임 등 선택한 앱의 하단 텍스트를 보호합니다. 여기서 켜기 전까지는 모든 앱에서 꺼져 있으며, 변경 사항은 즉시 적용됩니다. 브라우저 동영상과 등록된 동영상 플레이어는 항상 보호됩니다.",
+    "subtitle_apps_desc": "Host 3D 중에 2D 게임 등 선택한 앱의 화면 위에 표시되는 텍스트와 로고를 보호합니다. 여기서 켜기 전까지는 모든 앱에서 꺼져 있으며, 변경 사항은 즉시 적용됩니다. 브라우저 동영상과 등록된 동영상 플레이어는 항상 보호됩니다.",
     "subtitle_apps_empty": "아직 앱이 없습니다. Host 3D 스트림을 시작하고 앱을 앞으로 가져오면 여기에 표시됩니다.",
     "subtitle_apps_protect": "{app}의 자막 보호",
     "subtitle_apps_read_failed": "애플리케이션 목록을 읽을 수 없습니다: {reason}",

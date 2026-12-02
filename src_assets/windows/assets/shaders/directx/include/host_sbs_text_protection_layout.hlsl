@@ -17,8 +17,8 @@ TEXT_PROTECTION_CONSTANT TEXT_MASK_CUTOFF_ALPHA8 = 38u;
 TEXT_PROTECTION_CONSTANT TEXT_MASK_TILE = 8u;
 TEXT_PROTECTION_CONSTANT TEXT_COUNT_TILE = 16u;
 
-// Where an observation's mask comes from: the mask network's maps over the picture's bottom
-// band, or a mask the host is given for the rows its text is in.
+// Where an observation's mask comes from: the mask network's maps over the whole picture, or a
+// mask the host is given for the rows its text is in.
 TEXT_PROTECTION_CONSTANT TEXT_SOURCE_NETWORK = 0u;
 TEXT_PROTECTION_CONSTANT TEXT_SOURCE_GIVEN = 1u;
 

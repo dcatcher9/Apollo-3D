@@ -1229,7 +1229,8 @@ namespace models::tensorrt_engine_pool {
       profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kOPT, fixed_dims) &&
       profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMAX, fixed_dims);
     if (!profile_ok || config->addOptimizationProfile(profile) < 0) {
-      BOOST_LOG(error) << "TensorRT rejected the fixed 960x160 text mask profile.";
+      BOOST_LOG(error) << "TensorRT rejected the fixed " << text_mask_engine_width << 'x'
+                       << text_mask_engine_height << " text mask profile.";
       return false;
     }
 
@@ -1251,7 +1252,8 @@ namespace models::tensorrt_engine_pool {
 
     BOOST_LOG(info)
       << "Building the authenticated text mask network TensorRT engine (ModelOpt FP16 graph, FP32 I/O, "
-         "fixed 960x160).";
+         "fixed "
+      << text_mask_engine_width << 'x' << text_mask_engine_height << ").";
     auto serialized = TrtUniquePtr<nvinfer1::IHostMemory>(
       builder->buildSerializedNetwork(*network, *config)
     );

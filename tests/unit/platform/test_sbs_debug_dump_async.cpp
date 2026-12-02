@@ -843,13 +843,14 @@ namespace {
   }
 
   TEST(SbsDebugDumpTextProtectionTest, GivenMaskRowsAreTheIdentitysAndTheBands) {
-    // A mask the host was given covers the text's own rows, not the bottom band.
+    // A mask the host was given covers the text's own rows, not the whole picture.
     auto given = current_text_protection_fixture();
-    const auto bottom_band = dump_detail::text_mask_rows(given.completed);
-    ASSERT_TRUE(bottom_band);
-    EXPECT_FALSE(bottom_band->given);
-    EXPECT_EQ(bottom_band->count, models::text_mask_source_crop_height(1280u, 720u));
-    EXPECT_EQ(bottom_band->top, 720u - bottom_band->count);
+    const auto network_band = dump_detail::text_mask_rows(given.completed);
+    ASSERT_TRUE(network_band);
+    EXPECT_FALSE(network_band->given);
+    EXPECT_EQ(network_band->count, models::text_mask_source_crop_height(1280u, 720u));
+    EXPECT_EQ(network_band->count, 720u);
+    EXPECT_EQ(network_band->top, 0u);
 
     constexpr std::uint32_t rows_top = 416u, rows = 96u;
     given.completed.text_rows_top = rows_top;
@@ -859,7 +860,7 @@ namespace {
     EXPECT_TRUE(given_rows->given);
     EXPECT_EQ(given_rows->top, rows_top);
     EXPECT_EQ(given_rows->count, rows);
-    EXPECT_FALSE(identity_matches(given)) << "the identity still names the bottom band";
+    EXPECT_FALSE(identity_matches(given)) << "the identity still names the whole picture";
     given.identity[10u] = rows_top;
     given.identity[11u] = rows;
     EXPECT_TRUE(identity_matches(given));
@@ -872,10 +873,10 @@ namespace {
       return dump_detail::subtitle_band_layout_is_authenticated(
         DXGI_FORMAT_R16G16B16A16_FLOAT, 1280u, height, row_bytes, row_bytes * height, completed);
     };
-    ASSERT_NE(bottom_band->count, rows);
+    ASSERT_NE(network_band->count, rows);
     EXPECT_TRUE(band_accepts(given.completed, rows));
-    EXPECT_FALSE(band_accepts(given.completed, bottom_band->count))
-      << "a given mask's band has its own rows, not the bottom band's";
+    EXPECT_FALSE(band_accepts(given.completed, network_band->count))
+      << "a given mask's band has its own rows, not the whole picture's";
     EXPECT_FALSE(band_accepts(current_text_protection_fixture().completed, rows));
 
     // Given rows lie inside the analysed picture.

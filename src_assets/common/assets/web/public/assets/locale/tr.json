@@ -343,7 +343,7 @@
     "essentials_tray": "Sunshine 3D'yi sistem tepsisinde tut",
     "essentials_tray_desc": "Hızlı erişim ve günlük arka plan kullanımı için önerilir.",
     "subtitle_apps_title": "Uygulama başına Host 3D altyazıları",
-    "subtitle_apps_desc": "Host 3D sırasında seçilen bir uygulamanın, örneğin 2D bir oyunun, alt kısmındaki metni korur. Burada açana kadar her uygulama için kapalıdır ve bir değişiklik hemen etkili olur. Tarayıcı videoları ve kayıtlı video oynatıcılar her zaman korunur.",
+    "subtitle_apps_desc": "Host 3D sırasında seçilen bir uygulamanın, örneğin 2D bir oyunun, görüntüsünün üzerine çizilen metni ve logoları korur. Burada açana kadar her uygulama için kapalıdır ve bir değişiklik hemen etkili olur. Tarayıcı videoları ve kayıtlı video oynatıcılar her zaman korunur.",
     "subtitle_apps_empty": "Henüz uygulama yok. Bir Host 3D yayını başlatın ve uygulamayı öne getirin; burada görünecektir.",
     "subtitle_apps_protect": "{app} içinde altyazıları koru",
     "subtitle_apps_read_failed": "Uygulama listesi okunamadı: {reason}",

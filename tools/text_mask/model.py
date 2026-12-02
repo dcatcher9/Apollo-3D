@@ -13,6 +13,7 @@ and the small network decides only next to an edge, where it can see the edge.
 import operator
 import os
 
+import numpy as np
 import onnx
 import torch
 from onnx import helper, numpy_helper
@@ -22,7 +23,21 @@ from torch.nn import functional as F
 from paths import BACKBONE
 
 STEM, NECK = 'p2o.pd_op.relu.0.0', 'Concat.3'
-GW, GH = 960, 160
+# The network's input: 960x160 for the bottom band; MASK_GH=544 reads the whole picture at the same
+# horizontal scale (a trial). A multiple of 32 either way.
+GW, GH = 960, int(os.environ.get('MASK_GH', '160'))
+assert GH % 32 == 0, GH
+# MASK_AXES=1 (a trial): the region the protected pixels are confined to has two parts, level lines
+# (rows) and vertical columns, and logos are protected too, so no logo area is taken out of it.
+AXES = os.environ.get('MASK_AXES') == '1'
+# Where a logo may be protected (MASK_LOGO_SEP): the picture's corners, the outer share of its width
+# and of its height on each side. A compact shape elsewhere is a drawing or a graphic of the scene.
+LOGO_ZONE = float(os.environ.get('MASK_LOGO_ZONE', '1'))
+# MASK_LOGO_SEP=1 (a trial, with MASK_AXES=1 or without MASK_AXES): logos are not text ink. The text
+# mask is taken out of logo areas as before the axes, and a logo is protected by the logo network
+# (its own ink, area and edge head), in the corners MASK_LOGO_ZONE gives; the protection is the
+# greater of the two masks.
+LOGO_SEP = os.environ.get('MASK_LOGO_SEP') == '1'
 FEATS = 6
 
 
@@ -103,6 +118,27 @@ def block(cin, cout):
     return nn.Sequential(nn.Conv2d(cin, cout, 3, padding=1), nn.ReLU(inplace=True))
 
 
+# MASK_BRANCH=1 (a trial, with MASK_AXES=1 and MASK_LOGO_SEP=1): the tasks share the backbone and the
+# neck only. The column region has its own layers apart from the row region's, and the logo has its
+# own decoder (mid and fine layers) whose features its edge head reads, apart from the text decoder.
+BRANCH = os.environ.get('MASK_BRANCH') == '1'
+
+
+class RowCol(nn.Module):
+    """MASK_BRANCH: the row region (as before) and the column region, each from its own layers."""
+
+    def __init__(self, ch):
+        super().__init__()
+        self.row = nn.Sequential(block(48, ch), nn.Conv2d(ch, 1, 1))
+        self.col = nn.Sequential(block(48, ch), block(ch, ch), nn.Conv2d(ch, 1, 1))
+        with torch.no_grad():
+            self.row[1].bias[0] = 2.
+            self.col[2].bias[0] = -4.  # columns begin absent
+
+    def forward(self, n):
+        return torch.cat((self.row(n), self.col(n)), 1)
+
+
 def widths(slim):
     """Channel counts of the parts added to the detector: as first built, or slimmed."""
     return dict(mid=(28, 24), fine=(12, 12), region=16, head=(32, 16)) if slim else dict(mid=(40, 32), fine=(24, 24), region=32, head=(48, 24))
@@ -118,16 +154,28 @@ class Coarse(nn.Module):
         self.fine = nn.Sequential(block(w['mid'][1] + 3, w['fine'][0]), block(w['fine'][0], w['fine'][1]))
         self.out = nn.Conv2d(w['fine'][1], 2 + FEATS, 1)
         # The region of level lines of text, at the neck's size (40x240): one smooth patch per line.
-        self.level = nn.Sequential(block(48, w['region']), nn.Conv2d(w['region'], 1, 1))
+        assert not BRANCH or (AXES and LOGO_SEP), 'MASK_BRANCH needs MASK_AXES=1 MASK_LOGO_SEP=1'
+        if BRANCH:
+            self.level = RowCol(w['region'])
+        else:
+            self.level = nn.Sequential(block(48, w['region']), nn.Conv2d(w['region'], 2 if AXES else 1, 1))
+        last = None if BRANCH else self.level[1]
         self.gate = True  # False for checkpoints from before the region existed
         # A logo: its ink (icon, word and plate) at 160x960 and the area where a logo is at 40x240.
-        self.logo_out = nn.Conv2d(w['fine'][1], 2, 1)
+        # With MASK_BRANCH from its own decoder, with its own features for its edge head.
+        if BRANCH:
+            self.logo_mid = nn.Sequential(block(48 + 24, w['mid'][0]), block(w['mid'][0], w['mid'][1]))
+            self.logo_fine = nn.Sequential(block(w['mid'][1] + 3, w['fine'][0]), block(w['fine'][0], w['fine'][1]))
+        self.logo_out = nn.Conv2d(w['fine'][1], 2 + FEATS if BRANCH else 2, 1)
         self.logo_area = nn.Sequential(block(48, w['region']), nn.Conv2d(w['region'], 1, 1))
         self.logo = True  # False for checkpoints from before logos
         with torch.no_grad():
             self.out.bias[0] = -3.
             self.out.bias[1] = -2.
-            self.level[1].bias[0] = 2.
+            if last is not None:
+                last.bias[0] = 2.
+                if AXES:
+                    last.bias[1:] = -4.  # columns begin absent
             self.logo_out.bias[0] = -3.
             self.logo_out.bias[1] = -2.
             self.logo_area[1].bias[0] = -3.
@@ -144,10 +192,15 @@ class Coarse(nn.Module):
         std = band.new_tensor([.229, .224, .225])[None, :, None, None]
         stem, neck = self.backbone(((band[:, [2, 1, 0]] - mean) / std))
         n = self.neck(neck)
-        x = F.interpolate(n, scale_factor=2., mode='bilinear', align_corners=False)
-        x = self.mid(torch.cat((x, stem), 1))
+        up = F.interpolate(n, scale_factor=2., mode='bilinear', align_corners=False)
+        x = self.mid(torch.cat((up, stem), 1))
         x = F.interpolate(x, scale_factor=2., mode='bilinear', align_corners=False)
         f = self.fine(torch.cat((x, 2 * band - 1), 1))
+        if BRANCH:  # the logo's own decoder from the shared neck and stem
+            y = self.logo_mid(torch.cat((up, stem), 1))
+            y = F.interpolate(y, scale_factor=2., mode='bilinear', align_corners=False)
+            g = self.logo_fine(torch.cat((y, 2 * band - 1), 1))
+            return self.out(f), self.level(n), self.logo_out(g), self.logo_area(n)
         return self.out(f), self.level(n), self.logo_out(f), self.logo_area(n)
 
     widen = (3, 5)  # the region reaches one cell further up and down and two along the line, so a line's first letters stay in
@@ -157,28 +210,53 @@ class Coarse(nn.Module):
         """The logit of a probability given by its logarithm, kept finite."""
         return (log_p - torch.log1p(-log_p.exp().clamp(max=1 - 1e-6))).clamp(-30., 30.)
 
-    def gated(self, raw, level, area=None):
-        """Text: lo and hi become 'ink, in a level line, and not inside a logo' (the product of the probabilities)."""
+    def region(self, level):
+        """The region logit at 40x240, widened along its lines: with AXES, the greater of the row part
+        (widened along the row) and the column part (widened along the column)."""
+        if AXES:
+            row = F.max_pool2d(level[:, :1], self.widen, 1, (self.widen[0] // 2, self.widen[1] // 2))
+            col = F.max_pool2d(level[:, 1:2], self.widen[::-1], 1, (self.widen[1] // 2, self.widen[0] // 2))
+            return torch.maximum(row, col)
         if self.widen:
-            level = F.max_pool2d(level, self.widen, 1, (self.widen[0] // 2, self.widen[1] // 2))
-        g = F.interpolate(level, scale_factor=4., mode='bilinear', align_corners=False)
+            return F.max_pool2d(level, self.widen, 1, (self.widen[0] // 2, self.widen[1] // 2))
+        return level
+
+    @staticmethod
+    def corners(logit):
+        """A logo logit kept only in the picture's corners (MASK_LOGO_ZONE), elsewhere -20."""
+        if LOGO_ZONE >= 1:
+            return logit
+        h, w = logit.shape[-2:]
+        y = (torch.arange(h, device=logit.device, dtype=logit.dtype) + .5) / h
+        x = (torch.arange(w, device=logit.device, dtype=logit.dtype) + .5) / w
+        ny = (y < LOGO_ZONE) | (y > 1 - LOGO_ZONE)
+        nx = (x < LOGO_ZONE) | (x > 1 - LOGO_ZONE)
+        return torch.where((ny[:, None] & nx[None, :])[None, None], logit, logit.new_tensor(-20.))
+
+    def gated(self, raw, level, area=None):
+        """Text: lo and hi become 'ink, in a level line, and not inside a logo' (the product of the probabilities).
+        With AXES: 'ink, in a level line or a vertical column'; logos are protected and not taken out."""
+        g = F.interpolate(self.region(level), scale_factor=4., mode='bilinear', align_corners=False)
         log_p = log_sig(raw[:, :2]) + log_sig(g)
-        if area is not None:
+        if area is not None and (not AXES or LOGO_SEP):
             log_p = log_p + log_sig(-F.interpolate(area, scale_factor=4., mode='bilinear', align_corners=False))
         return torch.cat((self._product(log_p), raw[:, 2:]), 1)
 
     def line_region(self, level, area):
         """The probability, at 160x960, that a cell lies in a level line of text and outside a logo:
         the region the text mask is confined to, as one plane. The host's line finding reads it."""
-        if self.widen:
-            level = F.max_pool2d(level, self.widen, 1, (self.widen[0] // 2, self.widen[1] // 2))
-        g = F.interpolate(level, scale_factor=4., mode='bilinear', align_corners=False)
+        g = F.interpolate(self.region(level), scale_factor=4., mode='bilinear', align_corners=False)
+        if AXES:
+            return log_sig(g).exp()
         r = F.interpolate(area, scale_factor=4., mode='bilinear', align_corners=False)
         return (log_sig(g) + log_sig(-r)).exp()
 
-    def logo_maps(self, raw, logo_raw, area):
-        """Logo: lo and hi become 'a logo's ink, where a logo is'; the features are shared with the text."""
-        r = F.interpolate(area, scale_factor=4., mode='bilinear', align_corners=False)
+    def logo_maps(self, raw, logo_raw, area, zone=False):
+        """Logo: lo and hi become 'a logo's ink, where a logo is'; the features are shared with the text.
+        With zone, only in the picture's corners (MASK_LOGO_ZONE)."""
+        r = F.interpolate(self.corners(area) if zone else area, scale_factor=4., mode='bilinear', align_corners=False)
+        if BRANCH:  # the logo decoder's own features
+            return torch.cat((self._product(log_sig(logo_raw[:, :2]) + log_sig(r)), logo_raw[:, 2:]), 1)
         return torch.cat((self._product(log_sig(logo_raw) + log_sig(r)), raw[:, 2:]), 1)
 
 
@@ -278,13 +356,18 @@ class Mask(nn.Module):
     @torch.no_grad()
     def predict(self, rgb_u8, mode='area', chunk=1 << 20, skip=.1, logo=False, scale=1):
         """rgb_u8: HxWx3 uint8 tensor on the device -> opacity HxW uint8 (numpy), and the share of pixels the head ran on.
-        With logo=True the logo mask is returned in place of the text mask."""
+        With logo=True the logo mask is returned in place of the text mask. With MASK_LOGO_SEP the text
+        mask returned is the protection: the greater of it and the logo mask of the corners."""
+        if LOGO_SEP and not logo:
+            text, ran = self.predict(rgb_u8, mode, chunk, skip, scale=scale, logo='text')
+            return np.maximum(text, self.predict(rgb_u8, mode, chunk, skip, scale=scale, logo='corners')[0]), ran
         H, W, _ = rgb_u8.shape
         rgb = (rgb_u8.float() / 255)[None]
         size = (GH * scale, GW * scale)  # scale 2 is a trial with the band at 1920x320
+        logo = logo in (True, 'corners')  # 'text': the text mask alone
         if logo:
             raw, _, logo_raw, area = self.coarse.parts(to_band(rgb, mode, size))
-            maps = self.coarse.logo_maps(raw, logo_raw, area).float()
+            maps = self.coarse.logo_maps(raw, logo_raw, area, zone=LOGO_SEP).float()
         else:
             maps = self.coarse(to_band(rgb, mode, size)).float()
         head = self.head_logo if logo else self.head

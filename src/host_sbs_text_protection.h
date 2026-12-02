@@ -3,8 +3,8 @@
  * @brief The subtitle protection of one completed observation: the text mask and its plane.
  *
  * There are no lines and no rectangles. The text mask network's maps and the band give one
- * matte for the whole band (`host_sbs_text_mask_gpu.h`); every pixel of it is protected. The
- * depth under those pixels gives the plane the text is held at
+ * matte for the whole band, its text and its corner logos together (`host_sbs_text_mask_gpu.h`);
+ * every pixel of it is protected. The depth under those pixels gives the plane the text is held at
  * (`host_sbs_text_plane_cs.hlsl`). A mask the host is given instead, a text game's own text,
  * becomes the same matte for the rows its text is in when its frame is submitted
  * (`observe_given`, `host_sbs_text_given_mask_cs.hlsl`); everything after the matte is the
@@ -39,7 +39,7 @@ namespace models::host_sbs_text_protection {
 
   inline constexpr std::string_view weights_path = "models/text_mask_small_weights.bin";
   // The per-pixel weights that belong to the packaged mask network; another file is refused.
-  inline constexpr std::string_view weights_sha256 = "0752118d1e8b08a630723eaef5a1c4f46964d5c31eb90627c4261af113f96afa";
+  inline constexpr std::string_view weights_sha256 = "78d6cafd88588f32517b162bc15855886dec53e364de839213ab4ce7aaf66922";
 
   // The step record begin writes: state and reason, then the groups of the mask and the count pass.
   inline constexpr UINT step_bytes = layout::TEXT_STEP_BYTES;
@@ -52,7 +52,7 @@ namespace models::host_sbs_text_protection {
   /** What one dispatch reads of the estimator's completed observation. */
   struct frame_t {
     UINT source_width = 0u, source_height = 0u;  // the analysed picture
-    UINT band_height = 0u;  // its bottom rows the mask is of
+    UINT band_height = 0u;  // the rows the mask is of: all, or a given mask's
     UINT field_width = 0u, field_height = 0u;
     std::array<UINT, 4u> content {};  // the picture's cells in the field, half open
     std::uint64_t frame = 0u, analysis_generation = 0u, observation_us = 0u, token = 0u;
@@ -352,7 +352,7 @@ namespace models::host_sbs_text_protection {
       }
       // The mask restores the compute state itself. A given mask already has its matte.
       if (mask && !f.given) {
-        mask_.resolve(context, f.maps, f.band, false, step_.data.Get(), step_mask_arguments);
+        mask_.resolve(context, f.maps, f.band, step_.data.Get(), step_mask_arguments);
       }
       {
         const compute_state_t restore(context);

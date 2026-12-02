@@ -511,7 +511,7 @@ namespace platf::sbs_debug {
         (static_cast<std::uint64_t>(scene[gain_last_observation_high]) << 32u);
       const auto source_width = completed.depth_input_region.width();
       const auto source_height = completed.depth_input_region.height();
-      // The rows the mask covers: the mask network's bottom band, or a given mask's own rows.
+      // The rows the mask covers: the mask network's whole picture, or a given mask's own rows.
       const auto rows = text_mask_rows(completed);
       if (!rows) return false;
       const bool field_valid = models::subtitle_analysis_field_valid(

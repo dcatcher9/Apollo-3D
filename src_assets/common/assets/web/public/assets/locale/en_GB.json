@@ -343,7 +343,7 @@
     "essentials_tray": "Keep Sunshine 3D in the system tray",
     "essentials_tray_desc": "Recommended for quick access and everyday background use.",
     "subtitle_apps_title": "Host 3D subtitles per app",
-    "subtitle_apps_desc": "Protect the bottom text of a chosen app, such as a 2D game, during Host 3D. It is off for every app until you turn it on here, and a change takes effect immediately. Browser videos and registered video players are always protected.",
+    "subtitle_apps_desc": "Protect the text and logos drawn over the picture of a chosen app, such as a 2D game, during Host 3D. It is off for every app until you turn it on here, and a change takes effect immediately. Browser videos and registered video players are always protected.",
     "subtitle_apps_empty": "No apps yet. Start a Host 3D stream and bring the app to the front; it will appear here.",
     "subtitle_apps_protect": "Protect subtitles in {app}",
     "subtitle_apps_read_failed": "Could not read the application list: {reason}",

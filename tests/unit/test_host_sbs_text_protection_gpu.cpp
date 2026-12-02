@@ -7,6 +7,7 @@
 
 #include "src/depth_coordinate_v2.h"
 #include "src/generated/sbs_adaptive_state_contract.h"
+#include "src/host_sbs_resolution.h"
 #include "src/host_sbs_shader_cache.h"
 #include "src/host_sbs_subtitle_plane.h"
 #include "src/host_sbs_text_protection.h"
@@ -28,11 +29,17 @@ namespace {
   namespace protection = models::host_sbs_text_protection;
   namespace text_mask = models::host_sbs_text_mask;
 
-  // The picture, its band and its field. The band is the bottom sixth of the width.
-  constexpr std::uint32_t source_w = 1920u, source_h = 1080u, band_h = 320u, band_top = source_h - band_h;
+  // The picture, its band and its field. The band is the rows the mask network reads.
+  constexpr std::uint32_t source_w = 1920u, source_h = 1080u;
+  constexpr std::uint32_t band_h = models::text_mask_source_crop_height(source_w, source_h);
+  constexpr std::uint32_t band_top = source_h - band_h;
   constexpr std::uint32_t field_w = 770u, field_h = 434u;
-  // The text: a block of the band, whole cells of the network's 960x160 grid (two pixels a cell).
-  constexpr std::uint32_t text_left = 600u, text_right = 1320u, text_top = 100u, text_bottom = 220u;
+  // The text: a block of the band near the picture's bottom, in the band's rows.
+  constexpr std::uint32_t text_left = 600u, text_right = 1320u;
+  constexpr std::uint32_t text_top = 860u - band_top, text_bottom = 980u - band_top;
+  // A logo: a block in the picture's top right corner, where the network may give one.
+  constexpr std::uint32_t logo_left = 1660u, logo_right = 1820u;
+  constexpr std::uint32_t logo_top = 60u - band_top, logo_bottom = 140u - band_top;
 
   struct depth_constants_t {
     std::uint32_t target_w, target_h, color_mode;
@@ -206,15 +213,26 @@ namespace {
       return out;
     }
 
-    // The network's maps: the text block is certain ink (both bounds high), all else certain not.
-    void set_maps(bool with_text) {
+    // The network's maps: a cell whose centre lies in the text block is certain text ink (both
+    // bounds high), one in the logo block with `with_logo` certain logo ink, all else certain not.
+    void set_maps(bool with_text, bool with_logo = false) {
       std::vector<float> maps(text_mask::output_floats, 0.0f);
       const std::size_t cells = static_cast<std::size_t>(text_mask::map_width) * text_mask::map_height;
+      const auto inside = [](std::uint32_t cell, std::uint32_t grid, std::uint32_t extent, std::uint32_t begin, std::uint32_t end) {
+        // Twice the centre, in band pixels: (2 * cell + 1) * extent / grid.
+        const std::uint64_t centre2 = (2u * static_cast<std::uint64_t>(cell) + 1u) * extent;
+        return centre2 >= 2u * static_cast<std::uint64_t>(begin) * grid && centre2 < 2u * static_cast<std::uint64_t>(end) * grid;
+      };
       for (std::uint32_t cy = 0u; cy < text_mask::map_height; ++cy) {
         for (std::uint32_t cx = 0u; cx < text_mask::map_width; ++cx) {
-          const bool ink = with_text && cx >= text_left / 2u && cx < text_right / 2u && cy >= text_top / 2u && cy < text_bottom / 2u;
+          const bool ink = with_text && inside(cx, text_mask::map_width, source_w, text_left, text_right) &&
+                           inside(cy, text_mask::map_height, band_h, text_top, text_bottom);
           maps[1u * cells + cy * text_mask::map_width + cx] = ink ? 20.0f : -20.0f;
           maps[2u * cells + cy * text_mask::map_width + cx] = ink ? 20.0f : -20.0f;
+          const bool logo = with_logo && inside(cx, text_mask::map_width, source_w, logo_left, logo_right) &&
+                            inside(cy, text_mask::map_height, band_h, logo_top, logo_bottom);
+          maps[9u * cells + cy * text_mask::map_width + cx] = logo ? 20.0f : -20.0f;
+          maps[10u * cells + cy * text_mask::map_width + cx] = logo ? 20.0f : -20.0f;
         }
       }
       maps_.Reset();
@@ -581,6 +599,46 @@ namespace {
     EXPECT_EQ(identity_words_[23u], 1u);
   }
 
+  // A logo in a corner of the picture is protected with the text, in the same matte: a pixel is
+  // protected where the greater of the text's and the logo's opacity reaches the cutoff, and the
+  // plane counts the logo's pixels as it counts the text's.
+  TEST_F(HostSbsTextProtectionGpuTest, ACornerLogoIsProtectedInTheSameMatteAsTheText) {
+    struct block_t {
+      std::uint32_t left, right, top, bottom;
+    };
+    constexpr block_t text {text_left, text_right, text_top, text_bottom}, logo {logo_left, logo_right, logo_top, logo_bottom};
+    const auto well_inside = [](const block_t &b, std::uint32_t x, std::uint32_t y) {
+      return x >= b.left + 2u && x + 2u < b.right && y >= b.top + 2u && y + 2u < b.bottom;
+    };
+    const auto around = [](const block_t &b, std::uint32_t x, std::uint32_t y) {
+      return x + 2u >= b.left && x < b.right + 2u && y + 2u >= b.top && y < b.bottom + 2u;
+    };
+    set_scene(0.01f, 0.03f);
+    for (const bool with_text : {false, true}) {
+      SCOPED_TRACE(with_text ? "a logo and text" : "a logo alone");
+      set_maps(with_text, true);
+      ASSERT_TRUE(observe(with_text ? 2u : 1u, with_text ? 1'016'667u : 1'000'000u));
+      ASSERT_EQ(step_[0u], protection::step_current);
+      std::size_t missing = 0u, stray = 0u, marked = 0u;
+      for (std::uint32_t y = 0u; y < band_h; ++y) {
+        for (std::uint32_t x = 0u; x < source_w; ++x) {
+          const auto value = matte_[static_cast<std::size_t>(y) * source_w + x];
+          marked += value;
+          missing += (well_inside(logo, x, y) || (with_text && well_inside(text, x, y))) && value != 1u;
+          stray += !around(logo, x, y) && !(with_text && around(text, x, y)) && value != 0u;
+        }
+      }
+      EXPECT_EQ(missing, 0u) << "a logo or text pixel is not protected";
+      EXPECT_EQ(stray, 0u);
+      EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], marked) << "the plane counts every protected pixel";
+      EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+      if (!with_text) {
+        EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "the plane clears the scene under the logo";
+      }
+      expect_records_agree();
+    }
+  }
+
   // Text that stays follows a nearer scene at no more than the contract's rate; text over a
   // scene it cannot be told from takes the scene's own plane at once when it first appears.
   TEST_F(HostSbsTextProtectionGpuTest, TextThatAppearsTakesItsPlaneAtOnceAndThenFollows) {
@@ -790,7 +848,7 @@ namespace {
     EXPECT_EQ(identity_words_[2u], 1u);
     EXPECT_EQ(identity_words_[8u], source_w);
     EXPECT_EQ(identity_words_[9u], source_h);
-    EXPECT_EQ(identity_words_[10u], given_top) << "the rows are the text's own, not the bottom band";
+    EXPECT_EQ(identity_words_[10u], given_top) << "the rows are the text's own, not the whole picture";
     EXPECT_EQ(identity_words_[11u], given_rows);
     EXPECT_EQ(identity_words_[23u], 1u);
     EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], 2u * bar_pixels_per_line);

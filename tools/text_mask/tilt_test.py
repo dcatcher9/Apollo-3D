@@ -20,7 +20,9 @@ from synth import EN_FONTS, JA_FONTS, ZH_FONTS, Bands, font, phrase  # noqa: E40
 
 ANGLES = [0, 2, 4, 6, 8, 12, 20, 35, 50]
 N = 36
-SHAPES = {'16:9': (1920, 320), '4:3': (1440, 320), '1:1': (1080, 320), '9:16': (1080, 569)}
+SHAPES = {'16:9': (1920, 320), '4:3': (1440, 320), '1:1': (1080, 320), '9:16': (1080, 569),
+          # Whole pictures, for a model that reads the whole picture (MASK_GH=544).
+          'whole-16:9': (1920, 1080), 'whole-9:16': (1080, 1920)}
 shape = next((a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--shape=')), '16:9')
 checkpoints = [a for a in sys.argv[1:] if not a.startswith('--')]
 W, H = SHAPES[shape]
@@ -32,7 +34,8 @@ def item(i, angle):
     rng = np.random.default_rng([4242, i])
     plate = ds.plate(rng, W, H)
     lang = ['zh', 'en', 'ja'][i % 3]
-    size = int(H * rng.uniform(.11, .19))
+    rows = max(-(-W // 6), -(-8 * H // 27)) if shape.startswith('whole') else H  # letters as big as in the host's band
+    size = int(rows * rng.uniform(.11, .19))
     fnt = font(str(rng.choice({'zh': ZH_FONTS, 'ja': JA_FONTS, 'en': EN_FONTS}[lang])), size)
     s = phrase(rng, lang)[:14 if W >= 1920 else 9]
     ow = max(1, int(size * rng.uniform(.04, .09)))

@@ -10,7 +10,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BACKBONE = HERE / 'weights' / 'pp_ocrv6_small_stem_neck.onnx'
-CHECKPOINT = HERE / 'weights' / 'text_mask_small_a19_step12000.pt'
+# The packaged model: the whole-picture candidate (README.md, "Whole-picture model"); load it with that
+# section's five switches.
+CHECKPOINT = HERE / 'weights' / 'text_mask_whole_rcF27_step1000.pt'
 PLATES_WITH_TEXT = HERE / 'plates_with_text.json'
 PACKAGED = HERE.parents[1] / 'src_assets' / 'windows' / 'assets' / 'models'
 # The publisher's weights with the batch normalization kept apart; only the MASK_BN=1 trial reads them.
@@ -49,3 +51,50 @@ def sequence():
 
 def floor():
     return outside('TEXT_MASK_FLOOR', 'the folder of the floor-carving frames (literal-inputs/, literal-treatment/)')
+
+
+def ffmpeg():
+    """(ffmpeg.exe, ffprobe.exe): the FFmpeg the host's build ships, or the one in the folder TEXT_MASK_FFMPEG names."""
+    tools = outside('TEXT_MASK_FFMPEG', 'the folder with ffmpeg.exe and ffprobe.exe', str(HERE.parents[1] / 'cmake-build-relwithdebinfo' / 'tools'))
+    return str(tools / 'ffmpeg.exe'), str(tools / 'ffprobe.exe')
+
+
+# The whole-picture model's data (README.md, "Whole-picture model").
+def blender():
+    return outside('TEXT_MASK_BLENDER', 'the Blender films: download/, cut/ and the kept frames hard/')
+
+
+def mine():
+    return outside('TEXT_MASK_MINE', 'the mining runs (one folder per source) and their eye checks (check/)')
+
+
+def mined():
+    return outside('TEXT_MASK_MINED', 'the mined pictures the eye check found free of text (animebg/, steamboat/)')
+
+
+def sorted_text():
+    return outside('TEXT_MASK_SORTED', 'the mined pictures with text, sorted by eye (<source>/train, test-scene, test-overlay)')
+
+
+def pd12m():
+    return outside('TEXT_MASK_PD12M', 'the PD12M metadata, pick.json and the downloaded pictures (images/<style>/)')
+
+
+def pools():
+    return outside('TEXT_MASK_POOLS', "build_pools.py's folder: pools.json and test_groups.json")
+
+
+def fp_test():
+    return outside('TEXT_MASK_FP_TEST', 'the text-free test groups: films/, doodles-rows/test2/, doodles-cols/test3/')
+
+
+def drawings_test():
+    return outside('TEXT_MASK_DRAWINGS_TEST', "the line-drawing test: drawings_cut.py's frames/ and exclude.txt")
+
+
+def overlay_test():
+    return outside('TEXT_MASK_OVERLAY_TEST', "make_overlay_test.py's folder: the overlay test, one folder per kind (mark/ holds corner logos)")
+
+
+def overlay_fonts():
+    return outside('TEXT_MASK_OVERLAY_FONTS', 'the 32 Google Fonts families of fetch_assets.sh, one folder each')

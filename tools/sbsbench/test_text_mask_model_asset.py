@@ -14,6 +14,10 @@ from onnx import TensorProto
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO_ROOT / "tools" / "sbsbench" / "contracts" / "depth-coordinate-v2-v1.json"
 ASSETS_ROOT = REPO_ROOT / "src_assets" / "windows" / "assets"
+# The packaged model: the whole-picture candidate, round rcF27 at step 1000.
+CHECKPOINT_NAME = "text_mask_whole_rcF27_step1000.pt"
+CHECKPOINT_SHA256 = "38195ee111db79b35aadff62c5c0fbc6013caf8bd0dcda311d0c17601a5102c6"
+WEIGHTS_SHA256 = "78d6cafd88588f32517b162bc15855886dec53e364de839213ab4ce7aaf66922"
 
 
 class TextMaskModelAssetTests(unittest.TestCase):
@@ -63,6 +67,7 @@ class TextMaskModelAssetTests(unittest.TestCase):
         payload = (ASSETS_ROOT / weights["path"]).read_bytes()
         self.assertEqual(len(payload), weights["bytes"])
         self.assertEqual(hashlib.sha256(payload).hexdigest(), weights["sha256"])
+        self.assertEqual(weights["sha256"], WEIGHTS_SHA256)
         # Per head: first layer 48 x 60 inputs (59 used) in rows of four, its 48 biases, the
         # second layer 24 x 48, its 24 biases, the last layer's 24 weights, and its bias.
         rows_per_head = 48 * 15 + 48 // 4 + 24 * (48 // 4) + 24 // 4 + 24 // 4 + 1
@@ -80,10 +85,15 @@ class TextMaskModelAssetTests(unittest.TestCase):
         source = self.provenance["source"]
         for name, expected in (
             ("pp_ocrv6_small_stem_neck.onnx", source["backbone_onnx_sha256"]),
-            ("text_mask_small_a19_step12000.pt", source["checkpoint_sha256"]),
+            (CHECKPOINT_NAME, source["checkpoint_sha256"]),
         ):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((weights / name).read_bytes()).hexdigest(), expected)
+        self.assertEqual(source["checkpoint_sha256"], CHECKPOINT_SHA256)
+        self.assertEqual(source["url"], "local-training://mask-own-20261129/claude-rcF27/step-1000")
+        # export.py exports the packaged checkpoint by default.
+        text_mask_paths = (REPO_ROOT / "tools" / "text_mask" / "paths.py").read_text(encoding="utf-8")
+        self.assertIn(f"CHECKPOINT = HERE / 'weights' / '{CHECKPOINT_NAME}'", text_mask_paths)
 
     def test_model_is_self_contained_fp16_compute_with_fp32_boundaries(self):
         model = onnx.load(self.asset_path, load_external_data=False)
@@ -109,9 +119,16 @@ class TextMaskModelAssetTests(unittest.TestCase):
         # it, and the host checks the engine's output size against the contract.
         self.assertEqual(output_dimensions[0], 1)
         self.assertEqual(output_dimensions[2:], self.contract["output_tensor"]["shape"][2:])
-        self.assertEqual(self.contract["input_tensor"]["shape"], [1, 3, 160, 960])
-        self.assertEqual(self.contract["output_tensor"]["shape"], [1, 11, 160, 960])
-        self.assertIn("fixed960x160", self.contract["engine_recipe"])
+        # The whole picture, stretched to 960x544 (tools/text_mask/README.md, "Whole-picture model").
+        self.assertEqual(self.contract["input_tensor"]["shape"], [1, 3, 544, 960])
+        self.assertEqual(self.contract["output_tensor"]["shape"], [1, 17, 544, 960])
+        self.assertIn("fixed960x544", self.contract["engine_recipe"])
+        self.assertEqual(
+            self.provenance["conversion"]["calibration_profile"],
+            "apollo-text-mask-whole-960x544-v1",
+        )
+        self.assertEqual(self.provenance["graph"]["input"]["shape"], [1, 3, 544, 960])
+        self.assertEqual(self.provenance["graph"]["output"]["shape"], [1, 17, 544, 960])
 
         self.assertTrue(all(
             initializer.data_type == TensorProto.FLOAT16

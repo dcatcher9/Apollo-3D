@@ -343,7 +343,7 @@
     "essentials_tray": "A Sunshine 3D megtartása a rendszertálcán",
     "essentials_tray_desc": "Gyors hozzáféréshez és mindennapi háttérhasználathoz ajánlott.",
     "subtitle_apps_title": "Host 3D feliratok alkalmazásonként",
-    "subtitle_apps_desc": "Host 3D közben védi egy kiválasztott alkalmazás, például egy 2D-s játék alsó szövegét. Minden alkalmazásnál ki van kapcsolva, amíg itt be nem kapcsolja, és a módosítás azonnal érvénybe lép. A böngészős videók és a regisztrált videolejátszók mindig védettek.",
+    "subtitle_apps_desc": "Host 3D közben védi egy kiválasztott alkalmazás, például egy 2D-s játék képére rajzolt szöveget és logókat. Minden alkalmazásnál ki van kapcsolva, amíg itt be nem kapcsolja, és a módosítás azonnal érvénybe lép. A böngészős videók és a regisztrált videolejátszók mindig védettek.",
     "subtitle_apps_empty": "Még nincsenek alkalmazások. Indítson egy Host 3D streamet, és hozza előtérbe az alkalmazást; itt fog megjelenni.",
     "subtitle_apps_protect": "Feliratok védelme ebben: {app}",
     "subtitle_apps_read_failed": "Nem sikerült beolvasni az alkalmazások listáját: {reason}",

@@ -68,8 +68,8 @@ bool PolicyValid() {
                   v2_joint_observation_timestamp_high) == plane_observation.xy);
 }
 
-// The rows the mask covers: the picture's bottom rows as the mask network's input is cut, or
-// the rows a given mask says its text is in.
+// The rows the mask covers: every row of the picture, as the mask network reads it, or the rows
+// a given mask says its text is in.
 bool Band(out uint top, out uint height) {
     if (plane_request.w == TEXT_SOURCE_GIVEN) {
         top = plane_rows.x;
