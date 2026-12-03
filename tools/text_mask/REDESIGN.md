@@ -53,7 +53,8 @@ band 3x544x960 (area mean, as the host; no coordinate planes)
   -> fine decoder: bilinear upsampling, stem and band joined, at 544x960
 outputs
   stroke:  lo, hi, 6 features at 544x960  -> host's native pass + small head -> stroke opacity per pixel
-  unit:    at 136x240, per 4x4 cell: in a unit; linked to the right neighbour; linked to the lower neighbour
+  unit:    at 136x240, per 4x4 cell: in a unit; linked to its right, lower, lower-right and lower-left
+           neighbours (5 planes; with the links of the cells above and to the left, all 8 neighbours)
 ```
 
 - **No coordinate input.** Everything the network answers is local and relative; with no overlay-vs-scene decision
@@ -62,20 +63,25 @@ outputs
   belongs to the same unit as its right and its lower neighbour. The host joins linked cells (connected
   components). Every answer is local (a cell and its neighbour, a receptive field of ~15 cells), so it works for any
   line length, angle or curve, needs no unit centre, no long-range offset and no whole-picture context. A unit's
-  cells are the area its geometric rule bridges (section 9), so neighbouring cells of one unit are connected.
+  cells are every cell holding any of its stroke pixels plus the area its geometric rule bridges (section 9), so
+  neighbouring cells of one unit are connected. The links are 8-connected, as in PixelLink: a thin word tilted 45°
+  can narrow to cells that touch only at a corner, which right and down links alone would split.
 - **Bilinear upsampling** as the base: a learned upsampling (conv + pixel shuffle) can oscillate 2x2 early,
   which widens `hi - lo` and so the number of pixels the native head must run on. It is an arm, not the base. So is
   a coarser context stage (34x60), if strokes need more context than links do.
 - One stroke output; the native pass and its small head stay as they are, with one head instead of two.
 - Cost: the backbone is unchanged; the logo decoder and the region heads go; the unit output is one small head of
-  three planes. Measured before packaging against today's 0.497 ms decoder.
+  five planes. Measured before packaging against today's 0.497 ms decoder.
 
 ## 4. Labels
 
 One table for synthetic and real pictures. Sizes are glyph heights in the network's 960x544 picture (so the same
-rule holds at every source resolution); contrast is the stroke colour against a 4-pixel ring around it, in display
-RGB at that size, measured, never the authored opacity. The thresholds are start values, fixed in P0 on the small
-and contrast tests.
+rule holds at every source resolution); contrast is measured in display RGB at that size, never taken from the
+authored opacity. In the generator it is the 90th percentile, over the element's footprint, of the largest channel
+difference between the picture with the element and the clean background, so a thin or outlined glyph whose mean
+colour is near the background still counts as clear. Real frames have no clean background: there it is the
+stroke's 90th-percentile difference to a 4-pixel ring around it. The thresholds are start values, fixed in P0 on
+the small and contrast tests.
 
 | Element | Stroke target |
 |---|---|
@@ -116,12 +122,13 @@ and contrast tests.
 | False strokes, per picture | The largest false blob in each picture is pushed under the cut: the predicted opacity on negative pixels is first averaged over blob-sized windows (a 500-pixel blob fills one, a stray pixel does not), then a soft maximum over the windows; plus the plain per-pixel term. | Blob share: share of pictures with a false blob of 500+ pixels. |
 | Margin at the cut | Stroke interiors above the cut and background at least 2 px from any ink below it, each by a margin; antialiased edge pixels keep the plain loss, so strokes neither harden nor fill letter counters. | Both of the above at the host's cut; closed counters (`closed3`) must not get worse. |
 | Unit cells | Per cell: in a unit or not. | Unit recall: share of units found as exactly one component. |
-| Links | Per pair of neighbouring cells, at least one in a unit: same unit or not; a link between two units weighted up, as one wrong link merges them. | Merge rate (units sharing a component) and split rate (units over several components). |
+| Links | Per pair of 8-connected neighbouring cells, at least one in a unit: same unit or not; a link between two units weighted up, as one wrong link merges them. | Merge rate (units sharing a component) and split rate (units over several components). |
 
 ## 6. Evaluation
 
 One harness (`evaluate2.py`), one frozen manifest, one JSON per checkpoint. The numbers are exactly the losses'
-targets above, counted per element, per unit and per picture, at the host's cut:
+targets above, counted per element, per unit and per picture, at the host's cut, after the host's grouping rule
+(section 8: a protected pixel in no unit is not protected), so element recall is what the host really protects:
 
 | Tier | Time | Contents |
 |---|---|---|
@@ -159,21 +166,26 @@ beats the control's by more than twice the control pair's spread, and no other m
 - Network output: stroke bounds and features (one set), and the unit cells and links.
 - Native pass: as today with one small head; writes the stroke opacity and the matte.
 - Grouping pass: connected components over the 136x240 cells in a unit, joined by their links (label propagation in
-  a compute shader; its time measured). A protected pixel takes its cell's unit. A protected pixel whose cell is in
-  no unit, or in a unit past the plane table's size (e.g. 64), joins no unit: it is not protected and keeps the
-  scene's depth (owner 12-03). The count of such pixels is reported.
+  a compute shader; its time measured). A protected pixel takes its cell's unit; if its cell is in no unit, it takes
+  the unit of the nearest of its 3x3 neighbouring cells that is in one, so a serif reaching a pixel or two into the
+  next cell is not cut off along the cell grid (a cell is 8x8 pixels at 1080p, 16x16 at 4K). A protected pixel with
+  no unit in that neighbourhood, or in a unit past the plane table's size (e.g. 64, a sentinel of its own), joins
+  no unit: it is not protected and keeps the scene's depth (owner 12-03). The count of such pixels is reported.
 - Plane pass: today's count and resolve (`text_plane_rule.hlsl`) per unit instead of once; each unit's plane follows
   its goal with the contract's time constant. Units are matched to the previous observation's by pixel overlap
-  (the last matte keeps each pixel's unit): a unit most of whose pixels lay in an earlier unit inherits that unit's
-  plane and follows its own goal from there, so a line that splits or merges for a frame or two does not jump. A
-  unit with no such predecessor takes its plane at once. The text game's helper mask is one unit.
+  (the last matte keeps each pixel's unit): a unit most of whose pixels lay in earlier units, counted over all of
+  them, inherits the plane of the earlier unit it overlaps most and follows its own goal from there, so a line that
+  splits, or fragments that merge (three thirds into one), do not jump. A unit with no such predecessors takes its
+  plane at once. The text game's helper mask is one unit.
 - The pin: today one plane clamps the scene field near the text, with a margin growing 0.5 px per px away from it
   (`ui_pin_band_shared.hlsl`). Two units whose planes differ by d px cannot both hold closer than about 2d + 2 px.
   There the **nearer plane wins** (owner 12-03): the field is bound by every unit's plane and margin, and where the
   bounds cross the nearer unit's bound holds. The slope stays at 0.5, so the draw's 11-step inverse stays exact;
   the farther unit's edge is pulled slightly forward.
-- The draw: a protected pixel is drawn at its unit's plane (today one `plane` shifts all protected pixels,
-  `host_sbs_shared_ui_warp.hlsl`), read from the per-unit plane table.
+- The draw stays as it is: `shared_pin_main_ps` samples every pixel through the pinned field
+  (`SharedPinSourceUV`), so per-unit planes reach the picture only through the pin's bounds, and a farther unit in a
+  clash eases off at the 0.5 slope instead of tearing. Only the coverage diagnostic (`shared_pin_coverage_ps`, which
+  today shifts by the one `plane`) reads the per-unit plane table.
 - Owners to update when built: [Host SBS pipeline](../../docs/host-sbs.md#text-mask), the Depth Coordinate V2 contract,
   `HostSbsTextMaskGpuTest`.
 
@@ -184,10 +196,14 @@ beats the control's by more than twice the control pair's spread, and no other m
    generator's drawn look-alikes and the drawn test groups are negatives again, drawings keep their depth relief, and
    no drawing needs a stroke label or a look test.
 2. **Units by a geometric rule.** Strokes are one unit when they are bridged by a fixed rule on the glyph height h:
-   along a line, gaps up to about 1.8 h; between lines, gaps up to about 0.5 h with the lines overlapping. A caption's
-   lines, a sign's lines and a logo with its word fall out of it; items set farther apart (menu entries, map labels,
-   HUD readouts) are separate units. The same function labels synthetic and real pictures; its constants are fixed
-   in P0 with a sample sheet of units for the owner. This replaces "lines that read together", which needs reading.
+   along a line, gaps up to about 1.8 h; between lines, gaps up to about 0.5 h with the lines overlapping. "Along"
+   and "between" follow each line's own direction, not the screen's: down a vertical CJK column, along a tilted
+   sign. A caption's lines, a sign's lines and a logo with its word fall out of it; items set farther apart (menu
+   entries, map labels, HUD readouts) are separate units. The same function labels synthetic and real pictures
+   (the generator knows each line's direction; a real box gives it by its long side, or the labeller marks it);
+   its constants are fixed in P0 with a sample sheet of units for the owner that includes vertical columns, signs
+   tilted 30-60°, widely spaced titles and side-by-side HUD items. This replaces "lines that read together", which
+   needs reading.
 3. **Grouping by cell links** (section 3), replacing centre + offset: no centre heatmap, no offsets, no unit cap in
    the network.
 4. **A frame or badge and the text inside it are one unit**: a mark next to text is a stroke of the text's unit.
