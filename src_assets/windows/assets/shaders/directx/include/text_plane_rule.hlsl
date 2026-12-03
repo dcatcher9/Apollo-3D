@@ -11,9 +11,12 @@
 // the scene's display bound, which is 4% of the width the bound is taken over. A sample of the
 // scene is cleared by a plane two source pixels or more in front of it. The goal is the first
 // level that leaves no more than a fifth of the text, and no more than a fiftieth of the
-// picture, behind the scene. Text that appears takes its goal at once. While it stays, the
-// plane follows the goal both ways: smoothed over the contract's time constant, no faster than
-// the contract's slew, and never past the goal.
+// picture, behind the scene. Text that appears takes its goal at once, and so does a new line: less
+// than seven tenths of its text pixels lie within a pixel of a text pixel of the previous
+// observation, or of that observation's within a pixel of one of its own
+// (host_sbs_text_protection_layout.hlsl, TEXT_SAME_LINE_TENTHS). While the same text stays, the
+// plane follows the goal both ways: smoothed over the contract's time constant, no faster than the
+// contract's slew, and never past the goal.
 #ifndef SUNSHINE_TEXT_PLANE_RULE_HLSL
 #define SUNSHINE_TEXT_PLANE_RULE_HLSL
 

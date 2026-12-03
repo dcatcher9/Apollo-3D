@@ -10,13 +10,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BACKBONE = HERE / 'weights' / 'pp_ocrv6_small_stem_neck.onnx'
-# The packaged model: the whole-picture candidate (README.md, "Whole-picture model"); load it with that
-# section's five switches.
-CHECKPOINT = HERE / 'weights' / 'text_mask_whole_rcF27_step1000.pt'
+# The packaged model: the whole-picture model of the live round, lu27 (README.md, "Whole-picture model");
+# Mask() loads it as it is (its least logo size is model.LOGO_OPEN, the one the package was exported with).
+CHECKPOINT = HERE / 'weights' / 'text_mask_whole_lu27_step2000.pt'
 PLATES_WITH_TEXT = HERE / 'plates_with_text.json'
 PACKAGED = HERE.parents[1] / 'src_assets' / 'windows' / 'assets' / 'models'
-# The publisher's weights with the batch normalization kept apart; only the MASK_BN=1 trial reads them.
-BN_WEIGHTS = Path(os.environ.get('TEXT_MASK_BN_WEIGHTS', HERE / 'weights' / 'PP-OCRv6_small_det.safetensors'))
 
 
 def outside(variable, what, default=None):

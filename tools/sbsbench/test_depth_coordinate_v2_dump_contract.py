@@ -106,7 +106,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 literals = re.findall(r'\{"' + field + r'",\s*(\d+)u\}', body)
                 self.assertEqual(len(literals), 1, "native rule number missing or repeated")
                 self.assertEqual(int(literals[0]), rule[field])
-        for field in ("units", "clock", "first_visible"):
+        for field in ("units", "clock", "first_visible", "new_line"):
             with self.subTest(field=field):
                 literals = re.findall(r'\{"' + field + r'",\s*("[^"]*")\}', body)
                 self.assertEqual(len(literals), 1, "native rule text missing or repeated")
@@ -1467,6 +1467,9 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                           rule["slew_per_eye_source_pixels_per_second"],
                           rule["longest_tick_ms"]), (100, 30, 50))
         self.assertEqual(rule["first_visible"], "takes its goal at once")
+        self.assertEqual(rule["new_line"], "under seven tenths of its text pixels within a pixel of a text pixel "
+                         "of the observation before, or of that observation's within a pixel of one of its own "
+                         "(a logo's only when neither has text), takes its goal at once")
         self.assertEqual([spec["entrypoint"] for spec in plane["shader_contract"]["source_specs"]],
                          ["begin_main", "count_main", "resolve_main"])
         mask = dump_contract._subtitle_mask_contract()
@@ -2787,7 +2790,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertTrue(subtitle["scene_ready"])
             self.assertTrue(subtitle["current_valid"])
             self.assertFalse(subtitle["protected"])
-            self.assertEqual(subtitle["protected_pixels"], 0)
+            self.assertEqual(subtitle["voting_pixels"], 0)
             self.assertEqual(subtitle["active_level"], 0)
             self.assertEqual((subtitle["band_top"], subtitle["band_height"]), (0, 1080))
             self.assertEqual(subtitle["matte"], {
@@ -2846,7 +2849,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 self.assertEqual(result["active_level"], 2)
                 self.assertEqual(result["publication_timestamp_us"], 1000001)
                 self.assertEqual(result["adaptive"]["accepted_observation_timestamp_us"], accepted_clock)
-                self.assertEqual(result["protected_pixels"], 1)
+                self.assertEqual(result["voting_pixels"], 1)
 
     def _rewrite_scene_clock(self, root, manifest, clock):
         """Give the dumped scene state the source time of the observation its depth is of."""
@@ -3296,12 +3299,21 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
             self.assertEqual(publish(matte), {
                 "available": True, "protected_pixels": 3, "count_matches_plane_state": True})
-            # A matte that marks another count than the plane state recorded is reported.
-            matte[6, 10] = 1
+            # A corner logo's pixels (2) are protected but do not choose the plane while there is text.
+            matte[6, 10] = 2
             self.assertEqual(publish(matte), {
-                "available": True, "protected_pixels": 4, "count_matches_plane_state": False})
-            # A texture that is not a 0/1 matte of the band is not summarized as one.
-            self.assertFalse(publish(np.full((1080, 1920), 2, dtype="<u4"))["available"])
+                "available": True, "protected_pixels": 4, "count_matches_plane_state": True})
+            # A matte that marks another count than the plane state recorded is reported.
+            matte[6, 11] = 1
+            self.assertEqual(publish(matte), {
+                "available": True, "protected_pixels": 5, "count_matches_plane_state": False})
+            # With no text the logo's pixels choose the plane.
+            logo_only = np.zeros((1080, 1920), dtype="<u4")
+            logo_only[5, 10:13] = 2
+            self.assertEqual(publish(logo_only), {
+                "available": True, "protected_pixels": 3, "count_matches_plane_state": True})
+            # A texture that is not a 0/1/2 matte of the band is not summarized as one.
+            self.assertFalse(publish(np.full((1080, 1920), 3, dtype="<u4"))["available"])
             self.assertFalse(publish(np.zeros((1, 1920), dtype="<u4"))["available"])
             (root / "actual_draw_M.u32").write_bytes(bytes(8))
             with self.assertRaisesRegex(ValueError, "content hash mismatch"):

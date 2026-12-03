@@ -81,8 +81,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 139/tag `0x6808A827`, canonical SHA-256
-`b7ca5c27e2388dcb521d43719787875fe18193bfb49951c8c1ad2439e149d41c`. It binds the
+schema 139/tag `0x6D905345`, canonical SHA-256
+`0aecf3060b02b1fe226b6d92a650e4315431943397fb5265f52bbdd9632620b7`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `1cfaf12d4598d4bf5c9424f8579605231598d87a6b9cf15d958449e3fe6243d4` |
-| `parallax_v2_live_renderer` | 2 | `f611a25957db54a34fec6af922a00a8117f735fee513577416e0716e7e5ada3b` |
+| `parallax_v2_producer` | 19 | `aa6ed766bd44b2d24ed336b6866dad7c03e30d950dea3b031144baf3f9967e8f` |
+| `parallax_v2_live_renderer` | 2 | `b41fdad29d90c317bbddf4b86bcfb0020f0ad7ff74973d6fb4a5ed9a1c55cd5f` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -217,24 +217,45 @@ leaves the previous fields in place.
 
 The subtitle path holds the pixels the [text mask](#text-mask) marks at one plane in front of the
 scene. It has no boxes, lines or covers. Logos the mask finds in the picture's corners are
-protected with the text, in the same matte.
-The controller probes immutable post-limit Base under the protected pixels: each protected pixel
-reads the field cell its centre falls in. The applied goal searches in steps of one per-eye
+protected with the text, in the same matte and at the same plane; the matte holds 1 where a pixel
+is protected as text and 2 where only a corner logo protects it.
+The controller probes immutable post-limit Base under the pixels that choose the plane: the text's,
+or a logo's only when the observation has no text (owner, 2 December 2026: a corner mark over a near
+scene must not push the subtitles forward; on the live-test dumps it changed one frame of four, a
+scene-change caption over black, from 6 to 1 source pixels). Each of them reads the field cell its
+centre falls in. The line-change test below compares the text with the text too. The applied goal searches in steps of one per-eye
 analysis-source pixel through the full `0.04` representation bound; the final candidate is exactly
 `0.04`.
 The serialized diagnostic index retains its four-pixel scale: it is the ceiling of the internal
 one-pixel index divided by four. The existing UIP4 layout and coarse-index validators remain valid.
 A Base sample conflicts above candidate minus two per-eye analysis-source pixels. Entry uses
-more than 20% of the protected pixels or 2% of the analysed picture. The levels, this clearance,
+more than 20% of the pixels that choose the plane or 2% of the analysed picture. The levels, this clearance,
 these limits and the following below are held in `include/text_plane_rule.hlsl`, which the
 plane pass reads. Under
-`current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3`,
+`current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4`,
 this current histogram candidate is a clearance **goal**, not an instantaneous presentation floor.
 First visible entry after an observation that protects nothing or an input-domain reset uses that
-goal immediately; protection and empty clearing have no confirmation wait. During continued presence,
+goal immediately; protection and empty clearing have no confirmation wait. <a id="new-line"></a>So
+does a new line, judged both ways: less than seven tenths of this
+observation's text pixels lie within one pixel (the 3x3 neighbourhood) of a text pixel of the previous
+observation that ran the count pass, or less than seven tenths of that observation's text pixels lie
+within one pixel of one of this observation's (owner, 2 December 2026: a line that follows the last
+one without a gap otherwise sat at the last line's plane and was pulled in over half a second). Text
+is compared with text, as it alone chooses the plane, so a corner logo that stays on screen does not
+hide a change of line; the pixels only a logo protects are compared only when neither observation
+has text. Measured with
+`tools/text_mask/new_line_test.py` on real cue changes, the one-way test missed 8 of 26 back-to-back
+changes, because outlined CJK lines in one place share 60-70% of their pixels; both ways it missed 4,
+while 1.9% of same-cue frames jump (1.3% one way). The count pass keeps that matte itself, one
+row of a count group per word (16 text bits, then 16 bits for pixels only a logo protects), and looks for the neighbour only inside its 16x16 tile, so a
+pixel on a tile edge has no neighbour across it. The record names the band it is of (source width,
+band top and height, mask source); begin_main treats a record of another band as no text, so the
+first text after a band change is a new line. A one-pixel tolerance absorbs mask edges that shift
+by a pixel; text that moves by more than that a frame, such as rolling credits or a ticker, takes its
+goal each frame (owner, 2 December 2026: kept simple; it shows only where the goal under moving text
+changes from frame to frame). During continued presence of the same text,
 both directions use `alpha = 1-exp(-min(source_dt,50ms)/100ms)` and clamp each update to
 `30 native pixels/second * min(source_dt,50ms)`. No post-filter floor restores the forward snap.
-A changing subtitle alone does not reset presentation.
 Duplicate observations and exact reuse, which submits no root, spend no time; a committed depth
 reuse is an observation of its own frame and spends its source time like any other. A missing or
 repeated clock, a protected pixel over
@@ -393,11 +414,13 @@ covers the whole band: no interval of its rows, and no interval of the field's r
 out.
 
 **The network.** `models/text_mask_small_mixed_fp16_fp32io.onnx` runs beside the depth model as
-the optional child of the same conditional root. Its output is seventeen planes of the input's
+the optional child of the same conditional root. Its output is nineteen planes of the input's
 size. The native pass reads sixteen of them: for text, a lower and an upper bound of the ink in
 each cell and six features; for logos, a lower and an upper bound, which the network keeps to the
 picture's four corners, and six features of the logo's own decoder. Plane 0, the network's
-level-line region, is not read by the host. Inside the network, text outside a level line is
+level-line region, is not read by the host, nor are planes 17 and 18: the logits of each overlay
+unit's box and of its core (the box less one cell around), exported for a later grouping of the
+protected pixels by unit and read by no pass yet. Inside the network, text outside a level line is
 already removed from the bounds, so tilted and scene text, and the strokes of line drawings,
 do not reach the mask. How the
 network was trained, scored and packaged, and how to rebuild the packaged files, is owned by

@@ -103,7 +103,7 @@ bool TextMatteContributor(int2 full_pixel) {
     int2 size = int2(TextIdentity[8u], TextIdentity[11u]);
     if(any(local<0)||any(local>=size))return false;
     uint matte=TextMatte.Load(int3(local,0));
-    if(matte!=1u)return false;
+    if(matte==0u)return false;  // text (1) and a corner logo (2) are held alike
     float4 reference = TextBand.Load(int3(local, 0));
     float3 current = SourceColor.Load(int3(full_pixel, 0)).rgb;
     if (reference.a != 1.0f || any(!isfinite(reference.rgb)) ||

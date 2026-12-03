@@ -1,12 +1,12 @@
 """What the host needs of a checkpoint.  Usage: export.py <out-dir> [checkpoint.pt]
 
-Without a checkpoint the packaged one in weights/ (paths.CHECKPOINT) is exported; it is a whole-picture
-model, so it needs the network's switches (README.md, "Whole-picture model").  Writes
-  text_mask.onnx        the network: band 1x3xGHx960 RGB 0..1 in, maps 1x17xGHx960 out (GH = MASK_GH: 160 for
-                        the bottom band, 544 for the whole picture; FP32; convert.py makes the packaged file of
-                        it): plane 0 the line region as a probability, 1 and 2 text lo and hi, 3 to 8 the
-                        text's features, 9 and 10 logo lo and hi, 11 to 16 the logo's features (with
-                        MASK_BRANCH its own decoder's, else a copy of the text's)
+Without a checkpoint the packaged one in weights/ (paths.CHECKPOINT) is exported.  Writes
+  text_mask.onnx        the network: band 1x3x544x960 RGB 0..1 in (the whole picture), maps 1x19x544x960 out
+                        (FP32; convert.py makes the packaged file of it): plane 0 the line region as a
+                        probability, 1 and 2 text lo and hi, 3 to 8 the text's features, 9 and 10 logo lo and
+                        hi, 11 to 16 the logo decoder's own features, 17 and 18 the overlay units' box and core
+                        logits (the host reads none of them yet). The logo planes are the inference's: the
+                        logo area opened by model.LOGO_OPEN and kept in the corners, as Mask.predict's
   text_mask_weights.bin the two small networks as rows of four float32, in the order the shader
                         host_sbs_text_mask_cs.hlsl reads them (text, then logo)
 and, when the caption study is at hand (TEXT_MASK_STUDY),
@@ -15,12 +15,10 @@ and, when the caption study is at hand (TEXT_MASK_STUDY),
                         logo; the host's protection is the greater of them, as Mask.predict's), and
                         meta.json with the sizes and constants
   fixture-narrow/       the same for a narrower picture, which the network reads stretched differently
-  fixture-logo/         (whole-picture model) the same for a 16:9 picture with a corner logo, from the
-                        overlay test (TEXT_MASK_OVERLAY_TEST, mark/0002.png), so the logo path is checked too
-For the band model the picture is one real band and its middle 1128 columns, all its rows (the band of a
-1128x1721 picture, about 2:3, squashed more in height than in width).  For a whole-picture model it is one
-real 16:9 caption frame of the study's dev rows and its middle 720 columns (a 2:3 picture, stretched in
-width).  All after checking the row layout by evaluating the small networks from the rows alone."""
+  fixture-logo/         the same for a 16:9 picture with a corner logo, from the overlay test
+                        (TEXT_MASK_OVERLAY_TEST, mark/0002.png), so the logo path is checked too
+The picture is one real 16:9 caption frame of the study's dev rows and its middle 720 columns (a 2:3 picture,
+stretched in width).  All after checking the row layout by evaluating the small networks from the rows alone."""
 import json
 import sys
 from pathlib import Path
@@ -29,16 +27,16 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
+from torch.nn import functional as F  # noqa: E402
 
 import paths  # noqa: E402
-from model import FEATS, GH, GW, LOGO_SEP, Mask, bounds_and_features, head_inputs, radii, to_band  # noqa: E402
+from model import FEATS, GH, GW, Mask, bounds_and_features, head_inputs, radii, to_band  # noqa: E402
 
 out = Path(sys.argv[1])
 ckpt = Path(sys.argv[2]) if len(sys.argv) > 2 else paths.CHECKPOINT
 out.mkdir(parents=True, exist_ok=True)
 m = Mask().eval()
 m.load_state_dict(torch.load(ckpt, map_location='cpu', weights_only=True)['model'])
-assert m.coarse.gate and m.coarse.logo, 'this checkpoint has no logo mask; the shader expects seventeen planes'
 
 
 class Both(torch.nn.Module):
@@ -48,11 +46,11 @@ class Both(torch.nn.Module):
 
     def forward(self, band):
         raw, level, logo_raw, area = self.c.parts(band)
-        # A whole-picture model (MASK_GH=544) finds logos only in the picture's corners, as Mask.predict does.
-        zone = GH != 160 and LOGO_SEP
-        # The logo's lo, hi and its six features: with MASK_BRANCH the logo decoder's own, else the text's.
-        return torch.cat((self.c.line_region(level, area), self.c.gated(raw, level, area),
-                          self.c.logo_maps(raw, logo_raw, area, zone=zone)), 1)
+        # The logo's lo, hi and its six features as Mask.predict finds a logo: in the picture's corners only.
+        planes = [self.c.line_region(level), self.c.gated(raw, level, area), self.c.logo_maps(logo_raw, area, inference=True)]
+        # planes 17 and 18: the overlay units' box and core logits, at the output's size as the area maps are
+        planes.append(F.interpolate(self.c.last_units, scale_factor=4., mode='bilinear', align_corners=False))
+        return torch.cat(planes, 1)
 
 
 net = Both(m.coarse).eval()
@@ -92,21 +90,15 @@ def from_rows(r, a, b, x):
     return h2 @ r[o:o + q2].reshape(-1) + r[o + q2, 0]
 
 
-if GH == 160:  # the bottom band of a live capture, and its middle
-    sys.path.insert(1, str(paths.study()))
-    from full_line_source import get  # noqa: E402
+from PIL import Image  # noqa: E402
 
-    _, picture, _, _ = get('live043')
-    narrow = 1128
-else:  # a whole 16:9 frame with a two-line caption (dev row of 'bitmap-real', never fitted on), and its middle 2:3
-    from PIL import Image  # noqa: E402
-
-    picture = np.asarray(Image.open(paths.study() / 'bitmap-real' / 'tattoos1' / 'caption-0.png').convert('RGB'))
-    narrow = picture.shape[0] * 2 // 3
+# a whole 16:9 frame with a two-line caption (dev row of 'bitmap-real', never fitted on), and its middle 2:3
+picture = np.asarray(Image.open(paths.study() / 'bitmap-real' / 'tattoos1' / 'caption-0.png').convert('RGB'))
+narrow = picture.shape[0] * 2 // 3
 cut = (picture.shape[1] - narrow) // 2
 pictures = [('fixture', picture), ('fixture-narrow', picture[:, cut:cut + narrow])]
-if GH != 160:  # a brand mark in a corner: the logo head with its own features
-    pictures.append(('fixture-logo', np.asarray(Image.open(paths.overlay_test() / 'mark' / '0002.png').convert('RGB'))))
+# a brand mark in a corner: the logo head with its own features
+pictures.append(('fixture-logo', np.asarray(Image.open(paths.overlay_test() / 'mark' / '0002.png').convert('RGB'))))
 for folder, im in pictures:
     im = np.ascontiguousarray(im)
     fx = out / folder
@@ -124,11 +116,11 @@ for folder, im in pictures:
             x = head_inputs(rgb, ys[:, need], xs[:, need], samp[:, need])[0]
             if len(x):
                 worst = max(worst, float(np.abs(from_rows(r, A, B, x.numpy()) - head(x).numpy()).max()))
-    # The text mask alone and the logo mask (with MASK_LOGO_SEP in the corners only): the host's test takes the
-    # greater of the two, which is Mask.predict's protection.
+    # The text mask alone and the logo mask (in the corners only): the host's test takes the greater of the two,
+    # which is Mask.predict's protection.
     text = m.predict(torch.from_numpy(im), logo='text')[0]
     logo = m.predict(torch.from_numpy(im), logo='corners')[0]
-    assert not LOGO_SEP or (np.maximum(text, logo) == m.predict(torch.from_numpy(im))[0]).all()
+    assert (np.maximum(text, logo) == m.predict(torch.from_numpy(im))[0]).all()
     np.concatenate([im.astype('f4') / 255, np.ones((H, W, 1), 'f4')], 2).tofile(fx / 'band_rgba_f32.bin')
     maps[0].numpy().astype('f4').tofile(fx / 'maps_f32.bin')
     text.tofile(fx / 'text_mask.u8')

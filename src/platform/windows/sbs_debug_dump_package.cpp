@@ -159,7 +159,7 @@ namespace platf::sbs_debug {
           }},
         }},
         {"matte", {
-          {"format", "R32_UINT at the band's native size; 1 where a pixel is protected"},
+          {"format", "R32_UINT at the band's native size; 1 where a pixel is protected as text, 2 only as a corner logo"},
           {"artifact", "actual_draw_M.u32"},
           {"recorded_with", "actual_draw_evidence.json"},
         }},
@@ -181,7 +181,7 @@ namespace platf::sbs_debug {
       return {
         {"source", "the coverage of its own text that a Game 3D text game's helper reports"},
         {"matte", {
-          {"format", "R32_UINT at the size of the mask's rows; 1 where a pixel is protected"},
+          {"format", "R32_UINT at the size of the mask's rows; 1 where a pixel is protected (a given mask is text)"},
           {"artifact", "actual_draw_M.u32"},
           {"recorded_with", "actual_draw_evidence.json"},
         }},
@@ -232,6 +232,7 @@ namespace platf::sbs_debug {
           {"behind_text_divisor", 5u},
           {"behind_picture_divisor", 50u},
           {"first_visible", "takes its goal at once"},
+          {"new_line", "under seven tenths of its text pixels within a pixel of a text pixel of the observation before, or of that observation's within a pixel of one of its own (a logo's only when neither has text), takes its goal at once"},
           {"smoothing_time_constant_ms", subtitle_plane_smoothing_time_constant_ms},
           {"slew_per_eye_source_pixels_per_second", subtitle_plane_slew_source_pixels_per_second},
           {"longest_tick_ms", subtitle_plane_max_tick_gap_ms},

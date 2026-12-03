@@ -231,7 +231,7 @@ namespace {
       const auto [smallest, largest] = std::minmax_element(alpha.begin(), alpha.end());
       for (std::size_t i = 0u; i < alpha.size(); ++i) {
         outside += alpha[i] < least || alpha[i] > most;
-        matte_off += matte[i] != (alpha[i] >= text_mask::cutoff_alpha8 ? 1u : 0u);
+        matte_off += matte[i] != (alpha[i] >= text_mask::cutoff_alpha8 ? 1u : 0u);  // text only: 1
       }
       EXPECT_EQ(outside, 0u) << "an opacity outside its two bounds, or a pixel of the last partial group left unwritten";
       EXPECT_EQ(matte_off, 0u);
@@ -272,7 +272,9 @@ namespace {
           } else if (x + 2u < logo_left || y >= logo_bottom + 2u) {
             text_off += both[i] != alpha[i];
           }
-          logo_matte_off += both_matte[i] != (both[i] >= text_mask::cutoff_alpha8 ? 1u : 0u);
+          // 1 where the text protects the pixel, 2 where only the logo does (it shares the plane, not the vote)
+          const std::uint32_t want = alpha[i] >= text_mask::cutoff_alpha8 ? 1u : both[i] >= text_mask::cutoff_alpha8 ? 2u : 0u;
+          logo_matte_off += both_matte[i] != want;
         }
       }
       EXPECT_EQ(lowered, 0u) << "a logo lowered a text opacity";
@@ -482,12 +484,14 @@ namespace {
       // the model's own prediction is.
       pass.resolve(context_.Get(), maps_srv.Get(), band_srv.Get());
       const auto got = opacity();
-      // The protection is the opacity at its cutoff, pixel for pixel, over the whole band.
+      // The protection is the opacity at its cutoff, pixel for pixel, over the whole band: 1 where
+      // the text protects the pixel, 2 where only the logo does.
       const auto matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
       ASSERT_EQ(matte.size(), got.size());
       std::size_t matte_off = 0u;
       for (std::size_t i = 0u; i < got.size(); ++i) {
-        matte_off += matte[i] != (got[i] >= text_mask::cutoff_alpha8 ? 1u : 0u);
+        const std::uint32_t want_matte = got[i] < text_mask::cutoff_alpha8 ? 0u : want_text[i] >= text_mask::cutoff_alpha8 ? 1u : 2u;
+        matte_off += matte[i] != want_matte;
       }
       EXPECT_EQ(matte_off, 0u);
 

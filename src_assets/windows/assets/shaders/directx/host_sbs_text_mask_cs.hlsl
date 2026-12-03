@@ -2,7 +2,7 @@
 // greater of the text's and the corner logos', from the network's coarse maps and the band's own
 // colours.
 //
-// The network (the band stretched to its input, seventeen planes that size out) gives per cell
+// The network (the band stretched to its input, nineteen planes that size out) gives per cell
 //   plane 0       the probability that the cell lies in a level line of text (not read here)
 //   plane 1  lo   logit of "all of this cell is text ink"   (level text outside logos)
 //   plane 2  hi   logit of "some of this cell is text ink"
@@ -10,6 +10,7 @@
 //   plane 9, 10   lo and hi of a logo's ink, where a logo is; the network keeps them to the
 //                 picture's four corners and gives -20 elsewhere
 //   planes 11..16 six features for the logo's small network, from the logo's own decoder
+//   plane 17, 18  the overlay units' box and core logits (not read here)
 // For a native pixel, L is the least lo and H the greatest hi of the four cells around it, and the
 // opacity is L + (H - L) * s. s comes from a small network that reads the pixel, its differences
 // to sixteen neighbours and the planes at the pixel. So the middle of a stroke and open
@@ -25,10 +26,10 @@
 #include "include/host_sbs_text_protection_layout.hlsl"
 
 Texture2D<float4> DisplayBand : register(t0);      // the band as display colour, native size
-StructuredBuffer<float> CoarseMaps : register(t1); // 17 x MAP_HEIGHT x MAP_WIDTH, plane after plane
+StructuredBuffer<float> CoarseMaps : register(t1); // 19 x MAP_HEIGHT x MAP_WIDTH, plane after plane
 StructuredBuffer<float4> MaskWeights : register(t2);
 RWTexture2D<uint> TextAlpha8 : register(u0);       // the protection opacity, 0 to 255
-RWTexture2D<uint> TextMatte : register(u1);        // 1 where the pixel is protected, else 0
+RWTexture2D<uint> TextMatte : register(u1);        // 1 protected as text, 2 only as a corner logo, else 0
 
 cbuffer TextMaskConstants : register(b0) {
     uint band_width;
@@ -177,10 +178,12 @@ void main_cs(uint3 id : SV_DispatchThreadID) {
     float4 blend = float4((1.0f - fx) * (1.0f - fy), fx * (1.0f - fy), (1.0f - fx) * fy, fx * fy);
     int2 pixel = int2(id.xy);
     // Eight bits each, then the greater. A pixel is protected at the cutoff or above; nothing
-    // else decides it. Away from the corners the logo's H is under `skip` and costs eight reads.
+    // else decides it. The matte also says which of the two protects it. Away from the corners the logo's H is under `skip` and costs eight reads.
     uint text = uint(round(saturate(Opacity(pixel, cell, blend, 1u, 2u, 3u, 0u)) * 255.0f));
     uint logo = uint(round(saturate(Opacity(pixel, cell, blend, 9u, 10u, 11u, HeadRows())) * 255.0f));
     uint alpha = max(text, logo);
     TextAlpha8[id.xy] = alpha;
-    TextMatte[id.xy] = alpha >= TEXT_MASK_CUTOFF_ALPHA8 ? 1u : 0u;
+    // The plane is chosen by the text alone (owner 12-02); a pixel the logo alone protects shares it.
+    TextMatte[id.xy] = text >= TEXT_MASK_CUTOFF_ALPHA8 ? TEXT_MATTE_TEXT :
+        logo >= TEXT_MASK_CUTOFF_ALPHA8 ? TEXT_MATTE_LOGO : 0u;
 }

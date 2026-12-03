@@ -4,7 +4,7 @@
 // A Game 3D text game's helper publishes the coverage of every piece of text the game draws, in
 // the game's own colours. That picture is the mask. This file turns it into the same matte the
 // mask network's pass (host_sbs_text_mask_cs.hlsl) makes for a video subtitle: one word per
-// pixel of the rows the text is in, 1 where the pixel is protected. Everything after the matte,
+// pixel of the rows the text is in, 1 where the pixel is protected (as text). Everything after the matte,
 // the plane, the identity and the pin, is the shared chain's and knows nothing of where the
 // matte came from.
 //
@@ -43,7 +43,7 @@ SamplerState LinearSampler : register(s0);
 // The whole text: [0] texels judged, [1] and [2] their two sums.
 RWStructuredBuffer<uint> GivenVerdict : register(u0);
 RWStructuredBuffer<uint> GivenCells : register(u1);
-RWTexture2D<uint> TextMatte : register(u2);   // 1 where the pixel is protected
+RWTexture2D<uint> TextMatte : register(u2);   // 1 where the pixel is protected (text)
 RWTexture2D<uint> TextAlpha8 : register(u3);  // its opacity, 0 to 255, where the picture shows it
 RWTexture2D<float4> TextBand : register(u4);  // the picture under the rows, as display colour
 

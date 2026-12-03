@@ -13,9 +13,9 @@
 
 namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t contract_schema = 139u;
-  inline constexpr std::uint32_t contract_tag = 0x6808A827u;
-  inline constexpr std::string_view contract_canonical_sha256 = "b7ca5c27e2388dcb521d43719787875fe18193bfb49951c8c1ad2439e149d41c";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "6808a82778be6fa2d6a2a2f3bff5045cb6f593f03cc2ddfc1e7c2aeca7ee3d05";
+  inline constexpr std::uint32_t contract_tag = 0x6D905345u;
+  inline constexpr std::string_view contract_canonical_sha256 = "0aecf3060b02b1fe226b6d92a650e4315431943397fb5265f52bbdd9632620b7";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "6d905345418f26709605ff2f298aface8fe38c02378e28b0c71b53ef2add5224";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -32,8 +32,8 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::string_view final_parallax_current_rgb_policy = "bounded-matched-color-reuse-current-draw-can-only-revoke-matte";
   inline constexpr std::string_view selected_map_contract_json = "{\"schema\":2,\"authority\":\"authenticated-ordinary-base-inverse-v2\",\"base_inverse\":\"at-most-11-step-contractive-fixed-point-on-ordinary-base-with-existing-roi-embedding\",\"sample_policy\":\"one-native-bilinear-color-sample-at-authenticated-base-uv\",\"subtitle_policy\":\"ordinary-renderers-have-no-subtitle-selector\",\"shared_map\":\"separate-authenticated-same-draw-native-shared-pin-field-and-inverse-not-this-base-diagnostic\",\"invalid_subtitle_policy\":\"preserve-authorized-base-with-subtitle-permission-disabled\",\"invalid_depth_policy\":\"independent-flat-identity-renderer\",\"empty_policy\":\"joined-new-empty-matte-zero-scp-inactive-immediate-base-no-added-frame-delay\"}";
   inline constexpr std::string_view subtitle_geometry_authority = "text-mask-pixels-held-at-one-plane-with-ordinary-base";
-  inline constexpr std::string_view subtitle_ui_plane_policy = "current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3";
-  inline constexpr std::uint32_t text_mask_contract_schema = 42u;
+  inline constexpr std::string_view subtitle_ui_plane_policy = "current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4";
+  inline constexpr std::uint32_t text_mask_contract_schema = 43u;
   inline constexpr std::uint32_t text_identity_schema = 5u;
   inline constexpr std::uint32_t text_identity_recipe = 27u;
   inline constexpr std::uint32_t text_identity_tag = 894714707u;
@@ -44,9 +44,9 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t text_band_max_extent = 5120u;
   inline constexpr std::string_view text_mask_model_name = "text_mask_small_modelopt_fp16";
   inline constexpr std::string_view text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx";
-  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "b0b537dc8175fa16c0499066cbfeeb5765fcf3d627017999d8a0abe326a7c762";
-  inline constexpr std::string_view text_mask_source_url = "local-training://mask-own-20261129/claude-rcF27/step-1000";
-  inline constexpr std::string_view text_mask_source_onnx_sha256 = "1ae7a0e4fd98ee062df2f30dccf2d87148b95cbfd307441021f8073d3a313ed6";
+  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "364da9b46bc6fbd66cb71d001e704bc5ea2781ecdfc330fa80539404474c82e4";
+  inline constexpr std::string_view text_mask_source_url = "local-training://mask-own-20261129/claude-lu27/step-2000";
+  inline constexpr std::string_view text_mask_source_onnx_sha256 = "f90ce656578f44e333714a8f4b2c9e066ba09579c0a630439b69ce06eb32131f";
   inline constexpr std::string_view text_mask_conversion_tool = "nvidia-modelopt";
   inline constexpr std::string_view text_mask_conversion_version = "0.45.0";
   inline constexpr std::string_view text_mask_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1";
@@ -66,7 +66,7 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::string_view text_mask_output_dtype = "float32";
   inline constexpr std::string_view text_mask_output_layout = "NCHW";
   inline constexpr std::uint32_t text_mask_output_n = 1u;
-  inline constexpr std::uint32_t text_mask_output_c = 17u;
+  inline constexpr std::uint32_t text_mask_output_c = 19u;
   inline constexpr std::uint32_t text_mask_output_height = 544u;
   inline constexpr std::uint32_t text_mask_output_width = 960u;
   // The mask network reads the whole picture: its crop is every row, stretched to the input.
@@ -114,7 +114,7 @@ namespace models::depth_coordinate_v2 {
   static_assert(subtitle_condition_param_target_word + 1u == subtitle_condition_param_word_count);
   static_assert(text_identity_reserved_offset == 24u && text_identity_reserved_word_count == 8u);
   static_assert(text_mask_input_n == 1u && text_mask_input_c == 3u);
-  static_assert(text_mask_output_n == 1u && text_mask_output_c == 17u);
+  static_assert(text_mask_output_n == 1u && text_mask_output_c == 19u);
   static_assert(subtitle_condition_param_word_count == 6u);
   inline constexpr std::uint32_t shader_source_closure_schema =
     host_sbs_shader_cache::source_closure_schema;

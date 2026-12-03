@@ -118,7 +118,7 @@ Per-frame evidence lives under `text-mask/frame_<id>/`:
 | File | Content |
 |---|---|
 | `sbs.png` | The actual selected stereo output |
-| `selected.u32` | The literal matte bound at t3, little-endian R32_UINT, native band: 1 where protected |
+| `selected.u32` | The literal matte bound at t3, little-endian R32_UINT, native band: 1 protected as text, 2 only as a corner logo |
 | `alpha8.u32` | The mask's opacity, 0 to 255, native band |
 | `step.u32` | The step record: word 0 is 1 when the mask network ran for this observation |
 

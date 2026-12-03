@@ -215,7 +215,8 @@ namespace {
 
     // The network's maps: a cell whose centre lies in the text block is certain text ink (both
     // bounds high), one in the logo block with `with_logo` certain logo ink, all else certain not.
-    void set_maps(bool with_text, bool with_logo = false) {
+    // `left` and `right` move the text block along its rows.
+    void set_maps(bool with_text, bool with_logo = false, std::uint32_t left = text_left, std::uint32_t right = text_right) {
       std::vector<float> maps(text_mask::output_floats, 0.0f);
       const std::size_t cells = static_cast<std::size_t>(text_mask::map_width) * text_mask::map_height;
       const auto inside = [](std::uint32_t cell, std::uint32_t grid, std::uint32_t extent, std::uint32_t begin, std::uint32_t end) {
@@ -225,7 +226,7 @@ namespace {
       };
       for (std::uint32_t cy = 0u; cy < text_mask::map_height; ++cy) {
         for (std::uint32_t cx = 0u; cx < text_mask::map_width; ++cx) {
-          const bool ink = with_text && inside(cx, text_mask::map_width, source_w, text_left, text_right) &&
+          const bool ink = with_text && inside(cx, text_mask::map_width, source_w, left, right) &&
                            inside(cy, text_mask::map_height, band_h, text_top, text_bottom);
           maps[1u * cells + cy * text_mask::map_width + cx] = ink ? 20.0f : -20.0f;
           maps[2u * cells + cy * text_mask::map_width + cx] = ink ? 20.0f : -20.0f;
@@ -547,7 +548,7 @@ namespace {
     for (std::uint32_t y = 0u; y < band_h; ++y) {
       for (std::uint32_t x = 0u; x < source_w; ++x) {
         const auto value = matte_[static_cast<std::size_t>(y) * source_w + x];
-        ASSERT_LE(value, 1u);
+        ASSERT_LE(value, 1u);  // text alone: every protected pixel is text
         marked += value;
         const bool well_inside = x >= text_left + 2u && x + 2u < text_right && y >= text_top + 2u && y + 2u < text_bottom;
         const bool well_outside = x + 2u < text_left || x >= text_right + 2u || y + 2u < text_top || y >= text_bottom + 2u;
@@ -599,9 +600,10 @@ namespace {
     EXPECT_EQ(identity_words_[23u], 1u);
   }
 
-  // A logo in a corner of the picture is protected with the text, in the same matte: a pixel is
-  // protected where the greater of the text's and the logo's opacity reaches the cutoff, and the
-  // plane counts the logo's pixels as it counts the text's.
+  // A logo in a corner of the picture is protected with the text, in the same matte and at the same
+  // plane: a pixel is protected where the greater of the text's and the logo's opacity reaches the
+  // cutoff, as text (1) or, where only the logo protects it, as a logo (2). The text's pixels choose
+  // the plane; the logo's only when there is no text (owner, 2 December 2026).
   TEST_F(HostSbsTextProtectionGpuTest, ACornerLogoIsProtectedInTheSameMatteAsTheText) {
     struct block_t {
       std::uint32_t left, right, top, bottom;
@@ -619,20 +621,27 @@ namespace {
       set_maps(with_text, true);
       ASSERT_TRUE(observe(with_text ? 2u : 1u, with_text ? 1'016'667u : 1'000'000u));
       ASSERT_EQ(step_[0u], protection::step_current);
-      std::size_t missing = 0u, stray = 0u, marked = 0u;
+      std::size_t missing = 0u, stray = 0u, as_text = 0u, as_logo = 0u, wrong_kind = 0u;
       for (std::uint32_t y = 0u; y < band_h; ++y) {
         for (std::uint32_t x = 0u; x < source_w; ++x) {
           const auto value = matte_[static_cast<std::size_t>(y) * source_w + x];
-          marked += value;
-          missing += (well_inside(logo, x, y) || (with_text && well_inside(text, x, y))) && value != 1u;
+          ASSERT_LE(value, 2u);
+          as_text += value == 1u;
+          as_logo += value == 2u;
+          missing += (well_inside(logo, x, y) || (with_text && well_inside(text, x, y))) && value == 0u;
+          wrong_kind += (well_inside(logo, x, y) && value != 2u) || (with_text && well_inside(text, x, y) && value != 1u);
           stray += !around(logo, x, y) && !(with_text && around(text, x, y)) && value != 0u;
         }
       }
       EXPECT_EQ(missing, 0u) << "a logo or text pixel is not protected";
+      EXPECT_EQ(wrong_kind, 0u) << "a logo pixel is not 2 or a text pixel not 1";
       EXPECT_EQ(stray, 0u);
-      EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], marked) << "the plane counts every protected pixel";
+      EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], with_text ? as_text : as_logo)
+        << "the plane counts the pixels that choose it: the text's, or the logo's when there is none";
       EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-      if (!with_text) {
+      if (with_text) {
+        EXPECT_FLOAT_EQ(plane(), level_for(0.01f)) << "the logo over a nearer scene does not push the text's plane";
+      } else {
         EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "the plane clears the scene under the logo";
       }
       expect_records_agree();
@@ -652,6 +661,57 @@ namespace {
     EXPECT_LT(plane(), level_for(0.03f));
     EXPECT_GE(plane(), level_for(0.03f) - limit * 1.01f);
     EXPECT_GT(plane(), level_for(0.01f));
+    expect_records_agree();
+  }
+
+  // A new line that follows the last one without a gap takes its own plane at once, as text that
+  // appears does (owner, 2 December 2026); the same text then keeps following its plane.
+  TEST_F(HostSbsTextProtectionGpuTest, ANewLineTakesItsPlaneAtOnceAndTheSameTextFollows) {
+    set_maps(true);
+    set_scene(0.01f, 0.0f);
+    ASSERT_TRUE(observe(1u, 1'000'000u));
+    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
+    // The next line, most of it where the last one had none, over a nearer scene.
+    set_maps(true, false, 100u, 820u);
+    set_scene(0.03f, 0.0f);
+    ASSERT_TRUE(observe(2u, 1'016'667u));
+    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+    EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "a new line is not pulled in from the last one's plane";
+    expect_records_agree();
+    // The same line over a farther scene follows it.
+    set_scene(0.01f, 0.0f);
+    ASSERT_TRUE(observe(3u, 1'033'334u));
+    EXPECT_LT(plane(), level_for(0.03f));
+    EXPECT_GT(plane(), level_for(0.01f));
+    expect_records_agree();
+    // A shorter line in the last one's place: all of its pixels were protected before, but most of
+    // the last line's are gone. Judged both ways, it is new and takes its plane at once.
+    set_maps(true, false, 300u, 560u);
+    set_scene(0.03f, 0.0f);
+    ASSERT_TRUE(observe(4u, 1'050'001u));
+    EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "a shorter line in the last one's place is a new line";
+    expect_records_agree();
+  }
+
+  // The text is compared with the text: a corner logo that stays on screen, larger than the line,
+  // does not make a change of line look like the same text (owner, 2 December 2026).
+  TEST_F(HostSbsTextProtectionGpuTest, ALogoThatStaysDoesNotHideANewLine) {
+    set_maps(true, true, 100u, 130u);
+    set_scene(0.01f, 0.0f);
+    ASSERT_TRUE(observe(1u, 1'000'000u));
+    ASSERT_TRUE(observe(2u, 1'016'667u));
+    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
+    std::size_t text = 0u, logo = 0u;
+    for (const auto value : matte_) {
+      text += value == 1u;
+      logo += value == 2u;
+    }
+    ASSERT_GT(text, 0u);
+    ASSERT_GT(logo * 10u, (text + logo) * 7u) << "the logo is most of what is protected";
+    set_maps(true, true, 700u, 730u);
+    set_scene(0.03f, 0.0f);
+    ASSERT_TRUE(observe(3u, 1'033'334u));
+    EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "the new line beside the logo takes its plane at once";
     expect_records_agree();
   }
 

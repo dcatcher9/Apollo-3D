@@ -14,10 +14,10 @@ from onnx import TensorProto
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO_ROOT / "tools" / "sbsbench" / "contracts" / "depth-coordinate-v2-v1.json"
 ASSETS_ROOT = REPO_ROOT / "src_assets" / "windows" / "assets"
-# The packaged model: the whole-picture candidate, round rcF27 at step 1000.
-CHECKPOINT_NAME = "text_mask_whole_rcF27_step1000.pt"
-CHECKPOINT_SHA256 = "38195ee111db79b35aadff62c5c0fbc6013caf8bd0dcda311d0c17601a5102c6"
-WEIGHTS_SHA256 = "78d6cafd88588f32517b162bc15855886dec53e364de839213ab4ce7aaf66922"
+# The packaged model: the whole-picture model lu27 at step 2000, a fine-tune of lzc27 step 1000 with the unit head.
+CHECKPOINT_NAME = "text_mask_whole_lu27_step2000.pt"
+CHECKPOINT_SHA256 = "c2004012a0d7db278fbd54d2fec18d5f94c94d233b0ee4fb4410eac1e51a9ca5"
+WEIGHTS_SHA256 = "1a0cfc0591aeffca73ac43ad8e806c7d883f2c2218a723bb811040775e37d9f2"
 
 
 class TextMaskModelAssetTests(unittest.TestCase):
@@ -90,7 +90,12 @@ class TextMaskModelAssetTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((weights / name).read_bytes()).hexdigest(), expected)
         self.assertEqual(source["checkpoint_sha256"], CHECKPOINT_SHA256)
-        self.assertEqual(source["url"], "local-training://mask-own-20261129/claude-rcF27/step-1000")
+        self.assertEqual(source["url"], "local-training://mask-own-20261129/claude-lu27/step-2000")
+        # The export's switches: the five of the network, the least logo size the owner chose (12-02) and the unit head.
+        self.assertEqual(
+            source["model_switches"],
+            "MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_LOGO_ZONE=.28 MASK_LOGO_OPEN=7 MASK_UNITS=1",
+        )
         # export.py exports the packaged checkpoint by default.
         text_mask_paths = (REPO_ROOT / "tools" / "text_mask" / "paths.py").read_text(encoding="utf-8")
         self.assertIn(f"CHECKPOINT = HERE / 'weights' / '{CHECKPOINT_NAME}'", text_mask_paths)
@@ -121,14 +126,14 @@ class TextMaskModelAssetTests(unittest.TestCase):
         self.assertEqual(output_dimensions[2:], self.contract["output_tensor"]["shape"][2:])
         # The whole picture, stretched to 960x544 (tools/text_mask/README.md, "Whole-picture model").
         self.assertEqual(self.contract["input_tensor"]["shape"], [1, 3, 544, 960])
-        self.assertEqual(self.contract["output_tensor"]["shape"], [1, 17, 544, 960])
+        self.assertEqual(self.contract["output_tensor"]["shape"], [1, 19, 544, 960])
         self.assertIn("fixed960x544", self.contract["engine_recipe"])
         self.assertEqual(
             self.provenance["conversion"]["calibration_profile"],
             "apollo-text-mask-whole-960x544-v1",
         )
         self.assertEqual(self.provenance["graph"]["input"]["shape"], [1, 3, 544, 960])
-        self.assertEqual(self.provenance["graph"]["output"]["shape"], [1, 17, 544, 960])
+        self.assertEqual(self.provenance["graph"]["output"]["shape"], [1, 19, 544, 960])
 
         self.assertTrue(all(
             initializer.data_type == TensorProto.FLOAT16

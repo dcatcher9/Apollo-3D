@@ -36,12 +36,13 @@ namespace models::host_sbs_text_mask {
   }  // namespace layout
 
   // The network's output, as the contract gives it: the line region, text lo, text hi, the text's
-  // six features, logo lo, logo hi, the logo's six features.
+  // six features, logo lo, logo hi, the logo's six features, and the overlay units' box and core
+  // logits (planes 17 and 18, exported for a later grouping and read by no pass yet).
   inline constexpr UINT map_width = depth_coordinate_v2::text_mask_output_width;
   inline constexpr UINT map_height = depth_coordinate_v2::text_mask_output_height;
   inline constexpr UINT output_planes = depth_coordinate_v2::text_mask_output_c;
   inline constexpr UINT output_floats = output_planes * map_width * map_height;
-  static_assert(output_planes == 17u, "the native pass reads planes 1 to 16 of seventeen");
+  static_assert(output_planes == 19u, "the native pass reads planes 1 to 16 of nineteen");
   inline constexpr UINT cutoff_alpha8 = layout::TEXT_MASK_CUTOFF_ALPHA8;
   inline constexpr float skip = 0.1f;
 

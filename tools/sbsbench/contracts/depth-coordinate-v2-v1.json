@@ -7,12 +7,12 @@
     "binding": "raw-depth-model-input-and-preprocess-source-produced-by-calibrated-identity-v3"
   },
   "text_mask": {
-    "schema": 42,
+    "schema": 43,
     "logical_model": "text_mask_small_modelopt_fp16",
     "asset_path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
-    "artifact_onnx_sha256": "b0b537dc8175fa16c0499066cbfeeb5765fcf3d627017999d8a0abe326a7c762",
-    "source_url": "local-training://mask-own-20261129/claude-rcF27/step-1000",
-    "source_onnx_sha256": "1ae7a0e4fd98ee062df2f30dccf2d87148b95cbfd307441021f8073d3a313ed6",
+    "artifact_onnx_sha256": "364da9b46bc6fbd66cb71d001e704bc5ea2781ecdfc330fa80539404474c82e4",
+    "source_url": "local-training://mask-own-20261129/claude-lu27/step-2000",
+    "source_onnx_sha256": "f90ce656578f44e333714a8f4b2c9e066ba09579c0a630439b69ce06eb32131f",
     "conversion_tool": "nvidia-modelopt",
     "conversion_version": "0.45.0",
     "conversion_recipe": "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1",
@@ -42,7 +42,7 @@
       "layout": "NCHW",
       "shape": [
         1,
-        17,
+        19,
         544,
         960
       ]
@@ -159,7 +159,7 @@
       "tag": 877675347
     },
     "geometry_authority": "text-mask-pixels-held-at-one-plane-with-ordinary-base",
-    "ui_plane_policy": "current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3",
+    "ui_plane_policy": "current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4",
     "identity_policy": {
       "schema": 5,
       "recipe": 27,
@@ -308,7 +308,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "1cfaf12d4598d4bf5c9424f8579605231598d87a6b9cf15d958449e3fe6243d4"
+    "source_closure_sha256": "aa6ed766bd44b2d24ed336b6866dad7c03e30d950dea3b031144baf3f9967e8f"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,

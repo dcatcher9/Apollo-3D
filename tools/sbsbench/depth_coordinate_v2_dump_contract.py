@@ -396,7 +396,8 @@ def _subtitle_mask_rows(
 
 def _subtitle_ui_empty_has_no_hidden_plane(words: tuple[int, ...]) -> bool:
     tail = words[SUBTITLE_PLANE_ADAPTIVE_OFFSET:SUBTITLE_PLANE_STATE_WORD_COUNT]
-    return (tail[2] == 0 and tail[3] == 0 and not tail[1] & (4 | coordinate_contract.TEXT_MASK.plane_adaptive_presented_flag) and
+    return (tail[2] == 0 and tail[3] == 0 and
+            not tail[1] & (4 | coordinate_contract.TEXT_MASK.plane_adaptive_presented_flag) and
             not any(tail[index] for index in (13, 14, 15)))
 
 
@@ -1795,7 +1796,8 @@ def _subtitle_mask_contract() -> Dict[str, Any]:
             },
         },
         "matte": {
-            "format": "R32_UINT at the band's native size; 1 where a pixel is protected",
+            "format": ("R32_UINT at the band's native size; 1 where a pixel is protected as text, "
+                       "2 only as a corner logo"),
             "artifact": _SUBTITLE_MATTE_ARTIFACT,
             "recorded_with": "actual_draw_evidence.json",
         },
@@ -1809,7 +1811,7 @@ def _subtitle_given_mask_contract() -> Dict[str, Any]:
     return {
         "source": "the coverage of its own text that a Game 3D text game's helper reports",
         "matte": {
-            "format": "R32_UINT at the size of the mask's rows; 1 where a pixel is protected",
+            "format": "R32_UINT at the size of the mask's rows; 1 where a pixel is protected (a given mask is text)",
             "artifact": _SUBTITLE_MATTE_ARTIFACT,
             "recorded_with": "actual_draw_evidence.json",
         },
@@ -1864,6 +1866,9 @@ def _subtitle_plane_contract() -> Dict[str, Any]:
             "behind_text_divisor": 5,
             "behind_picture_divisor": 50,
             "first_visible": "takes its goal at once",
+            "new_line": ("under seven tenths of its text pixels within a pixel of a text pixel of the "
+                         "observation before, or of that observation's within a pixel of one of its own "
+                         "(a logo's only when neither has text), takes its goal at once"),
             "smoothing_time_constant_ms": policy.plane_smoothing_time_constant_ms,
             "slew_per_eye_source_pixels_per_second": policy.plane_slew_source_pixels_per_second,
             "longest_tick_ms": policy.plane_max_tick_gap_ms,
@@ -3249,9 +3254,10 @@ def _summarize_actual_matte(
     """Describe the text matte the actual draw read, when the package recorded it.
 
     The matte belongs to the optional actual-draw evidence. So beyond the recorded file's own
-    hash nothing here rejects a package: the summary says how many pixels the matte marks and,
-    when the dumped observation's mask and depth are usable, whether that is the count the
-    plane state recorded.
+    hash nothing here rejects a package: the summary says how many pixels the matte marks (1 as
+    text, 2 only as a corner logo) and, when the dumped observation's mask and depth are usable,
+    whether the pixels that chose the plane (the text's, or a logo's when there is no text) are the
+    count the plane state recorded.
     """
     import numpy as np
 
@@ -3268,14 +3274,15 @@ def _summarize_actual_matte(
     if len(payload) != band_layout["width"] * band_layout["height"] * 4:
         return summary
     matte = np.frombuffer(payload, dtype="<u4")
-    if np.any(matte > 1):
+    if np.any(matte > 2):
         return summary
     summary["available"] = True
     summary["protected_pixels"] = int(np.count_nonzero(matte))
+    text = int(np.count_nonzero(matte == 1))
+    voters = text if text else int(np.count_nonzero(matte == 2))
     # A usable plane state implies the identity says the mask is current (checked by the caller).
     if plane["current_valid"]:
-        summary["count_matches_plane_state"] = (
-            summary["protected_pixels"] == plane["adaptive"]["covered_count"])
+        summary["count_matches_plane_state"] = voters == plane["adaptive"]["covered_count"]
     return summary
 
 
@@ -3394,7 +3401,7 @@ def _verify_subtitle_conditioning_artifacts(
         "field_width": field_width, "field_height": field_height, "tensor_content_rect": content,
         "band_top": identity["band_top"], "band_height": identity["band_height"],
         "current_valid": plane["current_valid"], "protected": plane["protected"],
-        "protected_pixels": plane["adaptive"]["covered_count"],
+        "voting_pixels": plane["adaptive"]["covered_count"],
         "target": plane["target"], "target_bits": plane["target_bits"], "active_level": 2 if active else 0,
         "joint_plane_mode": joint_plane_mode, "display_budget": plane["display_budget"],
         "adaptive": plane["adaptive"],

@@ -29,7 +29,7 @@
 StructuredBuffer<uint4> GeometryState : register(t0);
 StructuredBuffer<float4> DepthHealth : register(t1);
 Texture2D<float> BaseField : register(t2);
-Texture2D<uint> TextMatte : register(t3);     // the band at native size: 1 where protected
+Texture2D<uint> TextMatte : register(t3);     // the band at native size: 1 text, 2 logo only, 0 none
 ByteAddressBuffer ActualRoot : register(t4);  // the conditional root of this completion
 
 // Step: [0] state, [4] reason, [8] 1 when the depth of this observation is a kept one;
@@ -39,6 +39,10 @@ RWStructuredBuffer<uint> PlaneCounts : register(u1);
 RWStructuredBuffer<uint> PlaneState : register(u2);
 RWStructuredBuffer<uint> Identity : register(u3);
 RWStructuredBuffer<uint> ConditionOut : register(u4);
+// The count pass's own: the previous observation's matte, TEXT_LAST_MATTE_ROW_WORDS words a band
+// row, each the 16 pixels of one count group's row in its low bits, then the band it is of
+// (TEXT_LAST_MATTE_KEY), which begin_main keeps.
+RWStructuredBuffer<uint> LastMatte : register(u5);
 
 cbuffer TextPlaneConstants : register(b2) {
     uint4 plane_field;       // field width, height, 0, 0
@@ -182,6 +186,16 @@ void begin_main() {
     for (uint identity = 0u; identity < V2_TEXT_IDENTITY_WORD_COUNT; ++identity)
         Identity[identity] = IdentityWord(identity, current, kept, band_top, band_height);
     if (!current) return;
+    // The kept matte counts only when it is of this band; else the count pass reads none of it,
+    // and from now on the record is of this band.
+    uint4 key = uint4(plane_source.x, band_top, band_height, plane_request.w + 1u);
+    uint4 last = uint4(LastMatte[TEXT_LAST_MATTE_KEY], LastMatte[TEXT_LAST_MATTE_KEY + 1u],
+                       LastMatte[TEXT_LAST_MATTE_KEY + 2u], LastMatte[TEXT_LAST_MATTE_KEY + 3u]);
+    if (any(last != key)) {
+        PlaneCounts[TEXT_COUNT_FRESH] = 1u;
+        [unroll]
+        for (uint k = 0u; k < 4u; ++k) LastMatte[TEXT_LAST_MATTE_KEY + k] = key[k];
+    }
     if (!given)
         Step.Store4(TEXT_STEP_MASK_ARGUMENTS, uint4((plane_source.x + TEXT_MASK_TILE - 1u) / TEXT_MASK_TILE,
                                                     (band_height + TEXT_MASK_TILE - 1u) / TEXT_MASK_TILE, 1u, 0u));
@@ -199,41 +213,121 @@ uint LastLevel() {
 
 groupshared uint GroupCovered;
 groupshared uint GroupInvalid;
+groupshared uint GroupLogo;
+groupshared uint GroupLogoInvalid;
+groupshared uint GroupSame;
+groupshared uint GroupKept;
+groupshared uint GroupPreviousCount;
+groupshared uint GroupLogoSame;
+groupshared uint GroupLogoKept;
+groupshared uint GroupLogoPreviousCount;
+groupshared uint GroupRows[TEXT_COUNT_TILE];
+groupshared uint GroupPrevious[TEXT_COUNT_TILE];
+
+// The pixels of a tile row and their neighbours along the row, the text's (low 16 bits) and the
+// logo's (high 16 bits) each in its own half.
+uint Widen(uint row) {
+    return row | ((row << 1u) & 0xfffefffeu) | ((row >> 1u) & 0x7fff7fffu);
+}
 
 // One group counts the protected pixels of its tile. A pixel's sample of the scene is the
-// field cell its centre falls in.
+// field cell its centre falls in. The group also keeps its tile of the matte for the next
+// observation, one word a row, and counts both ways, text against text and logo against logo: its
+// pixels that lie within a pixel of one of the previous matte, and the previous matte's pixels that
+// lie within a pixel of one of its own (inside the tile: its edges see no neighbour across). Each
+// word is one group's alone, so it is read and replaced without a race.
 [numthreads(TEXT_COUNT_TILE, TEXT_COUNT_TILE, 1)]
-void count_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+void count_main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID,
+                uint lane : SV_GroupIndex) {
     if (lane == 0u) {
         GroupCovered = 0u;
         GroupInvalid = 0u;
+        GroupLogo = 0u;
+        GroupLogoInvalid = 0u;
+        GroupSame = 0u;
+        GroupKept = 0u;
+        GroupPreviousCount = 0u;
+        GroupLogoSame = 0u;
+        GroupLogoKept = 0u;
+        GroupLogoPreviousCount = 0u;
     }
+    if (lane < TEXT_COUNT_TILE) GroupRows[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     uint band_top, band_height;
     uint matte_width, matte_height;
     TextMatte.GetDimensions(matte_width, matte_height);
     bool valid = Band(band_top, band_height) &&
         matte_width == plane_source.x && matte_height == band_height;
-    if (valid && id.x < matte_width && id.y < matte_height && TextMatte.Load(int3(id.xy, 0)) == 1u) {
+    uint value = valid && id.x < matte_width && id.y < matte_height ? TextMatte.Load(int3(id.xy, 0)) : 0u;
+    bool marked = value == TEXT_MATTE_TEXT || value == TEXT_MATTE_LOGO;
+    // Text pixels choose the plane; a pixel only a logo protects is counted apart, for an observation
+    // with no text.
+    bool text = value == TEXT_MATTE_TEXT;
+    if (marked) InterlockedOr(GroupRows[local.y], 1u << (local.x + (text ? 0u : 16u)));
+    if (marked) {
         uint2 extent = plane_content.zw - plane_content.xy;
         uint2 cell = plane_content.xy + min(
             uint2(((2u * id.x + 1u) * extent.x) / (2u * plane_source.x),
                   ((2u * (band_top + id.y) + 1u) * extent.y) / (2u * plane_source.y)),
             extent - 1u);
         float base = BaseField.Load(int3(cell, 0));
-        InterlockedAdd(GroupCovered, 1u);
+        if (text) InterlockedAdd(GroupCovered, 1u);
+        else InterlockedAdd(GroupLogo, 1u);
         if (FiniteFloat(base) && abs(base) <= v2_direct_container_limit) {
             precise float desired = base + TextPlaneClearance(plane_source.x);
             uint bucket = TextPlaneFirstClearLevel(desired, PlaneLimit(), LastLevel(), plane_source.x);
-            InterlockedAdd(PlaneCounts[2u + bucket], 1u);
-        } else {
+            InterlockedAdd(PlaneCounts[(text ? 2u : TEXT_COUNT_LOGO + 2u) + bucket], 1u);
+        } else if (text) {
             InterlockedAdd(GroupInvalid, 1u);
+        } else {
+            InterlockedAdd(GroupLogoInvalid, 1u);
         }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // The tile's rows of the previous matte (none when it is of another band), then one thread a
+    // row replaces its row's word with this matte's.
+    uint first_row = group.y * TEXT_COUNT_TILE;
+    bool kept = valid && PlaneCounts[TEXT_COUNT_FRESH] == 0u && group.x < TEXT_LAST_MATTE_ROW_WORDS;
+    if (lane < TEXT_COUNT_TILE)
+        GroupPrevious[lane] = kept && first_row + lane < matte_height ?
+            LastMatte[(first_row + lane) * TEXT_LAST_MATTE_ROW_WORDS + group.x] : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (valid && local.x == 0u && id.y < matte_height && group.x < TEXT_LAST_MATTE_ROW_WORDS) {
+        uint now = GroupRows[local.y];
+        uint before = GroupPrevious[local.y];
+        uint near_before = Widen(before);
+        uint near_now = Widen(now);
+        if (local.y > 0u) {
+            near_before |= Widen(GroupPrevious[local.y - 1u]);
+            near_now |= Widen(GroupRows[local.y - 1u]);
+        }
+        if (local.y + 1u < TEXT_COUNT_TILE) {
+            near_before |= Widen(GroupPrevious[local.y + 1u]);
+            near_now |= Widen(GroupRows[local.y + 1u]);
+        }
+        uint same = near_before & now;
+        uint kept_before = near_now & before;
+        LastMatte[id.y * TEXT_LAST_MATTE_ROW_WORDS + group.x] = now;
+        if ((same & 0xffffu) != 0u) InterlockedAdd(GroupSame, countbits(same & 0xffffu));
+        if ((kept_before & 0xffffu) != 0u) InterlockedAdd(GroupKept, countbits(kept_before & 0xffffu));
+        if ((before & 0xffffu) != 0u) InterlockedAdd(GroupPreviousCount, countbits(before & 0xffffu));
+        if ((same >> 16u) != 0u) InterlockedAdd(GroupLogoSame, countbits(same >> 16u));
+        if ((kept_before >> 16u) != 0u) InterlockedAdd(GroupLogoKept, countbits(kept_before >> 16u));
+        if ((before >> 16u) != 0u) InterlockedAdd(GroupLogoPreviousCount, countbits(before >> 16u));
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u) {
         if (GroupCovered != 0u) InterlockedAdd(PlaneCounts[0u], GroupCovered);
         if (GroupInvalid != 0u) InterlockedAdd(PlaneCounts[1u], GroupInvalid);
+        if (GroupLogo != 0u) InterlockedAdd(PlaneCounts[TEXT_COUNT_LOGO], GroupLogo);
+        if (GroupLogoInvalid != 0u) InterlockedAdd(PlaneCounts[TEXT_COUNT_LOGO + 1u], GroupLogoInvalid);
+        if (GroupSame != 0u) InterlockedAdd(PlaneCounts[TEXT_COUNT_SAME], GroupSame);
+        if (GroupKept != 0u) InterlockedAdd(PlaneCounts[TEXT_COUNT_KEPT], GroupKept);
+        if (GroupPreviousCount != 0u) InterlockedAdd(PlaneCounts[TEXT_COUNT_PREVIOUS], GroupPreviousCount);
+        if (GroupLogoSame != 0u) InterlockedAdd(PlaneCounts[TEXT_COUNT_LOGO_SAME], GroupLogoSame);
+        if (GroupLogoKept != 0u) InterlockedAdd(PlaneCounts[TEXT_COUNT_LOGO_KEPT], GroupLogoKept);
+        if (GroupLogoPreviousCount != 0u)
+            InterlockedAdd(PlaneCounts[TEXT_COUNT_LOGO_PREVIOUS], GroupLogoPreviousCount);
     }
 }
 
@@ -243,8 +337,8 @@ void count_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
 // depth are both usable, [3] 1 when a pixel is protected, the observation's identity in
 // [4..19], zero in [20..23], and from [24] the following state: [24] 1 once in use, [25] flags,
 // [26] the goal in four-pixel steps, [27] the plane applied, [28..29] the clock it was applied
-// at, [36] the bound, [37] protected pixels, [38] those no level clears, [39] those without a
-// usable sample.
+// at, [36] the bound, [37] the protected pixels that choose the plane (the text's, or a logo's when
+// there is no text), [38] those no level clears, [39] those without a usable sample.
 
 static uint Previous[V2_SUBTITLE_PLANE_STATE_WORD_COUNT];
 static uint Current[V2_SUBTITLE_PLANE_STATE_WORD_COUNT];
@@ -373,17 +467,19 @@ bool Follow(bool domain, bool mask, bool scene, bool distinct) {
     }
 
     // Bucket k names the first level that clears a sample; only the buckets above a level
-    // are behind the scene at it. The bucket above the last level is cleared by none.
+    // are behind the scene at it. The bucket above the last level is cleared by none. The text's
+    // samples choose the plane; a logo's only when there is no text (owner, 2 December 2026).
     uint last = LastLevel();
-    uint covered = PlaneCounts[0u];
-    uint invalid = PlaneCounts[1u];
-    uint conflicts = invalid + PlaneCounts[3u + last];
+    uint vote = PlaneCounts[0u] != 0u ? 0u : TEXT_COUNT_LOGO;
+    uint covered = PlaneCounts[vote];
+    uint invalid = PlaneCounts[vote + 1u];
+    uint conflicts = invalid + PlaneCounts[vote + 3u + last];
     uint behind_at_last = conflicts;
     uint required = last;
     bool found = TextPlaneWithinBudget(conflicts, covered, PictureArea());
     [loop]
     for (int level = (int)last - 1; level >= 0; --level) {
-        conflicts += PlaneCounts[3u + (uint)level];
+        conflicts += PlaneCounts[vote + 3u + (uint)level];
         if (TextPlaneWithinBudget(conflicts, covered, PictureArea())) {
             required = (uint)level;
             found = true;
@@ -425,8 +521,20 @@ bool Follow(bool domain, bool mask, bool scene, bool distinct) {
     bool timed = any(now != 0u) && (!have_clock || V2ClockAfter(now, last_clock));
     Disarm(flags);
     precise float goal = TextPlaneLevel(required, last, plane_source.x, limit);
-    if ((flags & ADAPTIVE_PRESENTED) == 0u) {
-        // Text that appears takes its goal at once.
+    // A new line, both ways: under TEXT_SAME_LINE_TENTHS of its text pixels lie within a pixel of a
+    // text pixel of the previous observation, or of the previous observation's within a pixel of one
+    // of its own (the count pass's record of the previous matte; none of it when it is of another
+    // band). The text is compared with the text, as it alone chooses the plane, so a corner logo that
+    // stays does not hide a change of line; only when neither observation has text is the logo's.
+    bool by_text = PlaneCounts[0u] != 0u || PlaneCounts[TEXT_COUNT_PREVIOUS] != 0u;
+    uint now_pixels = by_text ? PlaneCounts[0u] : PlaneCounts[TEXT_COUNT_LOGO];
+    uint same = PlaneCounts[by_text ? TEXT_COUNT_SAME : TEXT_COUNT_LOGO_SAME];
+    uint kept = PlaneCounts[by_text ? TEXT_COUNT_KEPT : TEXT_COUNT_LOGO_KEPT];
+    uint previous = PlaneCounts[by_text ? TEXT_COUNT_PREVIOUS : TEXT_COUNT_LOGO_PREVIOUS];
+    bool new_line = same * 10u < now_pixels * TEXT_SAME_LINE_TENTHS ||
+        kept * 10u < previous * TEXT_SAME_LINE_TENTHS;
+    if ((flags & ADAPTIVE_PRESENTED) == 0u || new_line) {
+        // Text that appears, or a new line, takes its goal at once.
         applied = goal;
     } else if (have_clock && timed) {
         uint2 elapsed = V2ClockSubtract(now, last_clock);

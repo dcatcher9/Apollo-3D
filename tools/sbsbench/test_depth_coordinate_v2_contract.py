@@ -214,9 +214,11 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # its 6:1 input, with the model trained on such bands (claude-a19 step 12000).
             138: "9696375cb8597008c597c72876b17493ff9f27767961c972446a279248704705",
             # The mask network reads the whole picture, stretched to its 960x544 input, and the
-            # protection is the greater of its text and corner-logo masks (claude-rcF27 step 1000); the
-            # logo's small network reads the logo decoder's own six features (seventeen planes).
-            139: "b7ca5c27e2388dcb521d43719787875fe18193bfb49951c8c1ad2439e149d41c",
+            # protection is the greater of its text and corner-logo masks (claude-lu27 step 2000, logo area opened by 7 cells); the
+            # logo's small network reads the logo decoder's own six features, and planes 17 and 18 carry
+            # the overlay units' box and core logits, read by no pass yet (nineteen planes). A new
+            # subtitle line (under 7/10 of its pixels protected the frame before) takes its plane at once.
+            139: "0aecf3060b02b1fe226b6d92a650e4315431943397fb5265f52bbdd9632620b7",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -224,14 +226,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0x6808A827)
+        self.assertEqual(generator.contract_tag(contract), 0x6D905345)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "6808a82778be6fa2d6a2a2f3bff5045cb6f593f03cc2ddfc1e7c2aeca7ee3d05",
+            "6d905345418f26709605ff2f298aface8fe38c02378e28b0c71b53ef2add5224",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "1cfaf12d4598d4bf5c9424f8579605231598d87a6b9cf15d958449e3fe6243d4",
+            "aa6ed766bd44b2d24ed336b6866dad7c03e30d950dea3b031144baf3f9967e8f",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -401,18 +403,18 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
 
     def test_text_mask_contract_binds_model_profile_tensor_and_record_abis(self):
         text_mask = python_contract.TEXT_MASK
-        self.assertEqual(text_mask.schema, 42)
+        self.assertEqual(text_mask.schema, 43)
         self.assertEqual(
             text_mask.geometry_authority, "text-mask-pixels-held-at-one-plane-with-ordinary-base")
         self.assertEqual(text_mask.logical_model, "text_mask_small_modelopt_fp16")
         self.assertEqual(text_mask.asset_path, "models/text_mask_small_mixed_fp16_fp32io.onnx")
         self.assertEqual(
             text_mask.artifact_onnx_sha256,
-            "b0b537dc8175fa16c0499066cbfeeb5765fcf3d627017999d8a0abe326a7c762")
+            "364da9b46bc6fbd66cb71d001e704bc5ea2781ecdfc330fa80539404474c82e4")
         self.assertEqual(
             text_mask.source_onnx_sha256,
-            "1ae7a0e4fd98ee062df2f30dccf2d87148b95cbfd307441021f8073d3a313ed6")
-        self.assertEqual(text_mask.source_url, "local-training://mask-own-20261129/claude-rcF27/step-1000")
+            "f90ce656578f44e333714a8f4b2c9e066ba09579c0a630439b69ce06eb32131f")
+        self.assertEqual(text_mask.source_url, "local-training://mask-own-20261129/claude-lu27/step-2000")
         self.assertEqual((text_mask.conversion_tool, text_mask.conversion_version),
                          ("nvidia-modelopt", "0.45.0"))
         self.assertEqual(
@@ -436,7 +438,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         # contract carries no mean and no scale for it.
         self.assertEqual(text_mask.output_name, "maps")
         self.assertEqual((text_mask.output_dtype, text_mask.output_layout), ("float32", "NCHW"))
-        self.assertEqual(text_mask.output_shape, (1, 17, 544, 960))
+        self.assertEqual(text_mask.output_shape, (1, 19, 544, 960))
         # The network reads the whole picture, every row of it, whatever its shape.
         self.assertIs(text_mask.source_crop_whole_picture, True)
         # The mask's pixels are the protection: the contract carries no line, rectangle,
@@ -449,7 +451,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertEqual((text_mask.plane_schema, text_mask.plane_tag), (4, 0x34504955))
         self.assertEqual(
             text_mask.ui_plane_policy,
-            "current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3")
+            "current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4")
         self.assertEqual((text_mask.plane_adaptive_known_flags, text_mask.plane_adaptive_presented_flag), (28, 16))
         self.assertEqual(
             (text_mask.plane_word_count, text_mask.plane_header_word_count, text_mask.plane_adaptive_offset,
@@ -469,24 +471,24 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         hlsl = generator.render_hlsl(contract)
         for token in (
                 'contract_schema = 139u',
-                'text_mask_contract_schema = 42u',
+                'text_mask_contract_schema = 43u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
-                'text_mask_artifact_onnx_sha256 = "b0b537dc8175fa16c0499066cbfeeb5765fcf3d627017999d8a0abe326a7c762"',
-                'text_mask_source_onnx_sha256 = "1ae7a0e4fd98ee062df2f30dccf2d87148b95cbfd307441021f8073d3a313ed6"',
+                'text_mask_artifact_onnx_sha256 = "364da9b46bc6fbd66cb71d001e704bc5ea2781ecdfc330fa80539404474c82e4"',
+                'text_mask_source_onnx_sha256 = "f90ce656578f44e333714a8f4b2c9e066ba09579c0a630439b69ce06eb32131f"',
                 'text_mask_preprocess_profile = "apollo-text-mask-whole-picture-stretched-area-mean-rgb-unit-v3"',
                 'text_mask_input_height = 544u',
                 'text_mask_output_height = 544u',
                 'text_mask_input_name = "band"',
                 'text_mask_output_name = "maps"',
-                'text_mask_output_c = 17u',
+                'text_mask_output_c = 19u',
                 'final_parallax_contract_schema = 4u',
                 'final_parallax_authority = "authenticated-subtitle-conditioned-r32f-diagnostic-only"',
                 'final_parallax_publication_policy = "atomic-joined-publication-retains-independent-final-diagnostic"',
                 'final_parallax_reuse_policy = '
                 '"reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame"',
                 'subtitle_ui_plane_policy = '
-                '"current-clearance-goal-first-visible-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v3"',
+                '"current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4"',
                 'subtitle_plane_adaptive_known_flags = 28u',
                 'text_identity_recipe = 27u',
                 'text_identity_schema = 5u',
@@ -702,7 +704,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             "old-input-scaling": lambda value: value["text_mask"]["input_tensor"].update(
                 {"imagenet_mean": [0.0, 0.0, 0.0], "imagenet_std": [1.0, 1.0, 1.0]}),
             "output-width": lambda value: value["text_mask"]["output_tensor"].update(
-                {"shape": [1, 17, 544, 120]}),
+                {"shape": [1, 19, 544, 120]}),
             "output-planes": lambda value: value["text_mask"]["output_tensor"].update(
                 {"shape": [1, 1, 544, 960]}),
             "old-safe-rows": lambda value: value["text_mask"]["field_policy"].update(

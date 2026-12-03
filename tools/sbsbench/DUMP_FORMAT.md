@@ -46,7 +46,7 @@ The core package contains:
 | `text_identity.u32` | Only when active: the 32 words that name the observation the text mask is of |
 | `text_band.rgba16f` | Only when active: the band the mask was made from, at native size, as display colour |
 | `render_source.bin` | Only when active: exact tightly packed rendered native color; the manifest keeps its format and dimensions |
-| `actual_draw_M.u32` | Optional: the text matte the actual draw read (1 where a pixel is protected); see [Actual shared UI warp observation](#actual-shared-ui-warp-observation) |
+| `actual_draw_M.u32` | Optional: the text matte the actual draw read (1 where a pixel is protected as text, 2 only as a corner logo); see [Actual shared UI warp observation](#actual-shared-ui-warp-observation) |
 | `gpu_trace_ring.u32` | Optional raw diagnostic history of the last 300 accepted-root completions; available only when diagnostics was enabled before reproduction |
 | `gpu_trace.json` | Optional chronological decode of the authenticated raw GPU trace |
 | `gpu_trace_contract.json` | Optional exact trace offsets, enums, receipt ABI, and shader provenance |
@@ -159,7 +159,8 @@ replay of this captured compositor; its capture summary retains the shared-rende
 ## Text protection
 
 Text is protected per pixel. The text mask network marks the pixels of the whole picture
-that are text, and the matte made from its output holds 1 where a pixel is protected. Every
+that are text, and the matte made from its output holds 1 where a pixel is protected as text and 2
+where only a corner logo protects it. Every
 marked pixel is protected directly by the draw, which holds it at one plane in front of the
 scene. There are no lines, boxes or rectangles anywhere in the package, and no record of text
 positions other than the matte.
@@ -212,7 +213,7 @@ An active package (`subtitle_conditioning.mode` is `text-mask-v1`) records:
   and nothing is protected.
 - **The rendered source**, `render_source.bin`: the exact native colour the draw sampled.
 
-The matte itself (`R32_UINT`, 1 where protected, the band's size) is part of the actual-draw
+The matte itself (`R32_UINT`, 1 text, 2 logo only, the band's size) is part of the actual-draw
 evidence: `actual_draw_M.u32`. The draw reads it together with the identity of the observation
 it is of.
 Because that evidence is optional, the reader reports instead of rejecting: how many pixels the
@@ -312,8 +313,10 @@ CPU map, readback, query, or synchronization and has no rendering authority.
 
 ## Plane state over time
 
-The plane's 16-word tail is the only state the protection keeps between observations. Text that
-appears takes its goal at once. While it stays, the plane follows its goal both ways, smoothed
+The plane's 16-word tail is the only state the plane state keeps between observations; the count
+pass also keeps the previous matte, which no dump carries. Text that appears takes its goal at
+once, and so does a new line (the rule's `new_line`, defined in
+[Host SBS pipeline](../../docs/host-sbs.md#new-line)). While the same text stays, the plane follows its goal both ways, smoothed
 over the contract's time constant and no faster than the contract's slew, and never past the
 goal; the goal and the plane applied are therefore separate words and the reader does not treat
 one as a bound of the other. A newer usable observation that protects nothing clears the plane,

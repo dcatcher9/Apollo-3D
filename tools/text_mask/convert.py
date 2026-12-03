@@ -10,7 +10,6 @@ interpreter that has ModelOpt; nothing here uses the GPU.
 """
 import hashlib
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -26,8 +25,9 @@ NAME = 'text_mask_small_mixed_fp16_fp32io'
 
 def calibration():
     """Eight bands of blocky colour with hard-edged bars: enough for AutoCast to see every node's range.
-    The network's height follows MASK_GH (160, the band; 544, a whole-picture model)."""
-    gh = int(os.environ.get('MASK_GH', '160'))
+    The network's height is model.GH (544, the whole picture; model.py is not imported, as this interpreter need not
+    have its packages)."""
+    gh = 544
     rng = np.random.default_rng(960160)
     bands = []
     for _ in range(8):
