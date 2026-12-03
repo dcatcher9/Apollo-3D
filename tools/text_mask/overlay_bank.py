@@ -12,6 +12,13 @@ Kinds, after the conventions of real video:
   credit   small level text near a corner: a channel name, a copyright line, a time
   opening  film credits over the picture: serif small capitals, no outline, dark, grey or white
   roll     end-credit blocks: a list of names, two aligned columns, a dense paragraph
+  card     character cards of short dramas (12-02 live test): a big vertical name in a brush face, now and
+           then dry-brushed, a smaller column beside it (a role, a rank), divider lines (protected, owner 12-02)
+  deco     vertical columns with their decoration: lines beside them or a frame around them, all protected
+  time     scene-change captions: a few big characters, most of them plain strokes (三日后, 一年后, 第二集), half of
+           them with lines (beside, under, or bars at the ends), protected with the text
+  wm       watermarks: a channel line ("原创@name / 禁止搬运") or a notice, a quarter to two thirds opaque; the
+           label is their ink, which full_synth.py marks NOT protected (owner 12-02)
 Each overlay is rendered on black and on white (alpha = 1 - (white - black) / 255, colour = black / alpha)
 and once more as its label: glyphs and their outline only, no box, bar or shadow, white on black.
 Fonts are split by family: the 32 families of $TEXT_MASK_OVERLAY_FONTS (fetch_assets.sh), the 'test'
@@ -56,6 +63,8 @@ fdir.mkdir(parents=True, exist_ok=True)
 # The split's fonts in one folder for libass, with their family names and scripts.
 fonts = []
 serif = set()
+brush = set()  # brush and kai faces, for the character cards
+BRUSH_FAMILIES = {'mashanzheng', 'zhimangxing', 'liujianmaocao', 'longcang'}
 for fam in sorted(p for p in FONTS.iterdir() if p.is_dir()):
     if (fam.name in TEST_FAMILIES) != (split == 'test'):
         continue
@@ -72,6 +81,8 @@ for fam in sorted(p for p in FONTS.iterdir() if p.is_dir()):
             'ja' if n in ('notosansjp', 'notoserifjp', 'zenmarugothic', 'mplusrounded1c', 'gothica1') else \
             'ko' if n == 'notosanskr' else 'en'
         fonts.append((name, script))
+        if n in BRUSH_FAMILIES:
+            brush.add(name)
         if n in ('notoserifsc', 'notoserifjp', 'playfairdisplay', 'merriweather'):
             serif.add(name)
 # Film credits are mostly set in serif faces (12-01: Sintel's grey serif credits were what the bank lacked):
@@ -100,7 +111,15 @@ if split == 'train':
                 if not (fdir / f).exists():
                     shutil.copy(src, fdir / f)
                 fonts.append((ImageFont.truetype(str(src), 20).getname()[0], script))
+    # Kai and FangSong for the cards (12-02); not in the other kinds' zh list, so those stay as they were.
+    for f in ('simkai.ttf', 'simfang.ttf'):
+        src = WINDOWS / f
+        if src.exists():
+            if not (fdir / f).exists():
+                shutil.copy(src, fdir / f)
+            brush.add(ImageFont.truetype(str(src), 20).getname()[0])
 fonts = sorted(set(fonts))
+brush = sorted(brush)
 by = {s: sorted({n for n, sc in fonts if sc == s}) for s in ('zh', 'ja', 'ko', 'en')}
 # Latin text also in CJK fonts (they carry Latin glyphs), so every script has fonts in either split.
 by['en'] = by['en'] or by['zh']
@@ -134,8 +153,25 @@ def bright():
     return [(255, 255, 255), (255, 255, 255), (255, 235, 60), (90, 240, 255), (255, 255, 255)][int(rng.integers(5))]
 
 
+# Character cards and scene-change captions (12-02): what short dramas put over the picture.
+NAMES = '林苏沈顾陆萧叶楚白秦江温宋许韩李王张赵阿狸云月风雪寒霜灵儿青玄墨言辰逸凌天尘夜离若兮瑶琪婉清玉龙虎鹤九三'
+ROLES = ['狐妖', '练气九层', '筑基三层', '金丹大圆满', '青云宗宗主', '魔尊', '太子妃', '天下第一剑', '镇北王', '皇后',
+         '大理寺卿', '药王谷弟子', '剑仙', '妖王', '女帝', '少主', '三皇子', '丞相', '护法', '圣女', '散修', '元婴初期']
+TIMES = ['三日后', '一年后', '十年后', '次日', '第二天', '三个月后', '二十年前', '七日后', '半年后', '三年后', '第一集', '第二集',
+         '上集回顾', '五年前', '十日后', '一月后', '当晚', '翌日', '三天前', '百年后', '千年前', '三十年后', '一个时辰后', '王府',
+         '三月初三', '十五年前', '二十三年后']
+TIMES_EN = ['THREE DAYS LATER', 'ONE YEAR LATER', '10 YEARS AGO', 'THE NEXT DAY', 'EPISODE 1', 'MEANWHILE', 'LATER THAT NIGHT']
+NOTICES = ['仅供娱乐', '剧情演绎 仅供娱乐', '未经授权禁止转载', '本故事纯属虚构', '禁止搬运', '短剧推荐']
+
+
+def rule(x, y, w, h, c):
+    """An ASS drawing: a filled rectangle w x h with its top left at (x, y), in colour c."""
+    return (r'{\an7\pos(' + f'{x:.0f},{y:.0f}' + r')\p1\bord0\shad0\1c' + col(c) + '}'
+            + f'm 0 0 l {w:.1f} 0 l {w:.1f} {h:.1f} l 0 {h:.1f}' + r'{\p0}')
+
+
 def event(kind, W, H):
-    """(fontname, size, style fields, override text, label override text) of one overlay of the kind."""
+    """(fontname, size, style fields, override text, label override text[, dry-brush seed]) of one overlay."""
     lang = str(rng.choice(['en', 'en', 'zh', 'zh', 'ja', 'ko']))
     fn = face(lang)
     sz = H * rng.uniform(.04, .065)
@@ -287,6 +323,107 @@ def event(kind, W, H):
         cols = [text(lang, words=int(rng.integers(3, 10))) for _ in range(int(rng.choice([1, 1, 2])))]
         evs = [r'{\an7\pos(' + f'{x + j * sz * 1.3:.0f},{H * rng.uniform(.05, .3):.0f}' + r')\frz-90}' + c for j, c in enumerate(cols)]
         return '@' + fn, sz, (bright(), (0, 0, 0), back, 1, sz * rng.uniform(.03, .08), 0, 0x80, 7, 0), evs, evs
+    elif kind == 'card':
+        # A character card: a big vertical name (two or three characters, a brush face mostly), one or two
+        # smaller columns beside it, a thin divider line. All of it floats over the picture and is protected.
+        def tint():
+            return [(255, 255, 255), (255, 255, 255), (225, 35, 35), (232, 190, 95)][int(rng.integers(4))]
+        bf = str(rng.choice(brush)) if rng.random() < .8 else face('zh')
+        sz = H * rng.uniform(.06, .13)
+        x = W * (rng.uniform(.04, .2) if rng.random() < .6 else rng.uniform(.72, .88))
+        y = H * rng.uniform(.04, .25)
+        name = ''.join(rng.choice(list(NAMES), size=int(rng.integers(2, 4))))
+        evs = [r'{\an7\pos(' + f'{x:.0f},{y:.0f}' + r')\frz-90}' + name]
+        xr = x + sz * rng.uniform(1.15, 1.5)
+        lc = tint()
+        if rng.random() < .9:  # the divider (owner 12-02: the vertical lines and decoration lines are protected)
+            lw, lh = max(1.2, sz * rng.uniform(.01, .06)), sz * rng.uniform(1.5, 5.)
+            evs.append(rule(x + sz * rng.uniform(1.02, 1.12), y + sz * rng.uniform(-.3, .3), lw, lh, lc))
+            if rng.random() < .25:  # and one on the name's other side
+                evs.append(rule(x - sz * rng.uniform(.1, .25), y + sz * rng.uniform(-.3, .3), lw, lh * rng.uniform(.6, 1.), lc))
+        if rng.random() < .2:  # a short line under the name
+            evs.append(rule(x, y + sz * rng.uniform(2.1, 3.3), sz * rng.uniform(.8, 1.4), max(1.2, sz * rng.uniform(.01, .05)), lc))
+        for j in range(1 if rng.random() < .6 else 2):
+            rs = sz * rng.uniform(.4, .65)
+            rf = str(rng.choice(brush)) if rng.random() < .5 else face('zh')
+            role = str(rng.choice(ROLES)) if rng.random() < .7 else text('zh', words=int(rng.integers(2, 7)))
+            evs.append(r'{\an7\pos(' + f'{xr + j * rs * 1.4:.0f},{y + sz * rng.uniform(.2, 1.2):.0f}' + r')\frz-90\fn@' + rf
+                       + r'\fs' + f'{rs:.0f}' + r'\1c' + col(tint()) + '}' + role)
+        dry = int(rng.integers(1 << 30)) if rng.random() < .5 else None
+        return ('@' + bf, sz, (tint(), (20, 20, 20), back, 1, sz * rng.choice([0, 0, rng.uniform(.01, .04)]), 0, 0x80, 7, 0),
+                evs, evs, dry)
+    elif kind == 'time':
+        # A scene-change caption: a few big characters, mostly plain strokes, mostly in the middle (often on black,
+        # which full_synth decides).
+        en = rng.random() < .2
+        brushed = not en and rng.random() < .4
+        fn = str(rng.choice(brush)) if brushed else face('en' if en else 'zh')
+        sz = H * rng.uniform(.05, .15)
+        body = str(rng.choice(TIMES_EN if en else TIMES))
+        tags = r'{\an5\pos(' + f'{W * rng.uniform(.35, .65):.0f},{H * rng.uniform(.3, .72):.0f}' + ')'
+        if rng.random() < .4:
+            tags += r'\fsp' + f'{sz * rng.uniform(.05, .5):.0f}'
+        tags += '}'
+        prim = (255, 255, 255) if rng.random() < .75 else bright()
+        ow = 0 if rng.random() < .5 else sz * rng.uniform(.02, .06)
+        dry = int(rng.integers(1 << 30)) if brushed and rng.random() < .4 else None
+        evs = [tags + body]
+        if rng.random() < .5:  # its decoration: lines beside it, a line under it, or bars at its ends
+            cx, cy = (float(v) for v in tags[tags.index('(') + 1:tags.index(')')].split(','))
+            tw = len(body) * sz * (.55 if en else 1.) + (len(body) - 1) * (sz * .3 if r'\fsp' in tags else 0)
+            lw = max(1.2, sz * rng.uniform(.02, .07))
+            c = prim if rng.random() < .7 else bright()
+            u = rng.random()
+            if u < .45:
+                ln, gap = sz * rng.uniform(.6, 3.), sz * rng.uniform(.2, .6)
+                evs += [rule(cx - tw / 2 - gap - ln, cy - lw / 2, ln, lw, c), rule(cx + tw / 2 + gap, cy - lw / 2, ln, lw, c)]
+            elif u < .75:
+                evs.append(rule(cx - tw / 2 * rng.uniform(.8, 1.2), cy + sz * rng.uniform(.6, .9), tw * rng.uniform(.8, 1.2), lw, c))
+            else:
+                gap, bh = sz * rng.uniform(.2, .5), sz * rng.uniform(.8, 1.3)
+                evs += [rule(cx - tw / 2 - gap - lw, cy - bh / 2, lw, bh, c), rule(cx + tw / 2 + gap, cy - bh / 2, lw, bh, c)]
+        return fn, sz, (prim, (0, 0, 0), back, 1, ow, 0, 0x80, 5, 0), evs, evs, dry
+    elif kind == 'deco':
+        # Vertical columns with their decoration (owner 12-02): one or two columns of three to eight characters,
+        # with lines beside them (one side or both) or a frame around them; lines and frame are protected.
+        lang = str(rng.choice(['zh', 'zh', 'ja']))
+        fn = str(rng.choice(brush)) if lang == 'zh' and rng.random() < .4 else face(lang)
+        sz = H * rng.uniform(.035, .08)
+        x = W * (rng.uniform(.04, .25) if rng.random() < .5 else rng.uniform(.7, .92))
+        y = H * rng.uniform(.05, .35)
+        ncol = 1 if rng.random() < .6 else 2
+        cols = [text(lang, words=int(rng.integers(3, 9))) for _ in range(ncol)]
+        step = sz * rng.uniform(1.25, 1.8)
+        evs = [r'{\an7\pos(' + f'{x + j * step:.0f},{y:.0f}' + r')\frz-90}' + c for j, c in enumerate(cols)]
+        span = max(len(c) for c in cols) * sz * 1.02
+        lw = max(1.2, sz * rng.uniform(.015, .07))
+        c = bright() if rng.random() < .6 else (225, 35, 35) if rng.random() < .5 else (232, 190, 95)
+        if rng.random() < .7:  # lines beside: left, right or both, about as long as the column
+            for side in ([-1], [1], [-1, 1])[int(rng.integers(3))]:
+                lx = x - sz * rng.uniform(.15, .35) - lw if side < 0 else x + (ncol - 1) * step + sz * rng.uniform(1.05, 1.3)
+                evs.append(rule(lx, y + span * rng.uniform(-.1, .1), lw, span * rng.uniform(.7, 1.15), c))
+        else:  # a frame
+            pad = sz * rng.uniform(.2, .45)
+            x0, y0, w0, h0 = x - pad, y - pad, (ncol - 1) * step + sz + 2 * pad, span + 2 * pad
+            evs += [rule(x0, y0, w0, lw, c), rule(x0, y0 + h0 - lw, w0, lw, c), rule(x0, y0, lw, h0, c), rule(x0 + w0 - lw, y0, lw, h0, c)]
+        return '@' + fn, sz, (bright(), (0, 0, 0), back, 1, sz * rng.uniform(0, .05), 0, 0x80, 7, 0), evs, evs
+    elif kind == 'wm':
+        # A watermark: a channel line or a notice, a quarter to two thirds opaque, anywhere at the sides.
+        u = rng.random()
+        if u < .5:
+            body = '原创@' + ''.join(rng.choice(list(NAMES), size=int(rng.integers(2, 4)))) + str(rng.choice(['', '天尊', '剧场', '短剧'])) \
+                + (r'\N禁止搬运' if rng.random() < .7 else '')
+        elif u < .7:
+            body = '@' + text('zh', words=int(rng.integers(3, 7)))
+        else:
+            body = str(rng.choice(NOTICES))
+        fn = face('zh')
+        sz = H * rng.uniform(.025, .05)
+        pos = r'{\an5\pos(' + f'{W * (rng.uniform(.08, .35) if rng.random() < .5 else rng.uniform(.65, .92)):.0f},{H * rng.uniform(.1, .9):.0f}' + ')'
+        a = int(rng.integers(0x60, 0xC0))
+        prim = (255, 255, 255) if rng.random() < .6 else (200, 200, 200) if rng.random() < .5 else (220, 40, 40)
+        return (fn, sz, (prim, (0, 0, 0), back, 1, sz * rng.uniform(0, .06), 0, 0x80, 5, 0),
+                [pos + r'\alpha&H' + f'{a:02X}' + '&}' + body], [pos + '}' + body])
     elif kind == 'credit':
         sz = H * rng.uniform(.018, .03)
         align = int(rng.choice([1, 3, 7, 9]))
@@ -305,7 +442,8 @@ def ass(evs, W, H, label):
              'Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, '
              'MarginR, MarginV, Encoding']
     body = []
-    for k, (fn, sz, (prim, outl, back, bst, ow, sh, back_a, align, mv), texts, ltexts) in enumerate(evs):
+    for k, ev in enumerate(evs):
+        fn, sz, (prim, outl, back, bst, ow, sh, back_a, align, mv), texts, ltexts = ev[:5]
         if label:  # glyphs and outline, white on black: no box (a boxed style's 'outline' is its box), no shadow, no bar
             lines.append(f'Style: S{k},{fn},{sz:.0f},&H00FFFFFF,&H00FFFFFF,&H00FFFFFF,&HFF000000,0,0,0,0,100,100,0,0,1,'
                          f'{0 if bst == 3 else ow:.1f},0,{align},{W * .05:.0f},{W * .05:.0f},{mv:.0f},1')
@@ -346,6 +484,18 @@ def render(evs, W, H, tag):
     return res
 
 
+def dry_brush(seed, H, W):
+    """A dry brush's streaks: a field of 1 with thin gaps along one direction (the brush's), soft at their edges."""
+    import cv2
+    r = np.random.default_rng(seed)
+    low = r.random((max(2, H // int(r.integers(3, 7))), max(2, W // int(r.integers(30, 90))))).astype(np.float32)
+    f = cv2.resize(low, (W, H), interpolation=cv2.INTER_CUBIC)
+    ang = float(r.uniform(-60, 60))
+    f = cv2.warpAffine(f, cv2.getRotationMatrix2D((W / 2, H / 2), ang, 1.), (W, H), borderMode=cv2.BORDER_REFLECT)
+    cut = float(np.quantile(f, r.uniform(.15, .35)))
+    return np.clip((f - cut) / .08 + .5, 0, 1)
+
+
 def chunk(kind, W, H, done, evs):
     """Render one chunk of events and save its overlays; returns its meta lines."""
     dirs = render(evs, W, H, f'{kind}{done}')
@@ -356,11 +506,14 @@ def chunk(kind, W, H, done, evs):
         w = np.asarray(Image.open(dirs['white'] / f).convert('RGB'), np.float32)
         lab = np.asarray(Image.open(dirs['label'] / f).convert('L'))
         a = np.clip(1 - (w - b).mean(2) / 255, 0, 1)
+        # The colour from the stroke's whole opacity, before a dry brush thins it (else the streaks come out pale).
+        c = np.clip(b / np.maximum(a[..., None], 1e-3), 0, 255)
+        if len(ev) > 5 and ev[5] is not None:  # dry brush: streaks of the stroke left thin; the label keeps the glyph
+            a = a * dry_brush(ev[5], H, W)
         ys, xs = np.nonzero(a > .02)
         if len(ys) < 20 or (lab > 128).sum() < 20:
             continue
         y0, y1, x0, x1 = max(0, ys.min() - 4), min(H, ys.max() + 5), max(0, xs.min() - 4), min(W, xs.max() + 5)
-        c = np.clip(b / np.maximum(a[..., None], 1e-3), 0, 255)
         rgba = np.dstack([c, a * 255]).astype(np.uint8)[y0:y1, x0:x1]
         n = done + k
         Image.fromarray(rgba, 'RGBA').save(work / kind / f'{n:05d}.png')
@@ -376,7 +529,7 @@ def chunk(kind, W, H, done, evs):
 # All chunks of all kinds rendered in parallel (FFmpeg runs in its own process); the events are drawn here,
 # in order, so the bank is the same whatever the order the chunks finish in. Meta is written per chunk.
 only = [k for k in os.environ.get('BANK_KINDS', '').split(',') if k]
-kinds = only or ['sub', 'short', 'lower', 'title', 'vert', 'credit', 'opening', 'roll']
+kinds = only or ['sub', 'short', 'lower', 'title', 'vert', 'credit', 'opening', 'roll', 'card', 'time', 'wm', 'deco']
 kept = []
 if only and (work / 'meta.jsonl').exists():
     kept = [ln + '\n' for ln in (work / 'meta.jsonl').read_text(encoding='utf-8').splitlines()

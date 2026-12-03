@@ -5,8 +5,11 @@ held-out brand marks (logo_bank.py's test brands) and tilted text, each pasted o
   sub short lower title vert credit mark  -> protect (label = the overlay's glyphs, a mark's whole shape)
   tilted                                  -> must stay unprotected (label = the tilted ink)
 Writes <out>/<kind>/<n>.png, <n>_label.png (L) and <out>/index.json.
-Usage: (the candidate's training environment with MASK_OVERLAY_BANK=<bank>/test, MASK_LOGO_BANK=<logos>/test)
+Usage: (the training environment with MASK_OVERLAY_BANK=<bank>/test, MASK_LOGO_BANK=<logos>/test)
        python -I make_overlay_test.py <out-dir> [per kind]        (100 a kind)
+The pasting follows full_synth.py's constants (round 5: restyled overlays, least mark size, faintest logo).
+The 792-picture test was rendered with rcF27's recipe (git history, commit ad279868e and before), whose
+overlays were not restyled and whose marks had no least size, so rendering it again gives other pictures.
 """
 import json
 import sys

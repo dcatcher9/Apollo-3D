@@ -1,9 +1,10 @@
 """Score a checkpoint on the overlay test (make_overlay_test.py) at the cutoff where its curve (curve.py's
-JSON) reaches 98% dev caption coverage: per kind, the share of label pixels protected (for 'tilted' the
-share wrongly protected, lower is better), and the share of pictures whose overlay is half protected.
+JSON) reaches 98% dev caption coverage: per kind, the share of label pixels protected, and the share of pictures
+whose overlay is half protected. 'tilted' is reported only: flat tilted overlay text is free to protect or not
+(apply_labels.py's three-label rule; full_synth.py's free map), so its share is neither good nor bad.
 Writes the result beside the curve as <curve>-overlay.json.
 
-Usage: (model env) python -I overlay_recall.py <checkpoint> <curve.json> <overlay-test-dir>
+Usage: python -I overlay_recall.py <checkpoint> <curve.json> <overlay-test-dir>
 """
 import json
 import sys
@@ -16,8 +17,14 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from model import Mask  # noqa: E402
+from model import GH, LOGO_OPEN, Mask  # noqa: E402
 
+# With a least logo size (model.LOGO_OPEN = k cells, owner 12-02) a brand mark under it is not a logo, in the test as
+# in the host: 'mark' pictures whose mark (the label's largest part) is under k - 4 cells of the area map in either
+# direction are left out (owner: "the small synthetic logos out of training and test"). The logo area reaches
+# about two cells past a mark's ink on each side: on lw27, k = 7 lost marks of 2.4 to 2.9 cells and kept nearly
+# all from 3 cells up (two of about ten near 6.8 cells went as well).
+MARK_MIN = (LOGO_OPEN - 4) / (GH // 4)
 ckpt, curve, root = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 c = json.loads(curve.read_text())['curve']
 dv = np.array([r['dev'] for r in c])
@@ -30,6 +37,16 @@ res = {}
 for r in json.loads((root / 'index.json').read_text()):
     im = np.asarray(Image.open(root / r['kind'] / f"{r['n']:04d}.png").convert('RGB'))
     lab = np.asarray(Image.open(root / r['kind'] / f"{r['n']:04d}_label.png")) > 127
+    if r['kind'] == 'mark':
+        from scipy.ndimage import find_objects, label
+        parts, n = label(lab, np.ones((3, 3)))
+        if n:
+            big = 1 + int(np.argmax(np.bincount(parts.ravel())[1:]))
+            sl = find_objects(parts)[big - 1]
+            # the area map has GH/4 rows and 240 columns: k cells are k/(GH/4) of the height, k/240 of the width
+            if (sl[0].stop - sl[0].start < MARK_MIN * im.shape[0]
+                    or sl[1].stop - sl[1].start < MARK_MIN * (GH // 4) / 240 * im.shape[1]):
+                continue
     with torch.no_grad():
         z = np.asarray(m.predict(torch.from_numpy(np.ascontiguousarray(im)).to(dev))[0])
     got = (z[lab] >= cut).mean()

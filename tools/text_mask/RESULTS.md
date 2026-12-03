@@ -10,7 +10,8 @@ the open questions are in the [roadmap](../../docs/sbs-3d-roadmap.md).
 ## The band model packaged before the whole-picture model (round a19, step 12000)
 
 The packaged model is now the [whole-picture model](#whole-picture-model); a19 is kept here as the
-bottom-band model it replaced and the start of the whole-picture lineage.
+bottom-band model it replaced and the start of the whole-picture lineage. Its checkpoint, like a13's below
+and rcF27's, was removed from `weights/` on 3 December 2026 and is in git history only.
 
 | File | SHA-256 |
 |---|---|
@@ -418,6 +419,12 @@ These values were the same before and after the unused switches were taken out o
 They were the same again for rcF27 with the scripts in this folder, and with the eight switches that
 `MASK_QUOTA` does not read left out of its environment.
 
+Round 5 (lu27 step 2000 and the real frames): data `d40afaee...e6848d`, lu27 `d37dc11c...085393`, the same
+before and after the 3 December 2026 clean-up that fixed the round-5 recipe in the code (run19.sh's folders
+only); 100 training steps of the old and the new code gave the same losses. The review fixes of the same day
+(a brand mark is no longer text ink; a font corner logo's unit is its whole mark) change the data to
+`4854dd43...17587e`.
+
 How each number is measured is in [README.md](README.md#scoring-1). In short:
 
 - Every count is taken at the cutoff where the study's dev caption coverage is 98%.
@@ -527,3 +534,123 @@ Overlay test and real-title test:
 | rc | 98.1% | 98.0% | 97.0% | 84.8% | 97.1% | 72.4% | 83.7% | 15.5% | 88.0% | 95.4% |
 | rp | 98.3% | 98.3% | 97.0% | 84.0% | 97.5% | 72.2% | 82.1% | 17.5% | 84.4% | 95.4% |
 | ra | 97.1% | 97.5% | 96.7% | 76.6% | 97.8% | 72.9% | 83.2% | 16.7% | 84.9% | 95.3% |
+
+### The first live test and round lw (2 December 2026)
+
+The owner's first live test of rcF27 step 1000 (a short drama in a browser, 4K HDR) found glyphs torn between
+the text plane and the scene, and marks in the corners held at the plane. Four Dump 3D frames became the live
+test (`live_test.py`; the frames stay outside the repository). The host's mask equalled the model's on them (0.1
+to 0.4% of the protected pixels differ, at edges). Where the text was torn or missed, the model saw the ink but
+not the line or column it stands in:
+
+| Place | Protected | Ink (hi) | Row region | Column region |
+|---|---|---|---|---|
+| a subtitle | 100% | 0.98 | 1.00 | 0.00 |
+| 三 of 三日后 | 49% | 0.84 | 0.23 | 0.00 |
+| 阿 of a vertical name card | 46% | 0.87 | 0.18 | 0.06 |
+| 狸 of that name | 0% | 0.64 | 0.06 | 0.02 |
+| the card's role column | 39% | 0.53 | 0.04 | 0.31 |
+| the card's divider line | 0% | 0.13 | 0.05 | 0.02 |
+
+The corner marks came from the logo branch: a star in the sky and the strokes of a flag's character touching the
+channel's logo. Round lw adds character cards, scene-change captions and see-through watermarks to the bank
+(`overlay_bank.py` kinds `card`, `time`, `wm`; the owner ruled that see-through watermarks are not protected),
+small bright dots in the corners and scene characters touching brand marks (`MASK_CORNER_NEG`). Each run is a
+1000-step fine-tune of rcF27 step 1000 (`--lr 3e-4 --blr 2.4e-5`); lc27 is the control with the old recipe.
+
+| Run | Live glyph px | Torn | Missed | Corner logo FP px | Watermark px | px/MP at 38 | dev at 38 | Real titles (scene / dark) |
+|---|---|---|---|---|---|---|---|---|
+| rcF27 step 1000 | 81.0% | 19 | 19 | 337 | 5,789 | 419 | 98.15% | 88.9 / 95.6 |
+| lc27 (control) | 89.8% | 12 | 14 | 0 | 6,721 | 428 | 97.72% | 88.9 / 95.6 |
+| lw27 | 93.4% | 9 | 12 | 172 | 3,467 | 327 | 97.82% | 87.9 / 95.7 |
+| lw28 | 93.3% | 9 | 13 | 161 | 3,790 | 645 | 97.41% | 89.9 / 95.8 |
+
+Most of the tearing went with the fine-tune alone: rcF27's step 1000 lies early in a 6000-step schedule. The new
+data took three more torn and two more missed glyphs and half the watermark. The two seeds agree on the live test
+and differ by two times on the text-free pictures (seed noise, as before). lw27 went to the second live test.
+
+A least logo size (owner, 2 December 2026: logo protection over-protected). `MASK_LOGO_OPEN=k` opens the logo
+area by a k-cell square before the corner zone, so a region narrower than k cells of the area map (about 0.7%
+of the picture's height a cell) is no logo. On lw27, without training:
+
+| Variant | Live corner logo FP px | Live logo protected (worst frame) | px/MP at 38 | films | caminandes | Synthetic marks (coverage / half-protected) |
+|---|---|---|---|---|---|---|
+| none | 172 | 99.8% | 327 | 169 | 233 | 86.8% / 89% |
+| k = 5 | 72 | 99.8% | 292 | 137 | 172 | 86.2% / 88% |
+| k = 7 | 0 | 99.8% | 266 | 108 | 129 | 84.3% / 85% |
+| k = 5, corner zone .2 | 72 | 74.4% | 281 | 113 | 171 | 86.2% / 88% |
+
+A zone of .2 cut the live test's channel logo (its top at 77% of the height), so the zone stays at .28. The owner
+chose k = 7; the smallest synthetic marks (about 5% of the height) are what it loses.
+
+The logo area reaches about two cells past a mark's ink on each side, so k = 7 loses marks of about 3 cells or
+less (on lw27: three marks of 2.4 to 2.9 cells, two of 6.8 cells, of 100). Owner: the synthetic marks under the
+least size leave training and test. `overlay_recall.py` leaves out 'mark' pictures under k - 4 cells (13 of 100);
+on the other 87, lw27 protects 88.1% of the mark pixels (89.7% half-protected) without the opening and 87.0%
+(88.5%) with k = 7. Training draws no mark under `MASK_MARK_MIN` of the height (from the next round, .025).
+
+### What the unit planes cost (2 December 2026)
+
+The packaged lu27 exports planes 17 and 18 (`MASK_UNITS=1`), which no host pass reads yet (owner: given out, not
+used). Their cost was measured on the same checkpoint exported with and without `MASK_UNITS`, both converted by
+`convert.py` (the 19-plane one is byte for byte the packaged network), with TensorRT 11.2 `trtexec --stronglyTyped
+--useCudaGraph --noDataTransfers` for 15 s each, two rounds, on an idle RTX 5080. The median GPU time was
+1.521 and 1.516 ms with 17 planes and 1.532 and 1.535 ms with 19: the head and its two outputs add about
+0.015 ms (1%) per inference.
+
+### Round 6: more steps or a fresh start, with the relabelled real frames (3 December 2026)
+
+Every run uses the round-5 recipe in the code, with the real labels of 3 December (corner logos, decoration lines and
+ornaments). The control is lu27 step 2000 scored again, because the live test and the real labels changed after it
+was first scored. A continues lu27 for 2000 steps (lr 3e-4, backbone 2.4e-5). B starts from the backbone for 10000
+steps (lr 1.5e-3, backbone 1.2e-4). All scores are at the host cut (38) unless named; "held" is `real_score.py` on
+the held-out real frames (319 units).
+
+| Run | dev at 38 | px/MP at 38 | px/MP at dev 98% | title | credit | mark | tilted (low good) | real-scene | live protected | live false px | live torn/missed | held recall | held row missed | held false cells a frame |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| control (lu27) | 97.65 | 105 | 142 | 87.0 | 74.0 | 88.0 | 12.5 | 88.6 | 88.0 | 1468 | 29/24 | 89.9 | 1.9% | 8.9 |
+| A, seed 27 | 97.91 | 174 | 186 | 88.9 | 79.6 | 82.7 | 17.6 | 90.5 | 89.5 | 1052 | 29/16 | 91.1 | 1.6% | 9.6 |
+| A, seed 28 | 98.04 | 165 | 163 | 89.2 | 78.7 | 82.2 | 16.5 | 90.6 | 91.1 | 1989 | 32/14 | 91.9 | 1.6% | 10.8 |
+| B, seed 27 | 95.42 | 85 | 179 | 88.4 | 82.0 | 81.5 | 19.0 | 94.6 | 83.1 | 402 | 30/34 | 91.7 | 2.3% | 4.3 |
+| B + 2000 at A's rates, seed 27 | 95.79 | 74 | 164 | 89.2 | 82.3 | 82.3 | 20.4 | 95.0 | 85.7 | 328 | 30/30 | 92.1 | 2.3% | 4.5 |
+| B + 2000 at A's rates, seed 28 | 96.4 | 95 | 203 | 88.8 | 81.3 | 80.4 | 23.0 | 94.5 | 83.5 | 1016 | 29/32 | 92.1 | 1.9% | 4.8 |
+| B with light restyle greys, seed 27 | 95.08 | 55 | 198 | 89.3 | 84.9 | 84.0 | 22.5 | 93.8 | 84.4 | 615 | 32/27 | 91.5 | 3.6% | 4.4 |
+
+At matched held-out recall B is cleaner than A, not only lower: swept over cuts 20 to 48, B gives 91.7% at 4.3 false
+cells a frame and A 91.9% at 10.8 (the control reaches 92.4% only at 11.8). Most of the difference is the drama
+source (1018 false cells under the control, 76 under B): pearl chains read as columns, the plaque on a city gate
+(scene text) and bright sky. B's live loss is not its cut: even at cut 20 it protects 85.8% of the live glyph
+pixels. What it misses is light text on a bright picture: live4's grey brush title on the orange sky, the white
+glyphs of live6's title on the bright sword, the grey corner logo and channel name of live6, and among the
+held-out units a white notice on a pale sky and a pale book cover. Fine-tuning B for 2000 more steps did not bring
+these back. Half of the restyled greys made light, near a bright background's brightness (the last row), raised
+the brush title (狐 0% to 27%, 族 5% to 33%) but lost held-out rows; on one seed that is noise, and it was
+reverted.
+
+### Round 9: two runs of one seed, and the gate's "no" (3 December 2026)
+
+Every run starts from the backbone at B's rates for 500 steps, seed 27, and is scored at step 500 on 15 fixed
+text-free pictures a group at the host cut (38; px/MP, fence = the share of ink-high cells whose region is .2 to .8)
+and on the held-out real frames. "Apart" is the share of protected pixels that only one run of the pair protects.
+
+| Pair | films px/MP | simpleshow px/MP | 2d-heldout px/MP | 2d-scene px/MP | fence 2d-heldout / 2d-scene | held recall | held false cells | apart 2d-heldout / 2d-scene / simpleshow |
+|---|---|---|---|---|---|---|---|---|
+| control, run 1 / run 2 | 14 / 2 | 1140 / 1150 | 7669 / 2074 | 3844 / 3242 | 28-38% / 49-56% | 94.0 / 92.9 | 16.1 / 18.4 | 76% / 44% / 38% |
+| scene-graphic words free (`synth.SCENE_WORD_FREE`) | 0 / 124 | 1602 / 428 | 2860 / 4848 | 3878 / 3991 | 19-49% / 46% | 93.7 / 93.9 | 17.6 / 20.1 | 47% / 24% / 73% |
+| the gate's "no" | 0 / 0 | 47 / 174 | 1800 / 1019 | 1638 / 2027 | 23-33% / 38-39% | 94.6 / 94.5 | 13.5 / 14.1 | 53% / 44% / 80% |
+| the gate's "no" down to -2 | 0 / 43 | 216 / 349 | 137 / 306 | 1034 / 1481 | 0-36% / 19-21% | 95.3 / 94.7 | 13.4 / 11.4 | 100% / 55% / 66% |
+| the same, 2000 steps (the pair, step 2000) | 1 / 0 | 0 / 0 | 73 / 579 | 1220 / 1317 | 9-35% / 15-21% | 89.1 / 91.0 | 6.4 / 6.9 | 98% / 43% / - |
+
+Two runs of one seed differ from step 100 (`train.py` sets no deterministic mode), and on drawings by more than
+seeds 27 and 28 ever did, so the earlier seed gaps were this run-to-run spread, not the seed. Where the pair
+disagrees the region decides (14k of 21k cells on 2d-heldout): the region is trained cell by cell, but the text
+mask is gated by the greatest logit of a 3x5 window, so calm "no" cells opened the gate through the highest one.
+Asking the widened gate itself "no" put both runs below both controls on every group, with the held-out recall
+kept; it is now always on. What false protection remains is still placed differently by the two runs (the
+protected pixels are four times fewer). Freeing the words of scene graphics was mixed and is not used.
+
+Asking the gate's "no" down to a logit of -2 (`train.GATE_MARGIN`, now always on) took the false protection of
+drawings lower again; what is left are single blobs that one run of the pair protects and the other does not, so
+"apart" reaches 100% on a few hundred pixels. Trained for 2000 steps, the pair agrees on every total but one
+blob of one held-out drawing (124 against 1480 pixels). Its held-out recall falls from 95% at step 1000 to 89-91% at
+step 2000, as the false cells fall from 12 to 6.5.

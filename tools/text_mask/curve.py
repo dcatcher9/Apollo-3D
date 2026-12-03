@@ -13,8 +13,7 @@ coverage is 98%, interpolated over the sorted dev values (README.md, "Scoring").
                  out.json); the caption rows lie inside the band either way
   FP_QUICK=k     a screen: every k-th caption row and test frame only
 
-Usage: (the model's switches: MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_LOGO_ZONE=.28)
-       python -I curve.py <checkpoint> <out.json>
+Usage: python -I curve.py <checkpoint> <out.json>
 """
 import json
 import os
@@ -31,9 +30,8 @@ from PIL import Image  # noqa: E402
 
 import evaluate  # noqa: E402
 import test_fp_sets  # noqa: E402
-from model import GH, Mask  # noqa: E402
+from model import Mask  # noqa: E402
 
-assert GH != 160, 'a whole-picture model: set MASK_GH=544'
 CUTS = [12, 24, 38, 60, 90, 128, 170, 210, 240]
 ckpt, out = sys.argv[1], Path(sys.argv[2])
 dev = torch.device('cuda')

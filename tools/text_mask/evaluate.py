@@ -20,9 +20,9 @@ sys.path.insert(1, str(LAB))
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from PIL import Image  # noqa: E402
-from scipy.ndimage import binary_closing, binary_dilation, binary_erosion, binary_fill_holes, distance_transform_edt, label  # noqa: E402
+from scipy.ndimage import binary_closing, binary_fill_holes  # noqa: E402
 
-from model import GH, Mask  # noqa: E402
+from model import Mask  # noqa: E402
 
 FIT = set(json.loads((LAB / 'stroke_field_protocol.json').read_text())['fit'])
 DEV = ['bitmap-real', 'edge-registered', 'material-player', 'union-zh-player', 'film-ink-heldout', 'film-zh-heldout', 'film-broadcast-heldout', 'layout-heldout']
@@ -60,27 +60,6 @@ def frame(p, row):
     return k, im, a, masks, np.c_[l[keep], r[keep]], np.fromfile(p / 'release' / (k + '.u8'), 'u1').reshape(a.shape), clean
 
 
-def depth_table(im, masks, box, pale):
-    x0, y0, x1, y1 = box
-    crop = im[y0:y1, x0:x1].astype(int)
-    lo, hi = crop.min(2), crop.max(2)
-    fill = pale(lo, hi)
-    lab, n = label(fill)
-    near = binary_dilation(hi <= 70, iterations=2)
-    keep = np.zeros(n + 1, bool)
-    keep[np.unique(lab[near & fill])] = True
-    keep &= np.bincount(lab.ravel(), minlength=n + 1) >= 40
-    keep[0] = False
-    fill = keep[lab]
-    depth = distance_transform_edt(fill)
-    edges = [(1, 1), (2, 2), (3, 3), (4, 5), (6, 7), (8, 10), (11, 99)]
-    out = {}
-    for name, m in masks.items():
-        c = m[y0:y1, x0:x1]
-        out[name] = [round(100. * float((c[fill & (depth >= a) & (depth <= b)] >= 38).mean()), 1) if (fill & (depth >= a) & (depth <= b)).any() else None for a, b in edges]
-    return dict(depths=['%d-%d' % e for e in edges], share=out)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('ckpt', type=Path)
@@ -96,16 +75,10 @@ def main():
     def predict(im):
         return model.predict(torch.from_numpy(np.ascontiguousarray(im)).to(dev), args.mode)
 
-    # A whole-picture model (MASK_GH other than 160) reads the study's frames whole; its mask's
-    # bottom rows are scored as the band's (the labels cover only those rows). The third value is
-    # the whole mask, the band model's band itself.
-    whole = GH != 160
-
+    # The model reads the study's frames whole; its mask's bottom rows are scored as the band's (the labels
+    # cover only those rows). The third value is the whole mask.
     def predict_band(path, rows=320):
         image = np.asarray(Image.open(path).convert('RGB'))
-        if not whole:
-            mine, share = predict(image[-rows:])
-            return mine, share, mine
         mine, share = predict(image)
         return mine[-rows:], share, mine
 
@@ -155,37 +128,7 @@ def main():
             q[name]['matched_cut'] = cut
             q[name]['at_cut'] = {m: int(H[g, name, m][min(cut, 255):].sum()) for m in METRICS}
         result[g] = q
-    from full_line_source import get
     live = {}
-    if not whole:  # bands without their pictures
-        k, im, h52, _ = get('captured-39-')
-        mine, _ = predict(im)
-        lo, hi = im.min(2), im.max(2)
-        y, x = np.indices(lo.shape)
-        inside = binary_erosion((lo >= 218) & (hi <= 233) & (hi - lo <= 4), np.ones((3, 3))) & (x >= 591) & (x < 950) & (y >= 149) & (y < 215)
-        live['captured-39'] = {n: dict(core=int(z[185, 689]), gap=int(z[213, 689]), inside=int((z[inside] >= 38).sum()), total=int(inside.sum())) for n, z in (('H52', h52), ('new', mine))}
-        Image.fromarray(np.concatenate([im[143:230, 574:967], np.repeat(h52[143:230, 574:967, None], 3, 2), np.repeat(mine[143:230, 574:967, None], 3, 2)], 0)).save(args.out / 'captured-39.png')
-        k, im, h52, _ = get('live043')
-        mine, share = predict(im)
-        live['live043'] = dict(H52=h52[422:426, 1636].tolist(), new=mine[422:426, 1636].tolist(), head_share=share,
-                               depth=depth_table(im, dict(H52=h52, new=mine), (1081, 275, 1963, 449), lambda lo, hi: (lo >= 190) & (hi - lo <= 16)))
-        Image.fromarray(np.concatenate([im[275:449, 1081:1963], np.repeat(h52[275:449, 1081:1963, None], 3, 2), np.repeat(mine[275:449, 1081:1963, None], 3, 2)], 0)).save(args.out / 'live043.png')
-        # The study's 36 real captures at their native sizes, with marked sites.
-        import full_line_source as fls
-        marks = defaultdict(lambda: [0, 0, 0])
-        for r in fls.rows:
-            _, im, h52, _ = get(r['key'])
-            mine, _ = predict(im)
-            if args.save:
-                (args.out / 'captures').mkdir(exist_ok=True)
-                mine.tofile(args.out / 'captures' / (r['key'] + '.u8'))
-            for site in r['sites']:
-                for lab in (site['label'], 'w%d %s' % (r['w'], 'ink' if site['label'] in ('fill', 'thin_fill', 'outline', 'edge', 'seam') else site['label'])):
-                    m = marks[lab]
-                    m[0] += 1
-                    m[1] += int(h52[site['y'], site['x']] >= 38)
-                    m[2] += int(mine[site['y'], site['x']] >= 38)
-        live['marks'] = {k: dict(sites=v[0], H52=v[1], new=v[2]) for k, v in sorted(marks.items())}
     # Sixty frames of six moving shots with the same caption held: how often a true ink pixel changes its decision.
     spec = json.loads(paths.sequence().read_bytes())
     roles = np.load(spec['per_frame_layer_arrays']['path'], mmap_mode='r', allow_pickle=False)
@@ -193,7 +136,7 @@ def main():
     for row, layer in zip(spec['frames'], roles):
         image = np.asarray(Image.open(row['frame']['path']).convert('RGB'))
         h = min(len(image), (image.shape[1] + 5) // 6)
-        pred = predict(image)[0][-h:] if whole else predict(image[-h:])[0]
+        pred = predict(image)[0][-h:]
         truth = layer[:2, -h:].sum(0, dtype='u2').clip(0, 255)
         seq['tp'] += int(((pred >= 38) & (truth >= 38)).sum())
         seq['fp'] += int(((pred >= 38) & (truth < 38)).sum())
@@ -205,22 +148,6 @@ def main():
             seq['flips'] += int((stable & ((pred >= 38) != (state[2] >= 38))).sum())
         state = cue, truth, pred
     live['sequence'] = dict(seq, flip_percent=100 * seq['flips'] / max(1, seq['stable']), f1=200 * seq['tp'] / max(1, 2 * seq['tp'] + seq['fp'] + seq['fn']))
-    if not whole:  # bands without their pictures
-        # The known floor carving that was once taken for a caption, and how the counts move with the cutoff.
-        floor = paths.floor()
-        stats = []
-        for row in json.loads((floor / 'literal-inputs/frames.json').read_bytes()):
-            if 66 not in row['review']:
-                continue
-            h, w, key = row['h'], row['w'], row['key']
-            rgba = np.fromfile(floor / 'literal-inputs' / key / 'source.bin', '<f2').reshape(h, w, 4)
-            rgb = np.rint(rgba[:, :, :3].astype('f4').clip(0, 1) * 255).astype('u1')
-            pred, _ = predict(rgb)
-            old = np.fromfile(floor / 'literal-treatment' / (key + '.u8'), 'u1').reshape(h, w)
-            stats.append(dict(key=key, w=w, H52=int((old >= 38).sum()), new=int((pred >= 38).sum())))
-            if args.save:
-                Image.fromarray(np.concatenate([rgb, np.repeat(pred[..., None], 3, 2)], 0)).save(args.out / f'floor-{len(stats)}.jpg', quality=85)
-        live['floor'] = stats
     live['sweep'] = {g: {c: dict(visible=round(100 * float(H[g, 'new', 'visible'][c:].sum()) / max(1, int(H[g, 'new', 'visible'].sum())), 2), strict=int(H[g, 'new', 'strict'][c:].sum()), closed3=int(H[g, 'new', 'closed3'][c:].sum())) for c in (38, 30, 24, 20, 16, 12)} for g in ('dev', 'diag')}
     out = dict(checkpoint=str(args.ckpt), mode=args.mode, head_share_mean=float(np.mean(ran)), panels=result, blank={f'{a}|{b}': v for (a, b), v in blank.items()}, live=live)
     (args.out / 'result.json').write_text(json.dumps(out, indent=1))

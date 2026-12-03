@@ -7,8 +7,11 @@ equal after scaling each output channel by weight / sqrt(variance + eps)) and re
 convolution by that convolution followed by its batch-norm.  Evaluated, the result is the same
 function; trained, the normalization takes part.
 
+Training no longer reads it (its MASK_BN trial was removed); it stays as a check of the folding.
+
 Usage as a check: backbone_bn.py  (prints how many were put back and the largest output difference)"""
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -19,7 +22,7 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from torch import nn  # noqa: E402
 
-from paths import BN_WEIGHTS as WEIGHTS  # noqa: E402
+WEIGHTS = Path(os.environ.get('TEXT_MASK_BN_WEIGHTS', Path(__file__).resolve().parent / 'weights' / 'PP-OCRv6_small_det.safetensors'))
 
 
 def read(path=WEIGHTS):

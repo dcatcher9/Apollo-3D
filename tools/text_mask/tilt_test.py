@@ -21,7 +21,7 @@ from synth import EN_FONTS, JA_FONTS, ZH_FONTS, Bands, font, phrase  # noqa: E40
 ANGLES = [0, 2, 4, 6, 8, 12, 20, 35, 50]
 N = 36
 SHAPES = {'16:9': (1920, 320), '4:3': (1440, 320), '1:1': (1080, 320), '9:16': (1080, 569),
-          # Whole pictures, for a model that reads the whole picture (MASK_GH=544).
+          # Whole pictures, as the model reads them.
           'whole-16:9': (1920, 1080), 'whole-9:16': (1080, 1920)}
 shape = next((a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--shape=')), '16:9')
 checkpoints = [a for a in sys.argv[1:] if not a.startswith('--')]

@@ -4,7 +4,7 @@ drawing the first composed set (doodles.py) lacks.
 Usage: python -I doodles_dense.py <download-dir> <out-dir> [count] [columns]
 
 With `columns` the rows stand upright instead: doodles of 60-170 px piled one above the other, as a
-stack of things or a standing crowd, negatives for the column part of the protect region (MASK_AXES);
+stack of things or a standing crowd, negatives for the column part of the protect region;
 written to composed3/ as qd3_*.jpg.
 
 Besides scattered doodles as before, each picture has one to three of:

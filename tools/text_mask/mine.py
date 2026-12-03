@@ -8,8 +8,7 @@ Sources: anime-bg tars (read by the offsets of their bg-NN.json, no extraction),
 Pictures are downloaded, untrusted: decoded only by PIL, run with python -I.
 
 The candidate's data was mined with round h4's step 6000 at cutoff 45 ($TEXT_MASK_MINE/<source>).
-Usage: MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_LOGO_ZONE=.28 python -I mine.py
-       <checkpoint> <cut> <out-dir> animebg:<download-dir> | dir:<folder>
+Usage: python -I mine.py <checkpoint> <cut> <out-dir> animebg:<download-dir> | dir:<folder>
 """
 import io
 import json

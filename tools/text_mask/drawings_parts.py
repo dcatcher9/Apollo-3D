@@ -38,9 +38,9 @@ for spec in sys.argv[3:]:
     with torch.no_grad():
         for b in bands:
             rgb = (torch.from_numpy(b).to(dev).float() / 255)[None]
-            raw, level, _, area = m.coarse.parts(to_band(rgb, 'area'))
+            raw, level, _, _ = m.coarse.parts(to_band(rgb, 'area'))
             i = raw[0, 1].sigmoid() >= .5
-            r = m.coarse.line_region(level, area)[0, 0] >= .5
+            r = m.coarse.line_region(level)[0, 0] >= .5
             ink += int(i.sum())
             row += int(r.sum())
             both += int((i & r).sum())

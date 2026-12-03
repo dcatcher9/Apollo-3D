@@ -1,13 +1,9 @@
-"""Generated and real training bands for the subtitle mask.
-
-One item is a native picture band (uint8 HxWx3, H = ceil(W / 6)) and its true opacity (uint8 HxW):
-fill, outline and painted shadow of the caption, nothing else.  Text that is part of the scene,
-a box behind a caption, logos and clocks have opacity 0.
+"""The drawing the text mask's generator (full_synth.py) is built on: scripts, fonts and phrases, captions
+(fill, outline and painted shadow, with their true opacity), logos and icons, other text on the screen (tilted
+lines, clocks, names), the visible-ink rule, and the background sources (Bands).
 """
 import json
 import math
-import os
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -70,7 +66,7 @@ THAI_MARKS = [chr(c) for c in (0x0E31, 0x0E34, 0x0E35, 0x0E36, 0x0E37, 0x0E38, 0
 LATIN_ACC = list('áéíóúñüçàèêôâäöß')
 KO_FONTS = ['malgun.ttf', 'malgunbd.ttf', 'malgunsl.ttf']
 TH_FONTS = ['LeelawUI.ttf', 'tahoma.ttf', 'tahomabd.ttf', 'micross.ttf']
-LANGS = os.environ.get('MASK_LANGS', 'zh,zh,zh,zh,zh,en,en,en,en,en,ja,ja,ja,ja,ko,ru,th').split(',')  # MASK_LANGS=zh,zh,zh,en,en,en,ja,ja trains without the other scripts
+LANGS = 'zh,zh,zh,zh,zh,en,en,en,en,en,ja,ja,ja,ja,ko,ru,th'.split(',')  # the captions' scripts and their shares
 
 
 def phrase(rng, lang):
@@ -107,6 +103,7 @@ def phrase(rng, lang):
     return s
 
 
+LEVEL_TILT = 4.  # degrees (caption)
 _FONT_CACHE = {}
 
 
@@ -199,12 +196,11 @@ def caption(rng, W, H, plate):
         top = rng.uniform(.35, 1.) * room if rng.random() < .7 else rng.uniform(0, 1) * room
     origin = (cx, top - box[1])
     fill_im, both_im = layers(rng, lines, fnt, size, outline_px, spacing, (w, h), origin, 'center', heavy)
-    # A caption need not be level to the last degree. MASK_LEVEL_TILT=a (a trial): a quarter of the
-    # captions turned up to a degrees, so that 'level' reaches the angle where 'tilted' (8 degrees and
-    # more) begins instead of leaving the angles between unasked.
-    level_tilt = float(os.environ.get('MASK_LEVEL_TILT', '0'))
-    if rng.random() < (.25 if level_tilt else .10):
-        ang = float(rng.uniform(-level_tilt, level_tilt) if level_tilt else rng.uniform(-2., 2.))
+    # A caption need not be level to the last degree: a quarter of the captions turned up to LEVEL_TILT degrees, so
+    # that 'level' reaches the angle where 'tilted' (8 degrees and more) begins instead of leaving the angles between
+    # unasked.
+    if rng.random() < .25:
+        ang = float(rng.uniform(-LEVEL_TILT, LEVEL_TILT))
         same = both_im is fill_im
         fill_im = fill_im.rotate(ang, resample=Image.Resampling.BICUBIC)
         both_im = fill_im if same else both_im.rotate(ang, resample=Image.Resampling.BICUBIC)
@@ -272,9 +268,11 @@ def icon_glyphs(k):
     return _ICONS[k]
 
 
-def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None):
+def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, faint=0.):
     """A logo, an icon or a watermark on the screen: ink, added to alpha. With alpha None it is a graphic
-    of the scene away from the corners; word_alpha, if given, then takes its word as text ink."""
+    of the scene away from the corners; word_alpha, if given, then takes its word as text ink. With free given
+    (the free map of full_synth.py), a mark drawn less opaque than faint is ignored: its shape goes to free, not to logo_alpha.
+    Returns whether it was so faint (the caller then gives it no unit)."""
     k = int(rng.integers(len(ICON_FONTS)))
     name, enc, _ = ICON_FONTS[k]
     size = max(14, int(H * rng.uniform(.07, .34)))
@@ -305,7 +303,7 @@ def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None):
     word = np.asarray(wtile, np.float32) / 255
     tw, th = tile.size
     if tw >= W or th >= H:
-        return
+        return False
     body = None
     if rng.random() < .35:  # the mark sits on a plate of its own, which is part of the logo
         b = Image.new('L', (tw, th), 0)
@@ -336,20 +334,16 @@ def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None):
         alpha[ss] = np.maximum(alpha[ss], shape)
     elif alpha is not None:  # the word of a logo is text ink; the whole mark, word and plate included, is the logo
         alpha[ss] = np.maximum(alpha[ss], word)
-        logo_alpha[ss] = np.maximum(logo_alpha[ss], shape)
+        if free is None or k_op >= faint:
+            logo_alpha[ss] = np.maximum(logo_alpha[ss], shape)
     elif word_alpha is not None:  # a level word on a sign of the scene is text like any other
         word_alpha[ss] = np.maximum(word_alpha[ss], word)
-
-
-def as_hdr_desktop(rgb, white):
-    """The picture as the host shows an HDR desktop to the model: SDR content scaled by the desktop's SDR
-    white (1.0 = 80 nits), compressed by luminance / (1 + luminance) and encoded as sRGB (depth_color.hlsl)."""
-    c = rgb.astype(np.float32) / 255
-    lin = np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4) * white
-    lin = lin / (1 + (lin * np.array([.2126, .7152, .0722], np.float32)).sum(2, keepdims=True))
-    lin = lin / np.maximum(lin.max(2, keepdims=True), 1.)
-    out = np.where(lin <= .0031308, lin * 12.92, 1.055 * np.clip(lin, 0, 1) ** (1 / 2.4) - .055)
-    return np.rint(np.clip(out, 0, 1) * 255).astype(np.uint8)
+    weak = free is not None and k_op < faint
+    if weak:  # owner 12-02: overlays fainter than the protected ones' least opacity are free to protect or not
+        # a corner logo's whole mark; of a graphic of the scene only its word: its icon is not text and stays
+        # negative however faint (owner 12-03)
+        free[ss] = np.maximum(free[ss], shape if alpha is not None else word)
+    return weak
 
 
 def visible(alpha, now, before, r=2):
@@ -374,21 +368,25 @@ def tilt_angle(rng):
     return float(rng.choice([-1, 1]) * (rng.uniform(8, 55) if rng.random() < .65 else rng.uniform(55, 90)))
 
 
-def picture_angle(ang, W, H):
-    """With MASK_TILT_INPUT=1 a tilt is meant as the network sees it. A band taller than 6:1 (a narrower
-    picture's) is squashed more in height than in width on its way to 960x160, which flattens a slanted
-    line; the angle drawn in the band is steeper by as much, so that 'level' and 'tilted' mean the same
-    in every picture shape. A 6:1 band, and every band with the switch off, is drawn as before."""
-    if os.environ.get('MASK_TILT_INPUT') != '1' or H == int(math.ceil(W / 6)):
+# The stretch of the current picture on its way to the network, (GH / H) / (GW / W); full_synth.Pictures sets it for
+# each item.
+STRETCH = [1.]
+
+
+def picture_angle(ang):
+    """A tilt meant as the network sees it: the picture is stretched to 960x544 on its way to the network, more in
+    one direction than the other unless it is 960:544, which changes a slanted line's angle; the angle drawn is
+    changed the other way by as much, so that 'level' and 'tilted' mean the same in every picture shape."""
+    if abs(STRETCH[0] - 1) < 1e-3:
         return ang
     r = math.radians(ang)
-    return math.degrees(math.atan2(math.sin(r), math.cos(r) * W / (6 * H)))
+    return math.degrees(math.atan2(math.sin(r), math.cos(r) / STRETCH[0]))
 
 
 def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_alpha=None):
     """Other text: tilted text of the scene, or level text drawn on the screen (a clock, a name, a credit).
     With alpha given the text is ink and is added to it; without, it is part of the picture. With
-    vert_alpha given (MASK_AXES), characters standing upright in a column are a protected column of
+    vert_alpha given, characters standing upright in a column are a protected column of
     text, added there and not to tilt_alpha."""
     for _ in range(int(rng.integers(1, 4))):
         lang = str(rng.choice(['zh', 'en', 'en', 'ja']))
@@ -416,7 +414,7 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_al
             fill_t, both_t = Image.new('L', (tw, th), 0), Image.new('L', (tw, th), 0)
             ImageDraw.Draw(fill_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, spacing=gap, align='center')
             ImageDraw.Draw(both_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, spacing=gap, align='center', stroke_width=ow, stroke_fill=255)
-            ang = 0. if stacked else picture_angle(tilt_angle(rng), W, H)
+            ang = 0. if stacked else picture_angle(tilt_angle(rng))
             fill_t = np.asarray(fill_t.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC), np.float32) / 255
             both_t = np.asarray(both_t.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC), np.float32) / 255
             th, tw = both_t.shape
@@ -440,7 +438,7 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_al
             x = int(rng.uniform(0, .16) * W) if u < .3 else int(W - tw - rng.uniform(0, .16) * W) if u < .6 else int(rng.uniform(0, 1) * max(1, W - tw))
             y = int(rng.uniform(0, 1) * max(1, H - th))
         else:
-            tile = tile.rotate(picture_angle(tilt_angle(rng), W, H), expand=True, resample=Image.Resampling.BICUBIC)
+            tile = tile.rotate(picture_angle(tilt_angle(rng)), expand=True, resample=Image.Resampling.BICUBIC)
             if rng.random() < .6:
                 tile = tile.filter(ImageFilter.GaussianBlur(float(rng.uniform(.3, 1.6))))
             tw, th = tile.size
@@ -459,31 +457,17 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_al
 
 
 class Bands:
-    """item(i) -> (rgb uint8 HxWx3, alpha uint8 HxW, kind).  The size of item i follows i // batch."""
+    """The background sources: the film plates (less the frames that carry text) and the study's real captions
+    of the fitting rows. full_synth.Pictures builds its items on them; plate() cuts a background for the test
+    scripts (tilt_test.py, small_test.py, logo_eval.py)."""
 
-    WIDTHS = [1280, 1920, 1920, 2560, 3840, 3840]
-    # A picture narrower than 16:9 has as its band its bottom 8/27 (the host's rule), which the
-    # network reads stretched to 6:1. MASK_ASPECT is the share of batches of such bands.
-    NARROW_WIDTHS = [1080, 1440, 1920]
-    # Half of the narrower pictures have a common shape (16:10 screens, 3:2, 4:3, 5:4, square, the
-    # 4:5 and 9:16 of vertical video); the other half any shape from 9:16 to 16:9.
-    NARROW_ASPECTS = [16 / 10, 3 / 2, 4 / 3, 5 / 4, 1., 4 / 5, 9 / 16]
-
-    def __init__(self, batch, seed=1, real_share=.22):
-        self.batch, self.seed, self.real_share = batch, seed, real_share
+    def __init__(self, batch, seed=1):
+        self.batch, self.seed = batch, seed
         self.plates = sorted((paths.work() / 'plates').glob('*.jpg'))
         drop = paths.PLATES_WITH_TEXT  # frames that already carry text are not pictures without ink
         if drop.exists():
             gone = set(json.loads(drop.read_text())['drop'])
             self.plates = [f for f in self.plates if f.name not in gone]
-        self.drawn = sorted((paths.work() / 'plates-drawn').glob('*.jpg'))
-        if float(os.environ.get('MASK_DRAWN', '0')) > 0:
-            assert self.drawn, 'MASK_DRAWN needs plates-drawn/'
-        # MASK_HARD_DIR (a trial): more text-free backgrounds, read as drawn ones in MASK_HARD of the pictures;
-        # several folders separated by ';'.
-        hard = os.environ.get('MASK_HARD_DIR')
-        self.hard = sorted(f for d in hard.split(';') for f in Path(d).glob('*.jpg')) if hard else []
-        assert not hard or self.hard, 'MASK_HARD_DIR holds no pictures'
         self.real = []
         for ds in REAL_PANELS:
             for row in json.loads((LAB / ds / 'alignment.json').read_text(encoding='utf8')):
@@ -496,31 +480,9 @@ class Bands:
     def __len__(self):
         return 1 << 30
 
-    def size(self, i):
-        """The band's width and height for item i: those of a picture 16:9 or wider (H = ceil(W / 6)),
-        or, in a share MASK_ASPECT of the batches, the bottom 8/27 of a narrower picture."""
-        r = np.random.default_rng([self.seed, i // self.batch, 7])
-        W = self.WIDTHS[r.integers(len(self.WIDTHS))]
-        narrow = float(os.environ.get('MASK_ASPECT', '0'))
-        if narrow > 0 and r.random() < narrow:
-            W = self.NARROW_WIDTHS[r.integers(len(self.NARROW_WIDTHS))]
-            if r.random() < .5:
-                aspect = self.NARROW_ASPECTS[r.integers(len(self.NARROW_ASPECTS))]
-            else:
-                aspect = math.exp(r.uniform(math.log(9 / 16), math.log(16 / 9)))
-            picture_height = int(round(W / aspect))
-            return W, max(int(math.ceil(W / 6)), int(math.ceil(8 * picture_height / 27)))
-        return W, int(math.ceil(W / 6))
-
-    def plate(self, rng, W, H, source=False):
-        # MASK_DRAWN is the share of backgrounds taken from line drawings and flat illustration
-        # (plates-drawn/), which the video frames lack; off, every item is as before. With source
-        # the answer is (plate, whether it is drawn).
-        drawn = float(os.environ.get('MASK_DRAWN', '0'))
-        is_drawn = drawn > 0 and rng.random() < drawn
-        if is_drawn:
-            im = cv2.imread(str(self.drawn[int(rng.integers(len(self.drawn)))]))
-        elif rng.random() < .25:
+    def plate(self, rng, W, H):
+        """A background of WxH (float32 HxWx3): a film plate or a real caption's clean frame, cut to the shape."""
+        if rng.random() < .25:
             im = cv2.imread(str(self.real[int(rng.integers(len(self.real)))][1]))
         else:
             im = cv2.imread(str(self.plates[int(rng.integers(len(self.plates)))]))
@@ -550,184 +512,4 @@ class Bands:
             out[int(H * rng.uniform(.25, .8)):] = rng.uniform(0, 6)
         if rng.random() < .3:
             out = np.clip((out - 127) * rng.uniform(.6, 1.35) + 127 + rng.uniform(-35, 35), 0, 255)
-        return (out, is_drawn) if source else out
-
-    def real_narrow(self, rng, W, H):
-        """A real caption in the band of a narrower picture: a window of its 16:9 frame as wide as such
-        a picture of the frame's height, whose bottom 8/27 are the frame's bottom 320 rows. None when
-        the caption is wider than the window or the picture would be taller than the frame allows."""
-        cap, clean, af = self.real[int(rng.integers(len(self.real)))]
-        caption = cv2.cvtColor(cv2.imread(str(cap)), cv2.COLOR_BGR2RGB)[-320:]
-        fw = caption.shape[1]
-        cw = int(round(320 * W / H))
-        if cw >= fw:
-            return None
-        full = np.asarray(Image.open(af))[-320:].astype(np.float32)
-        xs = np.flatnonzero(full.max(0) >= 5)
-        if len(xs) and xs[-1] - xs[0] + 1 > cw:
-            return None
-        lo, hi = (max(0, xs[-1] - cw + 1), min(xs[0], fw - cw)) if len(xs) else (0, fw - cw)
-        x0 = int(rng.integers(lo, hi + 1))
-        cut = np.s_[:, x0:x0 + cw]
-        bg = cv2.cvtColor(cv2.imread(str(clean)), cv2.COLOR_BGR2RGB)[-320:]
-        if rng.random() < .25:  # the same picture without its caption
-            rgb, alpha = bg[cut], np.zeros((320, cw), np.uint8)
-        else:
-            rgb = caption[cut]
-            alpha = np.rint(visible(full[cut], rgb.astype(np.float32), bg[cut].astype(np.float32))).astype(np.uint8)
-        if rng.random() < .5:
-            rgb = np.clip(rgb.astype(np.float32) * rng.uniform(.8, 1.15) + rng.uniform(-12, 12), 0, 255).astype(np.uint8)
-        if (W, H) != (cw, 320):
-            inter = cv2.INTER_AREA if W < cw else int(rng.choice([cv2.INTER_LINEAR, cv2.INTER_CUBIC]))
-            rgb, alpha = cv2.resize(np.ascontiguousarray(rgb), (W, H), interpolation=inter), cv2.resize(np.ascontiguousarray(alpha), (W, H), interpolation=inter)
-        return np.ascontiguousarray(rgb), np.ascontiguousarray(alpha), 0, np.zeros(alpha.shape, np.uint8), np.zeros(alpha.shape, np.uint8)
-
-    def remix(self, rng, W, H, plate):
-        """A real caption's own pixels, lifted off its picture and laid on another one."""
-        for _ in range(8):
-            cap, clean, af = self.real[int(rng.integers(len(self.real)))]
-            a = np.asarray(Image.open(af))[-320:].astype(np.float32) / 255
-            ys, xs = np.where(a >= .02)
-            if len(ys) > 200:
-                break
-        else:
-            return np.clip(plate, 0, 255).astype(np.uint8), np.zeros((H, W), np.uint8), 1, np.zeros((H, W), np.uint8), np.zeros((H, W), np.uint8)
-        sl = np.s_[max(0, ys.min() - 2):ys.max() + 3, max(0, xs.min() - 2):xs.max() + 3]
-        rgb = cv2.cvtColor(cv2.imread(str(cap)), cv2.COLOR_BGR2RGB)[-320:][sl].astype(np.float32)
-        bg = cv2.cvtColor(cv2.imread(str(clean)), cv2.COLOR_BGR2RGB)[-320:][sl].astype(np.float32)
-        a = a[sl]
-        pig = np.clip((rgb - bg * (1 - a[..., None])) / np.maximum(a[..., None], 1 / 255), 0, 255)
-        u = rng.random()
-        if u < .45:  # other paint, the same shape
-            lum = pig.mean(2, keepdims=True) / 255
-            light, dark = (rng.integers(190, 256, 3), rng.integers(0, 40, 3)) if u < .2 else (rng.integers(0, 60, 3), rng.integers(200, 256, 3)) if u < .3 else (rng.integers(100, 256, 3), rng.integers(0, 120, 3))
-            pig = dark + lum * (light - dark)
-        h, w = a.shape
-        s = float(rng.choice([.6, .8, 1., 1., 1.25, 1.6, 2.2])) * W / 1920
-        s = min(s, (W - 4) / w, (H - 4) / h)
-        size = (max(2, round(w * s)), max(2, round(h * s)))
-        inter = cv2.INTER_AREA if s < 1 else int(rng.choice([cv2.INTER_LINEAR, cv2.INTER_CUBIC]))
-        a2 = np.clip(cv2.resize(a, size, interpolation=inter), 0, 1)
-        fg = cv2.resize((pig * a[..., None]).astype(np.float32), size, interpolation=inter)
-        h, w = a2.shape
-        x = int(np.clip(round((W - w) * rng.uniform(.2, .8)), 0, W - w))
-        y = int(rng.integers(0, H - h + 1)) if rng.random() < .4 else int((H - h) * rng.uniform(.5, 1.))
-        ss = np.s_[y:y + h, x:x + w]
-        before = plate[ss].copy()
-        plate[ss] = fg + (1 - a2[..., None]) * plate[ss]
-        alpha = np.zeros((H, W), np.float32)
-        alpha[ss] = visible(a2, plate[ss], before, max(1, round(W / 960)))
-        rgb8 = np.clip(plate, 0, 255).astype(np.uint8)
-        if rng.random() < .35:
-            ok, buf = cv2.imencode('.jpg', rgb8[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(50, 96))])
-            rgb8 = cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1]
-        return np.ascontiguousarray(rgb8), np.rint(alpha * 255).astype(np.uint8), 2, np.zeros((H, W), np.uint8), np.zeros((H, W), np.uint8)
-
-    def __getitem__(self, i):
-        """One item; with MASK_PAIR=1 the item and its twin on another picture, one after the other."""
-        a = self._item(i)
-        return a + self._item(i, 1) if os.environ.get('MASK_PAIR') == '1' else a
-
-    def _item(self, i, view=0):
-        rng = np.random.default_rng([self.seed, i])
-        W, H = self.size(i)
-        wide = H == int(math.ceil(W / 6))
-        if not wide and rng.random() < self.real_share:
-            real = self.real_narrow(rng, W, H)
-            if real is not None:
-                return real
-        if wide and rng.random() < self.real_share:
-            cap, clean, af = self.real[int(rng.integers(len(self.real)))]
-            if rng.random() < .25:  # the same picture without its caption
-                rgb = cv2.cvtColor(cv2.imread(str(clean)), cv2.COLOR_BGR2RGB)[-320:]
-                alpha = np.zeros(rgb.shape[:2], np.uint8)
-            else:
-                rgb = cv2.cvtColor(cv2.imread(str(cap)), cv2.COLOR_BGR2RGB)[-320:]
-                bg = cv2.cvtColor(cv2.imread(str(clean)), cv2.COLOR_BGR2RGB)[-320:]
-                alpha = np.rint(visible(np.asarray(Image.open(af))[-320:].astype(np.float32), rgb.astype(np.float32), bg.astype(np.float32))).astype(np.uint8)
-            if rng.random() < .5:
-                rgb = np.clip(rgb.astype(np.float32) * rng.uniform(.8, 1.15) + rng.uniform(-12, 12), 0, 255).astype(np.uint8)
-            if W != rgb.shape[1]:
-                inter = cv2.INTER_AREA if W < rgb.shape[1] else int(rng.choice([cv2.INTER_LINEAR, cv2.INTER_CUBIC]))
-                rgb, alpha = cv2.resize(rgb, (W, H), interpolation=inter), cv2.resize(alpha, (W, H), interpolation=inter)
-            return np.ascontiguousarray(rgb), np.ascontiguousarray(alpha), 0, np.zeros(alpha.shape, np.uint8), np.zeros(alpha.shape, np.uint8)
-        plate, drawn = self.plate(rng, W, H, True)
-        # Kind 3: generated on a drawn background, whose strokes are ink of a kind but in no text line.
-        drawn_kind = 3 if drawn else None
-        if view and os.environ.get('MASK_TWIN', 'shift') == 'other':  # the twin on a different picture altogether
-            plate, drawn = self.plate(np.random.default_rng([self.seed, i, 99]), W, H, True)
-            drawn_kind = 3 if drawn else None
-        elif view:  # the twin as the next frame would be: the picture behind has moved a little, the caption has not
-            r2 = np.random.default_rng([self.seed, i, 99])
-            move = np.float32([[1, 0, r2.uniform(-10, 10) * W / 1920], [0, 1, r2.uniform(-5, 5) * W / 1920]])
-            plate = cv2.warpAffine(plate, move, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-        tilt = os.environ.get('MASK_TILT', 'neg')  # neg: tilted text is picture; pos: it is ink; both: ink, and handed out apart
-        any_angle = tilt in ('pos', 'both')
-        tilt_alpha = np.zeros((H, W), np.float32)
-        logo_alpha = np.zeros((H, W), np.float32)
-        if tilt == 'neg' and rng.random() < .22:
-            distract(rng, W, H, plate, None, tilted=True)  # tilted text of the scene: part of the picture
-        if rng.random() < .16:
-            item = self.remix(rng, W, H, plate)
-            return item[:2] + (drawn_kind,) + item[3:] if drawn_kind else item
-        logos = float(os.environ.get('MASK_LOGO', '.2'))
-        if logos > 0 and rng.random() < .14:
-            for _ in range(int(rng.integers(1, 4))):
-                logo(rng, W, H, plate, None)  # graphics of the scene
-        before = plate.copy()
-        alpha = None
-        if rng.random() > .14:
-            alpha = caption(rng, W, H, plate)
-            if alpha is not None and rng.random() < .07:
-                second = caption(rng, W, H, plate)  # a second caption elsewhere, drawn over the first
-                if second is not None:
-                    alpha = np.maximum(alpha * (1 - second), second)
-        if alpha is None:
-            alpha = np.zeros((H, W), np.float32)
-        if rng.random() < (.36 if any_angle else .16):  # level text on the screen is ink; text at any angle too unless MASK_TILT=neg
-            alpha = np.ascontiguousarray(alpha)
-            distract(rng, W, H, plate, alpha, tilted=None if any_angle else False, tilt_alpha=tilt_alpha)
-        if rng.random() < logos:
-            alpha = np.ascontiguousarray(alpha)
-            logo(rng, W, H, plate, alpha, logo_alpha if tilt == 'both' else None)
-        logo_alpha = visible(logo_alpha, plate, before, max(1, round(W / 960)))
-        alpha = visible(alpha, plate, before, max(1, round(W / 960)))
-        tilt_alpha = np.minimum(tilt_alpha, alpha)
-        if rng.random() < .3:
-            s = float(rng.uniform(.3, .8))
-            plate = cv2.GaussianBlur(plate, (0, 0), s)
-            alpha = cv2.GaussianBlur(alpha, (0, 0), s)
-            tilt_alpha = cv2.GaussianBlur(tilt_alpha, (0, 0), s)
-            logo_alpha = cv2.GaussianBlur(logo_alpha, (0, 0), s)
-        if rng.random() < .3:
-            noise = np.empty(plate.shape, np.float32)
-            cv2.setRNGSeed(int(rng.integers(1 << 30)))
-            cv2.randn(noise, 0, float(rng.uniform(.5, 3.)))
-            plate = plate + noise
-        rgb = np.clip(plate, 0, 255).astype(np.uint8)
-        hard = os.environ.get('MASK_AUG', '1') == '1'  # the HDR desktop's look and strong compression, or neither
-        if hard and rng.random() < .12:
-            rgb = as_hdr_desktop(rgb, float(rng.uniform(1., 6.)))
-        if rng.random() < .45:
-            ok, buf = cv2.imencode('.jpg', rgb[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(18 if hard else 45, 96))])
-            rgb = cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1]
-        return np.ascontiguousarray(rgb), np.rint(alpha * 255).astype(np.uint8), drawn_kind or 1, np.rint(tilt_alpha * 255).astype(np.uint8), np.rint(logo_alpha * 255).astype(np.uint8)
-
-
-if __name__ == '__main__':
-    import sys
-    import time
-    ds = Bands(4, seed=5)
-    print('plates', len(ds.plates), 'real', len(ds.real), 'hanzi', len(HANZI), 'words', len(WORDS))
-    out = paths.work() / 'preview'
-    out.mkdir(exist_ok=True)
-    t = time.perf_counter()
-    for i in range(int(sys.argv[1]) if len(sys.argv) > 1 else 16):
-        rgb, a, kind, _, mark = ds[i * 4]
-        a = np.maximum(a, mark // 2)  # the logo's shape shows grey in the preview
-        h, w = a.shape
-        sheet = np.concatenate([rgb, np.repeat(a[..., None], 3, 2)], 0)
-        if w > 1920:
-            sheet = cv2.resize(sheet, (1920, int(sheet.shape[0] * 1920 / w)), interpolation=cv2.INTER_AREA)
-        cv2.imwrite(str(out / f'{i:02d}_{w}_{kind}.jpg'), sheet[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 90])
-    print('seconds per item', (time.perf_counter() - t) / 16)
+        return out

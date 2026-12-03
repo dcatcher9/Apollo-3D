@@ -10,8 +10,9 @@ source (owner, 1 December 2026: every test group has a training counterpart, nev
   dense  PD12M pictures h4 marked and the eye check found clean or scene-text-only; 25% of each style held out
 
 The PD12M check files have one jsonl line per picture of the pd12m mining run, {"n": 3, "kind": "clean" |
-"scene" | "overlay" | "unclear"}. Writes <out>/pools.json (training; MASK_QUOTA) and <out>/test_groups.json
-(held-out groups; test_fp_sets.py with FP_NEW=1).
+"scene" | "overlay" | "unclear"}. Writes <out>/pools.json (training; MASK_QUOTA), <out>/pools_clean.json (the same
+without the pictures that hold scene text; read by the all-text trial, since removed) and <out>/test_groups.json (held-out groups;
+test_fp_sets.py with FP_NEW=1).
 Usage: python -I build_pools.py <out-dir> <pd12m check.jsonl>...
 """
 import json
@@ -57,6 +58,9 @@ for c in sys.argv[2:]:
             r = json.loads(line)
             kinds[int(r['n'])] = r['kind']
 marked = set(pics.values())  # the pictures h4 marked (checked); the rest were left alone by h4
+# The pictures that hold scene text (sorted by eye): left out of pools_clean.json, for the all-text trial, under which
+# their unlabelled level text would teach that such text is not protected.
+scene_only = set(sorted_text.rglob('*.jpg'))
 img = paths.pd12m() / 'images'
 train_dense, test_dense = [], []
 for style in sorted(p.name for p in img.iterdir() if p.is_dir()):
@@ -69,6 +73,8 @@ for style in sorted(p.name for p in img.iterdir() if p.is_dir()):
             n = next(k for k, v in pics.items() if v in (rel, relp))
             if kinds.get(n) in ('clean', 'scene'):
                 keep.append(f)
+                if kinds.get(n) == 'scene':
+                    scene_only.add(f)
         # A picture h4 left alone was never looked at by eye: it may hold overlay text h4 missed, so it is
         # not used (a missed signature would teach the model not to protect it).
     a, b = split(keep, .25)
@@ -79,8 +85,10 @@ pools = {'3d': train_3d, '2d': train_2d, 'flat': flat, 'dense': train_dense}
 tests = {'3d-heldout': test_3d, '2d-heldout': test_anime, 'dense-heldout': test_dense,
          '2d-scene': sorted((sorted_text / 'animebg/test-scene').glob('*.jpg'))}
 (out / 'pools.json').write_text(json.dumps({k: [str(f) for f in v] for k, v in pools.items()}, indent=0))
+clean = {k: [str(f) for f in v if f not in scene_only] for k, v in pools.items()}
+(out / 'pools_clean.json').write_text(json.dumps(clean, indent=0))
 (out / 'test_groups.json').write_text(json.dumps({k: [str(f) for f in v] for k, v in tests.items()}, indent=0))
 for k, v in pools.items():
-    print('train', k, len(v))
+    print('train', k, len(v), 'clean', sum(f not in scene_only for f in v))
 for k, v in tests.items():
     print('test ', k, len(v))

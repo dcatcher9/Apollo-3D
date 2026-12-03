@@ -1,19 +1,14 @@
-"""Whole pictures for the one-pass trial (MASK_GH=544): the network reads the whole picture, scaled
-to 960 wide as the band was, instead of the band at its bottom.
+"""Whole pictures for the text mask model: the network reads the whole picture, scaled to 960x544.
 
-item(i) -> (rgb uint8 HxWx3, alpha uint8 HxW, kind, tilt uint8 HxW, logo uint8 HxW), as synth.Bands.
-The picture is a whole background frame cut to the picture's shape. On it, anywhere:
-  - captions as the band generator draws them, in a strip as tall as the host's band would be, most
-    often near the bottom of a 16:9 picture and anywhere from 30% of the height down in a narrower
-    one (where a portrait video's captions stand);
-  - titles: the same in a taller strip, so with larger letters, anywhere;
-  - level text of the screen and tilted text (MASK_TILT=both), and graphics of the scene;
-  - corner logos in the picture's own corners (MASK_LOGO), whose word is text ink and whose whole
-    mark is the logo mask;
-  - real captions of the study's fitting rows, on their whole frame.
-A share MASK_ASPECT of the batches are pictures narrower or wider than 16:9. MASK_DRAWN and
-MASK_DRAWN_ROLE work as in synth.Bands. With MASK_TILT_INPUT=1 tilted text is drawn by the angle
-the network sees after the picture is stretched to 960xGH.
+item(i) -> (rgb uint8 HxWx3, all ink uint8 HxW, kind, ink of no line (tilted, scene) uint8 HxW, ink of a column
+uint8 HxW, the overlay units' boxes UNIT_LIMIT x 4, free ink uint8 HxW, a logo's whole mark uint8 HxW).
+The balanced sampler (MASK_QUOTA=<pools.json>, required): the item's picture shape, background domain and text
+recipe by fixed shares (_slot), the not-protected look-alikes drawn by chance on every recipe. Text: captions as
+synth.caption draws them and the overlay bank's renders (subtitles, titles, credit rolls, film credits, lower
+thirds, columns, character cards, scene-change captions, decorated columns), decorative titles, columns of upright
+characters, corner logos and brand marks (whose word is text ink and whose whole mark is the logo mask), real
+captions and real titles on their whole frame; scene text, tilted text and graphics of the scene. Tilted text is
+drawn by the angle the network sees after the picture is stretched to 960x544 (synth.picture_angle).
 """
 import json
 import math
@@ -28,26 +23,13 @@ import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 import synth  # noqa: E402
-from model import AXES, GH, GW  # noqa: E402
-from synth import EN_FONTS, JA_FONTS, ZH_FONTS, Bands, as_hdr_desktop, caption, colours, distract, font, logo, phrase, visible  # noqa: E402
-
-_K = [1.0]  # the stretch of the current picture on its way to the network: (GH / H) / (GW / W)
-
-
-def _picture_angle(ang, W, H):
-    """A tilt meant as the network sees it, for the whole picture (see synth.picture_angle)."""
-    if os.environ.get('MASK_TILT_INPUT') != '1' or abs(_K[0] - 1) < 1e-3:
-        return ang
-    r = math.radians(ang)
-    return math.degrees(math.atan2(math.sin(r), math.cos(r) / _K[0]))
-
-
-synth.picture_angle = _picture_angle
+from model import GH, GW  # noqa: E402
+from synth import EN_FONTS, JA_FONTS, ZH_FONTS, Bands, caption, colours, distract, font, logo, phrase, visible  # noqa: E402
 
 
 def vertical_text(rng, W, H, plate, alpha, vert):
     """One to four columns of upright characters drawn on the screen, as titles and names are: text to
-    protect, standing in a column (MASK_AXES)."""
+    protect, standing in a column."""
     lang = 'zh' if rng.random() < .7 else 'ja'
     size = max(12, int(H * rng.uniform(.025, .09)))
     fnt = font(str(rng.choice(ZH_FONTS if lang == 'zh' else JA_FONTS)), size)
@@ -87,17 +69,19 @@ def _lines(rng, lang, most=14):
     return txt.upper() if lang == 'en' and rng.random() < .5 else txt
 
 
-def scene_text(rng, W, H, plate, alpha, scene):
+def scene_text(rng, W, H, plate, alpha, scene, free):
     """Text that belongs to the scene (owner 1 December 2026): letters on a surface of the
     picture (a sign, a label, a page, or the surface itself) seen in perspective, lit, blurred and grainy
     with it and sometimes partly hidden; a third of them face the camera level. Ink that is not
-    protected: added to alpha and to scene (the part of the ink that is not protected)."""
+    protected: added to alpha and to scene (the part of the ink that is not protected); a level word with no
+    board looks laid on the picture and goes to free instead (the free map)."""
     for _ in range(int(rng.integers(1, 3))):
         lang = str(rng.choice(['zh', 'en', 'en', 'ja']))
         size = max(10, int(H * rng.uniform(.025, .12)))
         fnt = font(str(rng.choice(FONTS[lang])), size)
         txt = _lines(rng, lang)
-        if lang != 'en' and rng.random() < .35:  # a vertical sign or plaque (owner 1 December 2026: horizontal and vertical)
+        upright = lang != 'en' and rng.random() < .35
+        if upright:  # a vertical sign or plaque (owner 1 December 2026: horizontal and vertical)
             txt = '\n'.join(phrase(rng, lang).replace(' ', '')[:int(rng.integers(2, 9))] or '店')
         gap = int(size * .15)
         box = ImageDraw.Draw(Image.new('L', (8, 8))).multiline_textbbox((0, 0), txt, font=fnt, spacing=gap)
@@ -133,7 +117,7 @@ def scene_text(rng, W, H, plate, alpha, scene):
         lit = np.clip(ambient / max(1., ambient.mean()), .5, 1.5)
         # A level word facing the camera with no surface behind it looks like an overlay title: it always
         # stands on a board (12-01: such words, not protected, were what the titles' misses looked like).
-        board = level or rng.random() < .6
+        board = rng.random() < BOARD if level else rng.random() < .6
         bc = ambient * (1 - (t := rng.uniform(.3, .85))) + rng.integers(0, 256, 3) * t
         dark = (bc.mean() if board else ambient.mean()) > 128
         tc = rng.integers(0, 70, 3) if dark else rng.integers(185, 256, 3)
@@ -172,7 +156,10 @@ def scene_text(rng, W, H, plate, alpha, scene):
         s = np.s_[y0:y0 + oh, x0:x0 + ow]
         alpha[s], scene[s] = alpha[s] * (1 - la), scene[s] * (1 - la)  # ink this surface hides is gone
         alpha[s] = np.maximum(alpha[s], wi)
-        scene[s] = np.maximum(scene[s], wi)
+        if level and not board:  # a level word with no surface looks laid on: free
+            free[s] = np.maximum(free[s], wi)
+        else:
+            scene[s] = np.maximum(scene[s], wi)
 
 
 def overlay_title(rng, W, H, plate, alpha, scene):
@@ -220,8 +207,7 @@ def overlay_title(rng, W, H, plate, alpha, scene):
     for k in range(1, ext + 1):  # the extruded depth (or, with ext small, a dropped shadow)
         e = np.maximum(e, np.roll(np.roll(b, int(round(step[1] * k)), 0), int(round(step[0] * k)), 1))
     e = np.maximum(e - b, 0)
-    turn = min(25., float(os.environ.get('MASK_OVERLAY_MAX', '90')))  # within the overlay limit (MASK_OVERLAY_MAX)
-    ang = 0. if rng.random() < .5 else float(rng.uniform(-turn, turn))
+    ang = 0. if rng.random() < .5 else float(rng.uniform(-OVERLAY_MAX, OVERLAY_MAX))
     if ang:
         M = cv2.getRotationMatrix2D((tw / 2, th / 2), ang, 1.)
         cos, sin = abs(M[0, 0]), abs(M[0, 1])
@@ -239,7 +225,7 @@ def overlay_title(rng, W, H, plate, alpha, scene):
     g = np.linspace(0, 1, oh, dtype=np.float32)[:, None, None]
     fill_col = np.asarray(fc, np.float32) * (1 - g) + fc2 * g if rng.random() < .5 else np.asarray(fc, np.float32)
     ec = np.asarray(oc, np.float32) * rng.uniform(.2, .6)
-    op = 1. if rng.random() < .6 else rng.uniform(.4, .85)  # a faint title over the picture
+    op = 1. if rng.random() < .6 else rng.uniform(FAINT_MIN, .85)  # a faint title over the picture (FAINT_MIN)
     r = plate[s_]
     r = r * (1 - op * e[..., None]) + op * e[..., None] * ec
     r = r * (1 - op * b[..., None]) + op * b[..., None] * np.asarray(oc, np.float32)
@@ -250,10 +236,70 @@ def overlay_title(rng, W, H, plate, alpha, scene):
     scene[s_] = scene[s_] * (1 - np.maximum(b, e))
 
 
+def _luma(c):
+    return c[..., 0] * .2126 + c[..., 1] * .7152 + c[..., 2] * .0722
+
+
+def restyle_colour(rng, region):
+    """RESTYLE: a neutral grey, or a colour within 25 of the region's mean brightness and far from its colour."""
+    bg = region.reshape(-1, 3).mean(0)
+    if rng.random() < .5:
+        return np.full(3, rng.uniform(120, 230), np.float32)
+    c = rng.uniform(0, 255, (96, 3)).astype(np.float32)
+    dy = np.abs(_luma(c) - _luma(bg))
+    far = np.linalg.norm(c - bg, axis=1)
+    score = np.where(dy < 25, far, -dy)
+    return c[int(np.argmax(score))]
+
+
+def hud_frame(rng, W, H, plate):
+    """HUD: a frame over the whole picture (corner brackets, broken edge lines, ticks, a glow). Not ink."""
+    canvas = np.zeros((H, W), np.float32)
+    m = int(min(W, H) * rng.uniform(.02, .08))
+    lw = max(1, int(H * rng.uniform(.002, .006)))
+    x0, y0, x1, y1 = m, m, W - 1 - m, H - 1 - m
+
+    def seg(a, b):
+        cv2.line(canvas, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), 1., lw, cv2.LINE_AA)
+    for (ax, ay), (bx, by) in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+        if rng.random() < .3:
+            continue  # an edge left open
+        if rng.random() < .5:
+            seg((ax, ay), (bx, by))
+        else:  # broken into dashes
+            k = int(rng.integers(3, 12))
+            for j in range(k):
+                t0, t1 = j / k, j / k + rng.uniform(.3, .8) / k
+                seg((ax + (bx - ax) * t0, ay + (by - ay) * t0), (ax + (bx - ax) * t1, ay + (by - ay) * t1))
+    L = min(W, H) * rng.uniform(.05, .15)
+    thick = lw * int(rng.integers(1, 4))
+    for cx, cy, sx, sy in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x1, y1, -1, -1), (x0, y1, 1, -1)):  # corner brackets
+        if rng.random() < .85:
+            d = m * rng.uniform(.2, .7)
+            pts = np.int32([[cx + sx * (L + d), cy + sy * d], [cx + sx * (d + L * .2), cy + sy * d],
+                            [cx + sx * d, cy + sy * (d + L * .2)], [cx + sx * d, cy + sy * (L + d)]])
+            cv2.polylines(canvas, [pts], False, 1., thick, cv2.LINE_AA)
+    for _ in range(int(rng.integers(0, 10))):  # ticks and short bars along the edges
+        if rng.random() < .5:
+            x = rng.uniform(x0, x1)
+            y = y0 if rng.random() < .5 else y1
+            seg((x, y), (x + rng.uniform(.02, .12) * W, y))
+        else:
+            y = rng.uniform(y0, y1)
+            x = x0 if rng.random() < .5 else x1
+            seg((x, y), (x, y + rng.uniform(.02, .12) * H))
+    col = [np.float32([200, 235, 255]), np.float32([255, 255, 255]), np.float32([232, 190, 95]),
+           rng.uniform(100, 255, 3).astype(np.float32)][int(rng.integers(4))]
+    a = canvas * float(rng.uniform(.5, 1.))
+    if rng.random() < .6:  # a glow
+        a = np.maximum(a, cv2.GaussianBlur(canvas, (0, 0), lw * rng.uniform(2, 5)) * float(rng.uniform(.3, .7)))
+    plate[:] = plate * (1 - a[..., None]) + col * a[..., None]
+
+
 def stacks(rng, W, H, plate):
     """Graphics of the scene that stand in a column or a row as characters do, but are not text: the
     same symbol or shape repeated, as coins in a pile, windows of a tower, beads, rungs, icons in a
-    menu. Not ink (MASK_AXES negatives for the column and row parts)."""
+    menu. Not ink (negatives for the column and row parts of the region)."""
     for _ in range(int(rng.integers(1, 4))):
         size = max(10, int(H * rng.uniform(.02, .09)))
         n = int(rng.integers(3, 10))
@@ -453,6 +499,52 @@ def skyline(rng, W, H, plate):
     plate[:] = img
 
 
+def hatching(rng, W, H, plate):
+    """Two to seven pen-drawn shapes (boxes, ellipses, slabs) outlined in a dark pen and shaded with close
+    parallel strokes, sometimes cross-hatched, as explainer videos shade buildings, clothes and furniture. Not text."""
+    pen = tuple(float(v) for v in rng.integers(0, 60, 3))
+    lw = max(1, int(round(H * rng.uniform(.0015, .004))))
+    img = plate.astype(np.float32)
+    for _ in range(int(rng.integers(2, 8))):
+        w, h = W * rng.uniform(.03, .2), H * rng.uniform(.05, .35)
+        x0, y0 = rng.uniform(0, W - w), rng.uniform(0, H - h)
+        m = np.zeros((H, W), np.uint8)
+        if rng.random() < .6:
+            cv2.rectangle(m, (int(x0), int(y0)), (int(x0 + w), int(y0 + h)), 255, -1)
+        else:
+            cv2.ellipse(m, (int(x0 + w / 2), int(y0 + h / 2)), (int(w / 2), int(h / 2)), float(rng.uniform(0, 180)),
+                        0, 360, 255, -1)
+        strokes = np.zeros((H, W), np.uint8)
+        gap = max(2., H * rng.uniform(.004, .012))
+        one = rng.random() < .6  # the draws in their old order
+        a0 = rng.uniform(0, math.pi)
+        for ang in ([a0] if one else [a0, a0 + rng.uniform(.6, 1.5)]):
+            dx, dy = math.cos(ang), math.sin(ang)
+            reach = int(math.hypot(w, h)) + 2
+            cx, cy = x0 + w / 2, y0 + h / 2
+            for t in np.arange(-reach / 2, reach / 2, gap):
+                px, py = cx - dy * t, cy + dx * t
+                cv2.line(strokes, (int(px - dx * reach), int(py - dy * reach)),
+                         (int(px + dx * reach), int(py + dy * reach)), 255, lw, cv2.LINE_AA)
+        a = (strokes.astype(np.float32) / 255 * (m > 0))
+        edge = cv2.morphologyEx(m, cv2.MORPH_GRADIENT, np.ones((lw + 1, lw + 1), np.uint8)).astype(np.float32) / 255
+        a = np.maximum(a, edge)[..., None]
+        img = img * (1 - a) + np.array(pen, np.float32) * a
+    plate[:] = img
+
+
+def line_art_dense(rng, W, H, plate, files):
+    """DENSE_LINES (12-02, after round ly): one dense pen drawing on a light plate (hatched shapes, a skyline's
+    window grids, a ring or heap of small figures), the fine detail the model took for text in explainer videos."""
+    k = rng.random()
+    if k < .4:
+        hatching(rng, W, H, plate)
+    elif k < .7:
+        skyline(rng, W, H, plate)
+    else:
+        crowd(rng, W, H, plate, files)
+
+
 def dense_scene(rng, W, H, plate, files):
     """MASK_QUOTA's dense domain (owner 1 December 2026): one or two of the dense picture kinds the model took
     for text (plants in a bed, branching coral, a crowd or ring of copies, a skyline). Not text."""
@@ -496,7 +588,7 @@ def clipart_scene(rng, W, H, files, under=None):
 
 
 def blobs(rng, W, H, plate):
-    """MASK_BLOBS=1: soft compact shapes of the scene in the picture's corners, as clouds, bushes, puffs of
+    """Soft compact shapes of the scene in the picture's corners, as clouds, bushes, puffs of
     smoke or patches of grass are, where a logo sits but which are not one. Not ink (negatives for the
     logo network)."""
     for _ in range(int(rng.integers(1, 4))):
@@ -516,16 +608,177 @@ def blobs(rng, W, H, plate):
         plate[:] = plate * (1 - a * rng.uniform(.5, 1.)) + a * rng.uniform(.5, 1.) * col
 
 
-BLOBS = os.environ.get('MASK_BLOBS') == '1'
-SCENE_WORD = os.environ.get('MASK_SCENE_WORD') == '1'
-
-# MASK_QUOTA=<pools.json> (owner 1 December 2026: a balanced training set, so that a test group's kind of
+# MASK_QUOTA=<pools.json> (required; owner 1 December 2026: a balanced training set, so that a test group's kind of
 # picture is never left to chance): fixed shares instead of independent dice. Every 10 batches have the
 # same shapes, every 20 pictures the same background domains and the same text recipes, each in its own
 # shuffled order. pools.json lists the background files of the 3d, 2d, flat and dense domains (split by
 # source from the test set); the live domain is the film plates and the real captions' clean frames.
 QUOTA = os.environ.get('MASK_QUOTA')
 REAL_TITLES = os.environ.get('MASK_REAL_TITLES')
+# The share of the real-caption domain that is a real title frame (MASK_REAL_TITLES).
+REAL_TITLE_SHARE = .15
+# The share of the subtitle recipe the bank renders (12-01: at .7 the old captions' more varied colours went
+# missing, and grey serif credits with them).
+BANK_SUB = .3
+# The largest turn of a decorative title, in degrees.
+OVERLAY_MAX = 4.
+# 12-02 live test (short drama in a browser): what the candidate tore or missed, and what it took in the corners.
+# MASK_OVERLAY_BANK_EXTRA=<dir>: overlay_bank.py's 'card', 'time' and 'deco' kinds, a bank of their own. With it,
+# CARDS (share of the vertical recipe that is a character card) and TIMES (share of the title recipe that is a
+# scene-change caption, two fifths of them on a darkened picture). See-through watermarks are not drawn (owner 12-02:
+# free, text the model may protect; runs from round 4 have none). Small bright dots in the corners, and scene
+# characters touching a brand mark (mark_neighbours), both not protected (the logo head took a star and the strokes
+# of a flag's characters beside the mark).
+EXTRA_BANK = os.environ.get('MASK_OVERLAY_BANK_EXTRA')
+CARDS = .5
+# DECO (owner 12-02: the vertical and decoration lines): the share of the vertical recipe's other items that are the
+# bank's 'deco' columns, lines beside them or a frame around them, all protected.
+DECO = .5
+TIMES = .3
+# Round 3 (12-02, after outside advice): FAINT_MIN (owner 12-02, with the outside advice): protected overlays are at
+# least this opaque (a drawn faint title from it, a bank overlay rendered fainter, as a film credit's fade, raised to
+# FAINT_MIN..1). Before, faint titles from .4 and watermarks up to .62 taught opposite answers for the same look.
+FAINT_MIN = .75
+# The free map (owner 12-02, the three-label rule of apply_labels.py: positive, negative, ignore): flat tilted text
+# laid on the picture (distract's tilted lines) is overlay text the model is free to protect or not, so it is IGNORED
+# (the item's 'free' map, before the logo's mark) instead of taught as not protected. So are words that look laid on
+# the picture though drawn as the scene's: scene_text's level words with no board, and the flat characters beside a
+# brand mark (mark_neighbours), which nothing tells from an overlay, and marks and logos fainter than FAINT_MIN. Text
+# of the scene on a surface or in perspective stays negative; tilted titles (overlay_title) stay protected. The losses
+# (train.py) ask nothing about free cells.
+# RESTYLE: the share of the bank's protected overlays drawn in one flat colour without their outline: half of
+# them a neutral grey, half a colour about as bright as the picture behind (told apart by its colour only, as the
+# grey brush title of live frame 4 is from its orange sky).
+RESTYLE = .3
+# BOARD: the share of level scene text that stands on a board. Level scene text also stands alone, so that a frame
+# around text is not what tells scene text from an overlay.
+BOARD = .5
+# HUD: the share of items with a frame over the whole picture, as a game or a 'system' screen draws (live frame
+# 6): corner brackets, broken edge lines and ticks, with a glow; half of them over a blurred picture. Graphics, not ink.
+HUD = .15
+# LINE_NEG (12-02, after round lx): the share of items with thin lines of the picture alone, away from any
+# overlay text (a drawn figure's trouser legs, poles, chair legs, frames): not protected. With the protected
+# divider lines of round lx, the model took the long upright strokes of explainer drawings as dividers.
+LINE_NEG = .35
+# DENSE_LINES (12-02, after round ly): the share of the flat domain's explainer scenes that also get a dense pen
+# drawing (line_art_dense); with it, half the dense domain's synthetic scenes are such a drawing on white or paper.
+DENSE_LINES = .6
+# MARK_MIN (owner 12-02, with the host's least logo size): no mark narrower than this share of the height in either
+# direction (the width's share scaled to the picture's shape); a smaller one is grown.
+MARK_MIN = .025
+# The overlay units (owner 12-02: the model gives the boxes): each item also gives the boxes of its overlay units, as
+# the generator pastes them: a subtitle (one or two lines), a title, a credit block, a character card, a mark, a
+# channel name, a notice, a column, a scene-change caption; not scene text or tilted text. The real
+# frames' units are the connected parts of their labels, grown along their lines. Up to UNIT_LIMIT boxes, as
+# (x0, y0, x1, y1) shares of the picture; -1 where there are fewer.
+UNIT_LIMIT = 16
+
+
+def unit_box(mask, dy=0, dx=0):
+    """The box of a mask's set pixels, moved by (dy, dx), or None when it has fewer than 20."""
+    ys, xs = np.nonzero(mask)
+    if len(ys) < 20:
+        return None
+    return (xs.min() + dx, ys.min() + dy, xs.max() + 1 + dx, ys.max() + 1 + dy)
+
+
+def unit_boxes(units, W, H):
+    out = np.full((UNIT_LIMIT, 4), -1., np.float32)
+    for i, b in enumerate([b for b in units if b is not None][:UNIT_LIMIT]):
+        out[i] = (b[0] / W, b[1] / H, b[2] / W, b[3] / H)
+    return out
+
+
+def label_units(label, W, H):
+    """The units of a real frame: its label's ink grown along lines (2% of the width, 1.2% of the height) and
+    8-connected, each part's ink box."""
+    ink = label > 127
+    grown = cv2.dilate(ink.astype(np.uint8), np.ones((max(1, int(H * .012)), max(1, int(W * .02))), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(grown, connectivity=8)
+    return [unit_box(ink & (lab == i)) for i in range(1, n)]
+
+
+def scene_lines(rng, W, H, plate):
+    """One to six thin strokes of the picture, mostly upright, single or in parallel pairs, a little wobbly
+    and sometimes leaning, mostly dark on the picture: part of the picture, not ink."""
+    for _ in range(int(rng.integers(1, 7))):
+        m = np.zeros((H, W), np.uint8)
+        length = H * float(rng.uniform(.06, .5))
+        width = max(1, int(round(H * float(rng.uniform(.0015, .007)))))
+        upright = rng.random() < .75
+        lean = np.deg2rad(rng.uniform(-10, 10) if rng.random() < .6 else 0)
+        x, y = float(rng.uniform(0, W)), float(rng.uniform(0, H))
+        gaps = [0.] if rng.random() < .5 else [0., H * float(rng.uniform(.008, .06))]
+        n = 8
+        t = np.linspace(0, 1, n)
+        wob = rng.normal(0, H * .002, n) if rng.random() < .6 else np.zeros(n)
+        for g in gaps:
+            if upright:
+                xs = x + g + t * length * np.sin(lean) + wob
+                ys = y + t * length
+            else:
+                xs = x + t * length
+                ys = y + g + t * length * np.sin(lean) + wob
+            pts = np.round(np.stack([xs, ys], 1) * 16).astype(np.int32)[None]
+            cv2.polylines(m, pts, False, 255, width, cv2.LINE_AA, shift=4)
+        a = (m.astype(np.float32) / 255 * float(rng.uniform(.7, 1.)))[..., None]
+        c = np.array(rng.uniform(0, 60, 3) if rng.random() < .7 else rng.uniform(0, 255, 3), np.float32)
+        plate[:] = plate * (1 - a) + c * a
+
+
+def corner_dots(rng, W, H, plate):
+    """One to eight small bright dots (stars, bokeh, sparks) in the picture's corners: part of the picture."""
+    for _ in range(int(rng.integers(1, 9))):
+        x = W * (rng.uniform(0, .28) if rng.random() < .5 else rng.uniform(.72, 1))
+        y = H * (rng.uniform(0, .28) if rng.random() < .5 else rng.uniform(.72, 1))
+        r = max(1., W * float(rng.uniform(.0012, .006)))
+        pad = int(r * 4) + 2
+        x0, y0 = int(np.clip(x - pad, 0, W - 1)), int(np.clip(y - pad, 0, H - 1))
+        x1, y1 = min(W, x0 + 2 * pad), min(H, y0 + 2 * pad)
+        if x1 - x0 < 3 or y1 - y0 < 3:
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        d = np.hypot(xx - x, yy - y)
+        a = (np.clip(r + .5 - d, 0, 1) * rng.uniform(.6, 1.))[..., None]
+        a = cv2.GaussianBlur(a[..., 0], (0, 0), max(.3, r * float(rng.uniform(.1, .6))))[..., None]
+        c = np.array([255, 255, 255] if rng.random() < .5 else rng.uniform(170, 255, 3), np.float32)
+        plate[y0:y1, x0:x1] = plate[y0:y1, x0:x1] * (1 - a) + c * a
+
+
+def mark_neighbours(rng, W, H, plate, alpha, scene, box):
+    """One to three big characters of the scene (a flag's, a sign's) touching a brand mark's box from the picture's
+    inside, drawn before the mark: ink of the scene, not protected, and not the logo."""
+    x0, y0, x1, y1 = box
+    side = max(x1 - x0, y1 - y0)
+    for _ in range(int(rng.integers(1, 4))):
+        size = max(10, int(side * rng.uniform(.6, 1.6)))
+        lang = 'zh' if rng.random() < .7 else 'en'
+        fnt = font(str(rng.choice(ZH_FONTS if lang == 'zh' else EN_FONTS)), size)
+        ch = (phrase(rng, 'zh').replace(' ', '') or '屠')[:1] if lang == 'zh' else str(rng.choice(list('AEKMRSWX')))
+        bb = fnt.getbbox(ch)
+        tw, th = bb[2] - bb[0] + 4, bb[3] - bb[1] + 4
+        tile = Image.new('L', (tw, th), 0)
+        ImageDraw.Draw(tile).text((2 - bb[0], 2 - bb[1]), ch, font=fnt, fill=255)
+        ink = np.asarray(tile, np.float32) / 255
+        gap = side * float(rng.uniform(-.15, .1))
+        where = rng.random()
+        if where < .4:  # left of the mark, towards the picture's middle when the mark is on the right
+            px, py = (x0 - tw - gap if x0 > W / 2 else x1 + gap), y0 + rng.uniform(-.3, .8) * (y1 - y0)
+        elif where < .8:  # above or below it
+            px, py = x0 + rng.uniform(-.6, .6) * (x1 - x0), (y0 - th - gap if y0 > H / 2 else y1 + gap)
+        else:  # diagonal
+            px, py = (x0 - tw if x0 > W / 2 else x1), (y0 - th if y0 > H / 2 else y1)
+        px, py = int(np.clip(px, 0, W - tw)), int(np.clip(py, 0, H - th))
+        if tw >= W or th >= H:
+            continue
+        c = np.array(rng.uniform(0, 90, 3) if rng.random() < .6 else rng.uniform(0, 255, 3), np.float32)
+        a = ink[..., None] * float(rng.uniform(.7, 1.))
+        sl = np.s_[py:py + th, px:px + tw]
+        plate[sl] = plate[sl] * (1 - a) + c * a
+        alpha[sl] = np.maximum(alpha[sl], ink)
+        scene[sl] = np.maximum(scene[sl], ink)
+
+
 SHAPE_SLOTS = ['wide'] * 6 + ['portrait'] * 2 + ['other'] * 2  # 60% 16:9, 20% portrait video, 20% others
 PORTRAIT = [(1080, 1920), (1080, 1920), (1080, 1350)]  # 9:16 shorts, 4:5
 OTHER = [(1440, 1080), (1080, 1080), (1620, 1080), (2560, 1080), (1920, 1200), (3440, 1440), (3840, 1080)]
@@ -540,47 +793,26 @@ def _slot(slots, seed, idx, salt):
 
 
 class Pictures(Bands):
-    WIDTHS = [1280, 1920, 1920, 2560]
-    # Narrower and wider pictures: 9:16 and 4:5 portrait video, square, 4:3, 3:2, 21:9.
-    SHAPES = [(1080, 1920), (1080, 1920), (1080, 1350), (1080, 1080), (1440, 1080), (1620, 1080), (2560, 1080)]
-    # MASK_SHAPES2=1 (a trial) adds 4K 16:9, 16:10 desktops, 21:9 1440p and 32:9.
-    SHAPES2 = os.environ.get('MASK_SHAPES2') == '1'
-    if SHAPES2:
-        WIDTHS = WIDTHS + [3840]  # larger pictures (5120x1440, 3840x2400) ran the data workers out of memory
-        SHAPES = SHAPES + [(1920, 1200), (2560, 1600), (3440, 1440), (3840, 1080)]
+    # The 16:9 widths (larger pictures, 5120x1440 and 3840x2400, ran the data workers out of memory).
+    WIDTHS = [1280, 1920, 1920, 2560, 3840]
+
+    def __init__(self, batch, seed=1):
+        if not QUOTA:
+            raise SystemExit('MASK_QUOTA is not set: the balanced sampler\'s pools.json (build_pools.py)')
+        super().__init__(batch, seed)
 
     def size(self, i):
         r = np.random.default_rng([self.seed, i // self.batch, 7])
-        if QUOTA:
-            shape = _slot(SHAPE_SLOTS, self.seed, i // self.batch, 50)
-            if shape != 'wide':
-                pool = PORTRAIT if shape == 'portrait' else OTHER
-                return pool[int(r.integers(len(pool)))]
-            W = self.WIDTHS[r.integers(len(self.WIDTHS))]
-            return W, int(round(W * 9 / 16))
+        shape = _slot(SHAPE_SLOTS, self.seed, i // self.batch, 50)
+        if shape != 'wide':
+            pool = PORTRAIT if shape == 'portrait' else OTHER
+            return pool[int(r.integers(len(pool)))]
         W = self.WIDTHS[r.integers(len(self.WIDTHS))]
-        if r.random() < float(os.environ.get('MASK_ASPECT', '0')):
-            return self.SHAPES[r.integers(len(self.SHAPES))]
         return W, int(round(W * 9 / 16))
 
     @staticmethod
     def band_rows(W, H):
         return min(H, max(int(math.ceil(W / 6)), int(math.ceil(8 * H / 27))))
-
-    def picture(self, rng, W, H):
-        """A whole background frame cut to the picture's shape; (float32 HxWx3, whether drawn)."""
-        drawn = float(os.environ.get('MASK_DRAWN', '0'))
-        if self.hard and rng.random() < float(os.environ.get('MASK_HARD', '.1')):
-            is_drawn, path = True, self.hard[int(rng.integers(len(self.hard)))]
-        else:
-            is_drawn = drawn > 0 and rng.random() < drawn
-            if is_drawn:
-                path = self.drawn[int(rng.integers(len(self.drawn)))]
-            elif rng.random() < .25:
-                path = self.real[int(rng.integers(len(self.real)))][1]
-            else:
-                path = self.plates[int(rng.integers(len(self.plates)))]
-        return self._crop(rng, W, H, path), is_drawn
 
     def _crop(self, rng, W, H, path):
         """The largest window of the picture's shape somewhere in the frame at path, flipped, its contrast
@@ -635,14 +867,11 @@ class Pictures(Bands):
             rgb = np.clip(rgb.astype(np.float32) * rng.uniform(.8, 1.15) + rng.uniform(-12, 12), 0, 255).astype(np.uint8)
         inter = cv2.INTER_AREA if W < cw else cv2.INTER_CUBIC
         rgb, alpha = cv2.resize(np.ascontiguousarray(rgb), (W, H), interpolation=inter), cv2.resize(np.ascontiguousarray(alpha), (W, H), interpolation=inter)
-        z = np.zeros((H, W), np.uint8)
-        return (np.ascontiguousarray(rgb), np.ascontiguousarray(alpha), 0, z, z) + ((z,) if AXES else ())
-
-    def __getitem__(self, i):
-        return self._item_quota(i) if QUOTA else self._item(i)
+        z = np.zeros((H, W), np.uint8)  # all-zero maps, in _finish's order
+        return (np.ascontiguousarray(rgb), np.ascontiguousarray(alpha), 0, z, z, unit_boxes(label_units(alpha, W, H), W, H), z, z)
 
     def _background(self, rng, W, H, domain):
-        """MASK_QUOTA: a background of the domain; (float32 HxWx3, kind: 3 drawn or rendered, 1 filmed)."""
+        """A background of the domain; (float32 HxWx3, kind: 3 drawn or rendered, 1 filmed)."""
         if not hasattr(self, 'pools'):
             self.pools = {k: [Path(p) for p in v] for k, v in json.loads(Path(QUOTA).read_text(encoding='utf-8')).items()}
             d = Path(os.environ['MASK_CLIPART_DIR'])
@@ -654,18 +883,25 @@ class Pictures(Bands):
             return self._crop(rng, W, H, pick(self.plates)), 1
         if domain == 'flat':  # explainer scenes of line drawings, or drawn flat plates
             if rng.random() < .7:
-                return clipart_scene(rng, W, H, self.clips), 3
+                out = clipart_scene(rng, W, H, self.clips)
+                if rng.random() < DENSE_LINES:
+                    line_art_dense(rng, W, H, out, self.clips)
+                return out, 3
             return self._crop(rng, W, H, pick(self.pools['flat'])), 3
         if domain == 'dense':  # real dense pictures, or dense drawings over a film plate
             if rng.random() < .6:
                 return self._crop(rng, W, H, pick(self.pools['dense'])), 1
             out = self._crop(rng, W, H, pick(self.plates))
+            if rng.random() < .5:  # the pen drawing on white or paper instead of the film plate
+                out[:] = np.float32(rng.uniform(232, 255)) + rng.uniform(-6, 6, 3).astype(np.float32)
+                line_art_dense(rng, W, H, out, self.clips)
+                return out, 3
             dense_scene(rng, W, H, out, self.clips)
             return out, 1
         return self._crop(rng, W, H, pick(self.pools[domain])), 3  # 3d, 2d
 
     def _bank(self, kind):
-        """MASK_OVERLAY_BANK (with MASK_QUOTA): the libass-rendered overlays of the kind (overlay_bank.py) and
+        """MASK_OVERLAY_BANK: the libass-rendered overlays of the kind (overlay_bank.py) and
         MASK_LOGO_BANK the brand marks (logo_bank.py), the training split; their file lists, loaded once."""
         if not hasattr(self, 'banks'):
             self.banks = {}
@@ -675,13 +911,21 @@ class Pictures(Bands):
                     self.banks[k] = sorted(f for f in (Path(ob) / k).glob('*.png') if not f.stem.endswith('_label'))
                 meta = [json.loads(ln) for ln in (Path(ob) / 'meta.jsonl').read_text(encoding='utf-8').splitlines() if ln.strip()]
                 self.bank_meta = {(m['kind'], m['n']): m for m in meta}
+            if ob and EXTRA_BANK:
+                for k in ('card', 'time', 'deco'):
+                    self.banks[k] = sorted(f for f in (Path(EXTRA_BANK) / k).glob('*.png')
+                                           if not f.stem.endswith('_label'))
+                lines = (Path(EXTRA_BANK) / 'meta.jsonl').read_text(encoding='utf-8').splitlines()
+                meta = [json.loads(ln) for ln in lines if ln.strip()]
+                self.bank_meta.update({(m['kind'], m['n']): m for m in meta})
             if lb:
                 self.banks['mark'] = sorted(Path(lb).glob('*.png'))
         return self.banks.get(kind) or []
 
     def _paste_bank(self, rng, kind, plate, alpha, W, H, extra=None):
         """One overlay of the bank kind onto the picture, where its kind stands on the canvas it was
-        rendered for (scaled to the picture, the canvas's shape kept); its label into alpha (and extra)."""
+        rendered for (scaled to the picture, the canvas's shape kept); its label into alpha (and extra), its box a
+        unit."""
         files = self._bank(kind)
         f = files[int(rng.integers(len(files)))]
         m = self.bank_meta[(kind, int(f.stem))]
@@ -700,31 +944,60 @@ class Pictures(Bands):
         px = int(np.clip(cx - nw / 2 + rng.uniform(-.03, .03) * W, 0, W - nw))
         py = int(np.clip(cy - nh / 2, 0, H - nh))
         a = look[..., 3:] / 255
+        top = float(a.max())
+        if 0 < top < FAINT_MIN:  # FAINT_MIN
+            a = np.minimum(a * (float(rng.uniform(FAINT_MIN, 1.)) / top), 1.)
         sl = np.s_[py:py + nh, px:px + nw]
+        # RESTYLE: one flat colour, the outline gone into it; not when the overlay has more than its label (a bar
+        # or a box behind the text, which would take the text's colour and hide it)
+        if rng.random() < RESTYLE and ((a[..., 0] > .5) & (lab < .1)).mean() < .02:
+            flat = np.broadcast_to(restyle_colour(rng, plate[sl]), look[..., :3].shape)
+            look = np.concatenate((flat, look[..., 3:]), -1)
         plate[sl] = plate[sl] * (1 - a) + look[..., :3] * a
         alpha[sl] = np.maximum(alpha[sl], lab)
         if extra is not None:
             extra[sl] = np.maximum(extra[sl], lab)
+        if getattr(self, 'units', None) is not None:
+            self.units.append(unit_box(lab > .1, py, px))
 
-    def _paste_mark(self, rng, plate, alpha, logo_alpha, W, H):
+    def _paste_mark(self, rng, plate, alpha, logo_alpha, W, H, scene=None, free=None):
         """A brand mark near one of the picture's corners, in one colour (now and then half see-through),
-        with a channel name beside it half the time: the mark is the logo mask, the name is text."""
+        with a channel name beside it half the time: the mark is the logo mask, the name is text. With scene
+        given, half the time characters of the scene touch it first (mark_neighbours); with free given, a mark
+        fainter than FAINT_MIN is free."""
         files = self._bank('mark')
         m = np.asarray(Image.open(files[int(rng.integers(len(files)))]), np.float32) / 255
         side = int(H * rng.uniform(.05, .12))
         k = side / max(m.shape)
         mw, mh = max(2, int(m.shape[1] * k)), max(2, int(m.shape[0] * k))
+        if min(mh / H, mw / H) < MARK_MIN:  # grown to the least size
+            g = MARK_MIN / min(mh / H, mw / H)
+            mw, mh = min(W // 3, int(mw * g) + 1), min(H // 3, int(mh * g) + 1)
         m = cv2.resize(m, (mw, mh), interpolation=cv2.INTER_AREA)
         right, bottom = rng.random() < .6, rng.random() < .35
         px = int(W - mw - rng.uniform(.02, .06) * W) if right else int(rng.uniform(.02, .06) * W)
         py = int(H - mh - rng.uniform(.03, .08) * H) if bottom else int(rng.uniform(.03, .08) * H)
-        colr = np.array([255, 255, 255], np.float32) if rng.random() < .6 else rng.uniform(0, 255, 3).astype(np.float32)
+        u = rng.random()
+        if u < .6:
+            colr = np.array([255, 255, 255], np.float32)
+        else:
+            colr = rng.uniform(0, 255, 3).astype(np.float32)
         op = 1. if rng.random() < .6 else float(rng.uniform(.4, .8))
         sl = np.s_[py:py + mh, px:px + mw]
+        if scene is not None and rng.random() < .5:
+            mark_neighbours(rng, W, H, plate, alpha, scene, (px, py, px + mw, py + mh))
+            # the mark is drawn over them: their ink under it is not seen and not asked about
+            alpha[sl] = np.where(m > .02, 0, alpha[sl])
+            scene[sl] = np.where(m > .02, 0, scene[sl])
         a = m[..., None] * op
         plate[sl] = plate[sl] * (1 - a) + colr * a
-        logo_alpha[sl] = np.maximum(logo_alpha[sl], m)
-        alpha[sl] = np.maximum(alpha[sl], m)
+        # the mark is not text ink, as a font logo's icon is not (12-03): only the logo mask (or free) has it
+        if free is not None and op < FAINT_MIN:  # a mark fainter than protected overlays is free
+            free[sl] = np.maximum(free[sl], m)
+        else:
+            logo_alpha[sl] = np.maximum(logo_alpha[sl], m)
+            if getattr(self, 'units', None) is not None:
+                self.units.append(unit_box(m > .02, py, px))
         if self._bank('credit') and rng.random() < .5:  # the channel's name beside the mark
             self._paste_bank(rng, 'credit', plate, alpha, W, H)
 
@@ -754,28 +1027,30 @@ class Pictures(Bands):
         a = cv2.resize(lab[y0:y0 + ch, x0:x0 + cw], (W, H), interpolation=cv2.INTER_AREA if cw > W else cv2.INTER_LINEAR)
         if rng.random() < .5:
             rgb, a = rgb[:, ::-1], a[:, ::-1]
-        z = np.zeros((H, W), np.uint8)
-        return (np.ascontiguousarray(rgb), np.ascontiguousarray(a), 0, z, z) + ((z,) if AXES else ())
+        z = np.zeros((H, W), np.uint8)  # all-zero maps, in _finish's order
+        return (np.ascontiguousarray(rgb), np.ascontiguousarray(a), 0, z, z, unit_boxes(label_units(a, W, H), W, H),
+                z, z)
 
-    def _item_quota(self, i):
-        """MASK_QUOTA: the item's background domain and text recipe by their fixed shares; the not-protected
-        look-alikes (scene text, tilted text, piles, blobs, scene graphics) drawn by chance on every recipe."""
+    def __getitem__(self, i):
+        """The item's background domain and text recipe by their fixed shares; the not-protected look-alikes
+        (scene text, tilted text, piles, blobs, scene graphics) drawn by chance on every recipe."""
         rng = np.random.default_rng([self.seed, i])
         W, H = self.size(i)
-        _K[0] = (GH / H) / (GW / W)
+        synth.STRETCH[0] = (GH / H) / (GW / W)
         domain = _slot(DOMAIN_SLOTS, self.seed, i, 51)
         recipe = _slot(RECIPE_SLOTS, self.seed, i, 52)
         if domain == 'realsub':
-            share = float(os.environ.get('MASK_REAL_TITLE_SHARE', '.35'))  # of the real-caption domain
-            real = self._real_title(rng, W, H) if REAL_TITLES and rng.random() < share else None
+            real = self._real_title(rng, W, H) if REAL_TITLES and rng.random() < REAL_TITLE_SHARE else None
             if real is None:
                 real = self.real_whole(rng, W, H)
             if real is not None:
                 return real
             domain = 'live'
         plate, kind = self._background(rng, W, H, domain)
+        self.units = []
         alpha = np.zeros((H, W), np.float32)
         tilt_alpha = np.zeros((H, W), np.float32)
+        free = np.zeros((H, W), np.float32)  # the free map
         logo_alpha = np.zeros((H, W), np.float32)
         vert = np.zeros((H, W), np.float32)
         rows = self.band_rows(W, H)
@@ -794,30 +1069,50 @@ class Pictures(Bands):
                 return
             if a is not None:
                 alpha[s] = np.maximum(alpha[s], a)
+                self.units.append(unit_box(a > .1, s.start))
         # Look-alikes that are part of the picture, before the copy that tells drawn ink from the picture.
-        if AXES and rng.random() < .3:
+        if rng.random() < .3:
             stacks(rng, W, H, plate)
         if rng.random() < .3:
             blobs(rng, W, H, plate)
         rng.random()  # the draw of a removed trial (repeated drawings), kept so that the pictures stay as trained
+        if rng.random() < .3:
+            corner_dots(rng, W, H, plate)
+        if rng.random() < LINE_NEG:
+            scene_lines(rng, W, H, plate)
+        extra = bool(self._bank('card'))
+        if extra and recipe == 'title' and rng.random() < TIMES:
+            recipe = 'time'
+            if rng.random() < .4:  # a scene change over black or a darkened picture
+                plate *= float(rng.uniform(0, .15))
+        elif extra and recipe == 'vertical' and rng.random() < CARDS:
+            recipe = 'card'
+        elif extra and recipe == 'vertical' and self._bank('deco') and rng.random() < DECO:
+            recipe = 'deco'
+        if rng.random() < HUD:
+            if rng.random() < .5:  # the picture behind out of focus
+                plate[:] = cv2.GaussianBlur(plate, (0, 0), float(rng.uniform(2., 6.)) * H / 1080)
+            hud_frame(rng, W, H, plate)
         before = plate.copy()
         if rng.random() < .14:  # graphics of the scene: their level words are text ink
             for _ in range(int(rng.integers(1, 3))):
                 s, h = strip(rows, rng.uniform(0, H))
                 a = np.ascontiguousarray(alpha[s])
-                logo(rng, W, h, plate[s], None, word_alpha=a)
-                alpha[s] = a
+                was = a.copy()
+                fs = np.ascontiguousarray(free[s])
+                weak = logo(rng, W, h, plate[s], None, word_alpha=a, free=fs, faint=FAINT_MIN)
+                alpha[s], free[s] = a, fs
+                if not weak:
+                    self.units.append(unit_box(a - was > .1, s.start))
         if rng.random() < .35:  # text of the scene: ink, not protected
-            scene_text(rng, W, H, plate, alpha, tilt_alpha)
-        if rng.random() < .2:  # tilted text: not protected
+            scene_text(rng, W, H, plate, alpha, tilt_alpha, free)
+        if rng.random() < .2:  # tilted text: free
             s, h = strip(rows, rng.uniform(0, H))
-            a, t, v = (np.ascontiguousarray(x[s]) for x in (alpha, tilt_alpha, vert))
-            distract(rng, W, h, plate[s], a, tilted=True, tilt_alpha=t, vert_alpha=v if AXES else None)
-            alpha[s], tilt_alpha[s], vert[s] = a, t, v
+            a, t, v = (np.ascontiguousarray(x[s]) for x in (alpha, free, vert))
+            distract(rng, W, h, plate[s], a, tilted=True, tilt_alpha=t, vert_alpha=v)
+            alpha[s], free[s], vert[s] = a, t, v
         bank = bool(self._bank('sub'))
-        # MASK_BANK_SUB: the share of the subtitle recipe the bank renders (12-01: at .7 the old captions' more
-        # varied colours went missing, and grey serif credits with them).
-        if recipe == 'subtitle' and bank and rng.random() < float(os.environ.get('MASK_BANK_SUB', '.7')):
+        if recipe == 'subtitle' and bank and rng.random() < BANK_SUB:
             self._paste_bank(rng, 'short' if H > W else 'sub', plate, alpha, W, H)
         elif recipe == 'subtitle':
             for _ in range(int(rng.choice([1, 1, 2]))):
@@ -838,134 +1133,70 @@ class Pictures(Bands):
             elif u < (.9 if roll else .875) or not bank and u < .5:
                 lines(*strip(rows * rng.uniform(1., 2.2), rng.uniform(0, H)), title=True)
             else:
+                was = alpha - tilt_alpha
                 overlay_title(rng, W, H, plate, alpha, tilt_alpha)
+                self.units.append(unit_box((alpha - tilt_alpha) - was > .1))
+        elif recipe == 'time':
+            self._paste_bank(rng, 'time', plate, alpha, W, H)
+        elif recipe == 'card':
+            self._paste_bank(rng, 'card', plate, alpha, W, H, extra=vert)
+        elif recipe == 'deco':
+            self._paste_bank(rng, 'deco', plate, alpha, W, H, extra=vert)
         elif recipe == 'logo' and self._bank('mark') and rng.random() < .6:
-            self._paste_mark(rng, plate, alpha, logo_alpha, W, H)
+            # the scene characters beside the mark look laid on the picture: free
+            self._paste_mark(rng, plate, alpha, logo_alpha, W, H, scene=free, free=free)
         elif recipe == 'vertical' and bank and rng.random() < .6:
             self._paste_bank(rng, 'vert', plate, alpha, W, H, extra=vert)
         elif recipe == 'logo':
             for _ in range(1 if rng.random() < .8 else 2):
                 s, h = strip(rows, 0 if rng.random() < .5 else H)
                 a, la = np.ascontiguousarray(alpha[s]), np.ascontiguousarray(logo_alpha[s])
-                logo(rng, W, h, plate[s], a, la)
-                alpha[s], logo_alpha[s] = a, la
+                was, was_la = a.copy(), la.copy()
+                fs = np.ascontiguousarray(free[s])
+                weak = logo(rng, W, h, plate[s], a, la, free=fs, faint=FAINT_MIN)
+                alpha[s], logo_alpha[s], free[s] = a, la, fs
+                if not weak:  # the unit is the whole mark and its word, as a bank mark's and a real logo box are
+                    self.units.append(unit_box((a - was > .1) | (la - was_la > .1), s.start))
             if rng.random() < .4:  # a level notice or clock near the top corners
                 s, h = strip(rows, 0)
                 a = np.ascontiguousarray(alpha[s])
+                was = a.copy()
                 distract(rng, W, h, plate[s], a, tilted=False)
                 alpha[s] = a
+                self.units.append(unit_box(a - was > .1, s.start))
         elif recipe == 'vertical':
+            was = alpha.copy()
             vertical_text(rng, W, H, plate, alpha, vert)
-        return self._finish(rng, plate, before, alpha, tilt_alpha, logo_alpha, vert, kind, W, H)
+            self.units.append(unit_box(alpha - was > .1))
+        return self._finish(rng, plate, before, alpha, tilt_alpha, logo_alpha, vert, kind, W, H, free)
 
-    def _item(self, i):
-        rng = np.random.default_rng([self.seed, i])
-        W, H = self.size(i)
-        _K[0] = (GH / H) / (GW / W)
-        if rng.random() < self.real_share:
-            real = self.real_whole(rng, W, H)
-            if real is not None:
-                return real
-        plate, drawn = self.picture(rng, W, H)
-        kind = 3 if drawn else 1
-        any_angle = os.environ.get('MASK_TILT', 'neg') in ('pos', 'both')
-        both = os.environ.get('MASK_TILT', 'neg') == 'both'
-        alpha = np.zeros((H, W), np.float32)
-        tilt_alpha = np.zeros((H, W), np.float32)
-        logo_alpha = np.zeros((H, W), np.float32)
-        vert = np.zeros((H, W), np.float32)
-        rows = self.band_rows(W, H)
-        wide = W * 9 >= H * 16
-
-        def strip(height, y0):
-            height = int(min(H, max(16, height)))
-            y0 = int(np.clip(y0, 0, H - height))
-            return np.s_[y0:y0 + height], height
-
-        def scene_graphics():
-            for _ in range(int(rng.integers(1, 4))):
-                s, h = strip(rows, rng.uniform(0, H))
-                if SCENE_WORD:  # MASK_SCENE_WORD=1 (a trial): their level words are text ink
-                    a = np.ascontiguousarray(alpha[s])
-                    logo(rng, W, h, plate[s], None, word_alpha=a)
-                    alpha[s] = a
-                else:
-                    logo(rng, W, h, plate[s], None)
-        scene = rng.random() < .14  # graphics of the scene, anywhere
-        if scene and not SCENE_WORD:
-            scene_graphics()
-        if AXES and rng.random() < .3:  # piles and rows of the same shape: not text
-            stacks(rng, W, H, plate)
-        if BLOBS and rng.random() < .35:  # soft compact shapes in the corners: not logos
-            blobs(rng, W, H, plate)
-        before = plate.copy()
-        if scene and SCENE_WORD:  # drawn after the copy, so that their words count as visible ink
-            scene_graphics()
-        n = int(rng.choice([0, 1, 1, 1, 1, 2, 2, 3]))
-        for _ in range(n):
-            if rng.random() < .7:  # a caption
-                if wide:
-                    y0 = H - rows - rng.uniform(0, .06) * H if rng.random() < .75 else rng.uniform(0, H - rows)
-                else:
-                    y0 = rng.uniform(.3, 1.) * (H - rows)
-                s, h = strip(rows, y0)
-            else:  # a title: larger letters, anywhere
-                s, h = strip(rows * rng.uniform(1., 2.2), rng.uniform(0, H))
-            kept = plate[s].copy()
-            a = caption(rng, W, h, plate[s])
-            if a is not None and s.start > 0 and a[0].max() > .05:
-                # Cut by the strip's top: a band's edge, which a whole picture has not. Not kept.
-                plate[s] = kept
-                a = None
-            if a is not None:
-                alpha[s] = np.maximum(alpha[s], a)
-        if rng.random() < (.36 if any_angle else .16):  # level text of the screen; text at any angle
-            s, h = strip(rows, rng.uniform(0, H))
-            a, t = np.ascontiguousarray(alpha[s]), np.ascontiguousarray(tilt_alpha[s])
-            v = np.ascontiguousarray(vert[s])
-            distract(rng, W, h, plate[s], a, tilted=None if any_angle else False, tilt_alpha=t, vert_alpha=v if AXES else None)
-            alpha[s], tilt_alpha[s], vert[s] = a, t, v
-        if AXES and rng.random() < .4:  # columns of upright characters: a title or a name
-            vertical_text(rng, W, H, plate, alpha, vert)
-        if AXES and rng.random() < .25:  # small level text near the top corners: a watermark, a notice
-            s, h = strip(rows, 0)
-            a = np.ascontiguousarray(alpha[s])
-            distract(rng, W, h, plate[s], a, tilted=False)
-            alpha[s] = a
-        logos = float(os.environ.get('MASK_LOGO', '.2'))
-        if rng.random() < logos:  # a logo near one of the picture's own corners
-            for _ in range(1 if rng.random() < .8 else 2):
-                s, h = strip(rows, 0 if rng.random() < .5 else H)
-                a, la = np.ascontiguousarray(alpha[s]), np.ascontiguousarray(logo_alpha[s])
-                logo(rng, W, h, plate[s], a, la if both else None)
-                alpha[s], logo_alpha[s] = a, la
-        return self._finish(rng, plate, before, alpha, tilt_alpha, logo_alpha, vert, kind, W, H)
-
-    def _finish(self, rng, plate, before, alpha, tilt_alpha, logo_alpha, vert, kind, W, H):
+    def _finish(self, rng, plate, before, alpha, tilt_alpha, logo_alpha, vert, kind, W, H, free):
         """The visible ink, blur, noise, JPEG and the item's parts."""
         logo_alpha = visible(logo_alpha, plate, before, max(1, round(W / 960)))
         alpha = visible(alpha, plate, before, max(1, round(W / 960)))
         tilt_alpha = np.minimum(tilt_alpha, alpha)
         vert = np.minimum(vert, alpha)
+        # free ink as it shows (a faint mark's shape is in no other map, so it is not cut to alpha)
+        free = visible(free, plate, before, max(1, round(W / 960)))
         if rng.random() < .3:
             sigma = float(rng.uniform(.3, .8))
             plate = cv2.GaussianBlur(plate, (0, 0), sigma)
-            alpha, tilt_alpha, logo_alpha, vert = (cv2.GaussianBlur(x, (0, 0), sigma) for x in (alpha, tilt_alpha, logo_alpha, vert))
+            alpha, tilt_alpha, logo_alpha, vert, free = (cv2.GaussianBlur(x, (0, 0), sigma)
+                                                         for x in (alpha, tilt_alpha, logo_alpha, vert, free))
         if rng.random() < .3:
             noise = np.empty(plate.shape, np.float32)
             cv2.setRNGSeed(int(rng.integers(1 << 30)))
             cv2.randn(noise, 0, float(rng.uniform(.5, 3.)))
             plate = plate + noise
         rgb = np.clip(plate, 0, 255).astype(np.uint8)
-        if os.environ.get('MASK_AUG', '1') == '1' and rng.random() < .12:
-            rgb = as_hdr_desktop(rgb, float(rng.uniform(1., 6.)))
         if rng.random() < .45:
             ok, buf = cv2.imencode('.jpg', rgb[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(45, 96))])
             rgb = cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1]
         u8 = lambda x: np.rint(x * 255).astype(np.uint8)  # noqa: E731
-        if AXES:  # all ink, kind, ink of no line, ink of a column, a logo's whole mark
-            return (np.ascontiguousarray(rgb), u8(alpha), kind, u8(tilt_alpha), u8(vert), u8(logo_alpha))
-        return (np.ascontiguousarray(rgb), u8(alpha), kind, u8(tilt_alpha), u8(logo_alpha))
+        boxes = unit_boxes(self.units, W, H)
+        self.units = None
+        # all ink, kind, ink of no line, ink of a column, the overlay units' boxes, the free map, a logo's whole mark
+        return (np.ascontiguousarray(rgb), u8(alpha), kind, u8(tilt_alpha), u8(vert), boxes, u8(free), u8(logo_alpha))
 
 
 if __name__ == '__main__':
@@ -975,8 +1206,8 @@ if __name__ == '__main__':
     for i in range(int(sys.argv[3]) if len(sys.argv) > 3 else 16):
         item = ds[i * 3]
         rgb, a, kind, t, lg = item[:4] + item[-1:]
-        if AXES:  # protected: ink of a line or a column, and a logo's whole mark
-            a = np.maximum(np.maximum(a.astype(np.int16) - t, 0).astype(np.uint8), lg)
+        # protected: ink of a line or a column, and a logo's whole mark
+        a = np.maximum(np.maximum(a.astype(np.int16) - t, 0).astype(np.uint8), lg)
         show = rgb.copy()
         show[a >= 38] = (show[a >= 38] * .3 + np.array([40, 235, 40]) * .7).astype(np.uint8)
         show[(lg >= 38) & (a < 38)] = (show[(lg >= 38) & (a < 38)] * .3 + np.array([60, 120, 255]) * .7).astype(np.uint8)
