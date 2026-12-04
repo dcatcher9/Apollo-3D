@@ -22,7 +22,8 @@ import numpy as np
 GW, GH = 960, 544
 CELL = 4
 CW, CH = GW // CELL, GH // CELL
-# Start values (REDESIGN.md section 4), fixed in P0 by size_line.py and the unit sheet.
+# Start values (REDESIGN.md section 4): the size and contrast lines are set in P1 by size_line.py on the first
+# seed pair that meets its targets; the unit gaps were signed off with the unit sheet (P0).
 YES_H, NO_H = 8., 4.          # glyph height in network pixels: yes from YES_H, ignore from NO_H, no below
 YES_C, NO_C = 18., 6.         # contrast in levels: yes from YES_C, ignore from NO_C, no below
 ALONG, ACROSS = 1.8, .5       # the unit rule's gaps, in glyph heights

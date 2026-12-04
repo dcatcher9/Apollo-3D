@@ -661,14 +661,16 @@ Measured 3 and 4 December 2026 with the redesign's tools (`evaluate2.py`, `exp.p
 decisions they led to are in [REDESIGN.md](REDESIGN.md) sections 3, 4, 6 and 7.
 
 **The quick tier.** 925 text-free pictures in six groups (after the re-check's 204 exclusions and 36 repeated
-frames: the live-film group held 67 pictures of only 34 frames, three of them 9 to 11 times each) and 300 synthetic
+frames: the live-film group held 67 pictures of only 34 frames, three of them 9 to 11 times each; the scores below
+used an exact thumbnail key, and the final repeat test of `evaluate2.py` swaps two of the 925: it also drops a
+re-encoded live-film frame and a re-tinted drawing, and keeps two drawings the exact key had merged) and 300 synthetic
 pictures (seed 900001: 496 'yes' elements, 462 units). The labels scored as a model find every element and unit with
-no false blob, in 7 s; a probe scores in about 10 s. Ignored pixels: 0.71% of the text pixels (the limit is 6%),
+no false blob, in 7 s; a probe scores in about 10 s. Ignored pixels: 0.71% of the text pixels (within the [ignore limit](REDESIGN.md#9-settled-owner-12-03)),
 the letterless icons 6.72% apart.
 
 **The backbone check.** A stroke head on the PP-OCRv6 stem and neck, trained 500 steps of 6 pictures with the
-section 5 losses; scores at the host's cut (38), two seeds each (27 / 28); the blob share is the share of text-free
-pictures with a false blob of 125 or more pixels.
+section 5 losses; scores at the host's cut, two seeds each (27 / 28); the blob share is the share of text-free
+pictures with a false blob (cut and blob size: `CUT` and `BLOB` in [evaluate2.py](evaluate2.py)).
 
 | Head | Element recall | Blob, all | Live films | 3D films | Drawn films | Drawn 2D | Photos | Doodles |
 |---|---|---|---|---|---|---|---|---|

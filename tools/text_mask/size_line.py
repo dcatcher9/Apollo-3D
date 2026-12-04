@@ -5,8 +5,8 @@ Level lines of Chinese, English and Japanese over 16:9 film frames at 1920 and 3
 host's cutoff (38). Heights and contrast in network pixels and levels (the 960x544 picture); outlined and plain text
 are reported apart:
   height    the line's ink height (its rows with ink >= .5) at full size, scaled to the network's 544 rows
-  contrast  the 90th percentile over the line's footprint of the largest channel difference between the picture
-            with the line and without it, both area-scaled to 960x544
+  contrast  the 90th percentile over the line's footprint (its net alpha >= elements.INK) of the largest channel
+            difference between the picture with the line and without it, both area-scaled to 960x544
 Two sweeps:
   size      white text (with and without a dark outline) at network heights 3 to 16
   contrast  plain text 12 network pixels high, its colour the background's mean moved by 3 to 60 levels
@@ -23,6 +23,7 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
+from elements import INK  # noqa: E402
 from model import GH, GW, Mask  # noqa: E402
 from synth import EN_FONTS, JA_FONTS, ZH_FONTS, Bands, font, phrase  # noqa: E402
 
@@ -42,7 +43,7 @@ else:
     m.load_state_dict(ck['model'])
 
 
-def to_net(x, W, H):
+def to_net(x, W, H):  # W, H: the picture's (kept for the call sites' clarity)
     return cv2.resize(x, (GW, GH), interpolation=cv2.INTER_AREA)
 
 
@@ -89,13 +90,16 @@ def item(rng, W, H, lang, net_h, outline, delta):
     alpha[ss] = a
     ink = alpha >= .5
     net_a = to_net(alpha, W, H)
-    # the ink height at full size, scaled to the network's: area-scaling thins a thin stroke under .5 at 4K
+    # the ink height at full size, scaled to the network's: area-scaling thins a thin stroke under .5 at 4K, and
+    # such a line is kept and measured (the hardest case), its contrast read where any of its ink is (net alpha
+    # >= elements.INK)
     rows = np.flatnonzero(alpha.max(1) >= .5)
-    if not len(rows) or not (net_a >= .5).any():
+    foot = net_a >= INK
+    if not len(rows) or not foot.any():
         return None
     height = (rows[-1] - rows[0] + 1) * GH / H
     diff = np.abs(to_net(plate, W, H) - to_net(before, W, H)).max(2)
-    contrast = float(np.percentile(diff[net_a >= .5], 90)) if (net_a >= .5).any() else 0.
+    contrast = float(np.percentile(diff[foot], 90))
     return np.clip(plate, 0, 255).astype(np.uint8), ink, height, contrast
 
 

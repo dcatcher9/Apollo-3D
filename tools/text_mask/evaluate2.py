@@ -4,7 +4,8 @@ counted per element, per unit and per picture at the host's cut, after the host'
   pack <out> [free|synth]
                    freezes the tier (or one part) into memory-mapped arrays at the network's size (960x544):
                    free.*   the text-free pictures (a manifest of groups, minus the re-check's exclusions and
-                            repeats: a picture that looks like an earlier one, by _look(), counts once)
+                            repeats: a picture whose _look() is within REPEAT of an earlier one's counts once;
+                            each repeat left out is written to free_repeats.json)
                    synth.*  SYNTH_N synthetic test pictures (synth2.Pictures2, seed SYNTH_SEED) and their labels
   score <tier> <checkpoint> <out.json>
                    runs the checkpoint on the GPU over the packed tier and writes one JSON. The checkpoint
@@ -48,6 +49,9 @@ BLOB = 125            # pixels at the network's size: 500 at 1080p
 ELEMENT_COVER = .9    # an element is found when this share of its stroke pixels is protected
 SLACK = .1            # a component's share of a unit's cells below this is a fragment, not a split or merge
 SYNTH_N, SYNTH_SEED = 300, 900001
+# pack_free: a picture repeats an earlier one when no pixel of their 48x27 thumbnails differs by REPEAT grey levels or
+# more (a re-encode stays under 10; a moved object or one more stroke, even on a blank page, goes over 30)
+REPEAT = 12.
 
 
 def _picture(path):
@@ -58,8 +62,8 @@ def _picture(path):
 
 
 def _look(pic):
-    """A key that two copies of one frame share: a 24x14 grey thumbnail in 16 levels."""
-    return (pic[::40, ::40].mean(2) // 16).astype(np.uint8).tobytes()
+    """A 48x27 thumbnail (area mean, grey levels) to compare pictures by."""
+    return cv2.resize(pic.mean(2).astype(np.float32), (48, 27), interpolation=cv2.INTER_AREA)
 
 
 def _memmap(path, dtype, shape):
@@ -79,25 +83,28 @@ def pack_free(out):
         encoding='utf-8'))
     ex = os.environ.get('TEXT_MASK_EVAL_EXCLUDE')
     gone = set(json.loads(Path(ex).read_text(encoding='utf-8'))) if ex else set()
-    rows, pics, seen = [], [], set()
-    for g, fs in groups.items():
+    rows, looks, repeats = [], [], []
+    for g, fs in groups.items():  # first pass: which pictures to keep (a repeat would count several times)
         for f in fs:
             if f in gone:
                 continue
-            pic = _picture(f)
-            if _look(pic) in seen:  # the same frame under another name: it would count several times
-                continue
-            seen.add(_look(pic))
+            look = _look(_picture(f))
+            if looks:
+                d = np.abs(np.stack(looks) - look).max((1, 2))
+                k = int(d.argmin())
+                if d[k] < REPEAT:
+                    repeats.append(dict(group=g, file=f, same_as=rows[k][1], levels=round(float(d[k]), 2)))
+                    continue
             rows.append((g, f))
-            pics.append(pic)
+            looks.append(look)
     rgb = _memmap(out / 'free_rgb.npy', np.uint8, (len(rows), GH, GW, 3))
-    for k, pic in enumerate(pics):
-        rgb[k] = pic
+    for k, (_, f) in enumerate(rows):  # second pass: write them
+        rgb[k] = _picture(f)
     rgb.flush()
+    (out / 'free_repeats.json').write_text(json.dumps(repeats, ensure_ascii=False, indent=1), encoding='utf-8')
     (out / 'free.json').write_text(json.dumps([dict(group=g, file=f) for g, f in rows], ensure_ascii=False),
                                    encoding='utf-8')
-    print(f'free: {len(rows)} pictures, {len(gone)} excluded, {sum(map(len, groups.values())) - len(gone) - len(rows)} '
-          'repeats left out, groups',
+    print(f'free: {len(rows)} pictures, {len(gone)} excluded, {len(repeats)} repeats left out, groups',
           {g: sum(1 for r in rows if r[0] == g) for g in groups})
 
 
@@ -272,8 +279,11 @@ def score(tier, checkpoint, out_json):
     res['free_pictures'] = {g: sum(1 for r in rows if r['group'] == g) for g in groups}
 
     # Synthetic pictures: elements, units, false blobs, ignore.
-    S = {k: np.load(tier / f'synth_{k}.npy', mmap_mode='r')
-         for k in ('rgb', 'stroke', 'ignore', 'element', 'area', 'icon')}
+    S = {k: np.load(tier / f'synth_{k}.npy', mmap_mode='r') for k in ('rgb', 'stroke', 'ignore', 'element', 'area')}
+    icons = tier / 'synth_icon.npy'  # tiers packed before 4 December 2026 have no icon map: all ignore counts as text
+    S['icon'] = np.load(icons, mmap_mode='r') if icons.exists() else None
+    if S['icon'] is None:
+        print('no synth_icon.npy in the tier: ignore_share counts icons too (repack the synthetic part)')
     meta = json.loads((tier / 'synth.json').read_text(encoding='utf-8'))['pictures']
     el_n = el_found = 0
     un = dict(units=0, found=0, merged=0, split=0)
@@ -304,7 +314,7 @@ def score(tier, checkpoint, out_json):
             false = prot & ~near & ~ign
             sz = blobs(false)
             syn_big.append(bool(len(sz) and sz.max() >= BLOB))
-            icon = ign & (np.asarray(S['icon'][i]) > 0)
+            icon = ign & (np.asarray(S['icon'][i]) > 0) if S['icon'] is not None else np.zeros_like(ign)
             ig_px += int((ign & ~icon).sum())
             icon_px += int(icon.sum())
             asked_px += int((ign & ~icon).sum() + target.sum())

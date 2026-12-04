@@ -18,8 +18,9 @@ config.json:
 
 Before each run it checks that no python, ffmpeg or sunshine process is left (waits up to 2 minutes, then stops).
 An arm and seed already scored under <runs> is kept, not run again, so arms can be added to a config later, but only
-when that run had the same arguments, the same code (commit and uncommitted .py changes under tools/text_mask) and
-the same data (the MASK_* and TEXT_MASK_* variables, and the contents of those that name a file).
+when that run had the same arguments, the same code (the contents of this folder's .py files, less exp.py and the
+tests: a commit or an edit elsewhere changes nothing), the same data (the MASK_* and TEXT_MASK_* variables, and the
+contents of those that name a file) and the same packed tier (its manifests and array sizes).
 A run's folder is <runs>/<date-time>-<name>-<arm>-s<seed>; it holds run.json (the config, the arm, the arguments, the
 code and data state), the trainer's log and score.json from evaluate2.py.
 Afterwards (or with --table-only, from the run folders already there) it writes <runs>/<name>-table.json and prints
@@ -73,17 +74,22 @@ def wait_clean():
 
 
 def git_state():
-    git = ['git', '-C', str(HERE)]
-    commit = subprocess.run(git + ['rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
-    diff = subprocess.run(git + ['diff', '--ignore-submodules=all', 'HEAD', '--', '*.py'], capture_output=True).stdout
-    new = subprocess.run(git + ['ls-files', '--others', '--exclude-standard', '--', '*.py'],
-                         capture_output=True, text=True).stdout.splitlines()
-    h = hashlib.sha256(diff)
-    for f in sorted(new):
-        p = HERE / f
-        if p.is_file():
-            h.update(f.encode() + p.read_bytes())
+    """(the commit, for the record; a hash of the code a run uses: this folder's .py files but exp.py and tests)."""
+    git = ['git', '-C', str(HERE), 'rev-parse', 'HEAD']
+    commit = subprocess.run(git, capture_output=True, text=True).stdout.strip()
+    h = hashlib.sha256()
+    for f in sorted(HERE.glob('*.py')):
+        if f.name != 'exp.py' and not f.name.startswith('test_'):
+            h.update(f.name.encode() + f.read_bytes().replace(b'\r\n', b'\n'))  # line endings are not code
     return commit, h.hexdigest()[:16]
+
+
+def tier_state(tier):
+    """A hash of the packed tier: its manifests and the sizes of its arrays."""
+    h = hashlib.sha256()
+    for f in sorted(Path(tier).iterdir()):
+        h.update(f.name.encode() + (f.read_bytes() if f.suffix == '.json' else str(f.stat().st_size).encode()))
+    return h.hexdigest()[:16]
 
 
 def data_state():
@@ -93,14 +99,16 @@ def data_state():
     return dict(env=env, files=files)
 
 
-def same_setup(r, args, commit, dirty, data):
+def same_setup(r, args, code, data, tier):
     """Why run.json r is not the current setup ('' when it is)."""
     if r.get('args') != args:
         return 'other arguments'
-    if (r.get('commit'), r.get('uncommitted')) != (commit, dirty):
+    if r.get('code') != code:
         return 'other code'
     if r.get('data') != data:
         return 'other data'
+    if r.get('tier') != tier:
+        return 'other tier'
     return ''
 
 
@@ -123,23 +131,23 @@ def run(cfg, arm, seed):
     if out.exists():
         raise SystemExit(f'{out} exists')
     wait_clean()
-    commit, dirty = git_state()
+    commit, code = git_state()
     data = data_state()
     a = arm_args(cfg, arm, seed)
     cmd = [PY, '-I', str(HERE / cfg['trainer']), str(out)] + args_of(a)
     t0 = time.time()
     with open(runs / (out.name + '.log'), 'w', encoding='utf-8') as log:
-        code = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE).returncode
-    if code:
-        raise SystemExit(f'{out.name}: trainer exited {code}, see {out.name}.log')
-    info = dict(config=cfg, arm=arm, seed=seed, args=a, commit=commit, uncommitted=dirty, data=data,
-                train_s=round(time.time() - t0))
+        rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE).returncode
+    if rc:
+        raise SystemExit(f'{out.name}: trainer exited {rc}, see {out.name}.log')
+    info = dict(config=cfg, arm=arm, seed=seed, args=a, commit=commit, code=code, data=data,
+                tier=tier_state(cfg['tier']), train_s=round(time.time() - t0))
     (out / 'run.json').write_text(json.dumps(info), encoding='utf-8')
     wait_clean()
-    code = subprocess.run([PY, '-I', str(HERE / 'evaluate2.py'), 'score', cfg['tier'], str(out / cfg['checkpoint']),
-                           str(out / 'score.json')], cwd=HERE, capture_output=True, text=True)
-    if code.returncode:
-        raise SystemExit(f'{out.name}: evaluate2 failed:\n{code.stdout[-2000:]}{code.stderr[-2000:]}')
+    ev = subprocess.run([PY, '-I', str(HERE / 'evaluate2.py'), 'score', cfg['tier'], str(out / cfg['checkpoint']),
+                         str(out / 'score.json')], cwd=HERE, capture_output=True, text=True)
+    if ev.returncode:
+        raise SystemExit(f'{out.name}: evaluate2 failed:\n{ev.stdout[-2000:]}{ev.stderr[-2000:]}')
     print(out.name, 'scored', flush=True)
 
 
@@ -244,12 +252,12 @@ def main():
     cfg = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     if '--table-only' not in sys.argv:
         have = newest(scored(cfg))
-        commit, dirty = git_state()
-        data = data_state()
+        _, code = git_state()
+        data, tier = data_state(), tier_state(cfg['tier'])
         for arm in cfg['arms']:
             for seed in cfg['seeds']:
                 done = [(p, r) for p, r in have if r['arm'] == arm and r['seed'] == seed]
-                why = same_setup(done[-1][1], arm_args(cfg, arm, seed), commit, dirty, data) if done else 'none'
+                why = same_setup(done[-1][1], arm_args(cfg, arm, seed), code, data, tier) if done else 'none'
                 if not why:
                     print(done[-1][0].name, 'already scored with this setup, kept', flush=True)
                     continue
