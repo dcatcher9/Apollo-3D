@@ -48,8 +48,9 @@ error costs less.
 
 ```
 band 3x544x960 (area mean, as the host; no coordinate planes)
-  -> PP-OCRv6 small stem + neck (kept: text prior; the time is in it)
-  -> context: a few 3x3 convs at 136x240
+  -> PP-OCRv6 small stem + neck (kept: text prior; the time is in it), trained at 1.2e-4
+  -> context: a three-scale pyramid at 136x240, 68x120 and 34x60 (two 3x3 convs each), joined at 136x240,
+     fed to both outputs
   -> fine decoder: bilinear upsampling, stem and band joined, at 544x960
 outputs
   stroke:  lo, hi, 6 features at 544x960  -> host's native pass + small head -> stroke opacity per pixel
@@ -67,8 +68,13 @@ outputs
   neighbouring cells of one unit are connected. The links are 8-connected, as in PixelLink: a thin word tilted 45°
   can narrow to cells that touch only at a corner, which right and down links alone would split.
 - **Bilinear upsampling** as the base: a learned upsampling (conv + pixel shuffle) can oscillate 2x2 early,
-  which widens `hi - lo` and so the number of pixels the native head must run on. It is an arm, not the base. So is
-  a coarser context stage (34x60), if strokes need more context than links do.
+  which widens `hi - lo` and so the number of pixels the native head must run on. It is an arm, not the base.
+- **The context and the backbone** were settled by P0's backbone check (owner 12-03): a stroke head on the frozen
+  backbone fired on drawings; three 3x3 convs at 136x240 changed nothing; the pyramid, whose 34x60 level sees a text
+  line or a whole drawing, cut false blobs at the same recall; training the backbone too (1.2e-4) helped on every
+  measure, both seeds (element recall 86% against 80%). All still fire too often at the host's cut after 500
+  steps; the bar is set in P1. P1's first arm: the stroke decoder without the full-size picture skip (or with it
+  squeezed), which may let it answer on local edges whatever the context says.
 - One stroke output; the native pass and its small head stay as they are, with one head instead of two.
 - Cost: the backbone is unchanged; the logo decoder and the region heads go; the unit output is one small head of
   five planes. Measured before packaging against today's 0.497 ms decoder.
@@ -80,8 +86,20 @@ rule holds at every source resolution); contrast is measured in display RGB at t
 authored opacity. In the generator it is the 90th percentile, over the element's footprint, of the largest channel
 difference between the picture with the element and the clean background, so a thin or outlined glyph whose mean
 colour is near the background still counts as clear. Real frames have no clean background: there it is the
-stroke's 90th-percentile difference to a 4-pixel ring around it. The thresholds are start values, fixed in P0 on
-the small and contrast tests.
+stroke's 90th-percentile difference to a 4-pixel ring around it. The thresholds are start values; they are fixed on
+the first P1 seed pair that meets its recall and false-blob targets (owner 12-03, after the P0 review): today's
+model is no ruler for them, its row and column gate hides plain text (it finds 20% of plain 12 px lines).
+`size_line.py` on that pair, plain text apart from outlined, puts each line where plain text falls below 85%
+element recall, before P2 relabels the real frames.
+
+The measures are in `elements.py` (with `test_elements.py`). An element is about one line: pieces joined within
+1.8 h along the drawing's line direction (a letter-spaced title stays one) and 0.6 h across (a glyph's parts and
+accents). Its direction is the angle whose rows across it are sharpest, searched near its main axis, level and
+vertical (the main axis alone is skewed by lines of unequal length and diagonal for two columns side by side). Its
+h is the median line height over 32-pixel stretches, each read with its neighbours so a large CJK glyph's stroke
+bands do not count as lines. Ink is alpha >= 0.25 at the network's size, where a 1-pixel stroke of a 1920
+picture is 0.5. A word of x-height only in a block whose lines are 4 px or taller is "ignore", not "no", so one
+block never mixes the two; drawn pixels too faint or thin to belong to any element are "ignore".
 
 | Element | Stroke target |
 |---|---|
@@ -110,9 +128,10 @@ the small and contrast tests.
   alpha is added to the text's element (not an element of its own, which the per-element loss would weight up
   many times) and it joins the rows or columns it separates into one unit. A long line is decided as a whole, so no
   label edge falls inside one uniform line.
-- **Ignore** is counted per run and per test group, in pixels and in elements, and has a limit (set in P0 from the
-  first counts): a run or a relabelled set past it is flagged, so hard cases cannot quietly move into "ignore"
-  (owner 12-03).
+- **Ignore** is counted per run and per test group, in pixels and in elements, and has a limit: a run or a
+  relabelled set past it is flagged, so hard text cannot quietly move into "ignore" (owner 12-03). The limit counts
+  text only (owner 12-03, after the P0 review): ignored text pixels over the text pixels asked or ignored; the
+  ignored icons are reported beside it, not in it, since large icons in the sum would hide a rise in ignored text.
 
 ## 5. Losses (they are the metrics)
 
@@ -145,8 +164,13 @@ Secondary only (shown, never decide): px/MP, live false pixels, mask overlap bet
 **Stability target** (the acceptance test of the system): two seeds of one recipe, ordinary kernels, within 2 points
 on every blob share, 1 point on element and unit recall, 1 point on merge and split rates.
 
-**Decision rule:** an arm runs on two seeds; it is better if both runs beat both control runs on a metric, or its mean
-beats the control's by more than twice the control pair's spread, and no other metric gets worse beyond its spread.
+**Decision rule** (owner 12-03, after P0's seed check): an arm runs on the control's seeds, and each run is set
+against the control's run of the same seed, which saw the same training pictures. P0 found the pictures decide most
+of what differs between seeds: the unfrozen pyramid's false-blob share moved 0.5 points between first weights on
+pictures 27 and 6 points on pictures 28, but 3 to 9 points between the two picture streams. An arm is better (worse)
+on a metric when it beats (loses to) the control in every pair by more than the noise band: the metric's step (one
+picture, element or unit) or the largest spread between runs that differ only in their first weights, if larger.
+It is adopted when it is better on its target and worse on no other metric (`exp.py`).
 
 ## 7. Workflow
 
@@ -159,6 +183,11 @@ beats the control's by more than twice the control pair's spread, and no other m
   with its own short decay, so the two differ only in the decay.
 - From the backbone only; no fine-tune chains. Speed: bf16 autocast, channels-last, real frames on the GPU (target
   2x today's 0.55 s/step, to be measured).
+- A pre-rendered picture bank (owner 12-03): drawing pictures on the CPU holds training to ~0.5 s per step of 6 with
+  the GPU ~8% busy, and a 500-step run then sees only 3000 pictures, few enough that which ones come last moves the
+  result (P0). The generator renders a large bank once (pictures and labels at the network's size, by seed and
+  index); runs read it, so they take larger batches (a run seeing four times the pictures in about the same time).
+  The bank's seeds keep the pairing above: an arm and its control read the same pictures.
 - No `MASK_*` switches; paths to outside data stay `TEXT_MASK_*`.
 
 ## 8. Host (new contract)
@@ -203,20 +232,26 @@ beats the control's by more than twice the control pair's spread, and no other m
    (the generator knows each line's direction; a real box gives it by its long side, or the labeller marks it);
    its constants are fixed in P0 with a sample sheet of units for the owner that includes vertical columns, signs
    tilted 30-60°, widely spaced titles and side-by-side HUD items. This replaces "lines that read together", which
-   needs reading.
+   needs reading. **Signed off by the owner 12-03 at 1.8 h along and 0.5 h between lines** (sheet: HP and MP
+   readouts apart, `x3` apart from `250 G`, a small label over its value apart, caption lines 0.5 h apart joined).
+   The generator keeps separate text objects out of each other's reach (half the along gap around each), so two
+   objects never join by being stacked on or beside each other; real frames rarely do it.
 3. **Grouping by cell links** (section 3), replacing centre + offset: no centre heatmap, no offsets, no unit cap in
    the network.
 4. **A frame or badge and the text inside it are one unit**: a mark next to text is a stroke of the text's unit.
-   So is a short separator or underline; a line running far past its text is "ignore" as a whole (section 4).
+   So is a short separator or underline; a line running far past its text is "ignore" as a whole (section 4). A
+   filled badge is a stroke as a whole (owner 12-03), so it moves with its text.
 5. **Lost strokes keep the scene's depth, and the nearer plane wins a clash** (section 8).
 6. **"Ignore" has a limit**, and the size and contrast thresholds and the backbone's glyph-vs-line-art separation
-   are measured in P0 before they are relied on.
+   are measured in P0 before they are relied on. The limit (owner 12-03): ignored text pixels at most 6% of the
+   text pixels (stroke plus ignored text) over the synthetic test, icons reported apart. The packed quick tier
+   gives 0.31% for text; with icons in the sum it would be 7.4%, 6.5 points of them standalone icons.
 
 ## 10. Plan
 
 | Phase | Work | Done when |
 |---|---|---|
-| P0 | `evaluate2.py` with the quick and full tiers and the new metrics; the text-free pictures re-checked for signs and labels; `exp.py`; speed check; the generator labels by the table of section 4 (measured size and contrast) and emits unit ids by the geometric rule; separators folded into their text's element; the size threshold measured (the height down to which today's model still finds glyphs on `small_test.py`, and the share of the live test's real text under 8 px; the "yes" line moves down to where recall holds) and the contrast threshold likewise; the backbone check (a stroke head on the frozen backbone, 500 steps, blob share on the drawn test groups: if drawings still fire, drawing negatives are weighted up or the context stage comes in); the ignore counts and their limit; a sample sheet of units for the owner. | Quick tier in seconds; thresholds and ignore limit measured; the backbone check passes; the owner signs off the unit sheet. |
-| P1 | New model and losses; train 500-step seed pairs. | The pair meets the stability target on the synthetic test, and element recall is at least today's. |
+| P0 | `evaluate2.py` with the quick tier and the new metrics (the full tier moved to P1, owner 12-03); the text-free pictures re-checked for signs and labels; `exp.py`; speed check; the generator labels by the table of section 4 (measured size and contrast) and emits unit ids by the geometric rule; separators folded into their text's element; the share of real text under 8 px measured and `size_line.py` ready (the size and contrast lines are set in P1, section 4); the backbone check (a stroke head on the frozen backbone, 500 steps, blob share on the drawn test groups: if drawings still fire, drawing negatives are weighted up or the context stage comes in); the ignore counts and their limit; a sample sheet of units for the owner. | Quick tier in seconds; the ignore limit measured; the backbone check decides the context stage and the backbone's training (section 3); the owner signs off the unit sheet. |
+| P1 | New model and losses; the full tier of `evaluate2.py`, with more distinct live-film frames (34 in the quick tier once repeats were removed); the picture bank (section 7); train 500-step seed pairs, the first arm the stroke decoder without the picture skip; then the size and contrast lines set on the first pair that meets its targets (section 4). | The pair meets the stability target on the synthetic test, and element recall is at least today's; the lines are set. |
 | P2 | Real frames relabelled (scene text added; units by the rule); real frames in training. | Pair meets the target on the real held-out frames too. |
 | P3 | Host: grouping, per-unit planes and the pin rule; export; 2000-step final pair; package; GPU test. | Live test: glyph recall and unit grouping at least today's; the owner's live check. |

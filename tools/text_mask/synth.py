@@ -268,10 +268,11 @@ def icon_glyphs(k):
     return _ICONS[k]
 
 
-def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, faint=0.):
+def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, faint=0., shape_alpha=None):
     """A logo, an icon or a watermark on the screen: ink, added to alpha. With alpha None it is a graphic
     of the scene away from the corners; word_alpha, if given, then takes its word as text ink. With free given
     (the free map of full_synth.py), a mark drawn less opaque than faint is ignored: its shape goes to free, not to logo_alpha.
+    shape_alpha, if given, takes the whole mark's shape wherever it stands (synth2.py).
     Returns whether it was so faint (the caller then gives it no unit)."""
     k = int(rng.integers(len(ICON_FONTS)))
     name, enc, _ = ICON_FONTS[k]
@@ -338,6 +339,8 @@ def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, f
             logo_alpha[ss] = np.maximum(logo_alpha[ss], shape)
     elif word_alpha is not None:  # a level word on a sign of the scene is text like any other
         word_alpha[ss] = np.maximum(word_alpha[ss], word)
+    if shape_alpha is not None:
+        shape_alpha[ss] = np.maximum(shape_alpha[ss], shape)
     weak = free is not None and k_op < faint
     if weak:  # owner 12-02: overlays fainter than the protected ones' least opacity are free to protect or not
         # a corner logo's whole mark; of a graphic of the scene only its word: its icon is not text and stays

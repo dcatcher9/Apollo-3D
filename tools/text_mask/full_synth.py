@@ -69,13 +69,13 @@ def _lines(rng, lang, most=14):
     return txt.upper() if lang == 'en' and rng.random() < .5 else txt
 
 
-def scene_text(rng, W, H, plate, alpha, scene, free):
+def scene_text(rng, W, H, plate, alpha, scene, free, n=None):
     """Text that belongs to the scene (owner 1 December 2026): letters on a surface of the
     picture (a sign, a label, a page, or the surface itself) seen in perspective, lit, blurred and grainy
     with it and sometimes partly hidden; a third of them face the camera level. Ink that is not
     protected: added to alpha and to scene (the part of the ink that is not protected); a level word with no
-    board looks laid on the picture and goes to free instead (the free map)."""
-    for _ in range(int(rng.integers(1, 3))):
+    board looks laid on the picture and goes to free instead (the free map). n: how many (default 1 or 2)."""
+    for _ in range(int(rng.integers(1, 3)) if n is None else n):
         lang = str(rng.choice(['zh', 'en', 'en', 'ja']))
         size = max(10, int(H * rng.uniform(.025, .12)))
         fnt = font(str(rng.choice(FONTS[lang])), size)

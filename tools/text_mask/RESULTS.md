@@ -654,3 +654,50 @@ drawings lower again; what is left are single blobs that one run of the pair pro
 "apart" reaches 100% on a few hundred pixels. Trained for 2000 steps, the pair agrees on every total but one
 blob of one held-out drawing (124 against 1480 pixels). Its held-out recall falls from 95% at step 1000 to 89-91% at
 step 2000, as the false cells fall from 12 to 6.5.
+
+## Redesign P0
+
+Measured 3 and 4 December 2026 with the redesign's tools (`evaluate2.py`, `exp.py`, `backbone_check.py`); the
+decisions they led to are in [REDESIGN.md](REDESIGN.md) sections 3, 4, 6 and 7.
+
+**The quick tier.** 925 text-free pictures in six groups (after the re-check's 204 exclusions and 36 repeated
+frames: the live-film group held 67 pictures of only 34 frames, three of them 9 to 11 times each) and 300 synthetic
+pictures (seed 900001: 496 'yes' elements, 462 units). The labels scored as a model find every element and unit with
+no false blob, in 7 s; a probe scores in about 10 s. Ignored pixels: 0.71% of the text pixels (the limit is 6%),
+the letterless icons 6.72% apart.
+
+**The backbone check.** A stroke head on the PP-OCRv6 stem and neck, trained 500 steps of 6 pictures with the
+section 5 losses; scores at the host's cut (38), two seeds each (27 / 28); the blob share is the share of text-free
+pictures with a false blob of 125 or more pixels.
+
+| Head | Element recall | Blob, all | Live films | 3D films | Drawn films | Drawn 2D | Photos | Doodles |
+|---|---|---|---|---|---|---|---|---|
+| No context, backbone frozen | 78.6 / 80.0 | 86.5 / 88.9 | 85.3 / 91.2 | 64.4 / 72.2 | 84.2 / 86.8 | 93.4 / 93.4 | 93.3 / 95.5 | 100 / 99.0 |
+| Three 3x3 convs at 136x240, frozen | 78.0 / 80.9 | 86.8 / 89.4 | 82.4 / 94.1 | 67.1 / 72.6 | 84.2 / 87.7 | 93.4 / 94.1 | 91.0 / 95.5 | 100 / 99.0 |
+| Pyramid (136x240, 68x120, 34x60), frozen | 77.8 / 81.5 | 79.2 / 83.0 | 61.8 / 85.3 | 55.7 / 60.3 | 77.2 / 77.2 | 87.8 / 90.0 | 83.2 / 93.3 | 96.0 / 97.0 |
+| Pyramid, backbone trained at 1.2e-4 | 86.1 / 86.3 | 63.2 / 69.7 | 35.3 / 50.0 | 32.4 / 37.0 | 50.9 / 62.3 | 78.2 / 84.9 | 73.0 / 79.8 | 84.3 / 88.4 |
+
+By the paired rule, the three convs change nothing; the frozen pyramid is better on the filmed and drawn films and
+the same elsewhere; the trained pyramid is better on every metric. At the cut where it keeps 60-63% recall (96), its
+false blobs on 3D and live films fall to 1-5%. Every head still fires too often at the host's cut after 500 steps.
+A frozen pyramid run again with the same seeds scored within 1-3 points of the first.
+
+**Seeds: the pictures, not the first weights.** The trained pyramid, first weights by pictures:
+
+| First weights | Pictures | Element recall | Blob, all | Live films | Drawn 2D | Photos |
+|---|---|---|---|---|---|---|
+| 27 | 27 | 85.5 | 58.0 | 35.3 | 70.9 | 67.4 |
+| 28 | 27 | 85.7 | 58.5 | 29.4 | 66.8 | 61.8 |
+| 27 | 28 | 86.3 | 61.5 | 41.2 | 77.5 | 71.9 |
+| 28 | 28 | 87.1 | 67.7 | 41.2 | 83.0 | 79.8 |
+
+Seed 28's model protects more on every group (pictures where only it fires outnumber the reverse in every group,
+its largest blobs about twice the size), and its flips lie far from the blob line. Hence the paired decision rule
+and the picture bank.
+
+**Speed** (PyTorch bf16, channels-last, per picture in a batch of 16, RTX 5080): backbone 1.37 ms; the probe with no
+context 4.34 ms, three convs 4.46 ms, the pyramid 4.63 ms; today's coarse network (lu27) 7.49 ms. The pyramid adds
+about 0.3 ms here; TensorRT is measured at packaging.
+
+**Size.** Of 2257 labelled real text boxes over 793 frames, 0.2% are under 4 px high at the network's size and 1.3%
+from 4 to 8 px. The size and contrast lines are set in P1 (section 4).
