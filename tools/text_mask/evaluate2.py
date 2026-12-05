@@ -186,6 +186,8 @@ def load(checkpoint, tier):
                         links=(np.asarray(S['links'][s]) == 1).astype(np.float32))
         return oracle
     dev = torch.device('cuda')
+    from model import cap_gpu
+    cap_gpu()
     state = torch.load(checkpoint, map_location=dev, weights_only=True)
     kind = state.get('kind', 'mask')
     if kind == 'mask':  # today's whole-picture model (lu27 and its rounds): strokes only

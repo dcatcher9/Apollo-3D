@@ -44,6 +44,7 @@ import bank as BK  # noqa: E402
 from elements import LINKS  # noqa: E402
 from elements import CUT  # noqa: E402
 from model2 import SKIPS, Net  # noqa: E402
+from model import cap_gpu  # noqa: E402
 
 MARGIN = 1.       # logits beyond the cut
 A_MIN = 64        # the element loss's size floor, network pixels
@@ -174,6 +175,7 @@ def main():
     data_seed = a.seed if a.data_seed is None else a.data_seed
     torch.manual_seed(a.seed)
     dev = torch.device('cuda')
+    cap_gpu()
     m = Net(skip=a.skip).to(dev).to(memory_format=torch.channels_last)
     rest = [p for n, p in m.named_parameters() if not n.startswith('backbone.')]
     opt = torch.optim.AdamW([dict(params=rest, lr=a.lr), dict(params=list(m.backbone.parameters()), lr=a.blr)],

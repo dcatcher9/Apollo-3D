@@ -42,6 +42,26 @@ LOGO_OPEN = 7
 FEATS = 6
 
 
+# Every training and scoring run caps PyTorch at the card's memory free when it starts, less GPU_SPARE bytes (owner
+# 12-04: needed for all runs), so a run's own use stays bounded. On Windows the free memory read is this process's
+# budget: other programs' memory does not lower it, so the cap does not detect a crowded card (12-04: a process
+# holding 2 GB cost 15%; p1-audit5's 15x slowdown came with the desktop's GPU programs running and went when they
+# were closed). TEXT_MASK_GPU_SHARE, a share of the whole card, overrides it.
+GPU_SPARE = 300 * 2 ** 20
+
+
+def cap_gpu(device=0):
+    """Caps this process's PyTorch memory on the device (see GPU_SPARE) and returns the cap in bytes."""
+    import os
+    free, total = torch.cuda.mem_get_info(device)
+    share = os.environ.get('TEXT_MASK_GPU_SHARE')
+    share = float(share) if share else max(.05, (free - GPU_SPARE) / total)
+    torch.cuda.set_per_process_memory_fraction(min(1., share), device)
+    print(f'GPU cap {share * total / 2 ** 30:.2f} GiB of {total / 2 ** 30:.2f} '
+          f'({free / 2 ** 30:.2f} free at start)', flush=True)
+    return share * total
+
+
 def build_backbone(path=BACKBONE):
     """The detector's convolutions as a trainable module; returns (stem 24 @ GH/2 x GW/2, neck 96 @ GH/4 x GW/4)."""
     g = onnx.load(path)
