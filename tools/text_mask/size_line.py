@@ -114,11 +114,11 @@ def found(rgb, ink):
     if isinstance(m, Mask):
         z = m.predict(x)[0] >= CUT
     elif ck.get('kind') == 'net':  # a protected pixel in no unit is not protected (the host's grouping)
-        from evaluate2 import components, pixel_units
-        a, cells, links = m.predict_native(x)
-        units = pixel_units(components(cells, links)) > 0
-        z = (a >= CUT) & (cv2.resize(units.astype(np.uint8), (rgb.shape[1], rgb.shape[0]),
-                                     interpolation=cv2.INTER_NEAREST) > 0)
+        from elements import net_picture
+        from evaluate2 import SKIP, components, grouped
+        band = torch.from_numpy(net_picture(rgb)).to(dev)  # the rounded picture the bank trains on (audit 6)
+        a, cells, links = m.predict_native(x, band_u8=band, skip=SKIP)
+        z = grouped(a >= CUT, components(cells, links))[0]
     else:  # the probe predicts at the network's size
         z = cv2.resize(m.predict(x[None])[0], (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_LINEAR) >= CUT
     share = float((z & ink).sum()) / max(1, int(ink.sum()))

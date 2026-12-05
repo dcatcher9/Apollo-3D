@@ -255,8 +255,8 @@ Audit 4 rulings (owner 12-04, one by one; research/p1/audit4.md D4-D8, F1-F7):
 | Loss | What it asks | Its metric (section 6) |
 |---|---|---|
 | Stroke, per element | Each element's strokes covered, the element's loss normalised by its size with a floor (`1/max(size, A_min)`), so a small title counts as much as a big one but a speck does not count thousands of times more; the native head's samples are spread over the elements. | Element recall: share of elements with at least 90% of their stroke pixels protected. |
-| False strokes, per picture | The largest false blob in each picture is pushed under the cut: the predicted opacity on negative pixels is first averaged over blob-sized windows (a 500-pixel blob fills one, a stray pixel does not), then a soft maximum over the windows; plus the plain per-pixel term. | Blob share: share of pictures with a false blob of 500+ pixels. |
-| Margin at the cut | Stroke interiors above the cut and background at least 2 px from any ink (ignored ink counts as ink) below it, each by a margin; antialiased edge pixels keep the plain loss, so strokes neither harden nor fill letter counters. | Both of the above at the host's cut; closed counters (`closed3`) must not get worse (the `closed3` check is not built yet: until it is, counters are checked on the sheets). |
+| False strokes, per picture | The largest false blob in each picture is pushed under the cut: the predicted opacity on negative pixels is first averaged over blob-sized windows (a 500-pixel blob fills one, a stray pixel does not), then a soft maximum over the windows; plus the plain per-pixel term. The windows are a square and four thin bands (level, upright, both diagonals) laid so that every line position falls in one, so a thin false line counts as a compact blob does (audit F3, 6). Off the native points the opacity is taken as its bound, the larger of the lo and hi maps: the native pass takes hi = max(hi, lo), and nothing keeps lo under hi (12-05: held on hi alone, every false blob came from lo above it). | Blob share: share of pictures with a false blob of 500+ pixels. |
+| Margin at the cut | Stroke pixels of an element at or above the cut above it, anti-aliased rims included (owner 12-05, after the audit: element recall counts every stroke pixel at the cut, so the loss pushes them all; earlier the rims kept the plain loss so strokes would neither harden nor fill letter counters, which is now watched on the sheets), and background more than 2 px (3 or more) from any ink (a stroke target over 5 of 255; ignored ink counts as ink) below it, by the bound above; each by a margin. The bound is held from 2 px: a native pixel reads map cells up to 1 px from its network pixel (audit 6, 12-05). | Both of the above at the host's cut; closed counters (`closed3`) must not get worse (the `closed3` check is not built yet: until it is, counters are checked on the sheets). |
 | Unit cells | Per cell: in a unit or not. | Unit recall: share of units found as exactly one component, judged on the cells that hold the unit's strokes (owner 12-04): a unit only names the plane its strokes take and protects no pixel itself, so the empty corners of its box ask nothing. |
 | Links | Per pair of 8-connected neighbouring cells, at least one in a unit: same unit or not; a link between cells of two different units weighted up, as one wrong link merges them. | Merge rate (units sharing a component) and split rate (units over several components). Merges are split by drawing (owner 12-04): harmful when the component holds units of two drawings (their text can stand at two depths, and the host gives a unit one plane), harmless within one drawing (a menu's rows, a table's columns); a unit in a harmless merge counts as found in unit recall (owner 12-04). |
 
@@ -268,7 +268,7 @@ targets above, counted per element, per unit and per picture, at the host's cut,
 
 | Tier | Time | Contents |
 |---|---|---|
-| quick | seconds | at least 400 text-free pictures (blob share), live-action films, photographs, textures and drawn pictures (2d-heldout, 2d-scene, dense, doodles) reported apart; 300 synthetic test pictures (element and unit metrics); held-out real frames (element, unit, blob). Packed once into memory-mapped tensors, scored on the GPU. |
+| quick | seconds | at least 400 text-free pictures (blob share), live-action films, photographs, textures and drawn pictures (2d-heldout, 2d-scene, dense, doodles) reported apart; 300 synthetic test pictures (element and unit metrics); held-out real frames (element, unit, blob) join when P2 relabels them. Packed once into memory-mapped tensors and each picture at its own size; the networks run on the GPU (the native pass at each picture's own size, as the host: audit F1, 12-05), the grouping and blob counts on the CPU. |
 | full | ~4 min | every test group, the live test (glyph recall, torn and missed, units), real titles, and the mask over time on real sequences (pixel flips, plane jumps) |
 
 The text-free pictures were chosen free of overlay text only. Under the new job any sign, label or printed word in
@@ -290,7 +290,12 @@ icons are reported apart, and a run past the limit is flagged. Ignored ink is no
 Each packed tier part writes its manifest (code hash, sources), which the run key reads.
 
 **Stability target** (the acceptance test of the system): two seeds of one recipe, ordinary kernels, within 2 points
-on every blob share, 1 point on element and unit recall, 1 point on merge and split rates.
+on every blob share, 1 point on element and unit recall, 1 point on the harmful merge and the split rates. Harmless
+merges (one drawing's units) cost nothing, so the total and harmless merge rates are shown and never decide (owner
+12-05); nor does the element coverage (the mean protected share of the elements), shown beside the recall because a
+few elements near its 90% line decide it. A group whose step (one picture) is past its limit, such as the 34 pictures
+of "live films", cannot show the target: it is reported "too small" and decides nothing ("live films all" does).
+`exp.py` reports the target per arm.
 
 **Decision rule** (owner 12-03, after P0's seed check): an arm runs on the control's seeds, and each run is set
 against the control's run of the same seed, which saw the same training pictures. P0 found the pictures decide most

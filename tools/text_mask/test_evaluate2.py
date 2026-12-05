@@ -68,12 +68,51 @@ class Units(unittest.TestCase):
         n, found, merged, split, harmful = V.unit_scores(self.area, V.components(cells, links), joined)
         self.assertEqual((n, merged), (2, 0))
 
-    def test_pixel_units_reach_neighbour_cells(self):
+    def test_unit_lookup_takes_the_nearest_neighbour_cell(self):
         comp = np.zeros((E.CH, E.CW), np.int32)
         comp[10, 10] = 3
-        px = V.pixel_units(comp)
-        self.assertEqual(px[10 * E.CELL + 1, 11 * E.CELL + 2], 3)  # the cell to the right takes it
-        self.assertEqual(px[10 * E.CELL, 13 * E.CELL], 0)
+        comp[10, 12] = 5
+        H, W = 1080, 1920  # 1080p: a cell is about 8x8 pixels
+        y = int((10.5) * H / E.CH)  # the middle row of cell row 10
+        x_left = int(11.1 * W / E.CW)  # in cell 11, near its left edge: cell 10 (3) is nearer than cell 12 (5)
+        x_right = int(11.9 * W / E.CW)  # near its right edge: cell 12 (5) is nearer (audit F8: not raster order)
+        u = V.unit_lookup(comp, np.array([y, y]), np.array([x_left, x_right]), H, W)
+        self.assertEqual(u.tolist(), [3, 5])
+        self.assertEqual(V.unit_lookup(comp, np.array([y]), np.array([int(14.5 * W / E.CW)]), H, W).tolist(), [0])
+
+    def test_a_perfect_thin_stroke_is_found_at_the_network_size(self):
+        # the native opacity is brought to the network's grid by the labels' own rule (owner 12-05; audit 6: 'over
+        # half the window protected' found none of a 1 px stroke at 1080p, a cut before the mean lost 2-3% of soft
+        # anti-aliased edges)
+        for H, W, w in ((1080, 1920, 1), (1080, 1920, 2), (2160, 3840, 3), (720, 1280, 1)):
+            for soft in (False, True):
+                a = np.zeros((H, W), np.float32)
+                a[400:440, 301:301 + w] = 1
+                cv2.line(a, (600, 300), (700, 380), 1., w)
+                if soft:
+                    a = cv2.GaussianBlur(a, (0, 0), .8)
+                label = np.rint(E.area_mean(a) * 255) >= E.CUT  # as synth2 makes the labels
+                op = np.rint(a * 255).astype(np.uint8)  # a perfect native pass
+                net = V._to_net(op > 0, op)
+                self.assertTrue(label.any(), (H, w, soft))
+                self.assertEqual(int((label & ~net).sum()), 0, (H, w, soft))
+                self.assertEqual(int((net & ~label).sum()), 0, (H, w, soft))
+        # the old rule, a cut before the mean, misses soft edges: the test sees the difference
+        op = np.rint(cv2.GaussianBlur(a, (0, 0), 1.) * 255).astype(np.uint8)
+        label = np.rint(E.area_mean(op.astype(np.float32))) >= E.CUT
+        self.assertGreater(int((label & ~V._to_net(op >= E.CUT, op)).sum()), 0)
+
+    def test_units_past_the_plane_table_protect_nothing(self):
+        cells = np.zeros((E.CH, E.CW), np.float32)
+        cells[0, 0:2 * (V.MAX_UNITS + 1):2] = 1  # MAX_UNITS + 1 separate one-cell units along the first row
+        comp = V.components(cells, np.zeros((4, E.CH, E.CW), np.float32))
+        self.assertEqual(int(comp.max()), V.MAX_UNITS + 1)
+        prot = np.zeros((E.GH, E.GW), bool)
+        prot[1, 1] = prot[1, 2 * V.MAX_UNITS * E.CELL + 1] = True  # in the first unit, in the last
+        out, dropped = V.grouped(prot, comp)
+        self.assertTrue(out[1, 1])
+        self.assertFalse(out[1, 2 * V.MAX_UNITS * E.CELL + 1])
+        self.assertEqual(dropped, 1)
 
 
 if __name__ == '__main__':

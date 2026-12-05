@@ -62,9 +62,16 @@ import paths  # noqa: E402
 
 PY = sys.executable
 # metric -> True when higher is better
-METRICS = {'element_recall': True, 'unit_recall': True, 'merge_rate': False, 'merge_harmful_rate': False,
-           'merge_harmless_rate': False, 'split_rate': False,
+METRICS = {'element_recall': True, 'element_coverage': True, 'unit_recall': True, 'merge_rate': False,
+           'merge_harmful_rate': False, 'merge_harmless_rate': False, 'split_rate': False,
            'synth_blob_share': False, 'blob_share_all': False}
+# Shown, never decide (owner 12-05): harmless merges cost nothing (owner 12-04: the units of one drawing take one
+# plane), so merges decide by the harmful rate; the element coverage shows how near the line the recall's elements are.
+SHOWN = {'merge_rate', 'merge_harmless_rate', 'element_coverage'}
+# The stability target (REDESIGN.md section 6): the largest gap between seeds of one arm, per metric. A metric whose
+# step (one picture, element or unit) is past its limit cannot show the target and is reported 'too small'.
+LIMITS = {'element_recall': 1., 'unit_recall': 1., 'merge_harmful_rate': 1., 'split_rate': 1.}
+BLOB_LIMIT = 2.
 
 
 def leftovers():
@@ -270,6 +277,20 @@ def verdict(pairs, up, step, band):
     return ('better' if min(d) > band else 'worse' if max(d) < -band else 'same') + note
 
 
+def stability(ss, metrics):
+    """The stability target of one arm's seeds (REDESIGN.md section 6): {metric: (gap, limit, step, verdict)} for each
+    deciding metric with a limit, and whether the target is met (no 'FAIL'; 'too small' does not count)."""
+    out = {}
+    for m in metrics:
+        lim = BLOB_LIMIT if m.startswith('blob ') or m in ('synth_blob_share', 'blob_share_all') else LIMITS.get(m)
+        v = [x for x in (val(s, m) for s in ss) if isinstance(x, (int, float))]
+        if lim is None or m in SHOWN or len(v) < 2:
+            continue
+        gap, step = max(v) - min(v), max(resolution(s, m) for s in ss)
+        out[m] = (round(gap, 2), lim, round(step, 2), 'too small' if step > lim else 'ok' if gap <= lim else 'FAIL')
+    return out, bool(out) and all(r[3] != 'FAIL' for r in out.values())
+
+
 def table(cfg):
     runs = Path(cfg['runs'])
     by = scores(cfg)
@@ -287,21 +308,29 @@ def table(cfg):
             row = dict(values=v, mean=round(sum(v) / len(v), 2))
             mine = {s['seed']: val(s, m) for s in ss if val(s, m) is not None}
             pairs = [(mine[s['seed']], val(s, m)) for s in ctl if val(s, m) is not None and s['seed'] in mine]
-            if arm != 'control' and pairs:
+            if arm != 'control' and pairs and m not in SHOWN:
                 row['verdict'] = verdict(pairs, up, max(resolution(s, m) for s in ss + ctl), bands.get(m))
             res[arm][m] = row
-    target = set(cfg.get('target') or metrics)
+    target = set(cfg.get('target') or metrics) - SHOWN
+    stab = {arm: stability(ss, metrics) for arm, ss in by.items()}
     for arm, rows in res.items():
         v = {m: r['verdict'].split()[0] for m, r in rows.items() if 'verdict' in r}
         if v:
             rows['adopt'] = any(v.get(m) == 'better' for m in target) and 'worse' not in v.values()
+        if stab[arm][0]:
+            rows['stability'] = dict(met=stab[arm][1], **{m: dict(zip(('gap', 'limit', 'step', 'verdict'), r))
+                                                          for m, r in stab[arm][0].items()})
     (runs / f"{cfg['name']}-table.json").write_text(json.dumps(res, indent=1), encoding='utf-8')
     for arm, rows in res.items():
         print(arm, '(adopt)' if rows.get('adopt') else '')
         for m, r in rows.items():
-            if m != 'adopt':
+            if m not in ('adopt', 'stability'):
+                st = stab[arm][0].get(m)
                 print(f"  {m:28s} {' '.join(f'{x:6.2f}' for x in r['values'])}  mean {r['mean']:6.2f}"
-                      f"  {r.get('verdict', '')}")
+                      f"  {r.get('verdict', '')}{'  (shown)' if m in SHOWN else ''}"
+                      f"{f'  seed gap {st[0]:.2f} / {st[1]:.0f}: {st[3]}' if st else ''}")
+        if stab[arm][0]:
+            print(f"  stability target: {'MET' if stab[arm][1] else 'NOT MET'}")
 
 
 def score_again(cfg, p, code):

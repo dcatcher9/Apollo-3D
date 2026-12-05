@@ -36,6 +36,30 @@ class Resolution(unittest.TestCase):
         self.assertEqual(X.resolution(self.s, 'blob drawn'), 0.)
 
 
+class Stability(unittest.TestCase):
+    def seeds(self, **kw):
+        base = dict(free_pictures={'films': 34, 'films all': 261}, synth_pictures=300, elements=448, units=430,
+                    blob_share={'films': 10., 'films all': 12.}, element_recall=94., merge_rate=10.,
+                    merge_harmful_rate=.5, split_rate=.2, element_coverage=97.)
+        other = dict(base, **kw)
+        return [base, other]
+
+    def test_met_with_harmless_merges_and_a_small_group_apart(self):
+        # the merge rate and the coverage are shown only; a 34-picture group (step 2.94) cannot show a 2-point gap
+        ss = self.seeds(merge_rate=16., element_coverage=90., blob_share={'films': 20., 'films all': 13.})
+        out, met = X.stability(ss, X.METRICS | {'blob films': False, 'blob films all': False})
+        self.assertNotIn('merge_rate', out)
+        self.assertNotIn('element_coverage', out)
+        self.assertEqual(out['blob films'][3], 'too small')
+        self.assertEqual(out['blob films all'][3], 'ok')
+        self.assertTrue(met)
+
+    def test_harmful_merges_and_recall_decide(self):
+        out, met = X.stability(self.seeds(merge_harmful_rate=2., element_recall=92.), X.METRICS)
+        self.assertEqual((out['merge_harmful_rate'][3], out['element_recall'][3]), ('FAIL', 'FAIL'))
+        self.assertFalse(met)
+
+
 class SameSetup(unittest.TestCase):
     r = dict(config={'trainer': 'train2.py'}, args={'--seed': 27}, code='c', data={'env': {}}, tier='t')
 

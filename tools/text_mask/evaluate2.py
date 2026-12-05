@@ -2,7 +2,8 @@
 counted per element, per unit and per picture at the host's cut, after the host's grouping rule.
 
   pack <out> [free|synth]
-                   freezes the tier (or one part) into memory-mapped arrays at the network's size (960x544):
+                   freezes the tier (or one part) into memory-mapped arrays at the network's size (960x544), and
+                   each picture at its own size (free_native/, synth_native/: the native pass runs there):
                    free.*   the text-free pictures (a manifest of groups, minus the re-check's exclusions and
                             repeats: a picture whose _look() is within REPEAT of an earlier one's counts once;
                             each repeat left out is written to free_repeats.json)
@@ -11,11 +12,20 @@ counted per element, per unit and per picture at the host's cut, after the host'
                    runs the checkpoint on the GPU over the packed tier and writes one JSON. The checkpoint
                    'oracle' scores the labels themselves, a check of the harness (all found, no false blobs).
 
-Metrics (cut CUT/255 on the stroke opacity):
+Metrics (cut CUT/255 on the stroke opacity). Protection is found as the host finds it (audit F1, 12-05): the native
+pass at the picture's own size, then the grouping there (unit_lookup, MAX_UNITS); a pixel at the network's size is
+protected by the labels' own rule (owner 12-05): the area mean over its window of the native opacity, where the
+pixel takes a unit, at or above the cut; the labels are the area mean of the native opacity, so a perfect model scores
+100% also on soft edges (cutting the native pixels first lost 2-3% of them, audit 6). The metrics count those pixels:
   blob share       per text-free group: the share of pictures with a false blob (8-connected protected pixels) of
                    BLOB or more pixels at the network's size (500 at 1080p). The synthetic pictures' false blobs
-                   count the pixels that are no stroke and at least 2 px from any ink, ignored ink included.
-  element recall   the share of 'yes' elements with at least 90% of their stroke pixels (target >= CUT) protected
+                   count the pixels that are no stroke and more than 2 px (3 or more) from any ink: a stroke target
+                   over 5 of 255 or ignored (audit F5; train2's margin and blob terms use the same pixels).
+  element recall   the share of 'yes' elements with at least 90% of their stroke pixels (target >= CUT and in the
+                   element) protected; target pixels in no element (3.9%: blur fringes, faint ink) ask nothing (F9)
+  element coverage the mean over those elements of their protected share (shown, never decides; owner 12-05): an
+                   element counts in recall at 90% only, so a few elements near the line decide it (one element of
+                   ~450 is 0.22 points), and the coverage shows how near they are
   unit recall      the share of units found as exactly one predicted component: one component holds at least 90%
                    of the unit's ink cells (the cells holding its strokes; owner 12-04: not its box) and no ink
                    cells of another drawing's unit (beyond a SLACK share of them); units of its own drawing in the
@@ -62,15 +72,34 @@ REPEAT = 12.
 COMBINED = {'live films all': ('live films', 'live films 2')}
 # The ignore limit (owner 12-03): ignored text pixels at most this share of the text pixels asked or ignored.
 IGNORE_LIMIT = 6.
+# The host's plane table: a unit numbered past it (in raster order of its first cell) protects nothing (section 8).
+MAX_UNITS = 64
+# The native pass runs its head only where a pixel's upper bound reaches SKIP; exact: a skipped pixel's opacity is
+# under half a level, so it rounds to 0 as the head's would (the labels' rule averages every level, owner 12-05).
+SKIP = .5 / 255
 
 
-def _picture(path):
-    """(the network's picture of a file, its squeeze: (GH / H) / (GW / W) of the file's size, as the host's)."""
+def _read(path):
+    """A picture file at its own size, RGB uint8."""
     im = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
     if im is None:
         raise SystemExit(f'cannot read {path}')
+    return np.ascontiguousarray(im[..., ::-1])
+
+
+def _picture(path, im=None):
+    """(the network's picture of a file, its squeeze: (GH / H) / (GW / W) of the file's size, as the host's)."""
+    im = _read(path) if im is None else im
     H, W = im.shape[:2]
-    return E.net_picture(im[..., ::-1]), (GH / H) / (GW / W)
+    return E.net_picture(im), (GH / H) / (GW / W)
+
+
+def _native(tier, part, i):
+    """The packed picture i of a tier part ('free' or 'synth') at its own size (audit F1: scored as the host runs)."""
+    f = tier / f'{part}_native' / f'{i:05d}.npy'
+    if not f.exists():
+        raise SystemExit(f'{tier}: no {part}_native pictures (packed before 12-05): pack it again')
+    return np.load(f)
 
 
 def _look(pic):
@@ -112,8 +141,12 @@ def pack_free(out):
             looks.append(look)
     rgb = _memmap(out / 'free_rgb.npy', np.uint8, (len(rows), GH, GW, 3))
     squeeze = np.ones(len(rows), np.float32)
-    for k, (_, f) in enumerate(rows):  # second pass: write them
-        rgb[k], squeeze[k] = _picture(f)
+    nat = out / 'free_native'
+    nat.mkdir(exist_ok=True)
+    for k, (_, f) in enumerate(rows):  # second pass: write them, at the network's size and at their own
+        im = _read(f)
+        rgb[k], squeeze[k] = _picture(f, im)
+        np.save(nat / f'{k:05d}.npy', im)
     rgb.flush()
     np.save(out / 'free_squeeze.npy', squeeze)
     (out / 'free_repeats.json').write_text(json.dumps(repeats, ensure_ascii=False, indent=1), encoding='utf-8')
@@ -142,9 +175,12 @@ def pack_synth(out):
     mm = {k: _memmap(out / f'synth_{k}.npy', d, s) for k, (d, s) in arrays.items()}
     meta = []
     t0 = time.time()
+    nat = out / 'synth_native'
+    nat.mkdir(exist_ok=True)
     for i in range(n):
         it = ds[i]
         mm['rgb'][i] = E.net_picture(it['rgb'])
+        np.save(nat / f'{i:05d}.npy', np.ascontiguousarray(it['rgb'], np.uint8))
         mm['stroke'][i] = it['stroke_net']
         mm['ignore'][i] = it['ignore_net']
         mm['element'][i] = it['element_net']
@@ -166,54 +202,64 @@ def pack_synth(out):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Models: predict(rgb uint8 Bx544x960x3 tensor on the GPU, part, start, squeeze: the B pictures' squeeze) ->
-# dict(stroke=uint8 BxGHxGW numpy,
-# cells=float BxCHxCW or None, links=float Bx4xCHxCW or None); part ('free' or 'synth') and start (the batch's
-# first picture) only for the oracle.
+# Models: load() gives protect(part, i, net_u8, squeeze) -> (protected: bool GHxGW, the picture's predicted units at
+# the cells or None, pixels a unit past MAX_UNITS left unprotected). Models with a native pass run it on the packed
+# picture at its own size, as the host does and as they were trained (audit F1, 12-05: run at 960x544 it saw blurred
+# pixels and a one-sided map lookup); a network pixel then counts as protected by _to_net, the area mean of the
+# grouped opacity at the cut, the same mean the labels at the network's size are made with (elements.area_mean).
+
+def _to_net(kept, op):
+    """The native opacity (HxW uint8) where the host keeps it (kept: HxW bool, the pixels that take a unit) to the
+    network's grid by the labels' rule: its area mean at or above the cut (owner 12-05; audit 6: 'over half the
+    window at the cut' found none of a perfect 1-px stroke at 1080p, a cut before the mean lost 2-3% of soft edges)."""
+    return np.rint(E.area_mean(np.where(kept, op, 0).astype(np.float32))) >= CUT
+
 
 def load(checkpoint, tier):
     import torch
     if str(checkpoint) == 'oracle':  # the labels themselves: checks the harness (100% found, no blobs)
         S = {k: np.load(tier / f'synth_{k}.npy', mmap_mode='r') for k in ('stroke', 'in_unit', 'links')}
 
-        def oracle(rgb, part, start, squeeze):
-            n = len(rgb)
+        def oracle(part, i, net_u8, squeeze):
             if part == 'free':
-                z = np.zeros((n, GH, GW), np.uint8)
-                return dict(stroke=z, cells=np.ones((n, CH, CW), np.float32), links=np.zeros((n, 4, CH, CW)))
-            s = slice(start, start + n)
-            return dict(stroke=np.asarray(S['stroke'][s]), cells=(np.asarray(S['in_unit'][s]) == 1).astype(np.float32),
-                        links=(np.asarray(S['links'][s]) == 1).astype(np.float32))
+                return np.zeros((GH, GW), bool), np.zeros((CH, CW), np.int32), 0
+            comp = components((np.asarray(S['in_unit'][i]) == 1).astype(np.float32),
+                              (np.asarray(S['links'][i]) == 1).astype(np.float32))
+            prot, dropped = grouped(np.asarray(S['stroke'][i]) >= CUT, comp)
+            return prot, comp, dropped
         return oracle
     dev = torch.device('cuda')
     from model import cap_gpu
     cap_gpu()
     state = torch.load(checkpoint, map_location=dev, weights_only=True)
     kind = state.get('kind', 'mask')
-    if kind == 'mask':  # today's whole-picture model (lu27 and its rounds): strokes only
+    if kind == 'mask':  # today's whole-picture model (lu27 and its rounds): strokes only, its own native pass
         from model import Mask
         m = Mask().to(dev).eval()
         m.load_state_dict(state['model'])
 
-        def predict(rgb, part, start, squeeze):
-            return dict(stroke=np.stack([m.predict(rgb[b])[0] for b in range(len(rgb))]), cells=None, links=None)
-        return predict
-    if kind == 'probe':  # backbone_check.py's stroke head on the backbone: strokes only
+        def mask(part, i, net_u8, squeeze):
+            op, _ = m.predict(torch.from_numpy(_native(tier, part, i)).to(dev))
+            return _to_net(op > 0, op), None, 0
+        return mask
+    if kind == 'probe':  # backbone_check.py's stroke head on the backbone (P0): strokes only, at the network's size
         import backbone_check
         m = backbone_check.load(state, dev)
 
-        def probe(rgb, part, start, squeeze):
-            return dict(stroke=m.predict(rgb), cells=None, links=None)
+        def probe(part, i, net_u8, squeeze):
+            return m.predict(torch.from_numpy(np.ascontiguousarray(net_u8))[None].to(dev))[0] >= CUT, None, 0
         return probe
-    if kind == 'net':  # the redesign's model (model2.Net, train2.py): strokes by the native pass at the network's
-        import model2  # size, and the cells and links the host groups by
+    if kind == 'net':  # the redesign's model (model2.Net, train2.py): the network on the packed network's picture
+        import model2  # (as the bank feeds it), the native pass at the picture's own size, the host's grouping there
         m = model2.load(state, dev)
 
-        def net(rgb, part, start, squeeze):
-            # one picture at a time: the head runs per pixel
-            out = [m.predict(rgb[b:b + 1], squeeze[b:b + 1]) for b in range(len(rgb))]
-            return dict(stroke=np.concatenate([o[0] for o in out]), cells=np.concatenate([o[1] for o in out]),
-                        links=np.concatenate([o[2] for o in out]))
+        def net(part, i, net_u8, squeeze):
+            band = torch.from_numpy(np.ascontiguousarray(net_u8)).to(dev)
+            op, cells, links = m.predict_native(torch.from_numpy(_native(tier, part, i)).to(dev), band_u8=band,
+                                                skip=SKIP)
+            comp = components(cells, links)
+            kept = grouped(op > 0, comp)[0]
+            return _to_net(kept, op), comp, grouped(op >= CUT, comp)[1]
         return net
     raise SystemExit(f'{checkpoint}: unknown model kind {kind}')
 
@@ -248,20 +294,51 @@ def components(cells, links):
     src, dst = np.concatenate(src), np.concatenate(dst)
     g = coo_matrix((np.ones(len(src)), (src, dst)), shape=(CH * CW, CH * CW))
     _, lab = connected_components(g, directed=False)
-    lab = lab.reshape(CH, CW) + 1
-    return np.where(on, lab, 0)
+    lab = np.where(on, lab.reshape(CH, CW) + 1, 0)
+    ids, first = np.unique(lab, return_index=True)  # numbered 1, 2, ... by their first cell in raster order, so
+    keep = ids > 0                                    # MAX_UNITS counts units (grouped)
+    new = np.zeros(int(lab.max()) + 1, np.int32)
+    new[ids[keep][np.argsort(first[keep])]] = np.arange(1, int(keep.sum()) + 1)
+    return new[lab]
 
 
-def pixel_units(comp):
-    """A pixel's unit at the network's size: its cell's, else the first of its 3x3 neighbour cells' in one."""
-    best = comp.copy()
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            sh = np.zeros_like(comp)
-            sh[max(0, dy):CH + min(0, dy), max(0, dx):CW + min(0, dx)] = \
-                comp[max(0, -dy):CH - max(0, dy), max(0, -dx):CW - max(0, dx)]
-            best = np.where(best == 0, sh, best)
-    return np.repeat(np.repeat(best, E.CELL, 0), E.CELL, 1)
+def unit_lookup(comp, ys, xs, H, W):
+    """The unit of pixels (ys, xs) of an HxW picture (section 8): that of the cell holding the pixel's centre, else
+    that of the nearest of its 8 neighbouring cells in a unit, by the distance from the pixel's centre to the cell
+    (audit F8: not the first in raster order); 0 for none."""
+    cy = np.minimum((2 * ys + 1) * CH // (2 * H), CH - 1)
+    cx = np.minimum((2 * xs + 1) * CW // (2 * W), CW - 1)
+    u = comp[cy, cx].copy()
+    miss = np.flatnonzero(u == 0)
+    if len(miss):
+        ry = (ys[miss] + .5) * CH / H - cy[miss]
+        rx = (xs[miss] + .5) * CW / W - cx[miss]
+        best = np.full(len(miss), np.inf)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if not (dy or dx):
+                    continue
+                ny, nx = cy[miss] + dy, cx[miss] + dx
+                ok = (ny >= 0) & (ny < CH) & (nx >= 0) & (nx < CW)
+                v = np.where(ok, comp[np.clip(ny, 0, CH - 1), np.clip(nx, 0, CW - 1)], 0)
+                d = np.hypot(0 if dy == 0 else (ry if dy < 0 else 1 - ry), 0 if dx == 0 else (rx if dx < 0 else 1 - rx))
+                take = (v > 0) & (d < best)
+                u[miss[take]] = v[take]
+                best[take] = d[take]
+    return u
+
+
+def grouped(prot, comp):
+    """A protection map (HxW bool, any size) after the host's grouping: a protected pixel stays protected only when it
+    takes a unit (unit_lookup) numbered at most MAX_UNITS (section 8: past the plane table it joins none). Returns
+    (the map, the pixels left out by MAX_UNITS)."""
+    H, W = prot.shape
+    ys, xs = np.nonzero(prot)
+    u = unit_lookup(comp, ys, xs, H, W)
+    out = np.zeros_like(prot)
+    keep = (u > 0) & (u <= MAX_UNITS)
+    out[ys[keep], xs[keep]] = True
+    return out, int((u > MAX_UNITS).sum())
 
 
 def _cell_units(area):
@@ -319,15 +396,10 @@ def unit_scores(true_area, comp, joined=None, ink=None, drawing=None):
 
 
 def score(tier, checkpoint, out_json):
-    import torch
-    predict = load(checkpoint, tier)
+    protect = load(checkpoint, tier)
     t0 = time.time()
     res = dict(checkpoint=str(checkpoint), cut=CUT, blob=BLOB)
-
-    def batches(rgb, part, squeeze, step=8):
-        for s in range(0, len(rgb), step):
-            yield s, predict(torch.from_numpy(np.ascontiguousarray(rgb[s:s + step])).cuda(), part, s,
-                             np.asarray(squeeze[s:s + step]))
+    dropped = 0  # protected pixels a unit past MAX_UNITS left out (native pixels; the oracle's at the network's size)
 
     # Text-free pictures: blob share per group.
     rows = json.loads((tier / 'free.json').read_text(encoding='utf-8'))
@@ -335,13 +407,12 @@ def score(tier, checkpoint, out_json):
     if not (tier / 'free_squeeze.npy').exists():
         raise SystemExit(f'{tier}: the text-free part has no squeeze (packed before 12-04): pack it again')
     big = np.zeros(len(rows), bool)
-    for s, p in batches(rgb, 'free', np.load(tier / 'free_squeeze.npy')):
-        for b in range(len(p['stroke'])):
-            prot = p['stroke'][b] >= CUT
-            if p['cells'] is not None:
-                prot &= pixel_units(components(p['cells'][b], p['links'][b])) > 0
-            sz = blobs(prot)
-            big[s + b] = bool(len(sz) and sz.max() >= BLOB)
+    squeeze = np.load(tier / 'free_squeeze.npy')
+    for k in range(len(rows)):
+        prot, _, n = protect('free', k, rgb[k], squeeze[k])
+        dropped += n
+        sz = blobs(prot)
+        big[k] = bool(len(sz) and sz.max() >= BLOB)
     groups = sorted({r['group'] for r in rows})
     res['blob_share'] = {g: round(100 * float(np.mean([big[k] for k, r in enumerate(rows) if r['group'] == g])), 2)
                          for g in groups}
@@ -362,44 +433,44 @@ def score(tier, checkpoint, out_json):
     S = {k: np.load(tier / f'synth_{k}.npy', mmap_mode='r') for k in need}
     meta = json.loads((tier / 'synth.json').read_text(encoding='utf-8'))['pictures']
     el_n = el_found = 0
+    el_cover = 0.
     un = dict(units=0, found=0, merged=0, split=0, harmful=0)
     drawn = all('unit_drawing' in m for m in meta)  # tiers packed before 12-04 lack it
     syn_big = []
     ig_px = icon_px = plate_px = asked_px = 0
-    for s, p in batches(S['rgb'], 'synth', S['squeeze']):
-        for b in range(len(p['stroke'])):
-            i = s + b
-            prot = p['stroke'][b] >= CUT
-            if p['cells'] is not None:
-                comp = components(p['cells'][b], p['links'][b])
-                prot &= pixel_units(comp) > 0
-                got = unit_scores(np.asarray(S['area'][i]), comp, np.asarray(S['area_join'][i]),
-                                  np.asarray(S['stroke'][i]) >= CUT, meta[i].get('unit_drawing'))
-                for k, v in zip(('units', 'found', 'merged', 'split', 'harmful'), got):
-                    un[k] += v
-            target = np.asarray(S['stroke'][i]) >= CUT
-            el = np.asarray(S['element'][i])
-            ids = el[target]
-            if len(ids):
-                tot = np.bincount(ids, minlength=el.max() + 1)
-                hit = np.bincount(ids[prot[target]], minlength=el.max() + 1)
-                ok = tot[1:] > 0
-                el_n += int(ok.sum())
-                el_found += int((hit[1:][ok] >= ELEMENT_COVER * tot[1:][ok]).sum())
-            ign = np.asarray(S['ignore'][i]) > 0
-            ink = (np.asarray(S['stroke'][i]) > 5) | ign  # ignored ink is not background (as train2's margin)
-            near = cv2.dilate(ink.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-            false = prot & ~near
-            sz = blobs(false)
-            syn_big.append(bool(len(sz) and sz.max() >= BLOB))
-            icon = ign & (np.asarray(S['icon'][i]) > 0)
-            plate = ign & ~icon & (np.asarray(S['plate'][i]) > 0)
-            text_ig = ign & ~icon & ~plate
-            ig_px += int(text_ig.sum())
-            icon_px += int(icon.sum())
-            plate_px += int(plate.sum())
-            asked_px += int(text_ig.sum() + target.sum())
+    for i in range(len(meta)):  # one picture at a time: the native pass runs at the picture's own size
+        prot, comp, n = protect('synth', i, S['rgb'][i], S['squeeze'][i])
+        dropped += n
+        if comp is not None:
+            got = unit_scores(np.asarray(S['area'][i]), comp, np.asarray(S['area_join'][i]),
+                              np.asarray(S['stroke'][i]) >= CUT, meta[i].get('unit_drawing'))
+            for k, v in zip(('units', 'found', 'merged', 'split', 'harmful'), got):
+                un[k] += v
+        target = np.asarray(S['stroke'][i]) >= CUT
+        el = np.asarray(S['element'][i])
+        ids = el[target]
+        if len(ids):
+            tot = np.bincount(ids, minlength=el.max() + 1)
+            hit = np.bincount(ids[prot[target]], minlength=el.max() + 1)
+            ok = tot[1:] > 0
+            el_n += int(ok.sum())
+            el_found += int((hit[1:][ok] >= ELEMENT_COVER * tot[1:][ok]).sum())
+            el_cover += float((hit[1:][ok] / tot[1:][ok]).sum())
+        ign = np.asarray(S['ignore'][i]) > 0
+        ink = (np.asarray(S['stroke'][i]) > 5) | ign  # ignored ink is not background (as train2's margin)
+        near = cv2.dilate(ink.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        false = prot & ~near
+        sz = blobs(false)
+        syn_big.append(bool(len(sz) and sz.max() >= BLOB))
+        icon = ign & (np.asarray(S['icon'][i]) > 0)
+        plate = ign & ~icon & (np.asarray(S['plate'][i]) > 0)
+        text_ig = ign & ~icon & ~plate
+        ig_px += int(text_ig.sum())
+        icon_px += int(icon.sum())
+        plate_px += int(plate.sum())
+        asked_px += int(text_ig.sum() + target.sum())
     res['element_recall'] = round(100 * el_found / max(1, el_n), 2)
+    res['element_coverage'] = round(100 * el_cover / max(1, el_n), 2)
     res['elements'] = el_n
     res['synth_blob_share'] = round(100 * float(np.mean(syn_big)), 2)
     res['synth_pictures'] = len(syn_big)
@@ -418,6 +489,7 @@ def score(tier, checkpoint, out_json):
             res['merge_harmless_rate'] = round(100 * (un['merged'] - un['harmful']) / un['units'], 2)
         res['split_rate'] = round(100 * un['split'] / un['units'], 2)
         res['units'] = un['units']
+    res['unit_cap_pixels'] = dropped
     res['seconds'] = round(time.time() - t0, 1)
     Path(out_json).write_text(json.dumps(res, indent=1), encoding='utf-8')
     print(json.dumps(res, indent=1))

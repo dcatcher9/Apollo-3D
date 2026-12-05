@@ -1,31 +1,41 @@
 """Train the redesign's model (model2.Net) on a picture bank (bank.py), with the losses of REDESIGN.md section 5.
 
   train2.py <out dir> --bank <bank dir> [--steps 500] [--batch 24] [--seed 27] [--data-seed SEED] [--lr 1.5e-3]
-            [--blr 1.2e-4] [--skip full|none] [--workers 8] [--resume <out dir>/ckpt-<step>.pt]
+            [--blr 1.2e-4] [--skip full|none] [--workers 8] [--blob-weight 1] [--resume <out dir>/ckpt-<step>.pt]
 
 --seed sets the first weights; --data-seed (default --seed) the bank's seed: a run reads items 0, 1, 2, ... of
 <bank>/s<data-seed> in order, from the start again when the bank is used up (audit 2 D7: a 2000-step run reads a
 12,000-item bank four times), so an arm and its control of one seed read the same pictures. The learning rate warms
 up over WARM steps (the same for every run length, so a short screen is the long run's prefix), stays, and decays
 over the last fifth. Every CHECKPOINT steps it writes <out>/ckpt-<step>.pt (model, optimizer, schedule; --resume
-goes on from one into its own folder); at the end <out>/net.pt (kind 'net', read by evaluate2.py) and log.json. It
+goes on from one into its own folder); at the end <out>/net.pt (kind 'net', read by evaluate2.py) and log.json (each
+line the terms' mean over the steps since the line before). It
 stops with an error when the steps between two logged ones run slower than SLOW seconds a picture.
 
-Losses (each a mean over the batch, weighted 1):
+Losses (each a mean over the batch, weighted 1; blob by --blob-weight, owner 12-05: blob was ~1% of the total):
   lo, hi    the coarse maps against the least and the greatest native opacity of each network pixel (bank's lo,
             hi), on asked pixels (not ignored); as train.py, doubt in a stroke's middle and edge weighed up
   native    the native pass (lo + (hi - lo) * s) at the bank's points against the native opacity, binary
             cross-entropy with the points' weights, ignored points left out
-  element   per 'yes' element, its interior points (opacity >= .5) pushed above the cut by MARGIN in logits
-            (anti-aliased edges keep the native loss alone: REDESIGN section 5); an element's mean, weighed
-            min(1, its stroke pixels at the network's size / A_MIN) so a speck does not count as much as a title; the
-            mean over the batch's elements
-  margin    background at least 2 px from any ink, ignored ink included (network's size, asked): hi held under the
-            cut by MARGIN (hi bounds what the native pass can give)
-  blob      hi on that background averaged over WINDOW x WINDOW windows, a soft maximum (TAU), -log(1 - it)
+  element   per 'yes' element, its points at or above the cut, anti-aliased rims included (owner 12-05, audit F2:
+            element recall counts every stroke pixel at the cut, so the loss pushes them all), pushed above the cut
+            by MARGIN in logits; an element's mean, weighed min(1, its stroke pixels at the network's size / A_MIN)
+            so a speck does not count as much as a title; the mean over the batch's elements
+  margin    background more than 1 px (2 or more) from any ink (a stroke target over 5 of 255, or ignored), at
+            the network's size, asked: the larger of the lo and hi logits held under the cut by MARGIN. The native
+            pass gives a pixel at most that bound of its neighbouring map cells: model.bounds_and_features takes
+            hi = max(hi, lo), and nothing keeps lo under hi (12-05: held on hi alone, every false blob came from
+            lo above it, ~.54 against hi ~.013). A native pixel reads cells up to 1 px from the network pixel whose
+            window holds it, so holding the cells from 2 px bounds every native pixel of the background evaluate2
+            counts (more than 2 px from ink; audit 6) in a picture of 544 rows or more (smaller ones read cells
+            up to 2 px away: 6 of the full tier's 1154 text-free pictures)
+  blob      that bound's opacity on that background averaged over blob-sized windows (blob_windows: a square and
+            four thin bands), a soft maximum (TAU), -log(1 - it)
   cells     in a unit or not, per cell (255 ignored), a unit's cells weighed 1 + 4
   links     same unit or not, per asked pair of neighbouring cells; a link between two cells of different units
             weighed LINK_APART, as one wrong link merges them
+Probabilities are squeezed into [EPS, 1 - EPS] by an affine map before a logarithm, not clamped, so a confidently
+wrong point keeps its gradient (audit F4: a clamp gave it none).
 """
 import argparse
 import json
@@ -51,12 +61,20 @@ from model import cap_gpu  # noqa: E402
 MARGIN = 1.       # logits beyond the cut
 A_MIN = 64        # the element loss's size floor, network pixels
 WINDOW = 11       # 121 pixels: evaluate2's blob (125) fills one window
+# The blob windows (audit F3, 12-05): the WINDOW square and four bands three pixels wide and REACH long, level,
+# upright and both diagonals, each 121-123 pixels, so a thin false line of a blob's size fills one as a compact
+# blob fills the square (in the square alone a 2 px line filled 18%; in a band a 1 px line fills a third, 2 px two
+# thirds). The square is centred every 4 pixels, the bands every 2, so every row, column and diagonal of lines is
+# in a band (audit 6: at 4, a line on every fourth row was in none); zero padding puts the last row and column in
+# windows too (audit F6).
+REACH = 41
 # TAU: the soft maximum's temperature over the windows' mean opacity. It counts a window from about
-# TAU * ln(windows) = .05, so a window at the cut (.15) is fully counted (audit 2 D8; .02 began at .21).
+# TAU * ln(windows) = .07, so a window at the cut (.15) is fully counted (audit 2 D8; .02 began at .21).
 TAU = .005
 LINK_APART = 4.   # weight of a link between two cells of different units
 WARM = 25         # warm-up steps, the same for every run length
 CHECKPOINT = 500  # steps between checkpoints
+EPS = 1e-4        # probabilities kept this far from 0 and 1 before a logarithm (squeeze_p)
 # SLOW: seconds per picture over any 50 logged steps past which a run stops (owner 12-04). A normal run takes
 # .016-.019 (batch 24 at .38-.45 s a step), one beside a program holding 2 GB .022; p1-audit5's control, slowed by the
 # desktop's GPU programs, took .4. TEXT_MASK_SLOW overrides it, 0 turns it off.
@@ -87,8 +105,30 @@ class Bank(torch.utils.data.Dataset):
                                                                  else z[key]) for key in KEYS)
 
 
+def blob_windows(device):
+    """The five window shapes as a 5x1xREACHxREACH convolution, each normalised to a mean over its pixels."""
+    r = REACH // 2
+    i, j = torch.meshgrid(torch.arange(REACH), torch.arange(REACH), indexing='ij')
+    shapes = [(abs(i - r) <= WINDOW // 2) & (abs(j - r) <= WINDOW // 2), abs(i - r) <= 1, abs(j - r) <= 1,
+              abs(i - j) <= 1, abs(i + j - 2 * r) <= 1]
+    k = torch.stack([s.float() / s.sum() for s in shapes])[:, None]
+    return k.to(device)
+
+
+def window_means(q):
+    """q (Bx1xGHxGW) averaged over every blob window: the square every 4 pixels, the bands every 2 (Bx windows)."""
+    k = blob_windows(q.device).to(q.dtype)
+    return torch.cat((F.conv2d(q, k[:1], stride=4, padding=REACH // 2).flatten(1),
+                      F.conv2d(q, k[1:], stride=2, padding=REACH // 2).flatten(1)), 1)
+
+
+def squeeze_p(p):
+    """p moved into [EPS, 1 - EPS] by an affine map: unlike a clamp, it keeps the gradient at 0 and 1 (audit F4)."""
+    return p * (1 - 2 * EPS) + EPS
+
+
 def logit(p):
-    p = p.clamp(1e-4, 1 - 1e-4)
+    p = squeeze_p(p)
     return torch.log(p) - torch.log1p(-p)
 
 
@@ -120,10 +160,10 @@ def losses(m, maps, unit, b):
     a = b['alpha'].float() / 255
     keep = (~b['ignored']).float()
     w = b['weight'] * keep
-    out['native'] = (w * F.binary_cross_entropy(pred.clamp(1e-4, 1 - 1e-4), a, reduction='none')).sum() / w.sum()
+    out['native'] = (w * F.binary_cross_entropy(squeeze_p(pred), a, reduction='none')).sum() / w.sum()
 
     B = maps.shape[0]
-    on = (b['alpha'] >= 128) & ~b['ignored'] & (b['point_element'] > 0)  # interiors (opacity >= .5)
+    on = (b['alpha'] >= CUT) & ~b['ignored'] & (b['point_element'] > 0)  # stroke points at the cut, rims included
     hinge = F.softplus(cut + MARGIN - logit(pred)) * on
     k = int(max(int(b['point_element'].max()), int(b['element'].max()))) + 1
     base = k * torch.arange(B, device=maps.device)[:, None]
@@ -139,13 +179,14 @@ def losses(m, maps, unit, b):
     out['element'] = ((sums[real] / cnt[real]) * ew).mean() if real.any() else maps.sum() * 0
 
     ink = ((b['stroke'] > 5) | (b['ignore'] > 0)).float()[:, None]
-    far = (asked[:, None] & ~(F.max_pool2d(ink, 5, 1, 2) > 0)).float()
-    under = F.softplus(hi_l[:, None] - (cut - MARGIN)) * far
+    far = (asked[:, None] & ~(F.max_pool2d(ink, 3, 1, 1) > 0)).float()  # 2 px or more from ink (the margin above)
+    bound = torch.maximum(lo_l, hi_l)[:, None]  # what the native pass can give at most (see the margin above)
+    under = F.softplus(bound - (cut - MARGIN)) * far
     out['margin'] = (under.sum((1, 2, 3)) / far.sum((1, 2, 3)).clamp(min=1)).mean()
-    q = torch.sigmoid(hi_l[:, None]) * far
-    win = F.avg_pool2d(q, WINDOW, 4).flatten(1)
+    q = torch.sigmoid(bound) * far
+    win = window_means(q)
     smax = TAU * (torch.logsumexp(win / TAU, 1) - math.log(win.shape[1]))
-    out['blob'] = -torch.log1p(-smax.clamp(0, .999)).mean()
+    out['blob'] = -torch.log1p(-squeeze_p(smax)).mean()  # smax lies in [0, 1]: no clamp (F4)
 
     cells, cells_t = unit[:, 0], b['in_unit']
     c_ok = (cells_t != 255).float()
@@ -174,6 +215,7 @@ def main():
     ap.add_argument('--lr', type=float, default=1.5e-3)
     ap.add_argument('--blr', type=float, default=1.2e-4, help="the backbone's rate (REDESIGN section 3)")
     ap.add_argument('--skip', default='full', choices=SKIPS)
+    ap.add_argument('--blob-weight', type=float, default=1., help="the blob loss's weight in the total")
     ap.add_argument('--resume', type=Path, default=None, help='a checkpoint of this run (ckpt-<step>.pt) to go on from')
     a = ap.parse_args()
     if a.out.exists() and not a.resume:
@@ -204,6 +246,7 @@ def main():
     t0 = time.time()
     slow = float(os.environ.get('TEXT_MASK_SLOW', SLOW))
     mark = None  # (step, time) of the last logged step, the start of the pace's window
+    acc, seen = {}, 0  # the loss terms summed since the last log line
     args = vars(a) | dict(out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
                           bank_manifest=pictures.manifest)
     for step, batch in enumerate(data, first):
@@ -213,13 +256,17 @@ def main():
         with torch.autocast('cuda', dtype=torch.bfloat16):
             maps, unit = m(x, b['squeeze'])
         parts = losses(m, maps.float(), unit.float(), b)
-        loss = sum(parts.values())
+        loss = sum(parts.values()) + (a.blob_weight - 1) * parts['blob']
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
         sched.step()
+        for k, v in parts.items():  # summed on the GPU: no wait (owner 12-05: one batch a log line was noise)
+            acc[k] = acc.get(k, 0.) + v.detach()
+        seen += 1
         if step % 50 == 0 or step == a.steps - 1:
-            terms = {k: round(float(v.detach()), 4) for k, v in parts.items()}
+            terms = {k: round(float(v) / seen, 4) for k, v in acc.items()}  # the mean since the last log line
+            acc, seen = {}, 0
             log.append(dict(step=step, s=round(time.time() - t0, 1), **terms))
             print(log[-1], flush=True)
             now = time.time()  # the loss read above waited for the GPU

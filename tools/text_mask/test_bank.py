@@ -70,12 +70,8 @@ class Neighbours(unittest.TestCase):
 
 
 class Losses(unittest.TestCase):
-    def test_finite(self):
-        torch.manual_seed(0)
-        m = model2.Net()
-        B, N = 2, 64
-        rgb, stroke, element = picture()
-        maps, unit = m(torch.rand(B, 3, GH, GW))
+    @staticmethod
+    def batch(B=2, N=64):
         net = torch.zeros(B, GH, GW, dtype=torch.uint8)
         net[:, 50:70, 100:450] = 255
         el = (net > 0).to(torch.int16)
@@ -87,11 +83,82 @@ class Losses(unittest.TestCase):
                  alpha=torch.full((B, N), 255, dtype=torch.uint8), ignored=torch.zeros(B, N, dtype=torch.bool),
                  point_element=torch.ones(B, N, dtype=torch.int16), weight=torch.ones(B, N))
         b['in_unit'][:, 12:18, 25:113] = 1
+        return b
+
+    def test_finite(self):
+        torch.manual_seed(0)
+        m = model2.Net()
+        maps, unit = m(torch.rand(2, 3, GH, GW))
+        b = self.batch()
         out = train2.losses(m, maps, unit, b)
         self.assertEqual(set(out), {'lo', 'hi', 'native', 'element', 'margin', 'blob', 'cells', 'links'})
         for k, v in out.items():
             self.assertTrue(torch.isfinite(v), k)
         sum(out.values()).backward()
+
+    def test_margin_bound_holds_the_native_pass(self):
+        """The margin and blob terms hold max(lo, hi) of each map cell under the cut; that must keep every native
+        pixel under it, also where lo lies above hi (12-05: held on hi alone, false blobs came from lo)."""
+        from elements import CUT
+        torch.manual_seed(1)
+        m = model2.Net().eval()
+        cut = float(torch.logit(torch.tensor(CUT / 255)))
+        maps = torch.randn(1, 8, GH, GW) * 3
+        lo = cut - train2.MARGIN - torch.rand(1, GH, GW) * 2
+        maps[:, 0], maps[:, 1] = lo, lo - 6  # crossed: lo above hi everywhere, both under the cut
+        rgb, _, _ = picture()
+        ys = torch.randint(0, 1080, (1, 4096))
+        xs = torch.randint(0, 1920, (1, 4096))
+        with torch.no_grad():
+            lo_p, hi_p, s = m.points(torch.from_numpy(rgb).float()[None] / 255, maps, ys, xs)
+        self.assertLess(float((lo_p + (hi_p - lo_p) * torch.sigmoid(s)).max()), CUT / 255)
+        maps[:, 0] = cut + 2  # lo over the cut with hi far under it: the native pass follows lo
+        with torch.no_grad():
+            lo_p, hi_p, s = m.points(torch.from_numpy(rgb).float()[None] / 255, maps, ys, xs)
+        self.assertGreater(float((lo_p + (hi_p - lo_p) * torch.sigmoid(s)).min()), CUT / 255)
+
+    def test_margin_and_blob_hold_lo_above_hi(self):
+        """A crossed lo map over the cut on the background is punished by the margin and blob terms, though hi lies
+        far under it (audit 6: holding hi alone gave both terms nothing to push)."""
+        from elements import CUT
+        torch.manual_seed(0)
+        m = model2.Net()
+        b = self.batch()
+        cut = float(torch.logit(torch.tensor(CUT / 255)))
+        _, unit = m(torch.rand(2, 3, GH, GW))
+        got = {}
+        for name, lo in (('crossed', cut + 2), ('under', cut - 3)):
+            maps = torch.zeros(2, 8, GH, GW)
+            maps[:, 0], maps[:, 1] = lo, cut - 6
+            got[name] = train2.losses(m, maps, unit, b)
+        self.assertGreater(float(got['crossed']['margin']), 2.)
+        self.assertLess(float(got['under']['margin']), .2)
+        self.assertGreater(float(got['crossed']['blob']), .5)
+        self.assertLess(float(got['under']['blob']), .05)
+
+    def test_every_thin_line_fills_a_window(self):
+        """A 1 px false line of a blob's length fills a third of some band at every row, column and diagonal
+        position, the last row included (audit 6: bands every 4 pixels missed every fourth line)."""
+        L = 125
+        for kind in ('level', 'upright', 'diagonal', 'anti'):
+            for at in list(range(200, 204)) + ([GH - 1] if kind == 'level' else []):
+                q = torch.zeros(1, 1, GH, GW)
+                i = torch.arange(L)
+                if kind == 'level':
+                    q[0, 0, at, 300 + i] = 1
+                elif kind == 'upright':
+                    q[0, 0, 100 + i, at + 300] = 1
+                elif kind == 'diagonal':
+                    q[0, 0, 100 + i, at + i] = 1
+                else:
+                    q[0, 0, 100 + i, at + 300 - i] = 1
+                self.assertGreater(float(train2.window_means(q).max()), .33 - 1e-3, (kind, at))
+
+    def test_squeeze_keeps_the_gradient(self):
+        for v in (0., 1.):
+            p = torch.tensor(v, requires_grad=True)
+            train2.logit(p).backward()
+            self.assertNotEqual(float(p.grad), 0., v)
 
 
 if __name__ == '__main__':

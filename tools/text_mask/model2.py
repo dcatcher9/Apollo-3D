@@ -66,8 +66,9 @@ class Net(nn.Module):
         with torch.no_grad():
             self.out.bias[0] = -3.
             self.out.bias[1] = -2.
-            # the unit planes start at their labels' priors (audit 2 T6, measured on 400 bank items): 2.7% of the
-            # cells are in a unit, 87% of the asked links join one, so neither term swamps the backbone's first updates
+            # the unit planes start at their labels' priors (audit 2 T6, measured on 400 bank items): about 2.5% of
+            # the cells are in a unit (2.7% then, 2.46% on the audit-5 bank) and 87-88% of the asked links join one,
+            # so neither term swamps the backbone's first updates
             self.unit[1].bias[0] = -3.6
             self.unit[1].bias[1:] = 1.9
 
@@ -126,21 +127,31 @@ class Net(nn.Module):
         return ((a * 255).round().byte().cpu().numpy(), unit[:, 0].cpu().numpy(), unit[:, 1:].cpu().numpy())
 
     @torch.no_grad()
-    def predict_native(self, rgb_u8, chunk=1 << 20):
+    def predict_native(self, rgb_u8, chunk=1 << 20, band_u8=None, skip=0.):
         """rgb_u8: HxWx3 uint8 on the device, any size -> (stroke opacity HxW uint8 numpy by the native pass at that
-        size, as the host; cells CHxCW and links 4xCHxCW float32 numpy probabilities)."""
+        size, as the host; cells CHxCW and links 4xCHxCW float32 numpy probabilities). band_u8: the network's picture
+        (GHxGWx3 uint8 on the device) as the bank and the tier store it (elements.net_picture); None: the area mean
+        of rgb_u8 in float. skip: the head runs only where the pixel's upper bound reaches it, the others take 0
+        (exact for any cut at or above skip: the native pass never exceeds the bound)."""
         H, W, _ = rgb_u8.shape
         rgb = (rgb_u8.float() / 255)[None]
-        band = F.interpolate(rgb.permute(0, 3, 1, 2), (GH, GW), mode='area')
+        if band_u8 is None:
+            band = F.interpolate(rgb.permute(0, 3, 1, 2), (GH, GW), mode='area')
+        else:
+            band = band_u8.permute(2, 0, 1)[None].float() / 255
         squeeze = rgb.new_tensor([(GH / H) / (GW / W)])
         with torch.autocast('cuda', dtype=torch.bfloat16):
             maps, unit = self(band, squeeze)
         maps, unit = maps.float(), torch.sigmoid(unit.float())[0]
-        out = torch.empty(H * W, device=rgb.device)
+        out = torch.zeros(H * W, device=rgb.device)
         for start in range(0, H * W, chunk):
             idx = torch.arange(start, min(H * W, start + chunk), device=rgb.device)
-            lo, hi, s = self.points(rgb, maps, (idx // W)[None], (idx % W)[None])
-            out[idx] = (lo + (hi - lo) * torch.sigmoid(s))[0]
+            ys, xs = (idx // W)[None], (idx % W)[None]
+            lo, hi, samp = bounds_and_features(maps, ys, xs, H, W)
+            need = hi[0] >= skip
+            if need.any():
+                s = self.head(head_inputs(rgb, ys[:, need], xs[:, need], samp[:, need]))[0]
+                out[idx[need]] = lo[0, need] + (hi[0, need] - lo[0, need]) * torch.sigmoid(s)
         return ((out.reshape(H, W) * 255).round().byte().cpu().numpy(), unit[0].cpu().numpy(), unit[1:].cpu().numpy())
 
 
