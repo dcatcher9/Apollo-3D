@@ -8,7 +8,8 @@
 12,000-item bank four times), so an arm and its control of one seed read the same pictures. The learning rate warms
 up over WARM steps (the same for every run length, so a short screen is the long run's prefix), stays, and decays
 over the last fifth. Every CHECKPOINT steps it writes <out>/ckpt-<step>.pt (model, optimizer, schedule; --resume
-goes on from one into its own folder); at the end <out>/net.pt (kind 'net', read by evaluate2.py) and log.json.
+goes on from one into its own folder); at the end <out>/net.pt (kind 'net', read by evaluate2.py) and log.json. It
+stops with an error when the steps between two logged ones run slower than SLOW seconds a picture.
 
 Losses (each a mean over the batch, weighted 1):
   lo, hi    the coarse maps against the least and the greatest native opacity of each network pixel (bank's lo,
@@ -29,6 +30,7 @@ Losses (each a mean over the batch, weighted 1):
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -55,6 +57,10 @@ TAU = .005
 LINK_APART = 4.   # weight of a link between two cells of different units
 WARM = 25         # warm-up steps, the same for every run length
 CHECKPOINT = 500  # steps between checkpoints
+# SLOW: seconds per picture over any 50 logged steps past which a run stops (owner 12-04). A normal run takes
+# .016-.019 (batch 24 at .38-.45 s a step), one beside a program holding 2 GB .022; p1-audit5's control, slowed by the
+# desktop's GPU programs, took .4. TEXT_MASK_SLOW overrides it, 0 turns it off.
+SLOW = .1
 KEYS = ('stroke', 'ignore', 'element', 'lo', 'hi', 'in_unit', 'links', 'gy', 'gx', 'colour', 'alpha', 'ignored',
         'point_element', 'weight', 'squeeze')
 
@@ -196,6 +202,8 @@ def main():
     more = dict(persistent_workers=True, prefetch_factor=4) if a.workers > 0 else {}
     data = torch.utils.data.DataLoader(pictures, batch_size=a.batch, num_workers=a.workers, pin_memory=True, **more)
     t0 = time.time()
+    slow = float(os.environ.get('TEXT_MASK_SLOW', SLOW))
+    mark = None  # (step, time) of the last logged step, the start of the pace's window
     args = vars(a) | dict(out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
                           bank_manifest=pictures.manifest)
     for step, batch in enumerate(data, first):
@@ -214,6 +222,12 @@ def main():
             terms = {k: round(float(v.detach()), 4) for k, v in parts.items()}
             log.append(dict(step=step, s=round(time.time() - t0, 1), **terms))
             print(log[-1], flush=True)
+            now = time.time()  # the loss read above waited for the GPU
+            if mark and slow and (now - mark[1]) / ((step - mark[0]) * a.batch) > slow:
+                raise SystemExit(f'too slow: {(now - mark[1]) / (step - mark[0]):.2f} s a step over steps {mark[0]}-'
+                                 f'{step} (limit {slow * a.batch:.2f}); close the desktop\'s GPU programs (Wallpaper '
+                                 f'Engine first) and run again')
+            mark = step, now
         if (step + 1) % CHECKPOINT == 0 and step + 1 < a.steps:
             torch.save(dict(kind='net', model=m.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
                             step=step + 1, log=log, rng=torch.get_rng_state(), args=args),
