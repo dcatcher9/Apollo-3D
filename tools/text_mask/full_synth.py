@@ -25,26 +25,48 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 import synth  # noqa: E402
 from model import GH, GW  # noqa: E402
 from synth import EN_FONTS, JA_FONTS, ZH_FONTS, Bands, caption, colours, distract, font, logo, phrase, visible  # noqa: E402
+from synth import matched_spacing  # noqa: E402
 
 
-def vertical_text(rng, W, H, plate, alpha, vert):
+def separator(fnt, sep):
+    """The separator a column is drawn with: sep, or the middle dot '·' (in every Chinese and Japanese font) when
+    the font lacks sep and would draw its missing-glyph box (audit 5 F1: '・' in six Chinese fonts, item 746)."""
+    return '·' if sep and not synth.has_glyph(fnt, sep) else sep
+
+
+def vertical_text(rng, W, H, plate, alpha, vert, columns=None, sep=None, spread=(.3, 1.2)):
     """One to four columns of upright characters drawn on the screen, as titles and names are: text to
-    protect, standing in a column."""
+    protect, standing in a column. columns: how many (else drawn); sep: a separator character set between each
+    column's two or three pieces (张三·李四), else one phrase; spread: the gap between columns in glyph sizes.
+    Returns each column's box (x0, y0, x1, y1) and the text's colour."""
     lang = 'zh' if rng.random() < .7 else 'ja'
     size = max(12, int(H * rng.uniform(.025, .09)))
     fnt = font(str(rng.choice(ZH_FONTS if lang == 'zh' else JA_FONTS)), size)
+    sep = separator(fnt, sep)
     x = rng.uniform(.03, .3) * W if rng.random() < .4 else rng.uniform(.7, .95) * W if rng.random() < .5 else rng.uniform(.03, .95) * W
     y = rng.uniform(.03, .6) * H
     fc, oc = colours(rng)
     ow = 0 if rng.random() < .4 else max(1, int(size * rng.uniform(.03, .08)))
     way = 1 if rng.random() < .5 else -1  # the columns follow each other one way, never onto each other
-    for k in range(int(rng.choice([1, 1, 2, 2, 3, 4]))):
-        chars = phrase(rng, lang).replace(' ', '')[:int(rng.integers(2, 13))]
-        txt = '\n'.join(chars)
-        box = ImageDraw.Draw(Image.new('L', (8, 8))).multiline_textbbox((0, 0), txt, font=fnt, stroke_width=ow, spacing=int(size * .1))
-        tw, th = int(box[2] - box[0]) + 8, int(box[3] - box[1]) + 8
+    boxes = []
+    for k in range(columns or int(rng.choice([1, 1, 2, 2, 3, 4]))):
+        if sep:
+            pieces = [phrase(rng, lang).replace(' ', '')[:int(rng.integers(2, 5))]
+                      for _ in range(int(rng.integers(2, 4)))]
+            chars = sep.join(p for p in pieces if p)
+        else:
+            chars = phrase(rng, lang).replace(' ', '')[:int(rng.integers(2, 13))]
+        while True:  # a column fits the picture: characters are dropped from its end until it does
+            txt = '\n'.join(chars)
+            box = ImageDraw.Draw(Image.new('L', (8, 8))).multiline_textbbox((0, 0), txt, font=fnt, stroke_width=ow,
+                                                                            spacing=int(size * .1))
+            tw, th = int(box[2] - box[0]) + 8, int(box[3] - box[1]) + 8
+            if th <= .95 * H or len(chars) <= 2:
+                break
+            chars = chars[:-1].rstrip(sep) if sep else chars[:-1]  # never ending in a separator
         fill_t, both_t = Image.new('L', (tw, th), 0), Image.new('L', (tw, th), 0)
-        ImageDraw.Draw(fill_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, spacing=int(size * .1), align='center')
+        ImageDraw.Draw(fill_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, align='center',
+                                              spacing=matched_spacing(fnt, int(size * .1), 0, ow))
         ImageDraw.Draw(both_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, spacing=int(size * .1), align='center',
                                               stroke_width=ow, stroke_fill=255)
         f, b = np.asarray(fill_t, np.float32) / 255, np.asarray(both_t, np.float32) / 255
@@ -57,7 +79,9 @@ def vertical_text(rng, W, H, plate, alpha, vert):
         plate[y0:y1, x0:x1] = plate[y0:y1, x0:x1] * (1 - f[..., None]) + f[..., None] * fc
         alpha[y0:y1, x0:x1] = np.maximum(alpha[y0:y1, x0:x1], b)
         vert[y0:y1, x0:x1] = np.maximum(vert[y0:y1, x0:x1], b)
-        x = x0 + (tw + size * rng.uniform(.3, 1.2)) * way
+        boxes.append((x0, y0, x1, y1))
+        x = x0 + (tw + size * rng.uniform(*spread)) * way
+    return boxes, fc
 
 
 FONTS = {'zh': ZH_FONTS, 'ja': JA_FONTS, 'en': EN_FONTS}
@@ -69,12 +93,15 @@ def _lines(rng, lang, most=14):
     return txt.upper() if lang == 'en' and rng.random() < .5 else txt
 
 
-def scene_text(rng, W, H, plate, alpha, scene, free, n=None):
+def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None):
     """Text that belongs to the scene (owner 1 December 2026): letters on a surface of the
     picture (a sign, a label, a page, or the surface itself) seen in perspective, lit, blurred and grainy
-    with it and sometimes partly hidden; a third of them face the camera level. Ink that is not
-    protected: added to alpha and to scene (the part of the ink that is not protected); a level word with no
-    board looks laid on the picture and goes to free instead (the free map). n: how many (default 1 or 2)."""
+    with it and sometimes partly hidden; a third of them face the camera level. The letters go into alpha; for the
+    old maps they also go into scene, or into free for a level word with no board (synth2.py labels them as text by
+    its size, contrast, focus and small-text rules). n: how many (default 1 or 2).
+    The label is the letters' shape, however worn their paint (audit G8). board_alpha, if given, takes the board's
+    shape (synth2.py: the badge rule). Returns the largest defocus drawn (Gaussian sigma, full-size pixels)."""
+    blur = 0.
     for _ in range(int(rng.integers(1, 3)) if n is None else n):
         lang = str(rng.choice(['zh', 'en', 'en', 'ja']))
         size = max(10, int(H * rng.uniform(.025, .12)))
@@ -128,14 +155,15 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None):
         # Light across the plane: a gradient over the warped tile.
         gx, gy = np.meshgrid(np.linspace(-1, 1, ow, dtype=np.float32), np.linspace(-1, 1, oh, dtype=np.float32))
         light = np.clip(rng.uniform(.75, 1.05) + rng.uniform(-.25, .25) * gx + rng.uniform(-.25, .25) * gy, .45, 1.3)[..., None]
-        op = rng.uniform(.8, 1.) if rng.random() < .7 else rng.uniform(.5, .8)  # worn paint
-        wi = wi * op
+        op = rng.uniform(.8, 1.) if rng.random() < .7 else rng.uniform(.5, .8)  # worn paint: the look, not the label
+        wo = wi * op
+        wb = None
         if board:
             wb = cv2.warpPerspective(np.ones((th, tw), np.float32), M, (ow, oh), flags=cv2.INTER_LINEAR)
-            la = np.maximum(wb, wi)
-            col = (wb[..., None] * bc * (1 - wi[..., None]) + wi[..., None] * tc) / np.maximum(la[..., None], 1e-3)
+            la = np.maximum(wb, wo)
+            col = (wb[..., None] * bc * (1 - wo[..., None]) + wo[..., None] * tc) / np.maximum(la[..., None], 1e-3)
         else:
-            la, col = wi, np.broadcast_to(tc, (oh, ow, 3)).astype(np.float32)
+            la, col = wo, np.broadcast_to(tc, (oh, ow, 3)).astype(np.float32)
         col = col * light
         if rng.random() < .3:  # something in front: a pole, a branch, a hand
             hid = np.zeros((oh, ow), np.float32)
@@ -145,7 +173,11 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None):
             else:
                 cv2.circle(hid, (int(rng.uniform(0, ow)), int(rng.uniform(0, oh))), int(min(ow, oh) * rng.uniform(.2, .6)), 1., -1)
             la, wi = la * (1 - hid), wi * (1 - hid)
-        sigma = float(rng.uniform(.4, 2.2))  # out of focus with its depth
+            wb = None if wb is None else wb * (1 - hid)
+        # out of focus with its depth: lightly, or (audit 2 D1) on SCENE_BLUR of the signs by a share of the glyph
+        # height up to .35, so the focus rule's three verdicts are all drawn (glyph height ~ .75 of the size)
+        sigma = float(rng.uniform(0, .35) * .75 * size if rng.random() < SCENE_BLUR else rng.uniform(.4, 2.2))
+        blur = max(blur, sigma)
         pre = cv2.GaussianBlur(col * la[..., None], (0, 0), sigma)
         la, wi = cv2.GaussianBlur(la, (0, 0), sigma), cv2.GaussianBlur(wi, (0, 0), sigma)
         out = region * (1 - la[..., None]) + pre
@@ -160,6 +192,10 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None):
             free[s] = np.maximum(free[s], wi)
         else:
             scene[s] = np.maximum(scene[s], wi)
+        if board_alpha is not None and wb is not None:
+            board_alpha[s] = board_alpha[s] * (1 - la)  # a board hides what was under it
+            board_alpha[s] = np.maximum(board_alpha[s], cv2.GaussianBlur(wb, (0, 0), sigma))
+    return blur
 
 
 def overlay_title(rng, W, H, plate, alpha, scene):
@@ -296,10 +332,11 @@ def hud_frame(rng, W, H, plate):
     plate[:] = plate * (1 - a[..., None]) + col * a[..., None]
 
 
-def stacks(rng, W, H, plate):
+def stacks(rng, W, H, plate, alpha=None):
     """Graphics of the scene that stand in a column or a row as characters do, but are not text: the
     same symbol or shape repeated, as coins in a pile, windows of a tower, beads, rungs, icons in a
-    menu. Not ink (negatives for the column and row parts of the region)."""
+    menu. alpha, if given, takes their shapes (synth2.py labels them ignore and counts them with the icons, audit
+    G5.2)."""
     for _ in range(int(rng.integers(1, 4))):
         size = max(10, int(H * rng.uniform(.02, .09)))
         n = int(rng.integers(3, 10))
@@ -338,6 +375,8 @@ def stacks(rng, W, H, plate):
             if x0 < 0 or y0 < 0 or x0 + tw > W or y0 + th > H:
                 break
             plate[y0:y0 + th, x0:x0 + tw] = plate[y0:y0 + th, x0:x0 + tw] * (1 - t[..., None]) + t[..., None] * col
+            if alpha is not None:
+                alpha[y0:y0 + th, x0:x0 + tw] = np.maximum(alpha[y0:y0 + th, x0:x0 + tw], t)
 
 
 _CLIPS = {}
@@ -601,11 +640,19 @@ def blobs(rng, W, H, plate):
             ex, ey = cx + rng.normal(0, size * .6), cy + rng.normal(0, size * .3)
             rx, ry = size * rng.uniform(.3, .8), size * rng.uniform(.2, .55)
             d.ellipse((ex - rx, ey - ry, ex + rx, ey + ry), fill=255)
-        a = cv2.GaussianBlur(np.asarray(m, np.float32) / 255, (0, 0), float(rng.uniform(.5, 4.)))[..., None]
+        sigma = float(rng.uniform(.5, 4.))
+        # blurred and blended within the shape's box widened by the blur's reach (its kernel is 8 sigma + 1 wide, so
+        # nothing reaches farther; at the picture's edges the crop's border is the picture's): the same picture
+        # to the blur's float rounding (3e-5 levels)
+        m = np.asarray(m)
+        bx, by, bw, bh = cv2.boundingRect(m)
+        k = int(math.ceil(4 * sigma)) + 2
+        box = np.s_[max(0, by - k):min(H, by + bh + k), max(0, bx - k):min(W, bx + bw + k)]
+        a = cv2.GaussianBlur(m[box].astype(np.float32) / 255, (0, 0), sigma)[..., None]
         y0, x0 = int(np.clip(cy, 0, H - 1)), int(np.clip(cx, 0, W - 1))
         base = plate[y0, x0]
         col = np.clip(base + rng.uniform(-90, 90, 3) if rng.random() < .6 else rng.uniform(0, 255, 3), 0, 255).astype(np.float32)
-        plate[:] = plate * (1 - a * rng.uniform(.5, 1.)) + a * rng.uniform(.5, 1.) * col
+        plate[box] = plate[box] * (1 - a * rng.uniform(.5, 1.)) + a * rng.uniform(.5, 1.) * col
 
 
 # MASK_QUOTA=<pools.json> (required; owner 1 December 2026: a balanced training set, so that a test group's kind of
@@ -653,6 +700,8 @@ RESTYLE = .3
 # BOARD: the share of level scene text that stands on a board. Level scene text also stands alone, so that a frame
 # around text is not what tells scene text from an overlay.
 BOARD = .5
+# SCENE_BLUR (audit 2 D1): the share of signs drawn out of focus by a share of their glyph height.
+SCENE_BLUR = .4
 # HUD: the share of items with a frame over the whole picture, as a game or a 'system' screen draws (live frame
 # 6): corner brackets, broken edge lines and ticks, with a glow; half of them over a blurred picture. Graphics, not ink.
 HUD = .15
@@ -721,9 +770,11 @@ def scene_lines(rng, W, H, plate):
                 ys = y + g + t * length * np.sin(lean) + wob
             pts = np.round(np.stack([xs, ys], 1) * 16).astype(np.int32)[None]
             cv2.polylines(m, pts, False, 255, width, cv2.LINE_AA, shift=4)
-        a = (m.astype(np.float32) / 255 * float(rng.uniform(.7, 1.)))[..., None]
+        bx, by, bw, bh = cv2.boundingRect(m)  # blended where the line is: the same picture, a frame's cost saved
+        box = np.s_[by:by + bh, bx:bx + bw]
+        a = (m[box].astype(np.float32) / 255 * float(rng.uniform(.7, 1.)))[..., None]
         c = np.array(rng.uniform(0, 60, 3) if rng.random() < .7 else rng.uniform(0, 255, 3), np.float32)
-        plate[:] = plate * (1 - a) + c * a
+        plate[box] = plate[box] * (1 - a) + c * a
 
 
 def corner_dots(rng, W, H, plate):
@@ -747,7 +798,7 @@ def corner_dots(rng, W, H, plate):
 
 def mark_neighbours(rng, W, H, plate, alpha, scene, box):
     """One to three big characters of the scene (a flag's, a sign's) touching a brand mark's box from the picture's
-    inside, drawn before the mark: ink of the scene, not protected, and not the logo."""
+    inside, drawn before the mark, into alpha (synth2.py: text like any other, by its size and contrast)."""
     x0, y0, x1, y1 = box
     side = max(x1 - x0, y1 - y0)
     for _ in range(int(rng.integers(1, 4))):
@@ -908,13 +959,12 @@ class Pictures(Bands):
             ob, lb = os.environ.get('MASK_OVERLAY_BANK'), os.environ.get('MASK_LOGO_BANK')
             if ob:
                 for k in ('sub', 'short', 'lower', 'title', 'vert', 'credit', 'opening', 'roll'):
-                    self.banks[k] = sorted(f for f in (Path(ob) / k).glob('*.png') if not f.stem.endswith('_label'))
+                    self.banks[k] = sorted(f for f in (Path(ob) / k).glob('*.png') if f.stem.isdigit())  # not _label, _plate
                 meta = [json.loads(ln) for ln in (Path(ob) / 'meta.jsonl').read_text(encoding='utf-8').splitlines() if ln.strip()]
                 self.bank_meta = {(m['kind'], m['n']): m for m in meta}
             if ob and EXTRA_BANK:
                 for k in ('card', 'time', 'deco'):
-                    self.banks[k] = sorted(f for f in (Path(EXTRA_BANK) / k).glob('*.png')
-                                           if not f.stem.endswith('_label'))
+                    self.banks[k] = sorted(f for f in (Path(EXTRA_BANK) / k).glob('*.png') if f.stem.isdigit())
                 lines = (Path(EXTRA_BANK) / 'meta.jsonl').read_text(encoding='utf-8').splitlines()
                 meta = [json.loads(ln) for ln in lines if ln.strip()]
                 self.bank_meta.update({(m['kind'], m['n']): m for m in meta})

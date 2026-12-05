@@ -96,3 +96,32 @@ def overlay_test():
 
 def overlay_fonts():
     return outside('TEXT_MASK_OVERLAY_FONTS', 'the 32 Google Fonts families of fetch_assets.sh, one folder each')
+
+
+def code_files(*entries, nested=True):
+    """The scripts of this folder that the entry scripts (names like 'train2.py') import, directly or through each
+    other, found by reading their import statements (none is run): what a code hash covers (audit 2 E3). nested
+    False follows only the imports at a module's top, leaving out those inside functions: train2 and evaluate2 import
+    the picture generator only inside the functions that render a bank or pack a tier, whose manifests key it."""
+    import ast
+    todo, seen = list(entries), set()
+    while todo:
+        name = todo.pop()
+        if name in seen or not (HERE / name).is_file():
+            continue
+        seen.add(name)
+        tree = ast.parse((HERE / name).read_text(encoding='utf-8'))
+        for node in (ast.walk(tree) if nested else tree.body):
+            mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else []
+            todo += [m.split('.')[0] + '.py' for m in mods]
+    return sorted(seen)
+
+
+def code_hash(*entries, nested=True):
+    """A hash of the contents of code_files(*entries, nested), line endings left out (they are not code)."""
+    import hashlib
+    h = hashlib.sha256()
+    for name in code_files(*entries, nested=nested):
+        h.update(name.encode() + (HERE / name).read_bytes().replace(b'\r\n', b'\n'))
+    return h.hexdigest()[:16]

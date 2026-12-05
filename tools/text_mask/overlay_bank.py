@@ -6,7 +6,7 @@ Kinds, after the conventions of real video:
            coloured text on black, a fansub's thick coloured outline, bilingual Chinese over English,
            Japanese and Korean TV captions with heavy rounded fonts and double outlines
   short    portrait video captions: big bold words, one or two highlighted, in the middle third
-  lower    lower thirds: a bar (not protected) with a name and a role (protected)
+  lower    lower thirds: a name and a role on a bar fitted around them (all protected: the badge rule)
   title    titles: one to three words, big and dressed (spaced, hollow, glowing, extruded, shadowed)
   vert     vertical CJK columns (upright characters, an @ font)
   credit   small level text near a corner: a channel name, a copyright line, a time
@@ -17,10 +17,14 @@ Kinds, after the conventions of real video:
   deco     vertical columns with their decoration: lines beside them or a frame around them, all protected
   time     scene-change captions: a few big characters, most of them plain strokes (三日后, 一年后, 第二集), half of
            them with lines (beside, under, or bars at the ends), protected with the text
-  wm       watermarks: a channel line ("原创@name / 禁止搬运") or a notice, a quarter to two thirds opaque; the
-           label is their ink, which full_synth.py marks NOT protected (owner 12-02)
+  wm       watermarks: a channel line ("原创@name / 禁止搬运") or a notice, a quarter to two thirds opaque; rendered
+           only when asked (BANK_KINDS=wm): synth2.py draws none (see-through watermarks are free, owner 12-02)
 Each overlay is rendered on black and on white (alpha = 1 - (white - black) / 255, colour = black / alpha)
-and once more as its label: glyphs and their outline only, no box, bar or shadow, white on black.
+and once more as its label, white on black and fully opaque: the glyphs with their dress, the outline, shadow, glow
+and extrusion (owner 12-04, audit G3: part of the glyph; G8: the label is the shape, not its opacity). Boxes, bars,
+lines and frames are a second label, the plate (audit G2, the badge rule: within NEAR glyph heights of its text it
+is part of the text, synth2.py): a boxed style's box is rendered once more on its own; the bars, lines and frames
+are drawn here from the rendered glyphs' bounds, so a line never runs far past its text (audit G4).
 Fonts are split by family: the 32 families of $TEXT_MASK_OVERLAY_FONTS (fetch_assets.sh), the 'test'
 families never in the 'train' bank; the train split also takes the common Windows faces
 ($TEXT_MASK_FONTS). FFmpeg is paths.ffmpeg() (it needs libass).
@@ -28,11 +32,13 @@ families never in the 'train' bank; the train split also takes the common Window
 BANK_KINDS=roll,...: render only those kinds again (each from the split's seed); the other kinds' files
 and meta lines are kept. BANK_THREADS: FFmpeg runs at a time (16).
 
-Writes <out>/<split>/<kind>/<n>.png (RGBA look) and <n>_label.png (L), and <out>/<split>/meta.jsonl.
+Writes <out>/<split>/<kind>/<n>.png (RGBA look), <n>_label.png (L) and, when it has one, <n>_plate.png (L), and
+<out>/<split>/meta.jsonl (with 'plate': it has a plate; 'dress': more than glyphs and outline, so never restyled).
 Usage: python -I overlay_bank.py <out-dir> <split: train|test> <count per kind> [seed]
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -164,14 +170,9 @@ TIMES_EN = ['THREE DAYS LATER', 'ONE YEAR LATER', '10 YEARS AGO', 'THE NEXT DAY'
 NOTICES = ['仅供娱乐', '剧情演绎 仅供娱乐', '未经授权禁止转载', '本故事纯属虚构', '禁止搬运', '短剧推荐']
 
 
-def rule(x, y, w, h, c):
-    """An ASS drawing: a filled rectangle w x h with its top left at (x, y), in colour c."""
-    return (r'{\an7\pos(' + f'{x:.0f},{y:.0f}' + r')\p1\bord0\shad0\1c' + col(c) + '}'
-            + f'm 0 0 l {w:.1f} 0 l {w:.1f} {h:.1f} l 0 {h:.1f}' + r'{\p0}')
-
-
 def event(kind, W, H):
-    """(fontname, size, style fields, override text, label override text[, dry-brush seed]) of one overlay."""
+    """(fontname, size, style fields, override text, label override text[, dry-brush seed[, decoration]]) of one
+    overlay. The decoration (decorate()) is drawn after rendering, from the glyphs' bounds; its sizes are drawn here."""
     lang = str(rng.choice(['en', 'en', 'zh', 'zh', 'ja', 'ko']))
     fn = face(lang)
     sz = H * rng.uniform(.04, .065)
@@ -218,13 +219,13 @@ def event(kind, W, H):
         fn = face(lang)
         sz = H * rng.uniform(.035, .055)
         x, y = W * rng.uniform(.04, .1), H * rng.uniform(.72, .86)
-        bw, bh = W * rng.uniform(.25, .45), sz * rng.uniform(2.4, 3.)
-        barc = tuple(int(v) for v in rng.integers(0, 256, 3))
-        bar = r'{\an7\pos(' + f'{x - sz * .4:.0f},{y - sz * .3:.0f}' + r')\bord0\shad0\1c' + col(barc) + r'\1a&H' + \
-            f'{int(rng.integers(0, 0x60)):02X}' + r'&\p1}m 0 0 l ' + f'{bw:.0f} 0 {bw:.0f} {bh:.0f} 0 {bh:.0f}' + r'{\p0}'
+        # The bar fitted around the name and role (audit G2, G4: no bar running far past its text).
+        bar = dict(kind='bar', colour=tuple(int(v) for v in rng.integers(0, 256, 3)),
+                   opacity=1 - int(rng.integers(0, 0x60)) / 255,
+                   pad=(sz * rng.uniform(.3, .8), sz * rng.uniform(.15, .4), sz * rng.uniform(.3, 1.4), sz * rng.uniform(.15, .4)))
         name = r'{\an7\pos(' + f'{x:.0f},{y:.0f}' + r')\b1\fs' + f'{sz:.0f}' + r'}' + text(lang, words=int(rng.integers(2, 4)))
         role = r'{\an7\pos(' + f'{x:.0f},{y + sz * 1.25:.0f}' + r')\b0\fs' + f'{sz * .65:.0f}' + r'}' + text(lang, words=int(rng.integers(2, 6)))
-        return fn, sz, (prim, outl, back, 1, sz * .04, 0, 0x80, 7, 0), [bar, name, role], ['', name, role]
+        return fn, sz, (prim, outl, back, 1, sz * .04, 0, 0x80, 7, 0), [name, role], [name, role], None, bar
     elif kind == 'title':
         # Film and video titles (12-01: real title cards are big, short and dressed): one to three words,
         # up to 30% of the height, mostly in the middle; spaced, hollow, glowing, extruded, dropped shadow,
@@ -335,14 +336,16 @@ def event(kind, W, H):
         name = ''.join(rng.choice(list(NAMES), size=int(rng.integers(2, 4))))
         evs = [r'{\an7\pos(' + f'{x:.0f},{y:.0f}' + r')\frz-90}' + name]
         xr = x + sz * rng.uniform(1.15, 1.5)
-        lc = tint()
-        if rng.random() < .9:  # the divider (owner 12-02: the vertical lines and decoration lines are protected)
-            lw, lh = max(1.2, sz * rng.uniform(.01, .06)), sz * rng.uniform(1.5, 5.)
-            evs.append(rule(x + sz * rng.uniform(1.02, 1.12), y + sz * rng.uniform(-.3, .3), lw, lh, lc))
-            if rng.random() < .25:  # and one on the name's other side
-                evs.append(rule(x - sz * rng.uniform(.1, .25), y + sz * rng.uniform(-.3, .3), lw, lh * rng.uniform(.6, 1.), lc))
-        if rng.random() < .2:  # a short line under the name
-            evs.append(rule(x, y + sz * rng.uniform(2.1, 3.3), sz * rng.uniform(.8, 1.4), max(1.2, sz * rng.uniform(.01, .05)), lc))
+        # The lines (owner 12-02: the vertical lines and decoration lines are protected), placed from the glyphs:
+        # the divider between the name and its columns, as long as they are; now and then one on the name's other
+        # side and a short one under it.
+        deco = dict(kind='card', colour=tint(), width=max(1.2, sz * rng.uniform(.01, .06)),
+                    divider=(sz * rng.uniform(-.1, .25), sz * rng.uniform(-.1, .25)) if rng.random() < .9 else None)
+        # the divider goes between the name and its columns when they stand within `near` of each other (the
+        # columns' place follows the fonts' metrics), else beside the name at `gap`: never far from both (audit G2)
+        deco.update(gap=sz * rng.uniform(.1, .3), near=sz * 1.2)
+        deco['left'] = (sz * rng.uniform(.1, .25), rng.uniform(.6, 1.)) if deco['divider'] and rng.random() < .25 else None
+        deco['under'] = (sz * rng.uniform(.15, .4), rng.uniform(.8, 1.1)) if rng.random() < .2 else None
         for j in range(1 if rng.random() < .6 else 2):
             rs = sz * rng.uniform(.4, .65)
             rf = str(rng.choice(brush)) if rng.random() < .5 else face('zh')
@@ -351,7 +354,7 @@ def event(kind, W, H):
                        + r'\fs' + f'{rs:.0f}' + r'\1c' + col(tint()) + '}' + role)
         dry = int(rng.integers(1 << 30)) if rng.random() < .5 else None
         return ('@' + bf, sz, (tint(), (20, 20, 20), back, 1, sz * rng.choice([0, 0, rng.uniform(.01, .04)]), 0, 0x80, 7, 0),
-                evs, evs, dry)
+                evs, evs, dry, deco)
     elif kind == 'time':
         # A scene-change caption: a few big characters, mostly plain strokes, mostly in the middle (often on black,
         # which full_synth decides).
@@ -368,21 +371,18 @@ def event(kind, W, H):
         ow = 0 if rng.random() < .5 else sz * rng.uniform(.02, .06)
         dry = int(rng.integers(1 << 30)) if brushed and rng.random() < .4 else None
         evs = [tags + body]
-        if rng.random() < .5:  # its decoration: lines beside it, a line under it, or bars at its ends
-            cx, cy = (float(v) for v in tags[tags.index('(') + 1:tags.index(')')].split(','))
-            tw = len(body) * sz * (.55 if en else 1.) + (len(body) - 1) * (sz * .3 if r'\fsp' in tags else 0)
-            lw = max(1.2, sz * rng.uniform(.02, .07))
-            c = prim if rng.random() < .7 else bright()
+        deco = None
+        if rng.random() < .5:  # its decoration, from the glyphs' bounds: lines beside it, a line under it, bars at its ends
             u = rng.random()
-            if u < .45:
-                ln, gap = sz * rng.uniform(.6, 3.), sz * rng.uniform(.2, .6)
-                evs += [rule(cx - tw / 2 - gap - ln, cy - lw / 2, ln, lw, c), rule(cx + tw / 2 + gap, cy - lw / 2, ln, lw, c)]
-            elif u < .75:
-                evs.append(rule(cx - tw / 2 * rng.uniform(.8, 1.2), cy + sz * rng.uniform(.6, .9), tw * rng.uniform(.8, 1.2), lw, c))
-            else:
-                gap, bh = sz * rng.uniform(.2, .5), sz * rng.uniform(.8, 1.3)
-                evs += [rule(cx - tw / 2 - gap - lw, cy - bh / 2, lw, bh, c), rule(cx + tw / 2 + gap, cy - bh / 2, lw, bh, c)]
-        return fn, sz, (prim, (0, 0, 0), back, 1, ow, 0, 0x80, 5, 0), evs, evs, dry
+            deco = dict(kind='time', colour=prim if rng.random() < .7 else bright(), width=max(1.2, sz * rng.uniform(.02, .07)),
+                        style='beside' if u < .45 else 'under' if u < .75 else 'ends')
+            # every line reaches no farther than ~1.5 glyph heights past the text (the badge rule, audit G2/G4); the
+            # lines beside it in the rendered text's height (a face's capitals are 0.5-0.7 of its size), about one
+            # glyph long (—— 三日后 ——)
+            deco['gap'] = rng.uniform(.15, .35) if u < .45 else sz * (rng.uniform(.1, .35) if u < .75 else rng.uniform(.2, .5))
+            deco['length'] = rng.uniform(.5, .9)
+            deco['share'] = rng.uniform(.9, 1.1) if u < .75 else rng.uniform(.9, 1.2)  # of the text's width or height
+        return fn, sz, (prim, (0, 0, 0), back, 1, ow, 0, 0x80, 5, 0), evs, evs, dry, deco
     elif kind == 'deco':
         # Vertical columns with their decoration (owner 12-02): one or two columns of three to eight characters,
         # with lines beside them (one side or both) or a frame around them; lines and frame are protected.
@@ -395,18 +395,16 @@ def event(kind, W, H):
         cols = [text(lang, words=int(rng.integers(3, 9))) for _ in range(ncol)]
         step = sz * rng.uniform(1.25, 1.8)
         evs = [r'{\an7\pos(' + f'{x + j * step:.0f},{y:.0f}' + r')\frz-90}' + c for j, c in enumerate(cols)]
-        span = max(len(c) for c in cols) * sz * 1.02
-        lw = max(1.2, sz * rng.uniform(.015, .07))
-        c = bright() if rng.random() < .6 else (225, 35, 35) if rng.random() < .5 else (232, 190, 95)
-        if rng.random() < .7:  # lines beside: left, right or both, about as long as the column
-            for side in ([-1], [1], [-1, 1])[int(rng.integers(3))]:
-                lx = x - sz * rng.uniform(.15, .35) - lw if side < 0 else x + (ncol - 1) * step + sz * rng.uniform(1.05, 1.3)
-                evs.append(rule(lx, y + span * rng.uniform(-.1, .1), lw, span * rng.uniform(.7, 1.15), c))
-        else:  # a frame
-            pad = sz * rng.uniform(.2, .45)
-            x0, y0, w0, h0 = x - pad, y - pad, (ncol - 1) * step + sz + 2 * pad, span + 2 * pad
-            evs += [rule(x0, y0, w0, lw, c), rule(x0, y0 + h0 - lw, w0, lw, c), rule(x0, y0, lw, h0, c), rule(x0 + w0 - lw, y0, lw, h0, c)]
-        return '@' + fn, sz, (bright(), (0, 0, 0), back, 1, sz * rng.uniform(0, .05), 0, 0x80, 7, 0), evs, evs
+        # Lines beside the columns (left, right or both, about as long as they are) or a frame around them, from
+        # the glyphs' bounds.
+        deco = dict(kind='deco', colour=bright() if rng.random() < .6 else (225, 35, 35) if rng.random() < .5 else (232, 190, 95),
+                    width=max(1.2, sz * rng.uniform(.015, .07)))
+        if rng.random() < .7:
+            deco.update(style='beside', sides=([-1], [1], [-1, 1])[int(rng.integers(3))], gap=sz * rng.uniform(.15, .35),
+                        share=rng.uniform(.85, 1.1), shift=rng.uniform(-.05, .05))
+        else:
+            deco.update(style='frame', pad=sz * rng.uniform(.2, .45))
+        return '@' + fn, sz, (bright(), (0, 0, 0), back, 1, sz * rng.uniform(0, .05), 0, 0x80, 7, 0), evs, evs, None, deco
     elif kind == 'wm':
         # A watermark: a channel line or a notice, a quarter to two thirds opaque, anywhere at the sides.
         u = rng.random()
@@ -434,8 +432,20 @@ def event(kind, W, H):
     return fn, sz, (prim, outl, back, bstyle, ow, sh, back_a, align, mv), [tags + body], [tags + body]
 
 
+def opaque_white(t):
+    """An event's text for a label pass: every colour override white, every alpha override opaque (the label is the
+    shape, however see-through it is drawn: audit G8) except a fully transparent one, which draws nothing: a hollow
+    title's fill (audit 2 D3: the outline alone is labelled, the picture inside keeps its depth)."""
+    t = re.sub(r'\\(?:[1234]a|alpha)&H[0-9A-Fa-f]{2}&',
+               lambda m: m.group(0) if m.group(0)[-3:-1].upper() == 'FF' else m.group(0)[:-3] + '00&', t)
+    for tag in ('c', '1c', '3c', '4c'):
+        t = t.replace('\\' + tag + '&H', '\\' + tag + '&H00FFFFFF&\\x&H')
+    return t
+
+
 def ass(evs, W, H, label):
-    """The ASS file of the events: as they look, or as their label (glyphs and outline, white)."""
+    """The ASS file of the events: as they look (label None), their label ('glyph': the glyphs with outline, shadow,
+    glow and extrusion, white and opaque) or their plate ('plate': a boxed style's box alone, white)."""
     lines = ['[Script Info]', 'ScriptType: v4.00+', f'PlayResX: {W}', f'PlayResY: {H}', 'WrapStyle: 0', '',
              '[V4+ Styles]',
              'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, '
@@ -444,32 +454,40 @@ def ass(evs, W, H, label):
     body = []
     for k, ev in enumerate(evs):
         fn, sz, (prim, outl, back, bst, ow, sh, back_a, align, mv), texts, ltexts = ev[:5]
-        if label:  # glyphs and outline, white on black: no box (a boxed style's 'outline' is its box), no shadow, no bar
-            lines.append(f'Style: S{k},{fn},{sz:.0f},&H00FFFFFF,&H00FFFFFF,&H00FFFFFF,&HFF000000,0,0,0,0,100,100,0,0,1,'
-                         f'{0 if bst == 3 else ow:.1f},0,{align},{W * .05:.0f},{W * .05:.0f},{mv:.0f},1')
+        if label == 'glyph':  # no box (a boxed style's 'outline' and shadow are its box's: the plate)
+            lines.append(f'Style: S{k},{fn},{sz:.0f},&H00FFFFFF,&H00FFFFFF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,1,'
+                         f'{0 if bst == 3 else ow:.1f},{0 if bst == 3 else sh:.1f},{align},{W * .05:.0f},{W * .05:.0f},{mv:.0f},1')
+        elif label == 'plate':  # the box alone: glyphs transparent, box and its shadow white
+            lines.append(f'Style: S{k},{fn},{sz:.0f},&HFF000000,&HFF000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,'
+                         f'{ow:.1f},{sh:.1f},{align},{W * .05:.0f},{W * .05:.0f},{mv:.0f},1')
         else:
             lines.append(f'Style: S{k},{fn},{sz:.0f},{col(prim)},&H000000FF,{col(outl)},{col(back, back_a)},0,0,0,0,100,100,0,0,'
                          f'{bst},{ow:.1f},{sh:.1f},{align},{W * .05:.0f},{W * .05:.0f},{mv:.0f},1')
         t0 = f'0:00:{k // 10:02d}.{(k % 10) * 10:02d}'
         t1 = f'0:00:{(k + 1) // 10:02d}.{((k + 1) % 10) * 10:02d}'
-        for t in (ltexts if label else texts):
+        if label == 'plate' and bst != 3:
+            continue
+        for t in (texts if label is None else ltexts):
             if not t:
                 continue
-            if label:  # colour, alpha and blur overrides made plain white, the box drawing left out above
-                for tag in (r'\1a&HFF&',):
-                    t = t.replace(tag, r'\1a&H00&')
-                t = t.replace(r'\c&H', r'\c&H00FFFFFF&\x&H').replace(r'\3c&H', r'\3c&H00FFFFFF&\x&H')
-                t = t.replace(r'\1c&H', r'\1c&H00FFFFFF&\x&H')
+            if label == 'glyph':
+                t = opaque_white(t)
+            elif label == 'plate':  # the glyphs invisible over their box
+                t = r'{\1a&HFF&\3a&H00&\4a&H00&}' + re.sub(r'\\(?:1a|alpha)&H[0-9A-Fa-f]{2}&', '', t)
             body.append(f'Dialogue: 0,{t0},{t1},S{k},,0,0,0,,{t}')
     lines += ['', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'] + body
     return '\n'.join(lines) + '\n'
 
 
 def render(evs, W, H, tag):
-    """Frames k of the events on black, on white, and their labels: three FFmpeg runs at 10 frames/s."""
+    """Frames k of the events on black, on white, their labels and (when a boxed style is among them) their plates:
+    three or four FFmpeg runs at 10 frames/s."""
     n = len(evs)
     res = {}
-    for name, label, bg in (('black', False, 'black'), ('white', False, 'white'), ('label', True, 'black')):
+    runs = [('black', None, 'black'), ('white', None, 'white'), ('label', 'glyph', 'black')]
+    if any(ev[2][3] == 3 for ev in evs):
+        runs.append(('plate', 'plate', 'black'))
+    for name, label, bg in runs:
         a = work / f'{tag}_{name}.ass'
         a.write_text(ass(evs, W, H, label), encoding='utf-8')
         d = work / f'{tag}_{name}'
@@ -496,6 +514,89 @@ def dry_brush(seed, H, W):
     return np.clip((f - cut) / .08 + .5, 0, 1)
 
 
+def _bounds(m):
+    """(x0, y0, x1, y1) of the True pixels of m."""
+    ys, xs = np.nonzero(m)
+    return float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1)
+
+
+def _columns(m):
+    """The bounds of each run of columns of m holding ink, left to right (a vertical text's columns)."""
+    has = m.any(0)
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], has.astype(np.int8), [0]))))
+    out = []
+    for a, b in zip(edges[::2], edges[1::2]):
+        x0, y0, x1, y1 = _bounds(m[:, a:b])
+        out.append((x0 + a, y0, x1 + a, y1))
+    return out
+
+
+def decorate(deco, glyphs):
+    """The decoration's rectangles [(x0, y0, x1, y1, under)] from the glyphs' label (> half): each line or frame
+    placed against the bounds the glyphs were rendered to, as long as the text it goes with (audit G4); a bar under
+    its text, padded by less than NEAR glyph heights (G2)."""
+    if not glyphs.any():
+        return []
+    x0, y0, x1, y1 = _bounds(glyphs)
+    cx, cy, w, h = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0
+    lw, out = deco.get('width', 0), []
+    if deco['kind'] == 'bar':
+        pl, pt, pr, pb = deco['pad']
+        out.append((x0 - pl, y0 - pt, x1 + pr, y1 + pb, True))
+    elif deco['kind'] == 'time':
+        g = deco['gap']
+        if deco['style'] == 'beside':  # gap and length in the text's height
+            g, ln = g * h, deco['length'] * h
+            out += [(x0 - g - ln, cy - lw / 2, x0 - g, cy + lw / 2, False), (x1 + g, cy - lw / 2, x1 + g + ln, cy + lw / 2, False)]
+        elif deco['style'] == 'under':
+            half = w * deco['share'] / 2
+            out.append((cx - half, y1 + g, cx + half, y1 + g + lw, False))
+        else:
+            half = h * deco['share'] / 2
+            out += [(x0 - g - lw, cy - half, x0 - g, cy + half, False), (x1 + g, cy - half, x1 + g + lw, cy + half, False)]
+    elif deco['kind'] == 'deco':
+        if deco['style'] == 'beside':
+            cols = _columns(glyphs)
+            for side in deco['sides']:  # each line as long as the column it stands beside
+                c0, c1, c2, c3 = cols[0] if side < 0 else cols[-1]
+                ln = (c3 - c1) * deco['share']
+                top = (c1 + c3) / 2 - ln / 2 + deco['shift'] * (c3 - c1)
+                lx = c0 - deco['gap'] - lw if side < 0 else c2 + deco['gap']
+                out.append((lx, top, lx + lw, top + ln, False))
+        else:
+            p = deco['pad']
+            a0, b0, a1, b1 = x0 - p, y0 - p, x1 + p, y1 + p
+            out += [(a0, b0, a1, b0 + lw, False), (a0, b1 - lw, a1, b1, False), (a0, b0, a0 + lw, b1, False),
+                    (a1 - lw, b0, a1, b1, False)]
+    elif deco['kind'] == 'card':
+        cols = _columns(glyphs)
+        n0, n1, n2, n3 = cols[0]  # the name: the first column
+        if deco['divider']:
+            if len(cols) > 1 and cols[1][0] - n2 <= deco['near']:  # between the name and its columns, as long as all
+                xm = (n2 + cols[1][0]) / 2
+                top, bottom = min(c[1] for c in cols), max(c[3] for c in cols)
+            else:  # beside the name, as long as it
+                xm, top, bottom = n2 + deco['gap'] + lw / 2, n1, n3
+            out.append((xm - lw / 2, top - deco['divider'][0], xm + lw / 2, bottom + deco['divider'][1], False))
+        if deco['left']:
+            g, share = deco['left']
+            half, ncy = (n3 - n1) * share / 2, (n1 + n3) / 2
+            out.append((n0 - g - lw, ncy - half, n0 - g, ncy + half, False))
+        if deco['under']:
+            g, share = deco['under']
+            half, ncx = (n2 - n0) * share / 2, (n0 + n2) / 2
+            out.append((ncx - half, n3 + g, ncx + half, n3 + g + lw, False))
+    return out
+
+
+def _cover(W, H, x0, y0, x1, y1):
+    """The share of each pixel the rectangle covers (its edges antialiased)."""
+    xs, ys = np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32)
+    cx = np.clip(np.minimum(x1, xs + 1) - np.maximum(x0, xs), 0, 1)
+    cy = np.clip(np.minimum(y1, ys + 1) - np.maximum(y0, ys), 0, 1)
+    return cy[:, None] * cx[None, :]
+
+
 def chunk(kind, W, H, done, evs):
     """Render one chunk of events and save its overlays; returns its meta lines."""
     dirs = render(evs, W, H, f'{kind}{done}')
@@ -505,20 +606,45 @@ def chunk(kind, W, H, done, evs):
         b = np.asarray(Image.open(dirs['black'] / f).convert('RGB'), np.float32)
         w = np.asarray(Image.open(dirs['white'] / f).convert('RGB'), np.float32)
         lab = np.asarray(Image.open(dirs['label'] / f).convert('L'))
+        plate = np.asarray(Image.open(dirs['plate'] / f).convert('L'), np.float32) / 255 if 'plate' in dirs else \
+            np.zeros((H, W), np.float32)
         a = np.clip(1 - (w - b).mean(2) / 255, 0, 1)
         # The colour from the stroke's whole opacity, before a dry brush thins it (else the streaks come out pale).
         c = np.clip(b / np.maximum(a[..., None], 1e-3), 0, 255)
-        if len(ev) > 5 and ev[5] is not None:  # dry brush: streaks of the stroke left thin; the label keeps the glyph
+        if ev[5] is not None:  # dry brush: streaks of the stroke left thin; the label keeps the glyph
             a = a * dry_brush(ev[5], H, W)
-        ys, xs = np.nonzero(a > .02)
-        if len(ys) < 20 or (lab > 128).sum() < 20:
+        if (lab > 128).sum() < 20:
+            continue
+        deco = ev[6]
+        for x0, y0, x1, y1, under in (decorate(deco, lab > 128) if deco else []):
+            r = _cover(W, H, max(0., x0), max(0., y0), min(float(W), x1), min(float(H), y1))
+            colour = np.array(deco['colour'], np.float32)
+            if under:  # a bar under the text, at its own opacity
+                o = r * deco.get('opacity', 1.)
+                na = a + o * (1 - a)
+                c = (c * a[..., None] + colour * (o * (1 - a))[..., None]) / np.maximum(na[..., None], 1e-3)
+            else:  # a line over whatever is there
+                na = r + a * (1 - r)
+                c = (colour * r[..., None] + c * (a * (1 - r))[..., None]) / np.maximum(na[..., None], 1e-3)
+            a = na
+            plate = np.maximum(plate, r)  # the label is the shape (audit G8)
+        ys, xs = np.nonzero((a > .02) | (plate > .02))
+        if len(ys) < 20:
             continue
         y0, y1, x0, x1 = max(0, ys.min() - 4), min(H, ys.max() + 5), max(0, xs.min() - 4), min(W, xs.max() + 5)
         rgba = np.dstack([c, a * 255]).astype(np.uint8)[y0:y1, x0:x1]
         n = done + k
         Image.fromarray(rgba, 'RGBA').save(work / kind / f'{n:05d}.png')
         Image.fromarray(lab[y0:y1, x0:x1]).save(work / kind / f'{n:05d}_label.png')
-        lines.append(json.dumps(dict(kind=kind, n=n, font=ev[0], box=[int(x0), int(y0), int(x1), int(y1)], canvas=[W, H])) + '\n')
+        has_plate = bool((plate > .02).any())
+        if has_plate:
+            Image.fromarray(np.rint(plate[y0:y1, x0:x1] * 255).astype(np.uint8)).save(work / kind / f'{n:05d}_plate.png')
+        # Dress: more than glyphs and outline (a plate, a shadow, a glow, an extrusion's layers), never restyled into
+        # one flat colour, which would melt it into the glyphs.
+        texts, sh = ev[3], ev[2][5]
+        dress = has_plate or sh > 0 or any(r'\shad' in t or r'\blur' in t for t in texts) or kind == 'title' and len(texts) > 1
+        lines.append(json.dumps(dict(kind=kind, n=n, font=ev[0], box=[int(x0), int(y0), int(x1), int(y1)], canvas=[W, H],
+                                     plate=has_plate, dress=bool(dress))) + '\n')
     for d in dirs.values():
         shutil.rmtree(d)
     for f in work.glob(f'{kind}{done}_*.ass'):
@@ -529,7 +655,7 @@ def chunk(kind, W, H, done, evs):
 # All chunks of all kinds rendered in parallel (FFmpeg runs in its own process); the events are drawn here,
 # in order, so the bank is the same whatever the order the chunks finish in. Meta is written per chunk.
 only = [k for k in os.environ.get('BANK_KINDS', '').split(',') if k]
-kinds = only or ['sub', 'short', 'lower', 'title', 'vert', 'credit', 'opening', 'roll', 'card', 'time', 'wm', 'deco']
+kinds = only or ['sub', 'short', 'lower', 'title', 'vert', 'credit', 'opening', 'roll', 'card', 'time', 'deco']
 kept = []
 if only and (work / 'meta.jsonl').exists():
     kept = [ln + '\n' for ln in (work / 'meta.jsonl').read_text(encoding='utf-8').splitlines()
@@ -541,7 +667,8 @@ for kind in kinds:
     W, H = (1080, 1920) if kind == 'short' else (1920, 1080)
     (work / kind).mkdir(exist_ok=True)
     for done in range(0, per, 50):
-        jobs.append((kind, W, H, done, [event(kind, W, H) for _ in range(min(50, per - done))]))
+        # every event as (font, size, style, texts, label texts, dry-brush seed, decoration)
+        jobs.append((kind, W, H, done, [(event(kind, W, H) + (None, None))[:7] for _ in range(min(50, per - done))]))
 meta = open(work / 'meta.jsonl', 'w', encoding='utf-8')
 meta.writelines(kept)
 with ThreadPoolExecutor(int(os.environ.get('BANK_THREADS', '16'))) as ex:

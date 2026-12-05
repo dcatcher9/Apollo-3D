@@ -1,6 +1,10 @@
 """Runs an experiment (REDESIGN.md section 7): a base recipe, arms (overrides) and seeds, one GPU run at a time.
 
-  exp.py <config.json> [--table-only]
+  exp.py <config.json> [--table-only | --rescore]
+
+--rescore scores the newest runs again with today's evaluate2.py and tier, keeping their training (a metric change
+only: the trainer, its data and the tier's pictures unchanged since they ran, the tier repacked at most for its
+metadata; nothing checks that), and prints the table.
 
 config.json:
   {"name": "p0-backbone",                      the experiment's name, part of every run's
@@ -13,14 +17,18 @@ config.json:
    "tier": "E:/.../eval2_tier",                evaluate2.py's packed quick tier
    "runs": "E:/.../runs"}                      where run folders go
 
-   "noise_from": "p0-context"}                 optional: an earlier experiment in the same <runs> whose seed pairs
+   "noise_from": "p0-context",                 optional: an earlier experiment in the same <runs> whose seed pairs
                                                give the noise band for arms with one run (below)
+   "target": ["blob_share_all"]}               optional: the metrics the experiment means to move (the adopt rule)
 
-Before each run it checks that no python, ffmpeg or sunshine process is left (waits up to 2 minutes, then stops).
-An arm and seed already scored under <runs> is kept, not run again, so arms can be added to a config later, but only
-when that run had the same arguments, the same code (the contents of this folder's .py files, less exp.py and the
-tests: a commit or an edit elsewhere changes nothing), the same data (the MASK_* and TEXT_MASK_* variables, and the
-contents of those that name a file) and the same packed tier (its manifests and array sizes).
+Before each run it checks that no python, ffmpeg or sunshine process holds the GPU (nvidia-smi; waits up to 2
+minutes, then stops): CPU work such as a bank render does not hold a run back.
+A run is not repeated when one with the same setup is scored under <runs>, in this experiment or another (audit 2
+E6: its run.json and score.json are copied into this experiment's folder, marked reused_from): the same trainer and
+arguments, the same code (paths.code_hash of the trainer and evaluate2.py: the scripts they import, so a commit or
+an edit elsewhere changes nothing), the same data (the bank's manifest.json for a trainer that reads --bank, else
+the TEXT_MASK_* variables and the contents of those that name a file) and the same packed tier (its manifests and
+array sizes). So arms can be added to a config later.
 A run's folder is <runs>/<date-time>-<name>-<arm>-s<seed>; it holds run.json (the config, the arm, the arguments, the
 code and data state), the trainer's log and score.json from evaluate2.py.
 Afterwards (or with --table-only, from the run folders already there) it writes <runs>/<name>-table.json and prints
@@ -33,10 +41,14 @@ run), so an arm's run is set against the control's run of the same seed. An arm 
 noise_from experiment, the largest spread of the metric between that experiment's runs of one arm, if larger. Run
 noise_from = an experiment whose arms differ only in the first weights on the same pictures (p0-seed-cross: up to
 6 points of blob share), so the band is what remains of the noise once the pictures are paired; without it the
-verdict is marked '(step only)'. With one pair the verdict is marked 'one seed' and needs twice the band.
+verdict is marked '(step only)'; it is also step only when the noise runs' setup (code, tier) is not the
+control's, as a band measured on other code or another test says nothing of this one. With one pair the verdict is
+marked 'one seed' and needs twice the band. An arm is adopted when it is better on a target metric and worse on none
+(REDESIGN section 7; without "target" every metric is one).
 """
 import datetime
 import hashlib
+import shutil
 import json
 import os
 import subprocess
@@ -45,21 +57,26 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import paths  # noqa: E402
+
 PY = sys.executable
 # metric -> True when higher is better
-METRICS = {'element_recall': True, 'unit_recall': True, 'merge_rate': False, 'split_rate': False,
+METRICS = {'element_recall': True, 'unit_recall': True, 'merge_rate': False, 'merge_harmful_rate': False,
+           'merge_harmless_rate': False, 'split_rate': False,
            'synth_blob_share': False, 'blob_share_all': False}
 
 
 def leftovers():
-    """Lines of tasklist naming a python, ffmpeg or sunshine process other than this one and its parent (a venv's
-    python.exe on Windows is a launcher running the real interpreter as its child)."""
-    out = subprocess.run(['tasklist', '/fo', 'csv', '/nh'], capture_output=True, text=True).stdout.lower()
+    """nvidia-smi's lines naming a python, ffmpeg or sunshine process on the GPU other than this one and its parent (a
+    venv's python.exe on Windows is a launcher running the real interpreter as its child)."""
+    out = subprocess.run(['nvidia-smi', '--query-compute-apps=pid,process_name', '--format=csv,noheader'],
+                         capture_output=True, text=True).stdout
     mine = {str(os.getpid()), str(os.getppid())}
     left = []
     for ln in out.splitlines():
-        cols = [c.strip('"') for c in ln.split('","')]
-        if len(cols) > 1 and cols[0] in ('python.exe', 'ffmpeg.exe', 'sunshine.exe') and cols[1] not in mine:
+        pid, _, name = (c.strip() for c in ln.partition(','))
+        if Path(name).name.lower() in ('python.exe', 'ffmpeg.exe', 'sunshine.exe') and pid not in mine:
             left.append(ln)
     return left
 
@@ -73,14 +90,14 @@ def wait_clean():
     raise SystemExit('leftover processes, not starting:\n' + '\n'.join(left))
 
 
-def git_state():
-    """(the commit, for the record; a hash of the code a run uses: this folder's .py files but exp.py and tests)."""
+def git_state(cfg):
+    """(the commit, for the record; a hash of the code a run uses: the trainer, evaluate2.py and what they import at
+    their top (the generator, imported inside the functions that render and pack, is keyed by the bank's and the
+    tier's manifests), and of the backbone's weights)."""
     git = ['git', '-C', str(HERE), 'rev-parse', 'HEAD']
     commit = subprocess.run(git, capture_output=True, text=True).stdout.strip()
-    h = hashlib.sha256()
-    for f in sorted(HERE.glob('*.py')):
-        if f.name != 'exp.py' and not f.name.startswith('test_'):
-            h.update(f.name.encode() + f.read_bytes().replace(b'\r\n', b'\n'))  # line endings are not code
+    h = hashlib.sha256((paths.code_hash(cfg['trainer'], 'evaluate2.py', nested=False)).encode())
+    h.update(paths.BACKBONE.read_bytes())
     return commit, h.hexdigest()[:16]
 
 
@@ -92,16 +109,32 @@ def tier_state(tier):
     return h.hexdigest()[:16]
 
 
-def data_state():
-    """The MASK_* and TEXT_MASK_* variables, and a hash of the contents of those that name a file."""
-    env = {k: v for k, v in sorted(os.environ.items()) if k.startswith(('MASK_', 'TEXT_MASK_'))}
+def data_state(args):
+    """The training data of a run's arguments: the bank seed's manifest (bank.py) for a trainer that reads --bank;
+    else the TEXT_MASK_* variables and a hash of the contents of those that name a file."""
+    if '--bank' in args:
+        import bank
+        seed = args.get('--data-seed', args['--seed'])
+        m = bank.read_manifest(Path(args['--bank']) / f's{seed}')
+        return dict(bank={k: m[k] for k in ('n', 'seed', 'split', 'code', 'sources')})
+    env = {k: v for k, v in sorted(os.environ.items()) if k.startswith('TEXT_MASK_')}
     files = {k: hashlib.sha256(Path(v).read_bytes()).hexdigest()[:16] for k, v in env.items() if Path(v).is_file()}
     return dict(env=env, files=files)
 
 
-def same_setup(r, args, code, data, tier):
+def _plain(args):
+    """Arguments with the trainer's defaults left out where they are spelled: --data-seed equal to --seed (so
+    p1-seed-cross's d27 on seed 27 is p1-first's control on seed 27, audit 2 E6)."""
+    if args and args.get('--data-seed') is not None and str(args['--data-seed']) == str(args.get('--seed')):
+        return {k: v for k, v in args.items() if k != '--data-seed'}
+    return args
+
+
+def same_setup(r, trainer, args, code, data, tier):
     """Why run.json r is not the current setup ('' when it is)."""
-    if r.get('args') != args:
+    if r.get('config', {}).get('trainer') != trainer:
+        return 'other trainer'
+    if _plain(r.get('args')) != _plain(args):
         return 'other arguments'
     if r.get('code') != code:
         return 'other code'
@@ -131,9 +164,9 @@ def run(cfg, arm, seed):
     if out.exists():
         raise SystemExit(f'{out} exists')
     wait_clean()
-    commit, code = git_state()
-    data = data_state()
+    commit, code = git_state(cfg)
     a = arm_args(cfg, arm, seed)
+    data = data_state(a)
     cmd = [PY, '-I', str(HERE / cfg['trainer']), str(out)] + args_of(a)
     t0 = time.time()
     with open(runs / (out.name + '.log'), 'w', encoding='utf-8') as log:
@@ -151,16 +184,26 @@ def run(cfg, arm, seed):
     print(out.name, 'scored', flush=True)
 
 
-def scored(cfg):
-    """(folder, run.json) of this experiment's scored runs, by the name in run.json (not the folder name alone,
-    which another experiment's name may end with)."""
+def scored(cfg, every=False):
+    """(folder, run.json) of this experiment's scored runs (every experiment's with every), by the name in run.json
+    (not the folder name alone, which another experiment's name may end with)."""
     out = []
-    for p in sorted(Path(cfg['runs']).glob(f"*-{cfg['name']}-*")):
+    for p in sorted(Path(cfg['runs']).glob('*' if every else f"*-{cfg['name']}-*")):
         if (p / 'score.json').exists() and (p / 'run.json').exists():
             r = json.loads((p / 'run.json').read_text(encoding='utf-8'))
-            if r['config']['name'] == cfg['name']:
+            if every or r['config']['name'] == cfg['name']:
                 out.append((p, r))
     return out
+
+
+def reuse(cfg, arm, seed, src, r):
+    """A scored run of the same setup (another experiment's) taken into this one: its run.json and score.json."""
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    out = Path(cfg['runs']) / f"{stamp}-{cfg['name']}-{arm}-s{seed}"
+    out.mkdir()
+    (out / 'run.json').write_text(json.dumps(dict(r, config=cfg, arm=arm, reused_from=src.name)), encoding='utf-8')
+    shutil.copy(src / 'score.json', out / 'score.json')
+    print(out.name, 'reuses', src.name, flush=True)
 
 
 def newest(runs):
@@ -196,11 +239,18 @@ def scores(cfg):
 
 
 def noise(cfg):
-    """{metric: the largest seed spread over the arms} of the noise_from experiment, or {} without one."""
+    """{metric: the largest seed spread over the arms} of the noise_from experiment, or {} without one or when its
+    runs' code or tier is not that of this experiment's control runs (the band would be another setup's)."""
     if not cfg.get('noise_from'):
         return {}
+    src = dict(cfg, name=cfg['noise_from'])
+    setups = {(r['code'], r['tier']) for _, r in newest(scored(src))}
+    mine = {(r['code'], r['tier']) for _, r in newest(scored(cfg)) if r['arm'] == 'control'}
+    if len(setups) != 1 or setups != mine:
+        print(f"noise_from {cfg['noise_from']}: its runs' code or tier is not the control's, the band is not used")
+        return {}
     band = {}
-    for ss in scores(dict(cfg, name=cfg['noise_from'])).values():
+    for ss in scores(src).values():
         for m in set(METRICS) | {f'blob {g}' for s in ss for g in s.get('blob_share', {})}:
             v = [x for x in (val(s, m) for s in ss) if isinstance(x, (int, float))]
             if len(v) >= 2:
@@ -240,30 +290,77 @@ def table(cfg):
             if arm != 'control' and pairs:
                 row['verdict'] = verdict(pairs, up, max(resolution(s, m) for s in ss + ctl), bands.get(m))
             res[arm][m] = row
+    target = set(cfg.get('target') or metrics)
+    for arm, rows in res.items():
+        v = {m: r['verdict'].split()[0] for m, r in rows.items() if 'verdict' in r}
+        if v:
+            rows['adopt'] = any(v.get(m) == 'better' for m in target) and 'worse' not in v.values()
     (runs / f"{cfg['name']}-table.json").write_text(json.dumps(res, indent=1), encoding='utf-8')
     for arm, rows in res.items():
-        print(arm)
+        print(arm, '(adopt)' if rows.get('adopt') else '')
         for m, r in rows.items():
-            print(f"  {m:28s} {' '.join(f'{x:6.2f}' for x in r['values'])}  mean {r['mean']:6.2f}"
-                  f"  {r.get('verdict', '')}")
+            if m != 'adopt':
+                print(f"  {m:28s} {' '.join(f'{x:6.2f}' for x in r['values'])}  mean {r['mean']:6.2f}"
+                      f"  {r.get('verdict', '')}")
+
+
+def score_again(cfg, p, code):
+    """One run folder scored by today's evaluate2.py on the experiment's tier (audit 5 F3: not the tier stored in the
+    run, which left a run of a moved experiment unscored); its run.json takes today's code hash and that tier and its
+    state, the old code kept as rescored_from. A reused run takes its source's new score (the source scored again
+    first if it is not yet)."""
+    r = json.loads((p / 'run.json').read_text(encoding='utf-8'))
+    tier = cfg['tier']
+    if r['code'] == code and r['config']['tier'] == tier and r.get('tier') == tier_state(tier):
+        return r
+    if r.get('reused_from'):
+        src = Path(cfg['runs']) / r['reused_from']
+        rs = score_again(cfg, src, code)
+        shutil.copy(src / 'score.json', p / 'score.json')
+        new = dict(r, code=rs['code'], tier=rs['tier'], config=dict(r['config'], tier=tier), rescored_from=r['code'])
+    else:
+        wait_clean()
+        ev = subprocess.run([PY, '-I', str(HERE / 'evaluate2.py'), 'score', tier,
+                             str(p / r['config']['checkpoint']), str(p / 'score.json')], cwd=HERE,
+                            capture_output=True, text=True)
+        if ev.returncode:
+            raise SystemExit(f'{p.name}: evaluate2 failed:\n{ev.stdout[-2000:]}{ev.stderr[-2000:]}')
+        new = dict(r, code=code, tier=tier_state(tier), config=dict(r['config'], tier=tier), rescored_from=r['code'])
+    (p / 'run.json').write_text(json.dumps(new), encoding='utf-8')
+    print(p.name, 'scored again', flush=True)
+    return new
 
 
 def main():
     cfg = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
-    if '--table-only' not in sys.argv:
+    if '--rescore' in sys.argv:
+        # a metric change (owner 12-04: units judged on their ink cells; merges split by drawing): the newest runs
+        # keep their training and are scored again. Only when evaluate2.py and the tier's metadata alone changed
+        # since they ran; the caller vouches for that.
+        _, code = git_state(cfg)
+        for p, _ in newest(scored(cfg)):
+            score_again(cfg, p, code)
+    elif '--table-only' not in sys.argv:
         have = newest(scored(cfg))
-        _, code = git_state()
-        data, tier = data_state(), tier_state(cfg['tier'])
+        _, code = git_state(cfg)
+        tier = tier_state(cfg['tier'])
         for arm in cfg['arms']:
             for seed in cfg['seeds']:
+                a = arm_args(cfg, arm, seed)
+                data = data_state(a)
                 done = [(p, r) for p, r in have if r['arm'] == arm and r['seed'] == seed]
-                why = same_setup(done[-1][1], arm_args(cfg, arm, seed), code, data, tier) if done else 'none'
+                why = same_setup(done[-1][1], cfg['trainer'], a, code, data, tier) if done else 'none'
                 if not why:
                     print(done[-1][0].name, 'already scored with this setup, kept', flush=True)
                     continue
                 if done:
                     print(done[-1][0].name, f'not kept ({why}), running again', flush=True)
-                run(cfg, arm, seed)
+                same = [(p, r) for p, r in scored(cfg, every=True)
+                        if not same_setup(r, cfg['trainer'], a, code, data, tier)]
+                if same:
+                    reuse(cfg, arm, seed, *same[-1])
+                else:
+                    run(cfg, arm, seed)
     table(cfg)
 
 

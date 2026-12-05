@@ -37,22 +37,39 @@ class Resolution(unittest.TestCase):
 
 
 class SameSetup(unittest.TestCase):
-    r = dict(args={'--seed': 27}, code='c', data={'env': {}}, tier='t')
+    r = dict(config={'trainer': 'train2.py'}, args={'--seed': 27}, code='c', data={'env': {}}, tier='t')
 
     def test_same(self):
-        self.assertEqual(X.same_setup(self.r, {'--seed': 27}, 'c', {'env': {}}, 't'), '')
+        self.assertEqual(X.same_setup(self.r, 'train2.py', {'--seed': 27}, 'c', {'env': {}}, 't'), '')
 
     def test_each_difference(self):
-        self.assertEqual(X.same_setup(self.r, {'--seed': 28}, 'c', {'env': {}}, 't'), 'other arguments')
-        self.assertEqual(X.same_setup(self.r, {'--seed': 27}, 'd', {'env': {}}, 't'), 'other code')
-        self.assertEqual(X.same_setup(self.r, {'--seed': 27}, 'c', {'env': {'A': '1'}}, 't'), 'other data')
-        self.assertEqual(X.same_setup(self.r, {'--seed': 27}, 'c', {'env': {}}, 'u'), 'other tier')
-        self.assertEqual(X.same_setup({}, {'--seed': 27}, 'c', {'env': {}}, 't'), 'other arguments')
+        def why(*a):
+            return X.same_setup(self.r, *a)
+        self.assertEqual(why('backbone_check.py', {'--seed': 27}, 'c', {'env': {}}, 't'), 'other trainer')
+        self.assertEqual(why('train2.py', {'--seed': 28}, 'c', {'env': {}}, 't'), 'other arguments')
+        self.assertEqual(why('train2.py', {'--seed': 27}, 'd', {'env': {}}, 't'), 'other code')
+        self.assertEqual(why('train2.py', {'--seed': 27}, 'c', {'env': {'A': '1'}}, 't'), 'other data')
+        self.assertEqual(why('train2.py', {'--seed': 27}, 'c', {'env': {}}, 'u'), 'other tier')
+
+    def test_spelled_default_data_seed_is_the_same(self):
+        r = dict(self.r, args={'--seed': 27, '--data-seed': 27})
+        self.assertEqual(X.same_setup(r, 'train2.py', {'--seed': 27}, 'c', {'env': {}}, 't'), '')
+        r = dict(self.r, args={'--seed': 27, '--data-seed': 28})
+        self.assertEqual(X.same_setup(r, 'train2.py', {'--seed': 27}, 'c', {'env': {}}, 't'), 'other arguments')
 
     def test_code_hash_is_stable(self):
-        _, a = X.git_state()
+        cfg = {'trainer': 'train2.py'}
+        _, a = X.git_state(cfg)
         self.assertEqual(len(a), 16)
-        self.assertEqual(a, X.git_state()[1])
+        self.assertEqual(a, X.git_state(cfg)[1])
+
+    def test_code_files_follow_imports(self):
+        import paths
+        files = paths.code_files('train2.py', 'evaluate2.py')
+        for f in ('train2.py', 'evaluate2.py', 'bank.py', 'synth2.py', 'elements.py', 'model2.py', 'paths.py'):
+            self.assertIn(f, files)
+        self.assertNotIn('exp.py', files)
+        self.assertFalse([f for f in files if f.startswith('test_')])
 
 
 if __name__ == '__main__':

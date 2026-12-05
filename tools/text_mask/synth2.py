@@ -9,14 +9,15 @@ item(i) -> dict:
   element    int16 HxW, the 'yes' element a stroke pixel belongs to (0 none), for the per-element loss
   in_unit    uint8 136x240 and links uint8 4x136x240 (elements.cell_targets; 255 = not asked)
   area       int32 544x960, the units' areas at the network's size (0 none)
-  stats      the elements: [(verdict, height, contrast, unit, is_mark, direction)]
-  stroke_net, ignore_net, element_net, icon_net
-             stroke, ignore and the 'yes' elements' ink at the network's size (evaluate2.py); icon_net marks the
-             ignored pixels that are letterless icons (reported apart from ignored text)
-The picture shape, background domain and text recipe come by full_synth's fixed shares (MASK_QUOTA required); a
-picture of the recipe 'none' draws no text. TEXT_MASK_PLATE_DROP (required) lists the background pictures left out
-for real text of their own ("drop"), and the flat pictures the screen flagged that a text-free picture does not use
-("not_text_free": composed of clip art, they stay backgrounds of pictures with text).
+  stats      the elements: [(verdict, height, contrast, unit, role, direction, why, box)], role 'text', 'scene' (text
+             of the scene), 'mark' or 'plate'; why: the rule that set a scene text's or plate's verdict ('focus',
+             'small', 'reach'), else ''; box: (x0, y0, x1, y1) of its ink at the network's size
+  stroke_net, ignore_net, element_net, icon_net, plate_net
+             stroke, ignore and the 'yes' elements' ink at the network's size (evaluate2.py); icon_net and
+             plate_net mark the ignored pixels that are letterless icons and plates (reported
+             apart from ignored text: the ignore limit counts text only)
+The picture shape, background domain and text recipe come by full_synth's fixed shares; a picture of the recipe
+'none' draws no text. The sources (Pictures2) are one side of the train/test split.
 """
 import json
 import math
@@ -37,39 +38,123 @@ import synth  # noqa: E402
 from model import GH, GW  # noqa: E402
 from synth import caption, distract, logo, visible  # noqa: E402
 
-# A mark (an icon, a brand mark) is a stroke of the text next to it when it lies within NEAR glyph heights of it.
+# A mark (an icon, a brand mark) is a stroke of the text next to it when it lies within NEAR glyph heights of it; a
+# plate (a box, a bar, a board, a line) when it reaches no farther than NEAR glyph heights past its text (audit G2).
 NEAR = 1.5
-# Drawings keep at least this many network pixels between their inks; a drawing too near is drawn anew up to
+# The icon rule (owner 12-04, audit 4 D6): a mark within NEAR glyph heights of its text joins it when it is no larger
+# than ICON glyph heights along and across the text's line; a plate keeps the reach rule (per side, D5).
+ICON = 2.
+# One block, one size verdict (owner 12-04, audit 4 D4): text of a drawing whose glyph height is within BLOCK network
+# pixels of the drawing's takes the drawing's size verdict, so a block does not split on a pixel of measuring noise.
+BLOCK = 1.5
+# The focus rule (owner 12-04, audit G1): scene text whose total blur (its defocus and the picture's final blur, a
+# Gaussian sigma) is BLUR_YES of its glyph height or more is 'ignore', BLUR_NO or more 'no'
+# (owner kept the provisional numbers 12-04). full_synth.scene_text draws the blur as a share of the glyph height on
+# part of the signs (audit 2 D1), so all three verdicts are drawn.
+BLUR_YES, BLUR_NO = .1, .2
+# Small, isolated scene text (owner 12-04, audit G11; audit 2 D2): an element under SMALL_H network pixels high, at
+# most SMALL_LONG glyph heights long, with no other text within ALONG glyph heights, is 'no' under SMALL_NO pixels and
+# 'ignore' from there to SMALL_H (a band, as the size and contrast rows have). Heights in network pixels, length and
+# isolation at the picture's true shape.
+SMALL_NO, SMALL_H, SMALL_LONG = 12., 16., 3.6  # 3.6 (owner 12-04, audit 3 D3): 3 sat on a 3-glyph word
+# Drawings keep at least this many pixels of the true-shape grid between their inks; one too near is drawn anew up to
 # TRIES times in all (draw()).
 AWAY, TRIES = 8, 3
+# A piece cut by the picture's edge (owner 12-04, pictures 8 and 41 of the test tier): a tilted line the edge cuts
+# that shows fewer than EDGE_GLYPHS glyphs is too little to read; its text is 'ignore'. A glyph is shown when at
+# least GLYPH_SHOWN of its own ink is inside the picture (owner 12-04, audit 5 D1: counted per glyph, not as the
+# line's share of ink, which kept a line cut along its length and dropped light glyphs beside a heavy one cut off).
+EDGE_GLYPHS, GLYPH_SHOWN = 1.5, .75
+
+
+def is_piece(shown):
+    """Whether a drawing is a piece: one of its lines (each glyph's share of its ink inside the picture, from
+    synth.distract) is cut by the picture's edge and shows fewer than EDGE_GLYPHS glyphs."""
+    return any(s and min(s) < 1. and sum(v >= GLYPH_SHOWN for v in s) < EDGE_GLYPHS for s in shown)
+
+
+# The bank's flat restyle (full_synth.RESTYLE) keeps an overlay's fill and drops its outline; fill and edge colours
+# closer than OUTLINE_APART (RGB distance) are one colour: no outline, all of it kept.
+OUTLINE_APART = 40.
+# An outline surrounds its fill: the split is made only when under RIM_FILL of the glyph's rim pixels are of the fill's
+# colour (audit 5 F2: thin text without an outline, its anti-aliased edge baked dark at full alpha, read as an outline
+# around a darker 'fill' and faded; outlines of a pixel or less, as end credits have, are kept with their glyphs).
+# Measured over the restyled pastes of items 600-1199: real outlines 0-2%, thin and unoutlined text 13-29%.
+RIM_FILL = .05
+# The common mix (owner 12-04, after the audit 2 sheets: the hard cases came far more often than in real video, plain
+# overlay text on a filmed picture was 14% of the pictures). Backgrounds: filmed 55% (was 40%), the drawn and graphic
+# pools 45% (each kept, as the negatives the text-free test groups need); recipes: one vertical slot of two goes to
+# subtitles. Each picture with text gets the extras below about half as often as before.
+DOMAIN_SLOTS = ['live'] * 11 + ['3d'] * 2 + ['2d'] * 3 + ['flat'] * 2 + ['dense'] * 2
+RECIPE_SLOTS = ['none'] * 4 + ['subtitle'] * 7 + ['title'] * 3 + ['logo'] * 3 + ['vertical'] * 3
+# More vertical text, some with separators (owner 12-04): three vertical slots of twenty (one each from subtitles
+# and logos). A vertical item is a character card (VERT_CARD), the bank's decorated columns (VERT_DECO: lines beside
+# them or a frame), the bank's plain columns (VERT_BANK) or drawn columns; SEPARATED of the drawn ones have
+# separators: a mark between the pieces of each column (张三·李四) or, with two to four columns, thin lines between
+# the columns, which go into the plate map and join their text by the badge rule.
+VERT_CARD, VERT_DECO, VERT_BANK = .25, .2, .2
+SEPARATED = .6
+SEPARATORS = ['·', '・', '｜']
+SCENE_GRAPHIC = .07  # graphics of the scene, half with a word (was .14)
+SCENE_TEXT = .18     # signs and boards (was .35)
+TILTED = .1          # a tilted line (was .2)
+CLOSE = .08          # a close layout (_close_layout, audit 2 D4; was .15)
+LINES = .15          # thin scene lines, 'no' (full_synth.scene_lines; was full_synth.LINE_NEG .35)
 
 
 class Pictures2(F.Pictures):
-    """full_synth.Pictures with element labels. Background pictures with real text of their own (they would be
-    trained as 'no') are left out: TEXT_MASK_PLATE_DROP names the screen's result, {"drop": [paths], ...}
-    (research/p0/screen_plates.py: the text detector's strongest region scores at least 0.92)."""
+    """full_synth.Pictures with element labels, drawn from one side of the data's train/test split: split 'train'
+    for the training bank, 'test' for the synthetic test (audit 2 D6, E4). Its sources, all required:
+      TEXT_MASK_POOLS        pools_split.json (split_pools.py): the background pools, film plates and clip art of each
+                             side
+      TEXT_MASK_OVERLAY_BANK overlay_bank.py's bank, its <split>/ folder; TEXT_MASK_LOGO_BANK logo_bank.py's
+      TEXT_MASK_PLATE_DROP   the screen's result, {"drop": [paths], "not_text_free": [paths]}: background pictures
+                             with real text of their own (they would be trained as 'no'; research/p0/screen_plates.py:
+                             the text detector's strongest region scores at least 0.92) and drawings with readable
+                             letters (audit G9) are left out; a text-free picture skips not_text_free."""
 
-    def __init__(self, batch, seed=1):
-        super().__init__(batch, seed)
+    def __init__(self, batch, seed=1, split='train'):
+        # full_synth.Pictures' sources (its MASK_* switches and the study's captions) are not used
+        self.batch, self.seed, self.split = batch, seed, split
         screen = json.loads(paths.outside('TEXT_MASK_PLATE_DROP', 'the screen of the background pictures for real '
                                           'text').read_text(encoding='utf-8'))
         self.dropped = {_key(p) for p in screen['drop']}
         self.not_free = {_key(p) for p in screen.get('not_text_free', [])}
-        self.plates = [p for p in self.plates if _key(p) not in self.dropped]
+        side = json.loads((paths.pools() / 'pools_split.json').read_text(encoding='utf-8'))[split]
+        keep = {k: [Path(p) for p in v if _key(p) not in self.dropped] for k, v in side.items()}
+        self.plates, self.clips = keep.pop('plates'), keep.pop('clips')
+        self.pools_all = keep
+        self.pools_free = {k: [p for p in v if _key(p) not in self.not_free] for k, v in keep.items()}
+        self.overlay_root = paths.outside('TEXT_MASK_OVERLAY_BANK', "overlay_bank.py's bank (train/ and test/)") / split
+        self.logo_root = paths.outside('TEXT_MASK_LOGO_BANK', "logo_bank.py's bank (train/ and test/)") / split
         self.text_free = False  # set per picture: a text-free picture skips not_text_free
 
     def _background(self, rng, W, H, domain):
-        if not hasattr(self, 'pools_all'):  # as full_synth's, then the screened pictures left out
-            self.pools_all = {k: [Path(p) for p in v if _key(p) not in self.dropped]
-                              for k, v in json.loads(Path(F.QUOTA).read_text(encoding='utf-8')).items()}
-            self.pools_free = {k: [p for p in v if _key(p) not in self.not_free] for k, v in self.pools_all.items()}
-            d = Path(os.environ['MASK_CLIPART_DIR'])
-            self.clips = [d / n for n in json.loads((d / 'keep.json').read_text(encoding='utf-8'))]
         self.pools = self.pools_free if self.text_free else self.pools_all
         return super()._background(rng, W, H, domain)
 
-    def _paste_bank(self, rng, kind, plate, alpha, W, H, extra=None):
-        """As full_synth's, without the authored-opacity floor: how clear an overlay is, is measured."""
+    def _bank(self, kind):
+        """The bank's files of the kind on this side of the split ('mark': the logo bank's), loaded once; a missing
+        bank folder stops the run (a silent fallback would change the pictures' mix)."""
+        if not hasattr(self, 'banks'):
+            self.banks = {}
+            ob, lb = self.overlay_root, self.logo_root
+            if not (ob / 'meta.jsonl').exists() or not lb.is_dir():
+                raise SystemExit(f'no overlay bank at {ob} or no logo bank at {lb}')
+            for k in ('sub', 'short', 'lower', 'title', 'vert', 'credit', 'opening', 'roll', 'card', 'time', 'deco'):
+                self.banks[k] = sorted(f for f in (ob / k).glob('*.png') if f.stem.isdigit())  # not _label, _plate
+                if not self.banks[k]:
+                    raise SystemExit(f'the overlay bank {ob} has no {k}')
+            meta = [json.loads(ln) for ln in (ob / 'meta.jsonl').read_text(encoding='utf-8').splitlines() if ln.strip()]
+            self.bank_meta = {(m['kind'], m['n']): m for m in meta}
+            self.banks['mark'] = sorted(lb.glob('*.png'))
+        return self.banks.get(kind) or []
+
+    def _paste_bank(self, rng, kind, plate, alpha, W, H, plates=None):
+        """As full_synth's, without the authored-opacity floor: how clear an overlay is, is measured. Its glyphs (with
+        their outline, shadow, glow, extrusion) go into alpha, its plate (a box, a bar, lines, a frame) into plates:
+        the plate is part of the text when it lies within NEAR glyph heights of it (owner 12-04, audit G2), as a mark
+        is. An overlay with more than glyphs and outline (meta 'dress') is never restyled into one flat colour."""
         files = self._bank(kind)
         f = files[int(rng.integers(len(files)))]
         m = self.bank_meta[(kind, int(f.stem))]
@@ -83,22 +168,40 @@ class Pictures2(F.Pictures):
             return
         look = cv2.resize(look, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
         lab = cv2.resize(lab, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+        pla = None
+        if m['plate']:
+            pla = np.asarray(Image.open(f.with_name(f.stem + '_plate.png')), np.float32) / 255
+            pla = cv2.resize(pla, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
         cx, cy = (x0 + x1) / 2 / cw * W, (y0 + y1) / 2 / ch * H
         px = int(np.clip(cx - nw / 2 + rng.uniform(-.03, .03) * W, 0, W - nw))
         py = int(np.clip(cy - nh / 2, 0, H - nh))
         a = look[..., 3:] / 255
         sl = np.s_[py:py + nh, px:px + nw]
-        if rng.random() < F.RESTYLE and ((a[..., 0] > .5) & (lab < .1)).mean() < .02:
+        if rng.random() < F.RESTYLE and not m['dress']:
+            # one flat colour without the outline (owner 12-04, test picture 22: a fansub's yellow text in a thick
+            # green outline, both painted one grey, was a blob nobody reads): the fill alone is drawn and labelled
             flat = np.broadcast_to(F.restyle_colour(rng, plate[sl]), look[..., :3].shape)
+            keep = _fill_share(look[..., :3], lab, a[..., 0])
+            a, lab = a * keep[..., None], lab * keep
             look = np.concatenate((flat, look[..., 3:]), -1)
         plate[sl] = plate[sl] * (1 - a) + look[..., :3] * a
         alpha[sl] = np.maximum(alpha[sl], lab)
+        if pla is not None:
+            plates[sl] = np.maximum(plates[sl], pla)
 
-    def _paste_mark(self, rng, plate, text, mark, W, H):
-        """A brand mark near a corner (its shape into mark), half the time with characters of the scene touching it
-        first and half the time the channel's name (both into text)."""
+    def _paste_mark(self, rng, plate, text, mark, W, H, plates):
+        """A brand mark near a corner (its shape into mark, or into text when it is a wordmark), half the time with
+        characters of the scene touching it first and half the time the channel's name (both into text, its plate
+        into plates)."""
         files = self._bank('mark')
-        m = np.asarray(Image.open(files[int(rng.integers(len(files)))]), np.float32) / 255
+        if not hasattr(self, 'text_marks'):
+            # Wordmarks and monograms that read as a letter, digit or word are text (owner 12-04, audit G6: sorted by
+            # eye into the bank split's text_marks.json); the other marks stay marks.
+            self.text_marks = set(json.loads((files[0].parent / 'text_marks.json').read_text(encoding='utf-8')))
+        f = files[int(rng.integers(len(files)))]
+        if f.stem in self.text_marks:
+            mark = text
+        m = np.asarray(Image.open(f), np.float32) / 255
         side = int(H * rng.uniform(.05, .12))
         k = side / max(m.shape)
         mw, mh = max(2, int(m.shape[1] * k)), max(2, int(m.shape[0] * k))
@@ -118,52 +221,67 @@ class Pictures2(F.Pictures):
             text[sl] = np.where(m > .02, 0, text[sl])  # under the mark: not seen
         a = m[..., None] * op
         plate[sl] = plate[sl] * (1 - a) + colr * a
-        mark[sl] = np.maximum(mark[sl], m)
+        mark[sl] = np.maximum(mark[sl], _badge(m))
         if self._bank('credit') and rng.random() < .5:
-            self._paste_bank(rng, 'credit', plate, text, W, H)
+            self._paste_bank(rng, 'credit', plate, text, W, H, plates)
 
     def __getitem__(self, i):
         rng = np.random.default_rng([self.seed, i])
         W, H = self.size(i)
         synth.STRETCH[0] = (GH / H) / (GW / W)
-        domain = F._slot(F.DOMAIN_SLOTS, self.seed, i, 51)
-        recipe = F._slot(F.RECIPE_SLOTS, self.seed, i, 52)
-        if domain == 'realsub':  # the real captions keep the old maps until P2 relabels them: a filmed frame here
-            domain = 'live'
+        domain = F._slot(DOMAIN_SLOTS, self.seed, i, 51)
+        recipe = F._slot(RECIPE_SLOTS, self.seed, i, 52)
         self.text_free = recipe == 'none'
         plate, kind = self._background(rng, W, H, domain)
-        drawn = []  # (text map, mark map, plate before) per drawing
-        taken = np.zeros((GH, GW), np.uint8)  # the drawings' ink so far, at the network's size
+        drawn = []  # per drawing: its maps, the picture before it, and whether it is text of the scene
+        Gw, Gh, s_geo = _geo(W, H)  # the true-shape grid (audit 3 D0): the picture scaled the same both ways
+        taken = np.zeros((Gh, Gw), np.uint8)  # the drawings' ink so far, on the true-shape grid
+        clear = np.zeros((Gh, Gw), bool)  # within NEAR glyph heights of a drawing's ink: no 'no' look-alike there
 
-        def draw(fn, *, mark=False):
-            """Runs fn(text, mark) on fresh full-size maps; keeps them with the picture as it was before, at the
-            network's size and, for visible(), full size around what was drawn. A drawing whose ink comes within
-            reach of an earlier drawing's is undone: text objects are not stacked on or beside each other (real
-            frames rarely do it, and the unit rule would join them into one). Each drawing's reach is half the unit
-            rule's gap along a line, ALONG * h / 2, and at least AWAY network pixels. An undone drawing is tried
-            again, TRIES times in all (its drawer places it anew)."""
+        def draw(fn, *, mark=False, plates=False, scene=False, direction=None, shown=None):
+            """Runs fn(text, mark) or, with plates, fn(text, mark, plates) on fresh full-size maps (mark None unless
+            asked); scene: the drawing is text of the scene (a sign, a graphic's word), fn returns its defocus (a
+            Gaussian sigma in full-size pixels, or None), and the focus and small-text rules apply (_finish2);
+            direction: the drawer's line direction (0 level, 90 upright columns), or None where it varies (signs in
+            perspective, tilted lines): measure() then reads it from the ink alone (audit 3 S4). Keeps the maps with
+            the picture as it was before, at full size around what was drawn. A drawing whose ink comes within reach
+            of an earlier drawing's is undone: text objects are not stacked on or beside each other (real frames
+            rarely do it, and the unit rule would join them into one). Each drawing's reach is half the unit rule's
+            gap along a line, ALONG * h / 2, and at least AWAY pixels of the true-shape grid. An undone drawing is
+            tried again, TRIES times in all (its drawer places it anew). shown: the list the drawer fills with each
+            line's glyph shares inside the picture (synth.distract); a drawing with a line cut to under EDGE_GLYPHS
+            shown glyphs is a piece cut by the picture's edge, its text ignored (_finish2); the shares are kept
+            ('shares') for the label gate."""
             before = plate.copy()
             for _ in range(TRIES):
                 t = np.zeros((H, W), np.float32)
                 mk = np.zeros((H, W), np.float32) if mark else None
-                fn(t, mk)
-                both = t if mk is None else np.maximum(t, mk)
-                net = E.to_net(both)
-                m = E.measure(net)
-                r = max(AWAY, int(math.ceil(E.ALONG * m[1] / 2))) if m else AWAY
-                disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
-                reach = cv2.dilate((net > .02).astype(np.uint8), disc)
+                pl = np.zeros((H, W), np.float32) if plates else None
+                if shown is not None:
+                    shown.clear()
+                got = fn(t, mk, pl) if plates else fn(t, mk)
+                both = t
+                for x in (mk, pl):
+                    if x is not None:
+                        both = np.maximum(both, x)
+                g = E.area_mean(both, Gw, Gh)
+                m = E.measure(g, direction=direction)
+                dist = _distance(g > .02)
+                reach = (dist <= (max(AWAY, math.ceil(E.ALONG * m[1] / 2)) if m else AWAY)).astype(np.uint8)
                 if not (reach & taken).any():
                     break
                 plate[:] = before
             else:
                 return
             taken[:] |= reach
+            clear[:] |= dist <= (max(AWAY, math.ceil(NEAR * m[1])) if m else AWAY)
             ys, xs = np.flatnonzero(both.max(1) > 0), np.flatnonzero(both.max(0) > 0)
             if len(ys):
                 m = 8
                 box = np.s_[max(0, ys[0] - m):ys[-1] + 1 + m, max(0, xs[0] - m):xs[-1] + 1 + m]
-                drawn.append((t, mk, E.to_net(before), box, before[box].copy()))
+                drawn.append(dict(t=t, mk=mk, pl=pl, box=box, crop=before[box].copy(), direction=direction,
+                                  scene=scene, defocus=float(got or 0.) if scene else 0.,
+                                  piece=is_piece(shown or []), shares=[list(x) for x in shown or []]))
 
         def strip(height, y0):
             height = int(min(H, max(16, height)))
@@ -171,176 +289,349 @@ class Pictures2(F.Pictures):
             return np.s_[y0:y0 + height], height
 
         def lines(s, h):
-            def fn(t, _):
+            def fn(t, _, pl):
                 kept = plate[s].copy()
-                a = caption(rng, W, h, plate[s])
+                box = np.zeros(t[s].shape, np.float32)
+                a = caption(rng, W, h, plate[s], box)
                 if a is not None and s.start > 0 and a[0].max() > .05:  # cut by the strip's top: not kept
                     plate[s] = kept
                     return
                 if a is not None:
-                    t[s] = a
-            draw(fn)
+                    t[s], pl[s] = a, box
+            draw(fn, plates=True, direction=0.)
 
-        def in_strip(s, f):
-            """f(text_strip, mark_strip) on a strip of the picture."""
-            def fn(t, mk):
+        def in_strip(s, f, plates=False):
+            """f(text_strip, mark_strip[, plate_strip]) on a strip of the picture."""
+            def fn(t, mk, pl=None):
                 ts = np.zeros(t[s].shape, np.float32)
                 ms = np.zeros(t[s].shape, np.float32)
-                f(ts, ms)
+                ps = np.zeros(t[s].shape, np.float32)
+                f(ts, ms, ps) if plates else f(ts, ms)
                 t[s] = ts
                 if mk is not None:
                     mk[s] = ms
+                if pl is not None:
+                    pl[s] = ps
             return fn
 
-        # Look-alikes that are part of the picture (drawings and graphics: 'no').
+        # Look-alikes that are part of the picture (drawings and graphics: 'no'). Rows and columns of one repeated
+        # icon or shape are not drawn (owner 12-04: labelled 'ignore' by audit G5.2 they taught nothing either way).
+        # The 'no' look-alikes (shapes, corner dots, lines, a HUD frame) are drawn after the text and left out within
+        # NEAR glyph heights of it (audit 2 L4): a line, frame or shape next to text is protected with it (audit G4,
+        # the badge rule), so one drawn there as 'no' would contradict it.
+        looks = [F.blobs] if rng.random() < .3 else []
         if rng.random() < .3:
-            F.stacks(rng, W, H, plate)
-        if rng.random() < .3:
-            F.blobs(rng, W, H, plate)
-        rng.random()
-        if rng.random() < .3:
-            F.corner_dots(rng, W, H, plate)
-        if rng.random() < F.LINE_NEG:
-            F.scene_lines(rng, W, H, plate)
+            looks.append(F.corner_dots)
+        if rng.random() < LINES:
+            looks.append(F.scene_lines)
         extra = bool(self._bank('card'))
         if extra and recipe == 'title' and rng.random() < F.TIMES:
             recipe = 'time'
             if rng.random() < .4:
                 plate *= float(rng.uniform(0, .15))
-        elif extra and recipe == 'vertical' and rng.random() < F.CARDS:
-            recipe = 'card'
-        elif extra and recipe == 'vertical' and self._bank('deco') and rng.random() < F.DECO:
-            recipe = 'deco'
+        elif extra and recipe == 'vertical':
+            u = rng.random()
+            if u < VERT_CARD:
+                recipe = 'card'
+            elif u < VERT_CARD + VERT_DECO and self._bank('deco'):
+                recipe = 'deco'
         if rng.random() < F.HUD:
-            if rng.random() < .5:
+            if rng.random() < .5:  # the picture behind a game's frame blurred now, under the text
                 plate[:] = cv2.GaussianBlur(plate, (0, 0), float(rng.uniform(2., 6.)) * H / 1080)
-            F.hud_frame(rng, W, H, plate)
-        rows = self.band_rows(W, H)
+            looks.append(F.hud_frame)
+        band = self.band_rows(W, H)
         wide = W * 9 >= H * 16
         # A 'none' picture has no text at all (its look-alikes above stay): the pictures with every pixel a negative.
         text_free = self.text_free
-        if not text_free and rng.random() < .14:  # graphics of the scene, half with a word: the word is text, the
-            # icon a mark
+        if not text_free and rng.random() < SCENE_GRAPHIC:
+            # graphics of the scene, half with a word: the word is text, the icon a mark
             for _ in range(int(rng.integers(1, 3))):
-                s, h = strip(rows, rng.uniform(0, H))
-                draw(in_strip(s, lambda ts, ms, h=h, s=s: _scene_graphic(rng, W, h, plate[s], ts, ms)), mark=True)
-        if not text_free and rng.random() < .35:  # text of the scene
+                s, h = strip(band, rng.uniform(0, H))
+                draw(in_strip(s, lambda ts, ms, ps, h=h, s=s: _scene_graphic(rng, W, h, plate[s], ts, ms, ps),
+                              plates=True), mark=True, plates=True, scene=True)
+        if not text_free and rng.random() < SCENE_TEXT:  # text of the scene
             # its level words without a board go to the free map: text like the rest, so the same map; one draw per
             # board, so draw() keeps boards apart
             for _ in range(int(rng.integers(1, 3))):
-                draw(lambda t, _: F.scene_text(rng, W, H, plate, t, np.zeros((H, W), np.float32), t, n=1))
-        if not text_free and rng.random() < .2:  # tilted text
-            s, h = strip(rows, rng.uniform(0, H))
-            draw(in_strip(s, lambda ts, ms: distract(rng, W, h, plate[s], ts, tilted=True,
-                                                     tilt_alpha=np.zeros_like(ts), vert_alpha=np.zeros_like(ts))))
+                draw(lambda t, _, pl: F.scene_text(rng, W, H, plate, t, np.zeros((H, W), np.float32), t, n=1,
+                                                   board_alpha=pl), plates=True, scene=True)
+        if not text_free and rng.random() < TILTED:  # tilted text: each line its own drawing, at its own angle
+            for _ in range(int(rng.integers(1, 4))):
+                s, h = strip(band, rng.uniform(0, H))
+                shown = []  # sized and placed by a band of the picture, cut only by its edge (owner 12-04)
+                draw(lambda t, _, s=s, h=h, shown=shown: distract(
+                    rng, W, H, plate, t, tilted=True, lines=1, tilt_alpha=np.zeros_like(t), vert_alpha=np.zeros_like(t),
+                    shown=shown, band=(s.start, h)), shown=shown)
+        if not text_free and rng.random() < CLOSE:  # separate pieces of text just past the unit rule's gaps
+            draw(lambda t, _: _close_layout(rng, W, H, plate, t), direction=0.)
         bank = bool(self._bank('sub'))
         if recipe == 'subtitle' and bank and rng.random() < F.BANK_SUB:
-            draw(lambda t, _: self._paste_bank(rng, 'short' if H > W else 'sub', plate, t, W, H))
+            draw(lambda t, _, pl: self._paste_bank(rng, 'short' if H > W else 'sub', plate, t, W, H, pl), plates=True,
+                 direction=0.)
         elif recipe == 'subtitle':
             for _ in range(int(rng.choice([1, 1, 2]))):
                 if wide:
-                    y0 = H - rows - rng.uniform(0, .06) * H if rng.random() < .85 else rng.uniform(0, .1) * H
+                    y0 = H - band - rng.uniform(0, .06) * H if rng.random() < .85 else rng.uniform(0, .1) * H
                 else:
-                    y0 = rng.uniform(.3, 1.) * (H - rows)
-                lines(*strip(rows, y0))
+                    y0 = rng.uniform(.3, 1.) * (H - band)
+                lines(*strip(band, y0))
         elif recipe == 'title':
             u = rng.random()
             opening, roll = bool(self._bank('opening')), bool(self._bank('roll'))
             if bank and roll and u < .75:
                 k = 'title' if u < .25 else 'roll' if u < .45 else 'opening' if u < .6 else 'lower'
-                draw(lambda t, _: self._paste_bank(rng, k, plate, t, W, H))
+                draw(lambda t, _, pl: self._paste_bank(rng, k, plate, t, W, H, pl), plates=True, direction=0.)
             elif bank and u < .75:
                 k = 'title' if u < (.35 if opening else .5) else 'opening' if opening and u < .6 else 'lower'
-                draw(lambda t, _: self._paste_bank(rng, k, plate, t, W, H))
+                draw(lambda t, _, pl: self._paste_bank(rng, k, plate, t, W, H, pl), plates=True, direction=0.)
             elif u < (.9 if roll else .875) or not bank and u < .5:
-                lines(*strip(rows * rng.uniform(1., 2.2), rng.uniform(0, H)))
+                lines(*strip(band * rng.uniform(1., 2.2), rng.uniform(0, H)))
             else:
                 draw(lambda t, _: F.overlay_title(rng, W, H, plate, t, np.zeros((H, W), np.float32)))
         elif recipe in ('time', 'card', 'deco'):
-            draw(lambda t, _: self._paste_bank(rng, recipe, plate, t, W, H))
+            draw(lambda t, _, pl: self._paste_bank(rng, recipe, plate, t, W, H, pl), plates=True,
+                 direction=0. if recipe == 'time' else 90.)
         elif recipe == 'logo' and self._bank('mark') and rng.random() < .6:
-            draw(lambda t, mk: self._paste_mark(rng, plate, t, mk, W, H), mark=True)
-        elif recipe == 'vertical' and bank and rng.random() < .6:
-            draw(lambda t, _: self._paste_bank(rng, 'vert', plate, t, W, H))
+            draw(lambda t, mk, pl: self._paste_mark(rng, plate, t, mk, W, H, pl), mark=True, plates=True,
+                 direction=0.)
+        elif recipe == 'vertical' and bank and rng.random() < VERT_BANK / (1 - VERT_CARD - VERT_DECO):
+            draw(lambda t, _, pl: self._paste_bank(rng, 'vert', plate, t, W, H, pl), plates=True, direction=90.)
         elif recipe == 'logo':
             for _ in range(1 if rng.random() < .8 else 2):
-                s, h = strip(rows, 0 if rng.random() < .5 else H)
-                draw(in_strip(s, lambda ts, ms, h=h, s=s: logo(rng, W, h, plate[s], ts, ms)), mark=True)
+                s, h = strip(band, 0 if rng.random() < .5 else H)
+                draw(in_strip(s, lambda ts, ms, ps, h=h, s=s: logo(rng, W, h, plate[s], ts, ms, plate_alpha=ps),
+                              plates=True), mark=True, plates=True, direction=0.)
             if rng.random() < .4:  # a level notice or clock near the top corners
-                s, h = strip(rows, 0)
-                draw(in_strip(s, lambda ts, ms: distract(rng, W, h, plate[s], ts, tilted=False)))
+                s, h = strip(band, 0)
+                draw(in_strip(s, lambda ts, ms: distract(rng, W, h, plate[s], ts, tilted=False)), direction=0.)
         elif recipe == 'vertical':
-            draw(lambda t, _: F.vertical_text(rng, W, H, plate, t, np.zeros((H, W), np.float32)))
+            draw(lambda t, _, pl: _vertical(rng, W, H, plate, t, pl), plates=True, direction=90.)
+        if looks:
+            base = plate.copy()
+            for f in looks:
+                f(rng, W, H, plate)
+            keep = cv2.resize(clear.astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)[..., None]
+            plate[:] = base * keep + plate * (1 - keep)
         return self._finish2(rng, plate, drawn, kind, W, H)
 
     def _finish2(self, rng, plate, drawn, kind, W, H):
-        """Elements of every drawing, measured on the picture as finally drawn, then blur, noise and JPEG."""
+        """Elements of every drawing, measured on the picture as finally drawn, then blur, noise and JPEG. The
+        geometry (elements, heights, reach, gaps, units) is read on the true-shape grid (_geo, audit 3 D0), the size
+        and contrast of the label table at the network's picture, where the network reads them."""
         r = max(1, round(W / 960))
+        # The final blur is decided first: the focus rule counts it with scene text's own defocus.
+        final = float(rng.uniform(.3, .8)) if rng.random() < .3 else 0.
+        Gw, Gh, s = _geo(W, H)
+        fx, fy = GW / W / s, GH / H / s  # true-shape grid pixels to network pixels, per axis (each at most 1)
+
+        def net_h(h, direction):
+            """A glyph height on the true-shape grid in network pixels: scaled as the network scales the picture
+            across the line."""
+            t = math.radians(direction)
+            return h * math.hypot(fx * math.sin(t), fy * math.cos(t))
+
+        def foot(e):
+            """The full-size pixels an element holds: its footprint on the true-shape grid, widened by r."""
+            f = cv2.resize((e['geo'] > 0).astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
+            bx, by, bw, bh = cv2.boundingRect(f)
+            b = np.s_[max(0, by - r):min(H, by + bh + r), max(0, bx - r):min(W, bx + bw + r)]
+            return b, cv2.dilate(f[b], np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0
+
         net_plate = E.to_net(plate)
-        els = []  # (verdict, full-size alpha, net alpha, direction, h, contrast, is_mark)
-        fulls = []  # every drawing's visible alpha
-        for t, mk, net_before, box, crop in drawn:
-            for full, is_mark in ((t, False), (mk, True)):
+        els = []  # dict(verdict, full-size alpha, grid and net alpha, direction, h (grid), hn (net), contrast, ...)
+        fulls = []  # every drawing's visible alpha, with the drawing's index and its role
+        befores = []  # each drawing's picture before it, at the network's size
+        for d, dr in enumerate(drawn):
+            box, crop = dr['box'], dr['crop']
+            # the picture before the drawing at the network's size: the final one, but where the drawing was (the
+            # cells inside its box, which hold its footprint: contrast reads no other)
+            net_before = net_plate.copy()
+            ry, rx, vals = E.area_mean_inside(crop, box[0].start, box[1].start, H, W)
+            net_before[ry, rx] = vals
+            befores.append(net_before)
+            hint = dr.get('direction')
+            for full, role in ((dr['t'], 'text'), (dr['mk'], 'mark'), (dr['pl'], 'plate')):
                 if full is None or full.max() <= 0:
                     continue
                 seen = np.zeros((H, W), np.float32)
                 seen[box] = visible(full[box], plate[box], crop, r)
+                # a mark is judged on its drawn shape, icon by icon; what shows of it is its stroke (a white icon on
+                # a white page shows only where it covers a doodle's lines: measured bit by bit, those bits read as
+                # icons of their own against the lines, 'yes' on the doodle; owner 12-04, item 475)
+                g_drawn = E.area_mean(full, Gw, Gh) if role == 'mark' else None
                 full = seen
-                fulls.append(full)
-                net_full = E.to_net(full)
-                whole = E.measure(net_full)
-                for a_net in E.split(net_full):
-                    m = E.measure(a_net, near=whole and whole[0])
-                    if m is None:
+                fulls.append((full, d, role))
+                g_full = E.area_mean(full, Gw, Gh)
+                shape = g_full if g_drawn is None else g_drawn
+                # the drawer's direction where it has one (audit 4 F4: a search window around it chained from the
+                # drawing to its elements drifted 26-36 degrees), else read from the ink
+                whole = E.measure(shape, direction=hint)
+                plate_g = E.area_mean(dr['pl'], Gw, Gh) if role == 'text' and dr['pl'] is not None else None
+                # a mark's icons each on their own (a heart and a car before a word are two icons, audit 4 D6)
+                for a in E.split(shape, hint if hint is not None else whole and whole[0],
+                                 E.ACROSS if role == 'mark' else E.ALONG):
+                    m = E.measure(a, direction=hint, near=whole[0] if whole else None)
+                    if m is None:  # too thin to measure alone: the leftover rule below decides its pixels
                         continue
-                    c = E.contrast(a_net, net_plate, net_before)
-                    els.append(dict(net=a_net, full=full, direction=m[0], h=m[1], c=c, mark=is_mark,
-                                    verdict=E.verdict(m[1], c, 'icon' if is_mark else 'text',
-                                                      whole and whole[1])))
-        # A mark within NEAR glyph heights of a 'yes' text element is a stroke of that text (its verdict by its own
-        # contrast; its height is the text's).
-        texts = [e for e in els if not e['mark'] and e['verdict'] == 'yes']
+                    measured = E.area_mean(a)
+                    if g_drawn is not None:  # the icon's stroke: what shows of it, where it is drawn
+                        a = np.where(cv2.dilate((a > 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, g_full,
+                                     0).astype(np.float32)
+                        if a.max() <= 0:
+                            continue
+                    a_net = E.area_mean(a)
+                    # what covers its own background (text on its drawing's plate, a mark) is measured against a
+                    # ring around it, as real frames are (owner 12-04, audit 4 D7)
+                    ink = a >= E.INK
+                    on_plate = plate_g is not None and ink.any() and float(np.mean(plate_g[ink] >= .5)) >= .5
+                    c = E.ring_contrast(measured, net_plate) if role == 'mark' or on_plate else \
+                        E.contrast(a_net, net_plate, net_before)
+                    hn = net_h(m[1], m[0])
+                    block = whole and net_h(whole[1], whole[0])
+                    size = block if block and abs(hn - block) <= BLOCK else hn  # one block, one verdict (D4)
+                    els.append(dict(geo=a, net=a_net, full=full, direction=m[0], h=m[1], hn=hn, c=c, role=role,
+                                    drawing=d, why='', verdict=E.verdict(size, c, 'text' if role == 'text' else 'icon',
+                                                                         block)))
+        # A piece of a line the picture's edge cut, too little of it inside to read, is not asked (owner 12-04).
         for e in els:
-            if not e['mark']:
+            if drawn[e['drawing']].get('piece') and e['role'] == 'text' and e['verdict'] == 'yes':
+                e['verdict'], e['why'] = 'ignore', 'edge'
+        # Text of the scene is not protected when it is small and alone (audit G11) or out of focus (audit G1).
+        # Small is in network pixels (what the network can read); length, isolation and blur at the true shape.
+        texts = [e for e in els if e['role'] == 'text']
+        for e in texts:
+            dr = drawn[e['drawing']]
+            if not dr['scene'] or e['verdict'] == 'no':
                 continue
-            near = [t for t in texts if _gap(e['net'], t['net']) <= NEAR * t['h']]
-            if near:
-                t = min(near, key=lambda t: _gap(e['net'], t['net']))
-                e['h'], e['direction'] = t['h'], t['direction']
-                e['verdict'] = E.verdict(t['h'], e['c'], 'text')
-        yes = [e for e in els if e['verdict'] == 'yes']
+            if e['hn'] < SMALL_H and _length(e) <= SMALL_LONG * e['h'] and not any(
+                    o is not e and _gap(e['geo'], o['geo']) <= E.ALONG * e['h'] for o in texts):
+                if e['hn'] < SMALL_NO:
+                    e['verdict'], e['why'] = 'no', 'small'
+                    continue
+                elif e['verdict'] == 'yes':
+                    e['verdict'], e['why'] = 'ignore', 'small'
+            # the focus rule as well (a small sign can also be blurred): the stricter verdict holds; the blur and the
+            # glyph height both in full-size pixels (audit 3 S1: in network pixels the same sign read twice as
+            # blurred on a portrait picture)
+            blur = math.hypot(dr['defocus'], final) * s / e['h']
+            if blur >= BLUR_NO:
+                e['verdict'], e['why'] = 'no', 'focus'
+            elif blur >= BLUR_YES and e['verdict'] == 'yes':
+                e['verdict'], e['why'] = 'ignore', 'focus'
+        # The badge rule (audit G2, audit 2 L3: the same for marks and plates). A mark within NEAR glyph heights of a
+        # 'yes' text element of its own drawing (audit 3 S8), or a plate of a drawing with 'yes' text, is a stroke of
+        # that text when it reaches no farther than NEAR glyph heights past the text block (the box of all of it in
+        # its line direction): its verdict by its own contrast, its pixels part of the text's element and unit
+        # (REDESIGN section 4: not an element of its own); farther, it is ignored as a whole ('reach'). A plate with
+        # no 'yes' text is 'no' when all its drawing's text is (or it has none) and no icon of its drawing is ignored,
+        # else ignored.
+        texts = [e for e in texts if e['verdict'] == 'yes']
+        for e in els:
+            if e['role'] == 'mark':
+                near = [t for t in texts if t['drawing'] == e['drawing'] and _gap(e['geo'], t['geo']) <= NEAR * t['h']]
+                if not near:
+                    continue  # a mark alone: its own row of the table (a letterless icon is ignored)
+            elif e['role'] == 'plate':
+                own = [t for t in els if t['drawing'] == e['drawing'] and t['role'] == 'text']
+                near = [t for t in own if t['verdict'] == 'yes']
+                if not near:  # a pill behind a letterless icon is part of that badge (audit 4 F5 split them)
+                    icons = [m for m in els if m['drawing'] == e['drawing'] and m['role'] == 'mark']
+                    e['verdict'] = 'ignore' if any(t['verdict'] == 'ignore' for t in own + icons) else 'no'
+                    continue
+            else:
+                continue
+            t, past = _past(e['geo'] >= E.INK, near)
+            most = max(o['h'] for o in near)
+            if e['role'] == 'mark':  # the icon rule (D6): near its text and no larger than ICON heights each way
+                fits = max(_extents(e['geo'] >= E.INK, t['direction'])) <= ICON * most
+            else:  # the reach rule, per side (D5)
+                fits = past <= NEAR * most
+            if fits:
+                e['h'], e['hn'], e['direction'] = t['h'], t['hn'], t['direction']
+                e['verdict'], e['why'] = E.verdict(t['hn'], e['c'], 'text'), ''
+                e['join'] = t
+            else:
+                e['verdict'], e['why'] = 'ignore', 'size' if e['role'] == 'mark' else 'reach'
+        # Leftovers (audit 3 S2): drawn ink no element holds (a stroke-only glyph like 二 alone, a line under a
+        # caption, a divider too thin or faint to reach INK) joins the nearest 'yes' text of its own drawing by the
+        # badge rule: 'yes' with its contrast, else 'ignore' (never 'no' inside text); the rest is decided below.
+        feet = [foot(e) for e in els]
+        claimed = np.zeros((H, W), bool)
+        for b, f in feet:
+            claimed[b] |= f
+        for full, d, role in fulls:
+            mine = [t for t in texts if t['drawing'] == d]
+            left = (full > .02) & ~claimed
+            if not mine or not left.any():
+                continue
+            g = E.area_mean(np.where(left, full, 0), Gw, Gh)
+            n, comp = cv2.connectedComponents((g > 0).astype(np.uint8), connectivity=8)
+            for k in range(1, n):
+                piece = comp == k
+                near = [t for t in mine if _gap(piece, t['geo']) <= NEAR * t['h']]
+                if not near:
+                    continue
+                t, past = _past(piece, near)
+                if past > NEAR * max(o['h'] for o in near):
+                    continue
+                pg = np.where(piece, g, 0).astype(np.float32)
+                pn = E.area_mean(pg)
+                c = E.ring_contrast(pn, net_plate) if role == 'mark' else E.contrast(pn, net_plate, befores[d])
+                e = dict(geo=pg, net=pn, full=full, direction=t['direction'], h=t['h'], hn=t['hn'], c=c, role=role,
+                         drawing=d, why='leftover', join=t, verdict='yes' if c >= E.YES_C else 'ignore')
+                els.append(e)
+                feet.append(foot(e))
+                claimed[feet[-1][0]] |= feet[-1][1]
+        yes = [e for e in els if e['verdict'] == 'yes' and e['role'] == 'text' and 'join' not in e]
         for k, e in enumerate(yes):
             e['index'] = k
-        ids, area = E.units([(e['net'], e['direction'], e['h']) for e in yes])
-        # Full-size maps: each element's own pixels, cut from its drawing's map by its network footprint.
+        joined = [e for e in els if e['verdict'] == 'yes' and 'join' in e]
+        for e in joined:
+            e['index'] = e['join']['index']
+        # each text element with the marks, plates and leftovers joined to it, one element for the units; a joined
+        # piece unites the text of its drawing it lies within NEAR glyph heights of (a separator joins the columns
+        # it separates, REDESIGN section 4; audit 3 S3)
+        nets = [e['geo'] for e in yes]
+        groups = []
+        for e in joined:
+            nets[e['index']] = np.maximum(nets[e['index']], e['geo'])
+            groups.append([e['index']] + [u['index'] for u in yes if u is not e['join'] and u['drawing'] == e['drawing']
+                                          and _gap(e['geo'] > 0, u['geo']) <= NEAR * u['h']])
+        parts = [(n, e['direction'], e['h']) for n, e in zip(nets, yes)]
+        ids, area_g = E.units(parts, groups)
+        _, joined_g = E.units(parts, groups, across=E.APART)
+        area, area_join = E.area_to_net(area_g), E.area_to_net(joined_g)
+        yes = yes + joined
+        # Full-size maps: each element's own pixels, cut from its drawing's map by its footprint.
         stroke = np.zeros((H, W), np.float32)
         element = np.zeros((H, W), np.int16)
         ignore = np.zeros((H, W), np.float32)
         icon = np.zeros((H, W), bool)  # ignored pixels of letterless icons (marks no text claimed)
-        claimed = np.zeros((H, W), bool)
-        for k, e in enumerate(els):
-            foot = cv2.resize((e['net'] > 0).astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST) > 0
-            foot = cv2.dilate(foot.astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0
-            claimed |= foot
-            a = np.where(foot, e['full'], 0)
+        plated = np.zeros((H, W), bool)  # ignored pixels of plates (boxes, bars, boards past their text)
+        for e, (b, f) in zip(els, feet):
+            a = np.where(f, e['full'][b], 0)
             if e['verdict'] == 'yes':
-                own = a > stroke
-                stroke[own] = a[own]
-                element[own & (a > 0)] = e['index'] + 1
+                own = a > stroke[b]
+                stroke[b][own] = a[own]
+                element[b][own & (a > 0)] = e['index'] + 1
             elif e['verdict'] == 'ignore':
-                ignore = np.maximum(ignore, (a > .02).astype(np.float32))
-                if e['mark']:
-                    icon |= a > .02
-        # Drawn pixels no element holds (strokes too faint or thin to measure at the network's size) are not asked:
-        # never 'no', like the weak pixels inside a real box.
-        for full in fulls:
+                ignore[b] = np.maximum(ignore[b], (a > .02).astype(np.float32))
+                if e['role'] == 'mark':
+                    icon[b] |= a > .02
+                elif e['role'] == 'plate':
+                    plated[b] |= a > .02
+        # Drawn pixels no element holds and no text took (strokes too faint or thin to read, apart from any text)
+        # are not asked: never 'no', like the weak pixels inside a real box. But a drawing whose elements are all
+        # 'no' (a sign past the blur cut-off, its wide halo unclaimed; owner 12-04: the halo showed as ignore), or
+        # scene text with no element at all (blurred or faint past reading, audit 3 S2), stays 'no' everywhere.
+        for full, d, role in fulls:
+            mine = [e['verdict'] for e in els if e['drawing'] == d]
+            if mine and all(v == 'no' for v in mine) or not mine and drawn[d]['scene']:
+                continue
             ignore[(full > .02) & ~claimed] = 1
-        net_ignore = E.to_net(ignore) > 0
-        in_unit, links = E.cell_targets(area, net_ignore)
-        if rng.random() < .3:
-            sigma = float(rng.uniform(.3, .8))
-            plate = cv2.GaussianBlur(plate, (0, 0), sigma)
-            stroke = cv2.GaussianBlur(stroke, (0, 0), sigma)
+        if final:
+            plate = cv2.GaussianBlur(plate, (0, 0), final)
+            stroke = cv2.GaussianBlur(stroke, (0, 0), final)
         if rng.random() < .3:
             noise = np.empty(plate.shape, np.float32)
             cv2.setRNGSeed(int(rng.integers(1 << 30)))
@@ -352,33 +643,321 @@ class Pictures2(F.Pictures):
             rgb = cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1]
         # stroke ink both 'yes' and 'ignore' (overlapping drawings) is asked: the 'yes' wins
         ignore = (ignore > 0) & (stroke < .02)
-        # The same at the network's size, for evaluate2.py: each 'yes' element's ink, the stroke target, ignore.
+        stroke_net = np.rint(E.to_net(stroke) * 255).astype(np.uint8)
+        # a network pixel is ignored where any of its window is, but not where it holds stroke ink: text on an
+        # ignored board or pill is asked (audit 4 F3: 96% of item 166's text was never trained)
+        asked = stroke_net > 5
+        ignore_net = (E.to_net(ignore.astype(np.float32)) > 0) & ~asked
+        # strokes the final blur or faint ink put past every unit's area take the nearest unit's (audit 4 F7)
+        area, area_join = (_claim(a, stroke_net >= E.CUT) for a in (area, area_join))
+        in_unit, links = E.cell_targets(area, ignore_net, area_join)
+        # The same at the network's size, for evaluate2.py: each 'yes' element's ink, the stroke target, ignore. Where
+        # elements overlap the larger alpha holds the pixel, as in the full-size map.
         element_net = np.zeros((GH, GW), np.int16)
+        best = np.zeros((GH, GW), np.float32)
         for e in yes:
-            element_net[(e['net'] >= E.INK) & (element_net == 0)] = e['index'] + 1
-        stats = [(e['verdict'], round(e['h'], 1), round(e['c'], 1),
-                  ids[e['index']] if e['verdict'] == 'yes' else 0, bool(e['mark']), round(e['direction'])) for e in els]
-        return dict(rgb=np.ascontiguousarray(rgb), stroke=np.rint(stroke * 255).astype(np.uint8),
+            own = (e['net'] >= E.INK) & (e['net'] > best)
+            element_net[own] = e['index'] + 1
+            best[own] = e['net'][own]
+        element_net, element = _one_unit_each(element_net, element, area)
+        # the stats' heights in network pixels (the label table's), their boxes on the network's picture
+        stats = [(e['verdict'], round(e['hn'], 1), round(e['c'], 1), ids[e['index']] if e['verdict'] == 'yes' else 0,
+                  'scene' if e['role'] == 'text' and drawn[e['drawing']]['scene'] else e['role'], round(e['direction']),
+                  e['why'], _box(e['net'])) for e in els]
+        # each unit's drawing (one each: the label gate's keep-away), the one whose text holds most of its area (an
+        # element the unit rule cut in pieces gives units no element's id names): evaluate2.py tells a merge of two
+        # drawings, whose text can stand at two depths, from one within a drawing (owner 12-04)
+        unit_drawing = [-1] * int(area_g.max())
+        for u in range(1, int(area_g.max()) + 1):
+            mine = area_g == u
+            cover = [float(n[mine].sum()) for n in nets]
+            if max(cover, default=0.) > 0:
+                unit_drawing[u - 1] = yes[int(np.argmax(cover))]['drawing']
+        return dict(unit_drawing=unit_drawing, rgb=np.ascontiguousarray(rgb),
+                    stroke=np.rint(stroke * 255).astype(np.uint8),
                     ignore=ignore.astype(np.uint8), element=element, in_unit=in_unit, links=links, area=area,
-                    kind=kind, stats=stats, element_net=element_net,
-                    stroke_net=np.rint(E.to_net(stroke) * 255).astype(np.uint8),
-                    ignore_net=(E.to_net(ignore.astype(np.float32)) > 0).astype(np.uint8),
-                    icon_net=(E.to_net((ignore & icon).astype(np.float32)) > 0).astype(np.uint8))
+                    area_join=area_join, squeeze=squeeze(W, H), kind=kind, stats=stats, element_net=element_net,
+                    stroke_net=stroke_net, ignore_net=ignore_net.astype(np.uint8),
+                    icon_net=((E.to_net((ignore & icon).astype(np.float32)) > 0) & ~asked).astype(np.uint8),
+                    plate_net=((E.to_net((ignore & plated & ~icon).astype(np.float32)) > 0) & ~asked).astype(np.uint8))
 
 
-def _scene_graphic(rng, W, h, plate, ts, ms):
-    """synth.logo away from the corners (a graphic of the scene): its word into ts, its whole mark into ms (a mark
-    next to its word is a stroke of the word, a mark alone is ignored, as a corner logo's)."""
-    logo(rng, W, h, plate, None, word_alpha=ts, shape_alpha=ms)
+READOUTS = {'en': ['HP', 'MP', 'SP', 'ATK', 'DEF', 'LV', 'EXP', 'GOLD', 'AMMO', 'SPD', 'STR', 'INT'],
+            'zh': ['生命', '法力', '攻击', '防御', '等级', '经验', '金币', '速度'],
+            'ja': ['体力', '魔力', '攻撃', '防御', 'レベル', '経験値', 'ゴールド']}
+
+
+def _vertical(rng, W, H, plate, alpha, plates):
+    """Drawn columns of upright characters (full_synth.vertical_text), SEPARATED of them with separators (owner
+    12-04): a mark between each column's pieces, or two to four columns with a thin line in each gap between them,
+    about as long as the columns beside it, in the text's colour or a decoration colour. The lines go into plates:
+    within NEAR glyph heights of the text and no longer than it, the badge rule makes them part of its element."""
+    if rng.random() >= SEPARATED:
+        F.vertical_text(rng, W, H, plate, alpha, np.zeros((H, W), np.float32))
+        return
+    if rng.random() < .45:
+        F.vertical_text(rng, W, H, plate, alpha, np.zeros((H, W), np.float32), sep=str(rng.choice(SEPARATORS)))
+        return
+    sep = str(rng.choice(SEPARATORS)) if rng.random() < .3 else None
+    boxes, fc = F.vertical_text(rng, W, H, plate, alpha, np.zeros((H, W), np.float32), columns=int(rng.integers(2, 5)),
+                                sep=sep, spread=(.7, 1.4))
+    if len(boxes) < 2:
+        return
+    boxes = sorted(boxes)
+    size = min(b[2] - b[0] for b in boxes) - 8  # a column's width is about its glyph size (8: its padding)
+    colour = np.asarray(fc, np.float32) if rng.random() < .6 else \
+        np.array([(255, 255, 255), (225, 35, 35), (232, 190, 95)][int(rng.integers(3))], np.float32)
+    lw = max(1, int(round(size * rng.uniform(.03, .08))))
+    share = rng.uniform(.85, 1.05)
+    m = np.zeros((H, W), np.uint8)
+    for a, b in zip(boxes, boxes[1:]):
+        gap = b[0] - a[2] + 8  # the ink's gap: each box is 4 px wider than its ink on either side
+        if gap < 3 * lw:
+            continue
+        x = (a[2] + b[0]) // 2
+        top, bottom = min(a[1], b[1]) + 4, max(a[3], b[3]) - 4
+        mid, half = (top + bottom) / 2, (bottom - top) * share / 2
+        cv2.line(m, (x, int(mid - half)), (x, int(mid + half)), 255, lw, cv2.LINE_AA)
+    a = m.astype(np.float32) / 255
+    plate[:] = plate * (1 - a[..., None]) + colour * a[..., None]
+    plates[:] = np.maximum(plates, a)
+
+
+def _close_layout(rng, W, H, plate, alpha):
+    """Separate pieces of text set just past the unit rule's gaps (audit 2 D4: merges are measured only where units
+    come close): readouts side by side (HP 120  MP 45), a label over its value, menu items one row apart, or map labels
+    scattered. Each piece is its own unit by the geometric rule; the glyph height is estimated from the size (.72 of it
+    for Latin capitals and digits, .85 for CJK), so a few land on the other side of the rule, as real layouts do."""
+    lang = str(rng.choice(['en', 'en', 'zh', 'ja']))
+    size = max(12, int(H * rng.uniform(.025, .06)))
+    fnt = synth.font(str(rng.choice(F.FONTS[lang])), size)
+    hg = size * (.72 if lang == 'en' else .85)
+    kind = str(rng.choice(['readout', 'label', 'menu', 'map']))
+
+    def word():
+        return (synth.phrase(rng, lang).split(' ')[0] if lang == 'en' else synth.phrase(rng, lang).replace(' ', '')[:4]
+                ).strip('.,?!-') or 'OK'
+
+    def readout():
+        return f"{rng.choice(READOUTS[lang])} {int(rng.integers(1, 10000 if rng.random() < .5 else 1000))}"
+
+    along = lambda: hg * float(rng.uniform(2.1, 3.))  # noqa: E731 - past ALONG (1.8)
+    across = lambda: hg * float(rng.uniform(1.2, 1.6))  # noqa: E731 - past APART (.9; audit 3 D1)
+    texts = {'readout': lambda: [readout() for _ in range(int(rng.integers(2, 5)))],
+             'label': lambda: [word(), readout().split(' ')[1] if rng.random() < .6 else word()],
+             'menu': lambda: [word() for _ in range(int(rng.integers(3, 6)))],
+             'map': lambda: [word() for _ in range(int(rng.integers(2, 5)))]}[kind]()
+    tiles = []
+    for s in texts:
+        bb = fnt.getbbox(s)
+        tw, th = bb[2] - bb[0] + 4, bb[3] - bb[1] + 4
+        tile = Image.new('L', (tw, th), 0)
+        ImageDraw.Draw(tile).text((2 - bb[0], 2 - bb[1]), s, font=fnt, fill=255)
+        tiles.append(np.asarray(tile, np.float32) / 255)
+    at, x, y = [], 0., 0.
+    for k, tile in enumerate(tiles):
+        th, tw = tile.shape
+        if kind == 'readout':
+            at.append((x, 0.))
+            x += tw + along()
+        elif kind in ('label', 'menu'):
+            at.append((0. if kind == 'menu' or rng.random() < .5 else (tiles[0].shape[1] - tw) / 2, y))
+            y += th + across()
+        else:  # map: each next label past the last one along or across, shifted a little the other way
+            at.append((x, y))
+            if rng.random() < .5:
+                x, y = x + tw + along(), y + hg * float(rng.uniform(-.5, .5))
+            else:
+                x, y = x + hg * float(rng.uniform(-1., 1.)), y + th + across()
+    xs = [p[0] for p in at]
+    ys = [p[1] for p in at]
+    x0, y0 = min(xs), min(ys)
+    cw = int(max(p[0] + t.shape[1] for p, t in zip(at, tiles)) - x0) + 1
+    ch = int(max(p[1] + t.shape[0] for p, t in zip(at, tiles)) - y0) + 1
+    if cw >= W * .9 or ch >= H * .9:
+        return
+    px, py = int(rng.integers(0, W - cw)), int(rng.integers(0, H - ch))
+    canvas = np.zeros((ch, cw), np.float32)
+    for (ax, ay), tile in zip(at, tiles):
+        cx, cy = int(ax - x0), int(ay - y0)
+        canvas[cy:cy + tile.shape[0], cx:cx + tile.shape[1]] = np.maximum(
+            canvas[cy:cy + tile.shape[0], cx:cx + tile.shape[1]], tile)
+    sl = np.s_[py:py + ch, px:px + cw]
+    under = plate[sl].reshape(-1, 3).mean(0)
+    colour = np.array([20, 20, 20] if under.mean() > 128 else [240, 240, 240], np.float32)
+    if rng.random() < .4:
+        colour = rng.uniform(0, 255, 3).astype(np.float32)
+        if abs(colour.mean() - under.mean()) < 60:
+            colour = 255 - colour
+    a = canvas[..., None]
+    plate[sl] = plate[sl] * (1 - a) + colour * a
+    alpha[sl] = np.maximum(alpha[sl], canvas)
+
+
+def _scene_graphic(rng, W, h, plate, ts, ms, ps):
+    """synth.logo away from the corners (a graphic of the scene): its word into ts, its icon into ms, its plate into
+    ps (a mark next to its word is a stroke of the word, a mark alone is ignored, as a corner logo's)."""
+    logo(rng, W, h, plate, None, word_alpha=ts, shape_alpha=ms, plate_alpha=ps)
+
+
+def _distance(ink):
+    """Each pixel's Euclidean distance to the nearest True of ink (a network-size bool map): 'within r of the ink' is
+    distance <= r, a disc of radius r around every ink pixel (a distance transform, not a dilation by a disc, whose
+    cost grows with the disc: a title's 1.5-height reach took 0.2 s). Infinite everywhere without ink."""
+    if not ink.any():
+        return np.full(ink.shape, np.inf, np.float32)
+    return cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+
+
+def _geo(W, H):
+    """The true-shape grid of a W x H picture (audit 3 D0): the picture scaled by s, the larger of the network's two
+    scales, both ways, so it is as fine as the network's picture at least each way. Returns (width, height, s)."""
+    s = max(GW / W, GH / H)
+    return int(round(W * s)), int(round(H * s)), s
+
+
+def squeeze(W, H):
+    """How much more the network's picture squeezes a W x H picture down than across, (GH / H) / (GW / W): 1 for
+    16:9, 0.32 for a 9:16 portrait. The model takes its logarithm as an input (owner 12-04, audit 3 D0)."""
+    return (GH / H) / (GW / W)
+
+
+def _box(a):
+    """(x0, y0, x1, y1) of an element's ink (alpha >= INK, else any) on its grid."""
+    ys, xs = np.nonzero(a >= E.INK)
+    if not len(ys):
+        ys, xs = np.nonzero(a > 0)
+    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+
+
+def _badge(m):
+    """A brand mark's label: a filled badge (one solid piece of ink with holes inside) with its holes, the knocked-out
+    letters, filled (owner 12-04, audit 4 D8: part of the badge); any other mark as it is, so a wordmark of separate
+    letters keeps its counters. A badge is what one outline holds: the counter of a knocked-out A is an island of ink
+    inside a hole, still the badge."""
+    ink = (m >= .5).astype(np.uint8)
+    outside = np.pad(1 - ink, 1, constant_values=1)
+    mask = np.zeros((outside.shape[0] + 2, outside.shape[1] + 2), np.uint8)
+    cv2.floodFill(outside, mask, (0, 0), 2)
+    holes = outside[1:-1, 1:-1] == 1
+    filled = ink.astype(bool) | holes
+    if cv2.connectedComponents(filled.astype(np.uint8), connectivity=8)[0] != 2:
+        return m
+    if not holes.any() or ink.sum() < .5 * filled.sum():
+        return m
+    return np.where(holes, 1., m).astype(np.float32)
+
+
+def _uv(mask, direction):
+    """A mask's pixels along and across a line direction (degrees), on its grid."""
+    t = math.radians(direction)
+    ys, xs = np.nonzero(mask)
+    return xs * math.cos(t) + ys * math.sin(t), -xs * math.sin(t) + ys * math.cos(t)
+
+
+def _extents(mask, direction):
+    """(along, across) extent of a mask in a line direction, in its grid's pixels."""
+    u, v = _uv(mask, direction)
+    return (float(u.max() - u.min() + 1), float(v.max() - v.min() + 1)) if len(u) else (0., 0.)
+
+
+def _past(mask, near):
+    """(the nearest of the text elements `near` to mask, how far mask reaches past their block per side: past the box
+    of all their ink along and across that element's line direction, the farthest of the four sides; owner 12-04,
+    audit 4 D5: a straight distance reached 1.41 times farther at the block's corners), on the true-shape grid."""
+    t = min(near, key=lambda t: _gap(mask, t['geo']))
+    bu, bv = _uv(np.any([o['geo'] >= E.INK for o in near], 0), t['direction'])
+    mu, mv = _uv(mask, t['direction'])
+    return t, float(max(0., (mu - bu.max()).max(), (bu.min() - mu).max(), (mv - bv.max()).max(),
+                        (bv.min() - mv).max()))
+
+
+def _fill_share(rgb, label, alpha):
+    """Per pixel, how much of an outlined overlay's glyph fill it is (1) rather than its outline (0): the outline's
+    colour is the label's edge pixels', the fill's that of the label's pixels farthest in colour from it (a thick
+    outline's merged middles lie deepest, so depth does not find the fill); each pixel goes by its distance to the
+    two. The colours are read on opaque pixels only (a thin line's half-covered rim pixels carry no colour of
+    their own). All 1 when the two are within OUTLINE_APART, or when more than RIM_FILL of the rim pixels are of the
+    fill's colour (no outline around the fill)."""
+    on = label > .5
+    solid = on & (alpha > .9)
+    if not solid.any():
+        return np.ones(label.shape, np.float32)
+    depth = cv2.distanceTransform(on.astype(np.uint8), cv2.DIST_L2, 3)
+    edge = solid & (depth <= 1.5)
+    if not edge.any():
+        return np.ones(label.shape, np.float32)
+    out = np.median(rgb[edge], 0)
+    away = np.linalg.norm(rgb[solid] - out, axis=-1)
+    fill = np.median(rgb[solid][away >= np.percentile(away, 80)], 0)
+    if float(np.linalg.norm(fill - out)) < OUTLINE_APART:
+        return np.ones(label.shape, np.float32)
+    to_fill = np.linalg.norm(rgb - fill, axis=-1)
+    to_out = np.linalg.norm(rgb - out, axis=-1)
+    if float((edge & (to_fill < to_out)).sum()) > RIM_FILL * float(edge.sum()):
+        return np.ones(label.shape, np.float32)
+    return np.clip(to_out / (to_fill + to_out + 1e-6), 0, 1).astype(np.float32)
+
+
+def _length(e):
+    """An element's extent along its line direction, on the true-shape grid."""
+    ys, xs = np.nonzero(e['geo'] >= E.INK)
+    t = math.radians(e['direction'])
+    u = xs * math.cos(t) + ys * math.sin(t)
+    return float(u.max() - u.min() + 1)
 
 
 def _key(p):
     return os.path.normcase(os.path.abspath(str(p)))
 
 
+def _one_unit_each(element_net, element, area):
+    """The element maps (network size, full size) with every element whose ink lies in several units split by unit:
+    the unit holding most of it keeps its id, the others take new ones (audit 4 F6: split() sizes its pieces before
+    the line height is known, so an element can bridge a little wider than the unit rule)."""
+    pairs = {}
+    nxt = int(element_net.max()) + 1
+    for e in range(1, nxt):
+        mine = element_net == e
+        us, cnt = np.unique(area[mine & (area > 0)], return_counts=True)
+        for u in us[np.argsort(-cnt)][1:]:
+            pairs[(e, int(u))] = nxt
+            nxt += 1
+    if not pairs:
+        return element_net, element
+    net, full = element_net.copy(), element.copy()
+    H, W = element.shape
+    area_full = cv2.resize(area.astype(np.int32), (W, H), interpolation=cv2.INTER_NEAREST)
+    for (e, u), new in pairs.items():
+        net[(element_net == e) & (area == u)] = new
+        full[(element == e) & (area_full == u)] = new
+    return net, full
+
+
+def _claim(area, strokes):
+    """area with each stroke pixel outside every unit given the unit of the nearest area pixel, joined to it by the
+    straight path between them where no unit lies, so the unit stays one piece (audit 4 F7: the final blur and faint
+    ink put a few strokes past every unit's dilation; every stroke the host keeps lies in a unit)."""
+    lost = strokes & (area == 0)
+    if not lost.any() or not area.any():
+        return area
+    d, lab = cv2.distanceTransformWithLabels((area == 0).astype(np.uint8), cv2.DIST_L2, 3,
+                                             labelType=cv2.DIST_LABEL_PIXEL)
+    ys, xs = np.nonzero(area > 0)
+    at = np.zeros((int(lab.max()) + 1, 2), np.int32)
+    at[lab[ys, xs]] = np.stack([xs, ys], 1)
+    out = area.copy()
+    for y, x in zip(*np.nonzero(lost)):
+        tx, ty = at[lab[y, x]]
+        path = np.zeros(area.shape, np.uint8)
+        cv2.line(path, (int(x), int(y)), (int(tx), int(ty)), 1)
+        out[(path > 0) & (out == 0)] = area[ty, tx]
+    return out
+
+
 def _gap(a, b):
-    """The least distance in network pixels between two elements' ink (alpha >= INK)."""
-    ia = (a >= E.INK).astype(np.uint8)
+    """The least distance between two elements' ink (alpha >= INK; a bool map is ink as it is), on their grid."""
+    ia = (a if a.dtype == bool else a >= E.INK).astype(np.uint8)
     ib = b >= E.INK
     if not ia.any() or not ib.any():
         return 1e9
@@ -389,13 +968,13 @@ def _gap(a, b):
 def sheet(it):
     """The picture and, beside it at the network's size, its labels: each unit's strokes in a colour of its own,
     its area outlined; ignored pixels blue; every element's verdict, glyph height and contrast written at it."""
-    net = cv2.resize(it['rgb'], (GW, GH), interpolation=cv2.INTER_AREA)
+    net = E.net_picture(it['rgb'])
     show = (net * .35).astype(np.uint8)
     area = it['area']
     pal = np.array([[255, 80, 80], [80, 220, 80], [255, 200, 40], [200, 90, 255], [40, 200, 255], [255, 120, 200],
                     [160, 255, 120], [255, 160, 60]], np.uint8)
-    stroke = cv2.resize(it['stroke'], (GW, GH), interpolation=cv2.INTER_AREA) >= 38
-    ignore = cv2.resize(it['ignore'], (GW, GH), interpolation=cv2.INTER_AREA) > 0
+    stroke = it['stroke_net'] >= 38
+    ignore = it['ignore_net'] > 0
     show[ignore] = (60, 90, 255)
     for u in range(1, int(area.max()) + 1):
         inside = area == u
@@ -405,8 +984,8 @@ def sheet(it):
     show[stroke & (area == 0)] = (255, 255, 255)  # strokes outside every area: should not happen
     im = Image.fromarray(np.concatenate([net, show], 1))
     d = ImageDraw.Draw(im)
-    for k, (v, h, c, u, mk, a) in enumerate(it['stats']):
-        d.text((GW + 4, 4 + 12 * k), f"{'M' if mk else 'T'} {v:6s} h={h:5.1f} c={c:5.1f} dir={a:4d} unit={u}",
+    for k, (v, h, c, u, role, a, why, _) in enumerate(it['stats']):
+        d.text((GW + 4, 4 + 12 * k), f"{role[0].upper()} {v:6s} h={h:5.1f} c={c:5.1f} dir={a:4d} unit={u} {why}",
                fill=(255, 255, 255))
     return im
 

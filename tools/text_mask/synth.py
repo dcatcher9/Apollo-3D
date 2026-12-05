@@ -116,6 +116,19 @@ def font(name, size):
     return _FONT_CACHE[key]
 
 
+_GLYPH_CACHE = {}
+
+
+def has_glyph(fnt, ch):
+    """Whether the font draws ch as itself and not as its missing-glyph box (what it draws for U+10FFFD, a code
+    point no font has): audit 5 F1, a separator six of the Chinese fonts lack was drawn as a box and labelled text."""
+    key = (fnt.path, fnt.size, ch)
+    if key not in _GLYPH_CACHE:
+        m, ref = fnt.getmask(ch), fnt.getmask(chr(0x10FFFD))
+        _GLYPH_CACHE[key] = m.size != ref.size or bytes(m) != bytes(ref)
+    return _GLYPH_CACHE[key]
+
+
 def colours(rng):
     """Fill and outline colour of one caption."""
     u = rng.random()
@@ -145,12 +158,26 @@ def colours(rng):
     return fill, np.asarray(outline, np.float32)
 
 
+def matched_spacing(fnt, spacing, stroke, more):
+    """The line spacing that puts the lines of text drawn with stroke width `stroke` where Pillow puts them when it
+    draws with stroke width `more` and `spacing`. Pillow adds the stroke to every line's step (its height of 'A' with
+    the stroke, plus the stroke, plus the spacing), so a fill drawn without its outline's stroke climbed out of its
+    outline line by line, about 7 px a line at 60 px, and the label followed the outline (audit 4, items 459, 463)."""
+    d = ImageDraw.Draw(Image.new('L', (1, 1)))
+
+    def step(sw):
+        return d.textbbox((0, 0), 'A', font=fnt, stroke_width=sw)[3] + sw
+    return spacing + step(more) - step(stroke)
+
+
 def layers(rng, lines, fnt, size, outline_px, spacing, canvas, origin, align, heavy):
     """Opacity of the fill and of fill plus outline, as float32 in 0..1, drawn at the canvas size."""
     w, h = canvas
     text = '\n'.join(lines)
     fill = Image.new('L', (w, h), 0)
-    ImageDraw.Draw(fill).multiline_text(origin, text, font=fnt, fill=255, spacing=spacing, align=align, anchor='ma', stroke_width=heavy, stroke_fill=255)
+    ImageDraw.Draw(fill).multiline_text(origin, text, font=fnt, fill=255, align=align, anchor='ma', stroke_width=heavy,
+                                        spacing=matched_spacing(fnt, spacing, heavy, heavy + max(0, outline_px)),
+                                        stroke_fill=255)
     if outline_px > 0:
         both = Image.new('L', (w, h), 0)
         ImageDraw.Draw(both).multiline_text(origin, text, font=fnt, fill=255, spacing=spacing, align=align, anchor='ma', stroke_width=heavy + outline_px, stroke_fill=255)
@@ -159,8 +186,9 @@ def layers(rng, lines, fnt, size, outline_px, spacing, canvas, origin, align, he
     return fill, both
 
 
-def caption(rng, W, H, plate):
-    """Draws one caption on the plate (float32 HxWx3, changed in place); returns the opacity."""
+def caption(rng, W, H, plate, box_alpha=None):
+    """Draws one caption on the plate (float32 HxWx3, changed in place); returns the opacity. box_alpha, if given,
+    takes the tinted box some captions have (synth2.py: the badge rule)."""
     lang = str(rng.choice(LANGS))
     nlines = 1 if rng.random() < .66 else 2
     u = rng.random()
@@ -233,6 +261,8 @@ def caption(rng, W, H, plate):
             y0, y1, x0, x1 = max(0, ys.min() - m), min(H, ys.max() + m), max(0, xs.min() - 2 * m), min(W, xs.max() + 2 * m)
             k = rng.uniform(.35, .85)
             plate[y0:y1, x0:x1] = plate[y0:y1, x0:x1] * (1 - k) + rng.integers(0, 50, 3) * k
+            if box_alpha is not None:
+                box_alpha[y0:y1, x0:x1] = 1
 
     def lay(a, colour):
         """Paints one layer, touching only the rectangle it occupies."""
@@ -244,9 +274,9 @@ def caption(rng, W, H, plate):
     alpha = a_both
     if shadow is not None:
         rng.bit_generator.state = state
-        a_sh = up(shadow) * rng.uniform(.45, 1.)
-        lay(a_sh, rng.integers(0, 30, 3).astype(np.float32))
-        alpha = 1 - (1 - a_sh) * (1 - a_both)
+        a_sh = up(shadow)
+        lay(a_sh * rng.uniform(.45, 1.), rng.integers(0, 30, 3).astype(np.float32))  # its opacity: the look only
+        alpha = 1 - (1 - a_sh) * (1 - a_both)  # the label: the shadow's shape (audit G3, G8)
     if both_im is not fill_im:
         lay(a_both, oc)
     lay(a_fill, fc)
@@ -258,21 +288,66 @@ ICON_FONTS = [('SegoeIcons.ttf', None, (0xE700, 0xF8C0)), ('segmdl2.ttf', None, 
 _ICONS = {}
 
 
+def _spans(*xs):
+    """Code points from single values and (first, last) pairs, both ends included."""
+    out = set()
+    for x in xs:
+        out.update(range(x[0], x[1] + 1) if isinstance(x, tuple) else (x,))
+    return out
+
+
+# Glyphs of the icon fonts that are, or read as, letters, digits or punctuation (owner 12-04, audit G5.1: icons never
+# hold text). The Segoe icon fonts' were picked by eye from a grid of every glyph (research/p1/icon_grid): language
+# and keyboard icons (中 英 あ 한 简 繁 拼 ABC abc 가나다 字A), font icons (B I U A), digits (1-16, 10, 30), game pad
+# letters, punctuation (。、?!「」¶ % @ ¥ $), and letters in circles; segmdl2 shares their code points. Segoe UI Symbol's by
+# Unicode block: mathematical operators and APL (∀ ∑ ∏ ⍺), control pictures and enclosed alphanumerics (① ⓐ Ⓐ), box
+# drawing (┼ reads as 十), trigrams (☰ reads as 三), dingbat brackets and digits (❶), braille, brackets and
+# supplemental mathematics, letter-like astrological signs and the rest picked by eye (♭ ❓ ⏨ ⦼); of the emoji the
+# input symbols and keycaps (🔠 🔢 🔟), zzz, money signs, DVD, AA, Om, a calendar's 1. Wingdings: zodiac signs (♍ reads as m),
+# ampersands, Om, quotes, digits (① ❶), the swash letters; Webdings: AA, ?, a calendar's 1, P, i.
+_SEGOE_TEXT = _spans(0xE775, (0xE843, 0xE845), (0xE848, 0xE84E), (0xE87C, 0xE87E), (0xE881, 0xE885), (0xE88B, 0xE88D),
+                     0xE897, 0xE8AC, 0xE8C1, 0xE8C9, (0xE8D2, 0xE8D3), (0xE8DB, 0xE8DD), (0xE8E7, 0xE8E9),
+                     (0xE910, 0xE911), (0xE933, 0xE934), 0xE946, (0xE94A, 0xE94E), 0xE783, (0xE97D, 0xE98A), 0xE98F,
+                     (0xE9AA, 0xE9AB), (0xE9AD, 0xE9BD), 0xE9CE, 0xEA1F, 0xEA24, 0xEA51, 0xEA84, 0xEC00,
+                     (0xED3C, 0xED3D), 0xED59, 0xEDB1, 0xEDE5, (0xEE41, 0xEE42), 0xEE45, 0xEF60, 0xF085,
+                     (0xF093, 0xF096), (0xF10A, 0xF10D), (0xF110, 0xF112), (0xF13B, 0xF13C), 0xF13F, 0xF142,
+                     (0xF146, 0xF155), 0xF167, 0xF17F, 0xF1D4, 0xF2B7, (0xF3CC, 0xF3CD), 0xF466, 0xF4A9,
+                     (0xF683, 0xF684), 0xF698, 0xF6BA, 0xF714, 0xF7B5, 0xF7B9, (0xF87B, 0xF87E), 0xEA21, 0xEB41,
+                     0xEDE0, 0xF12F, 0xF131, 0xF175, 0xEC34, 0xF285, 0xF2A8, 0xF4BD)
+NOT_ICONS = {'SegoeIcons.ttf': _SEGOE_TEXT, 'segmdl2.ttf': _SEGOE_TEXT,
+             'seguisym.ttf': _spans((0x2200, 0x22FF), 0x2300, (0x2303, 0x2304), (0x2308, 0x230B), (0x2329, 0x232A),
+                                    (0x2336, 0x2383), (0x239B, 0x23B3), 0x23B7, 0x23E8, (0x2400, 0x24FF),
+                                    (0x2500, 0x257F), 0x2621, 0x2627, (0x2630, 0x2637), (0x2643, 0x2653),
+                                    (0x266D, 0x266F), (0x2673, 0x267A), (0x268A, 0x268F), (0x26B3, 0x26BC),
+                                    (0x2753, 0x2757), (0x275B, 0x2762), (0x2768, 0x2793), 0x2797,
+                                    (0x27C0, 0x27EF), (0x2800, 0x28FF), (0x2980, 0x2999), 0x29BC, (0x29E3, 0x2AFF),
+                                    0x2BC9, (0x2BD1, 0x2BFF), 0x1F3B0, 0x1F3E3, 0x1F4A4, 0x1F4AF, (0x1F4B1, 0x1F4B2),
+                                    (0x1F4B4, 0x1F4B7), 0x1F4C0, 0x1F4E7, (0x1F519, 0x1F524), 0x1F545, 0x1F549,
+                                    0x1F5D3, (0x1F5DA, 0x1F5DB)),
+             'wingding.ttf': _spans(0xF05C, (0xF05E, 0xF06B), (0xF07D, 0xF07E), (0xF080, 0xF099), 0xF0B4),
+             'webdings.ttf': _spans(0xF03E, 0xF069, 0xF073, 0xF0A6, 0xF0E8)}
+
+
 def icon_glyphs(k):
-    """The code points of icon font k that draw something."""
+    """The code points of icon font k that draw something and are not text (NOT_ICONS)."""
     if k not in _ICONS:
         name, enc, (lo, hi) = ICON_FONTS[k]
         f = ImageFont.truetype(str(FONTS / name), 40, encoding=enc) if enc else ImageFont.truetype(str(FONTS / name), 40)
         ref = bytes(f.getmask(chr(0xF001 if enc else 0x10FFFE)))
-        _ICONS[k] = [c for c in range(lo, hi) if f.getmask(chr(c)).size[0] > 6 and f.getmask(chr(c)).size[1] > 6 and bytes(f.getmask(chr(c))) != ref]
+        drop = NOT_ICONS.get(name, set())
+        _ICONS[k] = [c for c in range(lo, hi) if c not in drop and f.getmask(chr(c)).size[0] > 6
+                     and f.getmask(chr(c)).size[1] > 6 and bytes(f.getmask(chr(c))) != ref]
     return _ICONS[k]
 
 
-def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, faint=0., shape_alpha=None):
+def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, faint=0., shape_alpha=None,
+         plate_alpha=None):
     """A logo, an icon or a watermark on the screen: ink, added to alpha. With alpha None it is a graphic
     of the scene away from the corners; word_alpha, if given, then takes its word as text ink. With free given
     (the free map of full_synth.py), a mark drawn less opaque than faint is ignored: its shape goes to free, not to logo_alpha.
-    shape_alpha, if given, takes the whole mark's shape wherever it stands (synth2.py).
+    shape_alpha, if given, takes the whole mark's shape wherever it stands (synth2.py). plate_alpha, if given
+    (synth2.py, audit 4 F5), takes the mark's plate, and the mark's shape (logo_alpha, shape_alpha) holds its icon
+    alone: not its word (text, judged on its own) nor its plate (a plate, by the plate rule).
     Returns whether it was so faint (the caller then gives it no unit)."""
     k = int(rng.integers(len(ICON_FONTS)))
     name, enc, _ = ICON_FONTS[k]
@@ -292,16 +367,20 @@ def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, f
     pad = int(size * rng.uniform(.12, .4))
     tile = Image.new('L', (tw + 2 * pad, th + 2 * pad), 0)
     wtile = Image.new('L', tile.size, 0)  # the word alone: text ink, apart from the mark's shape
-    draw, wdraw = ImageDraw.Draw(tile), ImageDraw.Draw(wtile)
+    itile = Image.new('L', tile.size, 0)  # the icon alone
+    draw, wdraw, idraw = ImageDraw.Draw(tile), ImageDraw.Draw(wtile), ImageDraw.Draw(itile)
     x = pad
     for (t, ff), b in zip(parts, boxes):
         at = (x - b[0], pad + (th - (b[3] - b[1])) // 2 - b[1])
         draw.text(at, t, font=ff, fill=255)
         if ff is not f:
             wdraw.text(at, t, font=ff, fill=255)
+        else:
+            idraw.text(at, t, font=ff, fill=255)
         x += b[2] - b[0] + gap
     mark = np.asarray(tile, np.float32) / 255
     word = np.asarray(wtile, np.float32) / 255
+    icon = np.asarray(itile, np.float32) / 255
     tw, th = tile.size
     if tw >= W or th >= H:
         return False
@@ -321,15 +400,20 @@ def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, f
     k_op = rng.uniform(.3, .75) if rng.random() < .5 else 1.
     u = rng.random()
     col = (rng.integers(215, 256, 3) if u < .55 else rng.integers(0, 256, 3) if u < .9 else rng.integers(0, 40, 3)).astype(np.float32)
-    shape = mark
+    own = icon if plate_alpha is not None else mark  # what the mark's shape holds
+    shape = own
     if body is not None:
         bc = (255 - col if rng.random() < .6 else rng.integers(0, 256, 3)).astype(np.float32)
         plate[ss] = plate[ss] * (1 - k_op * body[..., None]) + k_op * body[..., None] * bc
-        shape = np.maximum(mark, body)
+        if plate_alpha is not None:
+            plate_alpha[ss] = np.maximum(plate_alpha[ss], body)
+        else:
+            shape = np.maximum(mark, body)
     elif rng.random() < .3:  # a soft dark edge under a light mark, as watermarks have
         sh = cv2.GaussianBlur(mark, (0, 0), max(.6, size * .03))
         plate[ss] = plate[ss] * (1 - .6 * k_op * sh[..., None])
-        shape = np.maximum(mark, np.clip(sh * 1.5, 0, 1) * (sh > .35))
+        edge = sh if plate_alpha is None else cv2.GaussianBlur(icon, (0, 0), max(.6, size * .03))
+        shape = np.maximum(own, np.clip(edge * 1.5, 0, 1) * (edge > .35))
     plate[ss] = plate[ss] * (1 - k_op * mark[..., None]) + k_op * mark[..., None] * col
     if alpha is not None and logo_alpha is None:
         alpha[ss] = np.maximum(alpha[ss], shape)
@@ -386,15 +470,22 @@ def picture_angle(ang):
     return math.degrees(math.atan2(math.sin(r), math.cos(r) / STRETCH[0]))
 
 
-def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_alpha=None):
+def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_alpha=None, lines=None, shown=None,
+             band=None):
     """Other text: tilted text of the scene, or level text drawn on the screen (a clock, a name, a credit).
     With alpha given the text is ink and is added to it; without, it is part of the picture. With
     vert_alpha given, characters standing upright in a column are a protected column of
-    text, added there and not to tilt_alpha."""
-    for _ in range(int(rng.integers(1, 4))):
+    text, added there and not to tilt_alpha. lines: how many lines (1 to 3 at random when None). shown: a list
+    that takes, for each tilted line drawn, each glyph's share of its own ink inside the picture (a tilted line may
+    run past the picture's edge; synth2 ignores a piece that shows too little to read, owner 12-04).
+    band: (top, height) of the rows the lines are sized by and placed in, on a picture H high: the lines may run out
+    of the band but are cut only by the picture's edge (owner 12-04: drawn in a strip of the picture, a third of the
+    tilted lines were cut along the strip's edges, slices of glyphs in the middle of the picture)."""
+    top, Hb = band if band is not None else (0, H)
+    for _ in range(lines or int(rng.integers(1, 4))):
         lang = str(rng.choice(['zh', 'en', 'en', 'ja']))
         corner = (rng.random() < .5) if tilted is None else not tilted
-        size = int(H * (rng.uniform(.04, .085) if corner else rng.uniform(.06, .3)))
+        size = int(Hb * (rng.uniform(.04, .085) if corner else rng.uniform(.06, .3)))
         size = max(9, size)
         fnt = font(str(rng.choice({'zh': ZH_FONTS, 'ja': JA_FONTS, 'en': EN_FONTS}[lang])), size)
         s = phrase(rng, lang)[:int(rng.integers(2, 12))] if not corner or rng.random() < .5 else f'{rng.integers(0, 24):02d}:{rng.integers(0, 60):02d}'
@@ -407,7 +498,7 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_al
             # One time in five (not for Latin) the characters stand in a column instead, upright.
             stacked = lang != 'en' and rng.random() < .2
             if stacked:
-                size = max(9, int(H * rng.uniform(.06, .16)))
+                size = max(9, int(Hb * rng.uniform(.06, .16)))
                 fnt = font(str(rng.choice({'zh': ZH_FONTS, 'ja': JA_FONTS}[lang])), size)
             txt = '\n'.join(s.replace(' ', '')[:7]) if stacked else s
             ow = max(1, int(size * rng.uniform(.03, .1)))
@@ -415,17 +506,21 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_al
             box = ImageDraw.Draw(Image.new('L', (8, 8))).multiline_textbbox((0, 0), txt, font=fnt, stroke_width=ow, spacing=gap)
             tw, th = int(box[2] - box[0]) + 8, int(box[3] - box[1]) + 8
             fill_t, both_t = Image.new('L', (tw, th), 0), Image.new('L', (tw, th), 0)
-            ImageDraw.Draw(fill_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, spacing=gap, align='center')
+            ImageDraw.Draw(fill_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, align='center',
+                                                  spacing=matched_spacing(fnt, gap, 0, ow))
             ImageDraw.Draw(both_t).multiline_text((4 - box[0], 4 - box[1]), txt, font=fnt, fill=255, spacing=gap, align='center', stroke_width=ow, stroke_fill=255)
             ang = 0. if stacked else picture_angle(tilt_angle(rng))
+            cells = _turned_cells(_glyph_cells(np.asarray(both_t), fnt, txt, 4 - box[0], stacked), ang)
             fill_t = np.asarray(fill_t.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC), np.float32) / 255
             both_t = np.asarray(both_t.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC), np.float32) / 255
             th, tw = both_t.shape
-            x, y = int(rng.uniform(-.1, 1) * max(1, W - tw)), int(rng.uniform(-.2, 1) * max(1, H - th))
+            x, y = int(rng.uniform(-.1, 1) * max(1, W - tw)), top + int(rng.uniform(-.2, 1) * max(1, Hb - th))
             x0, y0, x1, y1 = max(0, x), max(0, y), min(W, x + tw), min(H, y + th)
             if x1 <= x0 or y1 <= y0:
                 continue
             cut = np.s_[y0 - y:y1 - y, x0 - x:x1 - x]
+            if shown is not None:
+                shown.append(_glyph_shares(both_t, cut, cells))
             fc, oc = colours(rng)
             plate[y0:y1, x0:x1] = plate[y0:y1, x0:x1] * (1 - both_t[cut][..., None]) + both_t[cut][..., None] * oc
             plate[y0:y1, x0:x1] = plate[y0:y1, x0:x1] * (1 - fill_t[cut][..., None]) + fill_t[cut][..., None] * fc
@@ -439,17 +534,21 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_al
         if corner:
             u = rng.random()
             x = int(rng.uniform(0, .16) * W) if u < .3 else int(W - tw - rng.uniform(0, .16) * W) if u < .6 else int(rng.uniform(0, 1) * max(1, W - tw))
-            y = int(rng.uniform(0, 1) * max(1, H - th))
+            y = top + int(rng.uniform(0, 1) * max(1, Hb - th))
         else:
-            tile = tile.rotate(picture_angle(tilt_angle(rng)), expand=True, resample=Image.Resampling.BICUBIC)
+            ang = picture_angle(tilt_angle(rng))
+            cells = _turned_cells(_glyph_cells(np.asarray(tile), fnt, s, 4 - box[0], False), ang)
+            tile = tile.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC)
             if rng.random() < .6:
                 tile = tile.filter(ImageFilter.GaussianBlur(float(rng.uniform(.3, 1.6))))
             tw, th = tile.size
-            x, y = int(rng.uniform(-.2, 1) * W), int(rng.uniform(-.3, 1) * H)
+            x, y = int(rng.uniform(-.2, 1) * W), top + int(rng.uniform(-.3, 1) * Hb)
         a = np.asarray(tile, np.float32) / 255 * rng.uniform(.5, 1.)
         x0, y0, x1, y1 = max(0, x), max(0, y), min(W, x + tw), min(H, y + th)
         if x1 <= x0 or y1 <= y0:
             continue
+        if shown is not None and not corner:
+            shown.append(_glyph_shares(a, np.s_[y0 - y:y1 - y, x0 - x:x1 - x], cells))
         a = a[y0 - y:y1 - y, x0 - x:x1 - x, None]
         if alpha is not None:
             a = (a > 0) * np.asarray(tile, np.float32)[y0 - y:y1 - y, x0 - x:x1 - x, None] / 255
@@ -457,6 +556,54 @@ def distract(rng, W, H, plate, alpha=None, tilted=None, tilt_alpha=None, vert_al
             if tilt_alpha is not None and not corner:
                 tilt_alpha[y0:y1, x0:x1] = np.maximum(tilt_alpha[y0:y1, x0:x1], a[..., 0])
         plate[y0:y1, x0:x1] = plate[y0:y1, x0:x1] * (1 - a) + a * rng.integers(0, 256, 3).astype(np.float32)
+
+
+def _glyph_cells(ink, fnt, text, ox, stacked):
+    """Which glyph of a line each pixel of its unturned tile belongs to (1, 2, ... over its characters that are not
+    spaces; 0 none): along a line, from each character's advance (fnt.getlength of the text before it, from the
+    text's origin ox); in a column of upright characters, the column's ink split evenly over its characters (their
+    lines are evenly spaced). Pixels before the first glyph go to it, those after the last to the last."""
+    cells = np.zeros(ink.shape, np.int32)
+    if stacked:
+        n = sum(not c.isspace() for c in text)
+        rows = np.flatnonzero(ink.max(1) > 0)
+        if not n or not len(rows):
+            return cells
+        cuts = np.linspace(rows[0], rows[-1] + 1, n + 1).astype(int)
+        for k in range(n):
+            cells[0 if k == 0 else cuts[k]:len(cells) if k == n - 1 else cuts[k + 1]] = k + 1
+        return cells
+    k, last = 0, 0
+    for j, ch in enumerate(text):
+        if ch.isspace():
+            continue
+        k += 1
+        a = 0 if k == 1 else max(0, int(ox + fnt.getlength(text[:j])))
+        cells[:, a:max(a, int(ox + fnt.getlength(text[:j + 1])))] = k
+        last = int(ox + fnt.getlength(text[:j + 1]))
+    if k:
+        cells[:, max(0, last):] = k
+    return cells
+
+
+def _turned_cells(cells, ang):
+    """The glyph cells turned as the tile is (PIL rotate with expand, nearest: the same shape as the turned tile)."""
+    if not ang:
+        return cells
+    im = Image.fromarray(cells.astype(np.int32), 'I').rotate(ang, expand=True, resample=Image.Resampling.NEAREST)
+    return np.asarray(im, np.int32)
+
+
+def _glyph_shares(ink, cut, cells):
+    """Each glyph's share of its own ink inside the picture (ink and cells on the line's tile; cut: the part of the
+    tile inside the picture). synth2 counts a glyph shown from GLYPH_SHOWN of it (owner 12-04, audit 5 D1: the share
+    of the whole line's ink let a line cut along its length, or a heavy glyph cut off beside light ones, miscount)."""
+    inside = np.zeros_like(ink)
+    inside[cut] = ink[cut]
+    n = int(cells.max())
+    whole = np.bincount(cells.ravel(), ink.ravel(), n + 1)[1:]
+    kept = np.bincount(cells.ravel(), inside.ravel(), n + 1)[1:]
+    return [float(k / w) for k, w in zip(kept, whole) if w > 0]
 
 
 class Bands:

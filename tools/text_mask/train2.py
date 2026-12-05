@@ -1,0 +1,225 @@
+"""Train the redesign's model (model2.Net) on a picture bank (bank.py), with the losses of REDESIGN.md section 5.
+
+  train2.py <out dir> --bank <bank dir> [--steps 500] [--batch 24] [--seed 27] [--data-seed SEED] [--lr 1.5e-3]
+            [--blr 1.2e-4] [--skip full|none] [--workers 8] [--resume <out dir>/ckpt-<step>.pt]
+
+--seed sets the first weights; --data-seed (default --seed) the bank's seed: a run reads items 0, 1, 2, ... of
+<bank>/s<data-seed> in order, from the start again when the bank is used up (audit 2 D7: a 2000-step run reads a
+12,000-item bank four times), so an arm and its control of one seed read the same pictures. The learning rate warms
+up over WARM steps (the same for every run length, so a short screen is the long run's prefix), stays, and decays
+over the last fifth. Every CHECKPOINT steps it writes <out>/ckpt-<step>.pt (model, optimizer, schedule; --resume
+goes on from one into its own folder); at the end <out>/net.pt (kind 'net', read by evaluate2.py) and log.json.
+
+Losses (each a mean over the batch, weighted 1):
+  lo, hi    the coarse maps against the least and the greatest native opacity of each network pixel (bank's lo,
+            hi), on asked pixels (not ignored); as train.py, doubt in a stroke's middle and edge weighed up
+  native    the native pass (lo + (hi - lo) * s) at the bank's points against the native opacity, binary
+            cross-entropy with the points' weights, ignored points left out
+  element   per 'yes' element, its interior points (opacity >= .5) pushed above the cut by MARGIN in logits
+            (anti-aliased edges keep the native loss alone: REDESIGN section 5); an element's mean, weighed
+            min(1, its stroke pixels at the network's size / A_MIN) so a speck does not count as much as a title; the
+            mean over the batch's elements
+  margin    background at least 2 px from any ink, ignored ink included (network's size, asked): hi held under the
+            cut by MARGIN (hi bounds what the native pass can give)
+  blob      hi on that background averaged over WINDOW x WINDOW windows, a soft maximum (TAU), -log(1 - it)
+  cells     in a unit or not, per cell (255 ignored), a unit's cells weighed 1 + 4
+  links     same unit or not, per asked pair of neighbouring cells; a link between two cells of different units
+            weighed LINK_APART, as one wrong link merges them
+"""
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+from torch.nn import functional as F  # noqa: E402
+
+import bank as BK  # noqa: E402
+from elements import LINKS  # noqa: E402
+from elements import CUT  # noqa: E402
+from model2 import SKIPS, Net  # noqa: E402
+
+MARGIN = 1.       # logits beyond the cut
+A_MIN = 64        # the element loss's size floor, network pixels
+WINDOW = 11       # 121 pixels: evaluate2's blob (125) fills one window
+# TAU: the soft maximum's temperature over the windows' mean opacity. It counts a window from about
+# TAU * ln(windows) = .05, so a window at the cut (.15) is fully counted (audit 2 D8; .02 began at .21).
+TAU = .005
+LINK_APART = 4.   # weight of a link between two cells of different units
+WARM = 25         # warm-up steps, the same for every run length
+CHECKPOINT = 500  # steps between checkpoints
+KEYS = ('stroke', 'ignore', 'element', 'lo', 'hi', 'in_unit', 'links', 'gy', 'gx', 'colour', 'alpha', 'ignored',
+        'point_element', 'weight', 'squeeze')
+
+
+class Bank(torch.utils.data.Dataset):
+    """Items start, start + 1, ... start + n - 1 of a bank seed's folder, read modulo its size (in order, so the
+    pictures of a step are the same for every arm)."""
+
+    def __init__(self, bank, seed, n, start=0):
+        self.dir, self.n, self.start = Path(bank) / f's{seed}', n, start
+        self.manifest = BK.read_manifest(self.dir)
+        self.size = self.manifest['n']
+        if not (self.dir / f'{self.size - 1:06d}.npz').exists():
+            raise SystemExit(f'{self.dir}: the manifest says {self.size} items, item {self.size - 1} is missing')
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, k):
+        k = (self.start + k) % self.size
+        rgb = cv2.imread(str(self.dir / f'{k:06d}.png'), cv2.IMREAD_COLOR)[..., ::-1].copy()
+        z = np.load(self.dir / f'{k:06d}.npz')
+        return (torch.from_numpy(rgb),) + tuple(torch.from_numpy(z[key].astype(np.float32) if key == 'weight'
+                                                                 else z[key]) for key in KEYS)
+
+
+def logit(p):
+    p = p.clamp(1e-4, 1 - 1e-4)
+    return torch.log(p) - torch.log1p(-p)
+
+
+def _neighbour(a, dy, dx):
+    """a (B x CH x CW) at each cell's neighbour (y + dy, x + dx); False past the edge."""
+    out = torch.zeros_like(a)
+    W = a.shape[2]
+    out[:, :a.shape[1] - dy, max(0, -dx):W - max(0, dx)] = a[:, dy:, max(0, dx):W + min(0, dx)]
+    return out
+
+
+def losses(m, maps, unit, b):
+    """b: dict of the batch's tensors on the device (KEYS). Returns a dict of scalar losses."""
+    lo_l, hi_l = maps[:, 0], maps[:, 1]
+    asked = b['ignore'] == 0
+    lo_t, hi_t = b['lo'].float() / 255, b['hi'].float() / 255
+    cut = math.log(CUT / (255 - CUT))
+    out = {}
+
+    def mean_over(x, m_):
+        return ((x * m_).sum((1, 2)) / m_.sum((1, 2)).clamp(min=1)).mean()
+    w_lo = 1 + 2 * (lo_t < .1).float() + 2 * (lo_t > .9).float()
+    out['lo'] = mean_over(F.binary_cross_entropy_with_logits(lo_l, lo_t, reduction='none') * w_lo, asked.float())
+    w_hi = 1 + 2 * (hi_t > .5).float()
+    out['hi'] = mean_over(F.binary_cross_entropy_with_logits(hi_l, hi_t, reduction='none') * w_hi, asked.float())
+
+    lo, hi, s = m.bank_points(maps, b['gy'], b['gx'], b['colour'])
+    pred = lo + (hi - lo) * torch.sigmoid(s)
+    a = b['alpha'].float() / 255
+    keep = (~b['ignored']).float()
+    w = b['weight'] * keep
+    out['native'] = (w * F.binary_cross_entropy(pred.clamp(1e-4, 1 - 1e-4), a, reduction='none')).sum() / w.sum()
+
+    B = maps.shape[0]
+    on = (b['alpha'] >= 128) & ~b['ignored'] & (b['point_element'] > 0)  # interiors (opacity >= .5)
+    hinge = F.softplus(cut + MARGIN - logit(pred)) * on
+    k = int(max(int(b['point_element'].max()), int(b['element'].max()))) + 1
+    base = k * torch.arange(B, device=maps.device)[:, None]
+    key = ((b['point_element'].long() + base) * on).flatten()
+    sums = torch.zeros(B * k, device=maps.device).scatter_add_(0, key, hinge.flatten())
+    cnt = torch.zeros(B * k, device=maps.device).scatter_add_(0, key, on.flatten().float())
+    tgt = b['stroke'] >= CUT
+    ekey = ((b['element'].long() + base[:, :, None]) * tgt).flatten()
+    size = torch.zeros(B * k, device=maps.device).scatter_add_(0, ekey, tgt.flatten().float())
+    real = cnt > 0
+    real[base[:, 0]] = False  # id 0: no element
+    ew = (size[real] / A_MIN).clamp(max=1.)
+    out['element'] = ((sums[real] / cnt[real]) * ew).mean() if real.any() else maps.sum() * 0
+
+    ink = ((b['stroke'] > 5) | (b['ignore'] > 0)).float()[:, None]
+    far = (asked[:, None] & ~(F.max_pool2d(ink, 5, 1, 2) > 0)).float()
+    under = F.softplus(hi_l[:, None] - (cut - MARGIN)) * far
+    out['margin'] = (under.sum((1, 2, 3)) / far.sum((1, 2, 3)).clamp(min=1)).mean()
+    q = torch.sigmoid(hi_l[:, None]) * far
+    win = F.avg_pool2d(q, WINDOW, 4).flatten(1)
+    smax = TAU * (torch.logsumexp(win / TAU, 1) - math.log(win.shape[1]))
+    out['blob'] = -torch.log1p(-smax.clamp(0, .999)).mean()
+
+    cells, cells_t = unit[:, 0], b['in_unit']
+    c_ok = (cells_t != 255).float()
+    c_t = (cells_t == 1).float()
+    out['cells'] = mean_over(F.binary_cross_entropy_with_logits(cells, c_t, reduction='none') * (1 + 4 * c_t), c_ok)
+    links, links_t = unit[:, 1:], b['links']
+    l_ok = (links_t != 255).float()
+    l_t = (links_t == 1).float()
+    inu = cells_t == 1
+    apart = torch.stack([(links_t[:, j] == 0) & inu & _neighbour(inu, dy, dx) for j, (dy, dx) in enumerate(LINKS)], 1)
+    lw = l_ok * (1 + (LINK_APART - 1) * apart.float())
+    out['links'] = ((F.binary_cross_entropy_with_logits(links, l_t, reduction='none') * lw).sum((1, 2, 3))
+                    / l_ok.sum((1, 2, 3)).clamp(min=1)).mean()
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('out', type=Path)
+    ap.add_argument('--bank', type=Path, required=True)
+    ap.add_argument('--steps', type=int, default=500)
+    ap.add_argument('--batch', type=int, default=24)
+    ap.add_argument('--workers', type=int, default=8)
+    ap.add_argument('--seed', type=int, default=27)
+    ap.add_argument('--data-seed', type=int, default=None, help="the bank's seed (default: --seed)")
+    ap.add_argument('--lr', type=float, default=1.5e-3)
+    ap.add_argument('--blr', type=float, default=1.2e-4, help="the backbone's rate (REDESIGN section 3)")
+    ap.add_argument('--skip', default='full', choices=SKIPS)
+    ap.add_argument('--resume', type=Path, default=None, help='a checkpoint of this run (ckpt-<step>.pt) to go on from')
+    a = ap.parse_args()
+    if a.out.exists() and not a.resume:
+        raise SystemExit(f'{a.out} exists, not reusing it')
+    data_seed = a.seed if a.data_seed is None else a.data_seed
+    torch.manual_seed(a.seed)
+    dev = torch.device('cuda')
+    m = Net(skip=a.skip).to(dev).to(memory_format=torch.channels_last)
+    rest = [p for n, p in m.named_parameters() if not n.startswith('backbone.')]
+    opt = torch.optim.AdamW([dict(params=rest, lr=a.lr), dict(params=list(m.backbone.parameters()), lr=a.blr)],
+                            weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1., (s + 1) / WARM) * (
+        1. if s < .8 * a.steps else max(.05, (a.steps - s) / (.2 * a.steps))))
+    first, log = 0, []
+    if a.resume:
+        ck = torch.load(a.resume, map_location=dev, weights_only=False)
+        m.load_state_dict(ck['model'])
+        opt.load_state_dict(ck['opt'])
+        sched.load_state_dict(ck['sched'])
+        first, log = ck['step'], ck['log']
+        torch.set_rng_state(ck['rng'])
+    pictures = Bank(a.bank, data_seed, (a.steps - first) * a.batch, start=first * a.batch)
+    a.out.mkdir(parents=True, exist_ok=bool(a.resume))
+    print(f'{pictures.dir}: {pictures.size} items, {a.steps * a.batch / pictures.size:.2f} passes', flush=True)
+    more = dict(persistent_workers=True, prefetch_factor=4) if a.workers > 0 else {}
+    data = torch.utils.data.DataLoader(pictures, batch_size=a.batch, num_workers=a.workers, pin_memory=True, **more)
+    t0 = time.time()
+    args = vars(a) | dict(out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
+                          bank_manifest=pictures.manifest)
+    for step, batch in enumerate(data, first):
+        rgb = batch[0].to(dev, non_blocking=True)
+        b = {k: v.to(dev, non_blocking=True) for k, v in zip(KEYS, batch[1:])}
+        x = (rgb.permute(0, 3, 1, 2).float() / 255).contiguous(memory_format=torch.channels_last)
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            maps, unit = m(x, b['squeeze'])
+        parts = losses(m, maps.float(), unit.float(), b)
+        loss = sum(parts.values())
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        opt.step()
+        sched.step()
+        if step % 50 == 0 or step == a.steps - 1:
+            terms = {k: round(float(v.detach()), 4) for k, v in parts.items()}
+            log.append(dict(step=step, s=round(time.time() - t0, 1), **terms))
+            print(log[-1], flush=True)
+        if (step + 1) % CHECKPOINT == 0 and step + 1 < a.steps:
+            torch.save(dict(kind='net', model=m.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
+                            step=step + 1, log=log, rng=torch.get_rng_state(), args=args),
+                       a.out / f'ckpt-{step + 1}.pt')
+    torch.save(dict(kind='net', model=m.state_dict(), args=args), a.out / 'net.pt')
+    (a.out / 'log.json').write_text(json.dumps(log), encoding='utf-8')
+    print(f'done {a.steps} steps in {time.time() - t0:.0f} s, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB')
+
+
+if __name__ == '__main__':
+    main()

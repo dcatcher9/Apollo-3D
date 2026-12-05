@@ -1,5 +1,6 @@
 """P0 (REDESIGN.md section 4): down to what glyph height and contrast does a checkpoint find level text?
-Usage: size_line.py <checkpoint.pt> <out.json>   (a train.py checkpoint, or backbone_check.py's probe.pt)
+Usage: size_line.py <checkpoint.pt> <out.json>   (a train.py checkpoint, backbone_check.py's probe.pt, or
+       train2.py's net.pt: its native pass at the picture's size, after the host's grouping by units)
 
 Level lines of Chinese, English and Japanese over 16:9 film frames at 1920 and 3840 wide, protected with the
 host's cutoff (38). Heights and contrast in network pixels and levels (the 960x544 picture); outlined and plain text
@@ -23,11 +24,11 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
-from elements import INK  # noqa: E402
+from elements import INK, area_mean  # noqa: E402
+from elements import CUT  # noqa: E402
 from model import GH, GW, Mask  # noqa: E402
 from synth import EN_FONTS, JA_FONTS, ZH_FONTS, Bands, font, phrase  # noqa: E402
 
-CUT = 38
 HEIGHTS = [3, 4, 5, 6, 7, 8, 10, 12, 16]
 DELTAS = [3, 6, 9, 12, 18, 24, 36, 60]
 N = 8  # lines per language, style and size
@@ -38,13 +39,18 @@ ck = torch.load(sys.argv[1], map_location=dev, weights_only=True)
 if ck.get('kind') == 'probe':  # backbone_check.py's stroke head on the backbone
     import backbone_check
     m = backbone_check.load(ck, dev)
+elif ck.get('kind') == 'net':  # the redesign's model (train2.py)
+    import model2
+    m = model2.load(ck, dev)
 else:
     m = Mask().to(dev).eval()
     m.load_state_dict(ck['model'])
 
 
 def to_net(x, W, H):  # W, H: the picture's (kept for the call sites' clarity)
-    return cv2.resize(x, (GW, GH), interpolation=cv2.INTER_AREA)
+    if x.dtype == np.uint8:
+        return np.clip(np.rint(area_mean(x)), 0, 255).astype(np.uint8)
+    return area_mean(x).astype(x.dtype)
 
 
 def text_tile(rng, lang, size, outline):
@@ -107,6 +113,12 @@ def found(rgb, ink):
     x = torch.from_numpy(rgb).to(dev)
     if isinstance(m, Mask):
         z = m.predict(x)[0] >= CUT
+    elif ck.get('kind') == 'net':  # a protected pixel in no unit is not protected (the host's grouping)
+        from evaluate2 import components, pixel_units
+        a, cells, links = m.predict_native(x)
+        units = pixel_units(components(cells, links)) > 0
+        z = (a >= CUT) & (cv2.resize(units.astype(np.uint8), (rgb.shape[1], rgb.shape[0]),
+                                     interpolation=cv2.INTER_NEAREST) > 0)
     else:  # the probe predicts at the network's size
         z = cv2.resize(m.predict(x[None])[0], (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_LINEAR) >= CUT
     share = float((z & ink).sum()) / max(1, int(ink.sum()))

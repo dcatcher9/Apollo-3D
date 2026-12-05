@@ -43,12 +43,13 @@ whole-picture model's last recipe; the earlier rounds' code and commands are in 
 | `export.py`, `convert.py` | The checkpoint as the host's two files, and the check that they are the packaged ones. |
 | `backbone_bn.py` | Puts the backbone's batch normalization back from the publisher's safetensors. Its training trial gave no gain and was removed; the script stays as a check. |
 | `paths.py` | The folders outside the repository. |
-| `REDESIGN.md` | The approved redesign of the model and training system (3 December 2026); its phase P0 (below) is done ([results](RESULTS.md#redesign-p0)), the rest not yet built. |
+| `REDESIGN.md` | The approved redesign of the model and training system (3 December 2026); its phase P0 (below) is done ([results](RESULTS.md#redesign-p0)); P1 is being built (the rows below marked P1). |
 | `elements.py`, `test_elements.py` | Redesign P0: the label rules of `REDESIGN.md` section 4 (elements, glyph height, contrast, the label table, units by the geometric rule, cell targets) and their tests. |
 | `synth2.py` | Redesign P0: `full_synth.py`'s pictures labelled by `elements.py`, text objects kept apart; `synth2.py <out> [seed] [n]` writes label sheets. |
 | `evaluate2.py`, `test_evaluate2.py` | Redesign P0: the quick tier (text-free pictures and 300 synthetic ones) packed once and scored in seconds: blob share, element recall, unit recall, merges and splits. |
 | `exp.py` | Redesign P0: an experiment of arms and seeds, one GPU run at a time, scored by `evaluate2.py`, with the decision rule against the control arm. |
 | `backbone_check.py`, `size_line.py` | Redesign P0: a stroke head on the PP-OCRv6 backbone (the backbone check), and the glyph height and contrast down to which a checkpoint finds level text. |
+| `model2.py`, `bank.py`, `train2.py`, `test_bank.py` | Redesign P1: the new model (section 3: strokes for the native pass and the cells and links of units), the pre-rendered picture bank (section 7: pictures, labels and native points by seed), the trainer with the section 5 losses, and their tests. |
 
 ## Interpreters
 

@@ -47,8 +47,9 @@ error costs less.
 ## 3. Model (new contract)
 
 ```
-band 3x544x960 (area mean, as the host; no coordinate planes)
+band 3x544x960 (area mean, as the host; no coordinate planes) and the picture's squeeze (one number)
   -> PP-OCRv6 small stem + neck (kept: text prior; the time is in it), trained at 1.2e-4
+  -> log(squeeze) times a learned 48-vector added to the neck
   -> context: a three-scale pyramid at 136x240, 68x120 and 34x60 (two 3x3 convs each), joined at 136x240,
      fed to both outputs
   -> fine decoder: bilinear upsampling, stem and band joined, at 544x960
@@ -58,6 +59,11 @@ outputs
            neighbours (5 planes; with the links of the cells above and to the left, all 8 neighbours)
 ```
 
+- **The picture's squeeze as an input** (owner 12-04, audit 3 D0): the band is always 960x544, so a 9:16 picture
+  is squeezed 3.1 times more down than across, a 32:9 one 2 times more across. The labels are measured at the
+  picture's true shape (section 4), so the model is told the squeeze, (544 / H) / (960 / W), and adds its
+  logarithm times a learned vector to the neck's 48 channels. The vector starts at zero and log 1 = 0, so a 16:9
+  picture and a checkpoint from before see no change. The host knows the frame's shape and passes the same number.
 - **No coordinate input.** Everything the network answers is local and relative; with no overlay-vs-scene decision
   there is no position rule to learn, and extra input channels would break the pretrained first layer.
 - **Grouping by cell links** (owner 12-03), as in PixelLink: each cell says whether it lies in a unit and whether it
@@ -82,34 +88,68 @@ outputs
 ## 4. Labels
 
 One table for synthetic and real pictures. Sizes are glyph heights in the network's 960x544 picture (so the same
-rule holds at every source resolution); contrast is measured in display RGB at that size, never taken from the
+rule holds at every source resolution), read along the glyph's own direction; every distance, length, reach and
+blur ratio is measured at the picture's true shape (owner 12-04, audit 3 D0: the picture scaled the same both ways
+by the larger of the network's two scales), so a layout labels the same at every picture shape; contrast is measured in display RGB at that size, never taken from the
 authored opacity. In the generator it is the 90th percentile, over the element's footprint, of the largest channel
 difference between the picture with the element and the clean background, so a thin or outlined glyph whose mean
 colour is near the background still counts as clear. Real frames have no clean background: there it is the
-stroke's 90th-percentile difference to a 4-pixel ring around it. The thresholds are start values; they are fixed on
+stroke's 90th-percentile difference to a 4-pixel ring around it; the generator measures the same way where its
+drawing covers its own background (owner 12-04, audit 4 D7): text on a plate of its own drawing (judged against the
+plate, not the scene behind it) and every mark. The thresholds are start values; they are fixed on
 the first P1 seed pair that meets its recall and false-blob targets (owner 12-03, after the P0 review): today's
 model is no ruler for them, its row and column gate hides plain text (it finds 20% of plain 12 px lines).
 `size_line.py` on that pair, plain text apart from outlined, puts each line where plain text falls below 85%
 element recall, before P2 relabels the real frames.
 
 The measures are in `elements.py` (with `test_elements.py`). An element is about one line: pieces joined within
-1.8 h along the drawing's line direction (a letter-spaced title stays one) and 0.6 h across (a glyph's parts and
-accents). Its direction is the angle whose rows across it are sharpest, searched near its main axis, level and
+1.8 h along the drawing's line direction (a letter-spaced title stays one) and 0.4 h across (a glyph's parts and
+accents; the units' gap, audit 3 D1). Its direction is the drawer's when the generator draws it (audit 3 S4: short
+level CJK lines read as vertical by their ink), else the angle whose rows across it are sharpest, searched near its main axis, level and
 vertical (the main axis alone is skewed by lines of unequal length and diagonal for two columns side by side). Its
 h is the median line height over 32-pixel stretches, each read with its neighbours so a large CJK glyph's stroke
-bands do not count as lines. Ink is alpha >= 0.25 at the network's size, where a 1-pixel stroke of a 1920
+bands do not count as lines; a stretch of stroke-only glyphs (二, 三, spaced wide) is read with the stretches within
+about 1.5 glyphs, and bands under half the pieces' size are left out when the element has lines of that size
+(audit 12-04: '二十' read 5 px of 43). Ink is alpha >= 0.25 at the network's size, where a 1-pixel stroke of a 1920
 picture is 0.5. A word of x-height only in a block whose lines are 4 px or taller is "ignore", not "no", so one
-block never mixes the two; drawn pixels too faint or thin to belong to any element are "ignore".
+block never mixes the two. Drawn ink too faint or thin to be an element joins the nearest "yes" text of its own
+drawing by the badge rule ("yes" with its own contrast, else "ignore"), so a stroke of a spaced 二 or a divider is
+never a hole in protected text (audit 3 S2); the rest is "ignore", and scene text with no readable element at all
+is "no".
 
 | Element | Stroke target |
 |---|---|
-| Glyphs and wordmarks, any angle, overlay or scene, height >= 8 px and contrast >= 18/255 | yes (its alpha) |
-| A mark, frame, underline or separator next to text (within ~1.5 glyph heights) that reaches no farther than that, in the same size and contrast | yes, part of the text's element and unit |
-| A line that runs farther than ~1.5 glyph heights past its text (full-width rules, card and panel borders, column dividers across the picture) | ignore, the whole line |
-| Glyphs 4-8 px high, or contrast 6-18/255 | ignore |
-| Letterless standalone icons and logos (a play button, a star, a brand mark without its word) | ignore |
-| Glyphs under 4 px or contrast under 6/255 | no |
+| Glyphs and wordmarks, any angle, overlay or scene, height >= 8 px, contrast >= 18/255 and in focus | yes (its shape) |
+| Shadow, glow, extrusion and outline drawn with a glyph | yes, part of the glyph |
+| A mark, frame, box, plate, card, underline or separator next to text (within ~1.5 glyph heights) that reaches no farther than that, in the same size and contrast | yes, part of the text's element and unit |
+| A line or plate that runs farther than ~1.5 glyph heights past its text (real frames: full-width rules, panel borders) | ignore, the whole line or plate |
+| Glyphs 4-8 px high, contrast 6-18/255, or scene text between the focus cut-offs | ignore |
+| Letterless standalone icons and logos (a play button, a star, a brand mark without its word); rows and columns of one repeated icon or shape | ignore |
+| Glyphs under 4 px, contrast under 6/255, or scene text past the blur cut-off (blurry text in a background) | no |
 | Drawings, line art, clip art, doodles, animation, hatching, skylines, crowds, foliage, textures, photographs | no |
+
+Label audit rulings (owner 12-04, after "stop and audit"; research/p1/audit_decisions.md):
+
+- **Focus:** text out of focus is not protected. Blurry text inside a background picture is "no" (as labelled);
+  the generator labels the scene text it draws by the blur it gave it (its defocus plus the picture's final blur):
+  sharp "yes", past the blur cut-off "no", between the two cut-offs "ignore". The cut-offs are set by the owner on
+  a sheet of one sign at several blurs. The text-free test keeps the pictures whose only text is blurry scene text.
+- **Small, isolated scene text:** text on signs, objects, clip art and drawings that is small (start value: glyph
+  height under 16 px at the network's size) and isolated (a unit at most 3.6 glyph heights long, owner 12-04 audit 3
+  D3: three CJK glyphs measure 2.7-3.2 h by font; no other text in reach) is "no", like the "K" on a drawn grenade. Overlays keep the size and contrast rows. The owner sets the
+  numbers on a sheet of the labels that flip.
+- **Plates (badge rule):** a caption box, title plate, lower-third bar or sign card is one with its text when it
+  reaches no farther than ~1.5 glyph heights past it; farther, it is "ignore". The same rule for every drawer.
+  "Past it" is measured from the text block (the box of all its lines in their direction), so a frame around two
+  uneven columns or a divider between a name and its columns is inside; a plate whose text is all "no" is "no".
+- **Shape, not opacity:** inside a glyph that passes the contrast test the target is its shape (coverage, soft at
+  anti-aliased edges), however see-through it is drawn; contrast alone decides whether faint text is asked.
+- **Lines:** real text-and-line combinations rarely run far past the text, so the generator does not draw them: a
+  line beside, under or at the ends of text is placed from the text's rendered bounds and protected fully. The
+  long-line row applies to real frames only.
+- **Icons:** the icon fonts keep no letter or digit glyphs (中, 英, あ, ABC, ①, Ⓐ, ❶, ☰ ...); brand marks are sorted
+  by eye, wordmarks and readable-letter monograms are text. Clip art with clearly readable letters is left out, checked by eye (the text detector flags
+  almost every drawing at 0.6, so it cannot pick them).
 
 - **Synthetic:** the generator draws every element with its own alpha, so each element's size and measured contrast
   decide its row. Each text element gets a unit id by the geometric rule. The drawn look-alikes the banks hold
@@ -133,15 +173,92 @@ block never mixes the two; drawn pixels too faint or thin to belong to any eleme
   text only (owner 12-03, after the P0 review): ignored text pixels over the text pixels asked or ignored; the
   ignored icons are reported beside it, not in it, since large icons in the sum would hide a rise in ignored text.
 
+Audit 2 rulings (owner 12-04, one by one; research/p1/audit2.md D1-D8), which refine the rules above:
+
+- **Focus by height (D1):** about 40% of the signs the generator draws take a defocus that is a share of their glyph
+  height (0 to .35 h, in full-size pixels); the rest keep the light blur. Scene text is "yes" under a blur of .1 h
+  (its defocus and the picture's final blur together), "no" from .2 h, "ignore" between.
+- **Small band (D2):** small, isolated scene text is "no" under 12 px, "ignore" from 12 to 16 px, "yes" from 16 px,
+  so a line does not flip between "no" and "yes" on the measure's noise.
+- **Hollow titles (D3):** a title drawn as an outline with a see-through inside is labelled by its outline only;
+  the inside keeps the scene's depth.
+- **Marks and plates (badge rule, L3):** one reach for both, 1.5 glyph heights (for marks replaced by the icon
+  rule, audit 4 D6). A joined mark or plate becomes part
+  of its text's element (the same element id in the maps) and unit, and joins only text of its own drawing (audit 3
+  S8). A joined plate or mark unites the texts of its drawing it lies within 1.5 glyph heights of: a separator
+  makes the columns or rows it separates one unit (section 9, item 4; audit 3 S3). A plate or mark too thin or faint
+  to measure is the drawing's leftover ink (above), which replaces the thin-plate case of 12-04.
+- **Look-alikes kept away:** the "no" look-alikes drawn into a picture with text (blobs, corner dots, scene lines,
+  the HUD frame) are drawn after the text and left out within 1.5 glyph heights of it, so a negative never touches
+  a positive.
+- **No icon rows drawn (owner 12-04):** the generator no longer draws rows and columns of one repeated icon or shape:
+  labelled "ignore", they taught the model nothing either way. The "ignore" row of the table still holds for real
+  frames.
+- **Close layouts (D4):** on about 8% of the pictures with text (15% before the common mix), separate pieces of text
+  are set just past the unit rule's gaps (rows 1.2-1.6 h apart, past the 0.9 h band) (readout pairs, a label over its value, menu rows, map labels), so merges
+  are measured and trained.
+- **Common mix (owner 12-04, after the sheets: hard cases came far more often than in real video):** filmed
+  backgrounds 55% (were 40%), the drawn and graphic pools 45%; one of the two vertical recipe slots goes to
+  subtitles; scene graphics, signs, tilted lines and close layouts about half as often; thin scene lines ("no") in
+  15% of the pictures (were 35%). Measured on 400 items:
+  pictures with only level overlay text on a filmed background 22% (were 14%), with scene text 14% (23%), with
+  vertical text 11% (15%), with 3+ units 16% (22%). Tilted text (10 degrees and more) is still in about 17%: most of
+  it is overlay titles drawn at an angle, notices beside logos, and slight caption tilts that grow on portrait
+  pictures at the network's size.
+- **More vertical text, some with separators (owner 12-04, after the common mix):** three vertical recipe slots of
+  twenty (one each from subtitles and logos). A vertical item is a character card 25%, the bank's decorated columns
+  20% (lines beside them or a frame), the bank's plain columns 20%, or drawn columns 35%. Of the drawn columns, 60%
+  have separators: a mark between each column's pieces (张三·李四, ・, ｜), or two to four columns with a thin line in
+  each gap between them, about as long as the columns. Those lines are plates of the drawing, so the badge rule makes
+  them part of their text's element and unit. A drawn column is cut short to fit the picture and never ends in a
+  separator. Measured on 400 items: vertical text in 20% of the pictures (was 11%), 6.5% with a line joined to
+  vertical text; level overlay text alone on a filmed background still 20%.
+- **Line spacing (owner 12-04, audit 3 D1):** real leading is 0.3-0.7 h, so a single cut between lines splits or
+  merges evenly spaced rows by their caps and descenders. Lines under 0.4 h apart are one unit, over 0.9 h apart
+  separate, and between the two the labels do not ask: the units are read at both gaps, and a cell or link the two
+  readings answer differently is ignored. evaluate2 counts no merge of two units one at 0.9 h.
+- **Unit areas and ignored neighbours (audit 3 S6, S7):** a unit's area holds its strokes from the host's cut (0.149,
+  not the element's 0.25), so no anti-aliased "yes" pixel lies outside every unit; a link to or from an ignored
+  cell is not asked, so a unit next to an ignored line or icon is not taught to stop there.
+- **Large plates ignored whole (owner 12-04, audit 3 D2):** a board or bar reaching past 1.5 h of its text stays
+  "ignore" as a whole, up to 12% of a picture.
+
+Audit 4 rulings (owner 12-04, one by one; research/p1/audit4.md D4-D8, F1-F7):
+
+- **One small block, one size verdict (D4):** the text of one drawing whose glyph heights are within 1.5 px of the
+  drawing's takes the drawing's size verdict, so the evenly spaced rows of a small credit block are not split
+  between "yes" and "ignore" by how their rows merged.
+- **Reach per side (D5):** a plate's reach is how far it extends past the text block along and across the line
+  direction, the farthest of the four sides (a straight distance reached 1.41 times farther at the block's
+  corners, so an evenly padded box was ignored whole).
+- **Icon rule (D6):** a mark joins its text when it lies within 1.5 h of it and is no larger than 2 h each way;
+  larger, it is "ignore" ('size'). Plates keep the reach rule. This replaces audit 2's one reach for both.
+- **Badges (D8):** a badge's knocked-out letters (holes inside one filled outline, with any ink islands inside them,
+  such as the counter of an A) are strokes of it; a wordmark of separate letters keeps its counters. A logo's pill
+  is a plate, not part of its mark (F5); behind a letterless icon it takes the icon's verdict.
+- **Consistent labels (F1-F7):** a unit a group joined holds the hull between its pieces, so the host's links can
+  form it; an element whose ink lies in two units is split by unit; a stroke the host keeps that lies past every
+  unit (the final blur, faint ink) joins its nearest unit by the straight path to it; ignore never covers a stroke;
+  an element of a drawing with a drawer's direction takes that direction; outlined multi-line text draws its fill
+  with its outline's line spacing (Pillow adds the stroke width to every line's step). Each is a check of the label
+  gate (section 7).
+- **Host resize:** the network's picture and every map at its size are reduced as the host reduces its band
+  (`elements.area_mean`: the plain mean of the floor-to-ceiling window, the host's CellMean), not by OpenCV's area
+  weighting, which differed by 8+ levels on 4-9% of a 1080p picture.
+- **Train/test split (D6):** every background pool, the film plates and the clip art are split 90/10 by picture,
+  near-copies kept on one side, and near-copies of the text-free test pictures dropped from both
+  (`split_pools.py`); the overlay and logo banks are split by font family and mark. The bank draws from "train",
+  the synthetic test from "test".
+
 ## 5. Losses (they are the metrics)
 
 | Loss | What it asks | Its metric (section 6) |
 |---|---|---|
 | Stroke, per element | Each element's strokes covered, the element's loss normalised by its size with a floor (`1/max(size, A_min)`), so a small title counts as much as a big one but a speck does not count thousands of times more; the native head's samples are spread over the elements. | Element recall: share of elements with at least 90% of their stroke pixels protected. |
 | False strokes, per picture | The largest false blob in each picture is pushed under the cut: the predicted opacity on negative pixels is first averaged over blob-sized windows (a 500-pixel blob fills one, a stray pixel does not), then a soft maximum over the windows; plus the plain per-pixel term. | Blob share: share of pictures with a false blob of 500+ pixels. |
-| Margin at the cut | Stroke interiors above the cut and background at least 2 px from any ink below it, each by a margin; antialiased edge pixels keep the plain loss, so strokes neither harden nor fill letter counters. | Both of the above at the host's cut; closed counters (`closed3`) must not get worse. |
-| Unit cells | Per cell: in a unit or not. | Unit recall: share of units found as exactly one component. |
-| Links | Per pair of 8-connected neighbouring cells, at least one in a unit: same unit or not; a link between two units weighted up, as one wrong link merges them. | Merge rate (units sharing a component) and split rate (units over several components). |
+| Margin at the cut | Stroke interiors above the cut and background at least 2 px from any ink (ignored ink counts as ink) below it, each by a margin; antialiased edge pixels keep the plain loss, so strokes neither harden nor fill letter counters. | Both of the above at the host's cut; closed counters (`closed3`) must not get worse (the `closed3` check is not built yet: until it is, counters are checked on the sheets). |
+| Unit cells | Per cell: in a unit or not. | Unit recall: share of units found as exactly one component, judged on the cells that hold the unit's strokes (owner 12-04): a unit only names the plane its strokes take and protects no pixel itself, so the empty corners of its box ask nothing. |
+| Links | Per pair of 8-connected neighbouring cells, at least one in a unit: same unit or not; a link between cells of two different units weighted up, as one wrong link merges them. | Merge rate (units sharing a component) and split rate (units over several components). Merges are split by drawing (owner 12-04): harmful when the component holds units of two drawings (their text can stand at two depths, and the host gives a unit one plane), harmless within one drawing (a menu's rows, a table's columns); a unit in a harmless merge counts as found in unit recall (owner 12-04). |
 
 ## 6. Evaluation
 
@@ -159,7 +276,18 @@ them is a stroke, so they are re-checked by eye before they are frozen; a missed
 a false blob. Group size: with 120 pictures one picture moves blob share by 0.83 points, so three borderline
 pictures alone would break the 2-point target; hence 400 or more.
 
+In P1 (owner 12-04) the full tier is the quick tier plus a second live-film group: 227 crops of a live-action
+travel vlog held out of all training (16:9, clear of its subtitles and channel mark, scene text re-checked by
+eye), so a live-film picture moves blob share by 0.44 points instead of 3. The live test, the real titles and
+the sequences were labelled for the old job (scene text "no"), so they join the full tier when P2 relabels
+them.
+
 Secondary only (shown, never decide): px/MP, live false pixels, mask overlap between runs.
+
+Audit 2 (owner 12-04): the black frame is out of live films, and "live films all" (live films and live films 2)
+is reported beside them (D5). The ignore limit is 6% of the text pixels, counted on text only: ignored plates and
+icons are reported apart, and a run past the limit is flagged. Ignored ink is not background for the blob share.
+Each packed tier part writes its manifest (code hash, sources), which the run key reads.
 
 **Stability target** (the acceptance test of the system): two seeds of one recipe, ordinary kernels, within 2 points
 on every blob share, 1 point on element and unit recall, 1 point on merge and split rates.
@@ -174,13 +302,17 @@ It is adopted when it is better on its target and worse on no other metric (`exp
 
 ## 7. Workflow
 
-- `exp.py <config>`: base recipe, arms (overrides), seeds. It checks for leftover processes, names runs uniquely
-  (date-time-arm-seed), trains, scores the quick tier every 500 steps, stops a run early when a metric falls past a
-  floor, and writes one table. Each run folder holds its config, the git commit and a hash of uncommitted changes.
+- `exp.py <config>`: base recipe, arms (overrides), seeds. It waits while another python, ffmpeg or sunshine
+  process holds the GPU, names runs uniquely (date-time-arm-seed), trains, scores, and writes one table with the
+  verdicts and the adopt flag. Each run folder holds its config, the git commit and the run key: the hash of the
+  code the trainer and evaluate2.py import, the bank's manifest and the tier's. A run with the same key in any
+  experiment is reused, not run again; a noise band from runs of another code or tier is not used. The trainer
+  writes a checkpoint every 500 steps (`--resume` goes on from one); scoring them as they land and stopping early
+  are still done by hand (owner 12-03), not by `exp.py`.
 - Screening: 500 steps per run. Final model: 2000 steps (owner 12-03), full tier, two seeds.
-- Learning rate: warm-up, constant, then a short decay (not today's cosine over each run's own length,
-  `train.py`, which gives a 500-step run another path than a 2000-step one). A screen is the long run's prefix
-  with its own short decay, so the two differ only in the decay.
+- Learning rate: warm-up (25 steps for every run length), constant, then a short decay over the last fifth (not
+  today's cosine over each run's own length, `train.py`, which gives a 500-step run another path than a 2000-step
+  one). A screen is the long run's prefix with its own short decay, so the two differ only in the decay.
 - From the backbone only; no fine-tune chains. Speed: bf16 autocast, channels-last, real frames on the GPU (target
   2x today's 0.55 s/step, to be measured).
 - A pre-rendered picture bank (owner 12-03): drawing pictures on the CPU holds training to ~0.5 s per step of 6 with
@@ -188,10 +320,23 @@ It is adopted when it is better on its target and worse on no other metric (`exp
   result (P0). The generator renders a large bank once (pictures and labels at the network's size, by seed and
   index); runs read it, so they take larger batches (a run seeing four times the pictures in about the same time).
   The bank's seeds keep the pairing above: an arm and its control read the same pictures.
+  Built in P1 (owner 12-04, `bank.py`): batches of 24, so a 500-step screen reads 12,000 pictures of a seed;
+  each item also keeps 8,192 native pixels with what the native head reads there, so the native head trains
+  from the start, at every source width, without the bank holding full-size pictures. A run reads a seed's bank in
+  order and loops over it (D7: a 2000-step run reads a 12,000-item bank four times; the 500-step scores show any
+  overfitting). Each seed folder has a manifest (n, code hash, sources, split); a bank is grown or resumed only by
+  the same code and sources. A 12,000-item seed renders in about 17 minutes on 20 workers (31 before the 12-04
+  speed-up).
+- The label gate (owner 12-04, after audit 4): `label_gate.py` checks the generator's label invariants over 600
+  items of each bank seed: every unit one piece of cells, the labels' own cells and links group into exactly their
+  units, no kept stroke outside a unit or under ignore, no "yes" under the size or contrast line, no unit across
+  two drawings, drawers' directions kept, no element across two units. A bank build runs it first and stops on a
+  failure; each finding of a later audit becomes a check there, so an audit only needs to look for new kinds.
 - No `MASK_*` switches; paths to outside data stay `TEXT_MASK_*`.
 
 ## 8. Host (new contract)
 
+- Network input: the band and the frame's squeeze, (544 / H) / (960 / W) (section 3).
 - Network output: stroke bounds and features (one set), and the unit cells and links.
 - Native pass: as today with one small head; writes the stroke opacity and the matte.
 - Grouping pass: connected components over the 136x240 cells in a unit, joined by their links (label propagation in
@@ -234,18 +379,25 @@ It is adopted when it is better on its target and worse on no other metric (`exp
    tilted 30-60°, widely spaced titles and side-by-side HUD items. This replaces "lines that read together", which
    needs reading. **Signed off by the owner 12-03 at 1.8 h along and 0.5 h between lines** (sheet: HP and MP
    readouts apart, `x3` apart from `250 G`, a small label over its value apart, caption lines 0.5 h apart joined).
+   Owner 12-04 (audit 3 D1): one across gap, 0.4 h, for elements and units; lines over 0.9 h apart are separate,
+   and between 0.4 and 0.9 h the labels do not ask (section 4, line spacing).
    The generator keeps separate text objects out of each other's reach (half the along gap around each), so two
    objects never join by being stacked on or beside each other; real frames rarely do it.
 3. **Grouping by cell links** (section 3), replacing centre + offset: no centre heatmap, no offsets, no unit cap in
    the network.
 4. **A frame or badge and the text inside it are one unit**: a mark next to text is a stroke of the text's unit.
    So is a short separator or underline; a line running far past its text is "ignore" as a whole (section 4). A
-   filled badge is a stroke as a whole (owner 12-03), so it moves with its text.
+   filled badge is a stroke as a whole (owner 12-03), so it moves with its text. Owner 12-04: the same rule for
+   every box, plate and card in every drawer; the generator draws no line far past its text and protects the
+   lines it draws with text fully.
 5. **Lost strokes keep the scene's depth, and the nearer plane wins a clash** (section 8).
 6. **"Ignore" has a limit**, and the size and contrast thresholds and the backbone's glyph-vs-line-art separation
    are measured in P0 before they are relied on. The limit (owner 12-03): ignored text pixels at most 6% of the
    text pixels (stroke plus ignored text) over the synthetic test, icons reported apart. The packed quick tier
    gives 0.31% for text; with icons in the sum it would be 7.4%, 6.5 points of them standalone icons.
+7. **The label audit's rulings** (owner 12-04, section 4): text out of focus is not protected (a focus rule with
+   an ignore band), shadow and glow are part of the glyph, the target is a glyph's shape not its opacity, rows of
+   repeated icons or shapes are "ignore", icon fonts keep no letters, wordmarks are text.
 
 ## 10. Plan
 

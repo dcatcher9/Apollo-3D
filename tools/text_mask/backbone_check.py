@@ -33,12 +33,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import cv2  # noqa: E402
 import torch  # noqa: E402
 from torch import nn  # noqa: E402
 from torch.nn import functional as F  # noqa: E402
 
-from evaluate2 import CUT  # noqa: E402
+import elements as E  # noqa: E402
+from elements import CUT  # noqa: E402
 from model import GH, GW, block, build_backbone  # noqa: E402
 
 MARGIN = 1.       # logits beyond the cut
@@ -157,7 +157,7 @@ class Items(torch.utils.data.Dataset):
 
     def __getitem__(self, i):
         it = self.ds[i]
-        rgb = cv2.resize(it['rgb'], (GW, GH), interpolation=cv2.INTER_AREA)
+        rgb = E.net_picture(it['rgb'])
         return tuple(torch.from_numpy(a) for a in (rgb, it['stroke_net'], it['ignore_net'], it['element_net']))
 
 
