@@ -17,10 +17,14 @@ Losses (each a mean over the batch, weighted 1; blob by --blob-weight, owner 12-
             hi), on asked pixels (not ignored); as train.py, doubt in a stroke's middle and edge weighed up
   native    the native pass (lo + (hi - lo) * s) at the bank's points against the native opacity, binary
             cross-entropy with the points' weights, ignored points left out
-  element   per 'yes' element, its points at or above the cut, anti-aliased rims included (owner 12-05, audit F2:
-            element recall counts every stroke pixel at the cut, so the loss pushes them all), pushed above the cut
-            by MARGIN in logits; an element's mean, weighed min(1, its stroke pixels at the network's size / A_MIN)
-            so a speck does not count as much as a title; the mean over the batch's elements
+  element   per 'yes' element, its points with any opacity in a network pixel whose stroke target is at the cut
+            (element recall counts those pixels, and evaluate2 protects one when the area mean of its native
+            opacity reaches the cut), each pushed MARGIN logits above its share of the cut: its target opacity
+            times CUT over its network pixel's target (final audit 12-05: a fixed level, the cut plus MARGIN, left a
+            1 px stroke of a 4K picture, a quarter of its network pixel, at a mean of .08); if every point of a
+            network pixel reaches its share, the pixel's mean reaches the cut. An element's mean, weighed min(1, its
+            stroke pixels at the network's size / A_MIN) so a speck does not count as much as a title; the mean
+            over the batch's elements
   margin    background more than 1 px (2 or more) from any ink (a stroke target over 5 of 255, or ignored), at
             the network's size, asked: the larger of the lo and hi logits held under the cut by MARGIN. The native
             pass gives a pixel at most that bound of its neighbouring map cells: model.bounds_and_features takes
@@ -30,7 +34,7 @@ Losses (each a mean over the batch, weighted 1; blob by --blob-weight, owner 12-
             counts (more than 2 px from ink; audit 6) in a picture of 544 rows or more (smaller ones read cells
             up to 2 px away: 6 of the full tier's 1154 text-free pictures)
   blob      that bound's opacity on that background averaged over blob-sized windows (blob_windows: a square and
-            four thin bands), a soft maximum (TAU), -log(1 - it)
+            BANDS thin bands), a soft maximum (TAU), -log(1 - it)
   cells     in a unit or not, per cell (255 ignored), a unit's cells weighed 1 + 4
   links     same unit or not, per asked pair of neighbouring cells; a link between two cells of different units
             weighed LINK_APART, as one wrong link merges them
@@ -59,17 +63,23 @@ from model2 import SKIPS, Net  # noqa: E402
 from model import cap_gpu  # noqa: E402
 
 MARGIN = 1.       # logits beyond the cut
+# The element hinge's largest target logit (audit 12-05): a point of full opacity in a network pixel at the cut
+# must reach share 1, and logit(1) + MARGIN lies past any prediction (logit of 1 - EPS is 9.2), so it would push
+# the logits without end; at .999 the pixel's mean still rounds to the cut.
+TARGET_MAX = math.log(.999 / .001)
 A_MIN = 64        # the element loss's size floor, network pixels
 WINDOW = 11       # 121 pixels: evaluate2's blob (125) fills one window
-# The blob windows (audit F3, 12-05): the WINDOW square and four bands three pixels wide and REACH long, level,
-# upright and both diagonals, each 121-123 pixels, so a thin false line of a blob's size fills one as a compact
-# blob fills the square (in the square alone a 2 px line filled 18%; in a band a 1 px line fills a third, 2 px two
-# thirds). The square is centred every 4 pixels, the bands every 2, so every row, column and diagonal of lines is
-# in a band (audit 6: at 4, a line on every fourth row was in none); zero padding puts the last row and column in
-# windows too (audit F6).
+# The blob windows (audit F3, 12-05): the WINDOW square and BANDS bands, each a 3 x REACH rectangle turned to one of
+# BANDS directions 7.5 degrees apart (121-143 pixels), so a thin false line of a blob's size fills one as a compact
+# blob fills the square (in the square alone a 2 px line filled 18%; in a band a 1 px line fills about a third).
+# Four bands (level, upright, both diagonals) left a 1 px line at 15-40 degrees under the cut, .09 at worst (final
+# audit 12-05); with 24 the worst 1 px line of 125 pixels at any angle and phase fills .19 (test_bank). The square
+# is centred every 4 pixels, the bands every 2, so every row, column and diagonal of lines is in a band (audit 6:
+# at 4, a line on every fourth row was in none); zero padding puts the last row and column in windows too (F6).
 REACH = 41
+BANDS = 24
 # TAU: the soft maximum's temperature over the windows' mean opacity. It counts a window from about
-# TAU * ln(windows) = .07, so a window at the cut (.15) is fully counted (audit 2 D8; .02 began at .21).
+# TAU * ln(windows) = .075, so a window at the cut (.15) is fully counted (audit 2 D8; .02 began at .21).
 TAU = .005
 LINK_APART = 4.   # weight of a link between two cells of different units
 WARM = 25         # warm-up steps, the same for every run length
@@ -106,11 +116,16 @@ class Bank(torch.utils.data.Dataset):
 
 
 def blob_windows(device):
-    """The five window shapes as a 5x1xREACHxREACH convolution, each normalised to a mean over its pixels."""
+    """The square and the BANDS bands as a (1 + BANDS)x1xREACHxREACH convolution, each normalised to a mean over its
+    pixels. Band k runs at k * 180 / BANDS degrees: the pixels whose centre lies within 1.5 of its axis across it and
+    REACH / 2 along it."""
     r = REACH // 2
-    i, j = torch.meshgrid(torch.arange(REACH), torch.arange(REACH), indexing='ij')
-    shapes = [(abs(i - r) <= WINDOW // 2) & (abs(j - r) <= WINDOW // 2), abs(i - r) <= 1, abs(j - r) <= 1,
-              abs(i - j) <= 1, abs(i + j - 2 * r) <= 1]
+    i, j = torch.meshgrid(torch.arange(REACH).double() - r, torch.arange(REACH).double() - r, indexing='ij')
+    shapes = [(abs(i) <= WINDOW // 2) & (abs(j) <= WINDOW // 2)]
+    for k in range(BANDS):
+        t = math.pi * k / BANDS
+        across, along = i * math.cos(t) - j * math.sin(t), i * math.sin(t) + j * math.cos(t)
+        shapes.append((abs(across) <= 1.5) & (abs(along) <= REACH / 2))
     k = torch.stack([s.float() / s.sum() for s in shapes])[:, None]
     return k.to(device)
 
@@ -132,12 +147,42 @@ def logit(p):
     return torch.log(p) - torch.log1p(-p)
 
 
+def bce(p, t):
+    """Binary cross-entropy of probabilities p against targets t, p squeezed first (no reduction)."""
+    return F.binary_cross_entropy(squeeze_p(p), t, reduction='none')
+
+
+def element_target(share):
+    """The logit an element point's prediction must pass: its share's plus MARGIN, at most TARGET_MAX."""
+    return (logit(share) + MARGIN).clamp(max=TARGET_MAX)
+
+
+def blob_term(smax):
+    """-log(1 - smax) of the windows' soft maximum (in [0, 1]), squeezed first."""
+    return -torch.log1p(-squeeze_p(smax))
+
+
 def _neighbour(a, dy, dx):
     """a (B x CH x CW) at each cell's neighbour (y + dy, x + dx); False past the edge."""
     out = torch.zeros_like(a)
     W = a.shape[2]
     out[:, :a.shape[1] - dy, max(0, -dx):W - max(0, dx)] = a[:, dy:, max(0, dx):W + min(0, dx)]
     return out
+
+
+def element_points(b):
+    """The element term's points and the opacity each must pass (see element above): on, the points with any
+    opacity, not ignored, of an element, whose network pixel (the one whose area window holds the point's centre)
+    has a stroke target at the cut; share, the point's target opacity times CUT over that pixel's target. Exact
+    when the picture is a whole multiple of the network's size and every opaque point of the pixel takes an
+    element; otherwise a point near a window's edge also counts in its neighbour's window, and the final blur's
+    fringe (opacity, but no element: the elements are cut before the blur) adds to the pixel's target without a
+    point of its own, which MARGIN covers. BxN each."""
+    _, GH, GW = b['stroke'].shape
+    cell = b['gy'].round().clamp(0, GH - 1).long() * GW + b['gx'].round().clamp(0, GW - 1).long()
+    net = b['stroke'].flatten(1).gather(1, cell)  # the network pixel's stroke target: the area mean, rounded
+    on = (net >= CUT) & (b['alpha'] > 0) & ~b['ignored'] & (b['point_element'] > 0)
+    return on, b['alpha'].float() / net.float().clamp(min=CUT) * (CUT / 255)
 
 
 def losses(m, maps, unit, b):
@@ -160,11 +205,11 @@ def losses(m, maps, unit, b):
     a = b['alpha'].float() / 255
     keep = (~b['ignored']).float()
     w = b['weight'] * keep
-    out['native'] = (w * F.binary_cross_entropy(squeeze_p(pred), a, reduction='none')).sum() / w.sum()
+    out['native'] = (w * bce(pred, a)).sum() / w.sum()
 
     B = maps.shape[0]
-    on = (b['alpha'] >= CUT) & ~b['ignored'] & (b['point_element'] > 0)  # stroke points at the cut, rims included
-    hinge = F.softplus(cut + MARGIN - logit(pred)) * on
+    on, share = element_points(b)
+    hinge = F.softplus(element_target(share) - logit(pred)) * on
     k = int(max(int(b['point_element'].max()), int(b['element'].max()))) + 1
     base = k * torch.arange(B, device=maps.device)[:, None]
     key = ((b['point_element'].long() + base) * on).flatten()
@@ -186,7 +231,7 @@ def losses(m, maps, unit, b):
     q = torch.sigmoid(bound) * far
     win = window_means(q)
     smax = TAU * (torch.logsumexp(win / TAU, 1) - math.log(win.shape[1]))
-    out['blob'] = -torch.log1p(-squeeze_p(smax)).mean()  # smax lies in [0, 1]: no clamp (F4)
+    out['blob'] = blob_term(smax).mean()  # smax lies in [0, 1]: no clamp (F4)
 
     cells, cells_t = unit[:, 0], b['in_unit']
     c_ok = (cells_t != 255).float()

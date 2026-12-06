@@ -95,6 +95,25 @@ RECIPE_SLOTS = ['none'] * 4 + ['subtitle'] * 7 + ['title'] * 3 + ['logo'] * 3 + 
 VERT_CARD, VERT_DECO, VERT_BANK = .25, .2, .2
 SEPARATED = .6
 SEPARATORS = ['·', '・', '｜']
+# Separators (owner 12-05, after measuring 300 vertical items: the lines between columns were found 68-74% while the
+# columns beside them were found 96%; drawn columns with lines were in about 1.7% of the pictures, and level text had
+# no separators): RULES of the pictures with text get one more drawing with separators, RULES_UPRIGHT of them drawn
+# columns with a line in each gap between them (_vertical's), the rest level text with rules between rows, a title
+# between two rules, an underline or bars between items on one line (_level_rules). It is drawn from a random stream
+# of its own, so a picture that draws none is the same as without it (one that draws it places its other text
+# around it). The separator test part
+# (Pictures2(separators=True), evaluate2's sep part) draws every picture from SEP_SLOTS: drawn columns with lines
+# between them, or level text with separators.
+# RULES_TRIES: draw()s of the separator drawing, each placed anew up to TRIES times.
+# RULES .16 since 12-05 (with SEP_FAINT and SEP_THICK: separators found 92% and 90% on seeds 27 and 28 at 2000
+# steps, 73% and 72% without the extra, blob shares within seed noise).
+RULES, RULES_UPRIGHT, RULES_TRIES = .16, .5, 3
+RULE_KINDS = ['rows', 'divider', 'underline', 'bars']
+SEP_SLOTS = ['vertical', 'rules']
+# Hard separators (12-05): of the separator extra's drawings (hard=True), SEP_FAINT get a
+# line colour 20-45 levels from the mean of what lies under the lines, SEP_THICK lines .08-.16 of the glyph size
+# thick (the lines missed most: contrast under 20 found 57%, width 6 px or more 71%).
+SEP_FAINT, SEP_THICK = .5, .5
 SCENE_GRAPHIC = .07  # graphics of the scene, half with a word (was .14)
 SCENE_TEXT = .18     # signs and boards (was .35)
 TILTED = .1          # a tilted line (was .2)
@@ -113,9 +132,9 @@ class Pictures2(F.Pictures):
                              the text detector's strongest region scores at least 0.92) and drawings with readable
                              letters (audit G9) are left out; a text-free picture skips not_text_free."""
 
-    def __init__(self, batch, seed=1, split='train'):
+    def __init__(self, batch, seed=1, split='train', separators=False):
         # full_synth.Pictures' sources (its MASK_* switches and the study's captions) are not used
-        self.batch, self.seed, self.split = batch, seed, split
+        self.batch, self.seed, self.split, self.separators = batch, seed, split, separators
         screen = json.loads(paths.outside('TEXT_MASK_PLATE_DROP', 'the screen of the background pictures for real '
                                           'text').read_text(encoding='utf-8'))
         self.dropped = {_key(p) for p in screen['drop']}
@@ -230,7 +249,7 @@ class Pictures2(F.Pictures):
         W, H = self.size(i)
         synth.STRETCH[0] = (GH / H) / (GW / W)
         domain = F._slot(DOMAIN_SLOTS, self.seed, i, 51)
-        recipe = F._slot(RECIPE_SLOTS, self.seed, i, 52)
+        recipe = F._slot(SEP_SLOTS if self.separators else RECIPE_SLOTS, self.seed, i, 52)
         self.text_free = recipe == 'none'
         plate, kind = self._background(rng, W, H, domain)
         drawn = []  # per drawing: its maps, the picture before it, and whether it is text of the scene
@@ -238,7 +257,7 @@ class Pictures2(F.Pictures):
         taken = np.zeros((Gh, Gw), np.uint8)  # the drawings' ink so far, on the true-shape grid
         clear = np.zeros((Gh, Gw), bool)  # within NEAR glyph heights of a drawing's ink: no 'no' look-alike there
 
-        def draw(fn, *, mark=False, plates=False, scene=False, direction=None, shown=None):
+        def draw(fn, *, mark=False, plates=False, scene=False, direction=None, shown=None, sep=False):
             """Runs fn(text, mark) or, with plates, fn(text, mark, plates) on fresh full-size maps (mark None unless
             asked); scene: the drawing is text of the scene (a sign, a graphic's word), fn returns its defocus (a
             Gaussian sigma in full-size pixels, or None), and the focus and small-text rules apply (_finish2);
@@ -251,7 +270,7 @@ class Pictures2(F.Pictures):
             tried again, TRIES times in all (its drawer places it anew). shown: the list the drawer fills with each
             line's glyph shares inside the picture (synth.distract); a drawing with a line cut to under EDGE_GLYPHS
             shown glyphs is a piece cut by the picture's edge, its text ignored (_finish2); the shares are kept
-            ('shares') for the label gate."""
+            ('shares') for the label gate. sep: the drawing's plates are separator lines (its map 'sep_net')."""
             before = plate.copy()
             for _ in range(TRIES):
                 t = np.zeros((H, W), np.float32)
@@ -281,7 +300,7 @@ class Pictures2(F.Pictures):
                 box = np.s_[max(0, ys[0] - m):ys[-1] + 1 + m, max(0, xs[0] - m):xs[-1] + 1 + m]
                 drawn.append(dict(t=t, mk=mk, pl=pl, box=box, crop=before[box].copy(), direction=direction,
                                   scene=scene, defocus=float(got or 0.) if scene else 0.,
-                                  piece=is_piece(shown or []), shares=[list(x) for x in shown or []]))
+                                  piece=is_piece(shown or []), shares=[list(x) for x in shown or []], sep=sep))
 
         def strip(height, y0):
             height = int(min(H, max(16, height)))
@@ -329,7 +348,7 @@ class Pictures2(F.Pictures):
             recipe = 'time'
             if rng.random() < .4:
                 plate *= float(rng.uniform(0, .15))
-        elif extra and recipe == 'vertical':
+        elif extra and recipe == 'vertical' and not self.separators:
             u = rng.random()
             if u < VERT_CARD:
                 recipe = 'card'
@@ -343,6 +362,21 @@ class Pictures2(F.Pictures):
         wide = W * 9 >= H * 16
         # A 'none' picture has no text at all (its look-alikes above stay): the pictures with every pixel a negative.
         text_free = self.text_free
+        # The separator drawing (RULES), from a random stream of its own, before the other text: columns are large,
+        # and drawn after a title or subtitles the keep-away undid 6 of 11 of them (12-05); the text after it is placed
+        # around it.
+        rr = np.random.default_rng([self.seed, i, 53])
+        if not text_free and not self.separators and rr.random() < RULES:
+            upright, n0 = rr.random() < RULES_UPRIGHT, len(drawn)
+            for _ in range(RULES_TRIES):
+                if upright:  # columns with lines between them
+                    draw(lambda t, _, pl: _vertical(rr, W, H, plate, t, pl, force=True, hard=True), plates=True,
+                         direction=90., sep=True)
+                else:
+                    draw(lambda t, _, pl: _level_rules(rr, W, H, plate, t, pl, hard=True), plates=True, direction=0.,
+                         sep=True)
+                if len(drawn) > n0:
+                    break
         if not text_free and rng.random() < SCENE_GRAPHIC:
             # graphics of the scene, half with a word: the word is text, the icon a mark
             for _ in range(int(rng.integers(1, 3))):
@@ -394,7 +428,8 @@ class Pictures2(F.Pictures):
         elif recipe == 'logo' and self._bank('mark') and rng.random() < .6:
             draw(lambda t, mk, pl: self._paste_mark(rng, plate, t, mk, W, H, pl), mark=True, plates=True,
                  direction=0.)
-        elif recipe == 'vertical' and bank and rng.random() < VERT_BANK / (1 - VERT_CARD - VERT_DECO):
+        elif recipe == 'vertical' and bank and not self.separators and \
+                rng.random() < VERT_BANK / (1 - VERT_CARD - VERT_DECO):
             draw(lambda t, _, pl: self._paste_bank(rng, 'vert', plate, t, W, H, pl), plates=True, direction=90.)
         elif recipe == 'logo':
             for _ in range(1 if rng.random() < .8 else 2):
@@ -405,7 +440,10 @@ class Pictures2(F.Pictures):
                 s, h = strip(band, 0)
                 draw(in_strip(s, lambda ts, ms: distract(rng, W, h, plate[s], ts, tilted=False)), direction=0.)
         elif recipe == 'vertical':
-            draw(lambda t, _, pl: _vertical(rng, W, H, plate, t, pl), plates=True, direction=90.)
+            draw(lambda t, _, pl: _vertical(rng, W, H, plate, t, pl, force=self.separators), plates=True,
+                 direction=90., sep=True)
+        elif recipe == 'rules':
+            draw(lambda t, _, pl: _level_rules(rng, W, H, plate, t, pl), plates=True, direction=0., sep=True)
         if looks:
             base = plate.copy()
             for f in looks:
@@ -660,6 +698,14 @@ class Pictures2(F.Pictures):
             element_net[own] = e['index'] + 1
             best[own] = e['net'][own]
         element_net, element = _one_unit_each(element_net, element, area)
+        # the separator lines' own pixels (drawings with sep: their plates), for evaluate2's separator recall, blurred
+        # as the stroke is (audit 12-05: a line's blurred fringe counted as glyph pixels)
+        sep = np.zeros((H, W), np.float32)
+        for dr in drawn:
+            if dr.get('sep') and dr['pl'] is not None:
+                np.maximum(sep, dr['pl'], out=sep)
+        if final:
+            sep = cv2.GaussianBlur(sep, (0, 0), final)
         # the stats' heights in network pixels (the label table's), their boxes on the network's picture
         stats = [(e['verdict'], round(e['hn'], 1), round(e['c'], 1), ids[e['index']] if e['verdict'] == 'yes' else 0,
                   'scene' if e['role'] == 'text' and drawn[e['drawing']]['scene'] else e['role'], round(e['direction']),
@@ -678,6 +724,7 @@ class Pictures2(F.Pictures):
                     ignore=ignore.astype(np.uint8), element=element, in_unit=in_unit, links=links, area=area,
                     area_join=area_join, squeeze=squeeze(W, H), kind=kind, stats=stats, element_net=element_net,
                     stroke_net=stroke_net, ignore_net=ignore_net.astype(np.uint8),
+                    sep_net=np.rint(E.to_net(sep) * 255).astype(np.uint8),
                     icon_net=((E.to_net((ignore & icon).astype(np.float32)) > 0) & ~asked).astype(np.uint8),
                     plate_net=((E.to_net((ignore & plated & ~icon).astype(np.float32)) > 0) & ~asked).astype(np.uint8))
 
@@ -687,15 +734,17 @@ READOUTS = {'en': ['HP', 'MP', 'SP', 'ATK', 'DEF', 'LV', 'EXP', 'GOLD', 'AMMO', 
             'ja': ['体力', '魔力', '攻撃', '防御', 'レベル', '経験値', 'ゴールド']}
 
 
-def _vertical(rng, W, H, plate, alpha, plates):
+def _vertical(rng, W, H, plate, alpha, plates, force=False, hard=False):
     """Drawn columns of upright characters (full_synth.vertical_text), SEPARATED of them with separators (owner
     12-04): a mark between each column's pieces, or two to four columns with a thin line in each gap between them,
     about as long as the columns beside it, in the text's colour or a decoration colour. The lines go into plates:
-    within NEAR glyph heights of the text and no longer than it, the badge rule makes them part of its element."""
-    if rng.random() >= SEPARATED:
+    within NEAR glyph heights of the text and no longer than it, the badge rule makes them part of its element.
+    force: always the columns with lines (the separator test part); hard: the separator extra's, SEP_FAINT and
+    SEP_THICK apply."""
+    if not force and rng.random() >= SEPARATED:
         F.vertical_text(rng, W, H, plate, alpha, np.zeros((H, W), np.float32))
         return
-    if rng.random() < .45:
+    if not force and rng.random() < .45:
         F.vertical_text(rng, W, H, plate, alpha, np.zeros((H, W), np.float32), sep=str(rng.choice(SEPARATORS)))
         return
     sep = str(rng.choice(SEPARATORS)) if rng.random() < .3 else None
@@ -708,6 +757,8 @@ def _vertical(rng, W, H, plate, alpha, plates):
     colour = np.asarray(fc, np.float32) if rng.random() < .6 else \
         np.array([(255, 255, 255), (225, 35, 35), (232, 190, 95)][int(rng.integers(3))], np.float32)
     lw = max(1, int(round(size * rng.uniform(.03, .08))))
+    if hard and SEP_THICK and rng.random() < SEP_THICK:
+        lw = max(2, int(round(size * rng.uniform(.08, .16))))
     share = rng.uniform(.85, 1.05)
     m = np.zeros((H, W), np.uint8)
     for a, b in zip(boxes, boxes[1:]):
@@ -718,9 +769,113 @@ def _vertical(rng, W, H, plate, alpha, plates):
         top, bottom = min(a[1], b[1]) + 4, max(a[3], b[3]) - 4
         mid, half = (top + bottom) / 2, (bottom - top) * share / 2
         cv2.line(m, (x, int(mid - half)), (x, int(mid + half)), 255, lw, cv2.LINE_AA)
+    if hard and SEP_FAINT and m.any() and rng.random() < SEP_FAINT:
+        colour = _faint(rng, plate[m > 0])
     a = m.astype(np.float32) / 255
     plate[:] = plate * (1 - a[..., None]) + colour * a[..., None]
     plates[:] = np.maximum(plates, a)
+
+
+def _faint(rng, under):
+    """A line colour 20-45 levels from the mean of what lies under it (darker on a light ground), SEP_FAINT's."""
+    bg = under.reshape(-1, 3).mean(0)
+    d = float(rng.uniform(20, 45)) * (-1 if bg.mean() > 128 else 1)
+    return np.clip(bg + d, 0, 255).astype(np.float32)
+
+
+def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
+    """Level text with separators drawn as lines (owner 12-05): 'rows', two to five rows of a list or menu with a rule
+    in each gap between two rows, about as long as the rows; 'divider', a title with a rule on either side on its
+    middle line (── TITLE ──), each reaching about one glyph height past it; 'underline', a phrase over a rule about
+    as long as it; 'bars', two to four items on one line with an upright bar about a glyph height tall in each gap.
+    The text goes into alpha, the lines into plates: within NEAR glyph heights of the text and reaching no farther
+    past it, the badge rule makes them part of its element and joins the text they separate into one unit. A line is
+    .03-.08 of the glyph size thick (as _vertical's), in the text's colour or a decoration colour; hard: as
+    _vertical's."""
+    kind = kind or str(rng.choice(RULE_KINDS))
+    lang = str(rng.choice(['en', 'en', 'zh', 'ja']))
+    size = max(12, int(H * rng.uniform(.025, .07)))
+    fnt = synth.font(str(rng.choice(F.FONTS[lang])), size)
+    hg = size * (.72 if lang == 'en' else .85)
+    lw = max(1, int(round(size * rng.uniform(.03, .08))))
+    if hard and SEP_THICK and rng.random() < SEP_THICK:
+        lw = max(2, int(round(size * rng.uniform(.08, .16))))
+
+    def phrase(n):
+        p = synth.phrase(rng, lang)
+        return (' '.join(p.split(' ')[:n]) if lang == 'en' else p.replace(' ', '')[:n + 2]).strip() or 'OK'
+
+    def tile(text):
+        bb = fnt.getbbox(text)
+        im = Image.new('L', (bb[2] - bb[0] + 4, bb[3] - bb[1] + 4), 0)
+        ImageDraw.Draw(im).text((2 - bb[0], 2 - bb[1]), text, font=fnt, fill=255)
+        return np.asarray(im, np.float32) / 255
+
+    n = int(rng.integers(2, 6)) if kind == 'rows' else int(rng.integers(2, 5)) if kind == 'bars' else 1
+    tiles = [tile(phrase(int(rng.integers(1, 4)))) for _ in range(n)]
+    at, segs = [], []  # each tile's top left; each line's two ends (x, y), in the layout's own pixels
+    if kind == 'rows':
+        centre, wide, y = rng.random() < .5, max(t.shape[1] for t in tiles), 0.
+        for t in tiles:
+            at.append(((wide - t.shape[1]) / 2 if centre else 0., y))
+            y += t.shape[0] + hg * float(rng.uniform(.6, 1.2))  # the gap holds the rule
+        share = float(rng.uniform(.85, 1.05))
+        for k in range(n - 1):
+            ym = (at[k][1] + tiles[k].shape[0] + at[k + 1][1]) / 2
+            a, b = min(at[k][0], at[k + 1][0]), max(at[k][0] + tiles[k].shape[1], at[k + 1][0] + tiles[k + 1].shape[1])
+            segs.append((((a + b) / 2 - (b - a) * share / 2, ym), ((a + b) / 2 + (b - a) * share / 2, ym)))
+    elif kind == 'bars':
+        x = 0.
+        for t in tiles:
+            at.append((x, 0.))
+            x += t.shape[1] + hg * float(rng.uniform(1., 2.))
+        mid, half = max(t.shape[0] for t in tiles) / 2, hg * float(rng.uniform(.4, .6))
+        for k in range(n - 1):
+            xm = (at[k][0] + tiles[k].shape[1] + at[k + 1][0]) / 2
+            segs.append(((xm, mid - half), (xm, mid + half)))
+    else:
+        th, tw = tiles[0].shape
+        at.append((0., 0.))
+        if kind == 'underline':
+            y, half = th + hg * float(rng.uniform(.05, .3)), tw * float(rng.uniform(.9, 1.05)) / 2
+            segs.append(((tw / 2 - half, y), (tw / 2 + half, y)))
+        else:
+            # at most one estimated glyph height past the text: the measured height of kana or lower case is
+            # smaller, and the reach rule ignores a rule past NEAR measured heights
+            gap, length = hg * float(rng.uniform(.2, .35)), hg * float(rng.uniform(.35, .65))
+            segs += [((-gap - length, th / 2), (-gap, th / 2)), ((tw + gap, th / 2), (tw + gap + length, th / 2))]
+    xs = [p[0] for p in at] + [p[0] + t.shape[1] for p, t in zip(at, tiles)] + [q[0] for g in segs for q in g]
+    ys = [p[1] for p in at] + [p[1] + t.shape[0] for p, t in zip(at, tiles)] + [q[1] for g in segs for q in g]
+    pad = lw + 2
+    x0, y0 = min(xs) - pad, min(ys) - pad
+    cw, ch = int(max(xs) - x0 + pad) + 1, int(max(ys) - y0 + pad) + 1
+    if cw >= W * .9 or ch >= H * .9:
+        return
+    px, py = int(rng.integers(0, W - cw)), int(rng.integers(0, H - ch))
+    canvas = np.zeros((ch, cw), np.float32)
+    for (ax, ay), t in zip(at, tiles):
+        cx, cy = int(round(ax - x0)), int(round(ay - y0))
+        canvas[cy:cy + t.shape[0], cx:cx + t.shape[1]] = np.maximum(canvas[cy:cy + t.shape[0], cx:cx + t.shape[1]], t)
+    m = np.zeros((ch, cw), np.uint8)
+    for (ax, ay), (bx, by) in segs:
+        cv2.line(m, (int(round((ax - x0) * 16)), int(round((ay - y0) * 16))),
+                 (int(round((bx - x0) * 16)), int(round((by - y0) * 16))), 255, lw, cv2.LINE_AA, shift=4)
+    sl = np.s_[py:py + ch, px:px + cw]
+    under = plate[sl].reshape(-1, 3).mean(0)
+    fc = np.array([20, 20, 20] if under.mean() > 128 else [240, 240, 240], np.float32)
+    if rng.random() < .4:
+        fc = rng.uniform(0, 255, 3).astype(np.float32)
+        if abs(fc.mean() - under.mean()) < 60:
+            fc = 255 - fc
+    lc = fc if rng.random() < .6 else \
+        np.array([(255, 255, 255), (225, 35, 35), (232, 190, 95)][int(rng.integers(3))], np.float32)
+    if hard and SEP_FAINT and m.any() and rng.random() < SEP_FAINT:
+        lc = _faint(rng, plate[sl][m > 0])
+    la = m.astype(np.float32) / 255
+    plate[sl] = plate[sl] * (1 - la[..., None]) + lc * la[..., None]
+    plate[sl] = plate[sl] * (1 - canvas[..., None]) + fc * canvas[..., None]
+    alpha[sl] = np.maximum(alpha[sl], canvas)
+    plates[sl] = np.maximum(plates[sl], la)
 
 
 def _close_layout(rng, W, H, plate, alpha):

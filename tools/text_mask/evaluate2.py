@@ -1,13 +1,15 @@
 """The redesign's evaluation harness (REDESIGN.md section 6), quick tier: the numbers are the losses' targets,
 counted per element, per unit and per picture at the host's cut, after the host's grouping rule.
 
-  pack <out> [free|synth]
+  pack <out> [free|synth|sep]
                    freezes the tier (or one part) into memory-mapped arrays at the network's size (960x544), and
-                   each picture at its own size (free_native/, synth_native/: the native pass runs there):
+                   each picture at its own size (free_native/, synth_native/, sep_native/: the native pass runs there):
                    free.*   the text-free pictures (a manifest of groups, minus the re-check's exclusions and
                             repeats: a picture whose _look() is within REPEAT of an earlier one's counts once;
                             each repeat left out is written to free_repeats.json)
                    synth.*  SYNTH_N synthetic test pictures (synth2.Pictures2, seed SYNTH_SEED) and their labels
+                   sep.*    SEP_N separator test pictures (synth2.Pictures2 with separators, seed SEP_SEED): drawn
+                            columns with lines between them, or level text with rules, dividers, underlines or bars
   score <tier> <checkpoint> <out.json>
                    runs the checkpoint on the GPU over the packed tier and writes one JSON. The checkpoint
                    'oracle' scores the labels themselves, a check of the harness (all found, no false blobs).
@@ -16,11 +18,17 @@ Metrics (cut CUT/255 on the stroke opacity). Protection is found as the host fin
 pass at the picture's own size, then the grouping there (unit_lookup, MAX_UNITS); a pixel at the network's size is
 protected by the labels' own rule (owner 12-05): the area mean over its window of the native opacity, where the
 pixel takes a unit, at or above the cut; the labels are the area mean of the native opacity, so a perfect model scores
-100% also on soft edges (cutting the native pixels first lost 2-3% of them, audit 6). The metrics count those pixels:
+100% also on soft edges (cutting the native pixels first lost 2-3% of them, audit 6), up to the host's rounding of
+each native pixel to 8 bits before the mean (the labels round after it): about 0.1% of the label pixels of blurred
+shapes (final audit 12-05). The metrics count those pixels:
   blob share       per text-free group: the share of pictures with a false blob (8-connected protected pixels) of
                    BLOB or more pixels at the network's size (500 at 1080p). The synthetic pictures' false blobs
                    count the pixels that are no stroke and more than 2 px (3 or more) from any ink: a stroke target
                    over 5 of 255 or ignored (audit F5; train2's margin and blob terms use the same pixels).
+  separators found the share of separator lines (owner 12-05) with at least ELEMENT_COVER of their pixels
+                   protected, on the separator pictures: a line's pixels are those labelled 'yes' where the line alone
+                   reaches the cut at the network's size, a line each 8-connected group of them; the lines' and the
+                   glyphs' pixel recall are shown beside it (a tier packed without the part reports none)
   element recall   the share of 'yes' elements with at least 90% of their stroke pixels (target >= CUT and in the
                    element) protected; target pixels in no element (3.9%: blur fringes, faint ink) ask nothing (F9)
   element coverage the mean over those elements of their protected share (shown, never decides; owner 12-05): an
@@ -65,6 +73,9 @@ BLOB = 125            # pixels at the network's size: 500 at 1080p
 ELEMENT_COVER = .9    # an element is found when this share of its stroke pixels is protected
 SLACK = .1            # a component's share of a unit's cells below this is a fragment, not a split or merge
 SYNTH_N, SYNTH_SEED = 300, 900001
+# The separator pictures (owner 12-05: lines between columns were found 68-74%, beside columns found 96%; the synthetic
+# test held about five pictures with separators, too few to see it): every one drawn with separators.
+SEP_N, SEP_SEED = 200, 900002
 # pack_free: a picture repeats an earlier one when no pixel of their 48x27 thumbnails differs by REPEAT grey levels or
 # more (a re-encode stays under 10; a moved object or one more stroke, even on a blank page, goes over 30)
 REPEAT = 12.
@@ -95,7 +106,8 @@ def _picture(path, im=None):
 
 
 def _native(tier, part, i):
-    """The packed picture i of a tier part ('free' or 'synth') at its own size (audit F1: scored as the host runs)."""
+    """The packed picture i of a tier part ('free', 'synth' or 'sep') at its own size (audit F1: scored as the host
+    runs)."""
     f = tier / f'{part}_native' / f'{i:05d}.npy'
     if not f.exists():
         raise SystemExit(f'{tier}: no {part}_native pictures (packed before 12-05): pack it again')
@@ -111,12 +123,14 @@ def _memmap(path, dtype, shape):
     return np.lib.format.open_memmap(str(path), mode='w+', dtype=dtype, shape=shape)
 
 
-def pack(out, parts=('free', 'synth')):
+def pack(out, parts=('free', 'synth', 'sep')):
     out.mkdir(parents=True, exist_ok=True)
     if 'free' in parts:
         pack_free(out)
     if 'synth' in parts:
         pack_synth(out)
+    if 'sep' in parts:
+        pack_sep(out)
 
 
 def pack_free(out):
@@ -162,43 +176,46 @@ def pack_free(out):
 
 
 def pack_synth(out):
+    _pack_drawn(out, 'synth', SYNTH_SEED, SYNTH_N, ('element', 'icon', 'plate', 'area', 'area_join'))
+
+
+def pack_sep(out):
+    _pack_drawn(out, 'sep', SEP_SEED, SEP_N, ('sep',), separators=True)
+
+
+def _pack_drawn(out, part, seed, n, extra, separators=False):
+    """n pictures of synth2.Pictures2 (test side, seed) as tier part part: the picture, the stroke and ignore
+    targets, the squeeze and the unit targets, and the maps named in extra (each the item's <name>_net, or 'area' and
+    'area_join')."""
     import bank
     import synth2
-    (out / 'manifest_synth.json').unlink(missing_ok=True)  # written last: an interrupted pack has none
-    ds = synth2.Pictures2(1, seed=SYNTH_SEED, split='test')
+    (out / f'manifest_{part}.json').unlink(missing_ok=True)  # written last: an interrupted pack has none
+    ds = synth2.Pictures2(1, seed=seed, split='test', separators=separators)
     setup = bank.setup('test', 'evaluate2.py')
-    n = SYNTH_N
-    arrays = dict(rgb=(np.uint8, (n, GH, GW, 3)), stroke=(np.uint8, (n, GH, GW)), ignore=(np.uint8, (n, GH, GW)),
-                  element=(np.int16, (n, GH, GW)), icon=(np.uint8, (n, GH, GW)), plate=(np.uint8, (n, GH, GW)),
-                  area=(np.int16, (n, GH, GW)), area_join=(np.int16, (n, GH, GW)), squeeze=(np.float32, (n,)),
-                  in_unit=(np.uint8, (n, CH, CW)), links=(np.uint8, (n, 4, CH, CW)))
-    mm = {k: _memmap(out / f'synth_{k}.npy', d, s) for k, (d, s) in arrays.items()}
+    kinds = dict(rgb=(np.uint8, (n, GH, GW, 3)), stroke=(np.uint8, (n, GH, GW)), ignore=(np.uint8, (n, GH, GW)),
+                 element=(np.int16, (n, GH, GW)), icon=(np.uint8, (n, GH, GW)), plate=(np.uint8, (n, GH, GW)),
+                 sep=(np.uint8, (n, GH, GW)), area=(np.int16, (n, GH, GW)), area_join=(np.int16, (n, GH, GW)),
+                 squeeze=(np.float32, (n,)), in_unit=(np.uint8, (n, CH, CW)), links=(np.uint8, (n, 4, CH, CW)))
+    keys = ('rgb', 'stroke', 'ignore', 'squeeze', 'in_unit', 'links') + tuple(extra)
+    mm = {k: _memmap(out / f'{part}_{k}.npy', *kinds[k]) for k in keys}
     meta = []
     t0 = time.time()
-    nat = out / 'synth_native'
+    nat = out / f'{part}_native'
     nat.mkdir(exist_ok=True)
     for i in range(n):
         it = ds[i]
-        mm['rgb'][i] = E.net_picture(it['rgb'])
         np.save(nat / f'{i:05d}.npy', np.ascontiguousarray(it['rgb'], np.uint8))
-        mm['stroke'][i] = it['stroke_net']
-        mm['ignore'][i] = it['ignore_net']
-        mm['element'][i] = it['element_net']
-        mm['icon'][i] = it['icon_net']
-        mm['plate'][i] = it['plate_net']
-        mm['area'][i] = it['area']
-        mm['area_join'][i] = it['area_join']
-        mm['squeeze'][i] = it['squeeze']
-        mm['in_unit'][i] = it['in_unit']
-        mm['links'][i] = it['links']
+        for k in keys:  # the item's maps at the network's size are named <name>_net, but for these
+            whole = k in ('squeeze', 'in_unit', 'links', 'area', 'area_join')
+            mm[k][i] = E.net_picture(it['rgb']) if k == 'rgb' else it[k if whole else f'{k}_net']
         meta.append(dict(kind=it['kind'], size=list(it['rgb'].shape[:2]), stats=it['stats'],
                          unit_drawing=it['unit_drawing']))
     for m in mm.values():
         m.flush()
-    (out / 'synth.json').write_text(json.dumps(dict(seed=SYNTH_SEED, pictures=meta)), encoding='utf-8')
-    (out / 'manifest_synth.json').write_text(json.dumps(dict(  # what packed it (audit 2 E2); exp.py's tier key reads it
-        setup, seed=SYNTH_SEED, n=SYNTH_N), indent=1), encoding='utf-8')
-    print(f'synth: {n} pictures in {time.time() - t0:.0f} s')
+    (out / f'{part}.json').write_text(json.dumps(dict(seed=seed, pictures=meta)), encoding='utf-8')
+    (out / f'manifest_{part}.json').write_text(json.dumps(dict(  # what packed it (audit 2 E2); exp.py's tier key
+        setup, seed=seed, n=n), indent=1), encoding='utf-8')
+    print(f'{part}: {n} pictures in {time.time() - t0:.0f} s')
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -218,14 +235,17 @@ def _to_net(kept, op):
 def load(checkpoint, tier):
     import torch
     if str(checkpoint) == 'oracle':  # the labels themselves: checks the harness (100% found, no blobs)
-        S = {k: np.load(tier / f'synth_{k}.npy', mmap_mode='r') for k in ('stroke', 'in_unit', 'links')}
+        S = {}
 
         def oracle(part, i, net_u8, squeeze):
             if part == 'free':
                 return np.zeros((GH, GW), bool), np.zeros((CH, CW), np.int32), 0
-            comp = components((np.asarray(S['in_unit'][i]) == 1).astype(np.float32),
-                              (np.asarray(S['links'][i]) == 1).astype(np.float32))
-            prot, dropped = grouped(np.asarray(S['stroke'][i]) >= CUT, comp)
+            if part not in S:
+                S[part] = {k: np.load(tier / f'{part}_{k}.npy', mmap_mode='r') for k in ('stroke', 'in_unit', 'links')}
+            P = S[part]
+            comp = components((np.asarray(P['in_unit'][i]) == 1).astype(np.float32),
+                              (np.asarray(P['links'][i]) == 1).astype(np.float32))
+            prot, dropped = grouped(np.asarray(P['stroke'][i]) >= CUT, comp)
             return prot, comp, dropped
         return oracle
     dev = torch.device('cuda')
@@ -234,6 +254,8 @@ def load(checkpoint, tier):
     state = torch.load(checkpoint, map_location=dev, weights_only=True)
     kind = state.get('kind', 'mask')
     if kind == 'mask':  # today's whole-picture model (lu27 and its rounds): strokes only, its own native pass
+        # with its own skip (.1, as host_sbs_text_mask_cs.hlsl runs it): a skipped pixel's opacity, up to 25 of
+        # 255, is 0 there too, so SKIP's exactness does not apply to it (final audit 12-05)
         from model import Mask
         m = Mask().to(dev).eval()
         m.load_state_dict(state['model'])
@@ -266,6 +288,19 @@ def load(checkpoint, tier):
 
 # ---------------------------------------------------------------------------------------------------------------
 # Metrics
+
+def sep_counts(prot, stroke, sep):
+    """One separator picture's counts (the separators' metric above): lines, lines found, line pixels and those
+    protected, glyph pixels and those protected. prot: bool, stroke and sep: the uint8 targets, all at the network's
+    size."""
+    yes = stroke >= CUT
+    line, glyph = yes & (sep >= CUT), yes & (sep == 0)
+    nb, lab = cv2.connectedComponents(line.astype(np.uint8), connectivity=8)
+    tot = np.bincount(lab[line], minlength=nb)[1:]
+    hit = np.bincount(lab[line & prot], minlength=nb)[1:]
+    return (nb - 1, int((hit >= ELEMENT_COVER * tot).sum()), int(line.sum()), int((line & prot).sum()),
+            int(glyph.sum()), int((glyph & prot).sum()))
+
 
 def blobs(protected):
     """Sizes of the 8-connected blobs of a bool map."""
@@ -399,7 +434,9 @@ def score(tier, checkpoint, out_json):
     protect = load(checkpoint, tier)
     t0 = time.time()
     res = dict(checkpoint=str(checkpoint), cut=CUT, blob=BLOB)
-    dropped = 0  # protected pixels a unit past MAX_UNITS left out (native pixels; the oracle's at the network's size)
+    # protected pixels a unit past MAX_UNITS left out (native pixels; the oracle's at the network's size), over every
+    # part the tier holds (with the separator part since 12-05: not comparable with a tier packed without it)
+    dropped = 0
 
     # Text-free pictures: blob share per group.
     rows = json.loads((tier / 'free.json').read_text(encoding='utf-8'))
@@ -489,6 +526,21 @@ def score(tier, checkpoint, out_json):
             res['merge_harmless_rate'] = round(100 * (un['merged'] - un['harmful']) / un['units'], 2)
         res['split_rate'] = round(100 * un['split'] / un['units'], 2)
         res['units'] = un['units']
+
+    # Separator pictures (owner 12-05): the lines' own pixels, and the glyphs' beside them.
+    if (tier / 'manifest_sep.json').exists():
+        P = {k: np.load(tier / f'sep_{k}.npy', mmap_mode='r') for k in ('rgb', 'stroke', 'sep', 'squeeze')}
+        lines = found = line_px = line_hit = glyph_px = glyph_hit = 0
+        for i in range(len(P['rgb'])):
+            prot, _, n = protect('sep', i, P['rgb'][i], P['squeeze'][i])
+            dropped += n
+            got = sep_counts(prot, np.asarray(P['stroke'][i]), np.asarray(P['sep'][i]))
+            lines, found, line_px, line_hit, glyph_px, glyph_hit = (
+                a + b for a, b in zip((lines, found, line_px, line_hit, glyph_px, glyph_hit), got))
+        res['sep_found'] = round(100 * found / max(1, lines), 2)
+        res['sep_lines'] = lines
+        res['sep_line_recall'] = round(100 * line_hit / max(1, line_px), 2)
+        res['sep_glyph_recall'] = round(100 * glyph_hit / max(1, glyph_px), 2)
     res['unit_cap_pixels'] = dropped
     res['seconds'] = round(time.time() - t0, 1)
     Path(out_json).write_text(json.dumps(res, indent=1), encoding='utf-8')
@@ -497,7 +549,7 @@ def score(tier, checkpoint, out_json):
 
 if __name__ == '__main__':
     if len(sys.argv) in (3, 4) and sys.argv[1] == 'pack':
-        pack(Path(sys.argv[2]), sys.argv[3:] or ('free', 'synth'))
+        pack(Path(sys.argv[2]), *([sys.argv[3:]] if sys.argv[3:] else []))  # pack()'s default: every part
     elif len(sys.argv) == 5 and sys.argv[1] == 'score':
         score(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
     else:

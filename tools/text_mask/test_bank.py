@@ -1,7 +1,9 @@
 """bank.py and model2.Net: the bank's stored points give the native pass exactly what Net.points computes from the
 native picture; the element share spreads points evenly over elements; train2's losses run and are finite."""
+import math
 import unittest
 
+import cv2
 import numpy as np
 import torch
 
@@ -137,28 +139,79 @@ class Losses(unittest.TestCase):
         self.assertLess(float(got['under']['blob']), .05)
 
     def test_every_thin_line_fills_a_window(self):
-        """A 1 px false line of a blob's length fills a third of some band at every row, column and diagonal
-        position, the last row included (audit 6: bands every 4 pixels missed every fourth line)."""
-        L = 125
-        for kind in ('level', 'upright', 'diagonal', 'anti'):
-            for at in list(range(200, 204)) + ([GH - 1] if kind == 'level' else []):
-                q = torch.zeros(1, 1, GH, GW)
-                i = torch.arange(L)
-                if kind == 'level':
-                    q[0, 0, at, 300 + i] = 1
-                elif kind == 'upright':
-                    q[0, 0, 100 + i, at + 300] = 1
-                elif kind == 'diagonal':
-                    q[0, 0, 100 + i, at + i] = 1
-                else:
-                    q[0, 0, 100 + i, at + 300 - i] = 1
-                self.assertGreater(float(train2.window_means(q).max()), .33 - 1e-3, (kind, at))
+        """A 1 px false line of a blob's length (125 pixels) fills .19 of some band at every angle and every
+        position on the windows' grid (final audit 12-05: four bands left lines at 15-40 degrees at .09, under the
+        cut .15; audit 6: bands every 4 pixels missed every fourth line), and a third at a level row, the last row
+        included."""
+        lines = []
+        for deg in range(0, 180, 3):
+            t = math.radians(deg)
+            half = 62 / max(abs(math.cos(t)), abs(math.sin(t)))
+            for oy, ox in ((0, 0), (1, 1), (2, 3), (3, 2)):
+                im = np.zeros((220, 220), np.float32)
+                c = 110
+                cv2.line(im, (round(c + ox - half * math.cos(t)), round(c + oy - half * math.sin(t))),
+                         (round(c + ox + half * math.cos(t)), round(c + oy + half * math.sin(t))), 1., 1, cv2.LINE_8)
+                lines.append(im)
+        best = train2.window_means(torch.from_numpy(np.stack(lines))[:, None]).max(1).values
+        self.assertGreater(float(best.min()), .19)
+        for at in list(range(200, 204)) + [GH - 1]:
+            q = torch.zeros(1, 1, GH, GW)
+            q[0, 0, at, 300:425] = 1
+            self.assertGreater(float(train2.window_means(q).max()), .33 - 1e-3, at)
+
+    def test_element_points_bring_each_network_pixel_to_the_cut(self):
+        """Every native point of an element at its share of the cut plus the margin brings each network pixel with a
+        stroke target at the cut to it, by the host's rule (per-pixel 8 bits, area mean); thin strokes of a 4K
+        picture too (final audit 12-05: a fixed level of the cut plus the margin left a 1 px stroke at .08)."""
+        from elements import CUT, area_mean
+        H, W = 4 * GH, 4 * GW
+        a = np.zeros((H, W), np.float32)
+        a[1001, 1000:1600] = 1                     # 1 px, a quarter of its network pixels
+        a[1201:1203, 1000:1600] = .5               # 2 px at half opacity
+        a[1400:1440, 1000:1600] = 1                # a solid bar
+        a[1600:1640, 1000:1600] = cv2.GaussianBlur(np.pad(np.ones((20, 600), np.float32), 10), (0, 0), 2.)[:, 10:-10]
+        net = np.rint(area_mean(a) * 255).astype(np.uint8)
+        ys, xs = np.nonzero(a[990:1650, 990:1610] >= 0)
+        ys, xs = ys + 990, xs + 990
+        alpha = np.rint(a[ys, xs] * 255).astype(np.uint8)
+        b = dict(stroke=torch.from_numpy(net)[None], gy=torch.from_numpy((ys + .5) * (GH / H) - .5).float()[None],
+                 gx=torch.from_numpy((xs + .5) * (GW / W) - .5).float()[None], alpha=torch.from_numpy(alpha)[None],
+                 ignored=torch.zeros(1, len(ys), dtype=torch.bool),
+                 point_element=torch.from_numpy((alpha > 0).astype(np.int16))[None])
+        on, share = train2.element_points(b)
+        cut = math.log(CUT / (255 - CUT))
+
+        def protected(p):
+            op = np.zeros((H, W), np.uint8)
+            op[ys, xs] = np.rint(p * 255).astype(np.uint8)
+            return np.rint(area_mean(op.astype(np.float32))) >= CUT
+
+        p = torch.where(on, torch.sigmoid(train2.element_target(share)), torch.zeros(())).numpy()[0]
+        want = net >= CUT
+        self.assertGreater(int(want.sum()), 1000)
+        self.assertEqual(int((want & ~protected(p)).sum()), 0)
+        old = np.where(alpha >= CUT, 1 / (1 + math.exp(-(cut + train2.MARGIN))), 0.)  # the fixed level
+        self.assertGreater(int((want & ~protected(old)).sum()), 100)
+
+    def test_element_target_is_reachable(self):
+        """A point that must reach share 1 (full opacity in a network pixel at the cut) has a target a prediction
+        reaches, and at a prediction of 1 its hinge is small (audit 12-05: logit(1) + MARGIN lay past every
+        prediction, a floor of 1.31 and a push without end); shares well under 1 keep the margin."""
+        t = train2.element_target(torch.tensor([1., .5]))
+        top = train2.logit(torch.tensor(1.))
+        self.assertLess(float(t[0]), float(top) - 1)
+        self.assertLess(float(torch.nn.functional.softplus(t[0] - top)), .15)
+        self.assertAlmostEqual(float(t[1]), float(train2.logit(torch.tensor(.5))) + train2.MARGIN, places=5)
 
     def test_squeeze_keeps_the_gradient(self):
-        for v in (0., 1.):
-            p = torch.tensor(v, requires_grad=True)
-            train2.logit(p).backward()
-            self.assertNotEqual(float(p.grad), 0., v)
+        """At 0 and 1 the logit, the native term's cross-entropy and the blob term keep a gradient (audit F4: a clamp
+        gave a confidently wrong point none)."""
+        for f in (train2.logit, lambda p: train2.bce(p, torch.tensor(.5)), train2.blob_term):
+            for v in (0., 1.):
+                p = torch.tensor(v, requires_grad=True)
+                f(p).backward()
+                self.assertNotEqual(float(p.grad), 0., v)
 
 
 if __name__ == '__main__':

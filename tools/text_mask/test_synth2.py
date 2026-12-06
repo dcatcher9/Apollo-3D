@@ -22,10 +22,10 @@ def word(s, scale, at=(400, 500), size=(W, H)):
     return a.astype(np.float32) / 255
 
 
-def finish(*drawings, size=(W, H)):
+def finish(*drawings, size=(W, H), seed=0, sep=False):
     """_finish2 over drawings [(text, plate map or None, scene, defocus[, mark map])] painted on a grey picture in
-    order, each plate dark under its text, each mark white; a seed whose first draw (the final blur) is above 0.3, so
-    no blur."""
+    order, each plate dark under its text, each mark white; by default a seed whose first draw (the
+    final blur) is above 0.3, so no blur. sep: the plates are separator lines."""
     w, h = size
     plate = np.full((h, w, 3), GREY, np.float32)
     drawn = []
@@ -37,9 +37,10 @@ def finish(*drawings, size=(W, H)):
         plate = plate * (1 - t[..., None]) + 240 * t[..., None]
         if mk is not None:
             plate = plate * (1 - mk[..., None]) + 240 * mk[..., None]
-        drawn.append(dict(t=t, mk=mk, pl=pl, box=np.s_[0:h, 0:w], crop=before.copy(), scene=scene, defocus=defocus))
-    rng = np.random.default_rng(0)
-    assert np.random.default_rng(0).random() >= .3
+        drawn.append(dict(t=t, mk=mk, pl=pl, box=np.s_[0:h, 0:w], crop=before.copy(), scene=scene, defocus=defocus,
+                          sep=sep))
+    rng = np.random.default_rng(seed)
+    assert seed != 0 or np.random.default_rng(0).random() >= .3
     ds = synth2.Pictures2.__new__(synth2.Pictures2)
     return ds._finish2(rng, plate, drawn, 'test', w, h)
 
@@ -174,6 +175,84 @@ class Synth2Rules(unittest.TestCase):
         self.assertTrue(on_line and on_line <= on_text, (on_line, on_text))
         # the lines join the columns they separate into one unit (REDESIGN section 4; audit 3 S3)
         self.assertEqual(len({s[3] for s in it['stats'] if s[0] == 'yes'}), 1, it['stats'])
+
+    def test_level_separators_join_their_text(self):
+        """Every kind of level separator (owner 12-05) is a stroke of its text, takes its element and joins the text
+        it separates into one unit, at several seeds."""
+        for kind in synth2.RULE_KINDS:
+            drawn = 0
+            for seed in range(6):
+                plate = np.full((H, W, 3), GREY, np.float32)
+                t, pl = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
+                synth2._level_rules(np.random.default_rng(seed), W, H, plate, t, pl, kind=kind)
+                if pl.max() < .5:
+                    continue
+                drawn += 1
+                it = finish((t, pl, False, 0.))
+                self.assertEqual({s[0] for s in by_role(it, 'plate')}, {'yes'}, (kind, seed, it['stats']))
+                on_text = set(it['element'][t > .5].tolist()) - {0}
+                on_line = set(it['element'][(pl > .5) & (t < .02)].tolist())
+                self.assertTrue(on_line and on_line <= on_text, (kind, seed, on_line, on_text))
+                self.assertEqual(len({s[3] for s in it['stats'] if s[0] == 'yes'}), 1, (kind, seed, it['stats']))
+            self.assertGreaterEqual(drawn, 4, kind)
+
+    def test_separator_pictures_label_their_lines(self):
+        """The separator test part: most pictures hold separator lines, nearly all of their pixels 'yes'."""
+        import paths  # noqa: F401 (the generator's sources must be set: TEXT_MASK_* variables)
+        ds = synth2.Pictures2(1, seed=900777, split='test', separators=True)
+        held = line = yes = 0
+        for i in range(8):
+            it = ds[i]
+            L = it['sep_net'] >= E.CUT
+            held += bool(L.any())
+            line += int(L.sum())
+            yes += int((L & (it['stroke_net'] >= E.CUT)).sum())
+        self.assertGreaterEqual(held, 5)
+        self.assertGreater(yes, .95 * line)
+
+    def test_rules_leave_the_rest_of_a_picture(self):
+        """The separator drawings come from a random stream of their own: with stand-in drawers that draw nothing
+        (and use random numbers as the real ones do), every picture is the same as without them, so a picture that
+        draws none is the same as before they existed."""
+        def nothing(rng, W, H, plate, alpha, plates, kind=None, force=False, hard=False):
+            rng.random(7)
+
+        ds = synth2.Pictures2(1, seed=900001, split='test')
+        keep = synth2.RULES, synth2._level_rules, synth2._vertical
+        try:
+            synth2._level_rules = synth2._vertical = nothing
+            got = {}
+            for rules in (0., 1.):
+                synth2.RULES = rules
+                got[rules] = [ds[i]['rgb'] for i in range(4)]
+        finally:
+            synth2.RULES, synth2._level_rules, synth2._vertical = keep
+        for i in range(4):
+            self.assertTrue(np.array_equal(got[0.][i], got[1.][i]), i)
+
+    def test_separator_map_is_blurred_as_the_stroke(self):
+        """Under the final blur the separator map spreads as the stroke does, so a line's blurred fringe counts as
+        the line, not as glyph pixels (audit 12-05: a smoothed edge's network pixel, under the cut, the blur lifts
+        past it in the stroke; 6% of the combined trial's yes line pixels)."""
+        def strong(s):  # the final blur drawn, near its widest (a 1-px-wide fringe reaches the cut)
+            r = np.random.default_rng(s)
+            return r.random() < .3 and r.uniform(.3, .8) > .75
+        seed = next(s for s in range(1000) if strong(s))
+        t = word('CHANNEL', 2.)
+        ys, xs = np.nonzero(t > .1)
+        x = int(xs.max() + .4 * h_full(t))
+        text = cv2.dilate((E.to_net(t) > 0).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+        seen = 0
+        for dx in range(4):  # the line at every offset to the network's pixels
+            pl = np.zeros((H, W), np.float32)
+            pl[ys.min():ys.max() + 1, x + dx:x + dx + 4] = 1.
+            pl[ys.min():ys.max() + 1, x + dx + 4] = .22  # a smoothed edge: a network pixel under the cut
+            it = finish((t, pl, False, 0.), seed=seed, sep=True)
+            near = cv2.dilate((E.to_net(pl) > 0).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+            line = (it['stroke_net'] >= E.CUT) & near & ~text
+            seen += int(line.sum())
+            self.assertEqual(int((line & (it['sep_net'] < E.CUT)).sum()), 0, dx)
+        self.assertGreater(seen, 0)
 
     def test_thin_line_beside_text_joins_it(self):
         t = word('CHANNEL', 2.)

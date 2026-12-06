@@ -64,13 +64,15 @@ PY = sys.executable
 # metric -> True when higher is better
 METRICS = {'element_recall': True, 'element_coverage': True, 'unit_recall': True, 'merge_rate': False,
            'merge_harmful_rate': False, 'merge_harmless_rate': False, 'split_rate': False,
-           'synth_blob_share': False, 'blob_share_all': False}
+           'synth_blob_share': False, 'blob_share_all': False, 'sep_found': True, 'sep_line_recall': True,
+           'sep_glyph_recall': True}
 # Shown, never decide (owner 12-05): harmless merges cost nothing (owner 12-04: the units of one drawing take one
 # plane), so merges decide by the harmful rate; the element coverage shows how near the line the recall's elements are.
-SHOWN = {'merge_rate', 'merge_harmless_rate', 'element_coverage'}
+# The separators (owner 12-05): lines found decide; the lines' and glyphs' pixel recall are shown beside it.
+SHOWN = {'merge_rate', 'merge_harmless_rate', 'element_coverage', 'sep_line_recall', 'sep_glyph_recall'}
 # The stability target (REDESIGN.md section 6): the largest gap between seeds of one arm, per metric. A metric whose
 # step (one picture, element or unit) is past its limit cannot show the target and is reported 'too small'.
-LIMITS = {'element_recall': 1., 'unit_recall': 1., 'merge_harmful_rate': 1., 'split_rate': 1.}
+LIMITS = {'element_recall': 1., 'unit_recall': 1., 'merge_harmful_rate': 1., 'split_rate': 1., 'sep_found': 2.}
 BLOB_LIMIT = 2.
 
 
@@ -222,13 +224,15 @@ def newest(runs):
 
 
 def resolution(s, m):
-    """A metric's step in percent: one picture of its group, one element, one unit."""
+    """A metric's step in percent: one picture of its group, one element, one unit. The share over all pictures
+    counts each picture once: a combined group (evaluate2.COMBINED) repeats its parts' (final audit 12-05)."""
+    from evaluate2 import COMBINED
     if m.startswith('blob '):
         n = s.get('free_pictures', {}).get(m[5:])
     else:
-        n = {'blob_share_all': sum(s.get('free_pictures', {}).values()) or None,
+        n = {'blob_share_all': sum(v for g, v in s.get('free_pictures', {}).items() if g not in COMBINED) or None,
              'synth_blob_share': s.get('synth_pictures', 300),
-             'element_recall': s.get('elements')}.get(m, s.get('units'))
+             'element_recall': s.get('elements'), 'sep_found': s.get('sep_lines')}.get(m, s.get('units'))
     return 100 / n if n else 0.
 
 

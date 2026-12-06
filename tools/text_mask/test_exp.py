@@ -60,6 +60,41 @@ class Stability(unittest.TestCase):
         self.assertFalse(met)
 
 
+class Table(unittest.TestCase):
+    def test_shown_metrics_never_decide(self):
+        """An arm far worse on the shown metrics (merges, coverage) and better on unit recall is adopted, with no
+        verdict on the shown ones (final audit 12-05: nothing tested SHOWN in the verdicts or the adopt rule)."""
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from pathlib import Path
+        base = dict(free_pictures={'films': 300, 'films all': 300}, synth_pictures=300, elements=448, units=430,
+                    blob_share={'films': 10., 'films all': 10.}, blob_share_all=10., synth_blob_share=30.,
+                    element_recall=94., unit_recall=80., merge_rate=10., merge_harmful_rate=.5, split_rate=.2,
+                    element_coverage=97.)
+        arm = dict(base, unit_recall=90., merge_rate=30., element_coverage=80.)
+        with tempfile.TemporaryDirectory() as d:
+            for k, (name, s) in enumerate((('control', base), ('a', arm))):
+                for seed in (27, 28):
+                    f = Path(d) / f'2026120{k}-0000{seed}-t-{name}-s{seed}'
+                    f.mkdir()
+                    (f / 'run.json').write_text(json.dumps(dict(config={'name': 't'}, arm=name, seed=seed, code='c',
+                                                                tier='x')), encoding='utf-8')
+                    (f / 'score.json').write_text(json.dumps(s), encoding='utf-8')
+            with contextlib.redirect_stdout(io.StringIO()):
+                X.table(dict(runs=d, name='t'))
+            res = json.loads((Path(d) / 't-table.json').read_text(encoding='utf-8'))
+        self.assertNotIn('verdict', res['a']['merge_rate'])
+        self.assertNotIn('verdict', res['a']['element_coverage'])
+        self.assertEqual(res['a']['unit_recall']['verdict'].split()[0], 'better')
+        self.assertTrue(res['a']['adopt'])
+
+    def test_overall_step_counts_each_picture_once(self):
+        s = dict(free_pictures={'live films': 34, 'live films 2': 227, 'live films all': 261, 'photos': 90})
+        self.assertAlmostEqual(X.resolution(s, 'blob_share_all'), 100 / 351)
+
+
 class SameSetup(unittest.TestCase):
     r = dict(config={'trainer': 'train2.py'}, args={'--seed': 27}, code='c', data={'env': {}}, tier='t')
 

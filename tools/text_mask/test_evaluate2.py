@@ -97,10 +97,34 @@ class Units(unittest.TestCase):
                 self.assertTrue(label.any(), (H, w, soft))
                 self.assertEqual(int((label & ~net).sum()), 0, (H, w, soft))
                 self.assertEqual(int((net & ~label).sum()), 0, (H, w, soft))
+        # blurred shapes of every size: the host rounds each native pixel before the mean, the labels after it, so a
+        # perfect pass may differ from the labels on a few edge pixels (final audit 12-05: 0.1%)
+        rng = np.random.default_rng(5)
+        a = np.zeros((1080, 1920), np.float32)
+        for _ in range(300):
+            cv2.circle(a, (int(rng.integers(0, 1920)), int(rng.integers(0, 1080))), int(rng.integers(1, 12)), 1., -1)
+        a = cv2.GaussianBlur(a, (0, 0), 1.5)
+        label = np.rint(E.area_mean(a) * 255) >= E.CUT
+        op = np.rint(a * 255).astype(np.uint8)
+        net = V._to_net(op > 0, op)
+        self.assertLess(int((label ^ net).sum()), .005 * int(label.sum()))
         # the old rule, a cut before the mean, misses soft edges: the test sees the difference
         op = np.rint(cv2.GaussianBlur(a, (0, 0), 1.) * 255).astype(np.uint8)
         label = np.rint(E.area_mean(op.astype(np.float32))) >= E.CUT
         self.assertGreater(int((label & ~V._to_net(op >= E.CUT, op)).sum()), 0)
+
+    def test_separator_counts(self):
+        stroke = np.zeros((E.GH, E.GW), np.uint8)
+        sep = np.zeros_like(stroke)
+        stroke[100:140, 100:130] = 255  # a glyph block
+        stroke[100:140, 140:142] = sep[100:140, 140:142] = 200  # a line beside it
+        stroke[200:202, 100:300] = sep[200:202, 100:300] = 200  # a rule under it
+        stroke[300:340, 400:402] = 200  # a line the labels hold but no separator drew: counted as neither
+        sep[300:340, 400:402] = 10
+        prot = np.zeros(stroke.shape, bool)
+        prot[100:140, 100:142] = True  # the glyphs and the line beside them
+        prot[200:202, 100:150] = True  # a quarter of the rule
+        self.assertEqual(V.sep_counts(prot, stroke, sep), (2, 1, 80 + 400, 80 + 100, 1200, 1200))
 
     def test_units_past_the_plane_table_protect_nothing(self):
         cells = np.zeros((E.CH, E.CW), np.float32)
