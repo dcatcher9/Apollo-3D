@@ -203,11 +203,11 @@ def main():
         on = F.max_pool2d(F.adaptive_max_pool2d(level_ink[:, None], (GH // 4, GW // 4)), (3, 7), 1, (1, 3))
         off = F.max_pool2d(F.adaptive_max_pool2d(tilted[:, None], (GH // 4, GW // 4)), (3, 5), 1, (1, 2))
         lev_t = (on > .3).float()
-        # the region is not asked about free text's cells (and one more around), unless they are a line's
+        # the region is 'ignore' on free text's cells (and one more around), unless they are a line's
         lev_ok = 1 - (F.max_pool2d(F.adaptive_max_pool2d(tfree[:, None], (GH // 4, GW // 4)), (3, 5), 1, (1, 2))
                       > .3).float()
-        # (apply_labels' LOGO, owner 12-03) a corner logo's mark is the logo branch's; the region is asked nothing
-        # about its cells, letters of the mark included (the bank's marks were taught as region positive, the drawn
+        # (apply_labels' LOGO, owner 12-03) a corner logo's mark is the logo branch's; its cells are 'ignore'
+        # for the region, letters of the mark included (the bank's marks were taught as region positive, the drawn
         # logos' icons as negative)
         mark_ok = (F.adaptive_max_pool2d(mark[:, None], (GH // 4, GW // 4)) <= .3).float()
         # the columns' part: a column's cells and one more around, two along the column
@@ -234,7 +234,7 @@ def main():
         # The logo: its ink per cell, the area where it is (its cells and one more around), and its edges per pixel.
         m_lo = -F.adaptive_max_pool2d(-mark[:, None], (GH, GW))[:, 0]
         m_hi = F.adaptive_max_pool2d(mark[:, None], (GH, GW))[:, 0]
-        # the corner logo is not asked about free text either (the host protects the greater of both)
+        # free text is 'ignore' for the corner logo as well (the host protects the greater of both)
         lw = ((F.adaptive_max_pool2d(tfree[:, None], (GH, GW))[:, 0] <= .1) | (m_hi > .1)).float()
         l_logo = (F.binary_cross_entropy_with_logits(logo_raw[:, 0], m_lo, reduction='none')
                   * (1 + 2 * (m_lo < .1) + 2 * (m_lo > .9)) * lw).mean() \
@@ -266,7 +266,7 @@ def main():
         box, core = unit_masks(boxes, *u.shape[-2:])
         unit_t = torch.stack((box.any(1), core.any(1)), 1).float()
         l_unit = F.binary_cross_entropy_with_logits(u, unit_t, reduction='none') * (1 + 4 * unit_t)
-        # free text's cells (and one more around) are not asked, unless they are in a unit
+        # free text's cells (and one more around) are 'ignore', unless they are in a unit
         uf = F.max_pool2d(F.adaptive_max_pool2d(tfree[:, None], u.shape[-2:]), 3, 1, 1) > .3
         l_unit = l_unit * torch.maximum((~uf).float(), unit_t[:, :1])
         l_unit = l_unit.mean()
@@ -284,14 +284,14 @@ def main():
             t_col, w_col = F.max_pool2d(r_col, (7, 3), 1, (3, 1)), F.max_pool2d(r_w * r_col, (7, 3), 1, (3, 1))
             r_t, r_pw = torch.cat((t_row, t_col), 1), torch.cat((w_row, w_col), 1)
             r_pw = r_pw * (r_t.sum() / (r_t * r_pw).sum().clamp_min(1e-6))
-            # the region is not asked about ignored cells (255) nor corner logos (3: the logo branch's, apply_labels)
+            # ignored cells (255) and corner logos (3: the logo branch's, apply_labels) are 'ignore' for the region
             r_valid = ((r_lab < 3)[:, None] | (r_t > 0)).float()
             per = F.binary_cross_entropy_with_logits(r_level, r_t, reduction='none') * (1 + 6 * r_t * r_pw) * r_valid
             l_real = per.sum() / r_valid.sum().clamp_min(1)
             u = model.coarse.last_units
             box, core = unit_masks(r_units, *u.shape[-2:])
             ut = torch.stack((box.any(1), core.any(1)), 1).float()
-            # a positive cell in no unit box (a box past real_data.UNIT_LIMIT) is not asked either
+            # a positive cell in no unit box (a box past real_data.UNIT_LIMIT) is 'ignore' as well
             lone = ((r_lab == 1) | (r_lab == 2))[:, None] & (ut[:, :1] == 0)
             u_valid = (((r_lab != 255)[:, None] & ~lone) | (ut > 0)).float()
             l_u = F.binary_cross_entropy_with_logits(u, ut, reduction='none') * (1 + 4 * ut) * u_valid

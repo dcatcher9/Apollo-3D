@@ -188,7 +188,7 @@ def layers(rng, lines, fnt, size, outline_px, spacing, canvas, origin, align, he
 
 def caption(rng, W, H, plate, box_alpha=None):
     """Draws one caption on the plate (float32 HxWx3, changed in place); returns the opacity. box_alpha, if given,
-    takes the tinted box some captions have (synth2.py: the badge rule)."""
+    takes the tinted box some captions have (synth2.py: a plate, not text)."""
     lang = str(rng.choice(LANGS))
     nlines = 1 if rng.random() < .66 else 2
     u = rng.random()
@@ -226,7 +226,7 @@ def caption(rng, W, H, plate, box_alpha=None):
     fill_im, both_im = layers(rng, lines, fnt, size, outline_px, spacing, (w, h), origin, 'center', heavy)
     # A caption need not be level to the last degree: a quarter of the captions turned up to LEVEL_TILT degrees, so
     # that 'level' reaches the angle where 'tilted' (8 degrees and more) begins instead of leaving the angles between
-    # unasked.
+    # 'ignore'.
     if rng.random() < .25:
         ang = float(rng.uniform(-LEVEL_TILT, LEVEL_TILT))
         same = both_im is fill_im

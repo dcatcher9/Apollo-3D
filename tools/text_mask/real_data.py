@@ -11,7 +11,7 @@ older entries go when it is cached again.
 Weights: each row/column box's positive cells weigh min(5, max(.1, REF / cells)) (a two-character card weighs as much
 as a line of REF cells, a full page of a screen recording much less); the loss scales them to a mean of 1.
 A decoration box ("deco": true, apply_labels.py) is part of its text: no unit of its own (its cells outside the
-text's unit are not asked about by the unit head), and its cells weigh as a normal line's (1), not as a box's own.
+text's unit are 'ignore' for the unit head), and its cells weigh as a normal line's (1), not as a box's own.
 """
 import json
 from pathlib import Path

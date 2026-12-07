@@ -32,9 +32,11 @@ YES_H, NO_H = 8., 4.          # glyph height in network pixels: yes from YES_H, 
 YES_C, NO_C = 18., 6.         # contrast in levels: yes from YES_C, ignore from NO_C, no below
 # The unit rule's gaps, in glyph heights (elements and units alike, audit 3 D1): along a line up to ALONG, between
 # lines up to ACROSS; lines farther apart than APART are separate units, and between ACROSS and APART the links
-# between them are not asked (ordinary leading is 0.3-0.7 h, so a single cut split evenly spaced rows by chance).
+# between them are 'ignore' (ordinary leading is 0.3-0.7 h, so a single cut split evenly spaced rows by chance).
 ALONG, ACROSS, APART = 1.8, .4, .9
 CUT = 38                      # the host's cut on the stroke map, of 255 (evaluate2, train2, bank)
+GRAPHIC = 128                 # the graphics output's 'yes': a network pixel at least this much, of 255, covered by
+#                               a drawn graphic (synth2's graphic_net, train2's graphic term)
 INK = .25                     # an element's ink: alpha at least this (a 1-pixel stroke of a 1920 picture is .5)
 CHUNK = 32                    # measure(): the stretch along a line its height is read in, network pixels
 # The 4 forward neighbours whose links a cell carries (with the cells before it, all 8).
@@ -445,8 +447,8 @@ def _shift(m, dy, dx):
 
 
 def cell_targets(area, ignore=None, joined=None):
-    """area: the units' map at the network's size (units() at ACROSS; 0 = none); ignore: a bool map of pixels the
-    labels do not ask about; joined: the same units read with lines up to APART apart joined (audit 3 D1), or None.
+    """area: the units' map at the network's size (units() at ACROSS; 0 = none); ignore: a bool map of the 'ignore'
+    pixels; joined: the same units read with lines up to APART apart joined (audit 3 D1), or None.
     Returns (in_unit uint8 CHxCW, links uint8 4xCHxCW) with 255 = ignored. A cell is in a unit when any of its
     pixels is; a cell touched by two units takes the one with more of its pixels, and its links are ignored. Not
     asked: a cell in a unit by one reading and not the other, a link the two readings answer differently, and a

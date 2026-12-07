@@ -1,7 +1,7 @@
 """The redesign's evaluation harness (REDESIGN.md section 6), quick tier: the numbers are the losses' targets,
 counted per element, per unit and per picture at the host's cut, after the host's grouping rule.
 
-  pack <out> [free|synth|sep]
+  pack <out> [free|synth|sep|low|real]
                    freezes the tier (or one part) into memory-mapped arrays at the network's size (960x544), and
                    each picture at its own size (free_native/, synth_native/, sep_native/: the native pass runs there):
                    free.*   the text-free pictures (a manifest of groups, minus the re-check's exclusions and
@@ -10,9 +10,14 @@ counted per element, per unit and per picture at the host's cut, after the host'
                    synth.*  SYNTH_N synthetic test pictures (synth2.Pictures2, seed SYNTH_SEED) and their labels
                    sep.*    SEP_N separator test pictures (synth2.Pictures2 with separators, seed SEP_SEED): drawn
                             columns with lines between them, or level text with rules, dividers, underlines or bars
+                   low.*    LOW_N pictures of one plain line of low contrast each (P2, owner 12-05), seed LOW_SEED
+                   real.*   the held-out labelled real frames (TEXT_MASK_REAL_FRAMES, real_data's 'test' side); left
+                            out with a note when the variable is not set
   score <tier> <checkpoint> <out.json>
                    runs the checkpoint on the GPU over the packed tier and writes one JSON. The checkpoint
                    'oracle' scores the labels themselves, a check of the harness (all found, no false blobs).
+                   Beside <out.json> it writes <out>.detail.json: the same counts per picture, element and line, so
+                   two checkpoints can be compared on the same pictures (exp.py's paired counts).
 
 Metrics (cut CUT/255 on the stroke opacity). Protection is found as the host finds it (audit F1, 12-05): the native
 pass at the picture's own size, then the grouping there (unit_lookup, MAX_UNITS); a pixel at the network's size is
@@ -25,12 +30,13 @@ shapes (final audit 12-05). The metrics count those pixels:
                    BLOB or more pixels at the network's size (500 at 1080p). The synthetic pictures' false blobs
                    count the pixels that are no stroke and more than 2 px (3 or more) from any ink: a stroke target
                    over 5 of 255 or ignored (audit F5; train2's margin and blob terms use the same pixels).
-  separators found the share of separator lines (owner 12-05) with at least ELEMENT_COVER of their pixels
-                   protected, on the separator pictures: a line's pixels are those labelled 'yes' where the line alone
-                   reaches the cut at the network's size, a line each 8-connected group of them; the lines' and the
-                   glyphs' pixel recall are shown beside it (a tier packed without the part reports none)
+  separators found the share of separator lines with at least ELEMENT_COVER of their pixels protected, on the
+                   separator pictures. Since 12-06 a line is "not text" (graphics), so LOWER is better: it counts
+                   the lines the network still protects. A line's pixels are those where the line alone reaches the
+                   cut at the network's size, a line each 8-connected group of them; the lines' and the glyphs'
+                   pixel recall are shown beside it (a tier packed without the part reports none)
   element recall   the share of 'yes' elements with at least 90% of their stroke pixels (target >= CUT and in the
-                   element) protected; target pixels in no element (3.9%: blur fringes, faint ink) ask nothing (F9)
+                   element) protected; target pixels in no element (3.9%: blur fringes, faint ink) are 'ignore' (F9)
   element coverage the mean over those elements of their protected share (shown, never decides; owner 12-05): an
                    element counts in recall at 90% only, so a few elements near the line decide it (one element of
                    ~450 is 0.22 points), and the coverage shows how near they are
@@ -43,9 +49,22 @@ shapes (final audit 12-05). The metrics count those pixels:
   merge harmful,   the merges split by drawing (owner 12-04): harmful when the component holds a unit of another
   harmless         drawing (its text can stand at another depth, and the host gives a unit one plane), harmless when
                    all the units it holds are of one drawing (a menu's rows, a table's columns)
+  recall by bin    element recall by the element's contrast (C_BINS, levels) and by its glyph height (H_BINS,
+                   network pixels), each with its count (P2, owner 12-05: the recall over all elements hid that plain
+                   text of contrast 18-36 was found under half the time; the synthetic test holds mostly clear text)
+  low found        the share of the low-contrast lines (contrast YES_C or more) with at least ELEMENT_COVER of their
+                   pixels protected, and the same by contrast (LOW_BINS)
+  real cells       on the held-out real frames: the share of the overlay cells (the labelled rows and columns of
+                   real_data, the region's 136x240 grid) holding a protected pixel, and the labelled lines hit (80% of
+                   their cells) and missed (under 20%). Overlay text is 'yes' under the old labels and the new ones;
+                   false protection is not counted there until the frames are relabelled (scene text)
+  logo             for a model with a logo plane (an arm, owner 12-05), in the picture's corners (model2.corner_zone,
+                   where the host would use it) at LOGO_CUT: the share of the synthetic pictures' letterless icon
+                   pixels there that it marks, and the share of text-free pictures with a marked blob of BLOB or more
+  units a picture  the predicted units per picture, mean and most, per part (the host's plane table holds MAX_UNITS)
   ignore share     ignored text pixels over the text pixels (target or ignored text): the limit's measure
-                   (REDESIGN.md sections 4 and 9; flagged past IGNORE_LIMIT); the ignored icons' and plates' pixels
-                   are reported apart, each over itself and the text
+                   (REDESIGN.md sections 4 and 9; flagged past IGNORE_LIMIT); the ignored icons' pixels are reported
+                   apart, over themselves and the text (no plate is ignored since 12-06)
 A model without unit outputs (today's lu27) is scored on strokes alone; with them, a protected pixel counts only
 when its cell, or one of its 3x3 neighbour cells, is in a predicted unit (section 8).
 
@@ -53,6 +72,7 @@ The text-free manifest (TEXT_MASK_EVAL_FREE, a JSON {group: [files]}) and the ex
 (TEXT_MASK_EVAL_EXCLUDE, a JSON [files], optional) are outside the repository, and so is the packed tier (the
 pack and score commands' argument).
 """
+import hashlib
 import json
 import os
 import sys
@@ -76,6 +96,13 @@ SYNTH_N, SYNTH_SEED = 300, 900001
 # The separator pictures (owner 12-05: lines between columns were found 68-74%, beside columns found 96%; the synthetic
 # test held about five pictures with separators, too few to see it): every one drawn with separators.
 SEP_N, SEP_SEED = 200, 900002
+# The low-contrast pictures (P2, owner 12-05): one plain line each, 10-24 network pixels high, its colour the mean of
+# what lies under it moved by LOW_DELTA levels; size_line found such text 32-45% at a measured contrast of 18-36.
+LOW_N, LOW_SEED, LOW_DELTA = 240, 900003, (12., 48.)
+LOW_BINS = ((18, 24), (24, 36), (36, 60), (60, 256))
+LOGO_CUT = .5                               # the logo plane's cut (a probability)
+C_BINS = ((18, 36), (36, 60), (60, 256))   # element recall by contrast, levels
+H_BINS = ((8, 12), (12, 20), (20, 1000))   # and by glyph height, network pixels
 # pack_free: a picture repeats an earlier one when no pixel of their 48x27 thumbnails differs by REPEAT grey levels or
 # more (a re-encode stays under 10; a moved object or one more stroke, even on a blank page, goes over 30)
 REPEAT = 12.
@@ -123,7 +150,7 @@ def _memmap(path, dtype, shape):
     return np.lib.format.open_memmap(str(path), mode='w+', dtype=dtype, shape=shape)
 
 
-def pack(out, parts=('free', 'synth', 'sep')):
+def pack(out, parts=('free', 'synth', 'sep', 'low', 'real')):
     out.mkdir(parents=True, exist_ok=True)
     if 'free' in parts:
         pack_free(out)
@@ -131,6 +158,10 @@ def pack(out, parts=('free', 'synth', 'sep')):
         pack_synth(out)
     if 'sep' in parts:
         pack_sep(out)
+    if 'low' in parts:
+        pack_low(out)
+    if 'real' in parts:
+        pack_real(out)
 
 
 def pack_free(out):
@@ -181,6 +212,89 @@ def pack_synth(out):
 
 def pack_sep(out):
     _pack_drawn(out, 'sep', SEP_SEED, SEP_N, ('sep',), separators=True)
+
+
+def pack_low(out):
+    """The low-contrast part: LOW_N text-free backgrounds of the test side, one plain line on each. Per picture the
+    line's stroke target and, in low.json, its measured contrast (elements.contrast at the network's size) and height
+    (its ink rows, network pixels)."""
+    import bank
+    import synth
+    import synth2
+    (out / 'manifest_low.json').unlink(missing_ok=True)
+    ds = synth2.Pictures2(1, seed=LOW_SEED, split='test')
+    ds.text_free = True
+    rgb = _memmap(out / 'low_rgb.npy', np.uint8, (LOW_N, GH, GW, 3))
+    stroke = _memmap(out / 'low_stroke.npy', np.uint8, (LOW_N, GH, GW))
+    nat = out / 'low_native'
+    nat.mkdir(exist_ok=True)
+    meta, i, k = [], 0, 0
+    while i < LOW_N:
+        rng = np.random.default_rng([LOW_SEED, k])
+        k += 1
+        W = int(rng.choice([1280, 1920, 1920, 3840]))
+        H = W * 9 // 16
+        synth.STRETCH[0] = 1.  # 16:9: no squeeze
+        plate, _ = ds._background(rng, W, H, str(rng.choice(['live', 'live', '3d', '2d', 'flat', 'dense'])))
+        plate = np.ascontiguousarray(plate, np.float32)
+        before = plate.copy()
+        size = max(8, int(round(rng.uniform(10, 24) * W / GW * 1.25)))
+        alpha = synth2.low_line(rng, plate, str(rng.choice(['zh', 'en', 'ja'])), size, float(rng.uniform(*LOW_DELTA)))
+        if alpha is None:
+            continue
+        net_a = E.area_mean(alpha)
+        rows = np.flatnonzero(alpha.max(1) >= .5)
+        target = np.clip(np.rint(net_a * 255), 0, 255).astype(np.uint8)
+        if not len(rows) or not (target >= CUT).any():
+            continue
+        im = np.clip(plate, 0, 255).astype(np.uint8)
+        c = E.contrast(net_a, E.area_mean(im), E.area_mean(np.clip(before, 0, 255).astype(np.uint8)))
+        np.save(nat / f'{i:05d}.npy', im)
+        rgb[i], stroke[i] = E.net_picture(im), target
+        meta.append(dict(contrast=round(c, 1), height=round((rows[-1] - rows[0] + 1) * GH / H, 1), size=[H, W]))
+        i += 1
+    rgb.flush()
+    stroke.flush()
+    (out / 'low.json').write_text(json.dumps(dict(seed=LOW_SEED, pictures=meta)), encoding='utf-8')
+    (out / 'manifest_low.json').write_text(json.dumps(dict(bank.setup('test', 'evaluate2.py'), seed=LOW_SEED,
+                                                           n=LOW_N), indent=1), encoding='utf-8')
+    spread = {f'{a}-{b}': sum(a <= m['contrast'] < b for m in meta) for a, b in ((0, 18),) + LOW_BINS}
+    print(f'low: {LOW_N} pictures ({k} tried), contrast', spread)
+
+
+def pack_real(out):
+    """The real part: real_data's held-out frames (whole sources out of training), each at its own size, with its
+    label map at the region's grid and its labelled lines' boxes."""
+    (out / 'manifest_real.json').unlink(missing_ok=True)
+    src = os.environ.get('TEXT_MASK_REAL_FRAMES')
+    if not src:
+        print('real: TEXT_MASK_REAL_FRAMES is not set, the part is left out')
+        return
+    import torch
+    from PIL import Image
+
+    import real_data
+    from train import unit_masks
+    d = real_data.load(src, 'test', torch.device('cpu'))
+    n = len(d['files'])
+    rgb = _memmap(out / 'real_rgb.npy', np.uint8, (n, GH, GW, 3))
+    squeeze = np.ones(n, np.float32)
+    nat = out / 'real_native'
+    nat.mkdir(exist_ok=True)
+    for i, rel in enumerate(d['files']):
+        im = np.asarray(Image.open(Path(src) / f'{rel}.png').convert('RGB'))
+        np.save(nat / f'{i:05d}.npy', im)
+        rgb[i], squeeze[i] = _picture(None, im)
+    rgb.flush()
+    np.save(out / 'real_squeeze.npy', squeeze)
+    np.save(out / 'real_lab.npy', d['lab'].numpy())
+    np.save(out / 'real_boxes.npy', unit_masks(d['units'], CH, CW)[0].numpy())
+    (out / 'real.json').write_text(json.dumps(d['files'], ensure_ascii=False), encoding='utf-8')
+    (out / 'manifest_real.json').write_text(json.dumps(dict(
+        code=paths.code_hash('evaluate2.py'), frames=n, source=str(src),
+        labels=hashlib.sha256(d['lab'].numpy().tobytes() + d['units'].numpy().tobytes()).hexdigest()[:16]), indent=1),
+        encoding='utf-8')
+    print(f'real: {n} frames, {int(((d["lab"] == 1) | (d["lab"] == 2)).sum())} overlay cells')
 
 
 def _pack_drawn(out, part, seed, n, extra, separators=False):
@@ -240,6 +354,11 @@ def load(checkpoint, tier):
         def oracle(part, i, net_u8, squeeze):
             if part == 'free':
                 return np.zeros((GH, GW), bool), np.zeros((CH, CW), np.int32), 0
+            if part == 'low':  # no unit labels: the line itself
+                return np.asarray(np.load(tier / 'low_stroke.npy', mmap_mode='r')[i]) >= CUT, None, 0
+            if part == 'real':  # every overlay cell
+                lab = np.asarray(np.load(tier / 'real_lab.npy', mmap_mode='r')[i])
+                return np.kron((lab == 1) | (lab == 2), np.ones((E.CELL, E.CELL), bool)), None, 0
             if part not in S:
                 S[part] = {k: np.load(tier / f'{part}_{k}.npy', mmap_mode='r') for k in ('stroke', 'in_unit', 'links')}
             P = S[part]
@@ -282,6 +401,7 @@ def load(checkpoint, tier):
             comp = components(cells, links)
             kept = grouped(op > 0, comp)[0]
             return _to_net(kept, op), comp, grouped(op >= CUT, comp)[1]
+        net.logo = lambda: m.last_logo  # the logo plane of the picture just protected, or None
         return net
     raise SystemExit(f'{checkpoint}: unknown model kind {kind}')
 
@@ -294,12 +414,31 @@ def sep_counts(prot, stroke, sep):
     protected, glyph pixels and those protected. prot: bool, stroke and sep: the uint8 targets, all at the network's
     size."""
     yes = stroke >= CUT
-    line, glyph = yes & (sep >= CUT), yes & (sep == 0)
+    line, glyph = sep >= CUT, yes & (sep == 0)
     nb, lab = cv2.connectedComponents(line.astype(np.uint8), connectivity=8)
     tot = np.bincount(lab[line], minlength=nb)[1:]
     hit = np.bincount(lab[line & prot], minlength=nb)[1:]
     return (nb - 1, int((hit >= ELEMENT_COVER * tot).sum()), int(line.sum()), int((line & prot).sum()),
             int(glyph.sum()), int((glyph & prot).sum()))
+
+
+def binned(rows, bins):
+    """{'lo-hi': [the share found in percent, the count]} of rows [(value, found)] per bin lo <= value < hi."""
+    out = {}
+    for lo, hi in bins:
+        got = [f for v, f in rows if lo <= v < hi]
+        out[f'{lo}-{hi}'] = [round(100 * sum(got) / len(got), 2) if got else None, len(got)]
+    return out
+
+
+def real_counts(prot, lab, boxes):
+    """One real frame's counts: overlay cells, those holding a protected pixel, and per labelled line (boxes: Nx
+    CHxCW bool) its share of overlay cells protected. prot: bool at the network's size; lab: the region's label map
+    (1 and 2 overlay rows and columns)."""
+    cells = prot.reshape(CH, E.CELL, CW, E.CELL).any((1, 3))
+    pos = (lab == 1) | (lab == 2)
+    lines = [float((b & pos & cells).sum()) / int((b & pos).sum()) for b in boxes if (b & pos).any()]
+    return int(pos.sum()), int((pos & cells).sum()), lines
 
 
 def blobs(protected):
@@ -389,9 +528,9 @@ def _cell_units(area):
 def unit_scores(true_area, comp, joined=None, ink=None, drawing=None):
     """(units, found, merged, split) of one picture: true_area the units at the network's size, comp the
     predicted components at the cells. joined: the same units with lines up to elements.APART apart joined
-    (audit 3 D1): two units one there are not counted as merged (the labels do not ask). ink: the stroke target at
+    (audit 3 D1): two units one there are not counted as merged ('ignore' there). ink: the stroke target at
     the network's size (>= CUT); given, a unit is judged on the cells that hold its strokes, not its whole area:
-    the unit only names the plane its strokes take, so the empty corners of its box ask nothing (owner 12-04: the
+    the unit only names the plane its strokes take, so the empty corners of its box are 'ignore' (owner 12-04: the
     predicted groups covered the glyphs and rounded off the box, 68% found by the box, 82% by the ink). drawing:
     each unit's drawing (synth2's unit_drawing); a merge is harmful when it holds a unit of another drawing, whose text
     can stand at another depth, and harmless within one drawing (owner 12-04). Without it every merge is harmful.
@@ -443,13 +582,30 @@ def score(tier, checkpoint, out_json):
     rgb = np.load(tier / 'free_rgb.npy', mmap_mode='r')
     if not (tier / 'free_squeeze.npy').exists():
         raise SystemExit(f'{tier}: the text-free part has no squeeze (packed before 12-04): pack it again')
-    big = np.zeros(len(rows), bool)
+    largest = np.zeros(len(rows), np.int64)
     squeeze = np.load(tier / 'free_squeeze.npy')
+    detail = {}
+    units_n = {}  # part -> the predicted units of each picture
+
+    def count_units(part, comp):
+        if comp is not None:
+            units_n.setdefault(part, []).append(int(comp.max()))
+    import model2
+    zone = model2.corner_zone(GH, GW)
+    logo_of = getattr(protect, 'logo', lambda: None)
+    logo_big, logo_px, logo_hit = [], 0, 0
     for k in range(len(rows)):
-        prot, _, n = protect('free', k, rgb[k], squeeze[k])
+        prot, comp, n = protect('free', k, rgb[k], squeeze[k])
         dropped += n
+        count_units('free', comp)
         sz = blobs(prot)
-        big[k] = bool(len(sz) and sz.max() >= BLOB)
+        largest[k] = int(sz.max()) if len(sz) else 0
+        lg = logo_of()
+        if lg is not None:
+            sz = blobs((lg >= LOGO_CUT) & zone)
+            logo_big.append(bool(len(sz) and sz.max() >= BLOB))
+    big = largest >= BLOB
+    detail['free'] = dict(group=[r['group'] for r in rows], largest=largest.tolist())
     groups = sorted({r['group'] for r in rows})
     res['blob_share'] = {g: round(100 * float(np.mean([big[k] for k, r in enumerate(rows) if r['group'] == g])), 2)
                          for g in groups}
@@ -475,14 +631,17 @@ def score(tier, checkpoint, out_json):
     drawn = all('unit_drawing' in m for m in meta)  # tiers packed before 12-04 lack it
     syn_big = []
     ig_px = icon_px = plate_px = asked_px = 0
+    el_rows, unit_rows, syn_largest = [], [], []  # the detail: per element, per picture
     for i in range(len(meta)):  # one picture at a time: the native pass runs at the picture's own size
         prot, comp, n = protect('synth', i, S['rgb'][i], S['squeeze'][i])
         dropped += n
+        count_units('synth', comp)
         if comp is not None:
             got = unit_scores(np.asarray(S['area'][i]), comp, np.asarray(S['area_join'][i]),
                               np.asarray(S['stroke'][i]) >= CUT, meta[i].get('unit_drawing'))
             for k, v in zip(('units', 'found', 'merged', 'split', 'harmful'), got):
                 un[k] += v
+            unit_rows.append(list(got))
         target = np.asarray(S['stroke'][i]) >= CUT
         el = np.asarray(S['element'][i])
         ids = el[target]
@@ -493,13 +652,26 @@ def score(tier, checkpoint, out_json):
             el_n += int(ok.sum())
             el_found += int((hit[1:][ok] >= ELEMENT_COVER * tot[1:][ok]).sum())
             el_cover += float((hit[1:][ok] / tot[1:][ok]).sum())
+            size = {}  # element id -> (height, contrast) of its text, from the stats
+            for st in meta[i]['stats']:
+                if st[0] == 'yes' and st[3] and st[4] in ('text', 'scene'):
+                    size.setdefault(int(st[3]), (st[1], st[2]))
+            for e in np.flatnonzero(ok) + 1:
+                h, c = size.get(int(e), (None, None))
+                el_rows.append([i, int(e), int(tot[e]), int(hit[e]), h, c])
         ign = np.asarray(S['ignore'][i]) > 0
         ink = (np.asarray(S['stroke'][i]) > 5) | ign  # ignored ink is not background (as train2's margin)
         near = cv2.dilate(ink.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
         false = prot & ~near
         sz = blobs(false)
         syn_big.append(bool(len(sz) and sz.max() >= BLOB))
-        icon = ign & (np.asarray(S['icon'][i]) > 0)
+        syn_largest.append(int(sz.max()) if len(sz) else 0)
+        marks = np.asarray(S['icon'][i]) > 0  # letterless marks no text took (ignored, owner 12-06)
+        icon = ign & marks
+        lg = logo_of()
+        if lg is not None:
+            logo_px += int((marks & zone).sum())
+            logo_hit += int((marks & zone & (lg >= LOGO_CUT)).sum())
         plate = ign & ~icon & (np.asarray(S['plate'][i]) > 0)
         text_ig = ign & ~icon & ~plate
         ig_px += int(text_ig.sum())
@@ -509,6 +681,10 @@ def score(tier, checkpoint, out_json):
     res['element_recall'] = round(100 * el_found / max(1, el_n), 2)
     res['element_coverage'] = round(100 * el_cover / max(1, el_n), 2)
     res['elements'] = el_n
+    was = [(r, r[3] >= ELEMENT_COVER * r[2]) for r in el_rows]
+    res['element_recall_by_contrast'] = binned([(r[5], f) for r, f in was if r[5] is not None], C_BINS)
+    res['element_recall_by_height'] = binned([(r[4], f) for r, f in was if r[4] is not None], H_BINS)
+    detail['synth'] = dict(elements=el_rows, units=unit_rows, largest=syn_largest)
     res['synth_blob_share'] = round(100 * float(np.mean(syn_big)), 2)
     res['synth_pictures'] = len(syn_big)
     res['ignore_share'] = round(100 * ig_px / max(1, asked_px), 2)  # text only: the limit's measure
@@ -531,19 +707,65 @@ def score(tier, checkpoint, out_json):
     if (tier / 'manifest_sep.json').exists():
         P = {k: np.load(tier / f'sep_{k}.npy', mmap_mode='r') for k in ('rgb', 'stroke', 'sep', 'squeeze')}
         lines = found = line_px = line_hit = glyph_px = glyph_hit = 0
+        detail['sep'] = []
         for i in range(len(P['rgb'])):
-            prot, _, n = protect('sep', i, P['rgb'][i], P['squeeze'][i])
+            prot, comp, n = protect('sep', i, P['rgb'][i], P['squeeze'][i])
             dropped += n
+            count_units('sep', comp)
             got = sep_counts(prot, np.asarray(P['stroke'][i]), np.asarray(P['sep'][i]))
+            detail['sep'].append(list(got[:2]))
             lines, found, line_px, line_hit, glyph_px, glyph_hit = (
                 a + b for a, b in zip((lines, found, line_px, line_hit, glyph_px, glyph_hit), got))
         res['sep_found'] = round(100 * found / max(1, lines), 2)
         res['sep_lines'] = lines
         res['sep_line_recall'] = round(100 * line_hit / max(1, line_px), 2)
         res['sep_glyph_recall'] = round(100 * glyph_hit / max(1, glyph_px), 2)
+
+    # Low-contrast lines (P2, owner 12-05): found per line, by its measured contrast.
+    if (tier / 'manifest_low.json').exists():
+        L = {k: np.load(tier / f'low_{k}.npy', mmap_mode='r') for k in ('rgb', 'stroke')}
+        lm = json.loads((tier / 'low.json').read_text(encoding='utf-8'))['pictures']
+        low = []
+        for i, m in enumerate(lm):
+            prot, comp, n = protect('low', i, L['rgb'][i], (GH / m['size'][0]) / (GW / m['size'][1]))
+            dropped += n
+            count_units('low', comp)
+            line = np.asarray(L['stroke'][i]) >= CUT
+            low.append([m['contrast'], m['height'], round(float(prot[line].mean()), 4)])
+        asked = [(c, s >= ELEMENT_COVER) for c, _, s in low if c >= E.YES_C]
+        res['low_found'] = round(100 * sum(f for _, f in asked) / max(1, len(asked)), 2)
+        res['low_lines'] = len(asked)
+        res['low_by_contrast'] = binned(asked, LOW_BINS)
+        detail['low'] = low
+
+    # Held-out real frames (P2): the overlay cells and the labelled lines.
+    if (tier / 'manifest_real.json').exists():
+        R = dict(rgb=np.load(tier / 'real_rgb.npy', mmap_mode='r'), squeeze=np.load(tier / 'real_squeeze.npy'),
+                 lab=np.load(tier / 'real_lab.npy', mmap_mode='r'),
+                 boxes=np.load(tier / 'real_boxes.npy', mmap_mode='r'))
+        pos = hit = 0
+        shares, detail['real'] = [], []
+        for i in range(len(R['rgb'])):
+            prot, comp, n = protect('real', i, R['rgb'][i], R['squeeze'][i])
+            dropped += n
+            count_units('real', comp)
+            a, b, lines = real_counts(prot, np.asarray(R['lab'][i]), np.asarray(R['boxes'][i]))
+            pos, hit = pos + a, hit + b
+            shares += lines
+            detail['real'].append([a, b, [round(s, 3) for s in lines]])
+        res['real_cell_recall'] = round(100 * hit / max(1, pos), 2)
+        res['real_lines'] = len(shares)
+        res['real_line_hit'] = round(100 * sum(s >= .8 for s in shares) / max(1, len(shares)), 2)
+        res['real_line_missed'] = round(100 * sum(s < .2 for s in shares) / max(1, len(shares)), 2)
+    if logo_big:
+        res['logo_recall'] = round(100 * logo_hit / max(1, logo_px), 2)
+        res['logo_pixels'] = logo_px
+        res['logo_false_share'] = round(100 * float(np.mean(logo_big)), 2)
+    res['units_a_picture'] = {p: [round(float(np.mean(v)), 1), int(max(v))] for p, v in units_n.items()}
     res['unit_cap_pixels'] = dropped
     res['seconds'] = round(time.time() - t0, 1)
     Path(out_json).write_text(json.dumps(res, indent=1), encoding='utf-8')
+    Path(out_json).with_suffix('.detail.json').write_text(json.dumps(detail), encoding='utf-8')
     print(json.dumps(res, indent=1))
 
 

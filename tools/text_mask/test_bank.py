@@ -214,5 +214,103 @@ class Losses(unittest.TestCase):
                 self.assertNotEqual(float(p.grad), 0., v)
 
 
+class Logo(unittest.TestCase):
+    """The logo plane (an arm, owner 12-05): one more output; the text outputs and their losses are as without it."""
+
+    def test_plane_and_text_outputs(self):
+        torch.manual_seed(0)
+        x = torch.rand(1, 3, GH, GW)
+        for kind in (True, 'plain'):
+            m = model2.Net(logo=kind)
+            maps, unit, logo = m(x, with_logo=True)
+            self.assertEqual(tuple(logo.shape), (1, GH, GW))
+            two = m(x)
+            self.assertEqual(len(two), 2)
+            self.assertTrue(torch.equal(two[0], maps))
+        self.assertIsNone(model2.Net()(x, with_logo=True)[2])
+        # the edge input: the same outputs' shapes, and the checkpoint's args rebuild it with or without
+        m = model2.Net(edge=True)
+        maps, unit = m(x)
+        self.assertEqual(maps.shape, model2.Net()(x)[0].shape)
+        back = model2.load(dict(model=m.state_dict(), args=dict(edge=True)), torch.device('cpu'))
+        self.assertTrue(back.edge)
+        old = model2.Net()
+        self.assertFalse(model2.load(dict(model=old.state_dict(), args={}), torch.device('cpu')).edge)
+        # the graphics plane: a gradient into the shared features only when it is 'graphic-shared'
+        for kind, shared in (('graphic', False), ('graphic-shared', True)):
+            m = model2.Net(logo=kind, edge=True)
+            plane = m(x, with_logo=True)[2]
+            self.assertEqual(tuple(plane.shape), (1, GH, GW))
+            m.zero_grad()
+            plane.sum().backward()
+            g = next(m.fine.parameters()).grad
+            self.assertEqual(bool(g is not None and g.abs().sum() > 0), shared, kind)
+
+    def test_edge_distance(self):
+        d = model2.edge_distance(4, 8, torch.zeros(1))
+        self.assertEqual(tuple(d.shape), (1, 2, 4, 8))
+        self.assertAlmostEqual(float(d[0, 0, 0, 0]), 1 / 16)
+        self.assertAlmostEqual(float(d[0, 0, 0, 7]), 1 / 16)
+        self.assertAlmostEqual(float(d[0, 1, 3, 0]), 1 / 8)
+        self.assertAlmostEqual(float(d[0, 0, 2, 3]), 7 / 16)
+
+    def test_loss_asks_the_corners_icons_and_background(self):
+        z = torch.zeros(1, GH, GW, dtype=torch.uint8)
+        b = dict(stroke=z.clone(), ignore=z.clone(), icon=z.clone())
+        b['icon'][0, 10:20, 10:20] = 1
+        b['ignore'][0, 10:20, 10:20] = 1      # an icon is ignored by the stroke output, asked here
+        b['ignore'][0, 100:110, 100:110] = 1  # other ignored pixels: 'ignore'
+        b['stroke'][0, 50:60, 200:210] = 255  # text: 'ignore'
+        b['icon'][0, 260:270, 470:480] = 1    # an icon in the picture's middle: 'ignore'
+        right = torch.full((1, GH, GW), -20.)
+        right[0, 10:20, 10:20] = 20.
+        self.assertLess(float(train2.logo_loss(right, b)), 1e-6)
+        for box in (np.s_[0, 100:110, 100:110], np.s_[0, 50:60, 200:210], np.s_[0, 260:270, 470:480],
+                    np.s_[0, 250:260, 400:410]):  # the last: background in the middle
+            wrong = right.clone()
+            wrong[box] = 20.
+            self.assertLess(float(train2.logo_loss(wrong, b)), 1e-6, box)
+        missed = right.clone()
+        missed[0, 10:20, 10:20] = -20.
+        self.assertGreater(float(train2.logo_loss(missed, b)), 10.)  # a missed icon costs its full mean
+        false = right.clone()
+        false[0, 30:36, 30:36] = 20.  # a small false patch in a corner is not averaged away
+        self.assertGreater(float(train2.logo_loss(false, b)), .2)
+        none = dict(stroke=z.clone(), ignore=z.clone(), icon=z.clone())
+        self.assertLess(float(train2.logo_loss(torch.full((1, GH, GW), -20.), none)), 1e-6)
+
+    def test_graphic_loss_asks_everywhere_but_on_ignore(self):
+        g = torch.zeros(2, GH, GW, dtype=torch.uint8)
+        ig = torch.zeros(2, GH, GW, dtype=torch.uint8)
+        g[0, 100:110, 100:300] = 255  # a line in the middle of the first picture; the second has no graphic
+        ig[0, 200:260, 200:260] = 1
+        ig[1] = 1  # a picture all 'ignore' (a real frame) adds nothing and breaks nothing
+        b = dict(graphic=g, graphic_ignore=ig)
+        right = torch.full((2, GH, GW), -20.)
+        right[0, 100:110, 100:300] = 20.
+        self.assertLess(float(train2.graphic_loss(right, b)), 1e-6)
+        free = right.clone()
+        free[0, 200:260, 200:260] = 20.  # anything on 'ignore'
+        free[1] = 20.
+        self.assertLess(float(train2.graphic_loss(free, b)), 1e-6)
+        missed = right.clone()
+        missed[0, 100:110, 100:300] = -20.
+        self.assertGreater(float(train2.graphic_loss(missed, b)), 5.)  # a missed graphic costs its full mean
+        false = right.clone()
+        false[0, 400:406, 400:406] = 20.  # a small false patch anywhere is not averaged away
+        self.assertGreater(float(train2.graphic_loss(false, b)), .05)  # its plain mean would be .0003
+        ring = right.clone()
+        ring[0, 99, 100:300] = ring[0, 110, 100:300] = 20.  # the ring a found line adds: in the mean, not the hardest
+        self.assertLess(float(train2.graphic_loss(ring, b)), .01)
+        half = g.clone()
+        half[0, 100:110, 100:300] = train2.GRAPHIC - 1  # under the 'yes' level: 'no'
+        self.assertGreater(float(train2.graphic_loss(right, dict(graphic=half, graphic_ignore=ig))), .01)
+
+    def test_corner_zone(self):
+        zone = model2.corner_zone(GH, GW)
+        self.assertTrue(zone[0, 0] and zone[-1, -1] and zone[0, -1] and zone[-1, 0])
+        self.assertFalse(zone[GH // 2].any() or zone[:, GW // 2].any())
+
+
 if __name__ == '__main__':
     unittest.main()

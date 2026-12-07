@@ -10,6 +10,20 @@
     -> unit: at 136x240, per 4x4 cell, a logit for "in a unit" and four for "linked to its neighbour" in the order
        of elements.LINKS (the host joins linked cells, evaluate2.components)
 
+    -> logo (an arm, owner 12-05): one more plane at 544x960 for letterless logos and icons, which are
+       'ignore' for the stroke output (the label table's 'ignore'). The text output's labels and losses do not change;
+       the host would use it in the picture's corners only (model.LOGO_ZONE), as today's corner logo mask, and it is
+       trained there only. Its head is two 1x1 layers over the features and each pixel's distance to the nearest
+       side and to the nearest of top and bottom (edge_distance): a channel's mark sits near a corner, and the
+       convolutions do not know where in the picture a pixel is. (logo='plain': the first trial's single layer over
+       the features alone, asked everywhere; it found 22% of the corner icons.)
+
+    -> graphics (logo='graphic' or 'graphic-shared', owner 12-06 and 12-07): the same plane as the second output,
+       asked everywhere: separators, frame lines, decorations and corner logos (synth2's graphic_net). Its head is
+       three 3x3 layers over the features and edge_distance; 'graphic-shared' sends its gradient into the shared
+       features (the design since 12-07: two outputs on shared features), 'graphic' detaches them.
+    edge=True (12-07, every net train2 builds): the stroke output's fine blocks read edge_distance as well.
+
 SKIP: 'full' joins the picture at 544x960 as P0 did; 'none' leaves it out (P1's first arm: the decoder may then
 answer less on local edges whatever the context says).
 """
@@ -17,7 +31,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from model import FEATS, GH, GW, Head, block, bounds_and_features, build_backbone, head_inputs
+from model import FEATS, GH, GW, LOGO_ZONE, Head, block, bounds_and_features, build_backbone, head_inputs
 
 SKIPS = ('full', 'none')
 UNIT_PLANES = 5  # in a unit; linked right, down, down-right, down-left
@@ -42,12 +56,38 @@ def grid_bounds(maps, gy, gx):
     return lo, hi, samp.transpose(1, 2)
 
 
+def corner_zone(h, w):
+    """Where the host would use the logo output: the picture's corners (model.LOGO_ZONE), an h x w bool array."""
+    import numpy as np
+    y, x = (np.arange(h) + .5) / h, (np.arange(w) + .5) / w
+    ny, nx = (y < LOGO_ZONE) | (y > 1 - LOGO_ZONE), (x < LOGO_ZONE) | (x > 1 - LOGO_ZONE)
+    return ny[:, None] & nx[None, :]
+
+
+def edge_distance(h, w, like):
+    """1x2xhxw: each pixel's distance to the nearest of the left and right edges, and of the top and bottom ones, as
+    a share of the picture's width and height (0 at the edge, .5 in the middle), on like's device and type."""
+    y = (torch.arange(h, device=like.device, dtype=torch.float32) + .5) / h
+    x = (torch.arange(w, device=like.device, dtype=torch.float32) + .5) / w
+    d = torch.stack((torch.minimum(x, 1 - x)[None, :].expand(h, w), torch.minimum(y, 1 - y)[:, None].expand(h, w)))
+    return d[None].to(like.dtype)
+
+
+# Net(logo=...) kinds that make the plane the graphics output: its features detached from the text outputs (the
+# text's training is untouched), or shared with them
+GRAPHIC_KINDS = ('graphic', 'graphic-shared')
+
+
 class Net(nn.Module):
-    def __init__(self, skip='full'):
+    def __init__(self, skip='full', logo=False, edge=False):
         super().__init__()
         if skip not in SKIPS:
             raise ValueError(skip)
         self.skip = skip
+        # edge (12-07, always on in train2; off only to load an older checkpoint): the fine blocks also read
+        # edge_distance, so the stroke output knows where in the picture a pixel is
+        self.edge = edge
+        self.last_logo = None  # predict_native's logo plane (GHxGW probabilities, numpy) of a model with one
         self.backbone = build_backbone()
         self.neck = nn.Sequential(nn.Conv2d(96, 48, 1), nn.ReLU(inplace=True))
         # the picture's squeeze, (GH / H) / (GW / W): its logarithm times a learned vector is added to the neck, so
@@ -59,11 +99,24 @@ class Net(nn.Module):
         self.c16 = nn.Sequential(block(48, 48), block(48, 48))
         self.join = nn.Sequential(nn.Conv2d(48 * 4, 48, 1), nn.ReLU(inplace=True))
         self.mid = nn.Sequential(block(48 + 24, 40), block(40, 32))
-        self.fine = nn.Sequential(block(32 + (3 if skip == 'full' else 0), 24), block(24, 24))
+        self.fine = nn.Sequential(block(32 + (3 if skip == 'full' else 0) + (2 if edge else 0), 24), block(24, 24))
         self.out = nn.Conv2d(24, 2 + FEATS, 1)
         self.unit = nn.Sequential(block(48, 32), nn.Conv2d(32, UNIT_PLANES, 1))
         self.head = Head()
+        self.logo_kind = logo
+        if logo == 'plain':
+            self.logo = nn.Conv2d(24, 1, 1)
+        elif logo in GRAPHIC_KINDS:
+            # the graphics output (owner 12-06, 12-07): frames, lines, decorations, corner logos, not the plates
+            # behind text; a shape is told by its surroundings,
+            # so the head sees a 5x5 neighbourhood of the features
+            self.logo = nn.Sequential(nn.Conv2d(26, 24, 3, padding=1), nn.ReLU(), nn.Conv2d(24, 16, 3, padding=1),
+                                      nn.ReLU(), nn.Conv2d(16, 1, 1))
+        else:
+            self.logo = nn.Sequential(nn.Conv2d(26, 16, 1), nn.ReLU(), nn.Conv2d(16, 1, 1)) if logo else None
         with torch.no_grad():
+            if logo:  # a start near 'no': about 0.03% of the bank's pixels are a letterless icon's
+                (self.logo if logo == 'plain' else self.logo[-1]).bias[0] = -4.
             self.out.bias[0] = -3.
             self.out.bias[1] = -2.
             # the unit planes start at their labels' priors (audit 2 T6, measured on 400 bank items): about 2.5% of
@@ -78,9 +131,10 @@ class Net(nn.Module):
         c16 = F.interpolate(self.c16(F.avg_pool2d(n, 4)), size=size, mode='bilinear', align_corners=False)
         return self.join(torch.cat((n, self.c4(n), c8, c16), 1))
 
-    def forward(self, band, squeeze=None):
+    def forward(self, band, squeeze=None, with_logo=False):
         """band: Bx3xGHxGW RGB in 0..1; squeeze: B (each picture's squeeze(), None for 16:9). Returns (maps
-        Bx(2+FEATS)xGHxGW: lo logit, hi logit, features; unit Bx5xGH/4xGW/4 logits)."""
+        Bx(2+FEATS)xGHxGW: lo logit, hi logit, features; unit Bx5xGH/4xGW/4 logits) and, with_logo, the logo plane's
+        logits BxGHxGW (None for a model without one)."""
         mean = band.new_tensor([.485, .456, .406])[None, :, None, None]
         std = band.new_tensor([.229, .224, .225])[None, :, None, None]
         stem, neck = self.backbone((band[:, [2, 1, 0]] - mean) / std)
@@ -90,7 +144,19 @@ class Net(nn.Module):
         n = self.context(n)
         up = F.interpolate(n, scale_factor=2., mode='bilinear', align_corners=False)
         x = F.interpolate(self.mid(torch.cat((up, stem), 1)), scale_factor=2., mode='bilinear', align_corners=False)
-        f = self.fine(torch.cat((x, 2 * band - 1), 1) if self.skip == 'full' else x)
+        x = torch.cat((x, 2 * band - 1), 1) if self.skip == 'full' else x
+        if self.edge:
+            x = torch.cat((x, edge_distance(x.shape[2], x.shape[3], x).expand(len(x), -1, -1, -1)), 1)
+        f = self.fine(x)
+        if with_logo:
+            if self.logo is None:
+                return self.out(f), self.unit(n), None
+            if self.logo_kind != 'plain':
+                where = edge_distance(f.shape[2], f.shape[3], f).expand(len(f), -1, -1, -1)
+                # detached: the logo term sends no gradient into the features the text outputs share
+                g = f if self.logo_kind == 'graphic-shared' else f.detach()
+                return self.out(f), self.unit(n), self.logo(torch.cat((g, where), 1))[:, 0]
+            return self.out(f), self.unit(n), self.logo(f)[:, 0]
         return self.out(f), self.unit(n)
 
     def points(self, rgb, maps, ys, xs):
@@ -141,8 +207,9 @@ class Net(nn.Module):
             band = band_u8.permute(2, 0, 1)[None].float() / 255
         squeeze = rgb.new_tensor([(GH / H) / (GW / W)])
         with torch.autocast('cuda', dtype=torch.bfloat16):
-            maps, unit = self(band, squeeze)
+            maps, unit, logo = self(band, squeeze, with_logo=True)
         maps, unit = maps.float(), torch.sigmoid(unit.float())[0]
+        self.last_logo = None if logo is None else torch.sigmoid(logo.float())[0].cpu().numpy()
         out = torch.zeros(H * W, device=rgb.device)
         for start in range(0, H * W, chunk):
             idx = torch.arange(start, min(H * W, start + chunk), device=rgb.device)
@@ -157,7 +224,9 @@ class Net(nn.Module):
 
 def load(state, dev):
     """A Net from train2.py's checkpoint dict."""
-    m = Net(skip=state.get('args', {}).get('skip', 'full')).to(dev).eval()
+    a = state.get('args', {})
+    logo = 'plain' if 'logo.weight' in state['model'] else (a.get('graphic') or bool(a.get('logo')))
+    m = Net(skip=a.get('skip', 'full'), logo=logo, edge=bool(a.get('edge'))).to(dev).eval()
     weights = dict(state['model'])
     weights.setdefault('shape', torch.zeros(48))  # a checkpoint from before the squeeze input (12-04)
     m.load_state_dict(weights)

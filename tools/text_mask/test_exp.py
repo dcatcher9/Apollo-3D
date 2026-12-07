@@ -131,5 +131,45 @@ class SameSetup(unittest.TestCase):
         self.assertFalse([f for f in files if f.startswith('test_')])
 
 
+class Paired(unittest.TestCase):
+    """The paired counts (P2, owner 12-05): an arm and its control compared case by case."""
+
+    def test_sign_test(self):
+        self.assertEqual(X.sign_test(0, 0), 1.)
+        self.assertAlmostEqual(X.sign_test(4, 1), .375)   # four pictures against one decide nothing
+        self.assertLess(X.sign_test(20, 4), .01)
+        self.assertEqual(X.sign_test(3, 3), 1.)
+
+    def test_cases(self):
+        d = dict(free=dict(group=['films', 'films', '3d'], largest=[0, 400, 124]),
+                 synth=dict(largest=[125], elements=[[0, 1, 100, 90, 12., 40.], [0, 2, 100, 89, 12., 40.]]),
+                 low=[[30., 12., .95], [10., 12., 0.], [40., 12., .5]])
+        self.assertEqual(X.cases(d, 'blob_share_all'), {0: True, 1: False, 2: True})
+        self.assertEqual(X.cases(d, 'blob films'), {0: True, 1: False})
+        self.assertEqual(X.cases(d, 'synth_blob_share'), {0: False})
+        self.assertEqual(X.cases(d, 'element_recall'), {(0, 1): True, (0, 2): False})
+        self.assertEqual(X.cases(d, 'low_found'), {0: True, 2: False})  # the line under the 'yes' contrast asks nothing
+        self.assertIsNone(X.cases(d, 'unit_recall'))
+        self.assertIsNone(X.cases({}, 'blob_share_all'))
+
+    def test_paired_counts_over_the_seeds(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as t:
+            runs = Path(t)
+            made = (('a27', [0, 0, 0]), ('c27', [0, 300, 300]), ('a28', [300, 0, 0]), ('c28', [0, 0, 300]))
+            for name, largest in made:
+                (runs / name).mkdir()
+                (runs / name / 'score.detail.json').write_text(json.dumps(dict(free=dict(group=['g'] * 3,
+                                                                                         largest=largest))))
+            arm = [dict(run='a27', seed=27), dict(run='a28', seed=28)]
+            ctl = [dict(run='c27', seed=27), dict(run='c28', seed=28)]
+            self.assertEqual(X.paired(runs, arm, ctl, 'blob_share_all'), (3, 1, .625))
+            self.assertIsNone(X.paired(runs, arm, ctl, 'unit_recall'))
+            (runs / 'c28' / 'score.detail.json').unlink()
+            self.assertIsNone(X.paired(runs, arm, ctl, 'blob_share_all'))
+
+
 if __name__ == '__main__':
     unittest.main()

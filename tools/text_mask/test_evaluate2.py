@@ -139,5 +139,28 @@ class Units(unittest.TestCase):
         self.assertEqual(dropped, 1)
 
 
+class Bins(unittest.TestCase):
+    """The recall by bin and the real frames' counts (P2, owner 12-05)."""
+
+    def test_binned(self):
+        rows = [(18, True), (20, False), (36, True), (300, True)]
+        self.assertEqual(V.binned(rows, ((18, 36), (36, 60), (60, 256))),
+                         {'18-36': [50., 2], '36-60': [100., 1], '60-256': [None, 0]})
+
+    def test_real_counts(self):
+        lab = np.zeros((E.CH, E.CW), np.uint8)
+        lab[10, 20:30] = 1   # a row of ten overlay cells
+        lab[40:44, 5] = 2    # a column of four
+        lab[60, 60] = 3      # a corner logo: not an overlay cell
+        boxes = np.zeros((3, E.CH, E.CW), bool)
+        boxes[0, 9:12, 19:31] = True
+        boxes[1, 39:45, 4:7] = True
+        prot = np.zeros((E.GH, E.GW), bool)
+        prot[10 * E.CELL + 1, 20 * E.CELL:25 * E.CELL] = True  # one pixel row over five of the row's cells
+        pos, hit, lines = V.real_counts(prot, lab, boxes)
+        self.assertEqual((pos, hit), (14, 5))
+        self.assertEqual(lines, [.5, 0.])  # the empty third box asks nothing
+
+
 if __name__ == '__main__':
     unittest.main()

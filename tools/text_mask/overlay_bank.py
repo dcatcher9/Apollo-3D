@@ -6,24 +6,24 @@ Kinds, after the conventions of real video:
            coloured text on black, a fansub's thick coloured outline, bilingual Chinese over English,
            Japanese and Korean TV captions with heavy rounded fonts and double outlines
   short    portrait video captions: big bold words, one or two highlighted, in the middle third
-  lower    lower thirds: a name and a role on a bar fitted around them (all protected: the badge rule)
+  lower    lower thirds: a name and a role on a bar fitted around them (the bar is a plate: not text, owner 12-06)
   title    titles: one to three words, big and dressed (spaced, hollow, glowing, extruded, shadowed)
   vert     vertical CJK columns (upright characters, an @ font)
   credit   small level text near a corner: a channel name, a copyright line, a time
   opening  film credits over the picture: serif small capitals, no outline, dark, grey or white
   roll     end-credit blocks: a list of names, two aligned columns, a dense paragraph
   card     character cards of short dramas (12-02 live test): a big vertical name in a brush face, now and
-           then dry-brushed, a smaller column beside it (a role, a rank), divider lines (protected, owner 12-02)
-  deco     vertical columns with their decoration: lines beside them or a frame around them, all protected
+           then dry-brushed, a smaller column beside it (a role, a rank), divider lines (graphics since 12-06)
+  deco     vertical columns with their decoration: lines beside them or a frame around them (both not text)
   time     scene-change captions: a few big characters, most of them plain strokes (三日后, 一年后, 第二集), half of
-           them with lines (beside, under, or bars at the ends), protected with the text
+           them with lines (beside, under, or bars at the ends), graphics since 12-06
   wm       watermarks: a channel line ("原创@name / 禁止搬运") or a notice, a quarter to two thirds opaque; rendered
            only when asked (BANK_KINDS=wm): synth2.py draws none (see-through watermarks are free, owner 12-02)
 Each overlay is rendered on black and on white (alpha = 1 - (white - black) / 255, colour = black / alpha)
 and once more as its label, white on black and fully opaque: the glyphs with their dress, the outline, shadow, glow
 and extrusion (owner 12-04, audit G3: part of the glyph; G8: the label is the shape, not its opacity). Boxes, bars,
-lines and frames are a second label, the plate (audit G2, the badge rule: within NEAR glyph heights of its text it
-is part of the text, synth2.py): a boxed style's box is rendered once more on its own; the bars, lines and frames
+lines and frames are a second label, the plate (owner 12-06, synth2.py: a box, bar or frame is not text; a line
+beside, under or between text is a separator: a graphic, not text): a boxed style's box is rendered once more on its own; the bars, lines and frames
 are drawn here from the rendered glyphs' bounds, so a line never runs far past its text (audit G4).
 Fonts are split by family: the 32 families of $TEXT_MASK_OVERLAY_FONTS (fetch_assets.sh), the 'test'
 families never in the 'train' bank; the train split also takes the common Windows faces
@@ -326,7 +326,7 @@ def event(kind, W, H):
         return '@' + fn, sz, (bright(), (0, 0, 0), back, 1, sz * rng.uniform(.03, .08), 0, 0x80, 7, 0), evs, evs
     elif kind == 'card':
         # A character card: a big vertical name (two or three characters, a brush face mostly), one or two
-        # smaller columns beside it, a thin divider line. All of it floats over the picture and is protected.
+        # smaller columns beside it, a thin divider line. All of it floats over the picture: the glyphs are text, the divider a graphic.
         def tint():
             return [(255, 255, 255), (255, 255, 255), (225, 35, 35), (232, 190, 95)][int(rng.integers(4))]
         bf = str(rng.choice(brush)) if rng.random() < .8 else face('zh')
@@ -336,7 +336,7 @@ def event(kind, W, H):
         name = ''.join(rng.choice(list(NAMES), size=int(rng.integers(2, 4))))
         evs = [r'{\an7\pos(' + f'{x:.0f},{y:.0f}' + r')\frz-90}' + name]
         xr = x + sz * rng.uniform(1.15, 1.5)
-        # The lines (owner 12-02: the vertical lines and decoration lines are protected), placed from the glyphs:
+        # The lines (owner 12-02: the vertical lines and decoration lines are overlays; since 12-06 graphics, not text), placed from the glyphs:
         # the divider between the name and its columns, as long as they are; now and then one on the name's other
         # side and a short one under it.
         deco = dict(kind='card', colour=tint(), width=max(1.2, sz * rng.uniform(.01, .06)),
@@ -376,7 +376,7 @@ def event(kind, W, H):
             u = rng.random()
             deco = dict(kind='time', colour=prim if rng.random() < .7 else bright(), width=max(1.2, sz * rng.uniform(.02, .07)),
                         style='beside' if u < .45 else 'under' if u < .75 else 'ends')
-            # every line reaches no farther than ~1.5 glyph heights past the text (the badge rule, audit G2/G4); the
+            # every line reaches no farther than ~1.5 glyph heights past the text (the reach rule, audit G2/G4); the
             # lines beside it in the rendered text's height (a face's capitals are 0.5-0.7 of its size), about one
             # glyph long (—— 三日后 ——)
             deco['gap'] = rng.uniform(.15, .35) if u < .45 else sz * (rng.uniform(.1, .35) if u < .75 else rng.uniform(.2, .5))
@@ -385,7 +385,7 @@ def event(kind, W, H):
         return fn, sz, (prim, (0, 0, 0), back, 1, ow, 0, 0x80, 5, 0), evs, evs, dry, deco
     elif kind == 'deco':
         # Vertical columns with their decoration (owner 12-02): one or two columns of three to eight characters,
-        # with lines beside them (one side or both) or a frame around them; lines and frame are protected.
+        # with lines beside them (one side or both) or a frame around them; lines and frame are graphics, not text (12-06).
         lang = str(rng.choice(['zh', 'zh', 'ja']))
         fn = str(rng.choice(brush)) if lang == 'zh' and rng.random() < .4 else face(lang)
         sz = H * rng.uniform(.035, .08)

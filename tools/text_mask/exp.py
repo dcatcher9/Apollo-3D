@@ -45,6 +45,11 @@ verdict is marked '(step only)'; it is also step only when the noise runs' setup
 control's, as a band measured on other code or another test says nothing of this one. With one pair the verdict is
 marked 'one seed' and needs twice the band. An arm is adopted when it is better on a target metric and worse on none
 (REDESIGN section 7; without "target" every metric is one).
+Paired counts (P2, owner 12-05), shown beside the verdict: evaluate2 writes each run's results per picture, element
+and line (score.detail.json), so an arm and its control of one seed are compared case by case: 'paired +b -w p' is
+the cases the arm has right and the control wrong (b), the reverse (w), over the seeds both ran, and the two-sided
+sign test's p of b against w. A difference of a few pictures that the verdict's one-picture step calls better shows
+here as what it is (4 against 1: p 0.38).
 """
 import datetime
 import hashlib
@@ -64,11 +69,13 @@ PY = sys.executable
 # metric -> True when higher is better
 METRICS = {'element_recall': True, 'element_coverage': True, 'unit_recall': True, 'merge_rate': False,
            'merge_harmful_rate': False, 'merge_harmless_rate': False, 'split_rate': False,
-           'synth_blob_share': False, 'blob_share_all': False, 'sep_found': True, 'sep_line_recall': True,
-           'sep_glyph_recall': True}
+           'synth_blob_share': False, 'blob_share_all': False, 'sep_found': False, 'sep_line_recall': False,
+           'sep_glyph_recall': True, 'low_found': True, 'real_cell_recall': True, 'real_line_hit': True,
+           'real_line_missed': False}
 # Shown, never decide (owner 12-05): harmless merges cost nothing (owner 12-04: the units of one drawing take one
 # plane), so merges decide by the harmful rate; the element coverage shows how near the line the recall's elements are.
-# The separators (owner 12-05): lines found decide; the lines' and glyphs' pixel recall are shown beside it.
+# The separators: since 12-06 a line is not text, so lines found (protected) count against a run; the lines' and
+# glyphs' pixel recall are shown beside it.
 SHOWN = {'merge_rate', 'merge_harmless_rate', 'element_coverage', 'sep_line_recall', 'sep_glyph_recall'}
 # The stability target (REDESIGN.md section 6): the largest gap between seeds of one arm, per metric. A metric whose
 # step (one picture, element or unit) is past its limit cannot show the target and is reported 'too small'.
@@ -212,6 +219,8 @@ def reuse(cfg, arm, seed, src, r):
     out.mkdir()
     (out / 'run.json').write_text(json.dumps(dict(r, config=cfg, arm=arm, reused_from=src.name)), encoding='utf-8')
     shutil.copy(src / 'score.json', out / 'score.json')
+    if (src / 'score.detail.json').exists():
+        shutil.copy(src / 'score.detail.json', out / 'score.detail.json')
     print(out.name, 'reuses', src.name, flush=True)
 
 
@@ -232,7 +241,9 @@ def resolution(s, m):
     else:
         n = {'blob_share_all': sum(v for g, v in s.get('free_pictures', {}).items() if g not in COMBINED) or None,
              'synth_blob_share': s.get('synth_pictures', 300),
-             'element_recall': s.get('elements'), 'sep_found': s.get('sep_lines')}.get(m, s.get('units'))
+             'element_recall': s.get('elements'), 'sep_found': s.get('sep_lines'), 'low_found': s.get('low_lines'),
+             'real_line_hit': s.get('real_lines'), 'real_line_missed': s.get('real_lines'),
+             'real_cell_recall': s.get('real_lines')}.get(m, s.get('units'))
     return 100 / n if n else 0.
 
 
@@ -281,6 +292,53 @@ def verdict(pairs, up, step, band):
     return ('better' if min(d) > band else 'worse' if max(d) < -band else 'same') + note
 
 
+def sign_test(b, w):
+    """The two-sided sign test's p: b cases one way, w the other, each as likely under no difference."""
+    from math import comb
+    n, k = b + w, min(b, w)
+    return min(1., 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n) if n else 1.
+
+
+def cases(detail, m):
+    """{case: right or not} of a run's score.detail.json for metric m (None when the detail does not hold it): a
+    text-free or synthetic picture without a false blob, an element or a low-contrast line found."""
+    from evaluate2 import BLOB, ELEMENT_COVER, COMBINED
+    from elements import YES_C
+    free, syn = detail.get('free'), detail.get('synth')
+    if m == 'blob_share_all' and free:
+        return {k: v < BLOB for k, v in enumerate(free['largest'])}
+    if m.startswith('blob ') and free:
+        groups = COMBINED.get(m[5:], (m[5:],))
+        return {k: v < BLOB for k, (g, v) in enumerate(zip(free['group'], free['largest'])) if g in groups}
+    if m == 'synth_blob_share' and syn:
+        return {k: v < BLOB for k, v in enumerate(syn['largest'])}
+    if m == 'element_recall' and syn:
+        return {(r[0], r[1]): r[3] >= ELEMENT_COVER * r[2] for r in syn['elements']}
+    if m == 'low_found' and detail.get('low'):
+        return {k: s >= ELEMENT_COVER for k, (c, _, s) in enumerate(detail['low']) if c >= YES_C}
+    return None
+
+
+def paired(runs, arm_ss, ctl_ss, m):
+    """(b, w, p) of metric m over the seeds both ran, from the runs' detail files; None when a run has none."""
+    b = w = 0
+    ctl = {s['seed']: s for s in ctl_ss}
+    seen = False
+    for s in arm_ss:
+        if s['seed'] not in ctl:
+            continue
+        ds = []
+        for x in (s, ctl[s['seed']]):
+            f = runs / x['run'] / 'score.detail.json'
+            ds.append(cases(json.loads(f.read_text(encoding='utf-8')), m) if f.exists() else None)
+        if ds[0] is None or ds[1] is None or ds[0].keys() != ds[1].keys():
+            return None
+        seen = True
+        b += sum(ds[0][k] and not ds[1][k] for k in ds[0])
+        w += sum(ds[1][k] and not ds[0][k] for k in ds[0])
+    return (b, w, round(sign_test(b, w), 4)) if seen else None
+
+
 def stability(ss, metrics):
     """The stability target of one arm's seeds (REDESIGN.md section 6): {metric: (gap, limit, step, verdict)} for each
     deciding metric with a limit, and whether the target is met (no 'FAIL'; 'too small' does not count)."""
@@ -314,6 +372,9 @@ def table(cfg):
             pairs = [(mine[s['seed']], val(s, m)) for s in ctl if val(s, m) is not None and s['seed'] in mine]
             if arm != 'control' and pairs and m not in SHOWN:
                 row['verdict'] = verdict(pairs, up, max(resolution(s, m) for s in ss + ctl), bands.get(m))
+                pc = paired(runs, ss, ctl, m)
+                if pc:
+                    row['paired'] = dict(zip(('better', 'worse', 'p'), pc))
             res[arm][m] = row
     target = set(cfg.get('target') or metrics) - SHOWN
     stab = {arm: stability(ss, metrics) for arm, ss in by.items()}
@@ -332,6 +393,7 @@ def table(cfg):
                 st = stab[arm][0].get(m)
                 print(f"  {m:28s} {' '.join(f'{x:6.2f}' for x in r['values'])}  mean {r['mean']:6.2f}"
                       f"  {r.get('verdict', '')}{'  (shown)' if m in SHOWN else ''}"
+                      f"{'  paired +{better} -{worse} p {p}'.format(**r['paired']) if 'paired' in r else ''}"
                       f"{f'  seed gap {st[0]:.2f} / {st[1]:.0f}: {st[3]}' if st else ''}")
         if stab[arm][0]:
             print(f"  stability target: {'MET' if stab[arm][1] else 'NOT MET'}")
@@ -350,6 +412,8 @@ def score_again(cfg, p, code):
         src = Path(cfg['runs']) / r['reused_from']
         rs = score_again(cfg, src, code)
         shutil.copy(src / 'score.json', p / 'score.json')
+        if (src / 'score.detail.json').exists():
+            shutil.copy(src / 'score.detail.json', p / 'score.detail.json')
         new = dict(r, code=rs['code'], tier=rs['tier'], config=dict(r['config'], tier=tier), rescored_from=r['code'])
     else:
         wait_clean()

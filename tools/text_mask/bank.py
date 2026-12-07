@@ -11,7 +11,8 @@ added to a folder only by the same code and sources; train2.py reads n from it a
 
 Per item, two files named by its index:
   <k>.png    the picture at the network's size (960x544, area mean, as the host)
-  <k>.npz    its labels at the network's size (stroke, ignore, element, icon; lo and hi, the least and the
+  <k>.npz    its labels at the network's size (stroke, ignore, element, icon; graphic and graphic_ignore, the
+             graphics output's; lo and hi, the least and the
              greatest native opacity over each network pixel, the targets of Net's lo and hi; in_unit and links at
              the cell grid) and POINTS native pixels for the native head (Net.points): their place on the network's
              grid (gy, gx), their colour and their neighbours' at model.radii of the native width (17x3), the stroke
@@ -166,7 +167,8 @@ def render(job):
     hi = F.adaptive_max_pool2d(a, (GH, GW))[0, 0].byte().numpy()
     tmp = out / f'{k:06d}.tmp.npz'
     np.savez_compressed(tmp, stroke=it['stroke_net'], ignore=it['ignore_net'], element=it['element_net'],
-                        icon=it['icon_net'], lo=lo, hi=hi, in_unit=it['in_unit'], links=it['links'],
+                        icon=it['icon_net'], graphic=it['graphic_net'], graphic_ignore=it['graphic_ignore'],
+                        lo=lo, hi=hi, in_unit=it['in_unit'], links=it['links'],
                         squeeze=np.float32(it['squeeze']), **pts)
     tmp.replace(out / f'{k:06d}.npz')  # an interrupted item is rendered again
     return 1

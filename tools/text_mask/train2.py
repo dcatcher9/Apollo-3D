@@ -1,7 +1,9 @@
 """Train the redesign's model (model2.Net) on a picture bank (bank.py), with the losses of REDESIGN.md section 5.
 
   train2.py <out dir> --bank <bank dir> [--steps 500] [--batch 24] [--seed 27] [--data-seed SEED] [--lr 1.5e-3]
-            [--blr 1.2e-4] [--skip full|none] [--workers 8] [--blob-weight 1] [--resume <out dir>/ckpt-<step>.pt]
+            [--blr 1.2e-4] [--skip full|none] [--workers 8] [--blob-weight 1] [--logo]
+            [--graphic graphic|graphic-shared] [--real <real bank>] [--real-n 4] [--real-seed 27]
+            [--resume <out dir>/ckpt-<step>.pt]
 
 --seed sets the first weights; --data-seed (default --seed) the bank's seed: a run reads items 0, 1, 2, ... of
 <bank>/s<data-seed> in order, from the start again when the bank is used up (audit 2 D7: a 2000-step run reads a
@@ -38,6 +40,19 @@ Losses (each a mean over the batch, weighted 1; blob by --blob-weight, owner 12-
   cells     in a unit or not, per cell (255 ignored), a unit's cells weighed 1 + 4
   links     same unit or not, per asked pair of neighbouring cells; a link between two cells of different units
             weighed LINK_APART, as one wrong link merges them
+  logo      with --logo (an arm, owner 12-05): the logo plane against the bank's letterless icons (its 'icon' map: the
+            ignored pixels of marks no text claimed), cross-entropy, asked in the picture's corners only
+            (model2.corner_zone: the host reads it there), not on ink (a stroke target over 5 of 255) or on other
+            ignored pixels. Balanced per picture (the first trial averaged over all pixels, of which an icon's are
+            1 in 3,700: 'no' everywhere scored .004 and it found 22% of the icons): the mean over the icons' pixels
+            (pictures with one) plus, for the background, half the mean over all of it and half the mean over its
+            LOGO_HARD hardest pixels, so a small false patch is not averaged away. The stroke and unit terms are
+            unchanged
+  graphic   with --graphic (owner 12-06, 12-07): the graphics plane against the bank's graphic map (graphic_loss),
+            asked everywhere but on graphic_ignore; 'graphic-shared' lets its gradient into the features the text
+            outputs share (the design since 12-07), 'graphic' keeps it out
+The network always has the edge-distance input (model2.Net(edge=True), 12-07); a checkpoint from before it cannot
+be resumed.
 Probabilities are squeezed into [EPS, 1 - EPS] by an affine map before a logarithm, not clamped, so a confidently
 wrong point keeps its gradient (audit F4: a clamp gave it none).
 """
@@ -58,8 +73,8 @@ from torch.nn import functional as F  # noqa: E402
 
 import bank as BK  # noqa: E402
 from elements import LINKS  # noqa: E402
-from elements import CUT  # noqa: E402
-from model2 import SKIPS, Net  # noqa: E402
+from elements import CUT, GRAPHIC  # noqa: E402
+from model2 import SKIPS, Net, corner_zone  # noqa: E402
 from model import cap_gpu  # noqa: E402
 
 MARGIN = 1.       # logits beyond the cut
@@ -97,8 +112,8 @@ class Bank(torch.utils.data.Dataset):
     """Items start, start + 1, ... start + n - 1 of a bank seed's folder, read modulo its size (in order, so the
     pictures of a step are the same for every arm)."""
 
-    def __init__(self, bank, seed, n, start=0):
-        self.dir, self.n, self.start = Path(bank) / f's{seed}', n, start
+    def __init__(self, bank, seed, n, start=0, keys=KEYS):
+        self.dir, self.n, self.start, self.keys = Path(bank) / f's{seed}', n, start, keys
         self.manifest = BK.read_manifest(self.dir)
         self.size = self.manifest['n']
         if not (self.dir / f'{self.size - 1:06d}.npz').exists():
@@ -112,7 +127,27 @@ class Bank(torch.utils.data.Dataset):
         rgb = cv2.imread(str(self.dir / f'{k:06d}.png'), cv2.IMREAD_COLOR)[..., ::-1].copy()
         z = np.load(self.dir / f'{k:06d}.npz')
         return (torch.from_numpy(rgb),) + tuple(torch.from_numpy(z[key].astype(np.float32) if key == 'weight'
-                                                                 else z[key]) for key in KEYS)
+                                                                 else z[key]) for key in self.keys)
+
+
+class Mixed(torch.utils.data.Dataset):
+    """A bank's batches with the last n pictures of each taken from a bank of labelled real frames (real_bank's
+    items, the same keys): the real frames in an order drawn once from seed, read in turn and again from the start.
+    The other pictures of a batch are the bank's own, so a run with real frames and one without share them."""
+
+    def __init__(self, bank, real, batch, n, seed):
+        self.bank, self.real, self.batch, self.n = bank, real, batch, n
+        self.order = np.random.default_rng([seed, 55]).permutation(real.size)
+
+    def __len__(self):
+        return len(self.bank)
+
+    def __getitem__(self, k):
+        at = self.bank.start + k
+        j = at % self.batch - (self.batch - self.n)
+        if j < 0:
+            return self.bank[k]
+        return self.real[int(self.order[(at // self.batch * self.n + j) % self.real.size])]
 
 
 def blob_windows(device):
@@ -183,6 +218,50 @@ def element_points(b):
     net = b['stroke'].flatten(1).gather(1, cell)  # the network pixel's stroke target: the area mean, rounded
     on = (net >= CUT) & (b['alpha'] > 0) & ~b['ignored'] & (b['point_element'] > 0)
     return on, b['alpha'].float() / net.float().clamp(min=CUT) * (CUT / 255)
+
+
+LOGO_HARD = .005  # the share of a picture's asked background that is its hardest pixels
+
+
+def logo_loss(logo, b):
+    """The logo plane's term (see logo above). logo: BxGHxGW logits; b holds stroke, ignore and icon."""
+    zone = torch.from_numpy(corner_zone(*logo.shape[1:])).to(logo.device)
+    t = b['icon'] > 0
+    asked = zone & (b['stroke'] <= 5) & ((b['ignore'] == 0) | t)
+    x = F.binary_cross_entropy_with_logits(logo, t.float(), reduction='none')
+    pos, neg = (asked & t).float(), (asked & ~t).float()
+    n = neg.sum((1, 2))
+    k = max(1, int(LOGO_HARD * float(n.max())))
+    hard = (x * neg).flatten(1).topk(k, 1).values.sum(1) / torch.clamp(n * LOGO_HARD, min=1).clamp(max=k)
+    back = (.5 * (x * neg).sum((1, 2)) / n.clamp(min=1) + .5 * hard).mean()
+    has = pos.sum((1, 2)) > 0
+    if not has.any():
+        return back
+    return back + ((x * pos).sum((1, 2)) / pos.sum((1, 2)).clamp(min=1))[has].mean()
+
+
+def graphic_loss(plane, b):
+    """The graphics plane's term (--graphic): cross-entropy against the bank's graphic map ('yes' from
+    elements.GRAPHIC), 'ignore' on graphic_ignore; balanced per picture as the logo term is (the mean over the
+    graphics' pixels of the pictures with some, plus for the rest half the mean and half the mean over its hardest
+    pixels). The hardest are taken 2 px or more from any graphic or 'ignore' pixel (review 12-07, as the stroke
+    terms' margin: the ring a found graphic adds around itself is not counted as false, and it filled the share)."""
+    t = b['graphic'] >= GRAPHIC
+    asked = b['graphic_ignore'] == 0
+    x = F.binary_cross_entropy_with_logits(plane, t.float(), reduction='none')
+    pos, neg = (asked & t).float(), (asked & ~t).float()
+    n = neg.sum((1, 2))
+    # each picture's own hardest share: the 'no' pixels run from none (a real frame, all 'ignore') to all
+    ki = (n * LOGO_HARD).ceil().clamp(min=1)
+    k = int(ki.max())
+    near = F.max_pool2d(((b['graphic'] > 0) | (b['graphic_ignore'] > 0)).float()[:, None], 3, 1, 1)[:, 0] > 0
+    top = (x * neg * (~near).float()).flatten(1).topk(k, 1).values
+    hard = (top * (torch.arange(k, device=top.device)[None] < ki[:, None])).sum(1) / ki
+    back = (.5 * (x * neg).sum((1, 2)) / n.clamp(min=1) + .5 * hard).mean()
+    has = pos.sum((1, 2)) > 0
+    if not has.any():
+        return back
+    return back + ((x * pos).sum((1, 2)) / pos.sum((1, 2)).clamp(min=1))[has].mean()
 
 
 def losses(m, maps, unit, b):
@@ -261,6 +340,12 @@ def main():
     ap.add_argument('--blr', type=float, default=1.2e-4, help="the backbone's rate (REDESIGN section 3)")
     ap.add_argument('--skip', default='full', choices=SKIPS)
     ap.add_argument('--blob-weight', type=float, default=1., help="the blob loss's weight in the total")
+    ap.add_argument('--logo', action='store_true', help='train the logo plane (model2.Net(logo=True))')
+    ap.add_argument('--graphic', default='', choices=('', 'graphic', 'graphic-shared'),
+                    help="train the graphics plane: on features detached from the text outputs, or shared with them")
+    ap.add_argument('--real', type=Path, default=None, help="a bank of labelled real frames (real_bank's)")
+    ap.add_argument('--real-n', type=int, default=4, help='with --real: pictures of each batch taken from it')
+    ap.add_argument('--real-seed', type=int, default=27, help="the real bank's seed folder")
     ap.add_argument('--resume', type=Path, default=None, help='a checkpoint of this run (ckpt-<step>.pt) to go on from')
     a = ap.parse_args()
     if a.out.exists() and not a.resume:
@@ -269,7 +354,8 @@ def main():
     torch.manual_seed(a.seed)
     dev = torch.device('cuda')
     cap_gpu()
-    m = Net(skip=a.skip).to(dev).to(memory_format=torch.channels_last)
+    m = Net(skip=a.skip, logo=a.graphic or a.logo, edge=True).to(dev).to(memory_format=torch.channels_last)
+    keys = KEYS + (('icon',) if a.logo else ()) + (('graphic', 'graphic_ignore') if a.graphic else ())
     rest = [p for n, p in m.named_parameters() if not n.startswith('backbone.')]
     opt = torch.optim.AdamW([dict(params=rest, lr=a.lr), dict(params=list(m.backbone.parameters()), lr=a.blr)],
                             weight_decay=1e-4)
@@ -278,29 +364,41 @@ def main():
     first, log = 0, []
     if a.resume:
         ck = torch.load(a.resume, map_location=dev, weights_only=False)
+        if not ck.get('args', {}).get('edge'):
+            raise SystemExit(f'{a.resume} is from before the edge input (12-07): it cannot be trained on')
         m.load_state_dict(ck['model'])
         opt.load_state_dict(ck['opt'])
         sched.load_state_dict(ck['sched'])
         first, log = ck['step'], ck['log']
-        torch.set_rng_state(ck['rng'])
-    pictures = Bank(a.bank, data_seed, (a.steps - first) * a.batch, start=first * a.batch)
+        torch.set_rng_state(ck['rng'].cpu())  # loaded onto the GPU with the rest
+    pictures = Bank(a.bank, data_seed, (a.steps - first) * a.batch, start=first * a.batch, keys=keys)
+    real = None
+    if a.real:
+        real = Bank(a.real, a.real_seed, 0, keys=keys)
+        print(f'{real.dir}: {real.size} real frames, {a.real_n} of each batch', flush=True)
     a.out.mkdir(parents=True, exist_ok=bool(a.resume))
     print(f'{pictures.dir}: {pictures.size} items, {a.steps * a.batch / pictures.size:.2f} passes', flush=True)
     more = dict(persistent_workers=True, prefetch_factor=4) if a.workers > 0 else {}
-    data = torch.utils.data.DataLoader(pictures, batch_size=a.batch, num_workers=a.workers, pin_memory=True, **more)
+    source = Mixed(pictures, real, a.batch, a.real_n, a.seed) if real else pictures
+    data = torch.utils.data.DataLoader(source, batch_size=a.batch, num_workers=a.workers, pin_memory=True, **more)
     t0 = time.time()
     slow = float(os.environ.get('TEXT_MASK_SLOW', SLOW))
     mark = None  # (step, time) of the last logged step, the start of the pace's window
     acc, seen = {}, 0  # the loss terms summed since the last log line
-    args = vars(a) | dict(out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
+    args = vars(a) | dict(edge=True, out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
+                          real=str(a.real) if a.real else None,
                           bank_manifest=pictures.manifest)
     for step, batch in enumerate(data, first):
         rgb = batch[0].to(dev, non_blocking=True)
-        b = {k: v.to(dev, non_blocking=True) for k, v in zip(KEYS, batch[1:])}
+        b = {k: v.to(dev, non_blocking=True) for k, v in zip(keys, batch[1:])}
         x = (rgb.permute(0, 3, 1, 2).float() / 255).contiguous(memory_format=torch.channels_last)
         with torch.autocast('cuda', dtype=torch.bfloat16):
-            maps, unit = m(x, b['squeeze'])
+            maps, unit, logo = m(x, b['squeeze'], with_logo=True)
         parts = losses(m, maps.float(), unit.float(), b)
+        if a.graphic:
+            parts['graphic'] = graphic_loss(logo.float(), b)
+        elif a.logo:
+            parts['logo'] = logo_loss(logo.float(), b)
         loss = sum(parts.values()) + (a.blob_weight - 1) * parts['blob']
         opt.zero_grad(set_to_none=True)
         loss.backward()

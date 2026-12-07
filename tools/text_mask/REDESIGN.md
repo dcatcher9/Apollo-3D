@@ -128,6 +128,69 @@ is "no".
 | Glyphs under 4 px, contrast under 6/255, or scene text past the blur cut-off (blurry text in a background) | no |
 | Drawings, line art, clip art, doodles, animation, hatching, skylines, crowds, foliage, textures, photographs | no |
 
+**The owner's rule of 12-06 (it replaces the table and the rulings of this section wherever they differ; the
+generator, the banks and the tests follow it since 12-07; older text below that differs is history).** The step C trial showed what mixed rules cost: the real frames called a
+caption's plate "no" and the synthetic data called it "yes", and the real frames taught nothing.
+
+The text mask is letters only. Overlay graphics are a second target, trained with the text on shared
+features since 12-07 (the graphics output below); logos are overlay graphics.
+
+| What | Text mask |
+|---|---|
+| Letters (glyphs and wordmarks) of overlay text, with the shadow, glow, outline or extrusion drawn on the glyph; a separator typed as a character inside a line of text (·, ｜, —). A typed dash or bar standing alone as its own element has the pixels of a drawn line and is "ignore" (owner 12-06; `synth2.BAR`) | yes |
+| A mark in a text line: about the glyphs' height, on the line, next to letters (an emoji, an inline icon, a small logo beside a name) | yes, with its line |
+| Any other mark or logo, at any size: alone, above or below its text (an icon over a name), or in the line but larger than two glyph heights. A logo can look like letters, so it is never taught as "not text" (owner 12-06, after the audit); it is the graphics output's target | ignore |
+| A plate, box, card, bubble or bar behind text; a frame around text; a drawn line beside, under or between text (owner 12-06: lines belong to the graphics layer, the text mask is text only; this reverses the 12-03 ruling that a short separator is part of its text, and the "separators found" figure of sections 6 and 10 now counts lines the network still protects, lower being better); a decorative shape or drawing that is part of the picture | no |
+| Text that is clearly on an object in the scene, at any size and however sharp (road paint, a shop front, a tail fin, a shirt print, a street sign on its pole, far signs, lanyards, book spines, screens and papers): pinned to one flat depth it would lift off its surface | no |
+| Scene text that faces the camera flat and crisp, so that it could pass for an overlay (a label plate filling the view), and text whose kind cannot be told | ignore |
+| Overlay text too small, faint or blurred to ask (the size and contrast rows below) | ignore |
+
+**The graphics output (owner 12-06 night: both targets in one bank, tested together).** The owner's definition: a
+graphic is the decoration around text, a separator of text, or a logo. The background of text is not one (owner
+12-07, reversing 12-06: the output is for protection, and a large flat area pinned to the screen is not wanted). What else needs
+protecting is judged by whether it is laid on the screen or part of the scene.
+
+| What | Graphics output |
+|---|---|
+| A piece of a text drawing's plate map that carries no letters: the lines of a frame around text, a line beside, under or between text; a logo in a corner of the picture (`model2.corner_zone`): its own visible ink (owner 12-07; the rest of its solid shape, the hull of that ink, is "no": the host only reads the output and fills nothing); wherever the drawing changed the picture by 18 levels or more | yes |
+| A drawn pixel that changed the picture less (a faint or see-through part, a soft edge); letters, on a plate or off one, across another drawing's plate or logo or painted over a logo's own ink, and a mark that is a stroke of its text line (each thing has one owner: the text output owns letters and what is typed in their line; the first trained net left the letters out of every plate while they were asked "yes" there and 'ignore' elsewhere, so protection is the two outputs together); what a frame encloses (the eye reads frame and inside as one box; a break of under `synth2.GAP` pixels in its line or a side cut off by the picture's edge does not open it, where the plate itself runs off the picture and the box so closed is under `synth2.WALLED` of the picture; a slit narrower than that break between two lines); a wordmark is a logo to the eye, and so is a brand mark that reads as letters but has a filled body, a box, a frame, a ring, a shield or a picture (only the marks sorted by eye into the logo bank's `letter_marks.json`, 657 of 3,041 in train and 99 of 435 in test, are pasted as text); a corner logo 16 to 32 network pixels across (its whole solid shape); what is left of a plate or line under 16 network pixels across (a stub, or a patch of a faint one: never 'no'); a HUD frame (laid on the screen, but none of the four; owner: too large to learn); a mark outside the corners that stands beside text, or one across the corner zone's edge | ignore |
+| A background that is itself drawn (the `flat` and `dense` domains: clip art and line drawings), off the graphics laid on it. A scene's own lines and shapes are not laid on it, as scene text is not text (owner 12-07; from 12-06 it was all "ignore", which left a fifth of the pictures without a "no") | no |
+| A plate, box, card, title bar or sign board that letters are drawn on (a piece of the plate map with at least `synth2.BACK` of its drawing's letter ink on it), however clearly it shows; the background's own content; the look-alikes that are part of the picture (corner dots, scene lines: sparks, wires; the corner blobs are no longer drawn, owner 12-06: flat colour shapes read as stickers); a corner logo under 16 network pixels across (owner 12-06: a small logo is filtered out, not protected; the size rule is the logos' alone, a plate or a separator of text is a graphic at any size); a mark outside the corners that stands without text (owner 12-06: a logo sits in the four corners, one in the middle mostly needs no protection) | no |
+
+At the network's size a pixel is "yes" when a graphic covers at least half of it (`synth2.GRAPHIC`); a pixel less
+covered is "ignore". The bank keeps `graphic` and `graphic_ignore`. The model's plane is `model2.Net(logo='graphic')`
+(its features detached from the text outputs, so the text's training is untouched) or `'graphic-shared'`;
+`train2.py --graphic`. Real frames carry no graphics labels yet (104 corner-logo boxes only).
+
+Where the text comes from decides how it is labelled:
+
+1. **Text the generator draws is overlay text by nature, so it is "yes"** (by its size and contrast). The generator
+   therefore draws only what a person editing a video would add, the way they would add it: a sign or board is
+   level or turned flat in the picture by up to 30 degrees, and few are in perspective (`full_synth.PERSPECTIVE`;
+   owner 12-06: of the real frames' tilted overlay titles, about 6 of 2,843 text boxes, none is in perspective,
+   and perspective is what marks a real sign), but no blur of its own, no worn paint, no lighting or grain matched to
+   the picture, nothing hiding part of it. Text in a place or a look no editor would choose is not drawn: as a
+   positive it would teach the network that scene text is overlay text. The focus rule and the rule for small
+   isolated scene text have nothing left to apply to.
+2. **Text a source picture already carries is judged piece by piece** (owner 12-06, the last ruling of the day;
+   it withdraws the size-and-clarity ruling of the same afternoon, under which large, sharp scene text was "yes"
+   from a glyph height of 24 network pixels): real overlay text "yes"; text that is clearly on an object in the
+   scene "no", at any size; scene text that could pass for an overlay, and anything unclear, "ignore". The owner's
+   test is what protection would do: a protected sign is pinned to one depth and pops out of its scene. This
+   holds for the backgrounds of the synthetic data as well: 29 background pictures with large, clear signs left
+   the pools for the real-frame set (source `bg-signs`, 18 plain negatives and 11 with "ignore" boxes), and one
+   film frame with huge letters is dropped.
+   **Open condition (owner 12-06):** a sign the generator draws in perspective stays "yes" only if there is clear
+   evidence that the network can tell it from a real sign in a scene: after training, drawn signs are found and
+   real scene signs (the `bg-signs` frames, the scene boxes of the real frames) stay unprotected. Without that
+   evidence the generator draws its signs flat or mildly tilted only.
+3. **Real frames follow 2.** A real text box's strokes come from a pre-label network trained on this rule (letters
+   only); a box whose kind is unclear is "ignore" as a whole.
+
+This reverses "no overlay-vs-scene decision" (section 2) in part. The reason for that line stands: the two are
+often hard to tell apart, which is why every unclear case is "ignore" and only clearly scene text is "no". That
+the network can learn the clear cases is to be shown by a 500-step run against a 500-step control, not assumed.
+
 Label audit rulings (owner 12-04, after "stop and audit"; research/p1/audit_decisions.md):
 
 - **Focus:** text out of focus is not protected. Blurry text inside a background picture is "no" (as labelled);
@@ -209,8 +272,8 @@ Audit 2 rulings (owner 12-04, one by one; research/p1/audit2.md D1-D8), which re
   twenty (one each from subtitles and logos). A vertical item is a character card 25%, the bank's decorated columns
   20% (lines beside them or a frame), the bank's plain columns 20%, or drawn columns 35%. Of the drawn columns, 60%
   have separators: a mark between each column's pieces (张三·李四, ・, ｜), or two to four columns with a thin line in
-  each gap between them, about as long as the columns. Those lines are plates of the drawing, so the badge rule makes
-  them part of their text's element and unit. A drawn column is cut short to fit the picture and never ends in a
+  each gap between them, about as long as the columns. Those lines are plates of the drawing: until 12-06 the badge rule made
+  them part of their text's element and unit; since then they are graphics, text "no". A drawn column is cut short to fit the picture and never ends in a
   separator. Measured on 400 items: vertical text in 20% of the pictures (was 11%), 6.5% with a line joined to
   vertical text; level overlay text alone on a filmed background still 20%.
 - **Separators in level text (owner 12-05, after measuring):** on 300 fresh vertical items the 500-step pair found
@@ -231,7 +294,7 @@ Audit 2 rulings (owner 12-04, one by one; research/p1/audit2.md D1-D8), which re
   readings answer differently is ignored. evaluate2 counts no merge of two units one at 0.9 h.
 - **Unit areas and ignored neighbours (audit 3 S6, S7):** a unit's area holds its strokes from the host's cut (0.149,
   not the element's 0.25), so no anti-aliased "yes" pixel lies outside every unit; a link to or from an ignored
-  cell is not asked, so a unit next to an ignored line or icon is not taught to stop there.
+  cell is 'ignore', so a unit next to an ignored line or icon is not taught to stop there.
 - **Large plates ignored whole (owner 12-04, audit 3 D2):** a board or bar reaching past 1.5 h of its text stays
   "ignore" as a whole, up to 12% of a picture.
 
@@ -261,6 +324,59 @@ Audit 4 rulings (owner 12-04, one by one; research/p1/audit4.md D4-D8, F1-F7):
   near-copies kept on one side, and near-copies of the text-free test pictures dropped from both
   (`split_pools.py`); the overlay and logo banks are split by font family and mark. The bank draws from "train",
   the synthetic test from "test".
+
+### Changes of 12-07
+
+After the 500-step rounds of 12-07 (research `p2/m`) the owner made three ideas of the error analysis the rule, and
+dropped a fourth:
+
+| Change | What it does |
+|---|---|
+| Bare pictures (`synth2.BARE`, .25) | This share of the pictures is a drawn or rendered ground with nothing on it, a quarter of them a small copy repeated over the picture; not in the separator extra. The choice has its own random draws: the other pictures are unchanged |
+| A logo's ink (`synth2`) | A corner logo's "yes" is its own ink; the rest of its solid shape is "no" (first "ignore" for the host to fill; owner 12-07 evening: the host only reads the output, a ring's inside keeps its depth). This replaces the solid "yes" of 12-06 |
+| The edge input (`model2.Net(edge=True)`, always on in `train2.py`) | The last feature blocks also read each pixel's distance to the picture's edges, so the outputs know where a pixel is. A checkpoint from before it still loads, without the input |
+| A drawn ground is "no" for the graphics | See the table above |
+
+Dropped: one merged output (the text's, also holding lines, decorations and logos). At 500 steps it found 52-66% of
+the lines and 44-61% of the decorations where two outputs on shared features found 96-98% and 95-97%.
+
+Scoring (owner 12-07): a false pixel is a "no" pixel more than 2 px from any ink, as `evaluate2.py` counts it; the
+ring a protected stroke adds around itself is not counted.
+
+Line-art negatives (owner 12-07, `synth2.BARE_DOMAINS`): two thirds of the bare pictures are clip art and line
+drawings (the `flat` and `dense` domains; one in five before, `flat` only), about 17% of all pictures. At 500 steps
+(research `p2/m/dom5.log`, one seed, 30 pictures a domain) the text output's false pixels on `dense` grounds fell
+from 13.5 to 8.5 per mille; `flat` (9.7 to 9.3), the other domains and the text found did not move beyond the
+difference between two like runs (about 2.5 per mille on these domains).
+
+After Gemini's review of 12-07 (`GEMINI_P2_REVIEW.md` in the main checkout; each claim checked in code or counted):
+
+- A logo without a word on a pill or bar of its own: the piece under the mark is its background, "no" (it was
+  "yes" in 3.5% of the pictures; the trained net traced plates' rims and small buttons).
+- A corner logo's credit line is a drawing of its own (drawn into the mark's maps, a credit in another corner made
+  the mark one "beside text").
+- Corner logos sit in the corners of the picture inside black letterbox or pillarbox bars (`synth2._active`), and
+  the corner zone of the labels is measured there. The host does nothing for it: it reads the graphics output,
+  and the network sees the bars. Whether it learns this is measured (logos found on pictures with bars).
+- `train2.graphic_loss` takes its hardest pixels 2 px or more from any graphic or "ignore" pixel.
+- Counted and not changed: no plate piece with under a tenth of its drawing's letters in 400 pictures; 2 of 162
+  line pieces under one network pixel thick, neither lost to "ignore" (so 4K hairlines are not in the bank).
+- The research scores now follow `evaluate2.py` (`p2/m/score2.py`: the host's picture, a blob of 125 network
+  pixels, the text output before and after the host's grouping). By them the old 8,000-step net has a false blob
+  in 12% of the pictures (37% on clip art, 43% on dense line art), and the host's grouping halves the false
+  pixels (0.80 to 0.42 per mille) but leaves the blobs (12.3 to 12.0%).
+
+A bare picture has no look-alikes either (review 12-07: corner dots, scene lines and a HUD frame were still drawn on
+it, and the frame is graphics "ignore").
+
+Open after the review of 12-07:
+
+- `evaluate2.py` does not score the graphics output: it never reads the bank's `graphic` maps, and `logo_recall`
+  still counts every corner icon, small ones included. The 12-07 figures come from the research tool
+  `p2/rule/gfx_score.py`.
+- Bare pictures are drawn in the test split too, so a quarter of the quick tier's 300 synthetic pictures hold no
+  text; the tier must be packed again before its figures are compared with older ones.
+- Everything of 12-07 was measured at 500 steps on 8,000-item banks with one seed.
 
 ## 5. Losses (they are the metrics)
 
@@ -309,6 +425,41 @@ merges (one drawing's units) cost nothing, so the total and harmless merge rates
 few elements near its 90% line decide it. A group whose step (one picture) is past its limit, such as the 34 pictures
 of "live films", cannot show the target: it is reported "too small" and decides nothing ("live films all" does).
 `exp.py` reports the target per arm.
+
+**After P1 (owner 12-05, the review of the closing pair):** the recall over all synthetic elements hid a weak range,
+the scores were totals only, and no real text was scored. The harness now also has:
+
+- **Recall by bin:** element recall by the element's contrast (18-36, 36-60, 60 and more) and glyph height (8-12,
+  12-20, 20 and more).
+- **A low-contrast part:** 240 pictures of one plain line each, its colour 12-48 levels from what lies under it; the
+  share of lines found (contrast 18 or more), and by contrast. `size_line.py` on the closing pair found plain 12 px
+  text 32% at a measured contrast of 18-24, 45% at 24-36, 60% at 36-60. The "yes" line stays at 18 and the
+  generator draws more such text first (owner 12-05); the line moves up only if 85% cannot be reached without more
+  false blobs.
+- **A real part:** the held-out labelled real frames (whole sources out of training). Overlay text is "yes" under
+  the old labels and the new ones, so its recall counts now: the share of overlay cells holding a protected pixel,
+  and the labelled lines hit and missed. False protection there waits for the relabel (scene text). The closing
+  pair found 97-98% of the cells, lu27 94%.
+- **Results per case:** each score also writes its counts per picture, element and line, and `exp.py` shows, beside
+  the verdict, how many cases the arm has right and the control wrong, the reverse, and the sign test's p. The
+  verdict's band was one picture wherever no runs differing only in their first weights existed.
+- **Units a picture:** the predicted units per picture, mean and most, per part; real frames gave up to 54 for a
+  plane table of 64.
+
+Corner channel logos without letters (owner 12-05): the closing pair protected the live test's logo anywhere from
+0% to 99% by frame and seed, because "ignore" gives the output no target there. P2 tries a plane of their own
+(`train2.py --logo`, `model2.Net(logo=True)`): one more output at the cells' grid, asked "is this a letterless icon
+or logo" with the bank's `icon` map as its "yes". The stroke and unit outputs keep their
+labels (the icons stay "ignore" there), so text does not have to share its output with logos. The score reports the
+plane's recall on the synthetic test's corner icons and the share of text-free pictures where it fires in a corner
+(`logo_recall`, `logo_false_share`). The arm is dropped if any text metric gets worse; how the host would use the
+plane is decided after that. Three forms were measured on 12-06 (2,000 steps, one seed). Asked on every labelled
+cell with a plain mean, the plane said "no" everywhere (recall 22%): icons are 0.03% of the pixels. Asked in the
+corner zone only, with the icon pixels, the background and the hardest background each averaged on their own and
+the distance to the picture's edges as an input, it found 91%, but false text blobs rose from 13.3% to 17.2%. The
+form the code keeps reads the features without sending its gradient into them: text scores equal the control's,
+recall is 82.5%, and it fires in a corner of 17% of the text-free pictures at a cut of 0.5. Other cuts and the
+live test's logo frames are not measured, and the owner has not ruled on keeping it.
 
 **Decision rule** (owner 12-03, after P0's seed check): an arm runs on the control's seeds, and each run is set
 against the control's run of the same seed, which saw the same training pictures. P0 found the pictures decide most
@@ -404,7 +555,7 @@ It is adopted when it is better on its target and worse on no other metric (`exp
 3. **Grouping by cell links** (section 3), replacing centre + offset: no centre heatmap, no offsets, no unit cap in
    the network.
 4. **A frame or badge and the text inside it are one unit**: a mark next to text is a stroke of the text's unit.
-   So is a short separator or underline; a line running far past its text is "ignore" as a whole (section 4). A
+   (Reversed 12-06, section 4: frames, plates and lines are text "no".) So was a short separator or underline; a line running far past its text is "ignore" as a whole (section 4). A
    filled badge is a stroke as a whole (owner 12-03), so it moves with its text. Owner 12-04: the same rule for
    every box, plate and card in every drawer; the generator draws no line far past its text and protects the
    lines it draws with text fully.
@@ -423,5 +574,22 @@ It is adopted when it is better on its target and worse on no other metric (`exp
 |---|---|---|
 | P0 | `evaluate2.py` with the quick tier and the new metrics (the full tier moved to P1, owner 12-03); the text-free pictures re-checked for signs and labels; `exp.py`; speed check; the generator labels by the table of section 4 (measured size and contrast) and emits unit ids by the geometric rule; separators folded into their text's element; the share of real text under 8 px measured and `size_line.py` ready (the size and contrast lines are set in P1, section 4); the backbone check (a stroke head on the frozen backbone, 500 steps, blob share on the drawn test groups: if drawings still fire, drawing negatives are weighted up or the context stage comes in); the ignore counts and their limit; a sample sheet of units for the owner. | Quick tier in seconds; the ignore limit measured; the backbone check decides the context stage and the backbone's training (section 3); the owner signs off the unit sheet. |
 | P1 | New model and losses; the full tier of `evaluate2.py`, with more distinct live-film frames (34 in the quick tier once repeats were removed); the picture bank (section 7); train 500-step seed pairs, the first arm the stroke decoder without the picture skip; then the size and contrast lines set on the first pair that meets its targets (section 4). | The pair meets the stability target on the synthetic test, and element recall is at least today's; the lines are set. |
-| P2 | Real frames relabelled (scene text added; units by the rule); real frames in training. | Pair meets the target on the real held-out frames too. |
+| P2 | First (owner 12-05, after the review of P1's closing pair): the evaluation additions of section 6, a noise pair for the verdicts' band, then longer training on a larger bank, more low-contrast text (`synth2.LOW`) and a logo plane, each one arm. Then real frames relabelled (scene text added; units by the rule); real frames in training. | One run meets "P2 acceptance" below. |
 | P3 | Host: grouping, per-unit planes and the pin rule; export; 2000-step final pair; package; GPU test. | Live test: glyph recall and unit grouping at least today's; the owner's live check. |
+
+**P2 acceptance** (owner 12-05; replaces "the pair meets the stability target": experiments run on one seed, and a
+difference counts when it is outside the band of three runs that differ only in their first weights, judged
+picture by picture). One run, with real frames in training, against the run without them:
+
+| Area | Criterion |
+|---|---|
+| Real held-out frames, overlay text | Cells found at least 97%, lines missed at most 1% |
+| Real held-out frames, scene text (relabelled) | Found more than the run without real frames, by the paired test |
+| Real held-out frames, false protection (relabelled) | Less than the run without real frames, by the paired test |
+| False blobs, all text-free pictures | Under 8% (12.2-12.4% at 2000 steps on 12-05) |
+| False blobs, live films | At or under lu27's 3.5% (6.9-9.2%) |
+| Synthetic text | Element recall, unit recall and not below the 12-05 band (93.8-94.9, 95.4-96.8). "Separators found" (90.1-91.9 then) is no target since 12-06: lines are graphics, and for the text output lower is better |
+| Ignored text in the relabelled set | Under the ignore limit of section 4 |
+
+Before P3 starts, apart from this: the mask over time for the new model (ink flicker, units that split, merge or
+change identity between frames) and the network and grouping pass timed in TensorRT.

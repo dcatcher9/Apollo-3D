@@ -136,9 +136,9 @@ class Elements(unittest.TestCase):
         self.assertEqual(E.verdict(12, 4), 'no')
         self.assertEqual(E.verdict(12, 40, 'icon'), 'ignore')
 
-    def test_lines_in_the_band_are_not_asked(self):
+    def test_lines_in_the_band_are_ignore(self):
         # two lines between ACROSS and APART glyph heights apart: two units by one reading, one by the other, so
-        # the links between them are not asked (audit 3 D1)
+        # the links between them are 'ignore' (audit 3 D1)
         for gap in range(14, 60):
             a = text(['first line', 'second line'], scale=.8, gap=gap)
             near = E.measure(a)[0]
@@ -157,7 +157,7 @@ class Elements(unittest.TestCase):
                     self.assertEqual(links[k, y, x], 255, (y, x, k))
         self.assertTrue((links == 1).any() and (in_unit == 1).any())
 
-    def test_links_to_ignored_cells_are_not_asked(self):
+    def test_links_to_ignored_cells_are_ignore(self):
         ids, area = yes_units(text(['first line'], scale=.8, at=(40, 60)))
         u, _ = E._cells(area)
         ys, xs = np.nonzero(u > 0)

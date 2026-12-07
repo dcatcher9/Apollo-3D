@@ -1,8 +1,10 @@
-"""synth2's label rules on drawn cases (audit 12-04, audit 2): the badge rule for plates and marks (a joined one takes
-its text's element), the focus and small-text rules for text of the scene (no below SMALL_NO, ignore up to SMALL_H),
-the close layouts' separate units and the keep-away distance; audit 3: the rules at the picture's true shape, a
-drawing's leftover ink and the units a separator joins."""
+"""synth2's label rules on drawn cases (audit 12-04, audit 2; owner 12-06): a plate is not text, a mark is text in
+its line and ignored anywhere else, a line or frame is not text either, a drawn
+sign is labelled as any drawn text, the close layouts' separate units and the keep-away distance;
+audit 3: the rules at the picture's true shape, a
+drawing's leftover ink."""
 import unittest
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -23,13 +25,13 @@ def word(s, scale, at=(400, 500), size=(W, H)):
 
 
 def finish(*drawings, size=(W, H), seed=0, sep=False):
-    """_finish2 over drawings [(text, plate map or None, scene, defocus[, mark map])] painted on a grey picture in
+    """_finish2 over drawings [(text, plate map or None, scene[, mark map])] painted on a grey picture in
     order, each plate dark under its text, each mark white; by default a seed whose first draw (the
     final blur) is above 0.3, so no blur. sep: the plates are separator lines."""
     w, h = size
     plate = np.full((h, w, 3), GREY, np.float32)
     drawn = []
-    for t, pl, scene, defocus, *mk in drawings:
+    for t, pl, scene, *mk in drawings:
         mk = mk[0] if mk else None
         before = plate.copy()
         if pl is not None:
@@ -37,12 +39,12 @@ def finish(*drawings, size=(W, H), seed=0, sep=False):
         plate = plate * (1 - t[..., None]) + 240 * t[..., None]
         if mk is not None:
             plate = plate * (1 - mk[..., None]) + 240 * mk[..., None]
-        drawn.append(dict(t=t, mk=mk, pl=pl, box=np.s_[0:h, 0:w], crop=before.copy(), scene=scene, defocus=defocus,
+        drawn.append(dict(t=t, mk=mk, pl=pl, box=np.s_[0:h, 0:w], crop=before.copy(), scene=scene,
                           sep=sep))
     rng = np.random.default_rng(seed)
     assert seed != 0 or np.random.default_rng(0).random() >= .3
     ds = synth2.Pictures2.__new__(synth2.Pictures2)
-    return ds._finish2(rng, plate, drawn, 'test', w, h)
+    return ds._finish2(rng, plate, drawn, 'test', w, h, None)
 
 
 def box_around(t, pad):
@@ -62,62 +64,30 @@ def by_role(it, role):
 
 
 class Synth2Rules(unittest.TestCase):
-    def test_tight_box_is_part_of_its_text(self):
+    def test_plate_is_not_text(self):
+        # owner 12-06: the text mask is letters only; a box behind a caption, tight or wide, is 'no' in whole
         t = word('SUBTITLE LINE', 2.)
-        it = finish((t, box_around(t, int(.5 * h_full(t))), False, 0.))
-        self.assertTrue(by_role(it, 'plate'))
-        for s in by_role(it, 'plate'):
-            self.assertEqual((s[0], s[6]), ('yes', ''), s)
-        units = {s[3] for s in it['stats'] if s[0] == 'yes'}
-        self.assertEqual(len(units), 1, it['stats'])
+        for pad in (.5, 3.):
+            pl = box_around(t, int(pad * h_full(t)))
+            it = finish((t, pl, False))
+            self.assertTrue(by_role(it, 'plate'))
+            for s in by_role(it, 'plate'):
+                self.assertEqual((s[0], s[6]), ('no', 'plate'), s)
+            self.assertTrue(all(s[0] == 'yes' for s in by_role(it, 'text')), it['stats'])
+            only_plate = (pl > 0) & (cv2.dilate(t, np.ones((9, 9), np.uint8)) == 0)
+            self.assertEqual(int(it['stroke'][only_plate].max()), 0)
+            self.assertFalse(it['ignore'][only_plate].any())
+            self.assertEqual(set(it['element'][only_plate].tolist()), {0})
 
-    def test_wide_box_is_ignored_as_a_whole(self):
-        t = word('SUBTITLE LINE', 2.)
-        it = finish((t, box_around(t, int(3 * h_full(t))), False, 0.))
-        for s in by_role(it, 'plate'):
-            self.assertEqual((s[0], s[6]), ('ignore', 'reach'), s)
-        self.assertTrue(all(s[0] == 'yes' for s in by_role(it, 'text')), it['stats'])
-
-    def test_blurred_scene_text_is_no(self):
-        t = word('OPEN TODAY', 2.)
-        h_net = E.measure(E.to_net(t))[1]
-        sharp = finish((t, None, True, 0.))
-        self.assertTrue(all(s[0] == 'yes' for s in by_role(sharp, 'scene')), sharp['stats'])
-        to_net = (E.GW / W * E.GH / H) ** .5
-        blurred = finish((t, None, True, 1.2 * synth2.BLUR_NO * h_net / to_net))
-        self.assertTrue(all(s[0] == 'no' and s[6] == 'focus' for s in by_role(blurred, 'scene')), blurred['stats'])
-        between = finish((t, None, True, (synth2.BLUR_YES + synth2.BLUR_NO) / 2 * h_net / to_net))
-        self.assertTrue(all(s[0] == 'ignore' for s in by_role(between, 'scene')), between['stats'])
-
-    def test_small_isolated_scene_text_is_no(self):
-        t = word('AB', .9)
-        h_net = E.measure(E.to_net(t))[1]
-        self.assertTrue(E.YES_H <= h_net < synth2.SMALL_H, h_net)
-        scene = finish((t, None, True, 0.))
-        self.assertEqual([(s[0], s[6]) for s in by_role(scene, 'scene')], [('no', 'small')])
-        overlay = finish((t, None, False, 0.))
-        self.assertEqual([s[0] for s in by_role(overlay, 'text')], ['yes'])
-        long = finish((word('A LONGER SIGN TEXT', .9), None, True, 0.))
-        self.assertTrue(all(s[6] != 'small' for s in by_role(long, 'scene')), long['stats'])
-
-    def test_blurred_scene_text_halo_is_no_not_ignore(self):
-        # a sign blurred by half its glyph height (the sheet's case): its halo, which no element claims, is no too
-        t = word('OPEN TODAY', 2.)
-        h_net = E.measure(E.to_net(t))[1]
-        to_net = (E.GW / W * E.GH / H) ** .5
-        sigma = .5 * h_net / to_net
-        it = finish((cv2.GaussianBlur(t, (0, 0), sigma), None, True, sigma))
-        self.assertTrue(it['stats'] and all(s[0] == 'no' for s in it['stats']), it['stats'])
-        self.assertEqual(int(it['ignore_net'].sum()), 0)
-
-    def test_joined_plate_takes_its_texts_element(self):
-        t = word('SUBTITLE LINE', 2.)
-        pl = box_around(t, int(.5 * h_full(t)))
-        it = finish((t, pl, False, 0.))
-        on_text = it['element'][t > .5]
-        only_plate = it['element'][(pl > 0) & (t == 0)]
-        self.assertTrue(on_text.min() > 0 and len(set(on_text.tolist())) == 1, set(on_text.tolist()))
-        self.assertEqual(set(only_plate.tolist()) - {0}, set(on_text.tolist()))
+    def test_drawn_sign_is_labelled_as_any_drawn_text(self):
+        # owner 12-06: text the generator draws is overlay text, a sign too; the focus and small-text rules are gone
+        for s, scale in (('OPEN TODAY', 2.), ('AB', .9)):
+            t = word(s, scale)
+            sign = finish((t, None, True))
+            overlay = finish((t, None, False))
+            self.assertEqual([x[0] for x in by_role(sign, 'scene')], [x[0] for x in by_role(overlay, 'text')])
+            self.assertTrue(all(x[0] == 'yes' for x in by_role(sign, 'scene')), sign['stats'])
+            self.assertTrue(np.array_equal(sign['stroke_net'], overlay['stroke_net']))
 
     def test_mark_reach(self):
         t = word('CHANNEL', 2., at=(400, 500))
@@ -127,24 +97,10 @@ class Synth2Rules(unittest.TestCase):
             mk = np.zeros((H, W), np.float32)
             x = int(xs.max() + gap * h)
             cv2.circle(mk, (x + int(h / 2), int((ys.min() + ys.max()) / 2)), int(h / 2), 1., -1)
-            it = finish((t, None, False, 0., mk))
+            it = finish((t, None, False, mk))
             self.assertEqual([s[0] for s in by_role(it, 'mark')], [want], (gap, it['stats']))
             if want == 'yes':
                 self.assertEqual(len({s[3] for s in it['stats'] if s[0] == 'yes'}), 1, it['stats'])
-
-    def test_small_band_is_ignored(self):
-        for scale in np.arange(.9, 2., .05):
-            t = word('AB', float(scale))
-            if synth2.SMALL_NO <= E.measure(E.to_net(t))[1] < synth2.SMALL_H:
-                break
-        else:
-            self.fail('no scale gives a height in the band')
-        it = finish((t, None, True, 0.))
-        self.assertEqual([(s[0], s[6]) for s in by_role(it, 'scene')], [('ignore', 'small')])
-        h_net = E.measure(E.to_net(t))[1]
-        to_net = (E.GW / W * E.GH / H) ** .5
-        blurred = finish((t, None, True, 1.2 * synth2.BLUR_NO * h_net / to_net))  # small, blurred: focus too
-        self.assertEqual([(s[0], s[6]) for s in by_role(blurred, 'scene')], [('no', 'focus')])
 
     def test_close_layouts_are_separate_units(self):
         many = 0
@@ -153,11 +109,22 @@ class Synth2Rules(unittest.TestCase):
             plate = np.full((H, W, 3), GREY, np.float32)
             a = np.zeros((H, W), np.float32)
             synth2._close_layout(rng, W, H, plate, a)
-            it = finish((a, None, False, 0.))
+            it = finish((a, None, False))
             many += len({s[3] for s in it['stats'] if s[0] == 'yes'}) >= 2
         self.assertGreaterEqual(many, 4)
 
-    def test_lines_between_columns_join_their_text(self):
+    def not_text(self, it, t, pl, why):
+        """The plate map's pixels away from the text are 'no': no stroke, no element, not ignored."""
+        self.assertTrue(by_role(it, 'text') and all(s[0] == 'yes' for s in by_role(it, 'text')), (why, it['stats']))
+        self.assertEqual({(s[0], s[6]) for s in by_role(it, 'plate')} - {('no', 'plate')}, set(), (why, it['stats']))
+        away = (pl > .5) & (cv2.dilate(t, np.ones((9, 9), np.uint8)) == 0)
+        self.assertTrue(away.any(), why)
+        self.assertEqual(int(it['stroke'][away].max()), 0, why)
+        self.assertEqual(set(it['element'][away].tolist()), {0}, why)
+        self.assertFalse(it['ignore'][away].any(), why)
+
+    def test_lines_between_columns_are_not_text(self):
+        # owner 12-06: lines are graphics, the text mask is letters only (the 12-03 ruling reversed)
         for seed in range(200):
             rng = np.random.default_rng(seed)
             if rng.random() < synth2.SEPARATED and rng.random() >= .45:  # _vertical's own first draws: lines
@@ -168,17 +135,12 @@ class Synth2Rules(unittest.TestCase):
         t, pl = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
         synth2._vertical(np.random.default_rng(seed), W, H, plate, t, pl)
         self.assertGreater(pl.max(), .5, 'no line drawn')
-        it = finish((t, pl, False, 0.))
-        self.assertEqual({s[0] for s in by_role(it, 'plate')}, {'yes'}, it['stats'])
-        on_text = set(it['element'][t > .5].tolist()) - {0}
-        on_line = set(it['element'][(pl > .5) & (t < .02)].tolist())
-        self.assertTrue(on_line and on_line <= on_text, (on_line, on_text))
-        # the lines join the columns they separate into one unit (REDESIGN section 4; audit 3 S3)
-        self.assertEqual(len({s[3] for s in it['stats'] if s[0] == 'yes'}), 1, it['stats'])
+        it = finish((t, pl, False), sep=True)
+        self.not_text(it, t, pl, 'columns')
+        self.assertTrue((it['sep_net'] >= E.CUT).any())  # still mapped, for the evaluator's count of lines protected
 
-    def test_level_separators_join_their_text(self):
-        """Every kind of level separator (owner 12-05) is a stroke of its text, takes its element and joins the text
-        it separates into one unit, at several seeds."""
+    def test_level_separators_are_not_text(self):
+        """No kind of level separator (rules, dividers, underlines, bars) is text (owner 12-06), at several seeds."""
         for kind in synth2.RULE_KINDS:
             drawn = 0
             for seed in range(6):
@@ -188,16 +150,12 @@ class Synth2Rules(unittest.TestCase):
                 if pl.max() < .5:
                     continue
                 drawn += 1
-                it = finish((t, pl, False, 0.))
-                self.assertEqual({s[0] for s in by_role(it, 'plate')}, {'yes'}, (kind, seed, it['stats']))
-                on_text = set(it['element'][t > .5].tolist()) - {0}
-                on_line = set(it['element'][(pl > .5) & (t < .02)].tolist())
-                self.assertTrue(on_line and on_line <= on_text, (kind, seed, on_line, on_text))
-                self.assertEqual(len({s[3] for s in it['stats'] if s[0] == 'yes'}), 1, (kind, seed, it['stats']))
+                self.not_text(finish((t, pl, False), sep=True), t, pl, (kind, seed))
             self.assertGreaterEqual(drawn, 4, kind)
 
-    def test_separator_pictures_label_their_lines(self):
-        """The separator test part: most pictures hold separator lines, nearly all of their pixels 'yes'."""
+    def test_separator_pictures_map_their_lines(self):
+        """The separator test part: most pictures hold separator lines, none of their pixels 'yes' but where a glyph
+        crosses them."""
         import paths  # noqa: F401 (the generator's sources must be set: TEXT_MASK_* variables)
         ds = synth2.Pictures2(1, seed=900777, split='test', separators=True)
         held = line = yes = 0
@@ -208,7 +166,7 @@ class Synth2Rules(unittest.TestCase):
             line += int(L.sum())
             yes += int((L & (it['stroke_net'] >= E.CUT)).sum())
         self.assertGreaterEqual(held, 5)
-        self.assertGreater(yes, .95 * line)
+        self.assertLess(yes, .1 * line)
 
     def test_rules_leave_the_rest_of_a_picture(self):
         """The separator drawings come from a random stream of their own: with stand-in drawers that draw nothing
@@ -230,11 +188,33 @@ class Synth2Rules(unittest.TestCase):
         for i in range(4):
             self.assertTrue(np.array_equal(got[0.][i], got[1.][i]), i)
 
-    def test_separator_map_is_blurred_as_the_stroke(self):
-        """Under the final blur the separator map spreads as the stroke does, so a line's blurred fringe counts as
-        the line, not as glyph pixels (audit 12-05: a smoothed edge's network pixel, under the cut, the blur lifts
-        past it in the stroke; 6% of the combined trial's yes line pixels)."""
-        def strong(s):  # the final blur drawn, near its widest (a 1-px-wide fringe reaches the cut)
+    def test_low_contrast_line_leaves_the_rest_of_a_picture(self):
+        """The low-contrast line comes from a random stream of its own: with a stand-in that draws nothing every
+        picture is the same as with LOW off; with the real one most pictures with text change."""
+        def nothing(rng, plate, lang, size, delta):
+            rng.random(5)
+
+        ds = synth2.Pictures2(1, seed=900001, split='test')
+        keep = synth2.LOW, synth2.low_line
+        bare = mock.patch.object(synth2, 'BARE', 0.)  # no bare pictures: they draw no text
+        bare.start()
+        self.addCleanup(bare.stop)
+        try:
+            off = [ds[i]['rgb'] for i in range(6)]
+            synth2.LOW = 1.
+            on = [ds[i]['rgb'] for i in range(6)]
+            synth2.low_line = nothing
+            stand_in = [ds[i]['rgb'] for i in range(6)]
+        finally:
+            synth2.LOW, synth2.low_line = keep
+        for i in range(6):
+            self.assertTrue(np.array_equal(off[i], stand_in[i]), i)
+        self.assertGreaterEqual(sum(not np.array_equal(a, b) for a, b in zip(off, on)), 3)
+
+    def test_line_beside_text_is_not_text_under_the_final_blur(self):
+        """A line beside a word stays out of the stroke target at every offset to the network's pixels, also under
+        the widest final blur."""
+        def strong(s):  # the final blur drawn, near its widest
             r = np.random.default_rng(s)
             return r.random() < .3 and r.uniform(.3, .8) > .75
         seed = next(s for s in range(1000) if strong(s))
@@ -242,33 +222,16 @@ class Synth2Rules(unittest.TestCase):
         ys, xs = np.nonzero(t > .1)
         x = int(xs.max() + .4 * h_full(t))
         text = cv2.dilate((E.to_net(t) > 0).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
-        seen = 0
-        for dx in range(4):  # the line at every offset to the network's pixels
+        for dx in range(4):
             pl = np.zeros((H, W), np.float32)
             pl[ys.min():ys.max() + 1, x + dx:x + dx + 4] = 1.
-            pl[ys.min():ys.max() + 1, x + dx + 4] = .22  # a smoothed edge: a network pixel under the cut
-            it = finish((t, pl, False, 0.), seed=seed, sep=True)
+            it = finish((t, pl, False), seed=seed, sep=True)
             near = cv2.dilate((E.to_net(pl) > 0).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-            line = (it['stroke_net'] >= E.CUT) & near & ~text
-            seen += int(line.sum())
-            self.assertEqual(int((line & (it['sep_net'] < E.CUT)).sum()), 0, dx)
-        self.assertGreater(seen, 0)
+            self.assertEqual(int(((it['stroke_net'] >= E.CUT) & near & ~text).sum()), 0, dx)
+            self.assertTrue((it['sep_net'] >= E.CUT).any())
 
-    def test_thin_line_beside_text_joins_it(self):
-        t = word('CHANNEL', 2.)
-        h = h_full(t)
-        ys, xs = np.nonzero(t > .1)
-        pl = np.zeros((H, W), np.float32)
-        x = int(xs.max() + .4 * h)
-        pl[ys.min():ys.max() + 1, x:x + 2] = 1.  # one network pixel wide at half size
-        it = finish((t, pl, False, 0.))
-        self.assertEqual([s[0] for s in by_role(it, 'plate')], ['yes'], it['stats'])
-        self.assertEqual(set(it['element'][pl > .5].tolist()) - {0}, set(it['element'][t > .5].tolist()) - {0})
-        self.assertFalse(it['ignore'][pl > .5].any())
-
-    def test_portrait_dashes_join_their_title(self):
-        # a 9:16 picture's title with dashes 0.3 glyph heights out and 0.6 long (item 353, -THE NEXT DAY-): within
-        # the badge reach at the picture's true shape, though 2.7 heights at the network's squeezed size (audit 3 D0)
+    def test_portrait_dashes_are_not_text(self):
+        # a 9:16 picture's title with drawn dashes beside it (-THE NEXT DAY-): the dashes are lines, not text
         size = (1080, 1920)
         t = word('THE NEXT DAY', 2., at=(200, 900), size=size)
         ys, xs = np.nonzero(t > .1)
@@ -277,12 +240,9 @@ class Synth2Rules(unittest.TestCase):
         y = int((ys.min() + ys.max()) / 2)
         for x0, x1 in ((xs.min() - .9 * h, xs.min() - .3 * h), (xs.max() + .3 * h, xs.max() + .9 * h)):
             pl[y - 4:y + 4, int(x0):int(x1)] = 1.
-        it = finish((t, pl, False, 0.), size=size)
+        it = finish((t, pl, False), size=size, sep=True)
         self.assertEqual(it['squeeze'], synth2.squeeze(*size))
-        self.assertTrue(by_role(it, 'text') and all(s[0] == 'yes' for s in by_role(it, 'text')), it['stats'])
-        self.assertTrue(by_role(it, 'plate') and all(s[0] == 'yes' for s in by_role(it, 'plate')), it['stats'])
-        self.assertEqual(len({s[3] for s in it['stats'] if s[0] == 'yes'}), 1, it['stats'])
-        self.assertFalse(it['ignore'][pl > .5].any())
+        self.not_text(it, t, pl, 'dashes')
 
     def test_thin_stroke_under_text_is_its_leftover(self):
         # a stroke of the text's own ink too thin to be an element (one row at twice the network's size: alpha .2
@@ -294,18 +254,61 @@ class Synth2Rules(unittest.TestCase):
         t = t0.copy()
         y = int(ys.max() + .3 * h)
         t[y, xs.min():xs.max()] = .4
-        it = finish((t, None, False, 0.))
+        it = finish((t, None, False))
         line = (t > 0) & (t0 == 0)
         t = t0
         self.assertFalse(it['ignore'][line].any(), it['stats'])
         self.assertEqual(set(it['element'][line].tolist()) - {0}, set(it['element'][t > .5].tolist()) - {0})
         self.assertIn('leftover', {s[6] for s in it['stats']})
 
-    def test_unreadable_scene_text_is_no(self):
-        # scene text faint past reading, with no element at all: 'no' everywhere, not 'ignore' (audit 3 S2)
-        t = word('OPEN TODAY', 2.) * .2
-        it = finish((t, None, True, 0.))
-        self.assertEqual(int(it['ignore'].sum()), 0, it['stats'])
+    def test_thin_stroke_on_a_plate_is_still_text(self):
+        # review 12-06: a plate claims no ink, so a stroke of the text too thin to be an element joins its caption on
+        # a box as it does without one, and is never 'no'
+        t0 = word('SUBTITLE LINE', 2.)
+        h = h_full(t0)
+        ys, xs = np.nonzero(t0 > .1)
+        t = t0.copy()
+        t[int(ys.max() + .3 * h), xs.min():xs.max()] = .4
+        line = (t > 0) & (t0 == 0)
+        for pad in (.5, 3.):
+            it = finish((t, box_around(t0, int(pad * h)), False))
+            self.assertEqual(set(it['element'][line].tolist()) - {0}, set(it['element'][t0 > .5].tolist()) - {0}, pad)
+            self.assertFalse(it['ignore'][line].any())
+
+    def test_thin_part_of_a_drawing_is_not_text(self):
+        # review 12-06: a large mark beside a word is not part of it; a thin part of it under the word does not join
+        # the word as a leftover
+        t = word('CHANNEL', 2., at=(700, 500))
+        h = h_full(t)
+        ys, xs = np.nonzero(t > .1)
+        mk = np.zeros((H, W), np.float32)
+        cv2.circle(mk, (int(xs.min() - 3.2 * h), int(ys.mean())), int(2.6 * h), 1., -1)
+        mk[int(ys.max() + .3 * h), xs.min():xs.max()] = .4
+        it = finish((t, None, False, mk))
+        self.assertNotIn('leftover', {s[6] for s in it['stats']}, it['stats'])
+        self.assertEqual(int(it['stroke'][(mk > 0) & (t == 0)].max()), 0)
+        self.assertTrue((it['icon_net'] > 0).any())  # the logo plane's target
+
+    def test_mark_above_its_word_is_not_in_its_line(self):
+        # owner 12-06: a mark is text only in a text line; an icon over a name is judged as a mark alone
+        t = word('CHANNEL', 2., at=(700, 500))
+        h = h_full(t)
+        ys, xs = np.nonzero(t > .1)
+        mk = np.zeros((H, W), np.float32)
+        cv2.circle(mk, (int(xs.mean()), int(ys.min() - 1.1 * h)), int(.5 * h), 1., -1)
+        it = finish((t, None, False, mk))
+        self.assertEqual([(s[0], s[6]) for s in by_role(it, 'mark')], [('ignore', 'alone')], it['stats'])
+
+    def test_frame_and_line_around_text_are_not_text(self):
+        # owner 12-06: a frame around text and a line beside it are graphics, "not text" like a plate
+        t = word('CHANNEL', 2.)
+        h = int(h_full(t))
+        ys, xs = np.nonzero(t > .1)
+        pl = np.zeros((H, W), np.float32)
+        cv2.rectangle(pl, (xs.min() - h, ys.min() - h // 2), (xs.max() + 2 * h, ys.max() + h // 2), 1., 3)
+        x = int(xs.max() + .4 * h)
+        pl[ys.min():ys.max() + 1, x:x + 4] = 1.
+        self.not_text(finish((t, pl, False), sep=True), t, pl, 'frame')
 
     def test_distance_is_a_disc(self):
         ink = np.zeros((E.GH, E.GW), bool)
@@ -317,17 +320,17 @@ class Synth2Rules(unittest.TestCase):
 
     def test_icon_before_its_word_joins_it(self):
         # an icon 1.2 h wide 0.5 h before its word joins it; one wider than ICON heights is ignored for size (audit 4
-        # D6)
+        # D6), at any size (owner 12-06: a logo is never taught as not text)
         t = word('CHANNEL', 2., at=(400, 500))
         h = h_full(t)
         ys, xs = np.nonzero(t > .1)
         mid = int((ys.min() + ys.max()) / 2)
-        for side, want, why in ((1.2, 'yes', ''), (2.6, 'ignore', 'size')):
+        for side, want, why in ((1.2, 'yes', ''), (2.6, 'ignore', 'size'), (5., 'ignore', 'size')):
             mk = np.zeros((H, W), np.float32)
             x1 = int(xs.min() - .5 * h)
             r = int(side * h / 2)
             cv2.rectangle(mk, (x1 - 2 * r, mid - r), (x1, mid + r), 1., -1)
-            it = finish((t, None, False, 0., mk))
+            it = finish((t, None, False, mk))
             got = [(s[0], s[6]) for s in by_role(it, 'mark')]
             self.assertEqual(got, [(want, why)], (side, it['stats']))
 
@@ -401,15 +404,383 @@ class Synth2Rules(unittest.TestCase):
             o, f = np.asarray(out) > 0, np.asarray(fill) > 0
             self.assertEqual(int((f & ~o).sum()), 0, stroke)
 
-    def test_pill_behind_a_letterless_icon_is_ignored(self):
-        # a logo with no word: the pill takes its icon's verdict, not 'no' (audit 4 F5 put the pill in the plates)
-        mk = np.zeros((H, W), np.float32)
-        cv2.circle(mk, (300, 300), 40, 1., -1)
+    def test_lone_typed_bar_is_ignore(self):
+        # owner 12-06: a typed dash or bar standing alone has the pixels of a drawn line ('no'), so it is ignored; a
+        # dash inside a word stays text with its word
+        t = np.zeros((H, W), np.float32)
+        t[400:424, 300:460] = 1.
+        it = finish((t, None, False))
+        self.assertEqual([(s[0], s[6]) for s in by_role(it, 'text')], [('ignore', 'line')], it['stats'])
+        it = finish((word('CO-OP', 2., at=(400, 500)), None, False))
+        self.assertEqual([(s[0], s[6]) for s in by_role(it, 'text')], [('yes', '')], it['stats'])
+
+    def test_thin_ink_on_a_box_is_not_no(self):
+        # review 12-06: text too thin to be an element is 'ignore', with a box behind it as without one (the box's
+        # own 'no' made its whole drawing 'no')
+        t = np.zeros((H, W), np.float32)
+        t[400:402, 300:500] = .2
         pl = np.zeros((H, W), np.float32)
-        pl[240:360, 230:370] = 1.
-        it = finish((np.zeros((H, W), np.float32), pl, False, 0., mk))
-        self.assertEqual(sorted((s[4], s[0]) for s in it['stats']), [('mark', 'ignore'), ('plate', 'ignore')],
-                         it['stats'])
+        pl[370:430, 270:530] = 1.
+        for plate in (None, pl):
+            it = finish((t, plate, False))
+            self.assertTrue((it['ignore'][400:402, 300:500] > 0).all(), plate is None)
+            self.assertEqual(float(it['stroke'].max()), 0.)
+
+    def test_thin_mark_above_a_word_does_not_join_it(self):
+        # review 12-06: a mark too thin to be an element is in no line, so it is no stroke of the word under it
+        t = word('CHANNEL', 2., at=(400, 500))
+        h = h_full(t)
+        ys, xs = np.nonzero(t > .1)
+        y = int(ys.min() - .6 * h)
+        mk = np.zeros((H, W), np.float32)
+        mk[y:y + 1, xs.min():xs.min() + 270] = 1.
+        it = finish((t, None, False, mk))
+        self.assertEqual(float(it['stroke'][y:y + 1].max()), 0., it['stats'])
+        self.assertTrue((it['ignore'][y, xs.min():xs.min() + 270] > 0).all())
+
+    def test_a_bare_picture_has_nothing_on_it(self):
+        # owner 12-07: BARE of the pictures are a drawn or rendered ground with nothing on it, all 'no'. The choice
+        # has its own draws: a picture that is not bare is the same as with a share of 0
+        ds = synth2.Pictures2(1, seed=900001, split='test')
+        with mock.patch.object(synth2, 'BARE', 1.):
+            bare = [ds[i] for i in range(16)]  # the look-alikes are left out too (review 12-07: a HUD frame was drawn)
+            lined = synth2.Pictures2(1, seed=900001, split='test', separators=True)
+            self.assertTrue(any((lined[i]['stroke_net'] > 0).any() for i in range(3)))  # not the separator extra
+        for it in bare:
+            self.assertFalse((it['stroke_net'] > 0).any() or (it['ignore_net'] > 0).any())
+            self.assertFalse((it['graphic_net'] > 0).any() or (it['graphic_ignore'] > 0).any())
+        with mock.patch.object(synth2, 'BARE', 0.):
+            off = [ds[i] for i in range(12)]
+        now = [ds[i] for i in range(12)]
+        same = [np.array_equal(a['rgb'], b['rgb']) for a, b in zip(off, now)]
+        self.assertTrue(0 < sum(same) < 12, same)
+        for b, s_ in zip(now, same):
+            if not s_:
+                self.assertFalse((b['stroke_net'] > 0).any())
+        self.assertFalse(np.array_equal(off[0]['rgb'], bare[0]['rgb']))
+
+    def test_graphics_labels(self):
+        # the graphics output (owner 12-06, 12-07): the box behind text is 'no' (a large flat background is not
+        # protected), a line beside the text and a lone mark are graphics, letters are 'ignore' on a box or off
+        # it (the text output owns them), the picture's own background is 'no'
+        t = word('CHANNEL', 2., at=(400, 500))
+        ys, xs = np.nonzero(t > .1)
+        pl = np.zeros((H, W), np.float32)
+        pl[ys.min() - 20:ys.max() + 20, xs.min() - 30:xs.max() + 30] = 1.
+        it = finish((t, pl, False))
+        g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+        letters = it['stroke_net'] >= E.CUT
+        self.assertFalse(g.any())
+        self.assertTrue(ig[letters].all())
+        self.assertLess(ig[E.to_net(pl) > .99].mean(), .5)  # the box itself is 'no'
+        self.assertFalse(ig[ys.min() // 2 - 8, xs.min() // 2 - 12])
+        # a rule under the text, and the lines of a frame around it, carry no letters: graphics
+        rule = np.zeros((H, W), np.float32)
+        rule[ys.max() + 14:ys.max() + 20, xs.min():xs.max()] = 1.
+        it = finish((t, rule, False))
+        g = it['graphic_net'] >= synth2.GRAPHIC
+        want = rule.sum() * it['graphic_net'].size / rule.size
+        self.assertTrue(.5 * want < g.sum() < 1.5 * want, (int(g.sum()), want))
+        # a box and a rule in one drawing: only the rule
+        it = finish((t, np.maximum(pl, np.roll(rule, 40, 0)), False))
+        g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+        self.assertTrue(.5 * want < g.sum() < 1.5 * want, (int(g.sum()), want))
+        self.assertFalse(g[:20, :20].any() or ig[:20, :20].any())
+        it = finish((t, None, False))
+        self.assertFalse((it['graphic_net'] > 0).any())
+        self.assertTrue((it['graphic_ignore'] > 0)[it['stroke_net'] >= E.CUT].all())
+        # a lone mark is a logo in a corner of the picture; in the middle it is 'no' (owner 12-06)
+        for at, want in (((200, 150), True), ((W // 2, H // 2), False)):
+            mk = np.zeros((H, W), np.float32)
+            cv2.circle(mk, at, 60, 1., -1)
+            it = finish((np.zeros((H, W), np.float32), None, False, mk))
+            self.assertEqual(int((it['graphic_net'] >= synth2.GRAPHIC).sum()) > 1500, want, at)
+            self.assertEqual(bool((it['graphic_net'] > 0).any() or (it['graphic_ignore'] > 0).any()), want, at)
+        # a logo's 'yes' is its own ink, the rest of its solid shape 'no' (owner 12-07: the host only reads the
+        # output): a ring's inside
+        mk = np.zeros((H, W), np.float32)
+        cv2.circle(mk, (200, 150), 60, 1., 9)
+        it = finish((np.zeros((H, W), np.float32), None, False, mk))
+        g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+        ring = E.to_net(mk) > .99
+        self.assertTrue(ring.sum() > 300 and g[ring].all())
+        self.assertFalse(ig[75, 100] or g[75, 100])
+        self.assertLess(g.sum(), 2 * ring.sum())
+        self.assertFalse(g[300:].any() or ig[300:].any())
+        # a logo without a word on a pill of its own: the pill is its background, 'no' (owner 12-07)
+        mk, pill = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
+        cv2.circle(mk, (200, 150), 60, 1., -1)
+        pill[70:230, 100:500] = 1.
+        it = finish((np.zeros((H, W), np.float32), pill, False, mk))
+        g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+        self.assertTrue(g[75, 100] and not g[75, 200] and not ig[75, 200], 'the mark yes, the pill beside it no')
+        self.assertLess(g.sum(), 1.2 * (E.to_net(mk) > .5).sum())
+        # a dot is not a graphic: 'no' under GRAPHIC_NO network pixels across, 'ignore' under GRAPHIC_YES
+        for r, asked in ((12, True), (22, False)):
+            mk = np.zeros((H, W), np.float32)
+            cv2.circle(mk, (200, 150), r, 1., -1)
+            it = finish((np.zeros((H, W), np.float32), None, False, mk))
+            self.assertFalse((it['graphic_net'] > 0).any(), r)
+            self.assertEqual(bool((it['graphic_ignore'] > 0).any()), not asked, r)
+
+    def test_graphics_size_rule_is_the_logos(self):
+        # audit 12-06: a separator of text is a graphic however short (the size rule is the logos'); only a stub
+        # under GRAPHIC_NO network pixels is left, and it is 'ignore', never 'no'
+        t = word('CHANNEL', 2., at=(400, 500))
+        ys, xs = np.nonzero(t > .1)
+        for long, want in ((int(24 * H / E.GH), True), (int(8 * H / E.GH), False)):
+            pl = np.zeros((H, W), np.float32)
+            pl[ys.max() + 12:ys.max() + 18, xs.min():xs.min() + long] = 1.
+            it = finish((t, pl, False), sep=True)
+            g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+            self.assertEqual(bool(g.any()), want, long)
+            line = E.to_net(pl) > .5
+            self.assertTrue((g | ig)[line].all(), long)
+
+    def test_letters_on_a_see_through_plate_are_not_graphics(self):
+        # audit 12-06: a plate that barely shows is 'ignore', and neither are the letters on it (their ink moved
+        # the picture, the plate did not)
+        t = word('CHANNEL', 2., at=(400, 500))
+        it = finish((t, .05 * box_around(t, 20), False))
+        self.assertFalse((it['graphic_net'] > 0).any())
+        self.assertTrue((it['graphic_ignore'] > 0)[it['stroke_net'] >= E.CUT].all())
+
+    def test_a_small_logo_on_a_faint_plate_is_no(self):
+        # a small corner logo is 'no', and so is the plate under it, its background (owner 12-07; until then the
+        # see-through plate was 'ignore' and the logo on it with it, fourth audit)
+        mk = np.zeros((H, W), np.float32)
+        cv2.circle(mk, (200, 150), 12, 1., -1)
+        pl = np.zeros((H, W), np.float32)
+        pl[100:200, 120:280] = .05
+        it = finish((np.zeros((H, W), np.float32), pl, False, mk))
+        self.assertFalse((it['graphic_net'] > 0).any() or (it['graphic_ignore'] > 0).any())
+
+    def test_the_bright_bit_of_a_faint_logo_is_ignore(self):
+        # fourth audit: a logo's size is the whole drawn logo's, so the small part of a large faint one that shows
+        # is 'ignore' (measured on the part alone it would be a small logo: 'no')
+        mk = np.zeros((H, W), np.float32)
+        cv2.circle(mk, (200, 150), 80, .04, -1)
+        cv2.circle(mk, (200, 150), 10, 1., -1)
+        it = finish((np.zeros((H, W), np.float32), None, False, mk))
+        self.assertFalse((it['graphic_net'] > 0).any())
+        self.assertTrue((it['graphic_ignore'] > 0)[E.to_net((mk > .5).astype(np.float32)) > .99].all())
+
+    def test_the_letter_marks_are_text_marks(self):
+        # the by-eye list of marks that are letters alone names marks of the bank that read as text
+        import json
+        for split in ('train', 'test'):
+            files = synth2.Pictures2(1, seed=0, split=split)._bank('mark')
+            if not files:
+                self.skipTest('no mark bank')
+            folder = files[0].parent
+            letters = set(json.loads((folder / 'letter_marks.json').read_text(encoding='utf-8')))
+            text = set(json.loads((folder / 'text_marks.json').read_text(encoding='utf-8')))
+            self.assertTrue(letters and letters <= text and letters <= {f.stem for f in files}, split)
+
+    def test_a_frame_cut_by_the_picture_or_broken_is_still_a_box(self):
+        # fifth audit, through the labels: a frame open at the picture's right edge, and one with a small break
+        t = word('CHANNEL', 2., at=(W - 260, 500))
+        ys, xs = np.nonzero(t > .1)
+        x0, y0, y1 = int(xs.min()) - 40, int(ys.min()) - 40, int(ys.max()) + 40
+        inside = np.zeros((H, W), np.float32)
+        inside[y0 + 10:y1 - 10, x0 + 10:W - 12] = 1.
+        cut = np.zeros((H, W), np.float32)
+        cut[y0:y0 + 6, x0:] = cut[y1 - 6:y1, x0:] = cut[y0:y1, x0:x0 + 6] = 1.
+        broken = cut.copy()
+        broken[y0:y1, W - 6:] = 1.
+        broken[y0:y0 + 6, x0 + 60:x0 + 65] = 0.
+        for pl in (cut, broken):
+            it = finish((t, pl, False))
+            g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+            self.assertTrue(g.any())
+            self.assertTrue((g | ig)[E.to_net(inside) > .99].all())
+            self.assertFalse(ig[:20, :20].any())
+        # a lone rule across the picture and the picture's edges are not a box
+        rule = np.zeros((H, W), np.float32)
+        rule[int(ys.max()) + 20:int(ys.max()) + 26] = 1.
+        it = finish((t, rule, False))
+        self.assertLess((it['graphic_ignore'] > 0).mean(), .1)
+        # nor is half the picture a box because a rule from top to bottom and a stub at the left edge wall it in
+        rule = np.zeros((H, W), np.float32)
+        rule[:, W // 2:W // 2 + 6] = 1.
+        rule[300:306, :50] = 1.
+        it = finish((t, rule, False))
+        self.assertLess((it['graphic_ignore'] > 0).mean(), .1)
+
+    def test_a_mark_on_a_plate_is_not_the_plate(self):
+        # fifth audit: a mark's ink on a bar is not the bar's 'yes' (in the middle it is no logo either); owner
+        # 12-07: the bar under a mark without a word is its background, 'no' like the plate behind text
+        t = word('CHANNEL', 2., at=(W // 2, H // 2))
+        pl = box_around(t, 60)
+        ys, xs = np.nonzero(t > .1)
+        mk = np.zeros((H, W), np.float32)
+        cv2.circle(mk, (int(xs.max()) + 35, int(ys.min()) - 30), 14, 1., -1)
+        it = finish((np.zeros((H, W), np.float32), pl, False, mk))
+        g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+        on_mark = E.to_net(mk) > .99
+        self.assertTrue(on_mark.any() and not g.any())
+        self.assertLess(ig.mean(), .01)
+
+    def test_only_the_letter_marks_are_pasted_as_text(self):
+        # fifth audit: a mark of the by-eye list goes into the text map with its own ink (its counters stay open);
+        # a mark that reads as text but has a body or frame stays a mark
+        import json
+        ds = synth2.Pictures2(1, seed=0, split='train')
+        files = ds._bank('mark')
+        if not files:
+            self.skipTest('no mark bank')
+        folder = files[0].parent
+        letters = set(json.loads((folder / 'letter_marks.json').read_text(encoding='utf-8')))
+        text = set(json.loads((folder / 'text_marks.json').read_text(encoding='utf-8')))
+        by = {f.stem: f for f in files}
+        for stem, typed in (('asda', True), (sorted(text - letters)[0], False), (sorted(set(by) - text)[0], False)):
+            self.assertEqual(stem in letters, typed, stem)
+            ds._bank = lambda kind, f=by[stem]: [f] if kind == 'mark' else []
+            for seed in range(4):
+                plate = np.full((H, W, 3), GREY, np.float32)
+                tx, mk = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
+                badge, synth2._badge = synth2._badge, np.ones_like  # letters keep their own ink: no badge fill
+                try:
+                    ds._paste_mark(np.random.default_rng(seed), plate, tx, mk, W, H, np.zeros((H, W), np.float32))
+                finally:
+                    synth2._badge = badge
+                self.assertEqual(bool(mk.any()), not typed, (stem, seed))
+                if typed:
+                    ys, xs = np.nonzero(tx > .5)
+                    self.assertLess(len(ys), .8 * (np.ptp(ys) + 1) * (np.ptp(xs) + 1), seed)
+
+    def test_letters_across_another_drawings_graphic_are_ignore(self):
+        # fifth audit: a credit line across a corner logo's solid shape, or over another drawing's plate
+        zero = np.zeros((H, W), np.float32)
+        mk = zero.copy()
+        cv2.circle(mk, (220, 160), 70, 1., 8)
+        pl = zero.copy()
+        pl[420:580, 200:620] = 1.
+        dot = zero.copy()  # a small logo is 'no', but not the other drawing's letters on it
+        cv2.circle(dot, (220, 160), 12, 1., -1)
+        for first in ((zero, None, False, mk), (zero, pl, False), (zero, None, False, dot)):
+            at = (220, 160) if len(first) == 5 else (400, 500)
+            it = finish(first, (word('ON', 1.5, at=at), None, False))
+            g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+            letters = it['stroke_net'] >= E.CUT
+            self.assertTrue(letters.any() and (first[-1] is dot or g.sum() > 1000))
+            self.assertTrue(ig[letters].all() and not g[letters].any())
+        # and in the logo's own drawing, painted over its ink (a credit line pasted after the mark)
+        disc = zero.copy()
+        cv2.circle(disc, (220, 160), 70, 1., -1)
+        it = finish((word('ON', 1.5, at=(220, 160)), None, False, disc))
+        g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+        letters = it['stroke_net'] >= E.CUT
+        self.assertTrue(letters.any() and g.sum() > 1000)
+        self.assertTrue(ig[letters].all() and not g[letters].any())
+
+    def test_inside_of_a_frame_is_ignore(self):
+        # audit 12-06: a frame's lines are graphics, what it encloses is 'ignore' (never 'no')
+        t = word('CHANNEL', 2., at=(400, 500))
+        ys, xs = np.nonzero(t > .1)
+        pl = np.zeros((H, W), np.float32)
+        cv2.rectangle(pl, (int(xs.min()) - 40, int(ys.min()) - 40), (int(xs.max()) + 40, int(ys.max()) + 40), 1., 6)
+        it = finish((t, pl, False))
+        g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+        self.assertTrue(g.any())
+        inside = np.zeros((H, W), np.float32)
+        inside[ys.min() - 30:ys.max() + 30, xs.min() - 30:xs.max() + 30] = 1.
+        self.assertTrue((g | ig)[E.to_net(inside) > .99].all())
+        self.assertFalse(ig[:20, :20].any())
+
+    def test_a_filled_badge_is_a_mark(self):
+        # audit 12-06: a badge with knocked-out letters is one solid piece with holes; separate letters are not
+        m = np.zeros((80, 80), np.float32)
+        cv2.rectangle(m, (5, 5), (74, 74), 1., -1)
+        cv2.rectangle(m, (30, 20), (48, 60), 0., -1)
+        self.assertIsNot(synth2._badge(m), m)
+        m = np.zeros((80, 160), np.float32)
+        cv2.rectangle(m, (5, 5), (40, 74), 1., -1)
+        cv2.rectangle(m, (80, 5), (120, 74), 1., -1)
+        self.assertIs(synth2._badge(m), m)
+
+    def test_a_frame_with_a_gap_or_cut_by_the_edge_still_encloses(self):
+        # fourth audit: a 4 px gap in a frame's line, or a side off the picture, turned its inside to 'no'
+        on = np.zeros((200, 300), bool)
+        on[20:26, 20:280] = on[170:176, 20:280] = on[20:176, 20:26] = on[20:176, 274:280] = True
+        whole = synth2._enclosed(on)
+        self.assertTrue(whole[100, 150] and not whole[5, 5])
+        for wide, shut in ((4, True), (synth2.GAP - 1, True), (synth2.GAP + 12, False)):
+            gap = on.copy()
+            gap[20:26, 140:140 + wide] = False
+            self.assertEqual(synth2._enclosed(gap).sum() > .95 * whole.sum(), shut, wide)
+        # each wall is its own side
+        for k, sl in enumerate((np.s_[26:, :], np.s_[:170, :], np.s_[:, 26:], np.s_[:, :274])):
+            for j in range(4):
+                walls = tuple(i == j for i in range(4))
+                self.assertEqual(bool(synth2._enclosed(on[sl], walls)[80, 120]), j == k, (k, j))
+        slit = np.zeros((60, 100), bool)  # a slit narrower than the gap between two bars is not 'no'
+        slit[10:20] = slit[24:40] = True
+        self.assertTrue(synth2._enclosed(slit)[21, 50])
+        cut = on[:, :270]  # the right side is off the picture
+        self.assertFalse(synth2._enclosed(cut)[100, 150])
+        got = synth2._enclosed(cut, (False, False, False, True))
+        self.assertTrue(got[100, 150] and not got[5, 5])
+        lines = np.zeros((200, 300), bool)  # two lines enclose nothing
+        lines[50:56] = lines[150:156] = True
+        self.assertFalse(synth2._enclosed(lines).any())
+
+    def test_a_drawn_ground_is_no_for_the_graphics(self):
+        # owner 12-07, whole pictures: clip art and line drawings behind text were all 'ignore' from 12-06
+        import paths  # noqa: F401 (the generator's sources must be set: TEXT_MASK_* variables)
+        ds = synth2.Pictures2(1, seed=900003, split='test')
+        with mock.patch.object(synth2, 'BARE', 0.), mock.patch.object(synth2, 'DOMAIN_SLOTS', ['flat', 'dense']):
+            for i in range(4):
+                self.assertLess((ds[i]['graphic_ignore'] > 0).mean(), .5, i)
+
+    def test_the_corners_are_those_of_the_picture_inside_black_bars(self):
+        # review 12-07: a pillarboxed video's logo sits in the corner of the picture, not on the bar
+        page = np.full((H, W, 3), GREY, np.float32)
+        bar = int(.2 * W)
+        page[:, :bar] = page[:, W - bar:] = 3.
+        self.assertEqual(synth2._active(page), (bar, 0, W - bar, H))
+        self.assertEqual(synth2._active(np.full((H, W, 3), GREY, np.float32)), (0, 0, W, H))
+        self.assertEqual(synth2._active(np.zeros((H, W, 3), np.float32)), (0, 0, W, H))
+        at = (bar + int(.2 * (W - 2 * bar)), 120)  # outside the whole picture's corner zone, inside the inner one
+        self.assertGreater(at[0] - 60, .28 * W)
+        mk = np.zeros((H, W), np.float32)
+        cv2.circle(mk, at, 60, 1., -1)
+        for active, want in (((bar, 0, W - bar, H), True), ((0, 0, W, H), False)):
+            before = page.copy()
+            drawn = [dict(t=np.zeros((H, W), np.float32), mk=mk, pl=None, box=np.s_[0:H, 0:W], crop=before,
+                          scene=False, sep=False)]
+            ds = synth2.Pictures2.__new__(synth2.Pictures2)
+            ds.active = active
+            it = ds._finish2(np.random.default_rng(0), page * (1 - mk[..., None]) + 240 * mk[..., None], drawn,
+                             'test', W, H)
+            self.assertEqual(bool((it['graphic_net'] >= synth2.GRAPHIC).any()), want, active)
+
+    def test_the_ground_off_the_graphics_is_no(self):
+        # owner 12-07: the ground is 'no' for the graphics output on every kind of background (a drawn ground was
+        # all 'ignore' from 12-06); a stub of a line is 'ignore' with its fringe, a line 'yes'
+        t = word('CHANNEL', 2., at=(400, 500))
+        ys, xs = np.nonzero(t > .1)
+        pl = np.zeros((H, W), np.float32)
+        pl[ys.max() + 12:ys.max() + 18, xs.min():xs.min() + int(8 * H / E.GH)] = 1.
+        pl[ys.min() - 60:ys.min() - 50, xs.min():xs.max()] = 1.
+        it = finish((t, pl, False), sep=True)
+        g, ig = it['graphic_net'] >= synth2.GRAPHIC, it['graphic_ignore'] > 0
+        self.assertTrue(g.any())
+        self.assertLess((g | ig).mean(), .05)
+        self.assertFalse((g | ig)[:100].any() or (g | ig)[400:].any())
+        self.assertTrue(ig[(ys.max() + 15) * E.GH // H, (xs.min() + 8) * E.GW // W])
+
+    def test_lone_mark_alone_at_any_size(self):
+        # owner 12-06: a mark alone is ignored at any size (a logo can look like letters); the pill behind it is a
+        # plate, 'no'
+        for r, want in ((30, ('ignore', 'alone')), (120, ('ignore', 'alone'))):
+            mk = np.zeros((H, W), np.float32)
+            cv2.circle(mk, (400, 400), r, 1., -1)
+            pl = np.zeros((H, W), np.float32)
+            pl[400 - r - 20:400 + r + 20, 400 - r - 30:400 + r + 30] = 1.
+            it = finish((np.zeros((H, W), np.float32), pl, False, mk))
+            self.assertEqual([(s[0], s[6]) for s in by_role(it, 'mark')], [want], it['stats'])
+            self.assertEqual([(s[0], s[6]) for s in by_role(it, 'plate')], [('no', 'plate')], it['stats'])
 
     def test_each_icon_is_judged_on_its_own(self):
         # two icons before a word: the near one joins it, the far one is a lone icon (audit 4 D6, item 458)
@@ -423,7 +794,7 @@ class Synth2Rules(unittest.TestCase):
         far_x = near_x - int(1.9 * h)
         for x in (near_x, far_x):
             cv2.circle(mk, (x, mid), r, 1., -1)
-        it = finish((t, None, False, 0., mk))
+        it = finish((t, None, False, mk))
         got = sorted((s[7][0], s[0]) for s in by_role(it, 'mark'))
         self.assertEqual([v for _, v in got], ['ignore', 'yes'], it['stats'])
 
@@ -440,7 +811,7 @@ class Synth2Rules(unittest.TestCase):
         mk = np.zeros((h, w), np.float32)
         cv2.circle(mk, (755, 505), 40, 1., -1)  # beside the word, over the lines' ends
         page = page * (1 - mk[..., None]) + 240 * mk[..., None]
-        drawn = [dict(t=t, mk=mk, pl=None, box=np.s_[0:h, 0:w], crop=before, scene=False, defocus=0.)]
+        drawn = [dict(t=t, mk=mk, pl=None, box=np.s_[0:h, 0:w], crop=before, scene=False)]
         assert np.random.default_rng(0).random() >= .3
         ds = synth2.Pictures2.__new__(synth2.Pictures2)
         it = ds._finish2(np.random.default_rng(0), page, drawn, 'test', w, h)
@@ -451,12 +822,12 @@ class Synth2Rules(unittest.TestCase):
     def test_a_piece_cut_by_the_edge_is_ignored(self):
         # owner 12-04 (test pictures 8 and 41): a tilted line with under EDGE_GLYPHS glyphs inside the picture
         t = word('AB', 2.5, at=(W - 30, 500))
-        it = finish((t, None, False, 0.))
+        it = finish((t, None, False))
         self.assertEqual({s[0] for s in by_role(it, 'text')}, {'yes'}, it['stats'])  # not marked: asked
         h, w = H, W
         page = np.full((h, w, 3), GREY, np.float32) * (1 - t[..., None]) + 240 * t[..., None]
         drawn = [dict(t=t, mk=None, pl=None, box=np.s_[0:h, 0:w], crop=np.full((h, w, 3), GREY, np.float32),
-                      scene=False, defocus=0., piece=True)]
+                      scene=False, piece=True)]
         ds = synth2.Pictures2.__new__(synth2.Pictures2)
         it = ds._finish2(np.random.default_rng(0), page, drawn, 'test', w, h)
         self.assertEqual({(s[0], s[6]) for s in by_role(it, 'text')}, {('ignore', 'edge')}, it['stats'])

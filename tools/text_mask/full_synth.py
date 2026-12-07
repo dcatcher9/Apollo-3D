@@ -93,14 +93,20 @@ def _lines(rng, lang, most=14):
     return txt.upper() if lang == 'en' and rng.random() < .5 else txt
 
 
-def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None):
+PERSPECTIVE = .15  # of the editor's signs that are not level, the share in perspective (the rest are turned flat)
+
+
+def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None, editor=False):
     """Text that belongs to the scene (owner 1 December 2026): letters on a surface of the
     picture (a sign, a label, a page, or the surface itself) seen in perspective, lit, blurred and grainy
     with it and sometimes partly hidden; a third of them face the camera level. The letters go into alpha; for the
-    old maps they also go into scene, or into free for a level word with no board (synth2.py labels them as text by
-    its size, contrast, focus and small-text rules). n: how many (default 1 or 2).
+    old maps they also go into scene, or into free for a level word with no board (synth2.py labels them as any
+    drawn text, by size and contrast). n: how many (default 1 or 2).
     The label is the letters' shape, however worn their paint (audit G8). board_alpha, if given, takes the board's
-    shape (synth2.py: the badge rule). Returns the largest defocus drawn (Gaussian sigma, full-size pixels)."""
+    shape (synth2.py: a plate, not text). Returns the largest defocus drawn (Gaussian sigma, full-size pixels).
+    editor (synth2.py, owner 12-06): the sign as a person editing a video adds one, with no light of the picture on
+    it, no worn paint, nothing in front of it, no blur and no grain; a sign that is not level is turned flat in the
+    picture (up to 30 degrees), and only PERSPECTIVE of those are in perspective; returns 0."""
     blur = 0.
     for _ in range(int(rng.integers(1, 3)) if n is None else n):
         lang = str(rng.choice(['zh', 'en', 'en', 'ja']))
@@ -122,9 +128,16 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None):
         ink = np.asarray(tile, np.float32) / 255
         # The plane turned in depth: one side of it nearer (taller), the top or bottom nearer (wider), turned in the picture.
         level = rng.random() < .35
-        yaw = rng.uniform(-.06, .06) if level else rng.uniform(-.45, .45)
-        pitch = rng.uniform(-.04, .04) if level else rng.uniform(-.35, .35)
-        roll = rng.uniform(-1.5, 1.5) if level else (rng.uniform(-4, 4) if rng.random() < .3 else rng.uniform(-35, 35))
+        # an editor's angled text is turned flat in the picture; perspective is what marks a real sign (owner 12-06:
+        # of the real frames' tilted overlay titles none is in perspective), so few of the editor's signs have it
+        flat = editor and not level and rng.random() >= PERSPECTIVE
+        facing = level or flat
+        yaw = rng.uniform(-.06, .06) if facing else rng.uniform(-.45, .45)
+        pitch = rng.uniform(-.04, .04) if facing else rng.uniform(-.35, .35)
+        if flat:  # no perspective at all
+            yaw, pitch, roll = 0., 0., rng.uniform(-30, 30)
+        else:
+            roll = rng.uniform(-1.5, 1.5) if level else (rng.uniform(-4, 4) if rng.random() < .3 else rng.uniform(-35, 35))
         src = np.float32([[0, 0], [tw, 0], [tw, th], [0, th]])
         pts = src - np.float32([tw / 2, th / 2])
         pts[:, 1] *= np.where(pts[:, 0] > 0, 1 + yaw, 1 - yaw)
@@ -141,11 +154,13 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None):
         region = plate[y0:y0 + oh, x0:x0 + ow]
         ambient = region.reshape(-1, 3).mean(0)
         # Colours of the surface and the letters, pulled toward the light around them.
-        lit = np.clip(ambient / max(1., ambient.mean()), .5, 1.5)
+        lit = 1. if editor else np.clip(ambient / max(1., ambient.mean()), .5, 1.5)
         # A level word facing the camera with no surface behind it looks like an overlay title: it always
         # stands on a board (12-01: such words, not protected, were what the titles' misses looked like).
         board = rng.random() < BOARD if level else rng.random() < .6
-        bc = ambient * (1 - (t := rng.uniform(.3, .85))) + rng.integers(0, 256, 3) * t
+        bc = ambient * (1 - (t := rng.uniform(.3, .85))) + (plain := rng.integers(0, 256, 3)) * t
+        if editor:  # a colour an editor picks, not one pulled toward the picture's
+            bc = plain.astype(np.float32)
         dark = (bc.mean() if board else ambient.mean()) > 128
         tc = rng.integers(0, 70, 3) if dark else rng.integers(185, 256, 3)
         if rng.random() < .35:
@@ -156,6 +171,8 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None):
         gx, gy = np.meshgrid(np.linspace(-1, 1, ow, dtype=np.float32), np.linspace(-1, 1, oh, dtype=np.float32))
         light = np.clip(rng.uniform(.75, 1.05) + rng.uniform(-.25, .25) * gx + rng.uniform(-.25, .25) * gy, .45, 1.3)[..., None]
         op = rng.uniform(.8, 1.) if rng.random() < .7 else rng.uniform(.5, .8)  # worn paint: the look, not the label
+        if editor:
+            op, light = 1., 1.
         wo = wi * op
         wb = None
         if board:
@@ -165,7 +182,7 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None):
         else:
             la, col = wo, np.broadcast_to(tc, (oh, ow, 3)).astype(np.float32)
         col = col * light
-        if rng.random() < .3:  # something in front: a pole, a branch, a hand
+        if rng.random() < .3 and not editor:  # something in front: a pole, a branch, a hand
             hid = np.zeros((oh, ow), np.float32)
             if rng.random() < .5:
                 c0 = int(rng.uniform(.1, .8) * ow)
@@ -177,14 +194,17 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None):
         # out of focus with its depth: lightly, or (audit 2 D1) on SCENE_BLUR of the signs by a share of the glyph
         # height up to .35, so the focus rule's three verdicts are all drawn (glyph height ~ .75 of the size)
         sigma = float(rng.uniform(0, .35) * .75 * size if rng.random() < SCENE_BLUR else rng.uniform(.4, 2.2))
-        blur = max(blur, sigma)
-        pre = cv2.GaussianBlur(col * la[..., None], (0, 0), sigma)
-        la, wi = cv2.GaussianBlur(la, (0, 0), sigma), cv2.GaussianBlur(wi, (0, 0), sigma)
-        out = region * (1 - la[..., None]) + pre
-        noise = np.empty(out.shape, np.float32)
-        cv2.setRNGSeed(int(rng.integers(1 << 30)))
-        cv2.randn(noise, 0, float(rng.uniform(1.5, 6.)))
-        plate[y0:y0 + oh, x0:x0 + ow] = out + noise * la[..., None]
+        if editor:
+            plate[y0:y0 + oh, x0:x0 + ow] = region * (1 - la[..., None]) + col * la[..., None]
+        else:
+            blur = max(blur, sigma)
+            pre = cv2.GaussianBlur(col * la[..., None], (0, 0), sigma)
+            la, wi = cv2.GaussianBlur(la, (0, 0), sigma), cv2.GaussianBlur(wi, (0, 0), sigma)
+            out = region * (1 - la[..., None]) + pre
+            noise = np.empty(out.shape, np.float32)
+            cv2.setRNGSeed(int(rng.integers(1 << 30)))
+            cv2.randn(noise, 0, float(rng.uniform(1.5, 6.)))
+            plate[y0:y0 + oh, x0:x0 + ow] = out + noise * la[..., None]
         s = np.s_[y0:y0 + oh, x0:x0 + ow]
         alpha[s], scene[s] = alpha[s] * (1 - la), scene[s] * (1 - la)  # ink this surface hides is gone
         alpha[s] = np.maximum(alpha[s], wi)
@@ -194,7 +214,7 @@ def scene_text(rng, W, H, plate, alpha, scene, free, n=None, board_alpha=None):
             scene[s] = np.maximum(scene[s], wi)
         if board_alpha is not None and wb is not None:
             board_alpha[s] = board_alpha[s] * (1 - la)  # a board hides what was under it
-            board_alpha[s] = np.maximum(board_alpha[s], cv2.GaussianBlur(wb, (0, 0), sigma))
+            board_alpha[s] = np.maximum(board_alpha[s], wb if editor else cv2.GaussianBlur(wb, (0, 0), sigma))
     return blur
 
 
@@ -679,7 +699,8 @@ OVERLAY_MAX = 4.
 EXTRA_BANK = os.environ.get('MASK_OVERLAY_BANK_EXTRA')
 CARDS = .5
 # DECO (owner 12-02: the vertical and decoration lines): the share of the vertical recipe's other items that are the
-# bank's 'deco' columns, lines beside them or a frame around them, all protected.
+# bank's 'deco' columns, lines beside them or a frame around them (in full_synth's old labels all protected; in synth2's
+# the lines and frames are graphics, not text).
 DECO = .5
 TIMES = .3
 # Round 3 (12-02, after outside advice): FAINT_MIN (owner 12-02, with the outside advice): protected overlays are at
@@ -692,7 +713,7 @@ FAINT_MIN = .75
 # the picture though drawn as the scene's: scene_text's level words with no board, and the flat characters beside a
 # brand mark (mark_neighbours), which nothing tells from an overlay, and marks and logos fainter than FAINT_MIN. Text
 # of the scene on a surface or in perspective stays negative; tilted titles (overlay_title) stay protected. The losses
-# (train.py) ask nothing about free cells.
+# (train.py) take free cells as 'ignore'.
 # RESTYLE: the share of the bank's protected overlays drawn in one flat colour without their outline: half of
 # them a neutral grey, half a colour about as bright as the picture behind (told apart by its colour only, as the
 # grey brush title of live frame 4 is from its orange sky).
@@ -1036,7 +1057,7 @@ class Pictures(Bands):
         sl = np.s_[py:py + mh, px:px + mw]
         if scene is not None and rng.random() < .5:
             mark_neighbours(rng, W, H, plate, alpha, scene, (px, py, px + mw, py + mh))
-            # the mark is drawn over them: their ink under it is not seen and not asked about
+            # the mark is drawn over them: their ink under it is not seen and 'ignore'
             alpha[sl] = np.where(m > .02, 0, alpha[sl])
             scene[sl] = np.where(m > .02, 0, scene[sl])
         a = m[..., None] * op

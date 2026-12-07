@@ -10,7 +10,7 @@ THE RULE (owner 12-02: three labels, simple and the same everywhere: real labels
 - LOGO: a channel's or broadcaster's mark laid on the picture near a corner (in the outer quarter of the width and
   of the height), a drawing with or without letters; the letters that are part of the mark (a wordmark) are the
   logo's, a name written beside it is POSITIVE (owner 12-03: logos are protected). The corner logo branch protects
-  it; the text region is not asked about it, in real labels and synthetic data alike (train.py),
+  it; the text region is 'ignore' on it, in real labels and synthetic data alike (train.py),
   and the scores count its protection as right. Away from the corners a drawing is not a logo: NEGATIVE (its
   letters, if any, POSITIVE).
 - IGNORE: what you cannot decide: overlay text or a logo you can barely see (see-through watermarks, blurred or

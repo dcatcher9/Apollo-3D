@@ -55,9 +55,9 @@ def check(job):
     cap = {}
     finish, units = synth2.Pictures2._finish2, E.units
 
-    def finish_spy(self, rng, plate, drawn, kind, W, H):
+    def finish_spy(self, rng, plate, drawn, kind, W, H, *more):
         cap.update(drawn=drawn, W=W, H=H, units=[])
-        return finish(self, rng, plate, drawn, kind, W, H)
+        return finish(self, rng, plate, drawn, kind, W, H, *more)
 
     def units_spy(parts, groups=(), across=E.ACROSS):
         out = units(parts, groups, across)
