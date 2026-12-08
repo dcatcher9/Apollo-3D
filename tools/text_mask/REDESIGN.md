@@ -332,7 +332,7 @@ dropped a fourth:
 
 | Change | What it does |
 |---|---|
-| Bare pictures (`synth2.BARE`, .25) | This share of the pictures is a drawn or rendered ground with nothing on it, a quarter of them a small copy repeated over the picture; not in the separator extra. The choice has its own random draws: the other pictures are unchanged |
+| Bare pictures (`synth2.BARE`, .25; one in six by slot since the third pass below) | This share of the pictures is a drawn or rendered ground with nothing on it, a quarter of them a small copy repeated over the picture; not in the separator extra. The choice has its own random draws: the other pictures are unchanged |
 | A logo's ink (`synth2`) | A corner logo's "yes" is its own ink; the rest of its solid shape is "no" (first "ignore" for the host to fill; owner 12-07 evening: the host only reads the output, a ring's inside keeps its depth). This replaces the solid "yes" of 12-06 |
 | The edge input (`model2.Net(edge=True)`, always on in `train2.py`) | The last feature blocks also read each pixel's distance to the picture's edges, so the outputs know where a pixel is. A checkpoint from before it still loads, without the input |
 | A drawn ground is "no" for the graphics | See the table above |
@@ -366,8 +366,116 @@ After Gemini's review of 12-07 (`GEMINI_P2_REVIEW.md` in the main checkout; each
   in 12% of the pictures (37% on clip art, 43% on dense line art), and the host's grouping halves the false
   pixels (0.80 to 0.42 per mille) but leaves the blobs (12.3 to 12.0%).
 
+Second pass of 12-07 (the rest of Gemini's review and an audit of the evening's code):
+
+- A plate piece that a whole letter is drawn on is the background of text however little of the drawing's ink it
+  carries (the box of a short line beside a long one); so is the tile under a drawing's mark. A whole letter is
+  told by its thickness, not its area: an outline or glow joins a word into one piece.
+- `synth2.BORDERED` (.3) of the filled plates behind letters get a thin line of another colour along their rim,
+  "no" with the plate: the graphics output traced plates' rims, and a framed plate's rim is locally a frame line.
+- A tiled bare picture mirrors each copy (a plain repeat had a hard seam every copy); a bare picture is not
+  blurred by the HUD draw; a badge's filled holes are "no" like the inside of a ring.
+- Corner logos under black bars: margins and size by the picture inside the bars (by the whole picture's, large
+  marks crossed the zone's edge and were "ignore"); the bars are found by the shorter of the two dark runs.
+- `train2.graphic_loss`: its graphics per connected piece (a 1,500-pixel logo counted 37 times a 40-pixel line
+  beside it), the stroke output's blob term on the plane, the hardest share counted on the far pixels alone.
+- `train2.element_target`: a stroke's soft edge (opacity under half) takes half the margin. Pushed a whole margin
+  above its share it came out 2 to 3 native pixels fat, the ring measured on 12-07.
+- `model2.Net(logo='graphic-half')`, a trial: the graphics plane at half size from the features before the fine
+  blocks, which stay the text's.
+- Measured, not changed: between text and a graphic beside it 74-86% of the ground is "no" (the review expected
+  almost none). The host's grouping with a confident seed cell (0.75, grown from 0.45) and a borrowed unit only
+  within 2 native pixels removes little more than the plain grouping (false 0.60 to 0.55 per mille, blobs 15.0
+  to 14.0% on the 8,000-step net; research `p2/m/hyst.py`).
+- The research scores before this pass drew every test picture at 1920x1080 (`Pictures2(N, ...)` takes N as the
+  batch that shares a shape). `p2/m/score3.py` draws every shape, 200 pictures of each drawn domain, and gives a
+  sign test picture by picture.
+- Still open from the review: the hardest-pixel share for the stroke margin and the unit cells; a fixed number
+  of text pictures in every batch when the share of bare ones changes (text-free pictures are 40% of the bank);
+  the graphics score and the larger test set inside `evaluate2.py`; hairlines of a 4K picture (a "yes" needs
+  half a network pixel covered).
+
 A bare picture has no look-alikes either (review 12-07: corner dots, scene lines and a HUD frame were still drawn on
 it, and the frame is graphics "ignore").
+
+Third pass of 12-07 (late; the owner lifted "the host only reads the output", so the host may apply the corner
+zone; the rest of Gemini's review, each claim measured before a change):
+
+- **Two graphics maps that do not depend on position** (`synth2._finish2`, beside the combined `graphic` map, which
+  is unchanged bit for bit): `deco`, the lines, frames and decorations (a mark's ink "no", its faint parts
+  "ignore"), and `mark`, every mark's ink wherever it stands, sized as a corner logo is. A logo in a corner, an icon
+  beside a title and the icon of a scene graphic are the same shape and have the same label; the host keeps the
+  found marks nine tenths of which lie in the corners of the active picture (inside black bars, which it has to
+  find). The bank stores both pairs.
+- **`model2` kind `graphic-two`**: two planes at half size from the features before the fine blocks, no
+  edge-distance input anywhere (the same mark was "yes" near a corner and "no" a little further in, and the
+  input told the text output where a pixel is). `train2.py --graphic graphic-two` trains them against `deco` and
+  `mark`; `--no-text-edge` keeps the input out of the text output for the other kinds.
+- **`train2.py --hard`**: half the mean of the hardest .2% of a picture's far pixels is added to the stroke
+  margin, and of the hardest 1% of its "no" cells to the unit cells.
+- **One picture in six is bare, by slot** (`synth2.BARE`, `BARE_BLOCK`; it was a quarter by a draw: with the "none"
+  recipe 40% of the pictures had no text, and a batch's count of text pictures varied).
+- **Tiled drawn grounds under text** (`synth2.TILED_TEXT`): 15% of the pictures with text on a drawn ground get
+  the repeated ground only bare pictures had, so repeated line art is seen beside real text.
+- **A glow's faint surround is graphics "no"** (`synth2.LETTER`): the letters' "ignore" starts at a quarter of
+  their opacity. Nearly without effect on the generated pictures (844 network pixels in 60 pictures).
+- **A pasted corner mark is shrunk to fit the corner zone** (audit: on a portrait picture 2 of 17 crossed its
+  edge and were "ignore").
+- Measured and left: the "yes" threshold of half a network pixel (of 880 separator lines 121 had no "yes" pixel,
+  3 of them because of the threshold; the others were never a graphic at the picture's size, faint lines that
+  are "ignore" by the contrast rule); the gap between a vertical card's columns and its lines (77% "no", 23%
+  "ignore" within 8 network pixels of both).
+- Not changed: the graphics term weighs ground and graphics evenly whatever the share of bare pictures. A logo
+  recipe's strip can still lie on a black bar (the combined label is "no" there).
+- Open: the graphics score and the larger test set inside `evaluate2.py` (its corner-logo figures read a
+  two-plane net's marks plane); the host's bar detection and corner rule; a whole-desktop capture's own icons in
+  the corners; patches of hatching inside a filmed picture.
+
+After Gemini's second review of 12-07 (each claim checked in code or measured):
+
+- **Bars.** The generator's bars were 6-15% of the height or 8-20% of the width, so a logo inside them still lay
+  in the whole frame's corner zone and "logos found on pictures with bars" tested nothing. `full_synth._crop` now
+  also draws an upright video in a wide frame (30-36% a side), `synth2._active` accepts side bars up to 40%, and
+  a logo recipe's strip is laid inside the bars (`corner_strip`). The research scorer finds the bars on the
+  picture itself (`score3.host_active`: a row or column whose 98th percentile is at most 16) instead of reading
+  the generator's rectangle.
+- **A mark's fine gaps are "ignore"**: the gaps of a logo's ink under about three network pixels across (a
+  closing of the ink), which an output made at half size cannot follow. A ring's wide inside stays "no".
+- **`graphic-two` weighs its two terms a half each**, as much together as the one graphics term of the other
+  kinds.
+- **`train2.py --count-blob`** (an arm): the stroke output's blob term counts the pixels over the cut in squares
+  of 15, 27 and 41 network pixels and holds the fullest under 60. Measured on the term it replaces: a false curve
+  of 363 pixels at twice the cut cost .14, hatching of 310 pixels .04; with the count 1.5 and 3.1, a 41-pixel
+  stroke .04, a clean ground .005. The review's figure for the old term (.005) was too low, its point holds: the
+  old term follows a window's mean opacity, the score counts pixels over the cut.
+- Not done: the context's pooling replaced by strided convolutions; a gate on the full-size skip by the context
+  (`--skip none` is run as an arm); the graphics term's pieces found on the CPU each step.
+
+Measured and approved (owner, 12-07 night). 1,000 steps of 16 on an 8,000-item bank of these labels, seeds 27
+and 28, 450 fresh test pictures of 13 shapes (`p2/m/score3.py`); the old design is `graphic-shared` with the
+edge input, the new one `graphic-two` (the graphics branch at half size, no edge-distance input anywhere, the
+decorations and the marks on two planes):
+
+| seeds 27 / 28 | old design | `graphic-two` |
+|---|---|---|
+| text found | 96.5% / 96.2% | 96.6% / 96.7% |
+| text false, per mille (grouped) | 2.41 / 2.65 | 2.56 / 2.38 |
+| pictures with a false text blob | 34.8% / 36.3% | 31.3% / 32.5% |
+| graphics found | 78.3% / 77.9% | 82.4% / 82.5% |
+| separators found | 91.0% / 93.1% | 95.4% / 95.5% |
+| other decorations found | 79.8% / 80.8% | 87.4% / 87.6% |
+| graphics false, per mille | 0.250 / 0.194 | 0.294 / 0.292 |
+
+- **Approved**: the `graphic-two` design, the stroke output without the edge-distance input, the label and data
+  fixes of this section and of the third pass, and the scoring method. The host may apply the corner zone and
+  find the black bars (the "host only reads the output" requirement is lifted).
+- **Kept as options, not adopted** (seed 27 alone): `--count-blob` (weight .05: pictures with a false text blob
+  31.3% to 8.7%, text found 96.6% to 88.1%; weight .01: no effect) and `--hard` (blob 31.3% to 8.2%, found 96.6%
+  to 89.0%) both trade found text for fewer false pieces at this length; `--skip none` showed no difference.
+- **Not measured yet**: `graphic-deco` (the decorations' plane alone, written when the owner set logos aside for
+  an hour), and a lone logo or icon as the text output's with a unit of its own and a "no letters" plane on the
+  unit head (Gemini's answer of 12-07 night; the owner: logos are protected if that works). Where the logos end
+  up is decided by that experiment.
 
 Open after the review of 12-07:
 

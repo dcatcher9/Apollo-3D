@@ -38,6 +38,7 @@ import full_synth as F  # noqa: E402
 import paths  # noqa: E402
 import synth  # noqa: E402
 from model import GH, GW  # noqa: E402
+from model import LOGO_ZONE  # noqa: E402
 from model2 import corner_zone  # noqa: E402
 from synth import caption, distract, logo, visible  # noqa: E402
 
@@ -60,7 +61,19 @@ GAP = 9  # a break under this many picture pixels in a frame's line does not ope
 # it, BARE_TILED of them a small copy of it repeated over the picture. Two thirds of them clip art and line
 # drawings ('flat', 'dense'; a dense one may be doodles over a film plate), owner 12-07: the text output's false
 # pieces that last through long training are thin strokes of line art (one in five were 'flat', none 'dense').
-BARE, BARE_TILED, BARE_DOMAINS = .25, .25, ['2d', '3d', 'flat', 'flat', 'dense', 'dense']
+# The share of the drawings with a filled plate behind letters whose plate gets a thin line of another colour
+# along its rim (Gemini's review 12-07: the graphics output traced the rims of plates and small buttons; a framed
+# plate's rim is locally a frame line, and the plate with its rim is the background of text, 'no').
+BORDERED = .3
+LETTER = .25  # a letter's opacity from which the graphics labels leave it and 2 px around it to the text output
+# The share of the pictures with text on a drawn ground ('2d', 'flat', 'dense') whose ground is tiled as a bare one
+# may be (Gemini's review 12-07: repeated line art only on pictures without text teaches "no subtitle, protect
+# nothing"; the false pieces on line art are wanted gone beside real text).
+TILED_TEXT, TILED_DOMAINS = .15, ('2d', 'flat', 'dense')
+# BARE was .25 by a draw per picture: with the 'none' recipe's fifth, 40% of the pictures had no text and a batch's
+# count of text pictures varied (Gemini's review 12-07; owner: its share, 4 of 24). Now by slot: of every BARE_BLOCK
+# pictures in a row the same number is bare, so each batch holds about the same text pictures.
+BARE, BARE_BLOCK, BARE_TILED, BARE_DOMAINS = 1 / 6, 6, .25, ['2d', '3d', 'flat', 'flat', 'dense', 'dense']
 BACK = .1  # a piece of a plate map with this share of its drawing's letter ink on it is their background
 WALLED = .25  # the most of the picture a frame may enclose with the picture's edge as one of its sides
 # A mark (an icon, a brand mark) is a stroke of the text next to it when it lies within NEAR glyph heights of it
@@ -266,11 +279,18 @@ class Pictures2(F.Pictures):
         if min(mh / H, mw / H) < F.MARK_MIN:
             g = F.MARK_MIN / min(mh / H, mw / H)
             mw, mh = min(W // 3, int(mw * g) + 1), min(H // 3, int(mh * g) + 1)
-        m = cv2.resize(m, (mw, mh), interpolation=cv2.INTER_AREA)
         right, bottom = rng.random() < .6, rng.random() < .35
         ax0, ay0, ax1, ay1 = getattr(self, 'active', (0, 0, W, H))
-        px = int(ax1 - mw - rng.uniform(.02, .06) * W) if right else int(ax0 + rng.uniform(.02, .06) * W)
-        py = int(ay1 - mh - rng.uniform(.03, .08) * H) if bottom else int(ay0 + rng.uniform(.03, .08) * H)
+        aw, ah = ax1 - ax0, ay1 - ay0  # the margins by its size too (audit 12-07: by the whole picture's, a large
+        mw, mh = min(mw, aw // 3), min(mh, ah // 3)  # mark under bars crossed the zone's edge and was 'ignore')
+        # the whole mark inside the corner zone with its margin (audit 12-07 late: on a portrait picture a mark a
+        # third of the width across crossed the zone's edge and was 'ignore', 2 of 17 lone corner marks)
+        mx, my = int(rng.uniform(.02, .06) * aw), int(rng.uniform(.03, .08) * ah)
+        fit = min(1., (LOGO_ZONE * aw - mx - 1) / mw, (LOGO_ZONE * ah - my - 1) / mh)
+        mw, mh = max(2, int(mw * fit)), max(2, int(mh * fit))
+        m = cv2.resize(m, (mw, mh), interpolation=cv2.INTER_AREA)
+        px = ax1 - mw - mx if right else ax0 + mx
+        py = ay1 - mh - my if bottom else ay0 + my
         colr = np.array([255, 255, 255], np.float32) if rng.random() < .6 else rng.uniform(0, 255, 3).astype(np.float32)
         op = 1. if rng.random() < .6 else float(rng.uniform(.4, .8))
         sl = np.s_[py:py + mh, px:px + mw]
@@ -292,16 +312,26 @@ class Pictures2(F.Pictures):
         recipe = F._slot(SEP_SLOTS if self.separators else RECIPE_SLOTS, self.seed, i, 52)
         bare, tiled = False, 0
         # its own draws: the rest unchanged; the separator extra's pictures all keep their separators
-        if not self.separators and np.random.default_rng([self.seed, i, 77]).random() < BARE:
+        if not self.separators and F._slot(range(BARE_BLOCK), self.seed, i, 77) < round(BARE * BARE_BLOCK):
             rb = np.random.default_rng([self.seed, i, 78])
             bare, recipe, domain = True, 'none', str(rb.choice(BARE_DOMAINS))
             tiled = int(rb.integers(3, 9)) if rb.random() < BARE_TILED else 0
+        elif not self.separators and domain in TILED_DOMAINS:
+            rb = np.random.default_rng([self.seed, i, 79])
+            tiled = int(rb.integers(3, 9)) if rb.random() < TILED_TEXT else 0
+        self.domain, self.bare = domain, bare  # of the picture just drawn, for the scores by domain
         self.text_free = recipe == 'none'
         plate, kind = self._background(rng, W, H, domain)
         self.active = _active(plate)
+        rim = np.random.default_rng([self.seed, i, 58])  # the plates' border lines: draws of their own
         if tiled:
+            # each copy the mirror of its neighbours: a plain repeat has a hard seam every copy, a grid of rules
+            # that no picture has (Gemini's review 12-07)
             small = cv2.resize(plate, (max(8, W // tiled), max(8, H // tiled)), interpolation=cv2.INTER_AREA)
-            plate = np.ascontiguousarray(np.tile(small, (tiled + 1, tiled + 1, 1))[:H, :W])
+            pair = np.concatenate((small, small[:, ::-1]), 1)
+            four = np.concatenate((pair, pair[::-1]), 0)
+            plate = np.ascontiguousarray(np.tile(four, (tiled // 2 + 1, tiled // 2 + 1, 1))[:H, :W])
+            self.active = _active(plate)  # the copies' bars inside the picture are part of the picture
         drawn = []  # per drawing: its maps, the picture before it, and whether it is text of the scene
         Gw, Gh, s_geo = _geo(W, H)  # the true-shape grid (audit 3 D0): the picture scaled the same both ways
         taken = np.zeros((Gh, Gw), np.uint8)  # the drawings' ink so far, on the true-shape grid
@@ -345,6 +375,8 @@ class Pictures2(F.Pictures):
                 return
             taken[:] |= reach
             clear[:] |= dist <= (max(AWAY, math.ceil(NEAR * m[1])) if m else AWAY)
+            if pl is not None and not sep and rim.random() < BORDERED:
+                _border(rim, plate, t, mk, pl, H)
             ys, xs = np.flatnonzero(both.max(1) > 0), np.flatnonzero(both.max(0) > 0)
             if len(ys):
                 m = 8
@@ -357,6 +389,15 @@ class Pictures2(F.Pictures):
             height = int(min(H, max(16, height)))
             y0 = int(np.clip(y0, 0, H - height))
             return np.s_[y0:y0 + height], height
+
+        def corner_strip(r):
+            """A strip along the top or the bottom of the picture inside its black bars (the whole picture without
+            bars), its height and its width: a logo recipe's place (second review 12-07: at the frame's edge it
+            lay on a bar, 'no' by the corner zone and a mark all the same)."""
+            ax0, ay0, ax1, ay1 = self.active
+            h = int(min(ay1 - ay0, max(16, band)))
+            y0 = ay0 if r.random() < .5 else ay1 - h
+            return np.s_[y0:y0 + h, ax0:ax1], h, ax1 - ax0
 
         def lines(s, h):
             def fn(t, _, pl):
@@ -413,7 +454,7 @@ class Pictures2(F.Pictures):
             elif u < VERT_CARD + VERT_DECO and self._bank('deco'):
                 recipe = 'deco'
         if rng.random() < F.HUD:
-            if rng.random() < .5:  # the picture behind a game's frame blurred now, under the text
+            if rng.random() < .5 and not bare:  # the picture behind a game's frame blurred now, under the text
                 plate[:] = cv2.GaussianBlur(plate, (0, 0), float(rng.uniform(2., 6.)) * H / 1080)
             looks.append(F.hud_frame)
         if bare:  # nothing on it: the draws above are made all the same, so the rest of the picture does not change
@@ -504,8 +545,8 @@ class Pictures2(F.Pictures):
             draw(lambda t, _, pl: self._paste_bank(rng, 'vert', plate, t, W, H, pl), plates=True, direction=90.)
         elif recipe == 'logo':
             for _ in range(1 if rng.random() < .8 else 2):
-                s, h = strip(band, 0 if rng.random() < .5 else H)
-                draw(in_strip(s, lambda ts, ms, ps, h=h, s=s: logo(rng, W, h, plate[s], ts, ms, plate_alpha=ps),
+                s, h, w = corner_strip(rng)
+                draw(in_strip(s, lambda ts, ms, ps, h=h, s=s, w=w: logo(rng, w, h, plate[s], ts, ms, plate_alpha=ps),
                               plates=True), mark=True, plates=True, direction=0.)
             if rng.random() < .4:  # a level notice or clock near the top corners
                 s, h = strip(band, 0)
@@ -523,8 +564,8 @@ class Pictures2(F.Pictures):
             if self._bank('mark') and rk.random() < .8:
                 corner_mark(rk)
             else:
-                s, h = strip(band, 0 if rk.random() < .5 else H)
-                draw(in_strip(s, lambda ts, ms, ps, h=h, s=s: logo(rk, W, h, plate[s], ts, ms, plate_alpha=ps),
+                s, h, w = corner_strip(rk)
+                draw(in_strip(s, lambda ts, ms, ps, h=h, s=s, w=w: logo(rk, w, h, plate[s], ts, ms, plate_alpha=ps),
                               plates=True), mark=True, plates=True, direction=0.)
         look = None
         if looks:
@@ -751,8 +792,15 @@ class Pictures2(F.Pictures):
         # look-alikes that are part of the picture (full_synth's corner dots and scene lines: sparks, wires), on
         # every kind of background (owner 12-07: a drawn ground, the 'flat' and 'dense' domains, was all 'ignore'
         # from 12-06 and left a fifth of the pictures without a 'no', the ones a 500-step net protected most).
-        gfx = np.zeros((H, W), np.float32)
-        gig = np.zeros((H, W), bool)
+        # Three label pairs (12-07 late, Gemini's review; the owner let the host apply the corner zone): the
+        # combined one above (graphic), and two that do not depend on where in the picture a thing is. deco: the
+        # lines, frames and decorations, a mark's ink 'no'. mark: every mark's ink wherever it stands (a logo in
+        # a corner, an icon beside a title, a graphic of the scene alike: the same shape has the same label
+        # anywhere), sized as a corner logo is; the host keeps the marks in the corners of the active picture.
+        gfx = np.zeros((H, W), np.float32)  # the lines, frames and decorations
+        gig = np.zeros((H, W), bool)  # their 'ignore', and the letters'
+        lfx, zig = np.zeros((H, W), np.float32), np.zeros((H, W), bool)  # marks by the corner zone: 'yes', 'ignore'
+        mfx, mig = np.zeros((H, W), np.float32), np.zeros((H, W), bool)  # marks anywhere
         # the corners of the picture inside black bars (review 12-07: a letterboxed video's logo sits in the
         # picture's corner, not on the bar)
         ax0, ay0, ax1, ay1 = getattr(self, 'active', (0, 0, W, H))
@@ -763,9 +811,11 @@ class Pictures2(F.Pictures):
             b = dr['box']
             # (5 wide, as on a plate: at the network's size a thin letter is still 'yes' for text where half the
             # pixel is graphic)
-            typed[b] |= cv2.dilate((dr['t'][b] > .02).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+            # From LETTER of a letter's opacity: the faint surround of a glow or soft shadow is asked and 'no'
+            # (Gemini's review 12-07: from .02 a blurred title's whole halo was 'ignore', and a graphics output
+            # that fired on halos or bridged from a title to the line beside it cost nothing).
+            typed[b] |= cv2.dilate((dr['t'][b] > LETTER).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
             moved = np.abs(plate[b] - dr['crop']).max(2)
-            gig[b] |= cv2.dilate((dr['t'][b] > .02).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
             if dr['pl'] is not None:
                 # The plate's own change is read beside its letters and marks: under them the picture moved by
                 # their ink, not the plate's (audit 12-06: the letters on a see-through plate came out as
@@ -791,7 +841,24 @@ class Pictures2(F.Pictures):
                 if letters.any():
                     n, lab = cv2.connectedComponents(on.astype(np.uint8), connectivity=8)
                     carried = np.bincount(lab[letters], minlength=n)
-                    back = (carried >= BACK * letters.sum())[lab] & on
+                    behind = carried >= BACK * letters.sum()
+                    # A piece that a whole letter is drawn on is a background too, however little of the drawing's
+                    # ink that is (Gemini's review 12-07: the box of a short line beside a long one, under BACK of
+                    # the letters, would be 'yes'; none in 400 pictures of the bank then). A whole letter: a piece
+                    # of the ink, four fifths of it on the plate piece, not under half as thick as the middle one
+                    # (the lesser side of its box, a glyph's height whether the letters stand apart or an outline
+                    # or glow joins a word into one piece: audit 12-07, by area a joined word made a lone letter
+                    # small); a line that a descender or a full stop touches carries no such letter.
+                    gn, glab, gst, _ = cv2.connectedComponentsWithStats(letters.astype(np.uint8), connectivity=8)
+                    gsize = gst[1:, cv2.CC_STAT_AREA]
+                    thick = np.minimum(gst[1:, cv2.CC_STAT_WIDTH], gst[1:, cv2.CC_STAT_HEIGHT])
+                    pair = np.bincount(glab[letters] * n + lab[letters], minlength=gn * n).reshape(gn, n)[1:]
+                    behind |= ((pair >= .8 * gsize[:, None]) & (thick[:, None] >= .5 * np.median(thick))).any(0)
+                    # and the tile under a mark of the drawing (an icon on a tile of its own beside the text)
+                    if dr['mk'] is not None and (dr['mk'][b] > .02).any():
+                        mark = dr['mk'][b] > .02
+                        behind |= np.bincount(lab[mark], minlength=n) >= .5 * mark.sum()
+                    back = behind[lab] & on
                 shows = on & ~back & ~ink & (moved >= E.YES_C)
                 gfx[b][shows] = 1.
                 gig[b] |= on & ~back
@@ -805,8 +872,9 @@ class Pictures2(F.Pictures):
                 if any(walls) and inside.sum() > WALLED * H * W:
                     inside = _enclosed(on)
                 gig[b] |= inside
-            if dr['mk'] is not None:
-                before = gig[b].copy()  # with what this drawing's other marks add below: never cleared
+            for free in (False, True) if dr['mk'] is not None else ():
+                fx, ig = (mfx, mig) if free else (lfx, zig)
+                before = ig[b].copy()  # with what this drawing's other marks add below: never cleared
                 whole = np.zeros(before.shape, bool)  # the corner logo as drawn, its faint parts too
                 # a mark is a logo where a logo sits, in the picture's corners (owner 12-06: one in the middle
                 # mostly needs no protection). One that is a stroke of its text line belongs to the text output and
@@ -817,16 +885,18 @@ class Pictures2(F.Pictures):
                 logo_px = np.zeros(lab.shape, np.uint8)
                 for k in range(1, n):
                     piece = lab == k
-                    share = float(zone[b][piece].mean())
+                    share = 1. if free else float(zone[b][piece].mean())
                     if float((stroke[b][piece] > 0).mean()) > .5:
-                        gig[b] |= piece  # a stroke of its text line: the text output's, like the letters
+                        ig[b] |= piece  # a stroke of its text line: the text output's, like the letters
                         before |= piece
                     elif share >= .9:
                         logo_px[piece & (moved >= E.YES_C)] = 1
-                        gig[b] |= piece
+                        # its faint parts are 'ignore'; where the mark map holds nothing drawn (the filled holes
+                        # of a badge, _badge) the ground shows and is 'no', like the rest of the shape's inside
+                        ig[b] |= piece & (moved >= E.NO_C)
                         whole |= piece
                     elif share > .1 or (dr['t'] > .02).any():
-                        gig[b] |= piece
+                        ig[b] |= piece
                         before |= piece
                 # A logo is measured as one solid shape: the convex hull of its visible pixels, its parts within a
                 # fifth of its size of each other taken together. 'yes' is its own ink and the rest of the shape
@@ -855,23 +925,34 @@ class Pictures2(F.Pictures):
                             # (owner 12-07 evening: the host only reads the output and fills nothing, so a ring's
                             # inside keeps its depth; until then it was 'ignore' for the host to fill, and from
                             # 12-06 'yes': a solid 'yes' may teach that any solid piece is a logo)
-                            gfx[b][part] = 1.
+                            fx[b][part] = 1.
+                            # the gaps of its ink under about three network pixels across are 'ignore': an output
+                            # made at half the network's size cannot turn from 'yes' to 'no' and back within them
+                            # (second review 12-07); a ring's wide inside stays 'no'
+                            kc = max(3, round(3 * W / GW)) | 1
+                            shut = cv2.morphologyEx(part.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((kc, kc), np.uint8))
+                            ig[b] |= (shut > 0) & ~part
                         elif not tiny:
-                            gig[b] |= solid
+                            ig[b] |= solid
                         else:
-                            gig[b] &= ~solid | before | letters
+                            ig[b] &= ~solid | before | letters
         # Letters are the text output's wherever they lie: on another drawing's plate, inside a logo's solid shape
         # or painted over the logo's own ink they are 'ignore' (fifth audit: a credit line across a corner logo
         # was 'yes').
-        gfx[typed] = 0.
-        gig |= typed
-        if look is not None:
-            gig |= look
-        gig &= gfx == 0  # the rest, on a drawn ground as on any other, stays 'no'
+        # graphic: lines and the corners' marks; deco: the lines, the marks' faint parts 'ignore' and their ink
+        # 'no'; mark: the marks anywhere, a line 'no'
+        pairs = dict(graphic=(np.maximum(gfx, lfx), gig | zig), deco=(gfx, (gig | mig) & (mfx == 0)),
+                     mark=(mfx, mig.copy()))
+        for fx, ig in pairs.values():
+            fx[typed] = 0.
+            ig |= typed
+            if look is not None:
+                ig |= look
+            ig &= fx == 0  # the rest, on a drawn ground as on any other, stays 'no'
         if final:
             plate = cv2.GaussianBlur(plate, (0, 0), final)
             stroke = cv2.GaussianBlur(stroke, (0, 0), final)
-            gfx = cv2.GaussianBlur(gfx, (0, 0), final)
+            pairs = {k: (cv2.GaussianBlur(fx, (0, 0), final), ig) for k, (fx, ig) in pairs.items()}
         if rng.random() < .3:
             noise = np.empty(plate.shape, np.float32)
             cv2.setRNGSeed(int(rng.integers(1 << 30)))
@@ -910,22 +991,8 @@ class Pictures2(F.Pictures):
             sep = cv2.GaussianBlur(sep, (0, 0), final)
         # the graphics labels at the network's size: 'yes' where at least half of the pixel is a graphic, 'ignore'
         # where less of it is or where an 'ignore' pixel lies
-        graphic_net = np.rint(E.to_net(gfx) * 255).astype(np.uint8)
-        graphic_ignore = ((E.to_net(gig.astype(np.float32)) > 0) | (graphic_net > 0)) & (graphic_net < GRAPHIC)
-        # A 'yes' piece under GRAPHIC_NO network pixels across is 'ignore', with its fringe: what the contrast gate
-        # leaves of a faint line, a stub of a line, a dot or thin stroke of a corner logo's ink.
-        # The logos' size rule is above, on the whole shape. Nothing 'ignore' is made 'no' here.
-        n, lab, st, _ = cv2.connectedComponentsWithStats((graphic_net >= GRAPHIC).astype(np.uint8), connectivity=8)
-        for k in range(1, n):
-            across = max(st[k, cv2.CC_STAT_WIDTH], st[k, cv2.CC_STAT_HEIGHT])
-            if across >= GRAPHIC_NO:
-                continue
-            x, y = st[k, cv2.CC_STAT_LEFT], st[k, cv2.CC_STAT_TOP]
-            b = np.s_[max(0, y - 2):y + st[k, cv2.CC_STAT_HEIGHT] + 2, max(0, x - 2):x + st[k, cv2.CC_STAT_WIDTH] + 2]
-            near = cv2.dilate((lab[b] == k).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-            near &= (lab[b] == k) | (lab[b] == 0)
-            graphic_net[b][near] = 0
-            graphic_ignore[b][near] = True
+        nets2 = {k: _graphic_net(fx, ig) for k, (fx, ig) in pairs.items()}
+        graphic_net, graphic_ignore = nets2['graphic']
         # the stats' heights in network pixels (the label table's), their boxes on the network's picture
         stats = [(e['verdict'], round(e['hn'], 1), round(e['c'], 1), ids[e['index']] if e['verdict'] == 'yes' else 0,
                   'scene' if e['role'] == 'text' and drawn[e['drawing']]['scene'] else e['role'], round(e['direction']),
@@ -947,6 +1014,8 @@ class Pictures2(F.Pictures):
                     sep_net=np.rint(E.to_net(sep) * 255).astype(np.uint8),
                     icon_net=((E.to_net((icon & (stroke < .02)).astype(np.float32)) > 0) & ~asked).astype(np.uint8),
                     graphic_net=graphic_net, graphic_ignore=graphic_ignore.astype(np.uint8),
+                    deco_net=nets2['deco'][0], deco_ignore=nets2['deco'][1].astype(np.uint8),
+                    mark_net=nets2['mark'][0], mark_ignore=nets2['mark'][1].astype(np.uint8),
                     plate_net=np.zeros((GH, GW), np.uint8))  # no plate is ignored any more (kept for the tier's shape)
 
 
@@ -1199,6 +1268,25 @@ def _close_layout(rng, W, H, plate, alpha):
     alpha[sl] = np.maximum(alpha[sl], canvas)
 
 
+def _border(rng, plate, t, mk, pl, H):
+    """Paints a thin line (1 to 3 px of a 1080-row picture) of a colour far from the plate's along the rim of each
+    filled piece of the plate map pl that letters of t are drawn on, inside the piece, not over letters or marks."""
+    letters = t > .02
+    n, lab, st, _ = cv2.connectedComponentsWithStats((pl > .5).astype(np.uint8), connectivity=8)
+    w = max(1, int(round(rng.uniform(1., 3.) * H / 1080)))
+    for k in range(1, n):
+        x, y, bw, bh, a = st[k]
+        piece = lab[y:y + bh, x:x + bw] == k
+        if a < .8 * bw * bh or min(bw, bh) < 8 * w or not letters[y:y + bh, x:x + bw][piece].any():
+            continue  # a line, a frame, a round badge, a plate without letters: not a box behind text
+        inner = cv2.erode(np.pad(piece, w).astype(np.uint8), np.ones((2 * w + 1, 2 * w + 1), np.uint8))[w:-w, w:-w] > 0
+        line = piece & ~inner & ~letters[y:y + bh, x:x + bw]
+        if mk is not None:
+            line &= ~(mk[y:y + bh, x:x + bw] > .02)
+        dark = plate[y:y + bh, x:x + bw][piece].mean() < 128
+        plate[y:y + bh, x:x + bw][line] = rng.uniform(190, 255, 3) if dark else rng.uniform(0, 65, 3)
+
+
 def _active(plate):
     """(x0, y0, x1, y1) of the picture inside black letterbox or pillarbox bars (full_synth._crop's: flat, at most 6
     of 255, the same on both sides); the whole picture without bars."""
@@ -1207,10 +1295,36 @@ def _active(plate):
     rows, cols = dark.all(1), dark.all(0)
 
     def bar(v):
-        n = int(np.argmin(v)) if not v.all() else 0
-        return n if n == (int(np.argmin(v[::-1])) if not v.all() else 0) and .03 * len(v) <= n <= .3 * len(v) else 0
-    y, x = bar(rows), bar(cols)
+        # the shorter of the two dark runs: a dark row of the film beside one bar does not hide the bars (audit)
+        n = 0 if v.all() else min(int(np.argmin(v)), int(np.argmin(v[::-1])))
+        return n if .03 * len(v) <= n <= cap * len(v) else 0
+    cap = .3
+    y = bar(rows)
+    cap = .4  # an upright video in a wide frame: up to 36% a side (full_synth._crop)
+    x = bar(cols)
     return x, y, W - x, H - y
+
+
+def _graphic_net(fx, ig):
+    """A graphics label pair at the network's size from the picture's ('yes' share HxW float, 'ignore' HxW bool):
+    (0..255, 'yes' from GRAPHIC; 'ignore' bool) - 'yes' where at least half of the pixel is a graphic, 'ignore' where
+    less of it is or where an 'ignore' pixel lies. A 'yes' piece under GRAPHIC_NO network pixels across is 'ignore',
+    with its fringe: what the contrast gate leaves of a faint line, a stub of a line, a dot or thin stroke of a
+    logo's ink. The logos' size rule is _finish2's, on the whole shape. Nothing 'ignore' is made 'no' here."""
+    net = np.rint(E.to_net(fx) * 255).astype(np.uint8)
+    ignore = ((E.to_net(ig.astype(np.float32)) > 0) | (net > 0)) & (net < GRAPHIC)
+    n, lab, st, _ = cv2.connectedComponentsWithStats((net >= GRAPHIC).astype(np.uint8), connectivity=8)
+    for k in range(1, n):
+        across = max(st[k, cv2.CC_STAT_WIDTH], st[k, cv2.CC_STAT_HEIGHT])
+        if across >= GRAPHIC_NO:
+            continue
+        x, y = st[k, cv2.CC_STAT_LEFT], st[k, cv2.CC_STAT_TOP]
+        b = np.s_[max(0, y - 2):y + st[k, cv2.CC_STAT_HEIGHT] + 2, max(0, x - 2):x + st[k, cv2.CC_STAT_WIDTH] + 2]
+        near = cv2.dilate((lab[b] == k).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        near &= (lab[b] == k) | (lab[b] == 0)
+        net[b][near] = 0
+        ignore[b][near] = True
+    return net, ignore
 
 
 def _scene_graphic(rng, W, h, plate, ts, ms, ps):

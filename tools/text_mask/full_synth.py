@@ -913,6 +913,11 @@ class Pictures(Bands):
         elif W * 9 >= H * 16 and u < .22:  # a narrower picture pillarboxed: black bars at the sides
             b = int(W * rng.uniform(.08, .2))
             out[:, :b], out[:, W - b:] = rng.uniform(0, 6), rng.uniform(0, 6)
+        elif W * 9 >= H * 16 and u < .26:
+            # an upright video in a wide frame (9:16 in 16:9 leaves 34% a side): the picture's corners lie outside
+            # the frame's corner zone, which the narrow bars above never did (Gemini's second review 12-07)
+            b = int(W * rng.uniform(.3, .36))
+            out[:, :b], out[:, W - b:] = rng.uniform(0, 6), rng.uniform(0, 6)
         return out
 
     def real_whole(self, rng, W, H):

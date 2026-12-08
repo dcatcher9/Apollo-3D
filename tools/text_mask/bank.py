@@ -168,6 +168,8 @@ def render(job):
     tmp = out / f'{k:06d}.tmp.npz'
     np.savez_compressed(tmp, stroke=it['stroke_net'], ignore=it['ignore_net'], element=it['element_net'],
                         icon=it['icon_net'], graphic=it['graphic_net'], graphic_ignore=it['graphic_ignore'],
+                        deco=it['deco_net'], deco_ignore=it['deco_ignore'], mark=it['mark_net'],
+                        mark_ignore=it['mark_ignore'],
                         lo=lo, hi=hi, in_unit=it['in_unit'], links=it['links'],
                         squeeze=np.float32(it['squeeze']), **pts)
     tmp.replace(out / f'{k:06d}.npz')  # an interrupted item is rendered again

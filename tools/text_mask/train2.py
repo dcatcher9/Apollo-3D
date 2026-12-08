@@ -2,7 +2,7 @@
 
   train2.py <out dir> --bank <bank dir> [--steps 500] [--batch 24] [--seed 27] [--data-seed SEED] [--lr 1.5e-3]
             [--blr 1.2e-4] [--skip full|none] [--workers 8] [--blob-weight 1] [--logo]
-            [--graphic graphic|graphic-shared] [--real <real bank>] [--real-n 4] [--real-seed 27]
+            [--graphic graphic|graphic-shared|graphic-half|graphic-two|graphic-deco] [--real <real bank>] [--real-n 4] [--real-seed 27]
             [--resume <out dir>/ckpt-<step>.pt]
 
 --seed sets the first weights; --data-seed (default --seed) the bank's seed: a run reads items 0, 1, 2, ... of
@@ -50,9 +50,14 @@ Losses (each a mean over the batch, weighted 1; blob by --blob-weight, owner 12-
             unchanged
   graphic   with --graphic (owner 12-06, 12-07): the graphics plane against the bank's graphic map (graphic_loss),
             asked everywhere but on graphic_ignore; 'graphic-shared' lets its gradient into the features the text
-            outputs share (the design since 12-07), 'graphic' keeps it out
-The network always has the edge-distance input (model2.Net(edge=True), 12-07); a checkpoint from before it cannot
-be resumed.
+            outputs share (the design since 12-07), 'graphic' keeps it out; 'graphic-two' trains two planes at
+            half size with no edge-distance input, against the bank's deco and mark maps (lines, frames and
+            decorations; every mark's ink wherever it stands), the corner zone left to the host;
+            'graphic-deco' (owner 12-07 late: logos are not cared about) trains the decorations' plane alone,
+            a mark's ink 'ignore' (deco_only)
+The stroke output's fine blocks read the edge-distance input (model2.Net(edge=True), 12-07) unless --no-text-edge
+(Gemini's review 12-07: letters should be found alike anywhere in the picture; the graphics head keeps its
+own edge-distance input either way). A checkpoint resumes only with the same setting.
 Probabilities are squeezed into [EPS, 1 - EPS] by an affine map before a logarithm, not clamped, so a confidently
 wrong point keeps its gradient (audit F4: a clamp gave it none).
 """
@@ -187,9 +192,13 @@ def bce(p, t):
     return F.binary_cross_entropy(squeeze_p(p), t, reduction='none')
 
 
-def element_target(share):
-    """The logit an element point's prediction must pass: its share's plus MARGIN, at most TARGET_MAX."""
-    return (logit(share) + MARGIN).clamp(max=TARGET_MAX)
+def element_target(share, rim=None):
+    """The logit an element point's prediction must pass: its share's plus MARGIN, at most TARGET_MAX. rim: the
+    points of a stroke's soft edge (opacity under half), which take half the margin (Gemini's review 12-07: pushed
+    a whole MARGIN above its share, a rim point of opacity .15 went to about .33 and the output came out 2 to 3
+    native pixels fatter than the ink, the ring the 12-07 measurements found around every stroke)."""
+    margin = MARGIN if rim is None else torch.where(rim, .5 * MARGIN, MARGIN)
+    return (logit(share) + margin).clamp(max=TARGET_MAX)
 
 
 def blob_term(smax):
@@ -240,31 +249,96 @@ def logo_loss(logo, b):
     return back + ((x * pos).sum((1, 2)) / pos.sum((1, 2)).clamp(min=1))[has].mean()
 
 
-def graphic_loss(plane, b):
+def graphic_loss(plane, b, name='graphic'):
     """The graphics plane's term (--graphic): cross-entropy against the bank's graphic map ('yes' from
-    elements.GRAPHIC), 'ignore' on graphic_ignore; balanced per picture as the logo term is (the mean over the
-    graphics' pixels of the pictures with some, plus for the rest half the mean and half the mean over its hardest
-    pixels). The hardest are taken 2 px or more from any graphic or 'ignore' pixel (review 12-07, as the stroke
-    terms' margin: the ring a found graphic adds around itself is not counted as false, and it filled the share)."""
-    t = b['graphic'] >= GRAPHIC
-    asked = b['graphic_ignore'] == 0
+    elements.GRAPHIC), 'ignore' on graphic_ignore; name: the map's key ('graphic-two' has two planes, against
+    'deco' and 'mark'). Three parts (review 12-07):
+      the ground   per picture, half the mean over its 'no' pixels and half the mean over the hardest LOGO_HARD of
+                   those 2 px or more from any graphic or 'ignore' pixel (as the stroke terms' margin: the ring a
+                   found graphic adds around itself is not counted as false, and it filled the hardest share)
+      blobs        the stroke output's blob term on the plane, over the same far pixels: a large false piece is not
+                   averaged away
+      the graphics per connected 'yes' piece its mean, weighed min(1, its pixels / A_MIN), the mean over the
+                   batch's pieces (as the element term: per picture, a logo of 1,500 pixels counted 37 times a
+                   40-pixel line beside it)"""
+    g, gi = b[name], b[name + '_ignore']
+    t = g >= GRAPHIC
+    asked = gi == 0
     x = F.binary_cross_entropy_with_logits(plane, t.float(), reduction='none')
     pos, neg = (asked & t).float(), (asked & ~t).float()
     n = neg.sum((1, 2))
+    near = F.max_pool2d(((g > 0) | (gi > 0)).float()[:, None], 3, 1, 1)[:, 0] > 0
+    far = neg * (~near).float()
     # each picture's own hardest share: the 'no' pixels run from none (a real frame, all 'ignore') to all
-    ki = (n * LOGO_HARD).ceil().clamp(min=1)
+    ki = (far.sum((1, 2)) * LOGO_HARD).ceil().clamp(min=1)
     k = int(ki.max())
-    near = F.max_pool2d(((b['graphic'] > 0) | (b['graphic_ignore'] > 0)).float()[:, None], 3, 1, 1)[:, 0] > 0
-    top = (x * neg * (~near).float()).flatten(1).topk(k, 1).values
+    top = (x * far).flatten(1).topk(k, 1).values
     hard = (top * (torch.arange(k, device=top.device)[None] < ki[:, None])).sum(1) / ki
     back = (.5 * (x * neg).sum((1, 2)) / n.clamp(min=1) + .5 * hard).mean()
-    has = pos.sum((1, 2)) > 0
-    if not has.any():
+    win = window_means((torch.sigmoid(plane) * far)[:, None])
+    back = back + blob_term(TAU * (torch.logsumexp(win / TAU, 1) - math.log(win.shape[1]))).mean()
+    if not pos.any():
         return back
-    return back + ((x * pos).sum((1, 2)) / pos.sum((1, 2)).clamp(min=1))[has].mean()
+    lab = np.stack([cv2.connectedComponents(p, connectivity=8)[1] for p in pos.cpu().numpy().astype(np.uint8)])
+    lab = torch.from_numpy(lab).to(plane.device).long()
+    pieces = int(lab.max()) + 1
+    base = pieces * torch.arange(len(lab), device=plane.device)
+    key = (lab + base[:, None, None]).flatten()
+    sums = torch.zeros(len(lab) * pieces, device=plane.device).scatter_add_(0, key, (x * pos).flatten())
+    cnt = torch.zeros(len(lab) * pieces, device=plane.device).scatter_add_(0, key, pos.flatten())
+    real = cnt > 0
+    real[base] = False  # label 0: no piece
+    return back + ((sums[real] / cnt[real]) * (cnt[real] / A_MIN).clamp(max=1.)).mean()
 
 
-def losses(m, maps, unit, b):
+def graphic_keys(kind):
+    """The bank maps a --graphic kind trains on."""
+    if kind in ('graphic-two', 'graphic-deco'):
+        return 'deco', 'deco_ignore', 'mark', 'mark_ignore'
+    return ('graphic', 'graphic_ignore') if kind else ()
+
+
+def deco_only(b):
+    """The decorations' labels with every mark left out of the question ('graphic-deco', owner 12-07 late: logos
+    are not cared about): 'ignore' wherever the marks' map holds a mark's ink or its 'ignore', beside the
+    decorations' own 'ignore'. A decoration's 'yes' stays."""
+    marks = (b['mark'] > 0) | (b['mark_ignore'] > 0)
+    return dict(deco=b['deco'], deco_ignore=((b['deco_ignore'] > 0) | (marks & (b['deco'] < GRAPHIC))).to(torch.uint8))
+
+
+MARGIN_HARD, CELLS_HARD = .002, .01  # --hard: the hardest share of a picture's far pixels, of its 'no' cells
+
+
+def hardest(x, mask, share):
+    """Per picture, the mean of x over the hardest share of its mask's pixels (at least one; 0 for an empty mask).
+    x, mask: Bx... (x at least 0)."""
+    x, mask = x.flatten(1), mask.flatten(1).float()
+    ki = (mask.sum(1) * share).ceil().clamp(min=1)
+    k = int(ki.max())
+    top = (x * mask).topk(k, 1).values
+    return (top * (torch.arange(k, device=x.device)[None] < ki[:, None])).sum(1) / ki
+
+
+# --count-blob (second review 12-07). The blob term above reads a window's mean opacity: a thin false stroke at
+# twice the cut fills a fifth of its best window and costs .14 (363 pixels, measured), a solid block the same size
+# little more, while the score counts every pixel over the cut alike. This one counts them: a pixel is "over" by
+# a sigmoid COUNT_SOFT logits wide centred that far under the cut (.73 at the cut, .002 at 2.5 under), the counts
+# are summed over squares of COUNT_WINDOWS network pixels (a curve, a grid or hatching fills a square where it
+# misses every straight band), and the mean of each picture's COUNT_TOP fullest squares is held under
+# COUNT_MARGIN pixels (the score's blob is 125) by a softplus COUNT_SCALE pixels wide.
+COUNT_SOFT, COUNT_WINDOWS, COUNT_TOP, COUNT_MARGIN, COUNT_SCALE, COUNT_WEIGHT = .35, (15, 27, 41), 4, 60., 15., .25
+
+
+def count_blob(bound, far, cut, weight=COUNT_WEIGHT):
+    """bound: Bx1xGHxGW logits (the most the native pass can give), far: the asked pixels 2 px or more from ink
+    (float), cut: the host's cut as a logit."""
+    over = torch.sigmoid((bound - (cut - COUNT_SOFT)) / COUNT_SOFT) * far
+    full = [(F.avg_pool2d(over, k, max(1, k // 3), k // 2) * (k * k)).flatten(1).topk(COUNT_TOP, 1).values.mean(1)
+            for k in COUNT_WINDOWS]
+    return weight * F.softplus((torch.stack(full).amax(0) - COUNT_MARGIN) / COUNT_SCALE).mean()
+
+
+def losses(m, maps, unit, b, hard=False, count=0.):
     """b: dict of the batch's tensors on the device (KEYS). Returns a dict of scalar losses."""
     lo_l, hi_l = maps[:, 0], maps[:, 1]
     asked = b['ignore'] == 0
@@ -288,7 +362,7 @@ def losses(m, maps, unit, b):
 
     B = maps.shape[0]
     on, share = element_points(b)
-    hinge = F.softplus(element_target(share) - logit(pred)) * on
+    hinge = F.softplus(element_target(share, b['alpha'] < 128) - logit(pred)) * on
     k = int(max(int(b['point_element'].max()), int(b['element'].max()))) + 1
     base = k * torch.arange(B, device=maps.device)[:, None]
     key = ((b['point_element'].long() + base) * on).flatten()
@@ -307,15 +381,24 @@ def losses(m, maps, unit, b):
     bound = torch.maximum(lo_l, hi_l)[:, None]  # what the native pass can give at most (see the margin above)
     under = F.softplus(bound - (cut - MARGIN)) * far
     out['margin'] = (under.sum((1, 2, 3)) / far.sum((1, 2, 3)).clamp(min=1)).mean()
+    if hard:
+        # A 40-pixel false stroke of line art is .008% of a picture's far pixels: its mean is next to nothing once
+        # the rest is clean (Gemini's review 12-07). Half the mean of the hardest MARGIN_HARD is added.
+        out['margin'] = out['margin'] + .5 * hardest(under, far, MARGIN_HARD).mean()
     q = torch.sigmoid(bound) * far
     win = window_means(q)
     smax = TAU * (torch.logsumexp(win / TAU, 1) - math.log(win.shape[1]))
     out['blob'] = blob_term(smax).mean()  # smax lies in [0, 1]: no clamp (F4)
+    if count:
+        out['blob'] = count_blob(bound, far, cut, count)
 
     cells, cells_t = unit[:, 0], b['in_unit']
     c_ok = (cells_t != 255).float()
     c_t = (cells_t == 1).float()
-    out['cells'] = mean_over(F.binary_cross_entropy_with_logits(cells, c_t, reduction='none') * (1 + 4 * c_t), c_ok)
+    cx = F.binary_cross_entropy_with_logits(cells, c_t, reduction='none')
+    out['cells'] = mean_over(cx * (1 + 4 * c_t), c_ok)
+    if hard:  # the cells weigh 'yes' 5 to 1 and had no term for a few confident false cells
+        out['cells'] = out['cells'] + .5 * hardest(cx, c_ok * (1 - c_t), CELLS_HARD).mean()
     links, links_t = unit[:, 1:], b['links']
     l_ok = (links_t != 255).float()
     l_t = (links_t == 1).float()
@@ -341,8 +424,15 @@ def main():
     ap.add_argument('--skip', default='full', choices=SKIPS)
     ap.add_argument('--blob-weight', type=float, default=1., help="the blob loss's weight in the total")
     ap.add_argument('--logo', action='store_true', help='train the logo plane (model2.Net(logo=True))')
-    ap.add_argument('--graphic', default='', choices=('', 'graphic', 'graphic-shared'),
+    ap.add_argument('--graphic', default='', choices=('', 'graphic', 'graphic-shared', 'graphic-half', 'graphic-two', 'graphic-deco'),
                     help="train the graphics plane: on features detached from the text outputs, or shared with them")
+    ap.add_argument('--count-blob', action='store_true',
+                    help="the stroke output's blob term counts the pixels over the cut in squares (count_blob)")
+    ap.add_argument('--count-weight', type=float, default=COUNT_WEIGHT, help="--count-blob's weight")
+    ap.add_argument('--hard', action='store_true',
+                    help="add the hardest-share terms to the stroke margin and the unit cells")
+    ap.add_argument('--no-text-edge', action='store_true',
+                    help="keep the edge-distance input out of the stroke output's fine blocks")
     ap.add_argument('--real', type=Path, default=None, help="a bank of labelled real frames (real_bank's)")
     ap.add_argument('--real-n', type=int, default=4, help='with --real: pictures of each batch taken from it')
     ap.add_argument('--real-seed', type=int, default=27, help="the real bank's seed folder")
@@ -352,10 +442,11 @@ def main():
         raise SystemExit(f'{a.out} exists, not reusing it')
     data_seed = a.seed if a.data_seed is None else a.data_seed
     torch.manual_seed(a.seed)
+    a.no_text_edge |= a.graphic in ('graphic-two', 'graphic-deco')  # no edge-distance input anywhere
     dev = torch.device('cuda')
     cap_gpu()
-    m = Net(skip=a.skip, logo=a.graphic or a.logo, edge=True).to(dev).to(memory_format=torch.channels_last)
-    keys = KEYS + (('icon',) if a.logo else ()) + (('graphic', 'graphic_ignore') if a.graphic else ())
+    m = Net(skip=a.skip, logo=a.graphic or a.logo, edge=not a.no_text_edge).to(dev).to(memory_format=torch.channels_last)
+    keys = KEYS + (('icon',) if a.logo else ()) + graphic_keys(a.graphic)
     rest = [p for n, p in m.named_parameters() if not n.startswith('backbone.')]
     opt = torch.optim.AdamW([dict(params=rest, lr=a.lr), dict(params=list(m.backbone.parameters()), lr=a.blr)],
                             weight_decay=1e-4)
@@ -364,8 +455,8 @@ def main():
     first, log = 0, []
     if a.resume:
         ck = torch.load(a.resume, map_location=dev, weights_only=False)
-        if not ck.get('args', {}).get('edge'):
-            raise SystemExit(f'{a.resume} is from before the edge input (12-07): it cannot be trained on')
+        if bool(ck.get('args', {}).get('edge')) == a.no_text_edge:
+            raise SystemExit(f'{a.resume} has the edge input {"on" if a.no_text_edge else "off"}: the other --no-text-edge setting')
         m.load_state_dict(ck['model'])
         opt.load_state_dict(ck['opt'])
         sched.load_state_dict(ck['sched'])
@@ -385,7 +476,7 @@ def main():
     slow = float(os.environ.get('TEXT_MASK_SLOW', SLOW))
     mark = None  # (step, time) of the last logged step, the start of the pace's window
     acc, seen = {}, 0  # the loss terms summed since the last log line
-    args = vars(a) | dict(edge=True, out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
+    args = vars(a) | dict(edge=not a.no_text_edge, out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
                           real=str(a.real) if a.real else None,
                           bank_manifest=pictures.manifest)
     for step, batch in enumerate(data, first):
@@ -394,8 +485,15 @@ def main():
         x = (rgb.permute(0, 3, 1, 2).float() / 255).contiguous(memory_format=torch.channels_last)
         with torch.autocast('cuda', dtype=torch.bfloat16):
             maps, unit, logo = m(x, b['squeeze'], with_logo=True)
-        parts = losses(m, maps.float(), unit.float(), b)
-        if a.graphic:
+        parts = losses(m, maps.float(), unit.float(), b, a.hard, a.count_weight if a.count_blob else 0.)
+        if a.graphic == 'graphic-deco':
+            parts['deco'] = graphic_loss(logo.float(), deco_only(b), 'deco')
+        elif a.graphic == 'graphic-two':
+            # half each: together they weigh what the one graphics term of the other kinds does (second review
+            # 12-07: at 1 each the shared features took twice the graphics gradient of the arm they are compared to)
+            parts['deco'] = .5 * graphic_loss(logo[:, 0].float(), b, 'deco')
+            parts['mark'] = .5 * graphic_loss(logo[:, 1].float(), b, 'mark')
+        elif a.graphic:
             parts['graphic'] = graphic_loss(logo.float(), b)
         elif a.logo:
             parts['logo'] = logo_loss(logo.float(), b)

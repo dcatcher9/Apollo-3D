@@ -245,6 +245,120 @@ class Logo(unittest.TestCase):
             plane.sum().backward()
             g = next(m.fine.parameters()).grad
             self.assertEqual(bool(g is not None and g.abs().sum() > 0), shared, kind)
+        # 'graphic-half': made at half size from the features before the fine blocks, which stay the text's
+        m = model2.Net(logo='graphic-half', edge=True)
+        plane = m(x, with_logo=True)[2]
+        self.assertEqual(tuple(plane.shape), (1, GH, GW))
+        plane.sum().backward()
+        self.assertIsNone(next(m.fine.parameters()).grad)
+        self.assertGreater(float(next(m.mid.parameters()).grad.abs().sum()), 0)
+        args = dict(edge=True, graphic='graphic-half')
+        back = model2.load(dict(model=m.state_dict(), args=args), torch.device('cpu'))
+        self.assertEqual(back.logo_kind, 'graphic-half')
+        # 'graphic-two': two planes at half size (decorations, marks), no edge-distance input anywhere
+        m = model2.Net(logo='graphic-two', edge=False)
+        planes = m(x, with_logo=True)[2]
+        self.assertEqual(tuple(planes.shape), (1, 2, GH, GW))
+        planes[:, 1].sum().backward()
+        self.assertIsNone(next(m.fine.parameters()).grad)
+        self.assertGreater(float(next(m.mid.parameters()).grad.abs().sum()), 0)
+        self.assertEqual(m.logo[0].in_channels, 32)  # the half-size features alone
+        back = model2.load(dict(model=m.state_dict(), args=dict(edge=False, graphic='graphic-two')),
+                           torch.device('cpu'))
+        self.assertEqual((back.logo_kind, back.edge), ('graphic-two', False))
+        # the text output without the edge input beside a graphics head that keeps its own (train2 --no-text-edge)
+        m = model2.Net(logo='graphic-half', edge=False)
+        self.assertEqual(m.logo[0].in_channels, 34)
+        self.assertEqual(tuple(m(x, with_logo=True)[2].shape), (1, GH, GW))
+
+    def test_count_blob_counts_the_pixels_over_the_cut(self):
+        # a thin false curve at twice the cut costs as a blob does; a clean ground and a short stroke do not
+        cut = math.log(train2.CUT / (255 - train2.CUT))
+        far = torch.ones(1, 1, GH, GW)
+
+        def cost(mask, p):
+            b = torch.full((1, 1, GH, GW), -7.)
+            if mask is not None:
+                b[0, 0][torch.from_numpy(mask > 0)] = math.log(p / (1 - p))
+            return float(train2.count_blob(b, far, cut))
+        curve = np.zeros((GH, GW), np.uint8)
+        cv2.ellipse(curve, (400, 250), (40, 30), 0, 0, 200, 1, 2)
+        short = np.zeros((GH, GW), np.uint8)
+        cv2.line(short, (300, 250), (340, 250), 1, 1)
+        self.assertLess(cost(None, .3), .01)
+        self.assertLess(cost(short, .6), .1)
+        self.assertGreater(cost(curve, .3), 1.)
+        self.assertLess(cost(curve, .02), .05)  # well under the cut: not counted
+        ignored = torch.ones(1, 1, GH, GW)
+        ignored[0, 0][torch.from_numpy(curve > 0)] = 0  # not asked: not counted
+        b = torch.full((1, 1, GH, GW), -7.)
+        b[0, 0][torch.from_numpy(curve > 0)] = 0.
+        self.assertLess(float(train2.count_blob(b, ignored, cut)), .01)
+
+    def test_hardest_is_each_pictures_own_share(self):
+        x = torch.zeros(2, 10, 10)
+        x[0, 0, :5] = 4.
+        x[1, 0, 0] = 9.
+        mask = torch.ones(2, 10, 10)
+        mask[1, 0, 0] = 0  # not asked: not counted
+        h = train2.hardest(x, mask, .05)
+        self.assertAlmostEqual(float(h[0]), 4.)
+        self.assertEqual(float(h[1]), 0.)
+        self.assertEqual(float(train2.hardest(x, torch.zeros(2, 10, 10), .05).sum()), 0.)
+
+    def test_a_rendered_item_holds_every_map_a_graphics_kind_trains_on(self):
+        import tempfile
+        from pathlib import Path
+        import evaluate2
+        with tempfile.TemporaryDirectory() as d:
+            bank.render((Path(d), 900007, 0))
+            with np.load(Path(d) / '000000.npz') as z:
+                for kind in ('graphic', 'graphic-shared', 'graphic-half', 'graphic-two'):
+                    for key in train2.graphic_keys(kind):
+                        self.assertEqual(z[key].shape, (GH, GW), (kind, key))
+        self.assertEqual(train2.graphic_keys(''), ())
+        # a two-plane net's corner-logo figures read its marks plane
+        two = np.zeros((2, GH, GW), np.float32)
+        two[1] = 1.
+        self.assertTrue(np.array_equal(evaluate2.logo_plane(two), two[1]))
+        self.assertIsNone(evaluate2.logo_plane(None))
+        self.assertEqual(evaluate2.logo_plane(two[0]).shape, (GH, GW))
+
+    def test_graphic_deco_is_one_plane_and_leaves_the_marks_out(self):
+        m = model2.Net(logo='graphic-deco', edge=False)
+        x = torch.rand(1, 3, GH, GW)
+        plane = m(x, with_logo=True)[2]
+        self.assertEqual(tuple(plane.shape), (1, GH, GW))
+        self.assertEqual(m.logo[0].in_channels, 32)
+        back = model2.load(dict(model=m.state_dict(), args=dict(edge=False, graphic='graphic-deco')),
+                           torch.device('cpu'))
+        self.assertEqual((back.logo_kind, back.edge), ('graphic-deco', False))
+        self.assertEqual(train2.graphic_keys('graphic-deco'), ('deco', 'deco_ignore', 'mark', 'mark_ignore'))
+        z = torch.zeros(1, GH, GW, dtype=torch.uint8)
+        deco, mark, mark_ig = z.clone(), z.clone(), z.clone()
+        deco[0, 100:104, 100:300] = 255   # a line
+        mark[0, 20:60, 20:60] = 255       # a logo's ink
+        mark_ig[0, 60:62, 20:60] = 1      # its faint part
+        mark[0, 100:104, 100:120] = 255   # (never so in the bank) a mark across the line: the line stays 'yes'
+        b = train2.deco_only(dict(deco=deco, deco_ignore=z.clone(), mark=mark, mark_ignore=mark_ig))
+        self.assertTrue((b['deco_ignore'][0, 20:62, 20:60] == 1).all())
+        self.assertFalse(b['deco_ignore'][0, 100:104, 100:300].any())
+        self.assertEqual(int(b['deco_ignore'].sum()), 42 * 40)
+        # firing on the logo costs nothing, missing the line does
+        right = torch.where(deco > 0, 8., -8.)
+        on_logo = right.clone()
+        on_logo[0, 20:60, 20:60] = 8.
+        self.assertAlmostEqual(float(train2.graphic_loss(on_logo, b, 'deco')), float(train2.graphic_loss(right, b, 'deco')),
+                               places=4)
+
+    def test_graphic_loss_reads_the_named_map(self):
+        g = torch.zeros(1, GH, GW, dtype=torch.uint8)
+        g[0, 100:110, 100:300] = 255
+        none = torch.zeros(1, GH, GW, dtype=torch.uint8)
+        b = dict(deco=g, deco_ignore=none, mark=none, mark_ignore=none)
+        right = torch.where(g > 0, 8., -8.)
+        self.assertLess(float(train2.graphic_loss(right, b, 'deco')), .01)
+        self.assertGreater(float(train2.graphic_loss(right, b, 'mark')), 1.)
 
     def test_edge_distance(self):
         d = model2.edge_distance(4, 8, torch.zeros(1))
@@ -279,6 +393,13 @@ class Logo(unittest.TestCase):
         none = dict(stroke=z.clone(), ignore=z.clone(), icon=z.clone())
         self.assertLess(float(train2.logo_loss(torch.full((1, GH, GW), -20.), none)), 1e-6)
 
+    def test_a_strokes_soft_edge_takes_half_the_margin(self):
+        share = torch.tensor([.05, .3])
+        full = train2.element_target(share)
+        half = train2.element_target(share, torch.tensor([True, False]))
+        self.assertAlmostEqual(float(full[0] - half[0]), .5 * train2.MARGIN, places=5)
+        self.assertEqual(float(full[1]), float(half[1]))
+
     def test_graphic_loss_asks_everywhere_but_on_ignore(self):
         g = torch.zeros(2, GH, GW, dtype=torch.uint8)
         ig = torch.zeros(2, GH, GW, dtype=torch.uint8)
@@ -288,11 +409,29 @@ class Logo(unittest.TestCase):
         b = dict(graphic=g, graphic_ignore=ig)
         right = torch.full((2, GH, GW), -20.)
         right[0, 100:110, 100:300] = 20.
-        self.assertLess(float(train2.graphic_loss(right, b)), 1e-6)
+        floor = 2e-4  # the blob term of an empty plane: -log(1 - EPS)
+        self.assertLess(float(train2.graphic_loss(right, b)), floor)
         free = right.clone()
         free[0, 200:260, 200:260] = 20.  # anything on 'ignore'
         free[1] = 20.
-        self.assertLess(float(train2.graphic_loss(free, b)), 1e-6)
+        self.assertLess(float(train2.graphic_loss(free, b)), floor)
+        # a small line counts as much as a large logo beside it: missing either costs about the same
+        two = g.clone()
+        two[0, 300:340, 600:640] = 255
+        b2 = dict(graphic=two, graphic_ignore=ig)
+        both = right.clone()
+        both[0, 300:340, 600:640] = 20.
+        no_line, no_logo = both.clone(), both.clone()
+        no_line[0, 100:110, 100:300] = -20.
+        no_logo[0, 300:340, 600:640] = -20.
+        a, c = float(train2.graphic_loss(no_line, b2)), float(train2.graphic_loss(no_logo, b2))
+        self.assertTrue(.8 < a / c < 1.25, (a, c))
+        # a false piece far from any graphic costs through the blob term too
+        blob = right.clone()
+        blob[0, 400:420, 400:420] = 20.
+        speck = right.clone()
+        speck[0, 400:402, 400:402] = 20.
+        self.assertGreater(float(train2.graphic_loss(blob, b)), 3 * float(train2.graphic_loss(speck, b)))
         missed = right.clone()
         missed[0, 100:110, 100:300] = -20.
         self.assertGreater(float(train2.graphic_loss(missed, b)), 5.)  # a missed graphic costs its full mean

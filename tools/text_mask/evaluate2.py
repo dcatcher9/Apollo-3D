@@ -346,6 +346,12 @@ def _to_net(kept, op):
     return np.rint(E.area_mean(np.where(kept, op, 0).astype(np.float32))) >= CUT
 
 
+def logo_plane(lg):
+    """The plane the corner-logo figures read: a 'graphic-two' net's marks plane (of 2xGHxGW: decorations, marks;
+    audit 12-07: the two planes together broke the blob count and counted every hit twice), else lg as it is."""
+    return lg[1] if lg is not None and lg.ndim == 3 else lg
+
+
 def load(checkpoint, tier):
     import torch
     if str(checkpoint) == 'oracle':  # the labels themselves: checks the harness (100% found, no blobs)
@@ -401,7 +407,7 @@ def load(checkpoint, tier):
             comp = components(cells, links)
             kept = grouped(op > 0, comp)[0]
             return _to_net(kept, op), comp, grouped(op >= CUT, comp)[1]
-        net.logo = lambda: m.last_logo  # the logo plane of the picture just protected, or None
+        net.logo = lambda: logo_plane(m.last_logo)  # the logo plane of the picture just protected, or None
         return net
     raise SystemExit(f'{checkpoint}: unknown model kind {kind}')
 

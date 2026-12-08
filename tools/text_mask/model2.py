@@ -75,7 +75,10 @@ def edge_distance(h, w, like):
 
 # Net(logo=...) kinds that make the plane the graphics output: its features detached from the text outputs (the
 # text's training is untouched), or shared with them
-GRAPHIC_KINDS = ('graphic', 'graphic-shared')
+# 'graphic-half' (a trial, owner 12-07 after Gemini's review): the plane is made at half the network's size
+# (272x480) from the features the stroke output's fine blocks start from, and enlarged; the fine blocks stay the
+# text's alone, the head costs a quarter and sees twice as far. Its gradient goes into the shared features.
+GRAPHIC_KINDS = ('graphic', 'graphic-shared', 'graphic-half', 'graphic-two', 'graphic-deco')
 
 
 class Net(nn.Module):
@@ -87,7 +90,8 @@ class Net(nn.Module):
         # edge (12-07, always on in train2; off only to load an older checkpoint): the fine blocks also read
         # edge_distance, so the stroke output knows where in the picture a pixel is
         self.edge = edge
-        self.last_logo = None  # predict_native's logo plane (GHxGW probabilities, numpy) of a model with one
+        # predict_native's logo plane (GHxGW probabilities, numpy; 'graphic-two': 2xGHxGW, decorations and marks)
+        self.last_logo = None
         self.backbone = build_backbone()
         self.neck = nn.Sequential(nn.Conv2d(96, 48, 1), nn.ReLU(inplace=True))
         # the picture's squeeze, (GH / H) / (GW / W): its logarithm times a learned vector is added to the neck, so
@@ -106,6 +110,21 @@ class Net(nn.Module):
         self.logo_kind = logo
         if logo == 'plain':
             self.logo = nn.Conv2d(24, 1, 1)
+        elif logo == 'graphic-half':
+            self.logo = nn.Sequential(nn.Conv2d(34, 24, 3, padding=1), nn.ReLU(), nn.Conv2d(24, 16, 3, padding=1),
+                                      nn.ReLU(), nn.Conv2d(16, 1, 1))
+        elif logo == 'graphic-deco':
+            # the decorations' plane alone (owner 12-07 late: a logo sits at the picture's edge, where protecting it
+            # matters little, so logos are not cared about: no marks' plane, no corner zone, nothing for the host
+            # to find). Half size, no edge_distance, as 'graphic-two' below.
+            self.logo = nn.Sequential(nn.Conv2d(32, 24, 3, padding=1), nn.ReLU(), nn.Conv2d(24, 16, 3, padding=1),
+                                      nn.ReLU(), nn.Conv2d(16, 1, 1))
+        elif logo == 'graphic-two':
+            # two planes at half size, decorations and marks, with no edge_distance (12-07 late, Gemini's review:
+            # the same mark was 'yes' near a corner and 'no' further in; the host applies the corner zone to the
+            # marks' plane, inside black bars it can see, so nothing in the network knows where a pixel is)
+            self.logo = nn.Sequential(nn.Conv2d(32, 24, 3, padding=1), nn.ReLU(), nn.Conv2d(24, 16, 3, padding=1),
+                                      nn.ReLU(), nn.Conv2d(16, 2, 1))
         elif logo in GRAPHIC_KINDS:
             # the graphics output (owner 12-06, 12-07): frames, lines, decorations, corner logos, not the plates
             # behind text; a shape is told by its surroundings,
@@ -116,7 +135,7 @@ class Net(nn.Module):
             self.logo = nn.Sequential(nn.Conv2d(26, 16, 1), nn.ReLU(), nn.Conv2d(16, 1, 1)) if logo else None
         with torch.no_grad():
             if logo:  # a start near 'no': about 0.03% of the bank's pixels are a letterless icon's
-                (self.logo if logo == 'plain' else self.logo[-1]).bias[0] = -4.
+                (self.logo if logo == 'plain' else self.logo[-1]).bias.fill_(-4.)
             self.out.bias[0] = -3.
             self.out.bias[1] = -2.
             # the unit planes start at their labels' priors (audit 2 T6, measured on 400 bank items): about 2.5% of
@@ -143,7 +162,8 @@ class Net(nn.Module):
             n = n + self.shape[None, :, None, None] * torch.log(squeeze.float())[:, None, None, None]
         n = self.context(n)
         up = F.interpolate(n, scale_factor=2., mode='bilinear', align_corners=False)
-        x = F.interpolate(self.mid(torch.cat((up, stem), 1)), scale_factor=2., mode='bilinear', align_corners=False)
+        half = self.mid(torch.cat((up, stem), 1))
+        x = F.interpolate(half, scale_factor=2., mode='bilinear', align_corners=False)
         x = torch.cat((x, 2 * band - 1), 1) if self.skip == 'full' else x
         if self.edge:
             x = torch.cat((x, edge_distance(x.shape[2], x.shape[3], x).expand(len(x), -1, -1, -1)), 1)
@@ -151,6 +171,17 @@ class Net(nn.Module):
         if with_logo:
             if self.logo is None:
                 return self.out(f), self.unit(n), None
+            if self.logo_kind == 'graphic-deco':
+                return self.out(f), self.unit(n), F.interpolate(self.logo(half), scale_factor=2., mode='bilinear',
+                                                                align_corners=False)[:, 0]
+            if self.logo_kind == 'graphic-two':  # Bx2xGHxGW: the decorations' plane, the marks' plane
+                return self.out(f), self.unit(n), F.interpolate(self.logo(half), scale_factor=2., mode='bilinear',
+                                                                align_corners=False)
+            if self.logo_kind == 'graphic-half':
+                where = edge_distance(half.shape[2], half.shape[3], half).expand(len(half), -1, -1, -1)
+                plane = F.interpolate(self.logo(torch.cat((half, where), 1)), scale_factor=2., mode='bilinear',
+                                      align_corners=False)
+                return self.out(f), self.unit(n), plane[:, 0]
             if self.logo_kind != 'plain':
                 where = edge_distance(f.shape[2], f.shape[3], f).expand(len(f), -1, -1, -1)
                 # detached: the logo term sends no gradient into the features the text outputs share
