@@ -75,6 +75,7 @@ import torch  # noqa: E402
 from torch.nn import functional as F  # noqa: E402
 
 import bank as BK  # noqa: E402
+import paths  # noqa: E402
 from elements import CUT, GH, GRAPHIC, GW, SHAPES  # noqa: E402
 from model2 import Net  # noqa: E402
 from model import cap_gpu  # noqa: E402
@@ -448,6 +449,8 @@ def main():
     ap.add_argument('--real-n', type=int, default=3, help='with --real: pictures of each batch taken from it')
     ap.add_argument('--real-seed', type=int, default=27, help="the real bank's seed folder")
     ap.add_argument('--resume', type=Path, default=None, help='a checkpoint of this run (ckpt-<step>.pt) to go on from')
+    ap.add_argument('--other-code', action='store_true', help='train on a bank that other code rendered')
+    ap.add_argument('--plain-grounds', action='store_true', help='train on a bank rendered without hard grounds')
     a = ap.parse_args()
     if a.out.exists() and not a.resume:
         raise SystemExit(f'{a.out} exists, not reusing it')
@@ -471,6 +474,15 @@ def main():
         first, log = ck['step'], ck['log']
         torch.set_rng_state(ck['rng'].cpu())  # loaded onto the GPU with the rest
     pictures = Bank(a.bank, data_seed, (a.steps - first) * a.batch, start=first * a.batch)
+    # The bank is of this code and of the hard grounds, or the run says it is not (round c22 was rendered without
+    # the hard grounds and nobody saw it; a bank of other labels trains without a word).
+    code = paths.code_hash('bank.py')
+    if pictures.manifest.get('code') != code and not a.other_code:
+        raise SystemExit(f"{pictures.dir}: rendered by other code ({pictures.manifest.get('code')}, now {code}); "
+                         'render it again, or pass --other-code')
+    if 'TEXT_MASK_HARD_GROUNDS' not in (pictures.manifest.get('env') or {}) and not a.plain_grounds:
+        raise SystemExit(f'{pictures.dir}: rendered without TEXT_MASK_HARD_GROUNDS; render it again, or pass '
+                         '--plain-grounds')
     # a bank from before round c21 names no shapes: every picture 544 rows by 960
     shapes = pictures.manifest.get('shapes') or [SHAPES.index((GH, GW))]
     mixed = len(set(shapes)) > 1 or bool(a.real)

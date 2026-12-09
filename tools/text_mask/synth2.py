@@ -812,8 +812,8 @@ class Pictures2(F.Pictures):
                     block = whole and net_h(whole[1], whole[0])
                     size = block if block and abs(hn - block) <= BLOCK else hn  # one block, one verdict (D4)
                     els.append(dict(geo=a, net=a_net, full=full, direction=m[0], h=m[1], hn=hn, c=c, role=role,
-                                    drawing=d, why='', verdict=E.verdict(size, c, 'text' if role == 'text' else 'icon',
-                                                                         block)))
+                                    drawing=d, why='',  # a mark's verdict: by the rules below
+                                    verdict=E.verdict(size, c, block) if role == 'text' else 'ignore'))
         # A piece of a line the picture's edge cut, too little of it inside to read, is 'ignore' (owner 12-04).
         for e in els:
             if drawn[e['drawing']].get('piece') and e['role'] == 'text' and e['verdict'] == 'yes':
@@ -864,7 +864,7 @@ class Pictures2(F.Pictures):
                 lone(e, 'alone')
             elif max(_extents(e['geo'] >= E.INK, t['direction'])) <= ICON * max(o['h'] for o in near):
                 e['h'], e['hn'], e['direction'] = t['h'], t['hn'], t['direction']
-                e['verdict'], e['why'] = E.verdict(t['hn'], e['c'], 'text'), ''
+                e['verdict'], e['why'] = E.verdict(t['hn'], e['c']), ''
                 e['join'] = t
             else:
                 lone(e, 'size')

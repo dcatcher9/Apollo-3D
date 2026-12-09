@@ -338,15 +338,13 @@ def ring_contrast(alpha, picture, r=4):
     return (YES_C + NO_C) / 2 if c >= YES_C and faint(change) else c  # hardly seen: 'ignore', as contrast() has it
 
 
-def verdict(h, c, kind='text', drawing_h=None):
+def verdict(h, c, drawing_h=None):
     """The label table: 'yes', 'ignore' or 'no'. kind: 'text' (glyphs, wordmarks, a mark or separator next to text,
     which the drawer joins to its text's element), 'icon' (a letterless mark by the old rule: ignore; synth2 sizes a
     lone mark itself), 'long_line' (a line far past its text: ignore as a whole).
     drawing_h: the glyph height of the whole drawing or box the element is from (measure() over all of it); a
     short word's own height is its x-height, so text is 'no' for size only when its drawing's lines are under
     NO_H too, else 'ignore': one block of small text never mixes the two."""
-    if kind in ('icon', 'long_line'):
-        return 'ignore'
     if c < NO_C or h < NO_H and (drawing_h is None or drawing_h < NO_H):
         return 'no'
     if h < YES_H or c < YES_C:

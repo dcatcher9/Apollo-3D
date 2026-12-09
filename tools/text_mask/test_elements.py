@@ -123,7 +123,7 @@ class Elements(unittest.TestCase):
     def test_small_block_one_verdict(self):
         a = text(['the use of an', 'Small Print Here', 'more is on now'], scale=.25)
         whole = E.measure(a)[1]
-        verdicts = {E.verdict(E.measure(e)[1], 100., 'text', whole) for e in E.split(a) if E.measure(e)}
+        verdicts = {E.verdict(E.measure(e)[1], 100., whole) for e in E.split(a) if E.measure(e)}
         self.assertNotIn('yes', verdicts)
         self.assertEqual(len(verdicts), 1, verdicts)
 
@@ -133,9 +133,8 @@ class Elements(unittest.TestCase):
         self.assertEqual(E.verdict(12, 25), 'ignore')
         self.assertEqual(E.verdict(12, 10), 'no')  # not read clearly: not protected (owner 12-08, round c24)
         self.assertEqual(E.verdict(3, 40), 'no')
-        self.assertEqual(E.verdict(3, 40, 'text', 6), 'ignore')
+        self.assertEqual(E.verdict(3, 40, 6), 'ignore')
         self.assertEqual(E.verdict(12, 4), 'no')
-        self.assertEqual(E.verdict(12, 40, 'icon'), 'ignore')
 
     def test_cells_beside_ignore_are_not_asked(self):
         ids, area = yes_units(text(['first line'], scale=.8, at=(40, 60)))

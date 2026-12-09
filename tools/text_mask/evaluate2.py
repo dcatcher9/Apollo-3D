@@ -96,8 +96,10 @@ SEP_N, SEP_SEED = 200, 900002
 # The low-contrast pictures (P2, owner 12-05): one plain line each, 10-24 network pixels high, its colour the mean of
 # what lies under it moved by LOW_DELTA levels; size_line found such text 32-45% at a measured contrast of 18-36.
 LOW_N, LOW_SEED, LOW_DELTA = 240, 900003, (12., 48.)
-LOW_BINS = ((18, 24), (24, 36), (36, 60), (60, 256))
-C_BINS = ((18, 36), (36, 60), (60, 256))   # element recall by contrast, levels
+# by contrast, levels, from the label table's lines (elements.YES_C, NO_C: 35 and 18 since round c24)
+LOW_BINS = ((int(E.YES_C), 45), (45, 60), (60, 256))
+C_BINS = ((int(E.NO_C), int(E.YES_C)), (int(E.YES_C), 60), (60, 256))   # element recall by contrast
+BESIDE = 6            # cells: a unit without letters this near a unit with letters is kept (host_drop)
 H_BINS = ((8, 12), (12, 20), (20, 1000))   # and by glyph height, network pixels
 # pack_free: a picture repeats an earlier one when no pixel of their 48x27 thumbnails differs by REPEAT grey levels or
 # more (a re-encode stays under 10; a moved object or one more stroke, even on a blank page, goes over 30)
@@ -441,8 +443,10 @@ def load(checkpoint, tier):
 
         def net(part, i, net_u8):
             band = torch.from_numpy(np.ascontiguousarray(net_u8)).to(dev)
-            op, cells = m.predict_native(torch.from_numpy(_native(tier, part, i)).to(dev), band_u8=band, skip=SKIP)
+            nat = _native(tier, part, i)
+            op, cells = m.predict_native(torch.from_numpy(nat).to(dev), band_u8=band, skip=SKIP)
             comp = components(cells)
+            comp = np.where(host_drop(comp, m.last_wordless >= .5, nat)[0][comp], 0, comp)
             kept = grouped(op > 0, comp)[0]
             return _to_net(kept, op, level=part == 'real'), comp, grouped(op >= CUT, comp)[1]
         return net
@@ -495,6 +499,45 @@ def components(cells):
     0 = in no unit, the units numbered 1, 2, ... by their first cell in raster order (so MAX_UNITS counts units,
     grouped). Until 9 December 2026 the model also said which neighbours a cell was linked to (model2)."""
     return cv2.connectedComponents((cells >= .5).astype(np.uint8), connectivity=8)[1]
+
+
+def host_active(rgb):
+    """The picture inside its black bars, as the host finds it: (x0, y0, x1, y1) of an HxWx3 uint8 picture. A side's
+    bar is its run of columns (rows) at least 8 tenths of whose pixels are 16 or under, when it is 3% of the picture
+    or more and at most 40% (30% for the rows)."""
+    v = rgb.max(2) <= 16
+    out = []
+    for axis, cap in ((0, .4), (1, .3)):
+        dark = v.mean(axis) >= .8
+        n = 0 if dark.all() else min(int(np.argmin(dark)), int(np.argmin(dark[::-1])))
+        out.append(n if .03 * len(dark) <= n <= cap * len(dark) else 0)
+    x, y = out
+    return x, y, rgb.shape[1] - x, rgb.shape[0] - y
+
+
+def host_drop(comp, wordless, rgb):
+    """The host's rule for units without letters (REDESIGN.md section 8; the scorers of rounds c20 to c24 each had
+    a copy). comp: components(); wordless: the model's wordless plane at the cells, bool; rgb: the picture at its
+    own size. A unit is without letters when half its cells say so; it is dropped unless nine tenths of its cells
+    lie in the corners (model2.corner_zone) of the picture inside its black bars, or it comes within BESIDE cells
+    of a unit with letters. Returns bool arrays over the unit numbers (0: no unit): dropped, without letters,
+    beside a lettered unit."""
+    import model2
+    ch, cw = comp.shape
+    hh, ww = rgb.shape[:2]
+    ax0, ay0, ax1, ay1 = host_active(rgb)
+    cx0, cx1, cy0, cy1 = round(ax0 * cw / ww), round(ax1 * cw / ww), round(ay0 * ch / hh), round(ay1 * ch / hh)
+    zone = np.zeros((ch, cw), bool)
+    zone[cy0:cy1, cx0:cx1] = model2.corner_zone(cy1 - cy0, cx1 - cx0)
+    k = int(comp.max()) + 1
+    size = np.bincount(comp.ravel(), minlength=k)
+    lone = np.bincount(comp[wordless], minlength=k) >= .5 * size
+    lone[0] = True
+    by = cv2.dilate((~lone[comp]).astype(np.uint8), np.ones((2 * BESIDE + 1,) * 2, np.uint8)) > 0
+    beside = np.bincount(comp[by], minlength=k) > 0
+    drop = lone & ~(np.bincount(comp[zone], minlength=k) >= .9 * size) & ~beside
+    drop[0] = False
+    return drop, lone, beside
 
 
 def unit_lookup(comp, ys, xs, H, W):
