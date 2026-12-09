@@ -137,46 +137,24 @@ class Elements(unittest.TestCase):
         self.assertEqual(E.verdict(12, 4), 'no')
         self.assertEqual(E.verdict(12, 40, 'icon'), 'ignore')
 
-    def test_lines_in_the_band_are_ignore(self):
-        # two lines between ACROSS and APART glyph heights apart: two units by one reading, one by the other, so
-        # the links between them are 'ignore' (audit 3 D1)
-        for gap in range(14, 60):
-            a = text(['first line', 'second line'], scale=.8, gap=gap)
-            near = E.measure(a)[0]
-            parts = [(e, *E.measure(e, near=near)) for e in E.split(a)]
-            _, area = E.units(parts)
-            _, joined = E.units(parts, across=E.APART)
-            if area.max() == 2 and joined.max() == 1:
-                break
-        else:
-            self.fail('no gap falls in the band')
-        in_unit, links = E.cell_targets(area, joined=joined)
-        u, _ = E._cells(area)
-        for y, x in zip(*np.nonzero(u[:-1] > 0)):
-            for dy, dx, k in ((1, 0, 1), (1, 1, 2), (1, -1, 3)):
-                if 0 <= x + dx < E.CW and u[y + dy, x + dx] > 0 and u[y + dy, x + dx] != u[y, x]:
-                    self.assertEqual(links[k, y, x], 255, (y, x, k))
-        self.assertTrue((links == 1).any() and (in_unit == 1).any())
-
-    def test_links_to_ignored_cells_are_ignore(self):
+    def test_cells_beside_ignore_are_not_asked(self):
         ids, area = yes_units(text(['first line'], scale=.8, at=(40, 60)))
         u, _ = E._cells(area)
         ys, xs = np.nonzero(u > 0)
         ignore = np.zeros((E.GH, E.GW), bool)
         x1 = (xs.max() + 1) * E.CELL
         ignore[ys.min() * E.CELL:(ys.max() + 1) * E.CELL, x1:x1 + 3 * E.CELL] = True  # a bar just right of the text
-        in_unit, links = E.cell_targets(area, ignore)
+        in_unit = E.cell_targets(area, ignore)
         right = xs == xs.max()
         self.assertTrue((in_unit[ys[right], xs[right] + 1] == 255).all())
-        self.assertTrue((links[0, ys[right], xs[right]] == 255).all())
         left = xs == xs.min()
-        self.assertTrue((links[0, ys[left], xs[left] - 1] == 0).all())  # empty, not ignored: asked, apart
+        self.assertTrue((in_unit[ys[left], xs[left] - 1] == 0).all())  # empty, not ignored: asked
 
     def test_cells(self):
         ids, area = yes_units(text(['first line'], scale=.8))
-        in_unit, links = E.cell_targets(area)
+        in_unit = E.cell_targets(area)
         self.assertGreater((in_unit == 1).sum(), 10)
-        self.assertTrue(((links == 1) | (links == 0) | (links == 255)).all())
+        self.assertTrue(((in_unit == 1) | (in_unit == 0)).all())
 
     def test_ring_contrast_reads_the_texts_own_background(self):
         # text on its own dark pill on a light scene: measured against the pill around it (audit 4 D7)

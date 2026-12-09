@@ -3,8 +3,9 @@
 becomes a check that runs every time). Exit 0 when every invariant holds, 1 when one breaks (the items named).
 
 Invariants (the audit that found each):
-  pieces     every unit's cells are one 8-connected piece, so the host's links can form it (audit 4 F1)
-  oracle     the labels' own cells and links, grouped as the host groups, find every unit: no merge, no split
+  pieces     every unit's cells are one 8-connected piece, as the host forms it (audit 4 F1)
+  oracle     the labels' own cells, grouped as the host groups, find every unit: none split, none merged with another
+             drawing's
   outside    no stroke the host keeps (stroke_net >= CUT) lies outside every unit's area (audit 3 S7, audit 4 F7)
   ignored    no stroke ink at the network's size is ignored (audit 4 F3)
   table      no 'yes' text under the size or contrast line
@@ -73,9 +74,9 @@ def check(job):
         cells, _ = E._cells(area)
         bad['pieces'] = sum(cv2.connectedComponents((cells == u).astype(np.uint8), connectivity=8)[0] - 1 > 1
                             for u in range(1, int(area.max()) + 1))
-        comp = V.components((it['in_unit'] == 1).astype(np.float32), (it['links'] == 1).astype(np.float32))
-        n, found, merged, split, _ = V.unit_scores(area, comp, it['area_join'], it['stroke_net'] >= E.CUT)
-        bad['oracle'] = merged + split
+        comp = V.components((it['in_unit'] == 1).astype(np.float32))
+        n, found, _, split, harmful = V.unit_scores(area, comp, it['stroke_net'] >= E.CUT, it['unit_drawing'])
+        bad['oracle'] = harmful + split
         st = it['stroke_net'] >= E.CUT
         bad['outside'] = int((st & (area == 0)).sum())
         bad['ignored'] = int(((it['stroke_net'] > 5) & (it['ignore_net'] > 0)).sum())

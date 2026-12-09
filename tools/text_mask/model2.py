@@ -17,8 +17,10 @@
     -> stroke: up to the stem's grid with the stem, up to 544x960 (bilinear) with the picture, then
        lo, hi and FEATS features: the host's native pass (model.py's bounds_and_features, head_inputs and Head)
        gives each native pixel lo + (hi - lo) * s
-    -> unit: at 136x240, per 4x4 cell, a logit for "in a unit" and four for "linked to its neighbour" in the order
-       of elements.LINKS (the host joins linked cells, evaluate2.components)
+    -> unit: at 136x240, per 4x4 cell, a logit for "in a unit"; the host's units are the 8-connected pieces of
+       those cells (evaluate2.components). Until 9 December 2026 four more planes said which neighbours a cell
+       was linked to: taken as all linked, round c24's net gave the same protection on the held-out videos, and a
+       net trained without them (s1) was no worse
 
     -> wordless: one more plane on the unit head, "this cell's unit holds no letters" (a logo or an icon that
        stands alone is the stroke output's as letters are, synth2; the host keeps a wordless unit only in the
@@ -37,7 +39,7 @@ from torch.utils.checkpoint import checkpoint
 from elements import net_size
 from model import FEATS, LOGO_ZONE, Head, block, bounds_and_features, build_backbone, head_inputs
 
-UNIT_PLANES = 6  # in a unit; linked right, down, down-right, down-left; the unit holds no letters
+UNIT_PLANES = 2  # in a unit; the unit holds no letters
 SIM_DIM, SIM_NEAR, SIM_LIKE = 24, 2, .75  # the alike planes (the module's text above)
 # pictures whose likeness is in memory at once while training (1 GiB less at batch 24)
 SIM_CHUNK = 4
@@ -96,10 +98,6 @@ class Net(nn.Module):
         self.last_wordless = None
         self.backbone = build_backbone()
         self.neck = nn.Sequential(nn.Conv2d(96, 48, 1), nn.ReLU(inplace=True))
-        # the picture's squeeze, (GH / H) / (GW / W): its logarithm times a learned vector is added to the neck, so
-        # the model reads a squeezed picture's glyphs at their true shape (owner 12-04, audit 3 D0); zero at the
-        # start, so a 16:9 picture (log 1 = 0) is untouched
-        self.shape = nn.Parameter(torch.zeros(48))
         self.c4 = nn.Sequential(block(48, 48), block(48, 48))
         self.down8, self.down16 = down(), down()
         self.c8 = nn.Sequential(block(48, 48), block(48, 48))
@@ -122,11 +120,10 @@ class Net(nn.Module):
             self.out.bias[0] = -3.
             self.out.bias[1] = -2.
             # the unit planes start at their labels' priors (audit 2 T6, measured on 400 bank items): about 2.5% of
-            # the cells are in a unit (2.7% then, 2.46% on the audit-5 bank) and 87-88% of the asked links join one,
-            # so neither term swamps the backbone's first updates; the wordless plane starts at even odds
+            # the cells are in a unit (2.7% then, 2.46% on the audit-5 bank), so the term does not swamp the
+            # backbone's first updates; the wordless plane starts at even odds
             self.unit[1].bias[0] = -3.6
-            self.unit[1].bias[1:5] = 1.9
-            self.unit[1].bias[5] = 0.
+            self.unit[1].bias[1] = 0.
 
     def alike(self, c16):
         """The two alike planes of the coarsest level's features (Bx48xhxw): Bx2xhxw, float32."""
@@ -153,17 +150,15 @@ class Net(nn.Module):
             parts.append(F.interpolate(self.alike(c16), size=size, mode='bilinear', align_corners=False).to(n.dtype))
         return self.join(torch.cat(parts, 1))
 
-    def forward(self, band, squeeze=None, with_lines=False):
-        """band: Bx3xGHxGW RGB in 0..1; squeeze: B (each picture's squeeze(), None for 16:9). Returns (maps
-        Bx(2+FEATS)xGHxGW: lo logit, hi logit, features; unit Bx6xGH/4xGW/4 logits: in a unit, the four links, the
-        unit holds no letters) and, with_lines, the lines' logits BxGHxGW."""
+    def forward(self, band, with_lines=False):
+        """band: Bx3xGHxGW RGB in 0..1, of one of elements.SHAPES (a picture is read at the shape nearest its own,
+        so it is squeezed by 13% at most; the input that told the squeeze went on 9 December 2026). Returns (maps
+        Bx(2+FEATS)xGHxGW: lo logit, hi logit, features; unit Bx2xGH/4xGW/4 logits: in a unit, the unit holds no
+        letters) and, with_lines, the lines' logits BxGHxGW."""
         mean = band.new_tensor([.485, .456, .406])[None, :, None, None]
         std = band.new_tensor([.229, .224, .225])[None, :, None, None]
         stem, neck = self.backbone((band[:, [2, 1, 0]] - mean) / std)
-        n = self.neck(neck)
-        if squeeze is not None:
-            n = n + self.shape[None, :, None, None] * torch.log(squeeze.float())[:, None, None, None]
-        n = self.context(n)
+        n = self.context(self.neck(neck))
         up = F.interpolate(n, scale_factor=2., mode='bilinear', align_corners=False)
         half = self.mid(torch.cat((up, stem), 1))
         x = F.interpolate(half, scale_factor=2., mode='bilinear', align_corners=False)
@@ -190,29 +185,26 @@ class Net(nn.Module):
         return lo, hi, self.head(torch.cat((parts, coarse), -1))
 
     @torch.no_grad()
-    def predict(self, rgb_u8, squeeze=None):
-        """rgb_u8: BxGHxGWx3 uint8 on the device, squeeze: B pictures' squeeze() (None: 16:9) -> (stroke opacity
-        BxGHxGW uint8 numpy, the native pass run at the network's size; cells BxCHxCW and links Bx4xCHxCW float32
-        numpy probabilities)."""
+    def predict(self, rgb_u8):
+        """rgb_u8: BxGHxGWx3 uint8 on the device -> (stroke opacity BxGHxGW uint8 numpy, the native pass run at the
+        network's size; cells BxCHxCW float32 numpy probabilities)."""
         self.last_lines = self.last_wordless = None  # predict_native's alone: never another picture's
         x = rgb_u8.permute(0, 3, 1, 2).float() / 255
         B, _, H, W = x.shape
-        if squeeze is not None:
-            squeeze = torch.as_tensor(squeeze, dtype=torch.float32, device=x.device).reshape(B)
         with torch.autocast('cuda', dtype=torch.bfloat16):
-            maps, unit = self(x, squeeze)
+            maps, unit = self(x)
         maps, unit = maps.float(), torch.sigmoid(unit.float())
         idx = torch.arange(H * W, device=x.device)
         ys, xs = (idx // W)[None].expand(B, -1), (idx % W)[None].expand(B, -1)
         lo, hi, s = self.points(x.permute(0, 2, 3, 1), maps, ys, xs)
         a = (lo + (hi - lo) * torch.sigmoid(s)).reshape(B, H, W)
-        return ((a * 255).round().byte().cpu().numpy(), unit[:, 0].cpu().numpy(), unit[:, 1:5].cpu().numpy())
+        return (a * 255).round().byte().cpu().numpy(), unit[:, 0].cpu().numpy()
 
     @torch.no_grad()
     def predict_native(self, rgb_u8, chunk=1 << 20, band_u8=None, skip=0.):
         """rgb_u8: HxWx3 uint8 on the device, any size -> (stroke opacity HxW uint8 numpy by the native pass at that
-        size, as the host; cells CHxCW and links 4xCHxCW float32 numpy probabilities; the lines' plane and the
-        wordless plane are left in last_lines and last_wordless). band_u8: the network's picture
+        size, as the host; cells CHxCW float32 numpy probabilities; the lines' plane and the wordless plane are
+        left in last_lines and last_wordless). band_u8: the network's picture
         (uint8 on the device, of the picture's network shape) as the bank and the tier store it
         (elements.net_picture); None: the area mean of rgb_u8 in float.
         skip: the head runs only where the pixel's upper bound reaches it, the others take 0
@@ -223,12 +215,11 @@ class Net(nn.Module):
             band = F.interpolate(rgb.permute(0, 3, 1, 2), net_size(H, W), mode='area')
         else:
             band = band_u8.permute(2, 0, 1)[None].float() / 255
-        squeeze = rgb.new_tensor([(band.shape[2] / H) / (band.shape[3] / W)])
         with torch.autocast('cuda', dtype=torch.bfloat16):
-            maps, unit, lines = self(band, squeeze, with_lines=True)
+            maps, unit, lines = self(band, with_lines=True)
         maps, unit = maps.float(), torch.sigmoid(unit.float())[0]
         self.last_lines = torch.sigmoid(lines.float())[0].cpu().numpy()
-        self.last_wordless = unit[5].cpu().numpy()
+        self.last_wordless = unit[1].cpu().numpy()
         out = torch.zeros(H * W, device=rgb.device)
         for start in range(0, H * W, chunk):
             idx = torch.arange(start, min(H * W, start + chunk), device=rgb.device)
@@ -238,13 +229,18 @@ class Net(nn.Module):
             if need.any():
                 s = self.head(head_inputs(rgb, ys[:, need], xs[:, need], samp[:, need]))[0]
                 out[idx[need]] = lo[0, need] + (hi[0, need] - lo[0, need]) * torch.sigmoid(s)
-        return ((out.reshape(H, W) * 255).round().byte().cpu().numpy(), unit[0].cpu().numpy(), unit[1:5].cpu().numpy())
+        return (out.reshape(H, W) * 255).round().byte().cpu().numpy(), unit[0].cpu().numpy()
 
 
 def load(state, dev):
-    """A Net from train2.py's checkpoint dict (one of before round c21 has no alike planes)."""
-    m = Net(sim=state['model']['join.0.weight'].shape[1] > 48 * 4).to(dev).eval()
-    m.load_state_dict(state['model'])
+    """A Net from train2.py's checkpoint dict (one of before round c21 has no alike planes). A checkpoint of before
+    9 December 2026 has the squeeze vector and the four link planes: they are left out (its squeeze is taken as 1)."""
+    w = dict(state['model'])
+    w.pop('shape', None)
+    if w['unit.1.bias'].shape[0] == 6:
+        w['unit.1.weight'], w['unit.1.bias'] = w['unit.1.weight'][[0, 5]], w['unit.1.bias'][[0, 5]]
+    m = Net(sim=w['join.0.weight'].shape[1] > 48 * 4).to(dev).eval()
+    m.load_state_dict(w)
     return m
 
 

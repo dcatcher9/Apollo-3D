@@ -15,7 +15,7 @@ Per item, two files named by its index:
   <k>.npz    its labels at the network's size (stroke, ignore, element, icon; deco, deco_ignore and deco_piece,
              the lines output's; wordless, the units without letters; lone, the ink of the marks that stand alone;
              lo and hi, the least and the
-             greatest native opacity over each network pixel, the targets of Net's lo and hi; in_unit and links at
+             greatest native opacity over each network pixel, the targets of Net's lo and hi; in_unit at
              the cell grid) and POINTS native pixels for the native head (Net.points): their place on the network's
              grid (gy, gx), their colour and their neighbours' at model.radii of the native width (17x3), the stroke
              opacity there, whether the labels ignore it, its element (0 for none) and a weight. They are drawn by
@@ -181,8 +181,7 @@ def render(job):
                         icon=it['icon_net'], deco=it['deco_net'], deco_ignore=it['deco_ignore'],
                         deco_piece=deco_pieces(it['deco_net'], it['deco_ignore']), wordless=it['wordless'],
                         lone=it['lone_net'],
-                        lo=lo, hi=hi, in_unit=it['in_unit'], links=it['links'],
-                        squeeze=np.float32(it['squeeze']), **pts)
+                        lo=lo, hi=hi, in_unit=it['in_unit'], **pts)
     tmp.replace(out / f'{k:06d}.npz')  # an interrupted item is rendered again
     return 1
 

@@ -15,8 +15,7 @@ drawer knows it, its line direction. From it:
   units()      the units: elements whose ink is bridged by the geometric rule (gaps up to ALONG * h along a line,
                ACROSS * h between lines that overlap) are one unit; each unit's area is its bridged ink, inside its
                oriented box
-  cell_targets()  per cell: in a unit (1), not (0) or ignored (255); and for each of the 4 forward neighbours
-               (right, down, down-right, down-left) the link: same unit (1), not (0), ignored (255)
+  cell_targets()  per cell: in a unit (1), not (0) or ignored (255)
 """
 import math
 
@@ -49,16 +48,13 @@ YES_H, NO_H = 8., 4.          # glyph height in network pixels: yes from YES_H, 
 # this measure reads as 45 and 30. 18 and 6 before: the nets were never told not to read a faint thing.
 YES_C, NO_C = 35., 18.        # contrast in levels: yes from YES_C, ignore from NO_C, no below
 # The unit rule's gaps, in glyph heights (elements and units alike, audit 3 D1): along a line up to ALONG, between
-# lines up to ACROSS; lines farther apart than APART are separate units, and between ACROSS and APART the links
-# between them are 'ignore' (ordinary leading is 0.3-0.7 h, so a single cut split evenly spaced rows by chance).
-ALONG, ACROSS, APART = 1.8, .4, .9
+# lines up to ACROSS.
+ALONG, ACROSS = 1.8, .4
 CUT = 38                      # the host's cut on the stroke map, of 255 (evaluate2, train2, bank)
 GRAPHIC = 128                 # the graphics output's 'yes': a network pixel at least this much, of 255, covered by
 #                               a drawn graphic (synth2's deco_net, train2's lines term)
 INK = .25                     # an element's ink: alpha at least this (a 1-pixel stroke of a 1920 picture is .5)
 CHUNK = 32                    # measure(): the stretch along a line its height is read in, network pixels
-# The 4 forward neighbours whose links a cell carries (with the cells before it, all 8).
-LINKS = ((0, 1), (1, 0), (1, 1), (1, -1))
 
 
 def area_mean(x, w=None, h=None):
@@ -344,10 +340,11 @@ def ring_contrast(alpha, picture, r=4):
 
 def verdict(h, c, kind='text', drawing_h=None):
     """The label table: 'yes', 'ignore' or 'no'. kind: 'text' (glyphs, wordmarks, a mark or separator next to text,
-    which the drawer joins to its text's element), 'icon' (a letterless mark by the old rule: ignore; synth2 sizes a lone mark itself), 'long_line' (a line far
-    past its text: ignore as a whole). drawing_h: the glyph height of the whole drawing or box the element is from
-    (measure() over all of it); a short word's own height is its x-height, so text is 'no' for size only when its
-    drawing's lines are under NO_H too, else 'ignore': one block of small text never mixes the two."""
+    which the drawer joins to its text's element), 'icon' (a letterless mark by the old rule: ignore; synth2 sizes a
+    lone mark itself), 'long_line' (a line far past its text: ignore as a whole).
+    drawing_h: the glyph height of the whole drawing or box the element is from (measure() over all of it); a
+    short word's own height is its x-height, so text is 'no' for size only when its drawing's lines are under
+    NO_H too, else 'ignore': one block of small text never mixes the two."""
     if kind in ('icon', 'long_line'):
         return 'ignore'
     if c < NO_C or h < NO_H and (drawing_h is None or drawing_h < NO_H):
@@ -388,7 +385,7 @@ def units(elements, groups=(), across=ACROSS, shape=None):
     """elements: [(alpha, direction, h)] of the 'yes' elements, all on one grid (the network's picture, or synth2's
     true-shape grid); groups: lists of element indices that are one unit whatever their gaps (a separator or a box
     joined to text unites the text it touches, REDESIGN section 4); across: the gap between lines that still joins
-    them, in glyph heights (ACROSS; APART for the joined reading of the band between, audit 3 D1). Returns (unit id
+    them, in glyph heights. Returns (unit id
     per element, an int32 map of the units' areas on that grid, 0 = none, units numbered from 1). A unit's area is
     its bridged piece inside the oriented box of its ink, the ink cut at the stroke cut (CUT): every stroke the
     host keeps lies in it (audit 3 S7); a unit a group joined also holds the hull between its pieces (audit 4 F1)."""
@@ -481,48 +478,15 @@ def _cells(area):
     return unit, torn
 
 
-def _shift(m, dy, dx):
-    """m's value at each cell's neighbour (dy, dx) (zero past the grid), and where that neighbour exists."""
-    out = np.zeros_like(m)
-    ok = np.zeros(m.shape, bool)
-    CH, CW = m.shape
-    ys, xs = slice(0, CH - dy), slice(max(0, -dx), CW - max(0, dx))
-    yb, xb = slice(dy, CH), slice(max(0, dx), CW - max(0, -dx) if dx < 0 else CW)
-    out[ys, xs] = m[yb, xb]
-    ok[ys, xs] = True
-    return out, ok
-
-
-def cell_targets(area, ignore=None, joined=None):
-    """area: the units' map at the network's size (units() at ACROSS; 0 = none); ignore: a bool map of the 'ignore'
-    pixels; joined: the same units read with lines up to APART apart joined (audit 3 D1), or None.
-    Returns (in_unit uint8 CHxCW, links uint8 4xCHxCW) with 255 = ignored. A cell is in a unit when any of its
-    pixels is; a cell touched by two units takes the one with more of its pixels, and its links are ignored. Not
-    asked: a cell in a unit by one reading and not the other, a link the two readings answer differently, and a
-    link to or from an ignored cell (audit 3 S6: a unit next to an ignored line or icon is not taught to stop)."""
-    unit, torn = _cells(area)
+def cell_targets(area, ignore=None):
+    """area: the units' map at the network's size (units(); 0 = none); ignore: a bool map of the 'ignore' pixels.
+    Returns in_unit, uint8 CHxCW with 255 = ignored. A cell is in a unit when any of its pixels is; a cell outside
+    every unit that holds an 'ignore' pixel is not asked. (Until 9 December 2026 it also gave each cell's links to
+    four neighbours and a second reading of the units with wider gaps between lines: the host's units are now the
+    8-connected pieces of the cells, model2.)"""
+    unit, _ = _cells(area)
     CH, CW = unit.shape
     in_unit = (unit > 0).astype(np.uint8)
     if ignore is not None:
-        ig = ignore.reshape(CH, CELL, CW, CELL).any((1, 3)) & (unit == 0)
-        in_unit[ig] = 255
-    readings = [(unit, torn)]
-    if joined is not None:
-        ju, jt = _cells(joined)
-        in_unit[(ju > 0) != (unit > 0)] = 255
-        readings.append((ju, jt))
-    off = in_unit == 255
-    links = np.full((4, CH, CW), 255, np.uint8)
-    for k, (dy, dx) in enumerate(LINKS):
-        off_b, _ = _shift(off, dy, dx)
-        answers = []
-        asked = ~off & ~off_b
-        for u, t in readings:
-            b, ok = _shift(u, dy, dx)
-            tb, _ = _shift(t, dy, dx)
-            asked &= ok & ((u > 0) | (b > 0)) & ~t & ~tb
-            answers.append(u == b)
-        if len(answers) == 2:
-            asked &= answers[0] == answers[1]
-        links[k][asked] = answers[0][asked].astype(np.uint8)
-    return in_unit, links
+        in_unit[ignore.reshape(CH, CELL, CW, CELL).any((1, 3)) & (unit == 0)] = 255
+    return in_unit

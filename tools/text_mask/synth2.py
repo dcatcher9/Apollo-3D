@@ -8,7 +8,7 @@ item(i) -> dict:
   stroke     uint8 HxW, the opacity of the 'yes' elements' strokes (the stroke target)
   ignore     uint8 HxW, 1 where the label is 'ignore' (the 'ignore' elements and their edges)
   element    int16 HxW, the 'yes' element a stroke pixel belongs to (0 none), for the per-element loss
-  in_unit    uint8 136x240 and links uint8 4x136x240 (elements.cell_targets; 255 = 'ignore')
+  in_unit    uint8 136x240 (elements.cell_targets; 255 = 'ignore')
   area       int32 544x960, the units' areas at the network's size (0 none)
   stats      the elements: [(verdict, height, contrast, unit, role, direction, why, box)], role 'text', 'scene' (text
              of the scene), 'mark' or 'plate'; why: the rule that set the verdict ('edge', 'plate', 'alone',
@@ -835,7 +835,8 @@ class Pictures2(F.Pictures):
         # at least half of the shorter of the two) and no larger than ICON heights each way is a stroke of that text:
         # its verdict by its own contrast, its pixels part of the text's element and unit. Every other mark is
         # a lone mark, an element and a unit of its own ('yes' or 'ignore' by its size and contrast, below): in the
-        # line but larger ('size'), alone, or above or below its text, an icon over a name ('alone'). Everything in a drawing's plate map is 'no': a box, bar or card behind text, a frame
+        # line but larger ('size'), alone, or above or below its text, an icon over a name ('alone').
+        # Everything in a drawing's plate map is 'no': a box, bar or card behind text, a frame
         # around it, and a line beside, under or between text (a drawing with sep; owner 12-06: lines are graphics,
         # the text mask is letters only).
         texts = [e for e in els if e['role'] == 'text' and e['verdict'] == 'yes']
@@ -936,8 +937,7 @@ class Pictures2(F.Pictures):
         parts = [(n, e['direction'], min(e['h'], LONE_H * Gh / GH) if e.get('lone') else e['h'])
                  for n, e in zip(nets, yes)]
         ids, area_g = E.units(parts, groups, shape=(Gh, Gw))
-        _, joined_g = E.units(parts, groups, across=E.APART, shape=(Gh, Gw))
-        area, area_join = E.area_to_net(area_g), E.area_to_net(joined_g)
+        area = E.area_to_net(area_g)
         yes = yes + joined
         # Full-size maps: each element's own pixels, cut from its drawing's map by its footprint.
         stroke = np.zeros((H, W), np.float32)
@@ -1109,8 +1109,8 @@ class Pictures2(F.Pictures):
         asked = stroke_net > 5
         ignore_net = (E.to_net(ignore.astype(np.float32)) > 0) & ~asked
         # strokes the final blur or faint ink put past every unit's area take the nearest unit's (audit 4 F7)
-        area, area_join = (_claim(a, stroke_net >= E.CUT) for a in (area, area_join))
-        in_unit, links = E.cell_targets(area, ignore_net, area_join)
+        area = _claim(area, stroke_net >= E.CUT)
+        in_unit = E.cell_targets(area, ignore_net)
         # The same at the network's size, for evaluate2.py: each 'yes' element's ink, the stroke target, ignore. Where
         # elements overlap the larger alpha holds the pixel, as in the full-size map.
         element_net = np.zeros((GH, GW), np.int16)
@@ -1168,8 +1168,8 @@ class Pictures2(F.Pictures):
                 unit_drawing[u - 1] = yes[int(np.argmax(cover))]['drawing']
         return dict(unit_drawing=unit_drawing, rgb=np.ascontiguousarray(rgb),
                     stroke=np.rint(stroke * 255).astype(np.uint8),
-                    ignore=ignore.astype(np.uint8), element=element, in_unit=in_unit, links=links, area=area,
-                    area_join=area_join, squeeze=squeeze(W, H), kind=kind, stats=stats, element_net=element_net,
+                    ignore=ignore.astype(np.uint8), element=element, in_unit=in_unit, area=area,
+                    kind=kind, stats=stats, element_net=element_net,
                     stroke_net=stroke_net, ignore_net=ignore_net.astype(np.uint8),
                     sep_net=np.rint(E.to_net(sep) * 255).astype(np.uint8),
                     icon_net=((E.to_net((icon & (stroke < .02)).astype(np.float32)) > 0) & ~asked).astype(np.uint8),
@@ -1487,7 +1487,7 @@ def _close_layout(rng, W, H, plate, alpha):
         return f"{rng.choice(READOUTS[lang])} {int(rng.integers(1, 10000 if rng.random() < .5 else 1000))}"
 
     along = lambda: hg * float(rng.uniform(2.1, 3.))  # noqa: E731 - past ALONG (1.8)
-    across = lambda: hg * float(rng.uniform(1.2, 1.6))  # noqa: E731 - past APART (.9; audit 3 D1)
+    across = lambda: hg * float(rng.uniform(1.2, 1.6))  # noqa: E731 - well past ACROSS
     texts = {'readout': lambda: [readout() for _ in range(int(rng.integers(2, 5)))],
              'label': lambda: [word(), readout().split(' ')[1] if rng.random() < .6 else word()],
              'menu': lambda: [word() for _ in range(int(rng.integers(3, 6)))],
@@ -1619,14 +1619,6 @@ def _geo(W, H):
     gh, gw = E.net_size(H, W)
     s = max(gw / W, gh / H)
     return int(round(W * s)), int(round(H * s)), s
-
-
-def squeeze(W, H):
-    """How much more the network's picture squeezes a W x H picture down than across, (GH / H) / (GW / W) of its
-    network size (elements.net_size: the shape nearest the picture's own): 1 to 1.03 for the seven shapes, 1.1 for a 4:5
-    portrait, at most 1.22 between two. The model takes its logarithm as an input (owner 12-04, audit 3 D0)."""
-    gh, gw = E.net_size(H, W)
-    return (gh / H) / (gw / W)
 
 
 def _box(a):

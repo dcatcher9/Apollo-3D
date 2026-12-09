@@ -47,8 +47,6 @@ Losses (each a mean over the batch, weighted 1; the two blob terms by --blob-wei
   blob      the pixels of that background whose bound is over the cut, counted in blob-sized windows (count_blob):
             the score counts pixels over the cut, so does this
   cells     in a unit or not, per cell (255 ignored), a unit's cells weighed 1 + 4
-  links     same unit or not, per asked pair of neighbouring cells; a link between two cells of different units
-            weighed LINK_APART, as one wrong link merges them
   wordless  the cell holds no letters, or it lies in a unit with letters: 'yes' in a unit without letters (a logo
             or an icon alone, the bank's wordless map) and on every asked cell outside the units, 'no' in a unit
             with letters. In three parts weighed WORDLESS_PARTS: the batch's mean over the wordless units' cells,
@@ -77,7 +75,6 @@ import torch  # noqa: E402
 from torch.nn import functional as F  # noqa: E402
 
 import bank as BK  # noqa: E402
-from elements import LINKS  # noqa: E402
 from elements import CUT, GH, GRAPHIC, GW, SHAPES  # noqa: E402
 from model2 import Net  # noqa: E402
 from model import cap_gpu  # noqa: E402
@@ -122,7 +119,6 @@ LINES_WEIGHT = .4   # the lines term in the total: at 1 it sent 4 to 8 times the
 WORDLESS_PARTS, WORDLESS_FLOOR = (.35, .45, .20), .002  # wordless units, lettered units, outside the units
 LONE_UP = 1.5     # a lone mark's weight in the element term: a fifth of them were not found at all (c20)
 DECAY_FROM = .5   # the share of the steps after which the learning rate falls
-LINK_APART = 4.   # weight of a link between two cells of different units
 WARM = 25         # warm-up steps, the same for every run length
 CHECKPOINT = 500  # steps between checkpoints
 EPS = 1e-4        # probabilities kept this far from 0 and 1 before a logarithm (squeeze_p)
@@ -130,11 +126,8 @@ EPS = 1e-4        # probabilities kept this far from 0 and 1 before a logarithm 
 # .016-.019 (batch 24 at .38-.45 s a step), one beside a program holding 2 GB .022; p1-audit5's control, slowed by the
 # desktop's GPU programs, took .4. TEXT_MASK_SLOW overrides it, 0 turns it off.
 SLOW = .1
-# The simplification trial of 12-09 (Gemini's list): no links term, no squeeze input, the lines' term without its
-# blob count. Temporary: to become the code or to go.
-SIMPLE = os.environ.get('TEXT_MASK_SIMPLE') == '1'
-KEYS = ('stroke', 'ignore', 'element', 'lo', 'hi', 'in_unit', 'links', 'wordless', 'lone', 'deco', 'deco_ignore',
-        'deco_piece', 'gy', 'gx', 'colour', 'alpha', 'ignored', 'point_element', 'weight', 'squeeze')
+KEYS = ('stroke', 'ignore', 'element', 'lo', 'hi', 'in_unit', 'wordless', 'lone', 'deco', 'deco_ignore',
+        'deco_piece', 'gy', 'gx', 'colour', 'alpha', 'ignored', 'point_element', 'weight')
 
 
 class Bank(torch.utils.data.Dataset):
@@ -252,14 +245,6 @@ def element_target(share, rim=None):
     return (logit(share) + margin).clamp(max=TARGET_MAX)
 
 
-def _neighbour(a, dy, dx):
-    """a (B x CH x CW) at each cell's neighbour (y + dy, x + dx); False past the edge."""
-    out = torch.zeros_like(a)
-    W = a.shape[2]
-    out[:, :a.shape[1] - dy, max(0, -dx):W - max(0, dx)] = a[:, dy:, max(0, dx):W + min(0, dx)]
-    return out
-
-
 def element_points(b):
     """The element term's points and the opacity each must pass (see element above): on, the points with any
     opacity, not ignored, of an element, whose network pixel (the one whose area window holds the point's centre)
@@ -347,9 +332,8 @@ def lines_loss(plane, b, blob_weight=BLOB_WEIGHT):
     if not has.any():
         return plane.sum() * 0.
     back = .5 * (x * neg).sum((1, 2)) / neg.sum((1, 2)).clamp(min=1) + .5 * hardest(x, far, LINES_HARD)
-    if not SIMPLE:
-        back = back + blob_weight * count_blob(plane[:, None], far[:, None], 0.)
-    back = back[has].mean()
+    # (without the blob count the plane's false pixels and blob pictures doubled: trial s1, 9 December 2026)
+    back = (back + blob_weight * count_blob(plane[:, None], far[:, None], 0.))[has].mean()
     if not pos.any():
         return back
     lab = b['deco_piece'].long() * pos.long()
@@ -427,15 +411,6 @@ def losses(m, maps, unit, lines, b, blob_weight=BLOB_WEIGHT):
     c_t = (cells_t == 1).float()
     cx = F.binary_cross_entropy_with_logits(cells, c_t, reduction='none')
     out['cells'] = mean_over(cx * (1 + 4 * c_t), c_ok)
-    links, links_t = unit[:, 1:5], b['links']
-    l_ok = (links_t != 255).float()
-    l_t = (links_t == 1).float()
-    inu = cells_t == 1
-    apart = torch.stack([(links_t[:, j] == 0) & inu & _neighbour(inu, dy, dx) for j, (dy, dx) in enumerate(LINKS)], 1)
-    lw = l_ok * (1 + (LINK_APART - 1) * apart.float())
-    if not SIMPLE:
-        out['links'] = ((F.binary_cross_entropy_with_logits(links, l_t, reduction='none') * lw).sum((1, 2, 3))
-                        / l_ok.sum((1, 2, 3)).clamp(min=1)).mean()
     # The wordless plane is asked on every asked cell: a cell outside the units holds no letters either. Asked in
     # the units alone (the first baseline), nothing told it that a drawing of the scene has no letters: of the
     # units' cells 25 hold letters to one that does not, so on a false unit it said "letters" and the host's
@@ -444,7 +419,7 @@ def losses(m, maps, unit, lines, b, blob_weight=BLOB_WEIGHT):
     # three parts (at the constants): the wordless units' cells, the lettered units' cells, and the cells outside
     # the units, most where the cells plane is tempted to see a unit.
     lone_t, let_t, off = b['wordless'] == 1, b['wordless'] == 0, cells_t == 0
-    wx = F.binary_cross_entropy_with_logits(unit[:, 5], (lone_t | (off & ~let_t)).float(), reduction='none')
+    wx = F.binary_cross_entropy_with_logits(unit[:, 1], (lone_t | (off & ~let_t)).float(), reduction='none')
     near_unit = F.max_pool2d((cells_t != 0).float()[:, None], 5, 1, 2)[:, 0] > 0
     w_off = (off & ~near_unit & ~lone_t & ~let_t).float() * (WORDLESS_FLOOR + torch.sigmoid(cells.detach()))
     out['wordless'] = unit.sum() * 0.
@@ -547,7 +522,7 @@ def main():
                 b = {k: v.to(dev, non_blocking=True) for k, v in zip(KEYS, batch[1:])}
                 x = (rgb.permute(0, 3, 1, 2).float() / 255).contiguous(memory_format=torch.channels_last)
                 with torch.autocast('cuda', dtype=torch.bfloat16):
-                    maps, unit, lines = m(x, None if SIMPLE else b['squeeze'], with_lines=True)
+                    maps, unit, lines = m(x, with_lines=True)
                 parts = losses(m, maps.float(), unit.float(), lines.float(), b,
                                a.blob_weight * min(1., step / BLOB_RAMP))
                 loss = sum(parts.values())

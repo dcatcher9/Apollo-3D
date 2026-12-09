@@ -1132,3 +1132,30 @@ c20's and c21's figures differ from the table above. Logs `score_c22.log`, `real
   cells .75) changes almost nothing.
 - Not counted apart: what the glitch titles and the seven filled boxes did. Open: labelled frames of new videos,
   the host rule in `evaluate2`, the host's seven shapes.
+
+### Simplification of 9 December 2026: no link planes, no squeeze input
+
+Rounds c23 and c24 are not yet written up here; their record is `GEMINI_C24_RESULTS.md` at the repository's
+root (held-out videos at native size, the false protection by video).
+
+Two parts of sections 3, 4 and 8 are gone:
+
+- **The four link planes.** The host's units are the 8-connected pieces of the cells in a unit. With every link
+  of round c24's net taken as joined, the protection on the 333 held-out frames was the same (strokes 98.27%,
+  elements whole 92.3%, false pixels 52,787 against 51,603), and the units fell from 3,574 to 1,005: lines one
+  under another are one unit now. With them went the link targets, the second reading of the units with lines up
+  to 0.9 glyph heights apart joined, and its 'ignore' band.
+- **The squeeze input.** A picture is read at the one of the seven shapes nearest its own, so it is squeezed by
+  13% at most. The check on the held-out frames says little by itself (16:9 and 9:16 frames, a squeeze of 1).
+
+Trial s1 trained c24's recipe on c24's bank without the links term and the squeeze input: held-out videos
+strokes 98.8% against 98.3%, elements whole 92.2% against 92.3%, missed 1.1% both, false 0.33 against 0.34 per
+thousand; unseen drawn pictures letters found 91.6% against 91.0%, false 0.26 against 0.33 per thousand;
+text-free pictures with a blob 1.8% against 1.9%. One seed.
+
+s1 also took the blob count out of the lines' term, and the lines' plane got worse (false 0.068 against 0.034
+per thousand, pictures with a blob 4.7% against 2.2%): the count stays.
+
+A checkpoint of before this day is still read (`model2.load` leaves its link planes and squeeze vector out).
+Banks and tiers of before hold maps nobody reads now. Not done: the unit metrics of `evaluate2.py` still count
+merges, which mean less now that lines join; a per-group rule in the host would have to split such a unit itself.

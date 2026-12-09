@@ -84,10 +84,6 @@ class Upright(unittest.TestCase):
         self.assertEqual(E.net_size(E.GW, E.GH), (E.GW, E.GH))  # of the network's picture itself
         self.assertEqual(E.area_mean(np.zeros((1920, 1080), np.float32)).shape, (E.GW, E.GH))
         self.assertEqual(E.net_picture(np.zeros((1350, 1080, 3), np.uint8)).shape, (832, 608, 3))
-        self.assertAlmostEqual(synth2.squeeze(1080, 1080), 1., delta=.01)
-        self.assertAlmostEqual(synth2.squeeze(3840, 1080), 1., delta=.03)
-        self.assertAlmostEqual(synth2.squeeze(1080, 1920), 1., delta=.01)
-        self.assertAlmostEqual(synth2.squeeze(1920, 1080), 1., delta=.01)
         self.assertEqual(synth2._geo(1080, 1920)[:2], (544, 967))
 
     def test_an_upright_pictures_labels_lie_on_its_picture(self):
@@ -107,7 +103,6 @@ class Upright(unittest.TestCase):
                 self.assertEqual(it[key].shape, size, key)
             self.assertEqual(it['in_unit'].shape, cells)
             self.assertEqual(it['wordless'].shape, cells)
-            self.assertEqual(it['links'].shape, (4,) + cells)
             self.assertEqual(it['rgb'].shape[:2], (H, W))
             down = np.rint(E.area_mean(it['stroke'].astype(np.float32)))
             self.assertLessEqual(float(np.abs(down - it['stroke_net'].astype(np.float32)).max()), 1., k)
@@ -121,18 +116,15 @@ class Upright(unittest.TestCase):
         import evaluate2 as V
         for r, c in E.SHAPES:
             a = 1 + np.arange(r * c).reshape(r, c)
-            self.assertEqual(V._fold(a, 'stroke').shape, (E.GH, E.GW))
-            self.assertTrue(np.array_equal(V._unfold(V._fold(a, 'stroke'), 'stroke', (r, c)), a))
+            self.assertEqual(V._fold(a).shape, (E.GH, E.GW))
+            self.assertTrue(np.array_equal(V._unfold(V._fold(a), (r, c)), a))
             rgb = (1 + np.arange(r * c * 3) % 250).reshape(r, c, 3).astype(np.uint8)
-            self.assertEqual(V._fold(rgb, 'rgb').shape, (E.GH, E.GW, 3))
-            self.assertTrue(np.array_equal(V._unfold(V._fold(rgb, 'rgb'), 'rgb', (r, c)), rgb))
-            links = 1 + np.arange(r * c // 4).reshape(4, r // 4, c // 4)
-            self.assertEqual(V._fold(links, 'links').shape, (4, E.CH, E.CW))
-            self.assertTrue(np.array_equal(V._unfold(V._fold(links, 'links'), 'links', (r, c)), links))
+            self.assertEqual(V._fold(rgb).shape, (E.GH, E.GW, 3))
+            self.assertTrue(np.array_equal(V._unfold(V._fold(rgb), (r, c)), rgb))
             cells = 1 + np.arange(r * c // 16).reshape(r // 4, c // 4)
-            self.assertTrue(np.array_equal(V._unfold(V._fold(cells, 'in_unit'), 'in_unit', (r, c)), cells))
+            self.assertTrue(np.array_equal(V._unfold(V._fold(cells), (r, c)), cells))
         level = np.zeros((E.GH, E.GW))
-        self.assertIs(V._fold(level, 'stroke'), level)
+        self.assertIs(V._fold(level), level)
 
 
 class ShortDashes(unittest.TestCase):
@@ -384,7 +376,6 @@ class Synth2Rules(unittest.TestCase):
         for x0, x1 in ((xs.min() - .9 * h, xs.min() - .3 * h), (xs.max() + .3 * h, xs.max() + .9 * h)):
             pl[y - 4:y + 4, int(x0):int(x1)] = 1.
         it = finish((t, pl, False), size=size, sep=True)
-        self.assertEqual(it['squeeze'], synth2.squeeze(*size))
         self.not_text(it, t, pl, 'dashes')
 
     def test_thin_stroke_under_text_is_its_leftover(self):

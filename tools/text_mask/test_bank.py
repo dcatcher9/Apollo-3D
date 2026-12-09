@@ -61,18 +61,6 @@ class Manifest(unittest.TestCase):
                 bank.read_manifest(d)
 
 
-class Neighbours(unittest.TestCase):
-    def test_each_link_reads_its_neighbour(self):
-        from elements import LINKS
-        a = torch.zeros(1, 6, 7, dtype=torch.bool)
-        a[0, 3, 3] = True
-        for dy, dx in LINKS:  # the cell whose neighbour (y + dy, x + dx) is (3, 3) sees True
-            n = train2._neighbour(a, dy, dx)
-            self.assertEqual(torch.nonzero(n[0]).tolist(), [[3 - dy, 3 - dx]], (dy, dx))
-        edge = torch.ones(1, 6, 7, dtype=torch.bool)
-        self.assertFalse(train2._neighbour(edge, 1, 1)[0, -1].any() or train2._neighbour(edge, 1, -1)[0, :, 0].any())
-
-
 class Losses(unittest.TestCase):
     @staticmethod
     def batch(B=2, N=64):
@@ -81,7 +69,6 @@ class Losses(unittest.TestCase):
         el = (net > 0).to(torch.int16)
         b = dict(stroke=net, ignore=torch.zeros_like(net), element=el, lo=net, hi=net,
                  in_unit=torch.zeros(B, CH, CW, dtype=torch.uint8),
-                 links=torch.full((B, 4, CH, CW), 255, dtype=torch.uint8),
                  gy=torch.full((B, N), 60.), gx=torch.linspace(90, 460, N)[None].repeat(B, 1),
                  colour=torch.randint(0, 255, (B, N, 17, 3), dtype=torch.uint8),
                  alpha=torch.full((B, N), 255, dtype=torch.uint8), ignored=torch.zeros(B, N, dtype=torch.bool),
@@ -102,8 +89,7 @@ class Losses(unittest.TestCase):
         self.assertEqual((tuple(unit.shape), tuple(lines.shape)), ((2, model2.UNIT_PLANES, CH, CW), (2, GH, GW)))
         b = self.batch()
         out = train2.losses(m, maps, unit, lines, b)
-        self.assertEqual(set(out), {'lo', 'hi', 'native', 'element', 'margin', 'blob', 'cells', 'links', 'wordless',
-                                    'lines'})
+        self.assertEqual(set(out), {'lo', 'hi', 'native', 'element', 'margin', 'blob', 'cells', 'wordless', 'lines'})
         for k, v in out.items():
             self.assertTrue(torch.isfinite(v), k)
         sum(out.values()).backward()
@@ -119,7 +105,7 @@ class Losses(unittest.TestCase):
             for k, v in b.items():  # the level batch's maps cut or padded to this shape
                 if v.ndim >= 3 and v.shape[-2:] in ((GH, GW), (CH, CW)):
                     r, c = (rows, cols) if v.shape[-2:] == (GH, GW) else (rows // 4, cols // 4)
-                    out = torch.full(v.shape[:-2] + (r, c), 255 if k in ('links', 'wordless') else 0, dtype=v.dtype)
+                    out = torch.full(v.shape[:-2] + (r, c), 255 if k == 'wordless' else 0, dtype=v.dtype)
                     out[..., :min(r, v.shape[-2]), :min(c, v.shape[-1])] = v[..., :r, :c]
                     b[k] = out
             maps, unit, lines = m(torch.rand(2, 3, rows, cols), with_lines=True)
@@ -338,7 +324,7 @@ class Outputs(unittest.TestCase):
         x = torch.rand(1, 3, GH, GW)
         m = model2.Net()
         maps, unit, lines = m(x, with_lines=True)
-        self.assertEqual((tuple(unit.shape), tuple(lines.shape)), ((1, 6, CH, CW), (1, GH, GW)))
+        self.assertEqual((tuple(unit.shape), tuple(lines.shape)), ((1, 2, CH, CW), (1, GH, GW)))
         two = m(x)
         self.assertTrue(len(two) == 2 and torch.equal(two[0], maps))
         # the lines are made at half size from the features before the fine blocks, which stay the text's
@@ -383,8 +369,8 @@ class Outputs(unittest.TestCase):
         b['in_unit'][:] = 255
 
         def term(plane, cells=None):
-            u = torch.zeros(2, 6, CH, CW)
-            u[:, 5] = plane
+            u = torch.zeros(2, 2, CH, CW)
+            u[:, 1] = plane
             if cells is not None:
                 u[:, 0] = cells
             return float(train2.losses(m, maps, u, lines, b)['wordless'])
@@ -552,7 +538,6 @@ class Outputs(unittest.TestCase):
                 self.assertEqual(z['lone'].shape, size)
                 self.assertEqual(z['lo'].shape, size)
                 self.assertEqual(z['wordless'].shape, (size[0] // 4, size[1] // 4))
-                self.assertEqual(z['links'].shape, (4, size[0] // 4, size[1] // 4))
                 self.assertLess(float(z['gy'].max()), size[0])
                 self.assertGreater(float(z['gy'].max()), GH)  # the points reach down the upright picture
                 yes = (z['deco'] >= train2.GRAPHIC) & (z['deco_ignore'] == 0)
