@@ -414,8 +414,8 @@ class Outputs(unittest.TestCase):
 
     def test_batches_hold_one_shape_in_the_streams_order(self):
         shapes = [4, 0, 4, 6, 0, 0, 4, 4, 6, 0]  # of a bank of 10
-        got = train2.batches(shapes, 10, 3, 6)
-        self.assertEqual(len(got), 6)
+        got = train2.batches(shapes, 10, 3, train2.RUN)
+        self.assertEqual(len(got), train2.RUN)
         seen = {}
         for b in got:
             self.assertEqual(len(b), 3)
@@ -426,7 +426,10 @@ class Outputs(unittest.TestCase):
         for want, line in seen.items():  # each line is the stream's own order, nothing skipped
             stream = [k for k in range(max(line) + 1) if shapes[k % 10] == want]
             self.assertEqual(line, stream[:len(line)])
-        self.assertEqual(train2.batches(shapes, 10, 3, 9)[:6], got)  # a longer run starts as a shorter one
+        self.assertEqual(train2.batches(shapes, 10, 3, train2.RUN + 9)[:train2.RUN], got)  # a longer run starts so
+        self.assertEqual(train2.batches(shapes, 10, 3, 6), got[:6])
+        order = [shapes[b[0] % 10] for b in got]  # a shape's batches of a run come in a row
+        self.assertEqual(order, sorted(order))
         # real frames (owner 12-08): the last item of a batch is a real frame of the batch's shape, where there is
         # one; the other items are the run's without real frames; each shape's frames come in turn, all of them
         real = [0, 5, 0, 0]

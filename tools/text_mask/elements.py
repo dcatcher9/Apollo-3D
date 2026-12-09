@@ -46,7 +46,7 @@ def net_size(h, w):
 YES_H, NO_H = 8., 4.          # glyph height in network pixels: yes from YES_H, ignore from NO_H, no below
 # Owner 12-08 (round c24), on sheets at native size: a 20 px line reads clearly from 60 levels, not at 40, which
 # this measure reads as 45 and 30. 18 and 6 before: the nets were never told not to read a faint thing.
-YES_C, NO_C = 35., 18.        # contrast in levels: yes from YES_C, ignore from NO_C, no below
+YES_C, NO_C = 50., 30.        # contrast in levels (contrast() below): yes from YES_C, ignore from NO_C, no below
 # The unit rule's gaps, in glyph heights (elements and units alike, audit 3 D1): along a line up to ALONG, between
 # lines up to ACROSS.
 ALONG, ACROSS = 1.8, .4
@@ -287,61 +287,76 @@ def split(alpha, direction=None, along=ALONG):
             if ((groups == g) & (ink > 0)).any()]
 
 
-# Hardly seen (owner 12-08: only text a person reads clearly is 'yes', the rest 'ignore'; lines and decorations
-# alike): under 15% of the element's pixels move the picture by FAINT_C levels, though its strongest tenth
-# passes YES_C (letters drawn as a thin rim alone, a see-through title most of which lies on its own colour).
-# Not its median: white letters in a black outline read on a white ground by the outline alone, and the
-# outline is part of the element (owner 12-08).
-# Not by the ground's busyness: pale text on a busy pattern reads well at its own resolution (the scoring pictures
-# dense_0081, 2d_0018), and a rule on the ground's spread took readable text with it (p2/m/faint_sheet.py).
-FAINT_C = 25.  # (not raised with YES_C in round c24: white letters in a thin dark outline on a bright ground
-#                 show by the outline alone, 12-18% of their pixels)
+# Contrast (round s2, 12-09): how far the element moves the picture where it is drawn, in levels, read on the picture
+# at its own size, not divided by the element's opacity (a see-through mark moves the picture little and reads
+# little). One number, level(): the footprint cut in two by depth, the greater median of the two. A plain line
+# reads the difference it was drawn with whatever its weight (at the network's size a thin face read a third less
+# than a bold one); white letters in a dark outline on a bright ground read by the outline, however thin, and
+# letters of which only a rim shows read by the rim (owner 12-08: the outline is part of the element).
+# Not a high percentile: on a patterned ground some part of every line lies far from its colour, and the 85th
+# percentile read a line drawn 40 levels off as 53 (p2/m/native_contrast.py; the owner's sample sheet: clear from
+# 60, not at 40, not seen at 25).
 
 
-def faint(change):
-    """Hardly seen: change, the levels each of the element's pixels moved the picture by."""
-    return float(np.percentile(change, 85)) < FAINT_C
+PART = .15
 
 
-def contrast(alpha, with_el, without_el):
-    """Levels: the 90th percentile over the element's footprint (alpha >= INK) of the largest channel difference
-    between the picture with the element and without it, on one grid; ink under INK uses its strongest half.
-    A faint element (FAINT_C above) that would pass YES_C is given the middle of the 'ignore' band."""
-    foot = alpha >= INK
-    if not foot.any():  # faint or thin ink: its own strongest half
-        foot = (alpha > 0) & (alpha >= .5 * alpha.max())
+def footprint(alpha):
+    """An element's pixels: alpha at least a half, else (faint or see-through ink) its strongest half."""
+    foot = alpha >= .5
+    return foot if foot.any() else (alpha > 0) & (alpha >= .5 * alpha.max())
+
+
+def level(change, foot, r=1):
+    """Levels: foot is cut in two by depth (its pixels up to d from its edge, and the rest; d from r up, in steps
+    of r) and each part's median of change is read; the greatest over the cuts, parts under PART of foot not
+    read. An outline of any width is one part and the fill the other, whichever of them shows.
+    An element that reads under NO_C while a tenth of it moves the picture by YES_C (a line of which some letters
+    lie on a ground of their own colour and others on a bright patch; owner 12-09) reads NO_C: 'ignore', neither
+    asked for nor called background."""
     if not foot.any():
         return 0.
-    change = np.abs(with_el - without_el).max(2)[foot]
-    c = float(np.percentile(change, 90))
-    return (YES_C + NO_C) / 2 if c >= YES_C and faint(change) else c
+    ys, xs = np.nonzero(foot)
+    box = np.s_[max(0, ys.min() - 1):ys.max() + 2, max(0, xs.min() - 1):xs.max() + 2]
+    depth = cv2.distanceTransform(np.pad(foot[box], 1).astype(np.uint8), cv2.DIST_C, 3)[1:-1, 1:-1][foot[box]]
+    change = change[box][foot[box]]
+    best, least = float(np.median(change)), PART * len(change)
+    for d in range(r, int(depth.max()), r):
+        out = depth <= d
+        n = int(out.sum())
+        if n >= least:
+            best = max(best, float(np.median(change[out])))
+        if len(change) - n < least:
+            break
+        best = max(best, float(np.median(change[~out])))
+    return NO_C if best < NO_C and np.percentile(change, 90) >= YES_C else best
 
 
-def ring_contrast(alpha, picture, r=4):
-    """Levels, as real frames are measured (REDESIGN section 4; owner 12-04, audit 4 D7): the 90th percentile over
-    the element's footprint (alpha >= INK, else its strongest half) of the largest channel difference to the median
-    colour of a ring r pixels wide around it (one pixel off its edge), all on one grid. For what covers its own
-    background: text on a plate of its own drawing, a mark."""
-    foot = alpha >= INK
-    if not foot.any():
-        foot = (alpha > 0) & (alpha >= .5 * alpha.max())
+def contrast(alpha, with_el, without_el, r=1):
+    """Levels: level() of the largest channel difference between the picture with the element and without it, all
+    at the picture's own size (r: its width over 1920, rounded, at least 1)."""
+    return level(np.abs(with_el - without_el).max(2), footprint(alpha), r)
+
+
+def ring_contrast(alpha, picture, r=1):
+    """Levels, as real frames are measured (REDESIGN section 4; owner 12-04, audit 4 D7): level() of the largest
+    channel difference to the median colour of a ring 2 r wide around the footprint, r off its edge (clear of
+    its soft rim; no wider: a small caption's plate is a few pixels wider than its letters), at the picture's own size.
+    For what covers its own background: text on a plate of its own drawing, a mark."""
+    foot = footprint(alpha)
     if not foot.any():
         return 0.
     f8 = foot.astype(np.uint8)
-    outer = cv2.dilate(f8, np.ones((2 * r + 3, 2 * r + 3), np.uint8)) > 0
-    ring = outer & ~(cv2.dilate(f8, np.ones((3, 3), np.uint8)) > 0)
+    outer = cv2.dilate(f8, np.ones((6 * r + 1, 6 * r + 1), np.uint8)) > 0
+    ring = outer & ~(cv2.dilate(f8, np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0)
     if not ring.any():
         return 0.
-    bg = np.median(picture[ring], 0)
-    change = np.abs(picture[foot] - bg).max(1)
-    c = float(np.percentile(change, 90))
-    return (YES_C + NO_C) / 2 if c >= YES_C and faint(change) else c  # hardly seen: 'ignore', as contrast() has it
+    return level(np.abs(picture - np.median(picture[ring], 0)).max(2), foot, r)
 
 
 def verdict(h, c, drawing_h=None):
-    """The label table: 'yes', 'ignore' or 'no'. kind: 'text' (glyphs, wordmarks, a mark or separator next to text,
-    which the drawer joins to its text's element), 'icon' (a letterless mark by the old rule: ignore; synth2 sizes a
-    lone mark itself), 'long_line' (a line far past its text: ignore as a whole).
+    """The label table of text (glyphs, wordmarks, and what the drawer joins to them): 'yes', 'ignore' or 'no'.
+    h: the glyph height in network pixels, c: contrast().
     drawing_h: the glyph height of the whole drawing or box the element is from (measure() over all of it); a
     short word's own height is its x-height, so text is 'no' for size only when its drawing's lines are under
     NO_H too, else 'ignore': one block of small text never mixes the two."""

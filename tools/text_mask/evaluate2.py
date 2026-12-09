@@ -95,10 +95,10 @@ SYNTH_N, SYNTH_SEED = 300, 900001
 SEP_N, SEP_SEED = 200, 900002
 # The low-contrast pictures (P2, owner 12-05): one plain line each, 10-24 network pixels high, its colour the mean of
 # what lies under it moved by LOW_DELTA levels; size_line found such text 32-45% at a measured contrast of 18-36.
-LOW_N, LOW_SEED, LOW_DELTA = 240, 900003, (12., 48.)
+LOW_N, LOW_SEED, LOW_DELTA = 240, 900003, (25., 100.)
 # by contrast, levels, from the label table's lines (elements.YES_C, NO_C: 35 and 18 since round c24)
-LOW_BINS = ((int(E.YES_C), 45), (45, 60), (60, 256))
-C_BINS = ((int(E.NO_C), int(E.YES_C)), (int(E.YES_C), 60), (60, 256))   # element recall by contrast
+LOW_BINS = ((int(E.YES_C), 65), (65, 85), (85, 256))
+C_BINS = ((int(E.NO_C), int(E.YES_C)), (int(E.YES_C), 75), (75, 256))   # element recall by contrast
 BESIDE = 6            # cells: a unit without letters this near a unit with letters is kept (host_drop)
 H_BINS = ((8, 12), (12, 20), (20, 1000))   # and by glyph height, network pixels
 # pack_free: a picture repeats an earlier one when no pixel of their 48x27 thumbnails differs by REPEAT grey levels or
@@ -290,7 +290,7 @@ def pack_low(out):
         if not len(rows) or not (target >= CUT).any():
             continue
         im = np.clip(plate, 0, 255).astype(np.uint8)
-        c = E.contrast(net_a, E.area_mean(im), E.area_mean(np.clip(before, 0, 255).astype(np.uint8)))
+        c = E.contrast(alpha, im.astype(np.float32), np.clip(before, 0, 255), max(1, round(W / 1920)))
         np.save(nat / f'{i:05d}.npy', im)
         rgb[i], stroke[i] = E.net_picture(im), target
         meta.append(dict(contrast=round(c, 1), height=round((rows[-1] - rows[0] + 1) * GH / H, 1), size=[H, W]))
@@ -300,7 +300,7 @@ def pack_low(out):
     (out / 'low.json').write_text(json.dumps(dict(seed=LOW_SEED, pictures=meta)), encoding='utf-8')
     (out / 'manifest_low.json').write_text(json.dumps(dict(bank.setup('test', 'evaluate2.py'), seed=LOW_SEED,
                                                            n=LOW_N), indent=1), encoding='utf-8')
-    spread = {f'{a}-{b}': sum(a <= m['contrast'] < b for m in meta) for a, b in ((0, 18),) + LOW_BINS}
+    spread = {f'{a}-{b}': sum(a <= m['contrast'] < b for m in meta) for a, b in ((0, int(E.YES_C)),) + LOW_BINS}
     print(f'low: {LOW_N} pictures ({k} tried), contrast', spread)
 
 

@@ -128,12 +128,12 @@ class Elements(unittest.TestCase):
         self.assertEqual(len(verdicts), 1, verdicts)
 
     def test_table(self):
-        self.assertEqual(E.verdict(12, 40), 'yes')
-        self.assertEqual(E.verdict(6, 40), 'ignore')
-        self.assertEqual(E.verdict(12, 25), 'ignore')
-        self.assertEqual(E.verdict(12, 10), 'no')  # not read clearly: not protected (owner 12-08, round c24)
-        self.assertEqual(E.verdict(3, 40), 'no')
-        self.assertEqual(E.verdict(3, 40, 6), 'ignore')
+        self.assertEqual(E.verdict(12, 60), 'yes')
+        self.assertEqual(E.verdict(6, 60), 'ignore')
+        self.assertEqual(E.verdict(12, 40), 'ignore')
+        self.assertEqual(E.verdict(12, 25), 'no')  # not read clearly: not protected (owner 12-08, round c24)
+        self.assertEqual(E.verdict(3, 60), 'no')
+        self.assertEqual(E.verdict(3, 60, 6), 'ignore')
         self.assertEqual(E.verdict(12, 4), 'no')
 
     def test_cells_beside_ignore_are_not_asked(self):
@@ -163,6 +163,30 @@ class Elements(unittest.TestCase):
         pic = pic * (1 - a[..., None]) + 240 * a[..., None]
         self.assertGreater(E.ring_contrast(a, pic), 150.)
         self.assertEqual(E.ring_contrast(np.zeros_like(a), pic), 0.)
+
+    def test_contrast_reads_what_the_picture_moves_by(self):
+        ground = np.full((E.GH, E.GW, 3), 120., np.float32)
+        ground[:, ::7] = 200.  # a patterned ground: some of every line lies far from its colour
+        for scale in (.5, 1.2):  # a thin face and a heavy one read the same
+            a = text(['plain line'], scale=scale, at=(40, 80))
+            pic = ground + 40. * a[..., None]
+            self.assertAlmostEqual(E.contrast(a, pic, ground), 40., delta=8.)  # a thin stroke is soft all over
+        # white letters in a dark outline on a white ground read by the outline (owner 12-08)
+        a = text(['OUTLINED'], scale=1.2, at=(40, 80))
+        wide = cv2.dilate(a, np.ones((3, 3), np.uint8))
+        white = np.full((E.GH, E.GW, 3), 245., np.float32)
+        pic = white * (1 - wide[..., None]) + 20. * wide[..., None]
+        pic = pic * (1 - a[..., None]) + 255. * a[..., None]
+        self.assertGreater(E.contrast(wide, pic, white), 150.)
+        # a line partly on its own colour and partly on a bright patch is neither 'yes' nor 'no' (owner 12-09)
+        a = text(['half seen'], scale=1.2, at=(40, 80))
+        patchy = np.full((E.GH, E.GW, 3), 30., np.float32)
+        xs = np.nonzero(a.max(0) >= .5)[0]
+        patchy[:, xs[int(.75 * len(xs))]:] = 220.
+        self.assertEqual(E.verdict(12, E.contrast(a, patchy * (1 - a[..., None]) + 20. * a[..., None], patchy)),
+                         'ignore')
+        # a see-through mark reads what it moves the picture by, not its own colour
+        self.assertAlmostEqual(E.contrast(.15 * a, ground + .15 * a[..., None] * 135., ground), 20., delta=4.)
 
     def test_faint_stroke_past_the_dilation_stays_in_its_unit(self):
         # a stroke under INK but over the host's cut lies past the bridged piece: it is in its unit's area (audit 4 F7)

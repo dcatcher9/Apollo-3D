@@ -159,6 +159,9 @@ class Bank(torch.utils.data.Dataset):
 REAL_GAIN, REAL_OFFSET = .12, 12.  # a real frame's reading: its levels times 1 +- .12, plus or minus 12
 
 
+RUN = 24  # batches
+
+
 def batches(shapes, size, batch, steps, real=None, n=0, seed=0, least=30):
     """The items of each of `steps` batches (lists of `batch` indices into the stream 0, 1, 2, ..., read modulo
     the bank's size): the stream in order, each item waiting in the line of its shape (shapes[k modulo size]); a
@@ -167,14 +170,17 @@ def batches(shapes, size, batch, steps, real=None, n=0, seed=0, least=30):
     are then real frames of that shape, written -(r + 1 + use * len(real)) for frame r read for the use-th time
     again (Mixed): each shape's frames in an order drawn once from seed, read in turn and again from the start. The
     other items are the bank's own, so a run with real frames and one without share them. A shape with fewer than
-    `least` real frames gets none: its few frames would be read hundreds of times."""
+    `least` real frames gets none: its few frames would be read hundreds of times.
+    The batches are then put by shape within each RUN of them in a row (round s2: the card's kept blocks fit one
+    shape, and a change of shape every step left them in pieces; not longer runs, which the optimiser's running
+    means would follow)."""
     lines, out, k, turn = {}, [], 0, {}
     rng = np.random.default_rng([seed, 55])
     for s in sorted(set(real or ())):
         ids = [r for r, x in enumerate(real) if x == s]
         if len(ids) >= max(least, n):  # final audit 12-08: 2 frames of a shape were each read 650 times
             turn[s] = [rng.permutation(ids), 0]
-    while len(out) < steps:
+    while len(out) < -(-steps // RUN) * RUN:
         s = shapes[k % size]
         q = lines.setdefault(s, [])
         q.append(k)
@@ -184,10 +190,10 @@ def batches(shapes, size, batch, steps, real=None, n=0, seed=0, least=30):
                 q[batch - n:] = [-(int(order[(at + j) % len(order)]) + 1 + (at + j) // len(order) * len(real))
                                  for j in range(n)]
                 turn[s][1] = at + n
-            out.append(list(q))
+            out.append((s, list(q)))
             q.clear()
         k += 1
-    return out
+    return [q for i in range(0, len(out), RUN) for _, q in sorted(out[i:i + RUN], key=lambda x: x[0])][:steps]
 
 
 class Mixed(torch.utils.data.Dataset):
@@ -517,39 +523,23 @@ def main():
                           real=str(a.real) if a.real else None,
                           bank_manifest=pictures.manifest)
     # Batches of seven shapes leave the card's kept blocks in pieces that fit no other shape, so they are let go
-    # when the shape changes (the last step's tensors first: they pin their blocks). With 2.5 GiB to spare a step
-    # now and then still finds no room though 4 GiB are free (audit c21): it is done again from the same random
-    # state after the blocks are let go.
+    # when the shape changes (the last step's tensors first: they pin their blocks); batches() keeps a shape for
+    # several steps.
     shape = rgb = b = x = maps = unit = lines = parts = loss = None
-    again = 0  # steps done a second time
     for step, batch in enumerate(data, first):
         if batch[0].shape != shape:
             shape = batch[0].shape
             rgb = b = x = maps = unit = lines = parts = loss = None
             torch.cuda.empty_cache()
-        rng = torch.get_rng_state(), torch.cuda.get_rng_state(dev)
-        for second in (False, True):
-            try:
-                rgb = batch[0].to(dev, non_blocking=True)
-                b = {k: v.to(dev, non_blocking=True) for k, v in zip(KEYS, batch[1:])}
-                x = (rgb.permute(0, 3, 1, 2).float() / 255).contiguous(memory_format=torch.channels_last)
-                with torch.autocast('cuda', dtype=torch.bfloat16):
-                    maps, unit, lines = m(x, with_lines=True)
-                parts = losses(m, maps.float(), unit.float(), lines.float(), b,
-                               a.blob_weight * min(1., step / BLOB_RAMP))
-                loss = sum(parts.values())
-                opt.zero_grad(set_to_none=True)
-                loss.backward()
-                break
-            except torch.OutOfMemoryError:
-                if second:
-                    raise
-            rgb = b = x = maps = unit = lines = parts = loss = None  # these pin their blocks
-            opt.zero_grad(set_to_none=True)
-            torch.cuda.empty_cache()
-            torch.set_rng_state(rng[0])
-            torch.cuda.set_rng_state(rng[1], dev)
-            again += 1
+        rgb = batch[0].to(dev, non_blocking=True)
+        b = {k: v.to(dev, non_blocking=True) for k, v in zip(KEYS, batch[1:])}
+        x = (rgb.permute(0, 3, 1, 2).float() / 255).contiguous(memory_format=torch.channels_last)
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            maps, unit, lines = m(x, with_lines=True)
+        parts = losses(m, maps.float(), unit.float(), lines.float(), b, a.blob_weight * min(1., step / BLOB_RAMP))
+        loss = sum(parts.values())
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
         opt.step()
         sched.step()
         for k, v in parts.items():  # summed on the GPU: no wait (owner 12-05: one batch a log line was noise)
@@ -573,8 +563,7 @@ def main():
     torch.save(dict(kind='net', model=m.state_dict(), args=args), a.out / 'net.pt')
     (a.out / 'log.json').write_text(json.dumps(log), encoding='utf-8')
     print(f'done {a.steps} steps in {time.time() - t0:.0f} s, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} '
-          f'GiB, '
-          f'{again} steps done again for want of memory')
+          'GiB')
 
 
 if __name__ == '__main__':

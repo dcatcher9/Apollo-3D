@@ -212,6 +212,8 @@ HUD_MOVED = 6.  # a pixel a look-alike moved by this many levels is its own (E.N
 # decoration, per native pixel, and a stroke of protected text too thin to be an element, whose contrast at the
 # network's size is a fraction of its own.
 SHOWS_C = 18.
+# ... and a piece under 15% of whose pixels move it by FAINT_C is hardly seen: 'ignore' (owner 12-08)
+FAINT_C = 25.
 SEP_SLOTS = ['vertical', 'rules']
 # Hard separators (12-05): of the separator extra's drawings (hard=True), SEP_FAINT get a
 # line colour 20-45 levels from the mean of what lies under the lines, SEP_THICK lines .08-.16 of the glyph size
@@ -759,18 +761,33 @@ class Pictures2(F.Pictures):
             b = np.s_[max(0, by - r):min(H, by + bh + r), max(0, bx - r):min(W, bx + bw + r)]
             return b, cv2.dilate(f[b], np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0
 
-        net_plate = E.to_net(plate)
+        rc = max(1, round(W / 1920))  # contrast is read on the picture at its own size (elements.contrast)
+        gy = np.minimum(((np.arange(H) + .5) * Gh / H).astype(int), Gh - 1)
+        gx = np.minimum(((np.arange(W) + .5) * Gw / W).astype(int), Gw - 1)
+
+        def reads(piece, alpha, change=None):
+            """An element's contrast. piece: its part of the true-shape grid; alpha: the full-size alpha it is a
+            part of; change: how far its drawing moved the picture (full size), or None for what covers its own
+            background, read against a ring around it."""
+            near = cv2.dilate((piece > 0).astype(np.uint8), np.ones((3, 3), np.uint8))
+            x, y, w, h = cv2.boundingRect(near)
+            pad = 0 if change is not None else 8 * rc
+            y0, y1 = (int(v) for v in np.searchsorted(gy, [y, y + h]))
+            x0, x1 = (int(v) for v in np.searchsorted(gx, [x, x + w]))
+            sl = np.s_[max(0, y0 - pad):min(H, y1 + pad), max(0, x0 - pad):min(W, x1 + pad)]
+            own = np.where(near[gy[sl[0]]][:, gx[sl[1]]] > 0, alpha[sl], 0)
+            if change is None:
+                return E.ring_contrast(own, plate[sl], rc)
+            return E.level(change[sl], E.footprint(own), rc)
+
         els = []  # dict(verdict, full-size alpha, grid and net alpha, direction, h (grid), hn (net), contrast, ...)
         fulls = []  # every drawing's visible alpha, with the drawing's index and its role
-        befores = []  # each drawing's picture before it, at the network's size
+        changes = []  # how far each drawing moved the picture, full size
         for d, dr in enumerate(drawn):
             box, crop = dr['box'], dr['crop']
-            # the picture before the drawing at the network's size: the final one, but where the drawing was (the
-            # cells inside its box, which hold its footprint: contrast reads no other)
-            net_before = net_plate.copy()
-            ry, rx, vals = E.area_mean_inside(crop, box[0].start, box[1].start, H, W)
-            net_before[ry, rx] = vals
-            befores.append(net_before)
+            change = np.zeros((H, W), np.float32)  # how far the drawing moved the picture
+            change[box] = np.abs(plate[box] - crop).max(2)
+            changes.append(change)
             hint = dr.get('direction')
             for full, role in ((dr['t'], 'text'), (dr['mk'], 'mark'), (dr['pl'], 'plate')):
                 if full is None or full.max() <= 0:
@@ -780,7 +797,7 @@ class Pictures2(F.Pictures):
                 # a mark is judged on its drawn shape, icon by icon; what shows of it is its stroke (a white icon on
                 # a white page shows only where it covers a doodle's lines: measured bit by bit, those bits read as
                 # icons of their own against the lines, 'yes' on the doodle; owner 12-04, item 475)
-                g_drawn = E.area_mean(full, Gw, Gh) if role == 'mark' else None
+                g_drawn, drawn_full = (E.area_mean(full, Gw, Gh), full) if role == 'mark' else (None, None)
                 full = seen
                 fulls.append((full, d, role))
                 g_full = E.area_mean(full, Gw, Gh)
@@ -795,7 +812,7 @@ class Pictures2(F.Pictures):
                     m = E.measure(a, direction=hint, near=whole[0] if whole else None)
                     if m is None:  # too thin to measure alone: the leftover rule below decides its pixels
                         continue
-                    measured = E.area_mean(a)
+                    shape_a = a
                     if g_drawn is not None:  # the icon's stroke: what shows of it, where it is drawn
                         a = np.where(cv2.dilate((a > 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, g_full,
                                      0).astype(np.float32)
@@ -805,9 +822,8 @@ class Pictures2(F.Pictures):
                     # what covers its own background (text on its drawing's plate, a mark) is measured against a
                     # ring around it, as real frames are (owner 12-04, audit 4 D7)
                     ink = a >= E.INK
-                    on_plate = plate_g is not None and ink.any() and float(np.mean(plate_g[ink] >= .5)) >= .5
-                    c = E.ring_contrast(measured, net_plate) if role == 'mark' or on_plate else \
-                        E.contrast(a_net, net_plate, net_before)
+                    on_plate = plate_g is not None and ink.any() and float(np.mean(plate_g[ink] >= .1)) >= .5
+                    c = reads(shape_a, drawn_full) if role == 'mark' else reads(a, full, None if on_plate else change)
                     hn = net_h(m[1], m[0])
                     block = whole and net_h(whole[1], whole[0])
                     size = block if block and abs(hn - block) <= BLOCK else hn  # one block, one verdict (D4)
@@ -909,9 +925,9 @@ class Pictures2(F.Pictures):
                     continue
                 pg = np.where(piece, g, 0).astype(np.float32)
                 pn = E.area_mean(pg)
-                c = E.ring_contrast(pn, net_plate) if role == 'mark' else E.contrast(pn, net_plate, befores[d])
+                c = reads(pg, full, None if role == 'mark' else changes[d])
                 e = dict(geo=pg, net=pn, full=full, direction=t['direction'], h=t['h'], hn=t['hn'], c=c, role=role,
-                         drawing=d, why='leftover', join=t, verdict='yes' if c >= SHOWS_C else 'ignore')
+                         drawing=d, why='leftover', join=t, verdict='yes' if c >= E.NO_C else 'ignore')
                 els.append(e)
                 feet.append(foot(e))
                 claimed[feet[-1][0]] |= feet[-1][1]
@@ -1050,7 +1066,7 @@ class Pictures2(F.Pictures):
                         x, y, w, h = (int(v) for v in st[k, :4])
                         box = np.s_[y:y + h, x:x + w]
                         piece = lab[box] == k
-                        if (piece & shows[box]).any() and E.faint(moved[box][piece]):
+                        if (piece & shows[box]).any() and np.percentile(moved[box][piece], 85) < FAINT_C:
                             shows[box] &= ~piece
                 gfx[b][shows] = 1.
                 gig[b] |= on & ~back
