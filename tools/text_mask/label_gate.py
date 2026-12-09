@@ -59,8 +59,8 @@ def check(job):
         cap.update(drawn=drawn, W=W, H=H, units=[])
         return finish(self, rng, plate, drawn, kind, W, H, *more)
 
-    def units_spy(parts, groups=(), across=E.ACROSS):
-        out = units(parts, groups, across)
+    def units_spy(parts, groups=(), across=E.ACROSS, **more):
+        out = units(parts, groups, across, **more)
         cap['units'].append((parts, out[0]))
         return out
     synth2.Pictures2._finish2 = finish_spy
@@ -107,9 +107,9 @@ def check(job):
                            if len(set(np.unique(area[(el == e) & st]).tolist()) - {0}) > 1)
         ign = it['ignore_net'] > 0
         boxed = np.zeros_like(ign)
-        hs = [s[1] for s in it['stats'] if s[0] == 'yes']
+        hs = [s[1] for s in it['stats'] if s[0] == 'yes' and s[4] in ('text', 'scene')]  # not a logo's height
         for v, h, c, u, role, a, why, (x0, y0, x1, y1) in it['stats']:
-            if v == 'ignore':
+            if v == 'ignore' or role == 'mark':  # a mark's deep fill is 'ignore' inside its own box
                 boxed[y0:y1 + 1, x0:x1 + 1] = True
         tears = 0
         if hs and (ign & ~boxed).any():

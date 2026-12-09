@@ -2,7 +2,9 @@
 pictures alike. The geometry (measure, split, units) works on any grid: synth2 runs it on the picture at its true
 shape (audit 3 D0: the network's 960x544 squeezes a picture of another shape more one way than the other), and the
 size and contrast of the label table are read at the network's picture (model.GW x model.GH, 960x544); a cell is
-4x4 of it (the 136x240 grid).
+4x4 of it (the 136x240 grid). A picture of another shape is read at the one of SHAPES nearest its own (net_size;
+owner 12-08: fed squeezed 3.5 times, a 9:16 video's subtitles were lost, so nothing is squeezed much): every
+function here takes the network's size from the shape of what it is given.
 
 An element is one piece of text as it was drawn or boxed: its alpha in the network's picture, and, where the
 drawer knows it, its line direction. From it:
@@ -26,29 +28,48 @@ from torch.nn import functional as F
 GW, GH = 960, 544
 CELL = 4
 CW, CH = GW // CELL, GH // CELL
+
+
+# The network's pictures, rows x columns: 9:16, 3:4, 1:1, 4:3, 16:9, 21:9 and 32:9. Each is a multiple of 32 a
+# side and has at most GH * GW pixels (evaluate2 keeps any of them in the level picture's array; the same memory).
+SHAPES = ((GW, GH), (832, 608), (704, 704), (608, 832), (GH, GW), (448, 1088), (384, 1344))
+
+
+def net_size(h, w):
+    """(rows, columns) of the network's picture of an h x w picture, of its true-shape grid, or of the network's
+    picture itself: the one of SHAPES whose width to height is nearest (as a ratio) the picture's own."""
+    r = math.log(w / h)
+    return min(SHAPES, key=lambda s: abs(math.log(s[1] / s[0]) - r))
+
+
 # Start values (REDESIGN.md section 4): the size and contrast lines are set in P1 by size_line.py on the first
 # seed pair that meets its targets; the unit gaps were signed off with the unit sheet (P0).
 YES_H, NO_H = 8., 4.          # glyph height in network pixels: yes from YES_H, ignore from NO_H, no below
-YES_C, NO_C = 18., 6.         # contrast in levels: yes from YES_C, ignore from NO_C, no below
+# Owner 12-08 (round c24), on sheets at native size: a 20 px line reads clearly from 60 levels, not at 40, which
+# this measure reads as 45 and 30. 18 and 6 before: the nets were never told not to read a faint thing.
+YES_C, NO_C = 35., 18.        # contrast in levels: yes from YES_C, ignore from NO_C, no below
 # The unit rule's gaps, in glyph heights (elements and units alike, audit 3 D1): along a line up to ALONG, between
 # lines up to ACROSS; lines farther apart than APART are separate units, and between ACROSS and APART the links
 # between them are 'ignore' (ordinary leading is 0.3-0.7 h, so a single cut split evenly spaced rows by chance).
 ALONG, ACROSS, APART = 1.8, .4, .9
 CUT = 38                      # the host's cut on the stroke map, of 255 (evaluate2, train2, bank)
 GRAPHIC = 128                 # the graphics output's 'yes': a network pixel at least this much, of 255, covered by
-#                               a drawn graphic (synth2's graphic_net, train2's graphic term)
+#                               a drawn graphic (synth2's deco_net, train2's lines term)
 INK = .25                     # an element's ink: alpha at least this (a 1-pixel stroke of a 1920 picture is .5)
 CHUNK = 32                    # measure(): the stretch along a line its height is read in, network pixels
 # The 4 forward neighbours whose links a cell carries (with the cells before it, all 8).
 LINKS = ((0, 1), (1, 0), (1, 1), (1, -1))
 
 
-def area_mean(x, w=GW, h=GH):
-    """x (HxW or HxWxC) reduced to w x h as the host's band is (host_sbs_text_mask_preprocess_cs.hlsl CellMean):
+def area_mean(x, w=None, h=None):
+    """x (HxW or HxWxC) reduced to w x h (the network's size for x's shape, net_size) as the host's band is
+    (host_sbs_text_mask_preprocess_cs.hlsl CellMean):
     output pixel i is the plain mean of the input pixels from floor(i * W / w) up to ceil((i + 1) * W / w), and the
     same in height, which is torch's adaptive average pool. cv2's INTER_AREA weights pixels by their fractional
     cover instead, which differs by 8+ grey levels on 4-9% of a 1080p or 720p picture (audit 2 T3). Float32 out."""
     x = torch.from_numpy(np.ascontiguousarray(x, np.float32))
+    if w is None:
+        h, w = net_size(*x.shape[:2])
     if x.shape[:2] == (h, w):
         return x.numpy().copy()
     if x.ndim == 2:
@@ -62,11 +83,13 @@ def _windows(n, m):
     return i * n // m, ((i + 1) * n + m - 1) // m
 
 
-def area_mean_inside(crop, y, x, H, W, w=GW, h=GH):
+def area_mean_inside(crop, y, x, H, W, w=None, h=None):
     """area_mean of an H x W picture at the output cells whose windows lie inside crop, the picture's part from row y
     and column x: (rows, columns, values), slices of the output and its values there (float32; equal to area_mean's
     to float rounding). A part costs its own pixels, not the picture's."""
     ch, cw = crop.shape[:2]
+    if w is None:
+        h, w = net_size(H, W)
     y0, y1 = _windows(H, h)
     x0, x1 = _windows(W, w)
     rows = np.flatnonzero((y0 >= y) & (y1 <= y + ch))
@@ -268,15 +291,34 @@ def split(alpha, direction=None, along=ALONG):
             if ((groups == g) & (ink > 0)).any()]
 
 
+# Hardly seen (owner 12-08: only text a person reads clearly is 'yes', the rest 'ignore'; lines and decorations
+# alike): under 15% of the element's pixels move the picture by FAINT_C levels, though its strongest tenth
+# passes YES_C (letters drawn as a thin rim alone, a see-through title most of which lies on its own colour).
+# Not its median: white letters in a black outline read on a white ground by the outline alone, and the
+# outline is part of the element (owner 12-08).
+# Not by the ground's busyness: pale text on a busy pattern reads well at its own resolution (the scoring pictures
+# dense_0081, 2d_0018), and a rule on the ground's spread took readable text with it (p2/m/faint_sheet.py).
+FAINT_C = 25.  # (not raised with YES_C in round c24: white letters in a thin dark outline on a bright ground
+#                 show by the outline alone, 12-18% of their pixels)
+
+
+def faint(change):
+    """Hardly seen: change, the levels each of the element's pixels moved the picture by."""
+    return float(np.percentile(change, 85)) < FAINT_C
+
+
 def contrast(alpha, with_el, without_el):
     """Levels: the 90th percentile over the element's footprint (alpha >= INK) of the largest channel difference
-    between the picture with the element and without it, on one grid; ink under INK uses its strongest half."""
+    between the picture with the element and without it, on one grid; ink under INK uses its strongest half.
+    A faint element (FAINT_C above) that would pass YES_C is given the middle of the 'ignore' band."""
     foot = alpha >= INK
     if not foot.any():  # faint or thin ink: its own strongest half
         foot = (alpha > 0) & (alpha >= .5 * alpha.max())
     if not foot.any():
         return 0.
-    return float(np.percentile(np.abs(with_el - without_el).max(2)[foot], 90))
+    change = np.abs(with_el - without_el).max(2)[foot]
+    c = float(np.percentile(change, 90))
+    return (YES_C + NO_C) / 2 if c >= YES_C and faint(change) else c
 
 
 def ring_contrast(alpha, picture, r=4):
@@ -295,12 +337,14 @@ def ring_contrast(alpha, picture, r=4):
     if not ring.any():
         return 0.
     bg = np.median(picture[ring], 0)
-    return float(np.percentile(np.abs(picture[foot] - bg).max(1), 90))
+    change = np.abs(picture[foot] - bg).max(1)
+    c = float(np.percentile(change, 90))
+    return (YES_C + NO_C) / 2 if c >= YES_C and faint(change) else c  # hardly seen: 'ignore', as contrast() has it
 
 
 def verdict(h, c, kind='text', drawing_h=None):
     """The label table: 'yes', 'ignore' or 'no'. kind: 'text' (glyphs, wordmarks, a mark or separator next to text,
-    which the drawer joins to its text's element), 'icon' (a letterless mark alone: ignore), 'long_line' (a line far
+    which the drawer joins to its text's element), 'icon' (a letterless mark by the old rule: ignore; synth2 sizes a lone mark itself), 'long_line' (a line far
     past its text: ignore as a whole). drawing_h: the glyph height of the whole drawing or box the element is from
     (measure() over all of it); a short word's own height is its x-height, so text is 'no' for size only when its
     drawing's lines are under NO_H too, else 'ignore': one block of small text never mixes the two."""
@@ -340,7 +384,7 @@ def _oriented_box(mask, direction):
     return out > 0
 
 
-def units(elements, groups=(), across=ACROSS):
+def units(elements, groups=(), across=ACROSS, shape=None):
     """elements: [(alpha, direction, h)] of the 'yes' elements, all on one grid (the network's picture, or synth2's
     true-shape grid); groups: lists of element indices that are one unit whatever their gaps (a separator or a box
     joined to text unites the text it touches, REDESIGN section 4); across: the gap between lines that still joins
@@ -348,7 +392,7 @@ def units(elements, groups=(), across=ACROSS):
     per element, an int32 map of the units' areas on that grid, 0 = none, units numbered from 1). A unit's area is
     its bridged piece inside the oriented box of its ink, the ink cut at the stroke cut (CUT): every stroke the
     host keeps lies in it (audit 3 S7); a unit a group joined also holds the hull between its pieces (audit 4 F1)."""
-    shape = elements[0][0].shape if elements else (GH, GW)
+    shape = elements[0][0].shape if elements else shape or (GH, GW)  # shape: the grid when there are none
     grown = np.zeros(shape, np.uint8)
     inks, strokes = [], []
     for alpha, direction, h in elements:
@@ -409,10 +453,11 @@ def units(elements, groups=(), across=ACROSS):
 def area_to_net(area):
     """A units' area map on another grid (synth2's true-shape grid) at the network's size: each network pixel takes
     the unit covering most of its window, any cover counting (so no stroke of a unit falls outside its area)."""
-    if area.shape == (GH, GW):
+    size = net_size(*area.shape)
+    if area.shape == size:
         return area.astype(np.int32)
     n = int(area.max())
-    out = np.zeros((GH, GW), np.int32)
+    out = np.zeros(size, np.int32)
     if not n:
         return out
     cover = np.stack([area_mean((area == u).astype(np.float32)) for u in range(1, n + 1)])
@@ -424,6 +469,7 @@ def area_to_net(area):
 def _cells(area):
     """Per cell of an area map at the network's size: its unit (the one with most of its pixels, 0 = none) and
     whether two units touch it (torn)."""
+    CH, CW = area.shape[0] // CELL, area.shape[1] // CELL
     cells = area.reshape(CH, CELL, CW, CELL).transpose(0, 2, 1, 3).reshape(CH, CW, CELL * CELL)
     unit = np.zeros((CH, CW), np.int32)
     torn = np.zeros((CH, CW), bool)
@@ -439,6 +485,7 @@ def _shift(m, dy, dx):
     """m's value at each cell's neighbour (dy, dx) (zero past the grid), and where that neighbour exists."""
     out = np.zeros_like(m)
     ok = np.zeros(m.shape, bool)
+    CH, CW = m.shape
     ys, xs = slice(0, CH - dy), slice(max(0, -dx), CW - max(0, dx))
     yb, xb = slice(dy, CH), slice(max(0, dx), CW - max(0, -dx) if dx < 0 else CW)
     out[ys, xs] = m[yb, xb]
@@ -454,6 +501,7 @@ def cell_targets(area, ignore=None, joined=None):
     asked: a cell in a unit by one reading and not the other, a link the two readings answer differently, and a
     link to or from an ignored cell (audit 3 S6: a unit next to an ignored line or icon is not taught to stop)."""
     unit, torn = _cells(area)
+    CH, CW = unit.shape
     in_unit = (unit > 0).astype(np.uint8)
     if ignore is not None:
         ig = ignore.reshape(CH, CELL, CW, CELL).any((1, 3)) & (unit == 0)

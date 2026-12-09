@@ -581,6 +581,8 @@ def decorate(deco, glyphs):
         if deco['left']:
             g, share = deco['left']
             half, ncy = (n3 - n1) * share / 2, (n1 + n3) / 2
+            if 2.1 * (n2 - n0) <= 2 * half < 2.8 * (n2 - n0):  # not at synth2.DASH's boundary (its DASH_BAND):
+                half = (2.9 if half >= 1.2 * (n2 - n0) else 2.) * (n2 - n0) / 2  # plainly a line or a dash
             out.append((n0 - g - lw, ncy - half, n0 - g, ncy + half, False))
         if deco['under']:
             g, share = deco['under']

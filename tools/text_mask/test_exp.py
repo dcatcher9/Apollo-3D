@@ -143,7 +143,7 @@ class Paired(unittest.TestCase):
     def test_cases(self):
         d = dict(free=dict(group=['films', 'films', '3d'], largest=[0, 400, 124]),
                  synth=dict(largest=[125], elements=[[0, 1, 100, 90, 12., 40.], [0, 2, 100, 89, 12., 40.]]),
-                 low=[[30., 12., .95], [10., 12., 0.], [40., 12., .5]])
+                 low=[[50., 12., .95], [10., 12., 0.], [60., 12., .5]])
         self.assertEqual(X.cases(d, 'blob_share_all'), {0: True, 1: False, 2: True})
         self.assertEqual(X.cases(d, 'blob films'), {0: True, 1: False})
         self.assertEqual(X.cases(d, 'synth_blob_share'), {0: False})

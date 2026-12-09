@@ -10,9 +10,11 @@ the code (paths.code_hash of bank.py), the TEXT_MASK_* variables and fingerprint
 added to a folder only by the same code and sources; train2.py reads n from it and records it with the run.
 
 Per item, two files named by its index:
-  <k>.png    the picture at the network's size (960x544, area mean, as the host)
-  <k>.npz    its labels at the network's size (stroke, ignore, element, icon; graphic and graphic_ignore, the
-             graphics output's; lo and hi, the least and the
+  <k>.png    the picture at the network's size (area mean, as the host): 960x544, or the one of elements.SHAPES
+             nearest its shape (the manifest's 'shapes' gives each item's, and train2 batches them apart)
+  <k>.npz    its labels at the network's size (stroke, ignore, element, icon; deco, deco_ignore and deco_piece,
+             the lines output's; wordless, the units without letters; lone, the ink of the marks that stand alone;
+             lo and hi, the least and the
              greatest native opacity over each network pixel, the targets of Net's lo and hi; in_unit and links at
              the cell grid) and POINTS native pixels for the native head (Net.points): their place on the network's
              grid (gy, gx), their colour and their neighbours' at model.radii of the native width (17x3), the stroke
@@ -40,7 +42,7 @@ from torch.nn import functional as F  # noqa: E402
 import elements as E  # noqa: E402
 import paths  # noqa: E402
 from elements import CUT  # noqa: E402
-from model import GH, GW, radii  # noqa: E402
+from model import radii  # noqa: E402
 
 POINTS = 8192
 ELEMENT_SHARE = .2
@@ -138,6 +140,7 @@ def native_points(rgb, stroke, ignore, element, n, seed):
     """n native pixels by train.py's sampling rule, with what the head reads there. rgb HxWx3 uint8, stroke HxW
     uint8, ignore HxW bool, element HxW ids."""
     H, W = stroke.shape
+    GH, GW = E.net_size(H, W)
     ys, xs, weight = sample(stroke.astype(np.float32) / 255, n, radii(W)[-1], np.random.default_rng(seed), element)
     cols = [rgb[ys, xs]]
     for r in radii(W):
@@ -146,6 +149,13 @@ def native_points(rgb, stroke, ignore, element, n, seed):
     return dict(gy=((ys + .5) * (GH / H) - .5).astype(np.float32), gx=((xs + .5) * (GW / W) - .5).astype(np.float32),
                 colour=np.stack(cols, 1), alpha=stroke[ys, xs], ignored=ignore[ys, xs], point_element=element[ys, xs],
                 weight=weight.astype(np.float16), native=np.array([H, W], np.int16))
+
+
+def deco_pieces(deco, ignore):
+    """Each asked 'yes' piece of the lines' map its own number from 1 (int16 GHxGW, 0 elsewhere): train2's lines
+    term takes a mean per piece, and finding the pieces each step made the GPU wait (Gemini's review 12-07)."""
+    yes = ((deco >= E.GRAPHIC) & (ignore == 0)).astype(np.uint8)
+    return cv2.connectedComponents(yes, connectivity=8)[1].astype(np.int16)
 
 
 def render(job):
@@ -163,13 +173,14 @@ def render(job):
     cv2.imwrite(str(out / f'{k:06d}.png'), net[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 3])
     pts = native_points(it['rgb'], it['stroke'], it['ignore'] > 0, it['element'], POINTS, seed * 1000003 + k)
     a = torch.from_numpy(it['stroke'])[None, None].float()
-    lo = (-F.adaptive_max_pool2d(-a, (GH, GW)))[0, 0].byte().numpy()
-    hi = F.adaptive_max_pool2d(a, (GH, GW))[0, 0].byte().numpy()
+    size = E.net_size(*it['stroke'].shape)
+    lo = (-F.adaptive_max_pool2d(-a, size))[0, 0].byte().numpy()
+    hi = F.adaptive_max_pool2d(a, size)[0, 0].byte().numpy()
     tmp = out / f'{k:06d}.tmp.npz'
     np.savez_compressed(tmp, stroke=it['stroke_net'], ignore=it['ignore_net'], element=it['element_net'],
-                        icon=it['icon_net'], graphic=it['graphic_net'], graphic_ignore=it['graphic_ignore'],
-                        deco=it['deco_net'], deco_ignore=it['deco_ignore'], mark=it['mark_net'],
-                        mark_ignore=it['mark_ignore'],
+                        icon=it['icon_net'], deco=it['deco_net'], deco_ignore=it['deco_ignore'],
+                        deco_piece=deco_pieces(it['deco_net'], it['deco_ignore']), wordless=it['wordless'],
+                        lone=it['lone_net'],
                         lo=lo, hi=hi, in_unit=it['in_unit'], links=it['links'],
                         squeeze=np.float32(it['squeeze']), **pts)
     tmp.replace(out / f'{k:06d}.npz')  # an interrupted item is rendered again
@@ -195,10 +206,15 @@ def main():
         raise SystemExit(f'{out} holds items but no manifest.json (older code): render into a new folder')
     out.mkdir(parents=True, exist_ok=True)
 
+    import synth2
+    sizes = synth2.Pictures2(1, seed=a.seed, split=SPLIT)
+
     def record(n):  # n: the items 0..n-1 there (an interrupted render keeps its manifest, so it can go on)
         while (out / f'{n:06d}.npz').exists():
             n += 1
-        (out / 'manifest.json').write_text(json.dumps(dict(want, n=n, seed=a.seed), indent=1), encoding='utf-8')
+        shapes = [E.SHAPES.index(E.net_size(*sizes.size(k)[::-1])) for k in range(n)]  # batched apart
+        (out / 'manifest.json').write_text(json.dumps(dict(want, n=n, seed=a.seed, shapes=shapes), indent=1),
+                                           encoding='utf-8')
         return n
     record(0)
     t0, done = time.time(), 0

@@ -130,7 +130,8 @@ class Elements(unittest.TestCase):
     def test_table(self):
         self.assertEqual(E.verdict(12, 40), 'yes')
         self.assertEqual(E.verdict(6, 40), 'ignore')
-        self.assertEqual(E.verdict(12, 10), 'ignore')
+        self.assertEqual(E.verdict(12, 25), 'ignore')
+        self.assertEqual(E.verdict(12, 10), 'no')  # not read clearly: not protected (owner 12-08, round c24)
         self.assertEqual(E.verdict(3, 40), 'no')
         self.assertEqual(E.verdict(3, 40, 'text', 6), 'ignore')
         self.assertEqual(E.verdict(12, 4), 'no')

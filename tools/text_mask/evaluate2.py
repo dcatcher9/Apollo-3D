@@ -58,9 +58,6 @@ shapes (final audit 12-05). The metrics count those pixels:
                    real_data, the region's 136x240 grid) holding a protected pixel, and the labelled lines hit (80% of
                    their cells) and missed (under 20%). Overlay text is 'yes' under the old labels and the new ones;
                    false protection is not counted there until the frames are relabelled (scene text)
-  logo             for a model with a logo plane (an arm, owner 12-05), in the picture's corners (model2.corner_zone,
-                   where the host would use it) at LOGO_CUT: the share of the synthetic pictures' letterless icon
-                   pixels there that it marks, and the share of text-free pictures with a marked blob of BLOB or more
   units a picture  the predicted units per picture, mean and most, per part (the host's plane table holds MAX_UNITS)
   ignore share     ignored text pixels over the text pixels (target or ignored text): the limit's measure
                    (REDESIGN.md sections 4 and 9; flagged past IGNORE_LIMIT); the ignored icons' pixels are reported
@@ -100,7 +97,6 @@ SEP_N, SEP_SEED = 200, 900002
 # what lies under it moved by LOW_DELTA levels; size_line found such text 32-45% at a measured contrast of 18-36.
 LOW_N, LOW_SEED, LOW_DELTA = 240, 900003, (12., 48.)
 LOW_BINS = ((18, 24), (24, 36), (36, 60), (60, 256))
-LOGO_CUT = .5                               # the logo plane's cut (a probability)
 C_BINS = ((18, 36), (36, 60), (60, 256))   # element recall by contrast, levels
 H_BINS = ((8, 12), (12, 20), (20, 1000))   # and by glyph height, network pixels
 # pack_free: a picture repeats an earlier one when no pixel of their 48x27 thumbnails differs by REPEAT grey levels or
@@ -126,10 +122,57 @@ def _read(path):
 
 
 def _picture(path, im=None):
-    """(the network's picture of a file, its squeeze: (GH / H) / (GW / W) of the file's size, as the host's)."""
+    """(the network's picture of a file as the tier stores it, _fold; its squeeze: (GH / H) / (GW / W) of the file's
+    size and its network size, as the host's; that network size, rows and columns)."""
     im = _read(path) if im is None else im
     H, W = im.shape[:2]
-    return E.net_picture(im), (GH / H) / (GW / W)
+    gh, gw = E.net_size(H, W)
+    return _fold(E.net_picture(im), 'rgb'), (gh / H) / (gw / W), (gh, gw)
+
+
+def _fold(x, key):
+    """A map of a picture of any network shape (elements.SHAPES) as the tier's arrays hold it: its values row
+    after row in the level picture's array (no shape has more pixels or cells), zeros after them. key: the map's
+    name ('links' is 4 x rows x columns, every other rows x columns first)."""
+    x = np.asarray(x)
+    if x.ndim < 2:
+        return x
+    lead = 1 if key == 'links' else 0
+    head, (r, c), tail = x.shape[:lead], x.shape[lead:lead + 2], x.shape[lead + 2:]
+    full = (CH, CW) if r * c <= CH * CW else (GH, GW)  # a map of cells or of pixels
+    if (r, c) == full:
+        return x
+    out = np.zeros(head + (full[0] * full[1],) + tail, x.dtype)
+    out[(slice(None),) * lead + (slice(0, r * c),)] = x.reshape(head + (r * c,) + tail)
+    return out.reshape(head + full + tail)
+
+
+def _unfold(x, key, shape):
+    """_fold undone: the map of a picture whose network size is shape (rows, columns)."""
+    if np.ndim(x) < 2:
+        return x
+    lead = 1 if key == 'links' else 0
+    head, full, tail = x.shape[:lead], x.shape[lead:lead + 2], x.shape[lead + 2:]
+    r, c = (shape[0] // E.CELL, shape[1] // E.CELL) if tuple(full) == (CH, CW) else (int(shape[0]), int(shape[1]))
+    if (r, c) == tuple(full):
+        return x
+    flat = x.reshape(head + (full[0] * full[1],) + tail)
+    return flat[(slice(None),) * lead + (slice(0, r * c),)].reshape(head + (r, c) + tail)
+
+
+class _Maps:
+    """A tier part's array read as the pictures are: each at its own network shape (_unfold)."""
+
+    def __init__(self, tier, part, key, mmap=True):
+        f = tier / f'{part}_shape.npy'  # a tier packed before round c21 has none: every picture 960x544, squeezed
+        self.a = np.load(tier / f'{part}_{key}.npy', mmap_mode='r' if mmap else None)
+        self.shape, self.key = np.load(f) if f.exists() else np.tile(np.int16([GH, GW]), (len(self.a), 1)), key
+
+    def __len__(self):
+        return len(self.a)
+
+    def __getitem__(self, i):
+        return _unfold(np.asarray(self.a[i]), self.key, self.shape[i])
 
 
 def _native(tier, part, i):
@@ -175,7 +218,8 @@ def pack_free(out):
         for f in fs:
             if f in gone:
                 continue
-            look = _look(_picture(f)[0])
+            pic, _, shape = _picture(f)
+            look = _look(_unfold(pic, 'rgb', shape))
             if looks:
                 d = np.abs(np.stack(looks) - look).max((1, 2))
                 k = int(d.argmin())
@@ -185,15 +229,16 @@ def pack_free(out):
             rows.append((g, f))
             looks.append(look)
     rgb = _memmap(out / 'free_rgb.npy', np.uint8, (len(rows), GH, GW, 3))
-    squeeze = np.ones(len(rows), np.float32)
+    squeeze, shape = np.ones(len(rows), np.float32), np.zeros((len(rows), 2), np.int16)
     nat = out / 'free_native'
     nat.mkdir(exist_ok=True)
     for k, (_, f) in enumerate(rows):  # second pass: write them, at the network's size and at their own
         im = _read(f)
-        rgb[k], squeeze[k] = _picture(f, im)
+        rgb[k], squeeze[k], shape[k] = _picture(f, im)
         np.save(nat / f'{k:05d}.npy', im)
     rgb.flush()
     np.save(out / 'free_squeeze.npy', squeeze)
+    np.save(out / 'free_shape.npy', shape)
     (out / 'free_repeats.json').write_text(json.dumps(repeats, ensure_ascii=False, indent=1), encoding='utf-8')
     (out / 'free.json').write_text(json.dumps([dict(group=g, file=f) for g, f in rows], ensure_ascii=False),
                                    encoding='utf-8')
@@ -278,15 +323,16 @@ def pack_real(out):
     d = real_data.load(src, 'test', torch.device('cpu'))
     n = len(d['files'])
     rgb = _memmap(out / 'real_rgb.npy', np.uint8, (n, GH, GW, 3))
-    squeeze = np.ones(n, np.float32)
+    squeeze, shape = np.ones(n, np.float32), np.zeros((n, 2), np.int16)
     nat = out / 'real_native'
     nat.mkdir(exist_ok=True)
     for i, rel in enumerate(d['files']):
         im = np.asarray(Image.open(Path(src) / f'{rel}.png').convert('RGB'))
         np.save(nat / f'{i:05d}.npy', im)
-        rgb[i], squeeze[i] = _picture(None, im)
+        rgb[i], squeeze[i], shape[i] = _picture(None, im)
     rgb.flush()
     np.save(out / 'real_squeeze.npy', squeeze)
+    np.save(out / 'real_shape.npy', shape)
     np.save(out / 'real_lab.npy', d['lab'].numpy())
     np.save(out / 'real_boxes.npy', unit_masks(d['units'], CH, CW)[0].numpy())
     (out / 'real.json').write_text(json.dumps(d['files'], ensure_ascii=False), encoding='utf-8')
@@ -312,20 +358,22 @@ def _pack_drawn(out, part, seed, n, extra, separators=False):
                  squeeze=(np.float32, (n,)), in_unit=(np.uint8, (n, CH, CW)), links=(np.uint8, (n, 4, CH, CW)))
     keys = ('rgb', 'stroke', 'ignore', 'squeeze', 'in_unit', 'links') + tuple(extra)
     mm = {k: _memmap(out / f'{part}_{k}.npy', *kinds[k]) for k in keys}
-    meta = []
+    meta, shape = [], np.zeros((n, 2), np.int16)
     t0 = time.time()
     nat = out / f'{part}_native'
     nat.mkdir(exist_ok=True)
     for i in range(n):
         it = ds[i]
         np.save(nat / f'{i:05d}.npy', np.ascontiguousarray(it['rgb'], np.uint8))
+        shape[i] = E.net_size(*it['rgb'].shape[:2])
         for k in keys:  # the item's maps at the network's size are named <name>_net, but for these
             whole = k in ('squeeze', 'in_unit', 'links', 'area', 'area_join')
-            mm[k][i] = E.net_picture(it['rgb']) if k == 'rgb' else it[k if whole else f'{k}_net']
+            mm[k][i] = _fold(E.net_picture(it['rgb']) if k == 'rgb' else it[k if whole else f'{k}_net'], k)
         meta.append(dict(kind=it['kind'], size=list(it['rgb'].shape[:2]), stats=it['stats'],
                          unit_drawing=it['unit_drawing']))
     for m in mm.values():
         m.flush()
+    np.save(out / f'{part}_shape.npy', shape)
     (out / f'{part}.json').write_text(json.dumps(dict(seed=seed, pictures=meta)), encoding='utf-8')
     (out / f'manifest_{part}.json').write_text(json.dumps(dict(  # what packed it (audit 2 E2); exp.py's tier key
         setup, seed=seed, n=n), indent=1), encoding='utf-8')
@@ -339,17 +387,13 @@ def _pack_drawn(out, part, seed, n, extra, separators=False):
 # pixels and a one-sided map lookup); a network pixel then counts as protected by _to_net, the area mean of the
 # grouped opacity at the cut, the same mean the labels at the network's size are made with (elements.area_mean).
 
-def _to_net(kept, op):
+def _to_net(kept, op, level=False):
     """The native opacity (HxW uint8) where the host keeps it (kept: HxW bool, the pixels that take a unit) to the
     network's grid by the labels' rule: its area mean at or above the cut (owner 12-05; audit 6: 'over half the
-    window at the cut' found none of a perfect 1-px stroke at 1080p, a cut before the mean lost 2-3% of soft edges)."""
-    return np.rint(E.area_mean(np.where(kept, op, 0).astype(np.float32))) >= CUT
-
-
-def logo_plane(lg):
-    """The plane the corner-logo figures read: a 'graphic-two' net's marks plane (of 2xGHxGW: decorations, marks;
-    audit 12-07: the two planes together broke the blob count and counted every hit twice), else lg as it is."""
-    return lg[1] if lg is not None and lg.ndim == 3 else lg
+    window at the cut' found none of a perfect 1-px stroke at 1080p, a cut before the mean lost 2-3% of soft edges).
+    level: to the level grid whatever the picture's shape (the real frames' labels are on it)."""
+    size = dict(w=GW, h=GH) if level else {}
+    return np.rint(E.area_mean(np.where(kept, op, 0).astype(np.float32), **size)) >= CUT
 
 
 def load(checkpoint, tier):
@@ -359,14 +403,15 @@ def load(checkpoint, tier):
 
         def oracle(part, i, net_u8, squeeze):
             if part == 'free':
-                return np.zeros((GH, GW), bool), np.zeros((CH, CW), np.int32), 0
+                gh, gw = net_u8.shape[:2]
+                return np.zeros((gh, gw), bool), np.zeros((gh // E.CELL, gw // E.CELL), np.int32), 0
             if part == 'low':  # no unit labels: the line itself
                 return np.asarray(np.load(tier / 'low_stroke.npy', mmap_mode='r')[i]) >= CUT, None, 0
             if part == 'real':  # every overlay cell
                 lab = np.asarray(np.load(tier / 'real_lab.npy', mmap_mode='r')[i])
                 return np.kron((lab == 1) | (lab == 2), np.ones((E.CELL, E.CELL), bool)), None, 0
             if part not in S:
-                S[part] = {k: np.load(tier / f'{part}_{k}.npy', mmap_mode='r') for k in ('stroke', 'in_unit', 'links')}
+                S[part] = {k: _Maps(tier, part, k) for k in ('stroke', 'in_unit', 'links')}
             P = S[part]
             comp = components((np.asarray(P['in_unit'][i]) == 1).astype(np.float32),
                               (np.asarray(P['links'][i]) == 1).astype(np.float32))
@@ -387,14 +432,17 @@ def load(checkpoint, tier):
 
         def mask(part, i, net_u8, squeeze):
             op, _ = m.predict(torch.from_numpy(_native(tier, part, i)).to(dev))
-            return _to_net(op > 0, op), None, 0
+            return _to_net(op > 0, op, level=part == 'real'), None, 0
         return mask
     if kind == 'probe':  # backbone_check.py's stroke head on the backbone (P0): strokes only, at the network's size
         import backbone_check
         m = backbone_check.load(state, dev)
 
         def probe(part, i, net_u8, squeeze):
-            return m.predict(torch.from_numpy(np.ascontiguousarray(net_u8))[None].to(dev))[0] >= CUT, None, 0
+            got = m.predict(torch.from_numpy(np.ascontiguousarray(net_u8))[None].to(dev))[0] >= CUT
+            if part == 'real' and got.shape != (GH, GW):  # the real frames' labels are on the level grid
+                got = E.area_mean(np.where(got, 255, 0).astype(np.float32), w=GW, h=GH) >= CUT
+            return got, None, 0
         return probe
     if kind == 'net':  # the redesign's model (model2.Net, train2.py): the network on the packed network's picture
         import model2  # (as the bank feeds it), the native pass at the picture's own size, the host's grouping there
@@ -406,8 +454,7 @@ def load(checkpoint, tier):
                                                 skip=SKIP)
             comp = components(cells, links)
             kept = grouped(op > 0, comp)[0]
-            return _to_net(kept, op), comp, grouped(op >= CUT, comp)[1]
-        net.logo = lambda: logo_plane(m.last_logo)  # the logo plane of the picture just protected, or None
+            return _to_net(kept, op, level=part == 'real'), comp, grouped(op >= CUT, comp)[1]
         return net
     raise SystemExit(f'{checkpoint}: unknown model kind {kind}')
 
@@ -441,7 +488,7 @@ def real_counts(prot, lab, boxes):
     """One real frame's counts: overlay cells, those holding a protected pixel, and per labelled line (boxes: Nx
     CHxCW bool) its share of overlay cells protected. prot: bool at the network's size; lab: the region's label map
     (1 and 2 overlay rows and columns)."""
-    cells = prot.reshape(CH, E.CELL, CW, E.CELL).any((1, 3))
+    cells = prot.reshape(prot.shape[0] // E.CELL, E.CELL, prot.shape[1] // E.CELL, E.CELL).any((1, 3))
     pos = (lab == 1) | (lab == 2)
     lines = [float((b & pos & cells).sum()) / int((b & pos).sum()) for b in boxes if (b & pos).any()]
     return int(pos.sum()), int((pos & cells).sum()), lines
@@ -459,6 +506,9 @@ def components(cells, links):
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     on = cells >= .5
+    if os.environ.get('TEXT_MASK_NO_LINKS') == '1':  # the simplification trial of 12-09: temporary
+        links = np.ones_like(links)
+    CH, CW = cells.shape  # the picture's own grid (elements.SHAPES)
     idx = np.arange(CH * CW).reshape(CH, CW)
     src, dst = [], []
     for k, (dy, dx) in enumerate(E.LINKS):
@@ -486,6 +536,7 @@ def unit_lookup(comp, ys, xs, H, W):
     """The unit of pixels (ys, xs) of an HxW picture (section 8): that of the cell holding the pixel's centre, else
     that of the nearest of its 8 neighbouring cells in a unit, by the distance from the pixel's centre to the cell
     (audit F8: not the first in raster order); 0 for none."""
+    CH, CW = comp.shape
     cy = np.minimum((2 * ys + 1) * CH // (2 * H), CH - 1)
     cx = np.minimum((2 * xs + 1) * CW // (2 * W), CW - 1)
     u = comp[cy, cx].copy()
@@ -523,6 +574,7 @@ def grouped(prot, comp):
 
 def _cell_units(area):
     """Each cell's unit (the most frequent nonzero unit of its pixels, 0 for none)."""
+    CH, CW = area.shape[0] // E.CELL, area.shape[1] // E.CELL
     cells = area.reshape(CH, E.CELL, CW, E.CELL).transpose(0, 2, 1, 3).reshape(CH, CW, -1)
     tu = np.zeros((CH, CW), np.int32)
     for y, x in zip(*np.nonzero(cells.max(2) > 0)):
@@ -545,7 +597,7 @@ def unit_scores(true_area, comp, joined=None, ink=None, drawing=None):
     tu = _cell_units(true_area)
     tj = _cell_units(joined) if joined is not None else None
     if ink is not None:
-        held = ink.reshape(CH, E.CELL, CW, E.CELL).any((1, 3))
+        held = ink.reshape(tu.shape[0], E.CELL, tu.shape[1], E.CELL).any((1, 3))
         tu = np.where(held, tu, 0)
         tj = np.where(held, tj, 0) if tj is not None else None
     n = 0
@@ -585,7 +637,7 @@ def score(tier, checkpoint, out_json):
 
     # Text-free pictures: blob share per group.
     rows = json.loads((tier / 'free.json').read_text(encoding='utf-8'))
-    rgb = np.load(tier / 'free_rgb.npy', mmap_mode='r')
+    rgb = _Maps(tier, 'free', 'rgb')
     if not (tier / 'free_squeeze.npy').exists():
         raise SystemExit(f'{tier}: the text-free part has no squeeze (packed before 12-04): pack it again')
     largest = np.zeros(len(rows), np.int64)
@@ -596,20 +648,12 @@ def score(tier, checkpoint, out_json):
     def count_units(part, comp):
         if comp is not None:
             units_n.setdefault(part, []).append(int(comp.max()))
-    import model2
-    zone = model2.corner_zone(GH, GW)
-    logo_of = getattr(protect, 'logo', lambda: None)
-    logo_big, logo_px, logo_hit = [], 0, 0
     for k in range(len(rows)):
         prot, comp, n = protect('free', k, rgb[k], squeeze[k])
         dropped += n
         count_units('free', comp)
         sz = blobs(prot)
         largest[k] = int(sz.max()) if len(sz) else 0
-        lg = logo_of()
-        if lg is not None:
-            sz = blobs((lg >= LOGO_CUT) & zone)
-            logo_big.append(bool(len(sz) and sz.max() >= BLOB))
     big = largest >= BLOB
     detail['free'] = dict(group=[r['group'] for r in rows], largest=largest.tolist())
     groups = sorted({r['group'] for r in rows})
@@ -629,7 +673,7 @@ def score(tier, checkpoint, out_json):
     need = ('rgb', 'stroke', 'ignore', 'element', 'area', 'area_join', 'squeeze', 'icon', 'plate')
     if not all((tier / f'synth_{k}.npy').exists() for k in need):
         raise SystemExit(f'{tier}: the synthetic part lacks {need} (packed by older code): pack it again')
-    S = {k: np.load(tier / f'synth_{k}.npy', mmap_mode='r') for k in need}
+    S = {k: _Maps(tier, 'synth', k) for k in need}
     meta = json.loads((tier / 'synth.json').read_text(encoding='utf-8'))['pictures']
     el_n = el_found = 0
     el_cover = 0.
@@ -674,10 +718,6 @@ def score(tier, checkpoint, out_json):
         syn_largest.append(int(sz.max()) if len(sz) else 0)
         marks = np.asarray(S['icon'][i]) > 0  # letterless marks no text took (ignored, owner 12-06)
         icon = ign & marks
-        lg = logo_of()
-        if lg is not None:
-            logo_px += int((marks & zone).sum())
-            logo_hit += int((marks & zone & (lg >= LOGO_CUT)).sum())
         plate = ign & ~icon & (np.asarray(S['plate'][i]) > 0)
         text_ig = ign & ~icon & ~plate
         ig_px += int(text_ig.sum())
@@ -711,7 +751,7 @@ def score(tier, checkpoint, out_json):
 
     # Separator pictures (owner 12-05): the lines' own pixels, and the glyphs' beside them.
     if (tier / 'manifest_sep.json').exists():
-        P = {k: np.load(tier / f'sep_{k}.npy', mmap_mode='r') for k in ('rgb', 'stroke', 'sep', 'squeeze')}
+        P = {k: _Maps(tier, 'sep', k) for k in ('rgb', 'stroke', 'sep', 'squeeze')}
         lines = found = line_px = line_hit = glyph_px = glyph_hit = 0
         detail['sep'] = []
         for i in range(len(P['rgb'])):
@@ -746,7 +786,7 @@ def score(tier, checkpoint, out_json):
 
     # Held-out real frames (P2): the overlay cells and the labelled lines.
     if (tier / 'manifest_real.json').exists():
-        R = dict(rgb=np.load(tier / 'real_rgb.npy', mmap_mode='r'), squeeze=np.load(tier / 'real_squeeze.npy'),
+        R = dict(rgb=_Maps(tier, 'real', 'rgb'), squeeze=np.load(tier / 'real_squeeze.npy'),
                  lab=np.load(tier / 'real_lab.npy', mmap_mode='r'),
                  boxes=np.load(tier / 'real_boxes.npy', mmap_mode='r'))
         pos = hit = 0
@@ -763,10 +803,6 @@ def score(tier, checkpoint, out_json):
         res['real_lines'] = len(shares)
         res['real_line_hit'] = round(100 * sum(s >= .8 for s in shares) / max(1, len(shares)), 2)
         res['real_line_missed'] = round(100 * sum(s < .2 for s in shares) / max(1, len(shares)), 2)
-    if logo_big:
-        res['logo_recall'] = round(100 * logo_hit / max(1, logo_px), 2)
-        res['logo_pixels'] = logo_px
-        res['logo_false_share'] = round(100 * float(np.mean(logo_big)), 2)
     res['units_a_picture'] = {p: [round(float(np.mean(v)), 1), int(max(v))] for p, v in units_n.items()}
     res['unit_cap_pixels'] = dropped
     res['seconds'] = round(time.time() - t0, 1)

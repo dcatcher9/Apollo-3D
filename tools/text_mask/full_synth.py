@@ -853,7 +853,9 @@ def mark_neighbours(rng, W, H, plate, alpha, scene, box):
 
 SHAPE_SLOTS = ['wide'] * 6 + ['portrait'] * 2 + ['other'] * 2  # 60% 16:9, 20% portrait video, 20% others
 PORTRAIT = [(1080, 1920), (1080, 1920), (1080, 1350)]  # 9:16 shorts, 4:5
-OTHER = [(1440, 1080), (1080, 1080), (1620, 1080), (2560, 1080), (1920, 1200), (3440, 1440), (3840, 1080)]
+# 1:1 twice (round c21: a twentieth of the pictures; at one in 35 its batches of one shape came too seldom)
+OTHER = [(1440, 1080), (1080, 1080), (1080, 1080), (1620, 1080), (2560, 1080), (1920, 1200), (3440, 1440),
+         (3840, 1080)]
 DOMAIN_SLOTS = ['live'] * 5 + ['3d'] * 3 + ['2d'] * 4 + ['flat'] * 3 + ['dense'] * 2 + ['realsub'] * 3
 RECIPE_SLOTS = ['none'] * 4 + ['subtitle'] * 7 + ['title'] * 3 + ['logo'] * 4 + ['vertical'] * 2
 

@@ -48,16 +48,22 @@ error costs less.
 
 ```
 band 3x544x960 (area mean, as the host; no coordinate planes) and the picture's squeeze (one number)
-  -> PP-OCRv6 small stem + neck (kept: text prior; the time is in it), trained at 1.2e-4
+  -> PP-OCRv6 small stem + neck (kept: text prior; the time is in it), trained at 3e-4 (1.2e-4 before c21)
   -> log(squeeze) times a learned 48-vector added to the neck
-  -> context: a three-scale pyramid at 136x240, 68x120 and 34x60 (two 3x3 convs each), joined at 136x240,
-     fed to both outputs
+  -> context: a three-scale pyramid at 136x240, 68x120 and 34x60 (two 3x3 convs each; each step down is a
+     3x3 convolution of stride 2, since 12-07), joined at 136x240, fed to all outputs
   -> fine decoder: bilinear upsampling, stem and band joined, at 544x960
 outputs
   stroke:  lo, hi, 6 features at 544x960  -> host's native pass + small head -> stroke opacity per pixel
   unit:    at 136x240, per 4x4 cell: in a unit; linked to its right, lower, lower-right and lower-left
-           neighbours (5 planes; with the links of the cells above and to the left, all 8 neighbours)
+           neighbours; its unit holds no letters (6 planes; with the links of the cells above and to the
+           left, all 8 neighbours)
+  lines:   one plane made at 272x480 from the decoder's features before the fine blocks, enlarged to
+           544x960, where it is labelled, trained and scored
 ```
+
+The stroke output is the compact signs (letters, the icons and emoji of a text line, logos and icons that
+stand alone); the lines output is the lines, frames and decorations beside text ("The one design" in section 4).
 
 - **The picture's squeeze as an input** (owner 12-04, audit 3 D0): the band is always 960x544, so a 9:16 picture
   is squeezed 3.1 times more down than across, a 32:9 one 2 times more across. The labels are measured at the
@@ -145,6 +151,10 @@ features since 12-07 (the graphics output below); logos are overlay graphics.
 | Scene text that faces the camera flat and crisp, so that it could pass for an overlay (a label plate filling the view), and text whose kind cannot be told | ignore |
 | Overlay text too small, faint or blurred to ask (the size and contrast rows below) | ignore |
 
+*The table below is the record of 12-06 and 12-07. Since the night of 12-07 a logo or an icon that stands
+alone is the text output's wherever it stands, and the second output holds the lines alone: read its rows on
+corner logos and marks with "The one design" at the end of this section, which is the rule in force.*
+
 **The graphics output (owner 12-06 night: both targets in one bank, tested together).** The owner's definition: a
 graphic is the decoration around text, a separator of text, or a logo. The background of text is not one (owner
 12-07, reversing 12-06: the output is for protection, and a large flat area pinned to the screen is not wanted). What else needs
@@ -157,10 +167,10 @@ protecting is judged by whether it is laid on the screen or part of the scene.
 | A background that is itself drawn (the `flat` and `dense` domains: clip art and line drawings), off the graphics laid on it. A scene's own lines and shapes are not laid on it, as scene text is not text (owner 12-07; from 12-06 it was all "ignore", which left a fifth of the pictures without a "no") | no |
 | A plate, box, card, title bar or sign board that letters are drawn on (a piece of the plate map with at least `synth2.BACK` of its drawing's letter ink on it), however clearly it shows; the background's own content; the look-alikes that are part of the picture (corner dots, scene lines: sparks, wires; the corner blobs are no longer drawn, owner 12-06: flat colour shapes read as stickers); a corner logo under 16 network pixels across (owner 12-06: a small logo is filtered out, not protected; the size rule is the logos' alone, a plate or a separator of text is a graphic at any size); a mark outside the corners that stands without text (owner 12-06: a logo sits in the four corners, one in the middle mostly needs no protection) | no |
 
-At the network's size a pixel is "yes" when a graphic covers at least half of it (`synth2.GRAPHIC`); a pixel less
-covered is "ignore". The bank keeps `graphic` and `graphic_ignore`. The model's plane is `model2.Net(logo='graphic')`
-(its features detached from the text outputs, so the text's training is untouched) or `'graphic-shared'`;
-`train2.py --graphic`. Real frames carry no graphics labels yet (104 corner-logo boxes only).
+At the network's size a pixel is "yes" when a line covers at least half of it (`synth2.GRAPHIC`); a pixel less
+covered is "ignore". The bank keeps `deco`, `deco_ignore` and `deco_piece` (each "yes" piece's number, so the
+training does not look for the pieces on the CPU each step). Real frames carry no labels for this output yet
+(104 corner-logo boxes only).
 
 Where the text comes from decides how it is labelled:
 
@@ -308,7 +318,7 @@ Audit 4 rulings (owner 12-04, one by one; research/p1/audit4.md D4-D8, F1-F7):
   corners, so an evenly padded box was ignored whole).
 - **Icon rule (D6):** a mark joins its text when it lies within 1.5 h of it and is no larger than 2 h each way;
   larger, it is "ignore" ('size'). Plates keep the reach rule. This replaces audit 2's one reach for both.
-- **Badges (D8):** a badge's knocked-out letters (holes inside one filled outline, with any ink islands inside them,
+- **Badges (D8; reversed on 12-07 night, see "The one design": a mark's label is its raw shape):** a badge's knocked-out letters (holes inside one filled outline, with any ink islands inside them,
   such as the counter of an A) are strokes of it; a wordmark of separate letters keeps its counters. A logo's pill
   is a plate, not part of its mark (F5); behind a letterless icon it takes the icon's verdict.
 - **Consistent labels (F1-F7):** a unit a group joined holds the hull between its pieces, so the host's links can
@@ -472,16 +482,257 @@ decorations and the marks on two planes):
 - **Kept as options, not adopted** (seed 27 alone): `--count-blob` (weight .05: pictures with a false text blob
   31.3% to 8.7%, text found 96.6% to 88.1%; weight .01: no effect) and `--hard` (blob 31.3% to 8.2%, found 96.6%
   to 89.0%) both trade found text for fewer false pieces at this length; `--skip none` showed no difference.
-- **Not measured yet**: `graphic-deco` (the decorations' plane alone, written when the owner set logos aside for
-  an hour), and a lone logo or icon as the text output's with a unit of its own and a "no letters" plane on the
-  unit head (Gemini's answer of 12-07 night; the owner: logos are protected if that works). Where the logos end
-  up is decided by that experiment.
+- **Not measured yet**: a lone logo or icon as the text output's, with `graphic-deco` as the graphics output
+  (below). `graphic-deco` gets no experiment of its own (owner: it is the same thing as that design's second
+  output).
+
+#### The one design (owner 12-07 night, after Gemini's two answers)
+
+The owner asked why a logo is not found with the text, an emoji being so like one. Gemini's answer, checked
+against the code: the merge trial of that morning (`TEXT_MASK_MERGE`, research only) failed for reasons of its
+own, each now fixed.
+
+| the trial's fault | now |
+|---|---|
+| the merged ink had no element, so the per-element term never saw it | a lone mark is an element like a word |
+| it had no unit: the unit head was taught "no" on a logo the stroke output was taught "yes" on | the lone marks of one drawing are one unit of their own |
+| one shape was "yes" in a corner and "no" in the middle | the same label wherever it stands; no position input |
+| the lines and frames went into the stroke output too | they stay the lines output's |
+
+The owner then asked for one clean base: this design alone, without the options and kinds the paragraphs above
+name. `--logo`, `--graphic` and its kinds, `--lone`, `--hard`, `--count-blob`, `--count-weight`, `--skip none`,
+`--no-text-edge`, the edge-distance input, the corner-zone labels and the bank's `graphic`, `mark` and
+`lone_unit` maps are gone from the code; commit `d6feb1388` is the last that holds them (and the last that loads
+the nets of the table above).
+
+- **Output 1, compact signs**: letters, the icons and emoji in a text line (as before), and every mark that
+  stands alone: a logo, an icon over a name, a graphic of the scene. A lone mark is sized as a glyph is: "yes" when the lone marks of
+  its drawing together are at least `synth2.LONE_MIN` network pixels across (the glyph height's line, 8; an icon
+  that joined its text line does not count) and it shows by `YES_C`; smaller or fainter it is "ignore", never "no".
+  Until the night of 12-07 the line was 32 pixels (owner 12-06: a small logo is not protected); the owner took
+  Gemini's point that the band between an icon in a text line and a logo was a grey zone. A pasted mark that holds
+  letters (the logo bank's `text_marks.json`), a badge with a body too, is a unit with letters; only a mark
+  without letters is wordless. Its unit bridges as
+  text `LONE_H` network pixels high does, so a logo does not take the lines around it into its unit. A mark whose
+  own line runs under a word beside it shares that word's unit.
+- **A sixth plane on the unit head**, "this cell's unit holds no letters" (the bank's `wordless`: 1 in a unit of
+  lone marks alone, 0 in a unit with letters, ignore elsewhere). The host keeps a unit with letters anywhere,
+  and a wordless one only in the corners (`model2.corner_zone`) of the picture inside its black bars, which it
+  finds itself (owner: the bars are the host's work).
+- **Output 2, lines**: one plane made at half size from the features before the fine blocks and enlarged
+  to the network's size, where its labels, loss and score are. "Yes" is a line, frame
+  or decoration beside text; letters and marks are "ignore" in it (each thing has one owner); a plate or pill
+  is "no" in both outputs. A pasted mark is labelled by its raw shape: the holes of a badge, its
+  knocked-out letters, are not filled (owner 12-07 night, with Gemini, over the ruling of 12-04). Every target lies beside a unit of output 1, so the host can give a line
+  its neighbour's plane and drop a line far from every unit.
+- **The context's steps down are 3x3 convolutions of stride 2**, not average pooling (Gemini: pooling blurs
+  the thin strokes the context is meant to tell from texture).
+- **The blob terms count pixels** (`train2.count_blob`): the pixels of the far ground over the cut, counted
+  softly in squares of 15, 27 and 41 network pixels and strips of 9 by 41 both ways; the four fullest windows of
+  a shape are held under 60 pixels. This replaces the window-mean term with its 24 turned bands, for the stroke
+  output and the lines output alike. The lines output also averages each "yes" piece on its own (the bank's
+  `deco_piece`) and half its ground term is the hardest 0.5% of the far ground.
+
+After Gemini's third review (12-07, late night; the owner: its advice is followed, and the four rules he put
+to it are settled as it ruled):
+
+- **A lone mark without letters** is "yes" from `WORDLESS_MIN` (12) network pixels across, one with letters
+  from 8: a dot 8 pixels across has nothing to tell a pasted sign from a rivet of a drawn ground.
+- **A solid mark's deep fill is "ignore"**: ink more than `MARK_RIM` (3) network pixels from every edge of the
+  mark's ink. Its rim and the edges of its knocked-out letters stay "yes". A filled badge with letters cut out
+  and a pill with letters painted on it look the same, and the pill is "no"; the fill between them is
+  "ignore". The 3 pixels are network pixels each way, whatever the picture's shape, and the fill is counted
+  with the ignored marks, not as ignored text (Gemini's fourth review).
+- **A frame as large as the picture is "ignore" by its size**, whoever drew it: its box spans over
+  `FRAME_SPAN` (.6) of the picture's width and of its height inside the black bars, or it encloses over
+  `WALLED` of it. A HUD's frame stays "ignore" as before.
+- **A graphic of the scene stays "yes"** while the generator draws it flat and unlit, as an overlay looks. A
+  mark in perspective, lit or printed on an object is "no" like scene text (no such mark is generated).
+- **The host keeps a wordless unit** in the corners, or within about 6 cells of a unit with letters (an icon
+  over a name in the middle of the picture). Only the scorer does this so far (`p2/m/score5.py`).
+- Label faults fixed: what a frame encloses is found on the frame alone, not on the backgrounds of text (a box
+  near two edges of the picture closed and went "ignore"); a unit that letters reach by a cell of their ink is
+  not wordless; where the stroke output is "yes" the lines are "ignore" at the network's size too; a logo of
+  the bank that is plain bars is not pasted (15 of 3,041).
+- **The count term** is zero under the cut: a pixel counts by a sigmoid .25 logits wide centred on the cut,
+  less .05, never under 0. The form before was centred under the cut, so a clean ground at a third of the cut
+  summed to 89 "pixels" in a 41x41 window, over the margin of 60: the term pushed the whole picture down, which
+  is where the 8 points of found text went. Squares of 15, 27 and 41 are held under 60, and 24 turned bands of
+  5x105 (every 5 pixels) under 55. Measured at any angle and place, before the weight: a straight 1-pixel line
+  of 125 pixels costs .85 to 3.3, one of 40 pixels .14 to .31, a disc of 49 pixels .29, one of 149 pixels 5.6.
+  The bands before (8 of 7x65 under 36) held a whole 49-pixel disc, so their margin overrode the squares' 60
+  on compact pieces, and a 40-pixel line cost .76 (Gemini's fourth review). Its own numbers were 4x105 every
+  10 pixels; measured, a tenth of the 125-pixel lines then fell between the bands (under 51 in any, one 21),
+  so the band is 5 wide and set every 5.
+  An empty plane costs 0. The weight is .04 (Gemini's start, not measured), raised from 0 over 250 steps.
+- **The wordless term** weighs a wordless cell 7 times a cell with letters (they are 25 to 1).
+- **The lines term** is weighed .4 in the total; its hardest share starts 3 pixels from a line (the plane is
+  made at half size and enlarged, so a found line carries a quarter of its level 2 pixels away); a picture
+  that asks nothing of it (a real frame) is left out of its mean.
+
+The first baseline (12-08; `bank_c17`, 16,000 items; seeds 27 and 28, 2,000 steps of 24; `p2/m/score5.py` on
+450 fresh synthetic pictures, figures as seed 27 / seed 28 at 2,000 steps, the domains weighed by the bank's
+shares):
+
+| | |
+| --- | --- |
+| text found, after grouping | 90.5% / 90.3% |
+| false text, per mille | .45 / .44 |
+| pictures with a false text blob | 12.0% / 11.5% (37 to 40% at 500 steps, 14 to 15% at 1,000) |
+| lines found; pictures with a false line blob | 97.8% / 98.1%; 7.8% / 8.5% |
+| lone marks found | 71.2% / 71.3% |
+| by domain, text found | live 95%, 3d 95%, 2d 85%, dense 81%, flat 79% |
+| by domain, pictures with a text blob | live 4-5%, 3d 10-12%, 2d 17-21%, flat 22-27%, dense 28-29% |
+
+The audit of it (`p2/m/audit_c17.py` and the scripts beside it; `GEMINI_BASELINE_AUDIT.md` in the main checkout):
+
+- **The two seeds fail on the same pictures** (false pixels per picture correlate .91; 63 of the 86 and 78
+  pictures with a blob are the same): the faults are in the pictures and their labels, not in the draw.
+- **70% of the false blobs lie on plain ground**, on small drawings of the ground that look as a pasted logo
+  does; the lone marks are found worst in the same domains (flat 54%, 2d 52%).
+- **Large text is the text that is missed**: of the text 48 network pixels high or more, 47% of the elements
+  are found whole (86% of those of 24 to 48). By the drawer that made it (`audit_drawer.py`), over half of the
+  missed pixels of such text are the characters beside a pasted brand mark and the wordmarks drawn as text
+  (`_paste_mark`: 31 elements, 59% found); decorated titles are 4 elements.
+- **A fifth of the blobs lie within 8 pixels of text.** They are not ink the labels dropped: of their 12,232
+  pixels 21 are in any drawing's text or mark map (`audit_near.py`). On large glyphs the output fills the gaps
+  between the strokes and runs past their edge.
+- The host's corner rule removed 1.3 points of the pictures with a blob and cost 3 points of lone marks.
+
+After Gemini's fifth answer (12-08, on that audit; each claim checked in code or measured). This was round c18;
+its wordless weights, its size cap and its lone-drawing 'ignore' were replaced after the sixth answer, below:
+
+- **The wordless plane is asked on every asked cell.** Outside the units a cell holds no letters; asked in the
+  units alone, nothing told the plane that a drawing of the ground has none, and of the units' cells 25 hold
+  letters to one that does not, so on a false unit it said "letters" and the corner rule let it pass. A cell of
+  a wordless unit weighs 7, one of a lettered unit 5, the ground 1 (`train2.losses`). The labels are unchanged.
+- **A lone compact drawing on a flat ground is "ignore"** in the text output (`synth2.lone_drawings`): on a
+  drawn ground that is flat (70% within 12 levels of its commonest colour), a piece that stands free, 12 to 96
+  network pixels on its shorter side and at most 480 on its longer, when there are at most 6 of them. Not on a
+  filmed or rendered ground, not on a pattern of copies. Gemini's form (the whole ground at most three compact
+  pieces) fired on none of 400 training pictures; this one fires on 24 of 56 flat pictures, 2 of 54 2d, 2 of 51
+  dense, none of live and 3d. The wordless plane is asked there like anywhere off the units.
+- **A large element weighs more**: from 512 pixels by the root of its size over 512, at most 4 (`A_LARGE`,
+  `A_TOP`). A title of 15,000 pixels weighed as a word of 64.
+- **A watermark's soft dark edge is part of its shape** (`synth.logo`): cut at .35, its skirt darkened the
+  picture by up to 50 levels with no label.
+- **The score by domain after the host's rule** is printed (`score5.py`): this is what the product shows.
+- Not done, and why: *more decorated titles* (the missed large text is not theirs, see above); *drawn pixels the
+  picture does not show labelled "ignore"* (21 pixels of the blobs near text lie on any).
+
+The fifth answer's changes trained (round c18, 12-08; bank of 16,000, two seeds of 2,000 steps; the old net scored
+on the same new test labels, seed 27 beside seed 27). New seed 27 / new seed 28 / old seed 27, mix:
+
+- text found 94.3 / 94.2 / 90.4%; false .60 / .52 / .41 per mille; pictures with a text blob 18.4 / 14.1 / 11.6%;
+- flat: found 88.3 / 88.4 / 79.2%, blob pictures 37 / 30 / 23%; dense: found 88.1 / 87.8 / 80.9%, blob 43 / 38 / 29%;
+- lone marks found 82.0 / 82.3 / 72.0%; lone-mark cells called wordless 53.1 / 58.5 / 78.9%; letters called
+  wordless 1.6 / 1.6 / 1.5%; lines found 97.4 / 98.2 / 97.8%, line-blob pictures 6.7 / 5.8 / 7.8%.
+
+Reading: the three changes together moved the net toward 'yes': more text and marks found, more false pixels in
+every domain (sign test, old fewer on 48-69 of 100 pictures per domain). The wordless plane got worse on lone
+marks. The old net's blob pictures barely changed on the new labels, so the lone-drawing 'ignore' covers few of
+them. Not known: which of the three changes does what (they were trained together), and whether the new net is
+better or worse than the old at an equal false rate. The 4,000-step run was not made (owner).
+
+After Gemini's sixth answer (12-08, on round c18; `GEMINI_C18_AUDIT.md`), each point checked first:
+
+- **The cut swept** (32 to 128 on the grouped opacity's mean, each domain equal): at the first baseline's false
+  rate (.61 per mille) round c18 found 88.4% for 87.0%, with 20.2% blob pictures for 17.4%. Mostly a shift toward
+  'yes', not a gain.
+- **The wordless term in three parts** (`train2.losses`, `WORDLESS_IN`, `WORDLESS_FLOOR`): the batch's mean over
+  the wordless units' cells and its mean over the lettered units' cells counted alike, and the cells outside the
+  units weighed by the cells plane's probability that they are in one. Round c18's one mean left the units a
+  fiftieth of the term, lettered cells 12 to 1 after its weights (7 and 5 on 1 to 16). Gemini's floor for the
+  outside cells, .02, would leave 50 tempted cells 12 to 1 under 30,000 others: .002.
+- **The size weight's cap 2, and a ring in the margin term** (`A_TOP`, `RING`): half the term is the background
+  within 12 pixels of an element, each pixel weighed as the heaviest element in reach.
+- **The lone-drawing 'ignore' taken out of the labels.** It covered an eighth of the ground blobs.
+
+Round c19 (those changes on the first baseline's bank; seeds 27 / 28, beside the first baseline's seed 27 on the
+same pictures): text found 93.3 / 93.0% for 90.4%; false .35 / .39 per mille for .45; blob pictures 13.0 / 13.4%
+for 12.0%, with the host rule 9.9 / 11.7% for 11.2%; lone-mark cells called wordless 85.1 / 85.4% for 78.9%;
+letter cells called wordless 5.1 / 4.4% for 1.5% (worse; not explained). At an equal share of blob pictures (17%)
+it finds 90.1% for 86.2%: a gain, not a shift. False blobs (seed 27, the audit's pictures): on the ground 116
+(first baseline 173, round c18 253), near text 39 (58, 113). Vertical text is found as well as level text (95.3%
+and 92.5%). Text 8 to 10 pixels high: 75% found, 31% of the elements not at all.
+
+The seeds: over three rounds the two seeds differ by at most .2 points of text found, .08 per mille false,
+4 points of blob pictures and 5 points of the wordless plane. From here one seed an arm; a difference under
+1 point found, .1 per mille, 5 points of blob pictures or 6 of the wordless plane takes a second seed (owner 12-08).
+
+The overfit test (`p2/m/ofit.py`; round c19's seed 27):
+
+- On 3,000 pictures it was trained on, three passes, the net does as on pictures it never saw: 92.5% found,
+  .34 per mille false, 10.0% blob pictures (test: 93.3%, .35, 13.0%). More pictures would not help; the errors are
+  of fitting.
+- Trained 1,500 steps more on its 192 worst pictures alone (53% of the wrong pixels of the 3,000): found 80.0 ->
+  98.5%, elements whole 48.5 -> 99.4%, text under 10 pixels 52.8 -> 99.5%, contrast under 24 78.4 -> 98.8%,
+  elements of 48 pixels and more whole 32.0 -> 99.6%, false 2.35 -> .05 per mille, blob pictures 46.9 -> 0%.
+  Nothing is out of the net's reach at 960x544. It does not show that a clash of labels can be learned: 192
+  pictures can be learned by heart.
+
+Decided on that (owner 12-08), for round c20:
+
+- **The characters under a corner mark are not drawn** (`synth2._paste_mark`; they were most of the missed text
+  of 48 pixels and more, and no overlay looks so).
+- **A lone compact drawing called a logo is accepted.** A map of them (a rule for compact pieces standing free on
+  a flat ground) with a training switch to leave them out was written and taken out again unused: the rule
+  covered 8 of round c19's 116 ground blobs, and about half of the 40 largest (by eye) are copies on a tiled
+  ground, which must stay 'no' (a pattern protected whole).
+- **Tiled grounds doubled** (`TILED_TEXT` .3, `BARE_TILED` .5): about a fifth of the pictures.
+- **One seed to 4,000 steps**, scored at 2,000 and 4,000 beside round c19. Hard grounds mined with the trained net
+  are for the round after.
+
+Round c20 (seed 27; the new test pictures, so round c19's figures differ from those above). Round c19 / c20 at
+2,000 steps / c20 at 4,000, mix, after grouping:
+
+- text found 93.7 / 92.8 / 95.1%; false .35 / .28 / .28 per mille; blob pictures 11.1 / 9.8 / 8.2%; with the host
+  rule 8.8 / 8.2 / 6.6% and false .25 / .23 / .23;
+- flat: found 87.3 / 86.9 / 90.5%, blob pictures 25 / 18 / 20%; dense: found 89.1 / 87.4 / 90.2%, blob 31 / 23 /
+  25%; 2d: found 88.2 / 86.3 / 90.5%, blob 16 / 15 / 18%; live: found 96.4 / 95.8 / 97.4%, blob 3 / 4 / 0%;
+- lone marks found (host rule) 78.1 / 75.4 / 82.8%; lone-mark cells called wordless 98.3 / 97.2 / 92.8%; letter
+  cells called wordless 4.6 / 3.8 / 3.4%;
+- lines found 98.3 / 99.0 / 98.6%, line-blob pictures 6.4 / 13.7 / 4.0%.
+
+Reading: the data (tiled grounds doubled, no characters under marks) cut the false pixels and the blob pictures
+of the flat and dense pictures at 2,000 steps and cost a point of text found; the 2,000 more steps gave 2.3 points
+of text found and no more false pixels (sign test, 4,000 against 2,000: no domain differs, p .08 to .73). The
+checkpoint at 2,000 is at the full rate of a 4,000-step run, not a finished 2,000-step run (its line blobs, 13.7%,
+show it). One seed. Not done: real frames.
+
+Round c20's audit (4,000 steps beside round c19, the same 450 pictures):
+
+- The cut swept: at round c19's share of blob pictures (14.6%, each domain equal) c20 finds 93.4% for 91.1%; at
+  its false rate (.46 per mille) 93.4% for about 90.2%. A gain at every cut.
+- Elements not found at all: text 5.2% for 7.4% (12 to 24 pixels high: 5% for 10%; 8 to 10 pixels: 20.7% for
+  24.1%); text of 48 pixels and more found whole 78.0% for 74.0%; lone marks not found at all 18.6% for 19.6%,
+  and at a contrast of 40 to 80 they are found at 40% (17 elements).
+- False blobs: on the ground 106 for 153, near text 32 for 46, on a 'no' plate 9 for 12; pictures with one 68 for
+  82. The 10 worst pictures hold 42% of the false pixels.
+- The 40 largest ground blobs, by eye: copies of one piece on tiled grounds (a mirrored ornamental strip, a small
+  building icon, a hatched rectangle, a round emblem: a few test pictures give most of them, one blob a copy),
+  white houses of a painted landscape, the keycaps of a rendered keyboard, the outline of dark leaves.
+
+- The count term at weight .05 and the hardest-pixel term each cut the pictures with a false text blob from 31%
+  to 8-9% and the text found from 96.6% to 88-89% (1,000 steps, one seed); at weight .01 the count term did
+  nothing. The base's weight (`train2.BLOB_WEIGHT`, .01) is a placeholder: its value needs a run of two seeds
+  and at least 2,000 steps.
+- A straight 1-pixel false line 125 pixels long puts at most 41 pixels in a square and 58 on a diagonal, under
+  the 60 the count term allows: it is held by the per-pixel term alone, where the old turned bands caught it.
+- On a clip-art ground a pasted logo ("yes") and a small drawing of the ground ("no") look alike. The measure
+  is the false text pieces on the "2d" and "flat" grounds, read with the lone marks left out and after the
+  host's corner rule (`p2/m/score5.py`).
+- The strided context, the wordless plane and the lines output at this form have no figures yet.
+
+Left for experiments or other work: the backbone's learning rate, a gate on the full-size skip by the context,
+colour emoji in the generator (it draws none; the logo bank's marks are one-colour shapes), the sorting of
+`letter_marks.json` by eye, the host's side (bar finding with a hold over time, the corner rule, the
+line-beside-a-unit rule).
 
 Open after the review of 12-07:
 
-- `evaluate2.py` does not score the graphics output: it never reads the bank's `graphic` maps, and `logo_recall`
-  still counts every corner icon, small ones included. The 12-07 figures come from the research tool
-  `p2/rule/gfx_score.py`.
+- `evaluate2.py` does not score the lines output or the wordless plane (its corner-logo figures went with the
+  logo plane); the figures come from the research tools `p2/m/score3.py` to `score5.py`.
 - Bare pictures are drawn in the test split too, so a quarter of the quick tier's 300 synthetic pictures hold no
   text; the tier must be packed again before its figures are compared with older ones.
 - Everything of 12-07 was measured at 500 steps on 8,000-item banks with one seed.
@@ -491,7 +742,7 @@ Open after the review of 12-07:
 | Loss | What it asks | Its metric (section 6) |
 |---|---|---|
 | Stroke, per element | Each element's strokes covered, the element's loss normalised by its size with a floor (`1/max(size, A_min)`), so a small title counts as much as a big one but a speck does not count thousands of times more; the native head's samples are spread over the elements. | Element recall: share of elements with at least 90% of their stroke pixels protected. |
-| False strokes, per picture | The largest false blob in each picture is pushed under the cut: the predicted opacity on negative pixels is first averaged over blob-sized windows (a 500-pixel blob fills one, a stray pixel does not), then a soft maximum over the windows; plus the plain per-pixel term. The windows are a square and 24 thin bands (each 3 by 41 pixels, turned 7.5 degrees apart) laid so that every line position falls in one, so a thin false line at any angle counts as a compact blob does (audit F3, 6; the final audit of 12-05: four bands, level, upright and both diagonals, left lines at 15-40 degrees under the cut). Off the native points the opacity is taken as its bound, the larger of the lo and hi maps: the native pass takes hi = max(hi, lo), and nothing keeps lo under hi (12-05: held on hi alone, every false blob came from lo above it). | Blob share: share of pictures with a false blob of 500+ pixels. |
+| False strokes, per picture | *Since 12-07 the windows count the pixels over the cut (`train2.count_blob`, "The one design" in section 4); the rest of this row is the term before.* The largest false blob in each picture is pushed under the cut: the predicted opacity on negative pixels is first averaged over blob-sized windows (a 500-pixel blob fills one, a stray pixel does not), then a soft maximum over the windows; plus the plain per-pixel term. The windows are a square and 24 thin bands (each 3 by 41 pixels, turned 7.5 degrees apart) laid so that every line position falls in one, so a thin false line at any angle counts as a compact blob does (audit F3, 6; the final audit of 12-05: four bands, level, upright and both diagonals, left lines at 15-40 degrees under the cut). Off the native points the opacity is taken as its bound, the larger of the lo and hi maps: the native pass takes hi = max(hi, lo), and nothing keeps lo under hi (12-05: held on hi alone, every false blob came from lo above it). | Blob share: share of pictures with a false blob of 500+ pixels. |
 | Margin at the cut | Every network pixel of an element whose stroke target is at the cut above it: each native point of the element in that pixel, anti-aliased rims included, above its share of the cut, its own target opacity times the cut over the pixel's target, so the pixel's area mean passes when all its points do (owner 12-05: element recall counts every pixel at the cut, so the loss pushes them all; earlier the rims kept the plain loss so strokes would neither harden nor fill letter counters, which is now watched on the sheets; the final audit of 12-05: a fixed level left a 1 px stroke of a 4K picture, a quarter of its network pixel, at a mean of a third of the cut). Background 2 px or more from any ink (a stroke target over 5 of 255; ignored ink counts as ink) below it, by the bound above; each by a margin. Holding the bound from 2 px keeps every native pixel more than 2 px from ink, the ones the blob share counts, under the cut: a native pixel reads map cells up to 1 px from its network pixel (audit 6, 12-05). | Both of the above at the host's cut; closed counters (`closed3`) must not get worse (the `closed3` check is not built yet: until it is, counters are checked on the sheets). |
 | Unit cells | Per cell: in a unit or not. | Unit recall: share of units found as exactly one component, judged on the cells that hold the unit's strokes (owner 12-04): a unit only names the plane its strokes take and protects no pixel itself, so the empty corners of its box ask nothing. |
 | Links | Per pair of 8-connected neighbouring cells, at least one in a unit: same unit or not; a link between cells of two different units weighted up, as one wrong link merges them. | Merge rate (units sharing a component) and split rate (units over several components). Merges are split by drawing (owner 12-04): harmful when the component holds units of two drawings (their text can stand at two depths, and the host gives a unit one plane), harmless within one drawing (a menu's rows, a table's columns); a unit in a harmless merge counts as found in unit recall (owner 12-04). |
@@ -554,7 +805,8 @@ the scores were totals only, and no real text was scored. The harness now also h
 - **Units a picture:** the predicted units per picture, mean and most, per part; real frames gave up to 54 for a
   plane table of 64.
 
-Corner channel logos without letters (owner 12-05): the closing pair protected the live test's logo anywhere from
+*History: the logo plane below was removed on 12-07; a lone logo is the text output's.* Corner channel logos
+without letters (owner 12-05): the closing pair protected the live test's logo anywhere from
 0% to 99% by frame and seed, because "ignore" gives the output no target there. P2 tries a plane of their own
 (`train2.py --logo`, `model2.Net(logo=True)`): one more output at the cells' grid, asked "is this a letterless icon
 or logo" with the bank's `icon` map as its "yes". The stroke and unit outputs keep their
@@ -568,6 +820,8 @@ the distance to the picture's edges as an input, it found 91%, but false text bl
 form the code keeps reads the features without sending its gradient into them: text scores equal the control's,
 recall is 82.5%, and it fires in a corner of 17% of the text-free pictures at a cut of 0.5. Other cuts and the
 live test's logo frames are not measured, and the owner has not ruled on keeping it.
+
+**Runs** (owner 12-07 night, taking Gemini's protocol over "one seed once two agree" and "500 steps to verify"): every comparison is two seeds of at least 2,000 steps of batch 24, scored at 500, 1,000 and 2,000; a batch of 24 holds 4 bare pictures and 20 others by the bank's slots (`synth2.BARE_BLOCK`), the same in every arm. A 500-step run only shows that the code runs.
 
 **Decision rule** (owner 12-03, after P0's seed check): an arm runs on the control's seeds, and each run is set
 against the control's run of the same seed, which saw the same training pictures. P0 found the pictures decide most
@@ -587,7 +841,8 @@ It is adopted when it is better on its target and worse on no other metric (`exp
   writes a checkpoint every 500 steps (`--resume` goes on from one); scoring them as they land and stopping early
   are still done by hand (owner 12-03), not by `exp.py`.
 - Screening: 500 steps per run. Final model: 2000 steps (owner 12-03), full tier, two seeds.
-- Learning rate: warm-up (25 steps for every run length), constant, then a short decay over the last fifth (not
+- Learning rate: warm-up (25 steps for every run length), constant, then a decay from half the steps (round c21;
+  the last fifth before) (not
   today's cosine over each run's own length, `train.py`, which gives a 500-step run another path than a 2000-step
   one). A screen is the long run's prefix with its own short decay, so the two differ only in the decay.
 - From the backbone only; no fine-tune chains. Speed: bf16 autocast, channels-last, real frames on the GPU (target
@@ -614,7 +869,13 @@ It is adopted when it is better on its target and worse on no other metric (`exp
 ## 8. Host (new contract)
 
 - Network input: the band and the frame's squeeze, (544 / H) / (960 / W) (section 3).
-- Network output: stroke bounds and features (one set), and the unit cells and links.
+- Network output: stroke bounds and features (one set), the unit cells and links, the wordless plane and the
+  lines plane.
+- Wordless units (12-07): a unit half of whose cells the wordless plane marks is kept only when nine tenths of
+  its cells lie in the corners (`model2.corner_zone`) of the picture inside its black bars. The host finds the
+  bars on the frame (dark rows and columns from the edges, held over time). Not built.
+- Lines (12-07): a pixel of the lines plane takes the plane of the nearest unit; a line far from every unit is
+  dropped. Not built.
 - Native pass: as today with one small head; writes the stroke opacity and the matte.
 - Grouping pass: connected components over the 136x240 cells in a unit, joined by their links (label propagation in
   a compute shader; its time measured). A protected pixel takes its cell's unit; if its cell is in no unit, it takes
@@ -701,3 +962,173 @@ picture by picture). One run, with real frames in training, against the run with
 
 Before P3 starts, apart from this: the mask over time for the new model (ink flicker, units that split, merge or
 change identity between frames) and the network and grouping pass timed in TensorRT.
+
+### Real frames, c17 against c20 (12-08)
+
+The 256 held-out real frames (7 sources; the redesign's training reads no real frame, so all are unseen) and the 927
+text-free pictures, one seed each. Labels are rough boxes: the sheets decide, the numbers only rank.
+
+| | c17 | c20 |
+|---|---|---|
+| overlay cells protected | 93.9% | 94.8% |
+| labelled lines hit (80% of their cells) | 93.4% | 95.4% |
+| labelled lines missed (under 20%) | 1.7% | 2.2% |
+| protected outside the labels | .84‰ | .63‰ |
+| frames with a blob outside the labels | 21.9% | 15.6% |
+| text-free: blob pictures | 8.3% | 7.3% |
+| text-free: false pixels | .57‰ | .78‰ (drawn 2d 1.41 -> 2.34‰) |
+
+What the sheets show: subtitles and big titles are whole in both; the misses are the small print of a portrait
+slide shrunk to the network's size (the one source at 82%) and half-transparent corner watermarks; most of the
+protection outside the labels is scene text (a boarding pass's print, brush characters on a flag, a phone screen),
+which the labels do not hold; c20 adds a few patches on drawn hands and hair.
+
+### Gemini's eighth answer, checked on real frames (12-08)
+
+`p2/m/real_host.py`, `yi_test.py` (logs beside them), c17 and c20, no retraining:
+
+- **The host's corner rule was missing from the real-frame and text-free scores.** With it (c20): real frames with
+  a blob outside the labels 16.0% -> 6.6%, text-free blob pictures 7.4% -> 3.8% (drawn 2d 14.1% -> 8.1%); text found
+  unchanged. c17 gains less (21.9% -> 12.5%, 8.6% -> 7.6%): its wordless plane was weaker.
+- **A portrait frame fed upright** (960 high, 544 wide: as many pixels, squeeze about 1) instead of squeezed: on the
+  32 portrait frames c20's lines hit 80% -> 100%, cells 81.5% -> 95.2%, no blob after the host rule. The network was
+  never trained at that shape. So the portrait source's misses were the squeeze, not small print alone.
+- **The character 一 is taken for a line.** Plain subtitles holding 一 on text-free film pictures (240 pictures, per
+  character): 一 loses 7-20% of its occurrences outright (other characters 0-1.4%), its ink is 69-82% protected
+  (others 98.5-99.9%), and the lines output calls it a line 78-97% of the time. c17, c19 and c20 are alike, so the
+  ring margin of c19 did not cause it (Gemini's guess); the labels did: `_level_rules`' 'divider' and the bank's
+  'time' decoration draw a dash about one glyph long on the text's middle line, a glyph gap away, often in the text's
+  colour, labelled 'no'.
+- Not true as told: that half the portrait source's misses were whole normal subtitles (they are found but for 一).
+
+### Round c21: what it changes (12-08)
+
+Owner's rulings after Gemini's eighth answer, and Gemini's ninth answer on the audit (`GEMINI_C21_AUDIT.md`):
+
+- **Seven network shapes, nothing squeezed much.** A picture is read at the one of `elements.SHAPES` nearest its
+  own width to height (`net_size`): 544x960 (9:16), 608x832 (3:4), 704x704, 832x608 (4:3), 960x544, 1088x448 (21:9),
+  1344x384 (32:9), columns x rows. One set of weights. Every side is a multiple of 32 (the backbone halves five
+  times; multiples of 16 failed) and no shape has more pixels than 960x544. The squeeze is at most 1.10 in the bank
+  and about 1.22 between two shapes; the model still takes it. The bank's manifest lists each item's shape, a batch
+  holds one shape (`train2.batches`: each shape's items wait in a line, in the stream's order), the tiers keep any
+  shape in the level picture's array (`evaluate2._fold`). Shares in the bank: 16:9 62%, 9:16 13%, 3:4 7%, 1:1 5%,
+  4:3 5%, 21:9 5%, 32:9 3%. **The host still feeds 960x544 squeezed: a c21 net is out of its training range on any
+  stream that is not 16:9 until the host feeds these shapes.**
+- **A short stroke beside text is text.** The owner: both outputs are protected, they were split because lines and
+  letters look different, and a short dash looks like a stroke of 一. A line shorter than `DASH` = 2 glyph heights
+  (2.4 since round c22, below)
+  (dividers' short dashes, bars between items, a time card's dashes and end bars, the stroke under or beside a
+  character card's name, an underline under one or two characters) is 'yes' in the text output and 'ignore' in the
+  lines output; longer ones stay lines. No underline is drawn between 1.6 and 2.3 glyph heights, long dividers are
+  2.2-3.5, so little sits at the boundary.
+- **Portrait pictures** get normal subtitles half the time (they had only 'short' ones).
+- **See-through names and titles:** 38% of the 'credit' and 'title' pastes at opacity x .30-.75. `LOW` stays off.
+- **Grounds:** bare-picture domains 2d x2, 3d, flat x2, dense x2; the tiled share halved for 2d; grounds c20 put a
+  blob on (mined by domain, read by eye, `TEXT_MASK_HARD_GROUNDS`) are drawn with chance min(30%, 1% a listed ground).
+- **The alike planes** (Gemini's self-similarity layer): the coarsest features projected to 24, unit length; per
+  cell the best likeness to any cell more than 2 away and the log of how much is alike; joined with zero-initialised
+  weights, so the start is unchanged. The likeness (B x N x N) is worked out 4 pictures at a time under
+  `checkpoint`: kept whole it cost 1 GiB and the run ran out of memory.
+- **Weights and rates:** wordless term .35 lone / .45 letters / .20 off, the fringe of a unit out of 'off'; lone
+  marks weigh 1.5 times; the backbone at 3e-4, the decay from half the steps.
+- **Memory with seven shapes:** the card's kept blocks of one shape fit no other, so they are let go when the shape
+  changes, and a step that still finds no room is done again from the same random state. A step takes .93 s (.5 s
+  with one shape).
+- **Measured and dropped:** a detail channel (the native brightness range inside each network pixel). On 216 real
+  frames at about 1080p it tells overlay cells from 'no' cells worse than the small picture's own local range (AUC
+  .922 against .965; .810 against .829 on the cells c20 missed) and adds nothing to it. Not known at 4K.
+
+### Round c21: results (12-08)
+
+One seed. Trained at batch 20 for 4,800 steps (the same 96,000 pictures as 24 x 4,000): at batch 24 the card filled
+with seven shapes and the run stopped as too slow. Both nets are fed at the seven shapes and scored with the host's
+corner rule (`score6.py` on 450 drawn pictures kept by `score6_gen.py`, `real_host2.py`, `yi_test2.py`; logs
+`score_c21.log`, `real_host_c21.log`, `yi_test_c21.log`). The drawn pictures' labels follow c21's dash rule.
+
+| | c20 | c21 |
+|---|---|---|
+| Drawn, mix, host rule: letters found | 95.1% | 96.3% |
+| false, per mille | .25 | .17 |
+| blob pictures | 7.9% | 5.8% |
+| lone marks found | 81.2% | 83.6% |
+| Lines output: false per mille / blob pictures | .077 / 5.1% | .042 / 2.9% |
+| Text-free pictures, host rule: false per mille / blob pictures | .38 / 3.8% | .21 / 2.2% |
+| of them drawn 2d | 1.07 / 8.5% | .60 / 5.2% |
+| Real frames, host rule: cells | 95.6% | 95.6% |
+| lines hit / part / missed | 97.1 / 2.2 / .7% | 96.8 / 2.7 / .5% |
+| outside the labels, per mille / blob frames | .45 / 6.2% | .42 / 6.6% |
+| 一 (122, wide): lost by the text output / called a line | 10.7% / 90% | 3.3% / 9% |
+| 一: protected by either output / lost by both | 96.3% / 1.6% | 95.4% / 1.6% |
+
+- Fewer false pixels picture by picture on 2d (44 against 26, p = .04) and dense (45 against 26, p = .03); live, 3d
+  and flat are not told apart.
+- By shape (host rule, letters found c20 -> c21): 9:16 92.1 -> 94.3%, 3:4 96.2 -> 96.9%, 1:1 89.3 -> 89.6%, 4:3 93.0
+  -> 94.6%, 16:9 94.2 -> 94.7%, 21:9 97.2 -> 97.4%, 32:9 91.9 -> 94.5% (6 to 64 pictures a shape but 16:9's 280).
+- The real frames are level within a line or a frame of 256: no gain there. Before the host rule c21 has more blob
+  frames (18.8% against 11.3%); the rule drops them as wordless units.
+- 一 moved to the text output as ruled, and the lines output no longer fires on letters (20% -> 0% of ordinary
+  characters); what the two outputs protect together did not change.
+
+### Round c22: what it changes (12-08)
+
+Owner's rulings on c21's real-frame errors, the audit before the render, and Gemini's review of the plan
+(`GEMINI_C22_PLAN.md`):
+
+- **Only clearly readable text is 'yes'.** Text or decoration too faint to read at the picture's native size is
+  'ignore' (`elements.ring_contrast` applies `faint`); readability is judged at native resolution, never on a
+  shrunken sheet.
+- **The dash boundary is 2.4 glyph heights** (`DASH`), and a band around it (`DASH_BAND`) is 'ignore' in both
+  outputs; the rule holds for the bank's 'time' and 'deco' pastes and the cards too, and a vertical separator shorter
+  than the band's upper end is not drawn.
+- **Big scene characters behind a corner logo are not drawn** (owner 12-08).
+- **See-through watermarks are not handled** (owner 12-08: they move, so two frames do not tell them from the
+  picture). The generator draws none; a hardly visible one in a real frame is 'ignore'.
+- **Glitch titles** (`synth2._glitch`): a quarter of the bank's 'title', 'short' and 'opening' pastes without a
+  plate have the red channel shifted one way and green and blue the other by 3-10% of the glyph size (2 px at
+  least), and up to three bands torn sideways by up to .15 of the size. Both shifted copies are 'yes'. The real
+  frames' glitch titles were the boxes no net read a stroke in.
+- **Real frames in training.** All 20 labelled videos (848 frames; the owner downloads new ones for the test), so
+  the real part of section 6 has no held-out frame until those are labelled. `real_bank4.py` (research folder)
+  builds the bank from the boxes and the nets' ink; three faults Gemini found in it are fixed: the wordless plane
+  asks 'not wordless' on a text unit (it was 'ignore' everywhere), the ignore collar around a box stops at 2.5 glyph
+  heights (it flooded along connected ink), a stroke's label is its ink's own opacity with the soft rim (it was a
+  hard cut). Scene text on an object is 'no', never 'ignore'. Seven boxes of glitch titles got their strokes from a
+  colour search (`real_fill.py`); a brush-like glyph on a red ground in one video stays 'ignore'.
+- **Mixing** (`train2.batches`, `train2.Mixed`): `--real-n` 3 of a batch's 20 are real frames of the batch's shape,
+  for a shape with at least 30 frames (16:9 and 9:16 here; 18 frames of other shapes are not read). Each frame is
+  read some twenty times a round; each reading has its own gain (1 +- .12) and offset (+- 12 levels), the picture
+  and its native colours alike.
+- **A fault of the round:** the run began twice reading drawn pictures for the real items (`mixed_source`, with its
+  test since). With every picture of one shape it would have trained without a real frame and said nothing.
+
+### Round c22: results (12-08)
+
+One seed, batch 20, 4,800 steps, as c21. The drawn pictures are new (`score6_pics_v3`: this round's labels), so
+c20's and c21's figures differ from the table above. Logs `score_c22.log`, `real_host_c22_v3.log`,
+`real_fit_c22.log`.
+
+| | c20 | c21 | c22 |
+|---|---|---|---|
+| Drawn, mix, host rule: letters found | 89.9% | 91.1% | 90.7% |
+| false, per mille | .25 | .17 | .20 |
+| blob pictures | 8.0% | 5.7% | 7.5% |
+| lone marks found | 80.8% | 83.2% | 83.7% |
+| Lines output: false per mille / blob pictures | .053 / 3.9% | .028 / 1.8% | .023 / 1.4% |
+| Text-free pictures, host rule: false per mille / blob pictures | .38 / 3.8% | .21 / 2.2% | .28 / 3.0% |
+| of them drawn 2d | | .60 / 5.2% | .83 / 8.1% |
+| Real frames c22 trained on (256, the earlier test videos): cells | 95.7% | 95.7% | 98.5% |
+| stroke pixels protected, those 256 / the other 592 | 88.5 / 75.1% | 89.8 / 65.7% | 99.2 / 99.7% |
+| false per mille in 'no', those 256 / the other 592 | .28 / 1.70 | .29 / 1.62 | .06 / .05 |
+| blob frames, those 256 / the other 592 | 4.3 / 28.4% | 5.1 / 27.2% | .4 / .7% |
+
+- **c22 learned its real frames; nothing here says it reads new ones better.** Every real frame scored is in its
+  training set. The rows only show that the labels can be learned and the net has the room.
+- **On pictures it has not seen it is level with c21 or a little worse**, inside what two seeds of one setting
+  differ by: no gain from the real frames is shown, and no certain loss. The drawn 2d text-free pictures are where
+  it is worse (three of twenty items a batch are no longer drawn; not tested).
+- **Host variants on the 592 frames c20 and c21 never saw** (`real_fit.py`): keeping a weak stroke (opacity 16)
+  joined to a strong one (50) inside a unit lifts elements protected whole from 58 to 80% (c20) and 62 to 80%
+  (c21), for a third more false pixels (1.70 to 2.34 per mille, c20). The wordless gate for corner units (mean
+  cells .75) changes almost nothing.
+- Not counted apart: what the glitch titles and the seven filled boxes did. Open: labelled frames of new videos,
+  the host rule in `evaluate2`, the host's seven shapes.

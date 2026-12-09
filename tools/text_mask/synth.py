@@ -413,7 +413,9 @@ def logo(rng, W, H, plate, alpha, logo_alpha=None, word_alpha=None, free=None, f
         sh = cv2.GaussianBlur(mark, (0, 0), max(.6, size * .03))
         plate[ss] = plate[ss] * (1 - .6 * k_op * sh[..., None])
         edge = sh if plate_alpha is None else cv2.GaussianBlur(icon, (0, 0), max(.6, size * .03))
-        shape = np.maximum(own, np.clip(edge * 1.5, 0, 1) * (edge > .35))
+        # (the whole soft edge: cut at .35 its skirt darkened the picture by up to 50 levels with no label, 'no'
+        # beside the mark; Gemini's fifth answer. Where it does not show, visible() drops it.)
+        shape = np.maximum(own, np.clip(edge * 1.5, 0, 1))
     plate[ss] = plate[ss] * (1 - k_op * mark[..., None]) + k_op * mark[..., None] * col
     if alpha is not None and logo_alpha is None:
         alpha[ss] = np.maximum(alpha[ss], shape)
