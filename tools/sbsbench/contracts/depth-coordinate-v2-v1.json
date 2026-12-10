@@ -1,5 +1,5 @@
 {
-  "schema": 139,
+  "schema": 140,
   "vector_width": 4,
   "capture_provenance": {
     "schema": 3,
@@ -10,9 +10,9 @@
     "schema": 43,
     "logical_model": "text_mask_small_modelopt_fp16",
     "asset_path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
-    "artifact_onnx_sha256": "364da9b46bc6fbd66cb71d001e704bc5ea2781ecdfc330fa80539404474c82e4",
-    "source_url": "local-training://mask-own-20261129/claude-lu27/step-2000",
-    "source_onnx_sha256": "f90ce656578f44e333714a8f4b2c9e066ba09579c0a630439b69ce06eb32131f",
+    "artifact_onnx_sha256": "5410c01c6090650b77ae1f36b5c4b61141568ee274a897e65a0091552705e16e",
+    "source_url": "local-training://p1/simple/base2s27/step-4800",
+    "source_onnx_sha256": "66e51a2b28bf8b3a16f1bf573ae430aea5f345d937bfecf11283c01c9736c522",
     "conversion_tool": "nvidia-modelopt",
     "conversion_version": "0.45.0",
     "conversion_recipe": "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1",
@@ -308,7 +308,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "aa6ed766bd44b2d24ed336b6866dad7c03e30d950dea3b031144baf3f9967e8f"
+    "source_closure_sha256": "82dc88be28c431dfcc78f379f096b2d87f9d3fac223bbd2e1ddf972a2fb6e5d1"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,

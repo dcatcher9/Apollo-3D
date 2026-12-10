@@ -14,10 +14,10 @@ from onnx import TensorProto
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO_ROOT / "tools" / "sbsbench" / "contracts" / "depth-coordinate-v2-v1.json"
 ASSETS_ROOT = REPO_ROOT / "src_assets" / "windows" / "assets"
-# The packaged model: the whole-picture model lu27 at step 2000, a fine-tune of lzc27 step 1000 with the unit head.
-CHECKPOINT_NAME = "text_mask_whole_lu27_step2000.pt"
-CHECKPOINT_SHA256 = "c2004012a0d7db278fbd54d2fec18d5f94c94d233b0ee4fb4410eac1e51a9ca5"
-WEIGHTS_SHA256 = "1a0cfc0591aeffca73ac43ad8e806c7d883f2c2218a723bb811040775e37d9f2"
+# The packaged model: the simple model base2s27 (tools/text_mask/RESULTS.md), in the nineteen-plane form.
+CHECKPOINT_NAME = "text_mask_simple_base2s27.pt"
+CHECKPOINT_SHA256 = "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05"
+WEIGHTS_SHA256 = "5b00025fdab384be85844a72621e39c02f40b63e2e18a48f1dfa896503c6ef96"
 
 
 class TextMaskModelAssetTests(unittest.TestCase):
@@ -90,15 +90,10 @@ class TextMaskModelAssetTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((weights / name).read_bytes()).hexdigest(), expected)
         self.assertEqual(source["checkpoint_sha256"], CHECKPOINT_SHA256)
-        self.assertEqual(source["url"], "local-training://mask-own-20261129/claude-lu27/step-2000")
-        # The export's switches: the five of the network, the least logo size the owner chose (12-02) and the unit head.
-        self.assertEqual(
-            source["model_switches"],
-            "MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_LOGO_ZONE=.28 MASK_LOGO_OPEN=7 MASK_UNITS=1",
-        )
-        # export.py exports the packaged checkpoint by default.
+        self.assertEqual(source["url"], "local-training://p1/simple/base2s27/step-4800")
+        # export_simple.py exports the packaged checkpoint by default.
         text_mask_paths = (REPO_ROOT / "tools" / "text_mask" / "paths.py").read_text(encoding="utf-8")
-        self.assertIn(f"CHECKPOINT = HERE / 'weights' / '{CHECKPOINT_NAME}'", text_mask_paths)
+        self.assertIn(f"SIMPLE_CHECKPOINT = HERE / 'weights' / '{CHECKPOINT_NAME}'", text_mask_paths)
 
     def test_model_is_self_contained_fp16_compute_with_fp32_boundaries(self):
         model = onnx.load(self.asset_path, load_external_data=False)

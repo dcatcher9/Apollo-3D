@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 139u;
-  inline constexpr std::uint32_t contract_tag = 0x6D905345u;
-  inline constexpr std::string_view contract_canonical_sha256 = "0aecf3060b02b1fe226b6d92a650e4315431943397fb5265f52bbdd9632620b7";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "6d905345418f26709605ff2f298aface8fe38c02378e28b0c71b53ef2add5224";
+  inline constexpr std::uint32_t contract_schema = 140u;
+  inline constexpr std::uint32_t contract_tag = 0xEB728CCEu;
+  inline constexpr std::string_view contract_canonical_sha256 = "87e7656f5e1154be9748123d288915de4b6c33f63e2a67b878707727cd29c736";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "eb728ccee485b51958086b6fc1865a42edbb2085b3c2592f1ac3f3eed87ea6c9";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -44,9 +44,9 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t text_band_max_extent = 5120u;
   inline constexpr std::string_view text_mask_model_name = "text_mask_small_modelopt_fp16";
   inline constexpr std::string_view text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx";
-  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "364da9b46bc6fbd66cb71d001e704bc5ea2781ecdfc330fa80539404474c82e4";
-  inline constexpr std::string_view text_mask_source_url = "local-training://mask-own-20261129/claude-lu27/step-2000";
-  inline constexpr std::string_view text_mask_source_onnx_sha256 = "f90ce656578f44e333714a8f4b2c9e066ba09579c0a630439b69ce06eb32131f";
+  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "5410c01c6090650b77ae1f36b5c4b61141568ee274a897e65a0091552705e16e";
+  inline constexpr std::string_view text_mask_source_url = "local-training://p1/simple/base2s27/step-4800";
+  inline constexpr std::string_view text_mask_source_onnx_sha256 = "66e51a2b28bf8b3a16f1bf573ae430aea5f345d937bfecf11283c01c9736c522";
   inline constexpr std::string_view text_mask_conversion_tool = "nvidia-modelopt";
   inline constexpr std::string_view text_mask_conversion_version = "0.45.0";
   inline constexpr std::string_view text_mask_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1";

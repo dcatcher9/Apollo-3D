@@ -544,3 +544,24 @@ python simple.py run simple/lines_real_score.py name=<net.pt> [...]
 An ignored stroke is written as `CUT // 2`: over 'no' and under the cut. A real-frame figure is fair only for
 frames no training mix holds: `real_tier` is in the mix, so `real_host2.py`'s real part is a training figure for a
 net trained with `--real`. In the line test only clips c23 and c24 are held out.
+
+### Packaging the simple model
+
+The packaged model is the simple model `weights/text_mask_simple_base2s27.pt`:
+
+```
+<training python> -I export_simple.py <out-dir>
+<modelopt python> -I convert.py <out-dir>
+```
+
+The host's native pass was written for the whole-picture model. `export_simple.py` writes the simple model in that
+model's form, so the host runs it unchanged: the same nineteen planes (the text answer in the text planes, the line
+answer in the logo planes) and weights that make each small network give the answer between the cells. Its
+docstring has the planes; [Host SBS pipeline](../../docs/host-sbs.md#text-mask) owns what the host does with them.
+The host's mask is the answer enlarged in logits and the scorers' is enlarged in probabilities; they differ only at
+edges (on the three fixture pictures, 1.7 to 2.3% of the protected pixels fall on the other side of the cutoff).
+Then package as [above](#export-and-convert-no-outside-data): copy the two files, move the pins, raise the
+contract's schema, and run `HostSbsTextMaskGpuTest` with the fixtures.
+
+Open, before a use on pictures that are not 16:9: the host stretches every picture to 960x544, and this model was
+trained on unstretched pictures of seven shapes.

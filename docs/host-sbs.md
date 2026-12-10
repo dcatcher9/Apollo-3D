@@ -81,8 +81,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 139/tag `0x6D905345`, canonical SHA-256
-`0aecf3060b02b1fe226b6d92a650e4315431943397fb5265f52bbdd9632620b7`. It binds the
+schema 140/tag `0xEB728CCE`, canonical SHA-256
+`87e7656f5e1154be9748123d288915de4b6c33f63e2a67b878707727cd29c736`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `aa6ed766bd44b2d24ed336b6866dad7c03e30d950dea3b031144baf3f9967e8f` |
-| `parallax_v2_live_renderer` | 2 | `b41fdad29d90c317bbddf4b86bcfb0020f0ad7ff74973d6fb4a5ed9a1c55cd5f` |
+| `parallax_v2_producer` | 19 | `82dc88be28c431dfcc78f379f096b2d87f9d3fac223bbd2e1ddf972a2fb6e5d1` |
+| `parallax_v2_live_renderer` | 2 | `46df6aace767a4b180db863c36bfa9cd62c4eb217a4af26ec91ab5726941c841` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -414,15 +414,15 @@ covers the whole band: no interval of its rows, and no interval of the field's r
 out.
 
 **The network.** `models/text_mask_small_mixed_fp16_fp32io.onnx` runs beside the depth model as
-the optional child of the same conditional root. Its output is nineteen planes of the input's
-size. The native pass reads sixteen of them: for text, a lower and an upper bound of the ink in
-each cell and six features; for logos, a lower and an upper bound, which the network keeps to the
-picture's four corners, and six features of the logo's own decoder. Plane 0, the network's
-level-line region, is not read by the host, nor are planes 17 and 18: the logits of each overlay
-unit's box and of its core (the box less one cell around), exported for a later grouping of the
-protected pixels by unit and read by no pass yet. Inside the network, text outside a level line is
-already removed from the bounds, so tilted and scene text, and the strokes of line drawings,
-do not reach the mask. How the
+the optional child of the same conditional root. It is the simple model: per cell one answer of
+three, ground, text, or line and decoration. Its output keeps the nineteen planes of the model
+before it, of the input's size, and the native pass reads six of them: for text, a lower and an
+upper bound per cell and the text answer as a logit; for lines, the same of the line answer, in the
+planes that held the corner logos' (so a pixel only a line protects is recorded as a logo's was).
+A bound is certain: the upper bound is high where the answer nears the cutoff in a cell or one
+beside it, the lower bound where it is sure in all of them. The other planes are constants no pass
+reads. The network was trained on pictures of seven shapes, unstretched; the host still stretches
+every picture to 16:9, so a picture of another shape is read out of its training. How the
 network was trained, scored and packaged, and how to rebuild the packaged files, is owned by
 [the text mask model's own folder](../tools/text_mask/README.md).
 
@@ -432,12 +432,12 @@ band's width and its height each map to the grid on their own, which undoes a na
 stretch. The
 opacity is 0 where H is under 0.1, L where the bounds agree, and otherwise L + (H - L) * s, where
 s comes from a small network (59 inputs, 48 and 24 hidden units, weights in
-`models/text_mask_small_weights.bin`) that reads the pixel's colour, its differences to sixteen
-neighbours and the planes at the pixel. The logo's opacity is made the same way from its own
-bounds and features, with a second small network of the same shape. Each is rounded to eight bits; the pass
-stores the greater, as the model's own prediction does, and the matte: 1 where it is 38 of 255 or
-more. Text and corner logos are therefore one opacity and one matte, and nothing after the pass
-tells them apart.
+`models/text_mask_small_weights.bin`). With the simple model its weights make s the answer between
+the cells: the sigmoid of the four cells' logits blended by the pixel's place. The line's opacity
+is made the same way from its own bounds and logit, with a second small network of the same shape.
+Each is rounded to eight bits; the pass stores the greater, and the matte: 1 where the text is 38 of
+255 or more, 2 where only the line is. Text and lines are therefore one opacity and one matte, and
+nothing after the pass tells them apart.
 
 **The plane.** `host_sbs_text_plane_cs.hlsl` holds the rest. `begin_main` reads the completed
 root: a held root changes nothing; otherwise it records whether the mask network ran for this

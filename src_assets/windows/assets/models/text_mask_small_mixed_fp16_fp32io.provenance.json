@@ -2,25 +2,25 @@
   "schema": 1,
   "artifact": {
     "path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
-    "bytes": 5391665,
-    "sha256": "364da9b46bc6fbd66cb71d001e704bc5ea2781ecdfc330fa80539404474c82e4",
+    "bytes": 9686691,
+    "sha256": "5410c01c6090650b77ae1f36b5c4b61141568ee274a897e65a0091552705e16e",
     "self_contained": true
   },
   "weights": {
     "path": "models/text_mask_small_weights.bin",
     "bytes": 33056,
-    "sha256": "1a0cfc0591aeffca73ac43ad8e806c7d883f2c2218a723bb811040775e37d9f2",
-    "layout": "rows of four float32: the text head, then the logo head; each 59 inputs, 48 and 24 hidden units"
+    "sha256": "5b00025fdab384be85844a72621e39c02f40b63e2e18a48f1dfa896503c6ef96",
+    "layout": "rows of four float32: the text head, then the line head; each 59 inputs, 48 and 24 hidden units; each gives the sigmoid of its first feature (tools/text_mask/export_simple.py)"
   },
   "source": {
     "logical_model": "text_mask_small",
-    "url": "local-training://mask-own-20261129/claude-lu27/step-2000",
-    "bytes": 10484319,
-    "sha256": "f90ce656578f44e333714a8f4b2c9e066ba09579c0a630439b69ce06eb32131f",
-    "checkpoint_sha256": "c2004012a0d7db278fbd54d2fec18d5f94c94d233b0ee4fb4410eac1e51a9ca5",
-    "model_switches": "MASK_GH=544 MASK_AXES=1 MASK_LOGO_SEP=1 MASK_BRANCH=1 MASK_LOGO_ZONE=.28 MASK_LOGO_OPEN=7 MASK_UNITS=1",
-    "training_switches": "MASK_OVERLAY_BANK_EXTRA=E:/ApolloDev/research/overlay-bank-20261202c/train MASK_CARDS=.5 MASK_DECO=.5 MASK_TIMES=.3 MASK_WM=.08 MASK_CORNER_NEG=1 MASK_MARK_MIN=.025 MASK_LINE_NEG=.35 MASK_DENSE_LINES=.6",
-    "training_run": "claude-lu27 from claude-lzc27/step-1000.pt: seed 27, 2000 steps, --batch 6 --workers 10 --lr 3e-4 --blr 2.4e-5, MASK_UNITS=1 (research/live-round-20261202/run8.sh)",
+    "url": "local-training://p1/simple/base2s27/step-4800",
+    "bytes": 19082230,
+    "sha256": "66e51a2b28bf8b3a16f1bf573ae430aea5f345d937bfecf11283c01c9736c522",
+    "checkpoint_sha256": "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05",
+    "model_switches": "simple.py as it is (one three-answer output); written in the earlier nineteen-plane form by export_simple.py",
+    "training_switches": "SIMPLE_DERIVED=1 (now the only form)",
+    "training_run": "base2s27: seed 27, 4800 steps, --batch 23 --real-n 6, bank_l2 and the real mix teach_mix2_no (tools/text_mask/RESULTS.md, \"Simple model\")",
     "backbone": "PP-OCRv6 small text detector (stem and neck), fine-tuned",
     "backbone_onnx_sha256": "422abe6e40a039b7776234b5c20439235c4ba1f432b62a27ed6abf6a1c9467dc",
     "license": "Apache-2.0"
@@ -36,8 +36,8 @@
   },
   "graph": {
     "opset": 17,
-    "nodes_before": 591,
-    "nodes_after": 594,
+    "nodes_before": 544,
+    "nodes_after": 542,
     "input": {
       "name": "band",
       "dtype": "float32",
@@ -60,25 +60,25 @@
       ]
     },
     "output_planes": [
-      "the level-line region as a probability (not read by the host)",
-      "text lower bound (logit)",
-      "text upper bound (logit)",
-      "text feature 0",
-      "text feature 1",
-      "text feature 2",
-      "text feature 3",
-      "text feature 4",
-      "text feature 5",
-      "logo lower bound (logit)",
-      "logo upper bound (logit)",
-      "logo feature 0",
-      "logo feature 1",
-      "logo feature 2",
-      "logo feature 3",
-      "logo feature 4",
-      "logo feature 5",
-      "overlay-unit box (logit; not read by the host yet)",
-      "overlay-unit core (logit; not read by the host yet)"
+      "0 (not read by the host)",
+      "text lower bound (logit, +20 or -20)",
+      "text upper bound (logit, +20 or -20)",
+      "the text answer as a logit, -8 to 8",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "line lower bound (logit, +20 or -20)",
+      "line upper bound (logit, +20 or -20)",
+      "the line answer as a logit where a line is the likelier half, else -8",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "-20 (not read by the host)",
+      "-20 (not read by the host)"
     ]
   }
 }
