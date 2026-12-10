@@ -282,8 +282,8 @@ class Synth2Rules(unittest.TestCase):
                     continue
                 drawn += 1
                 self.not_text(finish((t, pl, False), sep=True), t, pl, (kind, seed))
-            if kind == 'bars':
-                self.assertEqual(drawn, 0, kind)  # every bar is short: text
+            if kind in ('bars', 'dots'):
+                self.assertEqual(drawn, 0, kind)  # every bar is short, a dot is the character: text
             else:
                 self.assertGreaterEqual(drawn, 4, kind)
 
@@ -299,7 +299,7 @@ class Synth2Rules(unittest.TestCase):
             held += bool(L.any())
             line += int(L.sum())
             yes += int((L & (it['stroke_net'] >= E.CUT)).sum())
-        self.assertGreaterEqual(held, 5)
+        self.assertGreaterEqual(held, 4)  # 16 of 24 at this seed since 12-10 (the kinds of real video); 4 of these 8
         self.assertLess(yes, .1 * line)
 
     def test_rules_leave_the_rest_of_a_picture(self):

@@ -184,8 +184,20 @@ SEPARATORS = ['·', '・', '｜']
 # RULES_TRIES: draw()s of the separator drawing, each placed anew up to TRIES times.
 # RULES .16 since 12-05 (with SEP_FAINT and SEP_THICK: separators found 92% and 90% on seeds 27 and 28 at 2000
 # steps, 73% and 72% without the extra, blob shares within seed noise).
-RULES, RULES_UPRIGHT, RULES_TRIES = .16, .5, 3
-RULE_KINDS = ['rows', 'divider', 'underline', 'bars']
+# Owner 12-10, after a survey of 394 frames of 26 real videos (three readers): real video has no rule under, over
+# or between lines of text; it has short bars and dots between two items, a bracket pair or corner marks round a
+# block, and a thick bar at the start of a line. RULES .16 before: 13% of the bank's pictures had a line, and three
+# drawn pictures fewer in a batch of twenty lost the lines (88% to 68% found). The upright half stays (owner 12-10:
+# real video commonly has two columns of upright text with an upright line between them; the survey's 26 videos
+# had none, they are not all video).
+RULES, RULES_UPRIGHT, RULES_TRIES = .3, .5, 3
+# Of the upright separator drawings, the share drawn as a character introduction (_intro). Found in the owner's
+# clips 12-10 (16 frames of one series, at 2 s a frame): s2 and the simple net protect its letters and miss its
+# hairline in every frame looked at, though they find 96% and 88% of the bank's lines.
+INTRO = .5
+RULE_KINDS = ['rows', 'divider', 'underline', 'bars', 'dots', 'bracket', 'corners', 'accent']
+RULE_SHARES = [.08, .08, .08, .2, .12, .2, .1, .14]  # the survey's order: bars, brackets, dots; rules are rare
+LINE_KINDS = [k for k in RULE_KINDS if k not in ('bars', 'dots')]  # the kinds whose marks are lines, not text
 # glyph heights: a dash or bar on a line of text shorter than this is text (_level_rules, _short_dashes). 2.4, not
 # 2 (owner 12-08): the double dash of Chinese text is two glyphs long and was called a line 71% of the time
 DASH = 2.4
@@ -462,7 +474,8 @@ class Pictures2(F.Pictures):
         taken = np.zeros((Gh, Gw), np.uint8)  # the drawings' ink so far, on the true-shape grid
         clear = np.zeros((Gh, Gw), bool)  # within NEAR glyph heights of a drawing's ink: no 'no' look-alike there
 
-        def draw(fn, *, mark=False, plates=False, scene=False, direction=None, shown=None, sep=False):
+        def draw(fn, *, mark=False, plates=False, scene=False, direction=None, shown=None, sep=False,
+                 out=False):
             """Runs fn(text, mark) or, with plates, fn(text, mark, plates) on fresh full-size maps (mark None unless
             asked); scene: the drawing is a sign or a graphic's word (labelled as any drawn text, owner 12-06; the
             stats call its text 'scene');
@@ -476,7 +489,8 @@ class Pictures2(F.Pictures):
             line's glyph shares inside the picture (synth.distract); a drawing with a line cut to under EDGE_GLYPHS
             shown glyphs is a piece cut by the picture's edge, its text ignored (_finish2); the shares are kept
             ('shares') for the label gate. sep: the drawing's plates are lines (its map 'sep_net'; 'no' like any
-            plate, 12-06)."""
+            plate, 12-06). out: overlay text out of the owner's scope (12-09: a copyright line, a web address, a clock
+            and such small corner text are not what the mask is for): its text is ignored, as a piece's is."""
             before = plate.copy()
             for _ in range(TRIES):
                 t = np.zeros((H, W), np.float32)
@@ -509,7 +523,7 @@ class Pictures2(F.Pictures):
                 box = np.s_[max(0, ys[0] - m):ys[-1] + 1 + m, max(0, xs[0] - m):xs[-1] + 1 + m]
                 drawn.append(dict(t=t, mk=mk, pl=pl, box=box, crop=before[box].copy(), direction=direction,
                                   scene=scene, lettered=self.lettered,
-                                  piece=is_piece(shown or []), shares=[list(x) for x in shown or []], sep=sep))
+                                  piece=is_piece(shown or []) or out, shares=[list(x) for x in shown or []], sep=sep))
 
         def strip(height, y0):
             height = int(min(H, max(16, height)))
@@ -542,7 +556,8 @@ class Pictures2(F.Pictures):
             12-07: drawn into the mark's maps, a credit in another corner made the mark one "beside text")."""
             draw(lambda t, mk, pl: self._paste_mark(r, plate, t, mk, W, H, pl), mark=True, plates=True, direction=0.)
             if self._bank('credit') and r.random() < .5:
-                draw(lambda t, _, pl: self._paste_bank(r, 'credit', plate, t, W, H, pl), plates=True, direction=0.)
+                draw(lambda t, _, pl: self._paste_bank(r, 'credit', plate, t, W, H, pl), plates=True, direction=0.,
+                     out=True)
 
         def in_strip(s, f, plates=False):
             """f(text_strip, mark_strip[, plate_strip]) on a strip of the picture."""
@@ -596,7 +611,9 @@ class Pictures2(F.Pictures):
         if not text_free and not self.separators and rr.random() < RULES:
             upright, n0 = rr.random() < RULES_UPRIGHT, len(drawn)
             for _ in range(RULES_TRIES):
-                if upright:  # columns with lines between them
+                if upright and rr.random() < INTRO:  # a character introduction: name, hairline, small column
+                    draw(lambda t, _, pl: _intro(rr, W, H, plate, t, pl), plates=True, direction=90., sep=True)
+                elif upright:  # columns with lines between them
                     draw(lambda t, _, pl: _vertical(rr, W, H, plate, t, pl, force=True, hard=True), plates=True,
                          direction=90., sep=True)
                 else:
@@ -678,12 +695,15 @@ class Pictures2(F.Pictures):
                               plates=True), mark=True, plates=True, direction=0.)
             if rng.random() < .4:  # a level notice or clock near the top corners
                 s, h = strip(band, 0)
-                draw(in_strip(s, lambda ts, ms: distract(rng, W, h, plate[s], ts, tilted=False)), direction=0.)
+                draw(in_strip(s, lambda ts, ms: distract(rng, W, h, plate[s], ts, tilted=False)), direction=0.,
+                     out=True)
         elif recipe == 'vertical':
             draw(lambda t, _, pl: _vertical(rng, W, H, plate, t, pl, force=self.separators), plates=True,
                  direction=90., sep=True)
         elif recipe == 'rules':
-            draw(lambda t, _, pl: _level_rules(rng, W, H, plate, t, pl), plates=True, direction=0., sep=True)
+            # the separator part's pictures are for counting lines: none of the kinds whose marks are text
+            lk = str(rng.choice(LINE_KINDS)) if self.separators else None
+            draw(lambda t, _, pl: _level_rules(rng, W, H, plate, t, pl, kind=lk), plates=True, direction=0., sep=True)
         # A channel's corner logo beside the picture's other text, as videos carry one over their subtitles and
         # titles (owner 12-06: the logo recipe alone gave the graphics output too few logos). From a random stream
         # of its own, drawn last: the rest of the picture is as it was without it.
@@ -1243,6 +1263,62 @@ def _vertical(rng, W, H, plate, alpha, plates, force=False, hard=False):
     plates[:] = np.maximum(plates, a)
 
 
+def _intro(rng, W, H, plate, alpha, plates):
+    """A character introduction as real video sets it (owner 12-10; measured on 1080p frames): a name of two or three
+    large upright characters, beside it a hairline about as long as the name, and past the line a column of small
+    upright characters (a third to a half of the name's size) in two pieces with a blank between them. The line is
+    2 or 3 px at 1080p whatever the sizes, a quarter to half a large glyph from the name and a third to two thirds
+    of a small glyph from the small column; all three in one colour, most often white. The text goes into alpha, the
+    line into plates."""
+    big = max(28, int(H * rng.uniform(.06, .115)))
+    small = max(12, int(big * rng.uniform(.33, .5)))
+    fonts = F.FONTS['zh']
+    name = synth.phrase(rng, 'zh').replace(' ', '')[:int(rng.integers(2, 4))] or '张三'
+    a, b = (synth.phrase(rng, 'zh').replace(' ', '')[:int(rng.integers(2, 5))] or '修士' for _ in range(2))
+
+    def column(chars, fnt, size):
+        txt = '\n'.join(chars)
+        box = ImageDraw.Draw(Image.new('L', (8, 8))).multiline_textbbox((0, 0), txt, font=fnt, spacing=int(size * .1))
+        im = Image.new('L', (int(box[2] - box[0]) + 4, int(box[3] - box[1]) + 4), 0)
+        ImageDraw.Draw(im).multiline_text((2 - box[0], 2 - box[1]), txt, font=fnt, fill=255, align='center',
+                                          spacing=int(size * .1))
+        return np.asarray(im, np.float32) / 255
+
+    tn = column(name, synth.font(str(rng.choice(fonts)), big), big)
+    ts = column(a + ' ' + b, synth.font(str(rng.choice(fonts)), small), small)
+    lw = max(1, int(round(H * rng.uniform(.0017, .003))))
+    g1, g2 = int(big * rng.uniform(.2, .5)), int(small * rng.uniform(.3, .7))
+    drop = int(big * rng.uniform(0., .5))  # the small column and the line start a little below the name's top
+    ln = int(max(ts.shape[0], tn.shape[0] - drop) * rng.uniform(.95, 1.08))
+    cw, ch = tn.shape[1] + g1 + lw + g2 + ts.shape[1], max(tn.shape[0], drop + max(ln, ts.shape[0]))
+    if cw >= W * .9 or ch >= H * .95:
+        return
+    px = int(rng.uniform(.02, .3) * (W - cw)) if rng.random() < .7 else int(rng.integers(0, W - cw))
+    py = int(rng.uniform(.03, .4) * (H - ch))
+    text, line = np.zeros((ch, cw), np.float32), np.zeros((ch, cw), np.float32)
+    text[:tn.shape[0], :tn.shape[1]] = tn
+    x = tn.shape[1] + g1
+    line[drop:drop + ln, x:x + lw] = 1.
+    x += lw + g2
+    text[drop:drop + ts.shape[0], x:x + ts.shape[1]] = ts
+    if rng.random() < .3:  # the name on the right
+        text, line = text[:, ::-1].copy(), line[:, ::-1].copy()
+        text[:tn.shape[0], cw - tn.shape[1]:] = tn
+        text[drop:drop + ts.shape[0], :ts.shape[1]] = ts
+    sl = np.s_[py:py + ch, px:px + cw]
+    under = plate[sl].reshape(-1, 3).mean(0)
+    fc = np.array([245, 245, 245], np.float32) if rng.random() < .7 else rng.uniform(0, 255, 3).astype(np.float32)
+    if abs(fc.mean() - under.mean()) < 60:
+        fc = 255 - fc
+    if rng.random() < .5:  # a soft dark shadow, as most have over footage
+        sh = cv2.GaussianBlur(np.maximum(text, line), (0, 0), max(1., big * .04)) * .6
+        plate[sl] = plate[sl] * (1 - sh[..., None]) + (255 - fc) * .15 * sh[..., None]
+    both = np.maximum(text, line)
+    plate[sl] = plate[sl] * (1 - both[..., None]) + fc * both[..., None]
+    alpha[sl] = np.maximum(alpha[sl], text)
+    plates[sl] = np.maximum(plates[sl], line)
+
+
 def low_line(rng, plate, lang, size, delta):
     """One plain line drawn on plate (HxWx3 float32, changed in place) in the colour of what lies under it moved by
     delta levels (lighter on a dark ground, darker on a light one). Returns its alpha (HxW float32) or None when the
@@ -1388,7 +1464,7 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
     other half reaching 2.2 to 3.5 glyph heights, which is a line. A line is
     .03-.08 of the glyph size thick (as _vertical's), in the text's colour or a decoration colour; hard: as
     _vertical's."""
-    kind = kind or str(rng.choice(RULE_KINDS))
+    kind = kind or str(rng.choice(RULE_KINDS, p=RULE_SHARES))
     lang = str(rng.choice(['en', 'en', 'zh', 'ja']))
     size = max(12, int(H * rng.uniform(.025, .07)))
     fnt = synth.font(str(rng.choice(F.FONTS[lang])), size)
@@ -1407,9 +1483,11 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
         ImageDraw.Draw(im).text((2 - bb[0], 2 - bb[1]), text, font=fnt, fill=255)
         return np.asarray(im, np.float32) / 255
 
-    n = int(rng.integers(2, 6)) if kind == 'rows' else int(rng.integers(2, 5)) if kind == 'bars' else 1
+    n = int(rng.integers(2, 6)) if kind == 'rows' else int(rng.integers(2, 5)) if kind in ('bars', 'dots') else \
+        int(rng.integers(1, 3)) if kind in ('bracket', 'corners', 'accent') else 1
     tiles = [tile(phrase(int(rng.integers(1, 4)))) for _ in range(n)]
     at, segs = [], []  # each tile's top left; each line's two ends (x, y), in the layout's own pixels
+    polys, rects, dots = [], [], []  # open lines of several points; filled boxes (lines); round dots (text)
     if kind == 'rows':
         centre, wide, y = rng.random() < .5, max(t.shape[1] for t in tiles), 0.
         for t in tiles:
@@ -1420,6 +1498,31 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
             ym = (at[k][1] + tiles[k].shape[0] + at[k + 1][1]) / 2
             a, b = min(at[k][0], at[k + 1][0]), max(at[k][0] + tiles[k].shape[1], at[k + 1][0] + tiles[k + 1].shape[1])
             segs.append((((a + b) / 2 - (b - a) * share / 2, ym), ((a + b) / 2 + (b - a) * share / 2, ym)))
+    elif kind == 'dots':  # A · B · C: a round dot a sixth of a glyph height across, as the character · (text)
+        x = 0.
+        for t in tiles:
+            at.append((x, 0.))
+            x += t.shape[1] + hg * float(rng.uniform(.8, 1.4))
+        mid, r = max(t.shape[0] for t in tiles) / 2, hg * float(rng.uniform(.07, .11))
+        dots = [((at[k][0] + tiles[k].shape[1] + at[k + 1][0]) / 2, mid, r) for k in range(n - 1)]
+    elif kind in ('bracket', 'corners', 'accent'):  # one or two lines of a caption with marks round or before them
+        y = 0.
+        for t in tiles:
+            at.append((0., y))
+            y += t.shape[0] + hg * float(rng.uniform(.25, .5))
+        tw, th = max(t.shape[1] for t in tiles), at[-1][1] + tiles[-1].shape[0]
+        g = hg * float(rng.uniform(.2, .45))
+        if kind == 'accent':  # a thick bar before the block, as tall as it
+            rects.append((-g - hg * float(rng.uniform(.15, .3)), 0., -g, th))
+        else:
+            arm = hg * float(rng.uniform(.25, .6))
+            a, b, c, d = -g, tw + g, -g * .6, th + g * .6
+            if kind == 'bracket':
+                polys += [[(a + arm, c), (a, c), (a, d), (a + arm, d)], [(b - arm, c), (b, c), (b, d), (b - arm, d)]]
+            elif rng.random() < .5:
+                polys += [[(a + arm, c), (a, c), (a, c + arm)], [(b - arm, d), (b, d), (b, d - arm)]]
+            else:
+                polys += [[(b - arm, c), (b, c), (b, c + arm)], [(a + arm, d), (a, d), (a, d - arm)]]
     elif kind == 'bars':
         x = 0.
         for t in tiles:
@@ -1448,8 +1551,11 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
             f = hg * float(rng.uniform(DASH_BAND[1], DASH_BAND[1] + .5)) / length
             mx, my = (ax + bx) / 2, (ay + by) / 2
             segs[k] = ((mx + (ax - mx) * f, my + (ay - my) * f), (mx + (bx - mx) * f, my + (by - my) * f))
-    xs = [p[0] for p in at] + [p[0] + t.shape[1] for p, t in zip(at, tiles)] + [q[0] for g in segs for q in g]
-    ys = [p[1] for p in at] + [p[1] + t.shape[0] for p, t in zip(at, tiles)] + [q[1] for g in segs for q in g]
+    more = [q for g in polys for q in g] + [q for r in rects for q in (r[:2], r[2:])] + [d[:2] for d in dots]
+    xs = [p[0] for p in at] + [p[0] + t.shape[1] for p, t in zip(at, tiles)] + [q[0] for g in segs for q in g] + \
+        [q[0] for q in more]
+    ys = [p[1] for p in at] + [p[1] + t.shape[0] for p, t in zip(at, tiles)] + [q[1] for g in segs for q in g] + \
+        [q[1] for q in more]
     pad = lw + 2
     x0, y0 = min(xs) - pad, min(ys) - pad
     cw, ch = int(max(xs) - x0 + pad) + 1, int(max(ys) - y0 + pad) + 1
@@ -1465,6 +1571,15 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
         short = math.hypot(bx - ax, by - ay) < DASH * hg  # of any kind: a stroke this short looks like one of 一
         cv2.line(dash if short else m, (int(round((ax - x0) * 16)), int(round((ay - y0) * 16))),
                  (int(round((bx - x0) * 16)), int(round((by - y0) * 16))), 255, lw, cv2.LINE_AA, shift=4)
+    for g in polys:
+        cv2.polylines(m, [np.array([(round((x - x0) * 16), round((y - y0) * 16)) for x, y in g], np.int32)], False,
+                      255, lw, cv2.LINE_AA, shift=4)
+    for ax, ay, bx, by in rects:
+        cv2.rectangle(m, (int(round(ax - x0)), int(round(ay - y0))), (int(round(bx - x0)), int(round(by - y0))),
+                      255, -1)
+    for x, y, r in dots:
+        cv2.circle(dash, (int(round((x - x0) * 16)), int(round((y - y0) * 16))), max(16, int(round(r * 16))), 255, -1,
+                   cv2.LINE_AA, shift=4)
     sl = np.s_[py:py + ch, px:px + cw]
     under = plate[sl].reshape(-1, 3).mean(0)
     fc = np.array([20, 20, 20] if under.mean() > 128 else [240, 240, 240], np.float32)
@@ -1472,8 +1587,8 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
         fc = rng.uniform(0, 255, 3).astype(np.float32)
         if abs(fc.mean() - under.mean()) < 60:
             fc = 255 - fc
-    lc = fc if rng.random() < .6 else \
-        np.array([(255, 255, 255), (225, 35, 35), (232, 190, 95)][int(rng.integers(3))], np.float32)
+    lc = fc if rng.random() < .5 else \
+        np.array([(255, 255, 255), (225, 35, 35), (232, 190, 95), (250, 215, 50)][int(rng.integers(4))], np.float32)
     if hard and SEP_FAINT and m.any() and rng.random() < SEP_FAINT:
         lc = _faint(rng, plate[sl][m > 0])
     la, da = m.astype(np.float32) / 255, dash.astype(np.float32) / 255
