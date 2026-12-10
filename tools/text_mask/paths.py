@@ -125,3 +125,26 @@ def code_hash(*entries, nested=True):
     for name in code_files(*entries, nested=nested):
         h.update(name.encode() + (HERE / name).read_bytes().replace(b'\r\n', b'\n'))
     return h.hexdigest()[:16]
+
+
+# The simple model's data (README.md, "Simple model").
+SIMPLE_LABELS = HERE / 'data' / 'simple'  # the readers' verdicts and boxes, and the out-of-scope test's numbers
+
+
+def p1():
+    return outside('TEXT_MASK_P1', "the redesign's working folder: banks, tiers, the real mixes and the test banks")
+
+
+def simple_work():
+    """The folder of the simple model's working files (sheets, extracted frames, the depth cache): <P1>/p2/m."""
+    return p1() / 'p2' / 'm'
+
+
+def research():
+    return outside('TEXT_MASK_RESEARCH', 'the folder that holds the outside test sets and the downloaded clips')
+
+
+def depth_anything():
+    """(the Depth Anything V2 code folder, its small model's weights), for the depth cache."""
+    return (outside('TEXT_MASK_DEPTH_CODE', "Depth Anything V2's repository"),
+            outside('TEXT_MASK_DEPTH_WEIGHTS', 'depth_anything_v2_vits.pth'))

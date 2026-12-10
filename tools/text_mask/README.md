@@ -503,3 +503,44 @@ environment, `--workers 10 --lr 3e-4 --blr 2.4e-5`, on seeds 27, 28 and 29. Each
 overlay and real-title tests. Two scorings run at a time, and only when no training runs. Rounds are
 compared seed by seed at matched dev 98%. The spread between seeds of one recipe is as large as many
 changes; round rc's px/MP was 296, 485 and 323. Only a full-length run is scored on every frame.
+
+## Simple model
+
+The owner's decision of 9 December 2026: one fixed structure (`simple.py`), and gaps are closed with data. It has one
+output of three answers per network pixel (ground, text, line or decoration) and a training-only block output whose
+target is derived from the text label. A host reads the text and line answers; a block is the cells that hold text
+and their neighbours. It trains with `train2.py`'s loop, data and schedule, and the scorers written for `model2`
+run on it through `simple.py run`. Its measured rounds are in [RESULTS.md](RESULTS.md), "Simple model".
+
+Outside data is named by `TEXT_MASK_P1` (the redesign's working folder: banks, tiers, the mixes and test banks),
+`TEXT_MASK_RESEARCH` (the outside test sets and clips) and, for the depth cache, `TEXT_MASK_DEPTH_CODE` and
+`TEXT_MASK_DEPTH_WEIGHTS`. The readers' verdicts and boxes are in `data/simple/`.
+
+| File | Purpose |
+|---|---|
+| `simple.py` | The model, its loss, and the `train` and `run` entries. |
+| `simple/teach_all.py` | Labels the real frames and stills with the teacher's answers. |
+| `simple/teach_audit_sheets.py`, `simple/teach_mix.py` | The readers' audit sheets, and the training mix after the audit (`nl`: no item asks about lines). |
+| `simple/scope_train_sheets.py`, `simple/scope_apply.py` | The scope sheets, and the scope applied to a bank: out-of-scope overlay text becomes ignore. |
+| `simple/scope_split.py`, `simple/scope_no.py` | The out-of-scope test's pictures, and the final mix: whole out-of-scope stills are 'no', and no test picture trains (by content). |
+| `simple/real_fit.py`, `simple/depth_cache.py`, `simple/depth_ring.py` | Held-out real frames: elements found and false area, and the same where the depth around the text varies. |
+| `simple/score6.py`, `simple/real_host2.py` | The drawn test by element kind, and the host's rule on real frames. |
+| `simple/scope_test.py` | Share of out-of-scope text still protected. |
+| `simple/lines_test_prep.py`, `simple/lines_real_score.py` | The real-line test: frames, and the share of each boxed line found. |
+| `simple/intro_scan.py` | Contact sheets of the clips, to look for a layout. |
+
+```
+python simple/teach_mix.py <P1>/teach_mix2_nl nl
+python simple/scope_apply.py train <P1>/teach_mix2_nl <P1>/teach_mix2_sc
+python simple/scope_no.py <P1>/teach_mix2_sc <P1>/teach_mix2_no
+python simple/scope_apply.py held <P1>/real_bank_test_g <P1>/real_bank_test_sc2
+python simple.py train <out> --bank <P1>/bank_l2 --steps 4800 --batch 23 --real <P1>/teach_mix2_no --real-n 6
+python simple.py run simple/real_fit.py <P1>/real_bank_test_sc2 name=<net.pt> [...]
+python simple.py run simple/depth_ring.py name=<net.pt> [...]
+python simple.py run simple/scope_test.py name=<net.pt> [...]
+python simple.py run simple/lines_real_score.py name=<net.pt> [...]
+```
+
+An ignored stroke is written as `CUT // 2`: over 'no' and under the cut. A real-frame figure is fair only for
+frames no training mix holds: `real_tier` is in the mix, so `real_host2.py`'s real part is a training figure for a
+net trained with `--real`. In the line test only clips c23 and c24 are held out.

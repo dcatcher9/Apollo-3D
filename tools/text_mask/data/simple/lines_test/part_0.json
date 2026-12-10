@@ -1,0 +1,823 @@
+{
+ "c00_0006": [
+  {
+   "box": [
+    562,
+    413,
+    574,
+    443
+   ],
+   "dir": "v",
+   "kind": "upright bar between episode number and episode title",
+   "colour": "dark red with white edge"
+  }
+ ],
+ "c08_0005": [
+  {
+   "box": [
+    861,
+    0,
+    875,
+    112
+   ],
+   "dir": "v",
+   "kind": "upright bar between two halves of the top banner caption",
+   "colour": "translucent grey-white"
+  }
+ ],
+ "c08_0025": [
+  {
+   "box": [
+    861,
+    0,
+    875,
+    112
+   ],
+   "dir": "v",
+   "kind": "upright bar between two halves of the top banner caption",
+   "colour": "translucent grey-white"
+  }
+ ],
+ "c08_0045": [
+  {
+   "box": [
+    861,
+    0,
+    875,
+    112
+   ],
+   "dir": "v",
+   "kind": "upright bar between two halves of the top banner caption",
+   "colour": "translucent grey-white"
+  }
+ ],
+ "c08_0065": [
+  {
+   "box": [
+    861,
+    0,
+    875,
+    112
+   ],
+   "dir": "v",
+   "kind": "upright bar between two halves of the top banner caption",
+   "colour": "translucent grey-white"
+  }
+ ],
+ "c08_0085": [
+  {
+   "box": [
+    861,
+    0,
+    875,
+    112
+   ],
+   "dir": "v",
+   "kind": "upright bar between two halves of the top banner caption",
+   "colour": "translucent grey-white"
+  }
+ ],
+ "c08_0105": [
+  {
+   "box": [
+    861,
+    0,
+    875,
+    112
+   ],
+   "dir": "v",
+   "kind": "upright bar between two halves of the top banner caption",
+   "colour": "translucent grey-white"
+  }
+ ],
+ "c10_0003": [
+  {
+   "box": [
+    392,
+    240,
+    404,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    971,
+    240,
+    983,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1550,
+    240,
+    1562,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    679,
+    430,
+    691,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1264,
+    430,
+    1276,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    396,
+    403,
+    1552,
+    428
+   ],
+   "dir": "h",
+   "kind": "thick level timeline bar of the diagram",
+   "colour": "white"
+  }
+ ],
+ "c10_0020": [
+  {
+   "box": [
+    609,
+    991,
+    623,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1037,
+    991,
+    1051,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1418,
+    991,
+    1432,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1680,
+    991,
+    1694,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  }
+ ],
+ "c10_0050": [
+  {
+   "box": [
+    609,
+    991,
+    623,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1037,
+    991,
+    1051,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1418,
+    991,
+    1432,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1680,
+    991,
+    1694,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  }
+ ],
+ "c10_0080": [
+  {
+   "box": [
+    609,
+    991,
+    623,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1037,
+    991,
+    1051,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1418,
+    991,
+    1432,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1680,
+    991,
+    1694,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  }
+ ],
+ "c10_0110": [
+  {
+   "box": [
+    609,
+    991,
+    623,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1037,
+    991,
+    1051,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1418,
+    991,
+    1432,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1680,
+    991,
+    1694,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  }
+ ],
+ "c10_0134": [
+  {
+   "box": [
+    392,
+    240,
+    404,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    971,
+    240,
+    983,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1550,
+    240,
+    1562,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    679,
+    430,
+    691,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1264,
+    430,
+    1276,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    396,
+    403,
+    1552,
+    428
+   ],
+   "dir": "h",
+   "kind": "thick level timeline bar of the diagram",
+   "colour": "white"
+  }
+ ],
+ "c10_0150": [
+  {
+   "box": [
+    609,
+    991,
+    623,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1037,
+    991,
+    1051,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1418,
+    991,
+    1432,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1680,
+    991,
+    1694,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  }
+ ],
+ "c10_0190": [
+  {
+   "box": [
+    609,
+    991,
+    623,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1037,
+    991,
+    1051,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1418,
+    991,
+    1432,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1680,
+    991,
+    1694,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  }
+ ],
+ "c10_0224": [
+  {
+   "box": [
+    392,
+    240,
+    404,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    971,
+    240,
+    983,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1550,
+    240,
+    1562,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    679,
+    430,
+    691,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1264,
+    430,
+    1276,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    396,
+    403,
+    1552,
+    428
+   ],
+   "dir": "h",
+   "kind": "thick level timeline bar of the diagram",
+   "colour": "white"
+  }
+ ],
+ "c10_0307": [
+  {
+   "box": [
+    392,
+    240,
+    404,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    971,
+    240,
+    983,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1550,
+    240,
+    1562,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    679,
+    430,
+    691,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1264,
+    430,
+    1276,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    396,
+    403,
+    1552,
+    428
+   ],
+   "dir": "h",
+   "kind": "thick level timeline bar of the diagram",
+   "colour": "white"
+  }
+ ],
+ "c10_0364": [
+  {
+   "box": [
+    392,
+    240,
+    404,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    971,
+    240,
+    983,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1550,
+    240,
+    1562,
+    404
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline up to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    679,
+    430,
+    691,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1264,
+    430,
+    1276,
+    594
+   ],
+   "dir": "v",
+   "kind": "dashed diagram line from timeline down to caption",
+   "colour": "white"
+  },
+  {
+   "box": [
+    396,
+    403,
+    1552,
+    428
+   ],
+   "dir": "h",
+   "kind": "thick level timeline bar of the diagram",
+   "colour": "white"
+  }
+ ],
+ "c10_0386": [
+  {
+   "box": [
+    609,
+    991,
+    623,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1037,
+    991,
+    1051,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1418,
+    991,
+    1432,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1680,
+    991,
+    1694,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1328,
+    320,
+    1346,
+    597
+   ],
+   "dir": "v",
+   "kind": "thick accent bar left of the name/course caption",
+   "colour": "orange"
+  }
+ ],
+ "c10_0390": [
+  {
+   "box": [
+    609,
+    991,
+    623,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1037,
+    991,
+    1051,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1418,
+    991,
+    1432,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1680,
+    991,
+    1694,
+    1070
+   ],
+   "dir": "v",
+   "kind": "upright separator between chapter titles in bottom strip",
+   "colour": "white"
+  },
+  {
+   "box": [
+    1328,
+    320,
+    1346,
+    597
+   ],
+   "dir": "v",
+   "kind": "thick accent bar left of the name/course caption",
+   "colour": "orange"
+  }
+ ]
+}

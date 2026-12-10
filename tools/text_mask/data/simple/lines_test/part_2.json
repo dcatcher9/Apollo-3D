@@ -1,0 +1,102 @@
+{
+ "c17_0140": [
+  {"box": [393, 664, 403, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [648, 664, 658, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [843, 664, 853, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [1091, 664, 1101, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"}
+ ],
+ "c17_0190": [
+  {"box": [393, 664, 403, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [648, 664, 658, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [843, 664, 853, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [1091, 664, 1101, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"}
+ ],
+ "c17_0240": [
+  {"box": [393, 664, 403, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [648, 664, 658, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [843, 664, 853, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [1091, 664, 1101, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"}
+ ],
+ "c17_0290": [
+  {"box": [393, 664, 403, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [648, 664, 658, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [843, 664, 853, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"},
+  {"box": [1091, 664, 1101, 712], "dir": "v", "kind": "short upright bar between chapter items in bottom strip", "colour": "white"}
+ ],
+ "c24_0005": [
+  {"box": [72, 93, 114, 384], "dir": "d", "kind": "left square bracket round title", "colour": "yellow"},
+  {"box": [342, 99, 386, 392], "dir": "d", "kind": "right square bracket round title", "colour": "yellow"}
+ ],
+ "c24_0020": [
+  {"box": [72, 93, 114, 384], "dir": "d", "kind": "left square bracket round title", "colour": "yellow"},
+  {"box": [342, 99, 386, 392], "dir": "d", "kind": "right square bracket round title", "colour": "yellow"}
+ ],
+ "c24_0035": [
+  {"box": [72, 93, 114, 384], "dir": "d", "kind": "left square bracket round title", "colour": "yellow"},
+  {"box": [342, 99, 386, 392], "dir": "d", "kind": "right square bracket round title", "colour": "yellow"}
+ ],
+ "c24_0050": [
+  {"box": [72, 93, 114, 384], "dir": "d", "kind": "left square bracket round title", "colour": "yellow"},
+  {"box": [342, 99, 386, 392], "dir": "d", "kind": "right square bracket round title", "colour": "yellow"}
+ ],
+ "c24_0065": [
+  {"box": [72, 93, 114, 384], "dir": "d", "kind": "left square bracket round title", "colour": "yellow"},
+  {"box": [342, 99, 386, 392], "dir": "d", "kind": "right square bracket round title", "colour": "yellow"}
+ ],
+ "c24_0090": [
+  {"box": [72, 93, 114, 384], "dir": "d", "kind": "left square bracket round title", "colour": "yellow"},
+  {"box": [342, 99, 386, 392], "dir": "d", "kind": "right square bracket round title", "colour": "yellow"}
+ ],
+ "c24_0072": [
+  {"box": [122, 198, 140, 1566], "dir": "v", "kind": "left side of drawn frame round the quote card", "colour": "black"},
+  {"box": [940, 198, 962, 1584], "dir": "v", "kind": "right side of drawn frame round the quote card", "colour": "black"},
+  {"box": [124, 198, 184, 212], "dir": "h", "kind": "top-left stub of drawn frame (left of heading)", "colour": "black"},
+  {"box": [606, 197, 958, 213], "dir": "h", "kind": "top-right part of drawn frame (right of heading)", "colour": "black"},
+  {"box": [124, 1552, 204, 1568], "dir": "h", "kind": "bottom-left stub of drawn frame", "colour": "black"},
+  {"box": [852, 1570, 956, 1586], "dir": "h", "kind": "bottom-right stub of drawn frame", "colour": "black"},
+  {"box": [681, 958, 693, 1052], "dir": "v", "kind": "typing cursor line after last typed character", "colour": "white"}
+ ],
+ "c23_0084": [
+  {"box": [633, 137, 672, 608], "dir": "d", "kind": "tall measuring bracket (upright line with end ticks)", "colour": "yellow"},
+  {"box": [969, 137, 1172, 148], "dir": "h", "kind": "level guide line of face diagram (brow)", "colour": "yellow"},
+  {"box": [953, 597, 1151, 609], "dir": "h", "kind": "level guide line of face diagram (nose base)", "colour": "yellow"},
+  {"box": [386, 366, 648, 428], "dir": "d", "kind": "leader line from label to bracket, with end dot", "colour": "yellow"}
+ ],
+ "c23_0085": [
+  {"box": [628, 138, 668, 968], "dir": "d", "kind": "tall measuring bracket (upright line with three ticks)", "colour": "yellow"},
+  {"box": [964, 138, 1169, 149], "dir": "h", "kind": "level guide line of face diagram (brow)", "colour": "yellow"},
+  {"box": [949, 598, 1148, 610], "dir": "h", "kind": "level guide line of face diagram (nose base)", "colour": "yellow"},
+  {"box": [1002, 956, 1174, 968], "dir": "h", "kind": "level guide line of face diagram (chin)", "colour": "yellow"},
+  {"box": [386, 367, 643, 428], "dir": "d", "kind": "leader line from upper label to bracket, with end dot", "colour": "yellow"},
+  {"box": [314, 776, 643, 791], "dir": "h", "kind": "level leader line from lower label to bracket, with end dot", "colour": "yellow"}
+ ],
+ "c23_0086": [
+  {"box": [1042, 214, 1076, 541], "dir": "v", "kind": "drawn annotation line along the nose (slightly slanted)", "colour": "yellow"},
+  {"box": [1056, 394, 1484, 498], "dir": "d", "kind": "leader line from nose line to label, with end dot", "colour": "yellow"}
+ ],
+ "c23_0090": [
+  {"box": [528, 366, 564, 902], "dir": "d", "kind": "curved annotation line along left hair edge", "colour": "yellow"},
+  {"box": [1616, 312, 1832, 958], "dir": "d", "kind": "curved annotation line along right hair edge", "colour": "yellow"},
+  {"box": [314, 510, 548, 684], "dir": "d", "kind": "leader line from label to left curve, with end dot", "colour": "yellow"}
+ ],
+ "c23_0091": [
+  {"box": [580, 351, 618, 869], "dir": "d", "kind": "curved annotation line along left hair edge", "colour": "yellow"},
+  {"box": [1629, 299, 1835, 921], "dir": "d", "kind": "curved annotation line along right hair edge", "colour": "yellow"},
+  {"box": [318, 490, 600, 684], "dir": "d", "kind": "leader line from label to left curve, with end dot", "colour": "yellow"}
+ ],
+ "c23_0092": [
+  {"box": [922, 92, 978, 522], "dir": "d", "kind": "drawn annotation line along the nose bridge (bent)", "colour": "yellow"},
+  {"box": [450, 277, 943, 594], "dir": "d", "kind": "leader line from label to nose line, with end dot", "colour": "yellow"}
+ ],
+ "c23_0102": [
+  {"box": [493, 372, 530, 924], "dir": "d", "kind": "curved annotation line along left hair edge", "colour": "yellow"},
+  {"box": [1611, 317, 1829, 979], "dir": "d", "kind": "curved annotation line along right hair edge", "colour": "yellow"},
+  {"box": [296, 520, 513, 724], "dir": "d", "kind": "leader line from label to left curve, with end dot", "colour": "yellow"}
+ ],
+ "c00_0006": [
+  {"box": [561, 411, 573, 443], "dir": "v", "kind": "short upright bar between episode number and episode title", "colour": "dark red"}
+ ],
+ "c11_0031": [
+  {"box": [941, 454, 953, 649], "dir": "v", "kind": "hairline beside upright caption", "colour": "white"}
+ ]
+}

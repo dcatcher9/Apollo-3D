@@ -1,0 +1,75 @@
+"""Owner 12-10: signatures, copyright lines and watermarks are taught 'no', not ignore. The scoped mix (teach_mix_sc)
+without the test pictures (scope_test.json), and every still whose whole text the readers put out of scope labelled
+'no' text (as teach_mix.py's 'wrong' pictures are). Out-of-scope text inside video frames and on partly scoped
+stills stays ignore.
+No test picture trains, by content: a picture of the mix that looks like one of the text-free test's (eval2_tier/
+free.json) or one of the out-of-scope test's leaves the mix. The final audit of 12-10 found 74 of the 270 drawn
+test pictures in the mix under other file names (the mine numbers the same pictures anew, so teach_mix.py's check
+by name missed them) and 4 copies of out-of-scope test pictures.
+scope_no.py <scoped mix in> <out>"""
+import json
+import os
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import paths  # noqa: E402
+
+M = paths.SIMPLE_LABELS
+B, out = Path(sys.argv[1]) / 's27', Path(sys.argv[2]) / 's27'
+ALIKE = .97  # two pictures are one when their thumbnails correlate this much
+index = json.loads((B / 'index.json').read_text(encoding='utf-8'))
+man = json.loads((B / 'manifest.json').read_text(encoding='utf-8'))
+kind = {i[0]: i[1].rsplit('/', 1)[-1] for i in index}
+whole = {int(k) for f in sorted((M / 'scope_train').glob('part_*.json'))
+         for k, v in json.loads(f.read_text(encoding='utf-8'))['ignore'].items()
+         if v == 'all' and kind[int(k)] == 'text'}
+test = set(json.loads((M / 'scope_test.json').read_text()))
+assert test <= whole
+out.mkdir(parents=True)
+
+
+def thumb(im):
+    """A picture's 32x32 grey thumbnail as a unit vector of zero mean (None for a flat or unreadable picture)."""
+    if im is None:
+        return None
+    t = cv2.resize(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), (32, 32), interpolation=cv2.INTER_AREA).astype(np.float32)
+    t = (t - t.mean()).ravel()
+    n = np.linalg.norm(t)
+    return t / n if n > 1e-3 else None
+
+
+free = json.loads((paths.p1() / 'eval2_tier' / 'free.json').read_text(encoding='utf-8'))
+tests = [thumb(cv2.imdecode(np.fromfile(r['file'], np.uint8), cv2.IMREAD_COLOR)) for r in free]
+tests += [thumb(cv2.imread(str(B / f'{n:06d}.png'))) for n in sorted(test)]
+tests = np.stack([t for t in tests if t is not None])
+keep, seen = [], 0
+for n in range(man['n']):
+    if n in test:
+        continue
+    t = thumb(cv2.imread(str(B / f'{n:06d}.png')))
+    if t is not None and float((tests @ t).max()) >= ALIKE:
+        seen += 1
+        continue
+    keep.append(n)
+print('pictures of the mix that are test pictures, left out:', seen)
+no = 0
+for new, n in enumerate(keep):
+    os.link(B / f'{n:06d}.png', out / f'{new:06d}.png')
+    if n not in whole:
+        os.link(B / f'{n:06d}.npz', out / f'{new:06d}.npz')
+        continue
+    z = dict(np.load(B / f'{n:06d}.npz'))
+    for key in ('stroke', 'lo', 'hi', 'ignore', 'element', 'in_unit', 'icon', 'lone'):
+        z[key][:] = 0
+    z['wordless'][:] = 255
+    np.savez_compressed(out / f'{new:06d}.npz', **z)
+    no += 1
+man.update(n=len(keep), shapes=[man['shapes'][n] for n in keep])
+(out / 'manifest.json').write_text(json.dumps(man), encoding='utf-8')
+(out / 'index.json').write_text(json.dumps([[new] + index[n][1:] for new, n in enumerate(keep)], ensure_ascii=False),
+                                encoding='utf-8')
+print('mix', len(keep), "stills relabelled 'no'", no)

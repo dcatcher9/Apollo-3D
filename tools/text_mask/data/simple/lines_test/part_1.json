@@ -1,0 +1,74 @@
+{
+  "c10_0394": [
+    {"box": [1327, 321, 1347, 597], "dir": "v", "kind": "thick accent bar left of name/title caption block", "colour": "orange"},
+    {"box": [609, 991, 623, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1037, 991, 1051, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1419, 991, 1433, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1679, 991, 1693, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"}
+  ],
+  "c10_0398": [
+    {"box": [1327, 321, 1347, 597], "dir": "v", "kind": "thick accent bar left of name/title caption block", "colour": "orange"},
+    {"box": [609, 991, 623, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1037, 991, 1051, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1419, 991, 1433, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1679, 991, 1693, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"}
+  ],
+  "c10_0401": [
+    {"box": [1327, 321, 1347, 597], "dir": "v", "kind": "thick accent bar left of name/title caption block", "colour": "orange"},
+    {"box": [609, 991, 623, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1037, 991, 1051, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1419, 991, 1433, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"},
+    {"box": [1679, 991, 1693, 1070], "dir": "v", "kind": "upright separator between chapter items in bottom bar", "colour": "white"}
+  ],
+  "c11_0031": [
+    {"box": [942, 456, 952, 647], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0006": [
+    {"box": [244, 128, 256, 710], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0007": [
+    {"box": [244, 128, 256, 710], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0021": [
+    {"box": [232, 83, 244, 666], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0074": [
+    {"box": [244, 281, 256, 710], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0079": [
+    {"box": [369, 320, 381, 710], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0096": [
+    {"box": [874, 93, 886, 654], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0097": [
+    {"box": [259, 100, 271, 660], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0102": [
+    {"box": [1612, 180, 1624, 697], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0119": [
+    {"box": [1525, 136, 1537, 719], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0132": [
+    {"box": [258, 141, 270, 660], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0160": [
+    {"box": [335, 186, 347, 579], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0251": [
+    {"box": [627, 20, 639, 580], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0265": [
+    {"box": [336, 741, 348, 792], "dir": "v", "kind": "short hairline below-right of name (animating in, no role text yet)", "colour": "white"}
+  ],
+  "c15_0294": [
+    {"box": [258, 100, 270, 660], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0301": [
+    {"box": [302, 58, 314, 618], "dir": "v", "kind": "hairline between name and role column", "colour": "white"}
+  ],
+  "c15_0305": [
+    {"box": [864, 86, 876, 652], "dir": "v", "kind": "hairline between name and role column, very faint under white fade", "colour": "white"}
+  ]
+}

@@ -703,3 +703,46 @@ about 0.3 ms here; TensorRT is measured at packaging.
 
 **Size.** Of 2257 labelled real text boxes over 793 frames, 0.2% are under 4 px high at the network's size and 1.3%
 from 4 to 8 px. The size and contrast lines are set in P1 (section 4).
+
+## Simple model
+
+One seed, 4,800 steps, batch 23 with 6 real items, drawn bank `bank_l2` (16,000 pictures). Every simple net is
+grouped by one rule (a block is the cells that hold text and their neighbours). 10 December 2026.
+
+- **s2**: the earlier network (`model2`), the teacher of the real labels.
+- **no**: the first simple baseline. The final audit found two faults in its mix: out-of-scope text meant to be
+  ignore was written over the cut, so it was taught as text on 175 partly scoped items, and 74 of the 270 drawn test
+  pictures and 4 of the out-of-scope test's were in the mix under other names. Its drawn-2d and out-of-scope figures
+  are therefore not fair.
+- **base2**: the same settings on the corrected mix (`teach_mix2_no`, 3,946 items). **The baseline.**
+
+Held-out real frames (333 frames, 964 elements; scope applied):
+
+| Net | Whole | Missed | False, per thousand | Blob frames | Whole, depth varies (198) | Missed |
+|---|---|---|---|---|---|---|
+| s2 | 92.7 | 0.1 | 0.31 | 7.8 | 97.0 | 0.0 |
+| no | 90.2 | 6.1 | 0.69 | 8.1 | 96.5 | 3.0 |
+| base2 | 90.7 | 6.4 | 0.38 | 7.2 | 97.0 | 3.0 |
+
+The misses of the simple nets are one yellow bracket in one video, answered as a line (the line answer finds 96%
+of it) and not as text.
+
+Text-free pictures, false area per thousand / pictures with a blob:
+
+| Net | All (927) | 3D films | Doodles | Drawn 2D | Drawn films | Live films | Photos |
+|---|---|---|---|---|---|---|---|
+| s2 | 0.24 / 3.0 | 0.03 / 0.5 | 0.08 / 3.0 | 0.73 / 7.0 | 0.02 / 0.9 | 0.01 / 0.0 | 0.02 / 1.1 |
+| no | 0.20 / 3.2 | 0.06 / 0.5 | 0.35 / 6.5 | (0.28 / 4.1) | 0.24 / 3.5 | 0.05 / 2.9 | 0.00 / 0.0 |
+| base2 | 0.39 / 4.2 | 0.04 / 0.5 | 0.52 / 10.5 | 0.88 / 5.2 | 0.01 / 0.9 | 0.00 / 0.0 | 0.06 / 2.2 |
+
+Out-of-scope text (150 stills of signatures, copyright lines and watermarks), share still protected / pictures:
+s2 87.4 / 87.3, no (39.1 / 36.7), base2 36.1 / 26.0.
+
+Drawn test (500 pictures), base2: letters found 90.3%, lone marks 76.5%, lines 89.0%, false 0.64 per thousand.
+
+Real lines (163 boxed lines; found by the line answer or as text), base2: name|role hairline 94% of 17, brackets of
+the held-out clip 100% of 12, accent bar 100% of 5, short bars between two captions 100% of 31, the chapter strip's
+bars 30% of 44 (the open gap). The held-out clips alone (41 lines, mostly drawn and level lines that are out of
+scope): 34%.
+
+Open: doodles (false area over s2's), the chapter-strip bars, lone marks on flat drawings.
