@@ -566,6 +566,9 @@ the converted file into `src_assets/windows/assets/models/`, update the provenan
 
 The exported network's height and width are free. The host reads a picture at the one of `elements.SHAPES`
 nearest its own shape, as training and scoring do (`net_size`; the contract lists the shapes as `picture_shapes`
-and `test_text_mask_model_asset.py` holds the two lists together). Stretching every picture to 960x544 instead
+and `test_text_mask_model_asset.py` holds the two lists together). The evaluation suite is 16:9 only:
+`simple/host_shapes.py <build-dir> <work-dir>` runs the built host on one of its caption clips cut to 16:9, 4:3,
+9:16 and 21:9 and compares the opacity the host drew with the checkpoint's mask at the same shape; run it after a
+change to the shapes, the engine's profiles or the passes around the network. Stretching every picture to 960x544 instead
 was measured on the drawn test (letters found, own shape against stretched): 21:9 93 to 95%, 3.5:1 90 to 87%,
 4:3 90 to 87%, 1:1 87 to 75%, 3:4 94 to 65%, 9:16 92 to 53%.

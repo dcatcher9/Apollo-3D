@@ -106,7 +106,7 @@ class TextMaskModelAssetTests(unittest.TestCase):
         # one, which the engine is tuned for.
         self.assertEqual(self.contract["input_tensor"]["shape"], [1, 3, 544, 960])
         self.assertEqual(self.contract["output_tensor"]["shape"], [1, 2, 544, 960])
-        self.assertIn("range544x384-1344x960-opt960x544", self.contract["engine_recipe"])
+        self.assertIn("point-profile-per-shape", self.contract["engine_recipe"])
         # The shapes are the ones training and scoring use (tools/text_mask/elements.py, SHAPES).
         elements = (REPO_ROOT / "tools" / "text_mask" / "elements.py").read_text(encoding="utf-8")
         self.assertIn("GW, GH = 960, 544", elements)

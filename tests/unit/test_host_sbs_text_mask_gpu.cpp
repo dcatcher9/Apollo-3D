@@ -139,6 +139,30 @@ namespace {
     EXPECT_EQ(models::text_mask_shape_for(0u, 1080u), (shape {960, 544}));
   }
 
+  // A picture at the line between two shapes keeps the shape it had; one clearly nearer another
+  // shape takes that one, and a shape the network does not have is not kept.
+  TEST(HostSbsTextMaskShapeTest, APictureAtTheLineBetweenTwoShapesKeepsTheOneItHad) {
+    using shape = models::text_mask_shape_t;
+    // 1.56:1 is a little nearer 16:9 than 832x608, 1.55:1 a little nearer 832x608.
+    EXPECT_EQ(models::text_mask_shape_for(1560u, 1000u), (shape {960, 544}));
+    EXPECT_EQ(models::text_mask_shape_for(1550u, 1000u), (shape {832, 608}));
+    EXPECT_EQ(models::text_mask_shape_for(1560u, 1000u, shape {832, 608}), (shape {832, 608}));
+    EXPECT_EQ(models::text_mask_shape_for(1550u, 1000u, shape {960, 544}), (shape {960, 544}));
+    EXPECT_EQ(models::text_mask_shape_for(1700u, 1000u, shape {832, 608}), (shape {960, 544}));
+    EXPECT_EQ(models::text_mask_shape_for(1560u, 1000u, shape {1088, 448}), (shape {960, 544}));
+    EXPECT_EQ(models::text_mask_shape_for(1560u, 1000u, shape {800, 600}), (shape {960, 544}));
+  }
+
+  // The engine's profiles are the shapes in the contract's order, and a context is warmed with 16:9's.
+  TEST(HostSbsTextMaskShapeTest, EachShapeHasItsOwnEngineProfile) {
+    int index = 0;
+    for (const auto &known : models::depth_coordinate_v2::text_mask_picture_shapes) {
+      EXPECT_EQ(models::text_mask_profile_for({static_cast<int>(known[0]), static_cast<int>(known[1])}), index++);
+    }
+    EXPECT_EQ(models::text_mask_profile_for({960, 544}), models::text_mask_engine_profile);
+    EXPECT_EQ(models::text_mask_profile_for({800, 600}), -1);
+  }
+
   // Each answer enlarged to a band whose size is no multiple of a thread group or of the grid: a
   // pixel is its four cells blended, the protection is the greater of the text's and the line's
   // opacity, and the matte is 1 where the text reaches the cutoff and 2 where only the line does.

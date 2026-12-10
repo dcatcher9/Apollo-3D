@@ -70,8 +70,10 @@ namespace models {
                   depth_coordinate_v2::text_mask_input_height);
     // The network's picture is one of the contract's shapes, the one whose width to height is
     // nearest the picture's own, as training chose it (tools/text_mask/elements.py, net_size).
-    // The width and height above are the 16:9 one, which the engine is tuned for and which no
-    // other holds more cells than, so buffers of that size hold every shape.
+    // The width and height above are the 16:9 one, which no other holds more cells than, so
+    // buffers of that size hold every shape. The engine holds one profile of exactly each shape,
+    // in the contract's order (a profile over all of them would size a context for a picture
+    // 1344 wide and 960 high, which none is: 206 MiB against 92).
     struct text_mask_shape_t {
       int width = 0;
       int height = 0;
@@ -79,33 +81,57 @@ namespace models {
     };
     inline constexpr auto text_mask_engine_bounds = []() {
       struct {
-        text_mask_shape_t least {text_mask_engine_width, text_mask_engine_height}, most {};
         bool fits = true;
+        int default_profile = -1;
       } bounds;
+      int index = 0;
       for (const auto &shape : depth_coordinate_v2::text_mask_picture_shapes) {
         const int width = static_cast<int>(shape[0]), height = static_cast<int>(shape[1]);
-        bounds.least = {width < bounds.least.width ? width : bounds.least.width, height < bounds.least.height ? height : bounds.least.height};
-        bounds.most = {width > bounds.most.width ? width : bounds.most.width, height > bounds.most.height ? height : bounds.most.height};
         bounds.fits = bounds.fits && width * height <= text_mask_engine_width * text_mask_engine_height && width % 16 == 0 && height % 16 == 0;
+        if (width == text_mask_engine_width && height == text_mask_engine_height) {
+          bounds.default_profile = index;
+        }
+        ++index;
       }
       return bounds;
     }();
+    // The profile of the 16:9 shape: the one a context is warmed with.
+    inline constexpr int text_mask_engine_profile = text_mask_engine_bounds.default_profile;
+    static_assert(text_mask_engine_profile >= 0, "the mask network's shapes must hold the 16:9 one");
     static_assert(text_mask_engine_bounds.fits, "a shape of the mask network holds more cells than the 16:9 one, or is no multiple of a thread group");
-    inline text_mask_shape_t text_mask_shape_for(const std::uint32_t picture_width, const std::uint32_t picture_height) {
+    // A picture whose ratio lies at the line between two shapes keeps `held`, the shape it had,
+    // until another is nearer by more than this (in the logarithm of width to height: 2%), so a
+    // region that moves by a pixel does not change the engine's shape frame after frame.
+    inline constexpr double text_mask_shape_hold = 0.02;
+    inline text_mask_shape_t text_mask_shape_for(const std::uint32_t picture_width, const std::uint32_t picture_height, const text_mask_shape_t held = {}) {
       text_mask_shape_t best {text_mask_engine_width, text_mask_engine_height};
       if (picture_width == 0u || picture_height == 0u) {
         return best;
       }
       const double ratio = std::log(static_cast<double>(picture_width) / static_cast<double>(picture_height));
-      double nearest = -1.0;
+      double nearest = -1.0, held_off = -1.0;
       for (const auto &shape : depth_coordinate_v2::text_mask_picture_shapes) {
         const double off = std::abs(std::log(static_cast<double>(shape[0]) / static_cast<double>(shape[1])) - ratio);
         if (nearest < 0.0 || off < nearest) {
           nearest = off;
           best = {static_cast<int>(shape[0]), static_cast<int>(shape[1])};
         }
+        if (static_cast<int>(shape[0]) == held.width && static_cast<int>(shape[1]) == held.height) {
+          held_off = off;
+        }
       }
-      return best;
+      return held_off >= 0.0 && held_off <= nearest + text_mask_shape_hold ? held : best;
+    }
+    /** The engine profile of one of the shapes, or -1 for another size. */
+    constexpr int text_mask_profile_for(const text_mask_shape_t &shape) {
+      int index = 0;
+      for (const auto &known : depth_coordinate_v2::text_mask_picture_shapes) {
+        if (static_cast<int>(known[0]) == shape.width && static_cast<int>(known[1]) == shape.height) {
+          return index;
+        }
+        ++index;
+      }
+      return -1;
     }
     // Its output is this many planes of the input's size, plane after plane: the text answer,
     // then the line answer (src/host_sbs_text_mask_gpu.h).

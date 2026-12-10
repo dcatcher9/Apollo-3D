@@ -723,7 +723,8 @@ namespace models::tensorrt_engine_pool {
     const auto input_dims = make_input_dims(h, w);
     constexpr std::int64_t output_bytes =
       static_cast<std::int64_t>(output_floats * sizeof(float));
-    const bool shape_bound = exec_context->setInputShape(models::text_mask_input_tensor.data(), input_dims);
+    const bool shape_bound = exec_context->setOptimizationProfileAsync(models::text_mask_engine_profile, stream) &&
+                             exec_context->setInputShape(models::text_mask_input_tensor.data(), input_dims);
     const std::int64_t required_output_bytes =
       shape_bound ? exec_context->getMaxOutputSize(models::text_mask_output_tensor.data()) : -1;
     if (required_output_bytes <= 0 || required_output_bytes > output_bytes) {
@@ -1222,19 +1223,18 @@ namespace models::tensorrt_engine_pool {
         << models::text_mask_input_tensor << "'.";
       return false;
     }
-    auto profile = builder->createOptimizationProfile();
-    // One profile over the trained shapes, tuned for the 16:9 one.
-    const auto opt_dims = make_input_dims(text_mask_engine_height, text_mask_engine_width);
-    const auto min_dims = make_input_dims(text_mask_engine_bounds.least.height, text_mask_engine_bounds.least.width);
-    const auto max_dims = make_input_dims(text_mask_engine_bounds.most.height, text_mask_engine_bounds.most.width);
-    const bool profile_ok = profile &&
-      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMIN, min_dims) &&
-      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kOPT, opt_dims) &&
-      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMAX, max_dims);
-    if (!profile_ok || config->addOptimizationProfile(profile) < 0) {
-      BOOST_LOG(error) << "TensorRT rejected the text mask profile (tuned for " << text_mask_engine_width << 'x'
-                       << text_mask_engine_height << ").";
-      return false;
+    // One profile of exactly each trained shape, in the contract's order (text_mask_profile_for).
+    for (const auto &shape : depth_coordinate_v2::text_mask_picture_shapes) {
+      auto profile = builder->createOptimizationProfile();
+      const auto dims = make_input_dims(static_cast<int>(shape[1]), static_cast<int>(shape[0]));
+      const bool profile_ok = profile &&
+        profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMIN, dims) &&
+        profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kOPT, dims) &&
+        profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMAX, dims);
+      if (!profile_ok || config->addOptimizationProfile(profile) < 0) {
+        BOOST_LOG(error) << "TensorRT rejected the " << shape[0] << 'x' << shape[1] << " text mask profile.";
+        return false;
+      }
     }
 
     nvinfer1::ITensor *output = nullptr;
@@ -1255,8 +1255,7 @@ namespace models::tensorrt_engine_pool {
 
     BOOST_LOG(info)
       << "Building the authenticated text mask network TensorRT engine (ModelOpt FP16 graph, FP32 I/O, "
-         "every trained shape, tuned for "
-      << text_mask_engine_width << 'x' << text_mask_engine_height << ").";
+         "one profile a trained shape).";
     auto serialized = TrtUniquePtr<nvinfer1::IHostMemory>(
       builder->buildSerializedNetwork(*network, *config)
     );

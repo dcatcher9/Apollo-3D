@@ -229,6 +229,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # The mask network reads a picture at the trained shape nearest its own (seven shapes, one
             # engine profile over them); the preprocess constants carry the chosen shape.
             142: "4bf28d9586c6bbeeac8ad5884802fb7306ca10c42524311e837794755a75b4c7",
+            # The mask engine holds one profile of exactly each shape, and a context binds its frame's.
+            143: "b51b6557f22e189936ccf47a84648a9730912cb57fa6f230e032f5b7ba4200b1",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -236,14 +238,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0x6EC44A42)
+        self.assertEqual(generator.contract_tag(contract), 0x45D66F12)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "6ec44a427ec74c3bda1820ead87cd26b1539f434987e31b7466e9738dcb10319",
+            "45d66f12897ed7acb5e9aa6fe38ebfec7e4275869a185efa4c3aa4b43a137e5b",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "42f4dc5c9d47b268f8f0b217a1e1478d35a98a273476a6d69ee123f59de03613",
+            "225a135fcab300ed5ae2b59fc96a933a7355fc38e393f5ba82ef91c9d79aeacb",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -413,7 +415,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
 
     def test_text_mask_contract_binds_model_profile_tensor_and_record_abis(self):
         text_mask = python_contract.TEXT_MASK
-        self.assertEqual(text_mask.schema, 44)
+        self.assertEqual(text_mask.schema, 45)
         self.assertEqual(
             text_mask.geometry_authority, "text-mask-pixels-held-at-one-plane-with-ordinary-base")
         self.assertEqual(text_mask.logical_model, "text_mask_small_modelopt_fp16")
@@ -435,7 +437,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             "apollo-text-mask-whole-960x544-v1")
         self.assertEqual(
             text_mask.engine_recipe,
-            "trt-strong-modelopt045-fp16-iofp32-tf32-range544x384-1344x960-opt960x544-level5-v4")
+            "trt-strong-modelopt045-fp16-iofp32-tf32-point-profile-per-shape-level5-v5")
         self.assertEqual(
             text_mask.preprocess_profile,
             "apollo-text-mask-whole-picture-nearest-shape-area-mean-rgb-unit-v4")
@@ -480,8 +482,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 142u',
-                'text_mask_contract_schema = 44u',
+                'contract_schema = 143u',
+                'text_mask_contract_schema = 45u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
                 'text_mask_artifact_onnx_sha256 = "fe649929a2ad05bc6055df7a008aca9aee4a1b91421f0db265b740e6a0c42ff1"',
@@ -537,7 +539,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 142u',
+                '#define V2_CONTRACT_SCHEMA 143u',
                 '#define V2_SUBTITLE_PLANE_ADAPTIVE_KNOWN_FLAGS 28u',
                 '#define V2_TEXT_IDENTITY_RECIPE 27u',
                 '#define V2_TEXT_IDENTITY_SCHEMA 5u',

@@ -1189,6 +1189,8 @@ namespace models {
       // The frame's mask is a given one, made at submission for these rows of the analysed picture.
       bool text_given;
       std::uint32_t text_given_top, text_given_rows;
+      // The network's picture of this frame, as chosen when it was submitted.
+      text_mask_shape_t text_mask_shape;
     };
     std::optional<accepted_inference_t> pending_root;
     // Admission compares the completed subtitle context. Private diagnostics also need the
@@ -1205,6 +1207,8 @@ namespace models {
     bool text_mask_graph_early_capture_attempted = false;
     // The network's picture the context is bound to: the frame's own shape, bound when it changes.
     text_mask_shape_t text_mask_bound_shape {};
+    // The shape of the last submitted frame, kept while the picture's ratio stays beside it.
+    text_mask_shape_t text_mask_held_shape {};
     bool text_mask_output_size_validated = false;
     bool text_mask_error_logged = false;
     depth_input_domain_tracker_t processed_input_domain;
@@ -2927,6 +2931,8 @@ namespace models {
           release_context_reservation_locked(text_mask_engine_key);
           return false;
         }
+        BOOST_LOG(info) << "The text mask network context holds "
+                        << (text_mask_engine->getDeviceMemorySizeV2() >> 20) << " MiB of device memory.";
         if (!warmup_text_mask_execution_context(cuda, cuda_ctx, text_mask_exec_context)) {
           std::lock_guard<std::mutex> lock(g_trt_mutex);
           quarantine_execution_context_locked(
@@ -2944,37 +2950,18 @@ namespace models {
           << "No isolated warmed the text mask network context is available; conditioning stays flat.";
         return false;
       }
-      // A pooled context was warmed before it entered the global cache. Revalidate its fixed
-      // context-dependent output bound in this owning instance before any D3D interop binding.
-      const auto fixed_dims = make_input_dims(text_mask_engine_height, text_mask_engine_width);
-      constexpr std::int64_t fixed_output_bytes =
-        static_cast<std::int64_t>(text_mask_output_planes) * text_mask_engine_width * text_mask_engine_height * sizeof(float);
-      if (!text_mask_exec_context->setInputShape(text_mask_input_tensor.data(), fixed_dims)) {
-        BOOST_LOG(error)
-          << "The text mask network could not restore its authenticated fixed input shape.";
-        mark_text_mask_context_failure(
-          detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
-        );
-        return false;
-      }
-      text_mask_bound_shape = {text_mask_engine_width, text_mask_engine_height};
-      const std::int64_t required_output_bytes =
-        text_mask_exec_context->getMaxOutputSize(text_mask_output_tensor.data());
-      if (required_output_bytes <= 0 || required_output_bytes > fixed_output_bytes) {
-        BOOST_LOG(error)
-          << "The text mask network resolved output requires " << required_output_bytes
-          << " bytes; the authenticated fixed buffer provides " << fixed_output_bytes << '.';
-        mark_text_mask_context_failure(
-          detail::warmed_execution_context_failure_e::pre_enqueue_interop_or_binding
-        );
-        return false;
-      }
-      text_mask_output_size_validated = true;
+      // A pooled context comes with the profile and shape of the stream that held it last. The
+      // first frame binds the profile of its own shape and checks the output's size against the
+      // interop buffer, before any address is bound.
+      text_mask_bound_shape = {};
+      text_mask_held_shape = {};
+      text_mask_output_size_validated = false;
+      text_mask_bound_input = 0;
+      text_mask_bound_output = 0;
       if (!publish_active_engine_manifest(assets_dir, text_mask_model_name, artifact)) {
         BOOST_LOG(warning) << "Could not publish the active the text mask network engine manifest.";
       }
-      BOOST_LOG(info) << "The text mask network live context acquired (tuned for " << text_mask_engine_width
-                      << 'x' << text_mask_engine_height << ").";
+      BOOST_LOG(info) << "The text mask network live context acquired (one profile a trained shape).";
       return true;
     }
 
@@ -3935,7 +3922,7 @@ namespace models {
       const std::uint32_t source_height = region.height();
       const auto content = live_field_content(region).value_or(depth_tensor_content_rect_t {});
       const bool given = pending_root->text_given;
-      const auto map_shape = text_mask_shape_for(source_width, source_height);
+      const auto map_shape = pending_root->text_mask_shape;
       const std::uint32_t band_height = given ? pending_root->text_given_rows :
                                                 text_mask_source_crop_height(source_width, source_height);
       // A source too large for a band has only a one-pixel placeholder, which is no band.
@@ -3962,7 +3949,6 @@ namespace models {
         // Without the band or the network's output the observation publishes no protection.
         .band = has_band ? text_band.srv.Get() : nullptr,
         .maps = text_mask_output_srv.Get(),
-        // The shape the frame was submitted at: the same picture gives the same choice.
         .map_width = static_cast<UINT>(map_shape.width),
         .map_height = static_cast<UINT>(map_shape.height),
         .root = near_identical_transaction.srv.Get(),
@@ -6535,8 +6521,10 @@ namespace models {
         input_region.width(),
         input_region.height()
       );
-      // The network reads the picture at the trained shape nearest its own.
-      const auto text_mask_shape = text_mask_shape_for(input_region.width(), input_region.height());
+      // The network reads the picture at the trained shape nearest its own, and keeps the last
+      // frame's while the picture stays at the line between two.
+      const auto text_mask_shape = text_mask_shape_for(input_region.width(), input_region.height(), text_mask_held_shape);
+      text_mask_held_shape = text_mask_shape;
       const bool text_mask_interop_available =
         text_mask_available && text_mask_exec_context && text_mask_input_uav && text_mask_output_srv &&
         cuda_text_mask_in_res && cuda_text_mask_out_res;
@@ -7053,9 +7041,15 @@ namespace models {
           // A picture of another shape: the graph of the earlier one was torn down just above.
           text_mask_bound_shape = {};
           text_mask_output_size_validated = false;
-          text_mask_bindings_ok = text_mask_exec_context->setInputShape(
-            text_mask_input_tensor.data(), make_input_dims(text_mask_shape.height, text_mask_shape.width)
-          );
+          // The addresses are bound anew under the shape's own profile.
+          text_mask_bound_input = 0;
+          text_mask_bound_output = 0;
+          const int profile = text_mask_profile_for(text_mask_shape);
+          text_mask_bindings_ok = profile >= 0 &&
+            text_mask_exec_context->setOptimizationProfileAsync(profile, cu_stream) &&
+            text_mask_exec_context->setInputShape(
+              text_mask_input_tensor.data(), make_input_dims(text_mask_shape.height, text_mask_shape.width)
+            );
           if (text_mask_bindings_ok) {
             text_mask_bound_shape = text_mask_shape;
           }
@@ -7276,6 +7270,7 @@ namespace models {
           .text_given = given_mask.has_value(),
           .text_given_top = given_mask ? given_mask->top : 0u,
           .text_given_rows = given_mask ? given_mask->rows : 0u,
+          .text_mask_shape = text_mask_shape,
         };
         if (text_protection_enabled) {
           // Only the descriptor is needed after admission; immutable RGB is the text mask snapshot.

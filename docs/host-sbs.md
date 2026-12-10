@@ -81,8 +81,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 142/tag `0x6EC44A42`, canonical SHA-256
-`4bf28d9586c6bbeeac8ad5884802fb7306ca10c42524311e837794755a75b4c7`. It binds the
+schema 143/tag `0x45D66F12`, canonical SHA-256
+`b51b6557f22e189936ccf47a84648a9730912cb57fa6f230e032f5b7ba4200b1`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `42f4dc5c9d47b268f8f0b217a1e1478d35a98a273476a6d69ee123f59de03613` |
-| `parallax_v2_live_renderer` | 2 | `cdf2b61d8812a262e42245aeed10620f9db073ae05cc8672209da558777e7af0` |
+| `parallax_v2_producer` | 19 | `225a135fcab300ed5ae2b59fc96a933a7355fc38e393f5ba82ef91c9d79aeacb` |
+| `parallax_v2_live_renderer` | 2 | `1beb47b68591b1caecd7a525ccb21f56fa03c0a1271f2e9e73f6447f0adb8cac` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -421,9 +421,13 @@ the optional child of the same conditional root. It is the simple model: per cel
 three, ground, text (letters, and the logos and icons with them), or line and decoration. Its
 output is two planes of the input's size: the text answer's probability, and the line answer's
 where a line is the likelier half (0 elsewhere). Its height and width are free in the graph, and
-the engine holds one profile over the seven shapes, tuned for 960x544; no shape holds more cells
-than that one, so the buffers shared with CUDA keep its size. A picture of another shape than the
-last rebinds the context and recaptures its graph on a forced root, as a moved buffer does. How the
+the engine holds one profile of exactly each of the seven shapes (one profile over all of them
+sizes a context for a picture no shape has: 206 MiB of device memory against 92); no shape holds
+more cells than 960x544, so the buffers shared with CUDA keep its size. A picture of another shape
+than the last binds that shape's profile and recaptures the graph on a forced root, as a moved
+buffer does; a picture whose ratio lies at the line between two shapes keeps the one it had
+(`text_mask_shape_hold`), and the shape chosen at submission stays with the frame. `tools/text_mask/simple/host_shapes.py`
+checks the host's mask at four shapes against the model's own. How the
 network was trained, scored and packaged, and how to rebuild the packaged files, is owned by
 [the text mask model's own folder](../tools/text_mask/README.md).
 
