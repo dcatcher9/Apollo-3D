@@ -3935,6 +3935,7 @@ namespace models {
       const std::uint32_t source_height = region.height();
       const auto content = live_field_content(region).value_or(depth_tensor_content_rect_t {});
       const bool given = pending_root->text_given;
+      const auto map_shape = text_mask_shape_for(source_width, source_height);
       const std::uint32_t band_height = given ? pending_root->text_given_rows :
                                                 text_mask_source_crop_height(source_width, source_height);
       // A source too large for a band has only a one-pixel placeholder, which is no band.
@@ -3961,8 +3962,9 @@ namespace models {
         // Without the band or the network's output the observation publishes no protection.
         .band = has_band ? text_band.srv.Get() : nullptr,
         .maps = text_mask_output_srv.Get(),
-        .map_width = static_cast<UINT>(text_mask_shape_for(source_width, source_height).width),
-        .map_height = static_cast<UINT>(text_mask_shape_for(source_width, source_height).height),
+        // The shape the frame was submitted at: the same picture gives the same choice.
+        .map_width = static_cast<UINT>(map_shape.width),
+        .map_height = static_cast<UINT>(map_shape.height),
         .root = near_identical_transaction.srv.Get(),
         .root_arguments = near_identical_transaction.dispatch.Get(),
         .observation_arguments = near_identical_gpu_observation_one_byte_offset,
