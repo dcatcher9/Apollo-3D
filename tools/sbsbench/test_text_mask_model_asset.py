@@ -17,7 +17,7 @@ ASSETS_ROOT = REPO_ROOT / "src_assets" / "windows" / "assets"
 # The packaged model: the simple model base2s27 (tools/text_mask/RESULTS.md), in the nineteen-plane form.
 CHECKPOINT_NAME = "text_mask_simple_base2s27.pt"
 CHECKPOINT_SHA256 = "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05"
-WEIGHTS_SHA256 = "5b00025fdab384be85844a72621e39c02f40b63e2e18a48f1dfa896503c6ef96"
+WEIGHTS_SHA256 = "2c30e59f460ad31646f53abcbe2e00358f27a6c6f985f4bd1051868c29025a26"
 
 
 class TextMaskModelAssetTests(unittest.TestCase):

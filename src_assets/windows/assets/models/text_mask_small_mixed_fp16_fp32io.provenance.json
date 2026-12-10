@@ -2,21 +2,21 @@
   "schema": 1,
   "artifact": {
     "path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
-    "bytes": 9686691,
-    "sha256": "5410c01c6090650b77ae1f36b5c4b61141568ee274a897e65a0091552705e16e",
+    "bytes": 9684019,
+    "sha256": "57ed6656c50c5e2fbbbf450f382e60468ce947902f8d14d5264b2500e8e4eaef",
     "self_contained": true
   },
   "weights": {
     "path": "models/text_mask_small_weights.bin",
     "bytes": 33056,
-    "sha256": "5b00025fdab384be85844a72621e39c02f40b63e2e18a48f1dfa896503c6ef96",
-    "layout": "rows of four float32: the text head, then the line head; each 59 inputs, 48 and 24 hidden units; each gives the sigmoid of its first feature (tools/text_mask/export_simple.py)"
+    "sha256": "2c30e59f460ad31646f53abcbe2e00358f27a6c6f985f4bd1051868c29025a26",
+    "layout": "rows of four float32: the text head, then the line head; each 59 inputs, 48 and 24 hidden units; each is the logit of its first feature, straight between 48 points (tools/text_mask/export_simple.py)"
   },
   "source": {
     "logical_model": "text_mask_small",
     "url": "local-training://p1/simple/base2s27/step-4800",
-    "bytes": 19082230,
-    "sha256": "66e51a2b28bf8b3a16f1bf573ae430aea5f345d937bfecf11283c01c9736c522",
+    "bytes": 19081215,
+    "sha256": "9744f94f4de9a885c6714d495cf25035b9279128634496345551b1b8e89c3d22",
     "checkpoint_sha256": "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05",
     "model_switches": "simple.py as it is (one three-answer output); written in the earlier nineteen-plane form by export_simple.py",
     "training_switches": "SIMPLE_DERIVED=1 (now the only form)",
@@ -36,8 +36,8 @@
   },
   "graph": {
     "opset": 17,
-    "nodes_before": 544,
-    "nodes_after": 542,
+    "nodes_before": 532,
+    "nodes_after": 530,
     "input": {
       "name": "band",
       "dtype": "float32",
@@ -63,7 +63,7 @@
       "0 (not read by the host)",
       "text lower bound (logit, +20 or -20)",
       "text upper bound (logit, +20 or -20)",
-      "the text answer as a logit, -8 to 8",
+      "the text answer's probability",
       "0",
       "0",
       "0",
@@ -71,7 +71,7 @@
       "0",
       "line lower bound (logit, +20 or -20)",
       "line upper bound (logit, +20 or -20)",
-      "the line answer as a logit where a line is the likelier half, else -8",
+      "the line answer's probability where it is at least a half, else 0",
       "0",
       "0",
       "0",

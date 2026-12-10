@@ -4,25 +4,24 @@ The host's native pass (host_sbs_text_mask_cs.hlsl) was written for the earlier 
 small networks that settle each pixel between a low and a high bound. The simple model needs none of that: its text
 answer, enlarged to the picture, is the mask. So that the host can try the model as it stands, this writes the
 model in the earlier one's form:
-  text_mask.onnx        band 1x3x544x960 RGB 0..1 in, maps 1x19x544x960 out. With t the logit of the text answer
-                        and u the logit of the line answer where a line is the likelier half (-8 elsewhere), both
-                        held to -8..8:
+  text_mask.onnx        band 1x3x544x960 RGB 0..1 in, maps 1x19x544x960 out. With t the text answer's
+                        probability and u the line answer's where a line is the likelier half (0 elsewhere):
                           plane 1, 2    the text's low and high bound: high is +20 where t in the 3x3 cells around
                                         reaches NEAR, low is +20 where it is at least SURE in all of them; else -20
                           plane 3       t (the first of the text's six features; the other five are zero)
                           plane 9, 10, 11  the same of u, in the earlier model's logo planes: the host protects a
                                         line as it protected a logo
                           the rest      0 (plane 0) and -20 (17, 18): the host does not read them
-  text_mask_weights.bin the two small networks, each giving the sigmoid of its first feature as the cells around
-                        the pixel blend it: the answer between the cells, enlarged in logits
-A pixel is then protected where sigmoid(blend of t) reaches the cutoff. PyTorch's scorers enlarge the probability and
-not the logit; the two differ only between cells, and the count of pixels that fall on the other side of the cutoff
-is printed for the fixture pictures.
+  text_mask_weights.bin the two small networks. Each reads its first feature as the cells around the pixel blend
+                        it, which is the answer enlarged to the picture as the scorers enlarge it, and gives it
+                        back: the shader takes a sigmoid of the network's output, so the network is the logit
+                        function, straight between 48 points of which one is the cutoff. A pixel is therefore on
+                        the same side of the cutoff as in simple.Simple.predict_native; the pixels that are not
+                        (rounding) are counted and printed for the fixture pictures.
 With the caption study at hand (TEXT_MASK_STUDY, and TEXT_MASK_OVERLAY_TEST for the third) it writes the three
 fixtures the host's HostSbsTextMaskGpuTest reads, as export.py does; the expected masks are this file's own
 evaluation of the shader's arithmetic."""
 import json
-import math
 import sys
 from pathlib import Path
 
@@ -39,9 +38,9 @@ from simple import Simple  # noqa: E402
 
 GH, GW = 544, 960
 A, B = 48, 24                  # the small networks' widths the host is built for
-NEAR = math.log(.05 / .95)     # under this in every cell around, a pixel cannot reach the cutoff
-SURE = math.log(.99 / .01)
-assert .05 < CUT / 255
+NEAR, SURE = .05, .99          # under NEAR in every cell around, a pixel cannot reach the cutoff
+EDGE = (CUT - .5) / 255        # the least probability that rounds to the cutoff
+assert NEAR < EDGE
 
 
 class Adapter(torch.nn.Module):
@@ -57,22 +56,45 @@ class Adapter(torch.nn.Module):
 
     def forward(self, band):
         kind, _ = self.net(band)
-        k = kind.float()
-        t = (k[:, 1:2] - torch.logsumexp(k[:, [0, 2]], 1, keepdim=True)).clamp(-8., 8.)
-        u = k[:, 2:3] - torch.logsumexp(k[:, [0, 1]], 1, keepdim=True)
-        u = torch.where(u >= 0, u.clamp(max=8.), torch.full_like(u, -8.))
+        p = torch.softmax(kind.float(), 1)
+        t, u = p[:, 1:2], p[:, 2:3]
+        u = torch.where(u >= .5, u, torch.zeros_like(u))
         off = torch.full_like(t, -20.)
         return torch.cat([torch.zeros_like(t)] + self.bounds(t) + self.bounds(u) + [off, off], 1)
 
 
+def knots():
+    """The 48 probabilities the small network's logit is exact at: even in the logit, one moved to the cutoff."""
+    k = 1 / (1 + np.exp(-np.linspace(-6., 6., A)))
+    k[np.abs(k - EDGE).argmin()] = EDGE
+    return k
+
+
 def rows():
-    """One small network as rows of four, as the shader indexes them: its answer is input 53, the first feature."""
-    w1, w2, w3 = np.zeros((A, 60), 'f4'), np.zeros((B, A), 'f4'), np.zeros(B, 'f4')
-    w1[0, 53], w1[1, 53] = 1, -1
-    w2[0, 0] = w2[1, 1] = 1
+    """One small network as rows of four, as the shader indexes them: the logit of input 53, its first feature,
+    straight between the knots. The first layer is the feature less each knot; the second gathers the rising and
+    the falling changes of slope (each must be positive to pass it); the last takes their difference."""
+    k = knots()
+    value = np.log(k / (1 - k))
+    slope = np.diff(value) / np.diff(k)
+    change = np.concatenate([slope[:1], np.diff(slope), [0.]])  # nothing changes after the last knot
+    w1, b1 = np.zeros((A, 60), 'f4'), -k.astype('f4')
+    w1[:, 53] = 1
+    w2, w3 = np.zeros((B, A), 'f4'), np.zeros(B, 'f4')
+    w2[0], w2[1] = np.maximum(change, 0), np.maximum(-change, 0)
     w3[0], w3[1] = 1, -1
-    return np.concatenate([w1.reshape(A * 15, 4), np.zeros((A // 4, 4), 'f4'), w2.reshape(B * (A // 4), 4),
-                           np.zeros((B // 4, 4), 'f4'), w3.reshape(B // 4, 4), np.zeros((1, 4), 'f4')])
+    return np.concatenate([w1.reshape(A * 15, 4), b1.reshape(A // 4, 4), w2.reshape(B * (A // 4), 4),
+                           np.zeros((B // 4, 4), 'f4'), w3.reshape(B // 4, 4), np.array([[value[0], 0, 0, 0]], 'f4')])
+
+
+def small(x):
+    """The small network's output for the blended feature x (a float32 tensor), from the rows, as the shader's."""
+    r = torch.from_numpy(rows())
+    b1 = r[A * 15:A * 15 + A // 4].reshape(-1)
+    o = A * 15 + A // 4
+    w2 = r[o:o + B * (A // 4)].reshape(B, A)
+    h = torch.relu(x[..., None] + b1)
+    return torch.sigmoid(torch.relu(h @ w2[0]) - torch.relu(h @ w2[1]) + r[-1, 0])
 
 
 def shader(maps, H, W, first):
@@ -89,7 +111,7 @@ def shader(maps, H, W, first):
     low = torch.sigmoid(torch.stack(lo).amin(0))
     high = torch.maximum(torch.sigmoid(torch.stack(hi).amax(0)), low)
     blend = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy]
-    s = torch.sigmoid(sum(c * b for c, b in zip(f, blend)))
+    s = small(sum(c * b for c, b in zip(f, blend)))
     out = torch.where(high - low <= .5 / 255, low, low + (high - low) * s)
     out = torch.where(high < .1, torch.zeros_like(out), out)
     return (out.clamp(0, 1) * 255).round().byte().numpy()

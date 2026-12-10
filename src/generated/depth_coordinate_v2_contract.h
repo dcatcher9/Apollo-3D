@@ -13,9 +13,9 @@
 
 namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t contract_schema = 140u;
-  inline constexpr std::uint32_t contract_tag = 0xEB728CCEu;
-  inline constexpr std::string_view contract_canonical_sha256 = "87e7656f5e1154be9748123d288915de4b6c33f63e2a67b878707727cd29c736";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "eb728ccee485b51958086b6fc1865a42edbb2085b3c2592f1ac3f3eed87ea6c9";
+  inline constexpr std::uint32_t contract_tag = 0x1F77F89Eu;
+  inline constexpr std::string_view contract_canonical_sha256 = "55b817621be3f1531f62adf8984d32970ed2951f249047457350617a82a35b34";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "1f77f89ed5a4d6e3e7fde39694bb9645a017b869731607f339f7c5f61915a436";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -44,9 +44,9 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t text_band_max_extent = 5120u;
   inline constexpr std::string_view text_mask_model_name = "text_mask_small_modelopt_fp16";
   inline constexpr std::string_view text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx";
-  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "5410c01c6090650b77ae1f36b5c4b61141568ee274a897e65a0091552705e16e";
+  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "57ed6656c50c5e2fbbbf450f382e60468ce947902f8d14d5264b2500e8e4eaef";
   inline constexpr std::string_view text_mask_source_url = "local-training://p1/simple/base2s27/step-4800";
-  inline constexpr std::string_view text_mask_source_onnx_sha256 = "66e51a2b28bf8b3a16f1bf573ae430aea5f345d937bfecf11283c01c9736c522";
+  inline constexpr std::string_view text_mask_source_onnx_sha256 = "9744f94f4de9a885c6714d495cf25035b9279128634496345551b1b8e89c3d22";
   inline constexpr std::string_view text_mask_conversion_tool = "nvidia-modelopt";
   inline constexpr std::string_view text_mask_conversion_version = "0.45.0";
   inline constexpr std::string_view text_mask_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1";

@@ -221,8 +221,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             139: "0aecf3060b02b1fe226b6d92a650e4315431943397fb5265f52bbdd9632620b7",
             # The mask network is the simple model (one output of ground, text and line; base2s27), written in
             # the same nineteen planes: the text answer in the text planes and the line answer in the logo's, each
-            # small network giving the answer between the cells (tools/text_mask/export_simple.py).
-            140: "87e7656f5e1154be9748123d288915de4b6c33f63e2a67b878707727cd29c736",
+            # small network giving the answer between the cells as the scorers enlarge it (tools/text_mask/export_simple.py).
+            140: "55b817621be3f1531f62adf8984d32970ed2951f249047457350617a82a35b34",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -230,14 +230,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0xEB728CCE)
+        self.assertEqual(generator.contract_tag(contract), 0x1F77F89E)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "eb728ccee485b51958086b6fc1865a42edbb2085b3c2592f1ac3f3eed87ea6c9",
+            "1f77f89ed5a4d6e3e7fde39694bb9645a017b869731607f339f7c5f61915a436",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "82dc88be28c431dfcc78f379f096b2d87f9d3fac223bbd2e1ddf972a2fb6e5d1",
+            "d08013dec562f83bdb8742ad6d567cbfc233385d76701c5bab1707f9bfb62a48",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -414,10 +414,10 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertEqual(text_mask.asset_path, "models/text_mask_small_mixed_fp16_fp32io.onnx")
         self.assertEqual(
             text_mask.artifact_onnx_sha256,
-            "5410c01c6090650b77ae1f36b5c4b61141568ee274a897e65a0091552705e16e")
+            "57ed6656c50c5e2fbbbf450f382e60468ce947902f8d14d5264b2500e8e4eaef")
         self.assertEqual(
             text_mask.source_onnx_sha256,
-            "66e51a2b28bf8b3a16f1bf573ae430aea5f345d937bfecf11283c01c9736c522")
+            "9744f94f4de9a885c6714d495cf25035b9279128634496345551b1b8e89c3d22")
         self.assertEqual(text_mask.source_url, "local-training://p1/simple/base2s27/step-4800")
         self.assertEqual((text_mask.conversion_tool, text_mask.conversion_version),
                          ("nvidia-modelopt", "0.45.0"))
@@ -478,8 +478,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'text_mask_contract_schema = 43u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
-                'text_mask_artifact_onnx_sha256 = "5410c01c6090650b77ae1f36b5c4b61141568ee274a897e65a0091552705e16e"',
-                'text_mask_source_onnx_sha256 = "66e51a2b28bf8b3a16f1bf573ae430aea5f345d937bfecf11283c01c9736c522"',
+                'text_mask_artifact_onnx_sha256 = "57ed6656c50c5e2fbbbf450f382e60468ce947902f8d14d5264b2500e8e4eaef"',
+                'text_mask_source_onnx_sha256 = "9744f94f4de9a885c6714d495cf25035b9279128634496345551b1b8e89c3d22"',
                 'text_mask_preprocess_profile = "apollo-text-mask-whole-picture-stretched-area-mean-rgb-unit-v3"',
                 'text_mask_input_height = 544u',
                 'text_mask_output_height = 544u',

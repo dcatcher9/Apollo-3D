@@ -81,8 +81,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 140/tag `0xEB728CCE`, canonical SHA-256
-`87e7656f5e1154be9748123d288915de4b6c33f63e2a67b878707727cd29c736`. It binds the
+schema 140/tag `0x1F77F89E`, canonical SHA-256
+`55b817621be3f1531f62adf8984d32970ed2951f249047457350617a82a35b34`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `82dc88be28c431dfcc78f379f096b2d87f9d3fac223bbd2e1ddf972a2fb6e5d1` |
-| `parallax_v2_live_renderer` | 2 | `46df6aace767a4b180db863c36bfa9cd62c4eb217a4af26ec91ab5726941c841` |
+| `parallax_v2_producer` | 19 | `d08013dec562f83bdb8742ad6d567cbfc233385d76701c5bab1707f9bfb62a48` |
+| `parallax_v2_live_renderer` | 2 | `c8d229bad2cb155046883df32b24ecd4953390cf4e29c7c6859cc8a630a388f8` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -417,7 +417,7 @@ out.
 the optional child of the same conditional root. It is the simple model: per cell one answer of
 three, ground, text, or line and decoration. Its output keeps the nineteen planes of the model
 before it, of the input's size, and the native pass reads six of them: for text, a lower and an
-upper bound per cell and the text answer as a logit; for lines, the same of the line answer, in the
+upper bound per cell and the text answer's probability; for lines, the same of the line answer, in the
 planes that held the corner logos' (so a pixel only a line protects is recorded as a logo's was).
 A bound is certain: the upper bound is high where the answer nears the cutoff in a cell or one
 beside it, the lower bound where it is sure in all of them. The other planes are constants no pass
@@ -433,8 +433,9 @@ stretch. The
 opacity is 0 where H is under 0.1, L where the bounds agree, and otherwise L + (H - L) * s, where
 s comes from a small network (59 inputs, 48 and 24 hidden units, weights in
 `models/text_mask_small_weights.bin`). With the simple model its weights make s the answer between
-the cells: the sigmoid of the four cells' logits blended by the pixel's place. The line's opacity
-is made the same way from its own bounds and logit, with a second small network of the same shape.
+the cells: the four cells' probabilities blended by the pixel's place (the network is the logit
+function, straight between 48 points, one of them the cutoff, and the pass takes its sigmoid). The
+line's opacity is made the same way from its own bounds and probability, with a second small network of the same shape.
 Each is rounded to eight bits; the pass stores the greater, and the matte: 1 where the text is 38 of
 255 or more, 2 where only the line is. Text and lines are therefore one opacity and one matte, and
 nothing after the pass tells them apart.

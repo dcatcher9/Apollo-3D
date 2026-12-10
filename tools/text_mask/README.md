@@ -558,10 +558,13 @@ The host's native pass was written for the whole-picture model. `export_simple.p
 model's form, so the host runs it unchanged: the same nineteen planes (the text answer in the text planes, the line
 answer in the logo planes) and weights that make each small network give the answer between the cells. Its
 docstring has the planes; [Host SBS pipeline](../../docs/host-sbs.md#text-mask) owns what the host does with them.
-The host's mask is the answer enlarged in logits and the scorers' is enlarged in probabilities; they differ only at
-edges (on the three fixture pictures, 1.7 to 2.3% of the protected pixels fall on the other side of the cutoff).
+The host's mask is then the scorers' mask: each small network returns the answer enlarged to the picture, so a
+pixel is on the same side of the cutoff as in `Simple.predict_native` (on the three fixture pictures 0, 1 and 0
+pixels are not).
 Then package as [above](#export-and-convert-no-outside-data): copy the two files, move the pins, raise the
 contract's schema, and run `HostSbsTextMaskGpuTest` with the fixtures.
 
-Open, before a use on pictures that are not 16:9: the host stretches every picture to 960x544, and this model was
-trained on unstretched pictures of seven shapes.
+The host stretches every picture to 960x544 and this model was trained on unstretched pictures of seven shapes.
+Measured on the drawn test (letters found, the picture read at its own shape against stretched): wider
+pictures lose little (21:9 93 to 95%, 3.5:1 90 to 87%, 4:3 90 to 87%); square and upright ones do not survive it
+(1:1 87 to 75%, 3:4 94 to 65%, 9:16 92 to 53%). Open before a use on upright pictures.
