@@ -4,25 +4,20 @@
  *
  * The network runs beside the depth model and its input is made with the depth model's
  * (`host_sbs_text_mask_preprocess_cs.hlsl`). This unit owns what comes after it: `resolve` reads the
- * network's planes and the band at native size, and writes one opacity per pixel of that band,
- * 0 to 255, and the matte: 1 where the opacity is at or above `cutoff_alpha8`. The opacity is the
- * greater of the text's and the logo's, which the network keeps to the picture's corners. That
- * matte is the protection; no line or rectangle limits it.
+ * network's two planes, the text answer and the line answer, and writes one opacity per pixel of
+ * the band at native size, 0 to 255, the greater of the two answers enlarged to it, and the matte:
+ * 1 where the text's opacity is at or above `cutoff_alpha8`, 2 where only the line's is. That matte
+ * is the protection; no line or rectangle limits it.
  */
 #pragma once
 
 #include "generated/depth_coordinate_v2_contract.h"
 #include "host_sbs_compute_state_guard.h"
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 #include <d3d11.h>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <vector>
 #include <wrl/client.h>
 
 namespace models::host_sbs_text_mask {
@@ -35,43 +30,18 @@ namespace models::host_sbs_text_mask {
 #undef TEXT_PROTECTION_CONSTANT
   }  // namespace layout
 
-  // The network's output, as the contract gives it: the line region, text lo, text hi, the text's
-  // six features, logo lo, logo hi, the logo's six features, and the overlay units' box and core
-  // logits (planes 17 and 18, exported for a later grouping and read by no pass yet).
+  // The network's output, as the contract gives it: the text answer, then the line answer, each a
+  // probability per cell of the network's picture.
   inline constexpr UINT map_width = depth_coordinate_v2::text_mask_output_width;
   inline constexpr UINT map_height = depth_coordinate_v2::text_mask_output_height;
   inline constexpr UINT output_planes = depth_coordinate_v2::text_mask_output_c;
   inline constexpr UINT output_floats = output_planes * map_width * map_height;
-  static_assert(output_planes == 19u, "the native pass reads planes 1 to 16 of nineteen");
+  static_assert(output_planes == 2u, "the native pass reads the text plane and the line plane");
   inline constexpr UINT cutoff_alpha8 = layout::TEXT_MASK_CUTOFF_ALPHA8;
-  inline constexpr float skip = 0.1f;
-
-  // The small per-pixel networks of the present model, and the rows of four floats they take in
-  // the weights file: first layer, its biases, second layer, its biases, last layer, its bias;
-  // once for text and once for logos. A file of another size belongs to another model.
-  inline constexpr UINT hidden_first = 48u;
-  inline constexpr UINT hidden_second = 24u;
-  inline constexpr UINT rows_per_head = hidden_first * 15u + hidden_first / 4u + hidden_second * (hidden_first / 4u) + hidden_second / 4u + hidden_second / 4u + 1u;
-  inline constexpr UINT weight_rows = 2u * rows_per_head;
-
-  /**
-   * The third and fourth neighbour distances of the native pass for a band of this width. They
-   * follow the size of a cell in native pixels and are rounded half to even, as the model was
-   * trained; another rounding would move a neighbour at a few widths.
-   */
-  inline std::array<UINT, 2u> neighbour_distances(UINT band_width) {
-    const double cell = static_cast<double>(band_width) / static_cast<double>(map_width);
-    const auto whole = [](double v) {
-      return static_cast<UINT>(std::nearbyint(v));
-    };
-    return {std::max(3u, whole(cell) + 1u), std::max(4u, whole(1.5 * cell) + 1u)};
-  }
 
   class pass_t {
     struct mask_constants_t {
-      UINT band_width, band_height, radius_third, radius_fourth, hidden_first, hidden_second;
-      float skip;
-      UINT reserved;
+      UINT band_width, band_height, map_width, map_height;
     };
 
     struct plane_t {
@@ -80,12 +50,11 @@ namespace models::host_sbs_text_mask {
       ComPtr<ID3D11UnorderedAccessView> uav;
     };
 
-    using compute_state_t = host_sbs_compute_state::guard_t<3u, 2u, 1u>;
+    using compute_state_t = host_sbs_compute_state::guard_t<1u, 2u, 1u>;
 
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11ComputeShader> mask_shader_;
-    ComPtr<ID3D11Buffer> weights_, mask_constants_;
-    ComPtr<ID3D11ShaderResourceView> weights_srv_;
+    ComPtr<ID3D11Buffer> mask_constants_;
     plane_t text_, matte_;
     UINT width_ = 0u, height_ = 0u;
 
@@ -105,48 +74,22 @@ namespace models::host_sbs_text_mask {
 
   public:
     /**
-     * Takes the compiled pass (`host_sbs_shader_cache::host_sbs_text_mask_resolve`) and loads the
-     * per-pixel networks' weights. `error` says what was wrong when the result is false; the
-     * pass is then unusable.
+     * Takes the compiled pass (`host_sbs_shader_cache::host_sbs_text_mask_resolve`). `error` says
+     * what was wrong when the result is false; the pass is then unusable.
      */
-    bool initialize(ID3D11Device *device, ID3D11ComputeShader *mask_shader, const std::filesystem::path &weights_file, std::string &error) {
+    bool initialize(ID3D11Device *device, ID3D11ComputeShader *mask_shader, std::string &error) {
       device_ = device;
       mask_shader_ = mask_shader;
       if (!mask_shader_) {
         error = "the text mask shader is missing";
         return false;
       }
-      std::ifstream in(weights_file, std::ios::binary | std::ios::ate);
-      const auto bytes = in ? static_cast<std::uint64_t>(in.tellg()) : 0u;
-      if (bytes != static_cast<std::uint64_t>(weight_rows) * 4u * sizeof(float)) {
-        error = "the text mask weights file is missing or is not of this model: " + weights_file.string();
-        return false;
-      }
-      std::vector<float> rows(static_cast<std::size_t>(weight_rows) * 4u);
-      in.seekg(0);
-      in.read(reinterpret_cast<char *>(rows.data()), static_cast<std::streamsize>(bytes));
-      if (!in || !std::all_of(rows.begin(), rows.end(), [](float v) {
-            return std::isfinite(v);
-          })) {
-        error = "the text mask weights file could not be read whole or holds a value that is not finite";
-        return false;
-      }
-      D3D11_BUFFER_DESC desc {};
-      desc.ByteWidth = static_cast<UINT>(bytes);
-      desc.Usage = D3D11_USAGE_IMMUTABLE;
-      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-      desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-      desc.StructureByteStride = 4u * sizeof(float);
-      D3D11_SUBRESOURCE_DATA data {};
-      data.pSysMem = rows.data();
       D3D11_BUFFER_DESC constants {};
       constants.ByteWidth = sizeof(mask_constants_t);
       constants.Usage = D3D11_USAGE_DEFAULT;
       constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-      if (FAILED(device_->CreateBuffer(&desc, &data, &weights_)) ||
-          FAILED(device_->CreateShaderResourceView(weights_.Get(), nullptr, &weights_srv_)) ||
-          FAILED(device_->CreateBuffer(&constants, nullptr, &mask_constants_))) {
-        error = "the text mask buffers could not be created";
+      if (FAILED(device_->CreateBuffer(&constants, nullptr, &mask_constants_))) {
+        error = "the text mask constants could not be created";
         return false;
       }
       return true;
@@ -169,21 +112,19 @@ namespace models::host_sbs_text_mask {
     }
 
     /**
-     * The opacities from the network's maps (`output_floats` floats, plane after plane) and the
-     * band at native size as display colour, of the size given to `resize`. With `indirect`, the
-     * groups are read from that buffer at `indirect_offset` (`TEXT_MASK_TILE` pixels a side a
-     * group, or none), so a pass before this one decides on the GPU whether the mask is made.
+     * The opacities from the network's maps (`output_floats` floats, plane after plane) for a band
+     * of the size given to `resize`. With `indirect`, the groups are read from that buffer at
+     * `indirect_offset` (`TEXT_MASK_TILE` pixels a side a group, or none), so a pass before this
+     * one decides on the GPU whether the mask is made.
      */
-    void resolve(ID3D11DeviceContext *context, ID3D11ShaderResourceView *maps, ID3D11ShaderResourceView *display_band, ID3D11Buffer *indirect = nullptr, UINT indirect_offset = 0u) {
-      const auto distance = neighbour_distances(width_);
-      const mask_constants_t values {width_, height_, distance[0], distance[1], hidden_first, hidden_second, skip, 0u};
+    void resolve(ID3D11DeviceContext *context, ID3D11ShaderResourceView *maps, ID3D11Buffer *indirect = nullptr, UINT indirect_offset = 0u) {
+      const mask_constants_t values {width_, height_, map_width, map_height};
       context->UpdateSubresource(mask_constants_.Get(), 0u, nullptr, &values, 0u, 0u);
       const compute_state_t restore(context);
       compute_state_t::unbind(context);
       context->CSSetShader(mask_shader_.Get(), nullptr, 0u);
       context->CSSetConstantBuffers(0u, 1u, mask_constants_.GetAddressOf());
-      const std::array<ID3D11ShaderResourceView *, 3u> srvs {display_band, maps, weights_srv_.Get()};
-      context->CSSetShaderResources(0u, 3u, srvs.data());
+      context->CSSetShaderResources(0u, 1u, &maps);
       const std::array<ID3D11UnorderedAccessView *, 2u> uavs {text_.uav.Get(), matte_.uav.Get()};
       context->CSSetUnorderedAccessViews(0u, 2u, uavs.data(), nullptr);
       if (indirect) {
@@ -221,7 +162,7 @@ namespace models::host_sbs_text_mask {
       return matte_.uav.Get();
     }
 
-    /** The protection (R32_UINT): 1 where the opacity is at or above the cutoff. */
+    /** The protection (R32_UINT): 1 where the text's opacity is at or above the cutoff, 2 where only the line's is. */
     ID3D11ShaderResourceView *text_matte() const {
       return matte_.srv.Get();
     }

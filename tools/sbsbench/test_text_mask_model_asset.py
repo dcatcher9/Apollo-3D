@@ -1,4 +1,4 @@
-"""Integrity tests for the packaged text mask network and its per-pixel weights."""
+"""Integrity tests for the packaged text mask network."""
 
 from __future__ import annotations
 
@@ -14,10 +14,9 @@ from onnx import TensorProto
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO_ROOT / "tools" / "sbsbench" / "contracts" / "depth-coordinate-v2-v1.json"
 ASSETS_ROOT = REPO_ROOT / "src_assets" / "windows" / "assets"
-# The packaged model: the simple model base2s27 (tools/text_mask/RESULTS.md), in the nineteen-plane form.
+# The packaged model: the simple model base2s27 (tools/text_mask/RESULTS.md), its text and line answers.
 CHECKPOINT_NAME = "text_mask_simple_base2s27.pt"
 CHECKPOINT_SHA256 = "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05"
-WEIGHTS_SHA256 = "2c30e59f460ad31646f53abcbe2e00358f27a6c6f985f4bd1051868c29025a26"
 
 
 class TextMaskModelAssetTests(unittest.TestCase):
@@ -62,22 +61,6 @@ class TextMaskModelAssetTests(unittest.TestCase):
         # The backbone is PP-OCRv6's small detector, fine-tuned.
         self.assertTrue((ASSETS_ROOT / "licenses" / "PP-OCRv6-Apache-2.0.txt").is_file())
 
-    def test_weights_file_matches_its_provenance_and_the_two_heads(self):
-        weights = self.provenance["weights"]
-        payload = (ASSETS_ROOT / weights["path"]).read_bytes()
-        self.assertEqual(len(payload), weights["bytes"])
-        self.assertEqual(hashlib.sha256(payload).hexdigest(), weights["sha256"])
-        self.assertEqual(weights["sha256"], WEIGHTS_SHA256)
-        # Per head: first layer 48 x 60 inputs (59 used) in rows of four, its 48 biases, the
-        # second layer 24 x 48, its 24 biases, the last layer's 24 weights, and its bias.
-        rows_per_head = 48 * 15 + 48 // 4 + 24 * (48 // 4) + 24 // 4 + 24 // 4 + 1
-        self.assertEqual(len(payload), 2 * rows_per_head * 4 * 4)
-        # The host refuses any weights file but the one it pins; a new model must move the pin
-        # with the file, or the stream runs with nothing protected.
-        host = (REPO_ROOT / "src" / "host_sbs_text_protection.h").read_text(encoding="utf-8")
-        self.assertIn(f'weights_path = "{weights["path"]}"', host)
-        self.assertIn(f'weights_sha256 = "{weights["sha256"]}"', host)
-
     def test_training_sources_in_the_repository_are_the_ones_the_provenance_names(self):
         # tools/text_mask/convert.py rebuilds the packaged files from these two; a new model
         # must replace the checkpoint with the files it was exported to.
@@ -121,14 +104,14 @@ class TextMaskModelAssetTests(unittest.TestCase):
         self.assertEqual(output_dimensions[2:], self.contract["output_tensor"]["shape"][2:])
         # The whole picture, stretched to 960x544 (tools/text_mask/README.md, "Whole-picture model").
         self.assertEqual(self.contract["input_tensor"]["shape"], [1, 3, 544, 960])
-        self.assertEqual(self.contract["output_tensor"]["shape"], [1, 19, 544, 960])
+        self.assertEqual(self.contract["output_tensor"]["shape"], [1, 2, 544, 960])
         self.assertIn("fixed960x544", self.contract["engine_recipe"])
         self.assertEqual(
             self.provenance["conversion"]["calibration_profile"],
             "apollo-text-mask-whole-960x544-v1",
         )
         self.assertEqual(self.provenance["graph"]["input"]["shape"], [1, 3, 544, 960])
-        self.assertEqual(self.provenance["graph"]["output"]["shape"], [1, 19, 544, 960])
+        self.assertEqual(self.provenance["graph"]["output"]["shape"], [1, 2, 544, 960])
 
         self.assertTrue(all(
             initializer.data_type == TensorProto.FLOAT16

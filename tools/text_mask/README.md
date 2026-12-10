@@ -554,15 +554,15 @@ The packaged model is the simple model `weights/text_mask_simple_base2s27.pt`:
 <modelopt python> -I convert.py <out-dir>
 ```
 
-The host's native pass was written for the whole-picture model. `export_simple.py` writes the simple model in that
-model's form, so the host runs it unchanged: the same nineteen planes (the text answer in the text planes, the line
-answer in the logo planes) and weights that make each small network give the answer between the cells. Its
-docstring has the planes; [Host SBS pipeline](../../docs/host-sbs.md#text-mask) owns what the host does with them.
-The host's mask is then the scorers' mask: each small network returns the answer enlarged to the picture, so a
-pixel is on the same side of the cutoff as in `Simple.predict_native` (on the three fixture pictures 0, 1 and 0
-pixels are not).
-Then package as [above](#export-and-convert-no-outside-data): copy the two files, move the pins, raise the
-contract's schema, and run `HostSbsTextMaskGpuTest` with the fixtures.
+`export_simple.py` writes `text_mask.onnx` (FP32, input `band` 1x3x544x960 RGB 0..1, output `maps` 1x2x544x960:
+the text answer's probability, and the line answer's where a line is the likelier half). The host enlarges each
+plane to the picture as `Simple.predict_native` does and protects a pixel where either reaches the cutoff;
+[Host SBS pipeline](../../docs/host-sbs.md#text-mask) owns that. There is no weights file. To package: copy
+the converted file into `src_assets/windows/assets/models/`, update the provenance file beside it and the pins
+(the `text_mask` section of the Depth Coordinate V2 contract generator, its Python mirror and contract test, and
+`tools/sbsbench/test_text_mask_model_asset.py`), raise the contract's schema, rebuild, and run the host's
+`HostSbsTextMaskGpuTest` group with `SUNSHINE_TEXT_MASK_FIXTURE` set to the folder `export_simple.py` wrote.
+`export.py` and the sections above describe the whole-picture model, which is no longer packaged.
 
 The host stretches every picture to 960x544 and this model was trained on unstretched pictures of seven shapes.
 Measured on the drawn test (letters found, the picture read at its own shape against stretched): wider

@@ -102,12 +102,11 @@ Inputs must be 1..64 immutable SDR PNGs. The run requires an explicit observatio
 ordinary evaluation artifacts and `--output-every 1`. It rejects replay inputs. `<out-dir>` must not already contain a `text-mask` directory.
 
 The qualification runs the live configuration of Host 3D and Convert Video and writes manifest
-schema 8. There is no variant flag.
+schema 9. There is no variant flag.
 
 The run writes `text_mask_qualification.json` atomically, with role
 `file-fed-actual-completed-text-mask`. It binds the executable, the copied
-`text-mask/observation.timeline`, the mask network's ONNX digest, the digest of the per-pixel
-weights file and the cutoff. Each frame record binds its exact source snapshot, observation
+`text-mask/observation.timeline`, the mask network's ONNX digest and the cutoff. Each frame record binds its exact source snapshot, observation
 clock, transaction token, identity and condition words, the branch (`active`:
 a pixel is held at the plane; `empty`: the mask is this observation's and holds nothing), the
 step record, and the shared-warp draw record (shape, draw serial and the rows with a pinned

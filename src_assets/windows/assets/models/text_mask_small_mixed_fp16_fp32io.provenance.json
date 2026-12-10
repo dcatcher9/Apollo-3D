@@ -2,23 +2,17 @@
   "schema": 1,
   "artifact": {
     "path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
-    "bytes": 9684019,
-    "sha256": "57ed6656c50c5e2fbbbf450f382e60468ce947902f8d14d5264b2500e8e4eaef",
+    "bytes": 6543157,
+    "sha256": "ae54034bb5c796d4b446b71412788d454adfb33a8e573fba6df9bde8afa5e623",
     "self_contained": true
-  },
-  "weights": {
-    "path": "models/text_mask_small_weights.bin",
-    "bytes": 33056,
-    "sha256": "2c30e59f460ad31646f53abcbe2e00358f27a6c6f985f4bd1051868c29025a26",
-    "layout": "rows of four float32: the text head, then the line head; each 59 inputs, 48 and 24 hidden units; each is the logit of its first feature, straight between 48 points (tools/text_mask/export_simple.py)"
   },
   "source": {
     "logical_model": "text_mask_small",
     "url": "local-training://p1/simple/base2s27/step-4800",
-    "bytes": 19081215,
-    "sha256": "9744f94f4de9a885c6714d495cf25035b9279128634496345551b1b8e89c3d22",
+    "bytes": 12811142,
+    "sha256": "251189772b290c412f8cd1e665c7f57d9274520541de83d8a61e54715c1488d1",
     "checkpoint_sha256": "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05",
-    "model_switches": "simple.py as it is (one three-answer output); written in the earlier nineteen-plane form by export_simple.py",
+    "model_switches": "simple.py as it is: one output of three answers; export_simple.py writes the text and the line answer",
     "training_switches": "SIMPLE_DERIVED=1 (now the only form)",
     "training_run": "base2s27: seed 27, 4800 steps, --batch 23 --real-n 6, bank_l2 and the real mix teach_mix2_no (tools/text_mask/RESULTS.md, \"Simple model\")",
     "backbone": "PP-OCRv6 small text detector (stem and neck), fine-tuned",
@@ -36,8 +30,8 @@
   },
   "graph": {
     "opset": 17,
-    "nodes_before": 532,
-    "nodes_after": 530,
+    "nodes_before": 501,
+    "nodes_after": 499,
     "input": {
       "name": "band",
       "dtype": "float32",
@@ -54,31 +48,14 @@
       "dtype": "float32",
       "shape": [
         1,
-        19,
+        2,
         544,
         960
       ]
     },
     "output_planes": [
-      "0 (not read by the host)",
-      "text lower bound (logit, +20 or -20)",
-      "text upper bound (logit, +20 or -20)",
       "the text answer's probability",
-      "0",
-      "0",
-      "0",
-      "0",
-      "0",
-      "line lower bound (logit, +20 or -20)",
-      "line upper bound (logit, +20 or -20)",
-      "the line answer's probability where it is at least a half, else 0",
-      "0",
-      "0",
-      "0",
-      "0",
-      "0",
-      "-20 (not read by the host)",
-      "-20 (not read by the host)"
+      "the line answer's probability where it is at least a half, else 0"
     ]
   }
 }

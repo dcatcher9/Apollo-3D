@@ -91,16 +91,6 @@ namespace {
         error = "Missing packaged fused depth model";
         return false;
       }
-      // The mask pass's weights are a file of their own beside the network; only the network is withheld.
-      const std::filesystem::path weights {models::host_sbs_text_protection::weights_path};
-      std::filesystem::create_directory(path / weights.parent_path(), ec);
-      if (!ec) {
-        std::filesystem::create_hard_link(source / weights, path / weights, ec);
-      }
-      if (ec) {
-        error = "Missing packaged text mask weights: " + ec.message();
-        return false;
-      }
       return !std::filesystem::exists(path / std::filesystem::path {models::text_mask_model_asset_path});
     }
   };

@@ -28,7 +28,6 @@
 #include <bit>
 #include <cstdint>
 #include <d3d11.h>
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <wrl/client.h>
@@ -36,10 +35,6 @@
 namespace models::host_sbs_text_protection {
   using Microsoft::WRL::ComPtr;
   namespace layout = host_sbs_text_mask::layout;
-
-  inline constexpr std::string_view weights_path = "models/text_mask_small_weights.bin";
-  // The per-pixel weights that belong to the packaged mask network; another file is refused.
-  inline constexpr std::string_view weights_sha256 = "2c30e59f460ad31646f53abcbe2e00358f27a6c6f985f4bd1051868c29025a26";
 
   // The step record begin writes: state and reason, then the groups of the mask and the count pass.
   inline constexpr UINT step_bytes = layout::TEXT_STEP_BYTES;
@@ -184,12 +179,12 @@ namespace models::host_sbs_text_protection {
     };
 
     /**
-     * Takes the compiled passes and loads the mask's weights from `assets_dir`. False when the
+     * Takes the compiled passes. False when the
      * plane passes or their buffers are missing: nothing can be published then. A mask that
      * cannot be made (`mask_ready()` false, `error` says why) leaves the plane passes usable;
      * they then publish that nothing is protected.
      */
-    bool prepare(ID3D11Device *device, const passes_t &passes, const std::filesystem::path &assets_dir, std::string &error) {
+    bool prepare(ID3D11Device *device, const passes_t &passes, std::string &error) {
       device_ = device;
       begin_ = passes.begin;
       count_ = passes.count;
@@ -198,12 +193,7 @@ namespace models::host_sbs_text_protection {
         error = "the text plane shaders are missing";
         return false;
       }
-      const auto weights = assets_dir / weights_path;
-      if (file_sha256_hex(weights) != weights_sha256) {
-        error = "the text mask weights file is missing or is not the packaged one: " + weights.string();
-      } else {
-        mask_ready_ = mask_.initialize(device, passes.mask, weights, error);
-      }
+      mask_ready_ = mask_.initialize(device, passes.mask, error);
       D3D11_BUFFER_DESC constants {};
       constants.ByteWidth = 112u;
       constants.Usage = D3D11_USAGE_DEFAULT;
@@ -377,7 +367,7 @@ namespace models::host_sbs_text_protection {
       }
       // The mask restores the compute state itself. A given mask already has its matte.
       if (mask && !f.given) {
-        mask_.resolve(context, f.maps, f.band, step_.data.Get(), step_mask_arguments);
+        mask_.resolve(context, f.maps, step_.data.Get(), step_mask_arguments);
       }
       {
         const compute_state_t restore(context);

@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 140u;
-  inline constexpr std::uint32_t contract_tag = 0x1F77F89Eu;
-  inline constexpr std::string_view contract_canonical_sha256 = "55b817621be3f1531f62adf8984d32970ed2951f249047457350617a82a35b34";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "1f77f89ed5a4d6e3e7fde39694bb9645a017b869731607f339f7c5f61915a436";
+  inline constexpr std::uint32_t contract_schema = 141u;
+  inline constexpr std::uint32_t contract_tag = 0xB81F3CE8u;
+  inline constexpr std::string_view contract_canonical_sha256 = "9477fc8e1440323f24e01ec1b5576f844ae7e3086a11d548740bcd1345c251e0";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "b81f3ce86f8f908ad04f40b83673f375869e9d141b48aca6490005f9ab6ecd90";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -44,9 +44,9 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t text_band_max_extent = 5120u;
   inline constexpr std::string_view text_mask_model_name = "text_mask_small_modelopt_fp16";
   inline constexpr std::string_view text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx";
-  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "57ed6656c50c5e2fbbbf450f382e60468ce947902f8d14d5264b2500e8e4eaef";
+  inline constexpr std::string_view text_mask_artifact_onnx_sha256 = "ae54034bb5c796d4b446b71412788d454adfb33a8e573fba6df9bde8afa5e623";
   inline constexpr std::string_view text_mask_source_url = "local-training://p1/simple/base2s27/step-4800";
-  inline constexpr std::string_view text_mask_source_onnx_sha256 = "9744f94f4de9a885c6714d495cf25035b9279128634496345551b1b8e89c3d22";
+  inline constexpr std::string_view text_mask_source_onnx_sha256 = "251189772b290c412f8cd1e665c7f57d9274520541de83d8a61e54715c1488d1";
   inline constexpr std::string_view text_mask_conversion_tool = "nvidia-modelopt";
   inline constexpr std::string_view text_mask_conversion_version = "0.45.0";
   inline constexpr std::string_view text_mask_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1";
@@ -66,7 +66,7 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::string_view text_mask_output_dtype = "float32";
   inline constexpr std::string_view text_mask_output_layout = "NCHW";
   inline constexpr std::uint32_t text_mask_output_n = 1u;
-  inline constexpr std::uint32_t text_mask_output_c = 19u;
+  inline constexpr std::uint32_t text_mask_output_c = 2u;
   inline constexpr std::uint32_t text_mask_output_height = 544u;
   inline constexpr std::uint32_t text_mask_output_width = 960u;
   // The mask network reads the whole picture: its crop is every row, stretched to the input.
@@ -114,7 +114,7 @@ namespace models::depth_coordinate_v2 {
   static_assert(subtitle_condition_param_target_word + 1u == subtitle_condition_param_word_count);
   static_assert(text_identity_reserved_offset == 24u && text_identity_reserved_word_count == 8u);
   static_assert(text_mask_input_n == 1u && text_mask_input_c == 3u);
-  static_assert(text_mask_output_n == 1u && text_mask_output_c == 19u);
+  static_assert(text_mask_output_n == 1u && text_mask_output_c == 2u);
   static_assert(subtitle_condition_param_word_count == 6u);
   inline constexpr std::uint32_t shader_source_closure_schema =
     host_sbs_shader_cache::source_closure_schema;

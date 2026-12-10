@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <d3d11.h>
-#include <dxgi.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -50,33 +49,6 @@ namespace {
       ASSERT_TRUE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u, levels, 1u, D3D11_SDK_VERSION, &device_, &actual, &context_)));
     }
 
-    // Moves the test to the first hardware adapter (not Microsoft's software one), if there is one.
-    bool use_hardware_adapter() {
-      ComPtr<IDXGIFactory1> factory;
-      if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
-        return false;
-      }
-      for (UINT index = 0u;; ++index) {
-        ComPtr<IDXGIAdapter1> adapter;
-        if (FAILED(factory->EnumAdapters1(index, &adapter))) {
-          return false;
-        }
-        DXGI_ADAPTER_DESC1 description {};
-        if (FAILED(adapter->GetDesc1(&description)) || (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || description.VendorId == 0x1414u) {
-          continue;
-        }
-        constexpr D3D_FEATURE_LEVEL levels[] {D3D_FEATURE_LEVEL_11_0};
-        D3D_FEATURE_LEVEL actual {};
-        ComPtr<ID3D11Device> device;
-        ComPtr<ID3D11DeviceContext> context;
-        if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0u, levels, 1u, D3D11_SDK_VERSION, &device, &actual, &context))) {
-          device_ = device;
-          context_ = context;
-          return true;
-        }
-      }
-    }
-
     // The pass as the producer's shader set names it, compiled for this device.
     ComPtr<ID3D11ComputeShader> mask_shader() {
       namespace cache = models::host_sbs_shader_cache;
@@ -88,11 +60,6 @@ namespace {
         device_->CreateComputeShader(code->data(), code->size(), nullptr, &shader);
       }
       return shader;
-    }
-
-    // The weights of the model in the tree.
-    static std::filesystem::path weights_file() {
-      return std::filesystem::path(SUNSHINE_SHADERS_DIR).parent_path().parent_path() / "models" / "text_mask_small_weights.bin";
     }
 
     bool picture(std::uint32_t width, std::uint32_t height, const std::vector<float> &rgba, ComPtr<ID3D11ShaderResourceView> &srv) {
@@ -154,150 +121,69 @@ namespace {
     ComPtr<ID3D11DeviceContext> context_;
   };
 
-  TEST_F(HostSbsTextMaskGpuTest, NeighbourDistancesFollowTheCellAndRoundHalfToEven) {
-    // 2400 / 960 is 2.5 and rounds to 2; 3840 / 960 is 4; 1.5 * 3056 / 960 is 4.775.
-    EXPECT_EQ(text_mask::neighbour_distances(1280u), (std::array<UINT, 2u> {3u, 4u}));
-    EXPECT_EQ(text_mask::neighbour_distances(1920u), (std::array<UINT, 2u> {3u, 4u}));
-    EXPECT_EQ(text_mask::neighbour_distances(2400u), (std::array<UINT, 2u> {3u, 5u}));
-    EXPECT_EQ(text_mask::neighbour_distances(3056u), (std::array<UINT, 2u> {4u, 6u}));
-    EXPECT_EQ(text_mask::neighbour_distances(3840u), (std::array<UINT, 2u> {5u, 7u}));
-  }
-
-  TEST_F(HostSbsTextMaskGpuTest, AWeightsFileOfAnotherSizeIsRefused) {
-    const auto stray = std::filesystem::temp_directory_path() / "sunshine-text-mask-short-weights.bin";
-    {
-      std::ofstream out(stray, std::ios::binary);
-      out << "not the weights";
-    }
-    text_mask::pass_t pass;
-    std::string error;
-    const auto shader = mask_shader();
-    ASSERT_TRUE(shader);
-    EXPECT_FALSE(pass.initialize(device_.Get(), shader.Get(), stray, error));
-    EXPECT_NE(error.find("weights"), std::string::npos) << error;
-    std::filesystem::remove(stray);
-  }
-
-  // The small network with the weights in the tree, on a band whose size is no multiple of a
-  // thread group. Where every cell gives the same two bounds, each pixel's opacity lies between
-  // them, the network still tells the pixels apart, and the matte is the opacity at its cutoff.
-  TEST_F(HostSbsTextMaskGpuTest, ThePackagedWeightsKeepEveryPixelBetweenItsBounds) {
+  // Each answer enlarged to a band whose size is no multiple of a thread group or of the grid: a
+  // pixel is its four cells blended, the protection is the greater of the text's and the line's
+  // opacity, and the matte is 1 where the text reaches the cutoff and 2 where only the line does.
+  TEST_F(HostSbsTextMaskGpuTest, APixelIsItsCellsBlendedAndTheGreaterOfTextAndLine) {
     const std::uint32_t w = 1003u, h = 173u;
-    std::mt19937 random(20261129u);
-    std::uniform_real_distribution<float> colour(0.0f, 1.0f), feature(-2.0f, 2.0f);
-    std::vector<float> band(static_cast<std::size_t>(w) * h * 4u);
-    for (std::size_t i = 0u; i < band.size(); ++i) {
-      band[i] = i % 4u == 3u ? 1.0f : colour(random);
+    const std::uint32_t gw = text_mask::map_width, gh = text_mask::map_height;
+    const std::size_t cells = static_cast<std::size_t>(gw) * gh;
+    std::mt19937 random(20261210u);
+    std::uniform_real_distribution<float> answer(0.0f, 1.0f);
+    std::vector<float> maps(text_mask::output_floats);
+    for (std::size_t i = 0u; i < cells; ++i) {
+      // Text in the left half, lines in the right, and a strip of both.
+      const std::uint32_t cx = static_cast<std::uint32_t>(i % gw);
+      maps[i] = cx < gw / 2u + 40u ? answer(random) : 0.0f;
+      maps[cells + i] = cx >= gw / 2u ? answer(random) : 0.0f;
     }
-    const std::size_t cells = static_cast<std::size_t>(text_mask::map_width) * text_mask::map_height;
-    const auto maps_with = [&](float lo_logit, float hi_logit) {
-      std::vector<float> maps(text_mask::output_floats);
-      for (auto &value : maps) {
-        value = feature(random);
-      }
-      std::fill_n(maps.begin() + static_cast<std::ptrdiff_t>(cells), cells, lo_logit);
-      std::fill_n(maps.begin() + static_cast<std::ptrdiff_t>(2u * cells), cells, hi_logit);
-      // No logo anywhere, as the network gives outside the corners.
-      std::fill_n(maps.begin() + static_cast<std::ptrdiff_t>(9u * cells), 2u * cells, -20.0f);
-      return maps;
-    };
-    const auto sigmoid = [](float v) {
-      return 1.0f / (1.0f + std::exp(-v));
-    };
-
     text_mask::pass_t pass;
     std::string error;
     const auto shader = mask_shader();
     ASSERT_TRUE(shader);
-    ASSERT_TRUE(pass.initialize(device_.Get(), shader.Get(), weights_file(), error)) << error;
+    ASSERT_TRUE(pass.initialize(device_.Get(), shader.Get(), error)) << error;
     ASSERT_TRUE(pass.resize(w, h));
-    ComPtr<ID3D11ShaderResourceView> band_srv;
-    ASSERT_TRUE(picture(w, h, band, band_srv));
-
-    {
-      const float lo = -1.0f, hi = 2.0f;
-      const auto maps = maps_with(lo, hi);
-      ComPtr<ID3D11Buffer> buffer;
-      ComPtr<ID3D11ShaderResourceView> maps_srv;
-      ASSERT_TRUE(floats(maps.size(), maps.data(), buffer, maps_srv));
-      pass.resolve(context_.Get(), maps_srv.Get(), band_srv.Get());
-      const auto alpha = texels<std::uint32_t>(pass.text_alpha8_texture(), 1u);
-      const auto matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
-      ASSERT_EQ(alpha.size(), static_cast<std::size_t>(w) * h);
-      ASSERT_EQ(matte.size(), alpha.size());
-      const auto least = static_cast<std::uint32_t>(std::floor(sigmoid(lo) * 255.0f));
-      const auto most = static_cast<std::uint32_t>(std::ceil(sigmoid(hi) * 255.0f));
-      std::size_t outside = 0u, matte_off = 0u;
-      const auto [smallest, largest] = std::minmax_element(alpha.begin(), alpha.end());
-      for (std::size_t i = 0u; i < alpha.size(); ++i) {
-        outside += alpha[i] < least || alpha[i] > most;
-        matte_off += matte[i] != (alpha[i] >= text_mask::cutoff_alpha8 ? 1u : 0u);  // text only: 1
-      }
-      EXPECT_EQ(outside, 0u) << "an opacity outside its two bounds, or a pixel of the last partial group left unwritten";
-      EXPECT_EQ(matte_off, 0u);
-      EXPECT_GT(*largest - *smallest, 16u) << "the small network gives every pixel the same share";
-
-      // The same maps with a certain logo in the top right corner. The protection is the greater
-      // of the text's and the logo's opacity: the logo's inside it, the text's where no logo is,
-      // and never less than the text's.
-      constexpr std::uint32_t logo_left = 840u, logo_bottom = 48u;
-      const float logo_logit = 3.0f;
-      auto with_logo = maps;
-      for (std::uint32_t cy = 0u; cy < text_mask::map_height; ++cy) {
-        for (std::uint32_t cx = 0u; cx < text_mask::map_width; ++cx) {
-          // The cell's centre in band pixels, (c + 0.5) * extent / grid, compared twice over.
-          const bool logo = (2u * cx + 1u) * w >= 2u * logo_left * text_mask::map_width && (2u * cy + 1u) * h < 2u * logo_bottom * text_mask::map_height;
-          if (logo) {
-            with_logo[9u * cells + cy * text_mask::map_width + cx] = logo_logit;
-            with_logo[10u * cells + cy * text_mask::map_width + cx] = logo_logit;
-          }
+    ComPtr<ID3D11Buffer> buffer;
+    ComPtr<ID3D11ShaderResourceView> maps_srv;
+    ASSERT_TRUE(floats(maps.size(), maps.data(), buffer, maps_srv));
+    pass.resolve(context_.Get(), maps_srv.Get());
+    const auto alpha = texels<std::uint32_t>(pass.text_alpha8_texture(), 1u);
+    const auto matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
+    ASSERT_EQ(alpha.size(), static_cast<std::size_t>(w) * h);
+    ASSERT_EQ(matte.size(), alpha.size());
+    const auto enlarged = [&](std::size_t plane, std::uint32_t x, std::uint32_t y) {
+      const float gx = (static_cast<float>(x) + 0.5f) * static_cast<float>(gw) / static_cast<float>(w) - 0.5f;
+      const float gy = (static_cast<float>(y) + 0.5f) * static_cast<float>(gh) / static_cast<float>(h) - 0.5f;
+      const int x0 = static_cast<int>(std::floor(gx)), y0 = static_cast<int>(std::floor(gy));
+      const float fx = gx - static_cast<float>(x0), fy = gy - static_cast<float>(y0);
+      const auto at = [&](int cy, int cx) {
+        return maps[plane * cells + static_cast<std::size_t>(std::clamp(cy, 0, static_cast<int>(gh) - 1)) * gw + static_cast<std::size_t>(std::clamp(cx, 0, static_cast<int>(gw) - 1))];
+      };
+      return (at(y0, x0) * (1.0f - fx) + at(y0, x0 + 1) * fx) * (1.0f - fy) + (at(y0 + 1, x0) * (1.0f - fx) + at(y0 + 1, x0 + 1) * fx) * fy;
+    };
+    std::size_t off = 0u, matte_off = 0u, text_only = 0u, line_only = 0u, unprotected = 0u;
+    for (std::uint32_t y = 0u; y < h; ++y) {
+      for (std::uint32_t x = 0u; x < w; ++x) {
+        const std::size_t i = static_cast<std::size_t>(y) * w + x;
+        const float text = enlarged(0u, x, y) * 255.0f, line = enlarged(1u, x, y) * 255.0f;
+        // The shader adds the same four numbers in another order: a level apart where the sum is near a half.
+        off += std::abs(static_cast<float>(alpha[i]) - std::max(text, line)) > 0.51f;
+        // The matte away from the cutoff, where that order cannot move the decision.
+        const float cut = static_cast<float>(text_mask::cutoff_alpha8) - 0.5f;
+        if (std::abs(text - cut) > 0.01f && std::abs(line - cut) > 0.01f) {
+          const std::uint32_t want = text >= cut ? 1u : line >= cut ? 2u : 0u;
+          matte_off += matte[i] != want;
+          text_only += want == 1u;
+          line_only += want == 2u;
+          unprotected += want == 0u;
         }
       }
-      ComPtr<ID3D11Buffer> logo_buffer;
-      ComPtr<ID3D11ShaderResourceView> logo_srv;
-      ASSERT_TRUE(floats(with_logo.size(), with_logo.data(), logo_buffer, logo_srv));
-      pass.resolve(context_.Get(), logo_srv.Get(), band_srv.Get());
-      const auto both = texels<std::uint32_t>(pass.text_alpha8_texture(), 1u);
-      const auto both_matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
-      ASSERT_EQ(both.size(), alpha.size());
-      const auto certain = static_cast<std::uint32_t>(std::lround(sigmoid(logo_logit) * 255.0f));
-      ASSERT_GT(certain, most) << "the logo must be surer than any text pixel for this check";
-      std::size_t lowered = 0u, logo_off = 0u, text_off = 0u, logo_matte_off = 0u;
-      for (std::uint32_t y = 0u; y < h; ++y) {
-        for (std::uint32_t x = 0u; x < w; ++x) {
-          const std::size_t i = static_cast<std::size_t>(y) * w + x;
-          lowered += both[i] < alpha[i];
-          if (x >= logo_left + 2u && y + 2u < logo_bottom) {
-            logo_off += both[i] != certain;
-          } else if (x + 2u < logo_left || y >= logo_bottom + 2u) {
-            text_off += both[i] != alpha[i];
-          }
-          // 1 where the text protects the pixel, 2 where only the logo does (it shares the plane, not the vote)
-          const std::uint32_t want = alpha[i] >= text_mask::cutoff_alpha8 ? 1u : both[i] >= text_mask::cutoff_alpha8 ? 2u : 0u;
-          logo_matte_off += both_matte[i] != want;
-        }
-      }
-      EXPECT_EQ(lowered, 0u) << "a logo lowered a text opacity";
-      EXPECT_EQ(logo_off, 0u) << "a pixel inside the logo is not the logo's opacity";
-      EXPECT_EQ(text_off, 0u) << "a pixel away from the logo is not the text's opacity";
-      EXPECT_EQ(logo_matte_off, 0u);
     }
-    {
-      // No cell can reach the cutoff: nothing is computed and nothing is protected.
-      const auto maps = maps_with(-6.0f, -3.0f);
-      ComPtr<ID3D11Buffer> buffer;
-      ComPtr<ID3D11ShaderResourceView> maps_srv;
-      ASSERT_TRUE(floats(maps.size(), maps.data(), buffer, maps_srv));
-      pass.resolve(context_.Get(), maps_srv.Get(), band_srv.Get());
-      const auto alpha = texels<std::uint32_t>(pass.text_alpha8_texture(), 1u);
-      const auto matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
-      EXPECT_TRUE(std::all_of(alpha.begin(), alpha.end(), [](auto v) {
-        return v == 0u;
-      }));
-      EXPECT_TRUE(std::all_of(matte.begin(), matte.end(), [](auto v) {
-        return v == 0u;
-      }));
-    }
+    EXPECT_EQ(off, 0u) << "an opacity that is not the greater answer enlarged, or a pixel of the last partial group left unwritten";
+    EXPECT_EQ(matte_off, 0u);
+    EXPECT_GT(text_only, 1000u);
+    EXPECT_GT(line_only, 1000u);
+    EXPECT_GT(unprotected, 1000u);
   }
 
   // The band as the network reads it: the whole picture, every cell the plain mean of the pixels it
@@ -416,42 +302,26 @@ namespace {
   }
 
   // The native pass against the model it was exported from. The fixtures (three pictures, each with
-  // the network's maps for it and the two masks PyTorch gives) are written by
-  // export.py; they are large, so the test runs where SUNSHINE_TEXT_MASK_FIXTURE names their folder
-  // and is skipped elsewhere.
-  //
-  // It runs on a hardware adapter. WARP's code generation for this pass's dynamically indexed
-  // local arrays is wrong: the same compiled shader that matches PyTorch to one level on an RTX
-  // differs on WARP by up to 15 levels in some lanes of each thread group, and by up to 224 when
-  // only the last layer's loop is unrolled, though that changes nothing in what the shader computes.
-  // The other tests here stay on WARP.
+  // the network's maps for it and the two masks PyTorch gives) are written by export_simple.py;
+  // they are large, so the test runs where SUNSHINE_TEXT_MASK_FIXTURE names their folder and is
+  // skipped elsewhere.
   TEST_F(HostSbsTextMaskGpuTest, TheNativePassGivesTheMasksTheModelGives) {
     const char *where = std::getenv("SUNSHINE_TEXT_MASK_FIXTURE");
     if (!where || !*where) {
       GTEST_SKIP() << "SUNSHINE_TEXT_MASK_FIXTURE is not set";
     }
-    if (!use_hardware_adapter()) {
-      GTEST_SKIP() << "no hardware adapter: WARP does not run this pass as compiled";
-    }
     const std::filesystem::path root(where);
     // A 16:9 picture with a caption, a narrower picture the network reads stretched differently (the
-    // native pass has to undo that, cell by cell), and a 16:9 picture with a corner logo, whose mask
-    // the logo's own small network and features decide.
+    // native pass has to undo that, cell by cell), and a 16:9 picture with a corner logo.
     for (const char *folder : {"fixture", "fixture-narrow", "fixture-logo"}) {
       SCOPED_TRACE(folder);
       const auto dir = root / folder;
       std::ifstream meta(dir / "meta.txt");
-      std::uint32_t w = 0u, h = 0u, r3 = 0u, r4 = 0u, first = 0u, second = 0u, rows = 0u;
-      ASSERT_TRUE(static_cast<bool>(meta >> w >> h >> r3 >> r4 >> first >> second >> rows));
-      ASSERT_EQ(first, text_mask::hidden_first);
-      ASSERT_EQ(second, text_mask::hidden_second);
-      ASSERT_EQ(rows, text_mask::weight_rows);
-      EXPECT_EQ(text_mask::neighbour_distances(w), (std::array<UINT, 2u> {r3, r4})) << "the host and the model disagree on the neighbour distances";
-      const auto band = read_file<float>(dir / "band_rgba_f32.bin");
+      std::uint32_t w = 0u, h = 0u;
+      ASSERT_TRUE(static_cast<bool>(meta >> w >> h));
       const auto maps = read_file<float>(dir / "maps_f32.bin");
       const auto want_text = read_file<std::uint8_t>(dir / "text_mask.u8");
-      const auto want_logo = read_file<std::uint8_t>(dir / "logo_mask.u8");
-      ASSERT_EQ(band.size(), static_cast<std::size_t>(w) * h * 4u);
+      const auto want_logo = read_file<std::uint8_t>(dir / "line_mask.u8");
       ASSERT_EQ(maps.size(), static_cast<std::size_t>(text_mask::output_floats));
       ASSERT_EQ(want_text.size(), static_cast<std::size_t>(w) * h);
       ASSERT_EQ(want_logo.size(), want_text.size());
@@ -460,12 +330,10 @@ namespace {
       std::string error;
       const auto shader = mask_shader();
       ASSERT_TRUE(shader);
-      // The weights are the ones in the tree, so a packaged file of another model fails here.
-      ASSERT_TRUE(pass.initialize(device_.Get(), shader.Get(), weights_file(), error)) << error;
+      ASSERT_TRUE(pass.initialize(device_.Get(), shader.Get(), error)) << error;
       ASSERT_TRUE(pass.resize(w, h));
-      ComPtr<ID3D11ShaderResourceView> band_srv, maps_srv;
+      ComPtr<ID3D11ShaderResourceView> maps_srv;
       ComPtr<ID3D11Buffer> maps_buffer;
-      ASSERT_TRUE(picture(w, h, band, band_srv));
       ASSERT_TRUE(floats(maps.size(), maps.data(), maps_buffer, maps_srv));
       // The opacity as the eight bits the fixture holds.
       const auto opacity = [&] {
@@ -480,12 +348,12 @@ namespace {
         return out;
       };
 
-      // The host's opacity is the protection: the greater of the text mask and the logo mask, as
-      // the model's own prediction is.
-      pass.resolve(context_.Get(), maps_srv.Get(), band_srv.Get());
+      // The host's opacity is the protection: the greater of the text mask and the line mask.
+      pass.resolve(context_.Get(), maps_srv.Get());
       const auto got = opacity();
       // The protection is the opacity at its cutoff, pixel for pixel, over the whole band: 1 where
-      // the text protects the pixel, 2 where only the logo does.
+      // the text protects the pixel, 2 where only the line does. A value at the cutoff may fall to
+      // either side (the shader and PyTorch add the same four numbers in another order).
       const auto matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
       ASSERT_EQ(matte.size(), got.size());
       std::size_t matte_off = 0u;
@@ -493,7 +361,7 @@ namespace {
         const std::uint32_t want_matte = got[i] < text_mask::cutoff_alpha8 ? 0u : want_text[i] >= text_mask::cutoff_alpha8 ? 1u : 2u;
         matte_off += matte[i] != want_matte;
       }
-      EXPECT_EQ(matte_off, 0u);
+      EXPECT_LE(matte_off, got.size() / 100000u + 2u);
 
       std::vector<std::uint8_t> want(want_text.size());
       std::transform(want_text.begin(), want_text.end(), want_logo.begin(), want.begin(), [](std::uint8_t a, std::uint8_t b) {
@@ -510,12 +378,10 @@ namespace {
         protected_pixels += want[i] >= text_mask::cutoff_alpha8;
       }
       std::cout << "protection: " << protected_pixels << " protected pixels, largest difference " << worst << ", off by more than one " << off_by_more_than_one << ", decisions at the cutoff that differ " << decisions << std::endl;
-      // The shader and PyTorch add the same numbers in another order, and the band reaches the
-      // shader in half precision: a few levels apart at a few pixels, and a value at the cutoff
-      // may fall to either side.
-      EXPECT_LE(worst, 6);
-      EXPECT_LE(off_by_more_than_one, got.size() / 2000u);
-      EXPECT_LE(decisions, protected_pixels / 2000u + 2u);
+      // The shader and PyTorch add the same four numbers in another order: a level apart at a few
+      // pixels, and a value at the cutoff may fall to either side.
+      EXPECT_LE(worst, 1);
+      EXPECT_LE(decisions, protected_pixels / 20000u + 2u);
     }
   }
 }  // namespace

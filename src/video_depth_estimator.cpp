@@ -4027,8 +4027,7 @@ namespace models {
     }
 
     // The text protection's passes and buffers, made once. The plane passes are needed by
-    // every observation; the mask also needs its weights file, and without it nothing is
-    // protected (said once in the log).
+    // every observation; without the mask pass nothing is protected (said once in the log).
     bool ensure_text_protection() {
       if (text_protection.ready()) {
         return true;
@@ -4040,7 +4039,6 @@ namespace models {
       if (!text_protection.prepare(
             device.Get(),
             {text_plane_begin_cs.Get(), text_mask_cs.Get(), text_plane_count_cs.Get(), text_plane_resolve_cs.Get()},
-            shader_root.parent_path().parent_path(),
             why
           )) {
         text_protection_failed = true;
@@ -7489,11 +7487,6 @@ namespace models {
       result.work = views.step;
     }
     return result;
-  }
-
-  std::filesystem::path video_depth_estimator::text_mask_weights_path_for_evaluation() const {
-    if (!pimpl || !pimpl->text_protection_enabled) return {};
-    return pimpl->shader_root.parent_path().parent_path() / host_sbs_text_protection::weights_path;
   }
 
   depth_telemetry_poll_result video_depth_estimator::latest_depth_telemetry() const {

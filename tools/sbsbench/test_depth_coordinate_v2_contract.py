@@ -223,6 +223,9 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # the same nineteen planes: the text answer in the text planes and the line answer in the logo's, each
             # small network giving the answer between the cells as the scorers enlarge it (tools/text_mask/export_simple.py).
             140: "55b817621be3f1531f62adf8984d32970ed2951f249047457350617a82a35b34",
+            # The network gives its own two planes, the text answer and the line answer, and the native pass
+            # enlarges each to the band: no bounds, no small networks and no weights file.
+            141: "9477fc8e1440323f24e01ec1b5576f844ae7e3086a11d548740bcd1345c251e0",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -230,14 +233,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0x1F77F89E)
+        self.assertEqual(generator.contract_tag(contract), 0xB81F3CE8)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "1f77f89ed5a4d6e3e7fde39694bb9645a017b869731607f339f7c5f61915a436",
+            "b81f3ce86f8f908ad04f40b83673f375869e9d141b48aca6490005f9ab6ecd90",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "d08013dec562f83bdb8742ad6d567cbfc233385d76701c5bab1707f9bfb62a48",
+            "8943363a6d94ea501297683a128636bd07adbe09d07aef2d1cf67652b3f9ccb5",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -414,10 +417,10 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertEqual(text_mask.asset_path, "models/text_mask_small_mixed_fp16_fp32io.onnx")
         self.assertEqual(
             text_mask.artifact_onnx_sha256,
-            "57ed6656c50c5e2fbbbf450f382e60468ce947902f8d14d5264b2500e8e4eaef")
+            "ae54034bb5c796d4b446b71412788d454adfb33a8e573fba6df9bde8afa5e623")
         self.assertEqual(
             text_mask.source_onnx_sha256,
-            "9744f94f4de9a885c6714d495cf25035b9279128634496345551b1b8e89c3d22")
+            "251189772b290c412f8cd1e665c7f57d9274520541de83d8a61e54715c1488d1")
         self.assertEqual(text_mask.source_url, "local-training://p1/simple/base2s27/step-4800")
         self.assertEqual((text_mask.conversion_tool, text_mask.conversion_version),
                          ("nvidia-modelopt", "0.45.0"))
@@ -442,7 +445,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         # contract carries no mean and no scale for it.
         self.assertEqual(text_mask.output_name, "maps")
         self.assertEqual((text_mask.output_dtype, text_mask.output_layout), ("float32", "NCHW"))
-        self.assertEqual(text_mask.output_shape, (1, 19, 544, 960))
+        self.assertEqual(text_mask.output_shape, (1, 2, 544, 960))
         # The network reads the whole picture, every row of it, whatever its shape.
         self.assertIs(text_mask.source_crop_whole_picture, True)
         # The mask's pixels are the protection: the contract carries no line, rectangle,
@@ -474,18 +477,18 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 140u',
+                'contract_schema = 141u',
                 'text_mask_contract_schema = 43u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
-                'text_mask_artifact_onnx_sha256 = "57ed6656c50c5e2fbbbf450f382e60468ce947902f8d14d5264b2500e8e4eaef"',
-                'text_mask_source_onnx_sha256 = "9744f94f4de9a885c6714d495cf25035b9279128634496345551b1b8e89c3d22"',
+                'text_mask_artifact_onnx_sha256 = "ae54034bb5c796d4b446b71412788d454adfb33a8e573fba6df9bde8afa5e623"',
+                'text_mask_source_onnx_sha256 = "251189772b290c412f8cd1e665c7f57d9274520541de83d8a61e54715c1488d1"',
                 'text_mask_preprocess_profile = "apollo-text-mask-whole-picture-stretched-area-mean-rgb-unit-v3"',
                 'text_mask_input_height = 544u',
                 'text_mask_output_height = 544u',
                 'text_mask_input_name = "band"',
                 'text_mask_output_name = "maps"',
-                'text_mask_output_c = 19u',
+                'text_mask_output_c = 2u',
                 'final_parallax_contract_schema = 4u',
                 'final_parallax_authority = "authenticated-subtitle-conditioned-r32f-diagnostic-only"',
                 'final_parallax_publication_policy = "atomic-joined-publication-retains-independent-final-diagnostic"',
@@ -531,7 +534,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 140u',
+                '#define V2_CONTRACT_SCHEMA 141u',
                 '#define V2_SUBTITLE_PLANE_ADAPTIVE_KNOWN_FLAGS 28u',
                 '#define V2_TEXT_IDENTITY_RECIPE 27u',
                 '#define V2_TEXT_IDENTITY_SCHEMA 5u',
@@ -708,7 +711,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             "old-input-scaling": lambda value: value["text_mask"]["input_tensor"].update(
                 {"imagenet_mean": [0.0, 0.0, 0.0], "imagenet_std": [1.0, 1.0, 1.0]}),
             "output-width": lambda value: value["text_mask"]["output_tensor"].update(
-                {"shape": [1, 19, 544, 120]}),
+                {"shape": [1, 2, 544, 120]}),
             "output-planes": lambda value: value["text_mask"]["output_tensor"].update(
                 {"shape": [1, 1, 544, 960]}),
             "old-safe-rows": lambda value: value["text_mask"]["field_policy"].update(

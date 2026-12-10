@@ -3722,13 +3722,12 @@ namespace sbs_bench {
         return 8;
       }
       {
-        const auto weights_digest = sha256_file_hex(estimator->text_mask_weights_path_for_evaluation());
-        if (weights_digest.empty() || !publish_json_atomically(fs::path(o.out) / "text_mask_qualification.json", {
-              {"schema", 8u}, {"status", "COMPLETE"},
+        if (!publish_json_atomically(fs::path(o.out) / "text_mask_qualification.json", {
+              {"schema", 9u}, {"status", "COMPLETE"},
               {"role", "file-fed-actual-completed-text-mask"},
               {"source_transfer", "encoded-srgb"}, {"frame_count", completed_frame_count}, {"executable_sha256", executable_digest},
               {"observation_timeline", {"text-mask/observation.timeline", observation_timeline_sha256}},
-              {"model", {{"network_onnx", models::text_mask_model_artifact_onnx_sha256}, {"weights", weights_digest},
+              {"model", {{"network_onnx", models::text_mask_model_artifact_onnx_sha256},
                          {"cutoff_alpha8", models::host_sbs_text_mask::cutoff_alpha8}}},
               {"frames", qualified_text_mask_frames}
             })) {

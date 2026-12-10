@@ -80,8 +80,7 @@ namespace {
       ASSERT_TRUE(shader(cache::host_sbs_text_plane_count, count_));
       ASSERT_TRUE(shader(cache::host_sbs_text_plane_resolve, resolve_));
       std::string error;
-      const auto assets = std::filesystem::path(SUNSHINE_SHADERS_DIR).parent_path().parent_path();
-      ASSERT_TRUE(unit_.prepare(device_.Get(), {begin_.Get(), mask_.Get(), count_.Get(), resolve_.Get()}, assets, error)) << error;
+      ASSERT_TRUE(unit_.prepare(device_.Get(), {begin_.Get(), mask_.Get(), count_.Get(), resolve_.Get()}, error)) << error;
       ASSERT_TRUE(unit_.mask_ready()) << error;
 
       // The band: mid grey, display colour, alpha one.
@@ -213,8 +212,9 @@ namespace {
       return out;
     }
 
-    // The network's maps: a cell whose centre lies in the text block is certain text ink (both
-    // bounds high), one in the logo block with `with_logo` certain logo ink, all else certain not.
+    // The network's maps: a cell whose centre lies in the text block is certain text, one in the
+    // logo block with `with_logo` a certain line (the answer that took the logo's place), all else
+    // certain not.
     // `left` and `right` move the text block along its rows.
     void set_maps(bool with_text, bool with_logo = false, std::uint32_t left = text_left, std::uint32_t right = text_right) {
       std::vector<float> maps(text_mask::output_floats, 0.0f);
@@ -228,12 +228,10 @@ namespace {
         for (std::uint32_t cx = 0u; cx < text_mask::map_width; ++cx) {
           const bool ink = with_text && inside(cx, text_mask::map_width, source_w, left, right) &&
                            inside(cy, text_mask::map_height, band_h, text_top, text_bottom);
-          maps[1u * cells + cy * text_mask::map_width + cx] = ink ? 20.0f : -20.0f;
-          maps[2u * cells + cy * text_mask::map_width + cx] = ink ? 20.0f : -20.0f;
+          maps[cy * text_mask::map_width + cx] = ink ? 1.0f : 0.0f;
           const bool logo = with_logo && inside(cx, text_mask::map_width, source_w, logo_left, logo_right) &&
                             inside(cy, text_mask::map_height, band_h, logo_top, logo_bottom);
-          maps[9u * cells + cy * text_mask::map_width + cx] = logo ? 20.0f : -20.0f;
-          maps[10u * cells + cy * text_mask::map_width + cx] = logo ? 20.0f : -20.0f;
+          maps[cells + cy * text_mask::map_width + cx] = logo ? 1.0f : 0.0f;
         }
       }
       maps_.Reset();

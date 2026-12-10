@@ -291,7 +291,7 @@
         "host_sbs_text_plane_count",
         "host_sbs_text_plane_resolve"
       ],
-      "source_closure_sha256": "d08013dec562f83bdb8742ad6d567cbfc233385d76701c5bab1707f9bfb62a48"
+      "source_closure_sha256": "8943363a6d94ea501297683a128636bd07adbe09d07aef2d1cf67652b3f9ccb5"
     },
     {
       "name": "parallax_v2_replay_resolve",
@@ -331,7 +331,7 @@
         "parallax_v2_live_renderer",
         "sbs_reprojection_vertex"
       ],
-      "source_closure_sha256": "c8d229bad2cb155046883df32b24ecd4953390cf4e29c7c6859cc8a630a388f8"
+      "source_closure_sha256": "efffb8e805f75b03c3563e0ee1a6f1f74fd992ab8e918934e6c2f9a13e0cd506"
     },
     {
       "name": "parallax_v2_p010_y",

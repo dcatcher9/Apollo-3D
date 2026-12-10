@@ -1256,7 +1256,6 @@ namespace models {
     void set_telemetry_performance(std::shared_ptr<host_sbs_telemetry::collector> performance);
 
     bool configure_text_protection(const text_protection_configuration_t &, std::string &error);
-    [[nodiscard]] std::filesystem::path text_mask_weights_path_for_evaluation() const;
     std::optional<text_protection_diagnostic_views_t> text_protection_diagnostic_views_for_evaluation(std::uint64_t frame, std::uint64_t observation) const noexcept;
 
 #ifdef SUNSHINE_TESTS
