@@ -70,7 +70,7 @@ TEST(ModelManagerTest, TextMaskEngineFilenameIsBoundedAndCommitsTheCompleteIdent
   EXPECT_EQ(
     filename,
     "text_mask_small_modelopt_fp16.cache-"
-    "be671157c8bec5b609fb5fd306880b18d2b165bb983f60da2661c50083ea6e21.engine"
+    "8a061b2de69bda11185791c799afe2a4cf6f57aca37abdfb4b1153860866449a.engine"
   );
   EXPECT_EQ(filename, models::text_mask_engine_filename(compatibility_tag));
   EXPECT_NE(filename, models::text_mask_engine_filename(compatibility_tag + "-changed"));

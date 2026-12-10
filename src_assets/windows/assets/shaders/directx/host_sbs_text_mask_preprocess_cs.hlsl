@@ -21,10 +21,15 @@ cbuffer TextMaskPreprocessConstants : register(b0) {
     uint source_left;
     uint source_top;
     uint reserved;
+    // The network's picture of this one: the trained shape nearest the picture's own, which the
+    // host chooses (models::text_mask_shape_for).
+    uint map_w;
+    uint map_h;
+    uint2 unused;
 };
 
-#define TEXT_MASK_WIDTH V2_TEXT_MASK_INPUT_WIDTH
-#define TEXT_MASK_HEIGHT V2_TEXT_MASK_INPUT_HEIGHT
+#define TEXT_MASK_WIDTH map_w
+#define TEXT_MASK_HEIGHT map_h
 
 // A band pixel as the network sees it: display colour held to 0..1, and black where the
 // captured value is not a number.
@@ -36,7 +41,7 @@ float3 Shown(uint2 band_pixel) {
 }
 
 // A cell of the network's input is the plain mean of the band pixels it covers, from
-// floor(i * W / 960) up to ceil((i + 1) * W / 960) and the same in height: the "area" reduction
+// floor(i * W / map_w) up to ceil((i + 1) * W / map_w) and the same in height: the "area" reduction
 // the network was trained on. A point sample or a 2x2 blend at a 4:1 reduction would show it
 // aliasing it never saw.
 float3 CellMean(uint2 cell) {
@@ -60,6 +65,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint texture_h = 0u;
     InputTexture.GetDimensions(texture_w, texture_h);
     if (id.x >= TEXT_MASK_WIDTH || id.y >= TEXT_MASK_HEIGHT || source_w == 0u || source_h == 0u ||
+        TEXT_MASK_WIDTH * TEXT_MASK_HEIGHT > V2_TEXT_MASK_INPUT_WIDTH * V2_TEXT_MASK_INPUT_HEIGHT ||
         crop_height == 0u || crop_top > source_h ||
         crop_height > source_h - crop_top || reserved != 0u ||
         source_left > texture_w || source_w > texture_w - source_left ||

@@ -1223,14 +1223,17 @@ namespace models::tensorrt_engine_pool {
       return false;
     }
     auto profile = builder->createOptimizationProfile();
-    const auto fixed_dims = make_input_dims(text_mask_engine_height, text_mask_engine_width);
+    // One profile over the trained shapes, tuned for the 16:9 one.
+    const auto opt_dims = make_input_dims(text_mask_engine_height, text_mask_engine_width);
+    const auto min_dims = make_input_dims(text_mask_engine_bounds.least.height, text_mask_engine_bounds.least.width);
+    const auto max_dims = make_input_dims(text_mask_engine_bounds.most.height, text_mask_engine_bounds.most.width);
     const bool profile_ok = profile &&
-      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMIN, fixed_dims) &&
-      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kOPT, fixed_dims) &&
-      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMAX, fixed_dims);
+      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMIN, min_dims) &&
+      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kOPT, opt_dims) &&
+      profile->setDimensions(input->getName(), nvinfer1::OptProfileSelector::kMAX, max_dims);
     if (!profile_ok || config->addOptimizationProfile(profile) < 0) {
-      BOOST_LOG(error) << "TensorRT rejected the fixed " << text_mask_engine_width << 'x'
-                       << text_mask_engine_height << " text mask profile.";
+      BOOST_LOG(error) << "TensorRT rejected the text mask profile (tuned for " << text_mask_engine_width << 'x'
+                       << text_mask_engine_height << ").";
       return false;
     }
 
@@ -1252,7 +1255,7 @@ namespace models::tensorrt_engine_pool {
 
     BOOST_LOG(info)
       << "Building the authenticated text mask network TensorRT engine (ModelOpt FP16 graph, FP32 I/O, "
-         "fixed "
+         "every trained shape, tuned for "
       << text_mask_engine_width << 'x' << text_mask_engine_height << ").";
     auto serialized = TrtUniquePtr<nvinfer1::IHostMemory>(
       builder->buildSerializedNetwork(*network, *config)

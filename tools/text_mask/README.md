@@ -554,7 +554,7 @@ The packaged model is the simple model `weights/text_mask_simple_base2s27.pt`:
 <modelopt python> -I convert.py <out-dir>
 ```
 
-`export_simple.py` writes `text_mask.onnx` (FP32, input `band` 1x3x544x960 RGB 0..1, output `maps` 1x2x544x960:
+`export_simple.py` writes `text_mask.onnx` (FP32, input `band` 1x3xHxW RGB 0..1, output `maps` 1x2xHxW:
 the text answer's probability, and the line answer's where a line is the likelier half). The host enlarges each
 plane to the picture as `Simple.predict_native` does and protects a pixel where either reaches the cutoff;
 [Host SBS pipeline](../../docs/host-sbs.md#text-mask) owns that. There is no weights file. To package: copy
@@ -564,7 +564,8 @@ the converted file into `src_assets/windows/assets/models/`, update the provenan
 `HostSbsTextMaskGpuTest` group with `SUNSHINE_TEXT_MASK_FIXTURE` set to the folder `export_simple.py` wrote.
 `export.py` and the sections above describe the whole-picture model, which is no longer packaged.
 
-The host stretches every picture to 960x544 and this model was trained on unstretched pictures of seven shapes.
-Measured on the drawn test (letters found, the picture read at its own shape against stretched): wider
-pictures lose little (21:9 93 to 95%, 3.5:1 90 to 87%, 4:3 90 to 87%); square and upright ones do not survive it
-(1:1 87 to 75%, 3:4 94 to 65%, 9:16 92 to 53%). Open before a use on upright pictures.
+The exported network's height and width are free. The host reads a picture at the one of `elements.SHAPES`
+nearest its own shape, as training and scoring do (`net_size`; the contract lists the shapes as `picture_shapes`
+and `test_text_mask_model_asset.py` holds the two lists together). Stretching every picture to 960x544 instead
+was measured on the drawn test (letters found, own shape against stretched): 21:9 93 to 95%, 3.5:1 90 to 87%,
+4:3 90 to 87%, 1:1 87 to 75%, 3:4 94 to 65%, 9:16 92 to 53%.

@@ -77,6 +77,7 @@ namespace models::host_sbs_text_protection {
     // the observation publishes its plane state with nothing protected.
     ID3D11ShaderResourceView *band = nullptr;
     ID3D11ShaderResourceView *maps = nullptr;
+    UINT map_width = 0u, map_height = 0u;  // the size of the network's picture of this frame
     ID3D11ShaderResourceView *root = nullptr;  // the conditional root, raw view
     ID3D11Buffer *root_arguments = nullptr;  // the same buffer, for its indirect arguments
     UINT observation_arguments = 0u;  // byte offset of the "an observation completed" groups
@@ -328,7 +329,7 @@ namespace models::host_sbs_text_protection {
       const bool mask = f.given ?
         given_made_ && f.band && given_top_ == f.given_top && given_rows_ == f.given_rows &&
           mask_.width() == f.source_width && mask_.height() == f.given_rows :
-        mask_ready_ && f.band && f.maps && mask_.resize(f.source_width, f.band_height);
+        mask_ready_ && f.band && f.maps && f.map_width != 0u && f.map_height != 0u && mask_.resize(f.source_width, f.band_height);
       const auto lo = [](std::uint64_t v) {
         return static_cast<UINT>(v);
       };
@@ -367,7 +368,7 @@ namespace models::host_sbs_text_protection {
       }
       // The mask restores the compute state itself. A given mask already has its matte.
       if (mask && !f.given) {
-        mask_.resolve(context, f.maps, step_.data.Get(), step_mask_arguments);
+        mask_.resolve(context, f.maps, f.map_width, f.map_height, step_.data.Get(), step_mask_arguments);
       }
       {
         const compute_state_t restore(context);

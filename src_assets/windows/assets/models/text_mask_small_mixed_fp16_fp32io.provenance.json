@@ -2,15 +2,15 @@
   "schema": 1,
   "artifact": {
     "path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
-    "bytes": 6543157,
-    "sha256": "ae54034bb5c796d4b446b71412788d454adfb33a8e573fba6df9bde8afa5e623",
+    "bytes": 5500056,
+    "sha256": "fe649929a2ad05bc6055df7a008aca9aee4a1b91421f0db265b740e6a0c42ff1",
     "self_contained": true
   },
   "source": {
     "logical_model": "text_mask_small",
     "url": "local-training://p1/simple/base2s27/step-4800",
-    "bytes": 12811142,
-    "sha256": "251189772b290c412f8cd1e665c7f57d9274520541de83d8a61e54715c1488d1",
+    "bytes": 10722278,
+    "sha256": "31b0dd116786ea7490a7be885e944aefdbabc1ad0b8c7a421dde600a43f2c848",
     "checkpoint_sha256": "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05",
     "model_switches": "simple.py as it is: one output of three answers; export_simple.py writes the text and the line answer",
     "training_switches": "SIMPLE_DERIVED=1 (now the only form)",
@@ -30,16 +30,16 @@
   },
   "graph": {
     "opset": 17,
-    "nodes_before": 501,
-    "nodes_after": 499,
+    "nodes_before": 502,
+    "nodes_after": 502,
     "input": {
       "name": "band",
       "dtype": "float32",
       "shape": [
         1,
         3,
-        544,
-        960
+        "height",
+        "width"
       ]
     },
     "internal_dtype": "float16",
@@ -49,13 +49,14 @@
       "shape": [
         1,
         2,
-        544,
-        960
+        "height",
+        "width"
       ]
     },
     "output_planes": [
       "the text answer's probability",
       "the line answer's probability where it is at least a half, else 0"
-    ]
+    ],
+    "picture_shapes": "height and width are free; the host gives one of the contract's picture_shapes (elements.SHAPES)"
   }
 }

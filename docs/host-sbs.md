@@ -35,7 +35,7 @@ flowchart LR
     DOMAIN["Full frame or exact client/content/video ROI"]
     PREPROCESS["HDR/SDR model preprocessing"]
     DAV2["Authenticated DAV2 Small + frozen ZipDepth convex 2x"]
-    MASKNET["Text mask network (whole picture, 960x544)"]
+    MASKNET["Text mask network (whole picture, nearest trained shape)"]
     TEXTPLANE["Text matte and one text plane"]
     CAMERA["Continuous mean zero and robust amplitude"]
     CURVE["Linear relative-depth coordinate"]
@@ -81,8 +81,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 141/tag `0xB81F3CE8`, canonical SHA-256
-`9477fc8e1440323f24e01ec1b5576f844ae7e3086a11d548740bcd1345c251e0`. It binds the
+schema 142/tag `0x6EC44A42`, canonical SHA-256
+`4bf28d9586c6bbeeac8ad5884802fb7306ca10c42524311e837794755a75b4c7`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,8 +101,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `8943363a6d94ea501297683a128636bd07adbe09d07aef2d1cf67652b3f9ccb5` |
-| `parallax_v2_live_renderer` | 2 | `efffb8e805f75b03c3563e0ee1a6f1f74fd992ab8e918934e6c2f9a13e0cd506` |
+| `parallax_v2_producer` | 19 | `42f4dc5c9d47b268f8f0b217a1e1478d35a98a273476a6d69ee123f59de03613` |
+| `parallax_v2_live_renderer` | 2 | `cdf2b61d8812a262e42245aeed10620f9db073ae05cc8672209da558777e7af0` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -406,8 +406,11 @@ has its mask given with its own place, and takes the same chain from the matte o
 
 **The band.** Every row of the analysed picture: its crop is the whole picture, top row 0
 (`source_crop_whole_picture`, `V2TextMaskComputeCrop`, `text_mask_source_crop_height`).
-`host_sbs_text_mask_preprocess_cs.hlsl` stretches it to the network's 960x544 input whatever the
-picture's shape. Each cell is the plain mean of the pixels it covers, as display colour held to
+`host_sbs_text_mask_preprocess_cs.hlsl` reduces it to the network's picture of it: the one of the
+contract's `picture_shapes` (seven, from 544x960 upright to 1344x384) whose width to height is
+nearest the picture's own, 960x544 for 16:9 (`models::text_mask_shape_for`, the choice training
+and scoring make in `tools/text_mask/elements.py`). What is left of a stretch is the distance to
+the nearest shape. Each cell is the plain mean of the pixels it covers, as display colour held to
 0..1, planes R, G, B. The same pass keeps the band at native size (`RGBA16F`, display colour,
 alpha 1 where the captured value is a number) for the native pass and for the draw. The mask
 covers the whole band: no interval of its rows, and no interval of the field's rows, is singled
@@ -417,16 +420,17 @@ out.
 the optional child of the same conditional root. It is the simple model: per cell one answer of
 three, ground, text (letters, and the logos and icons with them), or line and decoration. Its
 output is two planes of the input's size: the text answer's probability, and the line answer's
-where a line is the likelier half (0 elsewhere). The network was trained on pictures of seven
-shapes, unstretched; the host still stretches
-every picture to 16:9, so a picture of another shape is read out of its training. How the
+where a line is the likelier half (0 elsewhere). Its height and width are free in the graph, and
+the engine holds one profile over the seven shapes, tuned for 960x544; no shape holds more cells
+than that one, so the buffers shared with CUDA keep its size. A picture of another shape than the
+last rebinds the context and recaptures its graph on a forced root, as a moved buffer does. How the
 network was trained, scored and packaged, and how to rebuild the packaged files, is owned by
 [the text mask model's own folder](../tools/text_mask/README.md).
 
 **The native pass.** `host_sbs_text_mask_cs.hlsl` writes one opacity per band pixel. Each answer
 is enlarged to the band: the four cells around the pixel blended by its place among their
 centres, as the model's own scoring enlarges it; the band's width and its height each map to the
-grid on their own, which undoes a narrower picture's stretch. Each is rounded to eight bits; the
+grid on their own, which undoes what stretch the nearest shape left. Each is rounded to eight bits; the
 pass stores the greater, and the matte: 1 where the text is 38 of 255 or more, 2 where only the
 line is (the value that marked a pixel only a corner logo protected; the plane passes still call
 it the logo's). Text and lines are therefore one opacity and one matte, and nothing after the pass
@@ -2119,7 +2123,7 @@ transpose.
   dialog lies wholly on its client; an unowned window of the same application is its own root.
 - The [text mask](#text-mask) runs only for the calibrated live fields the contract lists. For
   any other fitted tensor the mask network does not run and no text is protected.
-- The mask network reads the whole analysed picture, stretched to its 960x544 input. Without a
+- The mask network reads the whole analysed picture at the trained shape nearest its own. Without a
   matched Chromium-video or foreground-client picture ROI that is the full screen, so a subtitle of
   a small embedded video is read at a correspondingly small size.
 - A pixel is protected exactly when the mask marks it. The mask is a learned estimate and the host

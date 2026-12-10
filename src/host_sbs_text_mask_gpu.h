@@ -32,10 +32,10 @@ namespace models::host_sbs_text_mask {
 
   // The network's output, as the contract gives it: the text answer, then the line answer, each a
   // probability per cell of the network's picture.
-  inline constexpr UINT map_width = depth_coordinate_v2::text_mask_output_width;
-  inline constexpr UINT map_height = depth_coordinate_v2::text_mask_output_height;
   inline constexpr UINT output_planes = depth_coordinate_v2::text_mask_output_c;
-  inline constexpr UINT output_floats = output_planes * map_width * map_height;
+  // The planes are of the network's picture of this band (models::text_mask_shape_for), which is
+  // never of more cells than the 16:9 one.
+  inline constexpr UINT output_floats = output_planes * depth_coordinate_v2::text_mask_output_width * depth_coordinate_v2::text_mask_output_height;
   static_assert(output_planes == 2u, "the native pass reads the text plane and the line plane");
   inline constexpr UINT cutoff_alpha8 = layout::TEXT_MASK_CUTOFF_ALPHA8;
 
@@ -112,12 +112,12 @@ namespace models::host_sbs_text_mask {
     }
 
     /**
-     * The opacities from the network's maps (`output_floats` floats, plane after plane) for a band
-     * of the size given to `resize`. With `indirect`, the groups are read from that buffer at
+     * The opacities from the network's maps (planes of `map_width` by `map_height`, plane after
+     * plane) for a band of the size given to `resize`. With `indirect`, the groups are read from that buffer at
      * `indirect_offset` (`TEXT_MASK_TILE` pixels a side a group, or none), so a pass before this
      * one decides on the GPU whether the mask is made.
      */
-    void resolve(ID3D11DeviceContext *context, ID3D11ShaderResourceView *maps, ID3D11Buffer *indirect = nullptr, UINT indirect_offset = 0u) {
+    void resolve(ID3D11DeviceContext *context, ID3D11ShaderResourceView *maps, UINT map_width, UINT map_height, ID3D11Buffer *indirect = nullptr, UINT indirect_offset = 0u) {
       const mask_constants_t values {width_, height_, map_width, map_height};
       context->UpdateSubresource(mask_constants_.Get(), 0u, nullptr, &values, 0u, 0u);
       const compute_state_t restore(context);

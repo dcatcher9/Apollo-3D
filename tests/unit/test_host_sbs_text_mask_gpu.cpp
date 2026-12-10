@@ -7,6 +7,7 @@
 #include "src/host_sbs_resolution.h"
 #include "src/host_sbs_shader_cache.h"
 #include "src/host_sbs_text_mask_gpu.h"
+#include "src/model_manager.h"
 
 #include <algorithm>
 #include <array>
@@ -121,16 +122,34 @@ namespace {
     ComPtr<ID3D11DeviceContext> context_;
   };
 
+  // The network's picture of a picture is the trained shape nearest its own, as elements.net_size
+  // chooses it in training and scoring.
+  TEST(HostSbsTextMaskShapeTest, APictureIsReadAtTheTrainedShapeNearestItsOwn) {
+    using shape = models::text_mask_shape_t;
+    EXPECT_EQ(models::text_mask_shape_for(1920u, 1080u), (shape {960, 544}));
+    EXPECT_EQ(models::text_mask_shape_for(3840u, 2160u), (shape {960, 544}));
+    EXPECT_EQ(models::text_mask_shape_for(2560u, 1600u), (shape {960, 544}));
+    EXPECT_EQ(models::text_mask_shape_for(1440u, 1080u), (shape {832, 608}));
+    EXPECT_EQ(models::text_mask_shape_for(1080u, 1080u), (shape {704, 704}));
+    EXPECT_EQ(models::text_mask_shape_for(1080u, 1440u), (shape {608, 832}));
+    EXPECT_EQ(models::text_mask_shape_for(1080u, 1920u), (shape {544, 960}));
+    EXPECT_EQ(models::text_mask_shape_for(2560u, 1080u), (shape {1088, 448}));
+    EXPECT_EQ(models::text_mask_shape_for(3840u, 1080u), (shape {1344, 384}));
+    EXPECT_EQ(models::text_mask_shape_for(5120u, 1080u), (shape {1344, 384}));
+    EXPECT_EQ(models::text_mask_shape_for(0u, 1080u), (shape {960, 544}));
+  }
+
   // Each answer enlarged to a band whose size is no multiple of a thread group or of the grid: a
   // pixel is its four cells blended, the protection is the greater of the text's and the line's
   // opacity, and the matte is 1 where the text reaches the cutoff and 2 where only the line does.
   TEST_F(HostSbsTextMaskGpuTest, APixelIsItsCellsBlendedAndTheGreaterOfTextAndLine) {
     const std::uint32_t w = 1003u, h = 173u;
-    const std::uint32_t gw = text_mask::map_width, gh = text_mask::map_height;
+    // A shape other than the 16:9 one, so a pass that took the planes for 960 wide would fail.
+    const std::uint32_t gw = 832u, gh = 608u;
     const std::size_t cells = static_cast<std::size_t>(gw) * gh;
     std::mt19937 random(20261210u);
     std::uniform_real_distribution<float> answer(0.0f, 1.0f);
-    std::vector<float> maps(text_mask::output_floats);
+    std::vector<float> maps(2u * cells);
     for (std::size_t i = 0u; i < cells; ++i) {
       // Text in the left half, lines in the right, and a strip of both.
       const std::uint32_t cx = static_cast<std::uint32_t>(i % gw);
@@ -146,7 +165,7 @@ namespace {
     ComPtr<ID3D11Buffer> buffer;
     ComPtr<ID3D11ShaderResourceView> maps_srv;
     ASSERT_TRUE(floats(maps.size(), maps.data(), buffer, maps_srv));
-    pass.resolve(context_.Get(), maps_srv.Get());
+    pass.resolve(context_.Get(), maps_srv.Get(), gw, gh);
     const auto alpha = texels<std::uint32_t>(pass.text_alpha8_texture(), 1u);
     const auto matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
     ASSERT_EQ(alpha.size(), static_cast<std::size_t>(w) * h);
@@ -198,13 +217,13 @@ namespace {
     ASSERT_TRUE(code && !code->empty());
     ComPtr<ID3D11ComputeShader> shader;
     ASSERT_TRUE(SUCCEEDED(device_->CreateComputeShader(code->data(), code->size(), nullptr, &shader)));
-    constexpr std::uint32_t grid_w = models::depth_coordinate_v2::text_mask_input_width;
-    constexpr std::uint32_t grid_h = models::depth_coordinate_v2::text_mask_input_height;
 
     for (const auto &[w, h] : {std::pair {1920u, 1080u}, std::pair {1440u, 1080u}, std::pair {1080u, 1080u}, std::pair {1080u, 1920u}}) {
       SCOPED_TRACE(std::to_string(w) + "x" + std::to_string(h));
       const std::uint32_t rows = models::text_mask_source_crop_height(w, h);
       ASSERT_EQ(rows, h);
+      const auto shape = models::text_mask_shape_for(w, h);
+      const std::uint32_t grid_w = static_cast<std::uint32_t>(shape.width), grid_h = static_cast<std::uint32_t>(shape.height);
       std::mt19937 random(w * 7919u + h);
       std::uniform_real_distribution<float> unit(0.f, 1.f);
       std::vector<float> rgba(static_cast<std::size_t>(w) * h * 4u);
@@ -235,8 +254,9 @@ namespace {
       ComPtr<ID3D11UnorderedAccessView> band_uav;
       ASSERT_TRUE(SUCCEEDED(device_->CreateTexture2D(&td, nullptr, &band)));
       ASSERT_TRUE(SUCCEEDED(device_->CreateUnorderedAccessView(band.Get(), nullptr, &band_uav)));
-      // source_w, source_h, crop_top, crop_height, color_mode (0: display colour as it is), left, top, reserved
-      const std::array<std::uint32_t, 8u> constants {w, h, h - rows, rows, 0u, 0u, 0u, 0u};
+      // source_w, source_h, crop_top, crop_height, color_mode (0: display colour as it is), left, top, reserved,
+      // then the network's picture
+      const std::array<std::uint32_t, 12u> constants {w, h, h - rows, rows, 0u, 0u, 0u, 0u, grid_w, grid_h, 0u, 0u};
       D3D11_BUFFER_DESC cd {};
       cd.ByteWidth = sizeof(constants);
       cd.Usage = D3D11_USAGE_IMMUTABLE;
@@ -317,12 +337,13 @@ namespace {
       SCOPED_TRACE(folder);
       const auto dir = root / folder;
       std::ifstream meta(dir / "meta.txt");
-      std::uint32_t w = 0u, h = 0u;
-      ASSERT_TRUE(static_cast<bool>(meta >> w >> h));
+      std::uint32_t w = 0u, h = 0u, gw = 0u, gh = 0u;
+      ASSERT_TRUE(static_cast<bool>(meta >> w >> h >> gw >> gh));
+      EXPECT_EQ(models::text_mask_shape_for(w, h), (models::text_mask_shape_t {static_cast<int>(gw), static_cast<int>(gh)})) << "the host and the model disagree on the network's picture";
       const auto maps = read_file<float>(dir / "maps_f32.bin");
       const auto want_text = read_file<std::uint8_t>(dir / "text_mask.u8");
       const auto want_logo = read_file<std::uint8_t>(dir / "line_mask.u8");
-      ASSERT_EQ(maps.size(), static_cast<std::size_t>(text_mask::output_floats));
+      ASSERT_EQ(maps.size(), static_cast<std::size_t>(2u) * gw * gh);
       ASSERT_EQ(want_text.size(), static_cast<std::size_t>(w) * h);
       ASSERT_EQ(want_logo.size(), want_text.size());
 
@@ -349,7 +370,7 @@ namespace {
       };
 
       // The host's opacity is the protection: the greater of the text mask and the line mask.
-      pass.resolve(context_.Get(), maps_srv.Get());
+      pass.resolve(context_.Get(), maps_srv.Get(), gw, gh);
       const auto got = opacity();
       // The protection is the opacity at its cutoff, pixel for pixel, over the whole band: 1 where
       // the text protects the pixel, 2 where only the line does. A value at the cutoff may fall to

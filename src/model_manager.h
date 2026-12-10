@@ -1,4 +1,6 @@
 #pragma once
+#include <cmath>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <filesystem>
@@ -66,6 +68,45 @@ namespace models {
                   depth_coordinate_v2::text_mask_input_width);
     static_assert(depth_coordinate_v2::text_mask_output_height ==
                   depth_coordinate_v2::text_mask_input_height);
+    // The network's picture is one of the contract's shapes, the one whose width to height is
+    // nearest the picture's own, as training chose it (tools/text_mask/elements.py, net_size).
+    // The width and height above are the 16:9 one, which the engine is tuned for and which no
+    // other holds more cells than, so buffers of that size hold every shape.
+    struct text_mask_shape_t {
+      int width = 0;
+      int height = 0;
+      constexpr bool operator==(const text_mask_shape_t &) const = default;
+    };
+    inline constexpr auto text_mask_engine_bounds = []() {
+      struct {
+        text_mask_shape_t least {text_mask_engine_width, text_mask_engine_height}, most {};
+        bool fits = true;
+      } bounds;
+      for (const auto &shape : depth_coordinate_v2::text_mask_picture_shapes) {
+        const int width = static_cast<int>(shape[0]), height = static_cast<int>(shape[1]);
+        bounds.least = {width < bounds.least.width ? width : bounds.least.width, height < bounds.least.height ? height : bounds.least.height};
+        bounds.most = {width > bounds.most.width ? width : bounds.most.width, height > bounds.most.height ? height : bounds.most.height};
+        bounds.fits = bounds.fits && width * height <= text_mask_engine_width * text_mask_engine_height && width % 16 == 0 && height % 16 == 0;
+      }
+      return bounds;
+    }();
+    static_assert(text_mask_engine_bounds.fits, "a shape of the mask network holds more cells than the 16:9 one, or is no multiple of a thread group");
+    inline text_mask_shape_t text_mask_shape_for(const std::uint32_t picture_width, const std::uint32_t picture_height) {
+      text_mask_shape_t best {text_mask_engine_width, text_mask_engine_height};
+      if (picture_width == 0u || picture_height == 0u) {
+        return best;
+      }
+      const double ratio = std::log(static_cast<double>(picture_width) / static_cast<double>(picture_height));
+      double nearest = -1.0;
+      for (const auto &shape : depth_coordinate_v2::text_mask_picture_shapes) {
+        const double off = std::abs(std::log(static_cast<double>(shape[0]) / static_cast<double>(shape[1])) - ratio);
+        if (nearest < 0.0 || off < nearest) {
+          nearest = off;
+          best = {static_cast<int>(shape[0]), static_cast<int>(shape[1])};
+        }
+      }
+      return best;
+    }
     // Its output is this many planes of the input's size, plane after plane: the line region,
     // then the planes the native pass reads (src/host_sbs_text_mask_gpu.h).
     inline constexpr int text_mask_output_planes =

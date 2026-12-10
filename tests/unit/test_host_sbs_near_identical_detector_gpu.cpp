@@ -606,7 +606,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   ASSERT_NE(optional_begin, std::string::npos);
   ASSERT_NE(optional_end, std::string::npos);
   EXPECT_NE(prepare.substr(optional_begin, optional_end - optional_begin).find(
-              "context->Dispatch((text_mask_engine_width + 15u) / 16u, (text_mask_engine_height + 15u) / 16u, 1u);"),
+              "context->Dispatch(static_cast<UINT>(text_mask_shape.width) / 16u, static_cast<UINT>(text_mask_shape.height) / 16u, 1u);"),
             std::string::npos);
   EXPECT_EQ(prepare.find("context->CopyResource("), std::string::npos);
   EXPECT_EQ(prepare.find("DispatchIndirect("), std::string::npos);

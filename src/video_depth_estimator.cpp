@@ -1203,7 +1203,8 @@ namespace models {
     bool gpu_undecided_requires_force_infer_refresh = false;
     // A forced root that does not run the mask network was given the capture of its graph.
     bool text_mask_graph_early_capture_attempted = false;
-    bool text_mask_shape_bound = false;
+    // The network's picture the context is bound to: the frame's own shape, bound when it changes.
+    text_mask_shape_t text_mask_bound_shape {};
     bool text_mask_output_size_validated = false;
     bool text_mask_error_logged = false;
     depth_input_domain_tracker_t processed_input_domain;
@@ -2956,7 +2957,7 @@ namespace models {
         );
         return false;
       }
-      text_mask_shape_bound = true;
+      text_mask_bound_shape = {text_mask_engine_width, text_mask_engine_height};
       const std::int64_t required_output_bytes =
         text_mask_exec_context->getMaxOutputSize(text_mask_output_tensor.data());
       if (required_output_bytes <= 0 || required_output_bytes > fixed_output_bytes) {
@@ -2972,7 +2973,7 @@ namespace models {
       if (!publish_active_engine_manifest(assets_dir, text_mask_model_name, artifact)) {
         BOOST_LOG(warning) << "Could not publish the active the text mask network engine manifest.";
       }
-      BOOST_LOG(info) << "The text mask network live context acquired (fixed " << text_mask_engine_width
+      BOOST_LOG(info) << "The text mask network live context acquired (tuned for " << text_mask_engine_width
                       << 'x' << text_mask_engine_height << ").";
       return true;
     }
@@ -3960,6 +3961,8 @@ namespace models {
         // Without the band or the network's output the observation publishes no protection.
         .band = has_band ? text_band.srv.Get() : nullptr,
         .maps = text_mask_output_srv.Get(),
+        .map_width = static_cast<UINT>(text_mask_shape_for(source_width, source_height).width),
+        .map_height = static_cast<UINT>(text_mask_shape_for(source_width, source_height).height),
         .root = near_identical_transaction.srv.Get(),
         .root_arguments = near_identical_transaction.dispatch.Get(),
         .observation_arguments = near_identical_gpu_observation_one_byte_offset,
@@ -4276,7 +4279,7 @@ namespace models {
                                 &text_mask_output_srv,
                                 nullptr
                               ) &&
-                              ensure_subtitle_constant_buffer(32u, text_mask_preprocess_cbuffer);
+                              ensure_subtitle_constant_buffer(48u, text_mask_preprocess_cbuffer);
       auto &cuda = cuda_driver_api::get();
       bool text_mask_interop_teardown_failed = false;
       const auto unregister_text_mask_interop = [&]() {
@@ -6530,6 +6533,8 @@ namespace models {
         input_region.width(),
         input_region.height()
       );
+      // The network reads the picture at the trained shape nearest its own.
+      const auto text_mask_shape = text_mask_shape_for(input_region.width(), input_region.height());
       const bool text_mask_interop_available =
         text_mask_available && text_mask_exec_context && text_mask_input_uav && text_mask_output_srv &&
         cuda_text_mask_in_res && cuda_text_mask_out_res;
@@ -6679,7 +6684,7 @@ namespace models {
         // The mask network runs for a forced root and for one the GPU decides alike, so the
         // host knows the band cut runs and dispatches it directly. No argument record of the
         // root is read here.
-        const std::array<std::uint32_t, 8> text_mask_constants {
+        const std::array<std::uint32_t, 12> text_mask_constants {
           input_region.width(),
           input_region.height(),
           input_region.height() - text_mask_crop_height,
@@ -6687,6 +6692,10 @@ namespace models {
           static_cast<std::uint32_t>(color_space),
           input_region.left,
           input_region.top,
+          0u,
+          static_cast<std::uint32_t>(text_mask_shape.width),
+          static_cast<std::uint32_t>(text_mask_shape.height),
+          0u,
           0u,
         };
         context->UpdateSubresource(
@@ -6700,7 +6709,7 @@ namespace models {
           text_mask_input_uav.Get(), text_band.uav.Get()
         };
         context->CSSetUnorderedAccessViews(0, 2, text_mask_preprocess_outputs, nullptr);
-        context->Dispatch((text_mask_engine_width + 15u) / 16u, (text_mask_engine_height + 15u) / 16u, 1u);
+        context->Dispatch(static_cast<UINT>(text_mask_shape.width) / 16u, static_cast<UINT>(text_mask_shape.height) / 16u, 1u);
         context->CSSetUnorderedAccessViews(0, 2, null_uavs, nullptr);
         context->CSSetShaderResources(0, 1, null_srvs);
         ID3D11Buffer *null_cbuffer = nullptr;
@@ -6908,7 +6917,7 @@ namespace models {
           selected_profile.value_or(0u),
         };
         const detail::cuda_graph_signature_t text_mask_signature {
-          d_text_mask_in, d_text_mask_out, text_mask_engine_width, text_mask_engine_height
+          d_text_mask_in, d_text_mask_out, text_mask_shape.width, text_mask_shape.height
         };
         // The mask network's graph holds its mapped addresses as the depth's does, and it too
         // is captured only by a forced root.
@@ -7011,11 +7020,11 @@ namespace models {
         }
         bool text_mask_bindings_ok = !is_terminal() && text_mask_mapped &&
                                text_mask_pointer_contract_valid && text_mask_exec_context;
-        constexpr std::size_t expected_text_mask_input_bytes =
-          static_cast<std::size_t>(3u) * text_mask_engine_width * text_mask_engine_height *
+        const std::size_t expected_text_mask_input_bytes =
+          static_cast<std::size_t>(3u) * text_mask_shape.width * text_mask_shape.height *
           sizeof(float);
-        constexpr std::size_t expected_text_mask_output_bytes =
-          static_cast<std::size_t>(text_mask_output_planes) * text_mask_engine_width * text_mask_engine_height *
+        const std::size_t expected_text_mask_output_bytes =
+          static_cast<std::size_t>(text_mask_output_planes) * text_mask_shape.width * text_mask_shape.height *
           sizeof(float);
         if (text_mask_bindings_ok &&
             (text_mask_input_mapped_bytes < expected_text_mask_input_bytes ||
@@ -7038,11 +7047,16 @@ namespace models {
             text_mask_signature
           );
         }
-        if (text_mask_bindings_ok && !text_mask_shape_bound) {
+        if (text_mask_bindings_ok && text_mask_bound_shape != text_mask_shape) {
+          // A picture of another shape: the graph of the earlier one was torn down just above.
+          text_mask_bound_shape = {};
+          text_mask_output_size_validated = false;
           text_mask_bindings_ok = text_mask_exec_context->setInputShape(
-            text_mask_input_tensor.data(), make_input_dims(text_mask_engine_height, text_mask_engine_width)
+            text_mask_input_tensor.data(), make_input_dims(text_mask_shape.height, text_mask_shape.width)
           );
-          text_mask_shape_bound = text_mask_bindings_ok;
+          if (text_mask_bindings_ok) {
+            text_mask_bound_shape = text_mask_shape;
+          }
         }
         if (text_mask_bindings_ok && !text_mask_output_size_validated) {
           const std::int64_t required_output_bytes =

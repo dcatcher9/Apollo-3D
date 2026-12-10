@@ -91,27 +91,39 @@ class TextMaskModelAssetTests(unittest.TestCase):
         self.assertEqual(model_output.name, self.contract["output_tensor"]["name"])
         self.assertEqual(model_input.type.tensor_type.elem_type, TensorProto.FLOAT)
         self.assertEqual(model_output.type.tensor_type.elem_type, TensorProto.FLOAT)
-        self.assertEqual(
-            [dimension.dim_value for dimension in model_input.type.tensor_type.shape.dim],
-            self.contract["input_tensor"]["shape"],
-        )
+        # The picture's height and width are free in the graph: the host gives one of the shapes
+        # the contract lists.
+        input_dimensions = model_input.type.tensor_type.shape.dim
+        self.assertEqual([dimension.dim_value for dimension in input_dimensions[:2]], [1, 3])
+        self.assertEqual([dimension.dim_param for dimension in input_dimensions[2:]], ["height", "width"])
         output_dimensions = [
             dimension.dim_value for dimension in model_output.type.tensor_type.shape.dim
         ]
         # The converter leaves the output's plane count unstated in the graph; the engine fixes
         # it, and the host checks the engine's output size against the contract.
         self.assertEqual(output_dimensions[0], 1)
-        self.assertEqual(output_dimensions[2:], self.contract["output_tensor"]["shape"][2:])
-        # The whole picture, stretched to 960x544 (tools/text_mask/README.md, "Whole-picture model").
+        # The whole picture, at the trained shape nearest its own; the tensor shapes are the 16:9
+        # one, which the engine is tuned for.
         self.assertEqual(self.contract["input_tensor"]["shape"], [1, 3, 544, 960])
         self.assertEqual(self.contract["output_tensor"]["shape"], [1, 2, 544, 960])
-        self.assertIn("fixed960x544", self.contract["engine_recipe"])
+        self.assertIn("range544x384-1344x960-opt960x544", self.contract["engine_recipe"])
+        # The shapes are the ones training and scoring use (tools/text_mask/elements.py, SHAPES).
+        elements = (REPO_ROOT / "tools" / "text_mask" / "elements.py").read_text(encoding="utf-8")
+        self.assertIn("GW, GH = 960, 544", elements)
+        self.assertIn(
+            "SHAPES = ((GW, GH), (832, 608), (704, 704), (608, 832), (GH, GW), (448, 1088), (384, 1344))",
+            elements,
+        )
+        self.assertEqual(
+            [(shape["height"], shape["width"]) for shape in self.contract["picture_shapes"]],
+            [(960, 544), (832, 608), (704, 704), (608, 832), (544, 960), (448, 1088), (384, 1344)],
+        )
         self.assertEqual(
             self.provenance["conversion"]["calibration_profile"],
             "apollo-text-mask-whole-960x544-v1",
         )
-        self.assertEqual(self.provenance["graph"]["input"]["shape"], [1, 3, 544, 960])
-        self.assertEqual(self.provenance["graph"]["output"]["shape"], [1, 2, 544, 960])
+        self.assertEqual(self.provenance["graph"]["input"]["shape"], [1, 3, "height", "width"])
+        self.assertEqual(self.provenance["graph"]["output"]["shape"], [1, 2, "height", "width"])
 
         self.assertTrue(all(
             initializer.data_type == TensorProto.FLOAT16

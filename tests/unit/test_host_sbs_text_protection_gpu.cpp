@@ -28,6 +28,8 @@ namespace {
   namespace v2 = models::depth_coordinate_v2;
   namespace protection = models::host_sbs_text_protection;
   namespace text_mask = models::host_sbs_text_mask;
+  // The network's picture of the 16:9 pictures of these tests.
+  constexpr UINT map_width = v2::text_mask_output_width, map_height = v2::text_mask_output_height;
 
   // The picture, its band and its field. The band is the rows the mask network reads.
   constexpr std::uint32_t source_w = 1920u, source_h = 1080u;
@@ -218,20 +220,20 @@ namespace {
     // `left` and `right` move the text block along its rows.
     void set_maps(bool with_text, bool with_logo = false, std::uint32_t left = text_left, std::uint32_t right = text_right) {
       std::vector<float> maps(text_mask::output_floats, 0.0f);
-      const std::size_t cells = static_cast<std::size_t>(text_mask::map_width) * text_mask::map_height;
+      const std::size_t cells = static_cast<std::size_t>(map_width) * map_height;
       const auto inside = [](std::uint32_t cell, std::uint32_t grid, std::uint32_t extent, std::uint32_t begin, std::uint32_t end) {
         // Twice the centre, in band pixels: (2 * cell + 1) * extent / grid.
         const std::uint64_t centre2 = (2u * static_cast<std::uint64_t>(cell) + 1u) * extent;
         return centre2 >= 2u * static_cast<std::uint64_t>(begin) * grid && centre2 < 2u * static_cast<std::uint64_t>(end) * grid;
       };
-      for (std::uint32_t cy = 0u; cy < text_mask::map_height; ++cy) {
-        for (std::uint32_t cx = 0u; cx < text_mask::map_width; ++cx) {
-          const bool ink = with_text && inside(cx, text_mask::map_width, source_w, left, right) &&
-                           inside(cy, text_mask::map_height, band_h, text_top, text_bottom);
-          maps[cy * text_mask::map_width + cx] = ink ? 1.0f : 0.0f;
-          const bool logo = with_logo && inside(cx, text_mask::map_width, source_w, logo_left, logo_right) &&
-                            inside(cy, text_mask::map_height, band_h, logo_top, logo_bottom);
-          maps[cells + cy * text_mask::map_width + cx] = logo ? 1.0f : 0.0f;
+      for (std::uint32_t cy = 0u; cy < map_height; ++cy) {
+        for (std::uint32_t cx = 0u; cx < map_width; ++cx) {
+          const bool ink = with_text && inside(cx, map_width, source_w, left, right) &&
+                           inside(cy, map_height, band_h, text_top, text_bottom);
+          maps[cy * map_width + cx] = ink ? 1.0f : 0.0f;
+          const bool logo = with_logo && inside(cx, map_width, source_w, logo_left, logo_right) &&
+                            inside(cy, map_height, band_h, logo_top, logo_bottom);
+          maps[cells + cy * map_width + cx] = logo ? 1.0f : 0.0f;
         }
       }
       maps_.Reset();
@@ -349,6 +351,8 @@ namespace {
         .given_rows = given_rows_,
         .band = given_rows_ != 0u ? given_band_srv_.Get() : band_srv_.Get(),
         .maps = maps_srv_.Get(),
+        .map_width = map_width,
+        .map_height = map_height,
         .root = root_srv_.Get(),
         .root_arguments = root_.Get(),
         .observation_arguments = 240u,
