@@ -1,7 +1,8 @@
 """How much out-of-scope text a net still protects: on the test pictures of scope_split.py (stills whose only text
 is a signature, a copyright line or a watermark; the teacher's strokes mark it), the share of that text's pixels the
 net protects, the share of pictures where it protects any of it (BLOB pixels or more), and its protected area per
-thousand. Run: simple.py run scope_test.py name=net.pt ..."""
+thousand. Protected: what the host protects, the text answer or the line answer (simple.Simple.shown_native;
+until 11 December 2026 the text answer alone). Run: simple.py run scope_test.py name=net.pt ..."""
 import json
 import sys
 from pathlib import Path
@@ -26,8 +27,8 @@ for a in sys.argv[1:]:
     for n in test:
         im = cv2.imread(str(B / f'{n:06d}.png'))[..., ::-1].copy()
         yes = np.load(B / f'{n:06d}.npz')['stroke'] >= V.E.CUT
-        op, cells = m.predict_native(torch.from_numpy(im).to(dev))
-        p = V._to_net(V.grouped(op > 0, V.components(cells))[0], op)
+        shown = m.shown_native(torch.from_numpy(im).to(dev))
+        p = V._to_net(shown > 0, shown)
         assert p.shape == yes.shape, (p.shape, yes.shape)
         text += int(yes.sum())
         hit += int((p & yes).sum())

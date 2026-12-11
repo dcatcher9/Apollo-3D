@@ -16,6 +16,8 @@ drawn with every picture shape (Pictures2(1, ...)).
   lines          the second output against deco_net: found, false, blob pictures; and what the host keeps when it
                  drops every piece of line that comes nowhere within NEAR network pixels of a unit it kept (whole
                  pieces: a divider runs far past the text it belongs to)
+  host mask      what the host protects: the text answer or the line answer (simple.Simple.shown_native; Codex's
+                 review of 12-11): false where both outputs say 'no', letters, lone marks and lines found
   sign           the first two nets, picture by picture: on how many each has fewer false text pixels (letters
                  alone, after grouping), and the two-sided sign test's p
 Usage: score5.py <N> <name=checkpoint> ..."""
@@ -52,7 +54,7 @@ BESIDE = 6  # cells: a wordless unit this near a unit with letters is kept
 KEYS = ('n', 'yes', 'no', 'hit', 'f', 'blob', 'hit_g', 'f_g', 'blob_g', 'l_yes', 'l_no', 'l_hit', 'l_f', 'l_blob',
         'm_yes', 'm_hit', 'h_hit', 'h_f', 'h_blob', 'h_mhit', 'w_mark', 'w_mark_n', 'w_text', 'w_text_n',
         'd_yes', 'd_no', 'd_hit', 'd_f', 'd_blob', 'n_hit', 'n_f', 'n_blob', 'bars_n', 'bars_ok', 'bars_false', 'u_hit', 'u_f', 'u_blob',  # noqa: E501
-        'u_no')
+        'u_no', 'x_hit', 'x_mhit', 'x_dhit', 'x_f', 'x_blob')
 res = {n: {d: dict.fromkeys(KEYS, 0) for d in DOMS} for n in nets}
 per = {n: {d: [] for d in DOMS} for n in nets}  # each picture's false text pixels after grouping
 shapes = set()
@@ -190,6 +192,14 @@ for di, dom in enumerate(DOMS):
             q['u_no'] += int(un.sum())
             q['u_f'] += int(((host | gk) & un).sum())
             q['u_blob'] += big((host | gk) & un)
+            with torch.no_grad():
+                sh = m.shown_native(rgb, band_u8=band)
+            hp = V._to_net(sh > 0, sh)
+            q['x_hit'] += int((hp & lty).sum())
+            q['x_mhit'] += int((hp & ty & lone).sum())
+            q['x_dhit'] += int((hp & dy).sum())
+            q['x_f'] += int((hp & un).sum())
+            q['x_blob'] += big(hp & un)
 
 share = {d: SLOTS.count(d) / len(SLOTS) for d in DOMS}
 print(f'{sum(COUNT.values())} pictures of {len(shapes)} shapes, blob = {V.BLOB} network pixels, no bare pictures')
@@ -234,6 +244,13 @@ for n in nets:
           f"blob {100 * t['blob_g'] / t['n']:.1f}%")
     print(f"  host rule with the lines beside a kept unit: false {1000 * t['u_f'] / max(1, t['u_no']):.2f} per mille, blob "  # noqa: E501
           f"{100 * t['u_blob'] / t['n']:.1f}%, letters found {100 * t['u_hit'] / max(1, t['l_yes']):.1f}%")
+    print('  host mask (text or line), by domain: ' + ', '.join(
+        f"{d} false {1000 * res[n][d]['x_f'] / max(1, res[n][d]['u_no']):.2f} blob "
+        f"{100 * res[n][d]['x_blob'] / res[n][d]['n']:.1f}% letters {100 * res[n][d]['x_hit'] / max(1, res[n][d]['l_yes']):.1f}% "  # noqa: E501
+        f"lone marks {100 * res[n][d]['x_mhit'] / max(1, res[n][d]['m_yes']):.1f}%" for d in DOMS))
+    print(f"  host mask (text or line), all pictures: false {1000 * t['x_f'] / max(1, t['u_no']):.2f} per mille, blob "
+          f"{100 * t['x_blob'] / t['n']:.1f}%, letters found {100 * t['x_hit'] / max(1, t['l_yes']):.1f}%, lone marks "
+          f"found {100 * t['x_mhit'] / max(1, t['m_yes']):.1f}%, lines found {100 * t['x_dhit'] / max(1, t['d_yes']):.1f}%")  # noqa: E501
     for k_, s_ in sorted(by[n].items()):
         print(f"  host rule, {k_:9s} {s_['n']:4d} pictures: false {1000 * s_['f'] / max(1, s_['no']):.2f} per mille, blob "  # noqa: E501
               f"{100 * s_['blob'] / s_['n']:.1f}%, letters found {100 * s_['hit'] / max(1, s_['yes']):.1f}%")

@@ -34,18 +34,20 @@ screens, text printed on objects), slide, code and chart text, signatures, water
 
 ### How good it is
 
-Held-out real frames (333 frames from 6 videos no training data comes from):
+Measured on what the host protects (the text answer or the line answer; scored this way since 11 December 2026,
+[RESULTS.md](RESULTS.md#scored-as-the-host-protects-11-december-2026)). Held-out real frames (333 frames from 6
+videos no training data comes from):
 
 | Measure | base2 |
 |---|---|
-| Text elements protected whole | 90.7% |
-| Text elements missed | 6.4% |
-| False protection, per thousand pixels | 0.38 |
-| Frames with a false blob | 7.2% |
-| Where the depth behind the text varies: whole / missed / false | 97.0% / 3.0% / 0.12 |
+| Text elements protected whole | 96.7% |
+| Text elements missed | 0.4% |
+| False protection, per thousand pixels | 0.40 |
+| Frames with a false blob | 7.8% |
+| Where the depth behind the text varies: whole / missed / false | 100% / 0.0% / 0.12 |
 
-Drawn test (500 pictures): letters found 90.3%, lone marks (logos, icons) 76.5%, lines 89.0%, false 0.61 per
-thousand. Out-of-scope text still protected: 36.1% of its pixels.
+Drawn test (500 pictures): letters found 90.4%, lone marks (logos, icons) 76.5%, lines 90.5%, false 0.50 per
+thousand. Out-of-scope text still protected: 36.3% of its pixels.
 
 ## Problems still open
 
@@ -54,8 +56,11 @@ In order of what a viewer would notice first:
 1. **Repeated patterns protected.** Rows or grids of similar small things (backdrop calligraphy, glowing rings in a
    VR game, a VR app dock, rows of doodles) draw false protection. It is the largest part of the false area on
    real frames, and every attempt to teach it with drawn examples has so far made it worse (see below).
-2. **Misses on real frames (6.4%).** Almost all of them are one yellow bracket in one video, which the model
-   answers as a line rather than text. The host protects lines too, so most of it is still held.
+2. **Real negatives cannot teach "not a line".** The training mix sets every real frame's line label to
+   "ignore" (`simple/teach_mix.py`, `nl`), so a real pixel labelled "not text" may be answered as a line at no
+   cost, and the host protects lines. Real counter-examples need "no line" as well before they can fix
+   problem 1. (The real misses, 6.4% on the text answer alone, are 0.4% on what the host protects: the yellow
+   bracket is held as a line.)
 3. **Lone marks on flat drawings.** Logos and icons are found 92% of the time over live film, but only 53% on
    flat illustrations and 71% on drawn 2D pictures. The same shapes are scene content there, so part of this
    cannot be separated (the owner accepted that for lone clip art).
@@ -97,6 +102,8 @@ The owner fixed one simple structure and moved all further work into the data. S
 
 Aimed at the chapter-strip bars (problem 4):
 
+Measured on the text answer alone, the same way for every net:
+
 | Round | What was added | Strip bars found | Real false, per thousand | False where depth varies |
 |---|---|---|---|---|
 | base2 | (baseline) | 30% | 0.38 | 0.12 |
@@ -118,6 +125,7 @@ protected.
 - One seed, 4,800 steps. A second seed only when the differences fall inside the noise.
 - The noise between two runs of the same data: real false area about ±0.1 per thousand, drawn false about
   ±0.05. Changing the data moves the training stream as much as a new seed does, so small differences mean little.
+- Every figure is of what the host protects (`simple.Simple.shown_native`), the text answer and the line answer.
 - The deciding numbers are the held-out real frames (especially where depth varies), the drawn test's letters and
   lone marks, and the out-of-scope share. A gain on the target that raises false area on real frames is not kept.
 - Labels are audited against the rules (sample sheets of the generator's own output) before any rendering or

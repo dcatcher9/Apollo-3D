@@ -747,6 +747,27 @@ scope): 34%.
 
 Open: doodles (false area over s2's), the chapter-strip bars, lone marks on flat drawings.
 
+### Scored as the host protects (11 December 2026)
+
+Until this date the scorers read the text answer alone, inside the cells' blocks. The host protects a pixel where
+the text answer or the line answer (where a line is the likelier half) reaches the cut, and drops nothing after
+that (Codex's review of 11 December). `simple.Simple.shown_native` now gives that mask, and every simple scorer
+reads it; on six real frames it matches the export's two planes to 2 of 255 (GPU against CPU). base2, re-scored:
+
+| Test | Text answer alone (before) | What the host protects |
+|---|---|---|
+| Real frames: whole / missed | 90.7% / 6.4% | 96.7% / 0.4% |
+| Real frames: false per thousand / blob frames | 0.38 / 7.2% | 0.40 / 7.8% |
+| Depth varies (198): whole / missed / false | 97.0% / 3.0% / 0.12 | 100% / 0.0% / 0.12 |
+| Text-free pictures, all 927: false / blob | 0.39 / 4.2% | 0.38 / 4.2% |
+| Drawn test: letters / lone marks / lines found | 90.3% / 76.5% / 89.0% | 90.4% / 76.5% / 90.5% |
+| Drawn test: false per thousand | 0.61 ('no' text) | 0.50 ('no' in both outputs) |
+| Out-of-scope text protected | 36.1% | 36.3% |
+
+The real misses were the yellow bracket, which the line answer protects. The line answer adds almost no false
+area on real frames (0.38 to 0.40), so the strip and dock rounds' comparison above, made on the text answer for
+every net, stands. The real banks hold no line labels: a line protected over a 'no' text pixel counts as false.
+
 ### Chapter strips and docks (10 December 2026, reverted)
 
 Two data rounds aimed at the chapter-strip bars, each one seed, 4,800 steps, base2's settings on a bank of its own

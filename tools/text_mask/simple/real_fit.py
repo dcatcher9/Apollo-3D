@@ -1,9 +1,10 @@
-"""Nets against a real bank's own stroke labels (Gemini's review of 12-08: strokes, not box cells), with the
-host's corner rule and two rules it proposed, each alone and both:
-  gate  a wordless unit kept in the corner zone needs a mean unit answer of GATE over its cells
-  hyst  inside a kept unit, opacity from WEAK up that hangs together with opacity of STRONG counts as protected
-Per net and rule: the 'yes' strokes' pixels protected; the elements whole (>= 90% of their pixels), in part,
-missed (< 10%); protected pixels where the labels say 'no' (per thousand) and frames with a blob of them.
+"""Nets against a real bank's own stroke labels (Gemini's review of 12-08: strokes, not box cells), two readings:
+  host  what the host protects: the text answer or the line answer where a line is the likelier half, each at the
+        cut (simple.Simple.shown_native; Codex's review of 12-11: the scorers read the text answer alone)
+  text  the text answer alone inside the cells' blocks, the reading of every figure before 11 December 2026
+Per net and reading: the 'yes' strokes' pixels protected; the elements whole (>= 90% of their pixels), in part,
+missed (< 10%); protected pixels where the labels say 'no' (per thousand) and frames with a blob of them. The real
+banks hold no line labels (every line pixel 'ignore'), so a line the host protects over a 'no' text pixel is false.
 Frames in two groups: those of the videos once held out for the test, and the others.
 real_fit.py <bank dir with s27> <name>=<net.pt> ..."""
 import json
@@ -19,8 +20,6 @@ import paths  # noqa: E402
 import evaluate2 as V  # noqa: E402
 import model2  # noqa: E402
 
-GATE, WEAK, STRONG = .75, 16, 50
-BESIDE = 6
 E = V.E
 bank = Path(sys.argv[1]) / 's27'
 dev = torch.device('cuda')
@@ -29,7 +28,7 @@ nets = {a.split('=')[0]: model2.load(torch.load(a.split('=')[1], map_location=de
 index = json.loads((bank / 'index.json').read_text(encoding='utf-8'))
 held = {f.split('/')[0] for f in json.loads((paths.p1() / 'real_tier/real.json')
                                             .read_text(encoding='utf-8'))}
-RULES = ('host', 'gate', 'hyst', 'both')
+RULES = ('host', 'text')
 
 
 FRAMES = Path(json.loads((bank / 'manifest.json').read_text(encoding='utf-8'))['real']['frames'])
@@ -43,31 +42,15 @@ def native(k, source, stem):
 
 
 def run(m, nat, band):
-    """{rule: protected at the network's size}."""
-    hh, ww = nat.shape[:2]
-    op, cells = m.predict_native(torch.from_numpy(nat).to(dev), band_u8=torch.from_numpy(band).to(dev),
-                                 skip=min(V.SKIP, WEAK / 255))
-    ch, cw = cells.shape
+    """{reading: protected at the network's size}."""
+    t_nat, t_band = torch.from_numpy(nat).to(dev), torch.from_numpy(band).to(dev)
+    shown = m.shown_native(t_nat, band_u8=t_band)
+    op, cells = m.predict_native(t_nat, band_u8=t_band, skip=V.SKIP)
     comp = V.components(cells)
-    w = m.last_wordless >= .5
-    drop, wordless, beside = V.host_drop(comp, w, nat)
-    k = len(drop)
-    size = np.bincount(comp.ravel(), minlength=k)
-    sure = np.bincount(comp.ravel(), cells.ravel(), minlength=k) / np.maximum(size, 1) >= GATE
-    out = {}
-    for rule in RULES:
-        d = drop | (wordless & ~beside & ~sure) if rule in ('gate', 'both') else drop.copy()
-        d[0] = False
-        kept = V.grouped(op > 0, np.where(d[comp], 0, comp))[0]
-        o = op
-        if rule in ('hyst', 'both'):
-            n, lab = cv2.connectedComponents((kept & (op >= WEAK)).astype(np.uint8), connectivity=8)
-            strong = np.zeros(n, bool)
-            strong[np.unique(lab[kept & (op >= STRONG)])] = True
-            strong[0] = False
-            o = np.where(strong[lab], np.maximum(op, 128), op)
-        out[rule] = V._to_net(kept, o)
-    return out
+    drop = V.host_drop(comp, m.last_wordless >= .5, nat)[0]
+    drop[0] = False
+    text = V.grouped(op > 0, np.where(drop[comp], 0, comp))[0]
+    return {'host': V._to_net(shown > 0, shown), 'text': V._to_net(text, op)}
 
 
 tally = {(name, rule, g): dict(pos=0, hit=0, whole=0, part=0, missed=0, neg=0, out=0, big=0, frames=0)

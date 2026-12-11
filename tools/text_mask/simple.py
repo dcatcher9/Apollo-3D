@@ -88,6 +88,24 @@ class Simple(nn.Module):
         text = F.interpolate(p[:, 1:2], (H, W), mode='bilinear', align_corners=False)[0, 0]
         return (text * 255).round().byte().cpu().numpy(), cells.cpu().numpy()
 
+    def shown_native(self, rgb_u8, band_u8=None):
+        """The opacity the host protects with (HxW uint8 numpy, the picture's size; protected where it reaches CUT):
+        export_simple.py's two planes (the text answer's probability, and the line answer's where a line is the
+        likelier half), each enlarged to the picture and rounded to eight bits, the greater of the two. Nothing
+        drops or adds a pixel after that (docs/host-sbs.md, the native pass), so the scorers' figures for what the
+        host shows come from this, in FP32 as the exported model."""
+        H, W, _ = rgb_u8.shape
+        if band_u8 is None:
+            band = F.interpolate((rgb_u8.float() / 255)[None].permute(0, 3, 1, 2), net_size(H, W), mode='area')
+        else:
+            band = band_u8.permute(2, 0, 1)[None].float() / 255
+        with torch.no_grad():
+            p = torch.softmax(self(band)[0].float(), 1)
+            line = p[:, 2:3]
+            maps = torch.cat((p[:, 1:2], torch.where(line >= .5, line, torch.zeros_like(line))), 1)
+            up = (F.interpolate(maps, (H, W), mode='bilinear', align_corners=False)[0] * 255).round().byte()
+        return up.max(0).values.cpu().numpy()
+
 
 def balanced(cost, labelled, ground):
     """The mean of cost over the labelled pixels and the hardest of the ground (all: same shape; bool masks)."""
@@ -149,6 +167,8 @@ def load(state, dev):
                 m.last_wordless = m.last_wordless * 0
                 return out
             m.predict_native = no_corner
+        # not packaged: what it would show is its text answer
+        m.shown_native = lambda rgb_u8, band_u8=None: m.predict_native(rgb_u8, band_u8=band_u8)[0]
         return m
     m = Simple().to(dev).eval()
     m.load_state_dict(state['model'])

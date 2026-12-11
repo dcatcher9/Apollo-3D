@@ -1,7 +1,9 @@
 """Real test of lines (owner 12-10): on the frames of lines_test (readers' boxes round every overlaid line, bar and
 bracket, lines_test/part_*.json), the share of each line's length a net marks. A line counts along its box's long
 side; a position is marked when the net's line answer (or, second number, its line answer or its protected text)
-has a pixel in the box widened by PAD network pixels. Found: half its length or more. Frames of one clip share
+has a pixel in the box widened by PAD network pixels (the second number: what the host protects, the text
+answer or the line answer, simple.Simple.shown_native; until 11 December 2026 the line answer or the text answer
+inside the cells' blocks). Found: half its length or more. Frames of one clip share
 their graphics, so the result is given by clip and kind, with two totals: the mean over those groups, and the
 lines of the clips no training frame comes from (HELD), pooled.
 Run: simple.py run lines_real_score.py name=net.pt ...   (writes lines_test/boxes.jpg once)"""
@@ -47,8 +49,10 @@ for a in sys.argv[1:]:
     res = defaultdict(list)
     for k in sorted(boxes):
         im = cv2.imread(str(D / 'full' / f'{k}.png'))
-        op, cells = m.predict_native(torch.from_numpy(im[..., ::-1].copy()).to(dev))
-        p = V._to_net(V.grouped(op > 0, V.components(cells))[0], op)
+        rgb = torch.from_numpy(im[..., ::-1].copy()).to(dev)
+        m.predict_native(rgb)
+        shown = m.shown_native(rgb)
+        p = V._to_net(shown > 0, shown)
         ln = np.asarray(m.last_lines, np.float32) >= .5
         assert ln.shape == p.shape, (ln.shape, p.shape)
         sy, sx = p.shape[0] / im.shape[0], p.shape[1] / im.shape[1]
@@ -65,7 +69,7 @@ for a in sys.argv[1:]:
             for b in boxes[k]:
                 cv2.rectangle(v, tuple(b['box'][:2]), tuple(b['box'][2:]), (0, 0, 255), 2)
             tiles.append((k[:3], cv2.resize(v, (960, 540))))
-    print(f'== {name}: line answer found / share of length;  line or text found / share   (lines)')
+    print(f'== {name}: line answer found / share of length;  host protects found / share   (lines)')
     tot = []
     for g, r in sorted(res.items()):
         r = np.array(r)

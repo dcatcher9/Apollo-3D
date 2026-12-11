@@ -2,7 +2,8 @@
 pixels, outside them; a smooth background there shows nothing). For each protected piece (and each text element)
 the ring around it: from GAP to GAP+RING network pixels away, less everything protected or text. The piece "shows"
 when the depth's 5th-95th percentile range in its ring reaches T (depth 0..1 between the picture's 2nd and 98th
-percentile). depth_ring.py <name>=<net> ..."""
+percentile). Protected: what the host protects, the text answer or the line answer (simple.Simple.shown_native;
+until 11 December 2026 the text answer alone). depth_ring.py <name>=<net> ..."""
 import json
 import sys
 from pathlib import Path
@@ -46,9 +47,9 @@ def spread(piece, taken, d):
 
 
 def prot(m, nat, band=None):
-    op, cells = m.predict_native(torch.from_numpy(nat).to(dev), **({} if band is None else
-                                 dict(band_u8=torch.from_numpy(band).to(dev))))
-    return V._to_net(V.grouped(op > 0, V.components(cells))[0], op)
+    shown = m.shown_native(torch.from_numpy(nat).to(dev), band_u8=None if band is None else
+                           torch.from_numpy(band).to(dev))
+    return V._to_net(shown > 0, shown)
 
 
 def pieces(false, taken, d):
