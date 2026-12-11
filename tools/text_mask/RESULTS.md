@@ -746,3 +746,32 @@ bars 30% of 44 (the open gap). The held-out clips alone (41 lines, mostly drawn 
 scope): 34%.
 
 Open: doodles (false area over s2's), the chapter-strip bars, lone marks on flat drawings.
+
+### Chapter strips and docks (10 December 2026, reverted)
+
+Two data rounds aimed at the chapter-strip bars, each one seed, 4,800 steps, base2's settings on a bank of its own
+(16,000 pictures, seed 27):
+
+- **strip**: a new drawing of three to six cells of short titles across the bottom (or top) of the picture with an
+  upright bar between two cells, a darkened band behind half of them; 14% of the separator drawings.
+- **dock**: the strip only along the bottom edge and spanning the picture; half of the strips are a progress bar
+  (the band across the picture, lighter over the played part, as both real clips draw it: a band about 7-8% of the
+  picture's height, not a thin line; background, so 'no'); 6% of the training pictures get a row of five to twelve
+  app icons near the bottom, without words ('no', the owner's ruling).
+- **w28**: base2's settings from other first weights (`--seed 28 --data-seed 27`), for the noise between two runs.
+
+| Net | Real whole | Real false, per thousand | Blob frames | False, depth varies | Drawn false | Lone marks | Strip bars (44) | Out of scope |
+|---|---|---|---|---|---|---|---|---|
+| base2 | 90.7 | 0.38 | 7.2 | 0.12 | 0.61 | 76.5 | 29.5 | 36.1 |
+| w28 | 89.6 | 0.45 | 5.7 | 0.14 | 0.63 | 76.3 | | |
+| strip | 91.2 | 0.84 | 9.6 | 0.29 | 0.61 | 74.1 | 70.5 | 33.6 |
+| dock | 91.2 | 1.47 | 12.6 | 0.57 | 0.90 | 75.8 | 52.3 | 38.3 |
+
+"Depth varies" is the held-out frames' false area where the depth around the text varies by at least 0.05.
+The strip bars were found as text more than as lines (the line answer alone: strip 9%, dock 16%).
+
+The rise in false area is beyond the two runs' difference. Most of it lies on repeated patterns: backdrop
+calligraphy (one video, five frames), a grid of glowing rings in a VR game, and a VR picture's real dock of app
+icons. The drawn docks themselves were learned (their area protected: base2 75 per thousand, dock 1.4), but the
+lesson did not reach the real dock's coloured icons. A row of repeated cells seems to teach "a repeated row of
+items is protected". Both rounds were reverted; base2 stays the baseline.

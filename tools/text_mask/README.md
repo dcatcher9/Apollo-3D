@@ -5,7 +5,8 @@ This folder holds everything in the repository that made the packaged text mask 
 `text_mask_small_weights.bin`): the model code, the picture generator, the training and scoring
 scripts, the backbone it starts from, and the trained checkpoint. What the host does with the
 network is owned by [Host SBS pipeline](../../docs/host-sbs.md#text-mask); the measured results of
-every training round are in [RESULTS.md](RESULTS.md).
+every training round are in [RESULTS.md](RESULTS.md). Where the model stands, the open problems and what has
+been tried are summed up in [STATUS.md](STATUS.md).
 
 ## What can be reproduced from the repository alone
 
