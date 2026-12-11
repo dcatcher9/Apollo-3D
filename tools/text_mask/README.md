@@ -66,35 +66,10 @@ Run every script with `-I` and from this folder.
 
 ## Export and convert (no outside data)
 
-The packaged model is the [whole-picture model](#whole-picture-model), which `model.py` builds as it
-is:
-
-```
-<training python> -I export.py <out-dir>
-<modelopt python> -I convert.py <out-dir>
-```
-
-`export.py` writes `text_mask.onnx` (FP32, input `band` 1x3x544x960 RGB 0..1, output `maps`
-1x19x544x960; plane 0 the level-line region, 1 to 8 the text's lo, hi and six features, 9 to 16 the
-logo's lo, hi and six features, and 17 and 18 the overlay units' box and core logits, which the host
-does not read yet) and `text_mask_weights.bin`
-(the two small networks as rows of four float32 in the order `host_sbs_text_mask_cs.hlsl` reads
-them). `convert.py` runs ModelOpt AutoCast (FP16 inside, FP32 input and output) with a calibration
-file it makes from numbers alone at the network's height, and prints for each of the three files
-whether its SHA-256 is the one in the packaged provenance file. It exits 0 when all three are.
-
-To package a new model: copy the two files into `src_assets/windows/assets/models/`, update the
-adjacent provenance file and the `text_mask` section of the Depth Coordinate V2 contract generator
-(the hashes are pinned there, in its Python mirror and contract test, in
-`src/host_sbs_text_protection.h` and in `tools/sbsbench/test_text_mask_model_asset.py`), rebuild,
-and run the host's `HostSbsTextMaskGpuTest` group with `SUNSHINE_TEXT_MASK_FIXTURE` set to the
-folder `export.py` writes when the study (`TEXT_MASK_STUDY`) and the overlay test
-(`TEXT_MASK_OVERLAY_TEST`, the folder `make_overlay_test.py` writes) are at hand. That test compares
-the shader with PyTorch's protection (the greater of the text and logo masks, as `Mask.predict`
-gives it) on one real 16:9 caption frame of the study (`fixture/`), on its middle 720 columns, a
-2:3 picture the network reads stretched in width (`fixture-narrow/`), and on a 16:9 overlay-test
-picture with a corner logo (`fixture-logo/`, `mark/0002.png`). The test runs on
-a hardware adapter: WARP does not run the native pass as compiled.
+The packaged model is the simple model; its export, conversion and packaging steps are in
+[Packaging the simple model](#packaging-the-simple-model). `export.py` exports the earlier
+[whole-picture model](#whole-picture-model), which is no longer packaged: its nineteen-plane output and the
+weights file of its two small networks have no reader in the host any more.
 
 ## Outside data
 

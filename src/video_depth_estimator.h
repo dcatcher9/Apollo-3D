@@ -941,6 +941,8 @@ namespace models {
     std::uint32_t text_rows_top = 0u;
     // How many rows a given mask covers; zero when the matte is the mask network's band.
     std::uint32_t text_rows_given = 0u;
+    // The mask network's picture of the frame (the trained shape it was read at); zero for a given mask.
+    std::uint32_t text_mask_width = 0u, text_mask_height = 0u;
     // Retained draws hold this lease while sampling a completed publication.
     std::shared_ptr<const subtitle_publication::views_t> subtitle_draw_publication;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_condition_params;

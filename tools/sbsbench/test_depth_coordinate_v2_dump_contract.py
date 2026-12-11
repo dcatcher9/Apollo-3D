@@ -1478,6 +1478,20 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual([spec["source_file"] for spec in mask["shader_contract"]["source_specs"]],
                          ["host_sbs_text_mask_preprocess_cs.hlsl", "host_sbs_text_mask_cs.hlsl"])
 
+    def test_mask_record_names_the_shape_its_frame_was_read_at(self):
+        # A frame read at another of the network's shapes is recorded at that shape; a shape it does
+        # not have is no known record.
+        default = dump_contract._subtitle_mask_contract()
+        self.assertEqual(default["model"]["input"]["shape"][2:], [544, 960])
+        portrait = dump_contract._subtitle_mask_contract((832, 608))
+        self.assertEqual(portrait["model"]["input"]["shape"][2:], [608, 832])
+        self.assertEqual(portrait["model"]["output"]["shape"][2:], [608, 832])
+        self.assertEqual(dump_contract._subtitle_mask_picture_shape(portrait), (832, 608))
+        odd = dump_contract._subtitle_mask_contract((800, 600))
+        self.assertIsNone(dump_contract._subtitle_mask_picture_shape(odd))
+        self.assertNotEqual(odd, dump_contract._subtitle_mask_contract(
+            dump_contract._subtitle_mask_picture_shape(odd)))
+
     def test_plane_goal_is_not_an_instantaneous_floor_of_the_applied_plane(self):
         for width, height, lower_bits in ((854, 480, 0x3c197ae7),
                                            (2536, 1427, 0x3b4ebcf8),

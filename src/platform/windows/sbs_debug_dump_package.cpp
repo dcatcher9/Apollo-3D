@@ -107,9 +107,12 @@ namespace platf::sbs_debug {
       };
     }
 
-    // The text mask network, and the passes that make its input and its matte.
+    // The text mask network, and the passes that make its input and its matte. The tensors'
+    // height and width are the frame's: the trained shape the picture was read at.
     nlohmann::json subtitle_mask_contract_json(
-      const models::parallax_v2_shader_provenance_t &identity
+      const models::parallax_v2_shader_provenance_t &identity,
+      const std::uint32_t mask_width,
+      const std::uint32_t mask_height
     ) {
       using namespace models::depth_coordinate_v2;
       namespace shaders = models::host_sbs_shader_cache;
@@ -137,8 +140,8 @@ namespace platf::sbs_debug {
             {"shape", {
               text_mask_input_n,
               text_mask_input_c,
-              text_mask_input_height,
-              text_mask_input_width,
+              mask_height,
+              mask_width,
             }},
             {"channels", {
               std::string {text_mask_input_channels[0]},
@@ -153,8 +156,8 @@ namespace platf::sbs_debug {
             {"shape", {
               text_mask_output_n,
               text_mask_output_c,
-              text_mask_output_height,
-              text_mask_output_width,
+              mask_height,
+              mask_width,
             }},
           }},
         }},
@@ -1949,7 +1952,7 @@ namespace platf::sbs_debug {
             {"protection", "every band pixel the text matte marks is held at the plane; there are no lines and no rectangles"},
             {"mask_rows", mask_rows},
             {"mask", mask_given ? subtitle_given_mask_contract_json() :
-                                  subtitle_mask_contract_json(*completed.parallax_v2_shader_provenance)},
+                                  subtitle_mask_contract_json(*completed.parallax_v2_shader_provenance, completed.text_mask_width, completed.text_mask_height)},
             {"plane", subtitle_plane_contract_json(
               *completed.parallax_v2_shader_provenance
             )},

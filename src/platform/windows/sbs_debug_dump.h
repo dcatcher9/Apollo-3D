@@ -156,6 +156,8 @@ namespace platf::sbs_debug {
      * picture: the first row and how many. Zero rows: the mask network's whole picture.
      */
     std::uint32_t text_rows_top = 0u, text_rows_given = 0u;
+    /** The mask network's picture of the frame, the trained shape it was read at; zero for a given mask. */
+    std::uint32_t text_mask_width = 0u, text_mask_height = 0u;
     ID3D11ShaderResourceView *gpu_trace_ring = nullptr;
     ID3D11ShaderResourceView *shadow_state = nullptr;
     ID3D11ShaderResourceView *shadow_frame_stats = nullptr;

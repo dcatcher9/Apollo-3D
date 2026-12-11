@@ -988,6 +988,7 @@ namespace models {
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte;
       std::uint32_t rows_top = 0u;  // the first row of the analysed picture the matte covers
       std::uint32_t rows_given = 0u;  // the rows of a given mask; zero for the mask network's band
+      text_mask_shape_t mask_shape {};  // the network's picture of the frame; none for a given mask
     } completed_text;
     // The passes of a mask the host is given are loaded when one is first given.
     Microsoft::WRL::ComPtr<ID3D11SamplerState> given_text_sampler;
@@ -3977,6 +3978,7 @@ namespace models {
       completed_text.rows_top = given ? pending_root->text_given_top :
                                         source_height - std::min(band_height, source_height);
       completed_text.rows_given = given ? pending_root->text_given_rows : 0u;
+      completed_text.mask_shape = given ? text_mask_shape_t {} : map_shape;
       text_matte_commands = static_cast<bool>(views.matte);
       return true;
     }
@@ -5178,6 +5180,8 @@ namespace models {
           r.text_matte = completed_text.text_matte;
           r.text_rows_top = completed_text.rows_top;
           r.text_rows_given = completed_text.rows_given;
+          r.text_mask_width = static_cast<std::uint32_t>(completed_text.mask_shape.width);
+          r.text_mask_height = static_cast<std::uint32_t>(completed_text.mask_shape.height);
           r.subtitle_condition_params = completed_text.condition_params;
           r.text_identity = completed_text.identity;
           r.text_band = completed_text.source;

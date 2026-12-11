@@ -1763,8 +1763,23 @@ def _subtitle_shader_contract(
     }
 
 
-def _subtitle_mask_contract() -> Dict[str, Any]:
-    """The text mask network, and the passes that make its input and its matte."""
+def _subtitle_mask_picture_shape(mask: Any) -> Any:
+    """The (width, height) a dump says its frame was read at, when it is one of the network's shapes."""
+    try:
+        shape = mask["model"]["input"]["shape"]
+        picture = (shape[3], shape[2])
+    except (KeyError, IndexError, TypeError):
+        return None
+    known = [(entry["width"], entry["height"])
+             for entry in coordinate_contract.EXPECTED_TEXT_MASK["picture_shapes"]]
+    return picture if picture in known else None
+
+
+def _subtitle_mask_contract(picture: Any = None) -> Dict[str, Any]:
+    """The text mask network, and the passes that make its input and its matte. `picture` is the (width, height)
+    the frame was read at, one of the network's shapes; without it, the 16:9 one."""
+    default = coordinate_contract.TEXT_MASK.input_shape
+    width, height = picture or (default[3], default[2])
     return {
         "contract_schema": _TEXT_MASK_CONTRACT_SCHEMA,
         "model": {
@@ -1785,14 +1800,14 @@ def _subtitle_mask_contract() -> Dict[str, Any]:
                 "name": coordinate_contract.TEXT_MASK.input_name,
                 "dtype": coordinate_contract.TEXT_MASK.input_dtype,
                 "layout": coordinate_contract.TEXT_MASK.input_layout,
-                "shape": list(coordinate_contract.TEXT_MASK.input_shape),
+                "shape": [*coordinate_contract.TEXT_MASK.input_shape[:2], height, width],
                 "channels": list(coordinate_contract.TEXT_MASK.input_channels),
             },
             "output": {
                 "name": coordinate_contract.TEXT_MASK.output_name,
                 "dtype": coordinate_contract.TEXT_MASK.output_dtype,
                 "layout": coordinate_contract.TEXT_MASK.output_layout,
-                "shape": list(coordinate_contract.TEXT_MASK.output_shape),
+                "shape": [*coordinate_contract.TEXT_MASK.output_shape[:2], height, width],
             },
         },
         "matte": {
@@ -1954,7 +1969,8 @@ def _validate_subtitle_conditioning_manifest(
         # The mask's maker: the mask network and its passes, or the passes of a given mask.
         if given_rows is not None and subtitle.get("mask") != _subtitle_given_mask_contract():
             raise ValueError("active text protection has unknown given-mask provenance")
-        if given_rows is None and subtitle.get("mask") != _subtitle_mask_contract():
+        if given_rows is None and subtitle.get("mask") != _subtitle_mask_contract(
+                _subtitle_mask_picture_shape(subtitle.get("mask"))):
             raise ValueError("active text protection has unknown mask-network provenance")
         if subtitle.get("plane") != _subtitle_plane_contract():
             raise ValueError("active text protection has unknown plane provenance")

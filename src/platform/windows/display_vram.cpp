@@ -2962,6 +2962,8 @@ namespace platf::dxgi {
                 dump_frame.text_band = est.text_band.Get();
                 dump_frame.text_rows_top = est.text_rows_top;
                 dump_frame.text_rows_given = est.text_rows_given;
+                dump_frame.text_mask_width = est.text_mask_width;
+                dump_frame.text_mask_height = est.text_mask_height;
                 dump_frame.gpu_trace_ring = est.gpu_trace_ring.Get();
                 dump_frame.shadow_state = est.shadow_state.Get();
                 dump_frame.shadow_frame_stats = est.shadow_frame_stats.Get();
