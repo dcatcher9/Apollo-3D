@@ -487,17 +487,21 @@ namespace models::tensorrt_engine_pool {
       } else if (std::string_view(name) == models::text_mask_output_tensor) {
         have_out = true;
         output_fp32 = type == nvinfer1::DataType::kFLOAT;
-        output_mode_ok = !is_input;
+        output_mode_ok = engine->getTensorIOMode(name) == nvinfer1::TensorIOMode::kOUTPUT;
       }
     }
+    // A single-profile plan can have identical FP32 boundaries. Reject it here so the
+    // existing cache repair path runs before warmup or a live shape switch.
+    const auto profiles = engine->getNbOptimizationProfiles();
+    const auto expected_profiles = static_cast<int>(depth_coordinate_v2::text_mask_picture_shapes.size());
     slot.io_compatible = engine->getNbIOTensors() == 2 && have_in && have_out &&
-                          input_fp32 && output_fp32 &&
-                          input_mode_ok && output_mode_ok;
+                         input_fp32 && output_fp32 && input_mode_ok && output_mode_ok &&
+                         profiles == expected_profiles;
     if (!slot.io_compatible) {
       BOOST_LOG(error)
         << "The text mask engine must expose FP32 input '" << models::text_mask_input_tensor
         << "' and FP32 output '" << models::text_mask_output_tensor
-        << "'; subtitle conditioning will remain flat.";
+        << "' and " << expected_profiles << " trained shape profiles (found " << profiles << ").";
     }
     return slot.io_compatible;
   }

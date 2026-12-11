@@ -6528,7 +6528,6 @@ namespace models {
       // The network reads the picture at the trained shape nearest its own, and keeps the last
       // frame's while the picture stays at the line between two.
       const auto text_mask_shape = text_mask_shape_for(input_region.width(), input_region.height(), text_mask_held_shape);
-      text_mask_held_shape = text_mask_shape;
       const bool text_mask_interop_available =
         text_mask_available && text_mask_exec_context && text_mask_input_uav && text_mask_output_srv &&
         cuda_text_mask_in_res && cuda_text_mask_out_res;
@@ -7012,8 +7011,10 @@ namespace models {
             stream_error_logged = true;
           }
         }
-        bool text_mask_bindings_ok = !is_terminal() && text_mask_mapped &&
-                               text_mask_pointer_contract_valid && text_mask_exec_context;
+        // A dropped candidate keeps the previous graph. Its context must keep the captured
+        // profile, dimensions and addresses until a forced root can retire that graph.
+        bool text_mask_bindings_ok = !dropped_for_signature_change && !is_terminal() &&
+                                     text_mask_mapped && text_mask_pointer_contract_valid && text_mask_exec_context;
         const std::size_t expected_text_mask_input_bytes =
           static_cast<std::size_t>(3u) * text_mask_shape.width * text_mask_shape.height *
           sizeof(float);
@@ -7032,7 +7033,7 @@ namespace models {
         }
         // Only a forced root recaptures a changed signature; a GPU-undecided root that would
         // need it was dropped above.
-        if (text_mask_bindings_ok && !dropped_for_signature_change) {
+        if (text_mask_bindings_ok) {
           // TensorRT graph nodes retain the execution context's bound addresses. Tear down a
           // graph for the previous D3D mapping before mutating those bindings.
           text_mask_bindings_ok = select_inference_graph_signature(
@@ -7100,7 +7101,7 @@ namespace models {
           mark_terminal_failure();
           if (!text_mask_error_logged) {
             BOOST_LOG(error)
-              << "The text mask network fixed-shape interop/tensor binding failed; the exact-frame "
+              << "The text mask network profile or interop/tensor binding failed; the exact-frame "
                  "DAV2/text mask unit fails flat.";
             text_mask_error_logged = true;
           }
@@ -7255,6 +7256,10 @@ namespace models {
       }
 
       if (enqueued) {
+        if (text_mask_armed) {
+          // A rejected, suppressed or externally masked frame cannot steer hysteresis.
+          text_mask_held_shape = text_mask_shape;
+        }
         pending_root = accepted_inference_t {
           .frame_id = frame_id,
           .observation_timestamp_us = adaptive_reuse_request.observation_timestamp_us,

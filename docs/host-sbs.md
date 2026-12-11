@@ -82,7 +82,7 @@ and timing.
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
 schema 143/tag `0x45D66F12`, canonical SHA-256
-`b51b6557f22e189936ccf47a84648a9730912cb57fa6f230e032f5b7ba4200b1`. It binds the
+`94ce8e7def034145e0b888cb2f28378a462e67a71934c5c34beabb124bdec12e`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -101,7 +101,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `225a135fcab300ed5ae2b59fc96a933a7355fc38e393f5ba82ef91c9d79aeacb` |
+| `parallax_v2_producer` | 19 | `2c48894515a44033a248bd0772925da748db8cf3f8dac1d5677c06961f31fb3c` |
 | `parallax_v2_live_renderer` | 2 | `1beb47b68591b1caecd7a525ccb21f56fa03c0a1271f2e9e73f6447f0adb8cac` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -411,8 +411,9 @@ contract's `picture_shapes` (seven, from 544x960 upright to 1344x384) whose widt
 nearest the picture's own, 960x544 for 16:9 (`models::text_mask_shape_for`, the choice training
 and scoring make in `tools/text_mask/elements.py`). What is left of a stretch is the distance to
 the nearest shape. Each cell is the plain mean of the pixels it covers, as display colour held to
-0..1, planes R, G, B. The same pass keeps the band at native size (`RGBA16F`, display colour,
-alpha 1 where the captured value is a number) for the native pass and for the draw. The mask
+0..1, planes R, G, B. Each area window writes only the native pixels from its rounded-up start to its
+exclusive rounded-up end, so overlapping windows share no writes. The pass keeps the band at native
+size (`RGBA16F`, display colour, alpha 1 where the captured value is a number) for the draw. The mask
 covers the whole band: no interval of its rows, and no interval of the field's rows, is singled
 out.
 
@@ -426,7 +427,8 @@ sizes a context for a picture no shape has: 206 MiB of device memory against 92)
 more cells than 960x544, so the buffers shared with CUDA keep its size. A picture of another shape
 than the last binds that shape's profile and recaptures the graph on a forced root, as a moved
 buffer does; a picture whose ratio lies at the line between two shapes keeps the one it had
-(`text_mask_shape_hold`), and the shape chosen at submission stays with the frame. `tools/text_mask/simple/host_shapes.py`
+(`text_mask_shape_hold`). Only a successful submission with the network armed updates the held
+shape. A dropped candidate leaves the captured profile and addresses untouched. `tools/text_mask/simple/host_shapes.py`
 checks the host's mask at four shapes against the model's own. How the
 network was trained, scored and packaged, and how to rebuild the packaged files, is owned by
 [the text mask model's own folder](../tools/text_mask/README.md).
