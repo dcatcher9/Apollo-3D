@@ -291,7 +291,7 @@
         "host_sbs_text_plane_count",
         "host_sbs_text_plane_resolve"
       ],
-      "source_closure_sha256": "225a135fcab300ed5ae2b59fc96a933a7355fc38e393f5ba82ef91c9d79aeacb"
+      "source_closure_sha256": "2c48894515a44033a248bd0772925da748db8cf3f8dac1d5677c06961f31fb3c"
     },
     {
       "name": "parallax_v2_replay_resolve",

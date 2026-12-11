@@ -242,7 +242,13 @@ namespace {
     ComPtr<ID3D11ComputeShader> shader;
     ASSERT_TRUE(SUCCEEDED(device_->CreateComputeShader(code->data(), code->size(), nullptr, &shader)));
 
-    for (const auto &[w, h] : {std::pair {1920u, 1080u}, std::pair {1440u, 1080u}, std::pair {1080u, 1080u}, std::pair {1080u, 1920u}}) {
+    // Cover all trained aspect ratios, uneven boundaries and a source smaller than the map.
+    constexpr std::array pictures {
+      std::pair {1920u, 1080u}, std::pair {1440u, 1080u}, std::pair {1080u, 1080u},
+      std::pair {1080u, 1920u}, std::pair {749u, 997u}, std::pair {2039u, 857u},
+      std::pair {1717u, 511u}, std::pair {641u, 359u},
+    };
+    for (const auto &[w, h] : pictures) {
       SCOPED_TRACE(std::to_string(w) + "x" + std::to_string(h));
       const std::uint32_t rows = models::text_mask_source_crop_height(w, h);
       ASSERT_EQ(rows, h);
@@ -336,6 +342,7 @@ namespace {
       std::size_t differ = 0u;
       for (std::uint32_t y = 0u; y < rows; ++y) {
         for (std::uint32_t x = 0u; x < w; ++x) {
+          differ += native[(static_cast<std::size_t>(y) * w + x) * 4u + 3u] != 1.f;
           for (std::uint32_t c = 0u; c < 3u; ++c) {
             differ += native[(static_cast<std::size_t>(y) * w + x) * 4u + c] != rgba[(static_cast<std::size_t>(top + y) * w + x) * 4u + c];
           }

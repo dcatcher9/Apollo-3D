@@ -585,6 +585,18 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     ),
     std::string::npos
   );
+  // Dropping the transaction must also suppress profile and address writes to the
+  // context of the still-live mask graph, not just skip graph selection.
+  EXPECT_NE(
+    estimator.find("bool text_mask_bindings_ok = !dropped_for_signature_change && !is_terminal() &&"),
+    std::string::npos
+  );
+  const auto armed = estimator.find("if (enqueued) {\n        if (text_mask_armed) {");
+  ASSERT_NE(armed, std::string::npos);
+  const auto hold = estimator.find("text_mask_held_shape = text_mask_shape;");
+  ASSERT_NE(hold, std::string::npos);
+  EXPECT_GT(hold, armed);
+  EXPECT_LT(hold, estimator.find("\n        }", armed));
   // A capture-only root that cannot bind the network goes on without it.
   EXPECT_NE(
     estimator.find(

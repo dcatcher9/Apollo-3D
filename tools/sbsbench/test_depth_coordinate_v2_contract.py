@@ -230,7 +230,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # engine profile over them); the preprocess constants carry the chosen shape.
             142: "4bf28d9586c6bbeeac8ad5884802fb7306ca10c42524311e837794755a75b4c7",
             # The mask engine holds one profile of exactly each shape, and a context binds its frame's.
-            143: "b51b6557f22e189936ccf47a84648a9730912cb57fa6f230e032f5b7ba4200b1",
+            # Band capture reuses the area samples. Only the producer source identity changes.
+            143: "94ce8e7def034145e0b888cb2f28378a462e67a71934c5c34beabb124bdec12e",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -245,7 +246,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "225a135fcab300ed5ae2b59fc96a933a7355fc38e393f5ba82ef91c9d79aeacb",
+            "2c48894515a44033a248bd0772925da748db8cf3f8dac1d5677c06961f31fb3c",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
