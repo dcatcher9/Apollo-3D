@@ -271,11 +271,10 @@ class Synth2Rules(unittest.TestCase):
 
     def test_level_separators_are_not_text(self):
         """No long level separator (rules, dividers, underlines) is text (owner 12-06), at several seeds. A dash or
-        bar shorter than two glyph heights is text (owner 12-08, ShortDashes): the bars always, half the dividers,
-        and the bars of a one-row chapter strip (most strips); a two-row strip's bars are lines."""
+        bar shorter than two glyph heights is text (owner 12-08, ShortDashes): the bars always, half the dividers."""
         for kind in synth2.RULE_KINDS:
             drawn = 0
-            for seed in range(12 if kind in ('divider', 'strip') else 6):
+            for seed in range(12 if kind == 'divider' else 6):
                 plate = np.full((H, W, 3), GREY, np.float32)
                 t, pl = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
                 synth2._level_rules(np.random.default_rng(seed), W, H, plate, t, pl, kind=kind)
@@ -286,7 +285,7 @@ class Synth2Rules(unittest.TestCase):
             if kind in ('bars', 'dots'):
                 self.assertEqual(drawn, 0, kind)  # every bar is short, a dot is the character: text
             else:
-                self.assertGreaterEqual(drawn, 2 if kind == 'strip' else 4, kind)
+                self.assertGreaterEqual(drawn, 4, kind)
 
     def test_separator_pictures_map_their_lines(self):
         """The separator test part: most pictures hold separator lines, none of their pixels 'yes' but where a glyph
