@@ -135,7 +135,7 @@ protected.
 
 - **Repeated patterns:** hard negatives cut from real frames (rows and grids of similar things), not drawn ones.
   The dock round showed that drawn negatives do not reach real pictures.
-- **The bracket miss:** more real frames with coloured brackets beside text.
+- **Coloured brackets:** retain these as regression cases. The combined mask already protects the yellow bracket.
 - **Lone marks on flat drawings:** accept the part that cannot be separated, and measure the rest on its own.
 - **Chapter strips:** leave until real-frame negatives exist; the bars are one clip, and the one-row strips are
   already found.

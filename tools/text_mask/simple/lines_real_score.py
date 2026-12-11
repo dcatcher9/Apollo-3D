@@ -1,6 +1,6 @@
 """Real test of lines (owner 12-10): on the frames of lines_test (readers' boxes round every overlaid line, bar and
 bracket, lines_test/part_*.json), the share of each line's length a net marks. A line counts along its box's long
-side; a position is marked when the net's line answer (or, second number, its line answer or its protected text)
+side. A position counts when the raw line answer (first number) or the projected host opacity (second number)
 has a pixel in the box widened by PAD network pixels (the second number: what the host protects, the text
 answer or the line answer, simple.Simple.shown_native; until 11 December 2026 the line answer or the text answer
 inside the cells' blocks). Found: half its length or more. Frames of one clip share
@@ -50,10 +50,8 @@ for a in sys.argv[1:]:
     for k in sorted(boxes):
         im = cv2.imread(str(D / 'full' / f'{k}.png'))
         rgb = torch.from_numpy(im[..., ::-1].copy()).to(dev)
-        m.predict_native(rgb)
-        shown = m.shown_native(rgb)
+        shown, ln = m.shown_native(rgb, return_lines=True)
         p = V._to_net(shown > 0, shown)
-        ln = np.asarray(m.last_lines, np.float32) >= .5
         assert ln.shape == p.shape, (ln.shape, p.shape)
         sy, sx = p.shape[0] / im.shape[0], p.shape[1] / im.shape[1]
         for b in boxes[k]:
@@ -63,7 +61,7 @@ for a in sys.argv[1:]:
             axis = 1 if (y1 - y0) >= (x1 - x0) else 0
             lo = (a0, b0)[1 - axis]  # the widening is not part of the line's length (a box may touch the edge)
             core = slice(lo - max(0, lo - PAD), lo - max(0, lo - PAD) + ((a1 - a0), (b1 - b0))[1 - axis])
-            res[group(k, b)].append((ln[s].any(axis)[core].mean(), (ln[s] | p[s]).any(axis)[core].mean()))
+            res[group(k, b)].append((ln[s].any(axis)[core].mean(), p[s].any(axis)[core].mean()))
         if sheet and a == sys.argv[1] and len(tiles) < 12 and k[-1] in '05' and k[:3] not in {t[0] for t in tiles}:
             v = im.copy()
             for b in boxes[k]:

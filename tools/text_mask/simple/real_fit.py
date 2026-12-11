@@ -26,8 +26,8 @@ dev = torch.device('cuda')
 nets = {a.split('=')[0]: model2.load(torch.load(a.split('=')[1], map_location=dev, weights_only=True), dev)
         for a in sys.argv[2:]}
 index = json.loads((bank / 'index.json').read_text(encoding='utf-8'))
-held = {f.split('/')[0] for f in json.loads((paths.p1() / 'real_tier/real.json')
-                                            .read_text(encoding='utf-8'))}
+tier = json.loads((paths.p1() / 'real_tier/real.json').read_text(encoding='utf-8'))
+held = {f.replace('\\', '/').split('/')[0] for f in tier}
 RULES = ('host', 'text')
 
 
@@ -58,18 +58,24 @@ tally = {(name, rule, g): dict(pos=0, hit=0, whole=0, part=0, missed=0, neg=0, o
 for k, source, stem in index:
     z = np.load(bank / f'{k:06d}.npz')
     nat, band = native(k, source, stem)
-    yes, no = z['stroke'] >= E.CUT, (z['ignore'] == 0) & (z['stroke'] <= 5)
+    stroke, element = z['stroke'], z['element']
+    yes, no = stroke >= E.CUT, (z['ignore'] == 0) & (stroke <= 5)
+    # Count only labelled strokes, once per frame. Element IDs can be sparse after scoping.
+    labelled = yes & (element > 0)
+    ids = element[labelled]
+    counts = np.bincount(ids)
+    labels = counts.nonzero()[0]
     for name, m in nets.items():
         for rule, prot in run(m, nat, band).items():
             t = tally[name, rule, 'held' if source in held else 'other']
             t['frames'] += 1
             t['pos'] += int(yes.sum())
             t['hit'] += int((prot & yes).sum())
-            for e in np.unique(z['element'][yes]):
-                own = yes & (z['element'] == e)
-                if e > 0:
-                    share = (prot & own).sum() / own.sum()
-                    t['whole' if share >= .9 else 'missed' if share < .1 else 'part'] += 1
+            hits = np.bincount(ids[prot[labelled]], minlength=len(counts))
+            shares = hits[labels] / counts[labels]
+            t['whole'] += int((shares >= .9).sum())
+            t['missed'] += int((shares < .1).sum())
+            t['part'] += int(((shares >= .1) & (shares < .9)).sum())
             fa = prot & no
             sz = V.blobs(fa)
             t['neg'] += int(no.sum())

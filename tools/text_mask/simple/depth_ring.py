@@ -55,18 +55,27 @@ def prot(m, nat, band=None):
 def pieces(false, taken, d):
     """[(area, depth range around)] of the false pieces."""
     n, lab, stats, _ = cv2.connectedComponentsWithStats(false.astype(np.uint8), connectivity=8)
-    return [(int(stats[i, cv2.CC_STAT_AREA]), spread(lab == i, taken, d)) for i in range(1, n)]
+    # Work in each component's bounding box with its complete ring. Scanning the
+    # entire label image for each speck dominates frames with repeated patterns.
+    result = []
+    margin = GAP + RING
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        region = np.s_[max(0, y - margin):y + h + margin, max(0, x - margin):x + w + margin]
+        result.append((int(area), spread(lab[region] == i, taken[region], d[region])))
+    return result
 
 
 FREE = (paths.p1() / 'eval2_tier')
 rows = json.loads((FREE / 'free.json').read_text(encoding='utf-8'))
 groups = ['all'] + sorted({r['group'] for r in rows})
 t = {n: {g: np.zeros((len(TS) + 1, 2)) for g in groups} for n in nets}
-size = 0
+pixels = dict.fromkeys(groups, 0)
 for j, r in enumerate(rows):
     nat = V._native(FREE, 'free', j)
     d = unit(np.load(C / 'free' / f'{j}.npy'))
-    size += d.size
+    pixels['all'] += d.size
+    pixels[r['group']] += d.size
     for n, m in nets.items():
         p = prot(m, nat)
         ps = pieces(p, p, d)
@@ -78,7 +87,7 @@ print('== text-free pictures: false area that would show, per thousand of all pi
 print('   (T: the depth range in the ring around the piece, of the picture\'s range; 0 = every piece, as before)')
 for g in groups:
     k = sum(1 for r in rows if g in ('all', r['group']))
-    px = size if g == 'all' else size * k / len(rows)
+    px = pixels[g]
     for n in nets:
         print(f'  {g:12s} {k:4d} {n:8s} ' + '   '.join(f'T{T}: {1000 * a[0] / px:5.2f} / {100 * a[1] / k:4.1f}%'
                                                        for T, a in zip((0,) + TS, t[n][g])))
@@ -91,20 +100,25 @@ for k, source, stem in index:
     nat = cv2.imdecode(np.fromfile(str(FRAMES / source / f'{stem}.png'), np.uint8), cv2.IMREAD_COLOR)[..., ::-1].copy()
     band = cv2.imread(str(bank / f'{k:06d}.png'))[..., ::-1].copy()
     d = unit(np.load(C / 'held' / f'{k}.npy'))
-    yes, no = z['stroke'] >= E.CUT, (z['ignore'] == 0) & (z['stroke'] <= 5)
+    stroke, element = z['stroke'], z['element']
+    yes, no = stroke >= E.CUT, (z['ignore'] == 0) & (stroke <= 5)
+    negatives = int(no.sum())
     text = ~no
-    around = {e: spread(yes & (z['element'] == e), text, d) for e in np.unique(z['element'][yes]) if e > 0}
+    around = {}
+    for e in np.unique(element[yes]):
+        if e > 0:
+            own = yes & (element == e)
+            around[e] = (spread(own, text, d), np.flatnonzero(own))
     for n, m in nets.items():
         p = prot(m, nat, band)
         ps = pieces(p & no, p | text, d)
+        shares = [(s, p.ravel()[indices].mean()) for s, indices in around.values()]
         for i, T in enumerate((0,) + TS):
-            for e, s in around.items():
+            for s, share in shares:
                 if s >= T:
-                    own = yes & (z['element'] == e)
-                    share = (p & own).sum() / own.sum()
                     h[n][i] += [1, share >= .9, share < .1, 0, 0, 0]
             shown = [a for a, s in ps if s >= T]
-            h[n][i] += [0, 0, 0, sum(shown), int(no.sum()), bool(shown and max(shown) >= V.BLOB)]
+            h[n][i] += [0, 0, 0, sum(shown), negatives, bool(shown and max(shown) >= V.BLOB)]
 print('== held-out videos: the text elements whose surroundings have depth, and the false area that would show')
 for n in nets:
     for T, a in zip((0,) + TS, h[n]):

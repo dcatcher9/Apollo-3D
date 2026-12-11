@@ -88,23 +88,28 @@ class Simple(nn.Module):
         text = F.interpolate(p[:, 1:2], (H, W), mode='bilinear', align_corners=False)[0, 0]
         return (text * 255).round().byte().cpu().numpy(), cells.cpu().numpy()
 
-    def shown_native(self, rgb_u8, band_u8=None):
+    @torch.no_grad()
+    def shown_native(self, rgb_u8, band_u8=None, *, return_lines=False):
         """The opacity the host protects with (HxW uint8 numpy, the picture's size; protected where it reaches CUT):
         export_simple.py's two planes (the text answer's probability, and the line answer's where a line is the
         likelier half), each enlarged to the picture and rounded to eight bits, the greater of the two. Nothing
         drops or adds a pixel after that (docs/host-sbs.md, the native pass), so the scorers' figures for what the
-        host shows come from this, in FP32 as the exported model."""
+        host shows come from this, in FP32 as the exported model. With return_lines, also return the raw line
+        decision at network resolution for the separate line diagnostic."""
         H, W, _ = rgb_u8.shape
         if band_u8 is None:
             band = F.interpolate((rgb_u8.float() / 255)[None].permute(0, 3, 1, 2), net_size(H, W), mode='area')
         else:
             band = band_u8.permute(2, 0, 1)[None].float() / 255
-        with torch.no_grad():
-            p = torch.softmax(self(band)[0].float(), 1)
-            line = p[:, 2:3]
-            maps = torch.cat((p[:, 1:2], torch.where(line >= .5, line, torch.zeros_like(line))), 1)
-            up = (F.interpolate(maps, (H, W), mode='bilinear', align_corners=False)[0] * 255).round().byte()
-        return up.max(0).values.cpu().numpy()
+        p = torch.softmax(self(band)[0].float(), 1)
+        line = p[:, 2:3]
+        strong = line >= .5
+        maps = torch.cat((p[:, 1:2], torch.where(strong, line, torch.zeros_like(line))), 1)
+        up = F.interpolate(maps, (H, W), mode='bilinear', align_corners=False)[0]
+        # Rounding is monotone. Take the maximum after enlargement, then quantize only
+        # one plane and avoid allocating a native-size int64 argmax.
+        shown = torch.maximum(up[0], up[1]).mul_(255).round_().byte().cpu().numpy()
+        return (shown, strong[0, 0].cpu().numpy()) if return_lines else shown
 
 
 def balanced(cost, labelled, ground):
@@ -168,7 +173,10 @@ def load(state, dev):
                 return out
             m.predict_native = no_corner
         # not packaged: what it would show is its text answer
-        m.shown_native = lambda rgb_u8, band_u8=None: m.predict_native(rgb_u8, band_u8=band_u8)[0]
+        def shown_native(rgb_u8, band_u8=None, *, return_lines=False):
+            shown = m.predict_native(rgb_u8, band_u8=band_u8)[0]
+            return (shown, m.last_lines >= .5) if return_lines else shown
+        m.shown_native = shown_native
         return m
     m = Simple().to(dev).eval()
     m.load_state_dict(state['model'])
