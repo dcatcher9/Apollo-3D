@@ -195,9 +195,13 @@ RULES, RULES_UPRIGHT, RULES_TRIES = .3, .5, 3
 # clips 12-10 (16 frames of one series, at 2 s a frame): s2 and the simple net protect its letters and miss its
 # hairline in every frame looked at, though they find 96% and 88% of the bank's lines.
 INTRO = .5
-RULE_KINDS = ['rows', 'divider', 'underline', 'bars', 'dots', 'bracket', 'corners', 'accent']
-RULE_SHARES = [.08, .08, .08, .2, .12, .2, .1, .14]  # the survey's order: bars, brackets, dots; rules are rare
-LINE_KINDS = [k for k in RULE_KINDS if k not in ('bars', 'dots')]  # the kinds whose marks are lines, not text
+# 'strip' (12-10): a chapter strip, titles in cells across the bottom with an upright bar between two cells. The
+# real-line test found its bars 30% of 44 (clips c10, c17); no drawing had that layout.
+RULE_KINDS = ['rows', 'divider', 'underline', 'bars', 'dots', 'bracket', 'corners', 'accent', 'strip']
+RULE_SHARES = [.07, .07, .07, .17, .1, .17, .09, .12, .14]  # the survey's order: bars, brackets, dots; rules rare
+# The kinds whose marks are lines, not text, that the separator test part draws (the strip is not among them, so
+# that part stays as it was; the real-line test measures the strip).
+LINE_KINDS = ['rows', 'divider', 'underline', 'bracket', 'corners', 'accent']
 # glyph heights: a dash or bar on a line of text shorter than this is text (_level_rules, _short_dashes). 2.4, not
 # 2 (owner 12-08): the double dash of Chinese text is two glyphs long and was called a line 71% of the time
 DASH = 2.4
@@ -1455,7 +1459,10 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
     """Level text with separators drawn as lines (owner 12-05): 'rows', two to five rows of a list or menu with a rule
     in each gap between two rows, about as long as the rows; 'divider', a title with a rule on either side on its
     middle line (── TITLE ──), each reaching about one glyph height past it; 'underline', a phrase over a rule about
-    as long as it; 'bars', two to four items on one line with an upright bar about a glyph height tall in each gap.
+    as long as it; 'bars', two to four items on one line with an upright bar about a glyph height tall in each gap;
+    'strip', a chapter strip: three to six cells of one or two rows of short titles across the bottom (or top) of the
+    picture, an upright bar at each border between two cells as tall as the rows or a little more, and in half of
+    them a darkened band behind (background, so 'no').
     The text goes into alpha, the lines into plates: within NEAR glyph heights of the text and reaching no farther
     past it, they are lines: 'no' (owner 12-06). But a dash on the text's middle line or an upright bar on it,
     shorter than DASH glyph heights, is text (owner 12-08: it is the character 一, a long mark or a bar | to the eye,
@@ -1466,7 +1473,7 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
     _vertical's."""
     kind = kind or str(rng.choice(RULE_KINDS, p=RULE_SHARES))
     lang = str(rng.choice(['en', 'en', 'zh', 'ja']))
-    size = max(12, int(H * rng.uniform(.025, .07)))
+    size = max(12, int(H * (rng.uniform(.022, .045) if kind == 'strip' else rng.uniform(.025, .07))))
     fnt = synth.font(str(rng.choice(F.FONTS[lang])), size)
     hg = size * (.72 if lang == 'en' else .85)
     lw = max(1, int(round(size * rng.uniform(.03, .08))))
@@ -1485,7 +1492,7 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
 
     n = int(rng.integers(2, 6)) if kind == 'rows' else int(rng.integers(2, 5)) if kind in ('bars', 'dots') else \
         int(rng.integers(1, 3)) if kind in ('bracket', 'corners', 'accent') else 1
-    tiles = [tile(phrase(int(rng.integers(1, 4)))) for _ in range(n)]
+    tiles = [] if kind == 'strip' else [tile(phrase(int(rng.integers(1, 4)))) for _ in range(n)]
     at, segs = [], []  # each tile's top left; each line's two ends (x, y), in the layout's own pixels
     polys, rects, dots = [], [], []  # open lines of several points; filled boxes (lines); round dots (text)
     if kind == 'rows':
@@ -1523,6 +1530,27 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
                 polys += [[(a + arm, c), (a, c), (a, c + arm)], [(b - arm, d), (b, d), (b, d - arm)]]
             else:
                 polys += [[(b - arm, c), (b, c), (b, c + arm)], [(a + arm, d), (a, d), (a, d - arm)]]
+    elif kind == 'strip':
+        cells, rows = int(rng.integers(3, 7)), 1 if rng.random() < .6 else 2
+        cell = W * float(rng.uniform(.8, .98)) / cells
+        gap = hg * float(rng.uniform(.25, .5))
+        for c in range(cells):
+            block = []
+            for _ in range(rows):
+                t = tile(phrase(int(rng.integers(1, 3))))
+                if t.shape[1] > cell * .85:  # too long for its cell: one word, or two characters
+                    t = tile(phrase(1) if lang == 'en' else phrase(0))
+                if t.shape[1] > cell * .85:
+                    return
+                block.append(t)
+            y = 0.
+            for t in block:
+                tiles.append(t)
+                at.append((c * cell + (cell - t.shape[1]) / 2, y))
+                y += t.shape[0] + gap
+        tall = max(at[k][1] + tiles[k].shape[0] for k in range(len(tiles)))
+        half = tall / 2 * float(rng.uniform(.9, 1.25))
+        segs += [((c * cell, tall / 2 - half), (c * cell, tall / 2 + half)) for c in range(1, cells)]
     elif kind == 'bars':
         x = 0.
         for t in tiles:
@@ -1559,9 +1587,17 @@ def _level_rules(rng, W, H, plate, alpha, plates, kind=None, hard=False):
     pad = lw + 2
     x0, y0 = min(xs) - pad, min(ys) - pad
     cw, ch = int(max(xs) - x0 + pad) + 1, int(max(ys) - y0 + pad) + 1
-    if cw >= W * .9 or ch >= H * .9:
+    if (cw >= W - 2 if kind == 'strip' else cw >= W * .9) or ch >= H * .9:
         return
     px, py = int(rng.integers(0, W - cw)), int(rng.integers(0, H - ch))
+    if kind == 'strip':  # along the bottom edge, or the top one in a fifth, about centred
+        px = (W - cw) // 2 + int(rng.integers(-((W - cw) // 4), (W - cw) // 4 + 1))
+        edge = int(H * rng.uniform(0, .03))
+        py = edge if rng.random() < .2 else H - ch - edge
+        if rng.random() < .5:  # a darkened band behind the strip, the picture's width or the strip's
+            a = 0 if rng.random() < .6 else px
+            band = np.s_[max(0, py - int(hg * .3)):min(H, py + ch + int(hg * .3)), a:W - a]
+            plate[band] = plate[band] * float(rng.uniform(.2, .6))
     canvas = np.zeros((ch, cw), np.float32)
     for (ax, ay), t in zip(at, tiles):
         cx, cy = int(round(ax - x0)), int(round(ay - y0))
