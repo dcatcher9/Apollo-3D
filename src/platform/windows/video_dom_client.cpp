@@ -591,6 +591,11 @@ namespace platf::video_dom {
                 if (!line.empty() && line.back() == '\r') {
                   line.remove_suffix(1);
                 }
+                if (const auto note = detail::parse_protocol_note(line)) {
+                  BOOST_LOG(info) << "Browser video helper: " << *note;
+                  pending.erase(0, newline + 1);
+                  continue;
+                }
                 const auto record = detail::parse_protocol_record(line);
                 if (
                   !record ||
@@ -881,6 +886,23 @@ namespace platf::video_dom {
         return previous->geometry_valid_since;
       }
       return received_at;
+    }
+
+    std::optional<std::string_view> parse_protocol_note(const std::string_view line) noexcept {
+      constexpr std::string_view note_prefix = "SUNSHINE_VIDEO_DOM_NOTE\t";
+      if (!line.starts_with(note_prefix)) {
+        return std::nullopt;
+      }
+      const auto text = line.substr(note_prefix.size());
+      if (text.empty() || text.size() > 400) {
+        return std::nullopt;
+      }
+      for (const char c : text) {
+        if (c < 0x20 || c > 0x7e) {
+          return std::nullopt;
+        }
+      }
+      return text;
     }
 
     std::optional<protocol_record_t> parse_protocol_record(

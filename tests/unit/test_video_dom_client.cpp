@@ -81,6 +81,19 @@ namespace {
     EXPECT_FALSE(video_dom::detail::parse_protocol_record("SUNSHINE_VIDEO_DOM_V1\t+1\tok\t4660\t991\t-200\t-19121\t29\t203\t1802\t1201"));
   }
 
+  // A note says why a census found no video; it is only logged, and only a clean one is read.
+  TEST(VideoDomClientProtocol, ReadsOnlyACleanNote) {
+    const auto note = video_dom::detail::parse_protocol_note("SUNSHINE_VIDEO_DOM_NOTE\tcensus traversal-incomplete published=incomplete stopped=time-or-node-limit");
+    ASSERT_TRUE(note);
+    EXPECT_EQ(*note, "census traversal-incomplete published=incomplete stopped=time-or-node-limit");
+    EXPECT_FALSE(video_dom::detail::parse_protocol_note("SUNSHINE_VIDEO_DOM_NOTE\t"));
+    EXPECT_FALSE(video_dom::detail::parse_protocol_note("SUNSHINE_VIDEO_DOM_NOTE\tone\ttwo"));
+    EXPECT_FALSE(video_dom::detail::parse_protocol_note("SUNSHINE_VIDEO_DOM_NOTE\t" + std::string(401, 'x')));
+    EXPECT_FALSE(video_dom::detail::parse_protocol_note("SUNSHINE_VIDEO_DOM_V1\t1\tok\t0\t0\t0\t0\t0\t0\t0\t0"));
+    // A note is not a record: the record parser still refuses it.
+    EXPECT_FALSE(video_dom::detail::parse_protocol_record("SUNSHINE_VIDEO_DOM_NOTE\tcensus"));
+  }
+
   TEST(VideoDomClientProtocol, RequiresExactMonotonicSequence) {
     EXPECT_TRUE(video_dom::detail::next_sequence(0, 1));
     EXPECT_TRUE(video_dom::detail::next_sequence(1, 2));

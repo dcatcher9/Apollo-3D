@@ -1452,6 +1452,53 @@ namespace {
     };
   }
 
+  // Why a census that published no video found none, for the host's log: how the walk ended,
+  // how far it got, the source lines of its failed steps, and the video it chose if any. The
+  // key leaves out what changes from census to census (time, node count) so that one cause is
+  // sent once, not every second.
+  struct census_note_t {
+    std::string key;
+    std::string text;
+  };
+
+  [[nodiscard]] census_note_t census_note(const scan_result_t &result, std::string_view published) {
+    std::ostringstream key;
+    key << "census " << status_name(result.status) << " published=" << published;
+    if (*result.stopped) {
+      key << " stopped=" << result.stopped;
+    }
+    if (!result.error_lines.empty()) {
+      key << " failed-steps=";
+      for (const auto &[line, count] : result.error_lines) {
+        key << line << ' ';
+      }
+    }
+    if (result.selection.index && *result.selection.index < result.candidates.size()) {
+      const auto &chosen = result.candidates[*result.selection.index].geometry;
+      key << " video=" << rect_string(chosen.visible_rect) << " in-window=" << rect_string(result.client_rect)
+          << " credible=" << chosen.credible_size << " contained=" << chosen.fully_contained;
+    } else {
+      key << " videos=" << result.candidates.size();
+    }
+    std::ostringstream text;
+    text << key.str() << " nodes=" << result.visited_nodes << " ms=" << result.elapsed.count() / 1000;
+    auto clean = [](std::string value) {
+      for (auto &c : value) {
+        if (c < 0x20 || c > 0x7e) {
+          c = ' ';
+        }
+      }
+      value.resize(std::min<std::size_t>(value.size(), 400));
+      return value;
+    };
+    return {clean(key.str()), clean(text.str())};
+  }
+
+  // A note is a line of its own beside the records: it carries no sequence and no authority.
+  void print_machine_note(const std::string &text) {
+    std::cout << "SUNSHINE_VIDEO_DOM_NOTE\t" << text << '\n' << std::flush;
+  }
+
   void print_machine_record(std::uint64_t sequence, const machine_record_t &record) {
     std::cout << "SUNSHINE_VIDEO_DOM_V1\t" << sequence
               << '\t' << record.status
@@ -1639,6 +1686,8 @@ namespace {
     machine_record_t last_emitted = invalid_machine_record("changed");
     std::uint64_t sequence = 0;
     auto last_emit = std::chrono::steady_clock::time_point {};
+    std::string last_note_key;
+    auto last_note = std::chrono::steady_clock::time_point {};
     auto next_full_scan = std::chrono::steady_clock::now();
     auto last_full_scan = std::chrono::steady_clock::time_point {};
     auto observed_foreground_generation = foreground_change_generation.load(
@@ -2011,6 +2060,19 @@ namespace {
           cached->phase = refresh_policy.next_phase;
         note_phase();
           current = machine_record_for_cache(*cached);
+        }
+      }
+      if (current.status == "ok" || current.status == "ok-fullscreen" || current.status == "unsupported" ||
+          current.status == "no-foreground") {
+        last_note_key.clear();
+      } else if (result.status != scan_status_e::unsupported_foreground) {
+        // The same cause again only every 30 seconds, so that a long failure shows it lasted.
+        const auto note = census_note(result, current.status);
+        const auto now = std::chrono::steady_clock::now();
+        if (note.key != last_note_key || now - last_note >= 30s) {
+          print_machine_note(note.text);
+          last_note_key = note.key;
+          last_note = now;
         }
       }
       publish(current);

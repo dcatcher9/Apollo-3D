@@ -1981,7 +1981,11 @@ At the end of the walk every video candidate must still answer under its own ide
 identifier is one video: an element the page replaced during the walk was met twice, and the one
 that has left the tree is not a second video. `video-dom-info
 --machine --trace` writes one line per census to stderr: how it ended, how many nodes had left
-the tree, and the source line and parent of each step that failed.
+the tree, and the source line and parent of each step that failed. In `--machine` mode a census that publishes no video
+(`incomplete`, `no-video`, `ambiguous` and the like) also writes a `SUNSHINE_VIDEO_DOM_NOTE` line: how it ended, the
+statuses, the source lines of failed steps and the chosen video's rectangle against the window's. The note carries no
+sequence or authority; the host logs it as `Browser video helper:` and otherwise ignores it. One cause is sent once,
+and again every 30 seconds while it lasts.
 Heartbeats have no separate timer thread: a blocked accessibility call still stops them and remains
 subject to the host's existing watchdog. The helper ends by itself when a record can no longer be
 written, which is within a heartbeat of its host ending in any way; the host's kill-on-close job

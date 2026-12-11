@@ -215,6 +215,13 @@ namespace platf::video_dom {
       std::chrono::steady_clock::time_point received_at
     ) noexcept;
 
+    /**
+     * The text of a helper note (`SUNSHINE_VIDEO_DOM_NOTE<TAB>text`: why a census found no
+     * video), when the line is one: printable ASCII, at most 400 characters. A note carries no
+     * sequence and no authority; the host only logs it.
+     */
+    [[nodiscard]] std::optional<std::string_view> parse_protocol_note(std::string_view line) noexcept;
+
     /** Strict parser for one newline-free SUNSHINE_VIDEO_DOM_V1 TSV record. */
     [[nodiscard]] std::optional<protocol_record_t> parse_protocol_record(
       std::string_view line
