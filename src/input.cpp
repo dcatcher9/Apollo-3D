@@ -180,7 +180,8 @@ namespace input {
    * @return Clamped native endianess float value.
    */
   float from_clamped_netfloat(netfloat f, float min, float max) {
-    return std::clamp(from_netfloat(f), min, max);
+    const auto value = from_netfloat(f);
+    return std::isfinite(value) ? std::clamp(value, min, max) : min;
   }
 
   static std::unordered_map<key_press_id_t, bool> key_press {};
@@ -858,25 +859,32 @@ namespace input {
     platf::pen_update(input->client_context.get(), abs_port, pen);
   }
 
+  static std::optional<platf::gamepad_id_t> allocated_gamepad(const input_t &input, int number) {
+    if (number < 0 || static_cast<std::size_t>(number) >= input.gamepads.size()) {
+      BOOST_LOG(warning) << "ControllerNumber out of range ["sv << number << ']';
+      return std::nullopt;
+    }
+    const auto id = input.gamepads[number].id;
+    if (id < 0) {
+      BOOST_LOG(warning) << "ControllerNumber ["sv << number << "] not allocated"sv;
+      return std::nullopt;
+    }
+    return platf::gamepad_id_t {id, static_cast<std::uint8_t>(number)};
+  }
+
   /**
    * @brief Called to pass a controller touch message to the platform backend.
    * @param input The input context pointer.
    * @param packet The controller touch packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_CONTROLLER_TOUCH_PACKET packet) {
-    if (packet->controllerNumber < 0 || packet->controllerNumber >= input->gamepads.size()) {
-      BOOST_LOG(warning) << "ControllerNumber out of range ["sv << packet->controllerNumber << ']';
-      return;
-    }
-
-    auto &gamepad = input->gamepads[packet->controllerNumber];
-    if (gamepad.id < 0) {
-      BOOST_LOG(warning) << "ControllerNumber ["sv << packet->controllerNumber << "] not allocated"sv;
+    const auto id = allocated_gamepad(*input, packet->controllerNumber);
+    if (!id) {
       return;
     }
 
     platf::gamepad_touch_t touch {
-      {gamepad.id, packet->controllerNumber},
+      *id,
       packet->eventType,
       util::endian::little(packet->pointerId),
       from_clamped_netfloat(packet->x, 0.0f, 1.0f),
@@ -893,26 +901,23 @@ namespace input {
    * @param packet The controller motion packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_CONTROLLER_MOTION_PACKET packet) {
-    if (packet->controllerNumber < 0 || packet->controllerNumber >= input->gamepads.size()) {
-      BOOST_LOG(warning) << "ControllerNumber out of range ["sv << packet->controllerNumber << ']';
-      return;
-    }
-
-    auto &gamepad = input->gamepads[packet->controllerNumber];
-    if (gamepad.id < 0) {
-      BOOST_LOG(warning) << "ControllerNumber ["sv << packet->controllerNumber << "] not allocated"sv;
+    const auto id = allocated_gamepad(*input, packet->controllerNumber);
+    if (!id) {
       return;
     }
 
     platf::gamepad_motion_t motion {
-      {gamepad.id, packet->controllerNumber},
+      *id,
       packet->motionType,
       from_netfloat(packet->x),
       from_netfloat(packet->y),
       from_netfloat(packet->z),
     };
 
-    platf::gamepad_motion(platf_input, motion);
+    if ((motion.motionType == LI_MOTION_TYPE_ACCEL || motion.motionType == LI_MOTION_TYPE_GYRO) &&
+        std::isfinite(motion.x) && std::isfinite(motion.y) && std::isfinite(motion.z)) {
+      platf::gamepad_motion(platf_input, motion);
+    }
   }
 
   /**
@@ -921,19 +926,13 @@ namespace input {
    * @param packet The controller battery packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_CONTROLLER_BATTERY_PACKET packet) {
-    if (packet->controllerNumber < 0 || packet->controllerNumber >= input->gamepads.size()) {
-      BOOST_LOG(warning) << "ControllerNumber out of range ["sv << packet->controllerNumber << ']';
-      return;
-    }
-
-    auto &gamepad = input->gamepads[packet->controllerNumber];
-    if (gamepad.id < 0) {
-      BOOST_LOG(warning) << "ControllerNumber ["sv << packet->controllerNumber << "] not allocated"sv;
+    const auto id = allocated_gamepad(*input, packet->controllerNumber);
+    if (!id) {
       return;
     }
 
     platf::gamepad_battery_t battery {
-      {gamepad.id, packet->controllerNumber},
+      *id,
       packet->batteryState,
       packet->batteryPercentage
     };
@@ -1192,34 +1191,30 @@ namespace input {
     return batch_result_e::batched;
   }
 
-  /**
-   * @brief Batch two touch messages.
-   * @param dest The original packet to batch into.
-   * @param src A later packet to attempt to batch.
-   * @return The status of the batching operation.
-   */
-  batch_result_e batch(SS_TOUCH_PACKET *dest, const SS_TOUCH_PACKET *src) {
-    // Only batch hover or move events
-    if (dest->eventType != LI_TOUCH_EVENT_MOVE && dest->eventType != LI_TOUCH_EVENT_HOVER) {
+  // A contact boundary stops coalescing on its own device. Other controllers
+  // and other pointer IDs may be interleaved with this pointer's moves.
+  template<class Packet>
+  batch_result_e batch_touch(Packet *dest, const Packet *src) {
+    const auto movable = [](auto event) {
+      return event == LI_TOUCH_EVENT_MOVE || event == LI_TOUCH_EVENT_HOVER;
+    };
+    if (!movable(dest->eventType)) {
       return batch_result_e::terminate_batch;
     }
-
-    // Don't batch beyond state changing events
-    if (src->eventType != LI_TOUCH_EVENT_MOVE && src->eventType != LI_TOUCH_EVENT_HOVER) {
+    if constexpr (requires { dest->controllerNumber; }) {
+      if (dest->controllerNumber != src->controllerNumber) {
+        return batch_result_e::not_batchable;
+      }
+    }
+    if (!movable(src->eventType)) {
       return batch_result_e::terminate_batch;
     }
-
-    // Batched events must be the same pointer ID
     if (dest->pointerId != src->pointerId) {
       return batch_result_e::not_batchable;
     }
-
-    // The pointer must be in the same state
     if (dest->eventType != src->eventType) {
       return batch_result_e::terminate_batch;
     }
-
-    // Take the latest state
     *dest = *src;
     return batch_result_e::batched;
   }
@@ -1248,44 +1243,6 @@ namespace input {
 
     // Do not batch beyond tool changes
     if (dest->toolType != src->toolType) {
-      return batch_result_e::terminate_batch;
-    }
-
-    // Take the latest state
-    *dest = *src;
-    return batch_result_e::batched;
-  }
-
-  /**
-   * @brief Batch two controller touch messages.
-   * @param dest The original packet to batch into.
-   * @param src A later packet to attempt to batch.
-   * @return The status of the batching operation.
-   */
-  batch_result_e batch(SS_CONTROLLER_TOUCH_PACKET *dest, const SS_CONTROLLER_TOUCH_PACKET *src) {
-    // Only batch hover or move events
-    if (dest->eventType != LI_TOUCH_EVENT_MOVE && dest->eventType != LI_TOUCH_EVENT_HOVER) {
-      return batch_result_e::terminate_batch;
-    }
-
-    // We can only batch entries for the same controller, but allow batching attempts to continue
-    // in case we have more packets for this controller later in the queue.
-    if (dest->controllerNumber != src->controllerNumber) {
-      return batch_result_e::not_batchable;
-    }
-
-    // Don't batch beyond state changing events
-    if (src->eventType != LI_TOUCH_EVENT_MOVE && src->eventType != LI_TOUCH_EVENT_HOVER) {
-      return batch_result_e::terminate_batch;
-    }
-
-    // Batched events must be the same pointer ID
-    if (dest->pointerId != src->pointerId) {
-      return batch_result_e::not_batchable;
-    }
-
-    // The pointer must be in the same state
-    if (dest->eventType != src->eventType) {
       return batch_result_e::terminate_batch;
     }
 
@@ -1342,11 +1299,11 @@ namespace input {
       case MULTI_CONTROLLER_MAGIC_GEN5:
         return batch((PNV_MULTI_CONTROLLER_PACKET) dest, (const NV_MULTI_CONTROLLER_PACKET *) src);
       case SS_TOUCH_MAGIC:
-        return batch((PSS_TOUCH_PACKET) dest, (const SS_TOUCH_PACKET *) src);
+        return batch_touch((PSS_TOUCH_PACKET) dest, (const SS_TOUCH_PACKET *) src);
       case SS_PEN_MAGIC:
         return batch((PSS_PEN_PACKET) dest, (const SS_PEN_PACKET *) src);
       case SS_CONTROLLER_TOUCH_MAGIC:
-        return batch((PSS_CONTROLLER_TOUCH_PACKET) dest, (const SS_CONTROLLER_TOUCH_PACKET *) src);
+        return batch_touch((PSS_CONTROLLER_TOUCH_PACKET) dest, (const SS_CONTROLLER_TOUCH_PACKET *) src);
       case SS_CONTROLLER_MOTION_MAGIC:
         return batch((PSS_CONTROLLER_MOTION_PACKET) dest, (const SS_CONTROLLER_MOTION_PACKET *) src);
       default:

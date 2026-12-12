@@ -1,12 +1,7 @@
 <script setup>
-import { ref } from 'vue'
 import Checkbox from "../../Checkbox.vue";
 
-const props = defineProps([
-  'config'
-])
-
-const config = ref(props.config)
+defineProps({ config: Object })
 </script>
 
 <template>
@@ -46,22 +41,10 @@ const config = ref(props.config)
                aria-labelledby="panelsStayOpen-headingOne">
             <div class="accordion-body">
               <template v-if="config.gamepad === 'auto'">
-                <!-- Gamepads with motion or touch capability are emulated as DS4. -->
-                <Checkbox class="mb-3"
-                          id="motion_as_ds4"
-                          locale-prefix="config"
-                          v-model="config.motion_as_ds4"
-                          default="true"
-                ></Checkbox>
-                <!-- Gamepad with touch capability as DS4 -->
-                <Checkbox class="mb-3"
-                          id="touchpad_as_ds4"
-                          locale-prefix="config"
-                          v-model="config.touchpad_as_ds4"
-                          default="true"
-                ></Checkbox>
+                <Checkbox v-for="key in ['motion_as_ds4', 'touchpad_as_ds4']" :key="key"
+                          class="mb-3" :id="key" locale-prefix="config" v-model="config[key]" default="true" />
               </template>
-              <template v-if="config.gamepad === 'ds4' || config.gamepad === 'auto'">
+              <template v-else>
                 <Checkbox class="mb-3"
                           id="ds4_back_as_touchpad_click"
                           locale-prefix="config"
@@ -109,22 +92,8 @@ const config = ref(props.config)
     ></Checkbox>
 
     <hr>
-    <!-- High resolution scrolling support -->
-    <Checkbox class="mb-3"
-              id="high_resolution_scrolling"
-              locale-prefix="config"
-              v-model="config.high_resolution_scrolling"
-              default="true"
-    ></Checkbox>
-
-    <!-- Native pen/touch support -->
-    <Checkbox class="mb-3"
-              id="native_pen_touch"
-              locale-prefix="config"
-              v-model="config.native_pen_touch"
-              default="true"
-    ></Checkbox>
-
+    <Checkbox v-for="key in ['high_resolution_scrolling', 'native_pen_touch']" :key="key"
+              class="mb-3" :id="key" locale-prefix="config" v-model="config[key]" default="true" />
     <!-- Enable Rumble Messages to Controllers -->
     <hr>
     <Checkbox class="mb-3"

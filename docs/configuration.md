@@ -663,7 +663,9 @@ ds5_audio_haptics = enabled
             Maps a virtual key code received from the client to the key code Sunshine 3D presses on the
             host. Each pair lists the received code, then the code to press.
             @tip{See [virtual key codes](https://docs.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes)}
-            @hint{keybindings needs to have a multiple of two elements.}
+            Use decimal or hexadecimal codes from 0 to 255. Explicit pairs override the defaults.
+            If a source key appears more than once, its last mapping wins.
+            @hint{An invalid code or incomplete pair causes the whole list to be ignored.}
             @note{This option is set in the configuration file; the Web UI does not show it.}
         </td>
     </tr>
@@ -1066,17 +1068,17 @@ scanout; other monitors stay usable. See
 |---|---|
 | `disabled` | Swap left/right shutter assignment. Values: `enabled`, `disabled`. |
 
-### local_monitor_emitter_averaging
-
-| Default | Description |
-|---|---|
-| `disabled` | Use the emitter firmware's averaging mode. The emitter keeps an even shutter rhythm at the eye interval and each eye command only corrects it. Requires an eye interval of at most `65535` µs. Values: `enabled`, `disabled`. See [Local monitor 3D](sbs-local-monitor.md). |
-
 ### local_monitor_eye_repeats
 
 | Default | Description |
 |---|---|
 | `1` | Consecutive physical refreshes assigned to each eye, `1`–`4`. |
+
+### local_monitor_emitter_averaging
+
+| Default | Description |
+|---|---|
+| `disabled` | Use the emitter firmware's averaging mode. The emitter keeps an even shutter rhythm at the eye interval and each eye command only corrects it. Requires an eye interval of at most `65535` µs. Values: `enabled`, `disabled`. See [Local monitor 3D](sbs-local-monitor.md). |
 
 The combined delay and duration must not exceed `32767` µs. At the actual monitor refresh, delay
 plus duration plus signal spacing plus the protocol's close-pulse margin must be strictly less than

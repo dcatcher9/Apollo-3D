@@ -325,7 +325,7 @@
         <general
           v-if="currentTab === 'general'"
           :config="config"
-          :global-prep-cmd="global_prep_cmd">
+          @dirty="markDirty">
         </general>
 
         <inputs
@@ -411,6 +411,7 @@
   import AudioVideo from './configs/tabs/AudioVideo.vue'
   import LocalDisplay from './configs/tabs/LocalDisplay.vue'
   import {localMonitorFingerprint, migrateLocalDisplaySurface, rememberLocalMonitorDevices, rememberLocalMonitorTimingLimits, shutterMonitorSelected, validateLocalMonitorConfig} from './configs/localMonitorConfig'
+  import { preparationCommands, validPacketSize } from './configs/settingsValues'
   import ContainerEncoders from './configs/tabs/ContainerEncoders.vue'
   import { ApiError, getJson, postJson } from './api'
 
@@ -440,7 +441,7 @@
         loadedLocalMonitorFingerprint: '',
         currentTab: "essential",
         vdisplayStatus: "1",
-        global_prep_cmd: [],
+        editRevision: 0,
         tabs: [ // TODO: Move the options to each Component instead, encapsulate.
           {
             id: "essential",
@@ -595,44 +596,14 @@
           this.vdisplayStatus = config.vdisplayStatus;
           delete config.vdisplayStatus;
 
-          // TODO: let each tab's Component handle it's own data instead of doing it here
-
-          // Parse the special options before population if available
-          const specialOptions = ["global_prep_cmd"]
-          for (const optionKey of specialOptions) {
-            if (typeof config[optionKey] === "string") {
-              try {
-                config[optionKey] = JSON.parse(config[optionKey]);
-              } catch (e) {
-                // A hand-edited value that is not valid JSON must not block the whole page.
-                console.error(`Ignoring malformed ${optionKey}`, e);
-                config[optionKey] = null;
-              }
-            } else {
-              config[optionKey] = null;
+          config.global_prep_cmd = preparationCommands(config.global_prep_cmd);
+          for (const tab of this.tabs) {
+            for (const [key, value] of Object.entries(tab.options)) {
+              if (config[key] === undefined) config[key] = JSON.parse(JSON.stringify(value));
             }
           }
-
-          if (!Array.isArray(config.global_prep_cmd)) config.global_prep_cmd = [];
+          this.loadedLocalMonitorFingerprint = localMonitorFingerprint(config);
           this.config = config;
-
-          // Populate default values from tabs options
-          this.tabs.forEach(tab => {
-            Object.keys(tab.options).forEach(optionKey => {
-              if (this.config[optionKey] === undefined) {
-                // Make sure to copy by value
-                this.config[optionKey] = JSON.parse(JSON.stringify(tab.options[optionKey]));
-              }
-            });
-          });
-
-          this.loadedLocalMonitorFingerprint = localMonitorFingerprint(this.config);
-
-          this.global_prep_cmd = this.config.global_prep_cmd.map((i) => {
-            i.elevated = !!i.elevated
-            return i
-          });
-
         })
         .catch((e) => {
           console.error(e);
@@ -642,6 +613,7 @@
     },
     methods: {
       markDirty() {
+        this.editRevision++
         this.configError = ''
         this.dirty = true
         this.saved = false
@@ -670,10 +642,7 @@
         return icons[tabId] || 'fas fa-circle'
       },
       serialize() {
-        const packetSize = Number(this.config.packetsize);
-        if (!Number.isInteger(packetSize) || (packetSize !== 0 && (packetSize < 200 || packetSize > 65459))) {
-          this.config.packetsize = 0;
-        }
+        this.config.packetsize = validPacketSize(this.config.packetsize) ? Number(this.config.packetsize) : 0;
         const host3dStrengthText = this.config.sbs_3d_pop_strength == null
           ? ""
           : String(this.config.sbs_3d_pop_strength).trim();
@@ -682,70 +651,58 @@
           ? Math.min(2, Math.max(0.25, host3dStrength))
           : 1.75;
         let config = JSON.parse(JSON.stringify(this.config));
-        config.global_prep_cmd = this.global_prep_cmd.filter(cmd => (cmd.do && cmd.do.trim()) || (cmd.undo && cmd.undo.trim()));
+        if (Array.isArray(config.global_prep_cmd)) {
+          config.global_prep_cmd = config.global_prep_cmd.filter(cmd => cmd.do?.trim() || cmd.undo?.trim());
+        }
         return config;
       },
       async save() {
-        this.saved = false;
-        this.restarted = false;
+        if (this.saving || !this.config) return false;
+        const revision = this.editRevision;
+        this.saved = this.restarted = false;
         this.saving = true;
-        if (shutterMonitorSelected(this.config)) {
-          try {
-            // Save must validate the running target/profile even when the monitor tab has never
-            // mounted, and a Windows mode change must not leave it using a stale cached interval.
+        this.configError = '';
+        let checkingMonitor = false;
+        try {
+          if (shutterMonitorSelected(this.config)) {
+            checkingMonitor = true;
             const context = await getJson('./api/local-monitor?inventory=1');
+            if (revision !== this.editRevision) return false;
             rememberLocalMonitorDevices(context.devices || []);
             rememberLocalMonitorTimingLimits(context.timing_limits || []);
-          } catch (reason) {
-            this.configError = this.$t('config.save_timing_limits_failed', { reason: String(reason) });
-            this.saving = false;
+            checkingMonitor = false;
+          }
+          const errors = validateLocalMonitorConfig(this.config);
+          if (errors.length) {
+            this.configError = errors.map(error => this.$t(error.key, error.params)).join(' ');
+            this.selectTab('local-display');
             return false;
           }
-        }
-        const monitorErrors = validateLocalMonitorConfig(this.config);
-        if (monitorErrors.length) {
-          this.configError = monitorErrors.map(error => this.$t(error.key, error.params)).join(' ');
-          this.saving = false;
-          this.selectTab('local-display');
+          const config = this.serialize();
+          for (const tab of this.tabs) {
+            for (const [key, value] of Object.entries(tab.options)) {
+              if (JSON.stringify(config[key]) === JSON.stringify(value)) delete config[key];
+            }
+          }
+          await postJson("./api/config", config);
+          // A newer edit still needs saving. Apply must not restart over it.
+          if (revision !== this.editRevision) return false;
+          this.saved = true;
+          this.dirty = false;
+          return true;
+        } catch (error) {
+          const reason = String(error.message || error);
+          this.configError = checkingMonitor
+            ? this.$t('config.save_timing_limits_failed', { reason })
+            : this.$t('config.save_failed', { reason });
           return false;
+        } finally {
+          this.saving = false;
         }
-        this.configError = '';
-        // create a temp copy of this.config to use for the post request
-        let config = this.serialize();
-
-        // delete default values from this.config
-        this.tabs.forEach(tab => {
-          Object.keys(tab.options).forEach(optionKey => {
-            let delete_value = false
-
-            // todo: add proper type checking
-            if (JSON.stringify(config[optionKey]) === JSON.stringify(tab.options[optionKey])) {
-              delete_value = true
-            }
-
-            if (delete_value) {
-              delete config[optionKey]
-            }
-          });
-        });
-
-        return postJson("./api/config", config).then(() => {
-          this.saved = true
-          this.dirty = false
-          return this.saved
-        }).catch((e) => {
-          console.error(e)
-          this.configError = this.$t('config.save_failed', { reason: String(e.message || e) })
-          return false
-        }).finally(() => {
-          this.saving = false
-        });
       },
       apply() {
         this.saved = this.restarted = false;
-        let saved = this.save();
-
-        saved.then((result) => {
+        return this.save().then((result) => {
           if (result === true) {
             this.restarted = true;
             setTimeout(() => {

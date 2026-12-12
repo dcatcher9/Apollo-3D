@@ -12,7 +12,7 @@ for (const reload of ['applied', 'deferred', 'failed']) {
     const alerts = [], paths = []
     const context = {
       desktopCover: '', desktopAltCover: '', steamCover: '', virtualDesktopCover: '',
-      Navbar: {}, Checkbox: {}, alert: text => alerts.push(text), confirm: () => true,
+      Navbar: {}, Checkbox: {}, PrepCommands: {}, alert: text => alerts.push(text), confirm: () => true,
       postJson: async path => {
         paths.push(path)
         return { saved: true, status: reload === 'applied', reload }

@@ -22,6 +22,7 @@
 
 // local includes
 #include "config.h"
+#include "config_numbers.h"
 #include "entry_handler.h"
 #include "file_handler.h"
 #include "logging.h"
@@ -218,6 +219,7 @@ namespace config {
   // quote does not continue past its line.
   template<class It>
   It skip_list(It skipper, It end, bool *closed = nullptr) {
+    const auto begin = skipper;
     int stack = 1;
     bool quoted = false;
     bool escaped = false;
@@ -230,6 +232,10 @@ namespace config {
         escaped = true;
       } else if (*skipper == '"') {
         quoted = !quoted;
+      } else if (!quoted && *skipper == '#' && skipper != begin && whitespace(*(skipper - 1))) {
+        // Brackets and quotes in comments cannot open or close the list.
+        skipper = std::find_if(skipper, end, endline);
+        continue;
       } else if (!quoted && *skipper == '[') {
         ++stack;
       } else if (!quoted && *skipper == ']') {
@@ -282,8 +288,8 @@ namespace config {
         BOOST_LOG(warning) << "config: Missing ']' in config option: " << to_string(begin, end_name);
         return std::make_pair(endl, std::nullopt);
       }
-      endl = list_end;
-      val_end = endl;
+      val_end = list_end;
+      endl = std::find_if(list_end, end, endline);
     }
 
     return std::make_pair(
@@ -382,93 +388,38 @@ namespace config {
     input = temp.string();
   }
 
+  template<class T>
+  void number_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, T &input,
+                std::pair<T, T> range = {std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max()}) {
+    const auto option = vars.extract(name);
+    if (option.empty()) {
+      return;
+    }
+    const auto value = detail::parse_number<T>(option.mapped());
+    if (value && *value >= range.first && *value <= range.second) {
+      input = *value;
+    } else {
+      BOOST_LOG(warning) << "Ignoring invalid numeric option ["sv << name << ']';
+    }
+  }
+
   void int_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, int &input) {
-    auto it = vars.find(name);
-
-    if (it == std::end(vars)) {
-      return;
-    }
-
-    ::std::string_view val = it->second;
-
-    // If value is something like: "756" instead of 756
-    if (val.size() >= 2 && val[0] == '"') {
-      val = val.substr(1, val.size() - 2);
-    }
-
-    // If that integer is in hexadecimal
-    if (val.size() >= 2 && val.substr(0, 2) == "0x"sv) {
-      input = util::from_hex<int>(val.substr(2));
-    } else {
-      input = util::from_view(val);
-    }
-
-    vars.erase(it);
+    number_f(vars, name, input);
   }
 
-  void int_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, ::std::optional<int> &input) {
-    auto it = vars.find(name);
-
-    if (it == std::end(vars)) {
-      return;
-    }
-
-    ::std::string_view val = it->second;
-
-    // If value is something like: "756" instead of 756
-    if (val.size() >= 2 && val[0] == '"') {
-      val = val.substr(1, val.size() - 2);
-    }
-
-    // If that integer is in hexadecimal
-    if (val.size() >= 2 && val.substr(0, 2) == "0x"sv) {
-      input = util::from_hex<int>(val.substr(2));
-    } else {
-      input = util::from_view(val);
-    }
-
-    vars.erase(it);
+  void int_between_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, int &input, std::pair<int, int> range) {
+    number_f(vars, name, input, range);
   }
 
-  template<class F>
-  void int_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, int &input, F &&f) {
-    std::string tmp;
-    string_f(vars, name, tmp);
-    if (!tmp.empty()) {
-      input = f(tmp);
-    }
-  }
-
-  template<class F>
-  void int_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, ::std::optional<int> &input, F &&f) {
-    std::string tmp;
-    string_f(vars, name, tmp);
-    if (!tmp.empty()) {
-      input = f(tmp);
-    }
-  }
-
-  void int_between_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, int &input, const std::pair<int, int> &range) {
-    int temp = input;
-
-    int_f(vars, name, temp);
-
-    TUPLE_2D_REF(lower, upper, range);
-    if (temp >= lower && temp <= upper) {
-      input = temp;
-    }
+  void double_between_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, double &input, std::pair<double, double> range) {
+    number_f(vars, name, input, range);
   }
 
   std::optional<bool> parse_bool(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
       return static_cast<char>(std::tolower(ch));
     });
-    constexpr auto space = " \t\r\n"sv;
-    const auto first = value.find_first_not_of(space);
-    if (first == std::string::npos) {
-      return std::nullopt;
-    }
-    const auto token = std::string_view(value).substr(first, value.find_last_not_of(space) - first + 1);
+    const auto token = detail::trim_option(value);
     if (token == "true"sv || token == "yes"sv || token == "enable"sv || token == "enabled"sv || token == "on"sv || token == "1"sv) {
       return true;
     }
@@ -487,75 +438,6 @@ namespace config {
     }
 
     input = parse_bool(std::move(tmp)).value_or(false);
-  }
-
-  void double_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, double &input) {
-    std::string tmp;
-    string_f(vars, name, tmp);
-
-    if (tmp.empty()) {
-      return;
-    }
-
-    char *c_str_p;
-    auto val = std::strtod(tmp.c_str(), &c_str_p);
-
-    if (c_str_p == tmp.c_str()) {
-      return;
-    }
-
-    input = val;
-  }
-
-  void double_between_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, double &input, const std::pair<double, double> &range) {
-    double temp = input;
-
-    double_f(vars, name, temp);
-
-    TUPLE_2D_REF(lower, upper, range);
-    if (temp >= lower && temp <= upper) {
-      input = temp;
-    }
-  }
-
-  void list_string_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::vector<std::string> &input) {
-    std::string string;
-    string_f(vars, name, string);
-
-    if (string.empty()) {
-      return;
-    }
-
-    input.clear();
-
-    auto begin = std::cbegin(string);
-    if (*begin == '[') {
-      ++begin;
-    }
-
-    begin = std::find_if_not(begin, std::cend(string), whitespace);
-    if (begin == std::cend(string)) {
-      return;
-    }
-
-    auto pos = begin;
-    while (pos < std::cend(string)) {
-      if (*pos == '[') {
-        const auto after = skip_list(pos + 1, std::cend(string));
-        pos = after == std::cend(string) ? after : after + 1;
-      } else if (*pos == ']') {
-        break;
-      } else if (*pos == ',') {
-        input.emplace_back(begin, pos);
-        pos = begin = std::find_if_not(pos + 1, std::cend(string), whitespace);
-      } else {
-        ++pos;
-      }
-    }
-
-    if (pos != begin) {
-      input.emplace_back(begin, pos);
-    }
   }
 
   void list_prep_cmd_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::vector<prep_cmd_t> &input) {
@@ -590,55 +472,10 @@ namespace config {
     }
   }
 
-  void list_int_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::vector<int> &input) {
-    std::vector<std::string> list;
-    list_string_f(vars, name, list);
-
-    // check if list is empty, i.e. when the value doesn't exist in the config file
-    if (list.empty()) {
-      return;
-    }
-
-    // The framerate list must be cleared before adding values from the file configuration.
-    // If the list is not cleared, then the specified parameters do not affect the behavior of the sunshine server.
-    // That is, if you set only 30 fps in the configuration file, it will not work because by default, during initialization the list includes 10, 30, 60, 90 and 120 fps.
-    input.clear();
-    for (auto &el : list) {
-      ::std::string_view val = el;
-
-      // If value is something like: "756" instead of 756
-      if (val.size() >= 2 && val[0] == '"') {
-        val = val.substr(1, val.size() - 2);
-      }
-
-      int tmp;
-
-      // If the integer is a hexadecimal
-      if (val.size() >= 2 && val.substr(0, 2) == "0x"sv) {
-        tmp = util::from_hex<int>(val.substr(2));
-      } else {
-        tmp = util::from_view(val);
-      }
-      input.emplace_back(tmp);
-    }
-  }
-
   void map_int_int_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::unordered_map<int, int> &input) {
-    std::vector<int> list;
-    list_int_f(vars, name, list);
-
-    // The list needs to be a multiple of 2
-    if (list.size() % 2) {
-      BOOST_LOG(warning) << "config: expected "sv << name << " to have a multiple of two elements --> not "sv << list.size();
-      return;
-    }
-
-    int x = 0;
-    while (x < list.size()) {
-      auto key = list[x++];
-      auto val = list[x++];
-
-      input.emplace(key, val);
+    const auto option = vars.extract(name);
+    if (!option.empty() && !detail::apply_keybindings(option.mapped(), input)) {
+      BOOST_LOG(warning) << "Ignoring invalid "sv << name << " list, expected pairs of virtual key codes"sv;
     }
   }
 
@@ -832,7 +669,7 @@ namespace config {
 
     video.local_monitor = parse_local_monitor_config(vars, &video.local_surface);
 
-    int_f(vars, "max_bitrate", video.max_bitrate);
+    int_between_f(vars, "max_bitrate", video.max_bitrate, {0, std::numeric_limits<int>::max()});
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
 
     // Explicit SBS controls shared by live V2 and offline conversion. The removed legacy
@@ -917,8 +754,8 @@ namespace config {
     double repeat_frequency {0};
     double_between_f(vars, "key_repeat_frequency", repeat_frequency, {0, std::numeric_limits<double>::max()});
 
-    if (repeat_frequency > 0) {
-      config::input.key_repeat_period = std::chrono::duration<double> {1 / repeat_frequency};
+    if (const auto period = detail::repeat_period(repeat_frequency)) {
+      input.key_repeat_period = *period;
     }
 
     to = -1;
