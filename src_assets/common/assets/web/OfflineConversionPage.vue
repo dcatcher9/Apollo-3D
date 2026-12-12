@@ -255,48 +255,24 @@
             <legend class="form-label">{{ $t('offline_conversion.video_codec') }}</legend>
             <div class="offline-codec-grid">
               <label
+                v-for="option in codecOptions"
+                :key="option.codec"
                 class="offline-codec-option"
-                :class="{
-                  selected: form.codec === 'hevc_nvenc',
-                  disabled: !codecAvailable('hevc_nvenc'),
-                }"
-                :aria-disabled="!codecAvailable('hevc_nvenc')"
-                for="offlineCodecH265">
+                :class="{ selected: form.codec === option.codec, disabled: !option.available }"
+                :aria-disabled="!option.available"
+                :for="option.id">
                 <input
-                  id="offlineCodecH265"
+                  :id="option.id"
                   v-model="form.codec"
                   type="radio"
-                  value="hevc_nvenc"
-                  :disabled="!codecAvailable('hevc_nvenc')">
+                  :value="option.codec"
+                  :disabled="!option.available">
                 <span class="offline-codec-copy">
-                  <strong>H.265 / HEVC</strong>
-                  <small v-if="codecAvailable('hevc_nvenc')">
-                    {{ $t('offline_conversion.hevc_desc') }}
-                  </small>
-                  <small v-else>{{ $t('offline_conversion.codec_not_packaged') }}</small>
+                  <strong>{{ option.label }}</strong>
+                  <small>{{ option.available ? option.description : $t('offline_conversion.codec_not_packaged') }}</small>
                 </span>
-                <span class="badge text-bg-primary">{{ $t('offline_conversion.recommended') }}</span>
-              </label>
-              <label
-                class="offline-codec-option"
-                :class="{
-                  selected: form.codec === 'av1_nvenc',
-                  disabled: !codecAvailable('av1_nvenc'),
-                }"
-                :aria-disabled="!codecAvailable('av1_nvenc')"
-                for="offlineCodecAv1">
-                <input
-                  id="offlineCodecAv1"
-                  v-model="form.codec"
-                  type="radio"
-                  value="av1_nvenc"
-                  :disabled="!codecAvailable('av1_nvenc')">
-                <span class="offline-codec-copy">
-                  <strong>AV1</strong>
-                  <small v-if="codecAvailable('av1_nvenc')">
-                    {{ $t('offline_conversion.av1_desc') }}
-                  </small>
-                  <small v-else>{{ $t('offline_conversion.codec_not_packaged') }}</small>
+                <span v-if="option.recommended" class="badge text-bg-primary">
+                  {{ $t('offline_conversion.recommended') }}
                 </span>
               </label>
             </div>
@@ -324,10 +300,10 @@
               :disabled="Boolean(startDisabledReason)">
               <i
                 class="fa-solid"
-                :class="startBusy ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'"
+                :class="pendingAction === 'start' ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'"
                 aria-hidden="true"></i>
               {{
-                startBusy ?
+                pendingAction === 'start' ?
                   $t('offline_conversion.starting') :
                   (form.operation === 'evaluate' ? $t('offline_conversion.start_analysis') : $t('offline_conversion.start_conversion'))
               }}
@@ -365,20 +341,20 @@
               </span>
               <h3>{{ phaseLabel(selectedJob) }}</h3>
             </div>
-            <strong>{{ progressPercent(selectedJob) }}%</strong>
+            <strong>{{ selectedProgress }}%</strong>
           </div>
 
           <div
             class="progress offline-progress"
             role="progressbar"
             :aria-label="jobProgressLabel(selectedJob)"
-            :aria-valuenow="progressPercent(selectedJob)"
+            :aria-valuenow="selectedProgress"
             aria-valuemin="0"
             aria-valuemax="100">
             <div
               class="progress-bar"
               :class="{ 'progress-bar-striped progress-bar-animated': isActive(selectedJob) }"
-              :style="{ width: `${progressPercent(selectedJob)}%` }"></div>
+              :style="{ width: `${selectedProgress}%` }"></div>
           </div>
 
           <dl class="offline-job-facts">
@@ -390,9 +366,9 @@
               <dt>{{ $t('offline_conversion.codec') }}</dt>
               <dd>
                 {{
-                  jobSettings(selectedJob).operation === 'evaluate' ?
+                  selectedSettings.operation === 'evaluate' ?
                     $t('offline_conversion.not_encoded') :
-                    codecLabel(jobSettings(selectedJob).codec)
+                    codecLabel(selectedSettings.codec)
                 }}
               </dd>
             </div>
@@ -400,16 +376,16 @@
 
           <div class="offline-path-summary">
             <span>
-              {{ jobSettings(selectedJob).operation === 'evaluate' ? $t('offline_conversion.result') : $t('offline_conversion.output') }}
+              {{ selectedSettings.operation === 'evaluate' ? $t('offline_conversion.result') : $t('offline_conversion.output') }}
             </span>
             <code>
               {{
-                jobSettings(selectedJob).operation === 'evaluate' ?
+                selectedSettings.operation === 'evaluate' ?
                   $t('offline_conversion.analysis_only_output') :
                   (
-                    jobSettings(selectedJob).output_path ||
+                    selectedSettings.output_path ||
                     $t('offline_conversion.managed_export', {
-                      name: jobSettings(selectedJob).output_name || $t('offline_conversion.pending'),
+                      name: selectedSettings.output_name || $t('offline_conversion.pending'),
                     })
                   )
               }}
@@ -449,7 +425,8 @@
             <button
               class="btn btn-apollo-quiet"
               type="button"
-              :disabled="startBusy || activeJobExists"
+              :disabled="!!restartDisabledReason"
+              :title="restartDisabledReason"
               @click="restartJob(selectedJob)">
               <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
               {{ $t('offline_conversion.restart_same') }}
@@ -462,25 +439,25 @@
               v-if="isCancelable(selectedJob)"
               class="btn btn-apollo-danger"
               type="button"
-              :disabled="cancelBusy"
+              :disabled="!!pendingAction"
               @click="cancelJob(selectedJob)">
               <i
                 class="fa-solid"
-                :class="cancelBusy ? 'fa-spinner fa-spin' : 'fa-stop'"
+                :class="pendingAction === 'cancel' ? 'fa-spinner fa-spin' : 'fa-stop'"
                 aria-hidden="true"></i>
-              {{ cancelBusy ? $t('offline_conversion.canceling') : $t('offline_conversion.cancel_job') }}
+              {{ pendingAction === 'cancel' ? $t('offline_conversion.canceling') : $t('offline_conversion.cancel_job') }}
             </button>
             <button
               v-if="isClearable(selectedJob)"
               class="btn btn-apollo-quiet"
               type="button"
-              :disabled="clearBusy"
+              :disabled="!!pendingAction"
               @click="clearJob(selectedJob)">
               <i
                 class="fa-solid"
-                :class="clearBusy ? 'fa-spinner fa-spin' : 'fa-trash-can'"
+                :class="pendingAction === 'clear' ? 'fa-spinner fa-spin' : 'fa-trash-can'"
                 aria-hidden="true"></i>
-              {{ clearBusy ? $t('offline_conversion.clearing') : $t('offline_conversion.clear_job') }}
+              {{ pendingAction === 'clear' ? $t('offline_conversion.clearing') : $t('offline_conversion.clear_job') }}
             </button>
           </div>
         </article>
@@ -515,7 +492,6 @@ import {
   cancelOfflineSbsJob,
   clearOfflineSbsJob,
   createOfflineSbsJob,
-  getOfflineSbsJob,
   getOfflineSbsOverview,
 } from './offline-sbs-api'
 import { startVisibilityPolling } from './visibility-polling'
@@ -539,8 +515,6 @@ const TERMINAL_STATUSES = new Set([
   'failed',
   ...INTERRUPTED_STATUSES,
 ])
-let overviewAbortController = null
-let detailAbortController = null
 
 function normalizedStatus(job) {
   return String(job?.status || job?.state || 'unknown').trim().toLowerCase()
@@ -548,10 +522,19 @@ function normalizedStatus(job) {
 
 function finiteNumber(...values) {
   for (const value of values) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) continue
     const number = Number(value)
     if (Number.isFinite(number)) return number
   }
   return null
+}
+
+function frameCounts(job) {
+  const progress = job?.progress
+  return {
+    processed: finiteNumber(job?.processed_frames, progress?.processed_frames, progress?.current),
+    total: finiteNumber(job?.total_frames, progress?.total_frames, progress?.total),
+  }
 }
 
 export default {
@@ -566,46 +549,41 @@ export default {
       },
       capabilities: {},
       jobs: [],
-      selectedJobId: '',
-      selectedJobDetail: null,
       apiError: '',
       pollWarning: '',
       actionError: '',
       initialLoading: true,
       refreshing: false,
-      startBusy: false,
-      cancelBusy: false,
-      clearBusy: false,
+      pendingAction: '',
       stopPolling: null,
-      overviewRequestSerial: 0,
-      detailRequestSerial: 0,
+      overviewAbortController: null,
+      disposed: false,
       lastAutoOutputName: '',
       outputNameUserEdited: false,
     }
   },
   computed: {
-    selectedJobSummary() {
-      return this.jobs.find(job => this.jobId(job) === this.selectedJobId) || null
-    },
     selectedJob() {
-      const summary = this.selectedJobSummary
-      const detail = this.selectedJobDetail
-      if (!detail || this.jobId(detail) !== this.selectedJobId) return summary
-      if (!summary) return detail
-
-      const progress = {
-        ...(detail.progress || {}),
-        ...(summary.progress || {}),
-      }
-      return {
-        ...detail,
-        ...summary,
-        progress,
-        worker_result: detail.worker_result,
-      }
+      // The overview omits only worker_result, which this page does not display.
+      return this.jobs.find(job => this.isActive(job)) || this.jobs[0] || null
     },
-    activeJobExists() {
-      return this.jobs.some(job => this.isActive(job))
+    selectedProgress() {
+      return this.progressPercent(this.selectedJob)
+    },
+    selectedSettings() {
+      return this.jobSettings(this.selectedJob)
+    },
+    codecOptions() {
+      return [
+        {
+          id: 'offlineCodecH265', codec: 'hevc_nvenc', label: 'H.265 / HEVC',
+          description: this.$t('offline_conversion.hevc_desc'), recommended: true,
+        },
+        {
+          id: 'offlineCodecAv1', codec: 'av1_nvenc', label: 'AV1',
+          description: this.$t('offline_conversion.av1_desc'),
+        },
+      ].map(option => ({ ...option, available: this.codecAvailable(option.codec) }))
     },
     supportedCodecs() {
       return Array.isArray(this.capabilities?.codecs) ?
@@ -622,19 +600,11 @@ export default {
       return joinHostPath(this.inputDirectory, this.form.outputName.trim())
     },
     startDisabledReason() {
-      if (this.startBusy) return this.$t('offline_conversion.start_blocked_starting')
-      if (this.initialLoading) return this.$t('offline_conversion.start_blocked_checking')
-      if (this.capabilities.initializing) return this.$t('offline_conversion.start_blocked_preparing')
-      if (this.apiError) return this.$t('offline_conversion.start_blocked_reconnect')
-      if (this.activeJobExists) return this.$t('offline_conversion.start_blocked_active_job')
-      if (this.liveStreamActive) return this.$t('offline_conversion.start_blocked_live_stream')
-      if (
-        this.form.operation === 'convert' &&
-        !this.codecAvailable(this.form.codec)
-      ) {
-        return this.$t('offline_conversion.start_blocked_codec')
-      }
-      return ''
+      return this.startBlocker(this.form)
+    },
+    restartDisabledReason() {
+      const settings = this.immutableSettings(this.selectedJob)
+      return settings ? this.startBlocker(settings) : this.$t('offline_conversion.restart_incomplete_settings')
     },
     canStart() {
       return !this.startDisabledReason
@@ -645,27 +615,30 @@ export default {
     this.stopPolling = startVisibilityPolling(() => this.loadJobs(true), 2000, { initialRequest })
   },
   beforeUnmount() {
+    this.disposed = true
     this.stopPolling?.()
-    overviewAbortController?.abort()
-    detailAbortController?.abort()
-    this.overviewRequestSerial += 1
-    this.detailRequestSerial += 1
+    this.overviewAbortController?.abort()
   },
   watch: {
     'form.inputPath'(inputPath) {
       this.applySuggestedOutputName(inputPath)
     },
-    selectedJobId(jobId) {
-      this.selectedJobDetail = null
-      detailAbortController?.abort()
-      if (jobId) {
-        this.loadSelectedJob(jobId, false)
-      } else {
-        this.detailRequestSerial += 1
-      }
-    },
   },
   methods: {
+    startBlocker(settings) {
+      if (this.pendingAction === 'start') return this.$t('offline_conversion.start_blocked_starting')
+      if (this.initialLoading || this.pendingAction) return this.$t('offline_conversion.start_blocked_checking')
+      if (this.capabilities.initializing) return this.$t('offline_conversion.start_blocked_preparing')
+      if (this.apiError || this.pollWarning || this.capabilities.available === false) {
+        return this.$t('offline_conversion.start_blocked_reconnect')
+      }
+      if (this.isActive(this.selectedJob)) return this.$t('offline_conversion.start_blocked_active_job')
+      if (this.liveStreamActive) return this.$t('offline_conversion.start_blocked_live_stream')
+      if (settings.operation === 'convert' && !this.codecAvailable(settings.codec)) {
+        return this.$t('offline_conversion.start_blocked_codec')
+      }
+      return ''
+    },
     jobId(job) {
       return String(job?.id ?? job?.job_id ?? '')
     },
@@ -777,16 +750,7 @@ export default {
       return phase ? this.decisionLabel(phase) : this.statusLabel(job)
     },
     progressPercent(job) {
-      const processed = finiteNumber(
-        job?.processed_frames,
-        job?.progress?.processed_frames,
-        job?.progress?.current,
-      )
-      const total = finiteNumber(
-        job?.total_frames,
-        job?.progress?.total_frames,
-        job?.progress?.total,
-      )
+      const { processed, total } = frameCounts(job)
       let percent = finiteNumber(job?.progress_percent, job?.progress?.percent)
       if (percent === null && processed !== null && total > 0) {
         percent = processed / total * 100
@@ -797,16 +761,7 @@ export default {
       return Math.round(Math.min(Math.max(percent ?? 0, 0), 100))
     },
     frameProgress(job) {
-      const processed = finiteNumber(
-        job?.processed_frames,
-        job?.progress?.processed_frames,
-        job?.progress?.current,
-      )
-      const total = finiteNumber(
-        job?.total_frames,
-        job?.progress?.total_frames,
-        job?.progress?.total,
-      )
+      const { processed, total } = frameCounts(job)
       if (processed === null && total === null) return this.$t('offline_conversion.waiting_for_analysis')
       if (total === null || total <= 0) {
         return this.$t('offline_conversion.frames_processed', { count: Math.max(processed ?? 0, 0) })
@@ -886,99 +841,40 @@ export default {
       )
     },
     async loadJobs(silent = false) {
-      // Timer ticks never starve a slow in-flight request. Explicit refreshes and
-      // post-action reloads do supersede it, and serial checks reject stale replies.
-      if (silent && this.refreshing) return
-      overviewAbortController?.abort()
+      if (this.disposed || (silent && this.refreshing)) return
+      this.overviewAbortController?.abort()
       const controller = new AbortController()
-      overviewAbortController = controller
-      const requestSerial = ++this.overviewRequestSerial
+      this.overviewAbortController = controller
       this.refreshing = true
       try {
-        const overview = await getOfflineSbsOverview({
-          signal: controller.signal,
-        })
-        if (requestSerial !== this.overviewRequestSerial) return
-        const jobs = overview.jobs
+        const overview = await getOfflineSbsOverview({ signal: controller.signal })
+        if (controller.signal.aborted) return
         this.capabilities = overview.capabilities
-        this.jobs = jobs
-        if (!this.codecAvailable(this.form.codec) && this.supportedCodecs.length) {
-          this.form.codec = this.supportedCodecs[0]
+        this.jobs = overview.jobs
+        if (!this.codecAvailable(this.form.codec)) {
+          const fallback = this.codecOptions.find(option => option.available)
+          if (fallback) this.form.codec = fallback.codec
         }
-        const preferred = jobs.find(job => this.isActive(job)) || jobs[0]
-        const preferredId = preferred ? this.jobId(preferred) : ''
-        const selectionChanged = preferredId !== this.selectedJobId
-        this.selectedJobId = preferredId
         this.apiError = ''
         this.pollWarning = ''
-        if (!selectionChanged && this.selectedJobId) {
-          await this.loadSelectedJob(this.selectedJobId, silent)
-        }
       } catch (error) {
-        if (error?.name === 'AbortError') return
-        if (requestSerial === this.overviewRequestSerial) {
-          const capabilities = error?.payload?.capabilities
-          if (
-            error?.status === 503 &&
-            capabilities?.available === false &&
-            capabilities.initializing === false
-          ) {
-            this.capabilities = capabilities
-          }
-          const message = this.apiMessage(error)
-          if (silent && this.jobs.length) {
-            this.pollWarning = message
-          } else {
-            this.pollWarning = ''
-            this.apiError = message
-          }
+        if (controller.signal.aborted || error?.name === 'AbortError') return
+        const capabilities = error?.payload?.capabilities
+        if (error?.status === 503 && capabilities?.available === false && capabilities.initializing === false) {
+          this.capabilities = capabilities
+        }
+        const message = this.apiMessage(error)
+        if (silent && this.jobs.length) {
+          this.pollWarning = message
+        } else {
+          this.pollWarning = ''
+          this.apiError = message
         }
       } finally {
-        if (requestSerial === this.overviewRequestSerial) {
+        if (!controller.signal.aborted) {
+          this.overviewAbortController = null
           this.initialLoading = false
           this.refreshing = false
-        }
-      }
-    },
-    async loadSelectedJob(jobId, silent = true) {
-      const expectedId = String(jobId || '')
-      if (!expectedId) return
-
-      detailAbortController?.abort()
-      const controller = new AbortController()
-      detailAbortController = controller
-      const requestSerial = ++this.detailRequestSerial
-      try {
-        const detail = await getOfflineSbsJob(expectedId, {
-          signal: controller.signal,
-        })
-        if (
-          requestSerial !== this.detailRequestSerial ||
-          expectedId !== this.selectedJobId
-        ) {
-          return
-        }
-        if (!detail || this.jobId(detail) !== expectedId) {
-          throw new ApiError(
-            this.$t('offline_conversion.wrong_job_detail'),
-          )
-        }
-        this.selectedJobDetail = detail
-        this.apiError = ''
-        this.pollWarning = ''
-      } catch (error) {
-        if (error?.name === 'AbortError') return
-        if (
-          requestSerial === this.detailRequestSerial &&
-          expectedId === this.selectedJobId
-        ) {
-          if (silent) {
-            this.pollWarning = this.apiMessage(error)
-          } else {
-            this.selectedJobDetail = null
-            this.pollWarning = ''
-            this.apiError = this.apiMessage(error)
-          }
         }
       }
     },
@@ -996,82 +892,50 @@ export default {
       }
       return request
     },
-    async createJob(settings) {
+    async runJobAction(action, request) {
+      if (this.disposed || this.pendingAction) return
       this.actionError = ''
-      this.startBusy = true
+      this.pendingAction = action
       try {
-        const response = await createOfflineSbsJob(settings)
-        const created = response?.job || response
-        const createdId = this.jobId(created)
-        if (createdId) this.selectedJobId = createdId
+        await request()
         await this.loadJobs(false)
       } catch (error) {
-        this.actionError = this.apiMessage(error)
+        if (!this.disposed) this.actionError = this.apiMessage(error)
       } finally {
-        this.startBusy = false
+        this.pendingAction = ''
       }
     },
-    async startJob() {
+    startJob() {
       if (!this.canStart) return
-      await this.createJob(this.requestFromForm())
+      return this.runJobAction('start', () => createOfflineSbsJob(this.requestFromForm()))
     },
-    async restartJob(job) {
+    restartJob(job) {
       const settings = this.immutableSettings(job)
-      if (!settings) {
+      if (!settings || !this.isInterrupted(job)) {
         this.actionError = this.$t('offline_conversion.restart_incomplete_settings')
         return
       }
-      await this.createJob(settings)
+      if (this.startBlocker(settings)) return
+      return this.runJobAction('start', () => createOfflineSbsJob(settings))
     },
-    async cancelJob(job) {
+    cancelJob(job) {
       const id = this.jobId(job)
-      if (!id || !window.confirm(this.$t('offline_conversion.cancel_confirm'))) {
-        return
-      }
-      this.actionError = ''
-      this.cancelBusy = true
-      try {
-        await cancelOfflineSbsJob(id)
-        await this.loadJobs(false)
-      } catch (error) {
-        this.actionError = this.apiMessage(error)
-      } finally {
-        this.cancelBusy = false
-      }
+      if (!id || this.pendingAction || !this.isCancelable(job)) return
+      if (!window.confirm(this.$t('offline_conversion.cancel_confirm'))) return
+      return this.runJobAction('cancel', () => cancelOfflineSbsJob(id))
     },
-    async clearJob(job) {
+    clearJob(job) {
       const id = this.jobId(job)
-      if (
-        !id ||
-        this.clearBusy ||
-        !window.confirm(
-          this.$t('offline_conversion.clear_confirm'),
-        )
-      ) {
-        return
-      }
-      this.actionError = ''
-      this.clearBusy = true
-      try {
-        await clearOfflineSbsJob(id)
-        if (this.selectedJobId === id) {
-          this.selectedJobId = ''
-          this.selectedJobDetail = null
+      if (!id || this.pendingAction || !this.isClearable(job)) return
+      if (!window.confirm(this.$t('offline_conversion.clear_confirm'))) return
+      return this.runJobAction('clear', async () => {
+        try {
+          await clearOfflineSbsJob(id)
+        } catch (error) {
+          // A job cleared in another tab already has the desired final state.
+          if (!(error instanceof ApiError && error.status === 404)) throw error
         }
-        await this.loadJobs(false)
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) {
-          if (this.selectedJobId === id) {
-            this.selectedJobId = ''
-            this.selectedJobDetail = null
-          }
-          await this.loadJobs(false)
-        } else {
-          this.actionError = this.apiMessage(error)
-        }
-      } finally {
-        this.clearBusy = false
-      }
+      })
     },
     decisionLabel(decision) {
       if (!decision) return this.$t('offline_conversion.decision_committed')

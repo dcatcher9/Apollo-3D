@@ -15,14 +15,13 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import paths  # noqa: E402
 import evaluate2 as V  # noqa: E402
-import model2  # noqa: E402
+from scoring_nets import named_nets  # noqa: E402
 
 E = V.E
 TS, GAP, RING = (.03, .05, .1, .2), 2, 8
 C = (paths.simple_work() / 'depth_cache')
 dev = torch.device('cuda')
-nets = {a.split('=')[0]: model2.load(torch.load(a.split('=')[1], map_location=dev, weights_only=True), dev)
-        for a in sys.argv[1:]}
+nets = dict(named_nets(sys.argv[1:], dev))
 INNER = np.ones((2 * GAP + 1, 2 * GAP + 1), np.uint8)
 OUTER = np.ones((2 * (GAP + RING) + 1, 2 * (GAP + RING) + 1), np.uint8)
 

@@ -18,21 +18,21 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import paths  # noqa: E402
 import evaluate2 as V  # noqa: E402
-import model2  # noqa: E402
+from scoring_nets import named_nets  # noqa: E402
+from simple_bank import read_bank  # noqa: E402
 
 E = V.E
 HOST_ONLY = "--host-only" in sys.argv[2:]
 bank = Path(sys.argv[1]) / 's27'
 dev = torch.device('cuda')
-nets = {a.split('=')[0]: model2.load(torch.load(a.split('=')[1], map_location=dev, weights_only=True), dev)
-        for a in sys.argv[2:] if a != "--host-only"}
-index = json.loads((bank / 'index.json').read_text(encoding='utf-8'))
+nets = dict(named_nets((arg for arg in sys.argv[2:] if arg != '--host-only'), dev))
+man, index = read_bank(bank)
 tier = json.loads((paths.p1() / 'real_tier/real.json').read_text(encoding='utf-8'))
 held = {f.replace('\\', '/').split('/')[0] for f in tier}
 RULES = ('host',) if HOST_ONLY else ('host', 'text')
 
 
-FRAMES = Path(json.loads((bank / 'manifest.json').read_text(encoding='utf-8'))['real']['frames'])
+FRAMES = Path(man['real']['frames'])
 
 
 def native(k, source, stem):

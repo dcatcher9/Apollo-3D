@@ -35,8 +35,12 @@ export async function getOfflineSbsOverview({ signal } = {}) {
     }
     throw error
   }
+  if (payload?.status === false || !Array.isArray(payload?.jobs) ||
+      payload.jobs.some(job => !job || !(job.id ?? job.job_id) || !(job.state ?? job.status))) {
+    throw new ApiError(payload?.error || apiText('offline_conversion.manager_unreachable'), { payload })
+  }
   return {
-    jobs: Array.isArray(payload?.jobs) ? payload.jobs : [],
+    jobs: payload.jobs,
     capabilities:
       payload?.capabilities && typeof payload.capabilities === 'object' ?
         payload.capabilities :

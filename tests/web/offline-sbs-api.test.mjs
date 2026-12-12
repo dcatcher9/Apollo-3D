@@ -105,3 +105,8 @@ test('a later overview observes recovered jobs when preparation finishes', { tim
   assert.deepEqual(await getOfflineSbsOverview(), { jobs, capabilities: ready })
   assert.equal(replies.length, 0)
 })
+test('a failed or malformed catalog cannot masquerade as an idle manager', async t => {
+  const replies = [{}, { jobs: {} }, { jobs: [null] }, { jobs: [{ id: 'unknown' }] }, { status: false, jobs: [] }]
+  t.mock.method(globalThis, 'fetch', async () => jsonResponse(200, replies.shift()))
+  while (replies.length) await assert.rejects(getOfflineSbsOverview(), ApiError)
+})

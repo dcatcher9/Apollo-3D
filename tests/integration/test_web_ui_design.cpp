@@ -533,12 +533,11 @@ TEST(WebUiDesign, OfflineConversionKeepsNativeJobApiIsolated) {
   EXPECT_NE(page.find("const operation = settings.operation"), std::string::npos);
   EXPECT_NE(find_shown(page, "one non-empty regular video file"), std::string::npos);
   EXPECT_EQ(find_shown(page, "numbered frame directory"), std::string::npos);
-  EXPECT_NE(page.find("value=\"hevc_nvenc\""), std::string::npos);
-  EXPECT_NE(page.find("value=\"av1_nvenc\""), std::string::npos);
-  EXPECT_NE(page.find("<strong>H.265 / HEVC</strong>"), std::string::npos);
-  EXPECT_NE(page.find("<strong>AV1</strong>"), std::string::npos);
-  EXPECT_EQ(page.find("<strong>10-bit H.265 / HEVC</strong>"), std::string::npos);
-  EXPECT_EQ(page.find("<strong>10-bit AV1</strong>"), std::string::npos);
+  EXPECT_NE(page.find("v-for=\"option in codecOptions\""), std::string::npos);
+  EXPECT_NE(page.find(":value=\"option.codec\""), std::string::npos);
+  EXPECT_NE(page.find("codec: 'hevc_nvenc', label: 'H.265 / HEVC'"), std::string::npos);
+  EXPECT_NE(page.find("codec: 'av1_nvenc', label: 'AV1'"), std::string::npos);
+  EXPECT_NE(page.find("<strong>{{ option.label }}</strong>"), std::string::npos);
   EXPECT_NE(
     find_shown(page, "Static HDR uses 10-bit output; SDR uses 8-bit output."),
     std::string::npos
@@ -555,7 +554,7 @@ TEST(WebUiDesign, OfflineConversionKeepsNativeJobApiIsolated) {
   EXPECT_NE(find_shown(page, "Clear job"), std::string::npos);
   EXPECT_NE(find_shown(page, "The converted video will be kept."), std::string::npos);
   EXPECT_NE(
-    page.find("const preferred = jobs.find(job => this.isActive(job)) || jobs[0]"),
+    page.find("this.jobs.find(job => this.isActive(job)) || this.jobs[0]"),
     std::string::npos
   );
   EXPECT_NE(
@@ -599,17 +598,16 @@ TEST(WebUiDesign, OfflineConversionKeepsNativeJobApiIsolated) {
     api.find("`${OFFLINE_SBS_JOBS_URL}/${requireJobId(jobId)}`"),
     std::string::npos
   );
-  EXPECT_NE(page.find("selectedJobDetail"), std::string::npos);
-  EXPECT_NE(page.find("loadSelectedJob"), std::string::npos);
-  EXPECT_NE(page.find("detailRequestSerial"), std::string::npos);
+  EXPECT_EQ(page.find("getOfflineSbsJob"), std::string::npos);
+  EXPECT_NE(page.find("if (controller.signal.aborted) return"), std::string::npos);
   EXPECT_NE(page.find("overviewAbortController?.abort()"), std::string::npos);
   EXPECT_NE(
-    page.find("if (silent && this.refreshing) return"),
+    page.find("if (this.disposed || (silent && this.refreshing)) return"),
     std::string::npos
   );
   EXPECT_NE(page.find("capabilities?.codecs"), std::string::npos);
   EXPECT_NE(page.find("live_stream_active"), std::string::npos);
-  EXPECT_NE(page.find(":disabled=\"!codecAvailable('hevc_nvenc')\""), std::string::npos);
+  EXPECT_NE(page.find(":disabled=\"!option.available\""), std::string::npos);
   EXPECT_NE(find_shown(page, "End the current stream before starting"), std::string::npos);
   EXPECT_NE(find_shown(page, "Live updates are delayed"), std::string::npos);
   EXPECT_NE(page.find("this.pollWarning = message"), std::string::npos);

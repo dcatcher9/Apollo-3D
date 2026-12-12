@@ -11,6 +11,7 @@ format (real_bank5.write), so train2 reads them with --real.
   the rest  the native points and the wordless and lone labels are s2's own training's: empty here (all ignored).
 
 teach_all.py <out>: <out>/s27/<k>.png, <k>.npz, index.json [[k, source, stem]], stats.json, manifest.json."""
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -24,14 +25,21 @@ import paths  # noqa: E402
 import elements as E  # noqa: E402
 import evaluate2 as V  # noqa: E402
 import model2  # noqa: E402
+from model import cap_gpu  # noqa: E402
+from scoring_nets import scoring_state  # noqa: E402
+from simple_bank import finish_bank, read_bank  # noqa: E402
 
 RING, LOW, POINTS = 2, .15, 8192
 M = paths.simple_work()
 REAL = (paths.p1() / 'real_bank5_all/s27')
 out = Path(sys.argv[1]) / 's27'
-out.mkdir(parents=True)  # never over a bank: the mixes link to its files
+man, real_index = read_bank(REAL)
 dev = torch.device('cuda')
-m = model2.load(torch.load(M / 's2s27/net.pt', map_location=dev, weights_only=True), dev)
+cap_gpu(dev)
+checkpoint = M / 's2s27/net.pt'
+teacher_hash = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+m = model2.load(scoring_state(checkpoint), dev)
+out.mkdir(parents=True)  # never over a bank: the mixes link to its files
 K = np.ones((2 * RING + 1, 2 * RING + 1), np.uint8)
 EMPTY = dict(gy=np.zeros(POINTS, np.float32), gx=np.zeros(POINTS, np.float32),
              colour=np.zeros((POINTS, 17, 3), np.uint8), alpha=np.zeros(POINTS, np.uint8),
@@ -60,8 +68,14 @@ def teach(nat, net):
                 in_unit=(comp > 0).astype(np.uint8))
 
 
+def save_picture(k, net):
+    image = out / f'{k:06d}.png'
+    if not cv2.imwrite(str(image), net[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 3]):
+        raise OSError(f'cannot write {image}')
+
+
 def save(k, net, lab, native):
-    cv2.imwrite(str(out / f'{k:06d}.png'), net[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 3])
+    save_picture(k, net)
     yes = (lab['stroke'] >= E.CUT).astype(np.uint8)
     z = np.zeros_like(lab['stroke'])
     np.savez_compressed(
@@ -75,9 +89,8 @@ def save(k, net, lab, native):
 
 index, shapes, stats = [], [], []
 # the labelled real frames: their own text labels, the teacher's lines
-real_index = json.loads((REAL / 'index.json').read_text(encoding='utf-8'))
-frames = Path(json.loads((REAL / 'manifest.json').read_text(encoding='utf-8'))['real']['frames'])
-real_shapes = json.loads((REAL / 'manifest.json').read_text(encoding='utf-8'))['shapes']
+frames = Path(man['real']['frames'])
+real_shapes = man['shapes']
 for k, source, stem in real_index:
     z = dict(np.load(REAL / f'{k:06d}.npz'))
     net = cv2.imread(str(REAL / f'{k:06d}.png'))[..., ::-1].copy()
@@ -88,7 +101,7 @@ for k, source, stem in real_index:
     z['deco'] = (d_yes * 255).astype(np.uint8)
     z['deco_ignore'] = (lab['deco_ignore'].astype(bool) | ((lab['deco'] > 0) & ~d_yes)).astype(np.uint8)
     z['deco_piece'] = cv2.connectedComponents(d_yes.astype(np.uint8), connectivity=8)[1].astype(np.int16)
-    cv2.imwrite(str(out / f'{len(index):06d}.png'), net[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 3])
+    save_picture(len(index), net)
     np.savez_compressed(out / f'{len(index):06d}.npz', **z)
     stats.append(dict(kind='real', text=int(t_yes.sum()), lines=int(d_yes.sum())))
     shapes.append(real_shapes[k])
@@ -98,7 +111,7 @@ for r in json.load(open(M / 'mine_unused.json', encoding='utf-8')):
     f = Path(r['file'])
     im = cv2.imdecode(np.fromfile(str(f), np.uint8), cv2.IMREAD_COLOR)
     if im is None:
-        continue
+        raise OSError(f'cannot decode {f}, skipping would change the audited item numbers')
     s = 1080 / min(im.shape[:2])
     if s < 1:
         im = cv2.resize(im, (round(im.shape[1] * s), round(im.shape[0] * s)), interpolation=cv2.INTER_AREA)
@@ -117,11 +130,7 @@ for r in json.load(open(M / 'mine_unused.json', encoding='utf-8')):
         print(len(index), flush=True)
         (out / 'index.json').write_text(json.dumps(index, ensure_ascii=False), encoding='utf-8')
         (out / 'stats.json').write_text(json.dumps(stats), encoding='utf-8')
-(out / 'index.json').write_text(json.dumps(index, ensure_ascii=False), encoding='utf-8')
 (out / 'stats.json').write_text(json.dumps(stats), encoding='utf-8')
-man = json.loads((REAL / 'manifest.json').read_text(encoding='utf-8'))
-man.update(n=len(index), shapes=shapes, teacher=dict(net=str(M / 's2s27/net.pt'), ring=RING, low=LOW,
-                                                     note='text and lines of the items past the real frames, and '
-                                                          'the real frames\' lines, are s2\'s answers'))
-(out / 'manifest.json').write_text(json.dumps(man, indent=1), encoding='utf-8')
+man.update(n=len(index), shapes=shapes)
+finish_bank(out, man, index, teacher=dict(net=str(checkpoint), sha256=teacher_hash, ring=RING, low=LOW))
 print('done', len(index))

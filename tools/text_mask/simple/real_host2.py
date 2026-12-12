@@ -1,6 +1,6 @@
 """Gemini's eighth answer, checked: real frames and text-free pictures after the host's corner rule on the wordless
 plane (score5.py's), and portrait frames fed upright (960 high, 544 wide) instead of squeezed.
-real_host.py <name>=<net.pt> ..."""
+real_host2.py <name>=<net.pt> ..."""
 import json
 import os
 import sys
@@ -12,17 +12,15 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import paths  # noqa: E402
 import evaluate2 as V  # noqa: E402
-import model2  # noqa: E402
+from scoring_nets import named_nets  # noqa: E402
 
 REAL = (paths.p1() / 'real_tier')
 FREE = (paths.p1() / 'eval2_tier')
 BESIDE = 6
 CELL = V.E.CELL
 GH, GW, CH, CW = V.GH, V.GW, V.CH, V.CW
-__import__("model").cap_gpu()
 dev = torch.device('cuda')
-nets = {a.split('=')[0]: model2.load(torch.load(a.split('=')[1], map_location=dev, weights_only=True), dev)
-        for a in sys.argv[1:]}
+nets = dict(named_nets(sys.argv[1:], dev))
 files = json.loads((REAL / 'real.json').read_text(encoding='utf-8'))
 src = [f.replace('\\', '/').split('/')[0] for f in files]
 lab = np.load(os.environ.get('REAL_LAB') or REAL / 'real_lab.npy', mmap_mode='r')
@@ -32,15 +30,12 @@ frows = json.loads((FREE / 'free.json').read_text(encoding='utf-8'))
 
 def run(m, nat, level):
     """(protected after grouping, protected after the host rule), both at the network's size."""
-    hh, ww = nat.shape[:2]
-    if True:  # the picture goes in at the network shape nearest its own (elements.net_size)
-        op, cells = m.predict_native(torch.from_numpy(nat).to(dev), skip=V.SKIP)
-        ch, cw = cells.shape
-        comp = V.components(cells)
-        w = m.last_wordless >= .5
-        grp = V.grouped(op > 0, comp)[0]
-        drop = V.host_drop(comp, w, nat)[0]
-        host = V.grouped(op > 0, np.where(drop[comp], 0, comp))[0]
+    op, cells = m.predict_native(torch.from_numpy(nat).to(dev), skip=V.SKIP)
+    comp = V.components(cells)
+    w = m.last_wordless >= .5
+    grp = V.grouped(op > 0, comp)[0]
+    drop = V.host_drop(comp, w, nat)[0]
+    host = V.grouped(op > 0, np.where(drop[comp], 0, comp))[0]
     return V._to_net(grp, op, level), V._to_net(host, op, level)
 
 

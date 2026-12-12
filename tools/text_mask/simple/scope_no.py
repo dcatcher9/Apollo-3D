@@ -17,25 +17,26 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import paths  # noqa: E402
+from simple_bank import clear_text, finish_bank, label_digest, read_bank, scope_exclusions  # noqa: E402
 
 M = paths.SIMPLE_LABELS
 B, out = Path(sys.argv[1]) / 's27', Path(sys.argv[2]) / 's27'
 ALIKE = .97  # two pictures are one when their thumbnails correlate this much
-index = json.loads((B / 'index.json').read_text(encoding='utf-8'))
-man = json.loads((B / 'manifest.json').read_text(encoding='utf-8'))
-kind = {i[0]: i[1].rsplit('/', 1)[-1] for i in index}
-whole = {int(k) for f in sorted((M / 'scope_train').glob('part_*.json'))
-         for k, v in json.loads(f.read_text(encoding='utf-8'))['ignore'].items()
-         if v == 'all' and kind[int(k)] == 'text'}
+man, index = read_bank(B)
+drop = scope_exclusions(M, 'train', man['n'])
+if 'scope' in man and man['scope'] != dict(mode='train', exclusions_sha256=label_digest(drop)):
+    raise ValueError('scope labels changed, rebuild the input with scope_apply.py train')
+whole = {n for n, ids in drop.items() if ids == 'all' and index[n][1].rsplit('/', 1)[-1] == 'text'}
 test = set(json.loads((M / 'scope_test.json').read_text()))
-assert test <= whole
-out.mkdir(parents=True)
+if not test or not test <= whole:
+    raise ValueError('scope test pictures do not match the annotated mix')
 
 
-def thumb(im):
-    """A picture's 32x32 grey thumbnail as a unit vector of zero mean (None for a flat or unreadable picture)."""
+def thumb(path):
+    """A 32x32 zero-mean unit vector. Only flat pictures have no correlation."""
+    im = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
     if im is None:
-        return None
+        raise OSError(f'cannot check test overlap for {path}')
     t = cv2.resize(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), (32, 32), interpolation=cv2.INTER_AREA).astype(np.float32)
     t = (t - t.mean()).ravel()
     n = np.linalg.norm(t)
@@ -43,19 +44,22 @@ def thumb(im):
 
 
 free = json.loads((paths.p1() / 'eval2_tier' / 'free.json').read_text(encoding='utf-8'))
-tests = [thumb(cv2.imdecode(np.fromfile(r['file'], np.uint8), cv2.IMREAD_COLOR)) for r in free]
-tests += [thumb(cv2.imread(str(B / f'{n:06d}.png'))) for n in sorted(test)]
+if not free:
+    raise ValueError('empty text-free test catalog')
+tests = [thumb(r['file']) for r in free]
+tests += [thumb(B / f'{n:06d}.png') for n in sorted(test)]
 tests = np.stack([t for t in tests if t is not None])
 keep, seen = [], 0
 for n in range(man['n']):
     if n in test:
         continue
-    t = thumb(cv2.imread(str(B / f'{n:06d}.png')))
+    t = thumb(B / f'{n:06d}.png')
     if t is not None and float((tests @ t).max()) >= ALIKE:
         seen += 1
         continue
     keep.append(n)
 print('pictures of the mix that are test pictures, left out:', seen)
+out.mkdir(parents=True)
 no = 0
 for new, n in enumerate(keep):
     os.link(B / f'{n:06d}.png', out / f'{new:06d}.png')
@@ -63,13 +67,11 @@ for new, n in enumerate(keep):
         os.link(B / f'{n:06d}.npz', out / f'{new:06d}.npz')
         continue
     z = dict(np.load(B / f'{n:06d}.npz'))
-    for key in ('stroke', 'lo', 'hi', 'ignore', 'element', 'in_unit', 'icon', 'lone'):
-        z[key][:] = 0
-    z['wordless'][:] = 255
+    clear_text(z)
     np.savez_compressed(out / f'{new:06d}.npz', **z)
     no += 1
 man.update(n=len(keep), shapes=[man['shapes'][n] for n in keep])
-(out / 'manifest.json').write_text(json.dumps(man), encoding='utf-8')
-(out / 'index.json').write_text(json.dumps([[new] + index[n][1:] for new, n in enumerate(keep)], ensure_ascii=False),
-                                encoding='utf-8')
+new_index = [[new] + index[n][1:] for new, n in enumerate(keep)]
+finish_bank(out, man, new_index, scope_no=dict(test_sha256=label_digest(sorted(test)),
+                                             exclusions_sha256=label_digest(drop), alike=ALIKE, relabelled=no))
 print('mix', len(keep), "stills relabelled 'no'", no)

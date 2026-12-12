@@ -29,9 +29,7 @@ const webAccess = computed(() => {
 })
 
 function isEnabled(key, defaultValue = false) {
-  const value = props.config[key]
-  if (value === undefined || value === null || value === '') return defaultValue
-  return settingEnabled(value)
+  return settingEnabled(props.config[key], defaultValue)
 }
 
 function setEnabled(key, event) {

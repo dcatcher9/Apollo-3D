@@ -4,6 +4,7 @@
  */
 
 #include "src/offline_sbs_worker.h"
+#include "src/offline_sbs_worker_io.h"
 #include "src/crypto.h"
 #include "src/offline_sbs_contract.h"
 #include "src/host_sbs_v2_geometry.h"
@@ -279,6 +280,18 @@ TEST(OfflineSbsWorker, ObservationTimelineRoundTripsAndRejectsRegression) {
   EXPECT_NE(error.find("length is invalid"), std::string::npos) << error;
   std::error_code ec;
   fs::remove_all(root, ec);
+}
+
+TEST(OfflineSbsWorker, ChildWaitsRoundUpWithoutEverBecomingInfinite) {
+  using namespace std::chrono_literals;
+  using offline_sbs::worker_detail::bounded_wait_ms;
+  EXPECT_EQ(bounded_wait_ms(-1ms), 0u);
+  EXPECT_EQ(bounded_wait_ms(0ms), 0u);
+  EXPECT_EQ(bounded_wait_ms(1us), 1u);
+  EXPECT_EQ(bounded_wait_ms(1001us), 2u);
+  EXPECT_EQ(bounded_wait_ms(12h), 43'200'000u);
+  EXPECT_EQ(bounded_wait_ms(std::chrono::milliseconds {INFINITE}), INFINITE - 1);
+  EXPECT_EQ(bounded_wait_ms(std::chrono::steady_clock::duration::max()), INFINITE - 1);
 }
 
 TEST(OfflineSbsWorker, TreatsClosedNativeStdoutPipeAsEofBeforeProcessSignals) {

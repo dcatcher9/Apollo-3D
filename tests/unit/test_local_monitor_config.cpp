@@ -12,6 +12,21 @@ namespace {
   }
 }  // namespace
 
+TEST(LocalMonitorConfig, UsesTheSameBooleanTokensForLegacyAndCurrentSwitches) {
+  auto values = enabled_monitor();
+  values["local_monitor_enabled"] = "YeS";
+  values["local_monitor_flip_eyes"] = "ENABLE";
+  values["local_monitor_emitter_averaging"] = " No ";
+  const auto monitor = config::parse_local_monitor_config(values);
+  EXPECT_TRUE(monitor.enabled);
+  EXPECT_TRUE(monitor.flip_eyes);
+  EXPECT_FALSE(monitor.emitter_averaging);
+  EXPECT_TRUE(values.empty());
+
+  std::unordered_map<std::string, std::string> legacy {{"sbs_reshade", "On"}};
+  EXPECT_EQ(config::parse_local_ar_mode(legacy), "game");
+}
+
 TEST(LocalMonitorConfig, DefaultsKeepTheMonitorDisabled) {
   std::unordered_map<std::string, std::string> values {{"sunshine_name", "My host"}};
   const auto monitor = config::parse_local_monitor_config(values);

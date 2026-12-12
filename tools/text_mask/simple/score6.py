@@ -19,7 +19,7 @@ drawn with every picture shape (Pictures2(1, ...)).
                  review of 12-11): false where both outputs say 'no', letters, lone marks and lines found
   sign           the first two nets, picture by picture: on how many each has fewer false text pixels (letters
                  alone, after grouping), and the two-sided sign test's p
-Usage: score5.py <N> <name=checkpoint> ..."""
+Usage: score6.py <N> <name=checkpoint> ..."""
 import math
 import os
 import sys
@@ -33,8 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import elements as E  # noqa: E402
 import evaluate2 as V  # noqa: E402
 import model2  # noqa: E402
+from scoring_nets import named_nets  # noqa: E402
 import synth2  # noqa: E402
-from model import cap_gpu  # noqa: E402
 
 # Append --host-only to skip the historical text-only forward pass.
 HOST_ONLY = '--host-only' in sys.argv[2:]
@@ -42,13 +42,7 @@ N = int(sys.argv[1])
 if N < 2:
     raise SystemExit('N must be at least 2 to include the 3D domain')
 dev = torch.device('cuda')
-cap_gpu()
-nets = {}
-for a in sys.argv[2:]:
-    if a == "--host-only":
-        continue
-    name, ck = a.split('=', 1)
-    nets[name] = model2.load(torch.load(ck, map_location=dev, weights_only=True), dev)
+nets = dict(named_nets((arg for arg in sys.argv[2:] if arg != '--host-only'), dev))
 SLOTS = list(synth2.DOMAIN_SLOTS)
 DOMS = ('live', '3d', '2d', 'flat', 'dense')
 COUNT = {d: (N // 2 if d == '3d' else N) for d in DOMS}

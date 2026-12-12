@@ -3,6 +3,18 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+TEST(ConfigParsing, BooleanOptionsRequireACompleteToken) {
+  for (const auto *value : {"1", " true ", "Yes", "ON", "Enable", "ENABLED\t"}) {
+    EXPECT_EQ(config::parse_bool(value), true) << value;
+  }
+  for (const auto *value : {"0", " false ", "No", "Off", "Disable", "DISABLED\t"}) {
+    EXPECT_EQ(config::parse_bool(value), false) << value;
+  }
+  for (const auto *value : {"", " ", "10", "-1", "01", "off1", "enabled later"}) {
+    EXPECT_FALSE(config::parse_bool(value).has_value()) << value;
+  }
+}
+
 TEST(ConfigParsing, PreservesFullMonitorIdentityThroughFileAndSurfaceParsing) {
   const std::string path = R"(\\?\DISPLAY#GSMC0C8#5&12ddb9ee&1&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})";
   auto parsed = config::parse_config(

@@ -507,6 +507,8 @@ Outside data is named by `TEXT_MASK_P1` (the redesign's working folder: banks, t
 | File | Purpose |
 |---|---|
 | `simple.py` | The model, its loss, and the `train` and `run` entries. |
+| `scoring_nets.py` | Validates checkpoint names and loads training checkpoints on CPU so optimizer state stays off the GPU. |
+| `simple_bank.py` | Checks real-bank indices, applies shared label rules and writes the completed manifest. |
 | `simple/teach_all.py` | Labels the real frames and stills with the teacher's answers. |
 | `simple/teach_audit_sheets.py`, `simple/teach_mix.py` | The readers' audit sheets, and the training mix after the audit (`nl`: no item asks about lines). |
 | `simple/scope_train_sheets.py`, `simple/scope_apply.py` | The scope sheets, and the scope applied to a bank: out-of-scope overlay text becomes ignore. |
@@ -528,6 +530,14 @@ python simple.py run simple/depth_ring.py name=<net.pt> [...]
 python simple.py run simple/scope_test.py name=<net.pt> [...]
 python simple.py run simple/lines_real_score.py name=<net.pt> [...]
 ```
+
+Use a distinct name for each checkpoint in a comparison. Paths may contain `=`. When building
+a new mix, keep the original banks intact. The audit sheets highlight strokes at the training
+threshold (`CUT`, currently 38 of 255). The reviews refer to item and element numbers, so check
+the sheets again when source ordering or labels change. New manifests record the index digest,
+review decisions and line policy as those stages run. They cannot detect edits to an individual
+PNG or label archive made outside the pipeline. After a review change, rebuild the affected
+stages into new folders before starting a new run.
 
 An ignored stroke is written as `CUT // 2`: over 'no' and under the cut. A real-frame figure is fair only for
 frames no training mix holds: `real_tier` is in the mix, so `real_host2.py`'s real part is a training figure for a

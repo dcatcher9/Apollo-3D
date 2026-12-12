@@ -1020,20 +1020,7 @@ namespace offline_sbs {
         &stats,
         "FFprobe auxiliary packet stdout"
       );
-      const auto now = std::chrono::steady_clock::now();
-      const auto remaining = now < deadline ?
-                               std::chrono::duration_cast<
-                                 std::chrono::milliseconds
-                               >(deadline - now) :
-                               std::chrono::milliseconds {0};
-      const int code = child.wait(remaining);
-      if (code != 0) {
-        throw worker_error(
-          "child process exited " + std::to_string(code) +
-          "; see " + path_utf8(log_path)
-        );
-      }
-      child.terminate();
+      child.finish_until(deadline, log_path);
       return stats;
     }
 
@@ -1800,20 +1787,7 @@ namespace offline_sbs {
           nullptr,
           "FFprobe stdout"
         );
-        const auto now = std::chrono::steady_clock::now();
-        const auto remaining = now < deadline ?
-                                 std::chrono::duration_cast<
-                                   std::chrono::milliseconds
-                                 >(deadline - now) :
-                                 std::chrono::milliseconds {0};
-        const int code = child.wait(remaining);
-        if (code != 0) {
-          throw worker_error(
-            "child process exited " + std::to_string(code) +
-            "; see " + path_utf8(log_path)
-          );
-        }
-        child.terminate();
+        child.finish_until(deadline, log_path);
         remove_temporary_probe_best_effort(json_path);
         return result;
       } catch (...) {
@@ -1884,20 +1858,7 @@ namespace offline_sbs {
       std::istream stdout_stream(&stdout_buffer);
       stdout_stream.exceptions(std::ios::badbit);
       validate_encoded_packet_timeline(source, time_base, stdout_stream);
-      const auto now = std::chrono::steady_clock::now();
-      const auto remaining = now < deadline ?
-                               std::chrono::duration_cast<
-                                 std::chrono::milliseconds
-                               >(deadline - now) :
-                               std::chrono::milliseconds {0};
-      const int code = child.wait(remaining);
-      if (code != 0) {
-        throw worker_error(
-          "child process exited " + std::to_string(code) +
-          "; see " + path_utf8(log_path)
-        );
-      }
-      child.terminate();
+      child.finish_until(deadline, log_path);
     }
 
     stream_inventory_t parse_stream_inventory(

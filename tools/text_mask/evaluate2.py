@@ -83,6 +83,7 @@ import numpy as np  # noqa: E402
 
 import elements as E  # noqa: E402
 import paths  # noqa: E402
+from scoring_nets import scoring_state  # noqa: E402
 
 GW, GH, CW, CH = E.GW, E.GH, E.CW, E.CH
 CUT = E.CUT
@@ -414,7 +415,7 @@ def load(checkpoint, tier):
     dev = torch.device('cuda')
     from model import cap_gpu
     cap_gpu()
-    state = torch.load(checkpoint, map_location=dev, weights_only=True)
+    state = scoring_state(checkpoint)
     kind = state.get('kind', 'mask')
     if kind == 'mask':  # today's whole-picture model (lu27 and its rounds): strokes only, its own native pass
         # with its own skip (.1, as host_sbs_text_mask_cs.hlsl runs it): a skipped pixel's opacity, up to 25 of

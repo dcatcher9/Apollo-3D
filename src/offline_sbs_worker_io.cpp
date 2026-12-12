@@ -13,7 +13,6 @@
 #include <array>
 #include <cctype>
 #include <cstring>
-#include <limits>
 #include <openssl/rand.h>
 #include <thread>
 #include <utility>
@@ -757,19 +756,6 @@ namespace offline_sbs {
       }
     }
 
-    std::string child_process_t::read_line(const std::size_t limit) {
-      std::string line;
-      while (line.size() < limit) {
-        char character = 0;
-        read_exact(&character, 1);
-        line.push_back(character);
-        if (character == '\n') {
-          return line;
-        }
-      }
-      throw worker_error("decoder emitted an overlong frame header");
-    }
-
     std::size_t child_process_t::read_some(
       void *destination,
       const std::size_t capacity,
@@ -791,10 +777,9 @@ namespace offline_sbs {
       const auto request = static_cast<DWORD>(std::min<std::size_t>(capacity, 1024 * 1024));
       BOOL succeeded = ReadFile(stdout_read_, destination, request, &received, &operation);
       if (!succeeded && GetLastError() == ERROR_IO_PENDING) {
-        DWORD status;
-        do {
-          status = WaitForSingleObject(operation.hEvent, 25);
-        } while (status == WAIT_TIMEOUT && std::chrono::steady_clock::now() < deadline);
+        const auto status = WaitForSingleObject(
+          operation.hEvent, bounded_wait_ms(deadline - std::chrono::steady_clock::now())
+        );
         if (status != WAIT_OBJECT_0) {
           // Drain the canceled operation before its buffer and OVERLAPPED leave scope.
           CancelIoEx(stdout_read_, &operation);
@@ -810,41 +795,32 @@ namespace offline_sbs {
       return received;
     }
 
-    bool child_process_t::read_one_if_available() {
-      if (!stdout_read_) {
-        return false;
-      }
-      DWORD available = 0;
-      if (!PeekNamedPipe(
-            stdout_read_,
-            nullptr,
-            0,
-            nullptr,
-            &available,
-            nullptr
-          )) {
-        return false;
-      }
-      if (available == 0) {
-        return false;
-      }
-      char byte = 0;
-      read_exact(&byte, 1);
-      return true;
-    }
-
-    int child_process_t::wait(const std::chrono::milliseconds timeout) {
+    int child_process_t::wait(const std::chrono::steady_clock::duration timeout) {
       if (!process_) {
         throw worker_error("cannot wait for an invalid child");
       }
-      const DWORD wait_ms = timeout.count() >
-                                std::numeric_limits<DWORD>::max() ?
-                              INFINITE :
-                              static_cast<DWORD>(timeout.count());
-      if (WaitForSingleObject(process_, wait_ms) != WAIT_OBJECT_0) {
+      const auto status = WaitForSingleObject(process_, bounded_wait_ms(timeout));
+      if (status == WAIT_TIMEOUT) {
         throw worker_error("native child process timed out");
       }
+      if (status != WAIT_OBJECT_0) {
+        throw worker_error("native child process wait failed: " + std::to_string(GetLastError()));
+      }
       return exit_code();
+    }
+
+    void child_process_t::finish_until(
+      const std::chrono::steady_clock::time_point deadline,
+      const fs::path &log_path
+    ) {
+      const int code = wait(deadline - std::chrono::steady_clock::now());
+      if (code != 0) {
+        throw worker_error(
+          "child process exited " + std::to_string(code) +
+          "; see " + path_utf8(log_path)
+        );
+      }
+      terminate();
     }
 
     void child_process_t::terminate() noexcept {
@@ -900,22 +876,9 @@ namespace offline_sbs {
       const fs::path &log_path,
       const std::optional<fs::path> &stdout_path
     ) {
-      auto child = child_process_t::launch(
-        command,
-        working_directory,
-        log_path,
-        stdout_path
-      );
-      const int code = child.wait(
-        std::chrono::duration_cast<std::chrono::milliseconds>(child_timeout)
-      );
-      if (code != 0) {
-        throw worker_error(
-          "child process exited " + std::to_string(code) +
-          "; see " + path_utf8(log_path)
-        );
-      }
-      child.terminate();
+      const auto deadline = std::chrono::steady_clock::now() + child_timeout;
+      auto child = child_process_t::launch(command, working_directory, log_path, stdout_path);
+      child.finish_until(deadline, log_path);
     }
 
     nlohmann::json run_logged_json_bounded(
@@ -966,20 +929,7 @@ namespace offline_sbs {
         }
         bytes.append(buffer.data(), received);
       }
-      const auto now = std::chrono::steady_clock::now();
-      const auto remaining = now < deadline ?
-                               std::chrono::duration_cast<
-                                 std::chrono::milliseconds
-                               >(deadline - now) :
-                               std::chrono::milliseconds {0};
-      const int code = child.wait(remaining);
-      if (code != 0) {
-        throw worker_error(
-          "child process exited " + std::to_string(code) +
-          "; see " + path_utf8(log_path)
-        );
-      }
-      child.terminate();
+      child.finish_until(deadline, log_path);
       if (bytes.empty()) {
         throw worker_error(std::string(description) + " is empty");
       }

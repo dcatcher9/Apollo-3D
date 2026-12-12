@@ -5,6 +5,7 @@
 // standard includes
 #include <algorithm>
 #include <charconv>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -458,17 +459,23 @@ namespace config {
     }
   }
 
-  bool to_bool(std::string &boolean) {
-    std::transform(std::begin(boolean), std::end(boolean), std::begin(boolean), [](unsigned char ch) {
-      return (char) std::tolower(ch);
+  std::optional<bool> parse_bool(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+      return static_cast<char>(std::tolower(ch));
     });
-
-    return boolean == "true"sv ||
-           boolean == "yes"sv ||
-           boolean == "enable"sv ||
-           boolean == "enabled"sv ||
-           boolean == "on"sv ||
-           (std::find(std::begin(boolean), std::end(boolean), '1') != std::end(boolean));
+    constexpr auto space = " \t\r\n"sv;
+    const auto first = value.find_first_not_of(space);
+    if (first == std::string::npos) {
+      return std::nullopt;
+    }
+    const auto token = std::string_view(value).substr(first, value.find_last_not_of(space) - first + 1);
+    if (token == "true"sv || token == "yes"sv || token == "enable"sv || token == "enabled"sv || token == "on"sv || token == "1"sv) {
+      return true;
+    }
+    if (token == "false"sv || token == "no"sv || token == "disable"sv || token == "disabled"sv || token == "off"sv || token == "0"sv) {
+      return false;
+    }
+    return std::nullopt;
   }
 
   void bool_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, bool &input) {
@@ -479,7 +486,7 @@ namespace config {
       return;
     }
 
-    input = to_bool(tmp);
+    input = parse_bool(std::move(tmp)).value_or(false);
   }
 
   void double_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, double &input) {
@@ -683,9 +690,9 @@ namespace config {
     // absent.
     bool legacy_game = false;
     if (const auto legacy = vars.find("sbs_reshade"); legacy != vars.end()) {
-      const auto &text = legacy->second;
-      legacy_game = text == "enabled" || text == "on" || text == "true" || text == "1";
-      if (!legacy_game && text != "disabled" && text != "off" && text != "false" && text != "0") {
+      const auto parsed = parse_bool(std::move(legacy->second));
+      legacy_game = parsed.value_or(false);
+      if (!parsed.has_value()) {
         BOOST_LOG(warning) << "config: sbs_reshade must be enabled or disabled; reading it as disabled"sv;
       }
       vars.erase(legacy);
@@ -712,11 +719,8 @@ namespace config {
       if (entry == vars.end()) {
         return;
       }
-      const auto &text = entry->second;
-      if (text == "enabled" || text == "on" || text == "true" || text == "1") {
-        value = true;
-      } else if (text == "disabled" || text == "off" || text == "false" || text == "0") {
-        value = false;
+      if (const auto parsed = parse_bool(std::move(entry->second))) {
+        value = *parsed;
       } else {
         invalid(key);
       }
@@ -742,8 +746,7 @@ namespace config {
     // older switch for the shutter monitor and decides only when that choice is absent.
     bool legacy_monitor_enabled = false;
     if (const auto legacy = vars.find("local_monitor_enabled"); legacy != vars.end()) {
-      const auto &text = legacy->second;
-      legacy_monitor_enabled = text == "enabled" || text == "on" || text == "true" || text == "1";
+      legacy_monitor_enabled = parse_bool(std::move(legacy->second)).value_or(false);
       vars.erase(legacy);
     }
     auto chosen = legacy_monitor_enabled ? video_t::local_surface_e::shutter_monitor : video_t::local_surface_e::ar_glasses;

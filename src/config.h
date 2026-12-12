@@ -17,6 +17,9 @@
 #include "nvenc/nvenc_config.h"
 
 namespace config {
+  // Invalid tokens stay distinct from an explicit off for settings with stricter validation.
+  [[nodiscard]] std::optional<bool> parse_bool(std::string value);
+
   inline constexpr bool default_local_ar_virtual_display_only = true;
 
   // Authenticated Host SBS V2 policy: the fixed inference-shape budget and the private
