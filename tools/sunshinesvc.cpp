@@ -5,13 +5,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <format>
 #include <string>
-#include <Windows.h>
-#include <WtsApi32.h>
+#include <windows.h>
+#include <wtsapi32.h>
 
-// PROC_THREAD_ATTRIBUTE_JOB_LIST is currently missing from MinGW headers
-#ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
-  #define PROC_THREAD_ATTRIBUTE_JOB_LIST ProcThreadAttributeValue(13, FALSE, TRUE, FALSE)
-#endif
+#include "../src/platform/windows/process_attributes.h"
 
 SERVICE_STATUS_HANDLE service_status_handle;
 SERVICE_STATUS service_status;
@@ -75,23 +72,6 @@ HANDLE CreateJobObjectForChildProcess() {
   return job_handle;
 }
 
-LPPROC_THREAD_ATTRIBUTE_LIST AllocateProcThreadAttributeList(DWORD attribute_count) {
-  SIZE_T size;
-  InitializeProcThreadAttributeList(nullptr, attribute_count, 0, &size);
-
-  auto list = (LPPROC_THREAD_ATTRIBUTE_LIST) HeapAlloc(GetProcessHeap(), 0, size);
-  if (list == nullptr) {
-    return nullptr;
-  }
-
-  if (!InitializeProcThreadAttributeList(list, attribute_count, 0, &size)) {
-    HeapFree(GetProcessHeap(), 0, list);
-    return nullptr;
-  }
-
-  return list;
-}
-
 HANDLE DuplicateTokenForSession(DWORD console_session_id) {
   HANDLE current_token;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &current_token)) {
@@ -120,7 +100,14 @@ HANDLE OpenLogFileHandle() {
   // Create sunshine.log in SYSTEM's own temp folder (%SYSTEMROOT%\SystemTemp), which other accounts cannot write.
   // GetTempPathW would return %SYSTEMROOT%\Temp, where any user can create the log name first.
   WCHAR temp_path[MAX_PATH + 1];
-  const auto temp_path_length = GetTempPath2W(_countof(temp_path), temp_path);
+  const auto get_system_temp = reinterpret_cast<decltype(&GetTempPathW)>(
+    GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W")
+  );
+  if (!get_system_temp) {
+    SetLastError(ERROR_PROC_NOT_FOUND);
+    return INVALID_HANDLE_VALUE;
+  }
+  const auto temp_path_length = get_system_temp(_countof(temp_path), temp_path);
   if (temp_path_length == 0 || temp_path_length >= _countof(temp_path)) {
     if (temp_path_length != 0) {
       SetLastError(ERROR_BUFFER_OVERFLOW);
@@ -240,7 +227,7 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
     return;
   }
 
-  // We can use a single STARTUPINFOEXW for all the processes that we launch
+  // Common startup settings. Each launch supplies its own job and attributes.
   STARTUPINFOEXW startup_info = {};
   startup_info.StartupInfo.cb = sizeof(startup_info);
   startup_info.StartupInfo.lpDesktop = (LPWSTR) L"winsta0\\default";
@@ -248,19 +235,6 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
   startup_info.StartupInfo.hStdInput = nullptr;
   startup_info.StartupInfo.hStdOutput = log_file_handle;
   startup_info.StartupInfo.hStdError = log_file_handle;
-
-  // Allocate an attribute list with space for 2 entries
-  startup_info.lpAttributeList = AllocateProcThreadAttributeList(2);
-  if (startup_info.lpAttributeList == nullptr) {
-    // Tell SCM we failed to start
-    service_status.dwWin32ExitCode = GetLastError();
-    service_status.dwCurrentState = SERVICE_STOPPED;
-    SetServiceStatus(service_status_handle, &service_status);
-    return;
-  }
-
-  // Only allow Sunshine.exe to inherit the log file handle, not all inheritable handles
-  UpdateProcThreadAttribute(startup_info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &log_file_handle, sizeof(log_file_handle), nullptr, nullptr);
 
   // Tell SCM we're running (and stoppable now)
   service_status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_PRESHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE;
@@ -287,8 +261,16 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
       continue;
     }
 
-    // Start Sunshine.exe inside our job object
-    UpdateProcThreadAttribute(startup_info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle), nullptr, nullptr);
+    // The attribute values must remain valid for this launch. Do not append
+    // another job attribute to a previous child's list on service restart.
+    win_launch::attributes_t attributes {log_file_handle, job_handle};
+    startup_info.lpAttributeList = attributes.get();
+    if (!startup_info.lpAttributeList) {
+      service_status.dwWin32ExitCode = attributes.error();
+      CloseHandle(console_token);
+      CloseHandle(job_handle);
+      break;
+    }
 
     PROCESS_INFORMATION process_info;
     if (!CreateProcessAsUserW(console_token, L"Sunshine.exe", nullptr, nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, (LPSTARTUPINFOW) &startup_info, &process_info)) {
@@ -297,11 +279,16 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
       continue;
     }
 
-    bool still_running;
+    bool still_running = false;
     do {
       // Wait for the stop event to be set, Sunshine.exe to terminate, or the console session to change
       const HANDLE wait_objects[] = {stop_event, process_info.hProcess, session_change_event};
       switch (WaitForMultipleObjects(_countof(wait_objects), wait_objects, FALSE, INFINITE)) {
+        case WAIT_FAILED:
+          service_status.dwWin32ExitCode = GetLastError();
+          SetEvent(stop_event);
+          still_running = false;
+          break;
         case WAIT_OBJECT_0 + 2:
           if (WTSGetActiveConsoleSessionId() == console_session_id) {
             // The active console session didn't actually change. Let Sunshine keep running.
@@ -340,6 +327,8 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
     CloseHandle(console_token);
     CloseHandle(job_handle);
   }
+
+  CloseHandle(log_file_handle);
 
   // Let SCM know we've stopped
   service_status.dwCurrentState = SERVICE_STOPPED;

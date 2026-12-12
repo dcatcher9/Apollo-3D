@@ -1426,6 +1426,22 @@ namespace ar_glasses::rayneo {
 
     void run(std::stop_token stop_token) {
       unsigned consecutive_failures = 0;
+      const auto retry = [&](discovery_result_t &discovery, std::string_view failure, recovery_failure_e kind) {
+        publish_availability(wear_availability_e::unavailable);
+        log_retry(failure);
+        discovery.device.reset();
+        const auto delay = recovery_retry_delay(kind, device_notifications_registered_, consecutive_failures);
+        if (kind == recovery_failure_e::transient) {
+          advance_recovery_failure(consecutive_failures);
+        } else {
+          consecutive_failures = 0;
+        }
+        const auto wait = wait_for_control(stop_token, delay);
+        if (wait == wait_result_e::notified) {
+          consecutive_failures = 0;
+        }
+        return wait != wait_result_e::stopped && wait != wait_result_e::failed;
+      };
       while (!stop_token.stop_requested()) {
         const auto notifications = pending_notifications_.exchange(
           lifecycle_none,
@@ -1462,24 +1478,8 @@ namespace ar_glasses::rayneo {
 
         auto discovery = discover_unique_device();
         if (!discovery.device) {
-          publish_availability(wear_availability_e::unavailable);
-          log_retry(discovery.failure);
-          const auto delay = recovery_retry_delay(
-            discovery.failure_kind,
-            device_notifications_registered_,
-            consecutive_failures
-          );
-          if (discovery.failure_kind == recovery_failure_e::transient) {
-            advance_recovery_failure(consecutive_failures);
-          } else {
-            consecutive_failures = 0;
-          }
-          const auto wait = wait_for_control(stop_token, delay);
-          if (wait == wait_result_e::stopped || wait == wait_result_e::failed) {
+          if (!retry(discovery, discovery.failure, discovery.failure_kind)) {
             break;
-          }
-          if (wait == wait_result_e::notified) {
-            consecutive_failures = 0;
           }
           continue;
         }
@@ -1518,21 +1518,8 @@ namespace ar_glasses::rayneo {
           continue;
         }
         if (authentication.result != protocol_result_e::complete) {
-          publish_availability(wear_availability_e::unavailable);
-          log_retry(authentication.failure);
-          discovery.device.reset();
-          const auto delay = recovery_retry_delay(
-            recovery_failure_e::transient,
-            device_notifications_registered_,
-            consecutive_failures
-          );
-          advance_recovery_failure(consecutive_failures);
-          const auto wait = wait_for_control(stop_token, delay);
-          if (wait == wait_result_e::stopped || wait == wait_result_e::failed) {
+          if (!retry(discovery, authentication.failure, recovery_failure_e::transient)) {
             break;
-          }
-          if (wait == wait_result_e::notified) {
-            consecutive_failures = 0;
           }
           continue;
         }
@@ -1561,22 +1548,8 @@ namespace ar_glasses::rayneo {
         if (stream.had_valid_report) {
           consecutive_failures = 0;
         }
-        // Startup failures can return before monitor_sensor_stream() publishes its final state.
-        publish_availability(wear_availability_e::unavailable);
-        log_retry(stream.failure);
-        discovery.device.reset();
-        const auto delay = recovery_retry_delay(
-          recovery_failure_e::transient,
-          device_notifications_registered_,
-          consecutive_failures
-        );
-        advance_recovery_failure(consecutive_failures);
-        const auto wait = wait_for_control(stop_token, delay);
-        if (wait == wait_result_e::stopped || wait == wait_result_e::failed) {
+        if (!retry(discovery, stream.failure, recovery_failure_e::transient)) {
           break;
-        }
-        if (wait == wait_result_e::notified) {
-          consecutive_failures = 0;
         }
       }
       publish_availability(wear_availability_e::unavailable);

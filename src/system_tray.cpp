@@ -24,6 +24,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 // lib includes
 #include <tray/src/tray.h>
@@ -265,224 +266,95 @@ namespace system_tray {
     return 0;
   }
 
-  void update_tray_playing(std::string app_name) {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
+  // The tray library retains raw pointers. Keep their backing strings alive until
+  // the next update and change all fields under the same lifecycle lock.
+  static bool show_notification(
+    std::string title,
+    std::string text,
+    void (*callback)() = nullptr,
+    const char *icon = nullptr,
+    const char *notification_icon = TRAY_ICON,
+    std::string menu_text = {}
+  ) {
+    std::lock_guard lock(tray_lifecycle_mutex);
     if (!tray_initialized) {
-      return;
+      return false;
     }
-
+    static std::string current_title, current_text, current_menu;
     tray.notification_title = nullptr;
     tray.notification_text = nullptr;
     tray.notification_cb = nullptr;
     tray.notification_icon = nullptr;
-    tray.icon = TRAY_ICON_PLAYING;
+    if (icon) {
+      tray.icon = icon;
+    }
+    tray_update(&tray);
 
-    tray_update(&tray);
-    tray.icon = TRAY_ICON_PLAYING;
-    tray.notification_title = "App launched";
-    char msg[256];
-    static char force_close_msg[256];
-    snprintf(msg, std::size(msg), "%s launched.", app_name.c_str());
-    snprintf(force_close_msg, std::size(force_close_msg), "Force close [%s]", app_name.c_str());
-    tray.notification_text = msg;
-    tray.notification_icon = TRAY_ICON_PLAYING;
+    current_title = std::move(title);
+    current_text = std::move(text);
+    if (!menu_text.empty()) {
+      current_menu = std::move(menu_text);
+      tray.menu[2].text = current_menu.c_str();
+    }
+    tray.notification_title = current_title.c_str();
+    tray.notification_text = current_text.c_str();
+    tray.notification_icon = notification_icon;
+    tray.notification_cb = callback;
     tray.tooltip = product_display_name;
-    tray.menu[2].text = force_close_msg;
     tray_update(&tray);
+    return true;
+  }
+
+  void update_tray_playing(std::string app_name) {
+    show_notification("App launched", app_name + " launched.", nullptr,
+                      TRAY_ICON_PLAYING, TRAY_ICON_PLAYING, "Force close [" + app_name + "]");
   }
 
   void update_tray_stopped(std::string app_name) {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
-    if (!tray_initialized) {
-      return;
-    }
-
-    tray.notification_title = nullptr;
-    tray.notification_text = nullptr;
-    tray.notification_cb = nullptr;
-    tray.notification_icon = nullptr;
-    tray.icon = TRAY_ICON;
-    tray_update(&tray);
-    char msg[256];
-    snprintf(msg, std::size(msg), "Streaming stopped for %s", app_name.c_str());
-    tray.icon = TRAY_ICON;
-    tray.notification_icon = TRAY_ICON;
-    tray.notification_title = "Application Stopped";
-    tray.notification_text = msg;
-    tray.tooltip = product_display_name;
-    tray.menu[2].text = TRAY_MSG_NO_APP_RUNNING;
-    tray_update(&tray);
+    show_notification("Application Stopped", "Streaming stopped for " + app_name, nullptr,
+                      TRAY_ICON, TRAY_ICON, TRAY_MSG_NO_APP_RUNNING);
   }
 
-  void
-    update_tray_launch_error(std::string app_name, int exit_code) {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
-    if (!tray_initialized) {
-      return;
-    }
-
-    tray.notification_title = NULL;
-    tray.notification_text = NULL;
-    tray.notification_cb = NULL;
-    tray.notification_icon = NULL;
-    tray.icon = TRAY_ICON;
-    tray_update(&tray);
-    char msg[256];
-    snprintf(msg, std::size(msg), "Application %s exited too fast with code %d. Click here to terminate the stream.", app_name.c_str(), exit_code);
-    tray.icon = TRAY_ICON;
-    tray.notification_icon = TRAY_ICON;
-    tray.notification_title = "Launch Error";
-    tray.notification_text = msg;
-    tray.notification_cb = []() {
-      BOOST_LOG(info) << "Force stop from notification"sv;
-      terminate_active_session_off_tray_thread();
-    };
-    tray.tooltip = product_display_name;
-    tray_update(&tray);
+  void update_tray_launch_error(std::string app_name, int exit_code) {
+    show_notification(
+      "Launch Error",
+      "Application " + app_name + " exited too fast with code " + std::to_string(exit_code) +
+        ". Click here to terminate the stream.",
+      []() {
+        BOOST_LOG(info) << "Force stop from notification"sv;
+        terminate_active_session_off_tray_thread();
+      },
+      TRAY_ICON
+    );
   }
 
   void update_tray_require_pin() {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
-    if (!tray_initialized) {
-      return;
-    }
-
-    tray.notification_title = nullptr;
-    tray.notification_text = nullptr;
-    tray.notification_cb = nullptr;
-    tray.notification_icon = nullptr;
-    tray.icon = TRAY_ICON;
-    tray_update(&tray);
-    tray.icon = TRAY_ICON;
-    tray.notification_title = "Incoming Pairing Request";
-    tray.notification_text = "Click here to complete the pairing process";
-    tray.notification_icon = TRAY_ICON_LOCKED;
-    tray.tooltip = product_display_name;
-    tray.notification_cb = []() {
-      launch_ui("/pin#PIN");
-    };
-    tray_update(&tray);
+    show_notification("Incoming Pairing Request", "Click here to complete the pairing process",
+                      []() { launch_ui("/pin#PIN"); }, TRAY_ICON, TRAY_ICON_LOCKED);
   }
 
   bool update_tray_ar_display_decision(std::string display_name) {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
-    if (!tray_initialized) {
-      return false;
-    }
-
-    tray.notification_title = nullptr;
-    tray.notification_text = nullptr;
-    tray.notification_cb = nullptr;
-    tray.notification_icon = nullptr;
-    tray_update(&tray);
-    char msg[256];
-    snprintf(
-      msg,
-      std::size(msg),
-      "Is '%s' an AR display? Click to choose in Sunshine 3D.",
-      display_name.c_str()
-    );
-    tray.notification_title = "New Monitor Detected";
-    tray.notification_text = msg;
-    tray.notification_icon = TRAY_ICON;
-    tray.tooltip = product_display_name;
-    tray.notification_cb = []() {
-      launch_ui("/config#local-display");
-    };
-    tray_update(&tray);
-    return true;
+    return show_notification("New Monitor Detected",
+                             "Is '" + display_name + "' an AR display? Click to choose in Sunshine 3D.",
+                             []() { launch_ui("/config#local-display"); });
   }
 
   bool update_tray_game3d_setup(std::string game_name, std::string detail) {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
-    if (!tray_initialized) {
-      return false;
-    }
-
-    tray.notification_title = nullptr;
-    tray.notification_text = nullptr;
-    tray.notification_cb = nullptr;
-    tray.notification_icon = nullptr;
-    tray_update(&tray);
-    char msg[256];
-    snprintf(msg, std::size(msg), "%s: %s Click to view setup.", game_name.c_str(), detail.c_str());
-    tray.notification_title = "Game 3D Setup";
-    tray.notification_text = msg;
-    tray.notification_icon = TRAY_ICON;
-    tray.tooltip = product_display_name;
-    tray.notification_cb = []() {
-      launch_ui("/#game3d-setup");
-    };
-    tray_update(&tray);
-    return true;
+    return show_notification("Game 3D Setup", game_name + ": " + detail + " Click to view setup.",
+                             []() { launch_ui("/#game3d-setup"); });
   }
 
-  void
-    update_tray_paired(std::string device_name) {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
-    if (!tray_initialized) {
-      return;
-    }
-
-    tray.notification_title = NULL;
-    tray.notification_text = NULL;
-    tray.notification_cb = NULL;
-    tray.notification_icon = NULL;
-    tray_update(&tray);
-    char msg[256];
-    snprintf(msg, std::size(msg), "Device %s paired Succesfully. Please make sure you have access to the device.", device_name.c_str());
-    tray.notification_title = "Device Paired Succesfully";
-    tray.notification_text = msg;
-    tray.notification_icon = TRAY_ICON;
-    tray.tooltip = product_display_name;
-    tray_update(&tray);
+  void update_tray_paired(std::string device_name) {
+    show_notification("Device Paired Successfully",
+                      "Device " + device_name + " paired successfully. Please make sure you have access to the device.");
   }
 
-  void
-    update_tray_client_connected(std::string client_name) {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
-    if (!tray_initialized) {
-      return;
-    }
-
-    tray.notification_title = NULL;
-    tray.notification_text = NULL;
-    tray.notification_cb = NULL;
-    tray.notification_icon = NULL;
-    tray.icon = TRAY_ICON;
-    tray_update(&tray);
-    char msg[256];
-    snprintf(msg, std::size(msg), "%s has connected to the session.", client_name.c_str());
-    tray.notification_title = "Client Connected";
-    tray.notification_text = msg;
-    tray.notification_icon = TRAY_ICON;
-    tray.tooltip = product_display_name;
-    tray_update(&tray);
+  void update_tray_client_connected(std::string client_name) {
+    show_notification("Client Connected", client_name + " has connected to the session.", nullptr, TRAY_ICON);
   }
 
   bool update_tray_notice(std::string title, std::string text) {
-    auto lock = std::lock_guard(tray_lifecycle_mutex);
-    if (!tray_initialized) {
-      return false;
-    }
-
-    tray.notification_title = nullptr;
-    tray.notification_text = nullptr;
-    tray.notification_cb = nullptr;
-    tray.notification_icon = nullptr;
-    tray_update(&tray);
-    tray.notification_title = title.c_str();
-    tray.notification_text = text.c_str();
-    tray.notification_icon = TRAY_ICON;
-    tray.tooltip = product_display_name;
-    tray.notification_cb = []() {
-      launch_ui("/troubleshooting");
-    };
-    tray_update(&tray);
-    // The strings above end with this call: nothing may read them afterwards.
-    tray.notification_title = nullptr;
-    tray.notification_text = nullptr;
-    return true;
+    return show_notification(std::move(title), std::move(text), []() { launch_ui("/troubleshooting"); });
   }
 
   // Threading functions available on all platforms

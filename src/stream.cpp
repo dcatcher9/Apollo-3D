@@ -639,8 +639,8 @@ namespace stream {
         if (!ctx.recv_thread.joinable()) {
           try {
             ctx.recv_thread = std::thread {recvThread, std::ref(ctx)};
-          } catch (const std::system_error &error) {
-            BOOST_LOG(error) << "Cannot start the media receiver: "sv << error.what();
+          } catch (const std::system_error &exception) {
+            BOOST_LOG(error) << "Cannot start the media receiver: "sv << exception.what();
             return -1;
           }
         }
@@ -655,8 +655,8 @@ namespace stream {
             permissions(session),
             session.config.client_supports_authored_pcm
           );
-        } catch (const std::exception &error) {
-          BOOST_LOG(error) << "Remote session preparation failed: "sv << error.what();
+        } catch (const std::exception &exception) {
+          BOOST_LOG(error) << "Remote session preparation failed: "sv << exception.what();
           remote_session_active = false;
           retain_or_stop_session_locked();
           return -1;

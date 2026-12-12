@@ -406,39 +406,34 @@ namespace platf {
                process_session == active_session_;
       }
 
-      bool currentWindowsIdentifyShell(DWORD expected_pid) const {
+      struct shell_windows_t {
+        DWORD shell = 0;
+        DWORD tray = 0;
+      };
+
+      shell_windows_t currentShellWindows() const {
+        shell_windows_t ids;
         if (WTSGetActiveConsoleSessionId() != active_session_) {
-          return false;
+          return ids;
         }
-        const auto shell_window = GetShellWindow();
-        const auto tray_window = FindWindowW(L"Shell_TrayWnd", nullptr);
-        DWORD current_shell_pid = 0;
-        DWORD current_tray_pid = 0;
-        if (shell_window) {
-          GetWindowThreadProcessId(shell_window, &current_shell_pid);
+        if (const auto shell = GetShellWindow()) {
+          GetWindowThreadProcessId(shell, &ids.shell);
         }
-        if (tray_window) {
-          GetWindowThreadProcessId(tray_window, &current_tray_pid);
+        if (const auto tray = FindWindowW(L"Shell_TrayWnd", nullptr)) {
+          GetWindowThreadProcessId(tray, &ids.tray);
         }
-        return current_shell_pid == expected_pid &&
-               (current_tray_pid == 0 || current_tray_pid == expected_pid) &&
+        return ids;
+      }
+
+      bool currentWindowsIdentifyShell(DWORD expected_pid) const {
+        const auto [shell, tray] = currentShellWindows();
+        return shell == expected_pid &&
+               (tray == 0 || tray == expected_pid) &&
                shellPidBelongsToOriginalSession(expected_pid);
       }
 
       bool replacementShellPresent(bool require_taskbar) const {
-        if (WTSGetActiveConsoleSessionId() != active_session_) {
-          return false;
-        }
-        const auto shell_window = GetShellWindow();
-        const auto tray_window = FindWindowW(L"Shell_TrayWnd", nullptr);
-        DWORD replacement_pid = 0;
-        DWORD tray_pid = 0;
-        if (shell_window) {
-          GetWindowThreadProcessId(shell_window, &replacement_pid);
-        }
-        if (tray_window) {
-          GetWindowThreadProcessId(tray_window, &tray_pid);
-        }
+        const auto [replacement_pid, tray_pid] = currentShellWindows();
         if (replacement_pid == 0 ||
             replacement_pid == shell_pid_ ||
             (require_taskbar ?
