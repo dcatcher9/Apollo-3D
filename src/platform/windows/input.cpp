@@ -1510,8 +1510,8 @@ namespace platf {
       (sidecar->*submit)(event);
       return nullptr;
     }
-    const auto &target = raw->vigem->gamepads[nr].gp;
-    return target && vigem_target_get_type(target.get()) == DualShock4Wired ? raw->vigem.get() : nullptr;
+    auto *const target = raw->vigem->gamepads[nr].gp.get();
+    return target && vigem_target_get_type(target) == DualShock4Wired ? raw->vigem.get() : nullptr;
   }
 
   void gamepad_touch(input_t &input, const gamepad_touch_t &touch) {
