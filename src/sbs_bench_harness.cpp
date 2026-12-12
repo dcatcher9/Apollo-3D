@@ -3129,7 +3129,7 @@ namespace sbs_bench {
             {"step_buffer", binding(step_path, sizeof(step))},
             {"selected_mask", {{"file", relative_mask.generic_string()}, {"sha256", mask_digest},
                 {"size", {frame_width, mask_height}}, {"source_rect", rect},
-                {"byte_count", static_cast<std::uint64_t>(frame_width) * mask_height * 4u}, {"format", "r32_uint_little_endian_0_or_1"}}},
+                {"byte_count", static_cast<std::uint64_t>(frame_width) * mask_height * 4u}, {"format", "r32_uint_little_endian_0_1_or_2"}}},
             {"alpha8", alpha8}, {"output_file", relative_output.generic_string()}, {"output_sha256", output_digest},
             {"output_size", {sbs_w, sbs_h}},
             {"shared_warp", {{"renderer", "shared-ui-pin-band"}, {"shape", evidence.shared_warp_shape},

@@ -88,8 +88,7 @@ The section keeps its name because the harness flag does; what it qualifies is t
 Ordinary `run_eval.py` metric images use only authenticated Base and pass no subtitle flag. They
 do not qualify the live subtitle route. This file-fed qualification is the only harness check of
 that route. It runs the real estimator, the text protection (mask and plane), the shared UI
-warp and its draw recorder on fixed sources. There is no Python launcher or validator for it;
-run the harness directly:
+warp and its draw recorder on fixed sources. Run the harness directly:
 
 ```powershell
 cmake-build-relwithdebinfo/sunshine.exe <conf> --sbs-bench `
@@ -117,11 +116,15 @@ Per-frame evidence lives under `text-mask/frame_<id>/`:
 | File | Content |
 |---|---|
 | `sbs.png` | The actual selected stereo output |
-| `selected.u32` | The literal matte bound at t3, little-endian R32_UINT, native band: 1 protected as text, 2 only as a corner logo |
+| `selected.u32` | The literal matte bound at t3, little-endian R32_UINT, native band. 0 is unprotected, 1 is text and 2 is line-only protection. |
 | `alpha8.u32` | The mask's opacity, 0 to 255, native band |
 | `step.u32` | The step record: word 0 is 1 when the mask network ran for this observation |
 
-There are no line or rectangle records: the matte is the protection.
+The matte carries the protection. There are no separate line or rectangle records.
+Check the plane bindings, digests, value ranges and cutoff against an actual run with
+`& $SbsbenchPython tests/integration/check_text_mask_qualification.py <out-dir>`.
+Pass multiple output directories and `--require-line` to require at least one line-only
+pixel across those fixtures.
 
 This file-fed full-source check establishes renderer wiring and provenance. It does
 not establish live capture eligibility, window-region behavior, visual quality or live timing.
