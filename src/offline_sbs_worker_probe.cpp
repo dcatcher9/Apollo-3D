@@ -817,7 +817,8 @@ namespace offline_sbs {
     enum class probe_array_e { frames, packets };
 
     // The document has one named array at depth one, with descriptor objects
-    // at depth two. Frames may contain nested side data. Packets are flat.
+    // at depth two. FFprobe can include packet side data (e.g. AAC priming)
+    // even when only packet timestamps and stream indices were requested.
     template<class Consume>
     void parse_descriptor_array(
       bounded_probe_streambuf_t &buffer,
@@ -833,6 +834,7 @@ namespace offline_sbs {
       const std::string descriptor = packets ? "auxiliary packet" : "frame";
       bool root = false, expect_array = false, saw_array = false, in_array = false;
       bool inside = false;
+      bool packet_side_data = false;
       using event_t = nlohmann::json::parse_event_t;
       const auto callback = [&](int depth, event_t event, nlohmann::json &parsed) {
         if (depth == 0) {
@@ -874,8 +876,19 @@ namespace offline_sbs {
           } else {
             throw worker_error("FFprobe " + descriptor + " descriptor is malformed");
           }
-        } else if (packets && (event == event_t::object_start || event == event_t::array_start)) {
-          throw worker_error("FFprobe auxiliary packet descriptor is malformed");
+        } else if (packets) {
+          // Keep the descriptor byte bound and admit only the FFprobe layout:
+          // scalar fields plus side_data_list containing flat objects.
+          if (depth == 3 && event == event_t::key) {
+            packet_side_data = parsed == "side_data_list";
+          } else if (depth == 3 && !packet_side_data && event == event_t::value) {
+            return true;
+          } else if (!packet_side_data ||
+                     (depth == 3 && event != event_t::array_start && event != event_t::array_end) ||
+                     (depth == 4 && event != event_t::object_start && event != event_t::object_end) ||
+                     (depth == 5 && event != event_t::key && event != event_t::value)) {
+            throw worker_error("FFprobe auxiliary packet descriptor is malformed");
+          }
         }
         return true;
       };

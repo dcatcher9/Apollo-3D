@@ -917,6 +917,37 @@ TEST(OfflineSbsWorker, RejectsPacketCountAtIncrementalBoundaryAndCleansProbe) {
   EXPECT_FALSE(fs::exists(path));
 }
 
+TEST(OfflineSbsWorker, ReadsAacPrimingSideDataWithoutRetainingOrFlatteningPackets) {
+  const auto path = fs::temp_directory_path() /
+    ("sunshine3d-aac-priming-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+  {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(output);
+    output << R"({"packets":[{"stream_index":1,"pts":-1008,"dts":-1008,"duration":1024,)"
+           << R"("side_data_list":[{"side_data_type":"Skip Samples","skip_samples":1008,"discard_padding":0}]},)"
+           << R"({"stream_index":1,"pts":16,"dts":16,"duration":1024}]})";
+  }
+  const auto parsed = offline_sbs::parse_and_remove_ffprobe_packets_for_test(path, 2);
+  EXPECT_EQ(parsed.packet_count, 2u);
+  EXPECT_EQ(parsed.peak_retained_packet_descriptors, 1u);
+  EXPECT_FALSE(fs::exists(path));
+  for (const auto *member : {
+         R"("pts":[{}])",
+         R"("side_data_list":{})",
+         R"("side_data_list":[42])",
+         R"("side_data_list":[{"nested":[]}])",
+       }) {
+    SCOPED_TRACE(member);
+    {
+      std::ofstream output(path, std::ios::binary | std::ios::trunc);
+      ASSERT_TRUE(output);
+      output << R"({"packets":[{"stream_index":1,)" << member << "}]}";
+    }
+    EXPECT_THROW(offline_sbs::parse_and_remove_ffprobe_packets_for_test(path, 2), std::runtime_error);
+    EXPECT_FALSE(fs::exists(path));
+  }
+}
+
 TEST(OfflineSbsWorker, RejectsMalformedIncrementalPacketAndCleansProbe) {
   const auto path =
     fs::temp_directory_path() /
