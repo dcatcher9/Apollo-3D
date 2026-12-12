@@ -53,6 +53,9 @@ GPU_SPARE = 300 * 2 ** 20
 def cap_gpu(device=0):
     """Caps this process's PyTorch memory on the device (see GPU_SPARE) and returns the cap in bytes."""
     import os
+    # The allocator requires an explicit ordinal even when mem_get_info accepts "cuda".
+    if isinstance(device, torch.device) and device.type == 'cuda' and device.index is None:
+        device = torch.cuda.current_device()
     free, total = torch.cuda.mem_get_info(device)
     share = os.environ.get('TEXT_MASK_GPU_SHARE')
     share = float(share) if share else max(.05, (free - GPU_SPARE) / total)
