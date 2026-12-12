@@ -3245,7 +3245,7 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   tuple_t expected;
   // What every published text tuple must satisfy, whatever the picture: the identity and the
   // plane's state name the observation, the identity says whether the mask network ran for
-  // it, the matte is the band's size and holds only 0 and 1, the plane's count of protected
+  // it, the matte is the band's size and holds only 0, 1 and 2, the plane's count of protected
   // pixels is the matte's, and the condition agrees with the plane's state. `scene_clock` is
   // the source time of the depth the text was observed against: the observation's own when its
   // depth was inferred, the kept depth's owner's when it was kept.
@@ -3295,11 +3295,12 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     EXPECT_EQ(plane[v2::subtitle_plane_warmup_word], 0u);
     EXPECT_TRUE(models::host_sbs_subtitle_plane::state_words_are_canonical(plane, v2::display_budget()));
     EXPECT_TRUE(models::host_sbs_subtitle_plane::condition_words_match_plane(condition, plane, true));
-    bool binary_matte = true;
+    // 1 where text protects a pixel, 2 where only a line does (docs/host-sbs.md, the native pass).
+    bool known_matte = true;
     for (std::size_t pixel = 0u; pixel < tuple[matte_view].bytes.size() / sizeof(std::uint32_t); ++pixel) {
-      binary_matte &= word(tuple[matte_view], pixel) <= 1u;
+      known_matte &= word(tuple[matte_view], pixel) <= 2u;
     }
-    EXPECT_TRUE(binary_matte);
+    EXPECT_TRUE(known_matte);
     if (plane[v2::subtitle_plane_flags_word] == v2::subtitle_plane_current_valid_flag) {
       // The counts are source pixels: the protected ones are exactly the matte's.
       EXPECT_EQ(plane[v2::subtitle_plane_adaptive_offset + 13u], protected_pixels(tuple[matte_view]));

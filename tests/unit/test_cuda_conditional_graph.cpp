@@ -2575,6 +2575,10 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtTextMaskTopology) {
   nvinfer1::IExecutionContext *execution = engine->createExecutionContext();
   ASSERT_NE(execution, nullptr);
 
+  // The engine holds one profile a trained shape; the host binds the 16:9 one, and so does this.
+  CUstream stream = nullptr;
+  ASSERT_EQ(cuda.cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING), CUDA_SUCCESS);
+  ASSERT_TRUE(execution->setOptimizationProfileAsync(models::text_mask_engine_profile, stream));
   nvinfer1::Dims input_dims {};
   input_dims.nbDims = 4;
   input_dims.d[0] = 1;
@@ -2600,8 +2604,6 @@ TEST(CudaConditionalGraphHardware, AuditsCapturedTensorRtTextMaskTopology) {
   ASSERT_TRUE(execution->setTensorAddress(
     models::text_mask_output_tensor.data(), reinterpret_cast<void *>(device_output)
   ));
-  CUstream stream = nullptr;
-  ASSERT_EQ(cuda.cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING), CUDA_SUCCESS);
   ASSERT_TRUE(execution->enqueueV3(stream));
   ASSERT_EQ(cuda.cuStreamSynchronize(stream), CUDA_SUCCESS);
 
