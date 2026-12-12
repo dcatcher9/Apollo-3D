@@ -1148,33 +1148,28 @@ namespace sunshine_game3d {
       views.fill(null_srv);
       cmd->push_descriptors(api::shader_stage::compute, layout, 2,
         {{}, 0, 0, uint32_t(views.size()), api::descriptor_type::shader_resource_view, views.data()});
-      auto &t = textures[detection_decision];
-      cmd->barrier(t.resource, api::resource_usage::shader_resource, api::resource_usage::copy_source);
-      if (context11.p) context11->CopyResource(detection_readback11.p, reinterpret_cast<ID3D11Resource *>(t.resource.handle));
-      else {
-        D3D12_TEXTURE_COPY_LOCATION source{}, destination{};
-        source.pResource = reinterpret_cast<ID3D12Resource *>(t.resource.handle);
-        source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        destination.pResource = detection_readback12.p; destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-        destination.PlacedFootprint = detection_footprint;
-        reinterpret_cast<ID3D12GraphicsCommandList *>(cmd->get_native())->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
-      }
-      cmd->barrier(t.resource, api::resource_usage::copy_source, api::resource_usage::shader_resource);
+      const auto copy_diagnostic = [&](api::resource resource, ID3D11Resource *target11,
+                                       ID3D12Resource *target12, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT &footprint) {
+        cmd->barrier(resource, api::resource_usage::shader_resource, api::resource_usage::copy_source);
+        if (context11.p) {
+          context11->CopyResource(target11, reinterpret_cast<ID3D11Resource *>(resource.handle));
+        } else {
+          D3D12_TEXTURE_COPY_LOCATION source{}, destination{};
+          source.pResource = reinterpret_cast<ID3D12Resource *>(resource.handle);
+          source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+          destination.pResource = target12;
+          destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+          destination.PlacedFootprint = footprint;
+          reinterpret_cast<ID3D12GraphicsCommandList *>(cmd->get_native())->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+        }
+        cmd->barrier(resource, api::resource_usage::copy_source, api::resource_usage::shader_resource);
+      };
+      copy_diagnostic(textures[detection_decision].resource, detection_readback11.p, detection_readback12.p, detection_footprint);
       // The counters through this frame, under the same fence, with the CPU
       // counts of every render recorded so far.
       counters_pending = counter_words != 0;
       if (counters_pending) {
-        cmd->barrier(counter_texture.resource, api::resource_usage::shader_resource, api::resource_usage::copy_source);
-        if (context11.p) context11->CopyResource(counters_readback11.p, reinterpret_cast<ID3D11Resource *>(counter_texture.resource.handle));
-        else {
-          D3D12_TEXTURE_COPY_LOCATION source{}, destination{};
-          source.pResource = reinterpret_cast<ID3D12Resource *>(counter_texture.resource.handle);
-          source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-          destination.pResource = counters_readback12.p; destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-          destination.PlacedFootprint = counters_footprint;
-          reinterpret_cast<ID3D12GraphicsCommandList *>(cmd->get_native())->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
-        }
-        cmd->barrier(counter_texture.resource, api::resource_usage::copy_source, api::resource_usage::shader_resource);
+        copy_diagnostic(counter_texture.resource, counters_readback11.p, counters_readback12.p, counters_footprint);
         decision.pend_counts();
       }
       decision.pend_sample(observation, input.signatures);

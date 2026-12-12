@@ -20,6 +20,7 @@
 #include <utility>
 
 #include <d3dcompiler.h>
+#include "sbs_bench_readback.h"
 #include <nlohmann/json.hpp>
 
 #include "crypto.h"
@@ -288,6 +289,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     std::vector<std::uint32_t> read_buffer_words(
       ID3D11Device *device,
       ID3D11DeviceContext *context,
+      ComPtr<ID3D11Buffer> &staging,
       ID3D11Buffer *source,
       const std::size_t word_count
     ) {
@@ -300,28 +302,22 @@ void main(uint3 id : SV_DispatchThreadID) {
       if (desc.ByteWidth < word_count * sizeof(std::uint32_t)) {
         return {};
       }
-      desc.Usage = D3D11_USAGE_STAGING;
-      desc.BindFlags = 0u;
-      desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-      desc.MiscFlags = 0u;
-      ComPtr<ID3D11Buffer> staging;
-      if (FAILED(device->CreateBuffer(&desc, nullptr, &staging))) {
+      if (!readback::queue_copy(device, context, source, desc, staging)) {
         return {};
       }
-      context->CopyResource(staging.Get(), source);
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+      readback::mapped_read_t mapped {context, staging.Get()};
+      if (!mapped) {
         return {};
       }
       std::vector<std::uint32_t> values(word_count);
       std::memcpy(values.data(), mapped.pData, values.size() * sizeof(values.front()));
-      context->Unmap(staging.Get(), 0);
       return values;
     }
 
     std::vector<float> read_float_texture(
       ID3D11Device *device,
       ID3D11DeviceContext *context,
+      ComPtr<ID3D11Texture2D> &staging,
       ID3D11Texture2D *source,
       const UINT width,
       const UINT height
@@ -335,17 +331,11 @@ void main(uint3 id : SV_DispatchThreadID) {
           desc.Format != DXGI_FORMAT_R32_FLOAT) {
         return {};
       }
-      desc.Usage = D3D11_USAGE_STAGING;
-      desc.BindFlags = 0u;
-      desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-      desc.MiscFlags = 0u;
-      ComPtr<ID3D11Texture2D> staging;
-      if (FAILED(device->CreateTexture2D(&desc, nullptr, &staging))) {
+      if (!readback::queue_copy(device, context, source, desc, staging)) {
         return {};
       }
-      context->CopyResource(staging.Get(), source);
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+      readback::mapped_read_t mapped {context, staging.Get(), width * sizeof(float)};
+      if (!mapped) {
         return {};
       }
       std::vector<float> values(static_cast<std::size_t>(width) * height);
@@ -360,7 +350,6 @@ void main(uint3 id : SV_DispatchThreadID) {
           values.begin() + static_cast<std::size_t>(y) * width
         );
       }
-      context->Unmap(staging.Get(), 0);
       return values;
     }
 
@@ -377,6 +366,9 @@ void main(uint3 id : SV_DispatchThreadID) {
   struct depth_coordinate_v2_gpu_replay::impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Buffer> frame_stage, state_stage;
+    // All six float textures are consumed serially at the same resolution.
+    ComPtr<ID3D11Texture2D> float_stage;
     fs::path manifest_path;
     std::string manifest_sha256;
     std::string model_name;
@@ -1144,21 +1136,21 @@ void main(uint3 id : SV_DispatchThreadID) {
       context->CSSetConstantBuffers(0, 3, null_constants);
 
       const auto frame_words = read_buffer_words(
-        device.Get(), context.Get(), frame_buffer.Get(), v2::frame_stats_float_count);
+        device.Get(), context.Get(), frame_stage, frame_buffer.Get(), v2::frame_stats_float_count);
       const auto state_words = read_buffer_words(
-        device.Get(), context.Get(), state_buffer.Get(), v2::state_float_count);
+        device.Get(), context.Get(), state_stage, state_buffer.Get(), v2::state_float_count);
       const auto canonical = read_float_texture(
-        device.Get(), context.Get(), coordinate_texture.Get(), width, height);
+        device.Get(), context.Get(), float_stage, coordinate_texture.Get(), width, height);
       const auto candidate = read_float_texture(
-        device.Get(), context.Get(), candidate_texture.Get(), width, height);
+        device.Get(), context.Get(), float_stage, candidate_texture.Get(), width, height);
       const auto vertical_majorant = read_float_texture(
-        device.Get(), context.Get(), vertical_majorant_texture.Get(), width, height);
+        device.Get(), context.Get(), float_stage, vertical_majorant_texture.Get(), width, height);
       const auto vertical_conditioned = read_float_texture(
-        device.Get(), context.Get(), vertical_conditioned_texture.Get(), width, height);
+        device.Get(), context.Get(), float_stage, vertical_conditioned_texture.Get(), width, height);
       const auto final_values = read_float_texture(
-        device.Get(), context.Get(), final_texture.Get(), width, height);
+        device.Get(), context.Get(), float_stage, final_texture.Get(), width, height);
       const auto encoded = read_float_texture(
-        device.Get(), context.Get(), encoded_texture.Get(), width, height);
+        device.Get(), context.Get(), float_stage, encoded_texture.Get(), width, height);
       const std::size_t element_count = static_cast<std::size_t>(width) * height;
       if (frame_words.size() != v2::frame_stats_float_count ||
           state_words.size() != v2::state_float_count ||
