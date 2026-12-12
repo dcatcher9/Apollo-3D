@@ -211,6 +211,7 @@ namespace stream {
   };
 
   struct audio_channel_t {
+    static constexpr auto shard_size = crypto::cipher::round_to_pkcs7_padded(2048);
     int packet_duration;
     boost::asio::ip::address local_address;
     std::atomic_bool active {true};

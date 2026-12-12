@@ -7,6 +7,8 @@
 // standard includes
 #include <array>
 #include <span>
+#include <limits>
+#include <stdexcept>
 
 // lib includes
 #include <openssl/evp.h>
@@ -131,7 +133,11 @@ namespace crypto {
     constexpr std::size_t tag_size = 16;
 
     constexpr std::size_t round_to_pkcs7_padded(std::size_t size) {
-      return ((size + 15) / 16) * 16;
+      // PKCS#7 adds a full block to block-aligned input, including empty input.
+      if (size > std::numeric_limits<std::size_t>::max() - 16) {
+        throw std::length_error("AES padded length overflow");
+      }
+      return size + (16 - size % 16);
     }
 
     class cipher_t {
@@ -141,7 +147,7 @@ namespace crypto {
 
       aes_t key;
 
-      bool padding;
+      bool padding = true;
     };
 
     class ecb_t: public cipher_t {
@@ -209,13 +215,13 @@ namespace crypto {
 
       /**
        * @brief Encrypts the plaintext using AES CBC mode.
-       * length of cipher must be at least: round_to_pkcs7_padded(plaintext.size())
+       * The output span must include room for a full padding block when aligned and padded.
        * @param plaintext The plaintext data to be encrypted.
        * @param cipher The buffer where the resulting ciphertext will be written.
        * @param iv The initialization vector to be used for the encryption.
        * @return The total length of the ciphertext written into cipher. Returns -1 in case of an error.
        */
-      int encrypt(const std::string_view &plaintext, std::uint8_t *cipher, aes_t *iv);
+      int encrypt(const std::string_view &plaintext, std::span<std::uint8_t> cipher, aes_t *iv);
     };
   }  // namespace cipher
 }  // namespace crypto

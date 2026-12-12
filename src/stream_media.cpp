@@ -860,7 +860,7 @@ namespace stream {
           reinterpret_cast<const char *>(std::begin(packet_data)),
           packet_data.size()
         },
-        shards_p[sequenceNumber % RTPA_DATA_SHARDS],
+        {shards_p[sequenceNumber % RTPA_DATA_SHARDS], audio_channel_t::shard_size},
         &iv
       );
       if (bytes < 0) {
