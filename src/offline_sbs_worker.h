@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace offline_sbs {
@@ -168,7 +169,8 @@ namespace offline_sbs {
 
   std::vector<std::string> build_ffprobe_command(
     const worker_spec_t &spec,
-    const std::filesystem::path &media_path
+    const std::filesystem::path &media_path,
+    bool include_decode_packets = false
   );
 
   std::vector<std::string> build_decoder_command(
@@ -177,6 +179,13 @@ namespace offline_sbs {
   );
 
 #ifdef SUNSHINE_TESTS
+  std::pair<std::string, std::vector<std::string>> whole_clip_encode_plan_for_test(
+    const worker_spec_t &spec,
+    const media_contract_t &media,
+    std::uint32_t width,
+    std::uint32_t height
+  );
+
   bool native_stdout_pipe_error_is_eof_for_test(
     std::uint32_t error
   ) noexcept;

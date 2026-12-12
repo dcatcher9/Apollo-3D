@@ -547,12 +547,36 @@ namespace offline_sbs {
       std::uintmax_t probe_bytes = 0;
     };
 
+    enum class source_timing_e { strict, matroska, reordered_mov };
+
+    bool is_matroska(const nlohmann::json &format) {
+      const auto name = format.value("format_name", "");
+      return name == "matroska" || name == "matroska,webm";
+    }
+
+    source_timing_e source_timing(const nlohmann::json &metadata, bool source) {
+      const auto *format = object_member(metadata, "format");
+      if (!source || !format || !format->is_object()) {
+        return source_timing_e::strict;
+      }
+      if (is_matroska(*format)) {
+        return source_timing_e::matroska;
+      }
+      const auto name = format->value("format_name", "");
+      if ((name == "mov" || name == "mp4" || name.starts_with("mov,mp4,")) &&
+          optional_integer_json(metadata.at("streams").at(0), "has_b_frames").value_or(0) > 0) {
+        return source_timing_e::reordered_mov;
+      }
+      return source_timing_e::strict;
+    }
+
     media_contract_t parse_ffprobe_frames_incrementally(
       const nlohmann::json &stream,
       std::istream &input,
       bool require_source_packet_durations,
       streaming_probe_stats_t *stats,
-      std::string_view description
+      std::string_view description,
+      source_timing_e timing = source_timing_e::strict
     );
 
 #ifdef SUNSHINE_TESTS
@@ -578,7 +602,7 @@ namespace offline_sbs {
         "-show_format",
         "-show_entries",
         "stream=index,codec_name,profile,codec_tag_string,pix_fmt,width,height,"
-        "sample_aspect_ratio,field_order,time_base,"
+        "sample_aspect_ratio,field_order,time_base,start_pts,has_b_frames,"
         "avg_frame_rate,r_frame_rate,duration_ts,duration,color_range,color_space,"
         "color_transfer,color_primaries:stream_tags=rotate,DURATION:"
         "stream_side_data=side_data_type,rotation,red_x,red_y,green_x,green_y,"
@@ -853,7 +877,7 @@ namespace offline_sbs {
       std::optional<std::uintmax_t> descriptor_start_;
     };
 
-    enum class probe_array_e { frames, packets };
+    enum class probe_array_e { frames, packets, packets_and_frames };
 
     // The document has one named array at depth one, with descriptor objects
     // at depth two. FFprobe can include packet side data (e.g. AAC priming)
@@ -868,7 +892,8 @@ namespace offline_sbs {
       Consume consume
     ) {
       const bool packets = kind == probe_array_e::packets;
-      const std::string member = packets ? "packets" : "frames";
+      const std::string member = kind == probe_array_e::packets_and_frames ?
+                                   "packets_and_frames" : (packets ? "packets" : "frames");
       const std::string name = packets ? "packet" : "frame";
       const std::string descriptor = packets ? "auxiliary packet" : "frame";
       bool root = false, expect_array = false, saw_array = false, in_array = false;
@@ -1035,11 +1060,89 @@ namespace offline_sbs {
       return stats;
     }
 
+    // In MOV/MP4, a decoded frame can retain its packet's decode duration even
+    // when B-frame reordering gives it a different presentation interval. Prove
+    // reordering from the same demux pass before accepting any such mismatch.
+    // A missing proof leaves the ordinary exact-duration path available.
+    class reorder_evidence_t {
+    public:
+      void packet(const nlohmann::json &item) {
+        if (!valid_) return;
+        const auto pts = optional_integer_json(item, "pts");
+        const auto dts = optional_integer_json(item, "dts");
+        const auto duration = optional_integer_json(item, "duration");
+        if (!pts || !dts || !duration || *duration <= 0 ||
+            *dts > std::numeric_limits<std::int64_t>::max() - *duration ||
+            (next_dts_ && *dts != *next_dts_) || outstanding_.size() >= 256 ||
+            !outstanding_.emplace(*pts, *duration).second) {
+          valid_ = false;
+          return;
+        }
+        if (!next_dts_) first_dts_ = *dts;
+        if (last_pts_ && *pts < *last_pts_) reordered_ = true;
+        next_dts_ = *dts + *duration;
+        last_pts_ = *pts;
+        last_duration_ = *duration;
+      }
+
+      void frame(std::int64_t pts, std::optional<std::int64_t> duration) {
+        if (!valid_) return;
+        const auto it = outstanding_.find(pts);
+        if (it == outstanding_.end() || duration != it->second) {
+          valid_ = false;
+          return;
+        }
+        outstanding_.erase(it);
+      }
+
+      void mismatch(std::int64_t reported, std::int64_t presented) {
+        mismatch_ = true;
+        adjust(reported, 1);
+        adjust(presented, -1);
+      }
+
+      void validate(const nlohmann::json &stream, const media_contract_t &media) {
+        if (!mismatch_) return;
+        const auto start = media.first_pts();
+        const auto end = media.end_pts_exclusive();
+        if (!valid_ || !reordered_ || !outstanding_.empty() ||
+            optional_integer_json(stream, "start_pts") != start ||
+            optional_integer_json(stream, "duration_ts") != positive_tick_difference(end, start, "MOV duration")) {
+          throw worker_error("cannot verify reordered source packet and presentation timelines");
+        }
+        // A MOV edit can pad the last decoded packet with the initial reorder
+        // delay. Remove only that exact padding when both tracks end together.
+        if (!balance_.empty() && next_dts_ == end && first_dts_ < start) {
+          const auto delay = positive_tick_difference(start, first_dts_, "MOV reorder delay");
+          if (last_duration_ > delay) {
+            adjust(last_duration_, -1);
+            adjust(last_duration_ - delay, 1);
+          }
+        }
+        if (!valid_ || !balance_.empty()) {
+          throw worker_error("source presentation intervals do not match the reordered packet durations");
+        }
+      }
+
+    private:
+      // Compare the two multisets exactly. Bound even hostile timing input.
+      void adjust(std::int64_t duration, int change) {
+        if (!valid_) return;
+        if ((balance_[duration] += change) == 0) balance_.erase(duration);
+        if (balance_.size() > 256) valid_ = false;
+      }
+      std::map<std::int64_t, std::int64_t> outstanding_, balance_;
+      std::optional<std::int64_t> next_dts_, last_pts_;
+      std::int64_t first_dts_ = 0, last_duration_ = 0;
+      bool valid_ = true, reordered_ = false, mismatch_ = false;
+    };
+
     class ffprobe_contract_builder_t {
     public:
       ffprobe_contract_builder_t(
         nlohmann::json stream,
-        const bool require_source_packet_durations
+        const bool require_source_packet_durations,
+        const source_timing_e timing
       ):
           stream_(std::move(stream)),
           require_source_packet_durations_(require_source_packet_durations) {
@@ -1095,6 +1198,22 @@ namespace offline_sbs {
         result_.codec_name = stream_.value("codec_name", "");
         result_.time_base =
           parse_rational(stream_.at("time_base"), "time_base");
+        if (timing == source_timing_e::reordered_mov) {
+          reorder_.emplace();
+        } else if (timing == source_timing_e::matroska) {
+          // FFprobe truncates Matroska DefaultDuration to integer ticks while
+          // packet timestamps are rounded separately. Only a fractional nominal
+          // frame period can account for a floor -> ceiling discrepancy.
+          const auto rate = parse_fraction(stream_text("avg_frame_rate"));
+          if (rate && rate->numerator > 0 && rate->denominator > 0) {
+            using boost::multiprecision::cpp_int;
+            const cpp_int ticks = cpp_int(rate->denominator) * result_.time_base.denominator;
+            const cpp_int divisor = cpp_int(rate->numerator) * result_.time_base.numerator;
+            if (ticks % divisor != 0 && ticks / divisor < std::numeric_limits<std::int64_t>::max()) {
+              truncated_period_ = (ticks / divisor).convert_to<std::int64_t>();
+            }
+          }
+        }
         inspect_side_data(stream_);
         merge_canonical_side_data(
           stream_,
@@ -1111,6 +1230,14 @@ namespace offline_sbs {
       void add_frame(const nlohmann::json &frame) {
         if (!frame.is_object()) {
           throw worker_error("FFprobe frame descriptor is malformed");
+        }
+        if (reorder_) {
+          const auto type = frame.value("type", "");
+          if (type == "packet") {
+            reorder_->packet(frame);
+            return;
+          }
+          if (type != "frame") throw worker_error("unexpected FFprobe video descriptor");
         }
         if (frame_count_ >= max_sequence) {
           throw worker_error(
@@ -1228,6 +1355,7 @@ namespace offline_sbs {
         if (reported_duration && *reported_duration <= 0) {
           throw worker_error("FFprobe frame duration is not positive");
         }
+        if (reorder_) reorder_->frame(pts, reported_duration);
 
         if (pending_) {
           if (pts <= pending_->pts) {
@@ -1243,12 +1371,16 @@ namespace offline_sbs {
           if (
             require_source_packet_durations_ &&
             pending_->reported_duration &&
-            *pending_->reported_duration != presentation_delta
+            *pending_->reported_duration != presentation_delta &&
+            !(pending_->reported_duration == truncated_period_ && presentation_delta - 1 == truncated_period_)
           ) {
-            throw worker_error(
-              "source contains a presentation gap/overlap which the re-encoded "
-              "output cannot reproduce exactly"
-            );
+            if (!reorder_) {
+              throw worker_error(
+                "source contains a presentation gap/overlap which the re-encoded "
+                "output cannot reproduce exactly"
+              );
+            }
+            reorder_->mismatch(*pending_->reported_duration, presentation_delta);
           }
           const auto duration =
             !require_source_packet_durations_ &&
@@ -1297,6 +1429,7 @@ namespace offline_sbs {
           );
         }
         append_timing(pending_->pts, *duration);
+        if (reorder_) reorder_->validate(stream_, result_);
         result_.frames.shrink_to_fit();
 
         result_.static_side_data_types.assign(
@@ -1431,6 +1564,8 @@ namespace offline_sbs {
 
       nlohmann::json stream_;
       bool require_source_packet_durations_ = true;
+      std::optional<std::int64_t> truncated_period_;
+      std::optional<reorder_evidence_t> reorder_;
       media_contract_t result_;
       std::optional<pending_timing_t> pending_;
       std::int64_t first_pts_ = 0;
@@ -1447,20 +1582,24 @@ namespace offline_sbs {
       std::istream &input,
       const bool require_source_packet_durations,
       streaming_probe_stats_t *stats,
-      const std::string_view description
+      const std::string_view description,
+      const source_timing_e timing
     ) {
       constexpr std::size_t max_frame_descriptor_bytes =
         256ull * 1024ull;
       ffprobe_contract_builder_t builder(
         stream,
-        require_source_packet_durations
+        require_source_packet_durations,
+        timing
       );
       bounded_probe_streambuf_t bounded_buffer(
         *input.rdbuf(),
         max_frame_descriptor_bytes
       );
+      const auto kind = timing == source_timing_e::reordered_mov ?
+                          probe_array_e::packets_and_frames : probe_array_e::frames;
       parse_descriptor_array(
-        bounded_buffer, probe_array_e::frames, max_frame_descriptor_bytes, description,
+        bounded_buffer, kind, max_frame_descriptor_bytes, description,
         stats ? &stats->peak_retained_frame_descriptors : nullptr,
         [&](const nlohmann::json &parsed) { builder.add_frame(parsed); }
       );
@@ -1772,11 +1911,12 @@ namespace offline_sbs {
           );
         }
         const auto stream = metadata["streams"][0];
+        const auto timing = source_timing(metadata, source_packet_durations);
 
         const auto deadline =
           std::chrono::steady_clock::now() + child_timeout;
         auto child = child_process_t::launch(
-          build_ffprobe_command(spec, media_path),
+          build_ffprobe_command(spec, media_path, timing == source_timing_e::reordered_mov),
           spec.sunshine_executable.parent_path(),
           log_path,
           std::nullopt,
@@ -1790,7 +1930,8 @@ namespace offline_sbs {
           stdout_stream,
           source_packet_durations,
           nullptr,
-          "FFprobe stdout"
+          "FFprobe stdout",
+          timing
         );
         child.finish_until(deadline, log_path);
         remove_temporary_probe_best_effort(json_path);
@@ -1962,6 +2103,7 @@ namespace offline_sbs {
         }
       }
       if (const auto *format = object_member(value, "format"); format && format->is_object()) {
+        result.matroska = is_matroska(*format);
         if (const auto *tags = object_member(*format, "tags")) {
           result.format_tags = normalized_tags(*tags);
         }
@@ -1985,7 +2127,7 @@ namespace offline_sbs {
         "-show_entries",
         "stream=index,codec_name,codec_type,time_base:"
         "stream_tags:stream_disposition:"
-        "chapter=id,time_base,start,end:chapter_tags:format_tags",
+        "chapter=id,time_base,start,end:chapter_tags:format=format_name:format_tags",
         "-of",
         "json=compact=1",
         "-protocol_whitelist",
@@ -2305,22 +2447,19 @@ namespace offline_sbs {
       !value.is_object() ||
       !value.contains("streams") ||
       !value["streams"].is_array() ||
-      value["streams"].size() != 1 ||
-      !value.contains("frames") ||
-      !value["frames"].is_array() ||
-      value["frames"].empty()
+      value["streams"].size() != 1
     ) {
       throw worker_error(
         "FFprobe must return one video stream and its complete frame list"
       );
     }
-    ffprobe_contract_builder_t builder(
-      value["streams"][0],
-      require_source_packet_durations
-    );
-    for (const auto &frame : value["frames"]) {
-      builder.add_frame(frame);
+    const auto timing = source_timing(value, require_source_packet_durations);
+    const auto member = timing == source_timing_e::reordered_mov ? "packets_and_frames" : "frames";
+    if (!value.contains(member) || !value[member].is_array()) {
+      throw worker_error("FFprobe video descriptors missing");
     }
+    ffprobe_contract_builder_t builder(value["streams"][0], require_source_packet_durations, timing);
+    for (const auto &frame : value[member]) builder.add_frame(frame);
     return builder.finish();
   }
 #endif
@@ -2390,7 +2529,8 @@ namespace offline_sbs {
 
   std::vector<std::string> build_ffprobe_command(
     const worker_spec_t &spec,
-    const fs::path &media_path
+    const fs::path &media_path,
+    const bool include_decode_packets
   ) {
     return {
       path_utf8(spec.ffprobe_executable),
@@ -2400,6 +2540,7 @@ namespace offline_sbs {
       "v:0",
       "-show_frames",
       "-show_entries",
+      std::string(include_decode_packets ? "packet=pts,dts,duration:" : "") +
       "frame=pts,best_effort_timestamp,duration,width,height,pix_fmt,"
       "sample_aspect_ratio,interlaced_frame,top_field_first,"
       "color_range,color_space,color_transfer,color_primaries:"

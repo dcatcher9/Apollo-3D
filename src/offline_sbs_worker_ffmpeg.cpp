@@ -196,13 +196,18 @@ namespace offline_sbs {
       output << ')';
     }
 
-    void write_whole_clip_filter(
-      const fs::path &path,
+    bool needs_metadata_donor(const media_contract_t &media) {
+      return media.color != media_color_e::sdr &&
+             (!media.static_side_data_types.empty() ||
+              !media.mastering_display.is_null() || !media.content_light_level.is_null());
+    }
+
+    std::string whole_clip_filter(
       const media_contract_t &media,
-      const bool hdr,
       const std::uint32_t sbs_width,
       const std::uint32_t sbs_height
     ) {
+      const bool donor = needs_metadata_donor(media);
       const auto runs = pts_runs(media);
       if (runs.empty()) {
         throw worker_error("cannot encode an empty source timeline");
@@ -218,7 +223,7 @@ namespace offline_sbs {
       append_pts_lookup(lookup, runs, 0, runs.size());
       const auto expression = lookup.str();
       constexpr std::size_t max_filter_script_bytes = 128ull * 1024ull * 1024ull;
-      if (expression.size() > max_filter_script_bytes / (hdr ? 2 : 1)) {
+      if (expression.size() > max_filter_script_bytes / (donor ? 2 : 1)) {
         throw worker_error(
           "exact source timeline requires an unreasonably large PTS map"
         );
@@ -229,7 +234,7 @@ namespace offline_sbs {
         expression + "'";
       std::ostringstream graph;
       graph.imbue(std::locale::classic());
-      if (hdr) {
+      if (donor) {
         graph
           // HDR10 static side data cannot travel on the raw planar-float pipe. Keep the authenticated
           // source stream aligned one-for-one as a metadata donor; FFmpeg's frame-loop filters
@@ -249,6 +254,9 @@ namespace offline_sbs {
           // the output frame keeps the first (donor) input's side data.
           << "[donor][sbs]blend=all_mode=normal:all_opacity=0:shortest=1,"
           << hdr_encode_filter(media) << "[vout]\n";
+      } else if (media.color != media_color_e::sdr) {
+        graph << "[0:v:0]" << timing_filter << ",setsar=1/1,"
+              << hdr_encode_filter(media) << "[vout]\n";
       } else {
         graph << "[0:v:0]" << timing_filter << "[vout]\n";
       }
@@ -258,7 +266,7 @@ namespace offline_sbs {
           "exact source timeline filter exceeds the 128 MiB safety limit"
         );
       }
-      write_text_atomic(path, contents);
+      return contents;
     }
 
     std::vector<std::string> build_whole_clip_encode_command(
@@ -285,7 +293,8 @@ namespace offline_sbs {
         "-y",
         "-copyts",
       };
-      if (hdr) {
+      const bool donor = needs_metadata_donor(media);
+      if (donor) {
         // HDR static side data must accompany every donor frame. Pixel values always come from
         // the direct causal raw stream (the blend copies its planes).
         command.insert(command.end(), {
@@ -329,9 +338,13 @@ namespace offline_sbs {
       const auto codec =
         build_codec_arguments(spec, media, hdr, encoded_width, encoded_height);
       command.insert(command.end(), codec.begin(), codec.end());
+      // The raw pipe has a synthetic 1 Hz clock. Without a donor, derive packet
+      // durations from the restored presentation timestamps, including VFR.
+      // Both encoders disable B-frames. The final packet has no successor.
+      const auto duration = hdr && !donor ? "NEXT_PTS-PTS" : "DURATION";
       command.insert(command.end(), {
                                       "-bsf:v",
-                                      "setts=duration=if(eq(N\\," + std::to_string(media.frames.size() - 1) + ")\\," + std::to_string(media.frames.back().duration) + "\\,DURATION)",
+                                      "setts=duration=if(eq(N\\," + std::to_string(media.frames.size() - 1) + ")\\," + std::to_string(media.frames.back().duration) + "\\," + duration + ")",
                                       "-avoid_negative_ts",
                                       "disabled",
                                     });
@@ -376,10 +389,17 @@ namespace offline_sbs {
     void require_tags_preserved(
       const nlohmann::json &source,
       const nlohmann::json &output,
-      const std::string_view description
+      const std::string_view description,
+      const bool matroska_track = false
     ) {
       for (const auto &[key, value] : source.items()) {
         const auto found = output.find(key);
+        // FFmpeg writes an explicitly undetermined Matroska track language,
+        // but FFprobe omits that tag when reading it back. A different
+        // explicit language, or loss of any named language, is still an error.
+        if (matroska_track && key == "language" && value == "und" && found == output.end()) {
+          continue;
+        }
         if (found == output.end() || *found != value) {
           throw worker_error(
             std::string(description) + " metadata was not preserved: " + key
@@ -487,13 +507,7 @@ namespace offline_sbs {
         encoded_video_(work / "encoded-video.mp4"),
         asynchronous_(asynchronous) {
       const auto filter_script = work / "encoded-video-filter.txt";
-      write_whole_clip_filter(
-        filter_script,
-        media,
-        media.color != media_color_e::sdr,
-        sbs_width,
-        sbs_height
-      );
+      write_text_atomic(filter_script, whole_clip_filter(media, sbs_width, sbs_height));
       process_ = child_process_t::launch(
         build_whole_clip_encode_command(
           spec,
@@ -840,7 +854,8 @@ namespace offline_sbs {
           require_tags_preserved(
             wanted[index]->tags,
             actual[index]->tags,
-            std::string(type) + " stream"
+            std::string(type) + " stream",
+            output.matroska && (type == "video" || type == "audio" || type == "subtitle")
           );
           const auto expected_disposition =
             type == "subtitle" ? nlohmann::json::object() : wanted[index]->disposition;
@@ -1210,6 +1225,18 @@ namespace offline_sbs {
   }
 
 #ifdef SUNSHINE_TESTS
+  std::pair<std::string, std::vector<std::string>> whole_clip_encode_plan_for_test(
+    const worker_spec_t &spec,
+    const media_contract_t &media,
+    const std::uint32_t width,
+    const std::uint32_t height
+  ) {
+    return {
+      whole_clip_filter(media, width, height),
+      build_whole_clip_encode_command(spec, media, "filter.txt", "encoded.mp4", width, height)
+    };
+  }
+
   std::size_t offline_encoder_pipeline_capacity_for_test() {
     return offline_encoder_pipeline_capacity;
   }

@@ -6,6 +6,8 @@
 #include "src/offline_sbs_worker.h"
 #include "src/offline_sbs_worker_ffmpeg.h"
 #include "src/offline_sbs_worker_io.h"
+#include "src/offline_sbs_worker_probe.h"
+#include "src/utility.h"
 #include "src/crypto.h"
 #include "src/offline_sbs_contract.h"
 #include "src/host_sbs_v2_geometry.h"
@@ -582,6 +584,38 @@ TEST(OfflineSbsWorker, ParsesNativeSpecAndNeverBuildsPythonCommands) {
     "-protocol_whitelist",
     "file,http,tcp"
   ));
+}
+
+TEST(OfflineSbsWorker, MatroskaOmitsOnlyAnUndeterminedTrackLanguage) {
+  using offline_sbs::worker_detail::parse_stream_inventory;
+  using offline_sbs::worker_detail::validate_stream_inventory;
+  auto source = parse_stream_inventory(nlohmann::json::parse(R"({
+    "streams":[
+      {"index":0,"codec_type":"video","codec_name":"h264","tags":{"language":"und","handler_name":"VideoHandler"}},
+      {"index":1,"codec_type":"audio","codec_name":"aac","tags":{"language":"eng"}}
+    ],
+    "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}
+  })"));
+  auto output = parse_stream_inventory(nlohmann::json::parse(R"({
+    "streams":[
+      {"index":0,"codec_type":"video","codec_name":"hevc","tags":{"HANDLER_NAME":"VideoHandler"}},
+      {"index":1,"codec_type":"audio","codec_name":"aac","tags":{"language":"eng"}}
+    ],
+    "format":{"format_name":"matroska,webm"}
+  })"));
+  EXPECT_NO_THROW(validate_stream_inventory(source, output, 1));
+  output.matroska = false;
+  EXPECT_THROW(validate_stream_inventory(source, output, 1), std::runtime_error);
+  output.matroska = true;
+  output.streams[0].tags["language"] = "eng";
+  EXPECT_THROW(validate_stream_inventory(source, output, 1), std::runtime_error);
+  output.streams[0].tags.erase("language");
+  output.streams[1].tags.erase("language");
+  EXPECT_THROW(validate_stream_inventory(source, output, 1), std::runtime_error);
+  source.streams[1].tags["language"] = "und";
+  EXPECT_NO_THROW(validate_stream_inventory(source, output, 1));
+  output.streams[0].tags.erase("handler_name");
+  EXPECT_THROW(validate_stream_inventory(source, output, 1), std::runtime_error);
 }
 
 TEST(OfflineSbsWorker, PreservesSubtitleStreamsButClearsTheirDispositions) {
@@ -1300,6 +1334,34 @@ TEST(OfflineSbsWorker, AcceptsStaticBt2020HlgAndBuildsLinearScRgbDecode) {
   EXPECT_NE(joined.find("rawvideo"), std::string::npos);
 }
 
+TEST(OfflineSbsWorker, HdrUsesAnExtraDecodeOnlyWhenThereIsMetadataToCarry) {
+  const auto spec = offline_sbs::parse_worker_spec(worker_spec_json());
+  for (const auto &probe : {pq_probe(), hlg_probe()}) {
+    for (int mask = 0; mask < 4; ++mask) {
+      auto input = probe;
+      auto &side_data = input["streams"][0]["side_data_list"];
+      if (!(mask & 2)) side_data.erase(1);
+      if (!(mask & 1)) side_data.erase(0);
+      const auto media = offline_sbs::parse_ffprobe_contract(input);
+      const auto [graph, command] = offline_sbs::whole_clip_encode_plan_for_test(spec, media, 3840, 1080);
+      EXPECT_EQ(std::count(command.begin(), command.end(), "-i"), mask ? 2 : 1);
+      EXPECT_TRUE(contains_argument_pair(command, "-i", "pipe:0"));
+      EXPECT_TRUE(contains_argument_pair(command, "-pixel_format", "gbrpf32le"));
+      EXPECT_TRUE(contains_argument_pair(command, "-pix_fmt", "p010le"));
+      EXPECT_NE(graph.find("setsar=1/1"), std::string::npos);
+      EXPECT_NE(graph.find("transfer=" + media.color_transfer), std::string::npos);
+      EXPECT_NE(graph.find("format=p010le"), std::string::npos);
+      EXPECT_EQ(graph.contains("blend="), mask != 0);
+      EXPECT_EQ(graph.contains("[1:v:0]"), mask != 0);
+      if (!mask) {
+        EXPECT_TRUE(graph.starts_with("[0:v:0]settb=expr=1/1000,setpts="));
+        EXPECT_TRUE(contains_argument_pair(command, "-bsf:v",
+          "setts=duration=if(eq(N\\,2)\\,45\\,NEXT_PTS-PTS)"));
+      }
+    }
+  }
+}
+
 TEST(OfflineSbsWorker, RejectsRotationDynamicHdrAndAmbiguousTenBitSdr) {
   auto rotated = sdr_probe();
   rotated["streams"][0]["tags"] = {{"rotate", "90"}};
@@ -1384,6 +1446,139 @@ TEST(OfflineSbsWorker, AuditsDroppedEncoderSeiButRejectsSemanticSideData) {
     offline_sbs::parse_ffprobe_contract(captions),
     std::runtime_error
   );
+}
+
+TEST(OfflineSbsMediaTools, RealContainerTimestampsAndUndeterminedLanguageRoundTrip) {
+  namespace worker = offline_sbs::worker_detail;
+  const auto *tools = _wgetenv(L"SUNSHINE_TEST_OFFLINE_MEDIA_DIR");
+  if (!tools || !*tools) GTEST_SKIP() << "Set SUNSHINE_TEST_OFFLINE_MEDIA_DIR to the approved FFmpeg directory";
+  const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = fs::temp_directory_path() / ("sunshine-probe-" + std::to_string(nonce));
+  ASSERT_TRUE(fs::create_directory(root));
+  auto cleanup = util::fail_guard([&] {
+    std::error_code ec;
+    fs::remove_all(root, ec);
+  });
+  auto spec = offline_sbs::parse_worker_spec(worker_spec_json());
+  spec.sunshine_executable = root / "sunshine.exe";
+  spec.ffprobe_executable = fs::path(tools) / "ffprobe.exe";
+  spec.ffmpeg_executable = fs::path(tools) / "ffmpeg.exe";
+  const auto ffmpeg = worker::path_utf8(spec.ffmpeg_executable);
+  const auto probe = [&](const fs::path &path) {
+    return worker::probe_media(spec, path, root / "source.json", root / "probe.log", true);
+  };
+  for (const auto *rate : {"24000/1001", "24", "25", "30000/1001", "30", "60000/1001", "60"}) {
+    SCOPED_TRACE(rate);
+    worker::run_logged({ffmpeg, "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+                        std::string("testsrc2=size=96x64:rate=") + rate, "-frames:v", "12",
+                        "-c:v", "mpeg4", "-threads", "1", "-bf", "2", "sample.mkv"}, root, root / "encode.log");
+    const auto media = probe(root / "sample.mkv");
+    ASSERT_EQ(media.frames.size(), 12u);
+    for (std::size_t i = 1; i < media.frames.size(); ++i) {
+      EXPECT_EQ(media.frames[i - 1].pts + media.frames[i - 1].duration, media.frames[i].pts);
+    }
+  }
+  worker::run_logged({ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                      "testsrc2=size=96x64:rate=25", "-frames:v", "12", "-c:v", "mpeg4",
+                      "-threads", "1", "-bf", "2", "input.mp4"}, root, root / "mp4.log");
+  EXPECT_EQ(probe(root / "input.mp4").frames.size(), 12u);
+  worker::run_logged({ffmpeg, "-nostdin", "-v", "error", "-i", "input.mp4", "-map_metadata", "-1",
+                      "-c", "copy", "-metadata:s:v:0", "language=und", "-metadata:s:v:0", "handler_name=VideoHandler",
+                      "-disposition:v:0", "default", "output.mkv"}, root, root / "mux.log");
+  const auto inventory = [&](const char *name) {
+    return worker::probe_stream_inventory(spec, root / name, root / "inventory.json", root / "inventory.log");
+  };
+  const auto input = inventory("input.mp4");
+  ASSERT_EQ(input.streams.at(0).tags.at("language"), "und");
+  const auto output = inventory("output.mkv");
+  ASSERT_TRUE(output.matroska);
+  EXPECT_NO_THROW(worker::validate_stream_inventory(input, output, 1));
+  if (const auto *example = _wgetenv(L"SUNSHINE_TEST_REORDERED_MOV")) {
+    EXPECT_GT(probe(example).frames.size(), 1u);
+  }
+}
+
+TEST(OfflineSbsWorker, RestoresFractionalMatroskaIntervalsOnlyWhenTheRateExplainsThem) {
+  // FFmpeg 8.1.2 Matroska, millisecond timestamps and truncated DefaultDuration.
+  struct example_t {
+    const char *rate;
+    std::array<int, 4> pts;
+    int duration;
+  };
+  for (const example_t &example : {
+         example_t {"24000/1001", {0, 42, 83, 125}, 41},
+         example_t {"24/1", {0, 42, 83, 125}, 41},
+         example_t {"25/1", {0, 40, 80, 120}, 40},
+         example_t {"30000/1001", {0, 33, 67, 100}, 33},
+         example_t {"30/1", {0, 33, 67, 100}, 33},
+         example_t {"60000/1001", {0, 17, 33, 50}, 16},
+         example_t {"60/1", {0, 17, 33, 50}, 16},
+       }) {
+    SCOPED_TRACE(example.rate);
+    auto input = sdr_probe();
+    input["format"]["format_name"] = "matroska,webm";
+    input["streams"][0]["avg_frame_rate"] = example.rate;
+    input["frames"] = nlohmann::json::array();
+    for (int pts : example.pts) {
+      input["frames"].push_back({{"pts", pts + 100}, {"duration", example.duration}});
+    }
+    const auto media = offline_sbs::parse_ffprobe_contract(input);
+    ASSERT_EQ(media.frames.size(), example.pts.size());
+    for (std::size_t index = 0; index < example.pts.size() - 1; ++index) {
+      EXPECT_EQ(media.frames[index].pts, example.pts[index] + 100);
+      EXPECT_EQ(media.frames[index].duration, example.pts[index + 1] - example.pts[index]);
+    }
+    EXPECT_EQ(media.frames.back().duration, example.duration);
+    auto gap = input;
+    gap["frames"].erase(1);
+    EXPECT_THROW(offline_sbs::parse_ffprobe_contract(gap), std::runtime_error);
+    if (example.duration != 40) {
+      input["format"]["format_name"] = "mov,mp4,m4a,3gp,3g2,mj2";
+      EXPECT_THROW(offline_sbs::parse_ffprobe_contract(input), std::runtime_error);
+    }
+  }
+}
+
+TEST(OfflineSbsWorker, ReorderedMovRequiresCompleteDtsAndPresentationEvidence) {
+  auto input = sdr_probe();
+  input["format"]["format_name"] = "mov,mp4,m4a,3gp,3g2,mj2";
+  input["streams"][0].update({{"has_b_frames", 1}, {"start_pts", 0}, {"duration_ts", 79}});
+  input.erase("frames");
+  input["packets_and_frames"] = nlohmann::json::parse(R"([
+    {"type":"packet","pts":0, "dts":-20,"duration":20},
+    {"type":"packet","pts":40,"dts":0,  "duration":20},
+    {"type":"frame", "pts":0,           "duration":20},
+    {"type":"packet","pts":20,"dts":20, "duration":19},
+    {"type":"frame", "pts":20,          "duration":19},
+    {"type":"packet","pts":59,"dts":39, "duration":20},
+    {"type":"frame", "pts":40,          "duration":20},
+    {"type":"frame", "pts":59,          "duration":20}
+  ])");
+  const auto media = offline_sbs::parse_ffprobe_contract(input);
+  ASSERT_EQ(media.frames.size(), 4u);
+  EXPECT_EQ(media.frames[1].duration, 20);
+  EXPECT_EQ(media.frames[2].duration, 19);
+  EXPECT_EQ(media.end_pts_exclusive(), 79);
+  auto broken = input;
+  broken["packets_and_frames"][3]["dts"] = 21;
+  EXPECT_THROW(offline_sbs::parse_ffprobe_contract(broken), std::runtime_error);
+  broken = input;
+  broken["streams"][0]["duration_ts"] = 80;
+  EXPECT_THROW(offline_sbs::parse_ffprobe_contract(broken), std::runtime_error);
+  broken = input;
+  broken["packets_and_frames"][3]["pts"] = 21;
+  broken["packets_and_frames"][4]["pts"] = 21;
+  EXPECT_THROW(offline_sbs::parse_ffprobe_contract(broken), std::runtime_error);
+  // Edit-list padding on the last packet in decode order, not display order.
+  auto &items = input["packets_and_frames"];
+  items[3] = {{"type", "packet"}, {"pts", 59}, {"dts", 20}, {"duration", 20}};
+  items[5] = {{"type", "packet"}, {"pts", 20}, {"dts", 40}, {"duration", 39}};
+  items[4]["duration"] = 39;
+  std::swap(items[4], items[5]);
+  EXPECT_NO_THROW(offline_sbs::parse_ffprobe_contract(input));
+  items[4]["duration"] = 38;
+  items[5]["duration"] = 38;
+  EXPECT_THROW(offline_sbs::parse_ffprobe_contract(input), std::runtime_error);
 }
 
 TEST(OfflineSbsWorker, RejectsTimelineGapsAndMissingFinalDuration) {

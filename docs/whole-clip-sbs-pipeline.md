@@ -106,9 +106,15 @@ The manager sets the 4 GiB transient-raster cap; a create request names only the
 operation, output name, and codec, and any other field is rejected. There is no whole-clip image
 sequence, depth/state cache, scene replay, per-scene encoder, or second inference pass.
 
-SDR encoding does not decode the source again. Static HDR keeps a second aligned source decode
-solely to donate per-frame mastering-display and content-light metadata, because the raw pipe
-carries no frame side data. Every encoded pixel comes from the packed raw stream: the donor is
+SDR and PQ/HLG without mastering-display or content-light metadata encode from the packed pipe
+alone. For these HDR files the graph retains square pixels and the scRGB-to-P010 transform.
+With B-frames disabled the packet filter derives each non-final duration from adjacent restored
+PTS and sets the final packet duration from the source. The raw pipe's synthetic input rate
+does not describe presentation timing.
+
+When either static HDR record is present, a second aligned source decode donates per-frame
+metadata because the raw pipe carries no frame side data. Every encoded pixel comes from the
+packed raw stream. The donor is
 only resized, nearest-neighbour, to the packed raster and float format that FFmpeg's `blend`
 requires of both inputs, and the zero-opacity blend copies every SBS plane unchanged while its
 output frame keeps the donor's side data. The donor was chosen against the bundled FFmpeg build,
@@ -142,11 +148,24 @@ drops the record with a warning and leaves any published file in place.
   square-pixel, fixed-raster, and stable in color description.
 - PTS and durations remain exact rational values. MP4 must match the source exactly; Matroska may
   differ by at most one output tick per frame, without cumulative drift.
+- Source presentation intervals come from adjacent PTS. A Matroska default duration truncated
+  to whole ticks may be one tick shorter when the nominal frame period has that same integer
+  part and a nonzero fraction. Integer periods and other mismatches remain strict.
+- For MOV/MP4 with decoder reordering, the same FFprobe pass interleaves frame and packet
+  evidence. A source duration mismatch requires observed packet reordering, contiguous DTS,
+  one-to-one packet/frame PTS and duration matches, exact stream endpoints and equal counts of
+  each decode and presentation interval. The last decoded packet can include the exact initial
+  reorder delay when both timelines end together. Proof retains at most 256 outstanding packet
+  timestamps and 256 unmatched duration counts. Missing proof cannot excuse a mismatch.
+  The final displayed frame still requires its own positive duration.
 - SDR remains SDR. Static BT.2020 PQ/HLG retain color and metadata in 10-bit output.
 - Dynamic HDR10+, Dolby Vision, changing HDR metadata/raster, rotation, interlace, alpha, and
   unsupported semantic side data fail closed.
 - Supported audio, subtitles, data, attachments, chapters, language, and titles are preserved
   under the stream-inventory contract. Subtitle dispositions are cleared where required.
+  FFmpeg writes an undetermined track language as `und` but FFprobe can omit that Matroska
+  field. Only this missing video, audio or subtitle language is equivalent to an explicit
+  `und` on input. A changed or missing named language still fails verification.
 - Copied audio must preserve each packet's decoded sample trimming (`skip_samples` and
   `discard_padding`) exactly. A missing trim record means zero for both counts. Negative
   timestamps and Matroska's one-tick timing allowance cannot replace a nonzero trim.

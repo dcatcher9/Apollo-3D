@@ -117,6 +117,7 @@ namespace offline_sbs::worker_detail {
     std::vector<stream_inventory_entry_t> streams;
     std::vector<chapter_inventory_entry_t> chapters;
     nlohmann::json format_tags = nlohmann::json::object();
+    bool matroska = false;
   };
 
   stream_inventory_t parse_stream_inventory(const nlohmann::json &value);
