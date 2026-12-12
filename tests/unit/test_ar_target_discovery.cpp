@@ -581,9 +581,10 @@ TEST_F(ArTargetDiscoveryTest, FailedAtomicPersistenceKeepsOriginalBytesAndExplic
   rows_ = {monitor(L"AAA0001", 1), monitor(L"BBB0002", 2)};
   accept_notification_ = false;
   const auto original_bytes = read_config();
-  auto blocked_temporary = config_path_;
-  blocked_temporary += L".apollo-ar.tmp";
-  ASSERT_TRUE(fs::create_directory(blocked_temporary));
+  // Allow strict reads but deny replacement regardless of the staging file name.
+  const auto reader = CreateFileW(config_path_.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  ASSERT_NE(reader, INVALID_HANDLE_VALUE);
+  std::unique_ptr<void, decltype(&CloseHandle)> block_replace(reader, CloseHandle);
   start();
   const auto first = find();
   EXPECT_TRUE(first.query_succeeded);
@@ -594,7 +595,7 @@ TEST_F(ArTargetDiscoveryTest, FailedAtomicPersistenceKeepsOriginalBytesAndExplic
   EXPECT_TRUE(find().query_succeeded);
   EXPECT_EQ(notifications_.size(), 4u);
   EXPECT_EQ(read_config(), original_bytes);
-  ASSERT_TRUE(fs::remove(blocked_temporary));
+  block_replace.reset();
   ASSERT_TRUE(ar_glasses::set_device_decision("DISPLAY:AAA0001", ar_glasses::device_decision_e::approved));
   ASSERT_EQ(persisted_devices().size(), 2u);
   EXPECT_EQ(persisted_devices()[0].at("decision"), "approved");
