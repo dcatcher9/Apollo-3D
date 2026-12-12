@@ -3,6 +3,7 @@
 import ast
 import os
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -30,6 +31,25 @@ def load_report_functions(names, namespace=None):
 
 
 class ReportVisualEvidenceTests(unittest.TestCase):
+    def test_silhouette_evidence_reads_each_input_once_and_handles_one_pixel_depth(self):
+        depth = mock.Mock(return_value=np.ones((1, 1), np.float32))
+        scope = load_report_functions(
+            {"_silhouette_crops", "visual_evidence_images", "normalize_sbs_images"},
+            {"frame_path": lambda folder, *_: folder, "ctrl_dir": "ctrl", "treat_dir": "treat",
+             "artifact_path": lambda *_: "depth", "load_depth": depth,
+             "EXACT_STEREO_VISUAL_METRICS": {"stereo"}, "durl": lambda im, **_: im})
+        for metric, expected_width in ((None, 3), ("stereo", 10)):
+            with mock.patch.object(Image, "open", side_effect=[
+                    Image.new("RGB", (6, 3), "black"), Image.new("RGB", (6, 3), "white")
+            ]) as opened:
+                control, treatment, heat = scope["visual_evidence_images"]("clip", 0, metric)
+                self.assertEqual(opened.call_count, 2)
+                depth.assert_called_once_with("depth")
+                depth.reset_mock()
+                for image in (control, treatment, heat):
+                    self.assertEqual(image.size, (expected_width, 3))
+                self.assertEqual(heat.getpixel((0, 0)), (255, 255, 0 if metric else 255))
+
     def test_detector_heat_is_deterministic_and_separates_support_from_severity(self):
         scope = load_report_functions({"_expanded_map", "_artifact_analysis_rgb"})
         values = np.zeros((13, 17), np.float32)

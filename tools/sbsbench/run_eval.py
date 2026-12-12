@@ -29,7 +29,6 @@ import glob
 from fractions import Fraction
 import hashlib
 import json
-import ntpath
 import os
 import platform
 import re
@@ -62,6 +61,8 @@ from source_observation_timeline import (  # noqa: E402
     read_observation_timeline, write_observation_timeline,
 )
 import sbsbench  # noqa: E402  (metric implementations)
+from eval_support import confined_child as _confined_child, safe_path_component
+from eval_support import scoring_jobs_arg
 import eval_parallel  # noqa: E402  (evaluator scheduling; deliberately not metric math)
 import direct_geometry_contract as direct_geometry  # noqa: E402
 import whole_clip_raw_contract  # noqa: E402
@@ -165,18 +166,6 @@ def require_clean_baseline_update(update_baselines, expected_head=None):
     if expected_head is not None and head != expected_head:
         fail("refusing --update-baselines because HEAD changed during evaluation")
     return head
-
-
-def scoring_jobs_arg(value):
-    """Argparse converter for bounded CPU clip-scoring concurrency."""
-    try:
-        jobs = int(value)
-    except (TypeError, ValueError) as exc:
-        raise argparse.ArgumentTypeError("must be a positive integer") from exc
-    if not 1 <= jobs <= eval_parallel.CLIP_SCORING_MAX_WORKERS:
-        raise argparse.ArgumentTypeError(
-            f"must be from 1 to {eval_parallel.CLIP_SCORING_MAX_WORKERS}")
-    return jobs
 
 
 def configured_scoring_pixel_budget():
@@ -422,6 +411,7 @@ def label_contract_files():
         os.path.join(SCRIPT_DIR, "run_eval.py"),
         os.path.join(SCRIPT_DIR, "rescore_run.py"),
         os.path.join(SCRIPT_DIR, "eval_parallel.py"),
+        os.path.join(SCRIPT_DIR, "eval_support.py"),
         os.path.join(SCRIPT_DIR, "source_observation_timeline.py"),
     ]
 
@@ -2425,31 +2415,8 @@ def normalize_cli_paths(args):
     return args
 
 
-def safe_path_component(value, description):
-    """Validate a user-controlled name before joining it to an evaluator-owned directory."""
-    if not isinstance(value, str) or not value or value in (".", ".."):
-        raise ValueError(f"{description} must be a non-empty basename")
-    # Check both native and Windows syntax. Evaluations and their manifests are routinely moved
-    # between Windows and POSIX hosts, so accepting a drive-qualified or backslash-separated name
-    # on one platform would make it unsafe on the other.
-    if (os.path.isabs(value) or ntpath.isabs(value) or
-            os.path.basename(value) != value or ntpath.basename(value) != value):
-        raise ValueError(f"{description} must be a basename without path separators: {value!r}")
-    return value
-
-
 def confined_child(root, component, description):
-    """Resolve one safe child and prove it remains below ``root`` before destructive use."""
-    component = safe_path_component(component, description)
-    resolved_root = os.path.realpath(os.path.abspath(root))
-    resolved_child = os.path.realpath(os.path.join(resolved_root, component))
-    try:
-        contained = os.path.commonpath((resolved_root, resolved_child)) == resolved_root
-    except ValueError:
-        contained = False
-    if not contained or resolved_child == resolved_root:
-        raise ValueError(f"{description} escapes evaluator output root: {component!r}")
-    return resolved_child
+    return _confined_child(root, component, description, "evaluator output")
 
 
 def require_current_build(build_dir):

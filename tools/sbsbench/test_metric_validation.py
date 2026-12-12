@@ -1047,6 +1047,7 @@ class LabelProvenanceTests(unittest.TestCase):
                 "run_eval.py": "runner-v1\n",
                 "rescore_run.py": "rescorer-v1\n",
                 "eval_parallel.py": "clip-association-v1\n",
+                "eval_support.py": "paths-and-limits-v1\n",
                 "source_observation_timeline.py": "source-time-v1\n",
             }
             for name, contents in paths.items():

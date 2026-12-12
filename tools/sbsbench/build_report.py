@@ -24,19 +24,7 @@ for _thread_env in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"
 import numpy as np  # noqa: E402  (thread limits must precede numeric-runtime import)
 from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 
-REPORT_SCORING_JOBS_ENV = "SBSBENCH_REPORT_SCORING_JOBS"
-REPORT_SCORING_MAX_JOBS = 16  # Keep aligned with eval_parallel.CLIP_SCORING_MAX_WORKERS.
-
-
-def _positive_job_count(value):
-    try:
-        jobs = int(value)
-    except (TypeError, ValueError) as exc:
-        raise argparse.ArgumentTypeError("must be a positive integer") from exc
-    if not 1 <= jobs <= REPORT_SCORING_MAX_JOBS:
-        raise argparse.ArgumentTypeError(
-            f"must be from 1 to {REPORT_SCORING_MAX_JOBS}")
-    return jobs
+from eval_support import REPORT_SCORING_JOBS_ENV, scoring_jobs_arg as _positive_job_count
 
 
 def _report_scoring_jobs(argv, environ):
@@ -325,34 +313,40 @@ def normalize_sbs_images(images):
     return normalized
 
 
-def crop_at_silhouette(clip, idx):
-    """Control/treatment left-eye crops at the strongest depth silhouette of frame idx (falls
-    back to center if the depth is flat). Returns (ctrl_durl, treat_durl) or None."""
+def _silhouette_crops(clip, idx, stereo):
+    """Decode each input once and choose the same control silhouette for both views."""
     cp, tp = frame_path(ctrl_dir, clip, idx), frame_path(treat_dir, clip, idx)
     dp = artifact_path(ctrl_dir, clip, "depth_", idx)
     if not (cp and tp and dp):
         return None
     depth = load_depth(dp)
-    sbs_c, sbs_t = normalize_sbs_images([Image.open(cp), Image.open(tp)])
-    ew, eh = sbs_c.width // 2, sbs_c.height
+    with Image.open(cp) as control, Image.open(tp) as treatment:
+        images = normalize_sbs_images([control.convert("RGB"), treatment.convert("RGB")])
+    ew, eh = images[0].width // 2, images[0].height
     gx = np.abs(np.diff(depth, axis=1, prepend=depth[:, :1]))
     dh, dw = depth.shape
     band = gx[int(dh * 0.15):int(dh * 0.85)]
-    colscore = band.sum(0)
     lo, hi = int(dw * 0.1), int(dw * 0.9)
-    cx_d = int(np.argmax(colscore[lo:hi]) + lo) if colscore[lo:hi].max() > 0.1 else dw // 2
-    rowscore = gx[:, max(0, cx_d - 2):cx_d + 3].sum(1)
-    cy_d = int(np.argmax(rowscore)) if rowscore.max() > 0 else dh // 2
+    scores = band.sum(0)[lo:hi]
+    cx_d = int(np.argmax(scores) + lo) if scores.size and scores.max() > 0.1 else dw // 2
+    rows = gx[:, max(0, cx_d - 2):cx_d + 3].sum(1)
+    cy_d = int(np.argmax(rows)) if rows.max() > 0 else dh // 2
     cx, cy = int(cx_d / dw * ew), int(cy_d / dh * eh)
-    cw, ch = min(480, ew), min(360, eh)
+    cw, ch = min(300 if stereo else 480, ew), min(300 if stereo else 360, eh)
     x0 = max(0, min(ew - cw, cx - cw // 2))
     y0 = max(0, min(eh - ch, cy - ch // 2))
-    out = []
-    for img in (sbs_c, sbs_t):
-        # Crop as a modest-width JPEG; the page CSS scales it up. Keep the report light (many
-        # crops embed as data URIs) so the artifact viewer loads reliably.
-        out.append(durl(img.crop((x0, y0, x0 + cw, y0 + ch)), w=380, jpg=True, q=78))
-    return out
+
+    def crop(image):
+        left = image.crop((x0, y0, x0 + cw, y0 + ch))
+        if not stereo:
+            return left
+        right = image.crop((ew + x0, y0, ew + x0 + cw, y0 + ch))
+        pair = Image.new("RGB", (cw * 2 + 4, ch), (18, 24, 29))
+        pair.paste(left, (0, 0))
+        pair.paste(right, (cw + 4, 0))
+        return pair
+
+    return tuple(crop(image) for image in images)
 
 
 EVIDENCE_METADATA = {}
@@ -1064,76 +1058,23 @@ def visual_evidence_images(clip, idx, metric=None):
         return ground_truth_depth_evidence(clip, idx)
     if metric == "depth_gt_lag_f1_p95":
         return ground_truth_lag_evidence(clip, idx)
-    if metric in EXACT_STEREO_VISUAL_METRICS:
-        cp, tp = frame_path(ctrl_dir, clip, idx), frame_path(treat_dir, clip, idx)
-        dp = artifact_path(ctrl_dir, clip, "depth_", idx)
-        if not (cp and tp and dp):
-            return None
-        depth = load_depth(dp)
-        ctrl, treat = normalize_sbs_images(
-            [Image.open(cp).convert("RGB"), Image.open(tp).convert("RGB")])
-        ew, eh = ctrl.width // 2, ctrl.height
-        gx = np.abs(np.diff(depth, axis=1, prepend=depth[:, :1]))
-        dh, dw = depth.shape
-        band = gx[int(dh * 0.15):int(dh * 0.85)]
-        colscore = band.sum(0)
-        lo, hi = int(dw * 0.1), int(dw * 0.9)
-        cx_d = int(np.argmax(colscore[lo:hi]) + lo) if colscore[lo:hi].max() > 0.1 else dw // 2
-        rowscore = gx[:, max(0, cx_d - 2):cx_d + 3].sum(1)
-        cy_d = int(np.argmax(rowscore)) if rowscore.max() > 0 else dh // 2
-        cx, cy = int(cx_d / dw * ew), int(cy_d / dh * eh)
-        cw, ch = min(300, ew), min(300, eh)
-        x0 = max(0, min(ew - cw, cx - cw // 2))
-        y0 = max(0, min(eh - ch, cy - ch // 2))
-
-        def stereo_pair(image):
-            left = image.crop((x0, y0, x0 + cw, y0 + ch))
-            right = image.crop((ew + x0, y0, ew + x0 + cw, y0 + ch))
-            pair = Image.new("RGB", (cw * 2 + 4, ch), (18, 24, 29))
-            pair.paste(left, (0, 0))
-            pair.paste(right, (cw + 4, 0))
-            return pair
-
-        ctrl_pair, treat_pair = stereo_pair(ctrl), stereo_pair(treat)
-        a, b = np.asarray(ctrl_pair, np.float32), np.asarray(treat_pair, np.float32)
-        delta = np.mean(np.abs(b - a), axis=2)
-        v = np.clip(delta * 5.0, 0, 255)
-        heat = np.zeros((*v.shape, 3), np.uint8)
-        heat[..., 0] = v.astype(np.uint8)
-        heat[..., 1] = np.clip((v - 64) * 1.7, 0, 255).astype(np.uint8)
-        return (durl(ctrl_pair, w=520, jpg=True, q=86), durl(treat_pair, w=520, jpg=True, q=86),
-                durl(Image.fromarray(heat), w=520, jpg=True, q=82))
-    pair = crop_at_silhouette(clip, idx)
+    stereo = metric in EXACT_STEREO_VISUAL_METRICS
+    pair = _silhouette_crops(clip, idx, stereo)
     if not pair:
         return None
-    cp, tp = frame_path(ctrl_dir, clip, idx), frame_path(treat_dir, clip, idx)
-    dp = artifact_path(ctrl_dir, clip, "depth_", idx)
-    depth = load_depth(dp)
-    ctrl, treat = normalize_sbs_images(
-        [Image.open(cp).convert("RGB"), Image.open(tp).convert("RGB")])
-    ew, eh = ctrl.width // 2, ctrl.height
-    gx = np.abs(np.diff(depth, axis=1, prepend=depth[:, :1]))
-    dh, dw = depth.shape
-    band = gx[int(dh * 0.15):int(dh * 0.85)]
-    score = band.sum(0)
-    lo, hi = int(dw * 0.1), int(dw * 0.9)
-    cx_d = int(np.argmax(score[lo:hi]) + lo) if score[lo:hi].max() > 0.1 else dw // 2
-    rows = gx[:, max(0, cx_d - 2):cx_d + 3].sum(1)
-    cy_d = int(np.argmax(rows)) if rows.max() > 0 else dh // 2
-    cx, cy = int(cx_d / dw * ew), int(cy_d / dh * eh)
-    cw, ch = min(480, ew), min(360, eh)
-    x0 = max(0, min(ew - cw, cx - cw // 2))
-    y0 = max(0, min(eh - ch, cy - ch // 2))
-    a = np.asarray(ctrl.crop((x0, y0, x0 + cw, y0 + ch)), np.float32)
-    b = np.asarray(treat.crop((x0, y0, x0 + cw, y0 + ch)), np.float32)
+    ctrl, treat = pair
+    a, b = np.asarray(ctrl, np.float32), np.asarray(treat, np.float32)
     delta = np.mean(np.abs(b - a), axis=2)
-    # Black means unchanged. Red/yellow/white means progressively larger RGB disagreement.
     v = np.clip(delta * 5.0, 0, 255)
     heat = np.zeros((*v.shape, 3), np.uint8)
     heat[..., 0] = v.astype(np.uint8)
     heat[..., 1] = np.clip((v - 64) * 1.7, 0, 255).astype(np.uint8)
-    heat[..., 2] = np.clip((v - 160) * 2.7, 0, 255).astype(np.uint8)
-    return pair[0], pair[1], durl(Image.fromarray(heat), w=380, jpg=True, q=82)
+    if not stereo:
+        heat[..., 2] = np.clip((v - 160) * 2.7, 0, 255).astype(np.uint8)
+    width, quality = (520, 86) if stereo else (380, 78)
+    return (durl(ctrl, w=width, jpg=True, q=quality),
+            durl(treat, w=width, jpg=True, q=quality),
+            durl(Image.fromarray(heat), w=width, jpg=True, q=82))
 
 
 def run_label(run, run_dir, default):

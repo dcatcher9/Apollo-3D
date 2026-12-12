@@ -3691,5 +3691,25 @@ class EvalContractTests(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(out, "gt_depth", "frame_00001.png")))
 
 
+class EvaluationPathTests(unittest.TestCase):
+    def test_label_cannot_alias_another_dataset_or_result(self):
+        with tempfile.TemporaryDirectory() as root:
+            original = os.path.join(root, "another-clip")
+            os.makedirs(original)
+            try:
+                os.symlink(original, os.path.join(root, "clip"), target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("directory symlinks are unavailable")
+            for module in (run_eval, prepare_public_datasets):
+                with self.subTest(module=module.__name__), self.assertRaisesRegex(ValueError, "aliases"):
+                    module.confined_child(root, "clip", "clip ID")
+
+    def test_cross_platform_labels_cannot_alias_windows_paths(self):
+        for module in (run_eval, prepare_public_datasets):
+            for name in ("clip.", "clip ", "clip:stream", "clip\0name", "clip*"):
+                with self.subTest(name=name, module=module.__name__), self.assertRaises(ValueError):
+                    module.safe_path_component(name, "clip ID")
+
+
 if __name__ == "__main__":
     unittest.main()

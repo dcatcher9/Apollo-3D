@@ -153,6 +153,20 @@ def _relative(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
+def _write_clip_result(run_dir: Path, clip: str, oracle: str, payload: dict,
+                       totals: dict, summary: dict) -> dict:
+    output = _clip_output(run_dir, clip, oracle)
+    _write_json(output, payload)
+    for key, value in summary.items():
+        totals[key] += value
+    return {
+        "status": payload["status"],
+        "result": _relative(output, run_dir),
+        "summary": summary,
+        "training_label_eligible": False,
+    }
+
+
 def _indexed_paths(directory: Path, prefix: str,
                    suffixes: tuple[str, ...]) -> dict[int, Path]:
     """Index exact numeric frame IDs and reject ambiguous duplicate source inputs."""
@@ -331,16 +345,8 @@ def _run_flip(run_dir: Path, clips_root: Path, clips: list[str], ppd: float,
         }
         if not frames and clip_level_reason:
             clip_payload["reason"] = clip_level_reason
-        output = _clip_output(run_dir, clip, "nvidia-flip")
-        _write_json(output, clip_payload)
-        for key, value in clip_summary.items():
-            totals[key] += value
-        records[clip] = {
-            "status": status,
-            "result": _relative(output, run_dir),
-            "summary": clip_summary,
-            "training_label_eligible": False,
-        }
+        records[clip] = _write_clip_result(
+            run_dir, clip, "nvidia-flip", clip_payload, totals, clip_summary)
 
     root = {
         "status": _flip_summary_status(totals),
@@ -421,16 +427,8 @@ def _run_raft(run_dir: Path, clips: list[str], paths: dict[str, Path | None],
             "summary": summary,
             "frames": grouped[clip],
         }
-        output = _clip_output(run_dir, clip, "raft-stereo")
-        _write_json(output, clip_payload)
-        for key, value in summary.items():
-            total_summary[key] += value
-        records[clip] = {
-            "status": status,
-            "result": _relative(output, run_dir),
-            "summary": summary,
-            "training_label_eligible": False,
-        }
+        records[clip] = _write_clip_result(
+            run_dir, clip, "raft-stereo", clip_payload, total_summary, summary)
     root = {
         "status": "ok" if total_summary["frames_measured"] else "abstained",
         "summary": total_summary,
@@ -467,17 +465,9 @@ def _run_sea(run_dir: Path, clips_root: Path, clips: list[str],
             "role": "optional_eval_only_oracle",
             "training_label_eligible": False,
         })
-        output = _clip_output(run_dir, clip, "sea-raft")
-        _write_json(output, result)
         summary = {key: int(result.get(key, 0)) for key in totals}
-        for key, value in summary.items():
-            totals[key] += value
-        records[clip] = {
-            "status": result["status"],
-            "result": _relative(output, run_dir),
-            "summary": summary,
-            "training_label_eligible": False,
-        }
+        records[clip] = _write_clip_result(
+            run_dir, clip, "sea-raft", result, totals, summary)
     root = {
         "status": "ok" if totals["pairs_measured"] else "abstained",
         "summary": totals,
@@ -608,16 +598,8 @@ def _run_isqoe(
             "provenance": provenance,
             "frames": frames,
         }
-        output = _clip_output(run_dir, clip, "apple-isqoe")
-        _write_json(output, clip_payload)
-        for key, value in summary.items():
-            totals[key] += value
-        records[clip] = {
-            "status": status,
-            "result": _relative(output, run_dir),
-            "summary": summary,
-            "training_label_eligible": False,
-        }
+        records[clip] = _write_clip_result(
+            run_dir, clip, "apple-isqoe", clip_payload, totals, summary)
 
     status = _isqoe_summary_status(totals)
     provenance = model.provenance if model is not None else {

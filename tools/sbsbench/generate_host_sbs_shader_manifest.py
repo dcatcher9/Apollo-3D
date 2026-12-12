@@ -685,12 +685,17 @@ def _write_utf8_if_changed(path: Path, rendered: str) -> None:
     path.write_bytes(expected)
 
 
-def _write_or_check(path: Path, rendered: str, check: bool) -> bool:
+def _write_or_check(path: Path, rendered: str, check: bool,
+                    description: str = "Host SBS shader manifest view") -> bool:
     if check:
-        current = path.read_text(encoding="utf-8") if path.exists() else None
+        try:
+            current = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            print(f"cannot read generated {description}: {path}: {exc}", file=sys.stderr)
+            return False
         if current == rendered:
             return True
-        print(f"stale generated Host SBS shader manifest view: {path}", file=sys.stderr)
+        print(f"stale generated {description}: {path}", file=sys.stderr)
         return False
     _write_utf8_if_changed(path, rendered)
     return True

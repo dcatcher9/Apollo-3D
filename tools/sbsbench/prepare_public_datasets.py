@@ -15,7 +15,6 @@ import hashlib
 import io
 import json
 import math
-import ntpath
 import os
 import re
 import shutil
@@ -32,6 +31,7 @@ import zlib
 import numpy as np
 from PIL import Image
 
+from eval_support import confined_child as _confined_child, safe_path_component
 from depth_coordinate_v2_contract import MODEL_CALIBRATIONS
 
 
@@ -189,32 +189,8 @@ def preparation_geometry_contract(clip_id, clip):
     }
 
 
-def safe_path_component(value, description):
-    """Validate a manifest-owned name before joining it to a dataset cache directory."""
-    if not isinstance(value, str) or not value or value in (".", ".."):
-        raise ValueError(f"{description} must be a non-empty basename")
-    # Manifests move between Windows and POSIX machines. Reject either platform's absolute,
-    # drive-qualified, or separator-bearing spelling regardless of the current host.
-    if (os.path.isabs(value) or ntpath.isabs(value)
-            or os.path.basename(value) != value
-            or ntpath.basename(value) != value):
-        raise ValueError(
-            f"{description} must be a basename without path separators: {value!r}")
-    return value
-
-
 def confined_child(root, component, description):
-    """Resolve one child and prove it remains below ``root`` before replacing/deleting it."""
-    component = safe_path_component(component, description)
-    resolved_root = os.path.realpath(os.path.abspath(root))
-    resolved_child = os.path.realpath(os.path.join(resolved_root, component))
-    try:
-        contained = os.path.commonpath((resolved_root, resolved_child)) == resolved_root
-    except ValueError:
-        contained = False
-    if not contained or resolved_child == resolved_root:
-        raise ValueError(f"{description} escapes dataset cache root: {component!r}")
-    return resolved_child
+    return _confined_child(root, component, description, "dataset cache")
 
 
 def sha256(path):

@@ -1481,34 +1481,24 @@ def main(argv: list[str] | None = None) -> int:
                 payload["runtime"]["runtime_identity"] = runtime_identity
             control_dir = clip_root / "control"
             treatment_dir = clip_root / "treatment"
-            print(f"[{name}] force control ({len(frames)} frames)...", flush=True)
-            run_harness(exe, conf, build_dir, frames_dir, observation_timeline, control_dir,
-                        len(frames), False, args.timeout)
-            require_adaptive_runtime_identity_unchanged(
-                runtime_identity, exe, build_dir, expected_model)
-            if sha256_file(conf) != config_sha256:
-                raise EvidenceError(f"configuration changed during {name} control")
-            if corpus_manifest(frames) != before:
-                raise EvidenceError(f"source corpus changed during {name} control")
-            if sha256_file(observation_timeline) != observation_timeline_sha256:
-                raise EvidenceError(f"observation timeline changed during {name} control")
-            if (not clip_path.is_dir() and
-                    sha256_file(clip_path) != source_identity["sha256"]):
-                raise EvidenceError(f"source video changed during {name} control")
-            print(f"[{name}] shared production conditional treatment...", flush=True)
-            run_harness(exe, conf, build_dir, frames_dir, observation_timeline, treatment_dir,
-                        len(frames), True, args.timeout)
-            require_adaptive_runtime_identity_unchanged(
-                runtime_identity, exe, build_dir, expected_model)
-            if sha256_file(conf) != config_sha256:
-                raise EvidenceError(f"configuration changed during {name} treatment")
-            if corpus_manifest(frames) != before:
-                raise EvidenceError(f"source corpus changed during {name} treatment")
-            if sha256_file(observation_timeline) != observation_timeline_sha256:
-                raise EvidenceError(f"observation timeline changed during {name} treatment")
-            if (not clip_path.is_dir() and
-                    sha256_file(clip_path) != source_identity["sha256"]):
-                raise EvidenceError(f"source video changed during {name} treatment")
+            for phase, folder, enabled in (("control", control_dir, False),
+                                           ("treatment", treatment_dir, True)):
+                description = (f"force control ({len(frames)} frames)" if not enabled else
+                               "shared production conditional treatment")
+                print(f"[{name}] {description}...", flush=True)
+                run_harness(exe, conf, build_dir, frames_dir, observation_timeline, folder,
+                            len(frames), enabled, args.timeout)
+                require_adaptive_runtime_identity_unchanged(
+                    runtime_identity, exe, build_dir, expected_model)
+                if sha256_file(conf) != config_sha256:
+                    raise EvidenceError(f"configuration changed during {name} {phase}")
+                if corpus_manifest(frames) != before:
+                    raise EvidenceError(f"source corpus changed during {name} {phase}")
+                if sha256_file(observation_timeline) != observation_timeline_sha256:
+                    raise EvidenceError(f"observation timeline changed during {name} {phase}")
+                if (not clip_path.is_dir() and
+                        sha256_file(clip_path) != source_identity["sha256"]):
+                    raise EvidenceError(f"source video changed during {name} {phase}")
             metadata, records = validate_contract_and_trace(
                 control_dir, treatment_dir, len(frames), observation_timeline,
                 source_shape, runtime_identity)

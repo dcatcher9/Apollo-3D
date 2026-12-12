@@ -27,7 +27,7 @@ def _build_report_functions(*names):
     namespace = {
         "argparse": argparse,
         "REPORT_SCORING_JOBS_ENV": "SBSBENCH_REPORT_SCORING_JOBS",
-        "REPORT_SCORING_MAX_JOBS": 16,
+        "_positive_job_count": generate_report._positive_job_count,
     }
     exec(compile(ast.Module(body=selected, type_ignores=[]), path, "exec"), namespace)
     return tuple(namespace[name] for name in names)

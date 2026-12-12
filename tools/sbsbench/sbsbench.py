@@ -1575,6 +1575,19 @@ def resize_depth(depth, w, h):
     return np.asarray(im.resize((w, h), Image.BILINEAR), dtype=np.float32)
 
 
+def _resize_valid_ground_truth(raster, valid, w, h, validity, name):
+    if validity is not None:
+        validity = np.asarray(validity, dtype=bool)
+        if validity.shape != raster.shape:
+            raise ValueError(
+                f"GT validity {validity.shape} does not match {name} {raster.shape}")
+        valid &= validity
+    values = resize_depth(np.where(valid, raster, 0.0), w, h)
+    weights = resize_depth(valid.astype(np.float32), w, h)
+    resized = np.divide(values, weights, out=np.zeros_like(values), where=weights > 1e-6)
+    return resized, weights >= 0.999
+
+
 def resize_metric_depth(depth, w, h, validity=None):
     """Resize metric depth without bleeding invalid zero/NaN pixels into valid inverse depth.
 
@@ -1585,32 +1598,14 @@ def resize_metric_depth(depth, w, h, validity=None):
     """
     depth = np.asarray(depth, dtype=np.float32)
     valid = np.isfinite(depth) & (depth > 1e-6)
-    if validity is not None:
-        validity = np.asarray(validity, dtype=bool)
-        if validity.shape != depth.shape:
-            raise ValueError(
-                f"GT validity {validity.shape} does not match depth {depth.shape}")
-        valid &= validity
-    values = resize_depth(np.where(valid, depth, 0.0), w, h)
-    weights = resize_depth(valid.astype(np.float32), w, h)
-    resized = np.divide(values, weights, out=np.zeros_like(values), where=weights > 1e-6)
-    return resized, weights >= 0.999
+    return _resize_valid_ground_truth(depth, valid, w, h, validity, "depth")
 
 
 def resize_disparity_ground_truth(disparity, w, h, validity=None):
     """Resize disparity while keeping invalid/occluded samples out of interpolation."""
     disparity = np.asarray(disparity, dtype=np.float32)
     valid = np.isfinite(disparity) & (disparity >= 0.0)
-    if validity is not None:
-        validity = np.asarray(validity, dtype=bool)
-        if validity.shape != disparity.shape:
-            raise ValueError(
-                f"GT validity {validity.shape} does not match disparity {disparity.shape}")
-        valid &= validity
-    values = resize_depth(np.where(valid, disparity, 0.0), w, h)
-    weights = resize_depth(valid.astype(np.float32), w, h)
-    resized = np.divide(values, weights, out=np.zeros_like(values), where=weights > 1e-6)
-    return resized, weights >= 0.999
+    return _resize_valid_ground_truth(disparity, valid, w, h, validity, "disparity")
 
 
 def align_relative_depth(prediction, target, valid):
