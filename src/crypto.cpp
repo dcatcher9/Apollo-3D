@@ -99,8 +99,14 @@ namespace crypto {
       }
       const int length = static_cast<int>(iv->size());
       if (ctx) {
+        // A reset EVP context has no cipher to reuse. Fail this message and let
+        // the next one initialize a fresh context with its own IV.
+        if (!EVP_CIPHER_CTX_cipher(ctx.get())) {
+          ctx.reset();
+          return false;
+        }
         // Never pass a shorter buffer to a context configured for a longer IV.
-        if (!EVP_CIPHER_CTX_cipher(ctx.get()) || EVP_CIPHER_CTX_iv_length(ctx.get()) != length) {
+        if (EVP_CIPHER_CTX_iv_length(ctx.get()) != length) {
           return false;
         }
         if (EVP_CipherInit_ex(ctx.get(), nullptr, nullptr, nullptr, iv->data(), encrypt) != 1) {

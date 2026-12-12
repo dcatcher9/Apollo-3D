@@ -77,10 +77,20 @@ TEST(CryptoTest, GcmDecryptReinitializationFailureReturnsError) {
   ASSERT_EQ(cipher.decrypt(tagged_view, decrypted, &iv), 0);
   ASSERT_EQ(std::string_view(reinterpret_cast<const char *>(decrypted.data()), decrypted.size()), plaintext);
 
-  // Keep a non-null context while removing its cipher. This deterministically forces the exact
-  // EVP_DecryptInit_ex(nullptr cipher) reinitialization branch to fail.
+  // A non-null context without its cipher must fail the current message.
   ASSERT_EQ(EVP_CIPHER_CTX_reset(cipher.decrypt_ctx.get()), 1);
   EXPECT_EQ(cipher.decrypt(tagged_view, decrypted, &iv), -1);
+  EXPECT_TRUE(decrypted.empty());
+
+  ASSERT_EQ(EVP_CIPHER_CTX_reset(cipher.encrypt_ctx.get()), 1);
+  ++iv.front();
+  EXPECT_FALSE(cipher.encrypt(plaintext, tagged_cipher.data(), &iv));
+
+  // Both directions must recover for a subsequent message with a fresh IV.
+  ++iv.front();
+  ASSERT_TRUE(cipher.encrypt(plaintext, tagged_cipher.data(), &iv));
+  ASSERT_EQ(cipher.decrypt(tagged_view, decrypted, &iv), 0);
+  EXPECT_EQ(std::string(decrypted.begin(), decrypted.end()), plaintext);
 }
 
 TEST(CryptoTest, GcmDecryptCanSplitAuthenticatedPrefixWithoutPayloadMemmove) {
