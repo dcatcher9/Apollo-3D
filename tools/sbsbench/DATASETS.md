@@ -109,7 +109,9 @@ the identical translation. Added metric-depth samples are invalid zero, added fl
 canvas, offsets, padding, and fitted authenticated tensor for each clip.
 
 Canvas pixels remain part of ordinary stereo and hard-safety scoring because the renderer really
-sees them. They are excluded only from reference metrics through the associated validity contract.
+sees them. Reference metrics exclude them through validity masks. The primary static-jitter
+metric uses the original content rectangle from `preparation_geometry`, checked against the
+public manifest and bound into the clip identity. Added borders never count as static content.
 This keeps the benchmark on the production fitter without asserting that dataset-native tensor
 shapes are calibrated product resolutions.
 

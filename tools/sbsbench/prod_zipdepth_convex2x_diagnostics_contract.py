@@ -24,11 +24,11 @@ except ImportError:  # Direct execution from tools/sbsbench.
     import prod_zipdepth_convex2x as convex2x_contract  # type: ignore
 
 
-EVALUATOR_SCHEMA = 38
+EVALUATOR_SCHEMA = 39
 HARNESS_CONTRACT_SCHEMA = 22
 SIDECAR_SCHEMA = 2
 MANIFEST_SCHEMA = 2
-BINDING = "schema-38-results-to-schema-22-prod-zipdepth-convex2x-diagnostics-v2"
+BINDING = f"schema-{EVALUATOR_SCHEMA}-results-to-schema-22-prod-zipdepth-convex2x-diagnostics-v2"
 RESULTS_META_KEY = "prod_zipdepth_convex2x_diagnostic_artifacts"
 SIDECAR_FILENAME = "prod_zipdepth_convex2x_diagnostics.json"
 

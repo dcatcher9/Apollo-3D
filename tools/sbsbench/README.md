@@ -68,6 +68,10 @@ Useful variants are:
 & $SbsbenchPython tools/sbsbench/run_eval.py --update-baselines
 ```
 
+Use distinct, non-overlapping control and treatment directories. The runner checks the control
+before building or cleaning up any treatment artifacts. Reports and their `decision.json` must
+stay outside the control directory. Equal contents in independent runs are valid.
+
 `--update-baselines` rejects `--extra`; first move an accepted setting into production defaults.
 The process exit code is the verdict: `0` pass, `1` regression, and `2` invalid or incomplete
 evidence.
@@ -147,6 +151,10 @@ GPU trace, and writes JSON plus HTML comparison reports:
 & $SbsbenchPython tools/sbsbench/run_adaptive_replay.py `
   "C:\captures\first.mp4" "C:\captures\second.mp4"
 ```
+
+For videos, `--max-frames` bounds both PNG extraction and the decoded presentation timestamps
+read from FFprobe. Stream time base is queried separately. The source is still hashed in full
+before and after extraction. Both replay legs authenticate the staged corpus and timeline.
 
 Prepared `frame_*.png` directories are also accepted. The numerically ordered selected subset is
 staged once under canonical one-based IDs, then hashed before and after both runs. The runner

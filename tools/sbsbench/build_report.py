@@ -25,6 +25,7 @@ import numpy as np  # noqa: E402  (thread limits must precede numeric-runtime im
 from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 
 from eval_support import REPORT_SCORING_JOBS_ENV, scoring_jobs_arg as _positive_job_count
+from eval_support import validate_report_paths
 
 
 def _report_scoring_jobs(argv, environ):
@@ -44,6 +45,10 @@ def _report_scoring_jobs(argv, environ):
 
 
 ctrl_dir, treat_dir, out_html = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    validate_report_paths(ctrl_dir, treat_dir, out_html)
+except (OSError, ValueError) as exc:
+    raise SystemExit(f"refusing report: {exc}") from exc
 allow_config_diff = "--allow-config-diff" in sys.argv[4:]
 allow_model_diff = "--allow-model-diff" in sys.argv[4:]
 allow_executable_diff = "--allow-executable-diff" in sys.argv[4:]
@@ -827,7 +832,7 @@ def source_residual_evidence(clip, idx, metric=None):
 
 
 def static_jitter_evidence(clip, idx):
-    """Unmodified source, per-run temporal delta, and a separate static-support mask."""
+    """Use the scorer's registered residuals at native resolution before visual resizing."""
     prev_idx = sbsbench.predecessor_frame_id(source_files(clip), idx)
     if prev_idx is None:
         return None
@@ -837,19 +842,28 @@ def static_jitter_evidence(clip, idx):
     src_prev = source_path(clip, prev_idx)
     if not all(paths) or not src_now or not src_prev:
         return None
-    images = normalize_sbs_images([Image.open(p).convert("RGB") for p in paths])
-    ew, eh = images[0].width // 2, images[0].height
-    stable = sbsbench.static_region_mask(
-        sbsbench.load_gray(src_now), sbsbench.load_gray(src_prev), ew, eh)
-    deltas = []
-    for before, now in ((images[0], images[1]), (images[2], images[3])):
-        bg = np.asarray(before.convert("L"), np.float32) / 255.0
-        ng = np.asarray(now.convert("L"), np.float32) / 255.0
-        be, ne = sbsbench.split_eyes(bg), sbsbench.split_eyes(ng)
-        deltas.append([np.abs(ne[i] - be[i]) * stable for i in range(2)])
+    src, prev_src = sbsbench.load_gray(src_now), sbsbench.load_gray(src_prev)
+    geometry = CTRL["clips"][clip]["meta"].get("preparation_geometry")
+    evidence = []
+    for run in (ctrl_dir, treat_dir):
+        with open(os.path.join(run, clip, "warp_map_shape.json"), encoding="utf-8") as stream:
+            shape = json.load(stream)
+        before, now = [sbsbench.split_eyes(sbsbench.load_gray(frame_path(run, clip, i)))
+                       for i in (prev_idx, idx)]
+        previous, current = [sbsbench.load_warp_mapping(
+            artifact_path(run, clip, "warp_map_", i), shape) for i in (prev_idx, idx)]
+        evidence.append(sbsbench.static_jitter_maps(
+            *now, *before, src, prev_src, geometry=geometry,
+            prev_mapping=previous, mapping=current, mapping_shape=shape))
+    eh, ew = [min(support.shape[axis] for _, support, _ in evidence) for axis in (0, 1)]
+    stable = np.logical_and.reduce([
+        np.asarray(Image.fromarray(mask).resize((ew, eh), Image.NEAREST))
+        for _, mask, _ in evidence])
+    deltas = [[sbsbench.resize_to(eye * mask, ew, eh) * stable for eye in pair]
+              for pair, mask, _ in evidence]
     eye_idx = max(range(2), key=lambda i: float(np.percentile(
         np.abs(deltas[1][i] - deltas[0][i])[stable], 95)) if stable.any() else 0.0)
-    signed = (deltas[1][eye_idx] - deltas[0][eye_idx]) * 255.0
+    signed = deltas[1][eye_idx] - deltas[0][eye_idx]
     score = sbsbench._box3(np.abs(signed))
     cy, cx = np.unravel_index(np.argmax(score), score.shape)
     cw, ch = min(480, ew), min(360, eh)
@@ -858,18 +872,19 @@ def static_jitter_evidence(clip, idx):
     source = Image.open(src_now).convert("RGB").resize((ew, eh), Image.BILINEAR)
     ctrl_heat = np.zeros((eh, ew, 3), np.uint8)
     treat_heat = np.zeros((eh, ew, 3), np.uint8)
-    ctrl_heat[..., 0] = np.clip(deltas[0][eye_idx] * 255.0 * 8.0, 0, 255).astype(np.uint8)
-    treat_heat[..., 0] = np.clip(deltas[1][eye_idx] * 255.0 * 8.0, 0, 255).astype(np.uint8)
+    ctrl_heat[..., 0] = np.clip(deltas[0][eye_idx] * 8.0, 0, 255).astype(np.uint8)
+    treat_heat[..., 0] = np.clip(deltas[1][eye_idx] * 8.0, 0, 255).astype(np.uint8)
     support_count = int(np.count_nonzero(stable))
-    support_pct = 100.0 * support_count / max(stable.size, 1)
+    support_pct = [fraction * 100 for _, _, fraction in evidence]
     support_image = _support_analysis_rgb(stable)
     crop = (x0, y0, x0 + cw, y0 + ch)
     support_crop = _label_analysis_image(Image.fromarray(support_image).crop(crop), [
         "analysis mask (not source content)",
-        f"cyan=static support; n={support_count} ({support_pct:.1f}%)",
+        f"cyan=common support; n={support_count}",
+        f"native content support {support_pct[0]:.1f}% / {support_pct[1]:.1f}%",
     ])
     EVIDENCE_METADATA[(clip, idx, "static_jitter_p95")] = {
-        "support": support_count, "support_pct": support_pct,
+        "support": support_count, "native_content_support_pct": support_pct,
     }
     return (
         durl(source.crop(crop), w=380, jpg=True, q=88),
@@ -1673,7 +1688,7 @@ METRIC_DEFS = [
          "lower = less warp stretch"),
     ("static_jitter_p95",
          "static_jitter",
-         "Worst-eye signed-source-conditioned temporal residual over regions whose source neighborhood stayed static after allowing for horizontal disparity. Camera/object motion is excluded.",
+         "Worst-eye temporal residual on static content, excluding prepared padding. Each eye's previous warp samples the signed source change at fixed coordinates.",
          "lower = steadier static content"),
     ("flow_temporal_p95",
          "flow_temporal",

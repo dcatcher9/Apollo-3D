@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -333,31 +334,65 @@ def resolve_ffprobe(explicit: str | None, ffmpeg: Path, build_dir: Path) -> Path
     raise EvidenceError("no FFprobe executable found; pass --ffprobe")
 
 
+def _probe_frame_prefix(command: list[str], max_frames: int) -> list[int]:
+    """Stop on decoded presentation frames. A packet limit can truncate reordered B frames."""
+    pts = []
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace") as process:
+        timed_out = threading.Event()
+
+        def expire():
+            timed_out.set()
+            process.kill()
+
+        timer = threading.Timer(600, expire)
+        timer.start()
+        try:
+            for line in process.stdout:
+                if not line.startswith("frame|"):
+                    continue
+                fields = dict(part.split("=", 1) for part in line.rstrip().split("|")
+                              if "=" in part)
+                value = fields.get("pts", "N/A")
+                if value == "N/A":
+                    value = fields.get("best_effort_timestamp")
+                pts.append(int(value))
+                if len(pts) == max_frames:
+                    break
+            else:
+                if process.wait() and not timed_out.is_set():
+                    raise EvidenceError(f"FFprobe failed reading frame timestamps: {command[-1]}")
+        finally:
+            timer.cancel()
+            timer.join()
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+        if timed_out.is_set():
+            raise subprocess.TimeoutExpired(command, 600)
+    return pts
+
+
 def video_observation_timestamps(video: Path, ffprobe: Path,
                                  max_frames: int) -> list[int]:
-    command = [
-        str(ffprobe), "-v", "error", "-select_streams", "v:0", "-show_frames",
-        "-show_entries", "stream=time_base:frame=pts,best_effort_timestamp",
-        "-of", "json=compact=1", str(video),
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    # FFprobe prints its stream section *after* the frames. Query the clock separately so
+    # timing a short prefix never requires decoding the tail to reach that section.
+    prefix = [str(ffprobe), "-v", "error", "-select_streams", "v:0"]
+    result = subprocess.run(
+        [*prefix, "-show_entries", "stream=time_base", "-of", "json", str(video)],
+        capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
         raise EvidenceError(
             f"FFprobe failed for {video} (exit {result.returncode}):\n" +
             (result.stdout + result.stderr)[-2000:])
     try:
-        value = json.loads(result.stdout)
-        streams = value["streams"]
-        frames = value["frames"][:max_frames]
-        time_base = streams[0]["time_base"]
+        time_base = json.loads(result.stdout)["streams"][0]["time_base"]
         numerator_text, denominator_text = time_base.split("/", 1)
         numerator, denominator = int(numerator_text), int(denominator_text)
-        pts = []
-        for frame in frames:
-            timestamp = frame.get("pts")
-            if timestamp is None:
-                timestamp = frame.get("best_effort_timestamp")
-            pts.append(int(timestamp))
+        pts = _probe_frame_prefix([
+            *prefix, "-show_frames", "-show_entries", "frame=pts,best_effort_timestamp",
+            "-of", "compact=p=1:nk=0", str(video),
+        ], max_frames)
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise EvidenceError(f"invalid FFprobe frame timeline for {video}: {exc}") from exc
     if not pts or numerator <= 0 or denominator <= 0 or any(
@@ -1444,6 +1479,8 @@ def main(argv: list[str] | None = None) -> int:
                     payload["runtime"]["ffmpeg_sha256"] = sha256_file(ffmpeg)
                     payload["runtime"]["ffprobe"] = str(ffprobe)
                     payload["runtime"]["ffprobe_sha256"] = sha256_file(ffprobe)
+                # Authenticate the source around extraction. Both subsequent harness legs
+                # use only the separately hashed staging directory and observation timeline.
                 source_video_sha256 = sha256_file(clip_path)
                 frames_dir = clip_root / "frames"
                 observation_timestamps = video_observation_timestamps(
@@ -1496,9 +1533,6 @@ def main(argv: list[str] | None = None) -> int:
                     raise EvidenceError(f"source corpus changed during {name} {phase}")
                 if sha256_file(observation_timeline) != observation_timeline_sha256:
                     raise EvidenceError(f"observation timeline changed during {name} {phase}")
-                if (not clip_path.is_dir() and
-                        sha256_file(clip_path) != source_identity["sha256"]):
-                    raise EvidenceError(f"source video changed during {name} {phase}")
             metadata, records = validate_contract_and_trace(
                 control_dir, treatment_dir, len(frames), observation_timeline,
                 source_shape, runtime_identity)

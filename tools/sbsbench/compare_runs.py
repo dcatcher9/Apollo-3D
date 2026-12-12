@@ -25,6 +25,8 @@ import re
 import statistics
 import sys
 
+from eval_support import require_distinct_results
+
 _HERE = pathlib.Path(__file__).resolve().parent
 
 
@@ -47,11 +49,15 @@ NON_DECISIVE = {
 }
 
 
-def load(run_dir):
+def results_path(run_dir):
     path = pathlib.Path(run_dir)
     if path.is_dir():
         path = path / "results.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+    return path
+
+
+def load(run_dir):
+    return json.loads(results_path(run_dir).read_text(encoding="utf-8"))
 
 
 def content_of(clip_entry):
@@ -159,7 +165,12 @@ def main():
                     help="include diagnostic metrics too (default: primary and hard only)")
     args = ap.parse_args()
 
-    ctrl, treat = load(args.control), load(args.treatment)
+    try:
+        require_distinct_results(results_path(args.control), results_path(args.treatment))
+        ctrl, treat = load(args.control), load(args.treatment)
+    except (OSError, ValueError) as exc:
+        print(f"REFUSING: {exc}", file=sys.stderr)
+        return 2
     thresholds = json.loads((_HERE / "thresholds.json").read_text(encoding="utf-8"))
     specs = {k: v for k, v in thresholds["metrics"].items() if isinstance(v, dict)}
 

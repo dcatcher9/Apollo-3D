@@ -17,6 +17,38 @@ import run_adaptive_replay as replay
 
 
 class AdaptiveReplayPreflightTests(unittest.TestCase):
+    def test_probe_stops_after_requested_presentation_frames(self):
+        self.subprocess.return_value.stdout = '{"streams":[{"time_base":"1/90000"}]}'
+
+        def frames():
+            yield "frame|pts=100|best_effort_timestamp=100|side_data|extra=1\n"
+            yield "side_data|extra=1\n"
+            yield "frame|pts=N/A|best_effort_timestamp=3103\n"
+            yield "frame|pts=9109|best_effort_timestamp=9109\n"
+            self.fail("probe consumed frames outside the requested prefix")
+
+        with mock.patch.object(replay.subprocess, "Popen") as popen:
+            process = popen.return_value.__enter__.return_value
+            process.stdout = frames()
+            process.poll.return_value = None
+            self.assertEqual(replay.video_observation_timestamps(
+                Path("long.mkv"), Path("ffprobe"), 3), [1, 33367, 100101])
+            self.assertNotIn("-show_frames", self.subprocess.call_args.args[0])
+            self.assertIn("-show_frames", popen.call_args.args[0])
+            process.kill.assert_called_once()
+            process.wait.assert_called_once()
+
+    def test_probe_rejects_missing_nonmonotone_or_incomplete_timestamps(self):
+        self.subprocess.return_value.stdout = '{"streams":[{"time_base":"1/90000"}]}'
+        for records, status in ((["frame|pts=5", "frame|pts=4"], 0),
+                                (["frame|pts=N/A"], 0), (["frame|pts=9"], 1)):
+            with self.subTest(records=records), mock.patch.object(replay.subprocess, "Popen") as p:
+                process = p.return_value.__enter__.return_value
+                process.stdout = records
+                process.wait.return_value = status
+                with self.assertRaises(replay.EvidenceError):
+                    replay.video_observation_timestamps(Path("bad.mkv"), Path("ffprobe"), 3)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

@@ -100,9 +100,7 @@ tile first ranks all finite, nondegenerate vertical NCC candidates, then applies
 it cannot be replaced by a more textured row with lower correlation. This prevents output
 quantization near the texture floor from turning a nearly exact zero-offset match into a false
 vertical displacement. Output texture, NCC, ambiguity, support, P99, and hard limits are unchanged.
-These selection semantics require evaluator schema38 and the current metric source hash. Earlier
-schema37 results retain their original meaning and require their preserved evaluator sources;
-they cannot be relabeled or reused as a schema38 matched comparison.
+These vertical-alignment selection semantics were introduced in evaluator schema 38.
 
 ## Temporal metrics
 
@@ -112,9 +110,22 @@ they cannot be relabeled or reused as a schema38 matched comparison.
 | `flow_temporal_p95` | Flow-compensated SBS residual after signed source change is removed | Lower |
 | `depth_gt_lag_f1_p95` | Advantage of previous-frame GT boundaries over current GT | Lower |
 
-`static_jitter_p95` removes moving source support plus a disparity-radius margin, then subtracts
-the signed mono-source change. Exposure/noise reproduced by both eyes cancels; equal-and-opposite
-eye change is penalized twice. Scene cuts and camera moves with less than 10% support abstain.
+`static_jitter_p95` uses the authenticated original content rectangle. Center padding never
+supplies static evidence. The motion margin scales with original content width. Both eyes on
+both frames must sample static content at a retained output pixel. The denominator is the fitted
+unwarped content area. A transition below 10% support abstains. Clip `static_support` records
+the maximum transition support, so an eligible transition survives adjacent camera moves.
+
+The scorer samples the signed source change through each eye's **previous** exact warp map,
+holding that coordinate fixed across both source frames. Static nonzero disparity therefore
+preserves reproduced source noise without subtracting genuine motion of the warp. It takes the
+worse eye's p95 absolute residual in 8-bit luma steps, then p95 over eligible transitions. A
+standalone sequence without maps can only diagnose unwarped images. Canonical runs require maps.
+The report uses the same native residuals and displays the intersection of both runs' masks.
+
+Evaluator schema 39 binds these temporal semantics and prepared geometry to the evidence.
+Schema 38 and earlier results retain their original meaning under their preserved evaluator
+sources. Re-run both legs for a current comparison. Do not relabel old runs.
 
 `flow_temporal_p95` requires authenticated flow and photometric support. The retired classical
 tile-flow fallback was unreliable on articulation and occlusion; SEA-RAFT is an optional,

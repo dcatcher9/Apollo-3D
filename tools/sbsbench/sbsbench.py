@@ -1224,6 +1224,8 @@ REF_EW = 3066.0
 # flat scenes legitimately return zero. Real silhouettes measure ~0.1-0.3/px at depth res.
 MIN_DEPTH_STEP = 0.04
 HARD_MAX_AGG = {
+    # A single eligible transition makes the clip's measured temporal percentile applicable.
+    "static_support",
     "exact_positive_disparity_pct", "exact_negative_disparity_pct",
     "vmisalign_p99_pct",
     "exact_symmetry_residual_p95_pct",
@@ -1799,8 +1801,98 @@ def static_region_mask(src, prev_src, ew, eh, motion_threshold=3.0 / 255.0):
     return _static_region_mask_resized(now, before, ew, motion_threshold)
 
 
+def prepared_content_rect(geometry, source_shape=None):
+    """Return a verified half-open source rectangle before presentation scaling."""
+    try:
+        canvas = geometry["canvas_shape"]
+        source = geometry["source_shape"]
+        offset = geometry["content_offset"]
+        cw, ch = canvas["width"], canvas["height"]
+        w, h = source["width"], source["height"]
+        x, y = offset["x"], offset["y"]
+        if (any(type(v) is not int for v in (cw, ch, w, h, x, y))
+                or not (0 < w <= cw and 0 < h <= ch)
+                or (x, y) != ((cw - w) // 2, (ch - h) // 2)
+                or (source_shape is not None and source_shape != (ch, cw))
+                or geometry["schema"] != 1
+                or geometry["method"] != ("identity" if (cw, ch) == (w, h)
+                                          else "center-pad-black-no-resize")
+                or geometry["padding"] != {
+                    "left": x, "right": cw - x - w, "top": y, "bottom": ch - y - h}):
+            raise ValueError
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("invalid preparation_geometry for source canvas") from exc
+    return x, y, x + w, y + h
+
+
+def static_jitter_maps(left, right, prev_left, prev_right, src, prev_src,
+                       motion_threshold=3.0 / 255.0, *, geometry=None,
+                       prev_mapping=None, mapping=None, mapping_shape=None):
+    """Return signed-source-conditioned magnitudes, common support and eligible fraction.
+
+    Hold the previous source coordinates fixed while measuring source change. Sampling each
+    time at its own coordinates would also cancel motion introduced by the warp itself.
+    """
+    eh, ew = left.shape
+    if src.shape != prev_src.shape or any(
+            eye.shape != (eh, ew) for eye in (right, prev_left, prev_right)):
+        raise ValueError("static jitter requires matching frame geometries")
+    sh, sw = src.shape
+    x0, y0, x1, y1 = (prepared_content_rect(geometry, src.shape)
+                      if geometry is not None else (0, 0, sw, sh))
+    if prev_mapping is None and mapping is None and mapping_shape is None:
+        # Standalone no-map diagnostics retain the unwarped reference.
+        now, before = resize_to(src, ew, eh), resize_to(prev_src, ew, eh)
+        x = (np.arange(ew) + 0.5) * (sw / ew)
+        y = (np.arange(eh) + 0.5) * (sh / eh)
+        content = ((x >= x0) & (x < x1))[None, :] & ((y >= y0) & (y < y1))[:, None]
+        stable = content & _static_region_mask_resized(
+            now, before, max(1, round((x1 - x0) * ew / sw)), motion_threshold)
+        source_delta = now - before
+        residuals = [np.abs((eye - previous) - source_delta) * 255.0
+                     for eye, previous in ((left, prev_left), (right, prev_right))]
+    else:
+        if (mapping_shape is None or prev_mapping is None or mapping is None
+                or mapping.shape != (eh, ew * 2) or prev_mapping.shape != mapping.shape
+                or (mapping_shape["source_height"], mapping_shape["source_width"]) != src.shape):
+            raise ValueError("static jitter requires both matching exact warp maps")
+        sx, sy = mapping_shape["content_scale_x"], mapping_shape["content_scale_y"]
+        u = ((np.arange(ew) + 0.5) / ew - (1 - sx) / 2) / sx
+        v = ((np.arange(eh) + 0.5) / eh - (1 - sy) / 2) / sy
+        content = (((u >= x0 / sw) & (u < x1 / sw))[None, :]
+                   & ((v >= y0 / sh) & (v < y1 / sh))[:, None])
+        # Dilation uses the real image's width. A larger prepared canvas must not expand
+        # either the motion margin or the denominator of the 10% evidence test.
+        stable_source = _static_region_mask_resized(
+            src, prev_src, x1 - x0, motion_threshold)
+        stable = content.copy()
+        row = np.clip((v * sh).astype(np.int32), 0, sh - 1)[:, None]
+        for field in (prev_mapping, mapping):
+            for eye_u in split_eyes(field):
+                column = np.clip((eye_u * sw).astype(np.int32), 0, sw - 1)
+                stable &= ((eye_u >= x0 / sw) & (eye_u < x1 / sw)
+                           & stable_source[row, column])
+        delta = src - prev_src
+        residuals = [np.zeros_like(left, dtype=np.float32) for _ in range(2)]
+        # Only sample eligible locations. Bound the temporary bilinear gather arrays even
+        # on high-resolution, entirely static clips.
+        for start in range(0, eh, 64):
+            rows, cols = np.nonzero(stable[start:start + 64])
+            if not rows.size:
+                continue
+            rows += start
+            for out, current, previous, eye_u in zip(
+                    residuals, (left, right), (prev_left, prev_right), split_eyes(prev_mapping)):
+                change = _sample_scalar_uv(delta, eye_u[rows, cols], v[rows])
+                out[rows, cols] = np.abs(
+                    (current[rows, cols] - previous[rows, cols]) - change) * 255.0
+    support = np.count_nonzero(stable) / max(1, np.count_nonzero(content))
+    return residuals, stable, support
+
+
 def static_region_jitter(left, right, prev_left, prev_right, src, prev_src,
-                         motion_threshold=3.0 / 255.0, min_support=TEMPORAL_MIN_SUPPORT):
+                         motion_threshold=3.0 / 255.0, min_support=TEMPORAL_MIN_SUPPORT,
+                         *, geometry=None, prev_mapping=None, mapping=None, mapping_shape=None):
     """Worst-eye temporal change over source regions that did not move.
 
     Source-motion pixels are horizontally dilated by the normal disparity radius before exclusion.
@@ -1810,18 +1902,12 @@ def static_region_jitter(left, right, prev_left, prev_right, src, prev_src,
     Returns (p95 luma/255, stable support fraction), or (None, support) when too little static
     evidence remains (camera motion / scene cut).
     """
-    eh, ew = left.shape
-    now = resize_to(src, ew, eh)
-    before = resize_to(prev_src, ew, eh)
-    stable = _static_region_mask_resized(now, before, ew, motion_threshold)
-    support = float(stable.mean())
-    if support < min_support:
+    residuals, stable, support = static_jitter_maps(
+        left, right, prev_left, prev_right, src, prev_src, motion_threshold,
+        geometry=geometry, prev_mapping=prev_mapping, mapping=mapping, mapping_shape=mapping_shape)
+    if support < min_support or not stable.any():
         return None, support
-    source_delta = now - before
-    left_delta = np.abs((left - prev_left) - source_delta)[stable] * 255.0
-    right_delta = np.abs((right - prev_right) - source_delta)[stable] * 255.0
-    return max(float(np.percentile(left_delta, 95)),
-               float(np.percentile(right_delta, 95))), support
+    return max(float(np.percentile(values[stable], 95)) for values in residuals), support
 
 
 def _tile_positions(length, tile, stride):
@@ -2581,7 +2667,7 @@ def measure_sequence(seq_dir, frames_dir=None, compact=False):
         "gt_depth_transition_count": 0,
         "gt_depth_lag_measured_transition_count": 0,
     }
-    prev_left = prev_right = prev_src = prev_gt_depth = prev_gt_valid = None
+    prev_left = prev_right = prev_src = prev_gt_depth = prev_gt_valid = prev_mapping = None
     if len(frame_ids) > 1:
         for row, frame_id in zip(rows, frame_ids):
             sbs = rgb_luma(load_rgb(sbs_by_id[frame_id]))
@@ -2593,6 +2679,8 @@ def measure_sequence(seq_dir, frames_dir=None, compact=False):
                      if frame_id in depth_by_id and gt_by_id else None)
             src = (rgb_luma(load_rgb(src_by_id[frame_id]))
                    if frame_id in src_by_id else None)
+            mapping = (load_warp_mapping(mapping_by_id[frame_id], mapping_shape)
+                       if src is not None and mapping_by_id else None)
             gt_depth = load_depth(gt_by_id[frame_id]) if frame_id in gt_by_id else None
             gt_valid = None
             if frame_id in gt_valid_by_id:
@@ -2602,7 +2690,9 @@ def measure_sequence(seq_dir, frames_dir=None, compact=False):
                 if src is not None and prev_src is not None:
                     transition_counts["source_temporal_transition_count"] += 1
                     jitter, support = static_region_jitter(
-                        left, right, prev_left, prev_right, src, prev_src)
+                        left, right, prev_left, prev_right, src, prev_src,
+                        geometry=clip_meta.get("preparation_geometry"),
+                        prev_mapping=prev_mapping, mapping=mapping, mapping_shape=mapping_shape)
                     row["static_support"] = support
                     if support >= TEMPORAL_MIN_SUPPORT:
                         transition_counts["static_applicable_transition_count"] += 1
@@ -2642,6 +2732,7 @@ def measure_sequence(seq_dir, frames_dir=None, compact=False):
                         depth_gt_lags.append(depth_gt_lag)
                         transition_counts["gt_depth_lag_measured_transition_count"] += 1
             prev_left, prev_right = left, right
+            prev_mapping = mapping
             prev_src, prev_gt_depth = src, gt_depth
             prev_gt_valid = gt_valid
     agg = aggregate(rows)

@@ -62,7 +62,7 @@ from source_observation_timeline import (  # noqa: E402
 )
 import sbsbench  # noqa: E402  (metric implementations)
 from eval_support import confined_child as _confined_child, safe_path_component
-from eval_support import scoring_jobs_arg
+from eval_support import scoring_jobs_arg, validate_report_paths
 import eval_parallel  # noqa: E402  (evaluator scheduling; deliberately not metric math)
 import direct_geometry_contract as direct_geometry  # noqa: E402
 import whole_clip_raw_contract  # noqa: E402
@@ -81,7 +81,7 @@ from generate_depth_coordinate_v2_contract import (  # noqa: E402
     shader_source_closure_sha256,
 )
 
-EVAL_SCHEMA = whole_clip_raw_contract.EVALUATOR_SCHEMA  # schema 38; harness 22 or direct 25
+EVAL_SCHEMA = whole_clip_raw_contract.EVALUATOR_SCHEMA  # harness 22 or direct 25
 PARALLAX_V2_LIVE_RENDERER = "depth-coordinate-v2-live-signed-parallax"
 BASELINE_SNAPSHOT_SCHEMA = 1
 BASELINE_SNAPSHOT_FILE = "baseline_snapshot.json"
@@ -448,7 +448,7 @@ def label_context_sha(meta):
 
 
 def validate_preprocess_identity_meta(meta):
-    """Fail closed on schema-38 preprocessing identity, including valid abstention.
+    """Fail closed on preprocessing identity, including valid abstention.
 
     Every run records the source closure actually consumed by the runtime shader compiler.  A
     profile/calibration pair is present only when that closure and the complete model identity
@@ -461,7 +461,7 @@ def validate_preprocess_identity_meta(meta):
         "depth_coordinate_v2_calibration_id",
     }
     if not required_keys.issubset(meta):
-        raise ValueError("schema-38 results omit preprocessing identity fields")
+        raise ValueError(f"schema-{EVAL_SCHEMA} results omit preprocessing identity fields")
     source_digest = meta["preprocess_source_closure_sha256"]
     if (not isinstance(source_digest, str) or
             re.fullmatch(r"[0-9a-f]{64}", source_digest) is None):
@@ -979,6 +979,20 @@ def load_clip_metadata(path, suite=None, required=True):
     if not isinstance(meta, dict):
         raise ValueError(f"invalid clip metadata {meta_path}: root must be an object")
 
+    if suite == "extended" or "preparation_geometry" in meta:
+        # Public clip padding is part of the stimulus. Never allow an editable offset or
+        # deleted rectangle to opt an official clip into a different stability denominator.
+        import prepare_public_datasets as datasets
+        clip_id = os.path.basename(os.path.normpath(path))
+        with open(datasets.MANIFEST_PATH, encoding="utf-8") as stream:
+            declared = json.load(stream)["clips"].get(clip_id)
+        if declared is not None:
+            expected = datasets.preparation_geometry_contract(clip_id, declared)
+            if meta.get("preparation_geometry") != expected:
+                raise ValueError(f"{meta_path}: preparation_geometry differs from public manifest")
+        if "preparation_geometry" in meta:
+            sbsbench.prepared_content_rect(meta["preparation_geometry"])
+
     if "required_gt_stereo" in meta:
         raise ValueError(
             f"invalid clip metadata {meta_path}: required_gt_stereo is retired; "
@@ -1122,7 +1136,7 @@ def published_clip_metadata(source_meta):
         "subtitle_transition_contract",
         "dataset", "homepage", "citation",
         "license_note", "content_type", "evaluation_role", "source_url", "source_window",
-        "source_artifacts",
+        "source_artifacts", "preparation_geometry",
     )
     published = {key: source_meta[key] for key in keys if key in source_meta}
     if "suite" in source_meta:
@@ -1161,7 +1175,7 @@ def source_evidence_digests(path):
                                      "required_gt_subtitle_sanitizer_oracle",
                                      "subtitle_transition_contract",
                                      "reference_stereo_available", "evaluation_role",
-                                     "content_type", "fps") if k in meta}
+                                     "content_type", "fps", "preparation_geometry") if k in meta}
     semantic_bytes = json.dumps(semantic, sort_keys=True).encode()
     legacy.update(semantic_bytes)
     full.update(semantic_bytes)
@@ -2930,6 +2944,14 @@ def main():
     label = args.label or datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     try:
         label = safe_path_component(label, "run label")
+        eval_root = os.path.join(args.build_dir, "sbs_eval")
+        out_root = confined_child(eval_root, label, "run label")
+        if args.report_out and not args.report_control:
+            fail("--report-out requires --report-control")
+        report_path = None
+        if args.report_control:
+            report_path = args.report_out or os.path.join(out_root, "report.html")
+            validate_report_paths(args.report_control, out_root, report_path)
     except ValueError as exc:
         fail(str(exc))
     if args.comparison_only and args.update_baselines:
@@ -3069,6 +3091,23 @@ def main():
             if not direct_parallax_root else {})
     except (OSError, RuntimeError, ValueError) as exc:
         fail(str(exc))
+    if args.report_control:
+        # Catch stale or mismatched evidence before scheduling the first GPU job. The
+        # report still independently authenticates both artifact sets after capture.
+        try:
+            with open(os.path.join(args.report_control, "results.json"), encoding="utf-8") as f:
+                control_meta = json.load(f)["meta"]
+            expected = {
+                "eval_schema": EVAL_SCHEMA, "metric_runtime": metric_runtime,
+                "metric_sha256": metric_sha, "label_contract_sha256": label_sha,
+                "suite": args.suite, "clip_set_sha1": clip_hashes,
+                "observation_timeline_artifacts": declared_timeline_artifacts,
+            }
+            for key, value in expected.items():
+                if control_meta[key] != value:
+                    fail(f"report control differs on {key}")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            fail(f"invalid report control: {exc}")
     if not args.update_baselines and not args.comparison_only:
         required_baseline_context = baseline_required_context({
             "mode": "canonical-v2",
@@ -3148,11 +3187,6 @@ def main():
             fail("refusing --update-baselines while another sunshine.exe is running; "
                  "close the live host so committed performance baselines are trustworthy")
 
-    eval_root = os.path.join(args.build_dir, "sbs_eval")
-    try:
-        out_root = confined_child(eval_root, label, "run label")
-    except ValueError as exc:
-        fail(str(exc))
     os.makedirs(out_root, exist_ok=True)
 
     meta = {
@@ -3689,16 +3723,9 @@ def main():
         for tmp, path in pending_baselines:
             os.replace(tmp, path)
 
-    report_path = None
-    if args.report_out and not args.report_control:
-        fail("--report-out requires --report-control")
     if args.report_control:
-        control_dir = os.path.abspath(args.report_control)
-        if not os.path.exists(os.path.join(control_dir, "results.json")):
-            fail(f"report control has no results.json: {control_dir}")
-        report_path = os.path.abspath(args.report_out or os.path.join(out_root, "report.html"))
         report_argv = [os.path.join(SCRIPT_DIR, "generate_report.py"),
-                       control_dir, out_root, report_path,
+                       args.report_control, out_root, report_path,
                        "--scoring-jobs", str(scoring_jobs)]
         if args.report_allow_config_diff:
             report_argv.append("--allow-config-diff")

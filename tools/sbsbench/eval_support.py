@@ -38,3 +38,37 @@ def confined_child(root, component, description, root_name):
             or getattr(os.path, "isjunction", lambda _: False)(path)):
         raise ValueError(f"{description} escapes {root_name} root or aliases another entry: {component!r}")
     return resolved
+
+
+def _contains_path(parent, child):
+    parent, child = (os.path.normcase(os.path.realpath(os.path.abspath(path)))
+                     for path in (parent, child))
+    try:
+        return os.path.commonpath((parent, child)) == parent
+    except ValueError:  # Different Windows drives.
+        return False
+
+
+def require_distinct_results(control, treatment):
+    """A report needs two independent pieces of evidence, even for an A/A check."""
+    if (_contains_path(control, treatment) or _contains_path(treatment, control)
+            or (os.path.exists(control) and os.path.exists(treatment)
+                and os.path.samefile(control, treatment))):
+        raise ValueError("control and treatment must be distinct, non-overlapping paths")
+
+
+def validate_report_paths(control, treatment, report):
+    """Protect the control before any harness output, cleanup or report write."""
+    require_distinct_results(control, treatment)
+    control_results = os.path.join(control, "results.json")
+    treatment_results = os.path.join(treatment, "results.json")
+    if not os.path.isfile(control_results):
+        raise ValueError(f"report control has no results.json: {control}")
+    require_distinct_results(control_results, treatment_results)
+    decision = os.path.join(os.path.dirname(os.path.abspath(report)), "decision.json")
+    for output in (report, decision):
+        if _contains_path(control, output):
+            raise ValueError(f"report output would modify control: {output}")
+        require_distinct_results(control_results, output)
+        require_distinct_results(treatment_results, output)
+    require_distinct_results(report, decision)
