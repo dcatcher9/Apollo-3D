@@ -5,7 +5,7 @@ counted per element, per unit and per picture at the host's cut, after the host'
                    freezes the tier (or one part) into memory-mapped arrays at the network's size (960x544), and
                    each picture at its own size (free_native/, synth_native/, sep_native/: the native pass runs there):
                    free.*   the text-free pictures (a manifest of groups, minus the re-check's exclusions and
-                            repeats: a picture whose _look() is within REPEAT of an earlier one's counts once;
+                            repeats: a picture whose thumbnail is within REPEAT of an earlier one's counts once;
                             each repeat left out is written to free_repeats.json)
                    synth.*  SYNTH_N synthetic test pictures (synth2.Pictures2, seed SYNTH_SEED) and their labels
                    sep.*    SEP_N separator test pictures (synth2.Pictures2 with separators, seed SEP_SEED): drawn
@@ -83,6 +83,7 @@ import numpy as np  # noqa: E402
 
 import elements as E  # noqa: E402
 import paths  # noqa: E402
+from picture_similarity import matches, read_rgb, thumbnail  # noqa: E402
 from scoring_nets import scoring_state  # noqa: E402
 
 GW, GH, CW, CH = E.GW, E.GH, E.CW, E.CH
@@ -116,20 +117,10 @@ MAX_UNITS = 64
 SKIP = .5 / 255
 
 
-def _read(path):
-    """A picture file at its own size, RGB uint8."""
-    im = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
-    if im is None:
-        raise SystemExit(f'cannot read {path}')
-    return np.ascontiguousarray(im[..., ::-1])
-
-
-def _picture(path, im=None):
-    """(the network's picture of a file as the tier stores it, _fold; its network size, rows and columns)."""
-    im = _read(path) if im is None else im
-    H, W = im.shape[:2]
-    gh, gw = E.net_size(H, W)
-    return _fold(E.net_picture(im)), (gh, gw)
+def _picture(im):
+    """Fold the network picture for storage and record its actual shape."""
+    pic = E.net_picture(im)
+    return _fold(pic), pic.shape[:2]
 
 
 def _fold(x):
@@ -183,11 +174,6 @@ def _native(tier, part, i):
     return np.load(f)
 
 
-def _look(pic):
-    """A 48x27 thumbnail (area mean, grey levels) to compare pictures by."""
-    return cv2.resize(pic.mean(2).astype(np.float32), (48, 27), interpolation=cv2.INTER_AREA)
-
-
 def _memmap(path, dtype, shape):
     return np.lib.format.open_memmap(str(path), mode='w+', dtype=dtype, shape=shape)
 
@@ -212,29 +198,33 @@ def pack_free(out):
         encoding='utf-8'))
     ex = os.environ.get('TEXT_MASK_EVAL_EXCLUDE')
     gone = set(json.loads(Path(ex).read_text(encoding='utf-8'))) if ex else set()
-    rows, looks, repeats = [], [], []
-    for g, fs in groups.items():  # first pass: which pictures to keep (a repeat would count several times)
+    rows, repeats = [], []
+    looks = np.empty((sum(map(len, groups.values())), 27, 48), np.float32)
+    nat = out / 'free_native'
+    nat.mkdir(exist_ok=True)
+    for g, fs in groups.items():
         for f in fs:
             if f in gone:
                 continue
-            pic, _, shape = _picture(f)
-            look = _look(_unfold(pic, shape))
-            if looks:
-                d = np.abs(np.stack(looks) - look).max((1, 2))
-                k = int(d.argmin())
-                if d[k] < REPEAT:
-                    repeats.append(dict(group=g, file=f, same_as=rows[k][1], levels=round(float(d[k]), 2)))
-                    continue
+            im = read_rgb(f)
+            look = thumbnail(im)
+            indices, distances = matches(look, looks[:len(rows)], REPEAT)
+            if len(indices):
+                best = distances.argmin()
+                repeats.append(dict(group=g, file=f, same_as=rows[indices[best]][1],
+                                    levels=round(float(distances[best]), 2)))
+                continue
+            looks[len(rows)] = look
+            np.save(nat / f'{len(rows):05d}.npy', im)
             rows.append((g, f))
-            looks.append(look)
+    if not rows:
+        raise ValueError('no text-free pictures to pack after exclusions')
+    # The final row count is now known. Read the exact native pixels we retained
+    # instead of decoding the sources again (a file can change between passes).
     rgb = _memmap(out / 'free_rgb.npy', np.uint8, (len(rows), GH, GW, 3))
     shape = np.zeros((len(rows), 2), np.int16)
-    nat = out / 'free_native'
-    nat.mkdir(exist_ok=True)
-    for k, (_, f) in enumerate(rows):  # second pass: write them, at the network's size and at their own
-        im = _read(f)
-        rgb[k], shape[k] = _picture(f, im)
-        np.save(nat / f'{k:05d}.npy', im)
+    for k in range(len(rows)):
+        rgb[k], shape[k] = _picture(_native(out, 'free', k))
     rgb.flush()
     np.save(out / 'free_shape.npy', shape)
     (out / 'free_repeats.json').write_text(json.dumps(repeats, ensure_ascii=False, indent=1), encoding='utf-8')
@@ -327,7 +317,7 @@ def pack_real(out):
     for i, rel in enumerate(d['files']):
         im = np.asarray(Image.open(Path(src) / f'{rel}.png').convert('RGB'))
         np.save(nat / f'{i:05d}.npy', im)
-        rgb[i], shape[i] = _picture(None, im)
+        rgb[i], shape[i] = _picture(im)
     rgb.flush()
     np.save(out / 'real_shape.npy', shape)
     np.save(out / 'real_lab.npy', d['lab'].numpy())

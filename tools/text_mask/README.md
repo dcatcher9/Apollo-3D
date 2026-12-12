@@ -256,7 +256,7 @@ These variables come in addition to the ones above. As before, a machine's value
 | `TEXT_MASK_MINED` | The mined pictures the eye check found free of text (`animebg/`, `steamboat/`). |
 | `TEXT_MASK_SORTED` | The mined pictures with text, sorted by eye (`<source>/train`, `test-scene`, `test-overlay`). |
 | `TEXT_MASK_PD12M` | PD12M: `metadata/`, `pick.json` and `images/<style>/`. |
-| `TEXT_MASK_POOLS` | The output of `build_pools.py`: `pools.json` (`MASK_QUOTA`) and `test_groups.json`. |
+| `TEXT_MASK_POOLS` | The background lists from `build_pools.py` and the train/test assignments in `pools_split.json` from `split_pools.py`. |
 | `TEXT_MASK_REAL_TITLES` | Real titles: `frames/`, `frames2/` and `frames3/`, `stats.json`, the eye check's `find_*.jsonl` and `boxes_*.jsonl` (the training set's in `train3src/`), `empty/` (an `index.json` of `[]`), and the outputs `test/`, `test2/` and `train4/`. |
 | `TEXT_MASK_FP_TEST` | The text-free test groups `films/` (`frames/`, `keep.json`), `doodles-rows/test2/` and `doodles-cols/test3/`. |
 | `TEXT_MASK_DRAWINGS_TEST` | The line-drawing test: `drawings_cut.py`'s `frames/` and `exclude.txt`, the frames with text anywhere in the picture. This is a longer list than the band test's. |
@@ -322,11 +322,23 @@ they found. That is the jsonl files above, and `find_*.jsonl` and `boxes_*.jsonl
 each script's docstring gives the format. The checks of the Openclipart drawings, the Blender frames and
 the 'films' test group are lists inside `openclipart_drop.py`, `blender_keep.py` and `film_test_cut.py`.
 
+The archived AnimeBG lists account for 3,355 picture numbers (1,799 clean and 1,556 sorted),
+one fewer than the reported hit count. A picture with 500 protected pixels can have no region
+with at least 100 pixels. New runs list these hits separately under `unboxed` in `regions.json`
+so they can be inspected without changing the numbering of reviewed crops. The archive lacks
+the original regions file needed to attribute the historical difference.
+
+When reviewing new runs, keep the original `pictures.json` with its sheets. Review numbers are
+zero-based. A first-pass row refers to one sheet and may only mark numbers printed on that sheet.
+The second pass uses the original picture numbers even when the selected pictures fit on fewer
+sheets. Duplicate or unknown review IDs stop the export. If a new decision moves or removes
+pictures, export to fresh folders so earlier JPEGs cannot enter a different group.
+
 **4. Pools and test groups.**
 
 ```
 python -I build_pools.py $TEXT_MASK_POOLS $TEXT_MASK_MINE/check/pd1.jsonl $TEXT_MASK_MINE/check/pd2.jsonl
-python -I film_test_cut.py <the six drawn films> $TEXT_MASK_FP_TEST/films      # 70 of 262 frames
+python -I film_test_cut.py <the six drawn films> $TEXT_MASK_FP_TEST/films      # 70 of 262 frames in the original run
 python -I doodles_dense.py <quickdraw-dir> $TEXT_MASK_FP_TEST/doodles-rows 100 rows 7001
 python -I doodles_dense.py <quickdraw-dir> $TEXT_MASK_FP_TEST/doodles-cols 100 columns 7002
 ```
@@ -335,6 +347,26 @@ python -I doodles_dense.py <quickdraw-dir> $TEXT_MASK_FP_TEST/doodles-cols 100 c
 held-out test group cut from other sources: 219, 296 and 215 pictures, and 121 scene-text pictures held
 out from anime-bg. The 'simpleshow' and 'caminandes' groups are the line-drawing test of
 `drawings_cut.py`, without its frames with text: 72 and 46 frames.
+
+For a new split, run the following from `tools/text_mask` after preparing the background pools,
+film plates and clip art. Use a nonempty JSON object mapping group names to lists of readable
+image paths. The same manifest can be used for `TEXT_MASK_EVAL_FREE`.
+
+```
+python -I split_pools.py <text-free-test-manifest.json> [more-manifests.json ...]
+```
+
+The split excludes the three held-out films and Pepper&Carrot episode 6 when building the pools.
+Keep a separate cut directory per set of source videos. Existing PNGs are reused by name after
+verification. Use positive sampling intervals and sheet sizes. The review sheet font is
+`segoeui.ttf` in `TEXT_MASK_FONTS` (default `C:/Windows/Fonts`).
+
+The split and evaluation compare 48×27 grey thumbnails of the input at the host's chosen network
+shape. A repeat in the text-free evaluation has a maximum difference strictly below 12 levels.
+The split removes backgrounds within 30 levels of the text-free set, then assigns connected groups
+of near-copies together across picture pools. Clip art is still split by name. A rebuilt split can
+change membership. Keep the original lists for historical comparisons and use a fresh bank for a
+changed split. Repack the evaluation set and score both checkpoints on that same set.
 
 **5. Banks.**
 

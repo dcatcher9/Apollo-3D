@@ -10,8 +10,6 @@ Pictures are downloaded, untrusted: decoded only by PIL, run with python -I.
 The candidate's data was mined with round h4's step 6000 at cutoff 45 ($TEXT_MASK_MINE/<source>).
 Usage: python -I mine.py <checkpoint> <cut> <out-dir> animebg:<download-dir> | dir:<folder>
 """
-import io
-import json
 import sys
 from pathlib import Path
 
@@ -24,7 +22,10 @@ import torch  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 from scipy import ndimage  # noqa: E402
 
+from review_files import Sheets, save_json  # noqa: E402
+from mining import Pictures  # noqa: E402
 from model import Mask  # noqa: E402
+from scoring_nets import scoring_state  # noqa: E402
 
 ckpt, cut, out = sys.argv[1], int(sys.argv[2]), Path(sys.argv[3])
 src = sys.argv[4]
@@ -32,41 +33,15 @@ MIN = 500  # protected pixels that make a picture a hit
 out.mkdir(parents=True, exist_ok=True)
 dev = torch.device('cuda')
 m = Mask().to(dev).eval()
-m.load_state_dict(torch.load(ckpt, map_location=dev, weights_only=True)['model'])
+m.load_state_dict(scoring_state(ckpt)['model'])
 
-
-def pictures():
-    kind, path = src.split(':', 1)
-    path = Path(path)
-    if kind == 'animebg':
-        for idx in sorted(path.glob('bg-*.json')):
-            tar = idx.with_suffix('.tar')
-            files = json.loads(idx.read_text(encoding='utf8'))['files']
-            with open(tar, 'rb') as f:
-                for name, e in sorted(files.items()):
-                    f.seek(e['offset'])
-                    yield f'{tar.name}/{name}', io.BytesIO(f.read(e['size']))
-    else:
-        files = sorted(p for p in path.rglob('*') if p.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp'))
-        for p in files:
-            yield str(p.relative_to(path)), p
-
-
-def load(f):
-    im = Image.open(f)
-    im.draft('RGB', (1920, 1920))
-    im = im.convert('RGB')
-    if max(im.size) > 1920:  # the size of an ordinary frame
-        s = 1920 / max(im.size)
-        im = im.resize((round(im.width * s), round(im.height * s)), Image.BILINEAR)
-    return np.asarray(im)
-
-
-regions, tiles, n = [], [], 0
+source = Pictures(src)
+sheets = Sheets(out, 'sheet_', 48, 82)
+regions, unboxed = [], []
 seen = hit = 0
-for name, f in pictures():
+for name in source.names():
     try:
-        im = load(f)
+        im = np.array(source.load(name, resize=Image.BILINEAR))
     except Exception as e:  # noqa: BLE001 (a broken download is skipped, not fatal)
         print('skip', name, e)
         continue
@@ -74,12 +49,14 @@ for name, f in pictures():
     with torch.no_grad():
         z = np.asarray(m.predict(torch.from_numpy(np.ascontiguousarray(im)).to(dev))[0])
     p = z >= cut
-    if p.sum() < MIN:
+    total = int(p.sum())
+    if total < MIN:
         continue
     hit += 1
     h, w = p.shape
-    lab, k = ndimage.label(ndimage.binary_dilation(p, iterations=6))
-    for i, sl in enumerate(ndimage.find_objects(lab)):
+    first = len(regions)
+    lab, _ = ndimage.label(ndimage.binary_dilation(p, iterations=6))
+    for sl in ndimage.find_objects(lab):
         px = int(p[sl].sum())
         if px < 100:
             continue
@@ -94,19 +71,18 @@ for name, f in pictures():
         t.thumbnail((460, 200))
         c = Image.new('RGB', (460, 222), (25, 25, 25))
         c.paste(t, (0, 22))
+        n = len(regions)
         ImageDraw.Draw(c).text((4, 4), f'{n}  {px}px  {name[-28:]}', fill=(255, 255, 0))
-        tiles.append(np.asarray(c))
+        sheets.add(c)
         regions.append(dict(n=n, picture=name, box=[x0, y0, x1, y1], px=px, size=[w, h]))
-        n += 1
+    if len(regions) == first:
+        # Keep these hits out of existing numbered sheets. They have no reviewed crop.
+        unboxed.append(dict(picture=name, px=total))
     if seen % 200 == 0:
-        print(f'{seen} pictures, {hit} with protection, {n} regions', flush=True)
+        print(f'{seen} pictures, {hit} with protection, {len(regions)} regions', flush=True)
 
-(out / 'regions.json').write_text(json.dumps(dict(checkpoint=ckpt, cut=cut, source=src, pictures=seen,
-                                                  hit=hit, regions=regions), indent=0))
-for s in range(0, len(tiles), 48):
-    part = tiles[s:s + 48]
-    part += [np.zeros_like(tiles[0])] * (-len(part) % 4)
-    Image.fromarray(np.concatenate([np.concatenate(part[r:r + 4], 1) for r in range(0, len(part), 4)], 0)).save(
-        out / f'sheet_{s // 48:03d}.jpg', quality=82)
-print(f'done: {seen} pictures, {hit} with >= {MIN} protected px at cut {cut}, {n} regions, '
-      f'{-(-len(tiles) // 48)} sheets in {out}')
+sheets.flush()
+save_json(out / 'regions.json', dict(checkpoint=ckpt, cut=cut, source=src, pictures=seen,
+                                     hit=hit, unboxed=unboxed, regions=regions), indent=0)
+print(f'done: {seen} pictures, {hit} with >= {MIN} protected px at cut {cut}, {len(regions)} regions, '
+      f'{len(unboxed)} hits without a review crop, {-(-len(regions) // 48)} sheets in {out}')

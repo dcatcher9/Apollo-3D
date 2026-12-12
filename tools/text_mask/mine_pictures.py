@@ -10,20 +10,21 @@ drawn, into pictures-text/ (the numbers stay those of the full run), for the sec
 
 Usage: [MINE_ONLY=...] python -I mine_pictures.py <mine-out-dir> animebg:<download-dir> | dir:<folder>
 """
-import io
 import json
 import os
 import sys
 from pathlib import Path
 
-import numpy as np
 from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).parent))
+from review_files import Sheets, save_json  # noqa: E402
+from mining import PER_SHEET, Pictures, checked_sheets, read_index  # noqa: E402
 
 if len(sys.argv) != 3:
     raise SystemExit(__doc__)
 out, src = Path(sys.argv[1]), sys.argv[2]
-kind, base = src.split(':', 1)
-base = Path(base)
+source = Pictures(src)
 reg = json.loads((out / 'regions.json').read_text(encoding='utf8'))['regions']
 pics = {}
 for r in reg:
@@ -31,38 +32,18 @@ for r in reg:
     p['px'] += r['px']
     p['boxes'].append(r['box'])
 order = sorted(pics.values(), key=lambda p: p['picture'])
-index = {}
-if kind == 'animebg':
-    for idx in base.glob('bg-*.json'):
-        for name, e in json.loads(idx.read_text(encoding='utf8'))['files'].items():
-            index[f'{idx.stem}.tar/{name}'] = (idx.with_suffix('.tar'), e)
-
-
-def load(name):
-    if kind == 'animebg':
-        tar, e = index[name]
-        with open(tar, 'rb') as f:
-            f.seek(e['offset'])
-            im = Image.open(io.BytesIO(f.read(e['size'])))
-    else:
-        im = Image.open(base / name)
-    im.draft('RGB', (1024, 1024))
-    return im.convert('RGB')
-
-
+index = [dict(n=n, picture=p['picture'], px=p['px']) for n, p in enumerate(order)]
 only = None
 if os.environ.get('MINE_ONLY'):
-    only = set()
-    for c in os.environ['MINE_ONLY'].split(';'):
-        for line in Path(c).read_text(encoding='utf8').splitlines():
-            if line.strip():
-                only.update(int(n) for n in json.loads(line)['text'])
-tiles = []
+    if read_index(out) != index:
+        raise ValueError('regions changed since pictures.json was reviewed')
+    _, only = checked_sheets(os.environ['MINE_ONLY'].split(';'), len(order))
+pd = out / ('pictures' if only is None else 'pictures-text')
+sheets = Sheets(pd, 'p', PER_SHEET, 85)
 for n, p in enumerate(order):
-    p['n'] = n
     if only is not None and n not in only:
         continue
-    full = load(p['picture'])
+    full = source.load(p['picture'], draft=1024)
     w, h = p['size']
     kf = full.width / w
     s = 512 / max(full.size)
@@ -82,14 +63,8 @@ for n, p in enumerate(order):
             cr = cr.resize((cr.width * 2, cr.height * 2), Image.NEAREST)
         c.paste(cr, (4 + j * 129, 548))
     ImageDraw.Draw(c).text((6, 5), f'#{n}', fill=(255, 255, 0))
-    tiles.append(np.asarray(c))
+    sheets.add(c)
+sheets.flush()
 if only is None:
-    (out / 'pictures.json').write_text(json.dumps([dict(n=p['n'], picture=p['picture'], px=p['px']) for p in order]))
-pd = out / ('pictures' if only is None else 'pictures-text')
-pd.mkdir(exist_ok=True)
-for s in range(0, len(tiles), 12):
-    part = tiles[s:s + 12]
-    part += [np.zeros_like(tiles[0])] * (-len(part) % 4)
-    Image.fromarray(np.concatenate([np.concatenate(part[r:r + 4], 1) for r in range(0, len(part), 4)], 0)).save(
-        pd / f'p{s // 12:03d}.jpg', quality=85)
-print(len(tiles), 'pictures,', -(-len(tiles) // 12), 'sheets in', pd)
+    save_json(out / 'pictures.json', index)
+print(sheets.count, 'pictures,', -(-sheets.count // PER_SHEET), 'sheets in', pd)
