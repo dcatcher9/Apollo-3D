@@ -112,15 +112,23 @@ namespace stream {
       });
     }
 
-    int send(const std::string_view &payload, net::peer_t peer) {
-      auto packet = enet_packet_create(payload.data(), payload.size(), ENET_PACKET_FLAG_RELIABLE);
-      if (enet_peer_send(peer, 0, packet)) {
-        enet_packet_destroy(packet);
-
+    static int send_packet(const std::string_view &payload, net::peer_t peer, enet_uint8 channel, enet_uint32 flags) {
+      if (!peer) {
         return -1;
       }
-
+      auto packet = enet_packet_create(payload.data(), payload.size(), flags);
+      if (!packet) {
+        return -1;
+      }
+      if (enet_peer_send(peer, channel, packet)) {
+        enet_packet_destroy(packet);
+        return -1;
+      }
       return 0;
+    }
+
+    int send(const std::string_view &payload, net::peer_t peer) {
+      return send_packet(payload, peer, 0, ENET_PACKET_FLAG_RELIABLE);
     }
 
     int send_unreliable_sequenced(const std::string_view &payload, net::peer_t peer) {
@@ -129,13 +137,8 @@ namespace stream {
       // Use that only when it was actually negotiated, with channel 0 as the legacy fallback.
       constexpr enet_uint8 server_control_channel = 0x08;
       const enet_uint8 channel =
-        peer->channelCount > server_control_channel ? server_control_channel : 0;
-      auto packet = enet_packet_create(payload.data(), payload.size(), 0);
-      if (enet_peer_send(peer, channel, packet)) {
-        enet_packet_destroy(packet);
-        return -1;
-      }
-      return 0;
+        peer && peer->channelCount > server_control_channel ? server_control_channel : 0;
+      return send_packet(payload, peer, channel, 0);
     }
 
     void flush() {

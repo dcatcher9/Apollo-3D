@@ -100,8 +100,10 @@ namespace crypto {
       const int length = static_cast<int>(iv->size());
       if (ctx) {
         // Never pass a shorter buffer to a context configured for a longer IV.
-        if (!EVP_CIPHER_CTX_cipher(ctx.get()) || EVP_CIPHER_CTX_iv_length(ctx.get()) != length ||
-            EVP_CipherInit_ex(ctx.get(), nullptr, nullptr, nullptr, iv->data(), encrypt) != 1) {
+        if (!EVP_CIPHER_CTX_cipher(ctx.get()) || EVP_CIPHER_CTX_iv_length(ctx.get()) != length) {
+          return false;
+        }
+        if (EVP_CipherInit_ex(ctx.get(), nullptr, nullptr, nullptr, iv->data(), encrypt) != 1) {
           ctx.reset();
           return false;
         }
@@ -215,7 +217,7 @@ namespace crypto {
         return false;
       };
       if (!tag || !ciphertext || !prepare_gcm(encrypt_ctx, key, iv, true)) {
-        return fail();
+        return false;
       }
 
       int update_outlen, final_outlen;

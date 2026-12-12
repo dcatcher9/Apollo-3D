@@ -208,6 +208,18 @@ TEST(CryptoTest, GcmRejectsInvalidKeysAndChangedNonceLengths) {
   crypto::cipher::gcm_t cipher {fixed_aes_value(0x42)};
   EXPECT_FALSE(cipher.encrypt("abc", output.data(), nullptr));
   ASSERT_TRUE(cipher.encrypt("abc", output.data(), &iv));
-  iv.resize(12);
-  EXPECT_FALSE(cipher.encrypt("abc", output.data(), &iv));
+  const std::string_view message {reinterpret_cast<const char *>(output.data()), crypto::cipher::tag_size + 3};
+  std::vector<std::uint8_t> plain;
+  ASSERT_EQ(cipher.decrypt(message, plain, &iv), 0);
+  auto shorter = iv;
+  shorter.resize(12);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    EXPECT_FALSE(cipher.encrypt("abc", output.data(), &shorter));
+    EXPECT_EQ(cipher.decrypt(message, plain, &shorter), -1);
+    EXPECT_TRUE(plain.empty());
+  }
+  ++iv.front();
+  ASSERT_TRUE(cipher.encrypt("xyz", output.data(), &iv));
+  EXPECT_EQ(cipher.decrypt(message, plain, &iv), 0);
+  EXPECT_EQ(std::string(plain.begin(), plain.end()), "xyz");
 }
