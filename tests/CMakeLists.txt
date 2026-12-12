@@ -11,6 +11,14 @@ add_test(NAME simple_web_server_overlay
                 "-DTEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/simple-web-overlay-test"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_simple_web_server_overlay.cmake")
 
+foreach(fixture IN ITEMS tensorrt_sdk nsis_path)
+    add_test(NAME ${fixture}
+            COMMAND "${CMAKE_COMMAND}"
+                    "-DREPO_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+                    "-DTEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/${fixture}-test"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_${fixture}.cmake")
+endforeach()
+
 # Add GoogleTest directory to the project
 set(GTEST_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third-party/googletest")
 set(INSTALL_GTEST OFF)

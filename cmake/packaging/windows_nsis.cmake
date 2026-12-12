@@ -56,7 +56,13 @@ SET(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
         DeleteRegValue HKLM \\\"Software\\\\${CPACK_PACKAGE_VENDOR}\\\\Sunshine3D Setup\\\" \\\"ConfigurationSource\\\"
         DeleteRegKey /ifempty HKLM \\\"Software\\\\${CPACK_PACKAGE_VENDOR}\\\\Sunshine3D Setup\\\"
         ${SUNSHINE_NSIS_TENSORRT_SETUP}
-        nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\update-path.bat\\\" add'
+        nsExec::ExecToLog '\\\"$UpgradePowerShell\\\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \\\"$INSTDIR\\\\scripts\\\\update-path.ps1\\\" -Action add'
+        Pop $R2
+        StrCmp $R2 0 path_added
+        MessageBox MB_OK|MB_ICONSTOP \\\"Setup could not update the system PATH. Correct the error and run setup again.\\\" /SD IDOK
+        SetErrorLevel 1
+        Abort
+        path_added:
         nsExec::ExecToLog '\\\"$INSTDIR\\\\drivers\\\\sudovda\\\\install.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\migrate-config.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\add-firewall-rule.bat\\\"'
@@ -68,9 +74,17 @@ SET(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
         ")
 
 # Extra uninstall commands
-# Uninstall service
+# Clean PATH while the helper is still available, including silent upgrades
+# and uninstalls that keep configuration. Stop before removing files on error.
 set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
         "${CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS}
+        nsExec::ExecToLog '\\\"$SYSDIR\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\\\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \\\"$INSTDIR\\\\scripts\\\\update-path.ps1\\\" -Action remove'
+        Pop $R2
+        StrCmp $R2 0 path_removed
+        MessageBox MB_OK|MB_ICONSTOP \\\"The system PATH could not be cleaned. Correct the error and run uninstall again.\\\" /SD IDOK
+        SetErrorLevel 1
+        Abort
+        path_removed:
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\delete-firewall-rule.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\uninstall-service.bat\\\"'
         nsExec::ExecToLog '\\\"$INSTDIR\\\\sunshine.exe\\\" --restore-nvprefs-undo'
@@ -92,7 +106,6 @@ set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
             'Do you want to remove $INSTDIR (this includes the configuration, cover images, and settings)?' \
             /SD IDNO IDNO NoDelete
             RMDir /r \\\"$INSTDIR\\\"; skipped if no
-        nsExec::ExecToLog '\\\"$INSTDIR\\\\scripts\\\\update-path.bat\\\" remove'
         NoDelete:
         ")
 

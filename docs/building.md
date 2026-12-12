@@ -26,6 +26,12 @@ Set `TENSORRT_DIR` to the extracted directory containing `include/NvInfer.h` and
 libraries. A CUDA Toolkit is **not** required: the runtime uses the NVIDIA driver API, while CMake
 links the packaged TensorRT libraries and copies their DLLs beside the build output.
 
+The environment variable initializes the CMake cache on first configuration. To switch SDKs in
+an existing build directory, configure again with `-DTENSORRT_DIR=C:/path/to/new/TensorRT`.
+CMake resolves the headers, core, plugin and ONNX parser import libraries, and runtime DLLs from
+that SDK on each configure. Missing components, duplicate DLL names across `bin` and `lib`, and
+versioned DLLs that disagree with the headers fail configuration.
+
 The NVIDIA Windows headers use the MSVC interface-vtable layout. After extracting a fresh package,
 apply the repository's idempotent MinGW compatibility patch once before configuring:
 
@@ -154,6 +160,10 @@ normal upgrade prompt. When changing directories, setup copies the previous inst
 configuration into an unused destination config directory before starting the service; existing
 destination settings are retained. The original configuration is kept in its old directory.
 Development settings outside the installation, such as `E:\ApolloDev\config`, are not imported.
+
+Setup adds the installation directory and its `tools` subdirectory to the machine PATH.
+Uninstall removes these two entries before deleting files, including during silent upgrades and
+when keeping configuration. If either PATH operation fails, setup or uninstall stops with status 1.
 
 TensorRT remains fully bundled, including all GPU architecture resources; setup does not download
 it. The default package installs the SDK DLLs directly with ordinary NSIS LZMA compression. To

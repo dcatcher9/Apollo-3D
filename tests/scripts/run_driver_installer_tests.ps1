@@ -37,6 +37,7 @@ try {
         (Join-Path $testRoot 'unit\test_install_vbcable.Tests.ps1'),
         (Join-Path $testRoot 'integration\Install-Dualsense.Tests.ps1'),
         (Join-Path $testRoot 'unit\test_migrate_install_config.Tests.ps1'),
+        (Join-Path $testRoot 'unit\test_update_path.Tests.ps1'),
         (Join-Path $testRoot 'unit\test_install_tensorrt_bundle.Tests.ps1')
     )
     foreach ($suite in $suites) {
