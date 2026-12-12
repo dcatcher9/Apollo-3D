@@ -5,6 +5,7 @@
 
 #include "offline_sbs_job_files.h"
 
+#include "offline_sbs_file_handle.h"
 #include "offline_sbs_filesystem.h"
 #include "offline_sbs_wire_contract.h"
 
@@ -984,28 +985,19 @@ namespace offline_sbs {
           std::to_string(GetLastError()) + ")";
         return std::nullopt;
       }
-      BY_HANDLE_FILE_INFORMATION information {};
-      const BOOL inspected = GetFileInformationByHandle(handle, &information);
-      const auto inspect_error = inspected ? ERROR_SUCCESS : GetLastError();
-      const auto bytes =
-        (static_cast<std::uint64_t>(information.nFileSizeHigh) << 32u) |
-        information.nFileSizeLow;
-      if (
-        !inspected ||
-        (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
-        (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-      ) {
-        CloseHandle(handle);
-        if (!inspected && acquisition_failed) {
+      safe_filesystem::unique_handle_t pin {handle};
+      const safe_filesystem::file_info_t file {handle};
+      const auto bytes = safe_filesystem::file_bytes(file.info);
+      if (!file.regular()) {
+        if (file.error != ERROR_SUCCESS && acquisition_failed) {
           *acquisition_failed = true;
         }
         error =
           "contract is not a no-follow regular file (Windows error " +
-          std::to_string(inspect_error) + ")";
+          std::to_string(file.error) + ")";
         return std::nullopt;
       }
       if (bytes == 0 || bytes > max_bytes) {
-        CloseHandle(handle);
         error = "contract size is invalid";
         return std::nullopt;
       }
@@ -1022,7 +1014,6 @@ namespace offline_sbs {
           read == 0
         ) {
           const auto read_error = GetLastError();
-          CloseHandle(handle);
           if (acquisition_failed) {
             *acquisition_failed = true;
           }
@@ -1036,7 +1027,6 @@ namespace offline_sbs {
       BY_HANDLE_FILE_INFORMATION final_information {};
       if (!GetFileInformationByHandle(handle, &final_information)) {
         const auto inspect_error = GetLastError();
-        CloseHandle(handle);
         if (acquisition_failed) {
           *acquisition_failed = true;
         }
@@ -1045,18 +1035,15 @@ namespace offline_sbs {
           std::to_string(inspect_error) + ")";
         return std::nullopt;
       }
-      const auto final_bytes =
-        (static_cast<std::uint64_t>(final_information.nFileSizeHigh) << 32u) |
-        final_information.nFileSizeLow;
+      const auto final_bytes = safe_filesystem::file_bytes(final_information);
       if (final_bytes != bytes) {
-        CloseHandle(handle);
         if (acquisition_failed) {
           *acquisition_failed = true;
         }
         error = "contract size changed while it was being read";
         return std::nullopt;
       }
-      CloseHandle(handle);
+      pin.reset();
       try {
         auto value = wire::parse_json_without_duplicate_keys(serialized);
         if (!value.is_object()) {

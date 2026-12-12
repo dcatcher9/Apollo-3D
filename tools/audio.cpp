@@ -3,17 +3,14 @@
  * @brief Handles collecting audio device information from Windows.
  */
 #define INITGUID
-#include "src/utility.h"
+#include "src/platform/windows/audio_devices.h"
+#include "src/platform/windows/audio_endpoint_match.h"
 #include "utils.h"
 
 // platform includes
-#include <Audioclient.h>
-#include <codecvt>
+#include <cctype>
 #include <iostream>
 #include <locale>
-#include <mmdeviceapi.h>
-#include <roapi.h>
-#include <synchapi.h>
 
 
 DEFINE_PROPERTYKEY(PKEY_Device_DeviceDesc, 0xa45c254e, 0xdf1c, 0x4efd, 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0, 2);  // DEVPROP_TYPE_STRING
@@ -25,49 +22,12 @@ using namespace std::literals;
 int device_state_filter = DEVICE_STATE_ACTIVE;
 
 namespace audio {
-  template<class T>
-  void Release(T *p) {
-    p->Release();
-  }
+  using namespace platf::audio;
 
-  template<class T>
-  void co_task_free(T *p) {
-    CoTaskMemFree((LPVOID) p);
-  }
-
-  using device_enum_t = util::safe_ptr<IMMDeviceEnumerator, Release<IMMDeviceEnumerator>>;
-  using collection_t = util::safe_ptr<IMMDeviceCollection, Release<IMMDeviceCollection>>;
-  using prop_t = util::safe_ptr<IPropertyStore, Release<IPropertyStore>>;
-  using device_t = util::safe_ptr<IMMDevice, Release<IMMDevice>>;
-  using audio_client_t = util::safe_ptr<IAudioClient, Release<IAudioClient>>;
-  using audio_capture_t = util::safe_ptr<IAudioCaptureClient, Release<IAudioCaptureClient>>;
-  using wave_format_t = util::safe_ptr<WAVEFORMATEX, co_task_free<WAVEFORMATEX>>;
-
-  using wstring_t = util::safe_ptr<WCHAR, co_task_free<WCHAR>>;
-
-  using handle_t = util::safe_ptr_v2<void, BOOL, CloseHandle>;
-
-  class prop_var_t {
-  public:
-    prop_var_t() {
-      PropVariantInit(&prop);
-    }
-
-    ~prop_var_t() {
-      PropVariantClear(&prop);
-    }
-
-    PROPVARIANT prop;
-  };
-
-  const wchar_t *no_null(const wchar_t *str) {
-    return str ? str : L"Unknown";
-  }
-
-  struct format_t {
+  constexpr struct format_t {
     std::string_view name;
-    int channels;
-    int channel_mask;
+    WORD channels;
+    DWORD channel_mask;
   } formats[] {
     {"Mono"sv,
      1,
@@ -109,78 +69,44 @@ namespace audio {
        SPEAKER_SIDE_RIGHT}
   };
 
-  void set_wave_format(audio::wave_format_t &wave_format, const format_t &format) {
-    wave_format->nChannels = format.channels;
-    wave_format->nBlockAlign = wave_format->nChannels * wave_format->wBitsPerSample / 8;
-    wave_format->nAvgBytesPerSec = wave_format->nSamplesPerSec * wave_format->nBlockAlign;
-
-    if (wave_format->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
-      ((PWAVEFORMATEXTENSIBLE) wave_format.get())->dwChannelMask = format.channel_mask;
+  std::wstring mix_layout(device_t &device) {
+    audio_client_t client;
+    wave_format_t wave;
+    if (FAILED(device->Activate(IID_IAudioClient, CLSCTX_ALL, nullptr, (void **) &client)) ||
+        !client || FAILED(client->GetMixFormat(&wave)) || !wave) {
+      return L"Unknown";
     }
+    const auto mask = channel_mask(*wave.get());
+    for (const auto &format : formats) {
+      if (format.channels == wave->nChannels &&
+          (format.channel_mask == mask || (!mask && wave->nChannels <= 2))) {
+        return from_utf8(format.name);
+      }
+    }
+    return std::to_wstring(wave->nChannels) + L" channels";
   }
 
-  audio_client_t make_audio_client(device_t &device, const format_t &format) {
-    audio_client_t audio_client;
-    auto status = device->Activate(
-      IID_IAudioClient,
-      CLSCTX_ALL,
-      nullptr,
-      (void **) &audio_client
-    );
-
-    if (FAILED(status)) {
-      std::cout << "Couldn't activate Device: [0x"sv << util::hex(status).to_string_view() << ']' << std::endl;
-
-      return nullptr;
+  std::wstring property_name(prop_t &store, const PROPERTYKEY &key) {
+    prop_var_t value;
+    if (store) {
+      const auto status = store->GetValue(key, &value.prop);
+      if (auto text = detail::endpoint_property_string(status, value.prop)) {
+        return std::wstring(*text);
+      }
     }
-
-    wave_format_t wave_format;
-    status = audio_client->GetMixFormat(&wave_format);
-
-    if (FAILED(status)) {
-      std::cout << "Couldn't acquire Wave Format [0x"sv << util::hex(status).to_string_view() << ']' << std::endl;
-
-      return nullptr;
-    }
-
-    set_wave_format(wave_format, format);
-
-    status = audio_client->Initialize(
-      AUDCLNT_SHAREMODE_SHARED,
-      AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-      0,
-      0,
-      wave_format.get(),
-      nullptr
-    );
-
-    if (status) {
-      return nullptr;
-    }
-
-    return audio_client;
+    return L"Unknown";
   }
 
   void print_device(device_t &device) {
-    audio::wstring_t wstring;
-    DWORD device_state;
-
-    device->GetState(&device_state);
-    device->GetId(&wstring);
-
-    audio::prop_t prop;
-    device->OpenPropertyStore(STGM_READ, &prop);
-
-    prop_var_t adapter_friendly_name;
-    prop_var_t device_friendly_name;
-    prop_var_t device_desc;
-
-    prop->GetValue(PKEY_Device_FriendlyName, &device_friendly_name.prop);
-    prop->GetValue(PKEY_DeviceInterface_FriendlyName, &adapter_friendly_name.prop);
-    prop->GetValue(PKEY_Device_DeviceDesc, &device_desc.prop);
-
-    if (!(device_state & device_state_filter)) {
+    DWORD device_state {};
+    if (FAILED(device->GetState(&device_state)) || !(device_state & device_state_filter)) {
       return;
+    }
+    wstring_t id;
+    const auto id_status = device->GetId(&id);
+    prop_t prop;
+    if (FAILED(device->OpenPropertyStore(STGM_READ, &prop))) {
+      prop.reset();
     }
 
     std::wstring device_state_string = L"Unknown"s;
@@ -199,16 +125,7 @@ namespace audio {
         break;
     }
 
-    std::wstring current_format = L"Unknown"s;
-    for (const auto &format : formats) {
-      // This will fail for any format that's not the mix format for this device,
-      // so we can take the first match as the current format to display.
-      auto audio_client = make_audio_client(device, format);
-      if (audio_client) {
-        current_format = from_utf8(format.name);
-        break;
-      }
-    }
+    const auto current_format = mix_layout(device);
 
     wprintf(
       L"===== Device =====\n"
@@ -218,10 +135,10 @@ namespace audio {
       L"Device description : %ls\n"
       L"Device state       : %ls\n"
       L"Current format     : %ls\n\n",
-      wstring.get(),
-      no_null((LPWSTR)device_friendly_name.prop.pszVal),
-      no_null((LPWSTR)adapter_friendly_name.prop.pszVal),
-      no_null((LPWSTR)device_desc.prop.pszVal),
+      SUCCEEDED(id_status) && id ? id.get() : L"Unknown",
+      property_name(prop, PKEY_Device_FriendlyName).c_str(),
+      property_name(prop, PKEY_DeviceInterface_FriendlyName).c_str(),
+      property_name(prop, PKEY_Device_DeviceDesc).c_str(),
       device_state_string.c_str(),
       current_format.c_str()
     );
@@ -237,11 +154,11 @@ void print_help() {
 }
 
 int main(int argc, char *argv[]) {
-  CoInitializeEx(nullptr, COINIT_MULTITHREADED | COINIT_SPEED_OVER_MEMORY);
-
-  auto fg = util::fail_guard([]() {
-    CoUninitialize();
-  });
+  const audio::com_apartment_t apartment;
+  if (FAILED(apartment.status) && apartment.status != RPC_E_CHANGED_MODE) {
+    std::cerr << "Could not initialize COM.\n";
+    return 1;
+  }
 
   if (argc > 1) {
     device_state_filter = 0;
@@ -258,7 +175,7 @@ int main(int argc, char *argv[]) {
         continue;
       }
 
-      *p = std::tolower(*p);
+      *p = static_cast<char>(std::tolower(static_cast<unsigned char>(*p)));
     }
 
     if (argv[x] == "active"sv) {
@@ -301,15 +218,18 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
-  UINT count;
-  collection->GetCount(&count);
+  UINT count {};
+  if (FAILED(collection->GetCount(&count))) {
+    std::cerr << "Could not count audio endpoints.\n";
+    return 1;
+  }
 
   std::cout << "====== Found "sv << count << " audio devices ======"sv << std::endl;
-  for (auto x = 0; x < count; ++x) {
+  for (UINT x = 0; x < count; ++x) {
     audio::device_t device;
-    collection->Item(x, &device);
-
-    audio::print_device(device);
+    if (SUCCEEDED(collection->Item(x, &device)) && device) {
+      audio::print_device(device);
+    }
   }
 
   system("pause");

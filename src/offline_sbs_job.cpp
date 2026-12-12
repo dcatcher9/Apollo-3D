@@ -44,6 +44,7 @@
 #include "gpu_workload_arbiter.h"
 #include "offline_sbs_contract.h"
 #include "offline_sbs_digest.h"
+#include "offline_sbs_file_handle.h"
 #include "offline_sbs_filesystem.h"
 #include "offline_sbs_job_files.h"
 #include "offline_sbs_job_worker.h"
@@ -338,34 +339,6 @@ namespace offline_sbs {
 
     class publication_file_t {
     public:
-      ~publication_file_t() {
-        if (handle_ != INVALID_HANDLE_VALUE) {
-          CloseHandle(handle_);
-        }
-      }
-
-      publication_file_t(const publication_file_t &) = delete;
-      publication_file_t &operator=(const publication_file_t &) = delete;
-
-      publication_file_t(publication_file_t &&other) noexcept:
-          source_(std::move(other.source_)),
-          identity_(std::move(other.identity_))
-          , handle_(std::exchange(other.handle_, INVALID_HANDLE_VALUE))
-      {
-      }
-
-      publication_file_t &operator=(publication_file_t &&other) noexcept {
-        if (this != &other) {
-          if (handle_ != INVALID_HANDLE_VALUE) {
-            CloseHandle(handle_);
-          }
-          handle_ = std::exchange(other.handle_, INVALID_HANDLE_VALUE);
-          source_ = std::move(other.source_);
-          identity_ = std::move(other.identity_);
-        }
-        return *this;
-      }
-
       [[nodiscard]] const nlohmann::json &identity() const {
         return identity_;
       }
@@ -379,7 +352,7 @@ namespace offline_sbs {
         if (missing) {
           *missing = false;
         }
-        const HANDLE handle = CreateFileW(
+        safe_filesystem::unique_handle_t handle {CreateFileW(
           source.c_str(),
           FILE_READ_ATTRIBUTES | DELETE,
           FILE_SHARE_READ,
@@ -387,8 +360,8 @@ namespace offline_sbs {
           OPEN_EXISTING,
           FILE_FLAG_OPEN_REPARSE_POINT,
           nullptr
-        );
-        if (handle == INVALID_HANDLE_VALUE) {
+        )};
+        if (!handle) {
           const auto open_error = GetLastError();
           if (
             missing &&
@@ -404,23 +377,14 @@ namespace offline_sbs {
             std::to_string(open_error) + ")";
           return std::nullopt;
         }
-        BY_HANDLE_FILE_INFORMATION information {};
-        const BOOL inspected = GetFileInformationByHandle(handle, &information);
-        const auto inspect_error = inspected ? ERROR_SUCCESS : GetLastError();
-        const auto size =
-          (static_cast<std::uint64_t>(information.nFileSizeHigh) << 32u) |
-          information.nFileSizeLow;
-        if (
-          !inspected ||
-          (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
-          (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-          size == 0
-        ) {
-          CloseHandle(handle);
+        const safe_filesystem::file_info_t file {handle.get()};
+        const auto &information = file.info;
+        const auto size = safe_filesystem::file_bytes(information);
+        if (!file.regular() || size == 0) {
           error =
             "staged output is not a non-empty, non-reparse regular file "
             "(Windows error " +
-            std::to_string(inspect_error) + ")";
+            std::to_string(file.error) + ")";
           return std::nullopt;
         }
         nlohmann::json identity {
@@ -430,14 +394,13 @@ namespace offline_sbs {
           {"size_bytes", size},
         };
         if (expected_identity && identity != *expected_identity) {
-          CloseHandle(handle);
           error = "staged output identity changed after worker attestation";
           return std::nullopt;
         }
         return publication_file_t {
           source,
           std::move(identity),
-          handle
+          std::move(handle)
         };
       }
 
@@ -505,7 +468,7 @@ namespace offline_sbs {
         };
         if (
           !SetFileInformationByHandle(
-            handle_,
+            handle_.get(),
             FileDispositionInfo,
             &disposition,
             sizeof(disposition)
@@ -522,16 +485,16 @@ namespace offline_sbs {
       publication_file_t(
         fs::path source,
         nlohmann::json identity,
-        const HANDLE handle
+        safe_filesystem::unique_handle_t handle
       ):
           source_(std::move(source)),
           identity_(std::move(identity)),
-          handle_(handle) {
+          handle_(std::move(handle)) {
       }
 
       fs::path source_;
       nlohmann::json identity_;
-      HANDLE handle_ = INVALID_HANDLE_VALUE;
+      safe_filesystem::unique_handle_t handle_;
     };
 
     fs::path staging_path_for(

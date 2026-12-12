@@ -4,6 +4,7 @@
  */
 
 
+#include "offline_sbs_file_handle.h"
 #include "offline_sbs_filesystem.h"
 
 #include <algorithm>
@@ -18,8 +19,6 @@
 #include <thread>
 #include <utility>
 #include <vector>
-
-  #include <windows.h>
 
 namespace offline_sbs::safe_filesystem {
   namespace fs = std::filesystem;
@@ -90,52 +89,6 @@ namespace offline_sbs::safe_filesystem {
       }
       return true;
     }
-
-    class unique_handle_t {
-    public:
-      unique_handle_t() = default;
-
-      explicit unique_handle_t(const HANDLE handle):
-          handle_(handle) {
-      }
-
-      ~unique_handle_t() {
-        reset();
-      }
-
-      unique_handle_t(const unique_handle_t &) = delete;
-      unique_handle_t &operator=(const unique_handle_t &) = delete;
-
-      unique_handle_t(unique_handle_t &&other) noexcept:
-          handle_(std::exchange(other.handle_, INVALID_HANDLE_VALUE)) {
-      }
-
-      unique_handle_t &operator=(unique_handle_t &&other) noexcept {
-        if (this != &other) {
-          reset();
-          handle_ = std::exchange(other.handle_, INVALID_HANDLE_VALUE);
-        }
-        return *this;
-      }
-
-      [[nodiscard]] explicit operator bool() const noexcept {
-        return handle_ != INVALID_HANDLE_VALUE;
-      }
-
-      [[nodiscard]] HANDLE get() const noexcept {
-        return handle_;
-      }
-
-      void reset(const HANDLE replacement = INVALID_HANDLE_VALUE) noexcept {
-        if (handle_ != INVALID_HANDLE_VALUE) {
-          CloseHandle(handle_);
-        }
-        handle_ = replacement;
-      }
-
-    private:
-      HANDLE handle_ = INVALID_HANDLE_VALUE;
-    };
 
     struct opened_node_t {
       fs::path path;
