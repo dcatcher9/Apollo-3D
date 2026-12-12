@@ -22,6 +22,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <openssl/evp.h>
 #include <regex>
 #include <set>
@@ -101,31 +102,39 @@ namespace offline_sbs {
       return found == object.end() ? nullptr : &*found;
     }
 
-    std::int64_t parse_integer_json(
+    template<class T>
+    std::optional<T> parse_number_text(std::string_view text) {
+      if (text.empty()) {
+        return std::nullopt;
+      }
+      T number {};
+      const auto end = text.data() + text.size();
+      const auto parsed = std::from_chars(text.data(), end, number);
+      if (parsed.ec != std::errc {} || parsed.ptr != end) {
+        return std::nullopt;
+      }
+      return number;
+    }
+
+    std::int64_t integer_number(
       const nlohmann::json &value,
       const std::string_view description
     ) {
-      if (value.is_number_integer()) {
-        return value.get<std::int64_t>();
+      // nlohmann counts unsigned values as integers and get<int64_t>() can wrap.
+      if (!value.is_number_integer() ||
+          (value.is_number_unsigned() &&
+           value.get<std::uint64_t>() > std::numeric_limits<std::int64_t>::max())) {
+        throw worker_error("ffprobe " + std::string(description) + " is not an int64");
       }
-      if (!value.is_string()) {
-        throw worker_error(
-          "ffprobe " + std::string(description) + " is not an integer"
-        );
+      return value.get<std::int64_t>();
+    }
+
+    std::uint32_t raster_dimension(const nlohmann::json &value, const std::string_view name) {
+      const auto dimension = integer_number(value, name);
+      if (dimension <= 0 || dimension > wire::max_raster_dimension) {
+        throw worker_error("FFprobe " + std::string(name) + " is unsupported");
       }
-      const auto text = value.get<std::string>();
-      std::int64_t result = 0;
-      const auto parsed = std::from_chars(
-        text.data(),
-        text.data() + text.size(),
-        result
-      );
-      if (parsed.ec != std::errc {} || parsed.ptr != text.data() + text.size()) {
-        throw worker_error(
-          "ffprobe " + std::string(description) + " is not an integer"
-        );
-      }
-      return result;
+      return static_cast<std::uint32_t>(dimension);
     }
 
     std::optional<std::int64_t> optional_integer_json(
@@ -133,31 +142,38 @@ namespace offline_sbs {
       const std::string_view name
     ) {
       const auto *value = object_member(object, name);
-      if (!value || value->is_null() || (value->is_string() && lower(value->get<std::string>()) == "n/a")) {
+      if (!value || value->is_null()) {
         return std::nullopt;
       }
-      return parse_integer_json(*value, name);
+      if (!value->is_string()) {
+        return integer_number(*value, name);
+      }
+      const auto &text = value->get_ref<const std::string &>();
+      if (text.size() == 3 && lower(text) == "n/a") {
+        return std::nullopt;
+      }
+      const auto parsed = parse_number_text<std::int64_t>(text);
+      if (!parsed) {
+        throw worker_error("ffprobe " + std::string(name) + " is not an int64");
+      }
+      return parsed;
     }
 
-    std::optional<long double> parse_decimal_seconds(
-      const nlohmann::json &value
-    ) {
-      if (!value.is_string() && !value.is_number()) {
+    std::optional<long double> decimal_number(const nlohmann::json &value) {
+      if (value.is_number()) {
+        return value.get<long double>();
+      }
+      if (!value.is_string()) {
         return std::nullopt;
       }
-      try {
-        const auto text = value.is_string() ?
-                            value.get<std::string>() :
-                            value.dump();
-        std::size_t consumed = 0;
-        const auto seconds = std::stold(text, &consumed);
-        if (consumed != text.size() || !std::isfinite(seconds) || seconds <= 0.0L) {
+      std::string_view text = value.get_ref<const std::string &>();
+      if (text.starts_with('+')) {
+        text.remove_prefix(1);
+        if (text.starts_with('-')) {
           return std::nullopt;
         }
-        return seconds;
-      } catch (const std::exception &) {
-        return std::nullopt;
       }
+      return parse_number_text<long double>(text);
     }
 
     std::optional<long double> parse_clock_duration(
@@ -166,21 +182,26 @@ namespace offline_sbs {
       if (!value.is_string()) {
         return std::nullopt;
       }
-      const auto text = value.get<std::string>();
-      static const std::regex pattern {
-        R"(^([0-9]+):([0-5][0-9]):([0-5][0-9](?:\.[0-9]+)?)$)"
-      };
-      std::smatch match;
-      if (!std::regex_match(text, match, pattern)) {
+      const std::string_view text = value.get_ref<const std::string &>();
+      const auto split = text.find(':');
+      if (split == std::string_view::npos || text.size() - split < 6 || text[split + 3] != ':') {
         return std::nullopt;
       }
-      try {
-        return static_cast<long double>(std::stoull(match[1].str())) * 3600.0L +
-               static_cast<long double>(std::stoull(match[2].str())) * 60.0L +
-               std::stold(match[3].str());
-      } catch (const std::exception &) {
+      const auto hours = parse_number_text<std::uint64_t>(text.substr(0, split));
+      const auto minutes = parse_number_text<unsigned>(text.substr(split + 1, 2));
+      const auto seconds = text.substr(split + 4);
+      if (!hours || !minutes || *minutes >= 60 ||
+          seconds[0] < '0' || seconds[0] > '5' || seconds[1] < '0' || seconds[1] > '9' ||
+          (seconds.size() > 2 &&
+           (seconds.size() == 3 || seconds[2] != '.' ||
+            seconds.find_first_not_of("0123456789", 3) != std::string_view::npos))) {
         return std::nullopt;
       }
+      const auto parsed = parse_number_text<long double>(seconds);
+      if (!parsed) {
+        return std::nullopt;
+      }
+      return *hours * 3600.0L + *minutes * 60.0L + *parsed;
     }
 
     std::optional<std::int64_t> stream_duration_ticks(
@@ -192,7 +213,10 @@ namespace offline_sbs {
       }
       std::optional<long double> duration_seconds;
       if (const auto *duration = object_member(stream, "duration")) {
-        duration_seconds = parse_decimal_seconds(*duration);
+        const auto seconds = decimal_number(*duration);
+        if (seconds && std::isfinite(*seconds) && *seconds > 0) {
+          duration_seconds = seconds;
+        }
       }
       if (!duration_seconds) {
         if (const auto *tags = object_member(stream, "tags"); tags && tags->is_object()) {
@@ -208,29 +232,13 @@ namespace offline_sbs {
         static_cast<long double>(time_base.numerator) /
         time_base.denominator;
       const long double exact_ticks = *duration_seconds / tick_seconds;
-      const auto rounded = std::llround(exact_ticks);
-      if (rounded <= 0 || std::abs(exact_ticks - rounded) > 0.5L + 1e-9L) {
+      const auto rounded = std::round(exact_ticks);
+      // 2^63 is exactly representable even when long double has only 53 bits.
+      if (!std::isfinite(rounded) || rounded <= 0 || rounded >= 0x1p63L) {
         return std::nullopt;
       }
-      return rounded;
+      return static_cast<std::int64_t>(rounded);
     }
-
-    std::int64_t gcd_abs(std::int64_t left, std::int64_t right) {
-      left = std::abs(left);
-      right = std::abs(right);
-      while (right != 0) {
-        const auto remainder = left % right;
-        left = right;
-        right = remainder;
-      }
-      return left;
-    }
-
-    std::int64_t positive_tick_difference(
-      std::int64_t later,
-      std::int64_t earlier,
-      std::string_view description
-    );
 
     std::int64_t positive_tick_difference(
       const std::int64_t later,
@@ -247,42 +255,31 @@ namespace offline_sbs {
       return difference;
     }
 
+    std::optional<rational_t> parse_fraction(const std::string_view text) {
+      const auto split = text.find('/');
+      if (split == std::string_view::npos) {
+        return std::nullopt;
+      }
+      const auto numerator = parse_number_text<std::int64_t>(text.substr(0, split));
+      const auto denominator = parse_number_text<std::int64_t>(text.substr(split + 1));
+      if (!numerator || !denominator || *denominator == 0) {
+        return std::nullopt;
+      }
+      return rational_t {*numerator, *denominator};
+    }
+
     rational_t parse_rational(
       const nlohmann::json &value,
       const std::string_view description
     ) {
-      if (!value.is_string()) {
-        throw worker_error(
-          "ffprobe " + std::string(description) + " is missing"
-        );
+      const auto fraction = value.is_string() ?
+                              parse_fraction(value.get_ref<const std::string &>()) :
+                              std::nullopt;
+      if (!fraction || fraction->numerator <= 0 || fraction->denominator <= 0) {
+        throw worker_error("ffprobe " + std::string(description) + " must be a positive rational");
       }
-      const auto text = value.get<std::string>();
-      const auto split = text.find('/');
-      if (split == std::string::npos) {
-        throw worker_error(
-          "ffprobe " + std::string(description) + " is not rational"
-        );
-      }
-      std::int64_t numerator = 0;
-      std::int64_t denominator = 0;
-      const auto first = std::from_chars(
-        text.data(),
-        text.data() + split,
-        numerator
-      );
-      const auto second = std::from_chars(
-        text.data() + split + 1,
-        text.data() + text.size(),
-        denominator
-      );
-      if (first.ec != std::errc {} || first.ptr != text.data() + split || second.ec != std::errc {} || second.ptr != text.data() + text.size() || numerator <= 0 || denominator <= 0) {
-        throw worker_error(
-          "ffprobe " + std::string(description) +
-          " must be a positive rational"
-        );
-      }
-      const auto divisor = gcd_abs(numerator, denominator);
-      return {numerator / divisor, denominator / divisor};
+      const auto divisor = std::gcd(fraction->numerator, fraction->denominator);
+      return {fraction->numerator / divisor, fraction->denominator / divisor};
     }
 
     bool looks_high_bit_depth(const std::string &format) {
@@ -344,37 +341,24 @@ namespace offline_sbs {
     }
 
     nlohmann::json normalize_static_side_data(nlohmann::json item) {
-      static const std::regex rational_pattern {R"(^-?\d+/-?\d+$)"};
-      for (auto &[key, value] : item.items()) {
+      // abs(INT64_MIN) cannot be represented in int64_t, even before reduction.
+      const auto magnitude = [](std::int64_t value) {
+        const auto bits = static_cast<std::uint64_t>(value);
+        return value < 0 ? std::uint64_t {0} - bits : bits;
+      };
+      for (auto &value : item) {
         if (!value.is_string()) {
           continue;
         }
-        const auto text = value.get<std::string>();
-        if (!std::regex_match(text, rational_pattern)) {
+        const auto fraction = parse_fraction(value.get_ref<const std::string &>());
+        if (!fraction) {
           continue;
         }
-        const auto split = text.find('/');
-        std::int64_t numerator = 0;
-        std::int64_t denominator = 0;
-        const auto first = std::from_chars(
-          text.data(),
-          text.data() + split,
-          numerator
-        );
-        const auto second = std::from_chars(
-          text.data() + split + 1,
-          text.data() + text.size(),
-          denominator
-        );
-        if (first.ec != std::errc {} || second.ec != std::errc {} || denominator == 0) {
-          continue;
-        }
-        if (denominator < 0) {
-          numerator = -numerator;
-          denominator = -denominator;
-        }
-        const auto divisor = gcd_abs(numerator, denominator);
-        value = std::to_string(numerator / divisor) + "/" +
+        const auto numerator = magnitude(fraction->numerator);
+        const auto denominator = magnitude(fraction->denominator);
+        const auto divisor = std::gcd(numerator, denominator);
+        const bool negative = numerator != 0 && ((fraction->numerator < 0) != (fraction->denominator < 0));
+        value = (negative ? "-" : "") + std::to_string(numerator / divisor) + "/" +
                 std::to_string(denominator / divisor);
       }
       return item;
@@ -435,45 +419,27 @@ namespace offline_sbs {
     }
 
     void reject_rotation(const nlohmann::json &stream) {
-      std::vector<double> rotations;
-      const auto *tags = object_member(stream, "tags");
-      if (tags && tags->is_object()) {
-        const auto *rotate = object_member(*tags, "rotate");
-        if (rotate) {
-          try {
-            rotations.push_back(
-              rotate->is_string() ?
-                std::stod(rotate->get<std::string>()) :
-                rotate->get<double>()
-            );
-          } catch (const std::exception &) {
-            throw worker_error("ffprobe rotation metadata is malformed");
-          }
+      const auto check_rotation = [](const nlohmann::json &value) {
+        const auto degrees = decimal_number(value);
+        if (!degrees || !std::isfinite(*degrees)) {
+          throw worker_error("ffprobe rotation metadata is malformed");
         }
-      }
-      const auto *side_data = object_member(stream, "side_data_list");
-      if (side_data && side_data->is_array()) {
-        for (const auto &item : *side_data) {
-          const auto *rotation = object_member(item, "rotation");
-          if (!rotation) {
-            continue;
-          }
-          try {
-            rotations.push_back(
-              rotation->is_string() ?
-                std::stod(rotation->get<std::string>()) :
-                rotation->get<double>()
-            );
-          } catch (const std::exception &) {
-            throw worker_error("ffprobe rotation side data is malformed");
-          }
-        }
-      }
-      for (const auto rotation : rotations) {
-        if (!std::isfinite(rotation) || std::abs(std::remainder(rotation, 360.0)) > 1e-6) {
+        if (std::abs(std::remainder(*degrees, 360.0L)) > 1e-6L) {
           throw worker_error(
             "rotated video is unsupported; select an already-oriented resolution"
           );
+        }
+      };
+      if (const auto *tags = object_member(stream, "tags")) {
+        if (const auto *rotate = object_member(*tags, "rotate")) {
+          check_rotation(*rotate);
+        }
+      }
+      if (const auto *list = object_member(stream, "side_data_list"); list && list->is_array()) {
+        for (const auto &item : *list) {
+          if (const auto *rotation = object_member(item, "rotation")) {
+            check_rotation(*rotation);
+          }
         }
       }
     }
@@ -723,7 +689,7 @@ namespace offline_sbs {
         if (item.is_boolean()) {
           enabled = item.get<bool>();
         } else if (item.is_number_integer()) {
-          enabled = item.get<std::int64_t>() != 0;
+          enabled = integer_number(item, "disposition") != 0;
         }
         if (enabled) {
           result[lower(key)] = true;
@@ -1079,14 +1045,8 @@ namespace offline_sbs {
           );
         }
 
-        result_.width = stream_.at("width").get<std::uint32_t>();
-        result_.height = stream_.at("height").get<std::uint32_t>();
-        if (
-          result_.width == 0 || result_.height == 0 ||
-          result_.width > 16384 || result_.height > 16384
-        ) {
-          throw worker_error("FFprobe stream dimensions are unsupported");
-        }
+        result_.width = raster_dimension(stream_.at("width"), "width");
+        result_.height = raster_dimension(stream_.at("height"), "height");
         result_.codec_name = stream_.value("codec_name", "");
         result_.time_base =
           parse_rational(stream_.at("time_base"), "time_base");
@@ -1117,7 +1077,7 @@ namespace offline_sbs {
           if (interlaced->is_boolean()) {
             value = interlaced->get<bool>();
           } else if (interlaced->is_number_integer()) {
-            value = interlaced->get<std::int64_t>() != 0;
+            value = integer_number(*interlaced, "interlaced_frame") != 0;
           } else {
             throw worker_error("FFprobe interlaced_frame is malformed");
           }
@@ -1147,11 +1107,11 @@ namespace offline_sbs {
         if (
           (
             frame.contains("width") &&
-            frame.at("width").get<std::uint32_t>() != result_.width
+            raster_dimension(frame.at("width"), "width") != result_.width
           ) ||
           (
             frame.contains("height") &&
-            frame.at("height").get<std::uint32_t>() != result_.height
+            raster_dimension(frame.at("height"), "height") != result_.height
           )
         ) {
           throw worker_error(
@@ -1672,14 +1632,14 @@ namespace offline_sbs {
       const std::int64_t earlier,
       const std::string_view description
     ) {
-      using boost::multiprecision::cpp_int;
-      const cpp_int difference = cpp_int(later) - earlier;
-      if (difference < 0 || difference > std::numeric_limits<std::int64_t>::max()) {
+      // Once ordered, unsigned subtraction yields the exact distance even across zero.
+      const auto difference = static_cast<std::uint64_t>(later) - static_cast<std::uint64_t>(earlier);
+      if (later < earlier || difference > std::numeric_limits<std::int64_t>::max()) {
         throw worker_error(
           std::string(description) + " is not a nonnegative int64 interval"
         );
       }
-      return difference.convert_to<std::int64_t>();
+      return static_cast<std::int64_t>(difference);
     }
 
     nlohmann::json media_contract_json(const media_contract_t &media) {
@@ -1879,7 +1839,7 @@ namespace offline_sbs {
           throw worker_error("FFprobe inventory stream is malformed");
         }
         stream_inventory_entry_t entry;
-        entry.index = stream.at("index").get<std::int64_t>();
+        entry.index = integer_number(stream.at("index"), "index");
         entry.type = stream.at("codec_type").get<std::string>();
         entry.codec = stream.value("codec_name", "");
         if (entry.index < 0 || entry.type.empty() || entry.codec.empty() || by_index.contains(entry.index)) {
@@ -1916,7 +1876,7 @@ namespace offline_sbs {
             throw worker_error("FFprobe packet descriptor is malformed");
           }
           const auto stream_index =
-            packet.at("stream_index").get<std::int64_t>();
+            integer_number(packet.at("stream_index"), "stream_index");
           const auto found = by_index.find(stream_index);
           if (found == by_index.end()) {
             throw worker_error("FFprobe packet references an unknown stream");
@@ -2339,12 +2299,11 @@ namespace offline_sbs {
   ) {
     constexpr std::size_t max_packet_line_bytes = 4096;
     const auto parse_field = [](const std::string_view text) {
-      std::int64_t value = 0;
-      const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-      if (parsed.ec != std::errc {} || parsed.ptr != text.data() + text.size()) {
+      const auto value = parse_number_text<std::int64_t>(text);
+      if (!value) {
         throw worker_error("FFprobe encoded packet lacks an exact timestamp or duration");
       }
-      return value;
+      return *value;
     };
     std::size_t index = 0;
     std::string line;
