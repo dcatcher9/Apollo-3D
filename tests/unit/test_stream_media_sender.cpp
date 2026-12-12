@@ -1,8 +1,13 @@
+#ifdef _WIN32
+  #include <winsock2.h>
+#endif
+
 #include "src/globals.h"
 #include "src/stream_media_test.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <boost/endian/conversion.hpp>
 #include <chrono>
 #include <cstdint>
@@ -14,6 +19,7 @@
 #include <rs.h>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -302,6 +308,91 @@ TEST(StreamMediaSenderTest, VideoSplitsFecBlocksAndClearsTheTailOfReusedDataShar
   expect_no_worker_error(state);
 }
 
+TEST(StreamMediaSenderTest, LargeFramesRetainHighestRepresentableFecAndRecoverOneMissingShard) {
+  media::media_sender_config_t config;
+  config.video_packet_size = 200;
+  config.video_fec_percentage = 20;
+  config.video_min_fec_packets = 2;
+  config.video_sequence = 65'520;
+  const auto picture_bytes = config.video_packet_size - sizeof(NV_VIDEO_PACKET);
+  struct boundary_t {
+    std::size_t data;
+    std::size_t rate;
+  };
+  for (const auto [total, rate] : std::array<boundary_t, 6> {{{848, 20}, {849, 19}, {1008, 1}, {1009, 0}, {1020, 0}, {1021, 0}}}) {
+    SCOPED_TRACE(total);
+    const auto data = (total + 3) / 4;
+    const auto last = total - 3 * data;
+    const auto parity = (data * rate + 99) / 100;
+    const auto count = total + 3 * parity + (last * rate + 99) / 100;
+    const auto payload = authored_bytes(total * picture_bytes - short_frame_header_size, 73);
+    media::media_sender_fixture_t sender(config);
+    sender.start();
+    ASSERT_TRUE(sender.wait_ready(lane_e::video, 3s));
+    ASSERT_TRUE(sender.enqueue_video({payload, 3}));
+    const auto wire = sender.receive(lane_e::video, count, 5s);
+    ASSERT_EQ(wire.size(), count);
+    ASSERT_TRUE(sender.wait_processed(lane_e::video, 1, 3s));
+    sender.stop();
+    expect_no_worker_error(sender.state_after_stop());
+    std::array<std::vector<bytes_t>, 4> blocks;
+    for (std::size_t i = 0; i < count; ++i) {
+      auto decoded = decrypt_video(wire[i], config);
+      ASSERT_TRUE(decoded);
+      const auto index = i / (data + parity);
+      const auto local = i % (data + parity);
+      const auto block_size = index == 3 ? last : data;
+      ASSERT_EQ(decoded->video.frameIndex, 3u);
+      ASSERT_EQ(decoded->video.multiFecBlocks, (index << 4) | 0xc0);
+      ASSERT_EQ(decoded->video.fecInfo, (block_size << 22) | (local << 12) | (rate << 4));
+      if (local < block_size) {
+        EXPECT_EQ(decoded->video.flags, FLAG_CONTAINS_PIC_DATA | (local == 0 ? FLAG_SOF : 0) |
+                                          (local + 1 == block_size ? FLAG_EOF : 0));
+        EXPECT_EQ(decoded->video.streamPacketIndex, (config.video_sequence + i) << 8);
+      }
+      blocks.at(index).emplace_back(std::move(decoded->plaintext));
+    }
+    bytes_t joined;
+    for (std::size_t index = 0; index < blocks.size(); ++index) {
+      auto &block = blocks[index];
+      const auto size = index == 3 ? last : data;
+      if (rate) {
+        ASSERT_LE(block.size(), 255u);
+        const auto lost = index % 2 == 0 ? 0 : size - 1;
+        const auto original = block[lost];
+        std::fill(block[lost].begin(), block[lost].end(), 0);
+        std::vector<std::uint8_t *> pointers;
+        for (auto &shard : block) pointers.push_back(shard.data());
+        std::vector<std::uint8_t> erased(block.size());
+        erased[lost] = 1;
+        std::unique_ptr<reed_solomon, decltype(&reed_solomon_release)> decoder {
+          reed_solomon_new(size, block.size() - size), reed_solomon_release};
+        ASSERT_NE(decoder, nullptr);
+        ASSERT_EQ(reed_solomon_decode(decoder.get(), pointers.data(), erased.data(), block.size(), original.size()), 0);
+        // Parity packets carry wire frame/block identifiers in place of the RS bytes.
+        // Match RtpVideoQueue's reconstruction from its independently validated block state.
+        constexpr auto nv_start = video_header_size - sizeof(NV_VIDEO_PACKET);
+        NV_VIDEO_PACKET recovered {}, expected {};
+        std::memcpy(&recovered, block[lost].data() + nv_start, sizeof(recovered));
+        std::memcpy(&expected, original.data() + nv_start, sizeof(expected));
+        recovered.frameIndex = 3;
+        recovered.multiFecBlocks = (index << 4) | 0xc0;
+        EXPECT_EQ(recovered.frameIndex, expected.frameIndex);
+        EXPECT_EQ(recovered.multiFecBlocks, expected.multiFecBlocks);
+        EXPECT_EQ(recovered.streamPacketIndex, expected.streamPacketIndex);
+        EXPECT_EQ(recovered.flags, expected.flags);
+        EXPECT_EQ(recovered.reserved, expected.reserved);
+        EXPECT_EQ(recovered.multiFecFlags, expected.multiFecFlags);
+      }
+      for (std::size_t i = 0; i < size; ++i) {
+        joined.insert(joined.end(), block[i].begin() + video_header_size, block[i].end());
+      }
+    }
+    ASSERT_EQ(joined.size(), payload.size() + short_frame_header_size);
+    EXPECT_TRUE(std::equal(payload.begin(), payload.end(), joined.begin() + short_frame_header_size));
+  }
+}
+
 TEST(StreamMediaSenderTest, VideoSendsDataOnlyBlocksAboveReedSolomonCapacity) {
   media::media_sender_config_t config;
   config.video_packet_size = 200;
@@ -421,6 +512,223 @@ TEST(StreamMediaSenderTest, VideoEncryptionFailureDropsTheBatchAndWaitsForRecove
     expect_no_worker_error(state);
   }
 }
+
+#ifdef _WIN32
+TEST(StreamMediaSenderTest, VideoRetriesTheEncryptedBatchOrItsUnsupportedSegmentsWithoutReusingNonces) {
+  for (const int error : std::array<int, 3> {WSAEWOULDBLOCK, WSAENOBUFS, WSAEINVAL}) {
+    SCOPED_TRACE(error);
+    media::media_sender_config_t config;
+    std::vector<std::size_t> attempts;
+    config.video_send_error = [&](std::size_t count) -> int {
+      attempts.push_back(count);
+      if (attempts.size() == 1) {
+        return error;
+      }
+      // The second single needs a retry after the first has already been delivered.
+      return error == WSAEINVAL && attempts.size() == 3 ? WSAEWOULDBLOCK : 0;
+    };
+    const auto payload = authored_bytes(2500, 61);  // Three data packets, no parity.
+    media::media_sender_fixture_t sender(config);
+    sender.start();
+    ASSERT_TRUE(sender.wait_ready(lane_e::video, 3s));
+    ASSERT_TRUE(sender.enqueue_video({payload, 42}));
+    ASSERT_TRUE(sender.wait_processed(lane_e::video, 1, 3s));
+    sender.stop();
+    if (error == WSAEINVAL) {
+      EXPECT_EQ(attempts, (std::vector<std::size_t> {3, 1, 1, 1, 1}));
+    } else {
+      // The real loopback provider may itself require segmentation fallback.
+      ASSERT_GE(attempts.size(), 2u);
+      EXPECT_EQ(attempts[0], 3u);
+      EXPECT_EQ(attempts[1], 3u);
+    }
+    const auto wire = sender.receive(lane_e::video, 3, 3s);
+    ASSERT_EQ(wire.size(), 3u);
+    EXPECT_TRUE(sender.receive(lane_e::video, 1, 0ms).empty());
+    bytes_t joined;
+    for (std::size_t i = 0; i < wire.size(); ++i) {
+      const auto decoded = decrypt_video(wire[i], config);
+      ASSERT_TRUE(decoded);
+      EXPECT_EQ(decoded->encrypted.frameNumber, 42u);
+      EXPECT_EQ(decoded->video.frameIndex, 42u);
+      EXPECT_EQ(boost::endian::big_to_native(decoded->rtp.sequenceNumber), config.video_sequence + i);
+      expect_video_nonce(*decoded, config.video_iv_counter + i);
+      joined.insert(joined.end(), decoded->plaintext.begin() + video_header_size, decoded->plaintext.end());
+    }
+    ASSERT_GE(joined.size(), payload.size() + short_frame_header_size);
+    EXPECT_TRUE(std::equal(payload.begin(), payload.end(), joined.begin() + short_frame_header_size));
+    const auto state = sender.state_after_stop();
+    expect_no_worker_error(state);
+    EXPECT_FALSE(state.video_idr_requested);
+    EXPECT_EQ(state.video_sequence, config.video_sequence + 3);
+    EXPECT_EQ(state.video_iv_counter, config.video_iv_counter + 3);
+  }
+}
+
+TEST(StreamMediaSenderTest, VideoStopsRetryingOnShutdownOrUnrecoverableSocketError) {
+  for (const bool shutdown : {true, false}) {
+    SCOPED_TRACE(shutdown);
+    media::media_sender_config_t config;
+    media::media_sender_fixture_t *fixture = nullptr;
+    std::vector<std::size_t> attempts;
+    config.video_send_error = [&](std::size_t count) {
+      attempts.push_back(count);
+      if (shutdown) {
+        fixture->request_shutdown(lane_e::video);
+        return WSAEWOULDBLOCK;
+      }
+      return WSAENETUNREACH;
+    };
+    media::media_sender_fixture_t sender(config);
+    fixture = &sender;
+    sender.start();
+    ASSERT_TRUE(sender.wait_ready(lane_e::video, 3s));
+    const auto started = std::chrono::steady_clock::now();
+    ASSERT_TRUE(sender.enqueue_video({authored_bytes(2500, 33), 4}));
+    ASSERT_TRUE(sender.wait_processed(lane_e::video, 1, 3s));
+    if (!shutdown) {
+      ASSERT_TRUE(sender.enqueue_video({authored_bytes(2500, 34), 5}));
+      ASSERT_TRUE(sender.wait_processed(lane_e::video, 2, 3s));
+      // Repeated hard failures must not cause an unpaced IDR request loop.
+      EXPECT_GE(std::chrono::steady_clock::now() - started, 95ms);
+    }
+    sender.stop();
+    EXPECT_EQ(attempts, std::vector<std::size_t>(shutdown ? 1 : 2, 3));
+    const auto state = sender.state_after_stop();
+    expect_no_worker_error(state);
+    EXPECT_EQ(state.video_idr_requested, !shutdown);
+    EXPECT_EQ(state.video_iv_counter, config.video_iv_counter + (shutdown ? 3 : 6));
+    EXPECT_TRUE(sender.receive(lane_e::video, 1, 0ms).empty());
+  }
+}
+
+TEST(StreamMediaSenderTest, VideoExpiresBlockedOrPartlySentFrameAndResumesAtFreshIdrAcrossSequenceWrap) {
+  for (const bool slow_success : {false, true}) {
+    SCOPED_TRACE(slow_success);
+    media::media_sender_config_t config;
+    config.video_sequence = 65'534;
+    // 50 Mbps at 60 Hz: 8192-byte packets force one per pacing batch.
+    if (slow_success) {
+      config.video_packet_size = 8192;
+    }
+    std::atomic_bool stalled {true};
+    unsigned attempts = 0;
+    bool wrong_batch = false;
+    config.video_send_error = [&](std::size_t count) -> int {
+      if (!stalled.load()) {
+        return 0;
+      }
+      wrong_batch |= count != (slow_success ? 1u : 3u);
+      ++attempts;
+      if (!slow_success) {
+        return WSAEWOULDBLOCK;
+      }
+      if (attempts == 1) {
+        std::this_thread::sleep_for(85ms);
+      }
+      return 0;
+    };
+    media::media_sender_fixture_t sender(config);
+    sender.start();
+    ASSERT_TRUE(sender.wait_ready(lane_e::video, 3s));
+    const auto picture_bytes = config.video_packet_size - sizeof(NV_VIDEO_PACKET);
+    ASSERT_TRUE(sender.enqueue_video({authored_bytes(3 * picture_bytes - short_frame_header_size, 23), 7}));
+    const bool expired = sender.wait_processed(lane_e::video, 1, 1s);
+    stalled.store(false);  // Also unblock teardown if a regression retries forever.
+    ASSERT_TRUE(expired);
+    ASSERT_GT(attempts, 0u);
+    EXPECT_FALSE(wrong_batch);
+    if (slow_success) {
+      EXPECT_EQ(attempts, 1u);
+    }
+    const auto fresh = authored_bytes(31, 97);
+    ASSERT_TRUE(sender.enqueue_video({fresh, 8, false}));
+    ASSERT_TRUE(sender.wait_processed(lane_e::video, 2, 3s));
+    ASSERT_TRUE(sender.enqueue_video({fresh, 9}));
+    ASSERT_TRUE(sender.wait_processed(lane_e::video, 3, 3s));
+    sender.stop();
+    const auto state = sender.state_after_stop();
+    expect_no_worker_error(state);
+    EXPECT_TRUE(state.video_idr_requested);
+    EXPECT_EQ(state.video_sequence, config.video_sequence + 4);
+    const auto expected = slow_success ? 2u : 1u;
+    const auto wire = sender.receive(lane_e::video, expected, 3s);
+    ASSERT_EQ(wire.size(), expected);
+    EXPECT_TRUE(sender.receive(lane_e::video, 1, 0ms).empty());
+    if (slow_success) {
+      const auto first = decrypt_video(wire.front(), config);
+      ASSERT_TRUE(first);
+      EXPECT_EQ(first->video.frameIndex, 7u);
+      expect_video_nonce(*first, config.video_iv_counter);
+      // No time or IVs spent encrypting a second batch after the slow call.
+      EXPECT_EQ(state.video_iv_counter, config.video_iv_counter + 2);
+    } else {
+      EXPECT_EQ(state.video_iv_counter, config.video_iv_counter + 4);
+    }
+    const auto recovery = decrypt_video(wire.back(), config);
+    ASSERT_TRUE(recovery);
+    EXPECT_EQ(recovery->video.frameIndex, 9u);
+    EXPECT_EQ(boost::endian::big_to_native(recovery->rtp.sequenceNumber), 1u);
+    expect_video_nonce(*recovery, state.video_iv_counter - 1);
+    ASSERT_GE(recovery->plaintext.size(), video_header_size + short_frame_header_size + fresh.size());
+    EXPECT_EQ(recovery->plaintext[video_header_size + 3], 2u);
+    EXPECT_TRUE(std::equal(fresh.begin(), fresh.end(), recovery->plaintext.begin() + video_header_size + short_frame_header_size));
+  }
+}
+
+TEST(StreamMediaSenderTest, VideoCanAbandonExpiredParityOnlyWhenAllPictureDataWasSent) {
+  for (const bool more_blocks : {false, true}) {
+    SCOPED_TRACE(more_blocks);
+    media::media_sender_config_t config;
+    config.video_packet_size = 200;
+    config.video_fec_percentage = 20;
+    config.video_min_fec_packets = 0;
+    // 213 data packets at 20% split into 107 + 106. Stall at the first parity
+    // packet regardless of the pacing batch size or loopback offload support.
+    const auto first_data = more_blocks ? 107u : 1u;
+    const auto total_data = more_blocks ? 213u : 1u;
+    std::atomic_bool stalled {true};
+    unsigned singles = 0;
+    config.video_send_error = [&](std::size_t count) -> int {
+      if (count > 1) {
+        return WSAEINVAL;
+      }
+      return stalled.load() && ++singles > first_data ? WSAENOBUFS : 0;
+    };
+    media::media_sender_fixture_t sender(config);
+    sender.start();
+    ASSERT_TRUE(sender.wait_ready(lane_e::video, 3s));
+    const auto picture_bytes = config.video_packet_size - sizeof(NV_VIDEO_PACKET);
+    ASSERT_TRUE(sender.enqueue_video({authored_bytes(total_data * picture_bytes - short_frame_header_size, 31), 7}));
+    const bool expired = sender.wait_processed(lane_e::video, 1, 1s);
+    stalled.store(false);
+    ASSERT_TRUE(expired);
+    ASSERT_GT(singles, first_data);
+    ASSERT_TRUE(sender.enqueue_video({authored_bytes(17, 63), 8, false}));
+    ASSERT_TRUE(sender.wait_processed(lane_e::video, 2, 3s));
+    sender.stop();
+    const auto state = sender.state_after_stop();
+    expect_no_worker_error(state);
+    EXPECT_EQ(state.video_idr_requested, more_blocks);
+    const auto expected = first_data + (more_blocks ? 0u : 2u);
+    const auto wire = sender.receive(lane_e::video, expected, 3s);
+    ASSERT_EQ(wire.size(), expected);
+    EXPECT_TRUE(sender.receive(lane_e::video, 1, 0ms).empty());
+    const auto last = decrypt_video(wire[first_data - 1], config);
+    ASSERT_TRUE(last);
+    EXPECT_EQ(last->video.frameIndex, 7u);
+    EXPECT_EQ((last->video.fecInfo >> 12) & 0x3ffu, first_data - 1);
+    if (!more_blocks) {
+      const auto delta = decrypt_video(wire[first_data], config);
+      ASSERT_TRUE(delta);
+      EXPECT_EQ(delta->video.frameIndex, 8u);
+      EXPECT_EQ(delta->plaintext.at(video_header_size + 3), 1u);
+      EXPECT_EQ(boost::endian::big_to_native(delta->rtp.sequenceNumber), config.video_sequence + 2);
+      expect_video_nonce(*delta, config.video_iv_counter + 2);
+    }
+  }
+}
+#endif
 
 TEST(StreamMediaSenderTest, AudioDecryptsFourPayloadsAndEmitsTwoFecShardsWithExactHeaders) {
   media::media_sender_config_t config;

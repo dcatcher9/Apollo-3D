@@ -70,6 +70,7 @@ namespace testing {
       }
       // Allow a complete large video frame to arrive before the test drains the socket.
       video_receiver.set_option(asio::socket_base::receive_buffer_size(1024 * 1024));
+      video_socket.native_non_blocking(true);
       video_receiver.non_blocking(true);
       audio_receiver.non_blocking(true);
 
@@ -121,6 +122,7 @@ namespace testing {
       }
       video_lane.hooks.video_fec_percentage = this->config.video_fec_percentage;
       video_lane.hooks.video_fail_encryption_at_iv = this->config.video_fail_encryption_at_iv;
+      video_lane.hooks.video_send_error = this->config.video_send_error;
     }
 
     ~impl_t() {
@@ -194,6 +196,7 @@ namespace testing {
       final_state.audio_sequence = audio_channel->sequence_number;
       final_state.audio_timestamp = audio_channel->timestamp;
       final_state.video_shutdown = video_shutdown->peek();
+      final_state.video_idr_requested = video_channel->idr_events->peek();
       final_state.audio_shutdown = audio_shutdown->peek();
       final_state.video_error = std::move(video_lane.error);
       final_state.audio_error = std::move(audio_lane.error);

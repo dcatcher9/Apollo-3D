@@ -122,6 +122,16 @@ namespace stream {
     // The video packet header has two bits for the number of blocks minus one.
     constexpr std::size_t MAX_BLOCKS = 4;
 
+    constexpr std::size_t protected_data_per_block(int percentage) {
+      // D data shards at rate F need D + ceil(D * F / 100) slots.
+      return (RS8_DATA_SHARDS_MAX * 100) / (100 + percentage);
+    }
+
+    constexpr std::uint64_t protected_video_kbps(std::size_t payload_bytes, int percentage, int millihz) {
+      const auto bytes = MAX_BLOCKS * protected_data_per_block(percentage) * payload_bytes;
+      return millihz > 0 ? (bytes - sizeof(video_short_frame_header_t)) * 8ULL * millihz / 1'000'000 : 0;
+    }
+
     struct block_plan_t {
       std::size_t data_shards;
       std::size_t parity_shards;
@@ -144,13 +154,17 @@ namespace stream {
     ) {
       const auto tail_size = picture_size % payload_blocksize;
       const auto data_shards = picture_size / payload_blocksize + (tail_size != 0);
-      // D data shards at rate F need D + ceil(D * F / 100) slots.
-      const auto max_data_per_block = (RS8_DATA_SHARDS_MAX * 100) / (100 + fec_percentage);
+      const auto max_data_per_block = protected_data_per_block(fec_percentage);
       auto block_count = static_cast<std::size_t>(ceil_div_u64(data_shards, max_data_per_block));
       if (block_count > MAX_BLOCKS) {
-        BOOST_LOG(warning) << "Skipping FEC for abnormally large encoded frame (needed "sv << block_count << " FEC blocks)"sv;
-        fec_percentage = 0;
         block_count = MAX_BLOCKS;
+        // The client derives parity with ceil(data * percentage / 100) from the integer
+        // percentage on the wire. Keep the highest representable rate that fits every block.
+        // At 20%, shard 849 still permits 19%. Above 4*252 even 1% no longer fits.
+        const auto largest = ceil_div_u64(data_shards, MAX_BLOCKS);
+        fec_percentage = largest < RS8_DATA_SHARDS_MAX ?
+                           static_cast<int>((RS8_DATA_SHARDS_MAX - largest) * 100 / largest) :
+                           0;
       }
 
       // Split on shard boundaries. Only the final shard can contain padding.
@@ -350,8 +364,84 @@ namespace stream {
     std::function<void()> processed;
     std::optional<int> video_fec_percentage;
     std::optional<std::uint64_t> video_fail_encryption_at_iv;
+    std::function<int(std::size_t)> video_send_error;
   };
 #endif
+
+  struct video_batch_result_t {
+    std::size_t sent = 0;
+    std::size_t lost = 0;
+    std::size_t busy_retries = 0;
+    int last_error = 0;
+    bool individual = false;
+    bool expired = false;
+    bool stopped = false;
+    std::chrono::steady_clock::duration longest_call {};
+  };
+
+  // The ciphertext and IVs are already fixed. Retry the very same buffers on
+  // backpressure, splitting a batch only when the provider rejects segmentation.
+  template<class Send, class Stopping>
+  static video_batch_result_t send_video_batch(
+    platf::batched_send_info_t batch,
+    std::size_t loss_budget,
+    std::chrono::steady_clock::time_point deadline,
+    platf::high_precision_timer &timer,
+    Send send,
+    Stopping stopping
+  ) {
+    using clock = std::chrono::steady_clock;
+    const auto count = batch.packet_count;
+    video_batch_result_t result;
+    while (result.sent + result.lost < count) {
+      if (stopping()) {
+        result.stopped = true;
+        break;
+      }
+      const auto start = clock::now();
+      if (start >= deadline) {
+        result.expired = true;
+        break;
+      }
+      const auto attempt = send(batch);
+      const auto end = clock::now();
+      result.longest_call = std::max(result.longest_call, end - start);
+      if (attempt.native_error) {
+        result.last_error = attempt.native_error;
+      }
+      switch (attempt.status) {
+        case platf::udp_send_status_e::sent:
+          result.sent += batch.packet_count;
+          break;
+        case platf::udp_send_status_e::retry_later:
+          // Even a very low frame rate must not leave a saturated socket
+          // retrying for seconds while the encoded queue fills behind it.
+          deadline = std::min(deadline, start + std::chrono::nanoseconds {VIDEO_BACKLOG_MIN_MAX_AGE_NS});
+          if (end >= deadline) {
+            result.expired = true;
+            return result;
+          }
+          ++result.busy_retries;
+          timer.sleep_for(std::min(deadline - end, clock::duration {1ms}));
+          continue;
+        case platf::udp_send_status_e::retry_individually:
+          result.individual = true;
+          batch.packet_count = 1;
+          continue;
+        case platf::udp_send_status_e::failed:
+          result.lost += batch.packet_count;
+          if (result.lost > loss_budget) {
+            return result;
+          }
+          break;
+      }
+      if (result.individual) {
+        ++batch.first_packet;
+        batch.headers += batch.header_size;
+      }
+    }
+    return result;
+  }
 
   void run_video_sender(
     udp::socket &sock,
@@ -408,6 +498,9 @@ namespace stream {
     video_shard_storage_t data_shard_storage;
     fec::rs_cache_t video_rs_cache;
     fec::workspace_t video_fec_workspace;
+    bool reported_reduced_fec = false;
+    bool reported_unprotected = false;
+    bool reported_fec_budget = false;
 
     auto timer = platf::create_high_precision_timer();
     if (!timer || !*timer) {
@@ -416,6 +509,22 @@ namespace stream {
     }
 
     auto ratecontrol_next_frame_start = std::chrono::steady_clock::now();
+    auto next_send_warning = std::chrono::steady_clock::time_point::min();
+    auto next_recovery_warning = std::chrono::steady_clock::time_point::min();
+    auto next_hard_error_idr = std::chrono::steady_clock::time_point::min();
+    const auto stopping = [&] {
+      return !channel->active.load(std::memory_order_acquire) || shutdown_event->peek() || !packets->running();
+    };
+    const auto try_send = [&](const platf::batched_send_info_t &batch) {
+#ifdef SUNSHINE_TESTS
+      if (test_hooks && test_hooks->video_send_error) {
+        if (const int error = test_hooks->video_send_error(batch.packet_count)) {
+          return platf::udp_send_result_t::from_native_error(error, batch.packet_count);
+        }
+      }
+#endif
+      return platf::try_send_batch(batch);
+    };
 
 #ifdef SUNSHINE_TESTS
     if (test_hooks && test_hooks->ready) {
@@ -453,8 +562,10 @@ namespace stream {
                                       video::effective_video_pacing_t {0, 0};
 
       auto request_recovery_idr = [&](std::string_view reason) {
-        if (!channel->awaiting_recovery_idr) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!channel->awaiting_recovery_idr && now >= next_recovery_warning) {
           BOOST_LOG(warning) << "Dropping encoded video until a recovery IDR ("sv << reason << ")."sv;
+          next_recovery_warning = now + 1s;
         }
         channel->awaiting_recovery_idr = true;
         channel->idr_events->try_raise(true);
@@ -544,6 +655,16 @@ namespace stream {
       const std::size_t blocksize = channel->packet_size + MAX_RTP_HEADER_SIZE;
       const auto payload_blocksize = blocksize - sizeof(video_packet_raw_t);
       const auto picture_size = payload.size() + sizeof(frame_header);
+      if (!reported_fec_budget && fec_percentage > 0 && effective_pacing.bitrate > 0 && effective_pacing.framerate_millihz > 0) {
+        const auto budget = fec::protected_video_kbps(payload_blocksize, fec_percentage, effective_pacing.framerate_millihz);
+        if (static_cast<std::uint64_t>(effective_pacing.bitrate) > budget) {
+          reported_fec_budget = true;
+          BOOST_LOG(warning) << "Requested encoder rate "sv << effective_pacing.bitrate
+                             << " kbps exceeds the uniform-frame budget for "sv << fec_percentage << "% FEC ("sv
+                             << budget << " kbps at "sv << effective_pacing.framerate_millihz << " mHz with "sv
+                             << payload_blocksize << " payload bytes per shard). Large frames will reduce protection."sv;
+        }
+      }
       const auto frame_plan = fec::make_frame_plan(
         picture_size,
         payload_blocksize,
@@ -553,6 +674,17 @@ namespace stream {
       if (!frame_plan) {
         request_recovery_idr("encoded frame exceeded the FEC packet-index limit"sv);
         continue;
+      }
+      const auto actual_fec = frame_plan->blocks[0].percentage;
+      if (actual_fec < static_cast<std::size_t>(fec_percentage)) {
+        auto &reported = actual_fec ? reported_reduced_fec : reported_unprotected;
+        if (!reported) {
+          reported = true;
+          BOOST_LOG(warning) << "Large video frame reduced FEC from "sv << fec_percentage << "% to "sv
+                             << actual_fec << "% ("sv << frame_plan->data_shards << " data shards, "sv
+                             << payload_blocksize << " payload bytes per shard, "sv << effective_pacing.bitrate
+                             << " kbps). Consider a lower bitrate or higher frame rate."sv;
+        }
       }
 
       frame_header.lastPayloadLen = frame_plan->final_payload_bytes;
@@ -620,9 +752,12 @@ namespace stream {
         auto peer_address = channel->peer.address();
 
         size_t ratecontrol_frame_packets_sent = 0;
-        bool frame_encrypted = true;
+        // Charge delay against the original encode time, without counting the
+        // deliberate spread of large frames at the wire-rate ceiling as a stall.
+        const auto frame_deadline = std::min(packet_dequeued_at, packet->encoded_timestamp) + max_encoded_packet_age;
+        bool frame_abandoned = false;
 
-        for (std::size_t block_index = 0; block_index < fec_blocks_needed && frame_encrypted; ++block_index) {
+        for (std::size_t block_index = 0; block_index < fec_blocks_needed && !frame_abandoned; ++block_index) {
           const auto &block = frame_plan->blocks[block_index];
           const auto block_lowseq = channel->lowseq;
           const auto block_packing_started = video::detail::diagnostic_timestamp(
@@ -690,19 +825,19 @@ namespace stream {
               }
 #endif
               if (!channel->cipher.encrypt(std::string_view {payload, blocksize}, prefix.tag, reinterpret_cast<std::uint8_t *>(payload), &iv)) {
-                frame_encrypted = false;
+                frame_abandoned = true;
                 break;
               }
             }
-            if (!frame_encrypted) {
+            if (frame_abandoned) {
               request_recovery_idr("video datagram encryption failed"sv);
               break;
             }
 
             // Pace every bounded batch. The first batch is due immediately. Later batches
             // are distributed according to the negotiated bitrate, FEC, and cadence.
-            const auto due = ratecontrol_frame_start +
-                             video_pacing_offset(ratecontrol_frame_packets_sent, pacing_plan.packets_per_second);
+            const auto offset = video_pacing_offset(ratecontrol_frame_packets_sent, pacing_plan.packets_per_second);
+            const auto due = ratecontrol_frame_start + offset;
             auto now = std::chrono::steady_clock::now();
             const auto schedule_rebase = std::chrono::nanoseconds {
               video_pacing_rebase_ns(
@@ -733,50 +868,72 @@ namespace stream {
               channel->peer.port(),
               channel->local_address,
             };
-            frame_send_batch_latency_logger.first_point_now();
-            if (!platf::send_batch(batch)) {
-              for (std::size_t index = 0; index < batch.packet_count; ++index) {
-                auto send_info = platf::send_info_t {
-                  batch.header_at(index),
-                  batch.header_size,
-                  batch.payload_at(index),
-                  batch.payloads.payload_size,
-                  batch.native_socket,
-                  peer_address,
-                  batch.target_port,
-                  channel->local_address,
-                };
-                if (!platf::send(send_info)) {
-                  ++lost;
-                }
-              }
-            }
-            frame_send_batch_latency_logger.second_point_now_and_log();
+            const auto deadline = frame_deadline + offset;
+            const auto started = std::chrono::steady_clock::now();
+            const auto result = send_video_batch(batch, payloads.parity_count - lost, deadline, *timer, try_send, stopping);
+            const auto finished = std::chrono::steady_clock::now();
+            frame_send_batch_latency_logger.first_point(started);
+            frame_send_batch_latency_logger.second_point_and_log(finished);
 
+            if (result.stopped) {
+              frame_abandoned = true;
+              break;
+            }
+            // A successful send can itself have taken too long. Stop here,
+            // before preparing another batch or computing the next FEC block.
+            const bool more = first_packet + count < payloads.size() || block_index + 1 < fec_blocks_needed;
+            const bool expired = result.expired || (more && finished >= deadline);
+            const auto elapsed = finished - started;
+            if (finished >= next_send_warning && (expired || result.lost || result.busy_retries || elapsed >= std::chrono::nanoseconds {pacing_plan.frame_interval_ns})) {
+              using milliseconds = std::chrono::duration<double, std::milli>;
+              BOOST_LOG(warning) << "Video UDP send: frame="sv << packet->frame_index() << " idr="sv << packet->is_idr()
+                                 << " sent="sv << result.sent << '/' << count << " error="sv << result.last_error
+                                 << " retries="sv << result.busy_retries << " individual="sv << result.individual
+                                 << " expired="sv << expired << " batch_ms="sv << milliseconds(elapsed).count()
+                                 << " max_call_ms="sv << milliseconds(result.longest_call).count()
+                                 << " age_ms="sv << milliseconds(finished - packet->encoded_timestamp).count();
+              next_send_warning = finished + 1s;
+            }
+            if (expired || lost + result.lost > payloads.parity_count) {
+              // Once enough shards of the final block have been sent, omitting
+              // surplus parity cannot break the next frame's reference chain.
+              const bool complete = block_index + 1 == fec_blocks_needed && first_packet - lost + result.sent >= payloads.data_count;
+              frame_abandoned = true;
+              if (!complete) {
+                if (!expired) {
+                  // Request the first recovery immediately. Preserve the outage
+                  // backoff if even the recovery IDR fails with a hard error.
+                  // Never sleep after asking the encoder for a fresh picture.
+                  if (const auto now = std::chrono::steady_clock::now(); now < next_hard_error_idr) {
+                    shutdown_event->view(next_hard_error_idr - now);
+                  }
+                  next_hard_error_idr = std::chrono::steady_clock::now() + 100ms;
+                }
+                if (stopping()) {
+                  break;
+                }
+                request_recovery_idr(expired ? "video send exceeded the host backlog age limit"sv :
+                                               "UDP send failures exceeded video FEC capacity"sv);
+              }
+              break;
+            }
+
+            lost += result.lost;
             ratecontrol_frame_packets_sent += count;
-          }
-          if (lost > payloads.size() - payloads.data_count) {
-            // Back off before asking for a fresh frame so the recovery frame
-            // does not age out while the sender sleeps during a local outage.
-            std::this_thread::sleep_for(100ms);
-            request_recovery_idr("UDP send failures exceeded video FEC capacity"sv);
-            break;
           }
         }
         if (stage_diagnostics) {
           stage_diagnostics->packetization.collect_and_log(std::chrono::duration<double, std::milli>(packetization_time).count());
         }
 
-        // Remember the final scheduled packet time in case the next frame is already queued.
-        ratecontrol_next_frame_start = ratecontrol_frame_start +
-                                       video_pacing_offset(
-                                         ratecontrol_frame_packets_sent,
-                                         pacing_plan.packets_per_second
-                                       );
-
-        if (frame_encrypted) {
-          frame_network_latency_logger.second_point_now_and_log();
+        if (!frame_abandoned) {
+          next_hard_error_idr = std::chrono::steady_clock::time_point::min();
         }
+        // Remember the final scheduled packet time in case the next frame is already queued.
+        ratecontrol_next_frame_start = frame_abandoned ?
+                                         std::chrono::steady_clock::now() :
+                                         ratecontrol_frame_start + video_pacing_offset(ratecontrol_frame_packets_sent, pacing_plan.packets_per_second);
+        frame_network_latency_logger.second_point_now_and_log();
       } catch (const std::exception &e) {
         BOOST_LOG(error) << "Broadcast video failed "sv << e.what();
         request_recovery_idr("video packetization or send failed"sv);

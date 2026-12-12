@@ -183,7 +183,7 @@ namespace platf {
     return saddr_v6;
   }
 
-  static bool send_udp_datagrams(
+  static int send_udp_datagrams(
     std::uintptr_t socket,
     const boost::asio::ip::address &target_address,
     uint16_t target_port,
@@ -244,12 +244,15 @@ namespace platf {
 
     msg.Control.len = control_size;
     DWORD bytes_sent;
-    return WSASendMsg(static_cast<SOCKET>(socket), &msg, 0, &bytes_sent, nullptr, nullptr) != SOCKET_ERROR;
+    if (WSASendMsg(static_cast<SOCKET>(socket), &msg, 0, &bytes_sent, nullptr, nullptr) == SOCKET_ERROR) {
+      return WSAGetLastError();
+    }
+    return 0;
   }
 
-  bool send_batch(const batched_send_info_t &send_info) {
+  udp_send_result_t try_send_batch(const batched_send_info_t &send_info) {
     if (send_info.packet_count == 0 || send_info.packet_count > MAX_UDP_BATCH_PACKETS) {
-      return false;
+      return {udp_send_status_e::failed, WSAEINVAL};
     }
 
     WSABUF buffers[2 * MAX_UDP_BATCH_PACKETS];
@@ -261,7 +264,7 @@ namespace platf {
     }
 
     // If segmentation offload is unavailable, the caller sends these packets individually.
-    return send_udp_datagrams(
+    const int error = send_udp_datagrams(
       send_info.native_socket,
       send_info.target_address,
       send_info.target_port,
@@ -270,6 +273,26 @@ namespace platf {
       static_cast<DWORD>(2 * send_info.packet_count),
       send_info.packet_count > 1 ? header_size + payload_size : 0
     );
+    return udp_send_result_t::from_native_error(error, send_info.packet_count);
+  }
+
+  udp_send_result_t udp_send_result_t::from_native_error(int error, size_t packet_count) {
+    switch (error) {
+      case 0:
+        return {udp_send_status_e::sent, 0};
+      case WSAEWOULDBLOCK:
+      case WSAENOBUFS:
+        return {udp_send_status_e::retry_later, error};
+      case WSAENOPROTOOPT:
+      case WSAEOPNOTSUPP:
+      case WSAEMSGSIZE:
+      case WSAEINVAL:
+        if (packet_count > 1) {
+          return {udp_send_status_e::retry_individually, error};
+        }
+        break;
+    }
+    return {udp_send_status_e::failed, error};
   }
 
   bool send(send_info_t &send_info) {
@@ -278,16 +301,16 @@ namespace platf {
       {static_cast<ULONG>(send_info.payload_size), const_cast<char *>(send_info.payload)},
     };
     const auto first = send_info.header ? 0u : 1u;
-    if (!send_udp_datagrams(
-          send_info.native_socket,
-          send_info.target_address,
-          send_info.target_port,
-          send_info.source_address,
-          buffers + first,
-          2 - first,
-          0
-        )) {
-      auto winerr = WSAGetLastError();
+    const int winerr = send_udp_datagrams(
+      send_info.native_socket,
+      send_info.target_address,
+      send_info.target_port,
+      send_info.source_address,
+      buffers + first,
+      2 - first,
+      0
+    );
+    if (winerr != 0) {
       static thread_local auto next_warning = std::chrono::steady_clock::time_point::min();
       const auto now = std::chrono::steady_clock::now();
       if (now >= next_warning) {

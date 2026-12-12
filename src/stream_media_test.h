@@ -9,6 +9,7 @@
   #include <chrono>
   #include <cstddef>
   #include <cstdint>
+  #include <functional>
   #include <memory>
   #include <optional>
   #include <string>
@@ -29,6 +30,8 @@ namespace stream::testing {
     std::uint32_t video_sequence = 400;
     std::uint64_t video_iv_counter = 9;
     std::optional<std::uint64_t> video_fail_encryption_at_iv;
+    // Return zero for a real loopback send or a native error for this attempt.
+    std::function<int(std::size_t)> video_send_error;
     std::uint16_t audio_sequence = 400;
     std::uint32_t audio_timestamp = 9000;
     std::uint32_t audio_key_id = 0x10203040;
@@ -50,6 +53,7 @@ namespace stream::testing {
     std::uint16_t audio_sequence = 0;
     std::uint32_t audio_timestamp = 0;
     bool video_shutdown = false;
+    bool video_idr_requested = false;
     bool audio_shutdown = false;
     std::string video_error;
     std::string audio_error;

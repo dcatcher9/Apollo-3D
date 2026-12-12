@@ -124,6 +124,14 @@ namespace stream {
       return -1;
     }
 
+    // Native sends must return control to the video sender when the socket fills.
+    // Set this once, before sharing the socket with the asynchronous ping receiver.
+    ctx.video_sock.native_non_blocking(true, ec);
+    if (ec) {
+      BOOST_LOG(fatal) << "Couldn't enable nonblocking video sends: "sv << ec.message();
+      return -1;
+    }
+
     ctx.audio_sock.open(protocol, ec);
     if (ec) {
       BOOST_LOG(fatal) << "Couldn't open socket for Audio server: "sv << ec.message();

@@ -842,8 +842,23 @@ namespace platf {
     }
   };
 
-  // Both ranges are borrowed only until this synchronous call returns.
-  bool send_batch(const batched_send_info_t &send_info);
+  enum class udp_send_status_e {
+    sent,
+    retry_later,
+    retry_individually,
+    failed,
+  };
+
+  struct udp_send_result_t {
+    udp_send_status_e status;
+    int native_error;
+
+    [[nodiscard]] static udp_send_result_t from_native_error(int error, size_t packet_count);
+  };
+
+  // Both ranges are borrowed only until this synchronous call returns. A busy socket
+  // and an unsupported segmentation request require different recovery paths.
+  [[nodiscard]] udp_send_result_t try_send_batch(const batched_send_info_t &send_info);
 
   struct send_info_t {
     const char *header;
