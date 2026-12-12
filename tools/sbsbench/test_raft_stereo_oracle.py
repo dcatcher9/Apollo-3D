@@ -1,14 +1,8 @@
-import importlib.util
-import os
 import unittest
 
 import numpy as np
 
-
-MODULE_PATH = os.path.join(os.path.dirname(__file__), "raft_stereo_oracle.py")
-SPEC = importlib.util.spec_from_file_location("raft_stereo_oracle", MODULE_PATH)
-oracle = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(oracle)
+from tools.sbsbench import raft_stereo_oracle as oracle
 
 
 def textured_image(height=48, width=96):

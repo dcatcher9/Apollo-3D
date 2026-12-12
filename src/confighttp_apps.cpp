@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -35,10 +36,23 @@
 using namespace std::literals;
 
 namespace confighttp {
-  static nlohmann::json commit_apps(const nlohmann::json &apps) {
-    proc::validate_apps(apps);
-    if (!file_handler::replace_contents(config::stream.file_apps, apps.dump(4))) {
-      throw std::runtime_error("Could not save the apps file");
+  // Serialize the entire read-modify-write operation across host processes. Never
+  // hold the document lock while waiting for session teardown or the display driver.
+  static nlohmann::json update_apps(auto edit) {
+    {
+      const file_handler::document_lock lock(config::stream.file_apps);
+      auto tree = nlohmann::json::parse(file_handler::read_file(config::stream.file_apps.c_str()));
+      if (!tree.is_object() || (tree.contains("apps") && !tree.at("apps").is_array())) {
+        throw std::invalid_argument("Invalid apps file. Repair the apps array before editing.");
+      }
+      if (!tree.contains("apps")) {
+        tree["apps"] = nlohmann::json::array();
+      }
+      edit(tree);
+      proc::validate_apps(tree);
+      if (!file_handler::replace_contents(config::stream.file_apps, tree.dump(4))) {
+        throw std::runtime_error("Could not save the apps file");
+      }
     }
     // Replacement has committed. A reload failure must not invite a duplicate save.
     auto result = proc::refresh_result_e::failed;
@@ -128,18 +142,10 @@ namespace confighttp {
   void saveApp(resp_https_t response, req_https_t request) {
     BOOST_LOG(info) << config::stream.file_apps;
     try {
-      // Read the input JSON from the request body.
-      nlohmann::json inputTree = nlohmann::json::parse(request->content);
-
-      // Read the existing apps file.
-      std::string content = file_handler::read_file(config::stream.file_apps.c_str());
-      nlohmann::json fileTree = nlohmann::json::parse(content);
-
-      // Migrate/merge the new app into the file tree.
-      proc::migrate_apps(&fileTree, &inputTree);
-
-      // Write the updated file tree back to disk.
-      send_response(response, commit_apps(fileTree));
+      auto input = nlohmann::json::parse(request->content);
+      send_response(response, update_apps([&](nlohmann::json &tree) {
+        proc::migrate_apps(&tree, &input);
+      }));
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "SaveApp: "sv << e.what();
       bad_request(response, request, e.what());
@@ -161,37 +167,34 @@ namespace confighttp {
   }
 
   nlohmann::json reorder_app_list(nlohmann::json original_apps_list, const nlohmann::json &order_uuids) {
-    nlohmann::json reordered_apps_list = nlohmann::json::array();
+    if (order_uuids.empty()) {
+      return original_apps_list;
+    }
+    // Index in reverse so repeated requests consume duplicates in file order.
+    std::unordered_map<std::string, std::vector<std::size_t>> positions;
+    positions.reserve(original_apps_list.size());
+    for (auto i = original_apps_list.size(); i > 0; --i) {
+      const auto &app = original_apps_list[i - 1];
+      const auto uuid = app.find("uuid");
+      if (uuid != app.end() && uuid->is_string()) {
+        positions[uuid->get_ref<const std::string &>()].push_back(i - 1);
+      }
+    }
+    auto reordered_apps_list = nlohmann::json::array();
+    reordered_apps_list.get_ref<nlohmann::json::array_t &>().reserve(original_apps_list.size());
     std::vector<bool> item_moved(original_apps_list.size(), false);
-
-    // Place the first remaining app for each requested UUID, including duplicate UUIDs.
-    for (const auto &uuid_json_value : order_uuids) {
-      if (!uuid_json_value.is_string()) {
-        BOOST_LOG(warning) << "ReorderApps: Encountered a non-string UUID in the 'order' array. Skipping this entry.";
+    for (const auto &uuid : order_uuids) {
+      if (!uuid.is_string()) {
         continue;
       }
-      const auto &target_uuid = uuid_json_value.get_ref<const nlohmann::json::string_t &>();
-      bool found_match_for_ordered_uuid = false;
-
-      for (size_t i = 0; i < original_apps_list.size(); ++i) {
-        if (item_moved[i]) {
-          continue;
-        }
-
-        auto &app_item = original_apps_list[i];
-        if (app_item.is_object() && app_item.contains("uuid") && app_item["uuid"].is_string()) {
-          if (app_item["uuid"].get_ref<const nlohmann::json::string_t &>() == target_uuid) {
-            reordered_apps_list.push_back(std::move(app_item));
-            item_moved[i] = true;
-            found_match_for_ordered_uuid = true;
-            break;
-          }
-        }
+      const auto found = positions.find(uuid.get_ref<const std::string &>());
+      if (found == positions.end() || found->second.empty()) {
+        continue;
       }
-
-      if (!found_match_for_ordered_uuid) {
-        BOOST_LOG(debug) << "ReorderApps: UUID '" << target_uuid << "' from 'order' array not found in available apps list or its matching app was already processed. Omitting.";
-      }
+      const auto index = found->second.back();
+      found->second.pop_back();
+      reordered_apps_list.push_back(std::move(original_apps_list[index]));
+      item_moved[index] = true;
     }
 
     // Preserve the original order and data of every unspecified or malformed entry.
@@ -212,42 +215,14 @@ namespace confighttp {
    */
   void reorderApps(resp_https_t response, req_https_t request) {
     try {
-      nlohmann::json input_tree = nlohmann::json::parse(request->content);
-
-      // Read the existing apps file.
-      std::string content = file_handler::read_file(config::stream.file_apps.c_str());
-      nlohmann::json fileTree = nlohmann::json::parse(content);
-
-      // Get the desired order of UUIDs from the request.
-      if (!input_tree.contains("order") || !input_tree["order"].is_array()) {
-        throw std::runtime_error("Missing or invalid 'order' array in request body");
+      const auto input = nlohmann::json::parse(request->content);
+      if (!input.contains("order") || !input.at("order").is_array()) {
+        throw std::invalid_argument("Missing or invalid 'order' array in request body");
       }
-      const auto &order_uuids_json = input_tree["order"];
-
-      // Get the original apps array from the fileTree.
-      // Default to an empty array if "apps" key is missing or if it's present but not an array (after logging an error).
-      nlohmann::json original_apps_list = nlohmann::json::array();
-      if (fileTree.contains("apps")) {
-        if (fileTree["apps"].is_array()) {
-          original_apps_list = std::move(fileTree["apps"]);
-        } else {
-          // "apps" key exists but is not an array. This is a malformed state.
-          BOOST_LOG(error) << "ReorderApps: 'apps' key in apps configuration file ('" << config::stream.file_apps
-                           << "') is present but not an array.";
-          throw std::runtime_error("'apps' in file is not an array, cannot reorder.");
-        }
-      } else {
-        // "apps" key is missing. Treat as an empty list. Reordering an empty list is valid.
-        BOOST_LOG(debug) << "ReorderApps: 'apps' key missing in apps configuration file ('" << config::stream.file_apps
-                         << "'). Treating as an empty list for reordering.";
-        // original_apps_list is already an empty array, so no specific action needed here.
-      }
-
-      // Update the fileTree with the new, reordered list of apps.
-      fileTree["apps"] = reorder_app_list(std::move(original_apps_list), order_uuids_json);
-
-      // Write the modified fileTree back to the apps configuration file.
-      send_response(response, commit_apps(fileTree));
+      send_response(response, update_apps([&](nlohmann::json &tree) {
+        auto &apps = tree.at("apps");
+        apps = reorder_app_list(std::move(apps), input.at("order"));
+      }));
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "ReorderApps: "sv << e.what();
       bad_request(response, request, e.what());
@@ -263,32 +238,21 @@ namespace confighttp {
    */
   void deleteApp(resp_https_t response, req_https_t request) {
     try {
-      nlohmann::json input_tree = nlohmann::json::parse(request->content);
-
-      // Check for required uuid field in body
-      if (!input_tree.contains("uuid") || !input_tree["uuid"].is_string()) {
-        bad_request(response, request, "Missing or invalid uuid in request body");
-        return;
+      const auto input = nlohmann::json::parse(request->content);
+      const auto uuid = input.at("uuid").get<std::string>();
+      if (uuid.empty()) {
+        throw std::invalid_argument("An app UUID is required");
       }
-      auto uuid = input_tree["uuid"].get<std::string>();
-
-      // Read the apps file into a nlohmann::json object.
-      std::string content = file_handler::read_file(config::stream.file_apps.c_str());
-      nlohmann::json fileTree = nlohmann::json::parse(content);
-
-      // Remove any app with the matching uuid directly from the "apps" array.
-      if (fileTree.contains("apps") && fileTree["apps"].is_array()) {
-        auto &apps = fileTree["apps"];
-        apps.erase(
-          std::remove_if(apps.begin(), apps.end(), [&uuid](const nlohmann::json &app) {
-            return app.value("uuid", "") == uuid;
-          }),
-          apps.end()
-        );
-      }
-
-      // Write the updated JSON back to the file.
-      send_response(response, commit_apps(fileTree));
+      send_response(response, update_apps([&](nlohmann::json &tree) {
+        auto &apps = tree.at("apps");
+        const auto removed = std::remove_if(apps.begin(), apps.end(), [&](const auto &app) {
+          return app.value("uuid", "") == uuid;
+        });
+        if (removed == apps.end()) {
+          throw std::invalid_argument("This application is no longer in the library");
+        }
+        apps.erase(removed, apps.end());
+      }));
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "DeleteApp: "sv << e.what();
       bad_request(response, request, e.what());

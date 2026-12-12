@@ -1,14 +1,8 @@
-import importlib.util
-import os
 import unittest
 
 import numpy as np
 
-
-MODULE_PATH = os.path.join(os.path.dirname(__file__), "sea_raft_temporal_oracle.py")
-SPEC = importlib.util.spec_from_file_location("sea_raft_temporal_oracle", MODULE_PATH)
-oracle = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(oracle)
+from tools.sbsbench import sea_raft_temporal_oracle as oracle
 
 
 def textured(height=72, width=128):

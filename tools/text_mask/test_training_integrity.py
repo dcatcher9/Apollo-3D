@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -148,10 +149,74 @@ class Integrity(unittest.TestCase):
             self.assertTrue(torch.isfinite(logits.grad).all())
             self.assertTrue(torch.isfinite(blocks.grad).all())
 
+    def test_bank_shape_metadata(self):
+        for shapes in ([], [False], [-1], [len(bank.E.SHAPES)], [0, 0], None):
+            with self.subTest(shapes=shapes), self.assertRaisesRegex(ValueError, 'shape'):
+                bank.manifest_shapes({'n': 1, 'shapes': shapes}, 's27', allow_legacy=True)
+        self.assertIsNone(bank.manifest_shapes({'n': 1}, 'legacy', allow_legacy=True))
+        with self.assertRaises(ValueError):
+            bank.manifest_shapes({'n': 0, 'shapes': []}, 'empty')
+
+    def test_resume_reproduces_weights_and_partial_log_window(self):
+        # Run the production loop with CPU tensors and a tiny stochastic model.
+        class Tiny(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.backbone = torch.nn.Conv2d(3, 1, 1)
+                self.head = torch.nn.Conv2d(1, 1, 1)
+
+            def forward(self, image, with_lines):
+                x = self.head(self.backbone(image)) + torch.rand(())
+                return x, x, x
+
+        def objective(model, x, unit, lines, batch, weight):
+            return {'cost': (x - batch['stroke']).square().mean()}
+
+        class CpuTorch:
+            def __getattr__(self, name):
+                return getattr(torch, name)
+
+            def device(self, name):
+                return torch.device('cpu')
+
+            def autocast(self, *args, **kwargs):
+                return nullcontext()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 's27'
+            folder.mkdir()
+            (folder / 'manifest.json').write_text('{"n": 3}')
+            for i in range(3):
+                image = np.full((8, 8, 3), i * 80, np.uint8)
+                self.assertTrue(cv2.imwrite(str(folder / f'{i:06d}.png'), image))
+                np.savez(folder / f'{i:06d}.npz', stroke=np.full((8, 8), i, np.uint8))
+
+            def run(name, *extra):
+                argv = ['train2.py', str(root / name), '--bank', tmp, '--steps', '8', '--batch', '2',
+                        '--workers', '0', '--other-code', '--plain-grounds', *extra]
+                with (patch.object(sys, 'argv', argv), patch.object(train2, 'torch', CpuTorch()),
+                      patch.object(train2, 'cap_gpu'), patch.object(train2, 'CHECKPOINT', 4),
+                      patch.object(torch.cuda, 'get_rng_state', return_value=torch.zeros(1, dtype=torch.uint8)),
+                      patch.object(torch.cuda, 'set_rng_state'), patch.dict(os.environ, TEXT_MASK_SLOW='0')):
+                    train2.main(keys=('stroke',), model_factory=Tiny, loss_fn=objective)
+                state = torch.load(root / name / 'net.pt', weights_only=True)
+                log = json.loads((root / name / 'log.json').read_text())
+                return state['model'], [(line['step'], line['cost']) for line in log]
+
+            full, continuous = run('full')
+            resumed, split = run('split', '--resume', str(root / 'full' / 'ckpt-4.pt'))
+            torch.testing.assert_close(full, resumed, rtol=0., atol=0.)
+            self.assertEqual(continuous, split)
+
     def test_resume(self):
-        args = dict(steps=100, batch=4, real_manifest={'n': 10})
+        args = dict(steps=100, batch=4, seed=27, data_seed=None, real_n=1, real_seed=27, bank_manifest={'n': 1},
+                    real_manifest={'n': 10}, lr=.001, blr=.0003, blob_weight=.04, training_keys=('stroke',),
+                    schedule={'warmup': 25}, training_code='abc')
         train2.validate_resume(args, args.copy(), 50)
-        for changed in [dict(batch=5), dict(real_manifest={'n': 9}), dict(steps=120), dict(schedule={'warmup': 1})]:
+        with self.assertRaisesRegex(SystemExit, 'data_seed'):
+            train2.validate_resume({k: v for k, v in args.items() if k != 'data_seed'}, args, 50)
+        for changed in [dict(training_code='changed'), dict(batch=5), dict(real_manifest={'n': 9}), dict(steps=120), dict(schedule={'warmup': 1})]:
             with self.assertRaises(SystemExit):
                 train2.validate_resume(args, args | changed, 50)
         with tempfile.TemporaryDirectory() as tmp:

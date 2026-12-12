@@ -488,6 +488,18 @@ target is derived from the text label. A host reads the text and line answers; a
 and their neighbours. It trains with `train2.py`'s loop, data and schedule, and the scorers written for `model2`
 run on it through `simple.py run`. Its measured rounds are in [RESULTS.md](RESULTS.md), "Simple model".
 
+Before reusing a synthetic bank, run `python bank.py verify <P1>/bank_l2/s27` for each seed folder.
+This read-only scan checks the images, label archives and declared shapes. It cannot establish whether
+the annotations are correct. A bank rendered by another code revision requires a fresh render or an
+explicit `--other-code` after review.
+
+For an interrupted run, repeat the training command with the original total step count and add
+`--resume <out>/ckpt-500.pt` (substitute the desired checkpoint). The trainer compares the code hash,
+data manifests, schedule and training settings. It restores the optimizer, generators and unfinished
+loss averages. Keep the original output folder or use a new one. To reuse weights from a different
+experiment or an older checkpoint without this metadata, choose a new output folder and use
+`--warm-start <net.pt>`. The optimizer and schedule then start from step zero.
+
 Outside data is named by `TEXT_MASK_P1` (the redesign's working folder: banks, tiers, the mixes and test banks),
 `TEXT_MASK_RESEARCH` (the outside test sets and clips) and, for the depth cache, `TEXT_MASK_DEPTH_CODE` and
 `TEXT_MASK_DEPTH_WEIGHTS`. The readers' verdicts and boxes are in `data/simple/`.

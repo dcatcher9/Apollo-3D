@@ -68,6 +68,7 @@ import sbs_interocular_photometric_rivalry  # noqa: E402
 import sbs_stereo_window_metrics  # noqa: E402
 import sbs_warp_shear_metrics  # noqa: E402
 import run_eval  # noqa: E402  (evaluation-contract and clip identity helpers)
+import oracle_common  # noqa: E402
 import offline_oracle_report  # noqa: E402  (optional diagnostic appendix only)
 
 # Report verification performs the same authoritative pixel remeasurement as the evaluator. A
@@ -86,7 +87,8 @@ CURRENT_METRIC_SHA = run_eval.metric_contract_sha()
 CURRENT_LABEL_SHA = run_eval.label_contract_sha()
 CURRENT_METRIC_RUNTIME = run_eval.metric_runtime_provenance()
 REPORT_SHA = run_eval.sha256_files([
-    os.path.abspath(__file__), os.path.abspath(offline_oracle_report.__file__)])
+    os.path.abspath(__file__), os.path.abspath(offline_oracle_report.__file__),
+    os.path.abspath(oracle_common.__file__)])
 
 
 def _validate_metric_runtime(run, side, expected):

@@ -211,17 +211,25 @@ def item_ready(out, k, expected=None):
         return False
 
 
-def verify(folder):
-    """Audit the synthetic seed folder without changing the manifest or loading source assets."""
-    manifest = read_manifest(folder)
+def manifest_shapes(manifest, folder, *, allow_legacy=False):
+    """Check shape metadata once before a sampler or worker uses it as an index."""
     if not isinstance(manifest, dict) or type(manifest.get('n')) is not int or manifest['n'] <= 0:
         raise ValueError(f'{folder}: no completed items in the manifest')
+    if allow_legacy and 'shapes' not in manifest:
+        return None
     shapes = manifest.get('shapes')
     if not isinstance(shapes, list) or len(shapes) != manifest['n']:
         raise ValueError(f'{folder}: manifest item and shape counts disagree')
     for k, index in enumerate(shapes):
         if type(index) is not int or not 0 <= index < len(E.SHAPES):
             raise ValueError(f'{folder}: invalid shape for item {k}')
+    return shapes
+
+
+def verify(folder):
+    """Audit the synthetic seed folder without changing the manifest or loading source assets."""
+    shapes = manifest_shapes(read_manifest(folder), folder)
+    for k, index in enumerate(shapes):
         validate_item(folder / f'{k:06d}.png', folder / f'{k:06d}.npz', E.SHAPES[index])
     return len(shapes)
 

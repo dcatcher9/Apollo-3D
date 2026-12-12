@@ -276,6 +276,24 @@ namespace ar_glasses {
   }  // namespace
 
   namespace internal {
+    std::wstring query_primary_gdi_name() {
+      for (DWORD index = 0;; ++index) {
+        DISPLAY_DEVICEW device {};
+        device.cb = sizeof(device);
+#ifdef SUNSHINE_TESTS
+        if (!(active_discovery_test ? active_discovery_test->hooks.enum_devices(nullptr, index, &device, 0) : EnumDisplayDevicesW(nullptr, index, &device, 0))) {
+#else
+        if (!EnumDisplayDevicesW(nullptr, index, &device, 0)) {
+#endif
+          break;
+        }
+        if ((device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0) {
+          return device.DeviceName;
+        }
+      }
+      return {};
+    }
+
     bool is_apollo_ar_virtual_name(std::wstring_view value) {
       constexpr std::wstring_view prefix = L"apollo ar des";
       return value.size() >= prefix.size() &&
@@ -450,22 +468,7 @@ namespace ar_glasses {
         targets.emplace_back(std::move(state));
       }
 
-      std::wstring primary_gdi_name;
-      for (DWORD index = 0;; ++index) {
-        DISPLAY_DEVICEW device {};
-        device.cb = sizeof(device);
-#ifdef SUNSHINE_TESTS
-        if (!(active_discovery_test ? active_discovery_test->hooks.enum_devices(nullptr, index, &device, 0) : EnumDisplayDevicesW(nullptr, index, &device, 0))) {
-#else
-        if (!EnumDisplayDevicesW(nullptr, index, &device, 0)) {
-#endif
-          break;
-        }
-        if ((device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0) {
-          primary_gdi_name = device.DeviceName;
-          break;
-        }
-      }
+      auto primary_gdi_name = query_primary_gdi_name();
       if (!primary_source_is_authoritative(primary_gdi_name, active_gdi_names)) {
         // Primary/clone status is a destructive-transition safety gate. If Windows cannot provide
         // a primary source belonging to this complete active-path snapshot, the observation is

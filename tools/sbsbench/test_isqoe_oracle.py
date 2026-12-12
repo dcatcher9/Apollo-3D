@@ -30,6 +30,23 @@ class IsqoeOracleTests(unittest.TestCase):
                     isqoe_oracle.IsqoeUnavailable, "not an Apple ml-isqoe"):
                 isqoe_oracle.IsqoeModel(root, checkpoint, "cpu")
 
+    def test_repository_revision_handles_worktrees_and_packed_refs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git_dir = root / "common" / "worktrees" / "model"
+            git_dir.mkdir(parents=True)
+            (root / ".git").write_text("gitdir: common/worktrees/model", encoding="utf-8")
+            (git_dir / "commondir").write_text("../..", encoding="utf-8")
+            (git_dir / "HEAD").write_text("ref: refs/heads/model", encoding="utf-8")
+            revision = "a" * 40
+            (root / "common" / "packed-refs").write_text(
+                f"# pack-refs\n{revision} refs/heads/model\n", encoding="utf-8")
+            self.assertEqual(isqoe_oracle._repository_revision(root), revision)
+            (git_dir / "HEAD").write_text("z" * 40, encoding="utf-8")
+            self.assertIsNone(isqoe_oracle._repository_revision(root))
+            (git_dir / "HEAD").write_text(revision, encoding="utf-8")
+            self.assertEqual(isqoe_oracle._repository_revision(root), revision)
+
     def test_repository_revision_reads_loose_ref_without_invoking_git(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

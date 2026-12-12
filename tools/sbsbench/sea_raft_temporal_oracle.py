@@ -13,7 +13,6 @@ sequence history, so none of these values may be exported as a per-frame trainin
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib
 import json
 import math
@@ -24,31 +23,17 @@ import sys
 import numpy as np
 from PIL import Image
 
+if __package__:
+    from .oracle_common import repository_revision as _git_revision, sha256 as _sha256
+else:
+    from oracle_common import repository_revision as _git_revision, sha256 as _sha256
+
 
 SCHEMA = 2
 DEFAULT_MIN_SUPPORT_PCT = 2.0
 DEFAULT_MIN_SUPPORT_PIXELS = 256
 DEFAULT_SOURCE_RESIDUAL_LIMIT = 20.0 / 255.0
 DEFAULT_CUT_RESIDUAL = 0.18
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _git_revision(repo: Path) -> str | None:
-    head = repo / ".git" / "HEAD"
-    if not head.is_file():
-        return None
-    value = head.read_text(encoding="ascii").strip()
-    if not value.startswith("ref: "):
-        return value or None
-    ref = repo / ".git" / value[5:]
-    return ref.read_text(encoding="ascii").strip() if ref.is_file() else None
 
 
 def _rgb_float(image: np.ndarray) -> np.ndarray:

@@ -23,6 +23,7 @@
 #include <cstring>
 #include <exception>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -33,6 +34,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -3355,6 +3357,20 @@ namespace offline_sbs {
 #endif
       return global_service_owner;
     }
+
+    // Keep the service alive across each request, even if shutdown begins during dispatch.
+    template<class Operation, class Argument>
+    auto dispatch_job_request(Operation operation, const Argument &argument) {
+      auto service = facade_owner().ready_service();
+      if (service) {
+        return std::invoke(operation, *service, argument);
+      }
+      using reply_t = std::invoke_result_t<Operation, job_service_t &, const Argument &>;
+      return reply_t {
+        .code = error_code_e::not_initialized,
+        .error = "offline SBS job manager is not initialized",
+      };
+    }
   }  // namespace
 
   void configure_default_service() {
@@ -3381,58 +3397,23 @@ namespace offline_sbs {
   }
 
   service_reply_t create(const create_request_t &request) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->create(request);
+    return dispatch_job_request(&job_service_t::create, request);
   }
 
   service_reply_t cancel(const std::string_view id) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->cancel(id);
+    return dispatch_job_request(&job_service_t::cancel, id);
   }
 
   service_reply_t clear(const std::string_view id) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->clear(id);
+    return dispatch_job_request(&job_service_t::clear, id);
   }
 
   service_reply_t get(const std::string_view id) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->get(id);
+    return dispatch_job_request(&job_service_t::get, id);
   }
 
   browse_reply_t browse(const browse_request_t &request) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->browse(request);
+    return dispatch_job_request(&job_service_t::browse, request);
   }
 
   std::vector<job_snapshot_t> list() {

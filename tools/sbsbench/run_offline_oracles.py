@@ -22,11 +22,13 @@ import numpy as np
 from PIL import Image
 
 try:
+    from oracle_common import ORACLE_FILES as OUTPUT_NAMES
     import flip_appearance_oracle
     import isqoe_oracle
     import raft_stereo_oracle
     import sea_raft_temporal_oracle
 except ImportError:  # pragma: no cover - package import used by unittest discovery
+    from .oracle_common import ORACLE_FILES as OUTPUT_NAMES
     from . import flip_appearance_oracle
     from . import isqoe_oracle
     from . import raft_stereo_oracle
@@ -36,13 +38,7 @@ except ImportError:  # pragma: no cover - package import used by unittest discov
 SCHEMA = 1
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
-ORACLE_NAMES = ("raft-stereo", "sea-raft", "nvidia-flip", "apple-isqoe")
-OUTPUT_NAMES = {
-    "raft-stereo": "raft_stereo.json",
-    "sea-raft": "sea_raft_temporal.json",
-    "nvidia-flip": "nvidia_flip_appearance.json",
-    "apple-isqoe": "apple_isqoe.json",
-}
+ORACLE_NAMES = tuple(OUTPUT_NAMES)
 ENVIRONMENT_PATHS = {
     "raft_repo": "APOLLO_RAFT_STEREO_REPO",
     "raft_checkpoint": "APOLLO_RAFT_STEREO_CHECKPOINT",

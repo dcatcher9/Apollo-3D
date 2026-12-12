@@ -207,9 +207,8 @@ if __name__ == '__main__':
     mode, sys.argv = sys.argv[1], sys.argv[2:]
     if mode == 'train':
         import train2
-        train2.Net, train2.losses = Simple, losses
         sys.argv.insert(0, 'train2.py')
-        train2.main(keys=TRAINING_KEYS)
+        train2.main(keys=TRAINING_KEYS, model_factory=Simple, loss_fn=losses, trainer='simple.py')
     else:
         model2.load = load
         runpy.run_path(sys.argv[0], run_name='__main__')
