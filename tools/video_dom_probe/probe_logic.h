@@ -214,6 +214,15 @@ namespace video_dom_probe {
     return rect.right > rect.left && rect.bottom > rect.top;
   }
 
+  // Chromium reports S_FALSE for empty bounds. Only a settled subdocument can be
+  // excluded this way. A busy placeholder may still become the active document.
+  [[nodiscard]] inline constexpr bool empty_subdocument(
+    bool nested, bool busy, bool reported_empty, long width, long height
+  ) noexcept {
+    return nested && !busy && reported_empty && width >= 0 && height >= 0 &&
+           (width == 0 || height == 0);
+  }
+
   [[nodiscard]] inline std::uint64_t rect_area(const rect_t &rect) noexcept {
     if (!rect_valid(rect)) {
       return 0;

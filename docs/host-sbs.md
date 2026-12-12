@@ -1961,6 +1961,15 @@ the question are not asked a second time. A selection staged again three times i
 being established, as on a page whose geometry never rests, is not remembered again: the census
 takes over.
 
+On a cold Edge renderer the first document can be busy, with no bounds and no children.
+The census reads IA2 attributes before checking document geometry so the renderer can expose
+its web tree. Until the real document passes the normal checks the helper grants no authority.
+For a nested document only, Chromium's explicit empty location (`S_FALSE` with nonnegative
+dimensions and at least one zero) excludes that subtree if the document is no longer busy
+and its identity is stable. This keeps a zero-width iframe from blocking a visible sibling
+video without letting hidden videos inherit their parent's viewport. Missing state, failed
+calls, changed identities and empty root documents still use the normal retry path.
+
 A census retains its traversal progress for up to 15 seconds instead of restarting at a two-second
 prefix of a larger accessibility tree. Approximately every 100 ms, the same scan thread services
 foreground events, revalidates the original browser root/process/client, and independently refreshes

@@ -31,6 +31,18 @@ namespace {
   }
 }  // namespace
 
+TEST(VideoDomProbeLogic, OnlySettledNestedDocumentsWithExplicitEmptyBoundsCanBeExcluded) {
+  EXPECT_TRUE(probe::empty_subdocument(true, false, true, 0, 49));
+  EXPECT_TRUE(probe::empty_subdocument(true, false, true, 160, 0));
+  EXPECT_TRUE(probe::empty_subdocument(true, false, true, 0, 0));
+  EXPECT_FALSE(probe::empty_subdocument(false, false, true, 0, 0));
+  EXPECT_FALSE(probe::empty_subdocument(true, true, true, 0, 0));
+  EXPECT_FALSE(probe::empty_subdocument(true, false, false, 0, 49));
+  EXPECT_FALSE(probe::empty_subdocument(true, false, true, -1, 0));
+  EXPECT_FALSE(probe::empty_subdocument(true, false, true, 0, -1));
+  EXPECT_FALSE(probe::empty_subdocument(true, false, true, 1, 1));
+}
+
 TEST(VideoDomProbeLogic, ParsesOnlyAnExactUnescapedVideoTag) {
   const auto ordinary = probe::match_video_tag(L"display:block;tag:video;class:player;");
   EXPECT_TRUE(ordinary.valid);

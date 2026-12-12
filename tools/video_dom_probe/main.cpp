@@ -396,16 +396,22 @@ namespace {
     return result;
   }
 
-  [[nodiscard]] std::optional<probe::rect_t> accessible_rect(IAccessible *accessible) {
+  [[nodiscard]] std::optional<probe::rect_t> accessible_rect(
+    IAccessible *accessible, bool nested_document = false, bool busy = false
+  ) {
     VARIANT self;
     VariantInit(&self);
     self.vt = VT_I4;
     self.lVal = CHILDID_SELF;
     LONG left = 0;
     LONG top = 0;
-    LONG width = 0;
-    LONG height = 0;
-    if (accessible->accLocation(&left, &top, &width, &height, self) != S_OK || width <= 0 || height <= 0) {
+    LONG width = -1;
+    LONG height = -1;
+    const HRESULT status = accessible->accLocation(&left, &top, &width, &height, self);
+    if (probe::empty_subdocument(nested_document, busy, status == S_FALSE, width, height)) {
+      return probe::rect_t {};
+    }
+    if (status != S_OK || width <= 0 || height <= 0) {
       return std::nullopt;
     }
     const auto right = static_cast<std::int64_t>(left) + width;
@@ -741,12 +747,28 @@ namespace {
             continue;
           }
           counted_id = unique_id_before;
+          // A cold Edge renderer can expose a busy document with no location or children.
+          // Asking for its IA2 attributes activates the web tree. Do this before geometry
+          // can reject the placeholder, then require the usual complete, stable reading.
+          bstr_t attributes;
+          const HRESULT attributes_status = ia2_accessible->get_attributes(attributes.put());
+          if (FAILED(attributes_status) || (attributes_status == S_OK && !attributes.get())) {
+            (void) left_the_tree(__LINE__, attributes_status);
+            continue;
+          }
           if (role == ROLE_SYSTEM_DOCUMENT) {
             const auto state = accessible_state(node.accessible.get());
-            const auto document_rect = accessible_rect(node.accessible.get());
+            const auto document_rect = accessible_rect(
+              node.accessible.get(), current_document.has_value(), state && (*state & STATE_SYSTEM_BUSY)
+            );
             LONG unique_id_after = 0;
             if (!state || !document_rect || ia2_accessible->get_uniqueID(&unique_id_after) != S_OK || unique_id_after == 0 || unique_id_after != unique_id_before) {
               (void) left_the_tree(__LINE__, E_FAIL);
+              continue;
+            }
+            if (!probe::rect_valid(*document_rect)) {
+              // A stable, empty iframe cannot expose visible content. Never let its
+              // descendants inherit the enclosing document's video authority.
               continue;
             }
             constexpr DWORD unavailable_states =
@@ -763,12 +785,6 @@ namespace {
             counted_document = true;
           }
 
-          bstr_t attributes;
-          const HRESULT attributes_status = ia2_accessible->get_attributes(attributes.put());
-          if (FAILED(attributes_status) || (attributes_status == S_OK && !attributes.get())) {
-            (void) left_the_tree(__LINE__, attributes_status);
-            continue;
-          }
           if (trace_nodes) {
             described = describe_node(node.accessible.get(), attributes.get() ? std::wstring_view(attributes.get(), SysStringLen(attributes.get())) : std::wstring_view {});
           }
