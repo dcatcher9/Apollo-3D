@@ -221,6 +221,8 @@ namespace rtsp_stream {
 
   /** Return the active stream's client UUID, or no value while the host is idle. */
   std::optional<std::string> active_session_uuid();
+  /** Last depth phase of the current remote AI stream, or -1 without a published phase. */
+  int active_depth_phase();
 
   struct client_policy_stop_t {
     std::shared_ptr<stream::session_t> session;

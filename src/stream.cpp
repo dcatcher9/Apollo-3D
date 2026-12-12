@@ -416,6 +416,10 @@ namespace stream {
     }
 #endif
 
+    int depth_phase(const session_t &session) {
+      return session.requested_sbs_mode->load() == video::SBS_AI ? session.control.last_depth_phase.load() : -1;
+    }
+
     std::string uuid(const session_t &session) {
       return session.device_uuid;
     }

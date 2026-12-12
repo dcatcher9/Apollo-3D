@@ -770,6 +770,10 @@ namespace video {
     }
   }  // namespace
 
+  bool encoder_ready() noexcept {
+    return (nvenc_capabilities.load(std::memory_order_acquire) & nvenc_h264) != 0;
+  }
+
   nvenc_capabilities_t nvenc_capabilities_snapshot() noexcept {
     const auto capabilities = nvenc_capabilities.load(std::memory_order_acquire);
     return {

@@ -13,10 +13,28 @@
 #include <src/confighttp.h>
 #include <src/confighttp_routes.h>
 #include <src/platform/windows/game3d_setup.h>
+#include <src/video.h>
+#include <src/video_depth_estimator.h>
 
 #include "../tests_common.h"
 
 using confighttp::bounded_content_length_e;
+
+TEST(ConfigHttpRuntimeStatus, ReadsIdleSnapshotWithoutStartingModelPreparation) {
+  const auto model = video::host_sbs_v2_depth_model();
+  const auto before = models::tensorrt_model_prepare_status(model);
+  for (int i = 0; i < 2; ++i) {
+    const auto status = confighttp::runtime_status_json();
+    EXPECT_EQ(status.at("status"), true);
+    EXPECT_EQ(status.at("encoder_ready"), video::encoder_ready());
+    EXPECT_EQ(status.at("stream_depth"), "inactive");
+    EXPECT_LE(status.at("latest_fatal").get<std::string>().size(), 2048u);
+    if (before == models::engine_build_status::unknown) {
+      EXPECT_EQ(status.at("depth_model"), "unknown");
+    }
+    EXPECT_EQ(models::tensorrt_model_prepare_status(model), before);
+  }
+}
 
 TEST(ConfigHttpErrorResponse, PreservesValidMessagesAndWireFields) {
   const std::array<std::string, 4> messages {

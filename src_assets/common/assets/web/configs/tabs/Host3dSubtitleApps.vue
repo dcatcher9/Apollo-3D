@@ -7,30 +7,34 @@ const $t = inject('i18n').t
 // Per-application Host 3D subtitle protection. The host applies a change to a running stream at
 // once and saves it itself, so this list is independent of the page's Save button.
 const apps = ref([])
-const error = ref('')
+const readError = ref('')
+const saveErrors = ref(new Map())
 const savingExecutable = ref('')
 let refreshTimer = null
+let refreshGeneration = 0
 
 const refresh = async () => {
+  const generation = ++refreshGeneration
   try {
     const body = await getJson('./api/host3d/subtitle-apps')
+    if (generation !== refreshGeneration) return
     apps.value = body.apps || []
-    error.value = ''
+    readError.value = ''
   } catch (reason) {
-    error.value = $t('config.subtitle_apps_read_failed', {reason: String(reason)})
+    if (generation === refreshGeneration) readError.value = $t('config.subtitle_apps_read_failed', {reason: String(reason)})
   }
 }
 
 const setEnabled = async (app, event) => {
   const enabled = event.target.checked
+  ++refreshGeneration
   savingExecutable.value = app.executable
   try {
     const body = await postJson('./api/host3d/subtitle-apps', {executable: app.executable, enabled})
-    error.value = body.saved === false
-      ? $t('config.subtitle_apps_not_saved')
-      : ''
+    if (body.saved === false) saveErrors.value.set(app.executable, $t('config.subtitle_apps_not_saved'))
+    else saveErrors.value.delete(app.executable)
   } catch (reason) {
-    error.value = $t('config.subtitle_apps_change_failed', {reason: String(reason)})
+    saveErrors.value.set(app.executable, $t('config.subtitle_apps_change_failed', {reason: String(reason)}))
   } finally {
     savingExecutable.value = ''
     await refresh()
@@ -39,7 +43,7 @@ const setEnabled = async (app, event) => {
 
 onMounted(() => {
   refresh()
-  refreshTimer = setInterval(refresh, 3000)
+  refreshTimer = setInterval(() => { if (!savingExecutable.value) refresh() }, 3000)
 })
 
 onUnmounted(() => {
@@ -53,7 +57,10 @@ onUnmounted(() => {
       <strong>{{ $t('config.subtitle_apps_title') }}</strong>
       <span>{{ $t('config.subtitle_apps_desc') }}</span>
     </div>
-    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <div v-if="readError" class="alert alert-danger">{{ readError }}</div>
+    <div v-for="[executable, message] in saveErrors" :key="executable" class="alert alert-danger" role="alert">
+      {{ executable }} — {{ message }}
+    </div>
     <p v-if="apps.length === 0" class="card-note">{{ $t('config.subtitle_apps_empty') }}</p>
     <div v-for="app in apps" :key="app.executable" class="simple-toggle-row">
       <div>
@@ -65,7 +72,7 @@ onUnmounted(() => {
           class="form-check-input"
           type="checkbox"
           :checked="app.enabled"
-          :disabled="savingExecutable === app.executable"
+          :disabled="!!savingExecutable"
           @change="setEnabled(app, $event)"
         />
       </label>

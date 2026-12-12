@@ -788,6 +788,7 @@ namespace video {
 
   /** Return one coherent snapshot of the probed native-NVENC 4:2:0 capabilities. */
   nvenc_capabilities_t nvenc_capabilities_snapshot() noexcept;
+  bool encoder_ready() noexcept;
 
   void capture(
     safe::mail_t mail,

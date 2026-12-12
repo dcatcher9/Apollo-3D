@@ -58,6 +58,8 @@ namespace confighttp {
   void setHost3dSubtitleApp(resp_https_t response, req_https_t request);
   void saveConfig(resp_https_t response, req_https_t request);
   void getLogs(resp_https_t response, req_https_t request);
+  void getRuntimeStatus(resp_https_t response, req_https_t request);
+  nlohmann::json runtime_status_json();
   void restart(resp_https_t response, req_https_t request);
   void quit(resp_https_t response, req_https_t request);
 

@@ -374,7 +374,7 @@ namespace stream {
       std::optional<video::sbs_telemetry_snapshot_t> latest_sbs_telemetry;
       std::shared_ptr<video::sbs_telemetry_subscription_t> sbs_telemetry_subscription;
       std::chrono::steady_clock::time_point last_sbs_telemetry_periodic {};
-      int last_depth_phase = -1;  // last depth-engine phase pushed to this client (see IDX_DEPTH_STATUS)
+      std::atomic<int> last_depth_phase {-1};  // Last phase sent to this client, also read by the Web overview.
     } control;
 
     std::uint32_t launch_session_id;

@@ -22,6 +22,9 @@
 #include "logging.h"
 #include "platform/common.h"
 #include "process.h"
+#include "rtsp.h"
+#include "video.h"
+#include "video_depth_estimator.h"
 
 #include "platform/windows/ar_glasses.h"
 #include "platform/windows/host3d_subtitle_apps.h"
@@ -30,6 +33,37 @@
 using namespace std::literals;
 
 namespace confighttp {
+  nlohmann::json runtime_status_json() {
+    // Observe only. Opening the homepage must never start an engine build or consume a
+    // control event intended for the client.
+    const auto depth = models::tensorrt_model_prepare_status(video::host_sbs_v2_depth_model());
+    const char *model = "unknown";
+    switch (depth) {
+      case models::engine_build_status::building: model = "building"; break;
+      case models::engine_build_status::ready: model = "ready"; break;
+      case models::engine_build_status::failed: model = "failed"; break;
+      case models::engine_build_status::unknown: break;
+    }
+    const int phase = rtsp_stream::active_depth_phase();
+    return {
+      {"status", true},
+      {"encoder_ready", video::encoder_ready()},
+      {"depth_model", model},
+      {"stream_depth", phase == 2 ? "ready" : phase == 1 || phase == 3 ? "loading" : phase == 0 ? "failed" : "inactive"},
+      {"latest_fatal", logging::latest_fatal_message()},
+    };
+  }
+
+  void getRuntimeStatus(resp_https_t response, req_https_t) {
+    SimpleWeb::CaseInsensitiveMultimap headers {
+      {"Content-Type", "application/json"},
+      {"Cache-Control", "no-store"},
+    };
+    add_frame_guard(headers);
+    // The bounded fatal message can include non-UTF8 bytes from a driver.
+    response->write(runtime_status_json().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), headers);
+  }
+
   void erase_retired_config_options(nlohmann::json &config_tree) {
     if (!config_tree.is_object()) {
       return;

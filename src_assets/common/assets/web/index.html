@@ -87,7 +87,7 @@
           <p class="apollo-kicker">{{ $t('index.at_a_glance') }}</p>
           <h2 id="readiness-title">{{ $t('index.readiness_title') }}</h2>
         </div>
-        <button class="apollo-refresh-button" type="button" :disabled="refreshing" @click="loadOverview(true)" :aria-label="$t('index.refresh_host_status')">
+        <button class="apollo-refresh-button" type="button" :disabled="refreshing" @click="loadOverview()" :aria-label="$t('index.refresh_host_status')">
           <i class="fa-solid fa-rotate" :class="{ 'fa-spin': refreshing }" aria-hidden="true"></i>
           <span>{{ $t('index.refresh') }}</span>
         </button>
@@ -193,7 +193,7 @@
   import Game3dSetup from './Game3dSetup.vue'
   import LocalMonitorSession from './LocalMonitorSession.vue'
   import { startVisibilityPolling } from './visibility-polling'
-  import { getJson, getText, postJson } from './api'
+  import { getJson, postJson } from './api'
   import { virtualDisplayStatus } from './virtual-display-status'
 
   const app = createApp({
@@ -205,20 +205,18 @@
         currentApp: '',
         pairedClients: [],
         game3dSetup: null,
-        logs: '',
+        runtime: null,
         loading: true,
         refreshing: false,
         apiError: '',
         actionError: '',
         actionBusy: '',
         stopOverviewPolling: null,
-        stopDiagnosticsPolling: null,
       }
     },
     async created() {
-      const initialRequest = this.loadOverview(true)
-      this.stopOverviewPolling = startVisibilityPolling(() => this.loadOverview(false), 5000, { initialRequest })
-      this.stopDiagnosticsPolling = startVisibilityPolling(() => this.loadDiagnostics(), 30000, { initialRequest })
+      const initialRequest = this.loadOverview()
+      this.stopOverviewPolling = startVisibilityPolling(() => this.loadOverview(), 5000, { initialRequest })
       await initialRequest
       // The tray notice opens this page at the setup card, which does not exist until the first
       // load has rendered it, so the browser's own jump to the anchor finds nothing.
@@ -226,7 +224,6 @@
     },
     beforeUnmount() {
       this.stopOverviewPolling?.()
-      this.stopDiagnosticsPolling?.()
     },
     computed: {
       game3dSetupWaiting() {
@@ -253,25 +250,23 @@
         if (this.currentApp) return 'waiting'
         return 'idle'
       },
-      fatalMessages() {
-        if (!this.logs) return []
-        return this.logs
-          .split(/\r?\n/)
-          .filter(line => /\]:\s*Fatal:/i.test(line))
-          .map(line => line.replace(/^.*?\]:\s*Fatal:\s*/i, '').trim())
-          .filter(Boolean)
-      },
       latestFatal() {
-        return this.fatalMessages[this.fatalMessages.length - 1] || ''
+        return this.runtime?.latest_fatal || ''
       },
       encoderReady() {
-        return /Found (?:H\.264|HEVC|AV1) encoder:/i.test(this.logs)
+        return this.runtime?.encoder_ready === true
+      },
+      depthLoading() {
+        return this.runtime?.stream_depth === 'loading' ||
+          (this.runtime?.stream_depth === 'inactive' && this.runtime?.depth_model === 'building')
       },
       depthReady() {
-        return /(?:startup depth model|depth model startup).*\b(?:ready|complete)\b/i.test(this.logs)
+        return this.runtime?.stream_depth === 'ready' ||
+          (this.runtime?.stream_depth === 'inactive' && this.runtime?.depth_model === 'ready')
       },
       depthError() {
-        return /(?:Fatal|Error):.*(?:depth model|TensorRT).*(?:failed|unavailable|could not|error)/i.test(this.logs)
+        return this.runtime?.stream_depth === 'failed' ||
+          (this.runtime?.stream_depth === 'inactive' && this.runtime?.depth_model === 'failed')
       },
       virtualDisplayStatus() {
         if (!this.config) {
@@ -386,7 +381,7 @@
           ? { status: this.$t('index.status_needs_attention'), tone: 'warning', description: this.$t('index.ai3d_error_desc') }
           : this.depthReady
             ? { status: this.$t('index.status_ready'), tone: 'success', description: this.$t('index.ai3d_ready_desc') }
-            : { status: this.loading ? this.$t('index.status_checking') : this.$t('index.status_on_demand'), tone: 'neutral', description: this.$t('index.ai3d_on_demand_desc') }
+            : { status: this.loading || this.depthLoading ? this.$t('index.status_checking') : this.$t('index.status_on_demand'), tone: 'neutral', description: this.$t('index.ai3d_on_demand_desc') }
 
         return [
           { title: this.$t('index.card_2d_streaming'), icon: 'fa-display', ...streaming },
@@ -399,19 +394,19 @@
       showGame3dSetup() {
         document.getElementById('game3d-setup')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       },
-      async loadOverview(includeDiagnostics = false) {
+      async loadOverview() {
         if (this.refreshing) return
         this.refreshing = true
         try {
           const requests = [getJson('./api/config'), getJson('./api/clients/list'), getJson('./api/apps'), getJson('./api/game3d/setup').catch(() => ({ state: 'unavailable' }))]
-          if (includeDiagnostics) requests.push(getText('./api/logs'))
-          const [config, clients, apps, game3dSetup, logs] = await Promise.all(requests)
+          requests.push(getJson('./api/runtime-status'))
+          const [config, clients, apps, game3dSetup, runtime] = await Promise.all(requests)
           this.config = config
           this.pairedClients = Array.isArray(clients.named_certs) ? clients.named_certs : []
           this.apps = Array.isArray(apps.apps) ? apps.apps : []
           this.currentApp = apps.current_app || ''
           this.game3dSetup = game3dSetup
-          if (typeof logs === 'string') this.logs = logs
+          this.runtime = runtime
           this.apiError = ''
         } catch (error) {
           console.error(error)
@@ -419,13 +414,6 @@
         } finally {
           this.loading = false
           this.refreshing = false
-        }
-      },
-      async loadDiagnostics() {
-        try {
-          this.logs = await getText('./api/logs')
-        } catch (error) {
-          console.debug('Sunshine 3D diagnostics are unavailable', error)
         }
       },
       async postAction(url, body) {
@@ -439,7 +427,7 @@
         this.actionError = ''
         try {
           await this.postAction('./api/clients/disconnect', { uuid: this.activeClient.uuid })
-          window.setTimeout(() => this.loadOverview(false), 750)
+          window.setTimeout(() => this.loadOverview(), 750)
         } catch (error) {
           this.actionError = error.message
         } finally {
@@ -456,7 +444,7 @@
           // after it finds nobody and reports a failure. Disconnect only without an app.
           if (this.currentApp) await this.postAction('./api/apps/close')
           else if (this.activeClient) await this.postAction('./api/clients/disconnect', { uuid: this.activeClient.uuid })
-          window.setTimeout(() => this.loadOverview(false), 750)
+          window.setTimeout(() => this.loadOverview(), 750)
         } catch (error) {
           this.actionError = error.message
         } finally {

@@ -27,6 +27,9 @@ extern boost::log::sources::severity_logger<int> tests;
  * @brief Handles the initialization and deinitialization of the logging system.
  */
 namespace logging {
+  /** Latest fatal event from this logging session, for the bounded Web overview. */
+  std::string latest_fatal_message();
+
   class deinit_t {
   public:
     /**

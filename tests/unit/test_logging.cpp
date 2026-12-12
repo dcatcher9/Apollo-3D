@@ -46,6 +46,10 @@ TEST_P(LogLevelsTest, PutMessage) {
   BOOST_LOG(logger) << test_message;
 
   ASSERT_TRUE(log_checker::line_contains(log_file, test_message));
+  if (std::string_view(label) == "fatal") {
+    logging::log_flush();
+    EXPECT_EQ(logging::latest_fatal_message(), test_message);
+  }
 }
 
 TEST(TestEventListenerTest, ReportsExceptionsWithoutASourceLocation) {

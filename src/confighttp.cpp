@@ -140,6 +140,7 @@ namespace confighttp {
     server.resource["^/api/apps/delete$"]["POST"] = guarded(access_e::json_api, deleteApp);
     server.resource["^/api/apps/close$"]["POST"] = guarded(access_e::json_api, closeApp);
     server.resource["^/api/logs$"]["GET"] = guarded(access_e::api, getLogs);
+    server.resource["^/api/runtime-status$"]["GET"] = guarded(access_e::api, getRuntimeStatus);
     server.resource["^/api/offline-sbs/browse$"]["POST"] =
       guarded(access_e::api, browseOfflineSbsFilesystem);
     server.resource["^/api/offline-sbs/capabilities$"]["GET"] =

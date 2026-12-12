@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
 
 // lib includes
 #include <boost/core/null_deleter.hpp>
@@ -42,6 +43,16 @@ bl::sources::severity_logger<int> tests(10);  // Automatic tests output
 BOOST_LOG_ATTRIBUTE_KEYWORD(severity, "Severity", int)
 
 namespace logging {
+  namespace {
+    std::mutex fatal_mutex;
+    std::string last_fatal;
+  }
+
+  std::string latest_fatal_message() {
+    std::lock_guard lock(fatal_mutex);
+    return last_fatal;
+  }
+
   deinit_t::~deinit_t() {
     deinit();
   }
@@ -75,9 +86,15 @@ namespace logging {
       case 4:
         log_type = "Error: "sv;
         break;
-      case 5:
+      case 5: {
+        const auto text = view.attribute_values()[message].extract<std::string>();
+        if (text) {
+          std::lock_guard lock(fatal_mutex);
+          last_fatal = text.get().substr(0, 2048);
+        }
         log_type = "Fatal: "sv;
         break;
+      }
 #ifdef SUNSHINE_TESTS
       case 10:
         log_type = "Tests: "sv;
@@ -103,6 +120,10 @@ namespace logging {
       deinit();
     }
 
+    {
+      std::lock_guard lock(fatal_mutex);
+      last_fatal.clear();
+    }
     // An empty path intentionally selects console-only logging for short-lived command
     // processes. In particular, native offline workers and their SBS harness children must
     // never rotate or append to the live host's log file.

@@ -996,6 +996,11 @@ namespace rtsp_stream {
       return publication;
     }
 
+    int active_depth_phase() {
+      auto lg = _active_session.lock();
+      return *_active_session ? stream::session::depth_phase(**_active_session) : -1;
+    }
+
     std::optional<std::string> active_session_uuid() {
       auto lg = _active_session.lock();
       return *_active_session ? std::optional {stream::session::uuid(**_active_session)} : std::nullopt;
@@ -1064,6 +1069,10 @@ namespace rtsp_stream {
         graceful
       );
     }
+  }
+
+  int active_depth_phase() {
+    return server.active_depth_phase();
   }
 
   std::optional<std::string> active_session_uuid() {
