@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -433,7 +434,7 @@ namespace safe {
       }
 
       auto val = std::move(_queue.front());
-      _queue.erase(std::begin(_queue));
+      _queue.pop_front();
 
       return val;
     }
@@ -454,12 +455,12 @@ namespace safe {
       }
 
       auto val = std::move(_queue.front());
-      _queue.erase(std::begin(_queue));
+      _queue.pop_front();
 
       return val;
     }
 
-    std::vector<T> &unsafe() {
+    std::deque<T> &unsafe() {
       return _queue;
     }
 
@@ -483,7 +484,7 @@ namespace safe {
     mutable std::mutex _lock;
     std::condition_variable _cv;
 
-    std::vector<T> _queue;
+    std::deque<T> _queue;
   };
 
   template<class T>

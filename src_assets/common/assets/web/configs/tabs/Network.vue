@@ -1,5 +1,6 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
+import { validPacketSize } from '../settingsValues'
 
 const props = defineProps([
   'config'
@@ -7,16 +8,12 @@ const props = defineProps([
 
 const defaultArtemisPort = 47989
 
-const config = ref(props.config)
 const effectivePort = computed(() => {
-  const port = Number(config.value?.port)
+  const port = Number(props.config?.port)
   return Number.isFinite(port) && port > 0 ? port : defaultArtemisPort
 })
 
-const packetSizeIsValid = computed(() => {
-  const packetSize = Number(config.value?.packetsize)
-  return packetSize === 0 || (packetSize >= 200 && packetSize <= 65459)
-})
+const packetSizeIsValid = computed(() => validPacketSize(props.config?.packetsize))
 </script>
 
 <template>

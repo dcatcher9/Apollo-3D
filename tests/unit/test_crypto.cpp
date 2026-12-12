@@ -162,11 +162,64 @@ TEST(CryptoTest, CbcEncryptReinitializationFailureReturnsError) {
   crypto::cipher::cbc_t cipher {key, false};
   std::vector<std::uint8_t> encrypted(plaintext.size() + EVP_MAX_BLOCK_LENGTH);
   ASSERT_EQ(
-    cipher.encrypt(plaintext, encrypted.data(), &iv),
+    cipher.encrypt(plaintext, encrypted, &iv),
     static_cast<int>(plaintext.size())
   );
 
   // As above, preserve the allocated context but clear its configured cipher.
   ASSERT_EQ(EVP_CIPHER_CTX_reset(cipher.encrypt_ctx.get()), 1);
-  EXPECT_EQ(cipher.encrypt(plaintext, encrypted.data(), &iv), -1);
+  EXPECT_EQ(cipher.encrypt(plaintext, encrypted, &iv), -1);
+}
+
+TEST(CryptoTest, PaddedEcbRoundTripsEmptyAndAlignedBlocks) {
+  crypto::cipher::ecb_t cipher {fixed_aes_value(0x34)};
+  for (const auto size : {0u, 1u, 15u, 16u, 17u, 32u, 2048u}) {
+    const std::string input(size, 'x');
+    crypto::aes_t encrypted, decoded;
+    ASSERT_EQ(cipher.encrypt(input, encrypted), 0);
+    EXPECT_EQ(encrypted.size(), (size / 16 + 1) * 16);
+    ASSERT_EQ(cipher.decrypt({reinterpret_cast<const char *>(encrypted.data()), encrypted.size()}, decoded), 0);
+    EXPECT_EQ(std::string(decoded.begin(), decoded.end()), input);
+    encrypted.pop_back();
+    EXPECT_EQ(cipher.decrypt({reinterpret_cast<const char *>(encrypted.data()), encrypted.size()}, decoded), -1);
+    EXPECT_TRUE(decoded.empty());
+  }
+}
+
+TEST(CryptoTest, CbcChecksFullPaddingBlockAndDestinationBeforeWriting) {
+  crypto::cipher::cbc_t cipher {fixed_aes_value(0x12)};
+  auto iv = fixed_aes_value(0x13);
+  constexpr std::string_view block = "sixteen-byte-msg";
+  std::array<std::uint8_t, 32> bytes {};
+  EXPECT_EQ(cipher.encrypt(block, std::span {bytes}.first(31), &iv), -1);
+  EXPECT_TRUE(std::ranges::all_of(bytes, [](auto b) { return b == 0; }));
+  EXPECT_EQ(cipher.encrypt(block, bytes, &iv), 32);
+  EXPECT_EQ(cipher.encrypt({}, bytes, &iv), 16);
+  iv.resize(8);
+  EXPECT_EQ(cipher.encrypt(block, bytes, &iv), -1);
+  EXPECT_THROW(crypto::cipher::round_to_pkcs7_padded(SIZE_MAX), std::length_error);
+}
+
+TEST(CryptoTest, GcmRejectsInvalidKeysAndChangedNonceLengths) {
+  auto iv = fixed_aes_value(0x23);
+  crypto::cipher::gcm_t short_key {crypto::aes_t(8)};
+  std::array<std::uint8_t, 32> output {};
+  EXPECT_FALSE(short_key.encrypt("abc", output.data(), &iv));
+  crypto::cipher::gcm_t cipher {fixed_aes_value(0x42)};
+  EXPECT_FALSE(cipher.encrypt("abc", output.data(), nullptr));
+  ASSERT_TRUE(cipher.encrypt("abc", output.data(), &iv));
+  const std::string_view message {reinterpret_cast<const char *>(output.data()), crypto::cipher::tag_size + 3};
+  std::vector<std::uint8_t> plain;
+  ASSERT_EQ(cipher.decrypt(message, plain, &iv), 0);
+  auto shorter = iv;
+  shorter.resize(12);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    EXPECT_FALSE(cipher.encrypt("abc", output.data(), &shorter));
+    EXPECT_EQ(cipher.decrypt(message, plain, &shorter), -1);
+    EXPECT_TRUE(plain.empty());
+  }
+  ++iv.front();
+  ASSERT_TRUE(cipher.encrypt("xyz", output.data(), &iv));
+  EXPECT_EQ(cipher.decrypt(message, plain, &iv), 0);
+  EXPECT_EQ(std::string(plain.begin(), plain.end()), "xyz");
 }

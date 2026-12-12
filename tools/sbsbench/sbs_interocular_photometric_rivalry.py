@@ -66,26 +66,7 @@ def _native_equivalent_count(mask, evidence_basis):
     return int(round(np.count_nonzero(mask) / max(mask.size, 1) * evidence_basis))
 
 
-def _connected_components(mask):
-    mask = np.asarray(mask, dtype=bool)
-    height, width = mask.shape
-    visited = np.zeros(mask.shape, dtype=bool)
-    for start_y, start_x in zip(*np.nonzero(mask)):
-        if visited[start_y, start_x]:
-            continue
-        visited[start_y, start_x] = True
-        stack = [int(start_y * width + start_x)]
-        component = []
-        while stack:
-            index = stack.pop()
-            component.append(index)
-            y, x = divmod(index, width)
-            for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
-                if (0 <= ny < height and 0 <= nx < width and mask[ny, nx]
-                        and not visited[ny, nx]):
-                    visited[ny, nx] = True
-                    stack.append(ny * width + nx)
-        yield np.asarray(component, dtype=np.int64)
+_connected_components = _exact._connected_components
 
 
 def _localized_burden(values, weights, support, visibility_floor, max_components=8):

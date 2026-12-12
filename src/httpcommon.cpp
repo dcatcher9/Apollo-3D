@@ -40,6 +40,7 @@
 #include "process.h"
 #include "rtsp.h"
 #include "utility.h"
+#include "platform/windows/atomic_file.h"
 
 namespace http {
   using namespace std::literals;
@@ -229,7 +230,8 @@ namespace http {
     return 0;
   }
 
-  int save_user_creds(const std::string &file, const std::string &username, const std::string &password) {
+  int save_user_creds(const std::string &file, const std::string &username, const std::string &password) try {
+    file_handler::document_lock lock(file);
     nlohmann::json outputTree;
 
     if (fs::exists(file)) {
@@ -247,8 +249,7 @@ namespace http {
     outputTree["salt"] = salt;
     outputTree["password"] = util::hex(crypto::hash(password + salt)).to_string();
     try {
-      std::ofstream out(file);
-      out << outputTree.dump(4);  // Pretty-print with an indent of 4 spaces.
+      if (!file_handler::replace_contents(file, outputTree.dump(4))) return -1;
     } catch (std::exception &e) {
       BOOST_LOG(error) << "error writing to the credentials file, perhaps try this again as an administrator? Details: "sv << e.what();
       return -1;
@@ -256,6 +257,9 @@ namespace http {
 
     BOOST_LOG(info) << "New credentials have been created"sv;
     return 0;
+  } catch (const std::exception &e) {
+    BOOST_LOG(error) << "Could not update settings: " << e.what();
+    return -1;
   }
 
   bool user_creds_exist(const std::string &file) {
@@ -280,9 +284,12 @@ namespace http {
     pt::ptree inputTree;
     try {
       pt::read_json(file, inputTree);
-      config::sunshine.username = inputTree.get<std::string>("username");
-      config::sunshine.password = inputTree.get<std::string>("password");
-      config::sunshine.salt = inputTree.get<std::string>("salt");
+      auto username = inputTree.get<std::string>("username");
+      auto password = inputTree.get<std::string>("password");
+      auto salt = inputTree.get<std::string>("salt");
+      config::sunshine.username = std::move(username);
+      config::sunshine.password = std::move(password);
+      config::sunshine.salt = std::move(salt);
     } catch (std::exception &e) {
       BOOST_LOG(error) << "loading user credentials: "sv << e.what();
       return -1;
@@ -341,7 +348,7 @@ namespace http {
     return 0;
   }
 
-  bool download_file(const std::string &url, const std::string &file, long ssl_version) {
+  bool download_file(const std::string &url, const std::string &file, long ssl_version, std::stop_token stop) {
     // sonar complains about weak ssl and tls versions; however sonar cannot detect the fix
     CURL *curl = curl_easy_init();  // NOSONAR
     if (!curl) {
@@ -355,40 +362,57 @@ namespace http {
       return false;
     }
 
-    FILE *fp = fopen(file.c_str(), "wb");
-    if (!fp) {
+    file_handler::staged_file staged(file);
+    if (!staged.append({})) {
       BOOST_LOG(error) << "Couldn't open ["sv << file << ']';
       curl_easy_cleanup(curl);
       return false;
     }
 
-    curl_easy_setopt(curl, CURLOPT_SSLVERSION, ssl_version);  // NOSONAR
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, fwrite);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, fp);
-    // This runs on the Web UI's only request thread. Bound a server that never connects or
-    // stalls mid-transfer, and treat an HTTP error page as a failure rather than as the file.
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 15L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
-    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
-    curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
-    CURLcode result = curl_easy_perform(curl);
-    if (result != CURLE_OK) {
-      BOOST_LOG(error) << "Couldn't download ["sv << url << ", code:" << result << ']';
+    struct download_t {
+      file_handler::staged_file &file;
+      std::stop_token stop;
+      size_t size = 0;
+    } transfer {staged, stop};
+    const auto receive = +[](char *bytes, size_t size, size_t n, void *context) -> size_t {
+      auto &target = *static_cast<download_t *>(context);
+      const auto count = size * n;
+      if (target.stop.stop_requested() || !target.file.append({bytes, count})) return 0;
+      target.size += count;
+      return count;
+    };
+    const auto progress = +[](void *context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
+      return static_cast<download_t *>(context)->stop.stop_requested() ? 1 : 0;
+    };
+    if (curl_easy_setopt(curl, CURLOPT_SSLVERSION, ssl_version) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_URL, url.c_str()) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &transfer) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &transfer) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 15L) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L) != CURLE_OK ||
+        curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA)) != CURLE_OK) {
+      curl_easy_cleanup(curl);
+      return false;
     }
+    const auto result = curl_easy_perform(curl);
+    long status = 0;
+    const bool ok = result == CURLE_OK &&
+                    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK &&
+                    status == 200 && transfer.size && !stop.stop_requested();
+    if (!ok) BOOST_LOG(error) << "Cover download failed, curl=" << result << " HTTP=" << status;
     curl_easy_cleanup(curl);
-    fclose(fp);
-    if (result != CURLE_OK) {
-      // Do not leave a truncated or error-page file where a complete download is expected.
-      std::remove(file.c_str());
-    }
-    return result == CURLE_OK;
+    return ok && staged.commit();
   }
 
   std::string url_escape(const std::string &url) {
     char *string = curl_easy_escape(nullptr, url.c_str(), static_cast<int>(url.length()));
+    if (!string) return {};
     std::string result(string);
     curl_free(string);
     return result;
@@ -396,7 +420,11 @@ namespace http {
 
   std::string url_get_host(const std::string &url) {
     CURLU *curlu = curl_url();
-    curl_url_set(curlu, CURLUPART_URL, url.c_str(), static_cast<unsigned int>(url.length()));
+    if (!curlu) return {};
+    if (curl_url_set(curlu, CURLUPART_URL, url.c_str(), 0) != CURLUE_OK) {
+      curl_url_cleanup(curlu);
+      return {};
+    }
     char *host;
     if (curl_url_get(curlu, CURLUPART_HOST, &host, 0) != CURLUE_OK) {
       curl_url_cleanup(curlu);

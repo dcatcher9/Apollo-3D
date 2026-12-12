@@ -9,11 +9,13 @@
 #include "ar_glasses_ccd.h"
 #include "misc.h"
 #include "src/config.h"
+#include "atomic_file.h"
 #include "src/logging.h"
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <system_error>
@@ -179,33 +181,7 @@ namespace ar_glasses {
         return !error && !still_exists;
       }
 
-      auto temporary_path = path;
-      temporary_path += L".tmp";
-      const auto value = serialize_topology_recovery_document(recoveries);
-      {
-        std::ofstream output(temporary_path, std::ios::binary | std::ios::trunc);
-        if (!output) {
-          return false;
-        }
-        output << value.dump();
-        output.flush();
-        if (!output) {
-          output.close();
-          std::error_code ignored;
-          std::filesystem::remove(temporary_path, ignored);
-          return false;
-        }
-      }
-      if (!MoveFileExW(
-            temporary_path.c_str(),
-            path.c_str(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
-          )) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary_path, ignored);
-        return false;
-      }
-      return true;
+      return file_handler::replace_contents(path, serialize_topology_recovery_document(recoveries).dump());
     }
 
     bool clear_topology_recovery(std::wstring_view device_path) {
@@ -221,11 +197,7 @@ namespace ar_glasses {
       return recoveries->size() == original_size || write_topology_recoveries_locked(*recoveries);
     }
 
-    bool commit_topology_recovery_move(
-      std::wstring_view device_path,
-      const RECT &original_rect,
-      const RECT &applied_rect
-    ) {
+    bool update_topology_recovery(std::wstring_view device_path, const RECT &original_rect, auto update) {
       std::lock_guard lock(topology_recovery_mutex);
       auto recoveries {load_topology_recoveries_locked()};
       if (!recoveries) {
@@ -238,20 +210,29 @@ namespace ar_glasses {
         topology_recovery_t recovery;
         recovery.device_path = std::wstring(device_path);
         recovery.original_rect = original_rect;
-        recovery.owned_rects.emplace_back(applied_rect);
         recoveries->emplace_back(std::move(recovery));
-      } else {
-        if (!same_rect(existing->original_rect, original_rect)) {
-          return false;
-        }
-        if (std::ranges::none_of(existing->owned_rects, [&](const auto &rect) {
+        existing = std::prev(recoveries->end());
+      } else if (!same_rect(existing->original_rect, original_rect)) {
+        BOOST_LOG(error) << "Refusing to replace an AR topology transaction with a different original rectangle."sv;
+        return false;
+      }
+      update(*existing);
+      return write_topology_recoveries_locked(*recoveries);
+    }
+
+    bool commit_topology_recovery_move(
+      std::wstring_view device_path,
+      const RECT &original_rect,
+      const RECT &applied_rect
+    ) {
+      return update_topology_recovery(device_path, original_rect, [&](topology_recovery_t &recovery) {
+        if (std::ranges::none_of(recovery.owned_rects, [&](const auto &rect) {
               return same_rect(rect, applied_rect);
             })) {
-          existing->owned_rects.emplace_back(applied_rect);
+          recovery.owned_rects.emplace_back(applied_rect);
         }
-        existing->pending_rect.reset();
-      }
-      return write_topology_recoveries_locked(*recoveries);
+        recovery.pending_rect.reset();
+      });
     }
 
     bool topology_recovery_should_restore(
@@ -361,33 +342,10 @@ namespace ar_glasses {
       const RECT &original_rect,
       const RECT &requested_rect
     ) {
-      std::lock_guard lock(topology_recovery_mutex);
-      auto recoveries {load_topology_recoveries_locked()};
-      if (!recoveries) {
-        return false;
-      }
-      auto existing {std::ranges::find_if(*recoveries, [&](const auto &recovery) {
-        return equal_device_paths(recovery.device_path, device_path);
-      })};
-      if (existing == recoveries->end()) {
-        topology_recovery_t recovery;
-        recovery.device_path = std::wstring(device_path);
-        recovery.original_rect = original_rect;
+      return update_topology_recovery(device_path, original_rect, [&](topology_recovery_t &recovery) {
+        // Keep confirmed positions until Windows reports the applied rectangle.
         recovery.pending_rect = requested_rect;
-        recoveries->emplace_back(std::move(recovery));
-      } else {
-        if (!same_rect(existing->original_rect, original_rect)) {
-          BOOST_LOG(error) << "Refusing to replace an AR topology transaction with a different original rectangle."sv;
-          return false;
-        }
-        // Keep all confirmed positions. During recovery a pending marker means SetDisplayConfig
-        // may have completed before Apollo could observe Windows' possibly normalized result.
-        existing->pending_rect = requested_rect;
-      }
-      if (!write_topology_recoveries_locked(*recoveries)) {
-        return false;
-      }
-      return true;
+      });
     }
 
     bool cancel_topology_recovery_move(std::wstring_view device_path) {

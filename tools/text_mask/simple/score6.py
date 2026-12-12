@@ -10,8 +10,7 @@ drawn with every picture shape (Pictures2(1, ...)).
   host rule      a unit the sixth unit plane calls wordless (half its cells) is dropped unless nine tenths of its
                  cells lie in the corners (model2.corner_zone) of the picture inside the black bars found on the
                  picture (host_active), or it lies within BESIDE cells of a unit with letters (Gemini's third
-                 review: an icon over a name in the middle of the picture); by domain and for the mix too: this
-                 is what the product shows (Gemini's fifth answer)
+                 review: an icon over a name in the middle of the picture); by domain and for the mix too: historical diagnostic only
   wordless       the plane on the found units' cells: lone marks' cells called wordless, letters' cells called so
   lines          the second output against deco_net: found, false, blob pictures; and what the host keeps when it
                  drops every piece of line that comes nowhere within NEAR network pixels of a unit it kept (whole
@@ -20,7 +19,7 @@ drawn with every picture shape (Pictures2(1, ...)).
                  review of 12-11): false where both outputs say 'no', letters, lone marks and lines found
   sign           the first two nets, picture by picture: on how many each has fewer false text pixels (letters
                  alone, after grouping), and the two-sided sign test's p
-Usage: score5.py <N> <name=checkpoint> ..."""
+Usage: score6.py <N> <name=checkpoint> ..."""
 import math
 import os
 import sys
@@ -34,16 +33,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import elements as E  # noqa: E402
 import evaluate2 as V  # noqa: E402
 import model2  # noqa: E402
+from scoring_nets import named_nets  # noqa: E402
 import synth2  # noqa: E402
-from model import cap_gpu  # noqa: E402
 
+# Append --host-only to skip the historical text-only forward pass.
+HOST_ONLY = '--host-only' in sys.argv[2:]
 N = int(sys.argv[1])
+if N < 2:
+    raise SystemExit('N must be at least 2 to include the 3D domain')
 dev = torch.device('cuda')
-cap_gpu()
-nets = {}
-for a in sys.argv[2:]:
-    name, ck = a.split('=', 1)
-    nets[name] = model2.load(torch.load(ck, map_location=dev, weights_only=True), dev)
+nets = dict(named_nets((arg for arg in sys.argv[2:] if arg != '--host-only'), dev))
 SLOTS = list(synth2.DOMAIN_SLOTS)
 DOMS = ('live', '3d', '2d', 'flat', 'dense')
 COUNT = {d: (N // 2 if d == '3d' else N) for d in DOMS}
@@ -126,16 +125,31 @@ for di, dom in enumerate(DOMS):
         zone = np.zeros((gch, gcw), bool)
         zone[cy0:cy1, cx0:cx1] = model2.corner_zone(cy1 - cy0, cx1 - cx0)
         rgb = torch.from_numpy(it['rgb'].copy()).to(dev)
-        band = torch.from_numpy(np.ascontiguousarray(E.net_picture(it['rgb']))).to(dev)
+        band = None if HOST_ONLY else torch.from_numpy(np.ascontiguousarray(E.net_picture(it['rgb']))).to(dev)
         for n, m in nets.items():
+            q = res[n][dom]
+            q['n'] += 1
+            q['l_yes'] += int(lty.sum())
+            q['m_yes'] += int((ty & lone).sum())
+            q['d_yes'] += int(dy.sum())
+            un = tn & dn
+            q['u_no'] += int(un.sum())
+            with torch.no_grad():
+                sh = m.shown_native(rgb)
+            hp = V._to_net(sh > 0, sh)
+            q['x_hit'] += int((hp & lty).sum())
+            q['x_mhit'] += int((hp & ty & lone).sum())
+            q['x_dhit'] += int((hp & dy).sum())
+            q['x_f'] += int((hp & un).sum())
+            q['x_blob'] += big(hp & un)
+            if HOST_ONLY:
+                continue
             with torch.no_grad():
                 op, cells = m.predict_native(rgb, band_u8=band, skip=V.SKIP)
             op = np.asarray(op)
             comp = V.components(cells)
             raw = V._to_net(np.ones(op.shape, bool), op)
             grp = V._to_net(V.grouped(op > 0, comp)[0], op)
-            q = res[n][dom]
-            q['n'] += 1
             q['bars_n'] += int(bars)
             q['bars_ok'] += int(bars and np.abs(seen - np.array(active)).max() <= .015 * max(hh, ww))
             q['bars_false'] += int(not bars and tuple(int(v) for v in seen) != active)
@@ -145,12 +159,10 @@ for di, dom in enumerate(DOMS):
                 q['hit' + s] += int((p & ty).sum())
                 q['f' + s] += int((p & tn).sum())
                 q['blob' + s] += big(p & tn)
-            q['l_yes'] += int(lty.sum())
             q['l_no'] += int(ltn.sum())
             q['l_hit'] += int((grp & lty).sum())
             q['l_f'] += int((grp & ltn).sum())
             q['l_blob'] += big(grp & ltn)
-            q['m_yes'] += int((ty & lone).sum())
             q['m_hit'] += int((grp & ty & lone).sum())
             per[n][dom].append(int((grp & ltn).sum()))
             # the host's corner rule on the wordless plane
@@ -173,7 +185,6 @@ for di, dom in enumerate(DOMS):
             q['h_mhit'] += int((host & ty & lone).sum())
             # the lines output, and the host's reading: a line belongs to a unit beside it
             g = plane(m.last_lines)
-            q['d_yes'] += int(dy.sum())
             q['d_no'] += int(dn.sum())
             q['d_hit'] += int((g & dy).sum())
             q['d_f'] += int((g & dn).sum())
@@ -188,23 +199,27 @@ for di, dom in enumerate(DOMS):
             q['n_f'] += int((gk & dn).sum())
             q['n_blob'] += big(gk & dn)
             q['u_hit'] += int(((host | gk) & lty).sum())
-            un = tn & dn  # 'no' in both outputs: a line the second output rightly keeps is no false pixel
-            q['u_no'] += int(un.sum())
             q['u_f'] += int(((host | gk) & un).sum())
             q['u_blob'] += big((host | gk) & un)
-            with torch.no_grad():
-                sh = m.shown_native(rgb, band_u8=band)
-            hp = V._to_net(sh > 0, sh)
-            q['x_hit'] += int((hp & lty).sum())
-            q['x_mhit'] += int((hp & ty & lone).sum())
-            q['x_dhit'] += int((hp & dy).sum())
-            q['x_f'] += int((hp & un).sum())
-            q['x_blob'] += big(hp & un)
+
+
+def print_host(n, t):
+    print('  host mask (text or line), by domain: ' + ', '.join(
+        f"{d} false {1000 * res[n][d]['x_f'] / max(1, res[n][d]['u_no']):.2f} blob "
+        f"{100 * res[n][d]['x_blob'] / res[n][d]['n']:.1f}% letters {100 * res[n][d]['x_hit'] / max(1, res[n][d]['l_yes']):.1f}% "  # noqa: E501
+        f"lone marks {100 * res[n][d]['x_mhit'] / max(1, res[n][d]['m_yes']):.1f}%" for d in DOMS))
+    print(f"  host mask (text or line), all pictures: false {1000 * t['x_f'] / max(1, t['u_no']):.2f} per mille, blob "
+          f"{100 * t['x_blob'] / t['n']:.1f}%, letters found {100 * t['x_hit'] / max(1, t['l_yes']):.1f}%, lone marks "
+          f"found {100 * t['x_mhit'] / max(1, t['m_yes']):.1f}%, lines found {100 * t['x_dhit'] / max(1, t['d_yes']):.1f}%")  # noqa: E501
+
 
 share = {d: SLOTS.count(d) / len(SLOTS) for d in DOMS}
 print(f'{sum(COUNT.values())} pictures of {len(shapes)} shapes, blob = {V.BLOB} network pixels, no bare pictures')
 for n in nets:
     print(n)
+    if HOST_ONLY:
+        print_host(n, {k: sum(res[n][d][k] for d in DOMS) for k in KEYS})
+        continue
     mix = dict.fromkeys(('f', 'blob', 'hit', 'f_g', 'blob_g', 'hit_g', 'df', 'dblob', 'dhit', 'hf', 'hblob', 'hhit',
                          'hmark'), 0.)
     rows = []
@@ -244,13 +259,7 @@ for n in nets:
           f"blob {100 * t['blob_g'] / t['n']:.1f}%")
     print(f"  host rule with the lines beside a kept unit: false {1000 * t['u_f'] / max(1, t['u_no']):.2f} per mille, blob "  # noqa: E501
           f"{100 * t['u_blob'] / t['n']:.1f}%, letters found {100 * t['u_hit'] / max(1, t['l_yes']):.1f}%")
-    print('  host mask (text or line), by domain: ' + ', '.join(
-        f"{d} false {1000 * res[n][d]['x_f'] / max(1, res[n][d]['u_no']):.2f} blob "
-        f"{100 * res[n][d]['x_blob'] / res[n][d]['n']:.1f}% letters {100 * res[n][d]['x_hit'] / max(1, res[n][d]['l_yes']):.1f}% "  # noqa: E501
-        f"lone marks {100 * res[n][d]['x_mhit'] / max(1, res[n][d]['m_yes']):.1f}%" for d in DOMS))
-    print(f"  host mask (text or line), all pictures: false {1000 * t['x_f'] / max(1, t['u_no']):.2f} per mille, blob "
-          f"{100 * t['x_blob'] / t['n']:.1f}%, letters found {100 * t['x_hit'] / max(1, t['l_yes']):.1f}%, lone marks "
-          f"found {100 * t['x_mhit'] / max(1, t['m_yes']):.1f}%, lines found {100 * t['x_dhit'] / max(1, t['d_yes']):.1f}%")  # noqa: E501
+    print_host(n, t)
     for k_, s_ in sorted(by[n].items()):
         print(f"  host rule, {k_:9s} {s_['n']:4d} pictures: false {1000 * s_['f'] / max(1, s_['no']):.2f} per mille, blob "  # noqa: E501
               f"{100 * s_['blob'] / s_['n']:.1f}%, letters found {100 * s_['hit'] / max(1, s_['yes']):.1f}%")
@@ -263,7 +272,7 @@ for n in nets:
           f"of a found unit: found {100 * t['n_hit'] / max(1, t['d_yes']):.1f}%, false "
           f"{1000 * t['n_f'] / max(1, t['d_no']):.3f}, blob {100 * t['n_blob'] / t['n']:.1f}%")
 names = list(nets)
-if len(names) >= 2:
+if not HOST_ONLY and len(names) >= 2:
     a, b = names[:2]
     print(f'sign test, false text pixels after grouping (letters alone), {a} against {b}:')
     for d in DOMS:

@@ -1575,6 +1575,19 @@ def resize_depth(depth, w, h):
     return np.asarray(im.resize((w, h), Image.BILINEAR), dtype=np.float32)
 
 
+def _resize_valid_ground_truth(raster, valid, w, h, validity, name):
+    if validity is not None:
+        validity = np.asarray(validity, dtype=bool)
+        if validity.shape != raster.shape:
+            raise ValueError(
+                f"GT validity {validity.shape} does not match {name} {raster.shape}")
+        valid &= validity
+    values = resize_depth(np.where(valid, raster, 0.0), w, h)
+    weights = resize_depth(valid.astype(np.float32), w, h)
+    resized = np.divide(values, weights, out=np.zeros_like(values), where=weights > 1e-6)
+    return resized, weights >= 0.999
+
+
 def resize_metric_depth(depth, w, h, validity=None):
     """Resize metric depth without bleeding invalid zero/NaN pixels into valid inverse depth.
 
@@ -1585,32 +1598,14 @@ def resize_metric_depth(depth, w, h, validity=None):
     """
     depth = np.asarray(depth, dtype=np.float32)
     valid = np.isfinite(depth) & (depth > 1e-6)
-    if validity is not None:
-        validity = np.asarray(validity, dtype=bool)
-        if validity.shape != depth.shape:
-            raise ValueError(
-                f"GT validity {validity.shape} does not match depth {depth.shape}")
-        valid &= validity
-    values = resize_depth(np.where(valid, depth, 0.0), w, h)
-    weights = resize_depth(valid.astype(np.float32), w, h)
-    resized = np.divide(values, weights, out=np.zeros_like(values), where=weights > 1e-6)
-    return resized, weights >= 0.999
+    return _resize_valid_ground_truth(depth, valid, w, h, validity, "depth")
 
 
 def resize_disparity_ground_truth(disparity, w, h, validity=None):
     """Resize disparity while keeping invalid/occluded samples out of interpolation."""
     disparity = np.asarray(disparity, dtype=np.float32)
     valid = np.isfinite(disparity) & (disparity >= 0.0)
-    if validity is not None:
-        validity = np.asarray(validity, dtype=bool)
-        if validity.shape != disparity.shape:
-            raise ValueError(
-                f"GT validity {validity.shape} does not match disparity {disparity.shape}")
-        valid &= validity
-    values = resize_depth(np.where(valid, disparity, 0.0), w, h)
-    weights = resize_depth(valid.astype(np.float32), w, h)
-    resized = np.divide(values, weights, out=np.zeros_like(values), where=weights > 1e-6)
-    return resized, weights >= 0.999
+    return _resize_valid_ground_truth(disparity, valid, w, h, validity, "disparity")
 
 
 def align_relative_depth(prediction, target, valid):
@@ -2930,6 +2925,28 @@ def gate_ab_decision(decision, control_results, treatment_results):
     return result
 
 
+def _comparison_values(metric, spec, clip, control, treatment, clip_meta, missing_evidence):
+    """Return the two comparable measurements, recording incomplete evidence once."""
+    ca, ta = control.get(clip, {}), treatment.get(clip, {})
+    metadata = (clip_meta or {}).get(clip, {})
+    control_state = metric_evidence_state(metric, spec, ca, metadata)
+    treatment_state = metric_evidence_state(metric, spec, ta, metadata)
+    if control_state == treatment_state == "unsupported":
+        return None
+    invalid_sides = []
+    for side, state, values in (("control", control_state, ca),
+                                ("treatment", treatment_state, ta)):
+        if state != "applicable":
+            invalid_sides.append(f"{side}_{state}")
+        elif not metric_value_valid(values, metric):
+            invalid_sides.append(side)
+    if invalid_sides:
+        missing_evidence.append({"clip": clip, "metric": metric,
+                                 "missing": "+".join(invalid_sides)})
+        return None
+    return ca.get(metric), ta.get(metric)
+
+
 def evaluate_ab_decision(control, treatment, clip_ids, metric_specs, hard_clip_ids=None,
                          clip_meta=None):
     """Evaluate a feature A/B without collapsing perceptual axes into one score.
@@ -2949,27 +2966,13 @@ def evaluate_ab_decision(control, treatment, clip_ids, metric_specs, hard_clip_i
     missing_evidence = []
     axes = {}
     for clip in hard_clip_ids if hard_clip_ids is not None else clip_ids:
-        ca, ta = control.get(clip, {}), treatment.get(clip, {})
         for metric, spec in metric_specs.items():
             if spec.get("role", "diagnostic") != "hard":
                 continue
-            metadata = (clip_meta or {}).get(clip, {})
-            control_state = metric_evidence_state(metric, spec, ca, metadata)
-            treatment_state = metric_evidence_state(metric, spec, ta, metadata)
-            if control_state == treatment_state == "unsupported":
+            values = _comparison_values(metric, spec, clip, control, treatment, clip_meta, missing_evidence)
+            if values is None:
                 continue
-            invalid_sides = []
-            for side, state, values in (("control", control_state, ca),
-                                        ("treatment", treatment_state, ta)):
-                if state != "applicable":
-                    invalid_sides.append(f"{side}_{state}")
-                elif not metric_value_valid(values, metric):
-                    invalid_sides.append(side)
-            if invalid_sides:
-                missing_evidence.append({"clip": clip, "metric": metric,
-                                         "missing": "+".join(invalid_sides)})
-                continue
-            before, after = ca.get(metric), ta.get(metric)
+            before, after = values
             hard_min = spec.get("hard_min")
             hard_max = spec.get("hard_max")
             if ((hard_min is not None and after < hard_min)
@@ -2979,7 +2982,6 @@ def evaluate_ab_decision(control, treatment, clip_ids, metric_specs, hard_clip_i
                                       "value": after, "bounds": bounds,
                                       "scope": spec.get("scope", "perceptual")})
     for clip in clip_ids:
-        ca, ta = control.get(clip, {}), treatment.get(clip, {})
         for metric, spec in metric_specs.items():
             role = spec.get("role", "diagnostic")
             scope = spec.get("scope", "perceptual")
@@ -2987,23 +2989,10 @@ def evaluate_ab_decision(control, treatment, clip_ids, metric_specs, hard_clip_i
                 continue
             if role != "primary" or scope == "conformance":
                 continue
-            metadata = (clip_meta or {}).get(clip, {})
-            control_state = metric_evidence_state(metric, spec, ca, metadata)
-            treatment_state = metric_evidence_state(metric, spec, ta, metadata)
-            if control_state == treatment_state == "unsupported":
+            values = _comparison_values(metric, spec, clip, control, treatment, clip_meta, missing_evidence)
+            if values is None:
                 continue
-            invalid_sides = []
-            for side, state, values in (("control", control_state, ca),
-                                        ("treatment", treatment_state, ta)):
-                if state != "applicable":
-                    invalid_sides.append(f"{side}_{state}")
-                elif not metric_value_valid(values, metric):
-                    invalid_sides.append(side)
-            if invalid_sides:
-                missing_evidence.append({"clip": clip, "metric": metric,
-                                         "missing": "+".join(invalid_sides)})
-                continue
-            before, after = ca.get(metric), ta.get(metric)
+            before, after = values
             movement = metric_delta_class(before, after, spec)
             if movement == "noise":
                 continue

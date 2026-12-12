@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <iomanip>
 #include <mutex>
@@ -287,7 +288,12 @@ namespace platf {
           0
         )) {
       auto winerr = WSAGetLastError();
-      BOOST_LOG(warning) << "WSASendMsg() failed: "sv << winerr;
+      static thread_local auto next_warning = std::chrono::steady_clock::time_point::min();
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= next_warning) {
+        BOOST_LOG(warning) << "WSASendMsg() failed: "sv << winerr;
+        next_warning = now + std::chrono::seconds(1);
+      }
       return false;
     }
 

@@ -2816,88 +2816,13 @@ namespace models {
       cuda_driver_api &cuda
     ) {
       engine_artifact artifact;
-      if (!ensure_text_mask_tensorrt_engine_for_device(
-            assets_dir,
-            cuda,
-            cuda_device,
-            artifact
-          )) {
-        return false;
-      }
-      auto engine_path = artifact.engine_path;
-      text_mask_engine_key = std::to_string(cuda_device) + ":" + artifact.name;
-      bool engine_repair_allowed = true;
-      {
-        std::lock_guard<std::mutex> lock(g_trt_mutex);
-        text_mask_engine = acquire_engine_locked(
-          text_mask_engine_key,
-          engine_path,
-          text_mask_exec_context,
-          &text_mask_context_pooled
-        );
-        auto &slot = g_engines[text_mask_engine_key];
-        if (!validate_text_mask_engine_io_locked(text_mask_engine, slot)) {
-          return_execution_context_locked(text_mask_engine_key, text_mask_exec_context);
-          text_mask_context_pooled = false;
-          text_mask_context_warmed = false;
-          engine_repair_allowed =
-            detach_incompatible_engine_locked(text_mask_engine_key);
-          text_mask_engine = nullptr;
-        }
-        text_mask_context_warmed = text_mask_context_pooled;
-      }
-
+      text_mask_engine = acquire_validated_engine(
+        assets_dir, nullptr, cuda, cuda_device, artifact, text_mask_engine_key, text_mask_exec_context
+      );
+      text_mask_context_pooled = text_mask_exec_context != nullptr;
+      text_mask_context_warmed = text_mask_context_pooled;
       if (!text_mask_engine) {
-        // Startup normally repairs this cache first, but standalone evaluators can construct the
-        // estimator directly. Keep the same one-shot, no-live-owner repair at this second seam.
-        if (!engine_repair_allowed) {
-          BOOST_LOG(error)
-            << "The text mask network cannot replace an incompatible TensorRT plan while another "
-               "session owns a context.";
-          return false;
-        }
-        {
-          std::lock_guard<std::mutex> lock(g_trt_mutex);
-          erase_empty_engine_slot_locked(text_mask_engine_key);
-        }
-        std::error_code remove_error;
-        std::filesystem::remove(engine_path, remove_error);
-        BOOST_LOG(warning)
-          << "Depth estimator found an unreadable or incompatible the text mask network plan; "
-             "rebuilding "
-          << engine_path.filename() << '.';
-        if (!ensure_text_mask_tensorrt_engine_for_device(
-              assets_dir, cuda, cuda_device,
-              artifact
-            )) {
-          return false;
-        }
-        engine_path = artifact.engine_path;
-        text_mask_engine_key = std::to_string(cuda_device) + ":" + artifact.name;
-        {
-          std::lock_guard<std::mutex> lock(g_trt_mutex);
-          text_mask_engine = acquire_engine_locked(
-            text_mask_engine_key,
-            engine_path,
-            text_mask_exec_context,
-            &text_mask_context_pooled
-          );
-          auto &slot = g_engines[text_mask_engine_key];
-          if (!validate_text_mask_engine_io_locked(text_mask_engine, slot)) {
-            return_execution_context_locked(text_mask_engine_key, text_mask_exec_context);
-            text_mask_context_pooled = false;
-            text_mask_context_warmed = false;
-            detach_incompatible_engine_locked(text_mask_engine_key);
-            text_mask_engine = nullptr;
-          } else {
-            text_mask_context_warmed = text_mask_context_pooled;
-          }
-        }
-        if (!text_mask_engine) {
-          BOOST_LOG(error)
-            << "Rebuilt the text mask network plan is unreadable or violates the FP32 I/O contract.";
-          return false;
-        }
+        return false;
       }
 
       bool create_context = false;
@@ -3041,111 +2966,15 @@ namespace models {
       const auto &runtime_model = depth_runtime.model;
 
       engine_artifact artifact;
-      if (!ensure_tensorrt_engine_for_device(
-            assets_dir, runtime_model, cuda, cuda_device, artifact
-          )) {
-        BOOST_LOG(error) << "Depth estimator failed: TensorRT engine preparation failed.";
+      engine = acquire_validated_engine(
+        assets_dir, &runtime_model, cuda, cuda_device, artifact, engine_key, exec_context
+      );
+      depth_context_pooled = exec_context != nullptr;
+      context_warmed = depth_context_pooled;
+      if (!engine) {
         return;
       }
-      auto model_path = artifact.engine_path;
-      engine_key = std::to_string(cuda_device) + ":" + artifact.name;
-      bool engine_repair_allowed = true;
-
-      {  // Scope this lock to the g_engines/g_runtime access only: it MUST be released before
-         // warmup_inference() at the end of the ctor (which re-locks g_trt_mutex) -- a
-         // non-recursive std::mutex would otherwise self-deadlock and hang construction.
-        std::lock_guard<std::mutex> lock(g_trt_mutex);
-        // Load (once) the engine for this configured model into its own slot and take a pooled
-        // execution context if one is free. Different startup configurations remain isolated.
-        engine = acquire_engine_locked(
-          engine_key,
-          model_path,
-          exec_context,
-          &depth_context_pooled
-        );
-        context_warmed = depth_context_pooled;
-        if (depth_context_pooled) {
-          BOOST_LOG(info) << "Reusing pooled TensorRT execution context.";
-        }
-        auto &slot = g_engines[engine_key];
-
-        if (!validate_engine_io_locked(engine, slot)) {
-          BOOST_LOG(error) << "Depth engine I/O contract is incompatible with Sunshine 3D; streaming flat SBS.";
-          return_execution_context_locked(engine_key, exec_context);
-          depth_context_pooled = false;
-          context_warmed = false;
-          engine_repair_allowed = detach_incompatible_engine_locked(engine_key);
-          engine = nullptr;
-        } else {
-          depth_engine_io_kind = slot.io_kind;
-          if (depth_engine_io_kind != prod_zipdepth_convex2x::engine_io_e::
-                                        production_dav2_zipdepth_convex2x) {
-            return_execution_context_locked(engine_key, exec_context);
-            depth_context_pooled = false;
-            context_warmed = false;
-            engine_repair_allowed = detach_incompatible_engine_locked(engine_key);
-            engine = nullptr;
-          }
-        }
-
-      }  // release g_trt_mutex before the shader/buffer setup and warmup below
-
-      if (!engine) {
-        // The startup preparation normally repairs this already. The constructor also serves the
-        // standalone evaluator, so retain the same one-shot self-heal when it is the first owner.
-        if (!engine_repair_allowed) {
-          BOOST_LOG(error) << "Depth estimator cannot replace an incompatible TensorRT plan "
-                              "while another session still owns its execution context.";
-          return;
-        }
-        {
-          std::lock_guard<std::mutex> lock(g_trt_mutex);
-          erase_empty_engine_slot_locked(engine_key);
-        }
-        std::error_code ec;
-        std::filesystem::remove(model_path, ec);
-        BOOST_LOG(warning) << "Depth estimator found an unreadable or incompatible TensorRT plan; rebuilding "
-                           << model_path.filename() << '.';
-        if (!ensure_tensorrt_engine_for_device(
-              assets_dir, runtime_model, cuda, cuda_device, artifact
-            )) {
-          return;
-        }
-        model_path = artifact.engine_path;
-        engine_key = std::to_string(cuda_device) + ":" + artifact.name;
-        {
-          std::lock_guard<std::mutex> lock(g_trt_mutex);
-          engine = acquire_engine_locked(
-            engine_key,
-            model_path,
-            exec_context,
-            &depth_context_pooled
-          );
-          context_warmed = depth_context_pooled;
-          auto &slot = g_engines[engine_key];
-          if (!validate_engine_io_locked(engine, slot)) {
-            return_execution_context_locked(engine_key, exec_context);
-            depth_context_pooled = false;
-            context_warmed = false;
-            detach_incompatible_engine_locked(engine_key);
-            engine = nullptr;
-          } else {
-            depth_engine_io_kind = slot.io_kind;
-            if (depth_engine_io_kind != prod_zipdepth_convex2x::engine_io_e::
-                                          production_dav2_zipdepth_convex2x) {
-              return_execution_context_locked(engine_key, exec_context);
-              depth_context_pooled = false;
-              context_warmed = false;
-              detach_incompatible_engine_locked(engine_key);
-              engine = nullptr;
-            }
-          }
-        }
-        if (!engine) {
-          BOOST_LOG(error) << "Depth estimator failed: rebuilt TensorRT plan is unreadable or incompatible.";
-          return;
-        }
-      }
+      depth_engine_io_kind = prod_zipdepth_convex2x::engine_io_e::production_dav2_zipdepth_convex2x;
 
       const auto *model_coordinate_calibration =
         depth_coordinate_v2::find_model_calibration(

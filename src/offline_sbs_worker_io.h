@@ -34,6 +34,15 @@ namespace offline_sbs::worker_detail {
   inline constexpr auto child_timeout = std::chrono::hours(12);
   inline constexpr auto frame_io_timeout = std::chrono::minutes(5);
 
+  // Win32 reserves INFINITE for unbounded waits. Positive fractions need one more tick.
+  constexpr DWORD bounded_wait_ms(const std::chrono::steady_clock::duration remaining) {
+    if (remaining <= std::chrono::steady_clock::duration::zero()) {
+      return 0;
+    }
+    const auto ms = std::chrono::ceil<std::chrono::milliseconds>(remaining).count();
+    return ms >= INFINITE ? INFINITE - 1 : static_cast<DWORD>(ms);
+  }
+
   // Native separators: these strings go to FFmpeg command lines and Windows logs.
   std::string path_utf8(const fs::path &path);
   fs::path path_from_utf8(const std::string &value);
@@ -89,14 +98,13 @@ namespace offline_sbs::worker_detail {
     void cancel_writes() noexcept;
     void close_stdin() noexcept;
     void read_exact(void *destination, const std::size_t size);
-    std::string read_line(const std::size_t limit);
     std::size_t read_some(
       void *destination,
       const std::size_t capacity,
       const std::chrono::steady_clock::time_point absolute_deadline
     );
-    bool read_one_if_available();
-    int wait(const std::chrono::milliseconds timeout);
+    int wait(std::chrono::steady_clock::duration timeout);
+    void finish_until(std::chrono::steady_clock::time_point deadline, const fs::path &log_path);
     void terminate() noexcept;
 
   private:

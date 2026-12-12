@@ -95,7 +95,7 @@ namespace testing {
       audio_channel->av_ri_key_id = this->config.audio_key_id;
       audio_channel->sequence_number = this->config.audio_sequence;
       audio_channel->timestamp = this->config.audio_timestamp;
-      constexpr auto max_block_size = crypto::cipher::round_to_pkcs7_padded(2048);
+      constexpr auto max_block_size = audio_channel_t::shard_size;
       audio_channel->shards = util::buffer_t<char> {RTPA_TOTAL_SHARDS * max_block_size};
       audio_channel->shard_ptrs = util::buffer_t<std::uint8_t *> {RTPA_TOTAL_SHARDS};
       for (auto index = 0; index < RTPA_TOTAL_SHARDS; ++index) {

@@ -8,7 +8,6 @@
 #include <atomic>
 #include <boost/asio.hpp>
 #include <chrono>
-#include <condition_variable>
 #include <future>
 #include <map>
 #include <mutex>
@@ -216,9 +215,9 @@ namespace microphone {
     std::atomic<bool> activated {false};
     std::uint16_t port {};
     std::thread worker;
-    std::mutex mutex;
     std::mutex join_mutex;
-    std::condition_variable wake;
+    boost::asio::io_context io;
+    bool waiting_for_read = false;  // Accessed only by the socket worker.
 
     void run(options_t options, const sink_factory_t &factory, std::promise<std::string> ready) {
       const key_cleanup_t key_cleanup {options.aes_key};
@@ -247,7 +246,7 @@ namespace microphone {
           ready.set_value("Microphone decoder or session ping is unavailable");
           return;
         }
-        boost::asio::io_context io;
+        const auto work = boost::asio::make_work_guard(io);
         udp::socket socket(io);
         socket.open(bind.is_v4() ? udp::v4() : udp::v6());
         if (bind.is_v6()) {
@@ -272,11 +271,13 @@ namespace microphone {
         std::array<std::uint8_t, max_datagram_size + 1> buffer;
         std::vector<std::int16_t> pending_pcm;
         pending_pcm.reserve(max_pcm_samples);
+        std::size_t cursor = 0;
         clock_t::time_point next_playout;
         bool playout_started = false;
         while (!stopping.load()) {
           // A flooded socket cannot starve playout, device loss, or teardown.
-          for (unsigned count = 0; count < 32 && !stopping.load(); ++count) {
+          unsigned count = 0;
+          for (; count < 32 && !stopping.load(); ++count) {
             udp::endpoint peer;
             const auto received = socket.receive_from(boost::asio::buffer(buffer), peer, 0, ec);
             if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again) {
@@ -309,6 +310,7 @@ namespace microphone {
             // Catch up by dropping skipped slots; never burst delayed speech.
             if (now - next_playout >= std::chrono::milliseconds(40)) {
               pending_pcm.clear();
+              cursor = 0;
             }
             unsigned skipped = 0;
             while (now - next_playout >= std::chrono::milliseconds(20) && skipped++ < 8) {
@@ -321,8 +323,12 @@ namespace microphone {
               next_playout = now;
             }
             auto pcm = decoder.playout();
-            if (pending_pcm.size() + pcm.size() > max_pcm_samples) {
+            if (pending_pcm.size() - cursor + pcm.size() > max_pcm_samples) {
               pending_pcm.clear();
+              cursor = 0;
+            } else if (pending_pcm.size() + pcm.size() > max_pcm_samples) {
+              pending_pcm.erase(pending_pcm.begin(), pending_pcm.begin() + cursor);
+              cursor = 0;
             }
             pending_pcm.insert(pending_pcm.end(), pcm.begin(), pcm.end());
             // Keep the 48 kHz playout timeline anchored. Basing the next slot on
@@ -330,16 +336,36 @@ namespace microphone {
             next_playout += std::chrono::milliseconds(20);
           }
           if (!pending_pcm.empty()) {
-            const int written = sink->write(pending_pcm);
-            if (written < 0 || static_cast<std::size_t>(written) > pending_pcm.size()) {
+            const auto remaining = std::span(pending_pcm).subspan(cursor);
+            const int written = sink->write(remaining);
+            if (written < 0 || static_cast<std::size_t>(written) > remaining.size()) {
               break;
             }
-            pending_pcm.erase(pending_pcm.begin(), pending_pcm.begin() + written);
+            cursor += written;
+            if (cursor == pending_pcm.size()) {
+              pending_pcm.clear();
+              cursor = 0;
+            }
           }
-          std::unique_lock lock(mutex);
-          wake.wait_for(lock, std::chrono::milliseconds(2), [&] {
-            return stopping.load();
-          });
+          // Keep at most one readiness wait outstanding across playout deadlines.
+          // After a full burst, throttle for one sink retry interval even on a flooded socket.
+          if (count < 32 && !waiting_for_read) {
+            waiting_for_read = true;
+            socket.async_wait(udp::socket::wait_read, [this](const boost::system::error_code &error) {
+              waiting_for_read = false;
+              if (error && error != boost::asio::error::operation_aborted) {
+                stopping.store(true);
+              }
+            });
+          }
+          if (!play_audio && count < 32) {
+            io.run_one();  // Packet, activation or stop.
+          } else {
+            const auto retry = clock_t::now() + std::chrono::milliseconds(2);
+            const auto deadline = play_audio && pending_pcm.empty() && count < 32 ?
+                                    next_playout : (play_audio ? std::min(next_playout, retry) : retry);
+            io.run_one_until(deadline);
+          }
         }
       } catch (const std::exception &e) {
         if (!reported) {
@@ -376,7 +402,7 @@ namespace microphone {
 
   void session_t::stop() {
     impl_->stopping.store(true);
-    impl_->wake.notify_all();
+    impl_->io.stop();
     std::lock_guard lock(impl_->join_mutex);
     if (impl_->worker.joinable()) {
       impl_->worker.join();
@@ -384,7 +410,9 @@ namespace microphone {
   }
 
   void session_t::activate() {
-    impl_->activated.store(true);
+    if (!impl_->activated.exchange(true)) {
+      boost::asio::post(impl_->io, []() {});
+    }
   }
 
   bool session_t::running() const {

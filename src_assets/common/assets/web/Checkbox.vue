@@ -1,4 +1,7 @@
 <script setup>
+import { computed } from 'vue';
+import { settingFlag } from './configs/settingEnabled';
+
 const model = defineModel({ required: true });
 const slots = defineSlots();
 const props = defineProps({
@@ -41,83 +44,36 @@ const extendedClassStr = (() => {
   return values.join(" ");
 })();
 
-// Map the value to boolean representation if possible, otherwise return null.
-const mapToBoolRepresentation = (value) => {
-  // Try literal values first
-  if (value === true || value === false) {
-    return { possibleValues: [true, false], value: value };
-  }
-  if (value === 1 || value === 0) {
-    return { possibleValues: [1, 0], value: value };
-  }
-
-  const stringPairs = [
-    ["true", "false"],
-    ["1", "0"],
-    ["enabled", "disabled"],
-    ["enable", "disable"],
-    ["yes", "no"],
-    ["on", "off"]
-  ];
-
-  value = `${value}`.toLowerCase().trim();
-  for (const pair of stringPairs) {
-    if (value === pair[0] || value === pair[1]) {
-      return { possibleValues: pair, value: value };
-    }
-  }
-
-  return null;
-}
-
-// Determine the true/false values for the checkbox
-const checkboxValues = (() => {
-  const mappedValues = (() => {
-    const boolValues = mapToBoolRepresentation(model.value);
-    if (boolValues !== null) {
-      return boolValues.possibleValues;
-    }
-
-    // Return fallback if nothing matches
-    console.error(`Checkbox value ${model.value} for "${props.id}" did not match any acceptable pattern!`);
-    return ["true", "false"];
-  })();
-
-  const truthyIndex = props.inverseValues ? 1 : 0;
-  const falsyIndex = props.inverseValues ? 0 : 1;
-  return { truthy: mappedValues[truthyIndex], falsy: mappedValues[falsyIndex] };
-})();
-const parsedDefaultPropValue = (() => {
-  const boolValues = mapToBoolRepresentation(props.default);
-  if (boolValues !== null) {
-    // Convert truthy to true/false.
-    return boolValues.value === boolValues.possibleValues[0];
-  }
-
-  return null;
-})();
+// Re-read the representation after a config reload or a change of application.
+const checked = computed({
+  get() {
+    const flag = settingFlag(model.value);
+    return flag ? flag.enabled !== props.inverseValues : false;
+  },
+  set(value) {
+    const flag = settingFlag(model.value) ?? settingFlag("false");
+    model.value = value !== props.inverseValues ? flag.on : flag.off;
+  },
+});
+const parsedDefaultPropValue = computed(() => settingFlag(props.default)?.enabled);
 
 const labelField = props.label ?? `${props.localePrefix}.${props.id}`;
 const descField = props.desc ?? `${props.localePrefix}.${props.id}_desc`;
 const showDesc = props.desc !== "" || Object.entries(slots).length > 0;
-const showDefValue = parsedDefaultPropValue !== null;
-const defValue = parsedDefaultPropValue ? "_common.enabled_def_cbox" : "_common.disabled_def_cbox";
 </script>
 
 <template>
   <div :class="extendedClassStr">
     <label :for="props.id" :class="`form-check-label${showDesc ? ' mb-2' : ''}`">
       {{ $t(labelField) }}
-      <div class="mt-0 form-text" v-if="showDefValue">
-        {{ $t(defValue) }}
+      <div class="mt-0 form-text" v-if="parsedDefaultPropValue !== undefined">
+        {{ $t(parsedDefaultPropValue ? "_common.enabled_def_cbox" : "_common.disabled_def_cbox") }}
       </div>
     </label>
     <input type="checkbox"
            class="form-check-input"
            :id="props.id"
-           v-model="model"
-           :true-value="checkboxValues.truthy"
-           :false-value="checkboxValues.falsy" />
+           v-model="checked" />
     <div class="form-text" v-if="showDesc">
       {{ $t(descField) }}
       <slot></slot>

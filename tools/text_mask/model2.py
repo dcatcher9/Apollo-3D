@@ -37,31 +37,12 @@ from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
 
 from elements import net_size
-from model import FEATS, LOGO_ZONE, Head, block, bounds_and_features, build_backbone, head_inputs
+from model import FEATS, LOGO_ZONE, Head, block, bounds_and_features, build_backbone, grid_bounds, head_inputs
 
 UNIT_PLANES = 2  # in a unit; the unit holds no letters
 SIM_DIM, SIM_NEAR, SIM_LIKE = 24, 2, .75  # the alike planes (the module's text above)
 # pictures whose likeness is in memory at once while training (1 GiB less at batch 24)
 SIM_CHUNK = 4
-
-
-def grid_bounds(maps, gy, gx):
-    """model.bounds_and_features at places given on the maps' grid (gy, gx BxN floats): lo, hi (BxN) and the
-    sampled maps (BxNx(2+FEATS))."""
-    B, C, GH_, GW_ = maps.shape
-    x0, y0 = gx.floor().long(), gy.floor().long()
-    fx_, fy_ = (gx - x0).unsqueeze(1), (gy - y0).unsqueeze(1)
-    flat = maps.flatten(2)
-
-    def at(yy, xx):
-        idx = (yy.clamp(0, GH_ - 1) * GW_ + xx.clamp(0, GW_ - 1)).unsqueeze(1).expand(B, C, -1)
-        return flat.gather(2, idx)
-    a, b, c, d = at(y0, x0), at(y0, x0 + 1), at(y0 + 1, x0), at(y0 + 1, x0 + 1)
-    lo = torch.minimum(torch.minimum(a[:, 0], b[:, 0]), torch.minimum(c[:, 0], d[:, 0])).sigmoid()
-    hi = torch.maximum(torch.maximum(a[:, 1], b[:, 1]), torch.maximum(c[:, 1], d[:, 1])).sigmoid()
-    hi = torch.maximum(hi, lo)
-    samp = (a * (1 - fx_) + b * fx_) * (1 - fy_) + (c * (1 - fx_) + d * fx_) * fy_
-    return lo, hi, samp.transpose(1, 2)
 
 
 def corner_zone(h, w):

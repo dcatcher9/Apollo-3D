@@ -211,7 +211,7 @@ TEST(SessionWorkerJoinTest, WatchdogStillCoversWorkerShutdown) {
       return stream::detail::session_join_watchdog_t {
         [&](auto callback) {
           expire = std::move(callback);
-          return nullptr;
+          return 0;
         },
         [&](auto) {
           cancelled = true;
@@ -245,7 +245,7 @@ TEST(SessionWorkerJoinTest, DequeuedWatchdogCannotExpireDuringSessionCleanup) {
         [&](auto callback) {
           // Model a timer already popped by the worker: cancellation cannot recall it.
           dequeued_expiry = std::move(callback);
-          return nullptr;
+          return 0;
         },
         [&](auto) {
           cancelled = true;
@@ -281,7 +281,7 @@ TEST(SessionWorkerJoinTest, FinishedModeWorkerCannotExpireWhileMediaWorkersStill
     const stream::detail::session_join_watchdog_t mode_watchdog {
       [&](auto callback) {
         mode_expiry = std::move(callback);
-        return nullptr;
+        return 0;
       },
       [](auto) {},  // An already-dequeued timer cannot be recalled by cancellation.
       [&]() { ++mode_expirations; },
@@ -291,7 +291,7 @@ TEST(SessionWorkerJoinTest, FinishedModeWorkerCannotExpireWhileMediaWorkersStill
     const stream::detail::session_join_watchdog_t media_watchdog {
       [&](auto callback) {
         media_expiry = std::move(callback);
-        return nullptr;
+        return 0;
       },
       [](auto) {},
       [&]() { ++media_expirations; },

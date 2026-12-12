@@ -1455,18 +1455,7 @@ def render_hlsl(contract: dict[str, Any]) -> str:
 
 
 def _write_or_check(path: Path, expected: str, check: bool) -> bool:
-    if check:
-        try:
-            actual = path.read_text(encoding="utf-8")
-        except OSError:
-            print(f"missing generated contract: {path}", file=sys.stderr)
-            return False
-        if actual != expected:
-            print(f"stale generated contract: {path}", file=sys.stderr)
-            return False
-        return True
-    shader_manifest_generator._write_utf8_if_changed(path, expected)
-    return True
+    return shader_manifest_generator._write_or_check(path, expected, check, "contract")
 
 
 def main(argv: list[str] | None = None) -> int:

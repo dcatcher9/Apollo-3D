@@ -256,7 +256,7 @@ These variables come in addition to the ones above. As before, a machine's value
 | `TEXT_MASK_MINED` | The mined pictures the eye check found free of text (`animebg/`, `steamboat/`). |
 | `TEXT_MASK_SORTED` | The mined pictures with text, sorted by eye (`<source>/train`, `test-scene`, `test-overlay`). |
 | `TEXT_MASK_PD12M` | PD12M: `metadata/`, `pick.json` and `images/<style>/`. |
-| `TEXT_MASK_POOLS` | The output of `build_pools.py`: `pools.json` (`MASK_QUOTA`) and `test_groups.json`. |
+| `TEXT_MASK_POOLS` | The background lists from `build_pools.py` and the train/test assignments in `pools_split.json` from `split_pools.py`. |
 | `TEXT_MASK_REAL_TITLES` | Real titles: `frames/`, `frames2/` and `frames3/`, `stats.json`, the eye check's `find_*.jsonl` and `boxes_*.jsonl` (the training set's in `train3src/`), `empty/` (an `index.json` of `[]`), and the outputs `test/`, `test2/` and `train4/`. |
 | `TEXT_MASK_FP_TEST` | The text-free test groups `films/` (`frames/`, `keep.json`), `doodles-rows/test2/` and `doodles-cols/test3/`. |
 | `TEXT_MASK_DRAWINGS_TEST` | The line-drawing test: `drawings_cut.py`'s `frames/` and `exclude.txt`, the frames with text anywhere in the picture. This is a longer list than the band test's. |
@@ -322,11 +322,23 @@ they found. That is the jsonl files above, and `find_*.jsonl` and `boxes_*.jsonl
 each script's docstring gives the format. The checks of the Openclipart drawings, the Blender frames and
 the 'films' test group are lists inside `openclipart_drop.py`, `blender_keep.py` and `film_test_cut.py`.
 
+The archived AnimeBG lists account for 3,355 picture numbers (1,799 clean and 1,556 sorted),
+one fewer than the reported hit count. A picture with 500 protected pixels can have no region
+with at least 100 pixels. New runs list these hits separately under `unboxed` in `regions.json`
+so they can be inspected without changing the numbering of reviewed crops. The archive lacks
+the original regions file needed to attribute the historical difference.
+
+When reviewing new runs, keep the original `pictures.json` with its sheets. Review numbers are
+zero-based. A first-pass row refers to one sheet and may only mark numbers printed on that sheet.
+The second pass uses the original picture numbers even when the selected pictures fit on fewer
+sheets. Duplicate or unknown review IDs stop the export. If a new decision moves or removes
+pictures, export to fresh folders so earlier JPEGs cannot enter a different group.
+
 **4. Pools and test groups.**
 
 ```
 python -I build_pools.py $TEXT_MASK_POOLS $TEXT_MASK_MINE/check/pd1.jsonl $TEXT_MASK_MINE/check/pd2.jsonl
-python -I film_test_cut.py <the six drawn films> $TEXT_MASK_FP_TEST/films      # 70 of 262 frames
+python -I film_test_cut.py <the six drawn films> $TEXT_MASK_FP_TEST/films      # 70 of 262 frames in the original run
 python -I doodles_dense.py <quickdraw-dir> $TEXT_MASK_FP_TEST/doodles-rows 100 rows 7001
 python -I doodles_dense.py <quickdraw-dir> $TEXT_MASK_FP_TEST/doodles-cols 100 columns 7002
 ```
@@ -335,6 +347,26 @@ python -I doodles_dense.py <quickdraw-dir> $TEXT_MASK_FP_TEST/doodles-cols 100 c
 held-out test group cut from other sources: 219, 296 and 215 pictures, and 121 scene-text pictures held
 out from anime-bg. The 'simpleshow' and 'caminandes' groups are the line-drawing test of
 `drawings_cut.py`, without its frames with text: 72 and 46 frames.
+
+For a new split, run the following from `tools/text_mask` after preparing the background pools,
+film plates and clip art. Use a nonempty JSON object mapping group names to lists of readable
+image paths. The same manifest can be used for `TEXT_MASK_EVAL_FREE`.
+
+```
+python -I split_pools.py <text-free-test-manifest.json> [more-manifests.json ...]
+```
+
+The split excludes the three held-out films and Pepper&Carrot episode 6 when building the pools.
+Keep a separate cut directory per set of source videos. Existing PNGs are reused by name after
+verification. Use positive sampling intervals and sheet sizes. The review sheet font is
+`segoeui.ttf` in `TEXT_MASK_FONTS` (default `C:/Windows/Fonts`).
+
+The split and evaluation compare 48×27 grey thumbnails of the input at the host's chosen network
+shape. A repeat in the text-free evaluation has a maximum difference strictly below 12 levels.
+The split removes backgrounds within 30 levels of the text-free set, then assigns connected groups
+of near-copies together across picture pools. Clip art is still split by name. A rebuilt split can
+change membership. Keep the original lists for historical comparisons and use a fresh bank for a
+changed split. Repack the evaluation set and score both checkpoints on that same set.
 
 **5. Banks.**
 
@@ -488,6 +520,18 @@ target is derived from the text label. A host reads the text and line answers; a
 and their neighbours. It trains with `train2.py`'s loop, data and schedule, and the scorers written for `model2`
 run on it through `simple.py run`. Its measured rounds are in [RESULTS.md](RESULTS.md), "Simple model".
 
+Before reusing a synthetic bank, run `python bank.py verify <P1>/bank_l2/s27` for each seed folder.
+This read-only scan checks the images, label archives and declared shapes. It cannot establish whether
+the annotations are correct. A bank rendered by another code revision requires a fresh render or an
+explicit `--other-code` after review.
+
+For an interrupted run, repeat the training command with the original total step count and add
+`--resume <out>/ckpt-500.pt` (substitute the desired checkpoint). The trainer compares the code hash,
+data manifests, schedule and training settings. It restores the optimizer, generators and unfinished
+loss averages. Keep the original output folder or use a new one. To reuse weights from a different
+experiment or an older checkpoint without this metadata, choose a new output folder and use
+`--warm-start <net.pt>`. The optimizer and schedule then start from step zero.
+
 Outside data is named by `TEXT_MASK_P1` (the redesign's working folder: banks, tiers, the mixes and test banks),
 `TEXT_MASK_RESEARCH` (the outside test sets and clips) and, for the depth cache, `TEXT_MASK_DEPTH_CODE` and
 `TEXT_MASK_DEPTH_WEIGHTS`. The readers' verdicts and boxes are in `data/simple/`.
@@ -495,6 +539,8 @@ Outside data is named by `TEXT_MASK_P1` (the redesign's working folder: banks, t
 | File | Purpose |
 |---|---|
 | `simple.py` | The model, its loss, and the `train` and `run` entries. |
+| `scoring_nets.py` | Validates checkpoint names and loads training checkpoints on CPU so optimizer state stays off the GPU. |
+| `simple_bank.py` | Checks real-bank indices, applies shared label rules and writes the completed manifest. |
 | `simple/teach_all.py` | Labels the real frames and stills with the teacher's answers. |
 | `simple/teach_audit_sheets.py`, `simple/teach_mix.py` | The readers' audit sheets, and the training mix after the audit (`nl`: no item asks about lines). |
 | `simple/scope_train_sheets.py`, `simple/scope_apply.py` | The scope sheets, and the scope applied to a bank: out-of-scope overlay text becomes ignore. |
@@ -516,6 +562,14 @@ python simple.py run simple/depth_ring.py name=<net.pt> [...]
 python simple.py run simple/scope_test.py name=<net.pt> [...]
 python simple.py run simple/lines_real_score.py name=<net.pt> [...]
 ```
+
+Use a distinct name for each checkpoint in a comparison. Paths may contain `=`. When building
+a new mix, keep the original banks intact. The audit sheets highlight strokes at the training
+threshold (`CUT`, currently 38 of 255). The reviews refer to item and element numbers, so check
+the sheets again when source ordering or labels change. New manifests record the index digest,
+review decisions and line policy as those stages run. They cannot detect edits to an individual
+PNG or label archive made outside the pipeline. After a review change, rebuild the affected
+stages into new folders before starting a new run.
 
 An ignored stroke is written as `CUT // 2`: over 'no' and under the cut. A real-frame figure is fair only for
 frames no training mix holds: `real_tier` is in the mix, so `real_host2.py`'s real part is a training figure for a

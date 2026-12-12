@@ -23,6 +23,7 @@
 #include <cstring>
 #include <exception>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -33,6 +34,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -42,6 +44,7 @@
 #include "gpu_workload_arbiter.h"
 #include "offline_sbs_contract.h"
 #include "offline_sbs_digest.h"
+#include "offline_sbs_file_handle.h"
 #include "offline_sbs_filesystem.h"
 #include "offline_sbs_job_files.h"
 #include "offline_sbs_job_worker.h"
@@ -336,34 +339,6 @@ namespace offline_sbs {
 
     class publication_file_t {
     public:
-      ~publication_file_t() {
-        if (handle_ != INVALID_HANDLE_VALUE) {
-          CloseHandle(handle_);
-        }
-      }
-
-      publication_file_t(const publication_file_t &) = delete;
-      publication_file_t &operator=(const publication_file_t &) = delete;
-
-      publication_file_t(publication_file_t &&other) noexcept:
-          source_(std::move(other.source_)),
-          identity_(std::move(other.identity_))
-          , handle_(std::exchange(other.handle_, INVALID_HANDLE_VALUE))
-      {
-      }
-
-      publication_file_t &operator=(publication_file_t &&other) noexcept {
-        if (this != &other) {
-          if (handle_ != INVALID_HANDLE_VALUE) {
-            CloseHandle(handle_);
-          }
-          handle_ = std::exchange(other.handle_, INVALID_HANDLE_VALUE);
-          source_ = std::move(other.source_);
-          identity_ = std::move(other.identity_);
-        }
-        return *this;
-      }
-
       [[nodiscard]] const nlohmann::json &identity() const {
         return identity_;
       }
@@ -377,7 +352,7 @@ namespace offline_sbs {
         if (missing) {
           *missing = false;
         }
-        const HANDLE handle = CreateFileW(
+        safe_filesystem::unique_handle_t handle {CreateFileW(
           source.c_str(),
           FILE_READ_ATTRIBUTES | DELETE,
           FILE_SHARE_READ,
@@ -385,8 +360,8 @@ namespace offline_sbs {
           OPEN_EXISTING,
           FILE_FLAG_OPEN_REPARSE_POINT,
           nullptr
-        );
-        if (handle == INVALID_HANDLE_VALUE) {
+        )};
+        if (!handle) {
           const auto open_error = GetLastError();
           if (
             missing &&
@@ -402,23 +377,14 @@ namespace offline_sbs {
             std::to_string(open_error) + ")";
           return std::nullopt;
         }
-        BY_HANDLE_FILE_INFORMATION information {};
-        const BOOL inspected = GetFileInformationByHandle(handle, &information);
-        const auto inspect_error = inspected ? ERROR_SUCCESS : GetLastError();
-        const auto size =
-          (static_cast<std::uint64_t>(information.nFileSizeHigh) << 32u) |
-          information.nFileSizeLow;
-        if (
-          !inspected ||
-          (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
-          (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-          size == 0
-        ) {
-          CloseHandle(handle);
+        const safe_filesystem::file_info_t file {handle.get()};
+        const auto &information = file.info;
+        const auto size = safe_filesystem::file_bytes(information);
+        if (!file.regular() || size == 0) {
           error =
             "staged output is not a non-empty, non-reparse regular file "
             "(Windows error " +
-            std::to_string(inspect_error) + ")";
+            std::to_string(file.error) + ")";
           return std::nullopt;
         }
         nlohmann::json identity {
@@ -428,14 +394,13 @@ namespace offline_sbs {
           {"size_bytes", size},
         };
         if (expected_identity && identity != *expected_identity) {
-          CloseHandle(handle);
           error = "staged output identity changed after worker attestation";
           return std::nullopt;
         }
         return publication_file_t {
           source,
           std::move(identity),
-          handle
+          std::move(handle)
         };
       }
 
@@ -503,7 +468,7 @@ namespace offline_sbs {
         };
         if (
           !SetFileInformationByHandle(
-            handle_,
+            handle_.get(),
             FileDispositionInfo,
             &disposition,
             sizeof(disposition)
@@ -520,16 +485,16 @@ namespace offline_sbs {
       publication_file_t(
         fs::path source,
         nlohmann::json identity,
-        const HANDLE handle
+        safe_filesystem::unique_handle_t handle
       ):
           source_(std::move(source)),
           identity_(std::move(identity)),
-          handle_(handle) {
+          handle_(std::move(handle)) {
       }
 
       fs::path source_;
       nlohmann::json identity_;
-      HANDLE handle_ = INVALID_HANDLE_VALUE;
+      safe_filesystem::unique_handle_t handle_;
     };
 
     fs::path staging_path_for(
@@ -694,7 +659,7 @@ namespace offline_sbs {
     mutable std::mutex mutex;
     mutable std::mutex browse_mutex;
     std::condition_variable_any changed;
-    std::map<std::string, std::shared_ptr<record_t>> jobs;
+    std::map<std::string, std::shared_ptr<record_t>, std::less<>> jobs;
     std::uint64_t next_retention_sequence = 0;
     std::optional<std::string> active_id;
     std::optional<std::string> pending_id;
@@ -709,6 +674,42 @@ namespace offline_sbs {
     explicit impl_t(service_config_t value, worker_runner_t worker):
         config(std::move(value)),
         runner(std::move(worker)) {
+    }
+
+    static service_reply_t unavailable() {
+      return {.code = error_code_e::not_initialized, .error = "offline SBS job manager is not running"};
+    }
+
+    // Run before validation and again after reacquiring the lock for admission.
+    std::optional<service_reply_t> creation_blocker_locked() const {
+      if (!started || stopping) {
+        return unavailable();
+      }
+      if (active_id) {
+        return service_reply_t {
+          .code = error_code_e::busy,
+          .error = "another offline SBS job is already active",
+          .job = jobs.at(*active_id)->snapshot,
+        };
+      }
+      return std::nullopt;
+    }
+
+    enum class access_e { read, modify };
+
+    std::shared_ptr<record_t> find_job_locked(std::string_view id, access_e access, service_reply_t &failure) const {
+      if (!started || (stopping && access == access_e::modify)) {
+        failure = unavailable();
+        return {};
+      }
+      const auto found = jobs.find(id);
+      if (found == jobs.end()) {
+        failure = {.code = error_code_e::not_found, .error = "offline SBS job was not found"};
+        return {};
+      }
+      // Keep the record alive through persistence, retention pruning and reply
+      // construction, including queued jobs that immediately become terminal.
+      return found->second;
     }
 
     bool run_user_filesystem_action(
@@ -1861,12 +1862,12 @@ namespace offline_sbs {
           outcome.error = "native offline worker threw an unknown exception";
         }
 
-        // The outer worker is now reaped. Remove frame caches/chunks regardless of outcome;
-        // cancellation cannot rely on the force-killed child's exception cleanup.
+        // Leave the work tree intact if cancellation could not confirm worker exit.
+        const bool cleanup_failed = outcome.canceled && !outcome.error.empty();
         std::string transient_error;
         std::string transient_access_error;
         bool transient_removed = false;
-        for (int attempt = 0; attempt < 3; ++attempt) {
+        for (int attempt = 0; !cleanup_failed && attempt < 3; ++attempt) {
           transient_error.clear();
           transient_access_error.clear();
           const bool accessed = run_user_filesystem_action([&]() {
@@ -1890,7 +1891,7 @@ namespace offline_sbs {
           }
           std::this_thread::sleep_for(50ms);
         }
-        if (!transient_removed) {
+        if (!cleanup_failed && !transient_removed) {
           BOOST_LOG(warning) << "Could not remove offline SBS transient work ["sv
                              << record->snapshot.id << "]: "sv
                              << (transient_access_error.empty() ?
@@ -1904,7 +1905,11 @@ namespace offline_sbs {
           const bool user_canceled =
             record->snapshot.state == job_state_e::canceling;
           std::string completion_error;
-          if (shutdown_interruption) {
+          if (cleanup_failed) {
+            record->snapshot.state = job_state_e::failed;
+            record->snapshot.progress.phase = "failed";
+            record->snapshot.error = std::move(outcome.error);
+          } else if (shutdown_interruption) {
             record->snapshot.state = job_state_e::interrupted;
             record->snapshot.progress.phase = "interrupted";
             record->snapshot.error =
@@ -2343,18 +2348,8 @@ namespace offline_sbs {
   service_reply_t job_service_t::create(const create_request_t &request) {
     {
       std::lock_guard lock {impl_->mutex};
-      if (!impl_->started || impl_->stopping) {
-        return {
-          .code = error_code_e::not_initialized,
-          .error = "offline SBS job manager is not running",
-        };
-      }
-      if (impl_->active_id) {
-        return {
-          .code = error_code_e::busy,
-          .error = "another offline SBS job is already active",
-          .job = impl_->jobs.at(*impl_->active_id)->snapshot,
-        };
+      if (auto blocked = impl_->creation_blocker_locked()) {
+        return std::move(*blocked);
       }
       std::string root_error;
       if (!revalidate_pins(
@@ -2445,18 +2440,8 @@ namespace offline_sbs {
     // admission after reacquiring it so a concurrent create/shutdown cannot race this job
     // into the queue.
     std::lock_guard lock {impl_->mutex};
-    if (!impl_->started || impl_->stopping) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not running",
-      };
-    }
-    if (impl_->active_id) {
-      return {
-        .code = error_code_e::busy,
-        .error = "another offline SBS job is already active",
-        .job = impl_->jobs.at(*impl_->active_id)->snapshot,
-      };
+    if (auto blocked = impl_->creation_blocker_locked()) {
+      return std::move(*blocked);
     }
     if (
       request.operation == operation_e::convert &&
@@ -2855,23 +2840,11 @@ namespace offline_sbs {
 
   service_reply_t job_service_t::cancel(const std::string_view id) {
     std::lock_guard lock {impl_->mutex};
-    if (!impl_->started || impl_->stopping) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not running",
-      };
+    service_reply_t failure;
+    const auto record = impl_->find_job_locked(id, impl_t::access_e::modify, failure);
+    if (!record) {
+      return failure;
     }
-    const auto iterator = impl_->jobs.find(std::string {id});
-    if (iterator == impl_->jobs.end()) {
-      return {
-        .code = error_code_e::not_found,
-        .error = "offline SBS job was not found",
-      };
-    }
-    // Keep an owning reference through persistence, pruning, and reply construction.
-    // A queued cancellation becomes terminal immediately and may itself be selected by
-    // retention when timestamps tie or the wall clock moves backwards.
-    const auto record = iterator->second;
     if (is_terminal(record->snapshot.state)) {
       return {
         .code = error_code_e::conflict,
@@ -2917,20 +2890,11 @@ namespace offline_sbs {
 
   service_reply_t job_service_t::clear(const std::string_view id) {
     std::lock_guard lock {impl_->mutex};
-    if (!impl_->started || impl_->stopping) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not running",
-      };
+    service_reply_t failure;
+    const auto record = impl_->find_job_locked(id, impl_t::access_e::modify, failure);
+    if (!record) {
+      return failure;
     }
-    const auto iterator = impl_->jobs.find(std::string {id});
-    if (iterator == impl_->jobs.end()) {
-      return {
-        .code = error_code_e::not_found,
-        .error = "offline SBS job was not found",
-      };
-    }
-    const auto record = iterator->second;
     if (!is_terminal(record->snapshot.state)) {
       return {
         .code = error_code_e::conflict,
@@ -2956,22 +2920,14 @@ namespace offline_sbs {
 
   service_reply_t job_service_t::get(const std::string_view id) const {
     std::lock_guard lock {impl_->mutex};
-    if (!impl_->started) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not running",
-      };
-    }
-    const auto iterator = impl_->jobs.find(std::string {id});
-    if (iterator == impl_->jobs.end()) {
-      return {
-        .code = error_code_e::not_found,
-        .error = "offline SBS job was not found",
-      };
+    service_reply_t failure;
+    const auto record = impl_->find_job_locked(id, impl_t::access_e::read, failure);
+    if (!record) {
+      return failure;
     }
     return {
       .ok = true,
-      .job = iterator->second->snapshot,
+      .job = record->snapshot,
     };
   }
 
@@ -3351,6 +3307,20 @@ namespace offline_sbs {
 #endif
       return global_service_owner;
     }
+
+    // Keep the service alive across each request, even if shutdown begins during dispatch.
+    template<class Operation, class Argument>
+    auto dispatch_job_request(Operation operation, const Argument &argument) {
+      auto service = facade_owner().ready_service();
+      if (service) {
+        return std::invoke(operation, *service, argument);
+      }
+      using reply_t = std::invoke_result_t<Operation, job_service_t &, const Argument &>;
+      return reply_t {
+        .code = error_code_e::not_initialized,
+        .error = "offline SBS job manager is not initialized",
+      };
+    }
   }  // namespace
 
   void configure_default_service() {
@@ -3377,58 +3347,23 @@ namespace offline_sbs {
   }
 
   service_reply_t create(const create_request_t &request) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->create(request);
+    return dispatch_job_request(&job_service_t::create, request);
   }
 
   service_reply_t cancel(const std::string_view id) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->cancel(id);
+    return dispatch_job_request(&job_service_t::cancel, id);
   }
 
   service_reply_t clear(const std::string_view id) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->clear(id);
+    return dispatch_job_request(&job_service_t::clear, id);
   }
 
   service_reply_t get(const std::string_view id) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->get(id);
+    return dispatch_job_request(&job_service_t::get, id);
   }
 
   browse_reply_t browse(const browse_request_t &request) {
-    auto service = facade_owner().ready_service();
-    if (!service) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not initialized",
-      };
-    }
-    return service->browse(request);
+    return dispatch_job_request(&job_service_t::browse, request);
   }
 
   std::vector<job_snapshot_t> list() {

@@ -23,6 +23,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import authenticated_metric_sources  # noqa: E402
+from png_test_support import assert_fixture_equal  # noqa: E402
 import make_synth_clips  # noqa: E402
 import prepare_public_datasets  # noqa: E402
 import run_eval  # noqa: E402
@@ -437,7 +438,7 @@ class EvalContractTests(unittest.TestCase):
             for frame_id in generated_frames:
                 with open(generated_frames[frame_id], "rb") as actual, open(
                         committed_frames[frame_id], "rb") as expected:
-                    self.assertEqual(actual.read(), expected.read(), frame_id)
+                    assert_fixture_equal(self, actual.read(), expected.read(), frame_id)
         return committed_frames
 
     def test_exposure_probe_is_reproducible_and_exposure_only(self):
@@ -533,6 +534,7 @@ class EvalContractTests(unittest.TestCase):
             "sbs_interocular_phase_chroma.py",
             "sbs_interocular_photometric_rivalry.py", "sbs_stereo_window_metrics.py",
             "sbs_subtitle_metrics.py", "sbs_warp_shear_metrics.py",
+            "sbs_mapping_shape.py",
             "direct_geometry_contract.py", "thresholds.json",
         })
 
@@ -3688,6 +3690,26 @@ class EvalContractTests(unittest.TestCase):
             self.assertEqual([r["dataset_frame"] for r in rows], [1, 2])
             self.assertTrue(os.path.exists(os.path.join(out, "frame_00000.png")))
             self.assertTrue(os.path.exists(os.path.join(out, "gt_depth", "frame_00001.png")))
+
+
+class EvaluationPathTests(unittest.TestCase):
+    def test_label_cannot_alias_another_dataset_or_result(self):
+        with tempfile.TemporaryDirectory() as root:
+            original = os.path.join(root, "another-clip")
+            os.makedirs(original)
+            try:
+                os.symlink(original, os.path.join(root, "clip"), target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("directory symlinks are unavailable")
+            for module in (run_eval, prepare_public_datasets):
+                with self.subTest(module=module.__name__), self.assertRaisesRegex(ValueError, "aliases"):
+                    module.confined_child(root, "clip", "clip ID")
+
+    def test_cross_platform_labels_cannot_alias_windows_paths(self):
+        for module in (run_eval, prepare_public_datasets):
+            for name in ("clip.", "clip ", "clip:stream", "clip\0name", "clip*"):
+                with self.subTest(name=name, module=module.__name__), self.assertRaises(ValueError):
+                    module.safe_path_component(name, "clip ID")
 
 
 if __name__ == "__main__":

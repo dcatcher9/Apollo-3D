@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -35,10 +36,6 @@ namespace thread_pool_util {
     }
 
     ~ThreadPool() noexcept {
-      if (!_continue) {
-        return;
-      }
-
       stop();
       join();
     }
@@ -62,12 +59,19 @@ namespace thread_pool_util {
     }
 
     void start(int threads) {
+      if (threads < 1 || !_thread.empty()) {
+        throw std::logic_error("Invalid thread pool start");
+      }
+      _thread.reserve(threads);
       _continue = true;
-
-      _thread.resize(threads);
-
-      for (auto &t : _thread) {
-        t = std::thread(&ThreadPool::_main, this);
+      try {
+        for (int i = 0; i < threads; ++i) {
+          _thread.emplace_back(&ThreadPool::_main, this);
+        }
+      } catch (...) {
+        stop();
+        join();
+        throw;
       }
     }
 
@@ -80,8 +84,9 @@ namespace thread_pool_util {
 
     void join() {
       for (auto &t : _thread) {
-        t.join();
+        if (t.joinable()) t.join();
       }
+      _thread.clear();
     }
 
   public:

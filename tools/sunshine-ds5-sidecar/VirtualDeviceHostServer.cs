@@ -3,6 +3,65 @@ using System.Threading.Channels;
 
 namespace Sunshine.Ds5Sidecar;
 
+// One pending snapshot per controller and effect. Keep insertion order so that a
+// continuously changing motor cannot starve a second device or a final reset.
+internal sealed class FeedbackQueue
+{
+    private readonly LinkedList<Protocol.Message> _pending = new();
+    private readonly Dictionary<(byte, Protocol.MessageType), LinkedListNode<Protocol.Message>> _index = new();
+
+    internal void Update(Protocol.Message message)
+    {
+        lock (_pending)
+        {
+            var key = (message.Payload[0], message.Type);
+            if (_index.TryGetValue(key, out var node))
+            {
+                // Each report carries both effects but only flags the changed sides.
+                if (message.Type == Protocol.MessageType.AdaptiveTriggers)
+                    message.Payload[2] |= node.Value.Payload[2];
+                node.Value = message;
+            }
+            else
+                _index.Add(key, _pending.AddLast(message));
+        }
+    }
+
+    internal void Forget(byte device)
+    {
+        lock (_pending)
+        {
+            var node = _pending.First;
+            while (node != null)
+            {
+                var next = node.Next;
+                if (node.Value.Payload[0] == device)
+                {
+                    _index.Remove((device, node.Value.Type));
+                    _pending.Remove(node);
+                }
+                node = next;
+            }
+        }
+    }
+
+    internal bool TryRead(out Protocol.Message message)
+    {
+        lock (_pending)
+        {
+            if (_pending.First is not { } node)
+            {
+                message = default;
+                return false;
+            }
+            message = node.Value;
+            _pending.RemoveFirst();
+            _index.Remove((message.Payload[0], message.Type));
+            return true;
+        }
+    }
+}
+
 internal sealed class VirtualDeviceHostServer : IAsyncDisposable
 {
     private readonly string _pipeName;
@@ -10,7 +69,8 @@ internal sealed class VirtualDeviceHostServer : IAsyncDisposable
     private readonly DeviceRegistry _devices;
     private readonly Channel<Protocol.Message> _controlOutgoing;
     private readonly Channel<Protocol.Message> _realtimeOutgoing;
-    private readonly SemaphoreSlim _outgoingSignal = new(0, 1);
+    private readonly FeedbackQueue _feedback = new();
+    private readonly Channel<bool> _outgoingSignal = Channel.CreateBounded<bool>(1);
     private NamedPipeServerStream? _pipe;
     private CancellationTokenSource? _sessionCancellation;
 
@@ -58,10 +118,14 @@ internal sealed class VirtualDeviceHostServer : IAsyncDisposable
             }
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             _sessionCancellation = linked;
-            var writer = WriteLoopAsync(pipe, linked.Token);
+            var writer = WatchWriterAsync(pipe, linked);
             try
             {
                 await ReadLoopAsync(pipe, linked.Token);
+            }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested)
+            {
+                // Writer failure or host shutdown canceled a pending read.
             }
             catch (EndOfStreamException)
             {
@@ -88,8 +152,9 @@ internal sealed class VirtualDeviceHostServer : IAsyncDisposable
                     {
                         // Expected when the owner or host cancellation stops the writer.
                     }
-                    catch (IOException) when (linked.IsCancellationRequested || !pipe.IsConnected)
+                    catch (IOException error)
                     {
+                        Console.Error.WriteLine($"DualSense sidecar pipe writer stopped: {error.Message}");
                         // A pending WriteAsync/FlushAsync reports a broken owner pipe as
                         // IOException on Windows. Cleanup must still destroy every device.
                     }
@@ -172,13 +237,29 @@ internal sealed class VirtualDeviceHostServer : IAsyncDisposable
 
     private void Emit(Protocol.Message message)
     {
-        var written = message.Type is Protocol.MessageType.HapticsPcm
-            ? _realtimeOutgoing.Writer.TryWrite(message)
-            : _controlOutgoing.Writer.TryWrite(message);
-        if (written)
+        if (message.Type is Protocol.MessageType.Rumble or Protocol.MessageType.Led or Protocol.MessageType.AdaptiveTriggers)
+            _feedback.Update(message);
+        else if (message.Type == Protocol.MessageType.HapticsPcm)
+            _realtimeOutgoing.Writer.TryWrite(message);
+        else
         {
-            try { _outgoingSignal.Release(); }
-            catch (SemaphoreFullException) { /* One wakeup drains the complete bounded queue. */ }
+            if (message.Type == Protocol.MessageType.DetachReply)
+                _feedback.Forget(message.Payload[0]);
+            _controlOutgoing.Writer.TryWrite(message);
+        }
+        // A single pending signal is enough to drain every queue.
+        _outgoingSignal.Writer.TryWrite(true);
+    }
+
+    private async Task WatchWriterAsync(Stream pipe, CancellationTokenSource session)
+    {
+        try
+        {
+            await WriteLoopAsync(pipe, session.Token);
+        }
+        finally
+        {
+            session.Cancel();
         }
     }
 
@@ -186,7 +267,7 @@ internal sealed class VirtualDeviceHostServer : IAsyncDisposable
     {
         while (!cancellationToken.IsCancellationRequested)
         {
-            await _outgoingSignal.WaitAsync(cancellationToken);
+            await _outgoingSignal.Reader.ReadAsync(cancellationToken);
             while (!cancellationToken.IsCancellationRequested)
             {
                 Protocol.Message message;
@@ -194,7 +275,7 @@ internal sealed class VirtualDeviceHostServer : IAsyncDisposable
                 {
                     // Reliable request replies always take priority over feedback.
                 }
-                else if (_realtimeOutgoing.Reader.TryRead(out message))
+                else if (_feedback.TryRead(out message) || _realtimeOutgoing.Reader.TryRead(out message))
                 {
                     // High-rate audio/feedback is bounded and may be superseded.
                 }
@@ -234,7 +315,7 @@ internal sealed class VirtualDeviceHostServer : IAsyncDisposable
     {
         _sessionCancellation?.Cancel();
         _devices.Dispose();
-        _outgoingSignal.Dispose();
+        _outgoingSignal.Writer.TryComplete();
         _pipe?.Dispose();
         return ValueTask.CompletedTask;
     }

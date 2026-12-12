@@ -93,59 +93,31 @@ namespace crypto {
 
   namespace cipher {
 
-    static int init_decrypt_gcm(cipher_ctx_t &ctx, aes_t *key, aes_t *iv, bool padding) {
+    static bool prepare_gcm(cipher_ctx_t &ctx, const aes_t &key, const aes_t *iv, bool encrypt) {
+      if (key.size() != 16 || !iv || iv->empty() || iv->size() > std::numeric_limits<int>::max()) {
+        return false;
+      }
+      const int length = static_cast<int>(iv->size());
+      if (ctx) {
+        // Never pass a shorter buffer to a context configured for a longer IV.
+        if (!EVP_CIPHER_CTX_cipher(ctx.get()) || EVP_CIPHER_CTX_iv_length(ctx.get()) != length) {
+          return false;
+        }
+        if (EVP_CipherInit_ex(ctx.get(), nullptr, nullptr, nullptr, iv->data(), encrypt) != 1) {
+          ctx.reset();
+          return false;
+        }
+        return true;
+      }
       ctx.reset(EVP_CIPHER_CTX_new());
-
-      if (!ctx) {
-        return -1;
+      if (!ctx ||
+          EVP_CipherInit_ex(ctx.get(), EVP_aes_128_gcm(), nullptr, nullptr, nullptr, encrypt) != 1 ||
+          EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IVLEN, length, nullptr) != 1 ||
+          EVP_CipherInit_ex(ctx.get(), nullptr, nullptr, key.data(), iv->data(), encrypt) != 1) {
+        ctx.reset();
+        return false;
       }
-
-      if (EVP_DecryptInit_ex(ctx.get(), EVP_aes_128_gcm(), nullptr, nullptr, nullptr) != 1) {
-        return -1;
-      }
-
-      if (EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IVLEN, iv->size(), nullptr) != 1) {
-        return -1;
-      }
-
-      if (EVP_DecryptInit_ex(ctx.get(), nullptr, nullptr, key->data(), iv->data()) != 1) {
-        return -1;
-      }
-      EVP_CIPHER_CTX_set_padding(ctx.get(), padding);
-
-      return 0;
-    }
-
-    static int init_encrypt_gcm(cipher_ctx_t &ctx, aes_t *key, aes_t *iv, bool padding) {
-      ctx.reset(EVP_CIPHER_CTX_new());
-
-      if (!ctx || EVP_EncryptInit_ex(ctx.get(), EVP_aes_128_gcm(), nullptr, nullptr, nullptr) != 1) {
-        return -1;
-      }
-
-      if (EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IVLEN, iv->size(), nullptr) != 1) {
-        return -1;
-      }
-
-      if (EVP_EncryptInit_ex(ctx.get(), nullptr, nullptr, key->data(), iv->data()) != 1) {
-        return -1;
-      }
-      EVP_CIPHER_CTX_set_padding(ctx.get(), padding);
-
-      return 0;
-    }
-
-    static int init_encrypt_cbc(cipher_ctx_t &ctx, aes_t *key, aes_t *iv, bool padding) {
-      ctx.reset(EVP_CIPHER_CTX_new());
-
-      // Gen 7 servers use 128-bit AES ECB
-      if (EVP_EncryptInit_ex(ctx.get(), EVP_aes_128_cbc(), nullptr, key->data(), iv->data()) != 1) {
-        return -1;
-      }
-
-      EVP_CIPHER_CTX_set_padding(ctx.get(), padding);
-
-      return 0;
+      return true;
     }
 
     int gcm_t::decrypt(const std::string_view &tagged_cipher, std::vector<std::uint8_t> &plaintext, aes_t *iv) {
@@ -168,13 +140,8 @@ namespace crypto {
         return fail();
       }
 
-      if (!decrypt_ctx && init_decrypt_gcm(decrypt_ctx, &key, iv, padding)) {
-        return fail();
-      }
-
-      // Calling with cipher == nullptr results in a parameter change
-      // without requiring a reallocation of the internal cipher ctx.
-      if (EVP_DecryptInit_ex(decrypt_ctx.get(), nullptr, nullptr, nullptr, iv->data()) != 1) {
+      if (tagged_cipher.size() - tag_size > std::numeric_limits<int>::max() ||
+          !prepare_gcm(decrypt_ctx, key, iv, false)) {
         return fail();
       }
 
@@ -186,7 +153,7 @@ namespace crypto {
 
       auto remaining_cipher = cipher.substr(plaintext_prefix.size());
       const auto remainder_capacity = std::max<std::size_t>(
-        round_to_pkcs7_padded(remaining_cipher.size()),
+        remaining_cipher.size(),
         EVP_MAX_BLOCK_LENGTH
       );
       plaintext_remainder.resize(remainder_capacity);
@@ -249,14 +216,8 @@ namespace crypto {
         encrypt_ctx.reset();
         return false;
       };
-      if (!encrypt_ctx && init_encrypt_gcm(encrypt_ctx, &key, iv, padding)) {
-        return fail();
-      }
-
-      // Calling with cipher == nullptr results in a parameter change
-      // without requiring a reallocation of the internal cipher ctx.
-      if (EVP_EncryptInit_ex(encrypt_ctx.get(), nullptr, nullptr, nullptr, iv->data()) != 1) {
-        return fail();
+      if (!tag || !ciphertext || !prepare_gcm(encrypt_ctx, key, iv, true)) {
+        return false;
       }
 
       int update_outlen, final_outlen;
@@ -280,92 +241,76 @@ namespace crypto {
 
     bool gcm_t::encrypt(const std::string_view &plaintext, std::uint8_t *tagged_cipher, aes_t *iv) {
       // This overload handles the common case of [GCM tag][cipher text] buffer layout
-      return encrypt(plaintext, tagged_cipher, tagged_cipher + tag_size, iv);
+      return tagged_cipher && encrypt(plaintext, tagged_cipher, tagged_cipher + tag_size, iv);
+    }
+
+    static int transform_ecb(
+      EVP_CIPHER_CTX *ctx,
+      const aes_t &key,
+      bool padding,
+      bool encrypt,
+      std::string_view input,
+      std::vector<std::uint8_t> &output
+    ) {
+      output.clear();
+      if (!ctx || key.size() != 16 || input.size() > std::numeric_limits<int>::max() - 16) {
+        return -1;
+      }
+      auto cleanup = util::fail_guard([ctx]() { EVP_CIPHER_CTX_reset(ctx); });
+      if (EVP_CipherInit_ex(ctx, EVP_aes_128_ecb(), nullptr, key.data(), nullptr, encrypt) != 1 ||
+          EVP_CIPHER_CTX_set_padding(ctx, padding) != 1) {
+        return -1;
+      }
+      output.resize(input.size() + 16);
+      int written = 0, final = 0;
+      if (EVP_CipherUpdate(ctx, output.data(), &written,
+                           reinterpret_cast<const std::uint8_t *>(input.data()), static_cast<int>(input.size())) != 1 ||
+          EVP_CipherFinal_ex(ctx, output.data() + written, &final) != 1) {
+        output.clear();
+        return -1;
+      }
+      output.resize(written + final);
+      return 0;
     }
 
     int ecb_t::decrypt(const std::string_view &cipher, std::vector<std::uint8_t> &plaintext) {
-      auto fg = util::fail_guard([this]() {
-        EVP_CIPHER_CTX_reset(decrypt_ctx.get());
-      });
-
-      // Gen 7 servers use 128-bit AES ECB
-      if (EVP_DecryptInit_ex(decrypt_ctx.get(), EVP_aes_128_ecb(), nullptr, key.data(), nullptr) != 1) {
-        return -1;
-      }
-
-      EVP_CIPHER_CTX_set_padding(decrypt_ctx.get(), padding);
-      plaintext.resize(round_to_pkcs7_padded(cipher.size()));
-
-      int update_outlen, final_outlen;
-
-      if (EVP_DecryptUpdate(decrypt_ctx.get(), plaintext.data(), &update_outlen, (const std::uint8_t *) cipher.data(), cipher.size()) != 1) {
-        return -1;
-      }
-
-      if (EVP_DecryptFinal_ex(decrypt_ctx.get(), plaintext.data() + update_outlen, &final_outlen) != 1) {
-        return -1;
-      }
-
-      plaintext.resize(update_outlen + final_outlen);
-      return 0;
+      return transform_ecb(decrypt_ctx.get(), key, padding, false, cipher, plaintext);
     }
 
     int ecb_t::encrypt(const std::string_view &plaintext, std::vector<std::uint8_t> &cipher) {
-      auto fg = util::fail_guard([this]() {
-        EVP_CIPHER_CTX_reset(encrypt_ctx.get());
-      });
-
-      // Gen 7 servers use 128-bit AES ECB
-      if (EVP_EncryptInit_ex(encrypt_ctx.get(), EVP_aes_128_ecb(), nullptr, key.data(), nullptr) != 1) {
-        return -1;
-      }
-
-      EVP_CIPHER_CTX_set_padding(encrypt_ctx.get(), padding);
-      cipher.resize(round_to_pkcs7_padded(plaintext.size()));
-
-      int update_outlen, final_outlen;
-
-      // Encrypt into the caller's buffer
-      if (EVP_EncryptUpdate(encrypt_ctx.get(), cipher.data(), &update_outlen, (const std::uint8_t *) plaintext.data(), plaintext.size()) != 1) {
-        return -1;
-      }
-
-      if (EVP_EncryptFinal_ex(encrypt_ctx.get(), cipher.data() + update_outlen, &final_outlen) != 1) {
-        return -1;
-      }
-
-      cipher.resize(update_outlen + final_outlen);
-      return 0;
+      return transform_ecb(encrypt_ctx.get(), key, padding, true, plaintext, cipher);
     }
 
-    /**
-     * This function encrypts the given plaintext using the AES key in CBC mode. The initialization vector (IV) is also provided.
-     * The function handles the creation and initialization of the encryption context, and manages the encryption process.
-     * The resulting ciphertext is written into the cipher buffer.
-     */
-    int cbc_t::encrypt(const std::string_view &plaintext, std::uint8_t *cipher, aes_t *iv) {
-      if (!encrypt_ctx && init_encrypt_cbc(encrypt_ctx, &key, iv, padding)) {
+    int cbc_t::encrypt(const std::string_view &plaintext, std::span<std::uint8_t> cipher, aes_t *iv) {
+      if (key.size() != 16 || !iv || iv->size() != 16 ||
+          plaintext.size() > std::numeric_limits<int>::max() - 16 ||
+          (!padding && plaintext.size() % 16 != 0) ||
+          cipher.size() < (padding ? round_to_pkcs7_padded(plaintext.size()) : plaintext.size())) {
         return -1;
       }
-
-      // Calling with cipher == nullptr results in a parameter change
-      // without requiring a reallocation of the internal cipher ctx.
-      if (EVP_EncryptInit_ex(encrypt_ctx.get(), nullptr, nullptr, nullptr, iv->data()) != 1) {
+      if (!padding && plaintext.empty()) {
+        return 0;
+      }
+      if (!encrypt_ctx) {
+        encrypt_ctx.reset(EVP_CIPHER_CTX_new());
+        if (!encrypt_ctx ||
+            EVP_EncryptInit_ex(encrypt_ctx.get(), EVP_aes_128_cbc(), nullptr, key.data(), iv->data()) != 1 ||
+            EVP_CIPHER_CTX_set_padding(encrypt_ctx.get(), padding) != 1) {
+          encrypt_ctx.reset();
+          return -1;
+        }
+      } else if (EVP_EncryptInit_ex(encrypt_ctx.get(), nullptr, nullptr, nullptr, iv->data()) != 1) {
+        encrypt_ctx.reset();
         return -1;
       }
-
-      int update_outlen, final_outlen;
-
-      // Encrypt into the caller's buffer
-      if (EVP_EncryptUpdate(encrypt_ctx.get(), cipher, &update_outlen, (const std::uint8_t *) plaintext.data(), plaintext.size()) != 1) {
+      int written = 0, final = 0;
+      if (EVP_EncryptUpdate(encrypt_ctx.get(), cipher.data(), &written,
+                            reinterpret_cast<const std::uint8_t *>(plaintext.data()), static_cast<int>(plaintext.size())) != 1 ||
+          EVP_EncryptFinal_ex(encrypt_ctx.get(), cipher.data() + written, &final) != 1) {
+        encrypt_ctx.reset();
         return -1;
       }
-
-      if (EVP_EncryptFinal_ex(encrypt_ctx.get(), cipher + update_outlen, &final_outlen) != 1) {
-        return -1;
-      }
-
-      return update_outlen + final_outlen;
+      return written + final;
     }
 
     ecb_t::ecb_t(const aes_t &key, bool padding):

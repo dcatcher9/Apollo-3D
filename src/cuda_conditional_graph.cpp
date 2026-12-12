@@ -352,25 +352,22 @@ namespace cuda_conditional_graph {
           return result;
         }
 
-        dependency_count = 0u;
-        result.cuda_result = cuda.graph_node_get_dependencies(
-          second, nullptr, &dependency_count
-        );
-        if (result.cuda_result != CUDA_SUCCESS || dependency_count != 1u) {
+        const auto has_only_dependency = [&](CUgraphNode node, CUgraphNode expected) {
+          std::size_t count = 0;
+          result.cuda_result = cuda.graph_node_get_dependencies(node, nullptr, &count);
+          CUgraphNode dependency = nullptr;
+          if (result.cuda_result == CUDA_SUCCESS && count == 1u) {
+            result.cuda_result = cuda.graph_node_get_dependencies(node, &dependency, &count);
+            if (result.cuda_result == CUDA_SUCCESS && count == 1u && dependency == expected) {
+              return true;
+            }
+          }
           result.result = result.cuda_result == CUDA_SUCCESS ?
                             scalar_prefix_result_e::rejected :
                             scalar_prefix_result_e::cuda_error;
-          return result;
-        }
-        CUgraphNode second_dependency = nullptr;
-        result.cuda_result = cuda.graph_node_get_dependencies(
-          second, &second_dependency, &dependency_count
-        );
-        if (result.cuda_result != CUDA_SUCCESS || dependency_count != 1u ||
-            second_dependency != first) {
-          result.result = result.cuda_result == CUDA_SUCCESS ?
-                            scalar_prefix_result_e::rejected :
-                            scalar_prefix_result_e::cuda_error;
+          return false;
+        };
+        if (!has_only_dependency(second, first)) {
           return result;
         }
 
@@ -398,25 +395,7 @@ namespace cuda_conditional_graph {
           return result;
         }
 
-        dependency_count = 0u;
-        result.cuda_result = cuda.graph_node_get_dependencies(
-          first_kernel, nullptr, &dependency_count
-        );
-        if (result.cuda_result != CUDA_SUCCESS || dependency_count != 1u) {
-          result.result = result.cuda_result == CUDA_SUCCESS ?
-                            scalar_prefix_result_e::rejected :
-                            scalar_prefix_result_e::cuda_error;
-          return result;
-        }
-        CUgraphNode kernel_dependency = nullptr;
-        result.cuda_result = cuda.graph_node_get_dependencies(
-          first_kernel, &kernel_dependency, &dependency_count
-        );
-        if (result.cuda_result != CUDA_SUCCESS || dependency_count != 1u ||
-            kernel_dependency != second) {
-          result.result = result.cuda_result == CUDA_SUCCESS ?
-                            scalar_prefix_result_e::rejected :
-                            scalar_prefix_result_e::cuda_error;
+        if (!has_only_dependency(first_kernel, second)) {
           return result;
         }
 

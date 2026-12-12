@@ -249,7 +249,7 @@ namespace input {
       Token relative_sentinel,
       bool left_is_pressed
     ) noexcept {
-      return token != nullptr && token != relative_sentinel && !left_is_pressed;
+      return token != Token {} && token != relative_sentinel && !left_is_pressed;
     }
 
     /** Complete reset only after every allocated virtual gamepad has been freed synchronously. */

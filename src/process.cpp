@@ -2132,7 +2132,7 @@ namespace proc {
     assert(!_hdr_worker.joinable());
   }
 
-  void refresh(const std::string &file_name, bool needs_terminate, bool wait_for_display_driver) {
+  refresh_result_e refresh(const std::string &file_name, bool needs_terminate, bool wait_for_display_driver, bool strict) {
     std::lock_guard lock(process_state_mutex);
     if (needs_terminate) {
       proc.terminate(false, false);
@@ -2142,7 +2142,7 @@ namespace proc {
     // Replacing proc here would otherwise discard the only owner of that display.
     if (proc._display_session.owns_display() || proc._display_session.prepared()) {
       BOOST_LOG(warning) << "Deferring app configuration refresh while virtual-display cleanup remains owned by the process."sv;
-      return;
+      return refresh_result_e::deferred;
     }
     // This holds process_state_mutex. Without the wait it is one attempt and no sleep; the
     // launch path initializes the driver again when a session actually needs it.
@@ -2160,10 +2160,11 @@ namespace proc {
       }
     }
 
-    auto proc_opt = proc::parse(file_name);
-
-    if (proc_opt) {
-      proc = std::move(*proc_opt);
+    auto proc_opt = proc::parse(file_name, strict);
+    if (!proc_opt) {
+      return refresh_result_e::failed;
     }
+    proc = std::move(*proc_opt);
+    return refresh_result_e::applied;
   }
 }  // namespace proc

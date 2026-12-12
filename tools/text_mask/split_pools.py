@@ -9,7 +9,7 @@ plates_with_text.json) and the clip art (TEXT_MASK_CLIPART/keep.json); writes TE
 'plates' and 'clips'.
 - A background that is a near-copy of a text-free test picture (thumbnail max difference under T grey levels, the
   test's own repeat rule widened from 12 to 30) is dropped from both sides: the test pictures stay as they are.
-- Near-copies within a pool (the same picture recoloured, frames of one shot) are grouped and kept on one side; a
+- Near-copies across all picture pools (the same picture recoloured, frames of one shot) are grouped and kept on one side; a
   group goes to 'test' when the hash of its first path falls in the lowest TEST_SHARE. Clip art is split by name
   (its pieces are composed into scenes, not shown whole).
 """
@@ -20,40 +20,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
 import paths  # noqa: E402
+from review_files import save_json  # noqa: E402
+from picture_similarity import matches, read_rgb, thumbnail  # noqa: E402
 
 T = 30.
 TEST_SHARE = .1
-
-
-def look(f):
-    """A 48x27 grey thumbnail at the network's shape (as evaluate2._look reads a picture)."""
-    im = cv2.imdecode(np.fromfile(str(f), np.uint8), cv2.IMREAD_REDUCED_COLOR_4)
-    if im is None:
-        return None
-    im = cv2.resize(im, (960, 544), interpolation=cv2.INTER_AREA)
-    return cv2.resize(im.mean(2).astype(np.float32), (48, 27), interpolation=cv2.INTER_AREA)
-
-
-def looks(files):
-    out, kept = [], []
-    for f in files:
-        x = look(f)
-        if x is not None:
-            out.append(x)
-            kept.append(f)
-    return kept, (np.stack(out) if out else np.zeros((0, 27, 48), np.float32))
-
-
-def nearest(a, b, chunk=32):
-    """For each thumbnail of a, the least max-difference to any of b."""
-    best = np.full(len(a), np.inf, np.float32)
-    for i in range(0, len(a), chunk):
-        best[i:i + chunk] = np.abs(a[i:i + chunk, None] - b[None]).max((2, 3)).min(1)
-    return best
 
 
 def groups(th):
@@ -66,12 +40,10 @@ def groups(th):
             parent[i] = parent[parent[i]]
             i = parent[i]
         return i
-    for i in range(0, n, 16):
-        d = np.abs(th[i:i + 16, None] - th[None]).max((2, 3))
-        for a, b in zip(*np.nonzero(d < T)):
-            ra, rb = root(i + int(a)), root(int(b))
-            if ra != rb:
-                parent[ra] = rb
+    for i, look in enumerate(th):
+        neighbours, _ = matches(look, th[:i], T)
+        for j in neighbours:
+            parent[root(i)] = root(int(j))
     return [root(i) for i in range(n)]
 
 
@@ -85,7 +57,9 @@ def main():
     for m in sys.argv[1:]:
         groups_ = json.loads(Path(m).read_text(encoding='utf-8'))
         test_files += [f for v in groups_.values() for f in v]
-    _, test_th = looks(sorted(set(test_files)))
+    if not test_files:
+        raise SystemExit('split_pools requires a nonempty text-free test manifest')
+    test_th = np.stack([thumbnail(read_rgb(f)) for f in sorted(set(test_files))])
     pools = {k: [str(p) for p in v] for k, v in
              json.loads((paths.pools() / 'pools.json').read_text(encoding='utf-8')).items()}
     plates = sorted((paths.work() / 'plates').glob('*.jpg'))
@@ -96,24 +70,32 @@ def main():
     clip_dir = paths.outside('TEXT_MASK_CLIPART', 'the clip art folder with keep.json')
     clips = [str(clip_dir / n) for n in json.loads((clip_dir / 'keep.json').read_text(encoding='utf-8'))]
     out = {'train': {}, 'test': {}, 'dropped': [], 'threshold': T}
+    # A frame may occur in more than one pool under different filenames.
+    kept, looks = [], []
     for k, files in pools.items():
-        kept, th = looks(files)
-        near = nearest(th, test_th) if len(test_th) else np.full(len(kept), np.inf)
-        drop = near < T
-        out['dropped'] += [f for f, d in zip(kept, drop) if d]
-        kept, th = [f for f, d in zip(kept, drop) if not d], th[~drop]
-        g = groups(th)
-        first = {}
-        for f, r in zip(kept, g):
-            first.setdefault(r, f)
-        for s in ('train', 'test'):
-            out[s][k] = [f for f, r in zip(kept, g) if side(Path(first[r]).name) == s]
-        print(f'{k}: {len(files)} files, {int(drop.sum())} near test pictures dropped, {len(set(g))} groups, '
-              f'train {len(out["train"][k])}, test {len(out["test"][k])}', flush=True)
+        out['train'][k], out['test'][k] = [], []
+        for f in files:
+            look = thumbnail(read_rgb(f))
+            if len(matches(look, test_th, T)[0]):
+                out['dropped'].append(f)
+            else:
+                kept.append((k, f))
+                looks.append(look)
+    # Use the first filename for an entire connected component, even across pools.
+    assigned = {}
+    components = groups(np.stack(looks)) if looks else []
+    for (k, f), root in zip(kept, components):
+        if root not in assigned:
+            assigned[root] = side(Path(f).name)
+        out[assigned[root]][k].append(f)
+    for k, files in pools.items():
+        train, test = len(out['train'][k]), len(out['test'][k])
+        print(f'{k}: {len(files)} files, {len(files) - train - test} near test pictures dropped, '
+              f'train {train}, test {test}', flush=True)
     for s in ('train', 'test'):
         out[s]['clips'] = [f for f in clips if side(Path(f).name) == s]
     print(f'clips: train {len(out["train"]["clips"])}, test {len(out["test"]["clips"])}')
-    (paths.pools() / 'pools_split.json').write_text(json.dumps(out, indent=1), encoding='utf-8')
+    save_json(paths.pools() / 'pools_split.json', out, indent=1)
 
 
 if __name__ == '__main__':

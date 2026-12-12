@@ -74,11 +74,11 @@ namespace nvhttp {
   /** Read the state file: the host's unique ID and the authorized clients. */
   void load_state();
   /** Authorize a newly paired client; re-pairing an authorized certificate changes nothing. */
-  void add_authorized_client(const p_named_cert_t &named_cert_p);
+  bool add_authorized_client(const p_named_cert_t &named_cert_p);
   /** The current record of a client, or null once it is no longer authorized. */
   p_named_cert_t refresh_authorized_client(const p_named_cert_t &identity);
   /** Verify a TLS peer against the authorized clients. Null on success, else the reason. */
   const char *verify_authorized_client(crypto::x509_t::element_type *x509, p_named_cert_t &named_cert_p);
   /** Revoke every client. The caller has already ended the active session. */
-  void revoke_all_clients();
+  bool revoke_all_clients();
 }  // namespace nvhttp

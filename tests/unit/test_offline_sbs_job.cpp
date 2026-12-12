@@ -1937,6 +1937,43 @@ TEST(OfflineSbsJob, EnforcesOneActiveJobAndCancelsTheWholeWorkerContract) {
   service.shutdown();
 }
 
+TEST(OfflineSbsJob, CancellationReportsWorkerCleanupFailure) {
+  temporary_tree_t tree;
+  const auto input = tree.path / "source.mkv";
+  write_nonempty(input, "source");
+  std::atomic_bool entered {false};
+
+  offline_sbs::job_service_t service {
+    service_config(tree.path),
+    [&entered](const offline_sbs::worker_context_t &,
+               const std::stop_token stop,
+               const offline_sbs::progress_callback_t &) {
+      entered = true;
+      while (!stop.stop_requested()) {
+        std::this_thread::sleep_for(2ms);
+      }
+      return offline_sbs::worker_outcome_t {.canceled = true, .error = "worker still running"};
+    }
+  };
+  std::string error;
+  ASSERT_TRUE(service.start(error)) << error;
+  const auto first = service.create({
+    .input_path = input,
+    .operation = offline_sbs::operation_e::evaluate,
+  });
+  ASSERT_TRUE(first.ok);
+  for (int iteration = 0; iteration < 200 && !entered; ++iteration) {
+    std::this_thread::sleep_for(2ms);
+  }
+  ASSERT_TRUE(entered);
+
+  ASSERT_TRUE(service.cancel(first.job->id).ok);
+  const auto terminal = wait_for_terminal(service, first.job->id);
+  EXPECT_EQ(terminal.state, offline_sbs::job_state_e::failed);
+  EXPECT_EQ(terminal.error, "worker still running");
+  service.shutdown();
+}
+
 TEST(OfflineSbsJob, RestartRecoveryNeverResumesAnUnfinishedGpuJob) {
   temporary_tree_t tree;
   const auto config = service_config(tree.path);

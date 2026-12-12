@@ -13,10 +13,8 @@ import os
 import threading
 
 import sbsbench
+from eval_support import CLIP_SCORING_MAX_WORKERS
 from PIL import Image
-
-
-CLIP_SCORING_MAX_WORKERS = 16
 
 
 def _configured_pixel_budget_pixels():

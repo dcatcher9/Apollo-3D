@@ -23,9 +23,7 @@ const savingId = ref('')
 let stopPolling = null
 
 const virtualDisplayOnlyEnabled = computed(() => {
-  const value = props.config?.local_ar_virtual_display_only
-  if (value === undefined || value === null || value === '') return true
-  return settingEnabled(value)
+  return settingEnabled(props.config?.local_ar_virtual_display_only, true)
 })
 
 const setVirtualDisplayOnly = event => {

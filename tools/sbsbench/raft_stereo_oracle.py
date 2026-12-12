@@ -26,6 +26,11 @@ from typing import Iterable
 import numpy as np
 from PIL import Image
 
+if __package__:
+    from .oracle_common import repository_revision as _git_revision, sha256 as _sha256
+else:
+    from oracle_common import repository_revision as _git_revision, sha256 as _sha256
+
 
 SCHEMA = 1
 MIN_SUPPORT_PIXELS = 64
@@ -33,27 +38,6 @@ DEFAULT_LR_LIMIT_PX = 1.0
 DEFAULT_MIN_SUPPORT_PCT = 0.5
 DEFAULT_MIN_TEXTURE_COVERAGE_PCT = 20.0
 DEFAULT_TEXTURE_THRESHOLD = 2.0 / 255.0
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _git_revision(repo: Path) -> str | None:
-    head_path = repo / ".git" / "HEAD"
-    if not head_path.is_file():
-        return None
-    head = head_path.read_text(encoding="ascii").strip()
-    if not head.startswith("ref: "):
-        return head or None
-    ref_path = repo / ".git" / head[5:]
-    if ref_path.is_file():
-        return ref_path.read_text(encoding="ascii").strip() or None
-    return None
 
 
 def _split_sbs(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

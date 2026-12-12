@@ -32,6 +32,17 @@ GROUND = 3      # ground pixels taken for each labelled one: the hardest
 FLOOR = .005    # and at least this share of the ground (a picture without text still has a hardest part)
 
 
+TRAINING_KEYS = ('stroke', 'ignore', 'deco', 'deco_ignore')
+
+
+def model_input(rgb_u8, band_u8=None):
+    """Reduce the native RGB in floating point. A supplied byte band is for historical scoring only."""
+    if band_u8 is not None:
+        return band_u8.permute(2, 0, 1)[None].float() / 255
+    h, w = rgb_u8.shape[:2]
+    return F.interpolate((rgb_u8.float() / 255)[None].permute(0, 3, 1, 2), net_size(h, w), mode='area')
+
+
 class Simple(nn.Module):
     def __init__(self):
         super().__init__()
@@ -75,10 +86,7 @@ class Simple(nn.Module):
         text); last_lines: the line answer GHxGW, where a line is the likeliest of the three; last_wordless: zeros
         (there is no such plane: every block is kept). chunk and skip are model2's and unused."""
         H, W, _ = rgb_u8.shape
-        if band_u8 is None:
-            band = F.interpolate((rgb_u8.float() / 255)[None].permute(0, 3, 1, 2), net_size(H, W), mode='area')
-        else:
-            band = band_u8.permute(2, 0, 1)[None].float() / 255
+        band = model_input(rgb_u8, band_u8)
         with torch.autocast('cuda', dtype=torch.bfloat16):
             kind, _ = self(band)
         p = torch.softmax(kind.float(), 1)
@@ -97,10 +105,7 @@ class Simple(nn.Module):
         host shows come from this, in FP32 as the exported model. With return_lines, also return the raw line
         decision at network resolution for the separate line diagnostic."""
         H, W, _ = rgb_u8.shape
-        if band_u8 is None:
-            band = F.interpolate((rgb_u8.float() / 255)[None].permute(0, 3, 1, 2), net_size(H, W), mode='area')
-        else:
-            band = band_u8.permute(2, 0, 1)[None].float() / 255
+        band = model_input(rgb_u8, band_u8)
         p = torch.softmax(self(band)[0].float(), 1)
         line = p[:, 2:3]
         strong = line >= .5
@@ -112,13 +117,23 @@ class Simple(nn.Module):
         return (shown, strong[0, 0].cpu().numpy()) if return_lines else shown
 
 
-def balanced(cost, labelled, ground):
-    """The mean of cost over the labelled pixels and the hardest of the ground (all: same shape; bool masks)."""
-    n = int(labelled.sum())
-    g = cost[ground]
-    k = min(len(g), max(GROUND * n, int(FLOOR * len(g))))
-    hard = g.topk(k).values.sum() if k else cost.sum() * 0.
-    return ((cost * labelled).sum() + hard) / max(1, n + k)
+def balanced(cost, labelled, ground, counts=None):
+    """The mean over labelled pixels and the exact hardest ground pixels."""
+    if counts is None:
+        counts = torch.stack((labelled.sum(), ground.sum())).tolist()
+    n, available = counts
+    k = min(available, max(GROUND * n, int(FLOOR * available)))
+    total = (cost * labelled).sum()
+    if k:
+        # A known-size gather avoids CUDA synchronizing to discover the length of cost[ground].
+        # Preserve the compacted order so topk breaks ties as in the original loss.
+        if hasattr(torch, 'nonzero_static'):
+            indices = torch.nonzero_static(ground.flatten(), size=available).flatten()
+            candidates = cost.flatten().index_select(0, indices)
+        else:
+            candidates = cost[ground]
+        total = total + candidates.topk(k).values.sum()
+    return total / max(1, n + k)
 
 
 def dice(p, target, asked):
@@ -140,8 +155,6 @@ def losses(m, kind, blocks, _lines, b, _blob_weight=None):
     cost = -torch.logsumexp(logp.masked_fill(~allowed, float('-inf')), 1)
     p = logp.exp()
     labelled, ground = ~allowed[:, 0], allowed[:, 0] & ~(allowed[:, 1] & allowed[:, 2])
-    out = {'kind': balanced(cost, labelled, ground),
-           'text_dice': dice(p[:, 1], t_yes, ~t_ign), 'line_dice': dice(p[:, 2], d_yes, ~d_ign)}
     # the block target from the text label alone: the text cells, their gaps closed, a cell of margin, less the
     # lines; the cells around it, and those not certainly free of text, are not asked
     near = lambda x, k: F.max_pool2d(x.float()[:, None], k, 1, k // 2)[:, 0] > 0  # noqa: E731
@@ -150,11 +163,16 @@ def losses(m, kind, blocks, _lines, b, _blob_weight=None):
     c_yes = near(~near(~near(ct, 5), 5) | ct, 3) & ~(cl & ~ct)
     c_ok = c_yes | ~(cell(~t_no) | near(c_yes, 5))
     x = F.binary_cross_entropy_with_logits(blocks[:, 0], c_yes.float(), reduction='none')
-    out['block'] = balanced(x, c_yes, c_ok & ~c_yes) + dice(torch.sigmoid(blocks[:, 0]), c_yes, c_ok)
+    c_ground = c_ok & ~c_yes
+    # One host read for the two dynamic top-k sizes.
+    counts = torch.stack((labelled.sum(), ground.sum(), c_yes.sum(), c_ground.sum())).tolist()
+    out = {'kind': balanced(cost, labelled, ground, counts[:2]),
+           'text_dice': dice(p[:, 1], t_yes, ~t_ign), 'line_dice': dice(p[:, 2], d_yes, ~d_ign)}
+    out['block'] = balanced(x, c_yes, c_ground, counts[2:]) + dice(torch.sigmoid(blocks[:, 0]), c_yes, c_ok)
     with torch.no_grad():  # readings, not terms: the labelled pixels the net answers right
         hit = p.argmax(1)
-        out['text_hit'] = (hit == 1)[t_yes].float().mean() if t_yes.any() else cost.sum() * 0.
-        out['line_hit'] = (hit == 2)[d_yes].float().mean() if d_yes.any() else cost.sum() * 0.
+        out['text_hit'] = ((hit == 1) & t_yes).sum() / t_yes.sum().clamp_min(1)
+        out['line_hit'] = ((hit == 2) & d_yes).sum() / d_yes.sum().clamp_min(1)
     return out
 
 
@@ -189,9 +207,8 @@ if __name__ == '__main__':
     mode, sys.argv = sys.argv[1], sys.argv[2:]
     if mode == 'train':
         import train2
-        train2.Net, train2.losses = Simple, losses
         sys.argv.insert(0, 'train2.py')
-        train2.main()
+        train2.main(keys=TRAINING_KEYS, model_factory=Simple, loss_fn=losses, trainer='simple.py')
     else:
         model2.load = load
         runpy.run_path(sys.argv[0], run_name='__main__')

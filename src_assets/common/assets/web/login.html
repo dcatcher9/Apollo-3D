@@ -33,13 +33,8 @@
             <label for="rememberUsername" class="form-check-label">{{ $t('login.remember_username') }}</label>
             <input type="checkbox" class="form-check-input" id="rememberUsername" v-model="rememberUsername"/>
           </div>
-          <button type="submit" class="btn btn-apollo-primary w-100" v-bind:disabled="loading">
-            {{ $t('welcome.login') }}
-          </button>
-          <div class="alert alert-danger" v-if="error"><b>{{ $t('_common.error') }}</b> {{error}}</div>
-          <div class="alert alert-success" v-if="success">
-            <b>{{ $t('_common.success') }}</b> {{ $t('welcome.login_success') }}
-          </div>
+          <auth-submit :loading="loading" :success="success" :error="error"
+                       :success-message="$t('welcome.login_success')"></auth-submit>
         </form>
       </div>
     </section>
@@ -48,62 +43,43 @@
 
 <script type="module">
   import { createApp, ref } from "vue"
+  import AuthSubmit from './AuthSubmit.vue'
   import { loadAutoTheme } from './theme'
+  import { loadLoginUsername, writePreference } from './preferences.js'
   import { initApp } from './init'
   import { ApiError, postJson } from './api'
 
   let app = createApp({
+    components: { AuthSubmit },
     setup() {
       loadAutoTheme()
 
-      const error = ref('');
-      const success = ref(false);
-      const loading = ref(false);
-      const rememberUsername = ref(false);
-      const data = {
-        error,
-        success,
-        loading,
-        rememberUsername,
+      const username = loadLoginUsername()
+      return {
+        error: ref(''),
+        success: ref(false),
+        loading: ref(false),
+        rememberUsername: ref(Boolean(username)),
         passwordData: {
-          username: '',
+          username: username || '',
           password: ''
         }
       }
-
-      // Older Sunshine 3D versions could store a plaintext password in localStorage. Migrate only
-      // the username and remove the legacy value as soon as this page is loaded.
-      const legacyLogin = localStorage.getItem('login')
-      if (legacyLogin) {
-        try {
-          const { username } = JSON.parse(legacyLogin);
-          if (username) localStorage.setItem('login_username', username)
-        } catch (e) {
-          console.error('Reading legacy login failed!', e);
-        }
-        localStorage.removeItem('login')
-      }
-
-      const savedUsername = localStorage.getItem('login_username')
-      if (savedUsername) {
-        rememberUsername.value = true
-        data.passwordData.username = savedUsername
-      }
-
-      return data
     },
     methods: {
       login() {
+        if (this.loading || this.success) return
+        const username = this.passwordData.username
         this.error = null;
         this.loading = true;
         if (!this.rememberUsername) {
-          localStorage.removeItem('login_username')
+          writePreference('login_username', null)
         }
         postJson("./api/login", this.passwordData).then(() => {
           this.loading = false;
           this.success = true;
           if (this.rememberUsername) {
-            localStorage.setItem('login_username', this.passwordData.username);
+            writePreference('login_username', username);
           }
           const url = new URL(window.location);
           const redirectUrl = url.searchParams.get('redir');

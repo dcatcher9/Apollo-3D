@@ -27,6 +27,24 @@ TEST(ConfigHttpAppOrder, DuplicateRequestsConsumeFirstRemainingMatchAndPreserveO
   EXPECT_EQ(result, json::array({first, second, nullptr, invalid_uuid, missing_uuid, tail}));
 }
 
+TEST(ConfigHttpAppOrder, ReversedOrderWithUnknownAndExtraRequestsPreservesUnspecifiedApps) {
+  json apps = json::array();
+  json order = json::array({"missing"});
+  for (int i = 0; i < 4096; ++i) {
+    apps.push_back({{"uuid", std::to_string(i)}});
+    if (i % 2 == 0) {
+      order.push_back(std::to_string(4095 - i));
+    }
+  }
+  order.push_back("4095");
+  const auto result = confighttp::reorder_app_list(std::move(apps), order);
+  ASSERT_EQ(result.size(), 4096u);
+  for (int i = 0; i < 2048; ++i) {
+    EXPECT_EQ(result.at(i).at("uuid"), std::to_string(4095 - 2 * i));
+    EXPECT_EQ(result.at(2048 + i).at("uuid"), std::to_string(2 * i));
+  }
+}
+
 TEST(ConfigHttpAppOrder, EmptyOrderRetainsAllEntriesAndTheirOriginalOrder) {
   const auto expected = json::array({{{"uuid", "one"}}, 3, {{"name", "no UUID"}}, {{"uuid", "two"}}});
   auto apps = expected;

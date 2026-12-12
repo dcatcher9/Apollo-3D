@@ -14,15 +14,13 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import paths  # noqa: E402
 import evaluate2 as V  # noqa: E402
-import model2  # noqa: E402
+from scoring_nets import named_nets  # noqa: E402
 
 BLOB = 50
 B = (paths.p1() / 'teach_mix2_nl/s27')
 test = json.loads((paths.SIMPLE_LABELS / 'scope_test.json').read_text())
 dev = torch.device('cuda')
-for a in sys.argv[1:]:
-    name, path = a.split('=')
-    m = model2.load(torch.load(path, map_location=dev, weights_only=True), dev)
+for name, m in named_nets(sys.argv[1:], dev):
     text = hit = pics = area = total = 0
     for n in test:
         im = cv2.imread(str(B / f'{n:06d}.png'))[..., ::-1].copy()

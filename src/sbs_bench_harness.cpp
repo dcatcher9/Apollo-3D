@@ -44,6 +44,7 @@
 // platform includes
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include "sbs_bench_readback.h"
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <nlohmann/json.hpp>
@@ -482,107 +483,60 @@ namespace sbs_bench {
       return decode_wic_bgra(dec.Get(), out);
     }
 
-    bool save_png(IWICImagingFactory *factory, const fs::path &path,
-                  UINT w, UINT h, const std::vector<uint8_t> &bgra) {
-      if (!factory) {
+    bool save_wic_png(const fs::path &path, UINT w, UINT h, const WICPixelFormatGUID &expected,
+                      UINT bytes_per_pixel, const void *pixels, size_t size) {
+      const auto stride = static_cast<uint64_t>(w) * bytes_per_pixel;
+      if (!g_wic || !w || !h || stride > UINT_MAX || size > UINT_MAX || stride * h != size) {
         return false;
       }
-      ComPtr<IWICStream> stream;
-      if (FAILED(factory->CreateStream(&stream))) {
-        return false;
-      }
-      if (FAILED(stream->InitializeFromFilename(path.wstring().c_str(), GENERIC_WRITE))) {
-        return false;
-      }
-      ComPtr<IWICBitmapEncoder> enc;
-      if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc))) {
-        return false;
-      }
-      if (FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache))) {
-        return false;
-      }
-      ComPtr<IWICBitmapFrameEncode> fe;
-      ComPtr<IPropertyBag2> props;
-      if (FAILED(enc->CreateNewFrame(&fe, &props))) {
-        return false;
-      }
-      if (FAILED(fe->Initialize(props.Get()))) {
-        return false;
-      }
-      fe->SetSize(w, h);
-      WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
-      fe->SetPixelFormat(&fmt);
-      if (FAILED(fe->WritePixels(h, w * 4, (UINT) bgra.size(), const_cast<uint8_t *>(bgra.data())))) {
-        return false;
-      }
-      return SUCCEEDED(fe->Commit()) && SUCCEEDED(enc->Commit());
+      return publish_file_atomically(path, [&](const fs::path &temporary) {
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapEncoder> enc;
+        ComPtr<IWICBitmapFrameEncode> frame;
+        ComPtr<IPropertyBag2> props;
+        WICPixelFormatGUID format = expected;
+        // WIC may substitute a different format even when SetPixelFormat succeeds.
+        return SUCCEEDED(g_wic->CreateStream(&stream)) &&
+               SUCCEEDED(stream->InitializeFromFilename(temporary.c_str(), GENERIC_WRITE)) &&
+               SUCCEEDED(g_wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) &&
+               SUCCEEDED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)) &&
+               SUCCEEDED(enc->CreateNewFrame(&frame, &props)) &&
+               SUCCEEDED(frame->Initialize(props.Get())) &&
+               SUCCEEDED(frame->SetSize(w, h)) &&
+               SUCCEEDED(frame->SetPixelFormat(&format)) && IsEqualGUID(format, expected) &&
+               SUCCEEDED(frame->WritePixels(h, static_cast<UINT>(stride), static_cast<UINT>(size),
+                                            const_cast<BYTE *>(static_cast<const BYTE *>(pixels)))) &&
+               SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
+      });
     }
 
-    bool save_png(const fs::path &path, UINT w, UINT h,
-                  const std::vector<uint8_t> &bgra) {
-      return save_png(g_wic.Get(), path, w, h, bgra);
+    bool save_png(const fs::path &path, UINT w, UINT h, const std::vector<uint8_t> &bgra) {
+      return save_wic_png(path, w, h, GUID_WICPixelFormat32bppBGRA, 4, bgra.data(), bgra.size());
     }
 
     bool save_gray16_png(const fs::path &path, UINT w, UINT h, const std::vector<uint16_t> &gray) {
-      ComPtr<IWICStream> stream;
-      if (FAILED(g_wic->CreateStream(&stream))) {
-        return false;
-      }
-      if (FAILED(stream->InitializeFromFilename(path.wstring().c_str(), GENERIC_WRITE))) {
-        return false;
-      }
-      ComPtr<IWICBitmapEncoder> enc;
-      if (FAILED(g_wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc))) {
-        return false;
-      }
-      if (FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache))) {
-        return false;
-      }
-      ComPtr<IWICBitmapFrameEncode> fe;
-      ComPtr<IPropertyBag2> props;
-      if (FAILED(enc->CreateNewFrame(&fe, &props))) {
-        return false;
-      }
-      if (FAILED(fe->Initialize(props.Get()))) {
-        return false;
-      }
-      fe->SetSize(w, h);
-      WICPixelFormatGUID fmt = GUID_WICPixelFormat16bppGray;
-      fe->SetPixelFormat(&fmt);
-      if (FAILED(fe->WritePixels(h, w * 2, (UINT) (gray.size() * 2), (BYTE *) const_cast<uint16_t *>(gray.data())))) {
-        return false;
-      }
-      return SUCCEEDED(fe->Commit()) && SUCCEEDED(enc->Commit());
+      return save_wic_png(path, w, h, GUID_WICPixelFormat16bppGray, 2, gray.data(), gray.size() * sizeof(uint16_t));
     }
 
-    void dump_uint_mask(ID3D11Device *dev, ID3D11DeviceContext *ctx,
+    bool dump_uint_mask(ID3D11Device *dev, ID3D11DeviceContext *ctx,
                         ID3D11ShaderResourceView *srv, const fs::path &path,
                         ComPtr<ID3D11Texture2D> &stage_cache) {
       if (!srv) {
-        return;
+        return false;
       }
-      ComPtr<ID3D11Resource> resource;
-      srv->GetResource(&resource);
-      ComPtr<ID3D11Texture2D> texture;
-      if (FAILED(resource.As(&texture))) {
-        return;
+      auto texture = readback::source_of<ID3D11Texture2D>(srv);
+      if (!texture) {
+        return false;
       }
       D3D11_TEXTURE2D_DESC desc {};
       texture->GetDesc(&desc);
-      if (!stage_cache) {
-        auto stage_desc = desc;
-        stage_desc.Usage = D3D11_USAGE_STAGING;
-        stage_desc.BindFlags = 0;
-        stage_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        stage_desc.MiscFlags = 0;
-        if (FAILED(dev->CreateTexture2D(&stage_desc, nullptr, &stage_cache))) {
-          return;
-        }
+      if (desc.Format != DXGI_FORMAT_R32_UINT) return false;
+      if (!readback::queue_copy(dev, ctx, texture.Get(), desc, stage_cache)) {
+        return false;
       }
-      ctx->CopyResource(stage_cache.Get(), texture.Get());
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
-        return;
+      readback::mapped_read_t mapped {ctx, stage_cache.Get(), desc.Width * sizeof(std::uint32_t)};
+      if (!mapped) {
+        return false;
       }
       std::vector<uint16_t> gray((size_t) desc.Width * desc.Height);
       for (UINT y = 0; y < desc.Height; ++y) {
@@ -592,34 +546,27 @@ namespace sbs_bench {
           gray[(size_t) y * desc.Width + x] = row[x] ? 65535u : 0u;
         }
       }
-      ctx->Unmap(stage_cache.Get(), 0);
-      save_gray16_png(path, desc.Width, desc.Height, gray);
+      mapped.unmap();
+      return save_gray16_png(path, desc.Width, desc.Height, gray);
     }
 
     // Read back a harness-only B8G8R8A8 diagnostic target without coupling it to the stream's
     // SDR/HDR format. Disocclusion masks use R=pre-fill hole and G=still unresolved after fill.
-    void dump_bgra8_texture(ID3D11Device *dev, ID3D11DeviceContext *ctx,
+    bool dump_bgra8_texture(ID3D11Device *dev, ID3D11DeviceContext *ctx,
                             ID3D11Texture2D *texture, const fs::path &path,
                             ComPtr<ID3D11Texture2D> &stage_cache) {
       if (!texture) {
-        return;
+        return false;
       }
       D3D11_TEXTURE2D_DESC d = {};
       texture->GetDesc(&d);
-      if (!stage_cache) {
-        D3D11_TEXTURE2D_DESC sd = d;
-        sd.Usage = D3D11_USAGE_STAGING;
-        sd.BindFlags = 0;
-        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        sd.MiscFlags = 0;
-        if (FAILED(dev->CreateTexture2D(&sd, nullptr, &stage_cache))) {
-          return;
-        }
+      if (d.Format != DXGI_FORMAT_B8G8R8A8_UNORM) return false;
+      if (!readback::queue_copy(dev, ctx, texture, d, stage_cache)) {
+        return false;
       }
-      ctx->CopyResource(stage_cache.Get(), texture);
-      D3D11_MAPPED_SUBRESOURCE mapped = {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
-        return;
+      readback::mapped_read_t mapped {ctx, stage_cache.Get(), d.Width * 4u};
+      if (!mapped) {
+        return false;
       }
       std::vector<uint8_t> pixels((size_t) d.Width * d.Height * 4);
       for (UINT y = 0; y < d.Height; ++y) {
@@ -627,8 +574,8 @@ namespace sbs_bench {
                     (const uint8_t *) mapped.pData + (size_t) y * mapped.RowPitch,
                     (size_t) d.Width * 4);
       }
-      ctx->Unmap(stage_cache.Get(), 0);
-      save_png(path, d.Width, d.Height, pixels);
+      mapped.unmap();
+      return save_png(path, d.Width, d.Height, pixels);
     }
 
     // Preserve the harness-only R32_FLOAT mapping target without quantization. Rows are
@@ -645,19 +592,11 @@ namespace sbs_bench {
       if (desc.Format != DXGI_FORMAT_R32_FLOAT) {
         return false;
       }
-      if (!stage_cache) {
-        auto stage_desc = desc;
-        stage_desc.Usage = D3D11_USAGE_STAGING;
-        stage_desc.BindFlags = 0;
-        stage_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        stage_desc.MiscFlags = 0;
-        if (FAILED(dev->CreateTexture2D(&stage_desc, nullptr, &stage_cache))) {
-          return false;
-        }
+      if (!readback::queue_copy(dev, ctx, texture, desc, stage_cache)) {
+        return false;
       }
-      ctx->CopyResource(stage_cache.Get(), texture);
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+      readback::mapped_read_t mapped {ctx, stage_cache.Get(), desc.Width * sizeof(float)};
+      if (!mapped) {
         return false;
       }
       std::ofstream out(path, std::ios::binary);
@@ -669,7 +608,7 @@ namespace sbs_bench {
       }
       out.flush();
       const bool succeeded = out.good();
-      ctx->Unmap(stage_cache.Get(), 0);
+      mapped.unmap();
       return succeeded;
     }
 
@@ -689,24 +628,12 @@ namespace sbs_bench {
       texture->GetDesc(&desc);
       if (desc.Format != expected_format || desc.Width == 0u || desc.Height == 0u ||
           desc.MipLevels != 1u || desc.ArraySize != 1u || desc.SampleDesc.Count != 1u) return false;
-      D3D11_TEXTURE2D_DESC previous {};
-      if (stage_cache) stage_cache->GetDesc(&previous);
-      if (!stage_cache || previous.Width != desc.Width || previous.Height != desc.Height ||
-          previous.Format != desc.Format) {
-        stage_cache.Reset();
-        auto stage_desc = desc;
-        stage_desc.Usage = D3D11_USAGE_STAGING;
-        stage_desc.BindFlags = 0u;
-        stage_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        stage_desc.MiscFlags = 0u;
-        if (FAILED(dev->CreateTexture2D(&stage_desc, nullptr, &stage_cache))) return false;
+      if (!readback::queue_copy(dev, ctx, texture.Get(), desc, stage_cache)) {
+        return false;
       }
-      ctx->CopyResource(stage_cache.Get(), texture.Get());
       const std::size_t row_bytes = desc.Width * bytes_per_pixel;
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) return false;
-      if (!mapped.pData || mapped.RowPitch < row_bytes) {
-        ctx->Unmap(stage_cache.Get(), 0u);
+      readback::mapped_read_t mapped {ctx, stage_cache.Get(), row_bytes};
+      if (!mapped) {
         return false;
       }
       std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -719,7 +646,7 @@ namespace sbs_bench {
         out.flush();
       }
       const bool succeeded = out.good();
-      ctx->Unmap(stage_cache.Get(), 0u);
+      mapped.unmap();
       return succeeded;
     }
 
@@ -746,6 +673,24 @@ namespace sbs_bench {
       return true;
     }
 
+    bool write_buffer(
+      ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Buffer *buffer,
+      const D3D11_BUFFER_DESC &desc, std::size_t byte_count, const fs::path &path,
+      ComPtr<ID3D11Buffer> &stage_cache
+    ) {
+      if (!readback::queue_copy(dev, ctx, buffer, desc, stage_cache)) {
+        return false;
+      }
+      readback::mapped_read_t mapped {ctx, stage_cache.Get()};
+      if (!mapped) {
+        return false;
+      }
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      out.write(static_cast<const char *>(mapped.pData), static_cast<std::streamsize>(byte_count));
+      out.close();
+      return out.good();
+    }
+
     // Preserve the exact raw model output for stage-by-stage parity checks. Unlike the display
     // PNG, this is not clamped or normalized: it is row-major float32, width*height values.
     bool dump_float_buffer(
@@ -760,10 +705,8 @@ namespace sbs_bench {
           element_count > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
         return false;
       }
-      ComPtr<ID3D11Resource> resource;
-      srv->GetResource(&resource);
-      ComPtr<ID3D11Buffer> buffer;
-      if (!resource || FAILED(resource.As(&buffer))) {
+      auto buffer = readback::source_of<ID3D11Buffer>(srv);
+      if (!buffer) {
         return false;
       }
       D3D11_BUFFER_DESC source_desc {};
@@ -772,39 +715,7 @@ namespace sbs_bench {
       if (byte_count > source_desc.ByteWidth) {
         return false;
       }
-      bool recreate_stage = !stage_cache;
-      if (stage_cache) {
-        D3D11_BUFFER_DESC stage_desc {};
-        stage_cache->GetDesc(&stage_desc);
-        recreate_stage = stage_desc.ByteWidth != source_desc.ByteWidth;
-      }
-      if (recreate_stage) {
-        stage_cache.Reset();
-        auto stage_desc = source_desc;
-        stage_desc.Usage = D3D11_USAGE_STAGING;
-        stage_desc.BindFlags = 0u;
-        stage_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        stage_desc.MiscFlags = 0u;
-        if (FAILED(dev->CreateBuffer(&stage_desc, nullptr, &stage_cache))) {
-          return false;
-        }
-      }
-      ctx->CopyResource(stage_cache.Get(), buffer.Get());
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
-        return false;
-      }
-      std::ofstream out(path, std::ios::binary | std::ios::trunc);
-      if (out) {
-        out.write(
-          static_cast<const char *>(mapped.pData),
-          static_cast<std::streamsize>(byte_count)
-        );
-        out.flush();
-      }
-      const bool succeeded = out.good();
-      ctx->Unmap(stage_cache.Get(), 0u);
-      return succeeded;
+      return write_buffer(dev, ctx, buffer.Get(), source_desc, byte_count, path, stage_cache);
     }
 
     // Research-only full opaque buffer export, including a constant buffer without an SRV.
@@ -818,29 +729,7 @@ namespace sbs_bench {
       D3D11_BUFFER_DESC source_desc {};
       buffer->GetDesc(&source_desc);
       if (byte_count != source_desc.ByteWidth) return false;
-      D3D11_BUFFER_DESC previous {};
-      if (stage_cache) stage_cache->GetDesc(&previous);
-      if (!stage_cache || previous.ByteWidth != source_desc.ByteWidth) {
-        stage_cache.Reset();
-        auto stage_desc = source_desc;
-        stage_desc.Usage = D3D11_USAGE_STAGING;
-        stage_desc.BindFlags = 0u;
-        stage_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        stage_desc.MiscFlags = 0u;
-        if (FAILED(dev->CreateBuffer(&stage_desc, nullptr, &stage_cache))) return false;
-      }
-      ctx->CopyResource(stage_cache.Get(), buffer);
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) return false;
-      std::ofstream out(path, std::ios::binary | std::ios::trunc);
-      if (out) {
-        out.write(static_cast<const char *>(mapped.pData),
-                  static_cast<std::streamsize>(byte_count));
-        out.flush();
-      }
-      const bool succeeded = out.good();
-      ctx->Unmap(stage_cache.Get(), 0u);
-      return succeeded;
+      return write_buffer(dev, ctx, buffer, source_desc, byte_count, path, stage_cache);
     }
 
     // V2 evaluation depth artifact. Under host_sbs_v2 the estimator's normalized depth SRV is a
@@ -853,30 +742,20 @@ namespace sbs_bench {
       if (!srv || width <= 0 || height <= 0) {
         return false;
       }
-      ComPtr<ID3D11Resource> res;
-      srv->GetResource(&res);
-      ComPtr<ID3D11Buffer> buf;
-      if (FAILED(res.As(&buf))) {
+      auto buf = readback::source_of<ID3D11Buffer>(srv);
+      if (!buf) {
         return false;
       }
       D3D11_BUFFER_DESC d = {};
       buf->GetDesc(&d);
-      if (d.ByteWidth < (UINT) ((size_t) width * height * sizeof(float))) {
+      if (width <= 0 || height <= 0 || static_cast<std::uint64_t>(width) * height > d.ByteWidth / sizeof(float)) {
         return false;
       }
-      if (!stage_cache) {
-        D3D11_BUFFER_DESC sd = d;
-        sd.Usage = D3D11_USAGE_STAGING;
-        sd.BindFlags = 0;
-        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        sd.MiscFlags = 0;
-        if (FAILED(dev->CreateBuffer(&sd, nullptr, &stage_cache))) {
-          return false;
-        }
+      if (!readback::queue_copy(dev, ctx, buf.Get(), d, stage_cache)) {
+        return false;
       }
-      ctx->CopyResource(stage_cache.Get(), buf.Get());
-      D3D11_MAPPED_SUBRESOURCE m = {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+      readback::mapped_read_t m {ctx, stage_cache.Get()};
+      if (!m) {
         return false;
       }
       const auto *values = (const float *) m.pData;
@@ -898,7 +777,7 @@ namespace sbs_bench {
         v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
         gray[i] = (uint16_t) (v * 65535.0f + 0.5f);
       }
-      ctx->Unmap(stage_cache.Get(), 0);
+      m.unmap();
       return save_gray16_png(path, (UINT) width, (UINT) height, gray);
     }
 
@@ -914,10 +793,8 @@ namespace sbs_bench {
       if (!srv) {
         return false;
       }
-      ComPtr<ID3D11Resource> res;
-      srv->GetResource(&res);
-      ComPtr<ID3D11Texture2D> tex;
-      if (FAILED(res.As(&tex))) {
+      auto tex = readback::source_of<ID3D11Texture2D>(srv);
+      if (!tex) {
         return false;
       }
       D3D11_TEXTURE2D_DESC d = {};
@@ -925,19 +802,11 @@ namespace sbs_bench {
       if (d.Format != DXGI_FORMAT_R32_FLOAT || !d.Width || !d.Height) {
         return false;
       }
-      if (!stage_cache) {
-        D3D11_TEXTURE2D_DESC sd = d;
-        sd.Usage = D3D11_USAGE_STAGING;
-        sd.BindFlags = 0;
-        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        sd.MiscFlags = 0;
-        if (FAILED(dev->CreateTexture2D(&sd, nullptr, &stage_cache))) {
-          return false;
-        }
+      if (!readback::queue_copy(dev, ctx, tex.Get(), d, stage_cache)) {
+        return false;
       }
-      ctx->CopyResource(stage_cache.Get(), tex.Get());
-      D3D11_MAPPED_SUBRESOURCE m = {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+      readback::mapped_read_t m {ctx, stage_cache.Get(), d.Width * sizeof(float)};
+      if (!m) {
         return false;
       }
       const size_t count = (size_t) d.Width * d.Height;
@@ -964,7 +833,7 @@ namespace sbs_bench {
           gray[(size_t) y * d.Width + x] = (uint16_t) (v * 65535.0f + 0.5f);
         }
       }
-      ctx->Unmap(stage_cache.Get(), 0);
+      m.unmap();
       return save_gray16_png(path, d.Width, d.Height, gray);
     }
 
@@ -1209,10 +1078,8 @@ namespace sbs_bench {
       if (!srv) {
         return false;
       }
-      ComPtr<ID3D11Resource> resource;
-      srv->GetResource(&resource);
-      ComPtr<ID3D11Buffer> buffer;
-      if (FAILED(resource.As(&buffer))) {
+      auto buffer = readback::source_of<ID3D11Buffer>(srv);
+      if (!buffer) {
         return false;
       }
       D3D11_BUFFER_DESC desc {};
@@ -1222,25 +1089,7 @@ namespace sbs_bench {
           desc.StructureByteStride != 4 * sizeof(float)) {
         return false;
       }
-      bool recreate = !stage_cache;
-      if (!recreate) {
-        D3D11_BUFFER_DESC stage_desc {};
-        stage_cache->GetDesc(&stage_desc);
-        recreate = stage_desc.ByteWidth != desc.ByteWidth;
-      }
-      if (recreate) {
-        D3D11_BUFFER_DESC stage_desc = desc;
-        stage_desc.Usage = D3D11_USAGE_STAGING;
-        stage_desc.BindFlags = 0;
-        stage_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        stage_desc.MiscFlags = 0;
-        stage_cache.Reset();
-        if (FAILED(dev->CreateBuffer(&stage_desc, nullptr, &stage_cache))) {
-          return false;
-        }
-      }
-      ctx->CopyResource(stage_cache.Get(), buffer.Get());
-      return true;
+      return readback::queue_copy(dev, ctx, buffer.Get(), desc, stage_cache);
     }
 
     bool map_adaptive_state_readback(ID3D11DeviceContext *ctx,
@@ -1256,12 +1105,12 @@ namespace sbs_bench {
           (desc.CPUAccessFlags & D3D11_CPU_ACCESS_READ) == 0u) {
         return false;
       }
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(ctx->Map(stage, 0, D3D11_MAP_READ, 0, &mapped))) {
+      readback::mapped_read_t mapped {ctx, stage};
+      if (!mapped) {
         return false;
       }
       std::memcpy(words.data(), mapped.pData, words.size() * sizeof(std::uint32_t));
-      ctx->Unmap(stage, 0);
+      mapped.unmap();
       return valid_adaptive_state_words(words);
     }
 
@@ -1284,10 +1133,8 @@ namespace sbs_bench {
       if (!srv) {
         return false;
       }
-      ComPtr<ID3D11Resource> resource;
-      srv->GetResource(&resource);
-      ComPtr<ID3D11Buffer> buffer;
-      if (FAILED(resource.As(&buffer))) {
+      auto buffer = readback::source_of<ID3D11Buffer>(srv);
+      if (!buffer) {
         return false;
       }
       D3D11_BUFFER_DESC desc {};
@@ -1298,32 +1145,16 @@ namespace sbs_bench {
       ) {
         return false;
       }
-      bool recreate = !stage_cache;
-      if (!recreate) {
-        D3D11_BUFFER_DESC stage_desc {};
-        stage_cache->GetDesc(&stage_desc);
-        recreate = stage_desc.ByteWidth != desc.ByteWidth;
+      if (!readback::queue_copy(dev, ctx, buffer.Get(), desc, stage_cache)) {
+        return false;
       }
-      if (recreate) {
-        D3D11_BUFFER_DESC stage_desc = desc;
-        stage_desc.Usage = D3D11_USAGE_STAGING;
-        stage_desc.BindFlags = 0u;
-        stage_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        stage_desc.MiscFlags = 0u;
-        stage_desc.StructureByteStride = 0u;
-        stage_cache.Reset();
-        if (FAILED(dev->CreateBuffer(&stage_desc, nullptr, &stage_cache))) {
-          return false;
-        }
-      }
-      ctx->CopyResource(stage_cache.Get(), buffer.Get());
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(ctx->Map(stage_cache.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+      readback::mapped_read_t mapped {ctx, stage_cache.Get()};
+      if (!mapped) {
         return false;
       }
       words.resize(ring_word_count);
       std::memcpy(words.data(), mapped.pData, ring_byte_count);
-      ctx->Unmap(stage_cache.Get(), 0u);
+      mapped.unmap();
       return
         words[word_index(header_word_e::schema)] == ring_schema &&
         words[word_index(header_word_e::tag)] == ring_tag &&
@@ -3210,7 +3041,9 @@ namespace sbs_bench {
           return 6;
         }
         const auto relative_output = evidence_directory / "sbs.png";
-        dump_bgra8_texture(dev.Get(), ctx.Get(), qualified_sbs_tex.Get(), fs::path(o.out) / relative_output, qualified_sbs_stage);
+        if (!dump_bgra8_texture(dev.Get(), ctx.Get(), qualified_sbs_tex.Get(), fs::path(o.out) / relative_output, qualified_sbs_stage)) {
+          return 6;
+        }
         const auto output_digest = sha256_file_hex(fs::path(o.out) / relative_output);
         if (output_digest.empty()) {
           return 6;
@@ -3331,8 +3164,10 @@ namespace sbs_bench {
 
         char mask_name[64];
         snprintf(mask_name, sizeof(mask_name), "warp_mask_%s.png", output_id.c_str());
-        dump_bgra8_texture(dev.Get(), ctx.Get(), warp_mask_tex.Get(),
-                           fs::path(o.out) / mask_name, warp_mask_stage);
+        if (!dump_bgra8_texture(dev.Get(), ctx.Get(), warp_mask_tex.Get(),
+                           fs::path(o.out) / mask_name, warp_mask_stage)) {
+          return 6;
+        }
       }
 
       // Convert Video hands the packed frame to the worker, HDR as linear scRGB FP16. Evaluation
@@ -3495,8 +3330,10 @@ namespace sbs_bench {
           {
             char mname[64];
             snprintf(mname, sizeof(mname), "ema_mask_%s.png", output_id.c_str());
-            dump_uint_mask(dev.Get(), ctx.Get(), est.ema_motion_mask.Get(),
-                           fs::path(o.out) / mname, ema_mask_stage);
+            if (!dump_uint_mask(dev.Get(), ctx.Get(), est.ema_motion_mask.Get(),
+                           fs::path(o.out) / mname, ema_mask_stage)) {
+              return 6;
+            }
           }
           char rname[64];
           snprintf(rname, sizeof(rname), "raw_%s.f32", output_id.c_str());

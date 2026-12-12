@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -36,6 +37,7 @@ extern "C" {
 #include "network.h"
 #include "platform/common.h"
 #include "stream.h"
+#include "stream_pings.h"
 #include "sync.h"
 #include "thread_safe.h"
 #include "utility.h"
@@ -49,11 +51,6 @@ namespace stream {
   using asio::ip::udp;
   using namespace std::literals;
 
-  enum class socket_e : int {
-    video,  ///< Video
-    audio  ///< Audio
-  };
-
 #pragma pack(push, 1)
 
   struct audio_fec_packet_t {
@@ -63,21 +60,7 @@ namespace stream {
 
 #pragma pack(pop)
 
-  using message_queue_t = std::shared_ptr<safe::queue_t<std::pair<udp::endpoint, std::string>>>;
-
-  struct av_ping_route_t {
-    std::uint32_t id;
-    std::string payload;
-    message_queue_t messages;
-  };
-
-  struct av_ping_route_update_t {
-    socket_e socket_type;
-    std::uint32_t id;
-    std::optional<av_ping_route_t> route;
-  };
-
-  using av_ping_route_queue_t = std::shared_ptr<safe::queue_t<av_ping_route_update_t>>;
+  using media_pings_t = detail::initial_pings_t<udp::endpoint>;
 
   class control_server_t {
   public:
@@ -129,15 +112,23 @@ namespace stream {
       });
     }
 
-    int send(const std::string_view &payload, net::peer_t peer) {
-      auto packet = enet_packet_create(payload.data(), payload.size(), ENET_PACKET_FLAG_RELIABLE);
-      if (enet_peer_send(peer, 0, packet)) {
-        enet_packet_destroy(packet);
-
+    static int send_packet(const std::string_view &payload, net::peer_t peer, enet_uint8 channel, enet_uint32 flags) {
+      if (!peer) {
         return -1;
       }
-
+      auto packet = enet_packet_create(payload.data(), payload.size(), flags);
+      if (!packet) {
+        return -1;
+      }
+      if (enet_peer_send(peer, channel, packet)) {
+        enet_packet_destroy(packet);
+        return -1;
+      }
       return 0;
+    }
+
+    int send(const std::string_view &payload, net::peer_t peer) {
+      return send_packet(payload, peer, 0, ENET_PACKET_FLAG_RELIABLE);
     }
 
     int send_unreliable_sequenced(const std::string_view &payload, net::peer_t peer) {
@@ -146,13 +137,8 @@ namespace stream {
       // Use that only when it was actually negotiated, with channel 0 as the legacy fallback.
       constexpr enet_uint8 server_control_channel = 0x08;
       const enet_uint8 channel =
-        peer->channelCount > server_control_channel ? server_control_channel : 0;
-      auto packet = enet_packet_create(payload.data(), payload.size(), 0);
-      if (enet_peer_send(peer, channel, packet)) {
-        enet_packet_destroy(packet);
-        return -1;
-      }
-      return 0;
+        peer && peer->channelCount > server_control_channel ? server_control_channel : 0;
+      return send_packet(payload, peer, channel, 0);
     }
 
     void flush() {
@@ -171,12 +157,20 @@ namespace stream {
   };
 
   struct broadcast_ctx_t {
-    av_ping_route_queue_t av_ping_route_updates;
+    // Replacing the route cannot redirect an in-flight callback to a successor.
+    std::atomic<std::weak_ptr<media_pings_t>> initial_pings;
 
     std::thread recv_thread;
     std::thread control_thread;
     std::chrono::steady_clock::time_point video_epoch;
 
+    // Outstanding receives can outlive io_context::run(). Keep their storage
+    // alive through socket cancellation and destruction of the I/O context.
+    struct ping_receive_t {
+      udp::endpoint peer;
+      std::array<char, 2048> buffer;
+    };
+    std::array<ping_receive_t, 2> receives;
     asio::io_context io_context;
 
     udp::socket video_sock {io_context};
@@ -203,7 +197,6 @@ namespace stream {
     bool source_frame_id_negotiated {false};
     source_frame_id_t source_frame_id;
 
-    std::string ping_payload;
     std::uint32_t lowseq;
     udp::endpoint peer;
     crypto::cipher::gcm_t cipher;
@@ -221,12 +214,12 @@ namespace stream {
   };
 
   struct audio_channel_t {
+    static constexpr auto shard_size = crypto::cipher::round_to_pkcs7_padded(2048);
     int packet_duration;
     boost::asio::ip::address local_address;
     std::atomic_bool active {true};
 
     crypto::cipher::cbc_t cipher;
-    std::string ping_payload;
     std::uint16_t sequence_number;
     std::uint32_t av_ri_key_id;
     std::uint32_t timestamp;
@@ -340,6 +333,7 @@ namespace stream {
     std::chrono::steady_clock::time_point pingTimeout;
 
     safe::shared_t<broadcast_ctx_t>::ptr_t broadcast_ref;
+    std::shared_ptr<media_pings_t> initial_pings;
 
     std::shared_ptr<video_channel_t> video;
     std::shared_ptr<audio_channel_t> audio;

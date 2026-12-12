@@ -22,6 +22,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <openssl/evp.h>
 #include <regex>
 #include <set>
@@ -101,31 +102,39 @@ namespace offline_sbs {
       return found == object.end() ? nullptr : &*found;
     }
 
-    std::int64_t parse_integer_json(
+    template<class T>
+    std::optional<T> parse_number_text(std::string_view text) {
+      if (text.empty()) {
+        return std::nullopt;
+      }
+      T number {};
+      const auto end = text.data() + text.size();
+      const auto parsed = std::from_chars(text.data(), end, number);
+      if (parsed.ec != std::errc {} || parsed.ptr != end) {
+        return std::nullopt;
+      }
+      return number;
+    }
+
+    std::int64_t integer_number(
       const nlohmann::json &value,
       const std::string_view description
     ) {
-      if (value.is_number_integer()) {
-        return value.get<std::int64_t>();
+      // nlohmann counts unsigned values as integers and get<int64_t>() can wrap.
+      if (!value.is_number_integer() ||
+          (value.is_number_unsigned() &&
+           value.get<std::uint64_t>() > std::numeric_limits<std::int64_t>::max())) {
+        throw worker_error("ffprobe " + std::string(description) + " is not an int64");
       }
-      if (!value.is_string()) {
-        throw worker_error(
-          "ffprobe " + std::string(description) + " is not an integer"
-        );
+      return value.get<std::int64_t>();
+    }
+
+    std::uint32_t raster_dimension(const nlohmann::json &value, const std::string_view name) {
+      const auto dimension = integer_number(value, name);
+      if (dimension <= 0 || dimension > wire::max_raster_dimension) {
+        throw worker_error("FFprobe " + std::string(name) + " is unsupported");
       }
-      const auto text = value.get<std::string>();
-      std::int64_t result = 0;
-      const auto parsed = std::from_chars(
-        text.data(),
-        text.data() + text.size(),
-        result
-      );
-      if (parsed.ec != std::errc {} || parsed.ptr != text.data() + text.size()) {
-        throw worker_error(
-          "ffprobe " + std::string(description) + " is not an integer"
-        );
-      }
-      return result;
+      return static_cast<std::uint32_t>(dimension);
     }
 
     std::optional<std::int64_t> optional_integer_json(
@@ -133,31 +142,38 @@ namespace offline_sbs {
       const std::string_view name
     ) {
       const auto *value = object_member(object, name);
-      if (!value || value->is_null() || (value->is_string() && lower(value->get<std::string>()) == "n/a")) {
+      if (!value || value->is_null()) {
         return std::nullopt;
       }
-      return parse_integer_json(*value, name);
+      if (!value->is_string()) {
+        return integer_number(*value, name);
+      }
+      const auto &text = value->get_ref<const std::string &>();
+      if (text.size() == 3 && lower(text) == "n/a") {
+        return std::nullopt;
+      }
+      const auto parsed = parse_number_text<std::int64_t>(text);
+      if (!parsed) {
+        throw worker_error("ffprobe " + std::string(name) + " is not an int64");
+      }
+      return parsed;
     }
 
-    std::optional<long double> parse_decimal_seconds(
-      const nlohmann::json &value
-    ) {
-      if (!value.is_string() && !value.is_number()) {
+    std::optional<long double> decimal_number(const nlohmann::json &value) {
+      if (value.is_number()) {
+        return value.get<long double>();
+      }
+      if (!value.is_string()) {
         return std::nullopt;
       }
-      try {
-        const auto text = value.is_string() ?
-                            value.get<std::string>() :
-                            value.dump();
-        std::size_t consumed = 0;
-        const auto seconds = std::stold(text, &consumed);
-        if (consumed != text.size() || !std::isfinite(seconds) || seconds <= 0.0L) {
+      std::string_view text = value.get_ref<const std::string &>();
+      if (text.starts_with('+')) {
+        text.remove_prefix(1);
+        if (text.starts_with('-')) {
           return std::nullopt;
         }
-        return seconds;
-      } catch (const std::exception &) {
-        return std::nullopt;
       }
+      return parse_number_text<long double>(text);
     }
 
     std::optional<long double> parse_clock_duration(
@@ -166,21 +182,26 @@ namespace offline_sbs {
       if (!value.is_string()) {
         return std::nullopt;
       }
-      const auto text = value.get<std::string>();
-      static const std::regex pattern {
-        R"(^([0-9]+):([0-5][0-9]):([0-5][0-9](?:\.[0-9]+)?)$)"
-      };
-      std::smatch match;
-      if (!std::regex_match(text, match, pattern)) {
+      const std::string_view text = value.get_ref<const std::string &>();
+      const auto split = text.find(':');
+      if (split == std::string_view::npos || text.size() - split < 6 || text[split + 3] != ':') {
         return std::nullopt;
       }
-      try {
-        return static_cast<long double>(std::stoull(match[1].str())) * 3600.0L +
-               static_cast<long double>(std::stoull(match[2].str())) * 60.0L +
-               std::stold(match[3].str());
-      } catch (const std::exception &) {
+      const auto hours = parse_number_text<std::uint64_t>(text.substr(0, split));
+      const auto minutes = parse_number_text<unsigned>(text.substr(split + 1, 2));
+      const auto seconds = text.substr(split + 4);
+      if (!hours || !minutes || *minutes >= 60 ||
+          seconds[0] < '0' || seconds[0] > '5' || seconds[1] < '0' || seconds[1] > '9' ||
+          (seconds.size() > 2 &&
+           (seconds.size() == 3 || seconds[2] != '.' ||
+            seconds.find_first_not_of("0123456789", 3) != std::string_view::npos))) {
         return std::nullopt;
       }
+      const auto parsed = parse_number_text<long double>(seconds);
+      if (!parsed) {
+        return std::nullopt;
+      }
+      return *hours * 3600.0L + *minutes * 60.0L + *parsed;
     }
 
     std::optional<std::int64_t> stream_duration_ticks(
@@ -192,7 +213,10 @@ namespace offline_sbs {
       }
       std::optional<long double> duration_seconds;
       if (const auto *duration = object_member(stream, "duration")) {
-        duration_seconds = parse_decimal_seconds(*duration);
+        const auto seconds = decimal_number(*duration);
+        if (seconds && std::isfinite(*seconds) && *seconds > 0) {
+          duration_seconds = seconds;
+        }
       }
       if (!duration_seconds) {
         if (const auto *tags = object_member(stream, "tags"); tags && tags->is_object()) {
@@ -208,29 +232,13 @@ namespace offline_sbs {
         static_cast<long double>(time_base.numerator) /
         time_base.denominator;
       const long double exact_ticks = *duration_seconds / tick_seconds;
-      const auto rounded = std::llround(exact_ticks);
-      if (rounded <= 0 || std::abs(exact_ticks - rounded) > 0.5L + 1e-9L) {
+      const auto rounded = std::round(exact_ticks);
+      // 2^63 is exactly representable even when long double has only 53 bits.
+      if (!std::isfinite(rounded) || rounded <= 0 || rounded >= 0x1p63L) {
         return std::nullopt;
       }
-      return rounded;
+      return static_cast<std::int64_t>(rounded);
     }
-
-    std::int64_t gcd_abs(std::int64_t left, std::int64_t right) {
-      left = std::abs(left);
-      right = std::abs(right);
-      while (right != 0) {
-        const auto remainder = left % right;
-        left = right;
-        right = remainder;
-      }
-      return left;
-    }
-
-    std::int64_t positive_tick_difference(
-      std::int64_t later,
-      std::int64_t earlier,
-      std::string_view description
-    );
 
     std::int64_t positive_tick_difference(
       const std::int64_t later,
@@ -247,42 +255,31 @@ namespace offline_sbs {
       return difference;
     }
 
+    std::optional<rational_t> parse_fraction(const std::string_view text) {
+      const auto split = text.find('/');
+      if (split == std::string_view::npos) {
+        return std::nullopt;
+      }
+      const auto numerator = parse_number_text<std::int64_t>(text.substr(0, split));
+      const auto denominator = parse_number_text<std::int64_t>(text.substr(split + 1));
+      if (!numerator || !denominator || *denominator == 0) {
+        return std::nullopt;
+      }
+      return rational_t {*numerator, *denominator};
+    }
+
     rational_t parse_rational(
       const nlohmann::json &value,
       const std::string_view description
     ) {
-      if (!value.is_string()) {
-        throw worker_error(
-          "ffprobe " + std::string(description) + " is missing"
-        );
+      const auto fraction = value.is_string() ?
+                              parse_fraction(value.get_ref<const std::string &>()) :
+                              std::nullopt;
+      if (!fraction || fraction->numerator <= 0 || fraction->denominator <= 0) {
+        throw worker_error("ffprobe " + std::string(description) + " must be a positive rational");
       }
-      const auto text = value.get<std::string>();
-      const auto split = text.find('/');
-      if (split == std::string::npos) {
-        throw worker_error(
-          "ffprobe " + std::string(description) + " is not rational"
-        );
-      }
-      std::int64_t numerator = 0;
-      std::int64_t denominator = 0;
-      const auto first = std::from_chars(
-        text.data(),
-        text.data() + split,
-        numerator
-      );
-      const auto second = std::from_chars(
-        text.data() + split + 1,
-        text.data() + text.size(),
-        denominator
-      );
-      if (first.ec != std::errc {} || first.ptr != text.data() + split || second.ec != std::errc {} || second.ptr != text.data() + text.size() || numerator <= 0 || denominator <= 0) {
-        throw worker_error(
-          "ffprobe " + std::string(description) +
-          " must be a positive rational"
-        );
-      }
-      const auto divisor = gcd_abs(numerator, denominator);
-      return {numerator / divisor, denominator / divisor};
+      const auto divisor = std::gcd(fraction->numerator, fraction->denominator);
+      return {fraction->numerator / divisor, fraction->denominator / divisor};
     }
 
     bool looks_high_bit_depth(const std::string &format) {
@@ -344,37 +341,24 @@ namespace offline_sbs {
     }
 
     nlohmann::json normalize_static_side_data(nlohmann::json item) {
-      static const std::regex rational_pattern {R"(^-?\d+/-?\d+$)"};
-      for (auto &[key, value] : item.items()) {
+      // abs(INT64_MIN) cannot be represented in int64_t, even before reduction.
+      const auto magnitude = [](std::int64_t value) {
+        const auto bits = static_cast<std::uint64_t>(value);
+        return value < 0 ? std::uint64_t {0} - bits : bits;
+      };
+      for (auto &value : item) {
         if (!value.is_string()) {
           continue;
         }
-        const auto text = value.get<std::string>();
-        if (!std::regex_match(text, rational_pattern)) {
+        const auto fraction = parse_fraction(value.get_ref<const std::string &>());
+        if (!fraction) {
           continue;
         }
-        const auto split = text.find('/');
-        std::int64_t numerator = 0;
-        std::int64_t denominator = 0;
-        const auto first = std::from_chars(
-          text.data(),
-          text.data() + split,
-          numerator
-        );
-        const auto second = std::from_chars(
-          text.data() + split + 1,
-          text.data() + text.size(),
-          denominator
-        );
-        if (first.ec != std::errc {} || second.ec != std::errc {} || denominator == 0) {
-          continue;
-        }
-        if (denominator < 0) {
-          numerator = -numerator;
-          denominator = -denominator;
-        }
-        const auto divisor = gcd_abs(numerator, denominator);
-        value = std::to_string(numerator / divisor) + "/" +
+        const auto numerator = magnitude(fraction->numerator);
+        const auto denominator = magnitude(fraction->denominator);
+        const auto divisor = std::gcd(numerator, denominator);
+        const bool negative = numerator != 0 && ((fraction->numerator < 0) != (fraction->denominator < 0));
+        value = (negative ? "-" : "") + std::to_string(numerator / divisor) + "/" +
                 std::to_string(denominator / divisor);
       }
       return item;
@@ -435,45 +419,27 @@ namespace offline_sbs {
     }
 
     void reject_rotation(const nlohmann::json &stream) {
-      std::vector<double> rotations;
-      const auto *tags = object_member(stream, "tags");
-      if (tags && tags->is_object()) {
-        const auto *rotate = object_member(*tags, "rotate");
-        if (rotate) {
-          try {
-            rotations.push_back(
-              rotate->is_string() ?
-                std::stod(rotate->get<std::string>()) :
-                rotate->get<double>()
-            );
-          } catch (const std::exception &) {
-            throw worker_error("ffprobe rotation metadata is malformed");
-          }
+      const auto check_rotation = [](const nlohmann::json &value) {
+        const auto degrees = decimal_number(value);
+        if (!degrees || !std::isfinite(*degrees)) {
+          throw worker_error("ffprobe rotation metadata is malformed");
         }
-      }
-      const auto *side_data = object_member(stream, "side_data_list");
-      if (side_data && side_data->is_array()) {
-        for (const auto &item : *side_data) {
-          const auto *rotation = object_member(item, "rotation");
-          if (!rotation) {
-            continue;
-          }
-          try {
-            rotations.push_back(
-              rotation->is_string() ?
-                std::stod(rotation->get<std::string>()) :
-                rotation->get<double>()
-            );
-          } catch (const std::exception &) {
-            throw worker_error("ffprobe rotation side data is malformed");
-          }
-        }
-      }
-      for (const auto rotation : rotations) {
-        if (!std::isfinite(rotation) || std::abs(std::remainder(rotation, 360.0)) > 1e-6) {
+        if (std::abs(std::remainder(*degrees, 360.0L)) > 1e-6L) {
           throw worker_error(
             "rotated video is unsupported; select an already-oriented resolution"
           );
+        }
+      };
+      if (const auto *tags = object_member(stream, "tags")) {
+        if (const auto *rotate = object_member(*tags, "rotate")) {
+          check_rotation(*rotate);
+        }
+      }
+      if (const auto *list = object_member(stream, "side_data_list"); list && list->is_array()) {
+        for (const auto &item : *list) {
+          if (const auto *rotation = object_member(item, "rotation")) {
+            check_rotation(*rotation);
+          }
         }
       }
     }
@@ -723,7 +689,7 @@ namespace offline_sbs {
         if (item.is_boolean()) {
           enabled = item.get<bool>();
         } else if (item.is_number_integer()) {
-          enabled = item.get<std::int64_t>() != 0;
+          enabled = integer_number(item, "disposition") != 0;
         }
         if (enabled) {
           result[lower(key)] = true;
@@ -764,14 +730,6 @@ namespace offline_sbs {
 
       void end_descriptor() {
         descriptor_start_.reset();
-      }
-
-      void begin_frame() {
-        begin_descriptor();
-      }
-
-      void end_frame() {
-        end_descriptor();
       }
 
       [[nodiscard]] std::uintmax_t fetched_bytes() const {
@@ -856,6 +814,87 @@ namespace offline_sbs {
       std::optional<std::uintmax_t> descriptor_start_;
     };
 
+    enum class probe_array_e { frames, packets };
+
+    // The document has one named array at depth one, with descriptor objects
+    // at depth two. Frames may contain nested side data. Packets are flat.
+    template<class Consume>
+    void parse_descriptor_array(
+      bounded_probe_streambuf_t &buffer,
+      probe_array_e kind,
+      std::size_t max_descriptor_bytes,
+      std::string_view description,
+      std::size_t *peak,
+      Consume consume
+    ) {
+      const bool packets = kind == probe_array_e::packets;
+      const std::string member = packets ? "packets" : "frames";
+      const std::string name = packets ? "packet" : "frame";
+      const std::string descriptor = packets ? "auxiliary packet" : "frame";
+      bool root = false, expect_array = false, saw_array = false, in_array = false;
+      bool inside = false;
+      using event_t = nlohmann::json::parse_event_t;
+      const auto callback = [&](int depth, event_t event, nlohmann::json &parsed) {
+        if (depth == 0) {
+          if (event == event_t::object_start) {
+            root = true;
+          } else if (event != event_t::object_end) {
+            throw worker_error("FFprobe " + name + " document is malformed");
+          }
+        } else if (depth == 1) {
+          if (event == event_t::key) {
+            if (parsed != member) {
+              throw worker_error("FFprobe " + name + " document has an unexpected top-level member");
+            }
+            expect_array = true;
+          } else if (event == event_t::array_start && expect_array) {
+            if (saw_array) {
+              throw worker_error("FFprobe " + name + " document contains multiple " + name + " arrays");
+            }
+            expect_array = false;
+            in_array = saw_array = true;
+          } else if (event == event_t::array_end && in_array) {
+            in_array = false;
+          } else {
+            throw worker_error("FFprobe top-level " + member + " member is not an array");
+          }
+        } else if (depth == 2) {
+          if (event == event_t::object_start && in_array && !inside) {
+            buffer.begin_descriptor();
+            inside = true;
+            if (peak) *peak = std::max(*peak, std::size_t {1});
+          } else if (event == event_t::object_end && inside) {
+            if (parsed.dump().size() > max_descriptor_bytes) {
+              throw worker_error("FFprobe " + descriptor + " descriptor exceeds its bounded contract");
+            }
+            consume(parsed);
+            buffer.end_descriptor();
+            inside = false;
+            return false;  // Discard this object before reading the next one.
+          } else {
+            throw worker_error("FFprobe " + descriptor + " descriptor is malformed");
+          }
+        } else if (packets && (event == event_t::object_start || event == event_t::array_start)) {
+          throw worker_error("FFprobe auxiliary packet descriptor is malformed");
+        }
+        return true;
+      };
+
+      std::istream input(&buffer);
+      input.exceptions(std::ios::badbit);
+      try {
+        const auto discarded = nlohmann::json::parse(input, callback, true, true);
+        (void) discarded;
+      } catch (const worker_error &) {
+        throw;
+      } catch (const std::exception &exception) {
+        throw worker_error("cannot incrementally parse " + std::string(description) + ": " + exception.what());
+      }
+      if (!root || !saw_array || in_array || inside || expect_array) {
+        throw worker_error("FFprobe " + name + " document is malformed");
+      }
+    }
+
     std::uint64_t parse_ffprobe_packets_incrementally(
       std::istream &input,
       const std::uint64_t max_packets,
@@ -883,190 +922,34 @@ namespace offline_sbs {
         max_probe_bytes,
         "auxiliary packet"
       );
-      std::istream bounded_input(&bounded_buffer);
-      bounded_input.exceptions(std::ios::badbit);
-
-      bool expect_packets_array = false;
-      bool saw_top_level_object = false;
-      bool finished_top_level_object = false;
-      bool in_packets_array = false;
-      bool saw_packets_array = false;
-      int packets_array_depth = -1;
-      int packet_object_depth = -1;
-      std::size_t live_packet_descriptors = 0;
       std::uint64_t packet_count = 0;
-      const auto callback = [&](
-                              const int depth,
-                              const nlohmann::json::parse_event_t event,
-                              nlohmann::json &parsed) {
-        switch (event) {
-          case nlohmann::json::parse_event_t::key:
-            if (
-              saw_top_level_object &&
-              !finished_top_level_object &&
-              !in_packets_array &&
-              depth == 1
-            ) {
-              if (
-                !parsed.is_string() ||
-                parsed.get_ref<const std::string &>() != "packets"
-              ) {
-                throw worker_error(
-                  "FFprobe packet document has an unexpected top-level member"
-                );
-              }
-              expect_packets_array = true;
-            } else {
-              expect_packets_array = false;
+      parse_descriptor_array(
+        bounded_buffer, probe_array_e::packets, max_packet_descriptor_bytes, description,
+        stats ? &stats->peak_retained_packet_descriptors : nullptr,
+        [&](const nlohmann::json &parsed) {
+          if (packet_count >= max_packets) {
+            throw worker_error(
+              "auxiliary packet inventory exceeds its two-million-packet bound"
+            );
+          }
+          const auto stream_index =
+            optional_integer_json(parsed, "stream_index");
+          if (!stream_index || *stream_index < 0) {
+            throw worker_error(
+              "FFprobe auxiliary packet identity is malformed"
+            );
+          }
+          consume(
+            *stream_index,
+            {
+              .pts = optional_integer_json(parsed, "pts"),
+              .dts = optional_integer_json(parsed, "dts"),
+              .duration = optional_integer_json(parsed, "duration"),
             }
-            break;
-          case nlohmann::json::parse_event_t::array_start:
-            if (expect_packets_array) {
-              if (saw_packets_array) {
-                throw worker_error(
-                  "FFprobe packet document contains multiple packet arrays"
-                );
-              }
-              saw_packets_array = true;
-              in_packets_array = true;
-              packets_array_depth = depth;
-              expect_packets_array = false;
-            } else if (in_packets_array) {
-              throw worker_error(
-                "FFprobe auxiliary packet descriptor is malformed"
-              );
-            }
-            break;
-          case nlohmann::json::parse_event_t::object_start:
-            if (depth == 0) {
-              if (saw_top_level_object) {
-                throw worker_error(
-                  "FFprobe packet document has multiple top-level objects"
-                );
-              }
-              saw_top_level_object = true;
-            } else if (expect_packets_array) {
-              throw worker_error(
-                "FFprobe top-level packets member is not an array"
-              );
-            } else if (
-              in_packets_array &&
-              packet_object_depth < 0 &&
-              depth == packets_array_depth + 1
-            ) {
-              packet_object_depth = depth;
-              bounded_buffer.begin_descriptor();
-              ++live_packet_descriptors;
-              if (stats) {
-                stats->peak_retained_packet_descriptors = std::max(
-                  stats->peak_retained_packet_descriptors,
-                  live_packet_descriptors
-                );
-              }
-            } else if (in_packets_array) {
-              throw worker_error(
-                "FFprobe auxiliary packet descriptor is malformed"
-              );
-            }
-            break;
-          case nlohmann::json::parse_event_t::object_end:
-            if (
-              in_packets_array &&
-              depth == packet_object_depth
-            ) {
-              if (
-                parsed.dump().size() > max_packet_descriptor_bytes
-              ) {
-                throw worker_error(
-                  "FFprobe auxiliary packet descriptor exceeds its bounded contract"
-                );
-              }
-              if (packet_count >= max_packets) {
-                throw worker_error(
-                  "auxiliary packet inventory exceeds its two-million-packet bound"
-                );
-              }
-              const auto stream_index =
-                optional_integer_json(parsed, "stream_index");
-              if (!stream_index || *stream_index < 0) {
-                throw worker_error(
-                  "FFprobe auxiliary packet identity is malformed"
-                );
-              }
-              consume(
-                *stream_index,
-                {
-                  .pts = optional_integer_json(parsed, "pts"),
-                  .dts = optional_integer_json(parsed, "dts"),
-                  .duration = optional_integer_json(parsed, "duration"),
-                }
-              );
-              ++packet_count;
-              bounded_buffer.end_descriptor();
-              packet_object_depth = -1;
-              --live_packet_descriptors;
-              // Returning false discards this object from the parent array before the next
-              // descriptor is parsed. Only the compact packet_timing_t supplied to the
-              // consumer remains resident.
-              return false;
-            }
-            if (depth == 0) {
-              finished_top_level_object = true;
-            }
-            break;
-          case nlohmann::json::parse_event_t::array_end:
-            if (
-              in_packets_array &&
-              depth == packets_array_depth
-            ) {
-              in_packets_array = false;
-              packets_array_depth = -1;
-            }
-            break;
-          case nlohmann::json::parse_event_t::value:
-            if (expect_packets_array) {
-              throw worker_error(
-                "FFprobe top-level packets member is not an array"
-              );
-            }
-            if (in_packets_array && packet_object_depth < 0) {
-              throw worker_error(
-                "FFprobe auxiliary packet descriptor is malformed"
-              );
-            }
-            break;
-          default:
-            break;
+          );
+          ++packet_count;
         }
-        return true;
-      };
-
-      try {
-        const auto discarded_document = nlohmann::json::parse(
-          bounded_input,
-          callback,
-          true,
-          true
-        );
-        (void) discarded_document;
-      } catch (const worker_error &) {
-        throw;
-      } catch (const std::exception &exception) {
-        throw worker_error(
-          "cannot incrementally parse " + std::string(description) +
-          ": " + exception.what()
-        );
-      }
-      if (
-        !saw_top_level_object ||
-        !finished_top_level_object ||
-        !saw_packets_array ||
-        in_packets_array ||
-        packet_object_depth >= 0 ||
-        live_packet_descriptors != 0
-      ) {
-        throw worker_error("FFprobe packet document is malformed");
-      }
+      );
       if (stats) {
         stats->probe_bytes = bounded_buffer.fetched_bytes();
         stats->packet_count = packet_count;
@@ -1103,20 +986,7 @@ namespace offline_sbs {
         &stats,
         "FFprobe auxiliary packet stdout"
       );
-      const auto now = std::chrono::steady_clock::now();
-      const auto remaining = now < deadline ?
-                               std::chrono::duration_cast<
-                                 std::chrono::milliseconds
-                               >(deadline - now) :
-                               std::chrono::milliseconds {0};
-      const int code = child.wait(remaining);
-      if (code != 0) {
-        throw worker_error(
-          "child process exited " + std::to_string(code) +
-          "; see " + path_utf8(log_path)
-        );
-      }
-      child.terminate();
+      child.finish_until(deadline, log_path);
       return stats;
     }
 
@@ -1175,14 +1045,8 @@ namespace offline_sbs {
           );
         }
 
-        result_.width = stream_.at("width").get<std::uint32_t>();
-        result_.height = stream_.at("height").get<std::uint32_t>();
-        if (
-          result_.width == 0 || result_.height == 0 ||
-          result_.width > 16384 || result_.height > 16384
-        ) {
-          throw worker_error("FFprobe stream dimensions are unsupported");
-        }
+        result_.width = raster_dimension(stream_.at("width"), "width");
+        result_.height = raster_dimension(stream_.at("height"), "height");
         result_.codec_name = stream_.value("codec_name", "");
         result_.time_base =
           parse_rational(stream_.at("time_base"), "time_base");
@@ -1213,7 +1077,7 @@ namespace offline_sbs {
           if (interlaced->is_boolean()) {
             value = interlaced->get<bool>();
           } else if (interlaced->is_number_integer()) {
-            value = interlaced->get<std::int64_t>() != 0;
+            value = integer_number(*interlaced, "interlaced_frame") != 0;
           } else {
             throw worker_error("FFprobe interlaced_frame is malformed");
           }
@@ -1243,11 +1107,11 @@ namespace offline_sbs {
         if (
           (
             frame.contains("width") &&
-            frame.at("width").get<std::uint32_t>() != result_.width
+            raster_dimension(frame.at("width"), "width") != result_.width
           ) ||
           (
             frame.contains("height") &&
-            frame.at("height").get<std::uint32_t>() != result_.height
+            raster_dimension(frame.at("height"), "height") != result_.height
           )
         ) {
           throw worker_error(
@@ -1550,168 +1414,11 @@ namespace offline_sbs {
         *input.rdbuf(),
         max_frame_descriptor_bytes
       );
-      std::istream bounded_input(&bounded_buffer);
-      bounded_input.exceptions(std::ios::badbit);
-      bool expect_frames_array = false;
-      bool saw_top_level_object = false;
-      bool finished_top_level_object = false;
-      bool in_frames_array = false;
-      bool saw_frames_array = false;
-      int frames_array_depth = -1;
-      int frame_object_depth = -1;
-      std::size_t live_frame_descriptors = 0;
-      const auto callback = [&](
-                              const int depth,
-                              const nlohmann::json::parse_event_t event,
-                              nlohmann::json &parsed) {
-        switch (event) {
-          case nlohmann::json::parse_event_t::key:
-            if (
-              saw_top_level_object &&
-              !finished_top_level_object &&
-              !in_frames_array &&
-              depth == 1
-            ) {
-              if (
-                !parsed.is_string() ||
-                parsed.get_ref<const std::string &>() != "frames"
-              ) {
-                throw worker_error(
-                  "FFprobe frame document has an unexpected top-level member"
-                );
-              }
-              expect_frames_array = true;
-            } else {
-              expect_frames_array = false;
-            }
-            break;
-          case nlohmann::json::parse_event_t::array_start:
-            if (expect_frames_array) {
-              if (saw_frames_array) {
-                throw worker_error(
-                  "FFprobe frame document contains multiple frame arrays"
-                );
-              }
-              saw_frames_array = true;
-              in_frames_array = true;
-              frames_array_depth = depth;
-              expect_frames_array = false;
-            } else if (
-              in_frames_array &&
-              frame_object_depth < 0 &&
-              depth == frames_array_depth + 1
-            ) {
-              throw worker_error(
-                "FFprobe frame descriptor is malformed"
-              );
-            }
-            break;
-          case nlohmann::json::parse_event_t::object_start:
-            if (depth == 0) {
-              if (saw_top_level_object) {
-                throw worker_error(
-                  "FFprobe frame document has multiple top-level objects"
-                );
-              }
-              saw_top_level_object = true;
-            } else if (expect_frames_array) {
-              throw worker_error(
-                "FFprobe top-level frames member is not an array"
-              );
-            } else if (
-              in_frames_array &&
-              frame_object_depth < 0 &&
-              depth == frames_array_depth + 1
-            ) {
-              frame_object_depth = depth;
-              bounded_buffer.begin_frame();
-              ++live_frame_descriptors;
-              if (stats) {
-                stats->peak_retained_frame_descriptors = std::max(
-                  stats->peak_retained_frame_descriptors,
-                  live_frame_descriptors
-                );
-              }
-            }
-            break;
-          case nlohmann::json::parse_event_t::object_end:
-            if (
-              in_frames_array &&
-              depth == frame_object_depth
-            ) {
-              if (
-                parsed.dump().size() > max_frame_descriptor_bytes
-              ) {
-                throw worker_error(
-                  "FFprobe frame descriptor exceeds its bounded contract"
-                );
-              }
-              builder.add_frame(parsed);
-              bounded_buffer.end_frame();
-              frame_object_depth = -1;
-              --live_frame_descriptors;
-              // Discard the completed descriptor from the parent array. Nlohmann retains only
-              // the current object while parsing; the normalized timing vector is the sole
-              // per-frame resident contract.
-              return false;
-            }
-            if (depth == 0) {
-              finished_top_level_object = true;
-            }
-            break;
-          case nlohmann::json::parse_event_t::array_end:
-            if (
-              in_frames_array &&
-              depth == frames_array_depth
-            ) {
-              in_frames_array = false;
-              frames_array_depth = -1;
-            }
-            break;
-          case nlohmann::json::parse_event_t::value:
-            if (expect_frames_array) {
-              throw worker_error(
-                "FFprobe top-level frames member is not an array"
-              );
-            }
-            if (in_frames_array && frame_object_depth < 0) {
-              throw worker_error(
-                "FFprobe frame descriptor is malformed"
-              );
-            }
-            break;
-          default:
-            break;
-        }
-        return true;
-      };
-
-      try {
-        const auto discarded_document = nlohmann::json::parse(
-          bounded_input,
-          callback,
-          true,
-          true
-        );
-        (void) discarded_document;
-      } catch (const worker_error &) {
-        throw;
-      } catch (const std::exception &exception) {
-        throw worker_error(
-          "cannot incrementally parse " + std::string(description) +
-          ": " + exception.what()
-        );
-      }
-      if (
-        !saw_top_level_object ||
-        !finished_top_level_object ||
-        !saw_frames_array ||
-        in_frames_array ||
-        frame_object_depth >= 0 ||
-        live_frame_descriptors != 0
-      ) {
-        throw worker_error("FFprobe frame document is malformed");
-      }
+      parse_descriptor_array(
+        bounded_buffer, probe_array_e::frames, max_frame_descriptor_bytes, description,
+        stats ? &stats->peak_retained_frame_descriptors : nullptr,
+        [&](const nlohmann::json &parsed) { builder.add_frame(parsed); }
+      );
       return builder.finish();
     }
 
@@ -1925,14 +1632,14 @@ namespace offline_sbs {
       const std::int64_t earlier,
       const std::string_view description
     ) {
-      using boost::multiprecision::cpp_int;
-      const cpp_int difference = cpp_int(later) - earlier;
-      if (difference < 0 || difference > std::numeric_limits<std::int64_t>::max()) {
+      // Once ordered, unsigned subtraction yields the exact distance even across zero.
+      const auto difference = static_cast<std::uint64_t>(later) - static_cast<std::uint64_t>(earlier);
+      if (later < earlier || difference > std::numeric_limits<std::int64_t>::max()) {
         throw worker_error(
           std::string(description) + " is not a nonnegative int64 interval"
         );
       }
-      return difference.convert_to<std::int64_t>();
+      return static_cast<std::int64_t>(difference);
     }
 
     nlohmann::json media_contract_json(const media_contract_t &media) {
@@ -2040,20 +1747,7 @@ namespace offline_sbs {
           nullptr,
           "FFprobe stdout"
         );
-        const auto now = std::chrono::steady_clock::now();
-        const auto remaining = now < deadline ?
-                                 std::chrono::duration_cast<
-                                   std::chrono::milliseconds
-                                 >(deadline - now) :
-                                 std::chrono::milliseconds {0};
-        const int code = child.wait(remaining);
-        if (code != 0) {
-          throw worker_error(
-            "child process exited " + std::to_string(code) +
-            "; see " + path_utf8(log_path)
-          );
-        }
-        child.terminate();
+        child.finish_until(deadline, log_path);
         remove_temporary_probe_best_effort(json_path);
         return result;
       } catch (...) {
@@ -2124,20 +1818,7 @@ namespace offline_sbs {
       std::istream stdout_stream(&stdout_buffer);
       stdout_stream.exceptions(std::ios::badbit);
       validate_encoded_packet_timeline(source, time_base, stdout_stream);
-      const auto now = std::chrono::steady_clock::now();
-      const auto remaining = now < deadline ?
-                               std::chrono::duration_cast<
-                                 std::chrono::milliseconds
-                               >(deadline - now) :
-                               std::chrono::milliseconds {0};
-      const int code = child.wait(remaining);
-      if (code != 0) {
-        throw worker_error(
-          "child process exited " + std::to_string(code) +
-          "; see " + path_utf8(log_path)
-        );
-      }
-      child.terminate();
+      child.finish_until(deadline, log_path);
     }
 
     stream_inventory_t parse_stream_inventory(
@@ -2158,7 +1839,7 @@ namespace offline_sbs {
           throw worker_error("FFprobe inventory stream is malformed");
         }
         stream_inventory_entry_t entry;
-        entry.index = stream.at("index").get<std::int64_t>();
+        entry.index = integer_number(stream.at("index"), "index");
         entry.type = stream.at("codec_type").get<std::string>();
         entry.codec = stream.value("codec_name", "");
         if (entry.index < 0 || entry.type.empty() || entry.codec.empty() || by_index.contains(entry.index)) {
@@ -2195,7 +1876,7 @@ namespace offline_sbs {
             throw worker_error("FFprobe packet descriptor is malformed");
           }
           const auto stream_index =
-            packet.at("stream_index").get<std::int64_t>();
+            integer_number(packet.at("stream_index"), "stream_index");
           const auto found = by_index.find(stream_index);
           if (found == by_index.end()) {
             throw worker_error("FFprobe packet references an unknown stream");
@@ -2618,12 +2299,11 @@ namespace offline_sbs {
   ) {
     constexpr std::size_t max_packet_line_bytes = 4096;
     const auto parse_field = [](const std::string_view text) {
-      std::int64_t value = 0;
-      const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-      if (parsed.ec != std::errc {} || parsed.ptr != text.data() + text.size()) {
+      const auto value = parse_number_text<std::int64_t>(text);
+      if (!value) {
         throw worker_error("FFprobe encoded packet lacks an exact timestamp or duration");
       }
-      return value;
+      return *value;
     };
     std::size_t index = 0;
     std::string line;

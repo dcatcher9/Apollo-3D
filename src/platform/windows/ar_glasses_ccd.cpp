@@ -285,18 +285,7 @@ namespace ar_glasses {
         return std::nullopt;
       }
 
-      std::wstring primary_gdi_name;
-      for (DWORD index = 0;; ++index) {
-        DISPLAY_DEVICEW device {};
-        device.cb = sizeof(device);
-        if (!EnumDisplayDevicesW(nullptr, index, &device, 0)) {
-          break;
-        }
-        if ((device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0) {
-          primary_gdi_name = device.DeviceName;
-          break;
-        }
-      }
+      const auto primary_gdi_name = query_primary_gdi_name();
       if (primary_gdi_name.empty()) {
         return std::nullopt;
       }
@@ -346,18 +335,7 @@ namespace ar_glasses {
         return std::nullopt;
       }
 
-      std::wstring primary_gdi_name;
-      for (DWORD index = 0;; ++index) {
-        DISPLAY_DEVICEW device {};
-        device.cb = sizeof(device);
-        if (!EnumDisplayDevicesW(nullptr, index, &device, 0)) {
-          break;
-        }
-        if ((device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0) {
-          primary_gdi_name = device.DeviceName;
-          break;
-        }
-      }
+      const auto primary_gdi_name = query_primary_gdi_name();
       if (primary_gdi_name.empty()) {
         return std::nullopt;
       }

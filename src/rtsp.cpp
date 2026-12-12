@@ -1608,7 +1608,8 @@ namespace rtsp_stream {
       // so deduct them before reserving the remaining budget for video data plus parity.
       const auto audioBitrateKbps = audio::selected_bitrate_kbps(
         config.audio.channels,
-        config.audio.flags[audio::config_t::HIGH_QUALITY]
+        config.audio.flags[audio::config_t::HIGH_QUALITY],
+        config.audio.packetDuration
       );
       configuredBitrateKbps = detail::calculate_video_bitrate_budget(
         configuredBitrateKbps,

@@ -169,11 +169,14 @@ namespace platf::dxgi {
         slot_t *newest = nullptr;
         for (auto &slot : slots_) {
           if (slot.state.load(std::memory_order_acquire) == slot_t::state_e::pending &&
+              (!current_ || slot.completion > current_->completion) &&
               slot.completion <= completed && (!newest || slot.completion > newest->completion)) {
             newest = &slot;
           }
         }
         if (!newest) {
+          retire_older_pairs();
+          if (failed()) return nullptr;
           return current_ ? current_->consumer_texture.Get() : nullptr;
         }
         const auto acquired = newest->consumer_mutex->AcquireSync(1, 0);
@@ -192,15 +195,7 @@ namespace platf::dxgi {
         if (failed()) {
           return nullptr;
         }
-        // Only startup can have two pending packets. Retire the older one before the producer
-        // runs again; subsequent cycles always have one current and at most one pending packet.
-        for (auto &slot : slots_) {
-          if (slot.state.load(std::memory_order_acquire) == slot_t::state_e::pending &&
-              slot.completion < current_->completion &&
-              slot.consumer_mutex->AcquireSync(1, 0) == S_OK) {
-            release_consumer_slot(slot);
-          }
-        }
+        retire_older_pairs();
         return failed() ? nullptr : current_->consumer_texture.Get();
       }
 
@@ -219,6 +214,17 @@ namespace platf::dxgi {
       }
 
     private:
+      void retire_older_pairs() {
+        if (!current_) return;
+        for (auto &slot : slots_) {
+          if (slot.state.load(std::memory_order_acquire) != slot_t::state_e::pending ||
+              slot.completion >= current_->completion) continue;
+          const auto result = slot.consumer_mutex->AcquireSync(1, 0);
+          if (result == S_OK) release_consumer_slot(slot);
+          else if (result != WAIT_TIMEOUT) failed_ = true;
+        }
+      }
+
       void release_consumer_slot(slot_t &slot) {
         if (FAILED(slot.consumer_mutex->ReleaseSync(0))) {
           failed_ = true;

@@ -1,7 +1,22 @@
 #include "src/config.h"
+#include "src/config_numbers.h"
+
+#include <climits>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+
+TEST(ConfigParsing, BooleanOptionsRequireACompleteToken) {
+  for (const auto *value : {"1", " true ", "Yes", "ON", "Enable", "ENABLED\t"}) {
+    EXPECT_EQ(config::parse_bool(value), true) << value;
+  }
+  for (const auto *value : {"0", " false ", "No", "Off", "Disable", "DISABLED\t"}) {
+    EXPECT_EQ(config::parse_bool(value), false) << value;
+  }
+  for (const auto *value : {"", " ", "10", "-1", "01", "off1", "enabled later"}) {
+    EXPECT_FALSE(config::parse_bool(value).has_value()) << value;
+  }
+}
 
 TEST(ConfigParsing, PreservesFullMonitorIdentityThroughFileAndSurfaceParsing) {
   const std::string path = R"(\\?\DISPLAY#GSMC0C8#5&12ddb9ee&1&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})";
@@ -98,4 +113,52 @@ TEST(ConfigParsing, BlankAndCommentOnlyCrLfLinesKeepOrdinaryOptionsIntact) {
   EXPECT_EQ(parsed.at("sunshine_name"), "XR host");
   EXPECT_EQ(parsed.at("max_bitrate"), "0");
   EXPECT_EQ(parsed.at("output_name"), "ordinary-monitor");
+}
+
+TEST(ConfigParsing, NumericOptionsRequireCompleteRepresentableValues) {
+  using config::detail::parse_number;
+  EXPECT_EQ(parse_number<int>(" -2147483648 "), INT_MIN);
+  EXPECT_EQ(parse_number<int>(" \"0xA\" "), 10);
+  EXPECT_EQ(parse_number<int>("0X7fffffff"), INT_MAX);
+  EXPECT_EQ(parse_number<int>("+23"), 23);
+  for (const auto *value : {"", " \" \"", "\"42", "7junk", "0x", "0x-1", "0xGG", "0x1000000000",
+                            "2147483648", "-2147483649", "+-1", "9999999999999999999999999"}) {
+    EXPECT_FALSE(parse_number<int>(value)) << value;
+  }
+  EXPECT_EQ(parse_number<double>(" +2.49e1 "), 24.9);
+  for (const auto *value : {"1.5fps", "1,2", "nan", "-inf", "1e999", "1e-9999"}) {
+    EXPECT_FALSE(parse_number<double>(value)) << value;
+  }
+}
+
+TEST(ConfigParsing, ExplicitBindingsOverrideDefaultsAndInvalidListsAreAtomic) {
+  std::unordered_map<int, int> bindings {{0x10, 0xA0}, {0x11, 0xA2}};
+  auto parsed = config::parse_config(
+    "keybindings = [\n"
+    "  0x10, \"0xA1\", # press right Shift instead ]\n"
+    "  0xB, 12, 11, 0xD\n"
+    "] # note = ignored\n"
+    "sunshine_name = next\n"
+  );
+  ASSERT_EQ(parsed.size(), 2u);
+  EXPECT_EQ(parsed.at("sunshine_name"), "next");
+  ASSERT_TRUE(config::detail::apply_keybindings(parsed.at("keybindings"), bindings));
+  EXPECT_EQ(bindings.at(0x10), 0xA1);
+  EXPECT_EQ(bindings.at(0x11), 0xA2);
+  EXPECT_EQ(bindings.at(11), 13);
+  const auto expected = bindings;
+  for (const auto *bad : {"[16,1,2]", "[16,1,,2]", "[16,1,2,256]", "[16,1,2,0xGG]", "[-1,8]", "[16,1"}) {
+    EXPECT_FALSE(config::detail::apply_keybindings(bad, bindings)) << bad;
+    EXPECT_EQ(bindings, expected);
+  }
+}
+
+TEST(ConfigParsing, KeyRepeatMustHaveARepresentableNonzeroDelay) {
+  using config::detail::repeat_period;
+  EXPECT_FALSE(repeat_period(0));
+  EXPECT_FALSE(repeat_period(-1));
+  EXPECT_FALSE(repeat_period(1e-300));
+  EXPECT_FALSE(repeat_period(1e12));
+  ASSERT_TRUE(repeat_period(24.9));
+  EXPECT_DOUBLE_EQ(repeat_period(24.9)->count(), 1.0 / 24.9);
 }

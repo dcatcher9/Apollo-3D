@@ -5,14 +5,13 @@
 
 // standard includes
 #include <algorithm>
-#include <array>
 #include <cstring>
 #include <functional>
 #include <future>
 #include <limits>
 #include <mutex>
-#include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 
 extern "C" {
@@ -52,87 +51,32 @@ namespace stream {
 
   static auto broadcast = safe::make_shared<broadcast_ctx_t>(start_broadcast, end_broadcast);
 
-  void recvThread(broadcast_ctx_t &ctx) {
-    std::array<std::optional<av_ping_route_t>, 2> routes;
-
-    auto &video_sock = ctx.video_sock;
-    auto &audio_sock = ctx.audio_sock;
-
-    auto &route_updates = ctx.av_ping_route_updates;
-    auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
-
-    auto &io = ctx.io_context;
-
-    std::array<udp::endpoint, 2> peers;
-    std::array<std::array<char, 2048>, 2> buffers;
-    std::array<std::function<void(const boost::system::error_code, size_t)>, 2> recv_func;
-
-    auto route_index = [](socket_e type) {
-      return type == socket_e::video ? 0U : 1U;
-    };
-
-    auto apply_route_updates = [&]() {
-      while (route_updates->peek()) {
-        auto update = route_updates->pop();
-        if (!update) {
-          break;
-        }
-
-        auto &route = routes[route_index(update->socket_type)];
-        if (update->route) {
-          route = std::move(update->route);
-        } else if (route && route->id == update->id) {
-          // A stopped session may publish removal after its successor has registered. Remove only
-          // the generation that issued this update, never the newer route occupying the slot.
-          route.reset();
-        }
-      }
-    };
-
-    auto recv_func_init = [&](udp::socket &sock, std::size_t index) {
-      recv_func[index] = [&, index](const boost::system::error_code &ec, size_t bytes) {
-        auto fg = util::fail_guard([&]() {
-          sock.async_receive_from(asio::buffer(buffers[index]), peers[index], 0, recv_func[index]);
-        });
-
-        apply_route_updates();
-
-        // No data, yet no error
-        if (ec == boost::system::errc::connection_refused || ec == boost::system::errc::connection_reset) {
+  static void receive_media_ping(broadcast_ctx_t &ctx, udp::socket &sock, detail::media_lane_e lane) {
+    auto &receive = ctx.receives[static_cast<std::size_t>(lane)];
+    sock.async_receive_from(
+      asio::buffer(receive.buffer), receive.peer,
+      [&ctx, &sock, &receive, lane](const boost::system::error_code &ec, std::size_t bytes) {
+        if (ctx.io_context.stopped()) {
           return;
         }
-
-        if (ec || !bytes) {
-          BOOST_LOG(error) << "Couldn't receive data from udp socket: "sv << ec.message();
-          return;
-        }
-
-        auto &route = routes[index];
-        if (!route) {
-          return;
-        }
-
-        if (bytes == sizeof(SS_PING)) {
-          auto ping = reinterpret_cast<PSS_PING>(buffers[index].data());
-          if (route->payload == std::string_view {ping->payload, sizeof(ping->payload)}) {
-            route->messages->raise(
-              peers[index],
-              std::string {buffers[index].data(), bytes}
-            );
+        if (!ec && bytes == sizeof(SS_PING)) {
+          if (auto route = ctx.initial_pings.load().lock()) {
+            SS_PING ping;
+            std::memcpy(&ping, receive.buffer.data(), sizeof(ping));
+            route->accept(lane, {ping.payload, sizeof(ping.payload)}, receive.peer);
           }
+        } else if (ec && ec != boost::system::errc::connection_refused && ec != boost::system::errc::connection_reset) {
+          BOOST_LOG(error) << "Couldn't receive data from udp socket: "sv << ec.message();
         }
-      };
-    };
+        receive_media_ping(ctx, sock, lane);
+      }
+    );
+  }
 
-    recv_func_init(video_sock, 0);
-    recv_func_init(audio_sock, 1);
-
-    video_sock.async_receive_from(asio::buffer(buffers[0]), peers[0], 0, recv_func[0]);
-    audio_sock.async_receive_from(asio::buffer(buffers[1]), peers[1], 0, recv_func[1]);
-
-    while (!broadcast_shutdown_event->peek()) {
-      io.run();
-    }
+  void recvThread(broadcast_ctx_t &ctx) {
+    receive_media_ping(ctx, ctx.video_sock, detail::media_lane_e::video);
+    receive_media_ping(ctx, ctx.audio_sock, detail::media_lane_e::audio);
+    ctx.io_context.run();
   }
 
   int start_broadcast(broadcast_ctx_t &ctx) {
@@ -194,8 +138,6 @@ namespace stream {
       return -1;
     }
 
-    ctx.av_ping_route_updates = std::make_shared<av_ping_route_queue_t::element_type>(30);
-
     // Thread construction can throw after one or more workers have started. Roll back every
     // partially initialized worker before shared_t destroys and retries this broadcast object.
     auto rollback = util::fail_guard([&ctx] {
@@ -204,8 +146,6 @@ namespace stream {
 
     ctx.video_epoch = std::chrono::steady_clock::now();
     ctx.control_thread = std::thread {controlBroadcastThread, &ctx.control_server};
-
-    ctx.recv_thread = std::thread {recvThread, std::ref(ctx)};
 
     rollback.disable();
     return 0;
@@ -216,19 +156,16 @@ namespace stream {
 
     broadcast_shutdown_event->raise(true);
 
-    if (ctx.av_ping_route_updates) {
-      ctx.av_ping_route_updates->stop();
-    }
+    // A receive completion can be rearming the socket. Join it before closing
+    // either shared socket, including during partial startup rollback.
     ctx.io_context.stop();
-
-    boost::system::error_code ec;
-    ctx.video_sock.close(ec);
-    ctx.audio_sock.close(ec);
-
     BOOST_LOG(debug) << "Waiting for main listening thread to end..."sv;
     if (ctx.recv_thread.joinable()) {
       ctx.recv_thread.join();
     }
+    boost::system::error_code ec;
+    ctx.video_sock.close(ec);
+    ctx.audio_sock.close(ec);
     BOOST_LOG(debug) << "Waiting for main control thread to end..."sv;
     if (ctx.control_thread.joinable()) {
       ctx.control_thread.join();
@@ -238,120 +175,34 @@ namespace stream {
     broadcast_shutdown_event->reset();
   }
 
-  int recv_ping(session_t *session, decltype(broadcast)::ptr_t ref, socket_e type, std::string_view expected_payload, udp::endpoint &peer, std::chrono::milliseconds timeout) {
-    if (expected_payload.size() != sizeof(SS_PING::payload)) {
-      BOOST_LOG(error) << "Refusing invalid A/V ping identity length: "sv << expected_payload.size();
-      return -1;
-    }
-
-    auto messages = std::make_shared<message_queue_t::element_type>(30);
-    ref->av_ping_route_updates->raise(av_ping_route_update_t {
-      type,
-      session->launch_session_id,
-      av_ping_route_t {
-        session->launch_session_id,
-        std::string {expected_payload},
-        messages,
-      },
-    });
-
-    auto fg = util::fail_guard([&]() {
-      messages->stop();
-      ref->av_ping_route_updates->raise(av_ping_route_update_t {
-        type,
-        session->launch_session_id,
-        std::nullopt,
-      });
-    });
-
-    // Nothing raises this queue when the session stops, so wait in short slices and look at
-    // the session's own stop event between them: a session ended before its ping arrived
-    // must not hold its teardown for the whole ping timeout.
-    constexpr auto stop_poll_interval = 50ms;
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    for (;;) {
-      if (session->shutdown_event->peek()) {
-        BOOST_LOG(info) << "Session stopped before its initial "sv
-                        << (type == socket_e::video ? "video"sv : "audio"sv) << " ping."sv;
-        return -1;
+  template<detail::media_lane_e Lane, class Channel>
+  static bool prepare_capture(session_t &session, Channel &channel) {
+    constexpr bool video_lane = Lane == detail::media_lane_e::video;
+    const auto peer = session.initial_pings->wait(Lane, config::stream.ping_timeout);
+    if (!peer) {
+      if (!session.shutdown_event->peek() && session.state.load(std::memory_order_acquire) == session::state_e::RUNNING) {
+        BOOST_LOG(error) << "Initial "sv << (video_lane ? "video"sv : "audio"sv) << " ping timed out"sv;
       }
-      const auto now = std::chrono::steady_clock::now();
-      if (now >= deadline) {
-        break;
-      }
-      const auto slice = std::min(
-        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now) + 1ms,
-        std::chrono::milliseconds {stop_poll_interval}
-      );
-      auto msg_opt = messages->pop(slice);
-      if (!msg_opt) {
-        if (!messages->running()) {
-          break;
-        }
-        continue;
-      }
-
-      auto &recv_peer = msg_opt->first;
-      BOOST_LOG(debug) << "Received initial "sv << (type == socket_e::video ? "video"sv : "audio"sv)
-                       << " SS ping from "sv << recv_peer.address() << ':' << recv_peer.port();
-
-      // Update connection details.
-      peer = recv_peer;
-      return 0;
+      return false;
     }
 
-    BOOST_LOG(error) << "Initial Ping Timeout"sv;
-    return -1;
-  }
-
-  void videoThread(session_t *session) {
-    auto fg = util::fail_guard([&]() {
-      session::stop(*session);
-    });
-
-    auto ref = broadcast.ref();
-    auto error = recv_ping(session, ref, socket_e::video, session->video->ping_payload, session->video->peer, config::stream.ping_timeout);
-    if (error < 0) {
-      return;
+    // Neither early media ping establishes the control connection's local address.
+    if (!session.startup_ready.view() || !session.control_ready.view() ||
+        session.shutdown_event->peek() || session.state.load(std::memory_order_acquire) != session::state_e::RUNNING) {
+      return false;
     }
 
-    // Register for the UDP ping immediately so an early client ping is not lost, then wait until
-    // platform resume and the control connection have both completed before emitting any frames.
-    if (!session->startup_ready.view() || !session->control_ready.view() || session->state.load(std::memory_order_acquire) != session::state_e::RUNNING) {
-      return;
-    }
-
-    // Enable local prioritization and QoS tagging on video traffic if requested by the client
-    auto address = session->video->peer.address();
-    session->video->qos = platf::enable_socket_qos(ref->video_sock.native_handle(), address, session->video->peer.port(), platf::qos_data_type_e::video, session->config.videoQosType != 0);
-
-    BOOST_LOG(debug) << "Start capturing Video"sv;
-    video::capture(session->mail, session->config.monitor, session->media_senders.video_packets());
-  }
-
-  void audioThread(session_t *session) {
-    auto fg = util::fail_guard([&]() {
-      session::stop(*session);
-    });
-
-    auto ref = broadcast.ref();
-    auto error = recv_ping(session, ref, socket_e::audio, session->audio->ping_payload, session->audio->peer, config::stream.ping_timeout);
-    if (error < 0) {
-      return;
-    }
-
-    // Audio pings commonly arrive before a resumed virtual display is ready. Holding capture here
-    // prevents packets from being sent with an uninitialized local address (WSAEINVAL/10022).
-    if (!session->startup_ready.view() || !session->control_ready.view() || session->state.load(std::memory_order_acquire) != session::state_e::RUNNING) {
-      return;
-    }
-
-    // Enable local prioritization and QoS tagging on audio traffic if requested by the client
-    auto address = session->audio->peer.address();
-    session->audio->qos = platf::enable_socket_qos(ref->audio_sock.native_handle(), address, session->audio->peer.port(), platf::qos_data_type_e::audio, session->config.audioQosType != 0);
-
-    BOOST_LOG(debug) << "Start capturing Audio"sv;
-    audio::capture(session->mail, session->config.audio, session->media_senders.audio_packets());
+    channel.peer = *peer;
+    auto &ctx = *session.broadcast_ref.get();
+    auto &sock = video_lane ? ctx.video_sock : ctx.audio_sock;
+    auto address = peer->address();
+    channel.qos = platf::enable_socket_qos(
+      sock.native_handle(), address, peer->port(),
+      video_lane ? platf::qos_data_type_e::video : platf::qos_data_type_e::audio,
+      (video_lane ? session.config.videoQosType : session.config.audioQosType) != 0
+    );
+    BOOST_LOG(debug) << "Start capturing "sv << (video_lane ? "video"sv : "audio"sv) << " for "sv << address << ':' << peer->port();
+    return true;
   }
 
   namespace session {
@@ -395,10 +246,12 @@ namespace stream {
                   if (!ready.get()) {
                     return;
                   }
-                  entry();
                 } catch (const std::future_error &) {
-                  // A broken startup gate is equivalent to a cancelled session.
+                  // Only a broken startup gate means the session was never published.
                   return;
+                }
+                try {
+                  entry();
                 } catch (const std::exception &exception) {
                   BOOST_LOG(error) << name << " session worker failed: "sv << exception.what();
                 } catch (...) {
@@ -648,24 +501,25 @@ namespace stream {
       return true;
     }
 
-    void stop(session_t &session) {
-      if (!transition_to_stopping(session, false)) {
-        return;
+    static void notify_stopping(session_t &session) {
+      if (session.initial_pings) {
+        session.initial_pings->stop();
       }
-
       session.shutdown_event->raise(true);
       session.video->wake_encoder();
       rtsp_stream::notify_session_stopping();
     }
 
-    void graceful_stop(session_t &session) {
-      if (!transition_to_stopping(session, true)) {
-        return;
+    void stop(session_t &session) {
+      if (transition_to_stopping(session, false)) {
+        notify_stopping(session);
       }
+    }
 
-      session.shutdown_event->raise(true);
-      session.video->wake_encoder();
-      rtsp_stream::notify_session_stopping();
+    void graceful_stop(session_t &session) {
+      if (transition_to_stopping(session, true)) {
+        notify_stopping(session);
+      }
     }
 
     bool stop_if_client_policy_current(session_t &session, std::uint64_t generation, bool graceful) {
@@ -678,9 +532,7 @@ namespace stream {
         }
       }
 
-      session.shutdown_event->raise(true);
-      session.video->wake_encoder();
-      rtsp_stream::notify_session_stopping();
+      notify_stopping(session);
       return true;
     }
 
@@ -694,10 +546,10 @@ namespace stream {
       {
         const detail::session_join_watchdog_t mode_worker_watchdog {
           [](std::function<void()> expired) {
-            return task_pool.pushDelayed(std::move(expired), 30s);
+            return watchdog_pool.pushDelayed(std::move(expired), 30s);
           },
           [](auto task_id) {
-            task_pool.cancel(task_id);
+            watchdog_pool.cancel(task_id);
           },
           []() {
             BOOST_LOG(fatal) << "Hang detected! Live video-mode worker failed to terminate in 30 seconds."sv;
@@ -715,10 +567,10 @@ namespace stream {
         []() {
           return detail::session_join_watchdog_t {
             [](std::function<void()> expired) {
-              return task_pool.pushDelayed(std::move(expired), 10s);
+              return watchdog_pool.pushDelayed(std::move(expired), 10s);
             },
             [](auto task_id) {
-              task_pool.cancel(task_id);
+              watchdog_pool.cancel(task_id);
             },
             []() {
               BOOST_LOG(fatal) << "Hang detected! Session failed to terminate in 10 seconds."sv;
@@ -736,7 +588,11 @@ namespace stream {
           session.controlEnd.view();
           // Reset input on session stop to avoid stuck repeated keys.
           BOOST_LOG(debug) << "Resetting Input..."sv;
-          input::reset(session.input).wait();
+          try {
+            input::reset(session.input).get();
+          } catch (...) {
+            BOOST_LOG(error) << "Could not finish session input cleanup"sv;
+          }
         },
         [&session]() {
           // Worker shutdown is complete and its watchdog is disarmed. App exit, undo commands
@@ -757,6 +613,10 @@ namespace stream {
     }
 
     int start(session_t &session) {
+      if (!session.initial_pings) {
+        BOOST_LOG(error) << "Invalid A/V ping identity length"sv;
+        return -1;
+      }
       session.broadcast_ref = broadcast.ref();
       if (!session.broadcast_ref) {
         return -1;
@@ -771,18 +631,36 @@ namespace stream {
           BOOST_LOG(warning) << "Rejecting a second active streaming session."sv;
           return -1;
         }
+        // Install both routes before slow display resume and worker construction.
+        // The receive thread never takes the platform lifecycle lock.
+        auto &ctx = *session.broadcast_ref.get();
+        ctx.initial_pings.store(session.initial_pings);
+        // Leave early datagrams in the kernel until the first route exists.
+        if (!ctx.recv_thread.joinable()) {
+          try {
+            ctx.recv_thread = std::thread {recvThread, std::ref(ctx)};
+          } catch (const std::system_error &exception) {
+            BOOST_LOG(error) << "Cannot start the media receiver: "sv << exception.what();
+            return -1;
+          }
+        }
         remote_session_active = true;
-        if (!activate_remote_session_locked(session.launch_session_id)) {
+        try {
+          if (!activate_remote_session_locked(session.launch_session_id)) {
+            remote_session_active = false;
+            return -1;
+          }
+          session.input = input::alloc(
+            session.mail,
+            permissions(session),
+            session.config.client_supports_authored_pcm
+          );
+        } catch (const std::exception &exception) {
+          BOOST_LOG(error) << "Remote session preparation failed: "sv << exception.what();
           remote_session_active = false;
+          retain_or_stop_session_locked();
           return -1;
         }
-        // Capture input ownership only after admission, under the same lock that protects
-        // launch/replacement. A stale handshake must not inject its delayed startup mouse nudge.
-        session.input = input::alloc(
-          session.mail,
-          permissions(session),
-          session.config.client_supports_authored_pcm
-        );
       }
 
       auto rollback_active_session = []() {
@@ -796,10 +674,14 @@ namespace stream {
       pending_session_workers_t workers;
       if (!workers.prepare(
             [&session]() {
-              audioThread(&session);
+              if (prepare_capture<detail::media_lane_e::audio>(session, *session.audio)) {
+                audio::capture(session.mail, session.config.audio, session.media_senders.audio_packets());
+              }
             },
             [&session]() {
-              videoThread(&session);
+              if (prepare_capture<detail::media_lane_e::video>(session, *session.video)) {
+                video::capture(session.mail, session.config.monitor, session.media_senders.video_packets());
+              }
             },
             [&session]() {
               run_video_sender(
@@ -948,14 +830,16 @@ namespace stream {
       session->video->idr_events = mail->event<bool>(mail::idr);
       session->video->invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
       session->video->lowseq = 0;
-      session->video->ping_payload = launch_session.av_ping_payload;
+      if (launch_session.av_ping_payload.size() == sizeof(SS_PING::payload)) {
+        session->initial_pings = std::make_shared<media_pings_t>(launch_session.av_ping_payload);
+      }
       session->video->cipher = crypto::cipher::gcm_t {
         launch_session.gcm_key,
         false
       };
       session->video->gcm_iv_counter = 0;
 
-      constexpr auto max_block_size = crypto::cipher::round_to_pkcs7_padded(2048);
+      constexpr auto max_block_size = audio_channel_t::shard_size;
 
       util::buffer_t<char> shards {RTPA_TOTAL_SHARDS * max_block_size};
       util::buffer_t<uint8_t *> shards_p {RTPA_TOTAL_SHARDS};
@@ -982,7 +866,6 @@ namespace stream {
         true
       };
 
-      session->audio->ping_payload = launch_session.av_ping_payload;
       std::uint32_t av_ri_key_id;
       std::memcpy(&av_ri_key_id, launch_session.iv.data(), sizeof(av_ri_key_id));
       session->audio->av_ri_key_id = util::endian::big(av_ri_key_id);

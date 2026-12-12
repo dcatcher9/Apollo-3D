@@ -22,6 +22,7 @@
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/platform/windows/audio_devices.h"
 #include "src/platform/windows/audio_endpoint_match.h"
 #include "src/platform/windows/audio_helpers.h"
 #include "src/platform/windows/audio_pcm_staging.h"
@@ -208,51 +209,14 @@ namespace {
 using namespace std::literals;
 
 namespace platf::audio {
-  template<class T>
-  void Release(T *p) {
-    p->Release();
-  }
-
-  template<class T>
-  void co_task_free(T *p) {
-    CoTaskMemFree((LPVOID) p);
-  }
-
-  using device_enum_t = util::safe_ptr<IMMDeviceEnumerator, Release<IMMDeviceEnumerator>>;
-  using device_t = util::safe_ptr<IMMDevice, Release<IMMDevice>>;
-  using collection_t = util::safe_ptr<IMMDeviceCollection, Release<IMMDeviceCollection>>;
-  using audio_client_t = util::safe_ptr<IAudioClient, Release<IAudioClient>>;
   using audio_client2_t = util::safe_ptr<IAudioClient2, Release<IAudioClient2>>;
   using audio_capture_t = util::safe_ptr<IAudioCaptureClient, Release<IAudioCaptureClient>>;
   using endpoint_volume_t = util::safe_ptr<IAudioEndpointVolume, Release<IAudioEndpointVolume>>;
-  using wave_format_t = util::safe_ptr<WAVEFORMATEX, co_task_free<WAVEFORMATEX>>;
-  using wstring_t = util::safe_ptr<WCHAR, co_task_free<WCHAR>>;
   using handle_t = util::safe_ptr_v2<void, BOOL, CloseHandle>;
   using policy_t = util::safe_ptr<IPolicyConfig, Release<IPolicyConfig>>;
-  using prop_t = util::safe_ptr<IPropertyStore, Release<IPropertyStore>>;
 
-  class co_init_t: public deinit_t {
-  public:
-    co_init_t() {
-      CoInitializeEx(nullptr, COINIT_MULTITHREADED | COINIT_SPEED_OVER_MEMORY);
-    }
-
-    ~co_init_t() override {
-      CoUninitialize();
-    }
-  };
-
-  class prop_var_t {
-  public:
-    prop_var_t() {
-      PropVariantInit(&prop);
-    }
-
-    ~prop_var_t() {
-      PropVariantClear(&prop);
-    }
-
-    PROPVARIANT prop;
+  struct co_init_t: deinit_t {
+    com_apartment_t apartment;
   };
 
   class endpoint_match_reader_t {
@@ -400,9 +364,10 @@ namespace platf::audio {
       }
 
       // Prefer the native channel layout of captured audio device when channel counts match
-      if (mixer_waveformat->nChannels == format.channel_count && mixer_waveformat->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mixer_waveformat->cbSize >= 22) {
-        auto waveformatext_pointer = reinterpret_cast<const WAVEFORMATEXTENSIBLE *>(mixer_waveformat.get());
-        capture_waveformat.dwChannelMask = waveformatext_pointer->dwChannelMask;
+      if (mixer_waveformat->nChannels == format.channel_count) {
+        if (const auto mask = channel_mask(*mixer_waveformat.get())) {
+          capture_waveformat.dwChannelMask = mask;
+        }
       }
 
       BOOST_LOG(info) << "Audio mixer format is "sv << mixer_waveformat->wBitsPerSample << "-bit, "sv
@@ -955,7 +920,9 @@ namespace platf::audio {
         }
 
         audio::wstring_t id;
-        device->GetId(&id);
+        if (FAILED(device->GetId(&id)) || !id) {
+          return std::nullopt;
+        }
 
         sink.host = to_utf8(id.get());
       }
@@ -1167,6 +1134,23 @@ namespace platf::audio {
       });
     }
 
+    bool restore_default_endpoint(device_t &device) {
+      wstring_t id;
+      if (FAILED(device->GetId(&id)) || !id) {
+        BOOST_LOG(warning) << "Could not read the default audio endpoint ID"sv;
+        return false;
+      }
+      bool restored = true;
+      for (int role = 0; role < ERole_enum_count; ++role) {
+        const auto status = policy->SetDefaultEndpoint(id.get(), static_cast<ERole>(role));
+        if (FAILED(status)) {
+          BOOST_LOG(warning) << "Could not restore audio role "sv << role << ": "sv << util::hex(status).to_string_view();
+          restored = false;
+        }
+      }
+      return restored;
+    }
+
     /**
      * @brief Resets the default audio device from Steam Streaming Speakers.
      */
@@ -1185,10 +1169,8 @@ namespace platf::audio {
         }
 
         audio::wstring_t current_default_id;
-        current_default_dev->GetId(&current_default_id);
-
-        // If Steam Streaming Speakers are already not default, we're done.
-        if (steam_device_id != current_default_id.get()) {
+        if (FAILED(current_default_dev->GetId(&current_default_id)) ||
+            !current_default_id || steam_device_id != current_default_id.get()) {
           return;
         }
       }
@@ -1216,15 +1198,9 @@ namespace platf::audio {
         return;
       }
 
-      audio::wstring_t new_default_id;
-      new_default_dev->GetId(&new_default_id);
-
-      // Set the new default audio device
-      for (int x = 0; x < (int) ERole_enum_count; ++x) {
-        policy->SetDefaultEndpoint(new_default_id.get(), (ERole) x);
+      if (restore_default_endpoint(new_default_dev)) {
+        BOOST_LOG(info) << "Successfully reset default audio device"sv;
       }
-
-      BOOST_LOG(info) << "Successfully reset default audio device"sv;
     }
 
     /**
@@ -1266,12 +1242,7 @@ namespace platf::audio {
         // If there was a previous default device, restore that original device as the
         // default output device just in case installing the new one changed it.
         if (old_default_dev) {
-          audio::wstring_t old_default_id;
-          old_default_dev->GetId(&old_default_id);
-
-          for (int x = 0; x < (int) ERole_enum_count; ++x) {
-            policy->SetDefaultEndpoint(old_default_id.get(), (ERole) x);
-          }
+          restore_default_endpoint(old_default_dev);
         }
 
         return true;
@@ -1369,6 +1340,12 @@ namespace platf {
 
     // Initialize COM
     auto co_init = std::make_unique<platf::audio::co_init_t>();
+
+    const auto status = co_init->apartment.status;
+    if (FAILED(status) && status != RPC_E_CHANGED_MODE) {
+      BOOST_LOG(error) << "Could not initialize COM: 0x"sv << util::hex(status).to_string_view();
+      return nullptr;
+    }
 
     // If Steam Streaming Speakers are currently the default audio device,
     // change the default to something else (if another device is available).

@@ -34,6 +34,7 @@
 #include "rtsp.h"
 #include "system_tray.h"
 #include "uuid.h"
+#include "platform/windows/atomic_file.h"
 
 using namespace std::literals;
 
@@ -85,16 +86,20 @@ namespace nvhttp {
     return find_authorized_client_locked(identity->cert);
   }
 
-  void save_state() {
+  // Serialize mutations from snapshot to publication. Verification and UI
+  // reads keep using the previous immutable objects while disk I/O is pending.
+  static client_t snapshot_clients() {
+    std::shared_lock lock(client_state_mutex);
+    return client_root;
+  }
+
+  static bool persist_clients(const client_t &next) try {
     nlohmann::json named_cert_nodes = nlohmann::json::array();
-    std::uint64_t snapshot_generation = 0;
     {
-      std::shared_lock lock(client_state_mutex);
-      snapshot_generation = client_state_generation.load(std::memory_order_relaxed);
       std::unordered_set<std::string> unique_certs;
       std::unordered_map<std::string, int> name_counts;
 
-      for (const auto &named_cert_p : client_root.named_devices) {
+      for (const auto &named_cert_p : next.named_devices) {
         // Only add each unique certificate once.
         if (!unique_certs.insert(named_cert_p->cert).second) {
           continue;
@@ -126,14 +131,7 @@ namespace nvhttp {
       }
     }
 
-    // Only serialize disk access. Client verification and UI reads remain available throughout
-    // file I/O. If a newer mutation happened before this writer acquired the file lock, its own
-    // synchronous save will persist the newer snapshot, so this stale writer can be discarded.
-    std::lock_guard file_lock(state_file_mutex);
-    if (snapshot_generation != client_state_generation.load(std::memory_order_acquire)) {
-      return;
-    }
-
+    file_handler::document_lock lock(config::nvhttp.file_state);
     nlohmann::json root = nlohmann::json::object();
     if (fs::exists(config::nvhttp.file_state)) {
       try {
@@ -141,27 +139,39 @@ namespace nvhttp {
         in >> root;
       } catch (std::exception &e) {
         BOOST_LOG(error) << "Couldn't read "sv << config::nvhttp.file_state << ": "sv << e.what();
-        return;
+        return false;
       }
     }
-    root.erase("root");
+    // The root section is owned by pairing. Keep the credentials and all other top-level keys.
     root["root"] = nlohmann::json::object();
     root["root"]["uniqueid"] = http::unique_id;
     root["root"]["named_devices"] = std::move(named_cert_nodes);
 
-    try {
-      std::ofstream out(config::nvhttp.file_state);
-      out << root.dump(4);  // Pretty-print with an indent of 4 spaces.
-    } catch (std::exception &e) {
-      BOOST_LOG(error) << "Couldn't write "sv << config::nvhttp.file_state << ": "sv << e.what();
-      return;
+    if (!file_handler::replace_contents(config::nvhttp.file_state, root.dump(4))) {
+      BOOST_LOG(error) << "Could not commit client state to "sv << config::nvhttp.file_state;
+      return false;
     }
+    return true;
+  } catch (const std::exception &e) {
+    BOOST_LOG(error) << "Could not write client state: "sv << e.what();
+    return false;
   }
 
+  static bool save_state(const client_t &next) {
+    return config::sunshine.flags[config::flag::FRESH_STATE] || persist_clients(next);
+  }
+
+#ifdef SUNSHINE_TESTS
+  bool save_state() {
+    std::lock_guard file_lock(state_file_mutex);
+    return persist_clients(snapshot_clients());
+  }
+#endif
+
   void load_state() {
+    std::lock_guard file_lock(state_file_mutex);
     nlohmann::json tree;
     {
-      std::lock_guard file_lock(state_file_mutex);
       if (!fs::exists(config::nvhttp.file_state)) {
         BOOST_LOG(info) << "File "sv << config::nvhttp.file_state << " doesn't exist"sv;
         http::unique_id = uuid_util::uuid_t::generate().string();
@@ -220,28 +230,34 @@ namespace nvhttp {
     }
   }
 
-  void add_authorized_client(const p_named_cert_t &named_cert_p) {
+  bool add_authorized_client(const p_named_cert_t &named_cert_p) {
     auto certificate = canonicalize_certificate(named_cert_p->cert);
     if (certificate.empty()) {
       BOOST_LOG(warning) << "Refusing to authorize an invalid client certificate";
-      return;
+      return false;
     }
     named_cert_p->cert = std::move(certificate);
 
     rtsp_stream::client_policy_publication_t policy_publication;
     {
-      std::unique_lock lock(client_state_mutex);
+      std::lock_guard file_lock(state_file_mutex);
+      auto next = snapshot_clients();
       // A certificate is the client identity. Re-pairing an already-authorized certificate is
       // idempotent: preserve its UUID, administrator-selected permissions, commands, and name.
       // This also makes simultaneous duplicate pair completions a single atomic insertion.
-      if (find_authorized_client_locked(named_cert_p->cert)) {
-        return;
+      if (std::any_of(next.named_devices.begin(), next.named_devices.end(), [&](const auto &device) {
+            return device->cert == named_cert_p->cert;
+          })) {
+        return true;
       }
 
       // The first-client privilege grant and insertion are one transaction. Two simultaneous
       // successful pairings can no longer both observe an empty list and receive full control.
-      named_cert_p->perm = client_root.named_devices.empty() ? PERM::_all : PERM::_default;
-      client_root.named_devices.push_back(named_cert_p);
+      named_cert_p->perm = next.named_devices.empty() ? PERM::_all : PERM::_default;
+      next.named_devices.push_back(named_cert_p);
+      if (!save_state(next)) return false;
+      std::unique_lock lock(client_state_mutex);
+      client_root = std::move(next);
       auto authorized_client = named_cert_p;
       cert_chain.add(authorized_client);
       const auto generation = client_state_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
@@ -257,9 +273,7 @@ namespace nvhttp {
 
     system_tray::update_tray_paired(named_cert_p->name);
 
-    if (!config::sunshine.flags[config::flag::FRESH_STATE]) {
-      save_state();
-    }
+    return true;
   }
 
 #ifdef SUNSHINE_TESTS
@@ -308,10 +322,12 @@ namespace nvhttp {
     return cert_chain.verify(x509, named_cert_p);
   }
 
-  void revoke_all_clients() {
+  bool revoke_all_clients() {
     std::vector<std::pair<std::string, std::string>> revoked_clients;
     std::vector<rtsp_stream::client_policy_publication_t> policy_publications;
     {
+      std::lock_guard file_lock(state_file_mutex);
+      if (!save_state({})) return false;
       std::unique_lock lock(client_state_mutex);
       revoked_clients.reserve(client_root.named_devices.size());
       for (const auto &client : client_root.named_devices) {
@@ -330,9 +346,7 @@ namespace nvhttp {
     for (auto &publication : policy_publications) {
       rtsp_stream::complete_client_policy(std::move(publication));
     }
-    if (!config::sunshine.flags[config::flag::FRESH_STATE]) {
-      save_state();
-    }
+    return true;
   }
 
 #ifdef SUNSHINE_TESTS
@@ -355,8 +369,9 @@ namespace nvhttp {
     bool updated = false;
     rtsp_stream::client_policy_publication_t policy_publication;
     {
-      std::unique_lock lock(client_state_mutex);
-      for (auto &named_cert_p : client_root.named_devices) {
+      std::lock_guard file_lock(state_file_mutex);
+      auto next = snapshot_clients();
+      for (auto &named_cert_p : next.named_devices) {
         if (named_cert_p->uuid != uuid) {
           continue;
         }
@@ -364,6 +379,9 @@ namespace nvhttp {
         replacement->name = name;
         replacement->perm = newPerm;
         named_cert_p = std::move(replacement);
+        if (!save_state(next)) return false;
+        std::unique_lock lock(client_state_mutex);
+        client_root = std::move(next);
         rebuild_cert_chain_locked();
         const auto generation = client_state_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
         policy_publication = rtsp_stream::stage_client_policy(uuid, generation, name, newPerm, false);
@@ -374,9 +392,6 @@ namespace nvhttp {
     if (updated) {
       rtsp_stream::complete_client_policy(std::move(policy_publication));
     }
-    if (updated && !config::sunshine.flags[config::flag::FRESH_STATE]) {
-      save_state();
-    }
     return updated;
   }
 
@@ -385,17 +400,21 @@ namespace nvhttp {
     std::string client_name;
     rtsp_stream::client_policy_publication_t policy_publication;
     {
-      std::unique_lock lock(client_state_mutex);
-      for (auto it = client_root.named_devices.begin(); it != client_root.named_devices.end();) {
+      std::lock_guard file_lock(state_file_mutex);
+      auto next = snapshot_clients();
+      for (auto it = next.named_devices.begin(); it != next.named_devices.end();) {
         if ((*it)->uuid == uuid) {
           client_name = (*it)->name;
-          it = client_root.named_devices.erase(it);
+          it = next.named_devices.erase(it);
           removed = true;
         } else {
           ++it;
         }
       }
       if (removed) {
+        if (!save_state(next)) return false;
+        std::unique_lock lock(client_state_mutex);
+        client_root = std::move(next);
         rebuild_cert_chain_locked();
         const auto generation = client_state_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
         policy_publication = rtsp_stream::stage_client_policy(
@@ -410,10 +429,6 @@ namespace nvhttp {
 
     if (removed) {
       rtsp_stream::complete_client_policy(std::move(policy_publication));
-
-      if (!config::sunshine.flags[config::flag::FRESH_STATE]) {
-        save_state();
-      }
     }
 
     return removed;

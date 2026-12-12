@@ -5,6 +5,7 @@
 #include "game3d_anti_cheat.h"
 
 #include "src/config.h"
+#include "atomic_file.h"
 #include "src/logging.h"
 #include "src/system_tray.h"
 
@@ -29,6 +30,7 @@ namespace platf::game3d {
       }
 
       constexpr std::size_t max_decisions = 4096;
+      constexpr std::size_t max_decision_bytes = 1024 * 1024;
     }  // namespace
 
     setup_decisions::setup_decisions(std::filesystem::path file):
@@ -51,7 +53,7 @@ namespace platf::game3d {
           throw std::runtime_error(error.message());
         }
         const auto size = std::filesystem::file_size(file_, error);
-        if (error || size > 1024 * 1024) {
+        if (error || size > max_decision_bytes) {
           throw std::runtime_error("unexpected size");
         }
         std::ifstream input(file_, std::ios::binary);
@@ -115,7 +117,7 @@ namespace platf::game3d {
       return true;
     }
 
-    bool setup_decisions::save_locked(const std::vector<entry_t> &entries) const {
+    bool setup_decisions::save_locked(const std::vector<entry_t> &entries, std::string *error_out) const {
       auto document = nlohmann::json {{"version", 1}, {"executables", nlohmann::json::array()}};
       for (const auto &entry : entries) {
         nlohmann::json item {
@@ -129,21 +131,14 @@ namespace platf::game3d {
         document["executables"].push_back(std::move(item));
       }
       const auto text = document.dump(2);
-      auto temporary = file_;
-      temporary += L".tmp";
-      const auto output = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-      if (output == INVALID_HANDLE_VALUE) {
+      if (text.size() > max_decision_bytes) {
+        BOOST_LOG(error) << "Game 3D setup choices exceed the 1 MiB limit (" << text.size() << " bytes).";
+        if (error_out) {
+          *error_out = "Game 3D setup choices would exceed the 1 MiB limit. Remove unused choices before saving.";
+        }
         return false;
       }
-      // Durable before the rename: a power loss must not leave a replaced file without content.
-      DWORD written = 0;
-      const bool complete = WriteFile(output, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size() && FlushFileBuffers(output);
-      CloseHandle(output);
-      if (!complete || !MoveFileExW(temporary.c_str(), file_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temporary.c_str());
-        return false;
-      }
-      return true;
+      return file_handler::replace_contents(file_, text);
     }
 
     setup_decision_e setup_decisions::lookup(const std::filesystem::path &executable, const std::string_view identity) {
@@ -200,7 +195,10 @@ namespace platf::game3d {
       return entry == entries_.end() ? std::nullopt : std::optional(*entry);
     }
 
-    bool setup_decisions::record(const std::filesystem::path &executable, const std::string_view identity, const setup_decision_e decision, const bool chosen) {
+    bool setup_decisions::record(const std::filesystem::path &executable, const std::string_view identity, const setup_decision_e decision, const bool chosen, std::string *error_out) {
+      if (error_out) {
+        *error_out = "The setup choice could not be saved in the host's configuration directory.";
+      }
       std::lock_guard lock(mutex_);
       load_locked();
       if (!executable.is_absolute() || (decision == setup_decision_e::install && identity.empty())) {
@@ -216,15 +214,21 @@ namespace platf::game3d {
       });
       if (decision != setup_decision_e::none) {
         if (entries.size() >= max_decisions) {
+          if (error_out) {
+            *error_out = "Game 3D has reached its limit of 4096 setup choices. Remove an unused choice before saving.";
+          }
           return false;
         }
         // Only a standing approval makes an application a game; a refusal needs no such mark.
         entries.push_back({executable.lexically_normal(), std::string {identity}, decision, chosen && decision == setup_decision_e::install});
       }
-      if (!save_locked(entries)) {
+      if (!save_locked(entries, error_out)) {
         return false;
       }
       entries_ = std::move(entries);
+      if (error_out) {
+        error_out->clear();
+      }
       return true;
     }
 
@@ -455,8 +459,9 @@ namespace platf::game3d {
         if (!entry) {
           return "The application is no longer listed. Bring it to the front on the streamed display, refresh the page and choose it again.";
         }
-        if (!decisions_.record(entry->game.executable, entry->identity, detail::setup_decision_e::install, true)) {
-          return "The setup choice could not be saved in the host's configuration directory.";
+        std::string save_error;
+        if (!decisions_.record(entry->game.executable, entry->identity, detail::setup_decision_e::install, true, &save_error)) {
+          return save_error;
         }
         BOOST_LOG(info) << "Game 3D setup: user chose to convert \"" << utf8(entry->game.executable) << "\", which no rule offers";
         std::lock_guard lock(mutex_);
@@ -496,8 +501,9 @@ namespace platf::game3d {
           offer = offered_;
         }
         // An application its owner chose stays chosen when a changed file is confirmed again.
-        if (!decisions_.record(offer->installation_executable, offer->identity, decision, offer->game.chosen)) {
-          return "The setup choice could not be saved in the host's configuration directory.";
+        std::string save_error;
+        if (!decisions_.record(offer->installation_executable, offer->identity, decision, offer->game.chosen, &save_error)) {
+          return save_error;
         }
         BOOST_LOG(info) << "Game 3D setup: user chose " << decision_name << " for \"" << utf8(offer->installation_executable) << '"';
         std::lock_guard lock(mutex_);

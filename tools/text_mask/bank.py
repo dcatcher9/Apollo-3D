@@ -1,6 +1,8 @@
 """The pre-rendered picture bank (REDESIGN.md section 7): synth2's pictures rendered once, so training reads them
 instead of drawing them, takes larger batches and keeps the pairing (an arm and its control read the same pictures).
 
+  bank.py verify <bank dir>/s<S>
+                   audits the synthetic seed folder without changing it or reading the original assets
   bank.py render <bank dir> --seed S --n N [--workers 20]
                    renders synth2.Pictures2(seed S) items 0..N-1 into <bank dir>/s<S>/ (picture k is item k, so a
                    bank is fixed by its seed alone and can be grown: items already there are kept)
@@ -74,6 +76,11 @@ def setup(split=SPLIT, entry='bank.py'):
                'overlay_bank': paths.outside('TEXT_MASK_OVERLAY_BANK', "overlay_bank.py's bank") / split,
                'logo_bank': paths.outside('TEXT_MASK_LOGO_BANK', "logo_bank.py's bank") / split,
                'fonts': paths.fonts()}  # synth.py draws with them (default C:/Windows/Fonts)
+    if split == 'train' and env.get('TEXT_MASK_HARD_GROUNDS'):
+        hard = Path(env['TEXT_MASK_HARD_GROUNDS'])
+        if not hard.is_file():
+            raise SystemExit(f'Hard-ground list is missing: {hard}')
+        sources['hard_grounds'] = hard
     return dict(split=split, code=paths.code_hash(entry), env=env,
                 sources={k: _fingerprint(v) for k, v in sources.items()})
 
@@ -158,10 +165,82 @@ def deco_pieces(deco, ignore):
     return cv2.connectedComponents(yes, connectivity=8)[1].astype(np.int16)
 
 
+PIXEL_LABELS = ('stroke', 'ignore', 'element', 'icon', 'deco', 'deco_ignore', 'deco_piece', 'lone', 'lo', 'hi')
+
+
+def validate_item(image, labels, expected=None):
+    """Read both files, including every required ZIP member and its checksum."""
+    rgb = cv2.imread(str(image), cv2.IMREAD_UNCHANGED) if image.is_file() else None
+    if rgb is None or rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] != 3:
+        raise OSError(f'{image}: expected a readable 8-bit RGB image')
+    shape = rgb.shape[:2]
+    if expected is not None and shape != expected:
+        raise OSError(f'{image}: expected {expected}, found {shape}')
+    grid = tuple(d // E.CELL for d in shape)
+    try:
+        with labels.open('rb') as stream, np.load(stream, allow_pickle=False) as archive:
+            def check(key, size):
+                value = archive[key]
+                if value.shape != size or value.dtype.kind not in 'biuf':
+                    raise ValueError(f'{key}: expected numeric {size}, got {value.dtype} {value.shape}')
+                if value.dtype.kind == 'f' and not np.isfinite(value).all():
+                    raise ValueError(f'{key}: non-finite value')
+                return value
+
+            native = check('native', (2,))
+            if min(native) <= 0 or E.net_size(*native) != shape:
+                raise ValueError(f'native size {native} is inconsistent with image {shape}')
+            for key in PIXEL_LABELS:
+                check(key, shape)
+            for key in ('in_unit', 'wordless'):
+                check(key, grid)
+            for key in ('gy', 'gx', 'alpha', 'ignored', 'point_element', 'weight'):
+                check(key, (POINTS,))
+            check('colour', (POINTS, 1 + 4 * len(radii(int(native[1]))), 3))
+    except Exception as exc:
+        raise OSError(f'{labels}: invalid bank labels ({exc})') from exc
+
+
+def item_ready(out, k, expected=None):
+    try:
+        validate_item(out / f'{k:06d}.png', out / f'{k:06d}.npz', expected)
+        return True
+    except OSError as exc:
+        if any((out / f'{k:06d}.{ext}').exists() for ext in ('png', 'npz')):
+            print(f'Rendering item {k} again: {exc}', file=sys.stderr, flush=True)
+        return False
+
+
+def manifest_shapes(manifest, folder, *, allow_legacy=False):
+    """Check shape metadata once before a sampler or worker uses it as an index."""
+    if not isinstance(manifest, dict) or type(manifest.get('n')) is not int or manifest['n'] <= 0:
+        raise ValueError(f'{folder}: no completed items in the manifest')
+    if allow_legacy and 'shapes' not in manifest:
+        return None
+    shapes = manifest.get('shapes')
+    if not isinstance(shapes, list) or len(shapes) != manifest['n']:
+        raise ValueError(f'{folder}: manifest item and shape counts disagree')
+    for k, index in enumerate(shapes):
+        if type(index) is not int or not 0 <= index < len(E.SHAPES):
+            raise ValueError(f'{folder}: invalid shape for item {k}')
+    return shapes
+
+
+def verify(folder):
+    """Audit the synthetic seed folder without changing the manifest or loading source assets."""
+    shapes = manifest_shapes(read_manifest(folder), folder)
+    for k, index in enumerate(shapes):
+        validate_item(folder / f'{k:06d}.png', folder / f'{k:06d}.npz', E.SHAPES[index])
+    return len(shapes)
+
+
 def render(job):
-    out, seed, k = job
-    if (out / f'{k:06d}.npz').exists():
+    out, seed, k = job[:3]
+    expected = job[3] if len(job) == 4 else None
+    if item_ready(out, k, expected):
         return 0
+    # A label without its image cannot serve as the completion marker during repair.
+    (out / f'{k:06d}.npz').unlink(missing_ok=True)
     ds = _DS.get(seed)
     if ds is None:
         torch.set_num_threads(1)  # one thread per worker: the workers are the parallelism
@@ -170,7 +249,9 @@ def render(job):
         ds = _DS[seed] = synth2.Pictures2(1, seed=seed, split=SPLIT)
     it = ds[k]
     net = E.net_picture(it['rgb'])
-    cv2.imwrite(str(out / f'{k:06d}.png'), net[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 3])
+    image = out / f'{k:06d}.tmp.png'
+    if not cv2.imwrite(str(image), net[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 3]):
+        raise OSError(f'Could not write {image}')
     pts = native_points(it['rgb'], it['stroke'], it['ignore'] > 0, it['element'], POINTS, seed * 1000003 + k)
     a = torch.from_numpy(it['stroke'])[None, None].float()
     size = E.net_size(*it['stroke'].shape)
@@ -182,23 +263,40 @@ def render(job):
                         deco_piece=deco_pieces(it['deco_net'], it['deco_ignore']), wordless=it['wordless'],
                         lone=it['lone_net'],
                         lo=lo, hi=hi, in_unit=it['in_unit'], **pts)
+    validate_item(image, tmp, expected)
+    image.replace(out / f'{k:06d}.png')
     tmp.replace(out / f'{k:06d}.npz')  # an interrupted item is rendered again
     return 1
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('cmd', choices=('render',))
+    ap.add_argument('cmd', choices=('render', 'verify'))
     ap.add_argument('bank', type=Path)
-    ap.add_argument('--seed', type=int, required=True)
-    ap.add_argument('--n', type=int, required=True)
+    ap.add_argument('--seed', type=int)
+    ap.add_argument('--n', type=int)
     ap.add_argument('--workers', type=int, default=20)  # 24 cores: memory bandwidth, not cores, limits more
     a = ap.parse_args()
+    if a.cmd == 'verify':
+        try:
+            print(f'{a.bank}: verified {verify(a.bank)} items')
+        except (OSError, KeyError, ValueError) as exc:
+            raise SystemExit(str(exc)) from exc
+        return
+    if a.seed is None or a.n is None or a.n < 1:
+        ap.error('render requires --seed and a positive --n')
     out = a.bank / f's{a.seed}'
     want = setup()
+    old = {}
     if (out / 'manifest.json').exists():
         old = read_manifest(out)
-        diff = [k for k in ('split', 'code', 'sources') if old.get(k) != want[k]]  # env: the record's
+        diff = [k for k in ('split', 'code', 'sources') if old.get(k) != want[k]]
+        if old.get('seed') != a.seed:
+            diff.append('seed')
+        if bool((old.get('env') or {}).get('TEXT_MASK_HARD_GROUNDS')) != bool(want['env'].get('TEXT_MASK_HARD_GROUNDS')):
+            diff.append('hard-ground selection')
+        # Keep the environment of the original render on a no-op resume.
+        want['env'] = old.get('env', {})
         if diff:
             raise SystemExit(f'{out} was rendered with other {", ".join(diff)}: render into a new folder')
     elif out.exists() and any(out.glob('*.npz')):
@@ -208,21 +306,29 @@ def main():
     import synth2
     sizes = synth2.Pictures2(1, seed=a.seed, split=SPLIT)
 
-    def record(n):  # n: the items 0..n-1 there (an interrupted render keeps its manifest, so it can go on)
-        while (out / f'{n:06d}.npz').exists():
-            n += 1
-        shapes = [E.SHAPES.index(E.net_size(*sizes.size(k)[::-1])) for k in range(n)]  # batched apart
-        (out / 'manifest.json').write_text(json.dumps(dict(want, n=n, seed=a.seed, shapes=shapes), indent=1),
-                                           encoding='utf-8')
-        return n
-    record(0)
-    t0, done = time.time(), 0
+    # Verify the entire existing range, even when resuming with a smaller --n.
+    # Publish only the contiguous prefix whose workers completed successfully.
+    count = max(a.n, old.get('n', 0))
+    shapes = [E.SHAPES.index(E.net_size(*sizes.size(k)[::-1])) for k in range(count)]
+
+    def record(n):
+        temp = out / 'manifest.tmp.json'
+        temp.write_text(json.dumps(dict(want, n=n, seed=a.seed, shapes=shapes[:n]), indent=1),
+                        encoding='utf-8')
+        temp.replace(out / 'manifest.json')
+
+    if not old:
+        record(0)
+    t0, done, n = time.time(), 0, 0
+    jobs = ((out, a.seed, k, E.SHAPES[index]) for k, index in enumerate(shapes))
     with ProcessPoolExecutor(a.workers) as ex:
-        for i, d in enumerate(ex.map(render, [(out, a.seed, k) for k in range(a.n)], chunksize=8)):
+        for n, d in enumerate(ex.map(render, jobs, chunksize=8), start=1):
             done += d
-            if (i + 1) % 500 == 0:
-                print(f'{i + 1}/{a.n} ({done} new) {time.time() - t0:.0f} s', flush=True)
-    n = record(0)
+            if n % 500 == 0:
+                if n > old.get('n', 0):
+                    record(n)
+                print(f'{n}/{count} ({done} new) {time.time() - t0:.0f} s', flush=True)
+    record(n)
     print(f'bank s{a.seed}: {n} items, {done} rendered in {time.time() - t0:.0f} s')
 
 

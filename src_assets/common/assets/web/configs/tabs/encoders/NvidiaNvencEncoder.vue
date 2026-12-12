@@ -1,12 +1,7 @@
 <script setup>
-import { ref } from 'vue'
 import Checkbox from "../../../Checkbox.vue";
 
-const props = defineProps([
-  'config',
-])
-
-const config = ref(props.config)
+defineProps({ config: Object })
 </script>
 
 <template>
@@ -45,22 +40,8 @@ const config = ref(props.config)
               default="false"
     ></Checkbox>
 
-    <!-- HEVC unidirectional B-frames -->
-    <Checkbox class="mb-3"
-              id="nvenc_hevc_unidirectional_b"
-              locale-prefix="config"
-              v-model="config.nvenc_hevc_unidirectional_b"
-              default="true"
-    ></Checkbox>
-
-    <!-- Split-frame encoding for packed Host SBS -->
-    <Checkbox class="mb-3"
-              id="nvenc_split_encode"
-              locale-prefix="config"
-              v-model="config.nvenc_split_encode"
-              default="true"
-    ></Checkbox>
-
+    <Checkbox v-for="key in ['nvenc_hevc_unidirectional_b', 'nvenc_split_encode']" :key="key"
+              class="mb-3" :id="key" locale-prefix="config" v-model="config[key]" default="true" />
     <!-- VBV/HRD buffer percentage increase -->
     <div class="mb-3">
       <label for="nvenc_vbv_increase" class="form-label">{{ $t('config.nvenc_vbv_increase') }}</label>
@@ -97,22 +78,8 @@ const config = ref(props.config)
               <a href="https://devblogs.microsoft.com/directx/hardware-accelerated-gpu-scheduling/">HAGS</a>
             </Checkbox>
 
-            <!-- Prefer lower encoding latency over power savings -->
-            <Checkbox class="mb-3"
-                      id="nvenc_latency_over_power"
-                      locale-prefix="config"
-                      v-model="config.nvenc_latency_over_power"
-                      default="true"
-            ></Checkbox>
-
-            <!-- Present OpenGL/Vulkan on top of DXGI -->
-            <Checkbox class="mb-3"
-                      id="nvenc_opengl_vulkan_on_dxgi"
-                      locale-prefix="config"
-                      v-model="config.nvenc_opengl_vulkan_on_dxgi"
-                      default="true"
-            ></Checkbox>
-
+            <Checkbox v-for="key in ['nvenc_latency_over_power', 'nvenc_opengl_vulkan_on_dxgi']" :key="key"
+                      class="mb-3" :id="key" locale-prefix="config" v-model="config[key]" default="true" />
           </div>
         </div>
       </div>

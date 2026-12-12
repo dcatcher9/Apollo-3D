@@ -171,54 +171,33 @@ def measure_subtitle_region(left, right, source, region, shape, binocular_geomet
      valid) = _validate_geometry(binocular_geometry, shape)
     source_u_grid = np.broadcast_to(target_u[None, :], valid.shape)
     source_v_grid = np.broadcast_to(source_v[:, None], valid.shape)
-    sampled_region = _sample_region_nearest(region, source_u_grid, source_v_grid)
-    authored_count = int(np.count_nonzero(sampled_region))
-    supported = sampled_region & valid
-    support_count = int(np.count_nonzero(supported))
-    out = {
-        "subtitle_region_authored_count": authored_count,
-        "subtitle_region_support_count": support_count,
-    }
-    if authored_count:
-        # Count coverage catches missing canonical correspondences. Output-area coverage catches
-        # the complementary collapse where every canonical source sample survives but is squeezed
-        # into a narrow rendered strip. The hard metric is the conservative minimum of the two.
-        # Invalid samples never become subtitle geometry evidence.
-        sample_coverage_pct = support_count / authored_count * 100.0
-        nominal_output_step = (
-            float(shape["content_scale_x"]) * eye_width / target_u.size)
-        nominal_authored_area = authored_count * nominal_output_step
-        output_area_coverage_pct = (
-            float(np.sum(support_weight[supported], dtype=np.float64)) /
-            nominal_authored_area * 100.0)
-        out["subtitle_region_sample_visibility_pct"] = float(np.clip(
-            sample_coverage_pct, 0.0, 100.0))
-        out["subtitle_region_output_area_coverage_pct"] = float(np.clip(
-            output_area_coverage_pct, 0.0, 100.0))
-        out["subtitle_region_binocular_support_pct"] = float(np.clip(
-            min(sample_coverage_pct, output_area_coverage_pct), 0.0, 100.0))
+    out = {}
+    nominal_output_step = float(shape["content_scale_x"]) * eye_width / target_u.size
 
-    sampled_scoring_region = _sample_region_nearest(
-        scoring_region, source_u_grid, source_v_grid)
-    scoring_authored_count = int(np.count_nonzero(sampled_scoring_region))
-    scoring_support = sampled_scoring_region & valid
-    scoring_support_count = int(np.count_nonzero(scoring_support))
-    if overlay_mask is not None:
-        out["subtitle_glyph_authored_count"] = scoring_authored_count
-        out["subtitle_glyph_support_count"] = scoring_support_count
-        if scoring_authored_count:
-            glyph_sample_visibility_pct = (
-                scoring_support_count / scoring_authored_count * 100.0)
-            nominal_output_step = (
-                float(shape["content_scale_x"]) * eye_width / target_u.size)
-            glyph_nominal_area = scoring_authored_count * nominal_output_step
-            glyph_output_area_coverage_pct = (
-                float(np.sum(support_weight[scoring_support], dtype=np.float64)) /
-                glyph_nominal_area * 100.0)
-            out["subtitle_glyph_sample_visibility_pct"] = float(np.clip(
-                glyph_sample_visibility_pct, 0.0, 100.0))
-            out["subtitle_glyph_output_area_coverage_pct"] = float(np.clip(
-                glyph_output_area_coverage_pct, 0.0, 100.0))
+    def coverage(mask, prefix):
+        sampled = _sample_region_nearest(mask, source_u_grid, source_v_grid)
+        authored = int(np.count_nonzero(sampled))
+        supported = sampled & valid
+        count = int(np.count_nonzero(supported))
+        out[prefix + "_authored_count"] = authored
+        out[prefix + "_support_count"] = count
+        if authored:
+            # Coverage by count and projected area detect missing and squeezed samples.
+            sample_pct = count / authored * 100.0
+            area_pct = (float(np.sum(support_weight[supported], dtype=np.float64)) /
+                        (authored * nominal_output_step) * 100.0)
+            out[prefix + "_sample_visibility_pct"] = float(np.clip(sample_pct, 0.0, 100.0))
+            out[prefix + "_output_area_coverage_pct"] = float(np.clip(area_pct, 0.0, 100.0))
+            if prefix == "subtitle_region":
+                out["subtitle_region_binocular_support_pct"] = float(np.clip(
+                    min(sample_pct, area_pct), 0.0, 100.0))
+        return supported, count
+
+    supported, support_count = coverage(region, "subtitle_region")
+    if overlay_mask is None:
+        scoring_support, scoring_support_count = supported, support_count
+    else:
+        scoring_support, scoring_support_count = coverage(scoring_region, "subtitle_glyph")
 
     if support_count < MIN_SUBTITLE_REGION_SAMPLES:
         return out

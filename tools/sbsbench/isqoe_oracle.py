@@ -15,7 +15,6 @@ model parameter or inference equation is changed.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib.metadata
 import json
 import math
@@ -24,6 +23,11 @@ import sys
 from typing import Any
 
 from PIL import Image
+
+if __package__:
+    from .oracle_common import repository_revision as _repository_revision, sha256 as _sha256
+else:
+    from oracle_common import repository_revision as _repository_revision, sha256 as _sha256
 
 
 SCHEMA = 1
@@ -47,46 +51,11 @@ class IsqoeUnavailable(RuntimeError):
     """The official checkout, checkpoint, or Python runtime is unavailable."""
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _version(package: str) -> str | None:
     try:
         return importlib.metadata.version(package)
     except importlib.metadata.PackageNotFoundError:
         return None
-
-
-def _repository_revision(repo: Path) -> str | None:
-    """Read a checkout revision without invoking git or changing safe-directory config."""
-    git_dir = repo / ".git"
-    if not git_dir.is_dir():
-        return None
-    try:
-        head = (git_dir / "HEAD").read_text(encoding="ascii").strip()
-        if not head.startswith("ref: "):
-            return head if len(head) == 40 else None
-        reference = head[5:]
-        loose_ref = git_dir / reference
-        if loose_ref.is_file():
-            revision = loose_ref.read_text(encoding="ascii").strip()
-            return revision if len(revision) == 40 else None
-        packed_refs = git_dir / "packed-refs"
-        if packed_refs.is_file():
-            for line in packed_refs.read_text(encoding="ascii").splitlines():
-                if not line or line.startswith(("#", "^")):
-                    continue
-                revision, name = line.split(" ", 1)
-                if name == reference and len(revision) == 40:
-                    return revision
-    except (OSError, UnicodeError, ValueError):
-        return None
-    return None
 
 
 def _dropout_probability(value: Any) -> float:

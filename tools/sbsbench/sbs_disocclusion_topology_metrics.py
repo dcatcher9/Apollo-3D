@@ -28,6 +28,11 @@ from collections import deque
 
 import numpy as np
 
+if __package__:
+    from .sbs_mapping_shape import mapping_dimensions
+else:
+    from sbs_mapping_shape import mapping_dimensions
+
 
 _LUMA = np.asarray((0.2126, 0.7152, 0.0722), dtype=np.float32)
 
@@ -78,16 +83,7 @@ def _sample_uv(image, u, v):
 
 
 def _validate_shape(shape, mapping, left, right, source):
-    eye_width = int(shape.get("eye_width", 0))
-    eye_height = int(shape.get("eye_height", 0))
-    source_width = int(shape.get("source_width", 0))
-    source_height = int(shape.get("source_height", 0))
-    scale_x = float(shape.get("content_scale_x", 0.0))
-    scale_y = float(shape.get("content_scale_y", 0.0))
-    if min(eye_width, eye_height, source_width, source_height) <= 0:
-        raise ValueError("mapping shape is missing positive eye/source dimensions")
-    if not (0.0 < scale_x <= 1.0 and 0.0 < scale_y <= 1.0):
-        raise ValueError("mapping shape has invalid content scale")
+    eye_width, eye_height, source_width, source_height, scale_x, scale_y = mapping_dimensions(shape)
     if shape.get("width", 2 * eye_width) != 2 * eye_width:
         raise ValueError("mapping shape packed width is not two eye widths")
     if shape.get("height", eye_height) != eye_height:

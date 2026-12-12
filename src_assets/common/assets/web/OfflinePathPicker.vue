@@ -135,15 +135,13 @@
           </div>
         </template>
 
-        <div v-if="pickerError" class="apollo-notice is-danger" role="alert">
-          <span class="apollo-notice-icon" aria-hidden="true">
-            <i class="fa-solid fa-circle-exclamation"></i>
-          </span>
-          <div>
-            <strong>{{ $t('offline_conversion.path_not_selected') }}</strong>
-            <p>{{ pickerError }}</p>
-          </div>
-        </div>
+        <OfflineNotice
+          v-if="pickerError"
+          class="is-danger"
+          role="alert"
+          icon="fa-circle-exclamation"
+          :heading="$t('offline_conversion.path_not_selected')"
+          :message="pickerError" />
       </div>
 
       <footer class="offline-path-picker-actions">
@@ -167,15 +165,16 @@
 </template>
 
 <script>
+import OfflineNotice from './OfflineNotice.vue'
 import { browseOfflineSbsFiles } from './offline-sbs-api'
 import { joinHostPath } from './offline-host-path'
 
 const OUTPUT_NAME_PATTERN = /^[^\\/]+\.(?:mkv|mp4)$/i
-let pickerAbortController = null
 
 // The host's own file picker for the offline conversion page. The page opens it for one input
 // video or for a new output name in the input video's folder, and receives the chosen value.
 export default {
+  components: { OfflineNotice },
   props: {
     inputDirectory: { type: String, default: '' },
   },
@@ -192,7 +191,7 @@ export default {
       pickerBusy: false,
       pickerError: '',
       pickerTruncated: false,
-      pickerRequestSerial: 0,
+      pickerRequest: null,
       pickerFocusedIndex: -1,
     }
   },
@@ -209,27 +208,32 @@ export default {
         .map(entry => String(entry.name || ''))
         .filter(Boolean)
     },
+    outputNameExists() {
+      const name = this.pickerOutputName.trim()
+      return this.existingOutputNames.some(existing =>
+        existing.localeCompare(name, undefined, { sensitivity: 'accent' }) === 0
+      )
+    },
     pickerCanConfirm() {
+      if (this.pickerBusy) return false
       if (this.pickerMode === 'input') {
         const selected = this.pickerEntries.find(
           entry => entry?.path === this.pickerSelectedPath,
         )
         return selected?.type === 'file'
       }
-      const name = this.pickerOutputName.trim()
-      return (
-        OUTPUT_NAME_PATTERN.test(name) &&
-        !this.existingOutputNames.some(existing =>
-          existing.localeCompare(name, undefined, { sensitivity: 'accent' }) === 0
-        )
-      )
+      return OUTPUT_NAME_PATTERN.test(this.pickerOutputName.trim()) && !this.outputNameExists
     },
   },
   beforeUnmount() {
-    pickerAbortController?.abort()
-    this.pickerRequestSerial += 1
+    this.cancelListing()
   },
   methods: {
+    cancelListing() {
+      this.pickerRequest?.abort()
+      this.pickerRequest = null
+      this.pickerBusy = false
+    },
     showPathPicker() {
       const dialog = this.$refs.pathPickerDialog
       if (!dialog?.showModal) {
@@ -240,8 +244,7 @@ export default {
       return true
     },
     resetPathPicker(mode, outputName = '') {
-      pickerAbortController?.abort()
-      this.pickerRequestSerial += 1
+      this.cancelListing()
       this.pickerMode = mode
       this.pickerCurrentPath = ''
       this.pickerParentPath = ''
@@ -249,7 +252,6 @@ export default {
       this.pickerEntries = []
       this.pickerSelectedPath = ''
       this.pickerOutputName = mode === 'output' ? outputName.trim() : ''
-      this.pickerBusy = false
       this.pickerError = ''
       this.pickerTruncated = false
       this.pickerFocusedIndex = -1
@@ -263,22 +265,16 @@ export default {
       this.resetPathPicker('output', outputName)
       if (!this.showPathPicker()) return
       await this.navigatePicker(this.inputDirectory)
-      await this.$nextTick()
-      this.$refs.pickerOutputName?.focus()
-      this.$refs.pickerOutputName?.select()
     },
     closePathPicker() {
-      pickerAbortController?.abort()
-      this.pickerRequestSerial += 1
-      this.pickerBusy = false
+      this.cancelListing()
       const dialog = this.$refs.pathPickerDialog
       if (dialog?.open) dialog.close()
     },
     async navigatePicker(path) {
-      pickerAbortController?.abort()
+      this.cancelListing()
       const controller = new AbortController()
-      pickerAbortController = controller
-      const requestSerial = ++this.pickerRequestSerial
+      this.pickerRequest = controller
       this.pickerBusy = true
       this.pickerError = ''
       this.pickerSelectedPath = ''
@@ -288,7 +284,7 @@ export default {
           type: 'file',
           signal: controller.signal,
         })
-        if (requestSerial !== this.pickerRequestSerial) return
+        if (controller.signal.aborted) return
         const listing = payload?.browse && typeof payload.browse === 'object' ?
           payload.browse :
           payload
@@ -299,31 +295,32 @@ export default {
         this.pickerTruncated = listing?.truncated === true
         this.pickerFocusedIndex = this.pickerEntries.length ? 0 : -1
         this.pickerBusy = false
-        if (this.pickerMode === 'input' && this.pickerFocusedIndex >= 0) {
-          await this.$nextTick()
-          if (requestSerial === this.pickerRequestSerial) {
-            this.focusPickerEntry(this.pickerFocusedIndex)
-          }
+        await this.$nextTick()
+        if (controller.signal.aborted) return
+        if (this.pickerMode === 'output') {
+          this.$refs.pickerOutputName?.focus()
+          this.$refs.pickerOutputName?.select()
+        } else if (this.pickerFocusedIndex >= 0) {
+          this.focusPickerEntry(this.pickerFocusedIndex)
         }
       } catch (error) {
-        if (error?.name === 'AbortError') return
-        if (requestSerial === this.pickerRequestSerial) {
-          this.pickerEntries = []
-          this.pickerTruncated = false
-          if (error?.status === 403) {
-            this.pickerError = this.pickerMode === 'input' ?
-              this.$t('offline_conversion.browse_remote_input') :
-              this.$t('offline_conversion.browse_remote_output')
-          } else if (error?.status === 404) {
-            this.pickerError = this.pickerMode === 'input' ?
-              this.$t('offline_conversion.browse_missing_input') :
-              this.$t('offline_conversion.browse_missing_output')
-          } else {
-            this.pickerError = error?.message || this.$t('offline_conversion.manager_unreachable')
-          }
+        if (controller.signal.aborted) return
+        this.pickerEntries = []
+        this.pickerTruncated = false
+        if (error?.status === 403) {
+          this.pickerError = this.pickerMode === 'input' ?
+            this.$t('offline_conversion.browse_remote_input') :
+            this.$t('offline_conversion.browse_remote_output')
+        } else if (error?.status === 404) {
+          this.pickerError = this.pickerMode === 'input' ?
+            this.$t('offline_conversion.browse_missing_input') :
+            this.$t('offline_conversion.browse_missing_output')
+        } else {
+          this.pickerError = error?.message || this.$t('offline_conversion.manager_unreachable')
         }
       } finally {
-        if (requestSerial === this.pickerRequestSerial) {
+        if (!controller.signal.aborted) {
+          this.pickerRequest = null
           this.pickerBusy = false
         }
       }
@@ -348,14 +345,13 @@ export default {
       this.pickerError = ''
     },
     activatePickerEntry(entry) {
-      if (entry?.type === 'directory') {
-        this.navigatePicker(entry.path)
-        return
-      }
-      this.pickerSelectedPath = String(entry?.path || '')
+      // A directory already navigates on the first click.
+      if (entry?.type !== 'file' || this.pickerBusy) return
+      this.selectPickerEntry(entry)
       this.confirmPathPicker()
     },
     confirmPathPicker() {
+      if (this.pickerBusy) return
       if (this.pickerMode === 'input') {
         if (!this.pickerCanConfirm) return
         this.$emit('input-chosen', this.pickerSelectedPath)
@@ -363,15 +359,7 @@ export default {
         return
       }
       if (!this.$refs.pickerOutputName?.reportValidity() || !this.pickerCanConfirm) {
-        if (
-          this.existingOutputNames.some(existing =>
-            existing.localeCompare(
-              this.pickerOutputName.trim(),
-              undefined,
-              { sensitivity: 'accent' },
-            ) === 0
-          )
-        ) {
+        if (this.outputNameExists) {
           this.pickerError = this.$t('offline_conversion.output_exists')
         }
         return

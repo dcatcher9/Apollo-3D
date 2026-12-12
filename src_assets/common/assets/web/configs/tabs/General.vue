@@ -1,34 +1,9 @@
 <script setup>
-import { ref } from 'vue'
 import Checkbox from '../../Checkbox.vue'
+import PrepCommands from '../../PrepCommands.vue'
 
-const props = defineProps({
-  config: Object,
-  globalPrepCmd: Array
-})
-
-const config = ref(props.config)
-const globalPrepCmd = ref(props.globalPrepCmd)
-
-const prepCmdTemplate = {
-  do: "",
-  undo: "",
-}
-
-function addCmd(cmdArr, template, idx) {
-  const _tpl = Object.assign({}, template);
-
-  _tpl.elevated = false;
-  if (idx < 0) {
-    cmdArr.push(_tpl);
-  } else {
-    cmdArr.splice(idx, 0, _tpl);
-  }
-}
-
-function removeCmd(cmdArr, index) {
-  cmdArr.splice(index,1)
-}
+defineProps({ config: Object })
+defineEmits(['dirty'])
 </script>
 
 <template>
@@ -98,72 +73,22 @@ function removeCmd(cmdArr, index) {
     <div id="global_prep_cmd" class="mb-3 d-flex flex-column">
       <label class="form-label">{{ $t('config.global_prep_cmd') }}</label>
       <div class="form-text pre-wrap">{{ $t('config.global_prep_cmd_desc') }}</div>
-      <table class="table" v-if="globalPrepCmd.length > 0">
-        <thead>
-        <tr>
-          <th scope="col"><i class="fas fa-play"></i> {{ $t('_common.do_cmd') }}</th>
-          <th scope="col"><i class="fas fa-undo"></i> {{ $t('_common.undo_cmd') }}</th>
-          <th scope="col">
-            <i class="fas fa-shield-alt"></i> {{ $t('_common.run_as') }}
-          </th>
-          <th scope="col"></th>
-        </tr>
-        </thead>
-        <tbody>
-        <tr v-for="(c, i) in globalPrepCmd" :key="`prep-cmd-${i}`">
-          <td>
-            <input type="text" class="form-control monospace" v-model="c.do" />
-          </td>
-          <td>
-            <input type="text" class="form-control monospace" v-model="c.undo" />
-          </td>
-          <td class="align-middle">
-            <Checkbox :id="'prep-cmd-admin-' + i"
-                      label="_common.elevated"
-                      desc=""
-                      default="false"
-                      v-model="c.elevated"
-            ></Checkbox>
-          </td>
-          <td class="text-end">
-            <button class="btn btn-danger me-2" @click="removeCmd(globalPrepCmd, i)">
-              <i class="fas fa-trash"></i>
-            </button>
-            <button class="btn btn-success" @click="addCmd(globalPrepCmd, prepCmdTemplate, i)">
-              <i class="fas fa-plus"></i>
-            </button>
-          </td>
-        </tr>
-        </tbody>
-      </table>
-      <button class="ms-0 mt-2 btn btn-success" style="margin: 0 auto" @click="addCmd(globalPrepCmd, prepCmdTemplate, -1)">
-        &plus; {{ $t('config.add') }}
-      </button>
+      <PrepCommands
+        v-if="Array.isArray(config.global_prep_cmd)"
+        v-model="config.global_prep_cmd"
+        @update:model-value="$emit('dirty')" />
+      <div v-else class="alert alert-warning" role="alert">
+        <p>{{ $t('config.prep_invalid') }}</p>
+        <pre>{{ config.global_prep_cmd }}</pre>
+        <button type="button" class="btn btn-outline-danger" @click="config.global_prep_cmd = []; $emit('dirty')">
+          {{ $t('config.prep_clear') }}
+        </button>
+      </div>
     </div>
 
-    <!-- Enable Pairing -->
-    <Checkbox class="mb-3"
-              id="enable_pairing"
-              locale-prefix="config"
-              v-model="config.enable_pairing"
-              default="true"
-    ></Checkbox>
-
-    <!-- Enable Discovery -->
-    <Checkbox class="mb-3"
-              id="enable_discovery"
-              locale-prefix="config"
-              v-model="config.enable_discovery"
-              default="true"
-    ></Checkbox>
-
-    <!-- Enable system tray -->
-    <Checkbox class="mb-3"
-              id="system_tray"
-              locale-prefix="config"
-              v-model="config.system_tray"
-              default="true"
-    ></Checkbox>
+    <Checkbox v-for="key in ['enable_pairing', 'enable_discovery', 'system_tray']"
+              :key="key" :id="key" v-model="config[key]"
+              class="mb-3" locale-prefix="config" default="true" />
 
     <!-- Hide Tray Controls -->
     <Checkbox class="mb-3"

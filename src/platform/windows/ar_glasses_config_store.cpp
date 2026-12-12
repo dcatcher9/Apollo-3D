@@ -7,6 +7,7 @@
 #include "ar_glasses.h"
 #include "misc.h"
 #include "src/config.h"
+#include "atomic_file.h"
 #include "src/logging.h"
 
 #include <filesystem>
@@ -79,33 +80,7 @@ namespace ar_glasses {
 
     bool write_config_atomically(std::string_view contents) {
       const std::filesystem::path path = platf::from_utf8(config::sunshine.config_file);
-      auto temporary_path = path;
-      temporary_path += L".apollo-ar.tmp";
-      {
-        std::ofstream output(temporary_path, std::ios::binary | std::ios::trunc);
-        if (!output) {
-          return false;
-        }
-        output.write(contents.data(), (std::streamsize) contents.size());
-        output.flush();
-        if (!output) {
-          output.close();
-          std::error_code ignored;
-          std::filesystem::remove(temporary_path, ignored);
-          return false;
-        }
-      }
-
-      if (!MoveFileExW(
-            temporary_path.c_str(),
-            path.c_str(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
-          )) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary_path, ignored);
-        return false;
-      }
-      return true;
+      return file_handler::replace_contents(path, contents);
     }
   }  // namespace internal
 

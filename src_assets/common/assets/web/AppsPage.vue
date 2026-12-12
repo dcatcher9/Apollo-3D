@@ -351,40 +351,7 @@
             <div class="mb-4">
               <label class="form-label">{{ $t('apps.cmd_prep_name') }}</label>
               <div class="form-text pre-wrap mb-2">{{ $t('apps.cmd_prep_desc') }}</div>
-              <div class="table-responsive" v-if="editForm['prep-cmd'].length > 0">
-                <table class="table align-middle">
-                  <thead>
-                    <tr>
-                      <th scope="col"><i class="fas fa-play"></i> {{ $t('_common.do_cmd') }}</th>
-                      <th scope="col"><i class="fas fa-undo"></i> {{ $t('_common.undo_cmd') }}</th>
-                      <th scope="col"><i class="fas fa-shield-alt"></i> {{ $t('_common.run_as') }}</th>
-                      <th scope="col"><span class="visually-hidden">{{ $t('apps.actions') }}</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="(c, i) in editForm['prep-cmd']" :key="'prep-cmd-' + i">
-                      <td><input type="text" class="form-control monospace" v-model="c.do" /></td>
-                      <td><input type="text" class="form-control monospace" v-model="c.undo" /></td>
-                      <td>
-                        <Checkbox :id="'prep-cmd-admin-' + i" label="_common.elevated" desc="" v-model="c.elevated"></Checkbox>
-                      </td>
-                      <td>
-                        <div class="d-flex gap-2 justify-content-end">
-                          <button type="button" class="btn btn-outline-danger" @click="editForm['prep-cmd'].splice(i, 1)">
-                            <i class="fas fa-trash"></i>
-                          </button>
-                          <button type="button" class="btn btn-outline-success" @click="addCmd(editForm['prep-cmd'], i)">
-                            <i class="fas fa-plus"></i>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <button type="button" class="btn btn-outline-success" @click="addCmd(editForm['prep-cmd'], -1)">
-                <i class="fas fa-plus me-1"></i>{{ $t('apps.add_cmds') }}
-              </button>
+              <PrepCommands v-model="editForm['prep-cmd']" />
             </div>
 
             <div class="row g-3">
@@ -463,6 +430,7 @@
 <script>
 import Navbar from './Navbar.vue'
 import Checkbox from './Checkbox.vue'
+import PrepCommands from './PrepCommands.vue'
 import { Dropdown } from 'bootstrap/dist/js/bootstrap'
 import { getJson, postJson } from './api'
 import desktopCover from '../desktop.png'
@@ -494,6 +462,7 @@ const newApp = {
 export default {
   components: {
     Navbar,
+    PrepCommands,
     Checkbox
   },
   data() {
@@ -618,6 +587,11 @@ export default {
         alert(this.$t('apps.already_ordered'));
       }
     },
+    async commitApps(path, body) {
+      const result = await postJson(path, body);
+      if (result.reload === 'deferred') alert(this.$t('apps.reload_deferred'));
+      if (result.reload === 'failed') alert(this.$t('apps.reload_failed'));
+    },
     saveOrder() {
       this.actionDisabled = true;
 
@@ -628,7 +602,7 @@ export default {
         return reordered
       }, [])
 
-      postJson("./api/apps/reorder", {order: reorderedUUIDs})
+      return this.commitApps("./api/apps/reorder", {order: reorderedUUIDs})
       .catch((error) => {
         alert(this.$t("apps.reorder_failed") + error.message);
       })
@@ -757,7 +731,7 @@ export default {
       );
       if (resp) {
         this.actionDisabled = true;
-        postJson("./api/apps/delete", { uuid: app.uuid })
+        return this.commitApps("./api/apps/delete", { uuid: app.uuid })
         .catch((error) => {
           alert(this.$t('apps.delete_failed', { error: error.message }));
         })
@@ -765,20 +739,6 @@ export default {
           this.actionDisabled = false;
           this.loadApps();
         });
-      }
-    },
-    addCmd(cmdArr, idx) {
-      const template = {
-        do: "",
-        undo: ""
-      };
-
-      template.elevated = false;
-
-      if (idx < 0) {
-        cmdArr.push(template);
-      } else {
-        cmdArr.splice(idx, 0, template);
       }
     },
     showCoverFinder($event) {
@@ -889,7 +849,7 @@ export default {
       delete this.editForm.launching;
       delete this.editForm.dragover;
       this.actionDisabled = true;
-      postJson("./api/apps", this.editForm)
+      return this.commitApps("./api/apps", this.editForm)
       .then(() => {
         this.showEditForm = false;
         this.editForm = null;

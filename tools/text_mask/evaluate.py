@@ -23,6 +23,7 @@ from PIL import Image  # noqa: E402
 from scipy.ndimage import binary_closing, binary_fill_holes  # noqa: E402
 
 from model import Mask  # noqa: E402
+from scoring_nets import scoring_state  # noqa: E402
 
 FIT = set(json.loads((LAB / 'stroke_field_protocol.json').read_text())['fit'])
 DEV = ['bitmap-real', 'edge-registered', 'material-player', 'union-zh-player', 'film-ink-heldout', 'film-zh-heldout', 'film-broadcast-heldout', 'layout-heldout']
@@ -70,7 +71,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     dev = torch.device('cuda')
     model = Mask().to(dev).eval()
-    model.load_state_dict(torch.load(args.ckpt, map_location=dev, weights_only=True)['model'])
+    model.load_state_dict(scoring_state(args.ckpt)['model'])
 
     def predict(im):
         return model.predict(torch.from_numpy(np.ascontiguousarray(im)).to(dev), args.mode)

@@ -16,6 +16,7 @@
 #include <ViGEm/Client.h>
 
 // local includes
+#include "ds4_input.h"
 #include "ds5/ds5_controller_slot.h"
 #include "input_feedback_test.h"
 #include "keylayout.h"
@@ -73,9 +74,7 @@ namespace platf {
       DS4_REPORT_EX ds4;
     } report;
 
-    // Map from pointer ID to pointer index
-    std::map<uint32_t, uint8_t> pointer_id_map;
-    uint8_t available_pointers;
+    detail::ds4_contacts_t contacts;
 
     uint8_t client_relative_index;
 
@@ -87,11 +86,6 @@ namespace platf {
   };
 
   constexpr float EARTH_G = 9.80665f;
-
-#define MPS2_TO_DS4_ACCEL(x) (int32_t) (((x) / EARTH_G) * 8192)
-#define DPS_TO_DS4_GYRO(x) (int32_t) ((x) * (1024 / 64))
-
-#define APPLY_CALIBRATION(val, bias, scale) (int32_t) (((float) (val) + (bias)) / (scale))
 
   constexpr DS4_TOUCH ds4_touch_unused = {
     .bPacketCounter = 0,
@@ -139,55 +133,15 @@ namespace platf {
   static void ds4_update_motion(gamepad_context_t &gamepad, uint8_t motion_type, float x, float y, float z) {
     auto &report = gamepad.report.ds4.Report;
 
-    // Use int32 to process this data, so we can clamp if needed.
-    int32_t intX, intY, intZ;
-
-    switch (motion_type) {
-      case LI_MOTION_TYPE_ACCEL:
-        // Convert to the DS4's accelerometer scale
-        intX = MPS2_TO_DS4_ACCEL(x);
-        intY = MPS2_TO_DS4_ACCEL(y);
-        intZ = MPS2_TO_DS4_ACCEL(z);
-
-        // Apply the inverse of ViGEmBus's calibration data
-        intX = APPLY_CALIBRATION(intX, -297, 1.010796f);
-        intY = APPLY_CALIBRATION(intY, -42, 1.014614f);
-        intZ = APPLY_CALIBRATION(intZ, -512, 1.024768f);
-        break;
-      case LI_MOTION_TYPE_GYRO:
-        // Convert to the DS4's gyro scale
-        intX = DPS_TO_DS4_GYRO(x);
-        intY = DPS_TO_DS4_GYRO(y);
-        intZ = DPS_TO_DS4_GYRO(z);
-
-        // Apply the inverse of ViGEmBus's calibration data
-        intX = APPLY_CALIBRATION(intX, 1, 0.977596f);
-        intY = APPLY_CALIBRATION(intY, 0, 0.972370f);
-        intZ = APPLY_CALIBRATION(intZ, 0, 0.971550f);
-        break;
-      default:
-        return;
-    }
-
-    // Clamp the values to the range of the data type
-    intX = std::clamp(intX, INT16_MIN, INT16_MAX);
-    intY = std::clamp(intY, INT16_MIN, INT16_MAX);
-    intZ = std::clamp(intZ, INT16_MIN, INT16_MAX);
-
-    // Populate the report
-    switch (motion_type) {
-      case LI_MOTION_TYPE_ACCEL:
-        report.wAccelX = (int16_t) intX;
-        report.wAccelY = (int16_t) intY;
-        report.wAccelZ = (int16_t) intZ;
-        break;
-      case LI_MOTION_TYPE_GYRO:
-        report.wGyroX = (int16_t) intX;
-        report.wGyroY = (int16_t) intY;
-        report.wGyroZ = (int16_t) intZ;
-        break;
-      default:
-        return;
+    using detail::ds4_calibrate;
+    if (motion_type == LI_MOTION_TYPE_ACCEL) {
+      report.wAccelX = ds4_calibrate(x / EARTH_G * 8192, -297, 1.010796f);
+      report.wAccelY = ds4_calibrate(y / EARTH_G * 8192, -42, 1.014614f);
+      report.wAccelZ = ds4_calibrate(z / EARTH_G * 8192, -512, 1.024768f);
+    } else if (motion_type == LI_MOTION_TYPE_GYRO) {
+      report.wGyroX = ds4_calibrate(x * 16, 1, 0.977596f);
+      report.wGyroY = ds4_calibrate(y * 16, 0, 0.972370f);
+      report.wGyroZ = ds4_calibrate(z * 16, 0, 0.971550f);
     }
   }
 
@@ -220,6 +174,9 @@ namespace platf {
       auto &gamepad = gamepads[id.globalIndex];
       assert(!gamepad.gp);
 
+      // Slot reuse creates a new device even when the client-relative index is unchanged.
+      gamepad.last_rumble = {};
+      gamepad.last_rgb_led = {};
       gamepad.client_relative_index = id.clientRelativeIndex;
       gamepad.last_report_ts = std::chrono::steady_clock::now();
 
@@ -253,8 +210,7 @@ namespace platf {
         feedback_queue->raise(gamepad_feedback_msg_t::make_motion_event_state(gamepad.client_relative_index, LI_MOTION_TYPE_ACCEL, 100));
         feedback_queue->raise(gamepad_feedback_msg_t::make_motion_event_state(gamepad.client_relative_index, LI_MOTION_TYPE_GYRO, 100));
 
-        // We support pointer index 0 and 1
-        gamepad.available_pointers = 0x3;
+        gamepad.contacts = {};
       }
 
       auto status = vigem_target_add(client.get(), gamepad.gp.get());
@@ -288,7 +244,7 @@ namespace platf {
 
       if (gamepad.repeat_task) {
         task_pool.cancel(gamepad.repeat_task);
-        gamepad.repeat_task = nullptr;
+        gamepad.repeat_task = 0;
       }
 
       if (gamepad.gp && vigem_target_is_attached(gamepad.gp.get())) {
@@ -869,7 +825,7 @@ namespace platf {
     // Cancel touch repeat callbacks
     if (raw->touchRepeatTask) {
       task_pool.cancel(raw->touchRepeatTask);
-      raw->touchRepeatTask = nullptr;
+      raw->touchRepeatTask = 0;
     }
 
     // Compact touches to update activeTouchSlots
@@ -923,7 +879,7 @@ namespace platf {
     // Cancel touch repeat callbacks
     if (raw->touchRepeatTask) {
       task_pool.cancel(raw->touchRepeatTask);
-      raw->touchRepeatTask = nullptr;
+      raw->touchRepeatTask = 0;
     }
 
     // If this is a special request to cancel all touches, do that and return
@@ -1046,7 +1002,7 @@ namespace platf {
     // Cancel pen repeat callbacks
     if (raw->penRepeatTask) {
       task_pool.cancel(raw->penRepeatTask);
-      raw->penRepeatTask = nullptr;
+      raw->penRepeatTask = 0;
     }
 
     raw->penInfo.type = PT_PEN;
@@ -1483,7 +1439,7 @@ namespace platf {
     // Cancel any pending updates. We will requeue one here when we're finished.
     if (gamepad.repeat_task) {
       task_pool.cancel(gamepad.repeat_task);
-      gamepad.repeat_task = nullptr;
+      gamepad.repeat_task = 0;
     }
 
     if (gamepad.gp && vigem_target_is_attached(gamepad.gp.get())) {
@@ -1521,9 +1477,7 @@ namespace platf {
       sidecar->submit_input(nr, gamepad_state);
       return;
     }
-    auto *vigem = ((input_raw_t *) input.get())->vigem.get();
-
-
+    auto *vigem = raw->vigem.get();
     auto &gamepad = vigem->gamepads[nr];
     if (!gamepad.gp) {
       return;
@@ -1543,172 +1497,77 @@ namespace platf {
     }
   }
 
-  /**
-   * @brief Sends a gamepad touch event to the OS.
-   * @param input The global input context.
-   * @param touch The touch event.
-   */
+  // A DualSense sidecar can switch to ViGEm on this very packet. Resolve it
+  // before fetching the DS4 target, and deliver each event to one backend only.
+  template<class Event>
+  static vigem_t *route_gamepad_event(input_t &input, const Event &event, void (ds5::sidecar_client_t::*submit)(const Event &)) {
+    const int nr = event.id.globalIndex;
+    if (nr < 0 || nr >= MAX_GAMEPADS) {
+      return nullptr;
+    }
+    auto *raw = static_cast<input_raw_t *>(input.get());
+    if (auto *sidecar = sidecar_for_input(raw, nr)) {
+      (sidecar->*submit)(event);
+      return nullptr;
+    }
+    const auto &target = raw->vigem->gamepads[nr].gp;
+    return target && vigem_target_get_type(target.get()) == DualShock4Wired ? raw->vigem.get() : nullptr;
+  }
+
   void gamepad_touch(input_t &input, const gamepad_touch_t &touch) {
-    auto *raw = (input_raw_t *) input.get();
-    if (touch.id.globalIndex < 0 || touch.id.globalIndex >= MAX_GAMEPADS) {
+    auto *vigem = route_gamepad_event(input, touch, &ds5::sidecar_client_t::submit_touch);
+    if (!vigem) {
       return;
     }
-    if (auto *sidecar = sidecar_for_input(raw, touch.id.globalIndex)) {
-      sidecar->submit_touch(touch);
-      return;
-    }
-    auto *vigem = ((input_raw_t *) input.get())->vigem.get();
-
-
     auto &gamepad = vigem->gamepads[touch.id.globalIndex];
-    if (!gamepad.gp) {
-      return;
-    }
-
-    // Touch is only supported on DualShock 4 controllers
-    if (vigem_target_get_type(gamepad.gp.get()) != DualShock4Wired) {
-      return;
-    }
-
-    auto &report = gamepad.report.ds4.Report;
-
-    uint8_t pointerIndex;
-    if (touch.eventType == LI_TOUCH_EVENT_DOWN) {
-      if (gamepad.available_pointers & 0x1) {
-        // Reserve pointer index 0 for this touch
-        gamepad.pointer_id_map[touch.pointerId] = pointerIndex = 0;
-        gamepad.available_pointers &= ~(1 << pointerIndex);
-
-        // Set pointer 0 down with the next tracking number. The number has seven bits: bit 7
-        // is "finger up", which a plain increment would set again on every 128th touch.
-        report.sCurrentTouch.bIsUpTrackingNum1 = (report.sCurrentTouch.bIsUpTrackingNum1 + 1) & 0x7F;
-      } else if (gamepad.available_pointers & 0x2) {
-        // Reserve pointer index 1 for this touch
-        gamepad.pointer_id_map[touch.pointerId] = pointerIndex = 1;
-        gamepad.available_pointers &= ~(1 << pointerIndex);
-
-        // Set pointer 1 down
-        report.sCurrentTouch.bIsUpTrackingNum2 = (report.sCurrentTouch.bIsUpTrackingNum2 + 1) & 0x7F;
-      } else {
-        BOOST_LOG(warning) << "No more free pointer indices! Did the client miss an touch up event?"sv;
-        return;
-      }
-    } else if (touch.eventType == LI_TOUCH_EVENT_CANCEL_ALL) {
-      // Raise both pointers
-      report.sCurrentTouch.bIsUpTrackingNum1 |= 0x80;
-      report.sCurrentTouch.bIsUpTrackingNum2 |= 0x80;
-
-      // Remove all pointer index mappings
-      gamepad.pointer_id_map.clear();
-
-      // All pointers are now available
-      gamepad.available_pointers = 0x3;
+    auto &contacts = gamepad.contacts;
+    auto &report = gamepad.report.ds4.Report.sCurrentTouch;
+    if (touch.eventType == LI_TOUCH_EVENT_CANCEL_ALL) {
+      contacts.cancel_all();
     } else {
-      auto i = gamepad.pointer_id_map.find(touch.pointerId);
-      if (i == gamepad.pointer_id_map.end()) {
-        BOOST_LOG(warning) << "Pointer ID not found! Did the client miss a touch down event?"sv;
+      std::optional<unsigned> slot;
+      switch (touch.eventType) {
+        case LI_TOUCH_EVENT_DOWN:
+          slot = contacts.press(touch.pointerId);
+          break;
+        case LI_TOUCH_EVENT_MOVE:
+          slot = contacts.find(touch.pointerId);
+          break;
+        case LI_TOUCH_EVENT_UP:
+        case LI_TOUCH_EVENT_CANCEL:
+          slot = contacts.release(touch.pointerId);
+          break;
+        default:
+          return;
+      }
+      if (!slot) {
         return;
       }
-
-      pointerIndex = (*i).second;
-
-      if (touch.eventType == LI_TOUCH_EVENT_UP || touch.eventType == LI_TOUCH_EVENT_CANCEL) {
-        // Remove the pointer index mapping
-        gamepad.pointer_id_map.erase(i);
-
-        // Set pointer up
-        if (pointerIndex == 0) {
-          report.sCurrentTouch.bIsUpTrackingNum1 |= 0x80;
-        } else {
-          report.sCurrentTouch.bIsUpTrackingNum2 |= 0x80;
-        }
-
-        // Free the pointer index
-        gamepad.available_pointers |= (1 << pointerIndex);
-      } else if (touch.eventType != LI_TOUCH_EVENT_MOVE) {
-        BOOST_LOG(warning) << "Unsupported touch event for gamepad: "sv << (uint32_t) touch.eventType;
-        return;
-      }
+      const auto bytes = detail::ds4_touch_bytes(touch.x, touch.y);
+      auto *destination = *slot == 0 ? report.bTouchData1 : report.bTouchData2;
+      std::copy(bytes.begin(), bytes.end(), destination);
     }
-
-    // Touchpad is 1920x943 according to ViGEm
-    uint16_t x = touch.x * 1920;
-    uint16_t y = touch.y * 943;
-    uint8_t touchData[] = {
-      (uint8_t) (x & 0xFF),  // Low 8 bits of X
-      (uint8_t) ((x >> 8 & 0x0F) | (y & 0x0F) << 4),  // High 4 bits of X and low 4 bits of Y
-      (uint8_t) (y >> 4 & 0xFF)  // High 8 bits of Y
-    };
-
-    report.sCurrentTouch.bPacketCounter++;
-    if (touch.eventType != LI_TOUCH_EVENT_CANCEL_ALL) {
-      if (pointerIndex == 0) {
-        memcpy(report.sCurrentTouch.bTouchData1, touchData, sizeof(touchData));
-      } else {
-        memcpy(report.sCurrentTouch.bTouchData2, touchData, sizeof(touchData));
-      }
-    }
-
+    report.bIsUpTrackingNum1 = contacts.tracking(0);
+    report.bIsUpTrackingNum2 = contacts.tracking(1);
+    ++report.bPacketCounter;
     ds4_update_ts_and_send(vigem, touch.id.globalIndex);
   }
 
-  /**
-   * @brief Sends a gamepad motion event to the OS.
-   * @param input The global input context.
-   * @param motion The motion event.
-   */
   void gamepad_motion(input_t &input, const gamepad_motion_t &motion) {
-    auto *raw = (input_raw_t *) input.get();
-    if (motion.id.globalIndex < 0 || motion.id.globalIndex >= MAX_GAMEPADS) {
-      return;
+    auto *vigem = route_gamepad_event(input, motion, &ds5::sidecar_client_t::submit_motion);
+    if (vigem) {
+      auto &gamepad = vigem->gamepads[motion.id.globalIndex];
+      ds4_update_motion(gamepad, motion.motionType, motion.x, motion.y, motion.z);
+      ds4_update_ts_and_send(vigem, motion.id.globalIndex);
     }
-    if (auto *sidecar = sidecar_for_input(raw, motion.id.globalIndex)) {
-      sidecar->submit_motion(motion);
-      return;
-    }
-    auto *vigem = ((input_raw_t *) input.get())->vigem.get();
-
-
-    auto &gamepad = vigem->gamepads[motion.id.globalIndex];
-    if (!gamepad.gp) {
-      return;
-    }
-
-    // Motion is only supported on DualShock 4 controllers
-    if (vigem_target_get_type(gamepad.gp.get()) != DualShock4Wired) {
-      return;
-    }
-
-    ds4_update_motion(gamepad, motion.motionType, motion.x, motion.y, motion.z);
-    ds4_update_ts_and_send(vigem, motion.id.globalIndex);
   }
 
-  /**
-   * @brief Sends a gamepad battery event to the OS.
-   * @param input The global input context.
-   * @param battery The battery event.
-   */
   void gamepad_battery(input_t &input, const gamepad_battery_t &battery) {
-    auto *raw = (input_raw_t *) input.get();
-    if (battery.id.globalIndex < 0 || battery.id.globalIndex >= MAX_GAMEPADS) {
+    auto *vigem = route_gamepad_event(input, battery, &ds5::sidecar_client_t::submit_battery);
+    if (!vigem) {
       return;
     }
-    if (auto *sidecar = sidecar_for_input(raw, battery.id.globalIndex)) {
-      sidecar->submit_battery(battery);
-      return;
-    }
-    auto *vigem = ((input_raw_t *) input.get())->vigem.get();
-
-
     auto &gamepad = vigem->gamepads[battery.id.globalIndex];
-    if (!gamepad.gp) {
-      return;
-    }
-
-    // Battery is only supported on DualShock 4 controllers
-    if (vigem_target_get_type(gamepad.gp.get()) != DualShock4Wired) {
-      return;
-    }
 
     // For details on the report format of these battery level fields, see:
     // https://github.com/torvalds/linux/blob/946c6b59c56dc6e7d8364a8959cb36bf6d10bc37/drivers/hid/hid-playstation.c#L2305-L2314
@@ -1748,11 +1607,11 @@ namespace platf {
     }
 
     // Update the battery level if it is known
-    if (battery.percentage != LI_BATTERY_PERCENTAGE_UNKNOWN) {
+    if (battery.percentage <= 100 && battery.state != LI_BATTERY_STATE_FULL) {
       report.bBatteryLvl = battery.percentage * 255 / 100;
 
       // Don't overwrite low nibble if there's a special status there (see above)
-      if ((report.bBatteryLvlSpecial & 0x10) && (report.bBatteryLvlSpecial & 0xF) <= 0xA) {
+      if ((report.bBatteryLvlSpecial & 0xF) <= 0xA) {
         report.bBatteryLvlSpecial = (report.bBatteryLvlSpecial & ~0xF) | ((battery.percentage + 5) / 10);
       }
     }

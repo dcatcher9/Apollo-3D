@@ -4,6 +4,7 @@
  */
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <thread>
 
 // lib includes
@@ -100,16 +101,20 @@ namespace audio {
     return stream_configs[map_stream(channels, high_quality)];
   }
 
-  int selected_bitrate_kbps(int channels, bool high_quality) {
-    return select_stream_config(channels, high_quality).bitrate / 1000;
+  constexpr int opus_packet_bytes = 1400;
+
+  int selected_bitrate_kbps(int channels, bool high_quality, int packet_duration_ms) {
+    const int requested = select_stream_config(channels, high_quality).bitrate / 1000;
+    return std::min(requested, opus_packet_bytes * 8 / std::max(1, packet_duration_ms));
   }
 
-  void encodeThread(sample_queue_t samples, config_t config, packet_queue_t packets) {
+  void encodeThread(sample_queue_t samples, config_t config, packet_queue_t packets, detail::pcm_spare_t &spare) {
     const auto &stream = select_stream_config(config.channels, config.flags[config_t::HIGH_QUALITY]);
 
     // Encoding takes place on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::high);
 
+    int opus_error = OPUS_OK;
     opus_t opus {opus_multistream_encoder_create(
       stream.sampleRate,
       stream.channelCount,
@@ -117,23 +122,32 @@ namespace audio {
       stream.coupledStreams,
       stream.mapping,
       OPUS_APPLICATION_RESTRICTED_LOWDELAY,
-      nullptr
+      &opus_error
     )};
 
-    opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(stream.bitrate));
-    opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0));
+    const int kbps = selected_bitrate_kbps(config.channels, config.flags[config_t::HIGH_QUALITY], config.packetDuration);
+    if (!opus || opus_error != OPUS_OK ||
+        (opus_error = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(kbps * 1000))) != OPUS_OK ||
+        (opus_error = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0))) != OPUS_OK) {
+      BOOST_LOG(error) << "Opus setup failed: "sv << opus_strerror(opus_error);
+      samples->stop();
+      packets->stop();
+      return;
+    }
 
     BOOST_LOG(info) << "Opus initialized: "sv << stream.sampleRate / 1000 << " kHz, "sv
                     << stream.channelCount << " channels, "sv
-                    << stream.bitrate / 1000 << " kbps (total), LOWDELAY"sv;
+                    << kbps << " kbps (total), LOWDELAY"sv;
 
     auto frame_size = config.packetDuration * stream.sampleRate / 1000;
     while (auto sample = samples->pop()) {
-      buffer_t packet {1400};
+      buffer_t packet {opus_packet_bytes};
 
       int bytes = opus_multistream_encode_float(opus.get(), sample.get(), frame_size, std::begin(packet), packet.size());
+      spare.recycle(std::move(sample));
       if (bytes < 0) {
         BOOST_LOG(error) << "Couldn't encode audio: "sv << opus_strerror(bytes);
+        samples->stop();
         packets->stop();
 
         return;
@@ -217,7 +231,8 @@ namespace audio {
     platf::adjust_thread_priority(platf::thread_priority_e::critical);
 
     auto samples = std::make_shared<sample_queue_t::element_type>(30);
-    std::thread thread {encodeThread, samples, config, std::move(packets)};
+    detail::pcm_spare_t spare;
+    std::thread thread {encodeThread, samples, config, std::move(packets), std::ref(spare)};
 
     auto fg = util::fail_guard([&]() {
       samples->stop();
@@ -229,8 +244,8 @@ namespace audio {
     int samples_per_frame = frame_size * stream.channelCount;
     detail::pcm_frame_t sample_buffer;
 
-    while (!shutdown_event->peek()) {
-      auto status = detail::capture_pcm_frame(*mic, sample_buffer, samples_per_frame, *samples);
+    while (samples->running() && !shutdown_event->peek()) {
+      auto status = detail::capture_pcm_frame(*mic, sample_buffer, samples_per_frame, *samples, &spare);
       switch (status) {
         case platf::capture_e::ok:
           break;

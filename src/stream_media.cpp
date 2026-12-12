@@ -655,6 +655,7 @@ namespace stream {
           // after that range even when a failed send may have delivered part of the block.
           channel->lowseq += static_cast<std::uint32_t>(payloads.size());
 
+          std::size_t lost = 0;
           for (std::size_t first_packet = 0; first_packet < payloads.size(); first_packet += send_batch_size) {
             const auto count = std::min(send_batch_size, payloads.size() - first_packet);
 
@@ -745,12 +746,21 @@ namespace stream {
                   batch.target_port,
                   channel->local_address,
                 };
-                platf::send(send_info);
+                if (!platf::send(send_info)) {
+                  ++lost;
+                }
               }
             }
             frame_send_batch_latency_logger.second_point_now_and_log();
 
             ratecontrol_frame_packets_sent += count;
+          }
+          if (lost > payloads.size() - payloads.data_count) {
+            // Back off before asking for a fresh frame so the recovery frame
+            // does not age out while the sender sleeps during a local outage.
+            std::this_thread::sleep_for(100ms);
+            request_recovery_idr("UDP send failures exceeded video FEC capacity"sv);
+            break;
           }
         }
         if (stage_diagnostics) {
@@ -806,6 +816,9 @@ namespace stream {
     audio_packet.rtp.packetType = 97;
     audio_packet.rtp.ssrc = 0;
 
+    int lost_in_block = 0;
+    auto next_loss_warning = std::chrono::steady_clock::time_point::min();
+
     // Audio traffic is sent on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::high);
 
@@ -847,7 +860,7 @@ namespace stream {
           reinterpret_cast<const char *>(std::begin(packet_data)),
           packet_data.size()
         },
-        shards_p[sequenceNumber % RTPA_DATA_SHARDS],
+        {shards_p[sequenceNumber % RTPA_DATA_SHARDS], audio_channel_t::shard_size},
         &iv
       );
       if (bytes < 0) {
@@ -873,7 +886,12 @@ namespace stream {
           channel->peer.port(),
           channel->local_address,
         };
-        platf::send(send_info);
+        if (sequenceNumber % RTPA_DATA_SHARDS == 0) {
+          lost_in_block = 0;
+        }
+        if (!platf::send(send_info)) {
+          ++lost_in_block;
+        }
 
         auto &fec_packet = channel->fec_packet;
         // initialize the FEC header at the beginning of the FEC block
@@ -903,7 +921,14 @@ namespace stream {
               channel->peer.port(),
               channel->local_address,
             };
-            platf::send(send_info);
+            if (!platf::send(send_info)) {
+              ++lost_in_block;
+            }
+          }
+          const auto now = std::chrono::steady_clock::now();
+          if (lost_in_block > RTPA_FEC_SHARDS && now >= next_loss_warning) {
+            BOOST_LOG(warning) << "UDP send failures exceeded audio FEC capacity"sv;
+            next_loss_warning = now + 1s;
           }
         }
       } catch (const std::exception &e) {

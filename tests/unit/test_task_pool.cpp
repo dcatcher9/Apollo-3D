@@ -72,6 +72,23 @@ TEST(TaskPool, CancelsPendingTimersAndExposesTheEarliestDeadline) {
   EXPECT_FALSE(pool.next());
 }
 
+TEST(TaskPool, StaleTimerCannotCancelReplacement) {
+  task_pool_util::TaskPool pool;
+  const auto stale = pool.pushDelayed([] {}, 1h);
+  ASSERT_TRUE(pool.cancel(stale));
+  const auto replacement = pool.pushDelayed([] {}, 1h);
+  EXPECT_NE(replacement, stale);
+  EXPECT_FALSE(pool.cancel(stale));
+  EXPECT_TRUE(pool.cancel(replacement));
+}
+
+TEST(ThreadPool, DestructorJoinsAfterExplicitStop) {
+  thread_pool_util::ThreadPool pool;
+  pool.start(1);
+  EXPECT_THROW(pool.start(1), std::logic_error);
+  pool.stop();
+}
+
 TEST(TaskPool, ImmediateTasksKeepPriorityOverDueTimers) {
   task_pool_util::TaskPool pool;
   std::vector<int> observed;
@@ -141,4 +158,27 @@ TEST(ThreadPool, StopDuringACallbackDrainsQueuedImmediateTasks) {
 
   ASSERT_EQ(started_status, std::future_status::ready);
   EXPECT_EQ(completed.wait_for(0s), std::future_status::ready);
+}
+
+TEST(ThreadPool, BlockedCleanupDoesNotPreventInputOrDeadlines) {
+  thread_pool_util::ThreadPool cleanup, input, watchdog;
+  std::promise<void> entered, release, received, expired;
+  auto resume = release.get_future();
+  cleanup.start(1);
+  input.start(1);
+  watchdog.start(1);
+  cleanup.push([&]() {
+    entered.set_value();
+    resume.wait();
+  });
+  EXPECT_EQ(entered.get_future().wait_for(2s), std::future_status::ready);
+  input.push([&]() { received.set_value(); });
+  watchdog.pushDelayed([&]() { expired.set_value(); }, 1ms);
+  EXPECT_EQ(received.get_future().wait_for(2s), std::future_status::ready);
+  EXPECT_EQ(expired.get_future().wait_for(2s), std::future_status::ready);
+  release.set_value();
+  for (auto *worker : {&cleanup, &input, &watchdog}) {
+    worker->stop();
+    worker->join();
+  }
 }

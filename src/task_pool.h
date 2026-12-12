@@ -6,6 +6,8 @@
 
 // standard includes
 #include <chrono>
+#include <cstdint>
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -19,6 +21,7 @@ namespace task_pool_util {
 
   class _ImplBase {
   public:
+    std::uint64_t id = 0;
     inline virtual ~_ImplBase() = default;
 
     virtual void run() = 0;
@@ -46,7 +49,9 @@ namespace task_pool_util {
   class TaskPool {
   public:
     typedef std::unique_ptr<_ImplBase> __task;
-    typedef _ImplBase *task_id_t;
+    // 0 is empty and 1 is reserved for the mouse delay sentinel. Never use
+    // a runnable address, since the allocator can recycle it immediately.
+    using task_id_t = std::uint64_t;
 
     typedef std::chrono::steady_clock::time_point __time_point;
 
@@ -103,7 +108,7 @@ namespace task_pool_util {
 
       auto runnable = toRunnable(std::move(bind));
 
-      task_id_t task_id = &*runnable;
+      const task_id_t task_id = runnable->id = next_id.fetch_add(1, std::memory_order_relaxed);
 
       pushDelayed(std::pair {time_point, std::move(runnable)});
 
@@ -117,7 +122,7 @@ namespace task_pool_util {
       for (; it < _timer_tasks.cend(); ++it) {
         const __task &task = std::get<1>(*it);
 
-        if (&*task == task_id) {
+        if (task->id == task_id) {
           _timer_tasks.erase(it);
 
           return true;
@@ -162,6 +167,8 @@ namespace task_pool_util {
     }
 
   private:
+    inline static std::atomic<task_id_t> next_id {2};
+
     template<class Function>
     std::unique_ptr<_ImplBase> toRunnable(Function &&f) {
       return std::make_unique<_Impl<Function>>(std::forward<Function &&>(f));

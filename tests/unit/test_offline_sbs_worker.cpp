@@ -4,6 +4,7 @@
  */
 
 #include "src/offline_sbs_worker.h"
+#include "src/offline_sbs_worker_io.h"
 #include "src/crypto.h"
 #include "src/offline_sbs_contract.h"
 #include "src/host_sbs_v2_geometry.h"
@@ -279,6 +280,18 @@ TEST(OfflineSbsWorker, ObservationTimelineRoundTripsAndRejectsRegression) {
   EXPECT_NE(error.find("length is invalid"), std::string::npos) << error;
   std::error_code ec;
   fs::remove_all(root, ec);
+}
+
+TEST(OfflineSbsWorker, ChildWaitsRoundUpWithoutEverBecomingInfinite) {
+  using namespace std::chrono_literals;
+  using offline_sbs::worker_detail::bounded_wait_ms;
+  EXPECT_EQ(bounded_wait_ms(-1ms), 0u);
+  EXPECT_EQ(bounded_wait_ms(0ms), 0u);
+  EXPECT_EQ(bounded_wait_ms(1us), 1u);
+  EXPECT_EQ(bounded_wait_ms(1001us), 2u);
+  EXPECT_EQ(bounded_wait_ms(12h), 43'200'000u);
+  EXPECT_EQ(bounded_wait_ms(std::chrono::milliseconds {INFINITE}), INFINITE - 1);
+  EXPECT_EQ(bounded_wait_ms(std::chrono::steady_clock::duration::max()), INFINITE - 1);
 }
 
 TEST(OfflineSbsWorker, TreatsClosedNativeStdoutPipeAsEofBeforeProcessSignals) {
@@ -1026,6 +1039,73 @@ TEST(OfflineSbsWorker, RejectsOversizedFrameBeforeRetainingItsDom) {
 }
 
 
+
+TEST(OfflineSbsWorker, RejectsLossyProbeDimensionsBeforeConversion) {
+  for (const auto &width : nlohmann::json::array({4294969216ull, -4294965376ll, 1920.5, "1920", true})) {
+    auto probe = sdr_probe();
+    probe["streams"][0]["width"] = width;
+    EXPECT_THROW(offline_sbs::parse_ffprobe_contract(probe), std::runtime_error) << width;
+    probe = sdr_probe();
+    probe["frames"][1]["width"] = width;
+    EXPECT_THROW(offline_sbs::parse_ffprobe_contract(probe), std::runtime_error) << width;
+  }
+}
+
+TEST(OfflineSbsWorker, RejectsUnsignedTimestampOverflowButPreservesNegativePts) {
+  auto probe = sdr_probe();
+  probe["frames"][0]["pts"] = std::numeric_limits<std::uint64_t>::max();
+  probe["frames"][0]["duration"] = 141;
+  EXPECT_THROW(offline_sbs::parse_ffprobe_contract(probe), std::runtime_error);
+  probe["frames"][0]["pts"] = "-1";
+  EXPECT_EQ(offline_sbs::parse_ffprobe_contract(probe).first_pts(), -1);
+}
+
+TEST(OfflineSbsWorker, RequiresCompleteRotationAndRationalValues) {
+  for (const auto &rotation : nlohmann::json::array({"0junk", "360deg", false, "nan", "+-0"})) {
+    auto probe = sdr_probe();
+    probe["streams"][0]["tags"]["rotate"] = rotation;
+    EXPECT_THROW(offline_sbs::parse_ffprobe_contract(probe), std::runtime_error);
+    probe = sdr_probe();
+    probe["frames"][1]["side_data_list"] = nlohmann::json::array({{{"rotation", rotation}}});
+    EXPECT_THROW(offline_sbs::parse_ffprobe_contract(probe), std::runtime_error);
+  }
+  auto probe = sdr_probe();
+  probe["streams"][0]["tags"]["rotate"] = "+360.0";
+  probe["streams"][0]["time_base"] = "2/2000";
+  EXPECT_EQ(offline_sbs::parse_ffprobe_contract(probe).time_base.denominator, 1000);
+  for (const auto *invalid : {"-1/-1000", "1/0", "1/1000x", "1/2/3", "/2", "1/"}) {
+    probe["streams"][0]["time_base"] = invalid;
+    EXPECT_THROW(offline_sbs::parse_ffprobe_contract(probe), std::runtime_error);
+  }
+}
+
+TEST(OfflineSbsWorker, ReducesHdrFractionsWithoutSignedOverflow) {
+  auto probe = pq_probe();
+  auto &metadata = probe["streams"][0]["side_data_list"][0];
+  metadata["red_x"] = "-9223372036854775808/-9223372036854775808";
+  metadata["red_y"] = "2/-9223372036854775808";
+  metadata["green_x"] = "0/-10";
+  const auto media = offline_sbs::parse_ffprobe_contract(probe);
+  EXPECT_EQ(media.mastering_display.at("red_x"), "1/1");
+  EXPECT_EQ(media.mastering_display.at("red_y"), "-1/4611686018427387904");
+  EXPECT_EQ(media.mastering_display.at("green_x"), "0/1");
+}
+
+TEST(OfflineSbsWorker, RejectsUnrepresentableDurationAndMalformedClock) {
+  auto probe = sdr_probe();
+  probe["frames"][2].erase("duration");
+  auto &stream = probe["streams"][0];
+  stream["duration"] = "1e300";
+  EXPECT_THROW(offline_sbs::parse_ffprobe_contract(probe, false), std::runtime_error);
+  stream.erase("duration");
+  for (const auto *invalid : {"00:60:00", "00:00:0.140", "00:00:00.", "00:00:00.140x"}) {
+    stream["tags"]["DURATION"] = invalid;
+    EXPECT_THROW(offline_sbs::parse_ffprobe_contract(probe, false), std::runtime_error);
+  }
+  stream["tags"]["DURATION"] = "0:00:00.140";
+  const auto media = offline_sbs::parse_ffprobe_contract(probe, false);
+  EXPECT_EQ(media.frames.back().duration, 45);
+}
 
 TEST(OfflineSbsWorker, BoundsVariableFrameRateToOneOutputTick) {
   const auto media = offline_sbs::parse_ffprobe_contract(sdr_probe());

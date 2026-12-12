@@ -7,6 +7,14 @@ from tools.sbsbench import offline_oracle_report as report
 
 
 class OfflineOracleReportTests(unittest.TestCase):
+    def test_both_frame_reports_include_missing_and_failed_counts(self):
+        payload = {"summary": {"frames_total": 5, "frames_measured": 1, "frames_abstained": 1,
+                               "frames_unavailable": 2, "frames_failed": 1}}
+        for row in (report._flip_row, report._isqoe_row):
+            result = row("clip", "sample", payload, None)
+            self.assertIn("1/5 · 1 abstain", result)
+            self.assertIn("2 unavailable, 1 failed", result)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.run_dir = Path(self.temporary.name)

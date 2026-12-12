@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import ThemeToggle from './ThemeToggle.vue'
+import PrimaryNavigation from './PrimaryNavigation.vue'
 import { getJson } from './api'
 
 const version = ref('')
@@ -17,12 +18,8 @@ const currentPage = computed(() => {
   const path = window.location.pathname.replace(/\/$/, '')
   const page = path.substring(path.lastIndexOf('/') + 1).replace(/\.html$/, '')
   if (!page || page === 'index') return 'overview'
-  if (page === 'pin') return 'devices'
-  if (page === 'apps') return 'library'
-  if (page === 'offline-conversion') return 'conversion'
-  if (page === 'config') return 'settings'
   if (page === 'troubleshooting') return 'help'
-  return ''
+  return primaryItems.find(item => item.href === './' + page)?.id ?? ''
 })
 
 onMounted(async () => {
@@ -47,18 +44,7 @@ onMounted(async () => {
       </span>
     </a>
 
-    <nav class="apollo-primary-nav" :aria-label="$t('navbar.main_navigation')">
-      <a
-        v-for="item in primaryItems"
-        :key="item.id"
-        class="apollo-nav-link"
-        :class="{ active: currentPage === item.id }"
-        :href="item.href"
-        :aria-current="currentPage === item.id ? 'page' : undefined">
-        <i class="fa-solid fa-fw" :class="item.icon" aria-hidden="true"></i>
-        <span>{{ $t(item.labelKey) }}</span>
-      </a>
-    </nav>
+    <PrimaryNavigation :items="primaryItems" :current="currentPage" />
 
     <div class="apollo-sidebar-footer">
       <a
@@ -87,16 +73,5 @@ onMounted(async () => {
     </div>
   </header>
 
-  <nav class="apollo-bottom-nav" :aria-label="$t('navbar.main_navigation')">
-    <a
-      v-for="item in primaryItems"
-      :key="item.id"
-      class="apollo-bottom-link"
-      :class="{ active: currentPage === item.id }"
-      :href="item.href"
-      :aria-current="currentPage === item.id ? 'page' : undefined">
-      <i class="fa-solid" :class="item.icon" aria-hidden="true"></i>
-      <span>{{ $t(item.labelKey) }}</span>
-    </a>
-  </nav>
+  <PrimaryNavigation bottom :items="primaryItems" :current="currentPage" />
 </template>

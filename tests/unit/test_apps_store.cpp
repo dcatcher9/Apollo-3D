@@ -134,3 +134,17 @@ TEST_F(AppsStoreParseTest, KeepsAnAppWhoseExpandedImagePathIsNotUtf8) {
   EXPECT_NO_THROW(image = parsed->get_app_image(std::stoi(listing[0].id)));
   EXPECT_EQ(image, proc::validate_app_image_path(""));
 }
+
+TEST(AppsStoreValidation, RejectsBrokenDocumentsBeforeReplacement) {
+  nlohmann::json tree = {{"apps", {{{"uuid", "app"}, {"name", "Desktop"}}}}};
+  EXPECT_NO_THROW(proc::validate_apps(tree));
+  tree["apps"][0]["cmd"] = "$(incomplete";
+  EXPECT_THROW(proc::validate_apps(tree), std::out_of_range);
+  tree["apps"][0]["cmd"] = 42;
+  EXPECT_THROW(proc::validate_apps(tree), nlohmann::json::type_error);
+  tree["apps"][0].erase("cmd");
+  tree["apps"].push_back({{"uuid", "app"}});
+  EXPECT_THROW(proc::validate_apps(tree), std::invalid_argument);
+  tree["apps"] = nullptr;
+  EXPECT_THROW(proc::validate_apps(tree), std::invalid_argument);
+}

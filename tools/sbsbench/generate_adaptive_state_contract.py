@@ -8,9 +8,13 @@ import hashlib
 import json
 import math
 import re
-import sys
 from pathlib import Path
 from typing import Any
+
+if __package__:
+    from . import generate_host_sbs_shader_manifest as shader_manifest_generator
+else:
+    import generate_host_sbs_shader_manifest as shader_manifest_generator
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -365,19 +369,7 @@ def render_hlsl(contract: dict[str, Any]) -> str:
 
 
 def _write_or_check(path: Path, expected: str, check: bool) -> bool:
-    if check:
-        try:
-            actual = path.read_text(encoding="utf-8")
-        except OSError:
-            print(f"missing generated contract: {path}", file=sys.stderr)
-            return False
-        if actual != expected:
-            print(f"stale generated contract: {path}", file=sys.stderr)
-            return False
-        return True
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(expected, encoding="utf-8", newline="\n")
-    return True
+    return shader_manifest_generator._write_or_check(path, expected, check, "contract")
 
 
 def main() -> int:

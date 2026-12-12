@@ -29,6 +29,11 @@ import math
 
 import numpy as np
 
+if __package__:
+    from .sbs_mapping_shape import mapping_dimensions
+else:
+    from sbs_mapping_shape import mapping_dimensions
+
 
 _LUMA = np.asarray((0.2126, 0.7152, 0.0722), dtype=np.float32)
 _REFERENCE_EYE_WIDTH = 854.0
@@ -84,16 +89,7 @@ def _validate_geometry(source_u_map, shape):
     if mapping.ndim != 2:
         raise ValueError(f"source_u_map must be scalar HxW or Hx(2W), got {mapping.shape}")
 
-    height = int(shape.get("eye_height", 0))
-    eye_width = int(shape.get("eye_width", 0))
-    source_width = int(shape.get("source_width", 0))
-    source_height = int(shape.get("source_height", 0))
-    scale_x = float(shape.get("content_scale_x", 0.0))
-    scale_y = float(shape.get("content_scale_y", 0.0))
-    if min(height, eye_width, source_width, source_height) <= 0:
-        raise ValueError("mapping shape is missing positive eye/source dimensions")
-    if not (0.0 < scale_x <= 1.0 and 0.0 < scale_y <= 1.0):
-        raise ValueError("mapping shape has invalid content scale")
+    eye_width, height, source_width, source_height, scale_x, scale_y = mapping_dimensions(shape)
     if mapping.shape[0] != height or mapping.shape[1] not in (eye_width, 2 * eye_width):
         raise ValueError(
             f"source_u_map {mapping.shape} disagrees with eye geometry {(height, eye_width)}")

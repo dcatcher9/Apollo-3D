@@ -35,22 +35,7 @@ endif()
 
 target_compile_options(sunshine PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
-#WebUI build
-find_program(NPM npm REQUIRED)
-
-if (NPM_OFFLINE)
-    set(NPM_INSTALL_FLAGS "--offline")
-else()
-    set(NPM_INSTALL_FLAGS "")
-endif()
-
-add_custom_target(web-ui ALL
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        COMMENT "Installing NPM Dependencies and Building the Web UI"
-        COMMAND cmd /C "${NPM}" install ${NPM_INSTALL_FLAGS}
-        COMMAND "${CMAKE_COMMAND}" -E env "SUNSHINE_SOURCE_ASSETS_DIR=${SUNSHINE_SOURCE_ASSETS_DIR}" "SUNSHINE_ASSETS_DIR=${CMAKE_BINARY_DIR}" cmd /C "${NPM}" run build  # cmake-lint: disable=C0301
-        COMMAND_EXPAND_LISTS
-        VERBATIM)
+include("${CMAKE_CURRENT_LIST_DIR}/web-ui.cmake")
 
 # docs
 if(BUILD_DOCS)

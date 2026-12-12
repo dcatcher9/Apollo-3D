@@ -443,34 +443,20 @@ namespace offline_sbs {
       if (next_sequence_ != media_.frames.size() + 1) {
         throw worker_error("streaming decoder finished at the wrong frame count");
       }
-      // Drain detection and process completion must be observed together. Waiting for exit
-      // first deadlocks if FFmpeg has an unexpected extra frame blocked by the bounded pipe.
+      // Read through EOF before waiting for exit. An extra frame can block FFmpeg
+      // on the bounded pipe. A closed pipe alone does not imply a successful exit.
       const auto deadline = std::chrono::steady_clock::now() + 30s;
-      while (process_.running() &&
-             std::chrono::steady_clock::now() < deadline) {
-        if (process_.read_one_if_available()) {
-          process_.terminate();
-          throw worker_error(
-            "streaming decoder emitted more frames than FFprobe reported"
-          );
-        }
-        std::this_thread::sleep_for(child_poll);
-      }
-      if (process_.running()) {
+      char extra;
+      if (process_.read_some(&extra, 1, deadline) != 0) {
         process_.terminate();
         throw worker_error(
-          "streaming decoder did not terminate at the probed frame count"
+          "streaming decoder emitted more frames than FFprobe reported"
         );
       }
-      const int code = process_.wait(1s);
+      const int code = process_.wait(deadline - std::chrono::steady_clock::now());
       if (code != 0) {
         throw worker_error(
           "streaming decoder exited " + std::to_string(code)
-        );
-      }
-      if (process_.read_one_if_available()) {
-        throw worker_error(
-          "streaming decoder emitted more frames than FFprobe reported"
         );
       }
       process_.terminate();
@@ -603,9 +589,7 @@ namespace offline_sbs {
         }
       }
       process_.close_stdin();
-      const int code = process_.wait(
-        std::chrono::duration_cast<std::chrono::milliseconds>(child_timeout)
-      );
+      const int code = process_.wait(child_timeout);
       if (code != 0) {
         throw worker_error(
           "whole-clip encoder exited " + std::to_string(code)

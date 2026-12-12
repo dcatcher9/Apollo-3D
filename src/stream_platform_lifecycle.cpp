@@ -52,17 +52,17 @@ namespace stream {
         ++platform_lifecycle_generation;
         platform_resume_state.clear();
         if (pending_platform_stop) {
-          task_pool.cancel(pending_platform_stop);
-          pending_platform_stop = nullptr;
+          lifecycle_pool.cancel(pending_platform_stop);
+          pending_platform_stop = 0;
         }
         if (pending_primary_restore) {
-          task_pool.cancel(pending_primary_restore);
-          pending_primary_restore = nullptr;
+          lifecycle_pool.cancel(pending_primary_restore);
+          pending_primary_restore = 0;
         }
       }
 
       void schedule_primary_restore_locked(detail::primary_display_restore_retry_t retry) {
-        pending_primary_restore = task_pool.pushDelayed(
+        pending_primary_restore = lifecycle_pool.pushDelayed(
           [retry]() {
             std::lock_guard delayed_lock(platform_lifecycle_mutex);
             // A cancelled callback may already be waiting on the lock. Never clear a new
@@ -70,7 +70,7 @@ namespace stream {
             if (retry.generation != platform_lifecycle_generation) {
               return;
             }
-            pending_primary_restore = nullptr;
+            pending_primary_restore = 0;
             const auto action = retry.next_action(
               platform_lifecycle_generation,
               proc::proc.get_host_session_id(),
@@ -120,7 +120,7 @@ namespace stream {
         if (generation != platform_lifecycle_generation || remote_session_active || !platform_resume_state.deadline()) {
           return;
         }
-        pending_platform_stop = nullptr;
+        pending_platform_stop = 0;
         if (cleanup_exited_idle_session_locked()) {
           return;
         }
@@ -171,7 +171,7 @@ namespace stream {
         const auto generation = platform_lifecycle_generation;
         const auto remaining = *platform_resume_state.deadline() - std::chrono::steady_clock::now();
         const auto delay = std::clamp<std::chrono::steady_clock::duration>(remaining, 0s, 1s);
-        pending_platform_stop = task_pool.pushDelayed([generation]() {
+        pending_platform_stop = lifecycle_pool.pushDelayed([generation]() {
           std::lock_guard delayed_lock(platform_lifecycle_mutex);
           check_platform_stop_locked(generation);
         },
@@ -419,7 +419,7 @@ namespace stream {
       std::lock_guard lock(platform_lifecycle_mutex);
       const auto generation = dispatched_generation.value_or(platform_lifecycle_generation);
       if (generation == platform_lifecycle_generation && pending_platform_stop) {
-        task_pool.cancel(pending_platform_stop);
+        lifecycle_pool.cancel(pending_platform_stop);
       }
       check_platform_stop_locked(generation);
     }

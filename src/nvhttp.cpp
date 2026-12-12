@@ -182,13 +182,22 @@ namespace nvhttp {
     terminate_active_session_locked();
   }
 
-  void reload_apps(const std::string &file_name) {
+  proc::refresh_result_e reload_apps(const std::string &file_name) {
     std::lock_guard launch_lock(launch_request_mutex);
     terminate_active_session_locked();
-    proc::refresh(file_name, false, false);
+    return proc::refresh(file_name, false, false, true);
   }
 
   std::atomic<uint32_t> session_id_counter;
+
+  std::uint32_t launch_generation() {
+    return session_id_counter.load();
+  }
+
+  void terminate_if_current(std::uint32_t generation) {
+    std::lock_guard launch_lock(launch_request_mutex);
+    if (launch_generation() == generation) terminate_active_session_locked();
+  }
 
 #ifdef SUNSHINE_TESTS
   namespace {
@@ -898,27 +907,84 @@ namespace nvhttp {
     };
   }  // namespace
 
+  static void write_session_response(const resp_https_t &response, pt::ptree &tree, const char *failure_field) {
+    if (tree.empty()) {
+      BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
+      tree.put(failure_field, 0);
+      tree.put("root.<xmlattr>.status_code", 500);
+      tree.put("root.<xmlattr>.status_message", "Internal server error");
+    }
+    std::ostringstream data;
+    pt::write_xml(data, tree);
+    response->write(data.str());
+    response->close_connection_after_response = true;
+  }
+
+  static bool read_requested_appid(std::string_view text, std::optional<int> &id, pt::ptree &tree) {
+    id.reset();
+    if (text.empty()) {
+      return true;
+    }
+    const auto parsed = parse_launch_int(launch_int_field::app_id, text);
+    if (!parsed) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "Invalid application ID");
+      return false;
+    }
+    if (*parsed > 0) {
+      id = *parsed;
+    }
+    return true;
+  }
+
+  // Called under launch_request_mutex before either display configuration path.
+  // The same GPU lease transfers into RTSP without an admission gap.
+  static bool reserve_launch_resources(remote_launch_attempt_t &attempt, pt::ptree &tree) {
+    const bool available = rtsp_stream::launch_session_available();
+    if (available && attempt.reserve_gpu()) {
+      return true;
+    }
+    tree.put("root.resume", 0);
+    tree.put("root.<xmlattr>.status_code", 503);
+    tree.put("root.<xmlattr>.status_message", available ?
+      "Offline SBS conversion is currently using the GPU" :
+      "Another streaming handshake is already pending");
+    return false;
+  }
+
+  static bool publish_launch(remote_launch_attempt_t &attempt, const req_https_t &request, pt::ptree &tree) {
+    if (!attempt.publish()) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 503);
+      tree.put("root.<xmlattr>.status_message", "Another streaming handshake is already pending");
+      return false;
+    }
+
+    tree.put("root.<xmlattr>.status_code", 200);
+    tree.put(
+      "root.sessionUrl0",
+      std::format(
+        "{}{}:{}",
+        "rtspenc://",
+        net::addr_to_url_escaped_string(request->local_endpoint().address()),
+        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
+      )
+    );
+    return true;
+  }
+
   void launch(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      if (tree.empty()) {
-        BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
-      }
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      write_session_response(response, tree, "root.gamesession");
     });
     std::lock_guard launch_lock(launch_request_mutex);
 
     auto args = request->parse_query_string();
 
-    const bool appid_supplied = args.find("appid"s) != std::end(args);
-    const bool appuuid_supplied = args.find("appuuid"s) != std::end(args);
     auto appid_str = get_arg(args, "appid", "");
     auto appuuid_str = get_arg(args, "appuuid", "");
     auto named_cert_p = get_verified_cert(request);
@@ -929,22 +995,13 @@ namespace nvhttp {
     }
 
     std::optional<int> requested_appid;
-    if (appid_supplied && !appid_str.empty()) {
-      const auto parsed_appid = parse_launch_int(launch_int_field::app_id, appid_str);
-      if (!parsed_appid) {
-        tree.put("root.resume", 0);
-        tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Invalid application ID");
-        return;
-      }
-      if (*parsed_appid > 0) {
-        requested_appid = *parsed_appid;
-      }
+    if (!read_requested_appid(appid_str, requested_appid, tree)) {
+      return;
     }
     BOOST_LOG(verbose) << "Launching app [" << appid_str << "] with UUID [" << appuuid_str << "]";
     // BOOST_LOG(verbose) << "QS: " << request->query_string;
 
-    if ((!appid_supplied && !appuuid_supplied) || (!requested_appid && appuuid_str.empty())) {
+    if (!requested_appid && appuuid_str.empty()) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 400);
       tree.put("root.<xmlattr>.status_message", "Missing a required launch parameter");
@@ -995,20 +1052,7 @@ namespace nvhttp {
 
     // Reject an occupied HTTP-to-RTSP slot before mutating display or process state.
     // launch_request_mutex prevents another HTTP launch from filling the slot before publication.
-    if (!rtsp_stream::launch_session_available()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Another streaming handshake is already pending");
-      return;
-    }
-
-    // Reserve live GPU ownership before proc.execute() performs encoder probing or mutates the
-    // virtual display. RTSP transfers this exact lease into its active slot, so offline admission
-    // cannot race into the HTTP-to-RTSP handshake window.
-    if (!attempt.reserve_gpu()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Offline SBS conversion is currently using the GPU");
+    if (!reserve_launch_resources(attempt, tree)) {
       return;
     }
 
@@ -1030,23 +1074,9 @@ namespace nvhttp {
       return;
     }
 
-    if (!attempt.publish()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Another streaming handshake is already pending");
+    if (!publish_launch(attempt, request, tree)) {
       return;
     }
-
-    tree.put("root.<xmlattr>.status_code", 200);
-    tree.put(
-      "root.sessionUrl0",
-      std::format(
-        "{}{}:{}",
-        "rtspenc://",
-        net::addr_to_url_escaped_string(request->local_endpoint().address()),
-        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
-      )
-    );
     tree.put("root.gamesession", 1);
     tree.put("root.hostsessionid", proc::proc.get_host_session_id());
   }
@@ -1056,18 +1086,7 @@ namespace nvhttp {
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      if (tree.empty()) {
-        BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
-        tree.put("root.resume", 0);
-        tree.put("root.<xmlattr>.status_code", 500);
-        tree.put("root.<xmlattr>.status_message", "Internal server error");
-      }
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      write_session_response(response, tree, "root.resume");
     });
     std::lock_guard launch_lock(launch_request_mutex);
 
@@ -1096,21 +1115,11 @@ namespace nvhttp {
       tree.put("root.<xmlattr>.status_message", "Missing or stale host session ID");
       return;
     }
-    const bool appid_supplied = args.find("appid"s) != std::end(args);
     const auto appid_text = get_arg(args, "appid", "");
     const auto appuuid = get_arg(args, "appuuid", "");
     std::optional<int> requested_appid;
-    if (appid_supplied && !appid_text.empty()) {
-      const auto parsed_appid = parse_launch_int(launch_int_field::app_id, appid_text);
-      if (!parsed_appid) {
-        tree.put("root.resume", 0);
-        tree.put("root.<xmlattr>.status_code", 400);
-        tree.put("root.<xmlattr>.status_message", "Invalid application ID");
-        return;
-      }
-      if (*parsed_appid > 0) {
-        requested_appid = *parsed_appid;
-      }
+    if (!read_requested_appid(appid_text, requested_appid, tree)) {
+      return;
     }
     if (!requested_appid && appuuid.empty()) {
       tree.put("root.resume", 0);
@@ -1173,19 +1182,7 @@ namespace nvhttp {
                          << named_cert_p->name << "]; retaining the current session policy."sv;
     }
 
-    if (!rtsp_stream::launch_session_available()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Another streaming handshake is already pending");
-      return;
-    }
-
-    // Claim GPU ownership before the retained-session probe/reconfiguration below. The same lease
-    // survives publication and is moved into RTSP's active slot without an admission gap.
-    if (!attempt.reserve_gpu()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Offline SBS conversion is currently using the GPU");
+    if (!reserve_launch_resources(attempt, tree)) {
       return;
     }
     if (const auto error = attempt.prepare_resume(process_status.virtual_display)) {
@@ -1201,23 +1198,9 @@ namespace nvhttp {
       return;
     }
 
-    if (!attempt.publish()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Another streaming handshake is already pending");
+    if (!publish_launch(attempt, request, tree)) {
       return;
     }
-
-    tree.put("root.<xmlattr>.status_code", 200);
-    tree.put(
-      "root.sessionUrl0",
-      std::format(
-        "{}{}:{}",
-        "rtspenc://",
-        net::addr_to_url_escaped_string(request->local_endpoint().address()),
-        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
-      )
-    );
     tree.put("root.resume", 1);
     tree.put("root.hostsessionid", process_status.host_session_id);
 
@@ -1251,18 +1234,7 @@ namespace nvhttp {
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      if (tree.empty()) {
-        BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
-        tree.put("root.cancel", 0);
-        tree.put("root.<xmlattr>.status_code", 500);
-        tree.put("root.<xmlattr>.status_message", "Internal server error");
-      }
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      write_session_response(response, tree, "root.cancel");
     });
     auto named_cert_p = get_verified_cert(request);
     if (!named_cert_p) {
@@ -1335,24 +1307,24 @@ namespace nvhttp {
     response->close_connection_after_response = true;
   }
 
-  void getClipboard(resp_https_t response, req_https_t request) {
+  static bool allow_clipboard(const resp_https_t &response, const req_https_t &request, PERM required) {
     print_req<SunshineHTTPS>(request);
 
     auto named_cert_p = get_verified_cert(request);
     if (!named_cert_p) {
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
       response->close_connection_after_response = true;
-      return;
+      return false;
     }
 
     if (
-      !(named_cert_p->perm & PERM::_allow_view) || !(named_cert_p->perm & PERM::clipboard_read)
+      !(named_cert_p->perm & PERM::_allow_view) || !(named_cert_p->perm & required)
     ) {
-      BOOST_LOG(debug) << "Permission Read Clipboard denied for [" << named_cert_p->name << "] (" << (uint32_t) named_cert_p->perm << ")";
+      BOOST_LOG(debug) << "Clipboard permission denied for [" << named_cert_p->name << "] (" << (uint32_t) named_cert_p->perm << ")";
 
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
       response->close_connection_after_response = true;
-      return;
+      return false;
     }
 
     auto args = request->parse_query_string();
@@ -1362,67 +1334,32 @@ namespace nvhttp {
 
       response->write(SimpleWeb::StatusCode::client_error_bad_request);
       response->close_connection_after_response = true;
-      return;
+      return false;
     }
 
     const auto connected_uuid = rtsp_stream::active_session_uuid();
     const bool found = connected_uuid && *connected_uuid == named_cert_p->uuid;
 
     if (!found) {
-      BOOST_LOG(debug) << "Client [" << named_cert_p->name << "] trying to get clipboard is not connected to a stream";
+      BOOST_LOG(debug) << "Client [" << named_cert_p->name << "] requesting the clipboard is not connected to a stream";
 
       response->write(SimpleWeb::StatusCode::client_error_forbidden);
       response->close_connection_after_response = true;
-      return;
+      return false;
     }
 
+    return true;
+  }
+
+  void getClipboard(resp_https_t response, req_https_t request) {
+    if (!allow_clipboard(response, request, PERM::clipboard_read)) return;
     std::string content = platf::get_clipboard();
     response->write(content);
     return;
   }
 
-  void
-    setClipboard(resp_https_t response, req_https_t request) {
-    print_req<SunshineHTTPS>(request);
-
-    auto named_cert_p = get_verified_cert(request);
-    if (!named_cert_p) {
-      response->write(SimpleWeb::StatusCode::client_error_unauthorized);
-      response->close_connection_after_response = true;
-      return;
-    }
-
-    if (
-      !(named_cert_p->perm & PERM::_allow_view) || !(named_cert_p->perm & PERM::clipboard_set)
-    ) {
-      BOOST_LOG(debug) << "Permission Write Clipboard denied for [" << named_cert_p->name << "] (" << (uint32_t) named_cert_p->perm << ")";
-
-      response->write(SimpleWeb::StatusCode::client_error_unauthorized);
-      response->close_connection_after_response = true;
-      return;
-    }
-
-    auto args = request->parse_query_string();
-    auto clipboard_type = get_arg(args, "type");
-    if (clipboard_type != "text"sv) {
-      BOOST_LOG(debug) << "Clipboard type [" << clipboard_type << "] is not supported!";
-
-      response->write(SimpleWeb::StatusCode::client_error_bad_request);
-      response->close_connection_after_response = true;
-      return;
-    }
-
-    const auto connected_uuid = rtsp_stream::active_session_uuid();
-    const bool found = connected_uuid && *connected_uuid == named_cert_p->uuid;
-
-    if (!found) {
-      BOOST_LOG(debug) << "Client [" << named_cert_p->name << "] trying to set clipboard is not connected to a stream";
-
-      response->write(SimpleWeb::StatusCode::client_error_forbidden);
-      response->close_connection_after_response = true;
-      return;
-    }
-
+  void setClipboard(resp_https_t response, req_https_t request) {
+    if (!allow_clipboard(response, request, PERM::clipboard_set)) return;
     std::string content = request->content.string();
 
     bool success = platf::set_clipboard(content);
@@ -1582,11 +1519,11 @@ namespace nvhttp {
     clear_pairing_state();
   }
 
-  void
+  bool
     erase_all_clients() {
     std::lock_guard launch_lock(launch_request_mutex);
     terminate_active_session_locked();
-    revoke_all_clients();
+    return revoke_all_clients();
   }
 
   void stop_session(stream::session_t &session, bool graceful) {

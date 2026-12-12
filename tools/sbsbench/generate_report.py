@@ -11,19 +11,8 @@ import os
 import sys
 
 
-REPORT_SCORING_JOBS_ENV = "SBSBENCH_REPORT_SCORING_JOBS"
-REPORT_SCORING_MAX_JOBS = 16  # Keep aligned with eval_parallel.CLIP_SCORING_MAX_WORKERS.
-
-
-def _positive_job_count(value):
-    try:
-        jobs = int(value)
-    except (TypeError, ValueError) as exc:
-        raise argparse.ArgumentTypeError("must be a positive integer") from exc
-    if not 1 <= jobs <= REPORT_SCORING_MAX_JOBS:
-        raise argparse.ArgumentTypeError(
-            f"must be from 1 to {REPORT_SCORING_MAX_JOBS}")
-    return jobs
+from eval_support import REPORT_SCORING_JOBS_ENV, scoring_jobs_arg as _positive_job_count
+from eval_support import CLIP_SCORING_MAX_WORKERS as REPORT_SCORING_MAX_JOBS
 
 
 def report_scoring_options(argv):

@@ -40,17 +40,13 @@
 
 // local includes
 #include "misc.h"
+#include "process_attributes.h"
 #include "process_environment.h"
 #include "src/entry_handler.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "src/utility.h"
 #include "user_token.h"
-
-// PROC_THREAD_ATTRIBUTE_JOB_LIST is currently missing from MinGW headers
-#ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
-  #define PROC_THREAD_ATTRIBUTE_JOB_LIST ProcThreadAttributeValue(13, FALSE, TRUE, FALSE)
-#endif
 
 namespace {
 
@@ -253,28 +249,6 @@ namespace platf {
     return env_block;
   }
 
-  LPPROC_THREAD_ATTRIBUTE_LIST allocate_proc_thread_attr_list(DWORD attribute_count) {
-    SIZE_T size;
-    InitializeProcThreadAttributeList(nullptr, attribute_count, 0, &size);
-
-    auto list = (LPPROC_THREAD_ATTRIBUTE_LIST) HeapAlloc(GetProcessHeap(), 0, size);
-    if (list == nullptr) {
-      return nullptr;
-    }
-
-    if (!InitializeProcThreadAttributeList(list, attribute_count, 0, &size)) {
-      HeapFree(GetProcessHeap(), 0, list);
-      return nullptr;
-    }
-
-    return list;
-  }
-
-  void free_proc_thread_attr_list(LPPROC_THREAD_ATTRIBUTE_LIST list) {
-    DeleteProcThreadAttributeList(list);
-    HeapFree(GetProcessHeap(), 0, list);
-  }
-
   /**
    * @brief Create a `bp::child` object from the results of launching a process.
    * @param process_launched A boolean indicating if the launch was successful.
@@ -322,111 +296,6 @@ namespace platf {
       // So to protect ourselves against that, we'll return an empty child process instead.
       return bp::child();
     }
-  }
-
-  /**
-   * @brief Create a `STARTUPINFOEXW` structure for launching a process.
-   * @param file A pointer to a `FILE` object that will be used as the standard output and error for the new process, or null if not needed.
-   * @param job A job object handle to insert the new process into. This pointer must remain valid for the life of this startup info!
-   * @param ec A reference to a `std::error_code` object that will store any error that occurred during the creation of the structure.
-   * @return A structure that contains information about how to launch the new process.
-   */
-  STARTUPINFOEXW create_startup_info(FILE *file, HANDLE *job, std::error_code &ec) {
-    // Initialize a zeroed-out STARTUPINFOEXW structure and set its size
-    STARTUPINFOEXW startup_info = {};
-    startup_info.StartupInfo.cb = sizeof(startup_info);
-
-    // Allocate a process attribute list with space for 2 elements
-    startup_info.lpAttributeList = allocate_proc_thread_attr_list(2);
-    if (startup_info.lpAttributeList == nullptr) {
-      // If the allocation failed, set ec to an appropriate error code and return the structure
-      ec = std::make_error_code(std::errc::not_enough_memory);
-      return startup_info;
-    }
-    const auto fail_attribute_setup = [&](const DWORD windows_error) {
-      free_proc_thread_attr_list(startup_info.lpAttributeList);
-      startup_info.lpAttributeList = nullptr;
-      ec = std::error_code {
-        static_cast<int>(windows_error),
-        std::system_category(),
-      };
-    };
-
-    if (file) {
-      // If a file was provided, get its handle and use it as the standard output and error for the new process
-      HANDLE log_file_handle = (HANDLE) _get_osfhandle(_fileno(file));
-      HANDLE inheritable_log_handle = INVALID_HANDLE_VALUE;
-      if (
-        log_file_handle == INVALID_HANDLE_VALUE ||
-        !DuplicateHandle(
-          GetCurrentProcess(),
-          log_file_handle,
-          GetCurrentProcess(),
-          &inheritable_log_handle,
-          0,
-          TRUE,
-          DUPLICATE_SAME_ACCESS
-        )
-      ) {
-        fail_attribute_setup(
-          log_file_handle == INVALID_HANDLE_VALUE ?
-            ERROR_INVALID_HANDLE :
-            GetLastError()
-        );
-        return startup_info;
-      }
-
-      // Populate std handles if the caller gave us a log file to use
-      startup_info.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
-      startup_info.StartupInfo.hStdInput = nullptr;
-      startup_info.StartupInfo.hStdOutput = inheritable_log_handle;
-      startup_info.StartupInfo.hStdError = inheritable_log_handle;
-
-      // Allow the log file handle to be inherited by the child process (without inheriting all of
-      // our inheritable handles, such as our own log file handle created by SunshineSvc).
-      //
-      // Note: The value we point to here must be valid for the lifetime of the attribute list,
-      // so we need to point into the STARTUPINFO instead of our log_file_variable on the stack.
-      if (
-        !UpdateProcThreadAttribute(
-          startup_info.lpAttributeList,
-          0,
-          PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-          &startup_info.StartupInfo.hStdOutput,
-          sizeof(startup_info.StartupInfo.hStdOutput),
-          nullptr,
-          nullptr
-        )
-      ) {
-        const auto windows_error = GetLastError();
-        CloseHandle(inheritable_log_handle);
-        startup_info.StartupInfo.hStdOutput = nullptr;
-        startup_info.StartupInfo.hStdError = nullptr;
-        fail_attribute_setup(windows_error);
-        return startup_info;
-      }
-    }
-
-    if (job) {
-      // Atomically insert the new process into the specified job.
-      //
-      // Note: The value we point to here must be valid for the lifetime of the attribute list,
-      // so we take a HANDLE* instead of just a HANDLE to use the caller's stack storage.
-      if (!UpdateProcThreadAttribute(
-            startup_info.lpAttributeList,
-            0,
-            PROC_THREAD_ATTRIBUTE_JOB_LIST,
-            job,
-            sizeof(*job),
-            nullptr,
-            nullptr
-          )) {
-        fail_attribute_setup(GetLastError());
-        return startup_info;
-      }
-    }
-
-    return startup_info;
   }
 
   /**
@@ -786,7 +655,20 @@ namespace platf {
 
     std::wstring start_dir = from_utf8(working_dir.string());
     HANDLE job = group ? group->native_handle() : nullptr;
-    STARTUPINFOEXW startup_info = create_startup_info(file, job ? &job : nullptr, ec);
+    STARTUPINFOEXW startup_info {};
+    startup_info.StartupInfo.cb = sizeof(startup_info);
+    if (file) {
+      const auto log = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(file)));
+      if (log == INVALID_HANDLE_VALUE ||
+          !DuplicateHandle(GetCurrentProcess(), log, GetCurrentProcess(), &startup_info.StartupInfo.hStdOutput,
+                           0, TRUE, DUPLICATE_SAME_ACCESS)) {
+        const auto error = log == INVALID_HANDLE_VALUE ? ERROR_INVALID_HANDLE : GetLastError();
+        ec = std::error_code {static_cast<int>(error), std::system_category()};
+        return bp::child();
+      }
+      startup_info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+      startup_info.StartupInfo.hStdError = startup_info.StartupInfo.hStdOutput;
+    }
     PROCESS_INFORMATION process_info {};
     auto inherited_log_close = util::fail_guard([&]() {
       if (
@@ -797,6 +679,13 @@ namespace platf {
         CloseHandle(startup_info.StartupInfo.hStdOutput);
       }
     });
+
+    win_launch::attributes_t attributes {startup_info.StartupInfo.hStdOutput, job};
+    startup_info.lpAttributeList = attributes.get();
+    if (!startup_info.lpAttributeList) {
+      ec = std::error_code {static_cast<int>(attributes.error()), std::system_category()};
+      return bp::child();
+    }
 
     // Clone the environment to create a local copy. Boost.Process (bp) shares the environment with all spawned processes.
     // Since we're going to modify the 'env' variable by merging user-specific environment variables into it,
@@ -809,16 +698,6 @@ namespace platf {
       // environment solely from the selected standard token.
       cloned_env.clear();
     }
-
-    if (ec) {
-      // In the event that startup_info failed, return a blank child process.
-      return bp::child();
-    }
-
-    // Use RAII to ensure the attribute list is freed when we're done with it
-    auto attr_list_free = util::fail_guard([list = startup_info.lpAttributeList]() {
-      free_proc_thread_attr_list(list);
-    });
 
     DWORD creation_flags =
       EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;

@@ -2118,3 +2118,26 @@ body .progress-bar {
     transform: none !important;
   }
 }
+
+.settings-page-header h1,
+.help-header h1 {
+  margin: var(--apollo-space-xs) 0 var(--apollo-space-sm);
+  font-size: var(--apollo-text-display);
+  font-weight: 750;
+  letter-spacing: -0.025em;
+}
+
+.settings-page-header p,
+.help-header p {
+  max-width: 48rem;
+  margin: 0;
+  color: var(--apollo-text-secondary);
+}
+
+.page-eyebrow {
+  color: var(--apollo-text-secondary);
+  font-size: var(--apollo-text-caption);
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}

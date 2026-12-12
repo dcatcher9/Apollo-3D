@@ -9,6 +9,7 @@ checkpoint FP32: a few in a thousand differ). Run it after a change to the shape
 passes around the network; the host's GPU is used, the model runs on the CPU. The host writes about 6 GB to the
 work folder while it runs; each shape's output is removed once it is compared, and its log stays."""
 import shutil
+import tempfile
 import subprocess
 import sys
 from pathlib import Path
@@ -45,6 +46,11 @@ def box(width, height, rw, rh):
 def main():
     build, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     frames = sorted(CLIP.glob('frame_*.png'))[:FRAMES]
+    if len(frames) != FRAMES:
+        sys.exit(f'Expected {FRAMES} frames in {CLIP}, found {len(frames)}')
+    work.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix='mask-qualification-', dir=work))
+    print(f'Run directory: {work}')
     m = Simple().eval()
     m.load_state_dict(torch.load(paths.SIMPLE_CHECKPOINT, map_location='cpu', weights_only=True)['model'])
     net = Answers(m).eval()
@@ -67,6 +73,7 @@ def main():
             print(f'{name}: the host exited {run.returncode} (see {work / name / "host.log"})')
             failed = True
             continue
+        shape_failed = False
         for index in CHECKED:
             im = np.asarray(Image.open(cut / frames[index - 1].name).convert('RGB'))
             H, W = im.shape[:2]
@@ -79,9 +86,12 @@ def main():
             host, model = drawn >= CUT, want.round().numpy() >= CUT
             differ, protected = int((host != model).sum()), int(model.sum())
             bad = protected < 1000 or differ > MOST * protected
-            failed |= bad
+            shape_failed |= bad
             print(f'{name} frame {index}: {W}x{H} read at {gw}x{gh}, the model protects {protected} pixels, the host '
                   f'differs at {differ}' + (' FAILED' if bad else ''))
+        if shape_failed:
+            failed = True
+            continue
         shutil.rmtree(out)
         shutil.rmtree(cut)
     sys.exit(1 if failed else 0)

@@ -719,6 +719,7 @@ def build_report(clip_roots, frames_per_clip=1, max_width=256, max_clips_per_sui
         "implementation": {
             "metric_and_validator_sha256": _files_sha256([
                 os.path.join(SCRIPT_DIR, "sbs_disocclusion_topology_metrics.py"),
+                os.path.join(SCRIPT_DIR, "sbs_mapping_shape.py"),
                 __file__,
             ]),
             "numpy_version": np.__version__,

@@ -55,9 +55,7 @@ namespace platf::dxgi {
     }
   }
 
-  wgc_capture_t::wgc_capture_t() {
-    InitializeConditionVariable(&frame_present_cv);
-  }
+  wgc_capture_t::wgc_capture_t() = default;
 
   void wgc_capture_t::assign_capture_session(winrt::GraphicsCaptureSession session) {
     cursor_capture_enabled.reset();
@@ -65,11 +63,18 @@ namespace platf::dxgi {
   }
 
   wgc_capture_t::~wgc_capture_t() {
+    capture_frame_t last {nullptr};
+    {
+      std::lock_guard lock(delivery->lock);
+      delivery->retired = true;
+      last = std::move(delivery->frame);
+    }
+    delivery->ready.notify_all();
+    last = nullptr;
     drop_kept_frame();
     // Close() can throw (for example after device loss); a destructor must not propagate it.
     try {
       if (frame_pool && frame_arrived_token) {
-        // The handler captures a raw `this`. Stop new deliveries before tearing anything down.
         frame_pool.FrameArrived(frame_arrived_token);
         frame_arrived_token = {};
       }
@@ -82,10 +87,6 @@ namespace platf::dxgi {
     } catch (winrt::hresult_error &e) {
       BOOST_LOG(warning) << "Failed to close the capture session cleanly: [0x"sv << util::hex(e.code()).to_string_view() << ']';
     }
-    // A delivery that was already running finishes under the lock before this clears its frame.
-    AcquireSRWLockExclusive(&frame_lock);
-    produced_frame = nullptr;
-    ReleaseSRWLockExclusive(&frame_lock);
     item = nullptr;
     assign_capture_session(nullptr);
     frame_pool = nullptr;
@@ -141,11 +142,13 @@ namespace platf::dxgi {
 
     try {
       // Three buffers: while an export owns the output, capture keeps one frame (keep_frame())
-      // and produced_frame may hold another between ticks. The third is free for the newest
+      // and the delivery slot may hold another between ticks. The third is free for the newest
       // composition, so the frame copied when the export releases the output is never stale.
       frame_pool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(uwp_device, static_cast<winrt::Windows::Graphics::DirectX::DirectXPixelFormat>(display->capture_format), 3, item.Size());
       assign_capture_session(frame_pool.CreateCaptureSession(item));
-      frame_arrived_token = frame_pool.FrameArrived({this, &wgc_capture_t::on_frame_arrived});
+      frame_arrived_token = frame_pool.FrameArrived([state = delivery](const auto &sender, const auto &) {
+        on_frame_arrived(state, sender);
+      });
     } catch (winrt::hresult_error &e) {
       BOOST_LOG(error) << "Screen capture is not supported on this device for this release of Windows: failed to create capture session: [0x"sv << util::hex(e.code()).to_string_view() << ']';
       return -1;
@@ -172,25 +175,23 @@ namespace platf::dxgi {
   /**
    * This function runs in a separate thread spawned by the frame pool and is a producer of frames.
    * To maintain parity with the original display interface, this frame will be consumed by the capture thread.
-   * Acquire a read-write lock, make the produced frame available to the capture thread, then wake the capture thread.
+   * Publish the frame under the delivery lock and close the displaced frame after unlocking.
    */
-  void wgc_capture_t::on_frame_arrived(winrt::Direct3D11CaptureFramePool const &sender, winrt::IInspectable const &) {
-    winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame frame {nullptr};
+  void wgc_capture_t::on_frame_arrived(const std::shared_ptr<delivery_t> &state, winrt::Direct3D11CaptureFramePool const &sender) {
     try {
-      frame = sender.TryGetNextFrame();
-    } catch (winrt::hresult_error &e) {
-      BOOST_LOG(warning) << "Failed to capture frame: "sv << e.code();
-      return;
-    }
-    if (frame != nullptr) {
-      AcquireSRWLockExclusive(&frame_lock);
-      if (produced_frame) {
-        produced_frame.Close();
+      auto frame = sender.TryGetNextFrame();
+      if (!frame) return;
+      capture_frame_t old {nullptr};
+      {
+        std::lock_guard lock(state->lock);
+        if (state->retired) return;
+        old = std::move(state->frame);
+        state->frame = std::move(frame);
       }
-
-      produced_frame = frame;
-      ReleaseSRWLockExclusive(&frame_lock);
-      WakeConditionVariable(&frame_present_cv);
+      state->ready.notify_one();
+      if (old) old.Close();
+    } catch (const winrt::hresult_error &e) {
+      BOOST_LOG(warning) << "WGC frame delivery failed: "sv << util::hex(e.code()).to_string_view();
     }
   }
 
@@ -205,22 +206,13 @@ namespace platf::dxgi {
     // this CONSUMER runs in the capture thread
     release_frame();
 
-    AcquireSRWLockExclusive(&frame_lock);
-    if (produced_frame == nullptr && SleepConditionVariableSRW(&frame_present_cv, &frame_lock, timeout.count(), 0) == 0) {
-      ReleaseSRWLockExclusive(&frame_lock);
-      if (GetLastError() == ERROR_TIMEOUT) {
+    {
+      std::unique_lock lock(delivery->lock);
+      if (!delivery->ready.wait_for(lock, timeout, [&] { return delivery->retired || delivery->frame != nullptr; })) {
         return capture_e::timeout;
-      } else {
-        return capture_e::error;
       }
-    }
-    if (produced_frame) {
-      consumed_frame = produced_frame;
-      produced_frame = nullptr;
-    }
-    ReleaseSRWLockExclusive(&frame_lock);
-    if (consumed_frame == nullptr) {  // spurious wakeup
-      return capture_e::timeout;
+      if (delivery->retired) return capture_e::error;
+      consumed_frame = std::move(delivery->frame);
     }
 
     // These WinRT calls throw on failure (a lost device, for example). Report that as a

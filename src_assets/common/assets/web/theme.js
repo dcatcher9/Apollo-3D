@@ -1,32 +1,22 @@
-const getStoredTheme = () => localStorage.getItem('theme')
+import { readPreference } from './preferences.js'
 
-export const getPreferredTheme = () => {
-    const storedTheme = getStoredTheme()
-    if (storedTheme) {
-        return storedTheme
-    }
-
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+export function getPreferredTheme() {
+  const theme = readPreference('theme')
+  return theme === 'light' || theme === 'dark' ? theme : 'auto'
 }
 
-const setTheme = theme => {
-    if (theme === 'auto') {
-        document.documentElement.setAttribute(
-            'data-bs-theme',
-            (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-        )
-    } else {
-        document.documentElement.setAttribute('data-bs-theme', theme)
-    }
+export function systemThemeQuery() {
+  return window.matchMedia('(prefers-color-scheme: dark)')
+}
+
+export function applyTheme(theme, media) {
+  const resolved = theme === 'auto' ? (media.matches ? 'dark' : 'light') : theme
+  document.documentElement.setAttribute('data-bs-theme', resolved)
 }
 
 export function loadAutoTheme() {
-    setTheme(getPreferredTheme())
-
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-        const storedTheme = getStoredTheme()
-        if (storedTheme !== 'light' && storedTheme !== 'dark') {
-            setTheme(getPreferredTheme())
-        }
-    })
+  const media = systemThemeQuery()
+  const update = () => applyTheme(getPreferredTheme(), media)
+  update()
+  media.addEventListener('change', update)
 }

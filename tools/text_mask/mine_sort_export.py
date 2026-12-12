@@ -9,26 +9,19 @@ most 1920, into $TEXT_MASK_SORTED/<source>:
 
 Usage: python -I mine_sort_export.py <mine-out-dir> animebg:<dir> | dir:<dir> <out-dir> <hold-out scene: 1|0> <sort.jsonl>...
 """
-import io
-import json
 import random
 import sys
 from pathlib import Path
 
-from PIL import Image
+sys.path.insert(0, str(Path(__file__).parent))
+from review_files import save_json  # noqa: E402
+from mining import Pictures, classifications, read_index  # noqa: E402
 
-if len(sys.argv) < 6:
+if len(sys.argv) < 6 or sys.argv[4] not in ('0', '1'):
     raise SystemExit(__doc__)
 out, src, dst, hold = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), sys.argv[4] == '1'
-kind, base = src.split(':', 1)
-base = Path(base)
-rows = {}
-for c in sys.argv[5:]:
-    for line in Path(c).read_text(encoding='utf8').splitlines():
-        if line.strip():
-            r = json.loads(line)
-            rows[int(r['n'])] = r
-pics = {p['n']: p for p in json.loads((out / 'pictures.json').read_text(encoding='utf8'))}
+pics = read_index(out)
+rows = classifications(sys.argv[5:], len(pics), {'scene', 'none', 'overlay', 'both', 'unclear'})
 scene = sorted(n for n, r in rows.items() if r['kind'] == 'scene')
 random.Random(3).shuffle(scene)
 test_scene = set(scene[::2]) if hold else set()
@@ -38,28 +31,8 @@ for n, r in sorted(rows.items()):
         groups['test-scene' if n in test_scene else 'train'].append(n)
     elif r['kind'] == 'overlay' and not r.get('tilted'):
         groups['test-overlay'].append(n)
-index = {}
-if kind == 'animebg':
-    for idx in base.glob('bg-*.json'):
-        for name, e in json.loads(idx.read_text(encoding='utf8'))['files'].items():
-            index[f'{idx.stem}.tar/{name}'] = (idx.with_suffix('.tar'), e)
+Pictures(src).export(out, {dst / g: [pics[n] for n in ns] for g, ns in groups.items()})
 for g, ns in groups.items():
-    d = dst / g
-    d.mkdir(parents=True, exist_ok=True)
-    for n in ns:
-        name = pics[n]['picture']
-        if kind == 'animebg':
-            tar, e = index[name]
-            with open(tar, 'rb') as f:
-                f.seek(e['offset'])
-                im = Image.open(io.BytesIO(f.read(e['size'])))
-        else:
-            im = Image.open(base / name)
-        im.draft('RGB', (1920, 1920))
-        im = im.convert('RGB')
-        if max(im.size) > 1920:
-            s = 1920 / max(im.size)
-            im = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
-        im.save(d / f'{out.name}-{n:05d}.jpg', quality=92)
     print(g, len(ns))
-(dst / 'sort.json').write_text(json.dumps({g: [dict(rows[n], picture=pics[n]['picture']) for n in ns] for g, ns in groups.items()}))
+save_json(dst / 'sort.json', {g: [dict(rows[n], picture=pics[n]['picture']) for n in ns]
+                              for g, ns in groups.items()})

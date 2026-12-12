@@ -20,6 +20,9 @@
 namespace ar_glasses {
   namespace internal {
     using platf::display_config::equal_device_paths;
+
+    // An empty result is inconclusive. Callers still verify membership in their own snapshot.
+    std::wstring query_primary_gdi_name();
     using platf::display_config::same_device_path;
     using platf::display_config::same_luid;
     using platf::display_config::same_rect;

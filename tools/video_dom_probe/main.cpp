@@ -1034,6 +1034,18 @@ namespace {
     };
   }
 
+  [[nodiscard]] std::optional<probe::rect_t> candidate_authority_rect(
+    const scan_result_t &result,
+    const observed_candidate_t &candidate,
+    probe::selection_reason_e reason
+  ) {
+    const std::array geometry {candidate.geometry};
+    const probe::selection_t local_selection {.index = 0, .reason = reason};
+    return probe::selection_authority_rect(
+      geometry, local_selection, result.client_rect, coordinate_rounding_tolerance
+    );
+  }
+
   [[nodiscard]] std::optional<cached_selection_t> cache_complete_ready_selection(
     const scan_result_t &result,
     const probe::selection_t &selection,
@@ -1047,17 +1059,7 @@ namespace {
       return std::nullopt;
     }
     const auto &candidate = result.candidates[*selection.index];
-    const std::array geometry {candidate.geometry};
-    const probe::selection_t local_selection {
-      .index = 0,
-      .reason = selection.reason,
-    };
-    const auto authority_rect = probe::selection_authority_rect(
-      geometry,
-      local_selection,
-      result.client_rect,
-      coordinate_rounding_tolerance
-    );
+    const auto authority_rect = candidate_authority_rect(result, candidate, selection.reason);
     if (!candidate.accessible || !candidate.document_accessible || !authority_rect) {
       return std::nullopt;
     }
@@ -1234,19 +1236,9 @@ namespace {
                 << '\n';
     }
     std::cout << "  selection=" << probe::selection_reason_name(result.selection.reason);
-    if (result.selection.index) {
+    if (result.selection.index && *result.selection.index < result.candidates.size()) {
       const auto &selected = result.candidates[*result.selection.index];
-      const std::array geometry {selected.geometry};
-      const probe::selection_t local_selection {
-        .index = 0,
-        .reason = result.selection.reason,
-      };
-      const auto authority_rect = probe::selection_authority_rect(
-        geometry,
-        local_selection,
-        result.client_rect,
-        coordinate_rounding_tolerance
-      );
+      const auto authority_rect = candidate_authority_rect(result, selected, result.selection.reason);
       std::cout << " id=" << selected.geometry.unique_id
                 << " rect=" << rect_string(
                      authority_rect.value_or(selected.geometry.visible_rect)
@@ -1411,17 +1403,7 @@ namespace {
       return invalid_machine_record("no-video");
     }
     const auto &candidate = result.candidates[*result.selection.index];
-    const std::array geometry {candidate.geometry};
-    const probe::selection_t local_selection {
-      .index = 0,
-      .reason = result.selection.reason,
-    };
-    const auto authority_rect = probe::selection_authority_rect(
-      geometry,
-      local_selection,
-      result.client_rect,
-      coordinate_rounding_tolerance
-    );
+    const auto authority_rect = candidate_authority_rect(result, candidate, result.selection.reason);
     if (!authority_rect ||
         result.window == nullptr || result.process_id == 0 ||
         candidate.document_unique_id == 0 || candidate.geometry.unique_id == 0) {

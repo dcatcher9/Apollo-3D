@@ -19,7 +19,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import paths  # noqa: E402
 import evaluate2 as V  # noqa: E402
-import model2  # noqa: E402
+from scoring_nets import named_nets  # noqa: E402
 
 PAD = 3
 HELD = ('c23', 'c24')  # of real-clips-test-20261208; the other clips gave the mix its real frames
@@ -43,9 +43,7 @@ def group(name, b):
 dev = torch.device('cuda')
 sheet = not (D / 'boxes.jpg').exists()
 tiles = []
-for a in sys.argv[1:]:
-    name, path = a.split('=')
-    m = model2.load(torch.load(path, map_location=dev, weights_only=True), dev)
+for number, (name, m) in enumerate(named_nets(sys.argv[1:], dev)):
     res = defaultdict(list)
     for k in sorted(boxes):
         im = cv2.imread(str(D / 'full' / f'{k}.png'))
@@ -62,7 +60,7 @@ for a in sys.argv[1:]:
             lo = (a0, b0)[1 - axis]  # the widening is not part of the line's length (a box may touch the edge)
             core = slice(lo - max(0, lo - PAD), lo - max(0, lo - PAD) + ((a1 - a0), (b1 - b0))[1 - axis])
             res[group(k, b)].append((ln[s].any(axis)[core].mean(), p[s].any(axis)[core].mean()))
-        if sheet and a == sys.argv[1] and len(tiles) < 12 and k[-1] in '05' and k[:3] not in {t[0] for t in tiles}:
+        if sheet and number == 0 and len(tiles) < 12 and k[-1] in '05' and k[:3] not in {t[0] for t in tiles}:
             v = im.copy()
             for b in boxes[k]:
                 cv2.rectangle(v, tuple(b['box'][:2]), tuple(b['box'][2:]), (0, 0, 255), 2)

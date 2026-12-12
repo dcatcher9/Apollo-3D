@@ -10,12 +10,10 @@ import statistics
 from typing import Callable
 
 
-ORACLE_FILES = {
-    "raft-stereo": "raft_stereo.json",
-    "sea-raft": "sea_raft_temporal.json",
-    "nvidia-flip": "nvidia_flip_appearance.json",
-    "apple-isqoe": "apple_isqoe.json",
-}
+if __package__:
+    from .oracle_common import ORACLE_FILES
+else:
+    from oracle_common import ORACLE_FILES
 
 
 def _load_json(path: Path) -> tuple[dict | None, str | None]:
@@ -126,19 +124,37 @@ def _sea_row(clip: str, display_name: str, payload: dict | None, error: str | No
             f"<td>{_fmt(static, '/255')}</td><td>{_fmt(motion, ' px')}</td></tr>")
 
 
-def _flip_row(clip: str, display_name: str,
-              payload: dict | None, error: str | None) -> str:
-    if payload is None:
-        return (f"<tr><td>{html.escape(display_name)}</td><td>{_status(error)}</td>"
-                '<td colspan="6">No valid per-clip payload</td></tr>')
+def _frame_summary(payload: dict):
     frames = payload.get("frames") if isinstance(payload.get("frames"), list) else []
     measured = [frame for frame in frames
                 if isinstance(frame, dict) and frame.get("status") == "ok"]
     metrics = [value if isinstance(value := frame.get("metrics"), dict) else {}
                for frame in measured]
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    coverage = _coverage(
+        summary.get("frames_measured"), summary.get("frames_total"),
+        summary.get("frames_abstained"))
+    unavailable = int(_number(summary.get("frames_unavailable")) or 0)
+    failed = int(_number(summary.get("frames_failed")) or 0)
+    if unavailable or failed:
+        details = []
+        if unavailable:
+            details.append(f"{unavailable} unavailable")
+        if failed:
+            details.append(f"{failed} failed")
+        coverage += ("<br><span class=\"sub\">" +
+                     html.escape(", ".join(details)) + "</span>")
+    return measured, metrics, coverage
+
+
+def _flip_row(clip: str, display_name: str,
+              payload: dict | None, error: str | None) -> str:
+    if payload is None:
+        return (f"<tr><td>{html.escape(display_name)}</td><td>{_status(error)}</td>"
+                '<td colspan="6">No valid per-clip payload</td></tr>')
+    measured, metrics, coverage = _frame_summary(payload)
     support = [value if isinstance(value := frame.get("support"), dict) else {}
                for frame in measured]
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
     area_threshold = _number(payload.get("area_threshold"))
     if area_threshold is None:
         area_threshold = 0.05
@@ -152,19 +168,6 @@ def _flip_row(clip: str, display_name: str,
     area_imbalance = _median(
         item.get(f"flip_interocular_area_imbalance_gt_{area_suffix}_pct")
         for item in metrics)
-    coverage = _coverage(
-        summary.get("frames_measured"), summary.get("frames_total"),
-        summary.get("frames_abstained"))
-    unavailable = int(_number(summary.get("frames_unavailable")) or 0)
-    failed = int(_number(summary.get("frames_failed")) or 0)
-    if unavailable or failed:
-        details = []
-        if unavailable:
-            details.append(f"{unavailable} unavailable")
-        if failed:
-            details.append(f"{failed} failed")
-        coverage += ("<br><span class=\"sub\">" +
-                     html.escape(", ".join(details)) + "</span>")
     return (f"<tr data-clip=\"{html.escape(clip, quote=True)}\">"
             f"<td>{html.escape(display_name)}</td><td>{_status(payload.get('status'))}</td>"
             f"<td>{coverage}</td>"
@@ -178,12 +181,7 @@ def _isqoe_row(clip: str, display_name: str,
     if payload is None:
         return (f"<tr><td>{html.escape(display_name)}</td><td>{_status(error)}</td>"
                 '<td colspan="5">No valid per-clip payload</td></tr>')
-    frames = payload.get("frames") if isinstance(payload.get("frames"), list) else []
-    measured = [frame for frame in frames
-                if isinstance(frame, dict) and frame.get("status") == "ok"]
-    metrics = [value if isinstance(value := frame.get("metrics"), dict) else {}
-               for frame in measured]
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    _, metrics, coverage = _frame_summary(payload)
     mean_score = _median(item.get("isqoe_mean_score") for item in metrics)
     worst_score = _median(item.get("isqoe_worst_score") for item in metrics)
     order_delta = _median(item.get("isqoe_eye_order_delta") for item in metrics)
@@ -192,19 +190,6 @@ def _isqoe_row(clip: str, display_name: str,
          if (value := _number(item.get("isqoe_worst_score"))) is not None),
         default=None,
     )
-    coverage = _coverage(
-        summary.get("frames_measured"), summary.get("frames_total"),
-        summary.get("frames_abstained"))
-    unavailable = int(_number(summary.get("frames_unavailable")) or 0)
-    failed = int(_number(summary.get("frames_failed")) or 0)
-    if unavailable or failed:
-        details = []
-        if unavailable:
-            details.append(f"{unavailable} unavailable")
-        if failed:
-            details.append(f"{failed} failed")
-        coverage += ("<br><span class=\"sub\">" +
-                     html.escape(", ".join(details)) + "</span>")
     return (f'<tr data-clip="{html.escape(clip, quote=True)}">'
             f"<td>{html.escape(display_name)}</td><td>{_status(payload.get('status'))}</td>"
             f"<td>{coverage}</td><td>{_fmt(mean_score, digits=3)}</td>"

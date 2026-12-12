@@ -283,10 +283,15 @@ class Head(nn.Module):
 
 def bounds_and_features(maps, ys, xs, H, W):
     """maps: Bx(2+F)xGHxGW; ys, xs: BxN native pixel coordinates.  Returns L, Hh (BxN) and sampled maps (BxNx(2+F))."""
-    B, C = maps.shape[:2]
     GH, GW = maps.shape[-2:]  # GHxGW as trained; a larger input gives a larger map
     gx = (xs.float() + .5) * (GW / W) - .5
     gy = (ys.float() + .5) * (GH / H) - .5
+    return grid_bounds(maps, gy, gx)
+
+
+def grid_bounds(maps, gy, gx):
+    """Sample the four clamped grid neighbours for both native and precomputed coordinates."""
+    B, C, GH, GW = maps.shape
     x0, y0 = gx.floor().long(), gy.floor().long()
     fx_, fy_ = (gx - x0).unsqueeze(1), (gy - y0).unsqueeze(1)
     flat = maps.flatten(2)

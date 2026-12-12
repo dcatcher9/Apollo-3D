@@ -13,6 +13,7 @@
 
 extern "C" {
 #include <moonlight-common-c/src/Input.h>
+#include <moonlight-common-c/src/Limelight.h>
 }
 
 #include "../tests_common.h"
@@ -582,4 +583,32 @@ TEST(InputResetBarrierTests, FreesVirtualGamepadsSynchronouslyBeforeCompletion) 
   EXPECT_EQ(events[0], 2);
   EXPECT_EQ(events[1], 5);
   EXPECT_EQ(events[2], 99);
+}
+
+TEST(InputBatchTests, TouchMotionCannotCrossAContactBoundaryOnTheSameDevice) {
+  using input::detail::batch_packets;
+  using input::detail::batch_result_e;
+  const auto check = []<class Packet>(std::uint32_t magic) {
+    auto original = make_input_packet(magic, sizeof(Packet));
+    auto later = original;
+    auto &a = *reinterpret_cast<Packet *>(original.data());
+    auto &b = *reinterpret_cast<Packet *>(later.data());
+    a.eventType = b.eventType = LI_TOUCH_EVENT_MOVE;
+    b.pointerId = 1;
+    EXPECT_EQ(batch_packets(original, later), batch_result_e::not_batchable);
+    b.pointerId = 0;
+    b.eventType = LI_TOUCH_EVENT_HOVER;
+    EXPECT_EQ(batch_packets(original, later), batch_result_e::terminate_batch);
+    b.eventType = LI_TOUCH_EVENT_UP;
+    if constexpr (requires { b.controllerNumber; }) {
+      b.controllerNumber = 1;
+      EXPECT_EQ(batch_packets(original, later), batch_result_e::not_batchable);
+      b.controllerNumber = 0;
+    }
+    EXPECT_EQ(batch_packets(original, later), batch_result_e::terminate_batch);
+    b.eventType = LI_TOUCH_EVENT_MOVE;
+    EXPECT_EQ(batch_packets(original, later), batch_result_e::batched);
+  };
+  check.operator()<SS_TOUCH_PACKET>(SS_TOUCH_MAGIC);
+  check.operator()<SS_CONTROLLER_TOUCH_PACKET>(SS_CONTROLLER_TOUCH_MAGIC);
 }

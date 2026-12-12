@@ -812,7 +812,7 @@ int main(int argc, char **argv) {
         "and pre_ui_scene check the hidden-scene evidence that the shader's evidence passes write to decision texels 5 and\n"
         "6 (the pre-UI image: HUD-less when offered, else the UI layer); pre_ui_match checks whether the sample would\n"
         "count toward the layer's pre-UI proof (a layer without coverage and ui_selection::pre_ui_match on texel 11: its\n"
-        "colour within 8 times the layer/presented pair threshold on 90% of pixels, lit on half). --write-mask\n"
+        "colour within 8 times the layer/presented pair threshold on 90%% of pixels, lit on half). --write-mask\n"
         "copies each dump that consumed an automatic R32 mask into <new-dir>/<NN>_<dump> (NN: the case's position in\n"
         "cases.json) with ui_source_color replaced by the resolved mask, for replay_game3d_dump --shader; any other dump\n"
         "fails its case. Each line shows the frame reason, the refused candidate, the one-way judgment counts\n"
