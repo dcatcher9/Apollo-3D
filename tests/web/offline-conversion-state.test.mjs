@@ -12,7 +12,7 @@ function pageFactory(overrides = {}) {
   const script = source.slice(source.indexOf('const ACTIVE_STATUSES'), source.indexOf('</script>'))
   const page = vm.runInNewContext(script.replace('export default', 'const page =') + '\npage', {
     AbortController, ApiError, getOfflineSbsOverview,
-    window: { confirm: () => true }, Navbar: {}, OfflinePathPicker: {},
+    window: { confirm: () => true }, Navbar: {}, OfflineNotice: {}, OfflinePathPicker: {},
     ...overrides,
   }, { timeout: 1000 })
   return () => {

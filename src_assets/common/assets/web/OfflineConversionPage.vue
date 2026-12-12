@@ -43,84 +43,57 @@
       </article>
     </section>
 
-    <div
+    <OfflineNotice
       v-if="capabilities.initializing"
-      class="apollo-notice"
       role="status"
-      aria-live="polite">
-      <span class="apollo-notice-icon" aria-hidden="true">
-        <i class="fa-solid fa-spinner fa-spin"></i>
-      </span>
-      <div>
-        <strong>{{ $t('offline_conversion.preparing') }}</strong>
-        <p>{{ $t('offline_conversion.preparing_desc') }}</p>
-      </div>
-    </div>
+      aria-live="polite"
+      icon="fa-spinner fa-spin"
+      :heading="$t('offline_conversion.preparing')"
+      :message="$t('offline_conversion.preparing_desc')" />
 
-    <div
+    <OfflineNotice
       v-if="apiError"
-      class="apollo-notice is-danger"
+      class="is-danger"
       role="alert"
-      aria-live="polite">
-      <span class="apollo-notice-icon" aria-hidden="true">
-        <i class="fa-solid fa-circle-exclamation"></i>
-      </span>
-      <div>
-        <strong>{{ $t('offline_conversion.manager_unavailable') }}</strong>
-        <p>{{ apiError }}</p>
-      </div>
+      aria-live="polite"
+      icon="fa-circle-exclamation"
+      :heading="$t('offline_conversion.manager_unavailable')"
+      :message="apiError">
       <button class="btn btn-apollo-quiet" type="button" @click="loadJobs(false)">
         {{ $t('offline_conversion.try_again') }}
       </button>
-    </div>
+    </OfflineNotice>
 
-    <div
-      v-if="pollWarning && !apiError"
-      class="apollo-notice is-warning"
+    <OfflineNotice
+      v-else-if="pollWarning"
+      class="is-warning"
       role="status"
-      aria-live="polite">
-      <span class="apollo-notice-icon" aria-hidden="true">
-        <i class="fa-solid fa-clock-rotate-left"></i>
-      </span>
-      <div>
-        <strong>{{ $t('offline_conversion.updates_delayed') }}</strong>
-        <p>
-          {{ $t('offline_conversion.updates_delayed_desc', { error: pollWarning }) }}
-        </p>
-      </div>
+      aria-live="polite"
+      icon="fa-clock-rotate-left"
+      :heading="$t('offline_conversion.updates_delayed')"
+      :message="$t('offline_conversion.updates_delayed_desc', { error: pollWarning })">
       <button class="btn btn-apollo-quiet" type="button" @click="loadJobs(false)">
         {{ $t('offline_conversion.refresh_now') }}
       </button>
-    </div>
+    </OfflineNotice>
 
-    <div
+    <OfflineNotice
       v-if="liveStreamActive"
-      class="apollo-notice is-warning"
+      class="is-warning"
       role="status"
-      aria-live="polite">
-      <span class="apollo-notice-icon" aria-hidden="true">
-        <i class="fa-solid fa-display"></i>
-      </span>
-      <div>
-        <strong>{{ $t('offline_conversion.live_stream_active') }}</strong>
-        <p>
-          {{ $t('offline_conversion.live_stream_active_desc') }}
-        </p>
-      </div>
-    </div>
+      aria-live="polite"
+      icon="fa-display"
+      :heading="$t('offline_conversion.live_stream_active')"
+      :message="$t('offline_conversion.live_stream_active_desc')" />
 
-    <div
+    <OfflineNotice
       v-if="actionError"
-      class="apollo-notice is-danger"
+      class="is-danger"
       role="alert"
-      aria-live="assertive">
-      <span class="apollo-notice-icon" aria-hidden="true">
-        <i class="fa-solid fa-triangle-exclamation"></i>
-      </span>
-      <div>
-        <strong>{{ $t('offline_conversion.action_failed') }}</strong>
-        <p>{{ actionError }}</p>
-      </div>
+      aria-live="assertive"
+      icon="fa-triangle-exclamation"
+      :heading="$t('offline_conversion.action_failed')"
+      :message="actionError">
       <button
         class="offline-notice-dismiss"
         type="button"
@@ -128,7 +101,7 @@
         @click="actionError = ''">
         <i class="fa-solid fa-xmark" aria-hidden="true"></i>
       </button>
-    </div>
+    </OfflineNotice>
 
     <div class="offline-workspace">
       <section class="offline-panel" aria-labelledby="new-job-title">
@@ -484,6 +457,7 @@
 </template>
 
 <script>
+import OfflineNotice from './OfflineNotice.vue'
 import Navbar from './Navbar.vue'
 import OfflinePathPicker from './OfflinePathPicker.vue'
 import { ApiError } from './api'
@@ -538,7 +512,7 @@ function frameCounts(job) {
 }
 
 export default {
-  components: { Navbar, OfflinePathPicker },
+  components: { Navbar, OfflineNotice, OfflinePathPicker },
   data() {
     return {
       form: {
