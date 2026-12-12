@@ -91,6 +91,9 @@ namespace offline_sbs::worker_detail {
     std::optional<std::int64_t> pts;
     std::optional<std::int64_t> dts;
     std::optional<std::int64_t> duration;
+    // AV_PKT_DATA_SKIP_SAMPLES counts decoded samples, independent of container ticks.
+    std::uint32_t skip_samples = 0;
+    std::uint32_t discard_padding = 0;
   };
 
   struct stream_inventory_entry_t {

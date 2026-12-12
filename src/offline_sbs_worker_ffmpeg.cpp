@@ -868,6 +868,15 @@ namespace offline_sbs {
                ++packet_index) {
             const auto &wanted_packet = wanted[index]->packets[packet_index];
             const auto &actual_packet = actual[index]->packets[packet_index];
+            // A negative PTS alone does not instruct a decoder to discard AAC priming.
+            // Even a one-tick Matroska tolerance must not mask a sample count change.
+            if (wanted_packet.skip_samples != actual_packet.skip_samples ||
+                wanted_packet.discard_padding != actual_packet.discard_padding) {
+              throw worker_error(
+                "output " + std::string(type) + " packet " + std::to_string(packet_index) +
+                " sample trimming differs from source (skip_samples or discard_padding)"
+              );
+            }
             const auto compare = [&](const std::optional<std::int64_t> expected, const std::optional<std::int64_t> got, const std::string_view field, long double &max_error) {
               if (!expected) {
                 return;

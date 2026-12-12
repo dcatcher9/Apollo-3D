@@ -147,6 +147,9 @@ drops the record with a warning and leaves any published file in place.
   unsupported semantic side data fail closed.
 - Supported audio, subtitles, data, attachments, chapters, language, and titles are preserved
   under the stream-inventory contract. Subtitle dispositions are cleared where required.
+- Copied audio must preserve each packet's decoded sample trimming (`skip_samples` and
+  `discard_padding`) exactly. A missing trim record means zero for both counts. Negative
+  timestamps and Matroska's one-tick timing allowance cannot replace a nonzero trim.
 - HEVC and AV1 use NVENC. Output is `.mkv` or `.mp4`; existing destinations are never overwritten.
 
 Analyze Only emits source, progress, and terminal attestations without encoding. Convert

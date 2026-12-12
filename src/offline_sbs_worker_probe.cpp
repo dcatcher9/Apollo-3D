@@ -624,6 +624,45 @@ namespace offline_sbs {
       std::uint64_t packet_count = 0;
     };
 
+    packet_timing_t packet_timing(const nlohmann::json &packet) {
+      packet_timing_t timing {
+        .pts = optional_integer_json(packet, "pts"),
+        .dts = optional_integer_json(packet, "dts"),
+        .duration = optional_integer_json(packet, "duration"),
+      };
+      const auto *list = object_member(packet, "side_data_list");
+      if (!list) {
+        return timing;
+      }
+      if (!list->is_array()) {
+        throw worker_error("FFprobe packet side data is malformed");
+      }
+      bool saw_trim = false;
+      for (const auto &item : *list) {
+        const auto type = side_data_type(item);
+        if (type != "Skip Samples") {
+          if (type.empty() || item.contains("skip_samples") || item.contains("discard_padding")) {
+            throw worker_error("FFprobe packet side data type is malformed");
+          }
+          continue;
+        }
+        if (saw_trim) {
+          throw worker_error("FFprobe packet has duplicate Skip Samples side data");
+        }
+        saw_trim = true;
+        const auto sample_count = [&](std::string_view key) {
+          const auto count = optional_integer_json(item, key);
+          if (!count || *count < 0 || *count > std::numeric_limits<std::uint32_t>::max()) {
+            throw worker_error("FFprobe packet has invalid " + std::string(key));
+          }
+          return static_cast<std::uint32_t>(*count);
+        };
+        timing.skip_samples = sample_count("skip_samples");
+        timing.discard_padding = sample_count("discard_padding");
+      }
+      return timing;
+    }
+
     using packet_consumer_t = std::function<void(
       std::int64_t,
       packet_timing_t
@@ -952,14 +991,7 @@ namespace offline_sbs {
               "FFprobe auxiliary packet identity is malformed"
             );
           }
-          consume(
-            *stream_index,
-            {
-              .pts = optional_integer_json(parsed, "pts"),
-              .dts = optional_integer_json(parsed, "dts"),
-              .duration = optional_integer_json(parsed, "duration"),
-            }
-          );
+          consume(*stream_index, packet_timing(parsed));
           ++packet_count;
         }
       );
@@ -1894,11 +1926,7 @@ namespace offline_sbs {
           if (found == by_index.end()) {
             throw worker_error("FFprobe packet references an unknown stream");
           }
-          result.streams[found->second].packets.push_back({
-            .pts = optional_integer_json(packet, "pts"),
-            .dts = optional_integer_json(packet, "dts"),
-            .duration = optional_integer_json(packet, "duration"),
-          });
+          result.streams[found->second].packets.push_back(packet_timing(packet));
         }
       }
       if (const auto *chapters = object_member(value, "chapters")) {
@@ -2012,7 +2040,8 @@ namespace offline_sbs {
               std::string(selector),
               "-show_packets",
               "-show_entries",
-              "packet=stream_index,pts,dts,duration",
+              "packet=stream_index,pts,dts,duration:"
+              "packet_side_data=side_data_type,skip_samples,discard_padding",
               "-of",
               "json=compact=1",
               "-protocol_whitelist",

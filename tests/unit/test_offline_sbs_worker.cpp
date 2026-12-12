@@ -4,6 +4,7 @@
  */
 
 #include "src/offline_sbs_worker.h"
+#include "src/offline_sbs_worker_ffmpeg.h"
 #include "src/offline_sbs_worker_io.h"
 #include "src/crypto.h"
 #include "src/offline_sbs_contract.h"
@@ -936,6 +937,11 @@ TEST(OfflineSbsWorker, ReadsAacPrimingSideDataWithoutRetainingOrFlatteningPacket
          R"("side_data_list":{})",
          R"("side_data_list":[42])",
          R"("side_data_list":[{"nested":[]}])",
+         R"("side_data_list":[{"side_data_type":"Skip Samples","skip_samples":1024}])",
+         R"("side_data_list":[{"side_data_type":"Skip Samples","skip_samples":-1,"discard_padding":0}])",
+         R"("side_data_list":[{"side_data_type":"Skip Samples","skip_samples":0,"discard_padding":4294967296}])",
+         R"("side_data_list":[{"side_data_type":"Skip Samples","skip_samples":1,"discard_padding":0},{"side_data_type":"Skip Samples","skip_samples":1,"discard_padding":0}])",
+         R"("side_data_list":[{"skip_samples":1024,"discard_padding":0}])",
        }) {
     SCOPED_TRACE(member);
     {
@@ -946,6 +952,46 @@ TEST(OfflineSbsWorker, ReadsAacPrimingSideDataWithoutRetainingOrFlatteningPacket
     EXPECT_THROW(offline_sbs::parse_and_remove_ffprobe_packets_for_test(path, 2), std::runtime_error);
     EXPECT_FALSE(fs::exists(path));
   }
+}
+
+TEST(OfflineSbsWorker, CopiedAudioMustKeepExactPerPacketTrimEvenWithMatchingTimestamps) {
+  using offline_sbs::worker_detail::parse_stream_inventory;
+  using offline_sbs::worker_detail::validate_stream_inventory;
+  const auto input = nlohmann::json::parse(R"({
+    "streams":[{"index":1,"codec_name":"aac","codec_type":"audio","time_base":"1/48000"}],
+    "packets":[
+      {"stream_index":1,"pts":-1024,"dts":-1024,"duration":1024,
+       "side_data_list":[{"side_data_type":"Skip Samples","skip_samples":1024,"discard_padding":0}]},
+      {"stream_index":1,"pts":0,"dts":0,"duration":1024,
+       "side_data_list":[{"side_data_type":"Skip Samples","skip_samples":0,"discard_padding":16}]}
+    ]
+  })");
+  const auto source = parse_stream_inventory(input);
+  EXPECT_NO_THROW(validate_stream_inventory(source, source, 0));
+
+  auto output = input;
+  output["packets"][0].erase("side_data_list");
+  const auto lost = parse_stream_inventory(output);
+  EXPECT_THROW(validate_stream_inventory(source, lost, 0), std::runtime_error);
+  EXPECT_THROW(validate_stream_inventory(lost, source, 0), std::runtime_error);
+
+  output = input;
+  output["packets"][1]["side_data_list"][0]["discard_padding"] = 15;
+  EXPECT_THROW(validate_stream_inventory(source, parse_stream_inventory(output), 1), std::runtime_error);
+
+  // Both 1024/48000 second packets round to 21 ms in MKV. The existing time
+  // tolerance permits the rounding but must never substitute for exact priming.
+  output = input;
+  output["streams"][0]["time_base"] = "1/1000";
+  output["packets"][0]["pts"] = -21;
+  output["packets"][0]["dts"] = -21;
+  output["packets"][0]["duration"] = 21;
+  output["packets"][1]["duration"] = 21;
+  EXPECT_NO_THROW(validate_stream_inventory(source, parse_stream_inventory(output), 1));
+  output["packets"][0]["side_data_list"][0]["skip_samples"] = 1023;
+  EXPECT_THROW(validate_stream_inventory(source, parse_stream_inventory(output), 1), std::runtime_error);
+  output["packets"][0].erase("side_data_list");
+  EXPECT_THROW(validate_stream_inventory(source, parse_stream_inventory(output), 1), std::runtime_error);
 }
 
 TEST(OfflineSbsWorker, RejectsMalformedIncrementalPacketAndCleansProbe) {
