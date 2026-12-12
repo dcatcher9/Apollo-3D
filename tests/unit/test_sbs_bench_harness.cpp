@@ -6,6 +6,23 @@
 #include <gtest/gtest.h>
 
 namespace {
+  TEST(SbsBenchQualificationTest, RejectsDuplicateSuffixesAndPositionalCollisions) {
+    std::string error;
+    EXPECT_FALSE(sbs_bench::detail::validate_text_mask_sources({"a_00001.png", "b_00001.png"}, error));
+    EXPECT_NE(error.find("duplicate"), std::string::npos);
+    // Numeric suffixes sort first. The second file's zero-based fallback is 00001.
+    EXPECT_FALSE(sbs_bench::detail::validate_text_mask_sources({"a_00001.png", "still.png"}, error));
+    EXPECT_NE(error.find("00001"), std::string::npos);
+    EXPECT_TRUE(sbs_bench::detail::validate_text_mask_sources({"a_00000.PNG", "still.png"}, error)) << error;
+  }
+
+  TEST(SbsBenchQualificationTest, ChecksEverySelectedExtensionRegardlessOfDirectoryOrder) {
+    std::string error;
+    EXPECT_FALSE(sbs_bench::detail::validate_text_mask_sources({"a.jpg", "b.png"}, error));
+    EXPECT_FALSE(sbs_bench::detail::validate_text_mask_sources({"a.png", "b.JPEG"}, error));
+    EXPECT_TRUE(sbs_bench::detail::validate_text_mask_sources({"a.png", "b.PnG"}, error)) << error;
+  }
+
   TEST(SbsBenchGeometryTest, ResolvesOrdinaryPackedGeometry) {
     std::string error;
     const auto geometry = sbs_bench::detail::resolve_sbs_geometry(

@@ -121,6 +121,10 @@ Per-frame evidence lives under `text-mask/frame_<id>/`:
 | `step.u32` | The step record: word 0 is 1 when the mask network ran for this observation |
 
 The matte carries the protection. There are no separate line or rectangle records.
+Every selected source must have a PNG extension and decode as PNG. Output IDs use the
+numeric suffix after the last underscore, or the zero-based position padded to five digits.
+They must be unique within a run, including collisions between those two naming schemes.
+Two observations may contain identical pixels if they have distinct IDs.
 Check the plane bindings, digests, value ranges and cutoff against an actual run with
 `& $SbsbenchPython tests/integration/check_text_mask_qualification.py <out-dir>`.
 Pass multiple output directories and `--require-line` to require at least one line-only

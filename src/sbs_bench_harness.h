@@ -12,11 +12,19 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace sbs_bench {
   namespace detail {
+    /** Check the sorted, limited input list before creating any qualification artifacts. */
+    bool validate_text_mask_sources(
+      const std::vector<std::filesystem::path> &frames,
+      std::string &error
+    );
+
     struct resolved_sbs_geometry {
       std::uint32_t eye_width = 0;
       std::uint32_t eye_height = 0;

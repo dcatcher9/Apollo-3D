@@ -34,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -461,7 +462,7 @@ namespace sbs_bench {
       return decode_wic_bgra(dec.Get(), out);
     }
 
-    bool load_png(std::string_view bytes, rgba_image &out) {
+    bool load_png(std::string_view bytes, rgba_image &out, bool require_png) {
       if (bytes.empty() || bytes.size() > std::numeric_limits<DWORD>::max()) {
         return false;
       }
@@ -479,6 +480,14 @@ namespace sbs_bench {
             &dec
           ))) {
         return false;
+      }
+      // WIC auto-detects formats. Check the decoder for the exact snapshot we hash
+      // and upload, so renaming a JPEG cannot make it a qualification PNG.
+      if (require_png) {
+        GUID container {};
+        if (dec->GetContainerFormat(&container) != S_OK || !IsEqualGUID(container, GUID_ContainerFormatPng)) {
+          return false;
+        }
       }
       return decode_wic_bgra(dec.Get(), out);
     }
@@ -1377,6 +1386,14 @@ namespace sbs_bench {
              summary.newest_input_domain_reset == expected_newest_input_domain_reset;
     }
 
+    std::string frame_extension(const fs::path &path) {
+      auto ext = path.extension().string();
+      for (auto &ch : ext) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      }
+      return ext;
+    }
+
     // Keep output identities tied to source identities. Positional renumbering made a dropped
     // source frame silently shift every depth/SBS/source comparison by one.
     std::string source_frame_id(const fs::path &path) {
@@ -1655,6 +1672,29 @@ namespace sbs_bench {
 
   }  // namespace
 
+  bool detail::validate_text_mask_sources(const std::vector<fs::path> &frames, std::string &error) {
+    error.clear();
+    if (frames.empty() || frames.size() > 64u) {
+      error = "text mask qualification requires 1..64 immutable SDR PNG sources";
+      return false;
+    }
+    // Evidence paths use the numeric filename suffix or the zero-based position.
+    // Check both in one namespace before a later frame can overwrite an earlier one.
+    std::set<std::string> ids;
+    for (std::size_t fi = 0; fi < frames.size(); ++fi) {
+      if (frame_extension(frames[fi]) != ".png") {
+        error = "text mask qualification requires PNG sources: " + frames[fi].filename().string();
+        return false;
+      }
+      const auto id = frame_id(frames[fi], fi);
+      if (!ids.insert(id).second) {
+        error = "duplicate text mask qualification frame ID: " + id;
+        return false;
+      }
+    }
+    return true;
+  }
+
   static int run_core(
     opts o,
     offline_sbs::raw_frame_transport *transport,
@@ -1684,10 +1724,7 @@ namespace sbs_bench {
         if (!e.is_regular_file()) {
           continue;
         }
-        auto ext = e.path().extension().string();
-        for (auto &ch : ext) {
-          ch = (char) tolower((unsigned char) ch);
-        }
+        const auto ext = frame_extension(e.path());
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") {
           sdr_raster_format = ext == ".png" ? "png" : "jpeg";
           frames.push_back(e.path());
@@ -1715,9 +1752,13 @@ namespace sbs_bench {
       BOOST_LOG(error) << "sbs-bench: no supported png/jpg frames in " << o.frames;
       return 4;
     }
-    if (o.text_mask_qualification && (frames.empty() || frames.size() > 64u || sdr_raster_format != "png")) {
-      BOOST_LOG(error) << "sbs-bench: text mask qualification requires 1..64 immutable SDR PNG sources";
-      return 4;
+    if (o.text_mask_qualification) {
+      std::string source_error;
+      if (!detail::validate_text_mask_sources(frames, source_error)) {
+        BOOST_LOG(error) << "sbs-bench: " << source_error;
+        return 4;
+      }
+      sdr_raster_format = "png";
     }
     std::vector<std::uint64_t> observation_timestamps;
     std::string observation_timeline_sha256;
@@ -2261,7 +2302,7 @@ namespace sbs_bench {
           exact_source_snapshot.size()
         );
         if (loaded) {
-          loaded = load_png(std::string_view(exact_source_snapshot), img);
+          loaded = load_png(std::string_view(exact_source_snapshot), img, o.text_mask_qualification);
         }
         if (loaded) {
           exact_source_sha256 = sha256_hex(exact_source_snapshot);
@@ -2270,6 +2311,10 @@ namespace sbs_bench {
         loaded = load_png(current_frame, img);
       }
       if (!loaded) {
+        if (o.text_mask_qualification) {
+          BOOST_LOG(error) << "sbs-bench: text mask qualification requires a decodable PNG snapshot: " << current_frame;
+          return 4;
+        }
         if (whole_clip_mode) {
           BOOST_LOG(error) << "sbs-bench: invalid source frame " << current_frame;
           return 9;
