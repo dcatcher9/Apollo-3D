@@ -140,7 +140,7 @@ namespace models::host_sbs_shared_ui_warp {
     std::array<ID3D11ShaderResourceView *, 7u> draw_srvs {}; // literal t0..6
     ID3D11Buffer *geometry_constants = nullptr, *subtitle_constants = nullptr;
     ID3D11SamplerState *sampler = nullptr;
-    // Consumers of the raw field or weights require dense output on inactive draws.
+    // Diagnostics require dense field and per-eye weights, even on inactive draws.
     bool materialize_inactive = true;
   };
 
@@ -166,7 +166,7 @@ namespace models::host_sbs_shared_ui_warp {
       ComPtr<ID3D11UnorderedAccessView> uav;
     };
     ComPtr<ID3D11Device> device_;
-    plane_t field_, weights_, rows_;
+    plane_t field_, weights_, diagnostic_weights_, rows_;
     ComPtr<ID3D11Buffer> preparation_;
     ComPtr<ID3D11ShaderResourceView> preparation_srv_;
     ComPtr<ID3D11UnorderedAccessView> preparation_uav_;
@@ -266,7 +266,7 @@ namespace models::host_sbs_shared_ui_warp {
     resources_t(resources_t &&) noexcept = default;
     resources_t &operator=(resources_t &&) noexcept = default;
 
-    bool ensure(ID3D11Device *device, const std::array<UINT, 4u> &shape, std::string &error) {
+    bool ensure(ID3D11Device *device, const std::array<UINT, 4u> &shape, std::string &error, bool dense = true) {
       issued_ = false;
       error.clear();
       // The rows plane needs one extra texel for the header that says the pin is selected.
@@ -276,9 +276,8 @@ namespace models::host_sbs_shared_ui_warp {
           shape[3] > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / 2u) {
         error = "Shared UI warp native source domain unavailable"; return false;
       }
-      if (device_.Get() == device && shape_ == shape && geometry_) return true;
-      resources_t next;
-      next.device_ = device; next.shape_ = shape; next.serial_ = serial_;
+      const bool reuse = device_.Get() == device && shape_[0] == shape[0] && shape_[3] == shape[3] && geometry_;
+      if (reuse && shape_ == shape && (dense ? diagnostic_weights_ : weights_).texture) return true;
       const auto plane = [&](UINT width, UINT height, DXGI_FORMAT format, plane_t &output) {
         D3D11_TEXTURE2D_DESC desc {};
         desc.Width = width; desc.Height = height; desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1u;
@@ -291,14 +290,25 @@ namespace models::host_sbs_shared_ui_warp {
       D3D11_BUFFER_DESC desc {};
       desc.ByteWidth = sizeof(shape); desc.Usage = D3D11_USAGE_IMMUTABLE; desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
       const D3D11_SUBRESOURCE_DATA initial {shape.data(), 0u, 0u};
-      // Field and weights hold the band once per eye: the left eye's rows, then the right eye's.
-      if (!plane(shape[0], shape[3] * 2u, DXGI_FORMAT_R32_FLOAT, next.field_) ||
-          !plane(shape[0], shape[3] * 2u, DXGI_FORMAT_R32_FLOAT, next.weights_) ||
-          !plane(1u, shape[3] + 1u, DXGI_FORMAT_R32_UINT, next.rows_) ||
-          FAILED(device->CreateBuffer(&desc, &initial, &next.geometry_))) {
+      // Moving the band only changes b6. Preserve immutable buffers held by older draws.
+      // Live eyes share one weight plane. Only a diagnostic draw needs the stacked copies.
+      resources_t fresh;
+      auto &target = reuse ? *this : fresh;
+      auto &weights = dense ? target.diagnostic_weights_ : target.weights_;
+      ComPtr<ID3D11Buffer> geometry;
+      if ((!reuse && (!plane(shape[0], shape[3] * 2u, DXGI_FORMAT_R32_FLOAT, target.field_) ||
+                      !plane(1u, shape[3] + 1u, DXGI_FORMAT_R32_UINT, target.rows_))) ||
+          (!weights.texture && !plane(shape[0], shape[3] * (dense ? 2u : 1u), DXGI_FORMAT_R32_FLOAT, weights)) ||
+          FAILED(device->CreateBuffer(&desc, &initial, &geometry))) {
+        if (!weights.uav) weights = {};
         error = "Shared UI warp native allocation failed"; return false;
       }
-      *this = std::move(next); return true;
+      target.device_ = device; target.shape_ = shape; target.geometry_ = std::move(geometry);
+      if (!reuse) {
+        fresh.serial_ = serial_;
+        *this = std::move(fresh);
+      }
+      return true;
     }
 
     // The supplied domain is the one uploaded to the subtitle constants for this draw.
@@ -321,7 +331,8 @@ namespace models::host_sbs_shared_ui_warp {
       // A plane of this owner is never an input. Refuse it before its size can place a new band:
       // the field plane is twice the band, so as a source it would describe another shape.
       for (ID3D11Resource *input : {inputs.source.Get(), inputs.matte.Get()}) {
-        if (input == field_.texture.Get() || input == weights_.texture.Get() || input == rows_.texture.Get()) {
+        if (input == field_.texture.Get() || input == weights_.texture.Get() ||
+            input == diagnostic_weights_.texture.Get() || input == rows_.texture.Get()) {
           error = "Shared UI warp writable input alias";
           return false;
         }
@@ -340,7 +351,7 @@ namespace models::host_sbs_shared_ui_warp {
       const std::array<UINT, 4u> shape {
         source.Width, source.Height, padded_top, std::min(source.Height, band_end + 1u) - padded_top,
       };
-      return ensure(device, shape, error) && queue_draw(context, program, request, error, &inputs);
+      return ensure(device, shape, error, request.materialize_inactive) && queue_draw(context, program, request, error, &inputs);
     }
 
     bool queue(ID3D11DeviceContext *context, const program_t &program, const request_t &request, std::string &error) {
@@ -355,7 +366,9 @@ namespace models::host_sbs_shared_ui_warp {
     bool queue_draw(ID3D11DeviceContext *context, const program_t &program, const request_t &request, std::string &error,
                     const subtitle_inputs_t *subtitle_inputs) {
       issued_ = false; error.clear();
-      if (!geometry_ || !context || context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE || !same_device(context) ||
+      const bool dense = request.materialize_inactive;
+      const auto &weight_plane = dense ? diagnostic_weights_ : weights_;
+      if (!geometry_ || !weight_plane.uav || !context || context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE || !same_device(context) ||
           !programs_.acquire(device_.Get(), {program.initialize, program.pin}) || !same_device(program.pixel) ||
           !prepare_program_.acquire(device_.Get(), {program.prepare}) ||
           !constant(request.geometry_constants, 48u) || !constant(request.subtitle_constants, 32u) || !same_device(request.sampler)) {
@@ -375,7 +388,8 @@ namespace models::host_sbs_shared_ui_warp {
           view->GetResource(&resource);
           identity = resource.Get();
         }
-        if (identity == field_.texture.Get() || identity == weights_.texture.Get() || identity == rows_.texture.Get()) {
+        if (identity == field_.texture.Get() || identity == weights_.texture.Get() ||
+            identity == diagnostic_weights_.texture.Get() || identity == rows_.texture.Get()) {
           error = "Shared UI warp writable input alias"; return false;
         }
         if (!subtitle_inputs && slot == 0u) standalone_source = std::move(resource);
@@ -420,9 +434,8 @@ namespace models::host_sbs_shared_ui_warp {
       context->CSSetUnorderedAccessViews(3u, 1u, &null_view, nullptr);
       auto *preparation = preparation_srv_.Get();
       context->CSSetShaderResources(8u, 1u, &preparation);
-      ID3D11UnorderedAccessView *uavs[3] {field_.uav.Get(), weights_.uav.Get(), rows_.uav.Get()};
+      ID3D11UnorderedAccessView *uavs[3] {field_.uav.Get(), weight_plane.uav.Get(), rows_.uav.Get()};
       context->CSSetUnorderedAccessViews(0u, 3u, uavs, nullptr);
-      const bool dense = request.materialize_inactive;
       context->CSSetShader(program.initialize, nullptr, 0u);
       if (dense) {
         context->Dispatch((shape_[0] + 15u) / 16u, (shape_[3] + 15u) / 16u, 1u);
@@ -430,7 +443,7 @@ namespace models::host_sbs_shared_ui_warp {
         context->DispatchIndirect(preparation_.Get(), 0u);
       }
       ID3D11UnorderedAccessView *null_uavs[3] {}; context->CSSetUnorderedAccessViews(0u, 3u, null_uavs, nullptr);
-      auto *weights = weights_.srv.Get(); context->CSSetShaderResources(12u, 1u, &weights);
+      auto *weights = weight_plane.srv.Get(); context->CSSetShaderResources(12u, 1u, &weights);
       auto *rows = rows_.srv.Get(); context->CSSetShaderResources(14u, 1u, &rows);
       uavs[1u] = uavs[2u] = nullptr; context->CSSetUnorderedAccessViews(0u, 3u, uavs, nullptr);
       context->CSSetShader(program.pin, nullptr, 0u);
@@ -443,6 +456,9 @@ namespace models::host_sbs_shared_ui_warp {
       for (std::size_t i = 0u; i < inputs_.size(); ++i) inputs_[i] = request.draw_srvs[i];
       draw_geometry_ = geometry; draw_subtitle_ = subtitle; sampler_ = sampler;
       materialize_inactive_ = request.materialize_inactive;
+      // Consecutive diagnostic frames may share their stacked plane. Release it on
+      // return to live draws. Outstanding dump copies keep their own references.
+      if (!dense) diagnostic_weights_ = {};
       context_ = context; ++serial_; issued_ = true;
       clear_preparation_bindings(context);
       return true;
@@ -456,7 +472,10 @@ namespace models::host_sbs_shared_ui_warp {
       for (std::size_t i = 0u; i < inputs_.size(); ++i) if (inputs_[i].Get() != request.draw_srvs[i]) return false;
       return true;
     }
-    [[nodiscard]] views_t views() const { return issued_ ? views_t {weights_.srv, field_.srv, rows_.srv, geometry_, shape_, serial_} : views_t {}; }
+    [[nodiscard]] views_t views() const {
+      const auto &weights = materialize_inactive_ ? diagnostic_weights_ : weights_;
+      return issued_ ? views_t {weights.srv, field_.srv, rows_.srv, geometry_, shape_, serial_} : views_t {};
+    }
   };
 
 } // namespace models::host_sbs_shared_ui_warp

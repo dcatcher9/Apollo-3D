@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <d3d11.h>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -1243,6 +1244,8 @@ namespace models {
      *            resolves it to the authenticated fused pixel_values -> refined_depth runtime.
      * @param normalized_depth_diagnostics Retain the normalized-depth and EMA mask history used by
      *            the evaluator. Live V2 rendering uses the independently produced parallax fields.
+     * @param on_text_mask_ready Live streams provide an independent wake callback for late
+     *            adoption. An empty callback retains synchronous offline/evaluation preparation.
      */
     video_depth_estimator(
       Microsoft::WRL::ComPtr<ID3D11Device> device,
@@ -1250,10 +1253,14 @@ namespace models {
       const std::filesystem::path &assets_dir,
       const config::video_t::sbs_t &cfg,
       const config::depth_model_info &model,
-      normalized_depth_diagnostics_e normalized_depth_diagnostics = normalized_depth_diagnostics_e::enabled
+      normalized_depth_diagnostics_e normalized_depth_diagnostics = normalized_depth_diagnostics_e::enabled,
+      std::function<void()> on_text_mask_ready = {}
     );
 
     ~video_depth_estimator();
+    // Render owner only. A completed task remains available through a busy frame or a merged wake.
+    [[nodiscard]] bool live_text_mask_ready_to_adopt() const;
+    [[nodiscard]] bool try_adopt_live_text_mask();
     // Called on the owning render thread before the first submission. Null outside diagnostics.
     void set_telemetry_performance(std::shared_ptr<host_sbs_telemetry::collector> performance);
 

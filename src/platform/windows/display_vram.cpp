@@ -701,6 +701,7 @@ namespace platf::dxgi {
         .pipeline_build_pending = depth_estimator_build.valid(),
         .depth_completion_pending = pending_matched_frame != nullptr,
         .authority_reprocess_pending = depth_authority_reprocess_pending || subtitle_context_reprocess_pending ||
+                                       (depth_estimator && depth_estimator->live_text_mask_ready_to_adopt()) ||
                                        (sbs_mode != ::video::SBS_OFF &&
                                         detail::host_sbs_window_authority_observation_needed(
                                           depth_estimator != nullptr,
@@ -1288,6 +1289,19 @@ namespace platf::dxgi {
               current_content_timestamp
             );
           }
+          // Never mutate an observation or its CUDA wrapper while it owns the previous root.
+          // The future stays ready even when the pipeline and text wakes coalesce.
+          const bool text_mask_pending_handoff =
+            depth_estimator && depth_estimator->live_text_mask_ready_to_adopt();
+          if (text_mask_pending_handoff && !pending_matched_frame &&
+              depth_estimator->try_adopt_live_text_mask() &&
+              authority.subtitle_context().eligible() && !text_game_ai_active &&
+              !live_presentation_authority().interactive_move_size) {
+            // A stationary player may otherwise keep reusing the depth-only frame indefinitely.
+            // Revoke just subtitle evidence and request one fresh observation of the same source.
+            authority.revoke_subtitle_context();
+            apply_authority_effects({.subtitle_context_changed = true});
+          }
           const auto same_source = [](
                                      const std::optional<std::chrono::steady_clock::time_point> &left,
                                      const std::optional<std::chrono::steady_clock::time_point> &right
@@ -1622,7 +1636,10 @@ namespace platf::dxgi {
                     retain_completed_lineage();
                   }
                 }
-                block_current_submission_after_early_poll = !completion_finalized_before_admission;
+                // Leave one idle boundary for a ready optional checkout even on continuous input.
+                // This completion can still be presented normally.
+                block_current_submission_after_early_poll =
+                  !completion_finalized_before_admission || text_mask_pending_handoff;
               }
             }
           }
@@ -3376,7 +3393,7 @@ namespace platf::dxgi {
               depth_estimator->set_telemetry_performance(sbs_telemetry_performance);
               if (!test_context) {
                 if (pipeline.text_matte.ready) {
-                  BOOST_LOG(info) << "Adaptive subtitle glyph model active.";
+                  BOOST_LOG(info) << "Subtitle programs ready; optional text mask prepares independently.";
                 } else {
                   BOOST_LOG(warning) << "Subtitle glyph initialization unavailable;retaining ordinary authenticated Base: "
                                      << pipeline.text_matte.error;
@@ -3449,11 +3466,27 @@ namespace platf::dxgi {
       const auto normalized_depth_diagnostics = test_context ?
                                                   normalized_depth_diagnostics_e::enabled :
                                                   normalized_depth_diagnostics_e::disabled;
+      std::function<void()> text_ready;
+      auto pipeline_published = std::make_shared<std::atomic_bool>(false);
+      auto notify = [event = std::weak_ptr(sbs_depth_pipeline_ready_event), wake = sbs_encode_wake] {
+        if (auto ready = event.lock()) {
+          ready->raise(true);
+          if (auto encoder = wake.lock()) encoder->wake();
+        }
+      };
+      if (prepare_live_subtitles) {
+        // A fast pooled checkout can beat the device programs. In that case the first
+        // depth wake covers both results. Never advertise an unfinished depth future.
+        text_ready = [pipeline_published, notify] {
+          if (pipeline_published->load(std::memory_order_acquire)) notify();
+        };
+      }
       depth_estimator_build_task_t build_task([dev = std::move(dev),
                                                ctx = std::move(ctx),
                                                active,
                                                sbs_cfg,
                                                normalized_depth_diagnostics,
+                                               text_ready = std::move(text_ready),
                                                prepare_live_subtitles]() mutable {
         depth_pipeline_build_result_t result;
         result.estimator = std::make_unique<models::video_depth_estimator>(
@@ -3462,7 +3495,8 @@ namespace platf::dxgi {
           std::filesystem::path(SUNSHINE_ASSETS_DIR),
           sbs_cfg,
           active,
-          normalized_depth_diagnostics
+          normalized_depth_diagnostics,
+          std::move(text_ready)
         );
         if (prepare_live_subtitles && result.estimator->is_valid() &&
             !result.estimator->has_terminal_failure()) {
@@ -3475,13 +3509,11 @@ namespace platf::dxgi {
         return result;
       });
       depth_estimator_build = build_task.get_future();
-      auto pipeline_ready_event = sbs_depth_pipeline_ready_event;
       launch_depth_estimator_build(
         std::move(build_task),
-        [pipeline_ready_event = std::move(pipeline_ready_event)]() {
-          if (pipeline_ready_event) {
-            pipeline_ready_event->raise(true);
-          }
+        [pipeline_published, notify] {
+          pipeline_published->store(true, std::memory_order_release);
+          notify();
         }
       );
       publish_depth_status(3);  // device-specific pipeline initialization (engine is already ready)
@@ -5155,6 +5187,7 @@ namespace platf::dxgi {
       config::video_t::sbs_t settings {};
       safe::mail_raw_t::event_t<int> depth_status_event {};
       std::shared_ptr<safe::event_t<bool>> depth_pipeline_ready_event {};
+      std::weak_ptr<::video::encode_wake_t> encode_wake {};
       safe::mail_raw_t::event_t<::video::sbs_telemetry_snapshot_t> telemetry_event {};
       std::shared_ptr<::video::sbs_telemetry_subscription_t> telemetry_subscription {};
       std::uint32_t telemetry_generation = 0;
@@ -5243,6 +5276,7 @@ namespace platf::dxgi {
       diagnostics_enabled = config::sunshine.diagnostics_enabled;
       sbs_depth_status_event = std::move(setup.depth_status_event);
       sbs_depth_pipeline_ready_event = std::move(setup.depth_pipeline_ready_event);
+      sbs_encode_wake = std::move(setup.encode_wake);
       sbs_telemetry_event = std::move(setup.telemetry_event);
       sbs_telemetry_subscription = std::move(setup.telemetry_subscription);
       sbs_telemetry_performance = diagnostics_enabled ? std::move(setup.telemetry_performance) : nullptr;
@@ -6074,6 +6108,7 @@ namespace platf::dxgi {
     bool diagnostics_enabled = false;  ///< Cached once per device; the disabled hot path only branches.
     safe::mail_raw_t::event_t<int> sbs_depth_status_event;
     std::shared_ptr<safe::event_t<bool>> sbs_depth_pipeline_ready_event;
+    std::weak_ptr<::video::encode_wake_t> sbs_encode_wake;
     safe::mail_raw_t::event_t<::video::sbs_telemetry_snapshot_t> sbs_telemetry_event;
     std::shared_ptr<::video::sbs_telemetry_subscription_t> sbs_telemetry_subscription;
     std::shared_ptr<host_sbs_telemetry::collector> sbs_telemetry_performance;
@@ -7072,6 +7107,7 @@ namespace platf::dxgi {
                .settings = client_config.sbs_config,
                .depth_status_event = client_config.sbs_depth_status_event,
                .depth_pipeline_ready_event = client_config.sbs_depth_pipeline_ready_event,
+               .encode_wake = client_config.encode_wake,
                .telemetry_event = client_config.sbs_telemetry_event,
                .telemetry_subscription = client_config.sbs_telemetry_subscription,
                .telemetry_generation = client_config.sbs_telemetry_generation,

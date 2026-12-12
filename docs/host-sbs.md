@@ -61,7 +61,11 @@ The selected production map pins the pixels the [text mask](#text-mask) marks to
 plane in one displacement field, using the same horizontal pin-band implementation as Game 3D. Each
 draw rebuilds this field from immutable Base and the retained matte after current-colour revocation.
 One inverse samples original native colour; no subtitle background RGB is reconstructed. Empty
-rows retain the exact ordinary Base inverse. The pin pass preserves the horizontal slope bound;
+rows retain the exact ordinary Base inverse. Live draws share one matte weight plane between eyes
+and prepare displacement only on marked rows and the adjacent rows needed for bilinear sampling.
+Diagnostics materialize the full field and both weight planes. Moving a band of unchanged size
+reuses the allocation and rebuilds its row flags and weights for the new position.
+The pin pass preserves the horizontal slope bound;
 it does not promise a vertical bound at UI-row transitions. Nearby scene geometry can deform and
 horizontal row transitions can remain visible. Unavailable shared preparation or invalid selected
 authority preserves ordinary Base rendering without subtitle displacement. The old selected
@@ -1326,12 +1330,22 @@ preparation state. Flat and Game presentation do not request it. The process-sco
 one background depth-then-optional-text mask sequence under its own live GPU workload reservation and
 joins that worker before logging teardown. A denied reservation leaves the request unconsumed
 and the global preparation state unchanged. Ready depth remains usable without another request.
-First AI use therefore streams flat/loading while model preparation, context creation and warmup finish;
-a missing engine cache can make this wait take minutes. Healthy engines and pooled contexts remain
+First AI use streams flat during depth preparation, context creation and depth warmup. A missing
+depth engine cache can make this wait take minutes. Healthy engines and pooled contexts remain
 resident for later AI use until process exit. Context isolation, physical limits and quarantine are
-unchanged; preparation does not evict resident models. Optional text mask keeps its existing per-estimator
-construction-time availability and subtitle authorization; depth readiness does not promise that
-optional text mask preparation has completed or enable it later in an already constructed estimator.
+unchanged. Depth and text mask cache lookups have separate locks. Cold builds still run one at a
+time. Loading a subtitle plan does not hold the per-frame TensorRT submission lock.
+
+Live Host AI starts rendering as soon as its depth pipeline is ready. While the startup worker is
+still preparing the optional plan, it owns pending stream checkouts until preparation finishes.
+Retired streams skip queued checkouts. Later requests use an independent tracked worker to check
+out an isolated, warmed text mask context. The stream can produce ordinary depth observations
+throughout that wait. Only the render owner attaches the checkout, between joined roots. It registers
+the network buffers on its own D3D11 context and preserves the depth context, camera and depth history.
+Eligible stationary content requests one new observation with a fresh subtitle generation. A first
+eligible root captures the text child before adaptive reuse resumes. Missing or failed optional
+preparation leaves depth running, and a retired stream releases any unclaimed checkout back to its
+pool or quarantine. Offline conversion and evaluation prepare the optional network synchronously.
 Live shared-warp device programs prepare on the tracked per-device
 background build worker before its future becomes ready; the encode thread only adopts the
 prepared handles.
@@ -1564,7 +1578,9 @@ wake. Only actual AI conversion requests an unknown model state. When preparatio
 or fails, the retained static source services initialization or publishes the terminal flat status
 without waiting for desktop motion. Preparation itself does not request frame-rate conversion;
 the next idle wake observes its outcome, while per-device construction retains its existing
-completion notification. Receipt readiness alone does not request conversion, and pending
+completion notification. A finished optional text mask checkout also wakes the retained-source owner.
+Its result remains pending across merged wake events or a still-busy joined root. A building text mask
+does not increase the idle poll rate. Receipt readiness alone does not request conversion, and pending
 diagnostic receipts do not keep a faster retry active. A completed near-identical reuse may remain
 idle with its older analysis owner; no final or periodic inference is required for unchanged input.
 

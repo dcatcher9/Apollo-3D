@@ -215,6 +215,21 @@ namespace {
     std::array<bool, 5> held {};
     std::array<bool, 5> released {};
     bool timed_out = false;
+    bool text_plan_locked = false;
+
+    void hold_text_plan() {
+      std::unique_lock lock(mutex);
+      text_plan_locked = true;
+      changed.notify_all();
+      if (!changed.wait_for(lock, 60s, [&] { return released[index(stage_t::text_mask_finished)]; })) {
+        timed_out = true;
+      }
+    }
+
+    bool wait_text_plan() {
+      std::unique_lock lock(mutex);
+      return changed.wait_for(lock, 10s, [&] { return text_plan_locked; });
+    }
 
     static std::size_t index(stage_t stage) {
       return static_cast<std::size_t>(stage);
@@ -370,6 +385,7 @@ TEST(HostSbsRegistryReadinessGpuTest, BuildingCensusWakeWaitsForTheActualObserva
   hooks.observe = [&](stage_t stage) {
     stages.observe(stage);
   };
+  hooks.text_plan_locked = [&] { stages.hold_text_plan(); };
   auto owner = access_t::create(model, plan.preparation_adapter_name, std::move(hooks));
   {
     auto request = source(plan);
@@ -470,14 +486,16 @@ TEST(HostSbsRegistryReadinessGpuTest, BuildingCensusWakeWaitsForTheActualObserva
     EXPECT_FALSE(model_ready.build_pending);
     EXPECT_FALSE(model_ready.registry_ready_observed);
     EXPECT_EQ(stages.snapshot().at("text_mask_finished").get<unsigned>(), 0u);
+    // Hold the same per-model publication lock that a cold text builder holds.
+    // No text checkout can finish until the real converter has produced 3D.
+    stages.release(stage_t::depth_finished);
+    ASSERT_TRUE(stages.wait_text_plan());
     // Global readiness remains an independent reason to construct the device pipeline.
     EXPECT_TRUE(converter.needs_conversion_poll());
     const auto construction = converter.convert_retained();
     EXPECT_TRUE(construction.build_pending || construction.estimator_present);
     report["phases"]["depth_ready_before_text_mask"] = {{"observation", observation(construction)}, {"stages", stages.snapshot()}};
     checkpoint(plan, report, "depth-ready-before-text-mask");
-    stages.release(stage_t::depth_finished);
-
     // Observe the actual device completion event before adoption. Registry readiness in the
     // control must not turn this fixture's event wait into an unpaced flat-draw loop.
     const bool poll_during_device_build = converter.needs_conversion_poll();
@@ -525,7 +543,22 @@ TEST(HostSbsRegistryReadinessGpuTest, BuildingCensusWakeWaitsForTheActualObserva
     report["phases"]["actual_current_output"]["output"] = artifact(converter.snapshot_output("actual-current-output"));
     report["phases"]["actual_current_output"]["memory"] = memory(converter.memory());
     checkpoint(plan, report, "actual-current-artifact");
+    ASSERT_FALSE(stages.snapshot().at("gate_timed_out").get<bool>());
+    EXPECT_EQ(stages.snapshot().at("text_mask_finished").get<unsigned>(), 0u);
+    EXPECT_FALSE(converter.needs_conversion_poll()) << "A pending text checkout is not a poll request";
     stages.release_all();
+    const auto mask_deadline = fixture_clock_t::now() + 180s;
+    while (!converter.pipeline_ready() && fixture_clock_t::now() < mask_deadline) {
+      std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_TRUE(converter.pipeline_ready());
+    EXPECT_TRUE(converter.needs_conversion_poll()) << "Ready checkout survives merged events";
+    const auto attached = converter.convert_retained();
+    EXPECT_TRUE(attached.estimator_valid);
+    EXPECT_FALSE(attached.estimator_terminal);
+    EXPECT_EQ(attached.source_uploads, 1u);
+    EXPECT_FALSE(converter.needs_conversion_poll()) << "No eligible video player in this fixture";
+    report["phases"]["late_text_checkout"] = observation(attached);
   }
   access_t::join(*owner);
   report["completed_stages"] = stages.snapshot();

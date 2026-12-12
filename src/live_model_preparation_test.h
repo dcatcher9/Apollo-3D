@@ -28,6 +28,8 @@ namespace models::testing {
     std::function<bool(const std::filesystem::path &)> prewarm_shaders;
     /** Runs at the real launch edge, after once-slot and building publication. It may throw. */
     std::function<void()> before_gpu_thread_launch;
+    /** Hold only the startup worker's text plan lock to simulate a slow build with a real cached engine. */
+    std::function<void()> text_plan_locked;
   };
 
   struct live_model_preparation_test_access {
@@ -48,5 +50,6 @@ namespace models::testing {
 
   /** No-op outside an observed worker; the real model calls this after publishing building. */
   void observe_preparation_stage_for_test(preparation_stage_e stage) noexcept;
+  void observe_text_plan_lock_for_test();
 }  // namespace models::testing
 #endif

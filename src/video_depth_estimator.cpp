@@ -1,5 +1,8 @@
 #include "video_depth_estimator.h"
 #include "live_model_preparation.h"
+#include "live_text_mask_handoff.h"
+#include "gpu_workload_arbiter.h"
+#include "video.h"
 
 #ifdef SUNSHINE_TESTS
   #include "live_model_preparation_test.h"
@@ -372,10 +375,27 @@ namespace models {
     std::string engine_key;
     // The text mask network owns a distinct mutable TensorRT context. Its captured graph is a sibling IF node in
     // the one joined CUDA root, so DAV2 and text mask may overlap without a second host-managed stream.
-    nvinfer1::ICudaEngine *text_mask_engine = nullptr;
+    // A live builder never borrows the renderer, immediate context or CUDA stream.
+    // Until the D3D owner adopts it, this lease owns the complete pool checkout.
+    struct prepared_text_mask_t {
+      std::string key;
+      nvinfer1::IExecutionContext *execution = nullptr;
+      bool warmed = false;
+
+      prepared_text_mask_t() = default;
+      prepared_text_mask_t(const prepared_text_mask_t &) = delete;
+      prepared_text_mask_t &operator=(const prepared_text_mask_t &) = delete;
+      ~prepared_text_mask_t() {
+        if (execution) {
+          std::lock_guard lock(g_trt_mutex);
+          recycle_or_quarantine_execution_context_locked(key, execution, warmed, false);
+        }
+      }
+    };
+    using prepared_text_mask_ptr = std::unique_ptr<prepared_text_mask_t>;
+    detail::live_text_mask_handoff_t<prepared_text_mask_ptr> live_text_mask;
     nvinfer1::IExecutionContext *text_mask_exec_context = nullptr;
     std::string text_mask_engine_key;
-    bool text_mask_context_pooled = false;
     bool text_mask_context_warmed = false;
     detail::warmed_execution_context_health_t text_mask_context_health;
     bool text_mask_available = false;
@@ -2811,20 +2831,28 @@ namespace models {
     }
 
 
-    bool initialize_text_mask_context(
+    static prepared_text_mask_ptr prepare_text_mask_context(
       const std::filesystem::path &assets_dir,
-      cuda_driver_api &cuda
+      cuda_driver_api &cuda,
+      CUdevice cuda_device,
+      CUcontext cuda_ctx
     ) {
+      auto prepared = std::make_unique<prepared_text_mask_t>();
+      auto &text_mask_engine_key = prepared->key;
+      auto &text_mask_exec_context = prepared->execution;
       engine_artifact artifact;
-      text_mask_engine = acquire_validated_engine(
-        assets_dir, nullptr, cuda, cuda_device, artifact, text_mask_engine_key, text_mask_exec_context
+      std::unique_lock<std::mutex> warmup_owner;
+      auto *text_mask_engine = acquire_validated_engine(
+        assets_dir, nullptr, cuda, cuda_device, artifact, text_mask_engine_key, text_mask_exec_context, &warmup_owner
       );
-      text_mask_context_pooled = text_mask_exec_context != nullptr;
-      text_mask_context_warmed = text_mask_context_pooled;
+      prepared->warmed = text_mask_exec_context != nullptr;
       if (!text_mask_engine) {
-        return false;
+        return {};
       }
 
+      // Startup and the first live builder can reach a cold text engine together. Join the
+      // per-engine initialization before rechecking the pool. Live owners still check out
+      // distinct contexts and never take this lock for inference or return.
       bool create_context = false;
       if (!text_mask_exec_context) {
         std::unique_lock<std::mutex> lock(g_trt_mutex);
@@ -2844,8 +2872,7 @@ namespace models {
         if (!slot.context_pool.empty()) {
           text_mask_exec_context = slot.context_pool.back();
           slot.context_pool.pop_back();
-          text_mask_context_pooled = true;
-          text_mask_context_warmed = true;
+          prepared->warmed = true;
         } else if (allocated_context_count(slot) < context_limit) {
           create_context = slot.context_accounting.reserve(context_limit);
         }
@@ -2855,27 +2882,35 @@ namespace models {
         if (!text_mask_exec_context) {
           std::lock_guard<std::mutex> lock(g_trt_mutex);
           release_context_reservation_locked(text_mask_engine_key);
-          return false;
+          return {};
         }
         BOOST_LOG(info) << "The text mask network context holds "
                         << (text_mask_engine->getDeviceMemorySizeV2() >> 20) << " MiB of device memory.";
         if (!warmup_text_mask_execution_context(cuda, cuda_ctx, text_mask_exec_context)) {
-          std::lock_guard<std::mutex> lock(g_trt_mutex);
-          quarantine_execution_context_locked(
-            text_mask_engine_key, text_mask_exec_context,
-            false
-          );
-          return false;
+          return {};  // The unwarmed checkout is quarantined by the lease.
         }
         std::lock_guard<std::mutex> lock(g_trt_mutex);
         mark_execution_context_warmed_locked(text_mask_engine_key);
-        text_mask_context_warmed = true;
+        prepared->warmed = true;
       }
-      if (!text_mask_exec_context || !text_mask_context_warmed) {
-        BOOST_LOG(warning)
-          << "No isolated warmed the text mask network context is available; conditioning stays flat.";
+      warmup_owner.unlock();
+      if (!text_mask_exec_context || !prepared->warmed) {
+        BOOST_LOG(warning) << "No isolated warmed text mask context is available.";
+        return {};
+      }
+      if (!publish_active_engine_manifest(assets_dir, text_mask_model_name, artifact)) {
+        BOOST_LOG(warning) << "Could not publish the active text mask network engine manifest.";
+      }
+      return prepared;
+    }
+
+    bool adopt_text_mask_context(prepared_text_mask_ptr prepared) {
+      if (!prepared || !prepared->execution || !prepared->warmed || text_mask_exec_context) {
         return false;
       }
+      text_mask_engine_key = std::move(prepared->key);
+      text_mask_exec_context = std::exchange(prepared->execution, nullptr);
+      text_mask_context_warmed = true;
       // A pooled context comes with the profile and shape of the stream that held it last. The
       // first frame binds the profile of its own shape and checks the output's size against the
       // interop buffer, before any address is bound.
@@ -2884,11 +2919,31 @@ namespace models {
       text_mask_output_size_validated = false;
       text_mask_bound_input = 0;
       text_mask_bound_output = 0;
-      if (!publish_active_engine_manifest(assets_dir, text_mask_model_name, artifact)) {
-        BOOST_LOG(warning) << "Could not publish the active the text mask network engine manifest.";
-      }
-      BOOST_LOG(info) << "The text mask network live context acquired (one profile a trained shape).";
+      BOOST_LOG(info) << "The text mask network live context acquired (one profile per trained shape).";
       return true;
+    }
+
+    void start_live_text_mask(const std::filesystem::path &assets_dir, std::function<void()> wake) {
+      try {
+        auto worker = live_text_mask.make_worker(
+          [assets_dir, adapter = cuda_device, primary = cuda_ctx]() -> prepared_text_mask_ptr {
+            // The primary context is process-owned. Keep the live reservation even if
+            // the session closes during an engine build or a pooled checkout.
+            auto lease = gpu_workload::try_acquire(gpu_workload::kind_e::live_stream);
+            auto &api = cuda_driver_api::get();
+            if (!lease || !api.is_valid() || !primary || api.cuCtxSetCurrent(primary) != CUDA_SUCCESS) {
+              return {};
+            }
+            return prepare_text_mask_context(assets_dir, api, adapter, primary);
+          },
+          std::move(wake)
+        );
+        if (!detail::defer_live_text_checkout(worker)) {
+          ::video::launch_async_teardown_worker(std::move(worker));
+        }
+      } catch (const std::exception &e) {
+        BOOST_LOG(warning) << "Could not launch optional text mask preparation: " << e.what();
+      }
     }
 
     impl(
@@ -2897,7 +2952,8 @@ namespace models {
       const std::filesystem::path &assets_dir,
       const config::video_t::sbs_t &cfg,
       const config::depth_model_info &model,
-      normalized_depth_diagnostics_e normalized_depth_diagnostics
+      normalized_depth_diagnostics_e normalized_depth_diagnostics,
+      std::function<void()> on_text_mask_ready
     ):
         device(d),
         context(c),
@@ -3278,10 +3334,11 @@ namespace models {
       // The text mask network is optional. Its authenticated source, engine and mutable
       // execution context are isolated from depth; without it nothing is protected and the
       // renderer draws Base.
-      text_mask_available = initialize_text_mask_context(assets_dir, cuda);
-      if (!text_mask_available) {
-        BOOST_LOG(warning)
-          << "The text mask network is unavailable for this estimator; subtitle conditioning is flat.";
+      if (!on_text_mask_ready) {
+        text_mask_available = adopt_text_mask_context(prepare_text_mask_context(assets_dir, cuda, cuda_device, cuda_ctx));
+        if (!text_mask_available) {
+          BOOST_LOG(warning) << "Text mask unavailable for this estimator; using depth alone.";
+        }
       }
       initialize_inference_done_events(cuda);
       // Raw normalization record, pre-seeded to
@@ -3378,6 +3435,9 @@ namespace models {
                          )
                            .count()
                       << " ms";
+      if (on_text_mask_ready) {
+        start_live_text_mask(assets_dir, std::move(on_text_mask_ready));
+      }
     }
 
     // Run one throwaway inference at the engine's optimization shape so TensorRT loads its
@@ -4050,6 +4110,12 @@ namespace models {
 
       if (!reset_subtitle_state()) return false;
 
+      return ensure_text_mask_interop();
+    }
+
+    // Late adoption only adds private network operands. Reinitializing the plane,
+    // publication or identity here would invalidate a completed depth observation.
+    bool ensure_text_mask_interop() {
       if (!text_mask_available) {
         return true;
       }
@@ -6384,6 +6450,7 @@ namespace models {
       // an admission prerequisite and no admitted class may bypass the wrapper.
       const bool gpu_undecided_host_candidate =
         gpu_conditional_bridge_available &&
+        (!text_mask_frame_eligible || text_mask_inference_graph.graph) &&
         cuda.has_conditional_graph_support() &&
         !depth_inference_graph.policy.capture_failed &&
         adaptive_reuse_request.authorize_gpu_undecided_reuse &&
@@ -7155,7 +7222,8 @@ namespace models {
     const std::filesystem::path &assets_dir,
     const config::video_t::sbs_t &cfg,
     const config::depth_model_info &model,
-    normalized_depth_diagnostics_e normalized_depth_diagnostics
+    normalized_depth_diagnostics_e normalized_depth_diagnostics,
+    std::function<void()> on_text_mask_ready
   ):
       pimpl(std::make_unique<impl>(
         device,
@@ -7163,10 +7231,46 @@ namespace models {
         assets_dir,
         cfg,
         model,
-        normalized_depth_diagnostics
+        normalized_depth_diagnostics,
+        std::move(on_text_mask_ready)
       )) {}
 
   video_depth_estimator::~video_depth_estimator() = default;
+
+  bool video_depth_estimator::live_text_mask_ready_to_adopt() const {
+    return is_valid() && pimpl->live_text_mask.ready();
+  }
+
+  bool video_depth_estimator::try_adopt_live_text_mask() {
+    if (!live_text_mask_ready_to_adopt()) {
+      return false;
+    }
+    try {
+      const bool busy = pimpl->pending_root.has_value() || pimpl->pending_depth_inference_event_recorded;
+      auto prepared = pimpl->live_text_mask.take_if_idle(busy);
+      if (busy) {
+        return false;
+      }
+      pimpl->text_mask_available = pimpl->adopt_text_mask_context(std::move(prepared));
+      // Before the first shape is allocated the normal resource path will register
+      // these buffers. After that, it would early-out on an already active producer.
+      if (pimpl->parallax_v2_producer_active) {
+        pimpl->ensure_text_mask_interop();
+      }
+      if (pimpl->text_mask_available) {
+        BOOST_LOG(info) << "Host SBS background text mask ready on the live depth pipeline.";
+        return true;
+      }
+      BOOST_LOG(warning) << "Optional text mask unavailable; continuing live depth without it.";
+    } catch (const std::exception &e) {
+      pimpl->text_mask_available = false;
+      BOOST_LOG(warning) << "Optional text mask preparation failed: " << e.what();
+    } catch (...) {
+      pimpl->text_mask_available = false;
+      BOOST_LOG(warning) << "Optional text mask preparation failed; continuing live depth.";
+    }
+    return false;
+  }
 
   void video_depth_estimator::set_telemetry_performance(std::shared_ptr<host_sbs_telemetry::collector> performance) {
     if (pimpl && pimpl->diagnostics_enabled) {

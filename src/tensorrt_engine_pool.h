@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <d3d11.h>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -39,8 +40,6 @@ namespace models::tensorrt_engine_pool {
 
   extern std::mutex g_trt_mutex;
   extern std::condition_variable g_trt_context_available;
-  extern std::mutex g_tensorrt_compile_mutex;
-  extern nvinfer1::IRuntime *g_runtime;
 
   bool ensure_cuda_initialized(cuda_driver_api &cuda);
   CUcontext primary_context(cuda_driver_api &cuda, CUdevice device);
@@ -73,6 +72,15 @@ namespace models::tensorrt_engine_pool {
   };
 
   extern std::map<std::string, engine_slot> g_engines;  // guarded by g_trt_mutex
+
+  // Acquire outside g_trt_mutex. Only initialization workers take this per-engine lock.
+  [[nodiscard]] std::unique_lock<std::mutex> lock_engine_initialization(const std::string &key);
+  enum class startup_context_reservation_e {
+    create,
+    resident_warmed,
+    unavailable,
+  };
+  startup_context_reservation_e reserve_startup_context_locked(engine_slot &slot);
 
   std::size_t allocated_context_count(const engine_slot &slot);
   std::size_t slot_context_limit(const engine_slot &slot);
@@ -134,7 +142,33 @@ namespace models::tensorrt_engine_pool {
     std::filesystem::path engine_path;
   };
 
-  // Pass nullptr for the text mask. A returned context is always a warmed pool checkout.
+  // Disk plans have distinct, authenticated names for depth and text. Only
+  // cold builds need to share the TensorRT builder, never cache lookups.
+  enum class plan_kind_e { depth, text_mask };
+
+  class engine_plan_cache_t {
+  public:
+    // Call outside both the per-engine initialization lock and g_trt_mutex.
+    // build_and_publish runs under exclusive builder ownership on a miss.
+    bool ensure(
+      plan_kind_e kind,
+      engine_artifact &artifact,
+      const std::filesystem::path &failed_path,
+      bool repair,
+      const std::function<bool()> &build_and_publish
+    );
+
+  private:
+    struct plans_t {
+      std::mutex mutex;
+      std::map<std::filesystem::path, std::uint64_t> generations;
+    };
+    plans_t depth_, text_mask_;
+    std::mutex builder_mutex_;
+  };
+
+  // Pass nullptr for the text mask. Its two builders carry the per-key lock through
+  // checkout/creation and warmup so a speculative preparation cannot race a live one.
   nvinfer1::ICudaEngine *acquire_validated_engine(
     const std::filesystem::path &assets_dir,
     const config::depth_model_info *depth_model,
@@ -142,7 +176,8 @@ namespace models::tensorrt_engine_pool {
     CUdevice cuda_device,
     engine_artifact &artifact,
     std::string &engine_key,
-    nvinfer1::IExecutionContext *&context
+    nvinfer1::IExecutionContext *&context,
+    std::unique_lock<std::mutex> *warmup_owner = nullptr
   );
 
   struct resolved_depth_runtime_t {

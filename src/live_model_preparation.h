@@ -1,5 +1,6 @@
 #pragma once
 
+#include <future>
 #include <memory>
 #include <string>
 
@@ -21,6 +22,9 @@ namespace models {
   namespace detail {
     void begin_live_model_preparation(const config::depth_model_info &model);
     void fail_live_model_preparation(const config::depth_model_info &model);
+    // While the process is preparing its text plan, let its worker perform the checkout
+    // afterwards. Otherwise leave the task untouched for an independent live checkout.
+    bool defer_live_text_checkout(std::packaged_task<void()> &task);
   }  // namespace detail
 
   /** Process-scoped CPU prewarm and demand-owned GPU preparation, joined before logging ends. */
@@ -37,6 +41,7 @@ namespace models {
     class impl_t;
     std::unique_ptr<impl_t> impl_;
     friend bool request_live_model_preparation();
+    friend bool detail::defer_live_text_checkout(std::packaged_task<void()> &task);
     void register_owner();
     void close();
 

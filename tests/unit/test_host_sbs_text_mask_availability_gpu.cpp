@@ -3,6 +3,7 @@
 
 #include "host_sbs_limiter_oracle.h"
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <src/depth_coordinate_v2.h>
@@ -19,6 +21,7 @@
 #include <src/host_sbs_text_protection.h>
 #include <src/model_manager.h>
 #include <src/prod_zipdepth_convex2x.h>
+#include <src/tensorrt_engine_pool.h>
 #include <src/video_depth_estimator.h>
 #include <tests/fixtures/d3d11_device_release.h>
 #include <string>
@@ -662,4 +665,126 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphA
   EXPECT_FALSE(armed.subtitle_work_suppressed);
   EXPECT_EQ(armed.expected_work & models::near_identical_work_optional_text_mask, models::near_identical_work_optional_text_mask);
   EXPECT_TRUE(armed.subtitle_is_current);
+}
+
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, LiveTextMaskAttachesOnceAfterThePendingDepthPublication) {
+  using estimator_t = models::video_depth_estimator;
+  const auto packaged = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
+  if (!std::filesystem::is_regular_file(packaged / std::filesystem::path {models::text_mask_model_asset_path})) {
+    GTEST_SKIP() << "Late adoption requires the packaged text mask network.";
+  }
+  const auto &calibration = v2::model_calibrations.front();
+  const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
+  // Deliberately hold the actual per-device text loader while depth initializes
+  // and submits. A synchronous regression times out and fails instead of hanging.
+  namespace pool = models::tensorrt_engine_pool;
+  auto &api = cuda_driver_api::get();
+  CUdevice adapter = -1;
+  ASSERT_TRUE(pool::ensure_cuda_initialized(api));
+  ASSERT_TRUE(pool::cuda_device_for_d3d(api, device.Get(), adapter));
+  pool::engine_artifact artifact;
+  ASSERT_TRUE(pool::ensure_text_mask_tensorrt_engine_for_device(packaged, api, adapter, artifact));
+  std::promise<void> held;
+  std::atomic_bool timed_out = false;
+  std::jthread blocker([&](std::stop_token stop) {
+    auto lock = pool::lock_engine_initialization(std::to_string(adapter) + ":" + artifact.name);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {60};
+    held.set_value();
+    while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds {1});
+    }
+    timed_out = !stop.stop_requested();
+  });
+  ASSERT_EQ(held.get_future().wait_for(std::chrono::seconds {5}), std::future_status::ready);
+  const auto wake = std::make_shared<std::promise<void>>();
+  auto notified = wake->get_future();
+  estimator_t estimator {device, context, packaged, config::video_t::sbs_t {}, model,
+                         estimator_t::normalized_depth_diagnostics_e::disabled, [wake] { wake->set_value(); }};
+  ASSERT_TRUE(estimator.is_valid());
+  std::string error;
+  const auto protection = models::host_sbs_completed_subtitle_programs::canonical_configuration(packaged / "shaders" / "directx");
+  ASSERT_TRUE(estimator.configure_text_protection(protection, error)) << error;
+
+  ASSERT_FALSE(estimator.live_text_mask_ready_to_adopt());
+  const auto wait_ready = [&] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {5};
+    while (!estimator.can_accept_frame() && !estimator.has_terminal_failure() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+    ASSERT_TRUE(estimator.can_accept_frame());
+  };
+
+  constexpr std::uint64_t first_frame = 0x500000001ull, first_clock = 0x600000001ull;
+  models::gpu_adaptive_reuse_request request {.observation_timestamp_us = first_clock};
+  for (std::uint64_t epoch = 1u; epoch <= 2u; ++epoch) {
+    SCOPED_TRACE(epoch);
+    const bool attached = epoch == 2u;
+    const auto frame = first_frame + epoch - 1u;
+    ASSERT_NO_FATAL_FAILURE(wait_ready());
+    const auto sent = estimator.estimate_depth(source.Get(), models::input_color_space::srgb, frame, false, {},
+      models::depth_optional_work_mode_e::ordinary, request, epoch);
+    ASSERT_TRUE(sent.submission.inference_enqueued);
+    ASSERT_FALSE(sent.submission.gpu_undecided_transaction_enqueued);
+    EXPECT_EQ(sent.submission.text_mask_inference_enqueued, attached);
+    EXPECT_EQ(estimator.text_mask_graph_capture_count_for_test(), attached ? 1u : 0u);
+    if (!attached) {
+      ASSERT_FALSE(estimator.live_text_mask_ready_to_adopt());
+      blocker.request_stop();
+      blocker.join();
+      ASSERT_FALSE(timed_out.load());
+      ASSERT_EQ(notified.wait_for(std::chrono::seconds {180}), std::future_status::ready);
+      // CUDA can already be idle. The unpublished observation still owns the old bindings.
+      ASSERT_NO_FATAL_FAILURE(wait_ready());
+      ASSERT_FALSE(estimator.try_adopt_live_text_mask());
+      ASSERT_TRUE(estimator.live_text_mask_ready_to_adopt());
+    }
+
+    const auto completed = estimator.finish_pending_depth_for_evaluation();
+    ASSERT_FALSE(estimator.has_terminal_failure());
+    const auto &observation = completed.observation;
+    ASSERT_TRUE(models::parallax_v2_result_is_authenticated(observation));
+    ASSERT_EQ(observation.completed_frame_id, frame);
+    if (attached) {
+      EXPECT_FALSE(completed.completion.input_domain_reset);
+    }
+    EXPECT_EQ(observation.publication.submission_class, receipt::submission_class_e::force_infer);
+    EXPECT_EQ(observation.publication.expected_work, attached ?
+      models::near_identical_work_optional_text_mask : models::near_identical_work_subtitle_observation);
+
+    context->Flush();
+    std::optional<receipt::receipt_t> publication;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
+    do {
+      const auto batch = estimator.poll_publication_receipts();
+      ASSERT_FALSE(batch.failed);
+      if (batch.current_publication && receipt::matches_publication(*batch.current_publication, observation.publication)) {
+        publication = batch.current_publication;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds {1});
+    } while (std::chrono::steady_clock::now() < deadline);
+    ASSERT_TRUE(publication);
+    ASSERT_TRUE(publication->depth_cache_authorized());
+    EXPECT_EQ(publication->depth, receipt::depth_disposition_e::infer);
+    EXPECT_EQ(publication->depth_owner_frame_id, frame);
+    EXPECT_EQ(publication->depth_owner_timestamp_us, request.observation_timestamp_us);
+    EXPECT_TRUE(publication->subtitle_is_current());
+    EXPECT_EQ(publication->subtitle, attached ?
+      receipt::subtitle_disposition_e::optional_text_mask : receipt::subtitle_disposition_e::abstention);
+    std::vector<std::uint32_t> identity;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.text_identity.Get(), identity));
+    ASSERT_EQ(identity.size(), v2::text_identity_word_count);
+    EXPECT_EQ(identity[v2::text_identity_matte_valid_word], attached ? 1u : 0u);
+
+    if (!attached) {
+      // Same pixels and an authorized baseline. The new subtitle epoch must force the first
+      // joined launch and capture the child without resetting the depth analysis domain.
+      request = models::make_gpu_adaptive_request(frame + 1u, true, &*publication, observation.publication, first_clock + 33333u);
+      ASSERT_TRUE(request.authorize_gpu_undecided_reuse);
+      ASSERT_TRUE(estimator.try_adopt_live_text_mask());
+      EXPECT_TRUE(estimator.publication_is_current(observation.publication));
+      EXPECT_FALSE(estimator.live_text_mask_ready_to_adopt());
+      EXPECT_FALSE(estimator.try_adopt_live_text_mask());
+    }
+  }
 }

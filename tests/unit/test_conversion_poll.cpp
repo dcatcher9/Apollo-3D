@@ -2,12 +2,14 @@
 #include <gtest/gtest.h>
 
 #include "src/config.h"
+#include "src/live_text_mask_handoff.h"
 #include "src/platform/windows/capture_timing.h"
 #include "src/platform/windows/conversion_poll_test.h"
 #include "src/thread_safe.h"
 #include "src/video_encode_pacing.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <future>
@@ -15,6 +17,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -195,6 +199,145 @@ namespace {
       EXPECT_TRUE(result.needs_conversion);
       EXPECT_EQ(result.model_status_reads, 0u);
     }
+  }
+
+  struct test_mask_t {
+    explicit test_mask_t(std::atomic_uint &counter):
+        retired(counter) {}
+
+    ~test_mask_t() {
+      ++retired;
+    }
+
+    std::atomic_uint &retired;
+  };
+
+  using mask_t = std::unique_ptr<test_mask_t>;
+  using handoff_t = models::detail::live_text_mask_handoff_t<mask_t>;
+
+  // Only the owner releases a checkpoint. Bound the wait so an accidental blocking
+  // take or destructor fails the test instead of deadlocking the test process.
+  struct mask_checkpoint_t {
+    std::promise<void> entered, resume;
+    bool timed_out = false;  // read after joining the worker
+
+    void hold() {
+      entered.set_value();
+      timed_out = resume.get_future().wait_for(5s) != std::future_status::ready;
+    }
+  };
+
+  TEST_F(ConversionPollActualMethodTest, ColdTextMaskLeavesDepthServiceableAndSurvivesACoalescedWake) {
+    probe_t probe {std::nullopt};
+    std::atomic_uint retired {0};
+    safe::event_t<bool> pipeline_ready;
+    mask_checkpoint_t preparing, waking;
+    handoff_t handoff;
+    EXPECT_FALSE(handoff.ready());
+    EXPECT_FALSE(handoff.take_if_idle(false));
+    auto resource = std::make_unique<test_mask_t>(retired);
+    const auto *expected = resource.get();
+    auto worker = handoff.make_worker(
+      [mask = std::move(resource), &preparing]() mutable {
+        preparing.hold();
+        return std::move(mask);
+      },
+      [&] {
+        pipeline_ready.raise(true);
+        waking.hold();
+      }
+    );
+    std::jthread thread {std::move(worker)};
+    ASSERT_EQ(preparing.entered.get_future().wait_for(5s), std::future_status::ready);
+    for (int turn = 0; turn < 3; ++turn) {
+      EXPECT_FALSE(handoff.ready());
+      EXPECT_FALSE(handoff.take_if_idle(false));
+      EXPECT_TRUE(sample(probe, {.depth_completion_pending = true}, status_t::building).needs_conversion);
+      EXPECT_FALSE(pipeline_ready.peek());
+    }
+
+    // Depth completed first. Its outstanding boolean wake and the mask wake collapse
+    // into a single pop. The owner must still find the result while wake() is running.
+    pipeline_ready.raise(true);
+    preparing.resume.set_value();
+    ASSERT_EQ(waking.entered.get_future().wait_for(5s), std::future_status::ready);
+    EXPECT_TRUE(pipeline_ready.pop(0ms));
+    EXPECT_FALSE(pipeline_ready.peek());
+    EXPECT_TRUE(handoff.ready());
+    EXPECT_FALSE(handoff.take_if_idle(true));
+    waking.resume.set_value();
+    thread.join();
+    EXPECT_FALSE(preparing.timed_out);
+    EXPECT_FALSE(waking.timed_out);
+    EXPECT_TRUE(handoff.ready());
+    EXPECT_EQ(retired.load(), 0u);
+    auto selected = handoff.take_if_idle(false);
+    EXPECT_EQ(selected.get(), expected);
+    EXPECT_FALSE(handoff.ready());
+    EXPECT_FALSE(handoff.take_if_idle(false));
+    selected.reset();
+    EXPECT_EQ(retired.load(), 1u);
+  }
+
+  TEST_F(ConversionPollActualMethodTest, EmptyAndThrowingTextMaskBuildsWakeAndRetireExactlyOnce) {
+    for (const bool throws : {false, true}) {
+      SCOPED_TRACE(throws);
+      handoff_t handoff;
+      unsigned wakes = 0;
+      auto worker = handoff.make_worker(
+        [throws]() -> mask_t {
+          if (throws) {
+            throw std::runtime_error("optional text mask unavailable");
+          }
+          return {};
+        },
+        [&] { ++wakes; }
+      );
+      std::jthread thread {std::move(worker)};
+      thread.join();
+      EXPECT_EQ(wakes, 1u);
+      EXPECT_TRUE(handoff.ready());
+      EXPECT_FALSE(handoff.take_if_idle(true));
+      EXPECT_TRUE(handoff.ready());
+      if (throws) {
+        EXPECT_THROW((void) handoff.take_if_idle(false), std::runtime_error);
+      } else {
+        EXPECT_FALSE(handoff.take_if_idle(false));
+      }
+      EXPECT_FALSE(handoff.ready());
+      EXPECT_FALSE(handoff.take_if_idle(false));
+    }
+  }
+
+  TEST_F(ConversionPollActualMethodTest, RetiringBeforeTheTextPlanFinishesSkipsQueuedCheckouts) {
+    unsigned builds = 0, wakes = 0;
+    auto owner = std::make_unique<handoff_t>();
+    auto worker = owner->make_worker([&]() -> mask_t { ++builds; return {}; }, [&] { ++wakes; });
+    owner.reset();
+    worker();
+    EXPECT_EQ(builds, 0u);
+    EXPECT_EQ(wakes, 0u);
+  }
+
+  TEST_F(ConversionPollActualMethodTest, RetiringTheOwnerDoesNotWaitForOrLeakAColdTextMask) {
+    std::atomic_uint retired {0};
+    mask_checkpoint_t preparing;
+    auto owner = std::make_unique<handoff_t>();
+    auto worker = owner->make_worker(
+      [mask = std::make_unique<test_mask_t>(retired), &preparing]() mutable {
+        preparing.hold();
+        return std::move(mask);
+      },
+      [] {}
+    );
+    std::jthread thread {std::move(worker)};
+    ASSERT_EQ(preparing.entered.get_future().wait_for(5s), std::future_status::ready);
+    owner.reset();
+    EXPECT_EQ(retired.load(), 0u);
+    preparing.resume.set_value();
+    thread.join();
+    EXPECT_FALSE(preparing.timed_out);
+    EXPECT_EQ(retired.load(), 1u);
   }
 
   TEST_F(ConversionPollActualMethodTest, DumpButtonRequestsRetainedSourceWithoutModelRead) {

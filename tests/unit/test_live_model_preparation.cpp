@@ -4,6 +4,7 @@
 #include "src/config.h"
 #include "src/live_model_preparation.h"
 #include "src/live_model_preparation_test.h"
+#include "src/tensorrt_engine_pool.h"
 
 #include <array>
 #include <atomic>
@@ -84,6 +85,112 @@ namespace {
     stage_t::worker_exit,
   });
 }  // namespace
+
+TEST(LiveModelPreparationTest, ColdTextBuildLetsDepthHitAndCheckoutProceedButExcludesAnotherBuilder) {
+  namespace pool = models::tensorrt_engine_pool;
+  using kind = pool::plan_kind_e;
+  pool::engine_plan_cache_t cache;
+  // Use existing regular files only for the real disk-hit check. A repair
+  // forces the production cold path with the GPU callback replaced by a gate.
+  pool::engine_artifact text, depth;
+  text.engine_path = std::filesystem::path(SUNSHINE_SOURCE_DIR) / "src/tensorrt_engine_pool.h";
+  depth.engine_path = std::filesystem::path(SUNSHINE_SOURCE_DIR) / "src/tensorrt_engine_pool.cpp";
+  auto duplicate = text;
+  auto depth_repair = depth;
+  operation_gate_t gate;
+  std::atomic<unsigned> text_builds {0}, depth_builds {0};
+  auto building = std::async(std::launch::async, [&] {
+    return cache.ensure(kind::text_mask, text, text.engine_path, true, [&] {
+      ++text_builds;
+      gate.hold();
+      return true;
+    });
+  });
+  release_gate_t release {gate};
+  ASSERT_TRUE(gate.wait_entered());
+  auto hit = std::async(std::launch::async, [&] {
+    if (!cache.ensure(kind::depth, depth, {}, false, [&] {
+          ++depth_builds;
+          return false;
+        })) {
+      return false;
+    }
+    auto owner = pool::lock_engine_initialization("test:depth-during-text");
+    std::lock_guard lock(pool::g_trt_mutex);
+    pool::engine_slot slot;
+    return pool::reserve_startup_context_locked(slot) == pool::startup_context_reservation_e::create;
+  });
+  EXPECT_EQ(hit.wait_for(3s), std::future_status::ready);
+  EXPECT_EQ(depth_builds.load(), 0u);
+
+  std::promise<void> depth_started, duplicate_started;
+  auto repairing = std::async(std::launch::async, [&] {
+    depth_started.set_value();
+    return cache.ensure(kind::depth, depth_repair, depth_repair.engine_path, true, [&] {
+      ++depth_builds;
+      return true;
+    });
+  });
+  auto waiting = std::async(std::launch::async, [&] {
+    duplicate_started.set_value();
+    return cache.ensure(kind::text_mask, duplicate, duplicate.engine_path, true, [&] {
+      ++text_builds;
+      return false;
+    });
+  });
+  depth_started.get_future().wait();
+  duplicate_started.get_future().wait();
+  EXPECT_EQ(repairing.wait_for(20ms), std::future_status::timeout);
+  EXPECT_EQ(waiting.wait_for(20ms), std::future_status::timeout);
+  EXPECT_EQ(depth_builds.load(), 0u);
+  gate.release();
+  EXPECT_TRUE(building.get());
+  EXPECT_TRUE(hit.get());
+  EXPECT_TRUE(repairing.get());
+  EXPECT_TRUE(waiting.get());
+  EXPECT_FALSE(gate.timed_out);
+  EXPECT_EQ(text_builds.load(), 1u);
+  EXPECT_EQ(depth_builds.load(), 1u);
+  EXPECT_EQ(text.generation, 1u);
+  EXPECT_EQ(duplicate.generation, text.generation);
+  EXPECT_EQ(depth.generation, 0u);
+  EXPECT_EQ(depth_repair.generation, 1u);
+}
+
+TEST(LiveModelPreparationTest, StartupJoinsColdTextBuilderEvenWhenLiveContextRemainsCheckedOut) {
+  namespace pool = models::tensorrt_engine_pool;
+  using reservation = pool::startup_context_reservation_e;
+  pool::engine_slot slot;
+  constexpr auto key = "test:text-mask-live-first";
+  auto live = pool::lock_engine_initialization(key);
+  ASSERT_TRUE(slot.context_accounting.reserve(pool::slot_context_limit(slot)));
+  std::promise<void> started;
+  auto startup = std::async(std::launch::async, [&] {
+    started.set_value();
+    auto owner = pool::lock_engine_initialization(key);
+    std::lock_guard lock(pool::g_trt_mutex);
+    return pool::reserve_startup_context_locked(slot);
+  });
+  started.get_future().wait();
+  EXPECT_EQ(startup.wait_for(20ms), std::future_status::timeout);
+  {
+    auto other_adapter = pool::lock_engine_initialization("test:other:text-mask");
+    std::lock_guard lock(pool::g_trt_mutex);
+    slot.context_accounting.mark_warmed();
+  }
+  live.unlock();
+  EXPECT_EQ(startup.get(), reservation::resident_warmed);
+  EXPECT_EQ(slot.context_accounting.allocated(), 1u);
+  EXPECT_TRUE(slot.context_pool.empty());
+  // A second actual stream can still get its own context. Failure of the first
+  // warmup must also permit a fresh reservation within the physical cap.
+  std::lock_guard lock(pool::g_trt_mutex);
+  EXPECT_TRUE(slot.context_accounting.reserve(pool::slot_context_limit(slot)));
+  slot.context_accounting.release_reservation();
+  slot.context_accounting.quarantine(true);
+  EXPECT_EQ(pool::reserve_startup_context_locked(slot), reservation::create);
+  EXPECT_EQ(slot.context_accounting.quarantined(), 1u);
+}
 
 TEST(LiveModelPreparationTest, StartedWorkerOwnsItsArgumentsAndRunsTheOriginalOperationOrder) {
   operation_gate_t gate;

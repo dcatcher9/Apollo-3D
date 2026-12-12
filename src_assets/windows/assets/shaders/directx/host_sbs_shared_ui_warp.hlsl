@@ -32,7 +32,7 @@ void prepare_main(uint3 id : SV_DispatchThreadID) {
     uint2 source_size; float plane;
     uint subtitle_authorized = SubtitleRenderAuthorized(source_size, plane) &&
         all(source_size == PinSourceShape.xy) ? 1u : 0u;
-    // The initializer builds both eyes in one thread. The pin grid covers the stacked rows.
+    // The initializer tests each glyph once. The pin grid covers the stacked eye rows.
     SharedPinPreparationStore.Store4(0u,
         uint4((PinSourceShape.x + 15u) / 16u, (PinSourceShape.w + 15u) / 16u,
               subtitle_authorized, 0u));
@@ -71,7 +71,6 @@ float SharedNativeBaseSample(float2 uv, uint eye) {
 float SharedOriginalParallax(float2 uv, uint eye) {
     // Preparation and initialization share immutable draw operands. Pixel shaders still
     // evaluate their independent live authorization.
-    if (SharedPinGroupWarpAuthorized == 0u) return 0.0f;
     if (video_roi_active == 0.0f) return SharedNativeBaseSample(uv, eye);
     uint2 field_size; BaseParallax.GetDimensions(field_size.x, field_size.y);
     if (!VideoRoiRectValid() || !VideoRoiContentValid(field_size)) return 0.0f;
@@ -111,23 +110,25 @@ void initialize_main(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThread
     // One owned per-draw header avoids repeating the long immutable authorization check in the PS.
     if (all(id.xy == 0u)) SharedPinRowStore[uint2(0u,PinSourceShape.w)] = SharedPinGroupTextAuthorized;
     uint2 pixel = uint2(id.x, band_row + PinSourceShape.z);
-    float2 uv = (float2(pixel) + 0.5f) / float2(PinSourceShape.xy);
-    // Both eyes use the same current glyph witness. Sample their scene fields separately.
-    uint2 right = id.xy + uint2(0u, PinSourceShape.w);
-    SunshineHostFinalStore[id.xy] = SharedOriginalParallax(uv, 0u);
-    SunshineHostFinalStore[right] = SharedOriginalParallax(uv, 1u);
     float weight = SharedPinGroupAuthorized != 0u && TextMatteContributor(int2(pixel)) ? 1.0f : 0.0f;
-    SharedPinWeightStore[right] = weight;
     SharedPinWeightStore[id.xy] = weight;
     if (weight > 0.0f) InterlockedOr(SharedPinRowStore[uint2(0u,band_row)], 1u);
+    // Only the diagnostic layout publishes both copies and all unpinned scene samples.
+    uint w,h; SharedPinWeightStore.GetDimensions(w,h);
+    if (h == PinSourceShape.w) return;
+    float2 uv = (float2(pixel) + 0.5f) / float2(PinSourceShape.xy);
+    uint2 right = id.xy + uint2(0u, PinSourceShape.w);
+    SunshineHostFinalStore[id.xy] = SharedPinGroupWarpAuthorized != 0u ? SharedOriginalParallax(uv, 0u) : 0.0f;
+    SunshineHostFinalStore[right] = SharedPinGroupWarpAuthorized != 0u ? SharedOriginalParallax(uv, 1u) : 0.0f;
+    SharedPinWeightStore[right] = weight;
 }
 
 #define BUFFER_WIDTH PinSourceShape.x
 #define BUFFER_HEIGHT PinSourceShape.w
-// Both eyes' rows are pinned; each store row has its own weight row.
+// Both eyes use the same current glyph witness.
 #define SUNSHINE_UI_PIN_FIELD_ROWS (2u * PinSourceShape.w)
 static const uint Sunshine_SourceAlphaUI = 1u;
-float SunshineUIPinWeight(uint x, uint y) { return SharedPinWeights.Load(int3(x,y,0)); }
+float SunshineUIPinWeight(uint x, uint y) { return SharedPinWeights.Load(int3(x,y % BUFFER_HEIGHT,0)); }
 float SunshineUIPlaneParallax() {
     return asfloat(SubtitleCondition[5u]) * ((float)subtitle_render_source.z / (float)PinSourceShape.x);
 }
@@ -167,7 +168,20 @@ void HostBinaryPinCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint row = group.x;
     uint width = BUFFER_WIDTH;
     if (row >= SUNSHINE_UI_PIN_FIELD_ROWS || width == 0u || width > HOST_PIN_WORDS * 32u) return;
-    if (SharedPinRows.Load(int3(0, row % BUFFER_HEIGHT, 0)) == 0u) return;
+    uint band_row = row % BUFFER_HEIGHT;
+    uint weight_width, weight_height; SharedPinWeights.GetDimensions(weight_width,weight_height);
+    bool sparse = weight_height == BUFFER_HEIGHT;
+    if (SharedPinRows.Load(int3(0, band_row, 0)) == 0u) {
+        // A fractional sample touching a marked row also needs the adjacent unpinned row.
+        // Never cross the eye boundary or interpret the trailing authorization word as a row.
+        if (!sparse || ((band_row == 0u || SharedPinRows.Load(int3(0, band_row-1u, 0)) == 0u) &&
+            (band_row+1u >= BUFFER_HEIGHT || SharedPinRows.Load(int3(0, band_row+1u, 0)) == 0u))) return;
+        [loop] for (uint i = lane; i < width; i += HOST_PIN_LANES) {
+            float2 uv = (float2(i, band_row + PinSourceShape.z) + 0.5f) / float2(PinSourceShape.xy);
+            SunshineHostFinalStore[uint2(i,row)] = SharedOriginalParallax(uv, row / BUFFER_HEIGHT);
+        }
+        return;
+    }
 
     uint words = (width + 31u) / 32u;
     uint blocks = (words + 31u) / 32u;
@@ -205,9 +219,12 @@ void HostBinaryPinCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         int right = at_or_right != 0u ? int(x) + firstbitlow(at_or_right) : remote.y;
         uint distance = uint(max(min(int(x) - left, right - int(x)) - 1, 0));
         uint2 at = uint2(x, row);
-        float original = SunshineHostFinalStore[at];
+        float2 uv = (float2(x, band_row + PinSourceShape.z) + 0.5f) / float2(PinSourceShape.xy);
+        float original;
+        [branch] if (sparse) original = SharedOriginalParallax(uv, row / BUFFER_HEIGHT);
+        else original = SunshineHostFinalStore[at];
         float pinned = SunshineUIPinClamp(original, plane, 0.0f, distance);
-        if (asuint(pinned) != asuint(original)) SunshineHostFinalStore[at] = pinned;
+        if (sparse || asuint(pinned) != asuint(original)) SunshineHostFinalStore[at] = pinned;
     }
 }
 

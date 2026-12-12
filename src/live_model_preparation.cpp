@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #ifdef SUNSHINE_TESTS
   #include "live_model_preparation_test.h"
@@ -23,6 +24,25 @@ namespace models {
   namespace {
     std::mutex preparation_registry_mutex;
     live_model_preparation_t *registered_preparation = nullptr;
+
+    // Registration and closure use the same lock as owner publication. Never wait for a
+    // multi-minute cold build on a stream worker covered by the short teardown watchdog.
+    struct pending_text_checkouts_t {
+      bool accepting = true;
+      std::vector<std::packaged_task<void()>> waiting;
+
+      void finish() {
+        std::vector<std::packaged_task<void()>> tasks;
+        {
+          std::lock_guard lock(preparation_registry_mutex);
+          accepting = false;
+          tasks.swap(waiting);
+        }
+        for (auto &task : tasks) {
+          task();
+        }
+      }
+    };
 
 #ifdef SUNSHINE_TESTS
     thread_local const testing::preparation_hooks_t *active_preparation_hooks = nullptr;
@@ -37,6 +57,12 @@ namespace models {
   }  // namespace
 
 #ifdef SUNSHINE_TESTS
+  void testing::observe_text_plan_lock_for_test() {
+    if (active_preparation_hooks && active_preparation_hooks->text_plan_locked) {
+      active_preparation_hooks->text_plan_locked();
+    }
+  }
+
   void testing::observe_preparation_stage_for_test(preparation_stage_e stage) noexcept {
     if (active_preparation_hooks && active_preparation_hooks->observe) {
       active_preparation_hooks->observe(stage);
@@ -104,7 +130,8 @@ namespace models {
           hooks_.before_gpu_thread_launch();
         }
 #endif
-        *gpu_worker_ = std::jthread([model = model_, adapter_name = adapter_name_, lease = std::move(*lease)
+        auto checkouts = std::make_shared<pending_text_checkouts_t>();
+        *gpu_worker_ = std::jthread([model = model_, adapter_name = adapter_name_, lease = std::move(*lease), checkouts
 #ifdef SUNSHINE_TESTS
                                                                                      ,
                                      hooks = hooks_
@@ -169,12 +196,14 @@ namespace models {
             }
             BOOST_LOG(error) << "Live model preparation worker failed with an unknown exception.";
           }
+          checkouts->finish();
 #ifdef SUNSHINE_TESTS
           testing::observe_preparation_stage_for_test(testing::preparation_stage_e::worker_exit);
 #endif
           // The captured counted live lease survives the complete depth -> optional text mask sequence.
           // Joining the actual worker also proves its closure (and therefore the lease) retired.
         });
+        checkouts_ = std::move(checkouts);
       } catch (const std::exception &exception) {
         detail::fail_live_model_preparation(model_);
         BOOST_LOG(error) << "Could not start live model preparation: " << exception.what();
@@ -182,6 +211,14 @@ namespace models {
         detail::fail_live_model_preparation(model_);
         BOOST_LOG(error) << "Could not start live model preparation: unknown exception.";
       }
+      return true;
+    }
+
+    bool defer_checkout_locked(std::packaged_task<void()> &task) {
+      if (!checkouts_ || !checkouts_->accepting) {
+        return false;
+      }
+      checkouts_->waiting.emplace_back(std::move(task));
       return true;
     }
 
@@ -200,6 +237,7 @@ namespace models {
 #ifdef SUNSHINE_TESTS
     const testing::preparation_hooks_t hooks_;
 #endif
+    std::shared_ptr<pending_text_checkouts_t> checkouts_;
     std::optional<std::jthread> gpu_worker_;
     std::jthread cpu_prewarm_;
   };
@@ -235,6 +273,11 @@ namespace models {
   bool request_live_model_preparation() {
     std::lock_guard lock(preparation_registry_mutex);
     return registered_preparation && registered_preparation->impl_->request_locked();
+  }
+
+  bool detail::defer_live_text_checkout(std::packaged_task<void()> &task) {
+    std::lock_guard lock(preparation_registry_mutex);
+    return registered_preparation && registered_preparation->impl_->defer_checkout_locked(task);
   }
 
 #ifdef SUNSHINE_TESTS

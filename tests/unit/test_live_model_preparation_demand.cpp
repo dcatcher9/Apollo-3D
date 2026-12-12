@@ -309,6 +309,42 @@ TEST(LiveModelPreparationDemandTest, ClosingUnregistersBeforeJoiningCpuAndReject
   EXPECT_FALSE(cpu.timed_out);
 }
 
+TEST(LiveModelPreparationDemandTest, ColdTextCheckoutsStayWithTheModelWorkerAndLaterRequestsRunIndependently) {
+  calls_t calls;
+  gate_t text;
+  auto hooks = cpu_operations(calls);
+  std::thread::id loader;
+  hooks.prepare_text_mask = [&](const auto &, const auto &) {
+    loader = std::this_thread::get_id();
+    text.hold();
+    return true;
+  };
+  std::atomic_uint finished {0};
+  auto owner = access_t::create(unique_model(), "adapter", std::move(hooks));
+  release_t release {text};
+  ASSERT_TRUE(models::request_live_model_preparation());
+  ASSERT_TRUE(text.wait());
+  for (int i = 0; i < 2; ++i) {
+    std::packaged_task<void()> checkout([&] {
+      EXPECT_EQ(loader, std::this_thread::get_id());
+      EXPECT_TRUE(gpu_workload::live_stream_active());
+      ++finished;
+    });
+    ASSERT_TRUE(models::detail::defer_live_text_checkout(checkout));
+    EXPECT_FALSE(checkout.valid());
+  }
+  EXPECT_EQ(finished.load(), 0u);
+  text.release();
+  access_t::join(*owner);
+  ASSERT_FALSE(text.timed_out);
+  EXPECT_EQ(finished.load(), 2u);
+  std::packaged_task<void()> warm([&] { ++finished; });
+  EXPECT_FALSE(models::detail::defer_live_text_checkout(warm));
+  ASSERT_TRUE(warm.valid());
+  warm();
+  EXPECT_EQ(finished.load(), 3u);
+}
+
 TEST(LiveModelPreparationDemandTest, ClosingRejectsNewRequestsWhileJoiningTheAcceptedWorker) {
   const auto model = unique_model();
   calls_t calls;

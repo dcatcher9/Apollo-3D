@@ -705,7 +705,7 @@ namespace {
           request.geometry_constants = geometry_buffer.Get();request.subtitle_constants = subtitle_buffer.Get();
           request.sampler = sampler.Get();
           request.materialize_inactive = outline->materialize_inactive;
-          if (!production_shared_ui_pin_owner.ensure(device.Get(), pin_shape, error)) return false;
+          if (!production_shared_ui_pin_owner.ensure(device.Get(), pin_shape, error, request.materialize_inactive)) return false;
           begin_timing();
           if (!production_shared_ui_pin_owner.queue(context.Get(), production_shared_ui_pin_programs.program(), request, error) ||
               !production_shared_ui_pin_owner.matches(context.Get(), request)) return false;
@@ -830,10 +830,22 @@ namespace {
         out.field.resize(bytes.size()/4u);std::memcpy(out.field.data(),bytes.data(),bytes.size());
         if (!read_diagnostic_texture(pin_weights.texture.Get(),4u,bytes)) {error="shared UI pin weights diagnostic readback failed";return false;}
         out.authorized_weights.resize(bytes.size()/4u);std::memcpy(out.authorized_weights.data(),bytes.data(),bytes.size());
-        if (!first_eye_copy(out.field) || !first_eye_copy(out.authorized_weights)) {error="shared UI pin eye copies differ without an eye field";return false;}
+        const bool sparse = production_shared_pin && !outline->materialize_inactive;
+        if (!sparse && (!first_eye_copy(out.field) || !first_eye_copy(out.authorized_weights))) {error="shared UI pin eye copies differ without an eye field";return false;}
         if (!read_diagnostic_texture(pin_rows.texture.Get(),4u,bytes)) {error="shared UI pin rows diagnostic readback failed";return false;}
         out.active_rows.resize(bytes.size()/4u);std::memcpy(out.active_rows.data(),bytes.data(),bytes.size());
         out.text_pin_header[0u]=out.active_rows.back();out.text_pin_authorized=out.active_rows.back()!=0u;out.active_rows.pop_back();
+        if (sparse) {
+          const auto pixels = std::size_t(pin_shape[0]) * pin_shape[3];
+          if (out.authorized_weights.size() != pixels || out.field.size() != pixels * 2u) return false;
+          for (std::size_t y = 0; y < out.active_rows.size(); ++y) {
+            if (!out.active_rows[y] && !(y && out.active_rows[y-1]) &&
+                !(y+1 < out.active_rows.size() && out.active_rows[y+1])) continue;
+            const auto *row = out.field.data() + y * pin_shape[0];
+            if (std::memcmp(row, row + pixels, pin_shape[0] * sizeof(float)) != 0) return false;
+          }
+          out.field.resize(pixels);
+        }
         D3D11_TEXTURE2D_DESC d=output_desc;d.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
         ComPtr<ID3D11Texture2D> map;ComPtr<ID3D11RenderTargetView> map_rtv;
         if (FAILED(device->CreateTexture2D(&d,nullptr,&map)) || FAILED(device->CreateRenderTargetView(map.Get(),nullptr,&map_rtv))) {error="shared UI pin diagnostic render target unavailable";return false;}
@@ -4527,7 +4539,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinAuthoredStressComparison) {
   }catch(const std::exception &failure){FAIL()<<failure.what();}
 }
 
-TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinPreservesNativeGlyphAndAuthorityAcrossColourRoiAndFractionalSampling) {
+static void verify_shared_ui_pin_sampling(bool hardware) {
   const auto *external_root=std::getenv("SUNSHINE_TEST_SHARED_UI_PIN_SHADER_ROOT"),*external_pin=std::getenv("SUNSHINE_TEST_SHARED_UI_PIN_SHADER_PIN");
   const std::filesystem::path root=external_root&&*external_root?external_root:SUNSHINE_SHADERS_DIR;
   const auto source=models::host_sbs_shader_cache::snapshot_sources(root,live_v2_warp_fixture_t::shared_ui_pin_specs);
@@ -4535,7 +4547,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinPreservesNativeGlyphAndAuthorityAcross
   const std::string pin=external_root&&*external_root?(external_pin?external_pin:""):
     models::host_sbs_shader_cache::source_closure_sha256(source);
   ASSERT_EQ(pin.size(),64u);live_v2_warp_fixture_t fixture;std::string error;
-  ASSERT_TRUE(fixture.initialize(error,warp_shader_e::selected_outline,false,true))<<error;
+  ASSERT_TRUE(fixture.initialize(error,warp_shader_e::selected_outline,false,hardware))<<error;
   ASSERT_TRUE(fixture.configure_shared_ui_pin(root,pin,error))<<error;
   constexpr UINT W=128u,H=32u,FW=24u,FH=10u;const auto state=make_live_state(true,true);
   for(bool roi:{false,true})for(float sign:{-1.0f,1.0f})for(float shift:{2.0f,2.5f})for(UINT mode:{0u,1u,2u})for(float scale_y:{1.0f,0.8125f}) {
@@ -4566,6 +4578,11 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinPreservesNativeGlyphAndAuthorityAcross
     EXPECT_EQ(production_diagnostic.authorized_weights,diagnostic.authorized_weights);
     EXPECT_EQ(production_diagnostic.active_rows,diagnostic.active_rows);
     EXPECT_EQ(production_diagnostic.text_pin_header,diagnostic.text_pin_header);
+    production_operands.materialize_inactive=false;
+    ASSERT_TRUE(fixture.render(DXGI_FORMAT_R16G16B16A16_FLOAT,8u,W,H,source.data(),base,base,state,{},production,error,FW,FH,geometry,&ui,nullptr,true,&production_operands))<<error;
+    EXPECT_EQ(production,actual);
+    EXPECT_EQ(production_diagnostic.mapping_rgba32f,diagnostic.mapping_rgba32f);
+    EXPECT_EQ(production_diagnostic.authorized_weights,diagnostic.authorized_weights);
     auto disabled=ui;disabled.constants.enabled=0u;auto flat_geometry=geometry;flat_geometry.video_roi_active=0.0f;
     const float full_plane=(shift/float(aw))*(float(aw)/float(W));const std::vector<float> constant(FW*FH,full_plane);
     auto ordinary=make_selected_warp_inputs(disabled);
@@ -4588,6 +4605,14 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinPreservesNativeGlyphAndAuthorityAcross
     EXPECT_EQ(production,base_output)<<"Production owner must recheck current glyph RGB";
   }
   EXPECT_TRUE(fixture.shared_ui_pin_source_unchanged());
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinPreservesNativeGlyphAndAuthorityAcrossColourRoiAndFractionalSampling) {
+  verify_shared_ui_pin_sampling(true);
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinProductionPreservesNativeGlyphUsingSoftwareRasterizer) {
+  verify_shared_ui_pin_sampling(false);
 }
 
 TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinProductionRetainsAuthorityAndClearsReusedRows) {
@@ -4692,7 +4717,10 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
   constexpr UINT width = 128u, height = 17u, field_width = 32u, field_height = 9u;
   constexpr float field_poison = 0.75f, weight_poison = 0.875f;
   const auto state = make_live_state(true, true);
-  const std::vector<float> base(field_width * field_height, -1.25f / width);
+  std::vector<float> base(field_width * field_height);
+  for (UINT y = 0; y < field_height; ++y) {
+    std::fill_n(base.begin() + y * field_width, field_width, (float(y) * 0.25f - 1.25f) / width);
+  }
   for (const UINT mode : {0u, 2u}) {
     SCOPED_TRACE("mode=" + std::to_string(mode));
     live_v2_warp_fixture_t optimized, dense;
@@ -4730,6 +4758,12 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
       if (materialized) {
         EXPECT_EQ(actual.field, expected.field);
         EXPECT_EQ(actual.authorized_weights, expected.authorized_weights);
+      } else if (actual.text_pin_authorized) {
+        EXPECT_EQ(actual.authorized_weights, expected.authorized_weights);
+        for (UINT y = 6u; y <= 10u; ++y) {
+          EXPECT_TRUE(std::equal(actual.field.begin()+y*width, actual.field.begin()+(y+1)*width,
+                                 expected.field.begin()+y*width)) << y;
+        }
       }
     };
     auto active_operands = make_selected_warp_inputs(active);
@@ -4741,7 +4775,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
     ASSERT_TRUE(run(dense, active, dense_operands, expected_positive, expected_positive_pixels)) << error;
     ASSERT_TRUE(run(optimized, active, active_operands, positive, positive_pixels)) << error;
     EXPECT_EQ(positive_pixels, expected_positive_pixels);
-    expect_diagnostics(positive, expected_positive, true);
+    expect_diagnostics(positive, expected_positive, false);
     ASSERT_TRUE(std::any_of(positive.authorized_weights.begin(), positive.authorized_weights.end(),
       [](float value) { return value > 0.0f; }));
     const auto original = optimized.production_shared_ui_pin_owner.views();
@@ -4794,7 +4828,12 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
       EXPECT_EQ(reused.rows.Get(), original.rows.Get());
       ASSERT_TRUE(run(optimized, active, active_operands, recovered, recovered_pixels)) << error;
       EXPECT_EQ(recovered_pixels, expected_positive_pixels);
-      expect_diagnostics(recovered, expected_positive, true);
+      expect_diagnostics(recovered, expected_positive, false);
+      for (UINT y = 0; y < height; ++y) {
+        if (y >= 6u && y <= 10u) continue;
+        EXPECT_TRUE(std::all_of(recovered.field.begin()+y*width, recovered.field.begin()+(y+1)*width,
+                                [](float p) { return p == field_poison; })) << y;
+      }
 
       // Explicit diagnostics retain the dense inactive field/weight publication even
       // when those same physical planes contain positive data from the preceding draw.
@@ -4805,7 +4844,7 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinInactiveDispatchPreservesReusedPlanesA
       expect_diagnostics(materialized, expected, true);
       ASSERT_TRUE(run(optimized, active, active_operands, recovered, recovered_pixels)) << error;
       EXPECT_EQ(recovered_pixels, expected_positive_pixels);
-      expect_diagnostics(recovered, expected_positive, true);
+      expect_diagnostics(recovered, expected_positive, false);
     }
   }
 }
@@ -5086,6 +5125,17 @@ TEST(HostSbsV2LiveWarpGpuTest, SharedUiPinSubtitlePreparationPlacesBandAndRevoke
     fixture.context->Unmap(staging.Get(), 0u);
 
     if (roi) {
+      auto moved = expected_shape;
+      --moved[2];
+      ASSERT_TRUE(owner.ensure(fixture.device.Get(), moved, error)) << error;
+      ASSERT_TRUE(owner.queue(fixture.context.Get(), program, request, error)) << error;
+      const auto relocated = owner.views();
+      EXPECT_EQ(relocated.field.Get(), accepted.field.Get());
+      EXPECT_EQ(relocated.weights.Get(), accepted.weights.Get());
+      EXPECT_EQ(relocated.rows.Get(), accepted.rows.Get());
+      EXPECT_NE(relocated.geometry.Get(), accepted.geometry.Get());
+      EXPECT_EQ(relocated.shape, moved);
+      ASSERT_TRUE(prepare(request, domain)) << error;
       namespace publication = models::subtitle_publication;
       // The draw's copies of matte, band, identity and condition are taken together. A producer
       // that goes on to its next observation changes its own buffers only: the draw of A keeps
