@@ -171,9 +171,9 @@ class HostSbsShaderManifestTests(unittest.TestCase):
     def test_unpinned_edit_changes_only_build_identity_and_pinned_edit_needs_a_pin(self):
         manifest = generator.load_manifest()
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "directx"
+            root = Path(temporary) / "directx #1"
             shutil.copytree(generator.SHADER_ROOT, root)
-            header = Path(temporary) / "identity.h"
+            header = Path(temporary) / "identity $1.h"
             depfile = Path(temporary) / "identity.d"
             generator.write_build_identity(header, depfile, root)
             identity = header.read_text(encoding="utf-8")
@@ -187,14 +187,16 @@ class HostSbsShaderManifestTests(unittest.TestCase):
                     not generator.is_pinned(group),
                 )
             dependencies = depfile.read_text(encoding="utf-8")
-            self.assertTrue(dependencies.startswith(f"{header.as_posix()}:"))
+            self.assertTrue(dependencies.startswith(f"{generator._depfile_path(header)}:"))
+            self.assertIn(r"/identity\ $$1.h:", dependencies)
+            self.assertIn(r"/directx\ \#1/", dependencies)
             for edited, groups in (
                     ("host_sbs_gpu_trace_cs.hlsl", {"gpu_trace"}),
                     ("host_sbs_text_given_mask_cs.hlsl",
                      {"text_given_mask"})):
                 with self.subTest(source=edited):
                     source = root / edited
-                    self.assertIn(f" \\\n  {source.resolve().as_posix()}", dependencies)
+                    self.assertIn(f" \\\n  {generator._depfile_path(source.resolve())}", dependencies)
                     before = generator.computed_group_pins(manifest, root)
                     source.write_bytes(source.read_bytes() + b"\n// one-line edit\n")
                     after = generator.computed_group_pins(manifest, root)

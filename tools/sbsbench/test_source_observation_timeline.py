@@ -106,7 +106,8 @@ class SourceObservationTimelineTests(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("invalid source observation timeline", result.stderr)
-            self.assertIn(repr(str(path)), result.stderr)
+            # The loader resolves the path, including the actual casing of Windows TEMP.
+            self.assertIn(repr(str(path.resolve())), result.stderr)
             self.assertNotIn("Traceback", result.stderr)
 
     def test_unreadable_explicit_clock_retains_the_path_diagnostic(self):
