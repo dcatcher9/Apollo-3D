@@ -2,7 +2,7 @@
 import { computed, inject } from 'vue'
 import Host3dSubtitleApps from './Host3dSubtitleApps.vue'
 import { virtualDisplayStatus } from '../../virtual-display-status'
-import { settingEnabled } from '../settingEnabled'
+import SettingSwitchRow from './SettingSwitchRow.vue'
 
 const $t = inject('i18n').t
 
@@ -27,18 +27,6 @@ const webAccess = computed(() => {
   if (access === 'wan') return $t('config.essentials_web_access_wan')
   return $t('config.essentials_web_access_lan')
 })
-
-function isEnabled(key, defaultValue = false) {
-  return settingEnabled(props.config[key], defaultValue)
-}
-
-function setEnabled(key, event) {
-  props.config[key] = event.target.checked ? 'enabled' : 'disabled'
-}
-
-function setOnOff(key, event) {
-  props.config[key] = event.target.checked ? 'on' : 'off'
-}
 </script>
 
 <template>
@@ -58,35 +46,15 @@ function setOnOff(key, event) {
         <input id="host-name" v-model="config.sunshine_name" class="form-control" type="text" placeholder="Sunshine 3D" />
       </label>
 
-      <div class="simple-toggle-row">
-        <div>
-          <strong>{{ $t('config.essentials_discovery') }}</strong>
-          <span>{{ $t('config.essentials_discovery_desc') }}</span>
-        </div>
-        <label class="form-switch" :aria-label="$t('config.essentials_discovery')">
-          <input
-            class="form-check-input"
-            type="checkbox"
-            :checked="isEnabled('enable_discovery')"
-            @change="setEnabled('enable_discovery', $event)"
-          />
-        </label>
-      </div>
+      <SettingSwitchRow
+        v-model="config.enable_discovery"
+        :label="$t('config.essentials_discovery')"
+        :description="$t('config.essentials_discovery_desc')" />
 
-      <div class="simple-toggle-row">
-        <div>
-          <strong>{{ $t('config.essentials_pairing') }}</strong>
-          <span>{{ $t('config.essentials_pairing_desc') }}</span>
-        </div>
-        <label class="form-switch" :aria-label="$t('config.essentials_pairing')">
-          <input
-            class="form-check-input"
-            type="checkbox"
-            :checked="isEnabled('enable_pairing')"
-            @change="setEnabled('enable_pairing', $event)"
-          />
-        </label>
-      </div>
+      <SettingSwitchRow
+        v-model="config.enable_pairing"
+        :label="$t('config.essentials_pairing')"
+        :description="$t('config.essentials_pairing_desc')" />
     </section>
 
     <section class="settings-card">
@@ -168,34 +136,17 @@ function setOnOff(key, event) {
     </section>
 
     <section class="settings-card settings-card-wide tray-setting">
-      <div class="simple-toggle-row flush">
-        <div>
-          <strong>{{ $t('config.essentials_tray') }}</strong>
-          <span>{{ $t('config.essentials_tray_desc') }}</span>
-        </div>
-        <label class="form-switch" :aria-label="$t('config.essentials_tray')">
-          <input
-            class="form-check-input"
-            type="checkbox"
-            :checked="isEnabled('system_tray')"
-            @change="setEnabled('system_tray', $event)"
-          />
-        </label>
-      </div>
-      <div class="simple-toggle-row tray-taskbar-repair">
-        <div>
-          <strong>{{ $t('config.virtual_display_restart_explorer') }}</strong>
-          <span>{{ $t('config.virtual_display_restart_explorer_desc') }}</span>
-        </div>
-        <label class="form-switch" :aria-label="$t('config.virtual_display_restart_explorer')">
-          <input
-            class="form-check-input"
-            type="checkbox"
-            :checked="isEnabled('virtual_display_restart_explorer')"
-            @change="setOnOff('virtual_display_restart_explorer', $event)"
-          />
-        </label>
-      </div>
+      <SettingSwitchRow
+        v-model="config.system_tray"
+        class="flush"
+        :label="$t('config.essentials_tray')"
+        :description="$t('config.essentials_tray_desc')" />
+      <SettingSwitchRow
+        v-model="config.virtual_display_restart_explorer"
+        class="tray-taskbar-repair"
+        off-value="off"
+        :label="$t('config.virtual_display_restart_explorer')"
+        :description="$t('config.virtual_display_restart_explorer_desc')" />
     </section>
   </div>
 </template>
@@ -276,44 +227,10 @@ function setOnOff(key, event) {
 }
 
 .simple-field small,
-.simple-toggle-row span,
 .card-note {
   color: var(--apollo-text-secondary);
   font-size: var(--apollo-text-caption);
   font-weight: 400;
-}
-
-.simple-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--apollo-space-lg);
-  padding-top: var(--apollo-space-lg);
-  margin-top: var(--apollo-space-lg);
-  border-top: 1px solid var(--apollo-border);
-}
-
-.simple-toggle-row.flush {
-  padding-top: 0;
-  margin-top: 0;
-  border-top: 0;
-}
-
-.simple-toggle-row > div {
-  display: grid;
-  gap: var(--apollo-space-xs);
-}
-
-.form-switch {
-  flex: 0 0 auto;
-  padding-left: 0;
-}
-
-.form-switch .form-check-input {
-  width: 2.6rem;
-  height: 1.4rem;
-  margin: 0;
-  cursor: pointer;
 }
 
 .status-summary {
@@ -398,12 +315,6 @@ function setOnOff(key, event) {
 .tray-setting {
   padding-top: var(--apollo-space-lg);
   padding-bottom: var(--apollo-space-lg);
-}
-
-.tray-taskbar-repair {
-  border-top: 1px solid var(--apollo-border);
-  margin-top: var(--apollo-space-md);
-  padding-top: var(--apollo-space-md);
 }
 
 @media (max-width: 760px) {

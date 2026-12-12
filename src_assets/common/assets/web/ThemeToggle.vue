@@ -1,5 +1,7 @@
 <script setup>
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref } from 'vue'
+import { writePreference } from './preferences.js'
+import { applyTheme, getPreferredTheme, systemThemeQuery } from './theme.js'
 
 defineProps({
   compact: {
@@ -15,35 +17,30 @@ const themes = [
 ]
 
 const instanceId = `apollo-theme-${getCurrentInstance().uid}`
-const selectedTheme = ref(localStorage.getItem('theme') || 'auto')
-const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+const selectedTheme = ref(getPreferredTheme())
+const mediaQuery = systemThemeQuery()
 
 const activeTheme = computed(() => themes.find(theme => theme.value === selectedTheme.value) || themes[2])
 
-const applyTheme = theme => {
-  const resolvedTheme = theme === 'auto' ? (mediaQuery.matches ? 'dark' : 'light') : theme
-  document.documentElement.setAttribute('data-bs-theme', resolvedTheme)
-}
-
 const chooseTheme = theme => {
   selectedTheme.value = theme
-  localStorage.setItem('theme', theme)
-  applyTheme(theme)
+  writePreference('theme', theme)
+  applyTheme(theme, mediaQuery)
   window.dispatchEvent(new CustomEvent('apollo-theme-change', { detail: theme }))
 }
 
 const handleSystemThemeChange = () => {
-  if (selectedTheme.value === 'auto') applyTheme('auto')
+  if (selectedTheme.value === 'auto') applyTheme('auto', mediaQuery)
 }
 
 const handleThemeEvent = event => {
   if (!event.detail || event.detail === selectedTheme.value) return
   selectedTheme.value = event.detail
-  applyTheme(event.detail)
+  applyTheme(event.detail, mediaQuery)
 }
 
 onMounted(() => {
-  applyTheme(selectedTheme.value)
+  applyTheme(selectedTheme.value, mediaQuery)
   mediaQuery.addEventListener('change', handleSystemThemeChange)
   window.addEventListener('apollo-theme-change', handleThemeEvent)
 })

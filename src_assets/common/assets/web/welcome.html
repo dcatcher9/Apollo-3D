@@ -38,13 +38,8 @@
             <input type="password" class="form-control" id="confirmPasswordInput" autocomplete="new-password"
               v-model="passwordData.confirmNewPassword" required />
           </div>
-          <button type="submit" class="btn btn-apollo-primary w-100" v-bind:disabled="loading">
-            {{ $t('welcome.login') }}
-          </button>
-          <div class="alert alert-danger" v-if="error"><b>{{ $t('_common.error') }}</b> {{error}}</div>
-          <div class="alert alert-success" v-if="success">
-            <b>{{ $t('_common.success') }}</b> {{ $t('welcome.welcome_success') }}
-          </div>
+          <auth-submit :loading="loading" :success="success" :error="error"
+                       :success-message="$t('welcome.welcome_success')"></auth-submit>
         </form>
       </div>
       <aside class="apollo-resource-stack" :aria-label="$t('resource_card.resources')">
@@ -58,11 +53,13 @@
   import { createApp } from "vue"
   import ResourceCard from './ResourceCard.vue'
   import { initApp } from './init'
+  import AuthSubmit from './AuthSubmit.vue'
   import { loadAutoTheme } from './theme'
   import { ApiError, postJson } from './api'
 
   let app = createApp({
     components: {
+      AuthSubmit,
       ResourceCard
     },
     data() {
@@ -80,6 +77,7 @@
     },
     methods: {
       save() {
+        if (this.loading || this.success) return
         if (this.passwordData.newPassword !== this.passwordData.confirmNewPassword) {
           this.error = this.$t('welcome.password_mismatch');
           return;
