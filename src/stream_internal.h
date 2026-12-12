@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -36,6 +37,7 @@ extern "C" {
 #include "network.h"
 #include "platform/common.h"
 #include "stream.h"
+#include "stream_pings.h"
 #include "sync.h"
 #include "thread_safe.h"
 #include "utility.h"
@@ -49,11 +51,6 @@ namespace stream {
   using asio::ip::udp;
   using namespace std::literals;
 
-  enum class socket_e : int {
-    video,  ///< Video
-    audio  ///< Audio
-  };
-
 #pragma pack(push, 1)
 
   struct audio_fec_packet_t {
@@ -63,21 +60,7 @@ namespace stream {
 
 #pragma pack(pop)
 
-  using message_queue_t = std::shared_ptr<safe::queue_t<std::pair<udp::endpoint, std::string>>>;
-
-  struct av_ping_route_t {
-    std::uint32_t id;
-    std::string payload;
-    message_queue_t messages;
-  };
-
-  struct av_ping_route_update_t {
-    socket_e socket_type;
-    std::uint32_t id;
-    std::optional<av_ping_route_t> route;
-  };
-
-  using av_ping_route_queue_t = std::shared_ptr<safe::queue_t<av_ping_route_update_t>>;
+  using media_pings_t = detail::initial_pings_t<udp::endpoint>;
 
   class control_server_t {
   public:
@@ -171,12 +154,20 @@ namespace stream {
   };
 
   struct broadcast_ctx_t {
-    av_ping_route_queue_t av_ping_route_updates;
+    // Replacing the route cannot redirect an in-flight callback to a successor.
+    std::atomic<std::weak_ptr<media_pings_t>> initial_pings;
 
     std::thread recv_thread;
     std::thread control_thread;
     std::chrono::steady_clock::time_point video_epoch;
 
+    // Outstanding receives can outlive io_context::run(). Keep their storage
+    // alive through socket cancellation and destruction of the I/O context.
+    struct ping_receive_t {
+      udp::endpoint peer;
+      std::array<char, 2048> buffer;
+    };
+    std::array<ping_receive_t, 2> receives;
     asio::io_context io_context;
 
     udp::socket video_sock {io_context};
@@ -203,7 +194,6 @@ namespace stream {
     bool source_frame_id_negotiated {false};
     source_frame_id_t source_frame_id;
 
-    std::string ping_payload;
     std::uint32_t lowseq;
     udp::endpoint peer;
     crypto::cipher::gcm_t cipher;
@@ -226,7 +216,6 @@ namespace stream {
     std::atomic_bool active {true};
 
     crypto::cipher::cbc_t cipher;
-    std::string ping_payload;
     std::uint16_t sequence_number;
     std::uint32_t av_ri_key_id;
     std::uint32_t timestamp;
@@ -340,6 +329,7 @@ namespace stream {
     std::chrono::steady_clock::time_point pingTimeout;
 
     safe::shared_t<broadcast_ctx_t>::ptr_t broadcast_ref;
+    std::shared_ptr<media_pings_t> initial_pings;
 
     std::shared_ptr<video_channel_t> video;
     std::shared_ptr<audio_channel_t> audio;

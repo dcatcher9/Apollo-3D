@@ -1252,14 +1252,9 @@ namespace stream {
     // Detach the raw registration before its owning RTSP session can be destroyed.
     auto slot_lock = server->_session.lock();
     if (auto *session = server->_session->session) {
-      session->control.sbs_telemetry_subscription->update(
-        false,
-        false,
-        SBS_TELEMETRY_INTERVAL_BACKGROUND_MS
-      );
       send_termination(*server, *session);
-      session->shutdown_event->raise(true);
-      session->video->wake_encoder();
+      // Release both media ping waits and the control gate before detaching.
+      session::stop(*session);
       session->controlEnd.raise(true);
       session->control.deferred_live_video_mode_acks.clear();
       session->control.deferred_stream_gamma_acks.clear();
