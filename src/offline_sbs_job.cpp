@@ -696,7 +696,7 @@ namespace offline_sbs {
     mutable std::mutex mutex;
     mutable std::mutex browse_mutex;
     std::condition_variable_any changed;
-    std::map<std::string, std::shared_ptr<record_t>> jobs;
+    std::map<std::string, std::shared_ptr<record_t>, std::less<>> jobs;
     std::uint64_t next_retention_sequence = 0;
     std::optional<std::string> active_id;
     std::optional<std::string> pending_id;
@@ -711,6 +711,42 @@ namespace offline_sbs {
     explicit impl_t(service_config_t value, worker_runner_t worker):
         config(std::move(value)),
         runner(std::move(worker)) {
+    }
+
+    static service_reply_t unavailable() {
+      return {.code = error_code_e::not_initialized, .error = "offline SBS job manager is not running"};
+    }
+
+    // Run before validation and again after reacquiring the lock for admission.
+    std::optional<service_reply_t> creation_blocker_locked() const {
+      if (!started || stopping) {
+        return unavailable();
+      }
+      if (active_id) {
+        return service_reply_t {
+          .code = error_code_e::busy,
+          .error = "another offline SBS job is already active",
+          .job = jobs.at(*active_id)->snapshot,
+        };
+      }
+      return std::nullopt;
+    }
+
+    enum class access_e { read, modify };
+
+    std::shared_ptr<record_t> find_job_locked(std::string_view id, access_e access, service_reply_t &failure) const {
+      if (!started || (stopping && access == access_e::modify)) {
+        failure = unavailable();
+        return {};
+      }
+      const auto found = jobs.find(id);
+      if (found == jobs.end()) {
+        failure = {.code = error_code_e::not_found, .error = "offline SBS job was not found"};
+        return {};
+      }
+      // Keep the record alive through persistence, retention pruning and reply
+      // construction, including queued jobs that immediately become terminal.
+      return found->second;
     }
 
     bool run_user_filesystem_action(
@@ -2349,18 +2385,8 @@ namespace offline_sbs {
   service_reply_t job_service_t::create(const create_request_t &request) {
     {
       std::lock_guard lock {impl_->mutex};
-      if (!impl_->started || impl_->stopping) {
-        return {
-          .code = error_code_e::not_initialized,
-          .error = "offline SBS job manager is not running",
-        };
-      }
-      if (impl_->active_id) {
-        return {
-          .code = error_code_e::busy,
-          .error = "another offline SBS job is already active",
-          .job = impl_->jobs.at(*impl_->active_id)->snapshot,
-        };
+      if (auto blocked = impl_->creation_blocker_locked()) {
+        return std::move(*blocked);
       }
       std::string root_error;
       if (!revalidate_pins(
@@ -2451,18 +2477,8 @@ namespace offline_sbs {
     // admission after reacquiring it so a concurrent create/shutdown cannot race this job
     // into the queue.
     std::lock_guard lock {impl_->mutex};
-    if (!impl_->started || impl_->stopping) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not running",
-      };
-    }
-    if (impl_->active_id) {
-      return {
-        .code = error_code_e::busy,
-        .error = "another offline SBS job is already active",
-        .job = impl_->jobs.at(*impl_->active_id)->snapshot,
-      };
+    if (auto blocked = impl_->creation_blocker_locked()) {
+      return std::move(*blocked);
     }
     if (
       request.operation == operation_e::convert &&
@@ -2861,23 +2877,11 @@ namespace offline_sbs {
 
   service_reply_t job_service_t::cancel(const std::string_view id) {
     std::lock_guard lock {impl_->mutex};
-    if (!impl_->started || impl_->stopping) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not running",
-      };
+    service_reply_t failure;
+    const auto record = impl_->find_job_locked(id, impl_t::access_e::modify, failure);
+    if (!record) {
+      return failure;
     }
-    const auto iterator = impl_->jobs.find(std::string {id});
-    if (iterator == impl_->jobs.end()) {
-      return {
-        .code = error_code_e::not_found,
-        .error = "offline SBS job was not found",
-      };
-    }
-    // Keep an owning reference through persistence, pruning, and reply construction.
-    // A queued cancellation becomes terminal immediately and may itself be selected by
-    // retention when timestamps tie or the wall clock moves backwards.
-    const auto record = iterator->second;
     if (is_terminal(record->snapshot.state)) {
       return {
         .code = error_code_e::conflict,
@@ -2923,20 +2927,11 @@ namespace offline_sbs {
 
   service_reply_t job_service_t::clear(const std::string_view id) {
     std::lock_guard lock {impl_->mutex};
-    if (!impl_->started || impl_->stopping) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not running",
-      };
+    service_reply_t failure;
+    const auto record = impl_->find_job_locked(id, impl_t::access_e::modify, failure);
+    if (!record) {
+      return failure;
     }
-    const auto iterator = impl_->jobs.find(std::string {id});
-    if (iterator == impl_->jobs.end()) {
-      return {
-        .code = error_code_e::not_found,
-        .error = "offline SBS job was not found",
-      };
-    }
-    const auto record = iterator->second;
     if (!is_terminal(record->snapshot.state)) {
       return {
         .code = error_code_e::conflict,
@@ -2962,22 +2957,14 @@ namespace offline_sbs {
 
   service_reply_t job_service_t::get(const std::string_view id) const {
     std::lock_guard lock {impl_->mutex};
-    if (!impl_->started) {
-      return {
-        .code = error_code_e::not_initialized,
-        .error = "offline SBS job manager is not running",
-      };
-    }
-    const auto iterator = impl_->jobs.find(std::string {id});
-    if (iterator == impl_->jobs.end()) {
-      return {
-        .code = error_code_e::not_found,
-        .error = "offline SBS job was not found",
-      };
+    service_reply_t failure;
+    const auto record = impl_->find_job_locked(id, impl_t::access_e::read, failure);
+    if (!record) {
+      return failure;
     }
     return {
       .ok = true,
-      .job = iterator->second->snapshot,
+      .job = record->snapshot,
     };
   }
 

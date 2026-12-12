@@ -43,17 +43,27 @@ namespace confighttp {
 
   namespace fs = std::filesystem;
 
+  enum class page_policy_e { normal, no_store, app_covers };
+
+  static void write_page(const resp_https_t &response, const char *path, page_policy_e policy = page_policy_e::normal) {
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "text/html; charset=utf-8");
+    add_frame_guard(headers);
+    if (policy == page_policy_e::no_store) {
+      headers.emplace("Cache-Control", "no-store");
+    } else if (policy == page_policy_e::app_covers) {
+      headers.emplace("Access-Control-Allow-Origin", "https://images.igdb.com/");
+    }
+    response->write(file_handler::read_file(path), headers);
+  }
+
   /**
    * @brief Get the index page.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
    */
   void getIndexPage(resp_https_t response, req_https_t request) {
-    std::string content = file_handler::read_file(WEB_DIR "index.html");
-    SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "text/html; charset=utf-8");
-    add_frame_guard(headers);
-    response->write(content, headers);
+    write_page(response, WEB_DIR "index.html");
   }
 
   /**
@@ -62,11 +72,7 @@ namespace confighttp {
    * @param request The HTTP request object.
    */
   void getPinPage(resp_https_t response, req_https_t request) {
-    std::string content = file_handler::read_file(WEB_DIR "pin.html");
-    SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "text/html; charset=utf-8");
-    add_frame_guard(headers);
-    response->write(content, headers);
+    write_page(response, WEB_DIR "pin.html");
   }
 
   /**
@@ -75,12 +81,7 @@ namespace confighttp {
    * @param request The HTTP request object.
    */
   void getAppsPage(resp_https_t response, req_https_t request) {
-    std::string content = file_handler::read_file(WEB_DIR "apps.html");
-    SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "text/html; charset=utf-8");
-    add_frame_guard(headers);
-    headers.emplace("Access-Control-Allow-Origin", "https://images.igdb.com/");
-    response->write(content, headers);
+    write_page(response, WEB_DIR "apps.html", page_policy_e::app_covers);
   }
 
   /**
@@ -89,11 +90,7 @@ namespace confighttp {
    * @param request The HTTP request object.
    */
   void getConfigPage(resp_https_t response, req_https_t request) {
-    std::string content = file_handler::read_file(WEB_DIR "config.html");
-    SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "text/html; charset=utf-8");
-    add_frame_guard(headers);
-    response->write(content, headers);
+    write_page(response, WEB_DIR "config.html");
   }
 
   /**
@@ -119,12 +116,7 @@ namespace confighttp {
       return;
     }
 
-    std::string content = file_handler::read_file(WEB_DIR "login.html");
-    SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "text/html; charset=utf-8");
-    headers.emplace("Cache-Control", "no-store");
-    add_frame_guard(headers);
-    response->write(content, headers);
+    write_page(response, WEB_DIR "login.html", page_policy_e::no_store);
   }
 
   /**
@@ -144,11 +136,7 @@ namespace confighttp {
       return;
     }
 
-    std::string content = file_handler::read_file(WEB_DIR "welcome.html");
-    SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "text/html; charset=utf-8");
-    add_frame_guard(headers);
-    response->write(content, headers);
+    write_page(response, WEB_DIR "welcome.html");
   }
 
   /**
@@ -157,23 +145,11 @@ namespace confighttp {
    * @param request The HTTP request object.
    */
   void getTroubleshootingPage(resp_https_t response, req_https_t request) {
-    std::string content = file_handler::read_file(WEB_DIR "troubleshooting.html");
-    SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "text/html; charset=utf-8");
-    add_frame_guard(headers);
-    response->write(content, headers);
+    write_page(response, WEB_DIR "troubleshooting.html");
   }
 
   void getOfflineConversionPage(resp_https_t response, req_https_t request) {
-    const std::string content =
-      file_handler::read_file(WEB_DIR "offline-conversion.html");
-    const SimpleWeb::CaseInsensitiveMultimap headers {
-      {"Content-Type", "text/html; charset=utf-8"},
-      {"Cache-Control", "no-store"},
-      {"X-Frame-Options", "DENY"},
-      {"Content-Security-Policy", "frame-ancestors 'none';"}
-    };
-    response->write(content, headers);
+    write_page(response, WEB_DIR "offline-conversion.html", page_policy_e::no_store);
   }
 
   /**

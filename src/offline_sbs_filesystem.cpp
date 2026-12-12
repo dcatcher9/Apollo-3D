@@ -178,20 +178,18 @@ namespace offline_sbs::safe_filesystem {
              "] (Windows error " + std::to_string(error) + ")";
     }
 
+    bool absolute_drive_path(std::wstring_view path) {
+      return path.size() >= 3 &&
+             ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) &&
+             path[1] == L':' && (path[2] == L'\\' || path[2] == L'/') &&
+             path.find(L'\0') == std::wstring_view::npos;
+    }
+
     std::optional<fs::path> normalized_local_path(
       const fs::path &root,
       std::string &error
     ) {
-      const auto &supplied = root.native();
-      if (
-        supplied.size() < 3 ||
-        !(
-          (supplied[0] >= L'A' && supplied[0] <= L'Z') ||
-          (supplied[0] >= L'a' && supplied[0] <= L'z')
-        ) ||
-        supplied[1] != L':' ||
-        (supplied[2] != L'\\' && supplied[2] != L'/')
-      ) {
+      if (!absolute_drive_path(root.native())) {
         error =
           "no-follow tree root must use an absolute local drive path";
         return std::nullopt;
@@ -205,16 +203,7 @@ namespace offline_sbs::safe_filesystem {
       }
       absolute = absolute.lexically_normal();
       absolute.make_preferred();
-      const auto &native = absolute.native();
-      if (
-        native.size() < 3 ||
-        !(
-          (native[0] >= L'A' && native[0] <= L'Z') ||
-          (native[0] >= L'a' && native[0] <= L'z')
-        ) ||
-        native[1] != L':' ||
-        (native[2] != L'\\' && native[2] != L'/')
-      ) {
+      if (!absolute_drive_path(absolute.native())) {
         error =
           "no-follow tree root must use an absolute local drive path";
         return std::nullopt;
@@ -600,13 +589,7 @@ namespace offline_sbs::safe_filesystem {
       }
     }
 
-    bool measure_node(
-      opened_node_t &node,
-      tree_measurement_t &measurement,
-      const std::size_t depth,
-      std::size_t &visited_nodes,
-      std::string &error
-    ) {
+    bool visit_tree_node(std::size_t depth, std::size_t &visited_nodes, std::string &error) {
       if (depth > max_tree_depth) {
         error = "no-follow tree exceeds the supported directory depth";
         return false;
@@ -616,6 +599,19 @@ namespace offline_sbs::safe_filesystem {
         return false;
       }
       ++visited_nodes;
+      return true;
+    }
+
+    bool measure_node(
+      opened_node_t &node,
+      tree_measurement_t &measurement,
+      const std::size_t depth,
+      std::size_t &visited_nodes,
+      std::string &error
+    ) {
+      if (!visit_tree_node(depth, visited_nodes, error)) {
+        return false;
+      }
       if (
         (node.attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
       ) {
@@ -799,15 +795,9 @@ namespace offline_sbs::safe_filesystem {
       std::size_t &visited_nodes,
       std::string &error
     ) {
-      if (depth > max_tree_depth) {
-        error = "no-follow tree exceeds the supported directory depth";
+      if (!visit_tree_node(depth, visited_nodes, error)) {
         return false;
       }
-      if (visited_nodes >= max_visited_tree_nodes) {
-        error = "no-follow tree exceeds the supported entry count";
-        return false;
-      }
-      ++visited_nodes;
       const bool reparse =
         (node.attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
       const bool directory =
