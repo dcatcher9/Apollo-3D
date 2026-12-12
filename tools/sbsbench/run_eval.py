@@ -382,6 +382,7 @@ def metric_contract_files():
         os.path.join(SCRIPT_DIR, "sbs_stereo_window_metrics.py"),
         os.path.join(SCRIPT_DIR, "sbs_subtitle_metrics.py"),
         os.path.join(SCRIPT_DIR, "sbs_warp_shear_metrics.py"),
+        os.path.join(SCRIPT_DIR, "sbs_mapping_shape.py"),
         os.path.join(SCRIPT_DIR, "direct_geometry_contract.py"),
         os.path.join(SCRIPT_DIR, "thresholds.json"),
     ]

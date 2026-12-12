@@ -534,6 +534,7 @@ class EvalContractTests(unittest.TestCase):
             "sbs_interocular_phase_chroma.py",
             "sbs_interocular_photometric_rivalry.py", "sbs_stereo_window_metrics.py",
             "sbs_subtitle_metrics.py", "sbs_warp_shear_metrics.py",
+            "sbs_mapping_shape.py",
             "direct_geometry_contract.py", "thresholds.json",
         })
 

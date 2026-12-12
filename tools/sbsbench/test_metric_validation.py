@@ -1042,6 +1042,7 @@ class LabelProvenanceTests(unittest.TestCase):
                 "sbs_stereo_window_metrics.py": "window-v1\n",
                 "sbs_subtitle_metrics.py": "subtitle-v1\n",
                 "sbs_warp_shear_metrics.py": "shear-v1\n",
+                "sbs_mapping_shape.py": "shape-v1\n",
                 "direct_geometry_contract.py": "direct-geometry-v1\n",
                 "thresholds.json": "{}\n",
                 "run_eval.py": "runner-v1\n",

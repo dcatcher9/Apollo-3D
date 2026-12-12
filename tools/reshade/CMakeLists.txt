@@ -937,16 +937,21 @@ if(BUILD_TESTING)
     # Session-level tests) and its known gaps C1 and C2. A GPU check run with the
     # contract tests, where the official runtime and the frozen shaders are
     # configured.
-    if(SUNSHINE_GAME3D_RESHADE_RUNTIME AND SUNSHINE_GAME3D_FROZEN_SHADERS)
-      set(native_provider_output "${CMAKE_CURRENT_BINARY_DIR}/native_provider_continuity")
-      add_test(NAME reshade_native_provider_continuity_output COMMAND "${CMAKE_COMMAND}" -E rm -rf "${native_provider_output}")
-      set_tests_properties(reshade_native_provider_continuity_output PROPERTIES FIXTURES_SETUP native_provider_output LABELS "contract;gpu")
-      add_test(NAME reshade_native_provider_continuity COMMAND reshade_game3d_native_provider_runtime_test
-        "${SUNSHINE_GAME3D_RESHADE_RUNTIME}" "${SUNSHINE_GAME3D_FROZEN_SHADERS}" "$<TARGET_FILE:SunshineSBSTest>" "${native_provider_output}"
-        1280 720 "$<TARGET_FILE:reshade_frame_generation_interposer>")
-      set_tests_properties(reshade_native_provider_continuity PROPERTIES LABELS "contract;gpu" RUN_SERIAL TRUE
-        RESOURCE_LOCK gpu TIMEOUT 240 FIXTURES_REQUIRED native_provider_output)
-    endif()
+    function(add_interposed_gpu_test name target fixture directory timeout)
+      if(NOT SUNSHINE_GAME3D_RESHADE_RUNTIME OR NOT SUNSHINE_GAME3D_FROZEN_SHADERS)
+        return()
+      endif()
+      set(output "${CMAKE_CURRENT_BINARY_DIR}/${directory}")
+      add_test(NAME ${name}_output COMMAND "${CMAKE_COMMAND}" -E rm -rf "${output}")
+      set_tests_properties(${name}_output PROPERTIES FIXTURES_SETUP ${fixture} LABELS "contract;gpu")
+      add_test(NAME ${name} COMMAND ${target}
+        "${SUNSHINE_GAME3D_RESHADE_RUNTIME}" "${SUNSHINE_GAME3D_FROZEN_SHADERS}" "$<TARGET_FILE:SunshineSBSTest>"
+        "${output}" ${ARGN} "$<TARGET_FILE:reshade_frame_generation_interposer>")
+      set_tests_properties(${name} PROPERTIES LABELS "contract;gpu" RUN_SERIAL TRUE
+        RESOURCE_LOCK gpu TIMEOUT ${timeout} FIXTURES_REQUIRED ${fixture})
+    endfunction()
+    add_interposed_gpu_test(reshade_native_provider_continuity reshade_game3d_native_provider_runtime_test
+      native_provider_output native_provider_continuity 240 1280 720)
     # Seeded randomized frame timelines through the same fixture and
     # interposer, judged by the continuity invariant and the oracle at each
     # copy decision (README, Session-level tests): the fixed seed set, as a
@@ -959,16 +964,8 @@ if(BUILD_TESTING)
     if(MINGW)
       target_link_options(reshade_game3d_session_timeline_runtime_test PRIVATE -static)
     endif()
-    if(SUNSHINE_GAME3D_RESHADE_RUNTIME AND SUNSHINE_GAME3D_FROZEN_SHADERS)
-      set(session_timeline_output "${CMAKE_CURRENT_BINARY_DIR}/session_timelines")
-      add_test(NAME reshade_session_timelines_output COMMAND "${CMAKE_COMMAND}" -E rm -rf "${session_timeline_output}")
-      set_tests_properties(reshade_session_timelines_output PROPERTIES FIXTURES_SETUP session_timeline_output LABELS "contract;gpu")
-      add_test(NAME reshade_session_timelines COMMAND reshade_game3d_session_timeline_runtime_test
-        "${SUNSHINE_GAME3D_RESHADE_RUNTIME}" "${SUNSHINE_GAME3D_FROZEN_SHADERS}" "$<TARGET_FILE:SunshineSBSTest>" "${session_timeline_output}"
-        "$<TARGET_FILE:reshade_frame_generation_interposer>")
-      set_tests_properties(reshade_session_timelines PROPERTIES LABELS "contract;gpu" RUN_SERIAL TRUE
-        RESOURCE_LOCK gpu TIMEOUT 480 FIXTURES_REQUIRED session_timeline_output)
-    endif()
+    add_interposed_gpu_test(reshade_session_timelines reshade_game3d_session_timeline_runtime_test
+      session_timeline_output session_timelines 480)
     add_executable(reshade_game3d_native_runtime_d3d11_test test_game3d_native_runtime_d3d11.cpp)
     add_executable(reshade_game3d_source_alpha_runtime_test test_game3d_source_alpha_runtime.cpp)
     target_compile_definitions(reshade_game3d_source_alpha_runtime_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -1008,15 +1005,7 @@ if(BUILD_TESTING)
     if(MINGW)
       target_link_options(reshade_addon_unload_runtime_test PRIVATE -static)
     endif()
-    if(SUNSHINE_GAME3D_RESHADE_RUNTIME AND SUNSHINE_GAME3D_FROZEN_SHADERS)
-      set(addon_unload_output "${CMAKE_CURRENT_BINARY_DIR}/addon_unload_runtime")
-      add_test(NAME reshade_addon_unload_runtime_output COMMAND "${CMAKE_COMMAND}" -E rm -rf "${addon_unload_output}")
-      set_tests_properties(reshade_addon_unload_runtime_output PROPERTIES FIXTURES_SETUP addon_unload_output LABELS "contract;gpu")
-      add_test(NAME reshade_addon_unload_runtime COMMAND reshade_addon_unload_runtime_test
-        "${SUNSHINE_GAME3D_RESHADE_RUNTIME}" "${SUNSHINE_GAME3D_FROZEN_SHADERS}" "$<TARGET_FILE:SunshineSBSTest>" "${addon_unload_output}"
-        "$<TARGET_FILE:reshade_frame_generation_interposer>")
-      set_tests_properties(reshade_addon_unload_runtime PROPERTIES LABELS "contract;gpu" RUN_SERIAL TRUE
-        RESOURCE_LOCK gpu TIMEOUT 200 FIXTURES_REQUIRED addon_unload_output)
-    endif()
+    add_interposed_gpu_test(reshade_addon_unload_runtime reshade_addon_unload_runtime_test
+      addon_unload_output addon_unload_runtime 200)
   endif()
 endif()
