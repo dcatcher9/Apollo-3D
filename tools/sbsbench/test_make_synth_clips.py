@@ -9,6 +9,7 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from png_test_support import assert_fixture_equal  # noqa: E402
 import make_synth_clips  # noqa: E402
 
 
@@ -224,7 +225,7 @@ class SubtitleSyntheticClipTests(unittest.TestCase):
                             committed_bytes = stream.read()
                         with open(os.path.join(generated, relative_path), "rb") as stream:
                             generated_bytes = stream.read()
-                        self.assertEqual(committed_bytes, generated_bytes, relative_path)
+                        assert_fixture_equal(self, committed_bytes, generated_bytes, relative_path)
 
                     source_ids = sorted(
                         filename for filename in os.listdir(generated)

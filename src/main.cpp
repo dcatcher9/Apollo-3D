@@ -125,7 +125,7 @@ namespace {
     if (!cursor_refresh_queued.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
       return;
     }
-    task_pool.push([]() {
+    lifecycle_pool.push([]() {
       platf::primary_display::refresh_exclusive_cursor_clip();
       cursor_refresh_queued.store(false, std::memory_order_release);
     });
@@ -158,7 +158,7 @@ namespace {
   void queue_exclusive_display_reconcile_retry(
     platf::primary_display::detail::exclusive_reconcile_retry_t::ticket_t ticket
   ) {
-    task_pool.pushDelayed(
+    lifecycle_pool.pushDelayed(
       [ticket]() {
         const auto current_session_generation = platf::primary_display::exclusive_session_generation();
         std::optional<std::uint64_t> retry_scheduler_generation;
@@ -188,7 +188,7 @@ namespace {
     std::optional<std::uint64_t> expected_session_generation,
     std::uint64_t scheduler_generation
   ) {
-    task_pool.push([expected_session_generation, scheduler_generation]() {
+    lifecycle_pool.push([expected_session_generation, scheduler_generation]() {
       const auto session_generation = expected_session_generation.value_or(
         platf::primary_display::exclusive_session_generation()
       );
@@ -417,7 +417,7 @@ WINAPI BOOL ConsoleCtrlHandler(DWORD type) {
 int main(int argc, char *argv[]) {
   lifetime::argv = argv;
 
-  task_pool_util::TaskPool::task_id_t force_shutdown = nullptr;
+  std::atomic<task_pool_util::TaskPool::task_id_t> force_shutdown {0};
 
   // Avoid searching the PATH in case a user has configured their system insecurely
   // by placing a user-writable directory in the system-wide PATH variable.
@@ -638,7 +638,7 @@ int main(int argc, char *argv[]) {
         logging::log_flush();
         lifetime::debug_trap();
       };
-      force_shutdown = task_pool.pushDelayed(task, 10s);
+      force_shutdown = watchdog_pool.pushDelayed(task, 10s);
     }
 
     if (session_monitor_hwnd_future.wait_for(1s) != std::future_status::ready) {
@@ -654,6 +654,8 @@ int main(int argc, char *argv[]) {
   };
   auto session_monitor_join_thread_guard = util::fail_guard(stop_session_monitor);
 
+  watchdog_pool.start(1);
+  lifecycle_pool.start(1);
   task_pool.start(1);
 
   // Create signal handler after logging has been initialized
@@ -667,7 +669,7 @@ int main(int argc, char *argv[]) {
       lifetime::debug_trap();
     };
 
-    force_shutdown = task_pool.pushDelayed(task, 10s);
+    force_shutdown = watchdog_pool.pushDelayed(task, 10s);
 
     shutdown_event->raise(true);
   });
@@ -680,7 +682,7 @@ int main(int argc, char *argv[]) {
       logging::log_flush();
       lifetime::debug_trap();
     };
-    force_shutdown = task_pool.pushDelayed(task, 10s);
+    force_shutdown = watchdog_pool.pushDelayed(task, 10s);
 
     shutdown_event->raise(true);
   });
@@ -721,7 +723,7 @@ int main(int argc, char *argv[]) {
         logging::log_flush();
         lifetime::debug_trap();
       };
-      force_shutdown = task_pool.pushDelayed(task, 10s);
+      force_shutdown = watchdog_pool.pushDelayed(task, 10s);
     }
     video::drain_async_teardown_workers();
   });
@@ -827,6 +829,13 @@ int main(int argc, char *argv[]) {
   // Wait for shutdown
   shutdown_event->view();
 
+  // Include app undo commands and offline conversion shutdown in the outer bound.
+  const auto server_watchdog = watchdog_pool.pushDelayed([] {
+    BOOST_LOG(fatal) << "Shutdown stalled while draining host services"sv;
+    logging::log_flush();
+    lifetime::debug_trap();
+  }, 90s);
+  system_tray::drain_stop_requests();
   httpThread.join();
   configThread.join();
   rtspThread.join();
@@ -838,6 +847,7 @@ int main(int argc, char *argv[]) {
   // synchronously before stopping the task pool so timer resolution, WLAN, and input state are
   // always restored during an orderly host shutdown.
   stream::session::flush_platform_state();
+  watchdog_pool.cancel(server_watchdog);
 
   // UI/API shutdown does not necessarily pass through the signal handler that arms this policy.
   // Keep the established delayed debug-trap watchdog alive across local-presenter and driver
@@ -848,7 +858,7 @@ int main(int argc, char *argv[]) {
       logging::log_flush();
       lifetime::debug_trap();
     };
-    force_shutdown = task_pool.pushDelayed(task, 10s);
+    force_shutdown = watchdog_pool.pushDelayed(task, 10s);
   }
 
   // RTSP shutdown above has stopped and joined capture, encode, audio, control, and input. Only
@@ -861,14 +871,18 @@ int main(int argc, char *argv[]) {
   game_setup_shutdown_guard.disable();
 
   // The hidden monitor still owns Win32 and logging state. Join it under the live watchdog before
-  // process-wide workers and the task pool that carries the watchdog are drained.
+  // process-wide workers and the watchdog pool are drained.
   stop_session_monitor();
 
   video::drain_async_teardown_workers();
   async_teardown_drain_guard.disable();
 
+  lifecycle_pool.stop();
+  lifecycle_pool.join();
   task_pool.stop();
   task_pool.join();
+  watchdog_pool.stop();
+  watchdog_pool.join();
 
   // Restore global NVIDIA control panel settings
   if (nvprefs_instance.owning_undo_file() && nvprefs_instance.load()) {

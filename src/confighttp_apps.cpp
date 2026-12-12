@@ -6,9 +6,11 @@
 
 // standard includes
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -28,10 +30,28 @@
 #include "nvhttp.h"
 #include "platform/common.h"
 #include "process.h"
+#include "platform/windows/atomic_file.h"
 
 using namespace std::literals;
 
 namespace confighttp {
+  static nlohmann::json commit_apps(const nlohmann::json &apps) {
+    proc::validate_apps(apps);
+    if (!file_handler::replace_contents(config::stream.file_apps, apps.dump(4))) {
+      throw std::runtime_error("Could not save the apps file");
+    }
+    // Replacement has committed. A reload failure must not invite a duplicate save.
+    auto result = proc::refresh_result_e::failed;
+    try {
+      result = nvhttp::reload_apps(config::stream.file_apps);
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "Could not activate saved apps: "sv << e.what();
+    }
+    const bool applied = result == proc::refresh_result_e::applied;
+    const bool deferred = result == proc::refresh_result_e::deferred;
+    return {{"saved", true}, {"status", applied}, {"reload", applied ? "applied" : deferred ? "deferred" : "failed"}};
+  }
+
   /**
    * @brief Get the list of available applications.
    * @param response The HTTP response object.
@@ -108,8 +128,6 @@ namespace confighttp {
   void saveApp(resp_https_t response, req_https_t request) {
     BOOST_LOG(info) << config::stream.file_apps;
     try {
-      // TODO: Input Validation
-
       // Read the input JSON from the request body.
       nlohmann::json inputTree = nlohmann::json::parse(request->content);
 
@@ -121,13 +139,7 @@ namespace confighttp {
       proc::migrate_apps(&fileTree, &inputTree);
 
       // Write the updated file tree back to disk.
-      file_handler::write_file(config::stream.file_apps.c_str(), fileTree.dump(4));
-      nvhttp::reload_apps(config::stream.file_apps);
-
-      // Prepare and send the output response.
-      nlohmann::json outputTree;
-      outputTree["status"] = true;
-      send_response(response, outputTree);
+      send_response(response, commit_apps(fileTree));
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "SaveApp: "sv << e.what();
       bad_request(response, request, e.what());
@@ -201,7 +213,6 @@ namespace confighttp {
   void reorderApps(resp_https_t response, req_https_t request) {
     try {
       nlohmann::json input_tree = nlohmann::json::parse(request->content);
-      nlohmann::json output_tree;
 
       // Read the existing apps file.
       std::string content = file_handler::read_file(config::stream.file_apps.c_str());
@@ -236,13 +247,7 @@ namespace confighttp {
       fileTree["apps"] = reorder_app_list(std::move(original_apps_list), order_uuids_json);
 
       // Write the modified fileTree back to the apps configuration file.
-      file_handler::write_file(config::stream.file_apps.c_str(), fileTree.dump(4));
-
-      // Notify relevant parts of the system that the apps configuration has changed.
-      nvhttp::reload_apps(config::stream.file_apps);
-
-      output_tree["status"] = true;
-      send_response(response, output_tree);
+      send_response(response, commit_apps(fileTree));
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "ReorderApps: "sv << e.what();
       bad_request(response, request, e.what());
@@ -283,17 +288,21 @@ namespace confighttp {
       }
 
       // Write the updated JSON back to the file.
-      file_handler::write_file(config::stream.file_apps.c_str(), fileTree.dump(4));
-      nvhttp::reload_apps(config::stream.file_apps);
-
-      // Prepare and send the response.
-      nlohmann::json outputTree;
-      outputTree["status"] = true;
-      send_response(response, outputTree);
+      send_response(response, commit_apps(fileTree));
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "DeleteApp: "sv << e.what();
       bad_request(response, request, e.what());
     }
+  }
+
+  // Only the management thread replaces this worker. Join after that thread
+  // exits, before destroying the server referenced by the shared response.
+  static std::jthread cover_worker;
+  static std::atomic_bool cover_busy {false};
+
+  void drain_cover_worker() {
+    cover_worker.request_stop();
+    if (cover_worker.joinable()) cover_worker.join();
   }
 
   /**
@@ -315,23 +324,42 @@ namespace confighttp {
       std::string url = input_tree.value("url", "");
       const std::string coverdir = platf::appdata().string() + "/covers/";
       file_handler::make_directory(coverdir);
-      std::string path = coverdir + http::url_escape(key) + ".png";
+      const auto escaped = http::url_escape(key);
+      if (escaped.empty()) throw std::runtime_error("Invalid cover key");
+      std::string path = coverdir + escaped + ".png";
+      if (cover_busy.load()) {
+        bad_request(response, request, "Another cover download is still in progress");
+        return;
+      }
       if (!url.empty()) {
         if (http::url_get_host(url) != "images.igdb.com") {
           bad_request(response, request, "Only images.igdb.com is allowed");
           return;
         }
-        if (!http::download_file(url, path)) {
-          bad_request(response, request, "Failed to download cover");
-          return;
+        cover_busy = true;
+        try {
+          cover_worker = std::jthread([response, request, url, path](std::stop_token stop) {
+            try {
+              if (http::download_file(url, path, CURL_SSLVERSION_TLSv1_2, stop)) {
+                send_response(response, {{"status", true}, {"path", path}});
+              } else if (!stop.stop_requested()) {
+                bad_request(response, request, "Failed to download cover");
+              }
+            } catch (const std::exception &e) {
+              BOOST_LOG(warning) << "Cover download failed: "sv << e.what();
+              if (!stop.stop_requested()) bad_request(response, request, "Cover download failed");
+            }
+            cover_busy = false;
+          });
+        } catch (...) {
+          cover_busy = false;
+          throw;
         }
+        return;
       } else {
         auto data = SimpleWeb::Crypto::Base64::decode(input_tree.value("data", ""));
         // Binary: a text-mode stream would write every 0x0A of the image as 0x0D 0x0A.
-        std::ofstream imgfile(path, std::ios::binary | std::ios::trunc);
-        imgfile.write(data.data(), static_cast<std::streamsize>(data.size()));
-        imgfile.close();
-        if (!imgfile) {
+        if (data.empty() || !file_handler::replace_contents(path, data)) {
           bad_request(response, request, "Failed to save cover");
           return;
         }

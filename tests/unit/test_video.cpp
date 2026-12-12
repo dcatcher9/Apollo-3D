@@ -8307,7 +8307,7 @@ TEST(AsyncTeardownLifecycleSourceTests, DrainsTrackedOwnersBeforeProcessGlobals)
   );
   const auto ar_guard = main_source.find("auto ar_glasses_deinit_guard = ar_glasses::init();");
   const auto initial_encoder_probe = main_source.find("if (video::probe_encoders()) {");
-  const auto arm_watchdog = main_source.find("task_pool.pushDelayed(task, 10s)", normal_shutdown);
+  const auto arm_watchdog = main_source.find("watchdog_pool.pushDelayed(task, 10s)", normal_shutdown);
   const auto stop_process = main_source.find("proc::proc.terminate(false, false);", arm_watchdog);
   const auto stop_local = main_source.find("ar_glasses_deinit_guard.reset();", stop_process);
   const auto stop_monitor = main_source.find("stop_session_monitor();", stop_local);

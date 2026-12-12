@@ -2,8 +2,8 @@
 
   train2.py <out dir> --bank <bank dir> [--steps 500] [--batch 24] [--seed 27] [--data-seed SEED] [--lr 1.5e-3]
             [--blr 3e-4] [--workers 8] [--blob-weight .04]
-            [--real <real bank>] [--real-n 4] [--real-seed 27]
-            [--resume <out dir>/ckpt-<step>.pt]
+            [--real <real bank>] [--real-n 3] [--real-seed 27]
+            [--resume <out dir>/ckpt-<step>.pt | --warm-start <weights.pt>]
 
 --seed sets the first weights; --data-seed (default --seed) the bank's seed: a run reads items 0, 1, 2, ... of
 <bank>/s<data-seed> in order, from the start again when the bank is used up (audit 2 D7: a 2000-step run reads a
@@ -141,19 +141,38 @@ class Bank(torch.utils.data.Dataset):
         self.size = self.manifest['n']
         if not (self.dir / f'{self.size - 1:06d}.npz').exists():
             raise SystemExit(f'{self.dir}: the manifest says {self.size} items, item {self.size - 1} is missing')
-        missing = sorted(set(keys) - set(np.load(self.dir / f'{self.size - 1:06d}.npz').files))
+        last = self.dir / f'{self.size - 1:06d}.npz'
+        try:
+            with last.open('rb') as stream, np.load(stream) as archive:
+                missing = sorted(set(keys) - set(archive.files))
+        except Exception as exc:
+            raise OSError(f'{last}: unreadable bank archive ({exc})') from exc
         if missing:  # a bank of labels before these (audit 12-07: a KeyError in a loader's worker said nothing)
-            raise SystemExit(f'{self.dir}: its items lack {missing}; render the bank again with this code')
+            raise SystemExit(f'{last}: missing labels {missing}; render the bank again with this code')
 
     def __len__(self):
         return self.n
 
     def __getitem__(self, k):
         k = (self.start + k) % self.size
-        rgb = cv2.imread(str(self.dir / f'{k:06d}.png'), cv2.IMREAD_COLOR)[..., ::-1].copy()
-        z = np.load(self.dir / f'{k:06d}.npz')
-        return (torch.from_numpy(rgb),) + tuple(torch.from_numpy(z[key].astype(np.float32) if key == 'weight'
-                                                                 else z[key]) for key in self.keys)
+        path = self.dir / f'{k:06d}.png'
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if image is None:
+            raise OSError(f'Missing or unreadable bank image: {path}')
+        if 'shapes' in self.manifest and image.shape[:2] != BK.E.SHAPES[self.manifest['shapes'][k]]:
+            raise OSError(f'{path}: image shape {image.shape[:2]} disagrees with manifest')
+        labels = path.with_suffix('.npz')
+        try:
+            with labels.open('rb') as stream, np.load(stream) as z:
+                fields = []
+                for key in self.keys:
+                    data = z[key]
+                    if key in BK.PIXEL_LABELS and data.shape != image.shape[:2]:
+                        raise ValueError(f'{key} shape {data.shape} disagrees with image {image.shape[:2]}')
+                    fields.append(torch.from_numpy(data.astype(np.float32) if key == 'weight' else data))
+        except Exception as exc:
+            raise OSError(f'{labels}: invalid bank labels ({exc})') from exc
+        return (torch.from_numpy(image[..., ::-1].copy()), *fields)
 
 
 REAL_GAIN, REAL_OFFSET = .12, 12.  # a real frame's reading: its levels times 1 +- .12, plus or minus 12
@@ -174,6 +193,8 @@ def batches(shapes, size, batch, steps, real=None, n=0, seed=0, least=30):
     The batches are then put by shape within each RUN of them in a row (round s2: the card's kept blocks fit one
     shape, and a change of shape every step left them in pieces; not longer runs, which the optimiser's running
     means would follow)."""
+    if batch <= 0 or steps < 0 or (real is not None and not 0 <= n <= batch) or size <= 0 or len(shapes) != size:
+        raise ValueError('Invalid batch, step count, bank size or real-image count')
     lines, out, k, turn = {}, [], 0, {}
     rng = np.random.default_rng([seed, 55])
     for s in sorted(set(real or ())):
@@ -216,7 +237,10 @@ class Mixed(torch.utils.data.Dataset):
         item = list(self.real[r])
         rng = np.random.default_rng([91, r, use])
         gain, offset = 1 + REAL_GAIN * rng.uniform(-1, 1), REAL_OFFSET * rng.uniform(-1, 1)
-        for at in (0, 1 + self.real.keys.index('colour')):
+        indices = [0]
+        if 'colour' in self.real.keys:
+            indices.append(1 + self.real.keys.index('colour'))
+        for at in indices:
             item[at] = (item[at].float() * gain + offset).round().clamp(0, 255).byte()
         return tuple(item)
 
@@ -439,7 +463,24 @@ def losses(m, maps, unit, lines, b, blob_weight=BLOB_WEIGHT):
     return out
 
 
-def main():
+def save_checkpoint(value, path):
+    temporary = path.with_suffix(path.suffix + '.tmp')
+    torch.save(value, temporary)
+    temporary.replace(path)
+
+
+def validate_resume(previous, current, first):
+    if not 0 <= first < current['steps']:
+        raise SystemExit('Checkpoint step is outside the requested training run')
+    fields = ('steps', 'batch', 'seed', 'data_seed', 'real_n', 'real_seed', 'bank_manifest',
+              'real_manifest', 'lr', 'blr', 'blob_weight', 'training_keys', 'schedule')
+    changed = [key for key in fields if previous.get(key) != current.get(key)]
+    if changed:
+        raise SystemExit('Cannot resume with different or unrecorded training inputs: ' + ', '.join(changed)
+                         + '. Use --warm-start with a new output folder for a new experiment.')
+
+
+def main(keys=KEYS):
     ap = argparse.ArgumentParser()
     ap.add_argument('out', type=Path)
     ap.add_argument('--bank', type=Path, required=True)
@@ -454,10 +495,14 @@ def main():
     ap.add_argument('--real', type=Path, default=None, help="a bank of labelled real frames (real_bank's)")
     ap.add_argument('--real-n', type=int, default=3, help='with --real: pictures of each batch taken from it')
     ap.add_argument('--real-seed', type=int, default=27, help="the real bank's seed folder")
-    ap.add_argument('--resume', type=Path, default=None, help='a checkpoint of this run (ckpt-<step>.pt) to go on from')
+    start = ap.add_mutually_exclusive_group()
+    start.add_argument('--resume', type=Path, help='continue the identical run from ckpt-<step>.pt')
+    start.add_argument('--warm-start', type=Path, help='initialize only the weights for a new run')
     ap.add_argument('--other-code', action='store_true', help='train on a bank that other code rendered')
     ap.add_argument('--plain-grounds', action='store_true', help='train on a bank rendered without hard grounds')
     a = ap.parse_args()
+    if a.batch < 1 or a.steps < 1 or (a.real and not 0 <= a.real_n <= a.batch):
+        ap.error('Require positive --batch and --steps and 0 <= --real-n <= --batch with --real')
     if a.out.exists() and not a.resume:
         raise SystemExit(f'{a.out} exists, not reusing it')
     data_seed = a.seed if a.data_seed is None else a.data_seed
@@ -465,6 +510,10 @@ def main():
     dev = torch.device('cuda')
     cap_gpu()
     m = Net().to(dev).to(memory_format=torch.channels_last)
+    if a.warm_start:
+        weights = torch.load(a.warm_start, map_location='cpu', weights_only=True)
+        m.load_state_dict(weights['model'])
+        del weights
     rest = [p for n, p in m.named_parameters() if not n.startswith('backbone.')]
     opt = torch.optim.AdamW([dict(params=rest, lr=a.lr), dict(params=list(m.backbone.parameters()), lr=a.blr)],
                             weight_decay=1e-4)
@@ -473,20 +522,24 @@ def main():
         .05 + .475 * (1 + math.cos(math.pi * (s - DECAY_FROM * a.steps) / ((1 - DECAY_FROM) * a.steps)))))
     first, log = 0, []
     if a.resume:
-        ck = torch.load(a.resume, map_location=dev, weights_only=False)
+        ck = torch.load(a.resume, map_location=dev, weights_only=True)
+        if not {'model', 'args', 'step', 'log', 'opt', 'sched', 'rng'} <= ck.keys():
+            raise SystemExit('Resume needs a training checkpoint. Use --warm-start to load weights only.')
         m.load_state_dict(ck['model'])
         opt.load_state_dict(ck['opt'])
         sched.load_state_dict(ck['sched'])
         first, log = ck['step'], ck['log']
         torch.set_rng_state(ck['rng'].cpu())  # loaded onto the GPU with the rest
-    pictures = Bank(a.bank, data_seed, (a.steps - first) * a.batch, start=first * a.batch)
+        if 'cuda_rng' in ck:
+            torch.cuda.set_rng_state(ck['cuda_rng'].cpu())
+    pictures = Bank(a.bank, data_seed, (a.steps - first) * a.batch, start=first * a.batch, keys=keys)
     # The bank is of this code and of the hard grounds, or the run says it is not (round c22 was rendered without
     # the hard grounds and nobody saw it; a bank of other labels trains without a word).
     code = paths.code_hash('bank.py')
     if pictures.manifest.get('code') != code and not a.other_code:
         raise SystemExit(f"{pictures.dir}: rendered by other code ({pictures.manifest.get('code')}, now {code}); "
                          'render it again, or pass --other-code')
-    if 'TEXT_MASK_HARD_GROUNDS' not in (pictures.manifest.get('env') or {}) and not a.plain_grounds:
+    if not (pictures.manifest.get('env') or {}).get('TEXT_MASK_HARD_GROUNDS') and not a.plain_grounds:
         raise SystemExit(f'{pictures.dir}: rendered without TEXT_MASK_HARD_GROUNDS; render it again, or pass '
                          '--plain-grounds')
     # a bank from before round c21 names no shapes: every picture 544 rows by 960
@@ -496,16 +549,27 @@ def main():
         shapes = [shapes[0]] * pictures.size
     real = real_shapes = None
     if a.real:
-        real = Bank(a.real, a.real_seed, 0)
+        real = Bank(a.real, a.real_seed, 0, keys=keys)
         real_shapes = real.manifest.get('shapes')
         if not real_shapes or len(real_shapes) != real.size:
             raise SystemExit('--real: the real bank names no shape for each frame; build it again')
-        both = sum(s in set(shapes) for s in real_shapes)
+        available = set(shapes)
+        both = sum(s in available for s in real_shapes)
         print(f'{real.dir}: {real.size} real frames ({both} of a shape the bank has), {a.real_n} of each batch '
               'of their shapes', flush=True)
+    args = vars(a) | dict(out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
+                          real=str(a.real) if a.real else None, training_keys=tuple(keys),
+                          warm_start=str(a.warm_start) if a.warm_start else None,
+                          schedule=dict(warmup=WARM, decay_from=DECAY_FROM, floor=.05, shape_run=RUN),
+                          bank_manifest=pictures.manifest, real_manifest=real.manifest if real is not None else None)
+    if a.resume:
+        validate_resume(ck['args'], args, first)
+        args['warm_start'] = ck['args'].get('warm_start')
+        del ck
     a.out.mkdir(parents=True, exist_ok=bool(a.resume))
     print(f'{pictures.dir}: {pictures.size} items, {a.steps * a.batch / pictures.size:.2f} passes', flush=True)
     more = dict(persistent_workers=True, prefetch_factor=4) if a.workers > 0 else {}
+    more['generator'] = torch.Generator().manual_seed(data_seed)
     source = mixed_source(pictures, real)
     if mixed:  # batches of one shape, from the stream's start (so a resumed run reads what the whole one would)
         pictures.start = 0
@@ -519,9 +583,6 @@ def main():
     slow = float(os.environ.get('TEXT_MASK_SLOW', SLOW))
     mark = None  # (step, time) of the last logged step, the start of the pace's window
     acc, seen = {}, 0  # the loss terms summed since the last log line
-    args = vars(a) | dict(out=str(a.out), bank=str(a.bank), resume=str(a.resume) if a.resume else None,
-                          real=str(a.real) if a.real else None,
-                          bank_manifest=pictures.manifest)
     # Batches of seven shapes leave the card's kept blocks in pieces that fit no other shape, so they are let go
     # when the shape changes (the last step's tensors first: they pin their blocks); batches() keeps a shape for
     # several steps.
@@ -532,7 +593,7 @@ def main():
             rgb = b = x = maps = unit = lines = parts = loss = None
             torch.cuda.empty_cache()
         rgb = batch[0].to(dev, non_blocking=True)
-        b = {k: v.to(dev, non_blocking=True) for k, v in zip(KEYS, batch[1:])}
+        b = {k: v.to(dev, non_blocking=True) for k, v in zip(keys, batch[1:])}
         x = (rgb.permute(0, 3, 1, 2).float() / 255).contiguous(memory_format=torch.channels_last)
         with torch.autocast('cuda', dtype=torch.bfloat16):
             maps, unit, lines = m(x, with_lines=True)
@@ -557,10 +618,10 @@ def main():
                                  f'Engine first) and run again')
             mark = step, now
         if (step + 1) % CHECKPOINT == 0 and step + 1 < a.steps:
-            torch.save(dict(kind='net', model=m.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
-                            step=step + 1, log=log, rng=torch.get_rng_state(), args=args),
+            save_checkpoint(dict(kind='net', model=m.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
+                            step=step + 1, log=log, rng=torch.get_rng_state(), cuda_rng=torch.cuda.get_rng_state(), args=args),
                        a.out / f'ckpt-{step + 1}.pt')
-    torch.save(dict(kind='net', model=m.state_dict(), args=args), a.out / 'net.pt')
+    save_checkpoint(dict(kind='net', model=m.state_dict(), args=args), a.out / 'net.pt')
     (a.out / 'log.json').write_text(json.dumps(log), encoding='utf-8')
     print(f'done {a.steps} steps in {time.time() - t0:.0f} s, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} '
           'GiB')

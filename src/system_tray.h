@@ -94,4 +94,5 @@ namespace system_tray {
    * @return 0 after stopping the threaded tray.
    */
   int end_tray_threaded();
+  void drain_stop_requests();
 }  // namespace system_tray

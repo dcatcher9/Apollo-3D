@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <dxgi.h>
 #include <fstream>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <NvInferPlugin.h>
 #include <NvOnnxParser.h>
@@ -68,6 +69,9 @@ namespace models::tensorrt_engine_pool {
   std::mutex g_trt_mutex;
   std::condition_variable g_trt_context_available;
   std::mutex g_tensorrt_compile_mutex;
+  // Protected by the compile mutex. A second caller repairing the same failed
+  // generation should use the replacement already published by the first.
+  static std::map<std::filesystem::path, std::uint64_t> engine_generations;
   nvinfer1::IRuntime *g_runtime = nullptr;
   static std::once_flag g_cuda_init_once;
   static CUresult g_cuda_init_result = CUDA_ERROR_NOT_READY;
@@ -322,46 +326,92 @@ namespace models::tensorrt_engine_pool {
     return d;
   }
 
-  // Ensure the shared runtime exists, deserialize the compatible engine into its global slot if not
-  // already resident, and hand back a spare pooled execution context if one is available. The CALLER
-  // must hold g_trt_mutex. Context CREATION is deliberately left to the caller OUTSIDE the lock:
-  // createExecutionContext() allocates ~1.3 GB of scratch and takes seconds, and holding the lock
-  // across it would delay pooled-context returns and subsequent pipeline acquisition.
-  nvinfer1::ICudaEngine *acquire_engine_locked(
-    const std::string &engine_key,
-    const std::filesystem::path &engine_path,
-    nvinfer1::IExecutionContext *&out_context,
-    bool *out_pooled
+  static std::vector<char> read_engine_plan(const std::filesystem::path &path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const std::streamoff size = file.tellg();
+    if (size <= 0) {
+      BOOST_LOG(error) << "Empty or unreadable TensorRT engine cache: " << path;
+      return {};
+    }
+    std::vector<char> blob(static_cast<std::size_t>(size));
+    if (!file.seekg(0).read(blob.data(), size)) {
+      BOOST_LOG(error) << "Incomplete TensorRT engine cache read: " << path;
+      return {};
+    }
+    return blob;
+  }
+
+  static std::mutex &plan_loader(const std::string &key) {
+    // Map entries have stable addresses for the lifetime of the resident engine pool.
+    static std::map<std::string, std::mutex> loaders;
+    std::lock_guard lock(g_trt_mutex);
+    return loaders[key];
+  }
+
+  nvinfer1::ICudaEngine *acquire_validated_engine(
+    const std::filesystem::path &assets_dir,
+    const config::depth_model_info *depth_model,
+    cuda_driver_api &cuda,
+    CUdevice cuda_device,
+    engine_artifact &artifact,
+    std::string &engine_key,
+    nvinfer1::IExecutionContext *&context
   ) {
-    out_context = nullptr;
-    if (out_pooled) {
-      *out_pooled = false;
-    }
-    auto &slot = g_engines[engine_key];
-    if (!g_runtime) {
-      g_runtime = nvinfer1::createInferRuntime(gLogger);
-    }
-    if (g_runtime && !slot.engine) {
-      std::ifstream file(engine_path, std::ios::binary);
-      if (!file) {
-        BOOST_LOG(error) << "Could not open TensorRT engine " << engine_path << '.';
+    context = nullptr;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      // Preparation serializes publication and checks the failed artifact generation on repair.
+      // Never take the compile mutex while holding a loader or the runtime mutex.
+      const bool repair = attempt != 0;
+      const bool ready = depth_model ?
+        ensure_tensorrt_engine_for_device(assets_dir, *depth_model, cuda, cuda_device, artifact, repair) :
+        ensure_text_mask_tensorrt_engine_for_device(assets_dir, cuda, cuda_device, artifact, repair);
+      if (!ready) {
         return nullptr;
       }
-      std::vector<char> blob((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-      if (blob.empty()) {
-        BOOST_LOG(error) << "TensorRT engine cache is empty: " << engine_path << '.';
+
+      engine_key = std::to_string(cuda_device) + ":" + artifact.name;
+      std::lock_guard loader(plan_loader(engine_key));
+      std::vector<char> blob;
+      std::unique_lock lock(g_trt_mutex);
+      if (!g_engines[engine_key].engine) {
+        lock.unlock();
+        blob = read_engine_plan(artifact.engine_path);
+        lock.lock();
+      }
+
+      // Re-resolve the slot after unlocked I/O. Only the runtime lock protects TensorRT calls.
+      auto &slot = g_engines[engine_key];
+      if (!slot.engine && !blob.empty()) {
+        if (!g_runtime) {
+          g_runtime = nvinfer1::createInferRuntime(gLogger);
+        }
+        if (g_runtime) {
+          slot.engine = g_runtime->deserializeCudaEngine(blob.data(), blob.size());
+        }
+      }
+      if (slot.engine && (depth_model ?
+            validate_engine_io_locked(slot.engine, slot) &&
+              slot.io_kind == prod_zipdepth_convex2x::engine_io_e::production_dav2_zipdepth_convex2x :
+            validate_text_mask_engine_io_locked(slot.engine, slot))) {
+        if (!slot.context_pool.empty()) {
+          context = slot.context_pool.back();
+          slot.context_pool.pop_back();
+        }
+        return slot.engine;
+      }
+
+      if (!detach_incompatible_engine_locked(engine_key)) {
+        BOOST_LOG(error) << "Cannot safely replace the occupied TensorRT slot " << engine_key;
         return nullptr;
       }
-      slot.engine = g_runtime->deserializeCudaEngine(blob.data(), blob.size());
-    }
-    if (slot.engine && !slot.context_pool.empty()) {
-      out_context = slot.context_pool.back();
-      slot.context_pool.pop_back();
-      if (out_pooled) {
-        *out_pooled = true;
+      erase_empty_engine_slot_locked(engine_key);
+      if (repair) {
+        BOOST_LOG(error) << "Rebuilt TensorRT plan is unreadable or incompatible: " << artifact.engine_path;
+      } else {
+        BOOST_LOG(warning) << "Rebuilding incompatible TensorRT plan " << artifact.engine_path;
       }
     }
-    return slot.engine;
+    return nullptr;
   }
 
   static const char *tensor_dtype_name(nvinfer1::DataType type) {
@@ -547,6 +597,21 @@ namespace models::tensorrt_engine_pool {
     return true;
   }
 
+  static bool finish_warmup(cuda_driver_api &cuda, CUstream stream, bool asynchronous_work_attempted, CUresult &synchronize_result) {
+    if (asynchronous_work_attempted) {
+      synchronize_result = cuda.cuStreamSynchronize ?
+                             cuda.cuStreamSynchronize(stream) :
+                             static_cast<CUresult>(-1);
+    }
+    return models::detail::asynchronous_operands_may_be_released(
+      asynchronous_work_attempted,
+      cuda.cuStreamSynchronize != nullptr,
+      synchronize_result == CUDA_SUCCESS ?
+        models::detail::async_stream_readiness_e::ready :
+        models::detail::async_stream_readiness_e::failed
+    );
+  }
+
   bool warmup_execution_context(
     cuda_driver_api &cuda,
     CUcontext cuda_ctx,
@@ -634,20 +699,7 @@ namespace models::tensorrt_engine_pool {
       enqueued = exec_context->enqueueV3(stream);
     }
     CUresult synchronize_result = CUDA_SUCCESS;
-    const bool asynchronous_work_attempted =
-      profile_selection_attempted || enqueue_attempted;
-    if (asynchronous_work_attempted) {
-      synchronize_result = cuda.cuStreamSynchronize ?
-                             cuda.cuStreamSynchronize(stream) :
-                             static_cast<CUresult>(-1);
-    }
-    const bool stream_quiesced = models::detail::asynchronous_operands_may_be_released(
-      asynchronous_work_attempted,
-      cuda.cuStreamSynchronize != nullptr,
-      synchronize_result == CUDA_SUCCESS ?
-        models::detail::async_stream_readiness_e::ready :
-        models::detail::async_stream_readiness_e::failed
-    );
+    const bool stream_quiesced = finish_warmup(cuda, stream, profile_selection_attempted || enqueue_attempted, synchronize_result);
     if (!stream_quiesced) {
       // enqueueV3(false) can still mean partial asynchronous submission, and a failed synchronize
       // may itself be reporting that launch. Without a positive quiescence proof, freeing any
@@ -735,33 +787,21 @@ namespace models::tensorrt_engine_pool {
       BOOST_LOG(error)
         << "The text mask network resolved output requires " << required_output_bytes
         << " bytes; the authenticated fixed buffer provides " << output_bytes << '.';
-      return false;
     }
-    const bool bound = shape_bound &&
+    const bool bound = shape_bound && required_output_bytes > 0 && required_output_bytes <= output_bytes &&
                        exec_context->setTensorAddress(models::text_mask_input_tensor.data(), reinterpret_cast<void *>(d_in)) &&
                        exec_context->setTensorAddress(
                          models::text_mask_output_tensor.data(),
                          reinterpret_cast<void *>(d_out)
                        );
     bool enqueued = false;
-    const bool enqueue_attempted = bound;
     if (bound) {
       std::lock_guard<std::mutex> lock(g_trt_mutex);
       enqueued = exec_context->enqueueV3(stream);
     }
+    // Profile selection itself may submit work, even if shape or binding fails.
     CUresult synchronize_result = CUDA_SUCCESS;
-    if (enqueue_attempted) {
-      synchronize_result = cuda.cuStreamSynchronize ?
-                             cuda.cuStreamSynchronize(stream) :
-                             static_cast<CUresult>(-1);
-    }
-    const bool stream_quiesced = models::detail::asynchronous_operands_may_be_released(
-      enqueue_attempted,
-      cuda.cuStreamSynchronize != nullptr,
-      synchronize_result == CUDA_SUCCESS ?
-        models::detail::async_stream_readiness_e::ready :
-        models::detail::async_stream_readiness_e::failed
-    );
+    const bool stream_quiesced = finish_warmup(cuda, stream, true, synchronize_result);
     if (!stream_quiesced) {
       // Keep exactly the same partial-submit lifetime rule as DAV2. The owning cache quarantines
       // this text mask context after the failed warmup; its possibly-live stream and operands must follow
@@ -941,9 +981,11 @@ namespace models::tensorrt_engine_pool {
     const config::depth_model_info &model,
     cuda_driver_api &cuda,
     CUdevice cuda_device,
-    engine_artifact &artifact
+    engine_artifact &artifact,
+    bool repair
   ) {
     std::lock_guard<std::mutex> lock(g_tensorrt_compile_mutex);
+    const auto failed_path = artifact.engine_path;
 
     artifact.source_path = ensure_onnx_available(assets_dir, model.name);
     if (artifact.source_path.empty()) {
@@ -993,8 +1035,11 @@ namespace models::tensorrt_engine_pool {
       return false;
     }
 
+    auto &generation = engine_generations[artifact.engine_path];
+    const bool rebuild = repair && failed_path == artifact.engine_path && artifact.generation == generation;
+    artifact.generation = generation;
     std::error_code existing_ec;
-    if (std::filesystem::is_regular_file(artifact.engine_path, existing_ec)) {
+    if (!rebuild && std::filesystem::is_regular_file(artifact.engine_path, existing_ec)) {
       BOOST_LOG(info) << "TensorRT engine cache hit: " << artifact.engine_path.filename();
       return true;
     }
@@ -1109,16 +1154,22 @@ namespace models::tensorrt_engine_pool {
     }
     // Save under the recipe-specific engine name so a later recipe change rebuilds rather than
     // silently reusing this engine's (now-wrong) I/O layout.
-    return publish_serialized_engine(artifact.engine_path, *serializedModel, "depth engine");
+    if (!publish_serialized_engine(artifact.engine_path, *serializedModel, "depth engine")) {
+      return false;
+    }
+    artifact.generation = ++generation;
+    return true;
   }
 
   bool ensure_text_mask_tensorrt_engine_for_device(
     const std::filesystem::path &assets_dir,
     cuda_driver_api &cuda,
     CUdevice cuda_device,
-    engine_artifact &artifact
+    engine_artifact &artifact,
+    bool repair
   ) {
     std::lock_guard<std::mutex> lock(g_tensorrt_compile_mutex);
+    const auto failed_path = artifact.engine_path;
 
     // The ModelOpt-derived graph is a required packaged asset, not a network-repairable cache.
     // The pinned upstream URL names different FP32 bytes, so a missing or mismatched bundle must
@@ -1164,8 +1215,11 @@ namespace models::tensorrt_engine_pool {
       return false;
     }
 
+    auto &generation = engine_generations[artifact.engine_path];
+    const bool rebuild = repair && failed_path == artifact.engine_path && artifact.generation == generation;
+    artifact.generation = generation;
     std::error_code existing_ec;
-    if (std::filesystem::is_regular_file(artifact.engine_path, existing_ec)) {
+    if (!rebuild && std::filesystem::is_regular_file(artifact.engine_path, existing_ec)) {
       BOOST_LOG(info) << "The text mask network TensorRT engine cache hit: "
                       << artifact.engine_path.filename();
       return true;
@@ -1268,11 +1322,11 @@ namespace models::tensorrt_engine_pool {
       return false;
     }
 
-    return publish_serialized_engine(
-      artifact.engine_path,
-      *serialized,
-      "The text mask network engine"
-    );
+    if (!publish_serialized_engine(artifact.engine_path, *serialized, "The text mask network engine")) {
+      return false;
+    }
+    artifact.generation = ++generation;
+    return true;
   }
 }  // namespace models::tensorrt_engine_pool
 
@@ -1350,85 +1404,20 @@ namespace models {
     }
 
     engine_artifact artifact;
-    if (!ensure_tensorrt_engine_for_device(
-          assets_dir, runtime_model, cuda, cuda_device, artifact
-        )) {
+    std::string engine_key;
+    nvinfer1::IExecutionContext *exec_context = nullptr;
+    auto *engine = acquire_validated_engine(
+      assets_dir, &runtime_model, cuda, cuda_device, artifact, engine_key, exec_context
+    );
+    if (!engine) {
       return false;
     }
-    auto engine_path = artifact.engine_path;
-    auto engine_key = std::to_string(cuda_device) + ":" + artifact.name;
-
-    nvinfer1::ICudaEngine *engine = nullptr;
-    nvinfer1::IExecutionContext *exec_context = nullptr;
-    auto engine_io_kind =
-      models::prod_zipdepth_convex2x::engine_io_e::invalid;
+    const auto engine_io_kind = prod_zipdepth_convex2x::engine_io_e::production_dav2_zipdepth_convex2x;
     bool create_context = false;
     bool resident_warmed_context = false;
-    bool engine_repair_allowed = true;
-    {
-      std::lock_guard<std::mutex> lock(g_trt_mutex);
-      engine = acquire_engine_locked(engine_key, engine_path, exec_context);
-      auto &slot = g_engines[engine_key];
-      if (engine) {
-        if (!validate_engine_io_locked(engine, slot)) {
-          return_execution_context_locked(engine_key, exec_context);
-          engine_repair_allowed = detach_incompatible_engine_locked(engine_key);
-          engine = nullptr;
-        } else {
-          engine_io_kind = slot.io_kind;
-          if (engine_io_kind != prod_zipdepth_convex2x::engine_io_e::
-                                  production_dav2_zipdepth_convex2x) {
-            return_execution_context_locked(engine_key, exec_context);
-            engine_repair_allowed = detach_incompatible_engine_locked(engine_key);
-            engine = nullptr;
-          }
-        }
-      }
-    }
-
-    // An existing file is not proof of a usable TensorRT plan: interrupted legacy writes, a
-    // runtime upgrade, or copied assets can all leave a regular file that fails deserialization.
-    // Remove only a slot with no resident engine/contexts, rebuild atomically from ONNX, and retry
-    // once. This turns the former permanent flat-SBS state into a self-healing startup path.
-    if (!engine) {
-      if (!engine_repair_allowed) {
-        BOOST_LOG(error) << "Cached TensorRT plan is incompatible but still owned by an active "
-                            "session; refusing to replace it unsafely.";
-        return false;
-      }
-      {
-        std::lock_guard<std::mutex> lock(g_trt_mutex);
-        erase_empty_engine_slot_locked(engine_key);
-      }
-      std::error_code ec;
-      std::filesystem::remove(engine_path, ec);
-      BOOST_LOG(warning) << "Cached TensorRT plan could not be deserialized; rebuilding " << engine_path.filename() << '.';
-      if (!ensure_tensorrt_engine_for_device(
-            assets_dir, runtime_model, cuda, cuda_device, artifact
-          )) {
-        return false;
-      }
-      engine_path = artifact.engine_path;
-      engine_key = std::to_string(cuda_device) + ":" + artifact.name;
-      std::lock_guard<std::mutex> lock(g_trt_mutex);
-      engine = acquire_engine_locked(engine_key, engine_path, exec_context);
-    }
-
     {
       std::lock_guard<std::mutex> lock(g_trt_mutex);
       auto &slot = g_engines[engine_key];
-      if (!validate_engine_io_locked(engine, slot)) {
-        return_execution_context_locked(engine_key, exec_context);
-        detach_incompatible_engine_locked(engine_key);
-        return false;
-      }
-      engine_io_kind = slot.io_kind;
-      if (engine_io_kind != prod_zipdepth_convex2x::engine_io_e::
-                              production_dav2_zipdepth_convex2x) {
-        return_execution_context_locked(engine_key, exec_context);
-        detach_incompatible_engine_locked(engine_key);
-        return false;
-      }
       if (!exec_context) {
         switch (reserve_startup_context_locked(engine_key)) {
           case startup_context_reservation_e::create:
@@ -1522,75 +1511,16 @@ namespace models {
     }
 
     engine_artifact artifact;
-    if (!ensure_text_mask_tensorrt_engine_for_device(
-          assets_dir, cuda, cuda_device,
-          artifact
-        )) {
+    std::string engine_key;
+    nvinfer1::IExecutionContext *exec_context = nullptr;
+    auto *engine = acquire_validated_engine(
+      assets_dir, nullptr, cuda, cuda_device, artifact, engine_key, exec_context
+    );
+    if (!engine) {
       return false;
     }
-    auto engine_path = artifact.engine_path;
-    auto engine_key = std::to_string(cuda_device) + ":" + artifact.name;
-    nvinfer1::ICudaEngine *engine = nullptr;
-    nvinfer1::IExecutionContext *exec_context = nullptr;
     bool create_context = false;
     bool resident_warmed_context = false;
-    bool engine_repair_allowed = true;
-    {
-      std::lock_guard<std::mutex> lock(g_trt_mutex);
-      engine = acquire_engine_locked(
-        engine_key, engine_path, exec_context
-      );
-      auto &slot = g_engines[engine_key];
-      if (!validate_text_mask_engine_io_locked(engine, slot)) {
-        return_execution_context_locked(engine_key, exec_context);
-        engine_repair_allowed = detach_incompatible_engine_locked(engine_key);
-        engine = nullptr;
-      }
-    }
-
-    // A regular cache file may still be truncated, stale across a runtime upgrade, or expose a
-    // foreign tensor contract. Replace it only when no live context owns its resident engine,
-    // rebuild atomically from the authenticated ONNX, and retry exactly once.
-    if (!engine) {
-      if (!engine_repair_allowed) {
-        BOOST_LOG(error)
-          << "The cached text mask network plan is incompatible but still owned by an active session; "
-             "refusing unsafe replacement.";
-        return false;
-      }
-      {
-        std::lock_guard<std::mutex> lock(g_trt_mutex);
-        erase_empty_engine_slot_locked(engine_key);
-      }
-      std::error_code remove_error;
-      std::filesystem::remove(engine_path, remove_error);
-      BOOST_LOG(warning)
-        << "The cached text mask network plan is unreadable or incompatible; rebuilding "
-        << engine_path.filename() << '.';
-      if (!ensure_text_mask_tensorrt_engine_for_device(
-            assets_dir, cuda, cuda_device,
-            artifact
-          )) {
-        return false;
-      }
-      engine_path = artifact.engine_path;
-      engine_key = std::to_string(cuda_device) + ":" + artifact.name;
-      {
-        std::lock_guard<std::mutex> lock(g_trt_mutex);
-        engine = acquire_engine_locked(
-          engine_key, engine_path, exec_context
-        );
-        auto &slot = g_engines[engine_key];
-        if (!validate_text_mask_engine_io_locked(engine, slot)) {
-          return_execution_context_locked(engine_key, exec_context);
-          detach_incompatible_engine_locked(engine_key);
-          BOOST_LOG(error)
-            << "The rebuilt text mask network engine still violates the fixed FP32 I/O contract.";
-          return false;
-        }
-      }
-    }
-
     {
       std::lock_guard<std::mutex> lock(g_trt_mutex);
       if (!exec_context) {

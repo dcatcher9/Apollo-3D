@@ -25,7 +25,7 @@
 #include <vector>
 
 namespace nvhttp {
-  void save_state();
+  bool save_state();
   void load_state();
 }  // namespace nvhttp
 
@@ -635,7 +635,13 @@ TEST(PairingStateTest, DelayedRevokeCannotStopSessionAfterNewerAllowPolicy) {
 TEST(PairingStateTest, InvalidOtpAuthenticationDoesNotConsumeOtp) {
   constexpr std::string_view passphrase = "test-passphrase";
   constexpr std::string_view salt = "test-salt";
-  const auto pin = request_otp(std::string(passphrase), "otp-client");
+  std::string first_id;
+  request_otp(std::string(passphrase), "otp-client", &first_id);
+  std::string second_id;
+  const auto pin = request_otp(std::string(passphrase), "otp-client", &second_id);
+  EXPECT_FALSE(first_id.empty());
+  EXPECT_FALSE(second_id.empty());
+  EXPECT_NE(first_id, second_id);
   ASSERT_FALSE(pin.empty());
 
   EXPECT_FALSE(authenticate_otp_for_test("invalid-authentication", std::string(salt)));
@@ -690,6 +696,10 @@ namespace {
       if (owns_directory_) {
         std::error_code error;
         std::filesystem::remove(state_path_, error);
+        EXPECT_FALSE(error) << error.message();
+        auto lock_path = state_path_;
+        lock_path += ".lock";
+        std::filesystem::remove(lock_path, error);
         EXPECT_FALSE(error) << error.message();
         std::filesystem::remove(directory_, error);
         EXPECT_FALSE(error) << error.message();
@@ -770,7 +780,7 @@ namespace {
     EXPECT_EQ(first_identity->perm, crypto::PERM::_default);
     EXPECT_EQ(second_identity->perm, crypto::PERM::_all);
 
-    ASSERT_NO_THROW(save_state());
+    ASSERT_TRUE(save_state());
     const auto saved = json::parse(read_raw());
     EXPECT_EQ(saved.at("foreign"), foreign);
     EXPECT_EQ(saved.at("root").size(), 2u);
@@ -793,7 +803,7 @@ namespace {
     EXPECT_EQ(listing[1].at("perm"), static_cast<std::uint32_t>(crypto::PERM::_all));
     EXPECT_EQ(listing[0].at("connected"), false);
     EXPECT_EQ(listing[1].at("connected"), false);
-    ASSERT_NO_THROW(save_state());
+    ASSERT_TRUE(save_state());
     EXPECT_EQ(json::parse(read_raw()), saved);
   }
 
@@ -828,7 +838,7 @@ namespace {
     EXPECT_EQ(granted->perm, crypto::PERM::_default);
 
     // The clients stay paired with no rights, and saving writes that as an explicit word.
-    ASSERT_NO_THROW(save_state());
+    ASSERT_TRUE(save_state());
     const auto saved_state = json::parse(read_raw());
     const auto &saved = saved_state.at("root").at("named_devices");
     ASSERT_EQ(saved.size(), 5u);
@@ -898,7 +908,11 @@ namespace {
     EXPECT_TRUE(http::uuid == previous_uuid);
     EXPECT_EQ(http::unique_id, previous_id);
     EXPECT_TRUE(is_client_certificate_authorized(PUBLIC_CERT));
-    EXPECT_NO_THROW(save_state());
+    EXPECT_FALSE(save_state());
+    config::sunshine.flags[config::flag::FRESH_STATE] = false;
+    EXPECT_FALSE(update_device_info("persistence-client-a", "edited", crypto::PERM::_all));
+    EXPECT_FALSE(unpair_client("persistence-client-a"));
+    EXPECT_EQ(get_all_clients(), clients);
     EXPECT_EQ(read_raw(), malformed);
   }
 

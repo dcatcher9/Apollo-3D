@@ -59,7 +59,7 @@ namespace proc {
     throw std::out_of_range("Missing closing bracket \')\'");
   }
 
-  std::string parse_env_val(boost::process::v1::native_environment &env, const std::string_view &val_raw) {
+  static std::string parse_env_val(auto &env, const std::string_view &val_raw) {
     auto pos = std::begin(val_raw);
     auto dollar = std::find(pos, std::end(val_raw), '$');
 
@@ -275,7 +275,130 @@ namespace proc {
     (*fileTree_p)["apps"] = std::move(newApps);
   }
 
-  std::optional<proc::proc_t> parse(const std::string &file_name) {
+  static void parse_apps(const nlohmann::json &tree, auto &this_env, std::set<std::string> &ids,
+                         std::vector<ctx_t> *apps, int &i, bool strict) {
+    std::set<std::string> uuids;
+    if (strict && tree.contains("env") && !tree["env"].is_object()) {
+      throw std::invalid_argument("Expected an environment object");
+    }
+    if (tree.contains("env") && tree["env"].is_object()) {
+      for (auto &item : tree["env"].items()) {
+        this_env[item.key()] = parse_env_val(this_env, item.value().get<std::string>());
+      }
+    }
+
+    // Ensure the "apps" array exists.
+    if (!tree.contains("apps") || !tree["apps"].is_array()) {
+      if (strict) {
+        throw std::invalid_argument("Expected an apps array");
+      }
+      BOOST_LOG(warning) << "No apps were defined in apps.json!!!"sv;
+      return;
+    }
+
+    // Iterate over each application in the "apps" array.
+    for (auto &app_node : tree["apps"]) {
+      proc::ctx_t ctx;
+      ctx.idx = std::to_string(i);
+      ctx.uuid = app_node.at("uuid");
+      if (strict) {
+        if (ctx.uuid.empty() || !uuids.insert(ctx.uuid).second) {
+          throw std::invalid_argument("Missing or duplicate app UUID");
+        }
+        for (const auto *field : {"prep-cmd", "detached"}) {
+          if (app_node.contains(field) && !app_node[field].is_array()) {
+            throw std::invalid_argument(std::string(field) + " must be an array");
+          }
+        }
+      }
+
+      // Build the list of preparation commands.
+      std::vector<proc::cmd_t> prep_cmds;
+      bool exclude_global_prep = app_node.value("exclude-global-prep-cmd", false);
+      if (!exclude_global_prep) {
+        prep_cmds.reserve(config::sunshine.prep_cmds.size());
+        for (auto &prep_cmd : config::sunshine.prep_cmds) {
+          auto do_cmd = parse_env_val(this_env, prep_cmd.do_cmd);
+          auto undo_cmd = parse_env_val(this_env, prep_cmd.undo_cmd);
+          prep_cmds.emplace_back(
+            std::move(do_cmd),
+            std::move(undo_cmd),
+            std::move(prep_cmd.elevated)
+          );
+        }
+      }
+      if (app_node.contains("prep-cmd") && app_node["prep-cmd"].is_array()) {
+        for (auto &prep_node : app_node["prep-cmd"]) {
+          std::string do_cmd = parse_env_val(this_env, prep_node.value("do", ""));
+          std::string undo_cmd = parse_env_val(this_env, prep_node.value("undo", ""));
+          bool elevated = prep_node.value("elevated", false);
+          prep_cmds.emplace_back(
+            std::move(do_cmd),
+            std::move(undo_cmd),
+            std::move(elevated)
+          );
+        }
+      }
+
+      // Build the list of detached commands.
+      std::vector<std::string> detached;
+      if (app_node.contains("detached") && app_node["detached"].is_array()) {
+        for (auto &detached_val : app_node["detached"]) {
+          detached.emplace_back(parse_env_val(this_env, detached_val.get<std::string>()));
+        }
+      }
+
+      // Process other fields.
+      if (app_node.contains("output")) {
+        ctx.output = parse_env_val(this_env, app_node.value("output", ""));
+      }
+      std::string name = parse_env_val(this_env, app_node.value("name", ""));
+      if (app_node.contains("cmd")) {
+        ctx.cmd = parse_env_val(this_env, app_node.value("cmd", ""));
+      }
+      if (app_node.contains("working-dir")) {
+        ctx.working_dir = parse_env_val(this_env, app_node.value("working-dir", ""));
+        // The working directory, unlike the command itself, should not be quoted.
+        boost::erase_all(ctx.working_dir, "\"");
+        ctx.working_dir += '\\';
+      }
+      if (app_node.contains("image-path")) {
+        ctx.image_path = parse_env_val(this_env, app_node.value("image-path", ""));
+      }
+
+      ctx.elevated = app_node.value("elevated", false);
+      ctx.auto_detach = app_node.value("auto-detach", true);
+      ctx.wait_all = app_node.value("wait-all", true);
+      ctx.exit_timeout = std::chrono::seconds {app_node.value("exit-timeout", 5)};
+      // Validation has read every field. Hash each cover only during the actual reload.
+      if (!apps) {
+        continue;
+      }
+      auto possible_ids = calculate_app_id(name, ctx.image_path, i++);
+      if (ids.count(std::get<0>(possible_ids)) == 0) {
+        ctx.id = std::get<0>(possible_ids);
+      } else {
+        ctx.id = std::get<1>(possible_ids);
+      }
+      ids.insert(ctx.id);
+
+      ctx.name = std::move(name);
+      ctx.prep_cmds = std::move(prep_cmds);
+      ctx.detached = std::move(detached);
+
+      apps->emplace_back(std::move(ctx));
+    }
+  }
+
+  void validate_apps(const nlohmann::json &tree) {
+    // Never mutate the host environment or create a process owner during preflight.
+    boost::process::v1::environment env = boost::this_process::environment();
+    std::set<std::string> ids;
+    int index = 0;
+    parse_apps(tree, env, ids, nullptr, index, true);
+  }
+
+  std::optional<proc::proc_t> parse(const std::string &file_name, bool strict) {
     // Prepare environment variables.
     auto this_env = boost::this_process::environment();
 
@@ -297,98 +420,7 @@ namespace proc {
       }
 
       try {
-        if (tree.contains("env") && tree["env"].is_object()) {
-          for (auto &item : tree["env"].items()) {
-            this_env[item.key()] = parse_env_val(this_env, item.value().get<std::string>());
-          }
-        }
-
-        // Ensure the "apps" array exists.
-        if (!tree.contains("apps") || !tree["apps"].is_array()) {
-          BOOST_LOG(warning) << "No apps were defined in apps.json!!!"sv;
-          break;
-        }
-
-        // Iterate over each application in the "apps" array.
-        for (auto &app_node : tree["apps"]) {
-          proc::ctx_t ctx;
-          ctx.idx = std::to_string(i);
-          ctx.uuid = app_node.at("uuid");
-
-          // Build the list of preparation commands.
-          std::vector<proc::cmd_t> prep_cmds;
-          bool exclude_global_prep = app_node.value("exclude-global-prep-cmd", false);
-          if (!exclude_global_prep) {
-            prep_cmds.reserve(config::sunshine.prep_cmds.size());
-            for (auto &prep_cmd : config::sunshine.prep_cmds) {
-              auto do_cmd = parse_env_val(this_env, prep_cmd.do_cmd);
-              auto undo_cmd = parse_env_val(this_env, prep_cmd.undo_cmd);
-              prep_cmds.emplace_back(
-                std::move(do_cmd),
-                std::move(undo_cmd),
-                std::move(prep_cmd.elevated)
-              );
-            }
-          }
-          if (app_node.contains("prep-cmd") && app_node["prep-cmd"].is_array()) {
-            for (auto &prep_node : app_node["prep-cmd"]) {
-              std::string do_cmd = parse_env_val(this_env, prep_node.value("do", ""));
-              std::string undo_cmd = parse_env_val(this_env, prep_node.value("undo", ""));
-              bool elevated = prep_node.value("elevated", false);
-              prep_cmds.emplace_back(
-                std::move(do_cmd),
-                std::move(undo_cmd),
-                std::move(elevated)
-              );
-            }
-          }
-
-          // Build the list of detached commands.
-          std::vector<std::string> detached;
-          if (app_node.contains("detached") && app_node["detached"].is_array()) {
-            for (auto &detached_val : app_node["detached"]) {
-              detached.emplace_back(parse_env_val(this_env, detached_val.get<std::string>()));
-            }
-          }
-
-          // Process other fields.
-          if (app_node.contains("output")) {
-            ctx.output = parse_env_val(this_env, app_node.value("output", ""));
-          }
-          std::string name = parse_env_val(this_env, app_node.value("name", ""));
-          if (app_node.contains("cmd")) {
-            ctx.cmd = parse_env_val(this_env, app_node.value("cmd", ""));
-          }
-          if (app_node.contains("working-dir")) {
-            ctx.working_dir = parse_env_val(this_env, app_node.value("working-dir", ""));
-            // The working directory, unlike the command itself, should not be quoted.
-            boost::erase_all(ctx.working_dir, "\"");
-            ctx.working_dir += '\\';
-          }
-          if (app_node.contains("image-path")) {
-            ctx.image_path = parse_env_val(this_env, app_node.value("image-path", ""));
-          }
-
-          ctx.elevated = app_node.value("elevated", false);
-          ctx.auto_detach = app_node.value("auto-detach", true);
-          ctx.wait_all = app_node.value("wait-all", true);
-          ctx.exit_timeout = std::chrono::seconds {app_node.value("exit-timeout", 5)};
-          // Calculate a unique application id.
-          auto possible_ids = calculate_app_id(name, ctx.image_path, i++);
-          if (ids.count(std::get<0>(possible_ids)) == 0) {
-            ctx.id = std::get<0>(possible_ids);
-          } else {
-            ctx.id = std::get<1>(possible_ids);
-          }
-          ids.insert(ctx.id);
-
-          ctx.name = std::move(name);
-          ctx.prep_cmds = std::move(prep_cmds);
-          ctx.detached = std::move(detached);
-
-          apps.emplace_back(std::move(ctx));
-        }
-
+        parse_apps(tree, this_env, ids, &apps, i, strict);
       } catch (std::exception &e) {
         BOOST_LOG(error) << "Invalid apps.json v2 configuration: "sv << e.what();
         fail_count = 1;
@@ -396,6 +428,9 @@ namespace proc {
 
     } while (false);
 
+    if (fail_count > 0 && strict) {
+      return std::nullopt;
+    }
     if (fail_count > 0) {
       BOOST_LOG(warning) << "No applications configured, adding fallback Desktop entry.";
       proc::ctx_t ctx;

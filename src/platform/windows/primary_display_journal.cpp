@@ -6,6 +6,7 @@
 
 #include "misc.h"
 #include "src/config.h"
+#include "atomic_file.h"
 
 #include <cstdint>
 #include <fstream>
@@ -152,22 +153,7 @@ namespace platf::primary_display::detail {
     if (contents.empty() || contents.size() > max_journal_bytes) {
       return false;
     }
-    const auto path = journal_path();
-    auto temporary = path;
-    temporary += L".tmp";
-    const HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-      return false;
-    }
-    DWORD written = 0;
-    const bool durable = WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()), &written, nullptr) &&
-                         written == contents.size() && FlushFileBuffers(file);
-    const bool closed = CloseHandle(file);
-    if (!durable || !closed || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-      DeleteFileW(temporary.c_str());
-      return false;
-    }
-    return true;
+    return file_handler::replace_contents(journal_path(), contents);
   }
 
   bool clear_journal() {

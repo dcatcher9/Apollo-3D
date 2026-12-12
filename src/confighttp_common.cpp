@@ -393,10 +393,13 @@ namespace confighttp {
           if (newPassword.empty() || newPassword != confirmPassword) {
             errors.push_back("Password Mismatch");
           } else {
-            http::save_user_creds(config::sunshine.credentials_file, newUsername, newPassword);
-            http::reload_user_creds(config::sunshine.credentials_file);
-            sessionCookie.clear();  // force re-login
-            output_tree["status"] = true;
+            if (http::save_user_creds(config::sunshine.credentials_file, newUsername, newPassword) ||
+                http::reload_user_creds(config::sunshine.credentials_file)) {
+              errors.push_back("Could not save or reload credentials");
+            } else {
+              sessionCookie.clear();
+              output_tree["status"] = true;
+            }
           }
         } else {
           errors.push_back("Invalid Current Credentials");

@@ -348,6 +348,20 @@ def _normalize_rgb_to_source(reference, eye, support):
 def _connected_components(mask):
     """Yield 4-connected flat-index components from one localized conflict mask."""
     mask = np.asarray(mask, dtype=bool)
+    if not mask.any():
+        return
+    # Both implementations use raster order within each component for identical reductions.
+    try:
+        from scipy import ndimage
+    except ImportError:
+        pass
+    else:
+        labels, _ = ndimage.label(mask, structure=ndimage.generate_binary_structure(2, 1))
+        flat = labels.ravel()
+        positions = np.flatnonzero(flat)
+        ordered = positions[np.argsort(flat[positions], kind='stable')]
+        yield from np.split(ordered, np.flatnonzero(np.diff(flat[ordered])) + 1)
+        return
     height, width = mask.shape
     visited = np.zeros(mask.shape, dtype=bool)
     for start_y, start_x in zip(*np.nonzero(mask)):
@@ -365,7 +379,7 @@ def _connected_components(mask):
                         and not visited[ny, nx]):
                     visited[ny, nx] = True
                     stack.append(ny * width + nx)
-        yield np.asarray(component, dtype=np.int64)
+        yield np.sort(np.asarray(component, dtype=np.int64))
 
 
 def _localized_burden(values, weights, support, visibility_floor, max_components=4):

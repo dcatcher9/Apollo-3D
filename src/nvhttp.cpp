@@ -182,13 +182,22 @@ namespace nvhttp {
     terminate_active_session_locked();
   }
 
-  void reload_apps(const std::string &file_name) {
+  proc::refresh_result_e reload_apps(const std::string &file_name) {
     std::lock_guard launch_lock(launch_request_mutex);
     terminate_active_session_locked();
-    proc::refresh(file_name, false, false);
+    return proc::refresh(file_name, false, false, true);
   }
 
   std::atomic<uint32_t> session_id_counter;
+
+  std::uint32_t launch_generation() {
+    return session_id_counter.load();
+  }
+
+  void terminate_if_current(std::uint32_t generation) {
+    std::lock_guard launch_lock(launch_request_mutex);
+    if (launch_generation() == generation) terminate_active_session_locked();
+  }
 
 #ifdef SUNSHINE_TESTS
   namespace {
@@ -898,6 +907,27 @@ namespace nvhttp {
     };
   }  // namespace
 
+  static bool publish_launch(remote_launch_attempt_t &attempt, const req_https_t &request, pt::ptree &tree) {
+    if (!attempt.publish()) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 503);
+      tree.put("root.<xmlattr>.status_message", "Another streaming handshake is already pending");
+      return false;
+    }
+
+    tree.put("root.<xmlattr>.status_code", 200);
+    tree.put(
+      "root.sessionUrl0",
+      std::format(
+        "{}{}:{}",
+        "rtspenc://",
+        net::addr_to_url_escaped_string(request->local_endpoint().address()),
+        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
+      )
+    );
+    return true;
+  }
+
   void launch(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
@@ -1030,23 +1060,9 @@ namespace nvhttp {
       return;
     }
 
-    if (!attempt.publish()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Another streaming handshake is already pending");
+    if (!publish_launch(attempt, request, tree)) {
       return;
     }
-
-    tree.put("root.<xmlattr>.status_code", 200);
-    tree.put(
-      "root.sessionUrl0",
-      std::format(
-        "{}{}:{}",
-        "rtspenc://",
-        net::addr_to_url_escaped_string(request->local_endpoint().address()),
-        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
-      )
-    );
     tree.put("root.gamesession", 1);
     tree.put("root.hostsessionid", proc::proc.get_host_session_id());
   }
@@ -1201,23 +1217,9 @@ namespace nvhttp {
       return;
     }
 
-    if (!attempt.publish()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      tree.put("root.<xmlattr>.status_message", "Another streaming handshake is already pending");
+    if (!publish_launch(attempt, request, tree)) {
       return;
     }
-
-    tree.put("root.<xmlattr>.status_code", 200);
-    tree.put(
-      "root.sessionUrl0",
-      std::format(
-        "{}{}:{}",
-        "rtspenc://",
-        net::addr_to_url_escaped_string(request->local_endpoint().address()),
-        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
-      )
-    );
     tree.put("root.resume", 1);
     tree.put("root.hostsessionid", process_status.host_session_id);
 
@@ -1335,24 +1337,24 @@ namespace nvhttp {
     response->close_connection_after_response = true;
   }
 
-  void getClipboard(resp_https_t response, req_https_t request) {
+  static bool allow_clipboard(const resp_https_t &response, const req_https_t &request, PERM required) {
     print_req<SunshineHTTPS>(request);
 
     auto named_cert_p = get_verified_cert(request);
     if (!named_cert_p) {
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
       response->close_connection_after_response = true;
-      return;
+      return false;
     }
 
     if (
-      !(named_cert_p->perm & PERM::_allow_view) || !(named_cert_p->perm & PERM::clipboard_read)
+      !(named_cert_p->perm & PERM::_allow_view) || !(named_cert_p->perm & required)
     ) {
-      BOOST_LOG(debug) << "Permission Read Clipboard denied for [" << named_cert_p->name << "] (" << (uint32_t) named_cert_p->perm << ")";
+      BOOST_LOG(debug) << "Clipboard permission denied for [" << named_cert_p->name << "] (" << (uint32_t) named_cert_p->perm << ")";
 
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
       response->close_connection_after_response = true;
-      return;
+      return false;
     }
 
     auto args = request->parse_query_string();
@@ -1362,67 +1364,32 @@ namespace nvhttp {
 
       response->write(SimpleWeb::StatusCode::client_error_bad_request);
       response->close_connection_after_response = true;
-      return;
+      return false;
     }
 
     const auto connected_uuid = rtsp_stream::active_session_uuid();
     const bool found = connected_uuid && *connected_uuid == named_cert_p->uuid;
 
     if (!found) {
-      BOOST_LOG(debug) << "Client [" << named_cert_p->name << "] trying to get clipboard is not connected to a stream";
+      BOOST_LOG(debug) << "Client [" << named_cert_p->name << "] requesting the clipboard is not connected to a stream";
 
       response->write(SimpleWeb::StatusCode::client_error_forbidden);
       response->close_connection_after_response = true;
-      return;
+      return false;
     }
 
+    return true;
+  }
+
+  void getClipboard(resp_https_t response, req_https_t request) {
+    if (!allow_clipboard(response, request, PERM::clipboard_read)) return;
     std::string content = platf::get_clipboard();
     response->write(content);
     return;
   }
 
-  void
-    setClipboard(resp_https_t response, req_https_t request) {
-    print_req<SunshineHTTPS>(request);
-
-    auto named_cert_p = get_verified_cert(request);
-    if (!named_cert_p) {
-      response->write(SimpleWeb::StatusCode::client_error_unauthorized);
-      response->close_connection_after_response = true;
-      return;
-    }
-
-    if (
-      !(named_cert_p->perm & PERM::_allow_view) || !(named_cert_p->perm & PERM::clipboard_set)
-    ) {
-      BOOST_LOG(debug) << "Permission Write Clipboard denied for [" << named_cert_p->name << "] (" << (uint32_t) named_cert_p->perm << ")";
-
-      response->write(SimpleWeb::StatusCode::client_error_unauthorized);
-      response->close_connection_after_response = true;
-      return;
-    }
-
-    auto args = request->parse_query_string();
-    auto clipboard_type = get_arg(args, "type");
-    if (clipboard_type != "text"sv) {
-      BOOST_LOG(debug) << "Clipboard type [" << clipboard_type << "] is not supported!";
-
-      response->write(SimpleWeb::StatusCode::client_error_bad_request);
-      response->close_connection_after_response = true;
-      return;
-    }
-
-    const auto connected_uuid = rtsp_stream::active_session_uuid();
-    const bool found = connected_uuid && *connected_uuid == named_cert_p->uuid;
-
-    if (!found) {
-      BOOST_LOG(debug) << "Client [" << named_cert_p->name << "] trying to set clipboard is not connected to a stream";
-
-      response->write(SimpleWeb::StatusCode::client_error_forbidden);
-      response->close_connection_after_response = true;
-      return;
-    }
-
+  void setClipboard(resp_https_t response, req_https_t request) {
+    if (!allow_clipboard(response, request, PERM::clipboard_set)) return;
     std::string content = request->content.string();
 
     bool success = platf::set_clipboard(content);
@@ -1582,11 +1549,11 @@ namespace nvhttp {
     clear_pairing_state();
   }
 
-  void
+  bool
     erase_all_clients() {
     std::lock_guard launch_lock(launch_request_mutex);
     terminate_active_session_locked();
-    revoke_all_clients();
+    return revoke_all_clients();
   }
 
   void stop_session(stream::session_t &session, bool graceful) {

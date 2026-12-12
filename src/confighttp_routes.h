@@ -38,6 +38,7 @@ namespace confighttp {
   void closeApp(resp_https_t response, req_https_t request);
   void reorderApps(resp_https_t response, req_https_t request);
   void deleteApp(resp_https_t response, req_https_t request);
+  void drain_cover_worker();
   void uploadCover(resp_https_t response, req_https_t request);
 
   // Paired clients and pairing: confighttp_clients.cpp

@@ -64,6 +64,22 @@ namespace {
     std::size_t next_ {0};
   };
 
+  TEST(AudioCaptureProducerTest, ReusesOnlyFramesReturnedByEncoder) {
+    scripted_mic_t mic {{capture_e::ok, {1.f}}, {capture_e::ok, {2.f}}, {capture_e::ok, {3.f}}};
+    pcm_queue_t samples {3};
+    pcm_frame_t pending;
+    audio::detail::pcm_spare_t spare;
+    ASSERT_EQ(capture_pcm_frame(mic, pending, 1, samples, &spare), capture_e::ok);
+    auto first = samples.pop();
+    ASSERT_EQ(capture_pcm_frame(mic, pending, 1, samples, &spare), capture_e::ok);
+    EXPECT_NE(mic.buffers[0], mic.buffers[1]);
+    spare.recycle(std::move(first));
+    ASSERT_EQ(capture_pcm_frame(mic, pending, 1, samples, &spare), capture_e::ok);
+    EXPECT_EQ(mic.buffers[0], mic.buffers[2]);
+    EXPECT_FLOAT_EQ(samples.pop()[0], 2.f);
+    EXPECT_FLOAT_EQ(samples.pop()[0], 3.f);
+  }
+
   TEST(AudioCaptureProducerTest, RetainsPendingStorageAcrossTimeoutAndMicrophoneReplacement) {
     const std::vector<float> expected {0.25f, -0.5f, 0.75f, -1.0f, 0.0f, 0.5f, -0.25f, 1.0f};
     pcm_queue_t samples {30};
@@ -242,6 +258,7 @@ namespace {
     std::vector<float> decoded(sample_count);
     std::array<unsigned char, 1400> packet;
     std::array<unsigned char, 1400> control_packet;
+    audio::detail::pcm_spare_t spare;
     double decoded_energy = 0.0;
     for (int packet_index = 0; packet_index < 12; ++packet_index) {
       for (int frame = 0; frame < frame_size; ++frame) {
@@ -252,7 +269,7 @@ namespace {
         }
       }
       scripted_mic_t mic {{capture_e::ok, input}};
-      EXPECT_EQ(capture_pcm_frame(mic, pending, sample_count, samples), capture_e::ok);
+      EXPECT_EQ(capture_pcm_frame(mic, pending, sample_count, samples, &spare), capture_e::ok);
       EXPECT_FALSE(pending);
       ASSERT_EQ(mic.sizes.size(), 1u);
       EXPECT_EQ(mic.sizes.front(), sample_count);
@@ -260,6 +277,7 @@ namespace {
       ASSERT_TRUE(captured);
       EXPECT_EQ(std::vector<float>(captured.get(), captured.get() + sample_count), input);
       const auto bytes = opus_multistream_encode_float(encoder.get(), captured.get(), frame_size, packet.data(), static_cast<opus_int32>(packet.size()));
+      spare.recycle(std::move(captured));
       ASSERT_GT(bytes, 0);
       const auto control_bytes = opus_multistream_encode_float(control_encoder.get(), input.data(), frame_size, control_packet.data(), static_cast<opus_int32>(control_packet.size()));
       ASSERT_EQ(bytes, control_bytes);

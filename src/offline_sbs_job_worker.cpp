@@ -314,6 +314,7 @@ namespace offline_sbs {
 
       void drain(const std::stop_token stop) noexcept {
         std::array<char, 64u * 1024u> buffer {};
+        auto idle = reader_idle_poll;
         while (!stop.stop_requested()) {
           DWORD available = 0;
           if (
@@ -337,9 +338,11 @@ namespace offline_sbs {
             break;
           }
           if (available == 0) {
-            std::this_thread::sleep_for(reader_idle_poll);
+            std::this_thread::sleep_for(idle);
+            idle = std::min(idle * 2, std::chrono::milliseconds(16));
             continue;
           }
+          idle = reader_idle_poll;
           DWORD bytes_read = 0;
           const auto requested = static_cast<DWORD>(
             std::min<std::size_t>(buffer.size(), available)
@@ -1197,6 +1200,7 @@ namespace offline_sbs {
           if (!terminate_worker(cleanup_error)) {
             BOOST_LOG(error) << "Offline SBS worker cancellation cleanup failed: "sv
                              << cleanup_error;
+            return {.canceled = true, .error = "Cancellation could not reap the native worker: " + cleanup_error};
           }
           return {.canceled = true};
         }

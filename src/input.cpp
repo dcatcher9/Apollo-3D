@@ -39,8 +39,8 @@ using namespace std::literals;
 namespace input {
 
   constexpr auto MAX_GAMEPADS = std::min((std::size_t) platf::MAX_GAMEPADS, sizeof(std::int16_t) * 8);
-#define DISABLE_LEFT_BUTTON_DELAY ((thread_pool_util::ThreadPool::task_id_t) 0x01)
-#define ENABLE_LEFT_BUTTON_DELAY nullptr
+  constexpr thread_pool_util::ThreadPool::task_id_t DISABLE_LEFT_BUTTON_DELAY = 1;
+#define ENABLE_LEFT_BUTTON_DELAY 0
 
   constexpr auto VKEY_SHIFT = 0x10;
   constexpr auto VKEY_LSHIFT = 0xA0;
@@ -433,7 +433,7 @@ namespace input {
      *
      * Try to make sure BUTTON_RIGHT gets called before BUTTON_LEFT is released.
      *
-     * input->mouse_left_button_timeout can only be nullptr
+     * input->mouse_left_button_timeout can only be 0
      * when the last mouse coordinates were absolute
      */
     if (button == BUTTON_LEFT && release && !input->mouse_left_button_timeout) {
@@ -446,7 +446,7 @@ namespace input {
           return;
         }
         auto left_released = mouse_press[BUTTON_LEFT];
-        input->mouse_left_button_timeout = nullptr;
+        input->mouse_left_button_timeout = 0;
         if (!detail::delayed_action_needed(left_released)) {
           // Already released left button
           return;
@@ -469,7 +469,7 @@ namespace input {
         // two clicks reach the OS as one long press.
         ++input->mouse_left_button_generation;
         task_pool.cancel(pending_release);
-        input->mouse_left_button_timeout = nullptr;
+        input->mouse_left_button_timeout = 0;
         platf::button_mouse(platf_input, BUTTON_LEFT, true);
       }
     }
@@ -596,7 +596,7 @@ namespace input {
           key_press[make_kpid(key_code, flags)]
         )) {
       if (generation == input->key_repeat_generation) {
-        input->key_repeat_id = nullptr;
+        input->key_repeat_id = 0;
       }
       return;
     }
@@ -651,7 +651,7 @@ namespace input {
       if (!release) {
         if (input->key_repeat_id) {
           task_pool.cancel(input->key_repeat_id);
-          input->key_repeat_id = nullptr;
+          input->key_repeat_id = 0;
         }
         const auto repeat_generation = ++input->key_repeat_generation;
 
@@ -766,16 +766,18 @@ namespace input {
     input->gamepads[packet->controllerNumber].id = id;
   }
 
-  /**
-   * @brief Called to pass a touch message to the platform backend.
-   * @param input The input context pointer.
-   * @param packet The touch packet.
-   */
-  void passthrough(std::shared_ptr<input_t> &input, PSS_TOUCH_PACKET packet) {
+  struct pointer_location_t {
+    platf::touch_port_t port;
+    float x, y;
+    std::uint16_t rotation;
+  };
+
+  template<class Packet>
+  static std::optional<pointer_location_t> pointer_location(std::shared_ptr<input_t> &input, Packet packet) {
     // Convert the client normalized coordinates to touchport coordinates
     auto coords = client_to_touchport(input, {from_clamped_netfloat(packet->x, 0.0f, 1.0f) * 65535.f, from_clamped_netfloat(packet->y, 0.0f, 1.0f) * 65535.f}, {65535.f, 65535.f});
     if (!coords) {
-      return;
+      return std::nullopt;
     }
 
     auto &touch_port = input->touch_port;
@@ -786,6 +788,7 @@ namespace input {
       touch_port.env_height
     };
 
+    if (abs_port.width <= 0 || abs_port.height <= 0) return std::nullopt;
     // Renormalize the coordinates
     coords->first /= abs_port.width;
     coords->second /= abs_port.height;
@@ -795,6 +798,19 @@ namespace input {
     if (rotation != LI_ROT_UNKNOWN) {
       rotation %= 360;
     }
+
+    return pointer_location_t {abs_port, coords->first, coords->second, rotation};
+  }
+
+  /**
+   * @brief Called to pass a touch message to the platform backend.
+   * @param input The input context pointer.
+   * @param packet The touch packet.
+   */
+  void passthrough(std::shared_ptr<input_t> &input, PSS_TOUCH_PACKET packet) {
+    const auto location = pointer_location(input, packet);
+    if (!location) return;
+    const auto &[abs_port, x, y, rotation] = *location;
 
     // Normalize the contact area based on the touchport
     auto contact_area = scale_client_contact_area(
@@ -808,8 +824,8 @@ namespace input {
       packet->eventType,
       rotation,
       util::endian::little(packet->pointerId),
-      coords->first,
-      coords->second,
+      x,
+      y,
       from_clamped_netfloat(packet->pressureOrDistance, 0.0f, 1.0f),
       contact_area.first,
       contact_area.second,
@@ -824,29 +840,9 @@ namespace input {
    * @param packet The pen packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_PEN_PACKET packet) {
-    // Convert the client normalized coordinates to touchport coordinates
-    auto coords = client_to_touchport(input, {from_clamped_netfloat(packet->x, 0.0f, 1.0f) * 65535.f, from_clamped_netfloat(packet->y, 0.0f, 1.0f) * 65535.f}, {65535.f, 65535.f});
-    if (!coords) {
-      return;
-    }
-
-    auto &touch_port = input->touch_port;
-    platf::touch_port_t abs_port {
-      touch_port.offset_x,
-      touch_port.offset_y,
-      touch_port.env_width,
-      touch_port.env_height
-    };
-
-    // Renormalize the coordinates
-    coords->first /= abs_port.width;
-    coords->second /= abs_port.height;
-
-    // Normalize rotation value to 0-359 degree range
-    auto rotation = util::endian::little(packet->rotation);
-    if (rotation != LI_ROT_UNKNOWN) {
-      rotation %= 360;
-    }
+    const auto location = pointer_location(input, packet);
+    if (!location) return;
+    const auto &[abs_port, x, y, rotation] = *location;
 
     platf::pen_input_t pen {
       packet->eventType,
@@ -854,8 +850,8 @@ namespace input {
       packet->penButtons,
       packet->tilt,
       rotation,
-      coords->first,
-      coords->second,
+      x,
+      y,
       from_clamped_netfloat(packet->pressureOrDistance, 0.0f, 1.0f),
     };
 
@@ -960,8 +956,8 @@ namespace input {
       // If this is the final event for a gamepad being removed, free the gamepad and return.
       const auto back_timer = gamepad.back_timeout_id;
       const auto home_timer = gamepad.home_release_id;
-      gamepad.back_timeout_id = nullptr;
-      gamepad.home_release_id = nullptr;
+      gamepad.back_timeout_id = 0;
+      gamepad.home_release_id = 0;
       ++gamepad.back_action_generation;
       ++gamepad.home_action_generation;
       gamepad.gamepad_state.buttonFlags &= ~(platf::BACK | platf::HOME);
@@ -1024,7 +1020,7 @@ namespace input {
                 )) {
               return;
             }
-            gamepad.back_timeout_id = nullptr;
+            gamepad.back_timeout_id = 0;
 
             auto &state = gamepad.gamepad_state;
 
@@ -1049,7 +1045,7 @@ namespace input {
                   )) {
                 return;
               }
-              gamepad.home_release_id = nullptr;
+              gamepad.home_release_id = 0;
               gamepad.gamepad_state.buttonFlags &= ~platf::HOME;
               platf::gamepad_update(platf_input, gamepad.id, gamepad.gamepad_state);
             };
@@ -1061,8 +1057,8 @@ namespace input {
       } else if (gamepad.back_timeout_id || gamepad.home_release_id) {
         task_pool.cancel(gamepad.back_timeout_id);
         task_pool.cancel(gamepad.home_release_id);
-        gamepad.back_timeout_id = nullptr;
-        gamepad.home_release_id = nullptr;
+        gamepad.back_timeout_id = 0;
+        gamepad.home_release_id = 0;
         ++gamepad.back_action_generation;
         ++gamepad.home_action_generation;
         gamepad.gamepad_state.buttonFlags &= ~platf::HOME;
@@ -1072,7 +1068,7 @@ namespace input {
     gamepad_state.buttonFlags = detail::latch_button_while_active(
       gamepad_state.buttonFlags,
       static_cast<decltype(gamepad_state.buttonFlags)>(platf::HOME),
-      gamepad.home_release_id != nullptr
+      gamepad.home_release_id != 0
     );
 
     platf::gamepad_update(platf_input, gamepad.id, gamepad_state);
@@ -1509,7 +1505,9 @@ namespace input {
    * @details The gate transition to idle happens while holding the queue lock, so an arrival
    * racing the end of a drain either remains owned by this drain or schedules the next one.
    */
-  void drain_input_queue(std::shared_ptr<input_t> input) {
+  void cancel_input_continuations(input_t &input, crypto::PERM permissions);
+
+  void drain_input_queue(std::shared_ptr<input_t> input) try {
     std::size_t dispatched = 0;
     while (!detail::drain_turn_exhausted(dispatched)) {
       std::optional<std::vector<uint8_t>> entry;
@@ -1556,6 +1554,41 @@ namespace input {
     // the empty-to-idle transition under the queue lock. It yields through the timer queue so
     // already-due timers run before more input.
     task_pool.pushDelayed(drain_input_queue, 0ms, input);
+  } catch (...) {
+    // A failed dispatch must not orphan a reset queued behind it. Retire this input
+    // context on its owning worker, including the release barrier if already pending.
+    std::lock_guard dispatch_guard {input->input_dispatch_lock};
+    input->input_reset = true;
+    auto completion = std::move(input->reset_completion);
+    {
+      std::lock_guard queue_guard {input->input_queue_lock};
+      input->input_queue.clear();
+      input->input_drain_gate.release();
+    }
+    try {
+      cancel_input_continuations(*input, crypto::PERM::_all_inputs);
+      release_input_state(*input, crypto::PERM::_all_inputs, true);
+      if (completion) completion->set_value();
+    } catch (...) {
+      if (completion) completion->set_exception(std::current_exception());
+      BOOST_LOG(error) << "Input cleanup failed after a dispatch error"sv;
+    }
+    BOOST_LOG(error) << "Input dispatch failed. Input disabled until reconnect."sv;
+  }
+
+  static void submit_input_drain(const std::shared_ptr<input_t> &input) {
+    try {
+      task_pool.push(drain_input_queue, input);
+    } catch (...) {
+      std::lock_guard dispatch_guard {input->input_dispatch_lock};
+      std::lock_guard queue_guard {input->input_queue_lock};
+      input->input_drain_gate.release();
+      if (auto completion = std::move(input->reset_completion)) {
+        completion->set_exception(std::current_exception());
+        return;
+      }
+      throw;
+    }
   }
 
   void schedule_input_drain_if_needed(std::shared_ptr<input_t> &input) {
@@ -1565,7 +1598,7 @@ namespace input {
       schedule_drain = input->input_drain_gate.request();
     }
     if (schedule_drain) {
-      task_pool.push(drain_input_queue, input);
+      submit_input_drain(input);
     }
   }
 
@@ -1621,12 +1654,12 @@ namespace input {
   void cancel_input_continuations(input_t &input, crypto::PERM permissions) {
     if (!!(permissions & crypto::PERM::input_kbd)) {
       task_pool.cancel(input.key_repeat_id);
-      input.key_repeat_id = nullptr;
+      input.key_repeat_id = 0;
       ++input.key_repeat_generation;
     }
     if (!!(permissions & crypto::PERM::input_mouse)) {
       ++input.mouse_left_button_generation;
-      const auto pending = input.mouse_left_button_timeout.exchange(nullptr);
+      const auto pending = input.mouse_left_button_timeout.exchange(0);
       if (pending != DISABLE_LEFT_BUTTON_DELAY) task_pool.cancel(pending);
       if (detail::should_flush_pending_left_release(pending, DISABLE_LEFT_BUTTON_DELAY, mouse_press[BUTTON_LEFT])) {
         // Logical LEFT is already up, but the delayed OS release has not run yet. Preserve the
@@ -1638,8 +1671,8 @@ namespace input {
       for (auto &gamepad : input.gamepads) {
         task_pool.cancel(gamepad.back_timeout_id);
         task_pool.cancel(gamepad.home_release_id);
-        gamepad.back_timeout_id = nullptr;
-        gamepad.home_release_id = nullptr;
+        gamepad.back_timeout_id = 0;
+        gamepad.home_release_id = 0;
         ++gamepad.back_action_generation;
         ++gamepad.home_action_generation;
       }
@@ -1660,7 +1693,7 @@ namespace input {
       detail::queue_permission_release(input->input_queue, revoked);
       schedule = input->input_drain_gate.request();
     }
-    if (schedule) task_pool.push(drain_input_queue, input);
+    if (schedule) submit_input_drain(input);
   }
 
   /**
@@ -1710,7 +1743,7 @@ namespace input {
       }
     }
     if (schedule_drain) {
-      task_pool.push(drain_input_queue, input);
+      submit_input_drain(input);
     }
   }
 

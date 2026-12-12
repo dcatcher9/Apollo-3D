@@ -19,6 +19,14 @@
 
 using namespace audio;
 
+TEST(AudioBudget, HighQualitySurroundFitsOpusBuffer) {
+  EXPECT_EQ(audio::selected_bitrate_kbps(6, true, 5), 1536);
+  EXPECT_EQ(audio::selected_bitrate_kbps(8, true, 5), 2048);
+  EXPECT_EQ(audio::selected_bitrate_kbps(6, true, 10), 1120);
+  EXPECT_EQ(audio::selected_bitrate_kbps(8, true, 10), 1120);
+  EXPECT_EQ(audio::selected_bitrate_kbps(2, false, 10), 96);
+}
+
 struct AudioTest: PlatformTestSuite, testing::WithParamInterface<std::tuple<std::basic_string_view<char>, config_t>> {
   void SetUp() override {
     m_config = std::get<1>(GetParam());

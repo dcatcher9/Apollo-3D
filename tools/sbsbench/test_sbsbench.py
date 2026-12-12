@@ -23,6 +23,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import authenticated_metric_sources  # noqa: E402
+from png_test_support import assert_fixture_equal  # noqa: E402
 import make_synth_clips  # noqa: E402
 import prepare_public_datasets  # noqa: E402
 import run_eval  # noqa: E402
@@ -437,7 +438,7 @@ class EvalContractTests(unittest.TestCase):
             for frame_id in generated_frames:
                 with open(generated_frames[frame_id], "rb") as actual, open(
                         committed_frames[frame_id], "rb") as expected:
-                    self.assertEqual(actual.read(), expected.read(), frame_id)
+                    assert_fixture_equal(self, actual.read(), expected.read(), frame_id)
         return committed_frames
 
     def test_exposure_probe_is_reproducible_and_exposure_only(self):

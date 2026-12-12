@@ -1465,7 +1465,7 @@ TEST_F(IdleProcessLifecycleTest, FailedRetirementPreservesOwnerAcrossRefreshAndN
   ASSERT_TRUE(proc::process_test_access::has_virtual_identity(proc::proc));
   EXPECT_EQ(proc::proc.get_status().app_id, 0);
 
-  EXPECT_NO_THROW(proc::refresh(apps_path_.string(), false));
+  EXPECT_EQ(proc::refresh(apps_path_.string(), false), proc::refresh_result_e::deferred);
   EXPECT_TRUE(proc::process_test_access::has_virtual_identity(proc::proc));
   EXPECT_EQ(proc::process_test_access::virtual_device_path(proc::proc), device_path);
 
@@ -1486,7 +1486,7 @@ TEST_F(IdleProcessLifecycleTest, FailedRetirementPreservesOwnerAcrossRefreshAndN
   allow_retirement = true;
   proc::proc.terminate(false, false);
   EXPECT_FALSE(proc::process_test_access::has_virtual_identity(proc::proc));
-  EXPECT_NO_THROW(proc::refresh(apps_path_.string(), false));
+  EXPECT_EQ(proc::refresh(apps_path_.string(), false), proc::refresh_result_e::applied);
   EXPECT_FALSE(proc::process_test_access::has_virtual_identity(proc::proc));
 }
 

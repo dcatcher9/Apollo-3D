@@ -12,9 +12,12 @@ strokes 2-8 px wide, 120-620 px tall, more of them in the lower half where the h
 Drawn at twice the size and shrunk, so the strokes are smooth as a video's are. Written as JPEG q95
 with contact sheets for the check by eye.
 """
-import struct
 import sys
 from pathlib import Path
+
+# Isolated mode (-I) omits the script directory from the module path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from doodle_reader import read, write_contact_sheets
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -23,37 +26,6 @@ src, dst = Path(sys.argv[1]), Path(sys.argv[2])
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 300
 out = dst / 'composed'
 out.mkdir(parents=True, exist_ok=True)
-
-
-def read(path):
-    data = path.read_bytes()
-    pos, drawings = 0, []
-    while True:
-        head = 8 + 2 + 1 + 4 + 2
-        if pos + head > len(data):
-            break
-        recognized = data[pos + 10]
-        (n_strokes,) = struct.unpack_from('<H', data, pos + 15)
-        pos += head
-        strokes, ok = [], True
-        for _ in range(n_strokes):
-            if pos + 2 > len(data):
-                ok = False
-                break
-            (n,) = struct.unpack_from('<H', data, pos)
-            pos += 2
-            if pos + 2 * n > len(data):
-                ok = False
-                break
-            x = np.frombuffer(data, np.uint8, n, pos).astype(np.float32)
-            y = np.frombuffer(data, np.uint8, n, pos + n).astype(np.float32)
-            pos += 2 * n
-            strokes.append(np.stack([x, y], 1))
-        if not ok:
-            break
-        if recognized and strokes and len(strokes) <= 60:
-            drawings.append(strokes)
-    return drawings
 
 
 library = {}
@@ -106,18 +78,5 @@ for i in range(count):
     im.resize((1920, 1080), Image.LANCZOS).save(out / f'qd_{i:04d}.jpg', quality=95)
 
 font = ImageFont.truetype('C:/Windows/Fonts/segoeui.ttf', 20)
-names = sorted(p.name for p in out.glob('*.jpg'))
-for s in range(0, len(names), 12):
-    tiles = []
-    for n in names[s:s + 12]:
-        t = Image.open(out / n)
-        t.thumbnail((640, 360))
-        c = Image.new('RGB', (640, 392), (20, 20, 20))
-        c.paste(t, (0, 32))
-        ImageDraw.Draw(c).text((6, 4), n, font=font, fill=(240, 240, 240))
-        tiles.append(np.asarray(c))
-    while len(tiles) % 3:
-        tiles.append(np.zeros_like(tiles[0]))
-    rows = [np.concatenate(tiles[k:k + 3], 1) for k in range(0, len(tiles), 3)]
-    Image.fromarray(np.concatenate(rows, 0)).save(dst / f'sheet_{s // 12:02d}.jpg', quality=85)
+write_contact_sheets(out, dst, 'sheet', font)
 print(count, 'composed')

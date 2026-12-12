@@ -83,6 +83,17 @@ namespace {
     }
   };
 
+  TEST_F(Game3DSetup, OversizeChoicePreservesTheSavedDocument) {
+    game3d::detail::setup_decisions decisions {choices};
+    ASSERT_TRUE(decisions.record(game, "original", decision::install));
+    std::string error;
+    EXPECT_FALSE(decisions.record(game, std::string(1024 * 1024, 'x'), decision::install, false, &error));
+    EXPECT_NE(error.find("1 MiB"), std::string::npos);
+    EXPECT_EQ(decisions.lookup(game, "original"), decision::install);
+    game3d::detail::setup_decisions restarted {choices};
+    EXPECT_EQ(restarted.lookup(game, "original"), decision::install);
+  }
+
   TEST_F(Game3DSetup, UnconfirmedFullscreenApplicationIsOfferedAndNeverWritten) {
     game3d::detail::setup_decisions decisions {choices};
     const auto before = game_files();

@@ -239,5 +239,6 @@ namespace confighttp {
     server.stop();
 
     tcp.join();
+    drain_cover_worker();
   }
 }  // namespace confighttp

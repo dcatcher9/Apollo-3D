@@ -61,10 +61,34 @@ namespace system_tray {
   // Ending the session waits for the launch and process locks, and their holders update the
   // tray with a message this thread must answer. Waiting for them here would stop both: a
   // "Force close" during a launch hung the host. The tray thread only starts the work.
+  static std::mutex stop_mutex;
+  static std::future<void> stop_request;
+  static bool closing = false;
+
   static void terminate_active_session_off_tray_thread() {
-    std::thread([]() {
-      nvhttp::terminate_active_session();
-    }).detach();
+    std::lock_guard lock(stop_mutex);
+    if (closing || (stop_request.valid() && stop_request.wait_for(0s) != std::future_status::ready)) return;
+    try {
+      stop_request = std::async(std::launch::async, [generation = nvhttp::launch_generation()] {
+        try {
+          nvhttp::terminate_if_current(generation);
+        } catch (const std::exception &e) {
+          BOOST_LOG(error) << "Tray stop failed: " << e.what();
+        }
+      });
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "Could not schedule tray stop: " << e.what();
+    }
+  }
+
+  void drain_stop_requests() {
+    std::future<void> pending;
+    {
+      std::lock_guard lock(stop_mutex);
+      closing = true;
+      pending = std::move(stop_request);
+    }
+    if (pending.valid()) pending.wait();
   }
 
   void

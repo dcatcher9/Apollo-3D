@@ -43,7 +43,7 @@ namespace audio {
   const opus_stream_config_t &select_stream_config(int channels, bool high_quality);
 
   /** @return The selected Opus total bitrate in kilobits per second. */
-  int selected_bitrate_kbps(int channels, bool high_quality);
+  int selected_bitrate_kbps(int channels, bool high_quality, int packet_duration_ms = 5);
 
   struct config_t {
     enum flags_e : int {

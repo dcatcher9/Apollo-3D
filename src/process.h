@@ -44,6 +44,7 @@ namespace platf::primary_display {
 }
 
 namespace proc {
+  enum class refresh_result_e { applied, deferred, failed };
   using file_t = util::safe_ptr_v2<FILE, int, fclose>;
 
   /** Transport-derived startup values consumed once; the retained display record owns none. */
@@ -344,7 +345,7 @@ namespace proc {
     );
 
   private:
-    friend void refresh(const std::string &file_name, bool needs_terminate, bool wait_for_display_driver);
+    friend refresh_result_e refresh(const std::string &file_name, bool needs_terminate, bool wait_for_display_driver, bool strict);
 #ifdef SUNSHINE_TESTS
     friend struct process_test_access;
     friend struct launch_transaction_test_access;
@@ -464,8 +465,9 @@ namespace proc {
     find_working_directory(const std::string &cmd, const boost::process::v1::environment &env);
 
   // wait_for_display_driver retries a not-yet-ready virtual-display driver for a few seconds.
-  // Host startup wants that; a Web UI save, which runs on the only request thread, does not.
-  void refresh(const std::string &file_name, bool needs_terminate = true, bool wait_for_display_driver = true);
+  // During a Web UI save, skip the wait and use strict parsing to retain the old catalog
+  // on failure. Startup retains the Desktop fallback for unreadable configuration.
+  refresh_result_e refresh(const std::string &file_name, bool needs_terminate = true, bool wait_for_display_driver = true, bool strict = false);
 
   /**
    * @brief Initialize proc functions

@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import ntpath
 import re
 import sys
 import time
@@ -953,7 +954,7 @@ def parse(lines) -> Session:
         if found := DISPLAY_SCALING.search(text):
             s.display_scaling.append((t, tuple(int(v) for v in found.groups())))
         if (found := LOADED.search(text)) and not s.exe:
-            s.exe = os.path.basename(found.group(1))
+            s.exe = ntpath.basename(found.group(1))
         if 'Finished exiting' in text:
             s.exited = True
         if TEARDOWN in text:

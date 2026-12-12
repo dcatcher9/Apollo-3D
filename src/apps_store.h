@@ -33,5 +33,6 @@ namespace proc {
 
   std::string validate_app_image_path(std::string app_image_path);
   void migrate_apps(nlohmann::json *fileTree_p, nlohmann::json *inputTree_p);
-  std::optional<proc::proc_t> parse(const std::string &file_name);
+  void validate_apps(const nlohmann::json &tree);
+  std::optional<proc::proc_t> parse(const std::string &file_name, bool strict = false);
 }  // namespace proc

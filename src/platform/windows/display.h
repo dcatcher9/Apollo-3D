@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -1120,18 +1121,22 @@ namespace platf::dxgi {
     winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice uwp_device {nullptr};
     winrt::Windows::Graphics::Capture::GraphicsCaptureItem item {nullptr};
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool frame_pool {nullptr};
-    // Kept so the destructor can revoke the raw-`this` handler before closing the pool.
+    // Revoke before closing the pool. Late callbacks own only delivery state.
     winrt::event_token frame_arrived_token {};
     winrt::Windows::Graphics::Capture::GraphicsCaptureSession capture_session {nullptr};
     // Last successful cursor configuration for this session; capture health is checked separately.
     std::optional<bool> cursor_capture_enabled;
-    winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame produced_frame {nullptr}, consumed_frame {nullptr};
-    // Capture thread only; see keep_frame().
-    winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame kept_frame {nullptr};
-    SRWLOCK frame_lock = SRWLOCK_INIT;
-    CONDITION_VARIABLE frame_present_cv;
+    using capture_frame_t = winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame;
+    struct delivery_t {
+      std::mutex lock;
+      std::condition_variable ready;
+      capture_frame_t frame {nullptr};
+      bool retired = false;
+    };
+    std::shared_ptr<delivery_t> delivery = std::make_shared<delivery_t>();
+    capture_frame_t consumed_frame {nullptr}, kept_frame {nullptr};
 
-    void on_frame_arrived(winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const &sender, winrt::Windows::Foundation::IInspectable const &);
+    static void on_frame_arrived(const std::shared_ptr<delivery_t> &state, winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const &sender);
     void assign_capture_session(winrt::Windows::Graphics::Capture::GraphicsCaptureSession session);
 
 #ifdef SUNSHINE_TESTS

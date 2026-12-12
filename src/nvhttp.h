@@ -24,6 +24,10 @@
 #include "rtsp.h"
 #include "thread_safe.h"
 
+namespace proc {
+  enum class refresh_result_e;
+}
+
 using namespace std::chrono_literals;
 
 /**
@@ -184,6 +188,7 @@ namespace nvhttp {
       std::string cert = {};
       std::string name = {};
     } client;
+    std::string otp_client_id;
 
     std::unique_ptr<crypto::aes_t> cipher_key = {};
     std::vector<uint8_t> clienthash = {};
@@ -284,13 +289,15 @@ namespace nvhttp {
    */
   bool pin(std::string pin, std::string name);
 
-  std::string request_otp(const std::string &passphrase, const std::string &deviceName);
+  std::string request_otp(const std::string &passphrase, const std::string &deviceName, std::string *client_id = nullptr);
 
   /** Stop and join the one remote session, then release its process and display state. */
   void terminate_active_session();
+  std::uint32_t launch_generation();
+  void terminate_if_current(std::uint32_t generation);
 
-  /** End the current session and atomically replace the app catalog. */
-  void reload_apps(const std::string &file_name);
+  /** End the current session and report whether the saved catalog became active. */
+  proc::refresh_result_e reload_apps(const std::string &file_name);
 
   /**
    * @brief Remove single client.
@@ -316,7 +323,7 @@ namespace nvhttp {
    * nvhttp::erase_all_clients();
    * @examples_end
    */
-  void erase_all_clients();
+  bool erase_all_clients();
 
 #ifdef SUNSHINE_TESTS
   /** Test-only check that exercises the same in-memory certificate chain as HTTPS verification. */

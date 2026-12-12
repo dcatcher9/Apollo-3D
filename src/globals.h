@@ -12,6 +12,10 @@
  * @brief A thread pool for processing tasks.
  */
 extern thread_pool_util::ThreadPool task_pool;
+// Serialized session and display cleanup can block on process termination.
+extern thread_pool_util::ThreadPool lifecycle_pool;
+// Deadlines run independently from input and display work.
+extern thread_pool_util::ThreadPool watchdog_pool;
 
 // Declare global singleton used for NVIDIA control panel modifications
 #include "platform/windows/nvprefs/nvprefs_interface.h"

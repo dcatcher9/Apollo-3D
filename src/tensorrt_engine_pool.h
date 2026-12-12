@@ -14,6 +14,7 @@
 
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <d3d11.h>
 #include <filesystem>
 #include <map>
@@ -111,12 +112,6 @@ namespace models::tensorrt_engine_pool {
   using TrtUniquePtr = std::unique_ptr<T, TrtDeleter<T>>;
 
   nvinfer1::Dims make_input_dims(int h, int w);
-  nvinfer1::ICudaEngine *acquire_engine_locked(
-    const std::string &engine_key,
-    const std::filesystem::path &engine_path,
-    nvinfer1::IExecutionContext *&out_context,
-    bool *out_pooled = nullptr
-  );
   bool validate_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot);
   bool validate_text_mask_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot);
   bool detach_incompatible_engine_locked(const std::string &engine_key);
@@ -132,11 +127,23 @@ namespace models::tensorrt_engine_pool {
   );
 
   struct engine_artifact {
+    std::uint64_t generation = 0;
     std::string name;
     std::string source_sha256;
     std::filesystem::path source_path;
     std::filesystem::path engine_path;
   };
+
+  // Pass nullptr for the text mask. A returned context is always a warmed pool checkout.
+  nvinfer1::ICudaEngine *acquire_validated_engine(
+    const std::filesystem::path &assets_dir,
+    const config::depth_model_info *depth_model,
+    cuda_driver_api &cuda,
+    CUdevice cuda_device,
+    engine_artifact &artifact,
+    std::string &engine_key,
+    nvinfer1::IExecutionContext *&context
+  );
 
   struct resolved_depth_runtime_t {
     config::depth_model_info model;
@@ -164,12 +171,14 @@ namespace models::tensorrt_engine_pool {
     const config::depth_model_info &model,
     cuda_driver_api &cuda,
     CUdevice cuda_device,
-    engine_artifact &artifact
+    engine_artifact &artifact,
+    bool repair = false
   );
   bool ensure_text_mask_tensorrt_engine_for_device(
     const std::filesystem::path &assets_dir,
     cuda_driver_api &cuda,
     CUdevice cuda_device,
-    engine_artifact &artifact
+    engine_artifact &artifact,
+    bool repair = false
   );
 }  // namespace models::tensorrt_engine_pool

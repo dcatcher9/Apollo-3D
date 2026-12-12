@@ -278,9 +278,6 @@ import Navbar from './Navbar.vue'
 import ArGlasses from './configs/tabs/ArGlasses.vue'
 import { ApiError, getJson, postJson } from './api'
 
-let pairingCountdownTimer = null;
-let pairingPollTimer = null;
-
 const qrContainer = document.createElement('div');
 const qrCode = new QRCode(qrContainer);
 
@@ -292,13 +289,6 @@ const updateQR = (url) => {
   if (refContainer) {
     refContainer.replaceChildren(qrContainer);
   }
-};
-
-const clearPairingTimers = () => {
-  if (pairingCountdownTimer !== null) clearInterval(pairingCountdownTimer);
-  if (pairingPollTimer !== null) clearInterval(pairingPollTimer);
-  pairingCountdownTimer = null;
-  pairingPollTimer = null;
 };
 
 const generatePairingSecret = () => {
@@ -358,9 +348,8 @@ const permissionGroups = [
   ] }
 ];
 
-let currentEditingClient = null;
-
 const data = () => ({
+  currentEditingClient: null,
   otp: '',
   passphrase: '',
   hostAddr: '',
@@ -371,7 +360,13 @@ const data = () => ({
   pairingActive: false,
   pairingPending: false,
   pairingSecondsRemaining: 180,
-  pairingInitialClientIds: [],
+  pairingClientId: '',
+  pairingAttempt: 0,
+  clientRead: null,
+  pairingCountdownTimer: null,
+  pairingPollTimer: null,
+  clientRequest: 0,
+  disposed: false,
   pairedDeviceName: '',
   pinPairingPending: false,
   pairingPin: '',
@@ -413,27 +408,42 @@ export default {
     this.refreshClients();
   },
   beforeUnmount() {
-    clearPairingTimers();
+    this.disposed = true;
+    this.clearPairingTimers();
   },
   methods: {
     displayClientName(client) {
       return client.name || this.i18n.t('pin.unpair_single_unknown');
     },
+    clearPairingTimers() {
+      clearInterval(this.pairingCountdownTimer);
+      clearTimeout(this.pairingPollTimer);
+      this.pairingAttempt++;
+      this.clientRequest++;
+      this.clientRead?.abort();
+      this.clientRead = null;
+    },
     async requestOTP() {
       if (this.pairingPending) return;
 
       this.pairingPending = true;
+      this.pairingActive = false;
+      this.pairingClientId = '';
       this.pairedDeviceName = '';
       this.otpMessage = '';
-      clearPairingTimers();
+      this.clearPairingTimers();
 
+      const attempt = this.pairingAttempt;
       try {
-        if (!this.clientsLoaded) await this.refreshClients();
-        this.pairingInitialClientIds = this.clients.map(client => client.uuid);
+        const expires = Date.now() + 180000;
         this.passphrase = generatePairingSecret();
 
         const body = await postJson('./api/otp', {passphrase: this.passphrase, deviceName: ''});
 
+        if (this.disposed || attempt !== this.pairingAttempt) return;
+        if (!body.otp || !body.clientId) throw new Error(this.i18n.t('pin.pair_failure'));
+        if (Date.now() >= expires) return this.expirePairing();
+        this.pairingClientId = body.clientId;
         this.otp = body.otp;
         this.hostName = body.name;
         const isLocalHost = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -445,39 +455,50 @@ export default {
         this.otpStatus = 'info';
 
         await this.$nextTick();
+        if (this.disposed || attempt !== this.pairingAttempt) return;
+        if (Date.now() >= expires) return this.expirePairing();
         updateQR(this.deepLink);
 
-        pairingCountdownTimer = setInterval(() => {
-          this.pairingSecondsRemaining -= 1;
+        this.pairingCountdownTimer = setInterval(() => {
+          this.pairingSecondsRemaining = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
           if (this.pairingSecondsRemaining <= 0) this.expirePairing();
         }, 1000);
-        pairingPollTimer = setInterval(() => this.refreshClients(true), 2000);
+        const poll = async () => {
+          if (attempt !== this.pairingAttempt) return;
+          if (Date.now() >= expires) return this.expirePairing();
+          await this.refreshClients(attempt, expires);
+          if (attempt === this.pairingAttempt) this.pairingPollTimer = setTimeout(poll, 2000);
+        };
+        this.pairingPollTimer = setTimeout(poll, 2000);
       } catch (error) {
+        if (this.disposed || attempt !== this.pairingAttempt) return;
         this.pairingActive = false;
         this.otpStatus = 'danger';
         this.otpMessage = error.message || String(error);
       } finally {
-        this.pairingPending = false;
+        if (!this.disposed) this.pairingPending = false;
       }
     },
     expirePairing() {
-      clearPairingTimers();
+      this.clearPairingTimers();
       this.pairingActive = false;
       this.otp = '';
       this.otpStatus = 'warning';
       this.otpMessage = this.i18n.t('pin.pairing_expired');
     },
     async completeArtemisPairing(client) {
-      clearPairingTimers();
+      this.clearPairingTimers();
       this.pairingActive = false;
       this.otp = '';
+      const attempt = this.pairingAttempt;
       this.pairedDeviceName = this.displayClientName(client);
       this.otpMessage = '';
 
       try {
         await this.applyArtemisDefaults(client);
-        await this.refreshClients();
+        if (attempt === this.pairingAttempt) await this.refreshClients();
       } catch (error) {
+        if (this.disposed || attempt !== this.pairingAttempt) return;
         this.otpStatus = 'warning';
         this.otpMessage = this.i18n.t('pin.defaults_not_saved', { error: error.message || error });
       }
@@ -515,7 +536,7 @@ export default {
       }
     },
     editClient(client) {
-      if (currentEditingClient) this.cancelEdit(currentEditingClient);
+      if (this.currentEditingClient) this.cancelEdit(this.currentEditingClient);
 
       client.editing = true;
       client.editPerm = client.perm;
@@ -524,10 +545,10 @@ export default {
       client.editClipboard = this.hasClipboard(client.perm);
       client.showAdvanced = client.editAccessPreset === 'custom';
       client.saveError = '';
-      currentEditingClient = client;
+      this.currentEditingClient = client;
     },
     cancelEdit(client) {
-      if (currentEditingClient === client) currentEditingClient = null;
+      if (this.currentEditingClient === client) this.currentEditingClient = null;
       client.editing = false;
       client.saveError = '';
     },
@@ -547,7 +568,7 @@ export default {
       try {
         await this.updateClient(this.clientPayload(client));
 
-        currentEditingClient = null;
+        this.currentEditingClient = null;
         client.editing = false;
         await this.refreshClients();
       } catch (error) {
@@ -644,9 +665,18 @@ export default {
         this.clientsError = this.i18n.t('pin.remove_failed', { name, error: error.message || error });
       }
     },
-    async refreshClients(detectPairing = false) {
+    async refreshClients(attempt = null, expires = Infinity) {
+      if (this.disposed || (attempt !== null && attempt !== this.pairingAttempt)) return;
+      this.clientRead?.abort();
+      const read = new AbortController();
+      this.clientRead = read;
+      const serial = ++this.clientRequest;
+      const stale = () => this.disposed || serial !== this.clientRequest ||
+        (attempt !== null && attempt !== this.pairingAttempt);
       try {
-        const body = await getJson('./api/clients/list');
+        const body = await getJson('./api/clients/list', { signal: read.signal });
+        if (stale()) return;
+        if (Date.now() >= expires) return this.expirePairing();
 
         // The pairing poll calls this every two seconds. Keep the entry the user is editing
         // or saving, so a refresh does not discard an open device editor.
@@ -678,18 +708,20 @@ export default {
         this.clients = clients;
         this.clientsLoaded = true;
         this.clientsError = '';
-        if (!clients.includes(currentEditingClient)) currentEditingClient = null;
+        if (!clients.includes(this.currentEditingClient)) this.currentEditingClient = null;
 
-        if (detectPairing && this.pairingActive) {
-          const initialIds = new Set(this.pairingInitialClientIds);
-          const newlyPaired = clients.find(client => !initialIds.has(client.uuid));
+        // Only the UUID reserved for this OTP can receive the new-device defaults.
+        if (attempt !== null && this.pairingActive && this.pairingClientId) {
+          const newlyPaired = clients.find(client => client.uuid === this.pairingClientId);
           if (newlyPaired) await this.completeArtemisPairing(newlyPaired);
         }
         return clients;
       } catch (error) {
-        this.clientsLoaded = true;
+        if (stale()) return;
         this.clientsError = this.i18n.t('pin.load_failed', { error: error.message || error });
         return this.clients;
+      } finally {
+        if (this.clientRead === read) this.clientRead = null;
       }
     }
   }

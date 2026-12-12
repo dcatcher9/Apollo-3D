@@ -949,7 +949,8 @@ namespace stream {
       }
       const std::int64_t audio_bitrate_kbps = audio::selected_bitrate_kbps(
         session->config.audio.channels,
-        session->config.audio.flags[audio::config_t::HIGH_QUALITY]
+        session->config.audio.flags[audio::config_t::HIGH_QUALITY],
+        session->config.audio.packetDuration
       );
       bitrate_kbps = rtsp_stream::detail::calculate_video_bitrate_budget(
         bitrate_kbps,

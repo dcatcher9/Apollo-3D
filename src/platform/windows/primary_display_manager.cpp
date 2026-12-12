@@ -81,6 +81,32 @@ namespace platf::primary_display::detail {
       return true;
     }
 
+    void retire_preserved_outputs(journal_t &journal, const std::vector<display_spec_t> &catalog) {
+      std::vector<std::wstring> retired_preserved;
+      std::erase_if(journal.exclusive_preserved, [&](const auto &identity) {
+        const bool retire = !find_path(*journal.original_topology, identity) &&
+                            std::ranges::none_of(catalog, [&](const auto &added) {
+                              return same_device_path(added.identity, identity);
+                            });
+        if (retire) {
+          retired_preserved.push_back(identity);
+        }
+        return retire;
+      });
+      if (journal.exclusive_topology) {
+        for (size_t i = journal.exclusive_topology->paths.size(); i-- > 0;) {
+          if (std::ranges::none_of(retired_preserved, [&](const auto &identity) {
+                return same_device_path(journal.exclusive_topology->device_paths[i], identity);
+              })) {
+            continue;
+          }
+          journal.exclusive_topology->paths.erase(journal.exclusive_topology->paths.begin() + static_cast<std::ptrdiff_t>(i));
+          journal.exclusive_topology->device_paths.erase(journal.exclusive_topology->device_paths.begin() + static_cast<std::ptrdiff_t>(i));
+          journal.exclusive_topology->colors.erase(journal.exclusive_topology->colors.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+      }
+    }
+
     bool preserved_exclusive_identity(const detail::journal_t &journal, std::wstring_view identity) {
       return std::ranges::any_of(journal.exclusive_preserved, [&](const auto &preserved) {
         return same_device_path(preserved, identity);
@@ -1707,29 +1733,7 @@ namespace platf::primary_display::detail {
     std::ranges::sort(added_outputs, [](const auto &left, const auto &right) {
       return CompareStringOrdinal(left.identity.c_str(), -1, right.identity.c_str(), -1, TRUE) == CSTR_LESS_THAN;
     });
-    std::vector<std::wstring> retired_preserved;
-    std::erase_if(journal.exclusive_preserved, [&](const auto &identity) {
-      const bool retire = !find_path(*journal.original_topology, identity) &&
-                          std::ranges::none_of(added_outputs, [&](const auto &added) {
-                            return same_device_path(added.identity, identity);
-                          });
-      if (retire) {
-        retired_preserved.push_back(identity);
-      }
-      return retire;
-    });
-    if (journal.exclusive_topology) {
-      for (size_t i = journal.exclusive_topology->paths.size(); i-- > 0;) {
-        if (std::ranges::none_of(retired_preserved, [&](const auto &identity) {
-              return same_device_path(journal.exclusive_topology->device_paths[i], identity);
-            })) {
-          continue;
-        }
-        journal.exclusive_topology->paths.erase(journal.exclusive_topology->paths.begin() + static_cast<std::ptrdiff_t>(i));
-        journal.exclusive_topology->device_paths.erase(journal.exclusive_topology->device_paths.begin() + static_cast<std::ptrdiff_t>(i));
-        journal.exclusive_topology->colors.erase(journal.exclusive_topology->colors.begin() + static_cast<std::ptrdiff_t>(i));
-      }
-    }
+    retire_preserved_outputs(journal, added_outputs);
     if ((newly_recorded_output || preservation_changed) && owned) {
       auto record = added_outputs;
       std::wstring anchor;
@@ -2273,29 +2277,7 @@ namespace platf::primary_display::detail {
       // pending_restore is the durable catalog for outputs absent from the launch baseline.
       // If one of those outputs is no longer available while another appears, retire the stale
       // allowlist entry before replacing the catalog. A later reconnect is classified again.
-      std::vector<std::wstring> retired_preserved;
-      std::erase_if(journal.exclusive_preserved, [&](const auto &identity) {
-        const bool retire = !find_path(*journal.original_topology, identity) &&
-                            std::ranges::none_of(recorded_hotplugs, [&](const auto &recorded) {
-                              return same_device_path(recorded.identity, identity);
-                            });
-        if (retire) {
-          retired_preserved.push_back(identity);
-        }
-        return retire;
-      });
-      if (journal.exclusive_topology) {
-        for (size_t i = journal.exclusive_topology->paths.size(); i-- > 0;) {
-          if (std::ranges::none_of(retired_preserved, [&](const auto &identity) {
-                return same_device_path(journal.exclusive_topology->device_paths[i], identity);
-              })) {
-            continue;
-          }
-          journal.exclusive_topology->paths.erase(journal.exclusive_topology->paths.begin() + static_cast<std::ptrdiff_t>(i));
-          journal.exclusive_topology->device_paths.erase(journal.exclusive_topology->device_paths.begin() + static_cast<std::ptrdiff_t>(i));
-          journal.exclusive_topology->colors.erase(journal.exclusive_topology->colors.begin() + static_cast<std::ptrdiff_t>(i));
-        }
-      }
+      retire_preserved_outputs(journal, recorded_hotplugs);
     }
     std::ranges::sort(journal.exclusive_preserved, [](const auto &left, const auto &right) {
       return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;

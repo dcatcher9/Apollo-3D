@@ -1861,12 +1861,12 @@ namespace offline_sbs {
           outcome.error = "native offline worker threw an unknown exception";
         }
 
-        // The outer worker is now reaped. Remove frame caches/chunks regardless of outcome;
-        // cancellation cannot rely on the force-killed child's exception cleanup.
+        // Leave the work tree intact if cancellation could not confirm worker exit.
+        const bool cleanup_failed = outcome.canceled && !outcome.error.empty();
         std::string transient_error;
         std::string transient_access_error;
         bool transient_removed = false;
-        for (int attempt = 0; attempt < 3; ++attempt) {
+        for (int attempt = 0; !cleanup_failed && attempt < 3; ++attempt) {
           transient_error.clear();
           transient_access_error.clear();
           const bool accessed = run_user_filesystem_action([&]() {
@@ -1890,7 +1890,7 @@ namespace offline_sbs {
           }
           std::this_thread::sleep_for(50ms);
         }
-        if (!transient_removed) {
+        if (!cleanup_failed && !transient_removed) {
           BOOST_LOG(warning) << "Could not remove offline SBS transient work ["sv
                              << record->snapshot.id << "]: "sv
                              << (transient_access_error.empty() ?
@@ -1904,7 +1904,11 @@ namespace offline_sbs {
           const bool user_canceled =
             record->snapshot.state == job_state_e::canceling;
           std::string completion_error;
-          if (shutdown_interruption) {
+          if (cleanup_failed) {
+            record->snapshot.state = job_state_e::failed;
+            record->snapshot.progress.phase = "failed";
+            record->snapshot.error = std::move(outcome.error);
+          } else if (shutdown_interruption) {
             record->snapshot.state = job_state_e::interrupted;
             record->snapshot.progress.phase = "interrupted";
             record->snapshot.error =

@@ -327,7 +327,12 @@ TEST_P(DownloadFileTest, Run) {
   const auto &[url, filename] = GetParam();
   const std::string test_dir = platf::appdata().string() + "/tests/";
   std::string path = test_dir + filename;
-  ASSERT_TRUE(http::download_file(url, path, CURL_SSLVERSION_TLSv1_0));
+  // A redirect is not image content and must never overwrite a good file.
+  if (filename == "hello-redirect.txt") {
+    EXPECT_FALSE(http::download_file(url, path, CURL_SSLVERSION_TLSv1_0));
+  } else {
+    EXPECT_TRUE(http::download_file(url, path, CURL_SSLVERSION_TLSv1_0));
+  }
 }
 
 #ifdef SUNSHINE_BUILD_FLATPAK

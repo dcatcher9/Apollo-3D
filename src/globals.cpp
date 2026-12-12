@@ -7,5 +7,7 @@
 
 safe::mail_t mail::man;
 thread_pool_util::ThreadPool task_pool;
+thread_pool_util::ThreadPool lifecycle_pool;
+thread_pool_util::ThreadPool watchdog_pool;
 
 nvprefs::nvprefs_interface nvprefs_instance;

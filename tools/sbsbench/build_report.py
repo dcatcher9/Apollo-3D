@@ -603,6 +603,30 @@ def _rgb_data_url(array, width=380):
         w=width, jpg=True, q=88)
 
 
+def _registered_evidence_crops(measured, maps, support, values):
+    localized = np.where(support & np.isfinite(values), values, -np.inf)
+    if not np.isfinite(localized).any():
+        return None
+    cy, cx = np.unravel_index(int(np.argmax(localized)), localized.shape)
+    center = ((float(cx) + 0.5) / values.shape[1],
+              (float(cy) + 0.5) / values.shape[0])
+    fractions = (min(1.0, 480.0 / values.shape[1]),
+                 min(1.0, 360.0 / values.shape[0]))
+    reference = _crop_array_at_normalized(
+        maps["registered_source_rgb"], center, fractions)
+    stereo_pairs = []
+    for _, run_maps in measured:
+        left = _crop_array_at_normalized(
+            run_maps["registered_left_rgb"], center, fractions)
+        right = _crop_array_at_normalized(
+            run_maps["registered_right_rgb"], center, fractions)
+        stereo_pairs.append(_stereo_pair_arrays(left, right))
+    analysis = _crop_array_at_normalized(
+        _artifact_analysis_rgb(np.where(support, values, 0.0), support),
+        center, fractions)
+    return reference, stereo_pairs, analysis
+
+
 def interocular_conflict_evidence(clip, idx, metric):
     """Source-registered stereo pairs and the phase/orientation conflict map."""
     inputs = [_detector_inputs_for_run(run, clip, idx)
@@ -625,26 +649,10 @@ def interocular_conflict_evidence(clip, idx, metric):
     maps = measured[selected_run][1]
     support = np.asarray(maps["phase_orientation_support"], dtype=bool)
     values = np.asarray(maps["phase_orientation_conflict_pct"], dtype=np.float32)
-    localized = np.where(support & np.isfinite(values), values, -np.inf)
-    if not np.isfinite(localized).any():
+    crops = _registered_evidence_crops(measured, maps, support, values)
+    if crops is None:
         return None
-    cy, cx = np.unravel_index(int(np.argmax(localized)), localized.shape)
-    center = ((float(cx) + 0.5) / values.shape[1],
-              (float(cy) + 0.5) / values.shape[0])
-    fractions = (min(1.0, 480.0 / values.shape[1]),
-                 min(1.0, 360.0 / values.shape[0]))
-    reference = _crop_array_at_normalized(
-        maps["registered_source_rgb"], center, fractions)
-    stereo_pairs = []
-    for _, run_maps in measured:
-        left = _crop_array_at_normalized(
-            run_maps["registered_left_rgb"], center, fractions)
-        right = _crop_array_at_normalized(
-            run_maps["registered_right_rgb"], center, fractions)
-        stereo_pairs.append(_stereo_pair_arrays(left, right))
-    analysis = _crop_array_at_normalized(
-        _artifact_analysis_rgb(np.where(support, values, 0.0), support),
-        center, fractions)
+    reference, stereo_pairs, analysis = crops
     support_count = int(measured[selected_run][0].get(
         "interocular_phase_orientation_support_count", 0))
     EVIDENCE_METADATA[(clip, idx, metric)] = {
@@ -688,26 +696,10 @@ def interocular_photometric_evidence(clip, idx, metric):
     value_key = "exposure_rivalry_pct" if exposure else "color_gain_rivalry_pct"
     support = np.asarray(maps["photometric_support"], dtype=bool)
     values = np.asarray(maps[value_key], dtype=np.float32)
-    localized = np.where(support & np.isfinite(values), values, -np.inf)
-    if not np.isfinite(localized).any():
+    crops = _registered_evidence_crops(measured, maps, support, values)
+    if crops is None:
         return None
-    cy, cx = np.unravel_index(int(np.argmax(localized)), localized.shape)
-    center = ((float(cx) + 0.5) / values.shape[1],
-              (float(cy) + 0.5) / values.shape[0])
-    fractions = (min(1.0, 480.0 / values.shape[1]),
-                 min(1.0, 360.0 / values.shape[0]))
-    reference = _crop_array_at_normalized(
-        maps["registered_source_rgb"], center, fractions)
-    stereo_pairs = []
-    for _, run_maps in measured:
-        left = _crop_array_at_normalized(
-            run_maps["registered_left_rgb"], center, fractions)
-        right = _crop_array_at_normalized(
-            run_maps["registered_right_rgb"], center, fractions)
-        stereo_pairs.append(_stereo_pair_arrays(left, right))
-    analysis = _crop_array_at_normalized(
-        _artifact_analysis_rgb(np.where(support, values, 0.0), support),
-        center, fractions)
+    reference, stereo_pairs, analysis = crops
     prefix = ("interocular_exposure_rivalry" if exposure else
               "interocular_color_gain_rivalry")
     support_count = int(measured[selected_run][0].get(

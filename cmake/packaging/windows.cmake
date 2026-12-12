@@ -102,7 +102,34 @@ file(COPY "${windows_assets_dir}/"
 cmake_path(CONVERT "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/assets/shaders"
         TO_NATIVE_PATH_LIST shaders_in_build_src_native)
 cmake_path(CONVERT "${CMAKE_BINARY_DIR}/assets/shaders" TO_NATIVE_PATH_LIST shaders_in_build_dest_native)
-execute_process(COMMAND cmd.exe /c mklink /J "${shaders_in_build_dest_native}" "${shaders_in_build_src_native}")
+if(NOT IS_DIRECTORY "${shaders_in_build_src_native}")
+    message(FATAL_ERROR "Shader source directory is missing at ${shaders_in_build_src_native}")
+endif()
+if(NOT EXISTS "${shaders_in_build_dest_native}")
+    execute_process(COMMAND cmd.exe /d /c mklink /J "${shaders_in_build_dest_native}" "${shaders_in_build_src_native}"
+            COMMAND_ERROR_IS_FATAL ANY)
+endif()
+# A pre-existing directory can silently serve shaders from another checkout.
+# Pass native paths as data so spaces and PowerShell syntax in them are harmless.
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+        "APOLLO_SHADER_DEST=${shaders_in_build_dest_native}"
+        "APOLLO_SHADER_SRC=${shaders_in_build_src_native}"
+        powershell.exe -NoProfile -NonInteractive -Command
+        [=[
+        $ErrorActionPreference = 'Stop'
+        $item = Get-Item -LiteralPath $env:APOLLO_SHADER_DEST -Force
+        if ($item.LinkType -ne 'Junction' -or
+            [IO.Path]::GetFullPath($item.Target[0]) -ne [IO.Path]::GetFullPath($env:APOLLO_SHADER_SRC)) {
+            exit 1
+        }
+        ]=] RESULT_VARIABLE shader_check)
+if(NOT shader_check STREQUAL "0")
+    message(FATAL_ERROR "Expected ${shaders_in_build_dest_native} to be a junction to ${shaders_in_build_src_native}. Inspect the existing directory or use a clean build directory.")
+endif()
+set(required_shader "${CMAKE_BINARY_DIR}/assets/shaders/directx/include/ui_pin_band_shared.hlsl")
+if(NOT EXISTS "${required_shader}" OR IS_DIRECTORY "${required_shader}")
+    message(FATAL_ERROR "Required shader is missing through the build junction at ${required_shader}")
+endif()
 
 set(CPACK_PACKAGE_ICON "${CMAKE_SOURCE_DIR}\\\\sunshine3d.ico")
 

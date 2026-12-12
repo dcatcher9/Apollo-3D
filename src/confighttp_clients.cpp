@@ -107,9 +107,8 @@ namespace confighttp {
    * @api_examples{/api/clients/unpair-all| POST| null}
    */
   void unpairAll(resp_https_t response, req_https_t request) {
-    nvhttp::erase_all_clients();
     nlohmann::json output_tree;
-    output_tree["status"] = true;
+    output_tree["status"] = nvhttp::erase_all_clients();
     send_response(response, output_tree);
   }
 
@@ -134,7 +133,9 @@ namespace confighttp {
       }
 
       std::string deviceName = input_tree.value("deviceName", "");
-      output_tree["otp"] = nvhttp::request_otp(passphrase, deviceName);
+      std::string client_id;
+      output_tree["otp"] = nvhttp::request_otp(passphrase, deviceName, &client_id);
+      output_tree["clientId"] = client_id;
       output_tree["ip"] = platf::get_local_ip_for_gateway();
       output_tree["name"] = config::nvhttp.sunshine_name;
       output_tree["status"] = true;

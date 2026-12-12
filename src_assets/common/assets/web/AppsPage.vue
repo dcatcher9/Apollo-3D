@@ -618,6 +618,11 @@ export default {
         alert(this.$t('apps.already_ordered'));
       }
     },
+    async commitApps(path, body) {
+      const result = await postJson(path, body);
+      if (result.reload === 'deferred') alert(this.$t('apps.reload_deferred'));
+      if (result.reload === 'failed') alert(this.$t('apps.reload_failed'));
+    },
     saveOrder() {
       this.actionDisabled = true;
 
@@ -628,7 +633,7 @@ export default {
         return reordered
       }, [])
 
-      postJson("./api/apps/reorder", {order: reorderedUUIDs})
+      return this.commitApps("./api/apps/reorder", {order: reorderedUUIDs})
       .catch((error) => {
         alert(this.$t("apps.reorder_failed") + error.message);
       })
@@ -757,7 +762,7 @@ export default {
       );
       if (resp) {
         this.actionDisabled = true;
-        postJson("./api/apps/delete", { uuid: app.uuid })
+        return this.commitApps("./api/apps/delete", { uuid: app.uuid })
         .catch((error) => {
           alert(this.$t('apps.delete_failed', { error: error.message }));
         })
@@ -889,7 +894,7 @@ export default {
       delete this.editForm.launching;
       delete this.editForm.dragover;
       this.actionDisabled = true;
-      postJson("./api/apps", this.editForm)
+      return this.commitApps("./api/apps", this.editForm)
       .then(() => {
         this.showEditForm = false;
         this.editForm = null;

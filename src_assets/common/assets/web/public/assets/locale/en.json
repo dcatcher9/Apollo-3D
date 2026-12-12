@@ -70,6 +70,8 @@
     "loading": "Loading...",
     "output_desc": "The file where the output of the command is stored, if it is not specified, the output is ignored",
     "output_name": "Output",
+    "reload_deferred": "Changes saved. Apollo is still cleaning up the display. Restart Apollo after cleanup to use the new app list.",
+    "reload_failed": "Changes saved, but Apollo could not load the new app list. Check the host log before restarting Apollo.",
     "reorder_failed": "Failed to reorder apps: ",
     "run_as_desc": "This can be necessary for some applications that require administrator permissions to run properly. Might cause URL schemes to fail.",
     "save_failed": "Failed to save app: ",

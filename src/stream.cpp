@@ -694,10 +694,10 @@ namespace stream {
       {
         const detail::session_join_watchdog_t mode_worker_watchdog {
           [](std::function<void()> expired) {
-            return task_pool.pushDelayed(std::move(expired), 30s);
+            return watchdog_pool.pushDelayed(std::move(expired), 30s);
           },
           [](auto task_id) {
-            task_pool.cancel(task_id);
+            watchdog_pool.cancel(task_id);
           },
           []() {
             BOOST_LOG(fatal) << "Hang detected! Live video-mode worker failed to terminate in 30 seconds."sv;
@@ -715,10 +715,10 @@ namespace stream {
         []() {
           return detail::session_join_watchdog_t {
             [](std::function<void()> expired) {
-              return task_pool.pushDelayed(std::move(expired), 10s);
+              return watchdog_pool.pushDelayed(std::move(expired), 10s);
             },
             [](auto task_id) {
-              task_pool.cancel(task_id);
+              watchdog_pool.cancel(task_id);
             },
             []() {
               BOOST_LOG(fatal) << "Hang detected! Session failed to terminate in 10 seconds."sv;
@@ -736,7 +736,11 @@ namespace stream {
           session.controlEnd.view();
           // Reset input on session stop to avoid stuck repeated keys.
           BOOST_LOG(debug) << "Resetting Input..."sv;
-          input::reset(session.input).wait();
+          try {
+            input::reset(session.input).get();
+          } catch (...) {
+            BOOST_LOG(error) << "Could not finish session input cleanup"sv;
+          }
         },
         [&session]() {
           // Worker shutdown is complete and its watchdog is disarmed. App exit, undo commands

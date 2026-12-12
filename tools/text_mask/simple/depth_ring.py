@@ -46,9 +46,8 @@ def spread(piece, taken, d):
     return float(hi - lo)
 
 
-def prot(m, nat, band=None):
-    shown = m.shown_native(torch.from_numpy(nat).to(dev), band_u8=None if band is None else
-                           torch.from_numpy(band).to(dev))
+def prot(m, nat):
+    shown = m.shown_native(torch.from_numpy(nat).to(dev))
     return V._to_net(shown > 0, shown)
 
 
@@ -98,7 +97,6 @@ h = {n: np.zeros((len(TS) + 1, 6)) for n in nets}   # elements, whole, missed, f
 for k, source, stem in index:
     z = np.load(bank / f'{k:06d}.npz')
     nat = cv2.imdecode(np.fromfile(str(FRAMES / source / f'{stem}.png'), np.uint8), cv2.IMREAD_COLOR)[..., ::-1].copy()
-    band = cv2.imread(str(bank / f'{k:06d}.png'))[..., ::-1].copy()
     d = unit(np.load(C / 'held' / f'{k}.npy'))
     stroke, element = z['stroke'], z['element']
     yes, no = stroke >= E.CUT, (z['ignore'] == 0) & (stroke <= 5)
@@ -110,7 +108,7 @@ for k, source, stem in index:
             own = yes & (element == e)
             around[e] = (spread(own, text, d), np.flatnonzero(own))
     for n, m in nets.items():
-        p = prot(m, nat, band)
+        p = prot(m, nat)
         ps = pieces(p & no, p | text, d)
         shares = [(s, p.ravel()[indices].mean()) for s, indices in around.values()]
         for i, T in enumerate((0,) + TS):

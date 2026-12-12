@@ -7,8 +7,27 @@ namespace Sunshine.Ds5Sidecar;
 
 internal static class ProtocolSelfTest
 {
+    private static void CheckFeedbackQueue()
+    {
+        var queue = new FeedbackQueue();
+        for (var i = 0; i < 10000; ++i)
+            queue.Update(new(Protocol.MessageType.Rumble, 0, new byte[] { 0, 0, 1 }));
+        queue.Update(new(Protocol.MessageType.Led, 0, new byte[] { 1, 1, 7 }));
+        queue.Update(new(Protocol.MessageType.Rumble, 0, new byte[] { 0, 0, 0 }));
+        queue.Update(new(Protocol.MessageType.AdaptiveTriggers, 0, new byte[] { 1, 1, 1 }));
+        queue.Update(new(Protocol.MessageType.AdaptiveTriggers, 0, new byte[] { 1, 1, 2 }));
+        Require(queue.TryRead(out var stop) && stop.Payload[2] == 0, "latest motor stop");
+        Require(queue.TryRead(out var led) && led.Payload[0] == 1 && led.Payload[2] == 7, "second device feedback");
+        Require(queue.TryRead(out var triggers) && triggers.Payload[2] == 3, "both changed trigger sides");
+        Require(!queue.TryRead(out _), "bounded controller state");
+        queue.Update(led);
+        queue.Forget(1);
+        Require(!queue.TryRead(out _), "detach forgets old state");
+    }
+
     internal static async Task RunHostProtocolChecksAsync()
     {
+        CheckFeedbackQueue();
         var pipeName = $"sunshine-device-host-contract-{Environment.ProcessId}-{Guid.NewGuid():N}";
         using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await using var server = new VirtualDeviceHostServer(

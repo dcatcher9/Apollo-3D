@@ -766,14 +766,6 @@ namespace offline_sbs {
         descriptor_start_.reset();
       }
 
-      void begin_frame() {
-        begin_descriptor();
-      }
-
-      void end_frame() {
-        end_descriptor();
-      }
-
       [[nodiscard]] std::uintmax_t fetched_bytes() const {
         return fetched_bytes_;
       }
@@ -856,6 +848,87 @@ namespace offline_sbs {
       std::optional<std::uintmax_t> descriptor_start_;
     };
 
+    enum class probe_array_e { frames, packets };
+
+    // The document has one named array at depth one, with descriptor objects
+    // at depth two. Frames may contain nested side data. Packets are flat.
+    template<class Consume>
+    void parse_descriptor_array(
+      bounded_probe_streambuf_t &buffer,
+      probe_array_e kind,
+      std::size_t max_descriptor_bytes,
+      std::string_view description,
+      std::size_t *peak,
+      Consume consume
+    ) {
+      const bool packets = kind == probe_array_e::packets;
+      const std::string member = packets ? "packets" : "frames";
+      const std::string name = packets ? "packet" : "frame";
+      const std::string descriptor = packets ? "auxiliary packet" : "frame";
+      bool root = false, expect_array = false, saw_array = false, in_array = false;
+      bool inside = false;
+      using event_t = nlohmann::json::parse_event_t;
+      const auto callback = [&](int depth, event_t event, nlohmann::json &parsed) {
+        if (depth == 0) {
+          if (event == event_t::object_start) {
+            root = true;
+          } else if (event != event_t::object_end) {
+            throw worker_error("FFprobe " + name + " document is malformed");
+          }
+        } else if (depth == 1) {
+          if (event == event_t::key) {
+            if (parsed != member) {
+              throw worker_error("FFprobe " + name + " document has an unexpected top-level member");
+            }
+            expect_array = true;
+          } else if (event == event_t::array_start && expect_array) {
+            if (saw_array) {
+              throw worker_error("FFprobe " + name + " document contains multiple " + name + " arrays");
+            }
+            expect_array = false;
+            in_array = saw_array = true;
+          } else if (event == event_t::array_end && in_array) {
+            in_array = false;
+          } else {
+            throw worker_error("FFprobe top-level " + member + " member is not an array");
+          }
+        } else if (depth == 2) {
+          if (event == event_t::object_start && in_array && !inside) {
+            buffer.begin_descriptor();
+            inside = true;
+            if (peak) *peak = std::max(*peak, std::size_t {1});
+          } else if (event == event_t::object_end && inside) {
+            if (parsed.dump().size() > max_descriptor_bytes) {
+              throw worker_error("FFprobe " + descriptor + " descriptor exceeds its bounded contract");
+            }
+            consume(parsed);
+            buffer.end_descriptor();
+            inside = false;
+            return false;  // Discard this object before reading the next one.
+          } else {
+            throw worker_error("FFprobe " + descriptor + " descriptor is malformed");
+          }
+        } else if (packets && (event == event_t::object_start || event == event_t::array_start)) {
+          throw worker_error("FFprobe auxiliary packet descriptor is malformed");
+        }
+        return true;
+      };
+
+      std::istream input(&buffer);
+      input.exceptions(std::ios::badbit);
+      try {
+        const auto discarded = nlohmann::json::parse(input, callback, true, true);
+        (void) discarded;
+      } catch (const worker_error &) {
+        throw;
+      } catch (const std::exception &exception) {
+        throw worker_error("cannot incrementally parse " + std::string(description) + ": " + exception.what());
+      }
+      if (!root || !saw_array || in_array || inside || expect_array) {
+        throw worker_error("FFprobe " + name + " document is malformed");
+      }
+    }
+
     std::uint64_t parse_ffprobe_packets_incrementally(
       std::istream &input,
       const std::uint64_t max_packets,
@@ -883,190 +956,34 @@ namespace offline_sbs {
         max_probe_bytes,
         "auxiliary packet"
       );
-      std::istream bounded_input(&bounded_buffer);
-      bounded_input.exceptions(std::ios::badbit);
-
-      bool expect_packets_array = false;
-      bool saw_top_level_object = false;
-      bool finished_top_level_object = false;
-      bool in_packets_array = false;
-      bool saw_packets_array = false;
-      int packets_array_depth = -1;
-      int packet_object_depth = -1;
-      std::size_t live_packet_descriptors = 0;
       std::uint64_t packet_count = 0;
-      const auto callback = [&](
-                              const int depth,
-                              const nlohmann::json::parse_event_t event,
-                              nlohmann::json &parsed) {
-        switch (event) {
-          case nlohmann::json::parse_event_t::key:
-            if (
-              saw_top_level_object &&
-              !finished_top_level_object &&
-              !in_packets_array &&
-              depth == 1
-            ) {
-              if (
-                !parsed.is_string() ||
-                parsed.get_ref<const std::string &>() != "packets"
-              ) {
-                throw worker_error(
-                  "FFprobe packet document has an unexpected top-level member"
-                );
-              }
-              expect_packets_array = true;
-            } else {
-              expect_packets_array = false;
+      parse_descriptor_array(
+        bounded_buffer, probe_array_e::packets, max_packet_descriptor_bytes, description,
+        stats ? &stats->peak_retained_packet_descriptors : nullptr,
+        [&](const nlohmann::json &parsed) {
+          if (packet_count >= max_packets) {
+            throw worker_error(
+              "auxiliary packet inventory exceeds its two-million-packet bound"
+            );
+          }
+          const auto stream_index =
+            optional_integer_json(parsed, "stream_index");
+          if (!stream_index || *stream_index < 0) {
+            throw worker_error(
+              "FFprobe auxiliary packet identity is malformed"
+            );
+          }
+          consume(
+            *stream_index,
+            {
+              .pts = optional_integer_json(parsed, "pts"),
+              .dts = optional_integer_json(parsed, "dts"),
+              .duration = optional_integer_json(parsed, "duration"),
             }
-            break;
-          case nlohmann::json::parse_event_t::array_start:
-            if (expect_packets_array) {
-              if (saw_packets_array) {
-                throw worker_error(
-                  "FFprobe packet document contains multiple packet arrays"
-                );
-              }
-              saw_packets_array = true;
-              in_packets_array = true;
-              packets_array_depth = depth;
-              expect_packets_array = false;
-            } else if (in_packets_array) {
-              throw worker_error(
-                "FFprobe auxiliary packet descriptor is malformed"
-              );
-            }
-            break;
-          case nlohmann::json::parse_event_t::object_start:
-            if (depth == 0) {
-              if (saw_top_level_object) {
-                throw worker_error(
-                  "FFprobe packet document has multiple top-level objects"
-                );
-              }
-              saw_top_level_object = true;
-            } else if (expect_packets_array) {
-              throw worker_error(
-                "FFprobe top-level packets member is not an array"
-              );
-            } else if (
-              in_packets_array &&
-              packet_object_depth < 0 &&
-              depth == packets_array_depth + 1
-            ) {
-              packet_object_depth = depth;
-              bounded_buffer.begin_descriptor();
-              ++live_packet_descriptors;
-              if (stats) {
-                stats->peak_retained_packet_descriptors = std::max(
-                  stats->peak_retained_packet_descriptors,
-                  live_packet_descriptors
-                );
-              }
-            } else if (in_packets_array) {
-              throw worker_error(
-                "FFprobe auxiliary packet descriptor is malformed"
-              );
-            }
-            break;
-          case nlohmann::json::parse_event_t::object_end:
-            if (
-              in_packets_array &&
-              depth == packet_object_depth
-            ) {
-              if (
-                parsed.dump().size() > max_packet_descriptor_bytes
-              ) {
-                throw worker_error(
-                  "FFprobe auxiliary packet descriptor exceeds its bounded contract"
-                );
-              }
-              if (packet_count >= max_packets) {
-                throw worker_error(
-                  "auxiliary packet inventory exceeds its two-million-packet bound"
-                );
-              }
-              const auto stream_index =
-                optional_integer_json(parsed, "stream_index");
-              if (!stream_index || *stream_index < 0) {
-                throw worker_error(
-                  "FFprobe auxiliary packet identity is malformed"
-                );
-              }
-              consume(
-                *stream_index,
-                {
-                  .pts = optional_integer_json(parsed, "pts"),
-                  .dts = optional_integer_json(parsed, "dts"),
-                  .duration = optional_integer_json(parsed, "duration"),
-                }
-              );
-              ++packet_count;
-              bounded_buffer.end_descriptor();
-              packet_object_depth = -1;
-              --live_packet_descriptors;
-              // Returning false discards this object from the parent array before the next
-              // descriptor is parsed. Only the compact packet_timing_t supplied to the
-              // consumer remains resident.
-              return false;
-            }
-            if (depth == 0) {
-              finished_top_level_object = true;
-            }
-            break;
-          case nlohmann::json::parse_event_t::array_end:
-            if (
-              in_packets_array &&
-              depth == packets_array_depth
-            ) {
-              in_packets_array = false;
-              packets_array_depth = -1;
-            }
-            break;
-          case nlohmann::json::parse_event_t::value:
-            if (expect_packets_array) {
-              throw worker_error(
-                "FFprobe top-level packets member is not an array"
-              );
-            }
-            if (in_packets_array && packet_object_depth < 0) {
-              throw worker_error(
-                "FFprobe auxiliary packet descriptor is malformed"
-              );
-            }
-            break;
-          default:
-            break;
+          );
+          ++packet_count;
         }
-        return true;
-      };
-
-      try {
-        const auto discarded_document = nlohmann::json::parse(
-          bounded_input,
-          callback,
-          true,
-          true
-        );
-        (void) discarded_document;
-      } catch (const worker_error &) {
-        throw;
-      } catch (const std::exception &exception) {
-        throw worker_error(
-          "cannot incrementally parse " + std::string(description) +
-          ": " + exception.what()
-        );
-      }
-      if (
-        !saw_top_level_object ||
-        !finished_top_level_object ||
-        !saw_packets_array ||
-        in_packets_array ||
-        packet_object_depth >= 0 ||
-        live_packet_descriptors != 0
-      ) {
-        throw worker_error("FFprobe packet document is malformed");
-      }
+      );
       if (stats) {
         stats->probe_bytes = bounded_buffer.fetched_bytes();
         stats->packet_count = packet_count;
@@ -1550,168 +1467,11 @@ namespace offline_sbs {
         *input.rdbuf(),
         max_frame_descriptor_bytes
       );
-      std::istream bounded_input(&bounded_buffer);
-      bounded_input.exceptions(std::ios::badbit);
-      bool expect_frames_array = false;
-      bool saw_top_level_object = false;
-      bool finished_top_level_object = false;
-      bool in_frames_array = false;
-      bool saw_frames_array = false;
-      int frames_array_depth = -1;
-      int frame_object_depth = -1;
-      std::size_t live_frame_descriptors = 0;
-      const auto callback = [&](
-                              const int depth,
-                              const nlohmann::json::parse_event_t event,
-                              nlohmann::json &parsed) {
-        switch (event) {
-          case nlohmann::json::parse_event_t::key:
-            if (
-              saw_top_level_object &&
-              !finished_top_level_object &&
-              !in_frames_array &&
-              depth == 1
-            ) {
-              if (
-                !parsed.is_string() ||
-                parsed.get_ref<const std::string &>() != "frames"
-              ) {
-                throw worker_error(
-                  "FFprobe frame document has an unexpected top-level member"
-                );
-              }
-              expect_frames_array = true;
-            } else {
-              expect_frames_array = false;
-            }
-            break;
-          case nlohmann::json::parse_event_t::array_start:
-            if (expect_frames_array) {
-              if (saw_frames_array) {
-                throw worker_error(
-                  "FFprobe frame document contains multiple frame arrays"
-                );
-              }
-              saw_frames_array = true;
-              in_frames_array = true;
-              frames_array_depth = depth;
-              expect_frames_array = false;
-            } else if (
-              in_frames_array &&
-              frame_object_depth < 0 &&
-              depth == frames_array_depth + 1
-            ) {
-              throw worker_error(
-                "FFprobe frame descriptor is malformed"
-              );
-            }
-            break;
-          case nlohmann::json::parse_event_t::object_start:
-            if (depth == 0) {
-              if (saw_top_level_object) {
-                throw worker_error(
-                  "FFprobe frame document has multiple top-level objects"
-                );
-              }
-              saw_top_level_object = true;
-            } else if (expect_frames_array) {
-              throw worker_error(
-                "FFprobe top-level frames member is not an array"
-              );
-            } else if (
-              in_frames_array &&
-              frame_object_depth < 0 &&
-              depth == frames_array_depth + 1
-            ) {
-              frame_object_depth = depth;
-              bounded_buffer.begin_frame();
-              ++live_frame_descriptors;
-              if (stats) {
-                stats->peak_retained_frame_descriptors = std::max(
-                  stats->peak_retained_frame_descriptors,
-                  live_frame_descriptors
-                );
-              }
-            }
-            break;
-          case nlohmann::json::parse_event_t::object_end:
-            if (
-              in_frames_array &&
-              depth == frame_object_depth
-            ) {
-              if (
-                parsed.dump().size() > max_frame_descriptor_bytes
-              ) {
-                throw worker_error(
-                  "FFprobe frame descriptor exceeds its bounded contract"
-                );
-              }
-              builder.add_frame(parsed);
-              bounded_buffer.end_frame();
-              frame_object_depth = -1;
-              --live_frame_descriptors;
-              // Discard the completed descriptor from the parent array. Nlohmann retains only
-              // the current object while parsing; the normalized timing vector is the sole
-              // per-frame resident contract.
-              return false;
-            }
-            if (depth == 0) {
-              finished_top_level_object = true;
-            }
-            break;
-          case nlohmann::json::parse_event_t::array_end:
-            if (
-              in_frames_array &&
-              depth == frames_array_depth
-            ) {
-              in_frames_array = false;
-              frames_array_depth = -1;
-            }
-            break;
-          case nlohmann::json::parse_event_t::value:
-            if (expect_frames_array) {
-              throw worker_error(
-                "FFprobe top-level frames member is not an array"
-              );
-            }
-            if (in_frames_array && frame_object_depth < 0) {
-              throw worker_error(
-                "FFprobe frame descriptor is malformed"
-              );
-            }
-            break;
-          default:
-            break;
-        }
-        return true;
-      };
-
-      try {
-        const auto discarded_document = nlohmann::json::parse(
-          bounded_input,
-          callback,
-          true,
-          true
-        );
-        (void) discarded_document;
-      } catch (const worker_error &) {
-        throw;
-      } catch (const std::exception &exception) {
-        throw worker_error(
-          "cannot incrementally parse " + std::string(description) +
-          ": " + exception.what()
-        );
-      }
-      if (
-        !saw_top_level_object ||
-        !finished_top_level_object ||
-        !saw_frames_array ||
-        in_frames_array ||
-        frame_object_depth >= 0 ||
-        live_frame_descriptors != 0
-      ) {
-        throw worker_error("FFprobe frame document is malformed");
-      }
+      parse_descriptor_array(
+        bounded_buffer, probe_array_e::frames, max_frame_descriptor_bytes, description,
+        stats ? &stats->peak_retained_frame_descriptors : nullptr,
+        [&](const nlohmann::json &parsed) { builder.add_frame(parsed); }
+      );
       return builder.finish();
     }
 

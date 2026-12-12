@@ -59,6 +59,7 @@ namespace nvhttp {
   static std::string one_time_pin;
   static std::string otp_passphrase;
   static std::string otp_device_name;
+  static std::string otp_client_id;
   static std::chrono::time_point<std::chrono::steady_clock> otp_creation_time;
 
   struct conf_intern_t {
@@ -90,12 +91,14 @@ namespace nvhttp {
     otp_auth_status status = otp_auth_status::unavailable;
     std::string pin;
     std::string device_name;
+    std::string client_id;
   };
 
   void clear_otp_locked() {
     one_time_pin.clear();
     otp_passphrase.clear();
     otp_device_name.clear();
+    otp_client_id.clear();
   }
 
   otp_auth_result_t authenticate_otp(std::string_view authentication, std::string_view salt) {
@@ -117,6 +120,7 @@ namespace nvhttp {
       .status = otp_auth_status::valid,
       .pin = one_time_pin,
       .device_name = otp_device_name,
+      .client_id = otp_client_id,
     };
     clear_otp_locked();
     return result;
@@ -292,7 +296,7 @@ namespace nvhttp {
           }
         }
         authorized_client->cert = std::move(client.cert);
-        authorized_client->uuid = uuid_util::uuid_t::generate().string();
+        authorized_client->uuid = sess.otp_client_id.empty() ? uuid_util::uuid_t::generate().string() : sess.otp_client_id;
       } else {
         tree.put("root.paired", 0);
         BOOST_LOG(warning) << "Pair attempt failed due to same_hash: " << same_hash
@@ -302,8 +306,12 @@ namespace nvhttp {
 
     // Persistence and tray updates may perform file/UI work. Do them after releasing the session
     // lock; the map holds shared ownership until remove_session() below.
-    if (authorized_client) {
-      add_authorized_client(authorized_client);
+    if (authorized_client && !add_authorized_client(authorized_client)) {
+      tree.put("root.paired", 0);
+      tree.put("root.<xmlattr>.status_message", "Could not save the paired device");
+      tree.put("root.<xmlattr>.status_code", 500);
+      remove_session(sess);
+      return;
     }
 
     remove_session(sess);
@@ -396,9 +404,12 @@ namespace nvhttp {
         if (otp_auth != args.end()) {
           const auto result = authenticate_otp(otp_auth->second, session->async_insert_pin.salt);
           if (result.status == otp_auth_status::valid) {
-            if (!result.device_name.empty()) {
+            {
               std::lock_guard session_lock(*session->state_mutex);
-              session->client.name = result.device_name;
+              session->otp_client_id = result.client_id;
+              if (!result.device_name.empty()) {
+                session->client.name = result.device_name;
+              }
             }
             getservercert(*session, tree, result.pin);
           } else {
@@ -534,7 +545,7 @@ namespace nvhttp {
     conf_intern.servercert = cert;
   }
 
-  std::string request_otp(const std::string &passphrase, const std::string &deviceName) {
+  std::string request_otp(const std::string &passphrase, const std::string &deviceName, std::string *client_id) {
     if (passphrase.size() < 4) {
       return "";
     }
@@ -543,6 +554,10 @@ namespace nvhttp {
     one_time_pin = crypto::rand_alphabet(4, "0123456789"sv);
     otp_passphrase = passphrase;
     otp_device_name = deviceName;
+    otp_client_id = uuid_util::uuid_t::generate().string();
+    if (client_id) {
+      *client_id = otp_client_id;
+    }
     otp_creation_time = std::chrono::steady_clock::now();
     return one_time_pin;
   }

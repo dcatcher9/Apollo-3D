@@ -99,7 +99,7 @@ namespace platf::game3d {
       // True for an executable its owner chose for conversion and has not stopped since.
       [[nodiscard]] bool chosen(const std::filesystem::path &executable);
       // none removes the executable's choice. False when the file cannot be written.
-      [[nodiscard]] bool record(const std::filesystem::path &executable, std::string_view identity, setup_decision_e decision, bool chosen = false);
+      [[nodiscard]] bool record(const std::filesystem::path &executable, std::string_view identity, setup_decision_e decision, bool chosen = false, std::string *error_out = nullptr);
 
     private:
       struct entry_t {
@@ -111,7 +111,7 @@ namespace platf::game3d {
 
       void load_locked();
       [[nodiscard]] bool set_aside_locked();
-      [[nodiscard]] bool save_locked(const std::vector<entry_t> &entries) const;
+      [[nodiscard]] bool save_locked(const std::vector<entry_t> &entries, std::string *error_out) const;
 
       std::mutex mutex_;
       std::filesystem::path file_;
