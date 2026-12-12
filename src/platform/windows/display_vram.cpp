@@ -6505,8 +6505,24 @@ namespace platf::dxgi {
         {
           auto *previous = std::exchange(active_model_preparation_watch_probe, &watch_probe_);
           auto restore_watch = util::fail_guard([previous]() { active_model_preparation_watch_probe = previous; });
-          preparation_fixture_require(converter_->init_rgb_output(static_cast<int>(output_width), static_cast<int>(request_.height),
-            mode, settings, ready_event_) == 0, "Preparation actual RGB mode initialization failed");
+          if (mode == ::video::SBS_GAME_MONO) {
+            // Local RGB Game mode always offers transport. Exercise the shared
+            // initialization path with this probe's explicit no-provider contract.
+            preparation_fixture_require(converter_->init_output({
+              .width = static_cast<int>(output_width),
+              .height = static_cast<int>(request_.height),
+              .sbs_mode_param = mode,
+              .settings = settings,
+              .depth_pipeline_ready_event = ready_event_,
+              .rgb_only = true,
+              .game_transport_supported = false,
+              .game_width = static_cast<int>(output_width / 2u),
+              .game_height = static_cast<int>(request_.height),
+            }) == 0, "Preparation no-provider Game mode initialization failed");
+          } else {
+            preparation_fixture_require(converter_->init_rgb_output(static_cast<int>(output_width), static_cast<int>(request_.height),
+              mode, settings, ready_event_) == 0, "Preparation actual RGB mode initialization failed");
+          }
         }
         preparation_fixture_require(!converter_->game_export.receiver, "Preparation probe unexpectedly constructed a provider receiver");
         target_.Reset();
