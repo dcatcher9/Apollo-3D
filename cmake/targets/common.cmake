@@ -44,6 +44,8 @@ endif()
 
 # tests
 if(BUILD_TESTS)
+    # CTest starts discovery at the build root, even for tests in subdirectories.
+    enable_testing()
     add_subdirectory(tests)
 endif()
 

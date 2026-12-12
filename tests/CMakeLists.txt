@@ -5,8 +5,6 @@ project(test_sunshine)
 
 include_directories("${CMAKE_SOURCE_DIR}")
 
-enable_testing()
-
 add_test(NAME simple_web_server_overlay
         COMMAND "${CMAKE_COMMAND}"
                 "-DREPO_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
