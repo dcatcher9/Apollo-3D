@@ -3,18 +3,18 @@
   "artifact": {
     "path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
     "bytes": 5500056,
-    "sha256": "fe649929a2ad05bc6055df7a008aca9aee4a1b91421f0db265b740e6a0c42ff1",
+    "sha256": "ff576e5958a4391a4c3d1333117d6b0888d85d0571647aed9a77fb16982c8afd",
     "self_contained": true
   },
   "source": {
     "logical_model": "text_mask_small",
-    "url": "local-training://p1/simple/base2s27/step-4800",
+    "url": "local-training://p1/simple/Aster45/161334d291f8ddb92d9658ea3e350c02e40b87824969b872f7621337780c488f",
     "bytes": 10722278,
-    "sha256": "31b0dd116786ea7490a7be885e944aefdbabc1ad0b8c7a421dde600a43f2c848",
-    "checkpoint_sha256": "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05",
+    "sha256": "cd8a29c86a3d997b66cf9e87eee06bf8f4ac4562380a79d18392a92e6f77d4e4",
+    "checkpoint_sha256": "161334d291f8ddb92d9658ea3e350c02e40b87824969b872f7621337780c488f",
     "model_switches": "simple.py as it is: one output of three answers; export_simple.py writes the text and the line answer",
-    "training_switches": "SIMPLE_DERIVED=1 (now the only form)",
-    "training_run": "base2s27: seed 27, 4800 steps, --batch 23 --real-n 6, bank_l2 and the real mix teach_mix2_no (tools/text_mask/RESULTS.md, \"Simple model\")",
+    "training_switches": "{\"batch\": 12, \"real_n\": 2, \"seed\": 4127, \"stage\": {\"arm\": \"background\", \"baseline\": \"dose40\\\\L\\\\s4096.pt\", \"lock\": \"ee6aeb6a22dfa352e3ee32d3ee21e9fe575a4714ed09ec4af6c1d9e65386587e\", \"losses\": [\"block\", \"kind\", \"line_dice\", \"text_dice\"], \"positive_relu_rescale\": {\"fine.1.0.bias\": 0.5, \"fine.1.0.weight\": 0.5, \"kind.weight\": 2.0}, \"state_sha256\": \"03bec221de5a95c6cec6df104234bc75773241f17b748dc199de287a4cb4095c\", \"unscaled_sha256\": \"6b44b988064873e4a713319233c390eab692741e2ac36c02f7374afd25c49e1a\"}, \"steps\": 4096}",
+    "training_run": "Aster45, checkpoint 161334d291f8ddb92d9658ea3e350c02e40b87824969b872f7621337780c488f",
     "backbone": "PP-OCRv6 small text detector (stem and neck), fine-tuned",
     "backbone_onnx_sha256": "422abe6e40a039b7776234b5c20439235c4ba1f432b62a27ed6abf6a1c9467dc",
     "license": "Apache-2.0"

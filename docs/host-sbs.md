@@ -85,8 +85,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 144/tag `0x547924B5`, canonical SHA-256
-`66382f7c907d2ed1b6bfebb6f666efe6c8988ae432835108e7966f518323db5b`. It binds the
+schema 145/tag `0xADDE4131`, canonical SHA-256
+`e1b9643a2436973d8af65b4265cf3a2d3591e72f693b4126726a3414ddfe0c30`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -105,8 +105,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `af29f352783f45da20a2a0a67860297ba549a52a0abc9872248e449187a77c34` |
-| `parallax_v2_live_renderer` | 2 | `5a688f505a9f5c42037c4ebf6481f7d4f1eacd75491fd216fac7d91473c03239` |
+| `parallax_v2_producer` | 19 | `6c119d1cd8d1f1889a4388dde2951d9b242a464af5b630e0064abd207d23727d` |
+| `parallax_v2_live_renderer` | 2 | `13aa907f7a508b1af9bc179af12c7351b4ea848831cf67d85302b64a6ca09352` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -422,8 +422,8 @@ covers the whole band: no interval of its rows, and no interval of the field's r
 out.
 
 **The network.** `models/text_mask_small_mixed_fp16_fp32io.onnx` runs beside the depth model as
-the optional child of the same conditional root. It is the simple model: per cell one answer of
-three, ground, text (letters, and the logos and icons with them), or line and decoration. Its
+the optional child of the same conditional root. Aster45 classifies each cell as ground,
+text, or line and decoration. Its
 output is two planes of the input's size: the text answer's probability, and the line answer's
 where a line is the likelier half (0 elsewhere). Its height and width are free in the graph, and
 the engine holds one profile of exactly each of the seven shapes (one profile over all of them

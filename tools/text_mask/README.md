@@ -577,7 +577,7 @@ net trained with `--real`. In the line test only clips c23 and c24 are held out.
 
 ### Packaging the simple model
 
-The packaged model is the simple model `weights/text_mask_simple_base2s27.pt`:
+The packaged model is the simple model `weights/text_mask_simple_Aster45_161334d291f8.pt`:
 
 ```
 <training python> -I export_simple.py <out-dir>

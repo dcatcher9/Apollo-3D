@@ -14,9 +14,9 @@ from onnx import TensorProto
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO_ROOT / "tools" / "sbsbench" / "contracts" / "depth-coordinate-v2-v1.json"
 ASSETS_ROOT = REPO_ROOT / "src_assets" / "windows" / "assets"
-# The packaged model: the simple model base2s27 (tools/text_mask/RESULTS.md), its text and line answers.
-CHECKPOINT_NAME = "text_mask_simple_base2s27.pt"
-CHECKPOINT_SHA256 = "20042b3e977e96ab555891525a8922291b4a90e69faffa4eb85762dd97ef3d05"
+# The packaged model: the simple model Aster45 (see the packaged provenance), its text and line answers.
+CHECKPOINT_NAME = "text_mask_simple_Aster45_161334d291f8.pt"
+CHECKPOINT_SHA256 = "161334d291f8ddb92d9658ea3e350c02e40b87824969b872f7621337780c488f"
 
 
 class TextMaskModelAssetTests(unittest.TestCase):
@@ -73,7 +73,7 @@ class TextMaskModelAssetTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((weights / name).read_bytes()).hexdigest(), expected)
         self.assertEqual(source["checkpoint_sha256"], CHECKPOINT_SHA256)
-        self.assertEqual(source["url"], "local-training://p1/simple/base2s27/step-4800")
+        self.assertEqual(source["url"], "local-training://p1/simple/Aster45/161334d291f8ddb92d9658ea3e350c02e40b87824969b872f7621337780c488f")
         # export_simple.py exports the packaged checkpoint by default.
         text_mask_paths = (REPO_ROOT / "tools" / "text_mask" / "paths.py").read_text(encoding="utf-8")
         self.assertIn(f"SIMPLE_CHECKPOINT = HERE / 'weights' / '{CHECKPOINT_NAME}'", text_mask_paths)
