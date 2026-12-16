@@ -38,7 +38,7 @@ class ProdZipDepthConvex2xDiagnosticContractTests(unittest.TestCase):
         "embedded_dav2_onnx_sha256": "d" * 64,
         "zipdepth_checkpoint_sha256": "c" * 64,
         "guidance_preprocess_source_closure_sha256": "b" * 64,
-        "engine_recipe": "trt-24high-point-l5-v3",
+        "engine_recipe": "trt-25high-point-l5-v4",
         "engine_artifact": "fused.test.engine",
         "active_engine_manifest": "fused.active-engine.json",
     }
@@ -158,7 +158,7 @@ class ProdZipDepthConvex2xDiagnosticContractTests(unittest.TestCase):
                     root, manifest, [1, 2], self.expected_runtime()),
                 manifest["frames"])
 
-    def test_production_schema_two_gate_accepts_only_24_calibrated_high_profiles(self):
+    def test_production_schema_two_gate_accepts_only_25_calibrated_high_profiles(self):
         calibration = diagnostics.coordinate_contract.MODEL_CALIBRATIONS[0]
         embedded = {
             "model": calibration.depth_model,
@@ -169,7 +169,7 @@ class ProdZipDepthConvex2xDiagnosticContractTests(unittest.TestCase):
                 calibration.preprocess.source_closure_sha256,
         }
         supported = diagnostics.convex2x_contract.supported_high_shapes()
-        self.assertEqual(len(supported), 24)
+        self.assertEqual(len(supported), 25)
         for high in supported:
             with self.subTest(shape=(high.width, high.height)):
                 self.assertEqual(

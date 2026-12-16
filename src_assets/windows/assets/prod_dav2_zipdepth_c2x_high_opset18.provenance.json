@@ -3,7 +3,7 @@
   "artifact": {
     "path": "prod_dav2_zipdepth_c2x_high_opset18.onnx",
     "bytes": 62344826,
-    "sha256": "134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05",
+    "sha256": "158b03d59f055c2d5e1d8ab3e2956aa53280e4986b8ce1d08d0b551dc7079f91",
     "self_contained": true
   },
   "contract": "tools/sbsbench/contracts/prod-zipdepth-convex2x-v2.json",
@@ -33,33 +33,82 @@
       "bytes": 126531328,
       "sha256": "a08834f278e516f4ecfe179e9901d1633a318b97781a8d8f5aae7499d88f5f95",
       "held": "outside the repository"
+    },
+    "head_overlay": {
+      "file": "step-1920.npz",
+      "bytes": 628282,
+      "sha256": "6d27dd6768f7f0963755b63898fba51c4aee995b6d0523a9a9a7b7ceaa16e556",
+      "held": "outside the repository"
     }
   },
   "tuning": {
-    "date": "2026-11-21",
+    "name": "quality1920",
+    "date": "2026-12-12",
     "changed_tensors": {
       "dav2_decoder_head": 60,
       "dav2_vit_linear_weights": 48,
-      "zipdepth_branch": "all"
+      "zipdepth_branch": "all",
+      "head_overlay": 5
     },
     "vit_input_scale": 0.6875,
     "output_gain": 1.0258,
-    "method": "low-rank adapters (rank 8) on the ViT linear layers, folded into the weights; decoder head and ZipDepth branch fine-tuned; target = teacher relief laid on ground-truth silhouettes with the stock composite's low frequencies",
+    "method": "Continue BT11 on five DPT weights at the BT7 sampling scale and gain. Use two-sided relative depth targets, flat-surface negatives and BT7 disparity constraints. Apply the final absolute weights to the BT7 export.",
+    "continuation": {
+      "base_onnx_sha256": "134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05",
+      "first_manifest_sha256": "936be2b2ec89de372369a82e3d12db7be6acfcd623b6934879c9330091fd8ae8",
+      "second_manifest_sha256": "fca825437499a7b0f5d4881d44c9ba4b3896ac4252f49d047db0d6d8add7f34f",
+      "data": [
+        "TartanAir V2, 2445 paired images from 21 environments",
+        "PD12M, 2040 photographs and 531 drawings or comics",
+        "Blender Studio or Foundation, 564 frames from Charge, Coffee Run, HERO, Caminandes 3, Sprite Fright and WING IT! (CC BY 3.0 or 4.0)",
+        "692 generated video frames and 704 game screenshots, local research, individual rights not verified"
+      ],
+      "parent_before_gain_sha256": "ffe3c90e8a6f7c70e4516c7f3566e728a90e2780f1becb74bdcbc2ac729be85c",
+      "parent_overlay_sha256": "4fe372a1ea2e1e764c01b51ef8406a2bf7f00fec3aa210c41c646076b8ce8023",
+      "quality_manifest_sha256": "4803ddcdc87b51c945de57fc8e17c8e6398360febc3e0bda2863e4a47e7caf8f",
+      "quality_training": "1920 samples. TartanAir V2 1056, ArchViz 288, PD12M 176, game 115, AI 108, animation 91, comics 86. The first two groups supply depth supervision."
+    },
     "teacher": {
       "model": "Depth Anything V2 Base, full-resolution input",
       "license": "CC-BY-NC-4.0",
       "role": "its depth output was a training target; none of its weights are in this file"
     },
     "data": [
-      {"name": "TartanAir V2, 18 environments (images and depth)", "license": "CC BY 4.0"},
-      {"name": "Big Buck Bunny, 317 frames (images only)", "license": "CC BY 3.0, (c) Blender Foundation"},
-      {"name": "40 photographs (images only)", "license": "origin not recorded"}
+      {
+        "name": "TartanAir V2, 18 environments (images and depth)",
+        "license": "CC BY 4.0"
+      },
+      {
+        "name": "Big Buck Bunny, 317 frames (images only)",
+        "license": "CC BY 3.0, (c) Blender Foundation"
+      },
+      {
+        "name": "40 photographs (images only)",
+        "license": "origin not recorded"
+      }
     ]
   },
   "graph": {
     "opset": 18,
-    "input": {"name": "pixel_values", "dtype": "float32", "shape": [1, 3, "2H", "2W"]},
-    "output": {"name": "refined_depth", "dtype": "float32", "shape": [1, "2H", "2W"]},
+    "input": {
+      "name": "pixel_values",
+      "dtype": "float32",
+      "shape": [
+        1,
+        3,
+        "2H",
+        "2W"
+      ]
+    },
+    "output": {
+      "name": "refined_depth",
+      "dtype": "float32",
+      "shape": [
+        1,
+        "2H",
+        "2W"
+      ]
+    },
     "weights": "float16",
     "nodes": 1169,
     "initializers": 633

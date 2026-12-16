@@ -646,10 +646,9 @@ namespace platf::sbs_debug {
         return std::nullopt;
       }
 
-      const auto dav2_shape = models::fit_host_sbs_v2_depth_tensor_shape(
-        region.source_width,
-        region.source_height
-      );
+      // Re-select from the actual browser/player crop or full capture. Never infer the
+      // profile from the completed model dimensions or a cached plan from an older window.
+      const auto dav2_shape = region.calibrated_shape();
       if (!models::host_sbs_v2_depth_shape_is_authenticated(dav2_shape)) {
         return std::nullopt;
       }

@@ -17,6 +17,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import export_prod_zipdepth_convex2x as exporter  # noqa: E402
 import prod_zipdepth_convex2x as contract_api  # noqa: E402
+import prod_zipdepth_tuning as tuning  # noqa: E402
 
 
 def make_dummy_dav2() -> onnx.ModelProto:
@@ -100,11 +101,37 @@ class ProdZipDepthExporterTests(unittest.TestCase):
         fused_contract = contract_api.load_contract()["sources"]["fused_onnx"]
         self.assertEqual(
             fused_contract["sha256"],
-            "134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05",
+            "158b03d59f055c2d5e1d8ab3e2956aa53280e4986b8ce1d08d0b551dc7079f91",
         )
         self.assertEqual(fused_contract["bytes"], 62344826)
 
-    def test_tensorrt_arguments_preserve_all_24_fixed_profile_shapes_and_order(self):
+    def test_overlay_authenticates_the_base_and_exact_npz_before_loading(self):
+        model = make_dummy_dav2()
+        original = exporter.deterministic_model_bytes(model)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "step.npz"
+            np.savez(path, unrelated=np.ones(1, np.float32))
+            overlay = {
+                "file": path.name, "bytes": path.stat().st_size,
+                "sha256": exporter.sha256_file(path), "tensors": len(tuning.HEAD_OVERLAY_NAMES),
+            }
+            recipe = {
+                "base_onnx_sha256": hashlib.sha256(original).hexdigest(), "head_overlay": overlay,
+            }
+            with self.assertRaisesRegex(ValueError, "base composite ONNX"):
+                exporter.apply_production_overlay(model, path, {**recipe, "base_onnx_sha256": "0"*64})
+            with self.assertRaisesRegex(ValueError, "tensor count"):
+                exporter.apply_production_overlay(model, path, recipe)
+            for key, value, message in (
+                ("file", "other.npz", "filename"), ("bytes", 0, "byte count"),
+                ("sha256", "0"*64, "SHA-256"),
+            ):
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
+                    exporter.apply_production_overlay(
+                        model, path, {**recipe, "head_overlay": {**overlay, key: value}})
+            self.assertEqual(exporter.deterministic_model_bytes(model), original)
+
+    def test_tensorrt_arguments_preserve_all_25_fixed_profile_shapes_and_order(self):
         command = exporter.point_profile_build_arguments(
             Path("trtexec.exe"),
             Path("fused.onnx"),
@@ -112,7 +139,7 @@ class ProdZipDepthExporterTests(unittest.TestCase):
             5,
         )
         profiles = [item for item in command if item.startswith("--profile=")]
-        self.assertEqual(profiles, [f"--profile={index}" for index in range(24)])
+        self.assertEqual(profiles, [f"--profile={index}" for index in range(25)])
         self.assertIn("--builderOptimizationLevel=5", command)
         self.assertIn(
             "--minShapes=pixel_values:1x3x868x1540",
@@ -142,6 +169,7 @@ class ProdZipDepthExporterTests(unittest.TestCase):
                 (868, 1148), (868, 1232), (868, 1260),
                 (868, 1316), (868, 1400), (868, 1736),
                 (868, 1876), (868, 1932), (868, 1960),
+                (868, 868),
             ],
         )
         for selector in ("min", "opt", "max"):
@@ -157,6 +185,7 @@ class ProdZipDepthExporterTests(unittest.TestCase):
         candidates = {
             "empty": (),
             "old-six": supported[:6],
+            "old-twenty-four": supported[:24],
             "reordered": tuple(reversed(supported)),
             "duplicate": (*supported[:-1], supported[-2]),
             "asymmetric-mobile": (*supported[:-1], contract_api.Shape(868, 1988)),

@@ -1674,7 +1674,7 @@ namespace video {
 
   void encode_run(
     int &frame_nr,  // Store progress of the frame number
-    bool &awaiting_desktop_after_export,  // In and out; see detail::startup_input_hold_t
+    bool &awaiting_desktop,  // In and out; see detail::startup_input_hold_t
     safe::mail_t mail,
     img_event_t images,
     config_t config,
@@ -1764,7 +1764,7 @@ namespace video {
     detail::latest_encode_source_t<std::shared_ptr<platf::img_t>> source;
     const auto &last_img = source.latest();
     // Declared before retain_source, which reads it on exit.
-    detail::startup_input_hold_t startup_input_hold {std::chrono::steady_clock::now(), awaiting_desktop_after_export};
+    detail::startup_input_hold_t startup_input_hold {std::chrono::steady_clock::now(), awaiting_desktop};
     auto retain_source = util::fail_guard([&] {
       // Encoder failures also rebuild against the same capture display. Preserve its last real
       // image so a static desktop does not keep encoding the replacement's black dummy frame.
@@ -1775,7 +1775,7 @@ namespace video {
       source.return_for_rebuild(*images, shutdown_event->peek(), generation.revoked(), holds_pixels);
       // The replacement then starts from its black startup input, as this loop may still do:
       // it holds that input back until capture delivers the desktop.
-      awaiting_desktop_after_export = !holds_pixels || startup_input_hold.active(std::chrono::steady_clock::now());
+      awaiting_desktop = !holds_pixels || startup_input_hold.active(std::chrono::steady_clock::now());
     });
     // Declared after retain_source so that it runs first. No provider or control wake outlives
     // this loop, and capture stops skipping pixels for an encoder that no longer converts.
@@ -2445,6 +2445,11 @@ namespace video {
         BOOST_LOG(error) << "Could not encode video packet"sv;
         break;
       }
+      if (first_encoder_output && !converted_frame && loop_stats) {
+        BOOST_LOG(info) << "Video encode: submitted black startup input before the first converted picture, frame="sv
+                        << frame_nr - 1 << " startup_hold_ms="sv
+                        << (awaiting_desktop ? detail::desktop_after_export_wait.count() : 0);
+      }
       // A submitted picture counts as encoded for the keepalive and the stream-gamma proof: it is
       // delivered unless the encoder fails, which rebuilds the session and reapplies the request.
       last_encode_at = std::chrono::steady_clock::now();
@@ -2623,8 +2628,9 @@ namespace video {
     }
 
     int frame_nr = 1;
-    // Set when an encode loop ends with an input that had no pixels; see startup_input_hold_t.
-    bool awaiting_desktop_after_export = false;
+    // A weak owner lets capture retire the display between encoder sessions.
+    std::weak_ptr<platf::display_t> previous_encoder_display;
+    bool awaiting_desktop = false;
     detail::encoder_recovery_t recovery;
     bool recovery_wait_logged = false;
 
@@ -2891,9 +2897,14 @@ namespace video {
       // Update client with our current HDR display state
       hdr_event->raise(std::move(hdr_info));
 
+      // A revoked display's images were drained, even if the old encoder returned a usable
+      // source before revocation. Hold this replacement's dummy through an early IDR or keepalive.
+      awaiting_desktop = awaiting_desktop ||
+                         detail::display_rebuild_needs_startup_hold(previous_encoder_display, display, frame_nr);
+      previous_encoder_display = display;
       encode_run(
         frame_nr,
-        awaiting_desktop_after_export,
+        awaiting_desktop,
         mail,
         images,
         session_config,

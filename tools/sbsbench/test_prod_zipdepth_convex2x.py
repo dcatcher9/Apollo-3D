@@ -52,7 +52,20 @@ class ProdZipDepthConvex2xTests(unittest.TestCase):
         self.assertEqual(downsample["patch"], 14)
         self.assertEqual(contract["operator"]["output_gain"], 1.0258)
         tuning = contract["sources"]["tuning"]
-        self.assertEqual(tuning["name"], "bt7")
+        self.assertEqual(tuning["name"], "quality1920")
+        self.assertEqual(tuning["base_name"], "bt7")
+        self.assertEqual(tuning["base_vit_input_scale"], 0.6875)
+        self.assertEqual(tuning["base_output_gain"], 1.0258)
+        self.assertEqual(
+            tuning["base_onnx_sha256"],
+            "134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05",
+        )
+        self.assertEqual(tuning["head_overlay"], {
+            "file": "step-1920.npz",
+            "bytes": 628282,
+            "sha256": "6d27dd6768f7f0963755b63898fba51c4aee995b6d0523a9a9a7b7ceaa16e556",
+            "tensors": 5,
+        })
         self.assertEqual(tuning["vit_input_scale"], downsample["scale"])
         self.assertEqual(tuning["output_gain"], contract["operator"]["output_gain"])
         self.assertEqual(
@@ -65,7 +78,7 @@ class ProdZipDepthConvex2xTests(unittest.TestCase):
         self.assertIs(contract["operator"]["zipdepth_use_unfold"], True)
         self.assertEqual(
             contract["sources"]["fused_onnx"]["sha256"],
-            "134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05",
+            "158b03d59f055c2d5e1d8ab3e2956aa53280e4986b8ce1d08d0b551dc7079f91",
         )
         optimization = contract["export"]["model_optimization"]
         self.assertEqual(
@@ -81,6 +94,22 @@ class ProdZipDepthConvex2xTests(unittest.TestCase):
         )
         self.assertIn("graph-cut", contract["authority"]["forbidden"])
         self.assertIn("adaptive-j", contract["authority"]["forbidden"])
+
+    def test_contract_rejects_incomplete_or_malformed_continuation(self):
+        for key, value in (
+            ("base_onnx_sha256", "invalid"), ("base_vit_input_scale", 2.0),
+            ("base_output_gain", False), ("head_overlay", {}), ("vit_input_scale", 0.625),
+        ):
+            with self.subTest(key=key):
+                self._assert_contract_rejected(
+                    lambda c: c["sources"]["tuning"].update({key: value}))
+        for key, value in (
+            ("file", "../file.npz"), ("sha256", "invalid"), ("bytes", True),
+            ("tensors", 4), ("tensors", 5.0), ("extra", "invalid"),
+        ):
+            with self.subTest(key=key, value=value):
+                self._assert_contract_rejected(
+                    lambda c: c["sources"]["tuning"]["head_overlay"].update({key: value}))
 
     def test_all_production_shapes_scale_exactly(self):
         expected = {
@@ -108,6 +137,7 @@ class ProdZipDepthConvex2xTests(unittest.TestCase):
             (434, 938): (868, 1876),
             (434, 966): (868, 1932),
             (434, 980): (868, 1960),
+            (434, 434): (868, 868),
         }
         actual = {
             (shape.width, shape.height): (
@@ -127,8 +157,8 @@ class ProdZipDepthConvex2xTests(unittest.TestCase):
         )
         self.assertEqual(tensorrt["profile_order"], "high_shapes_wh")
         self.assertEqual(tensorrt["builder_optimization_level"], 5)
-        self.assertEqual(tensorrt["engine_recipe"], "trt-24high-point-l5-v3")
-        self.assertEqual(len(contract["high_shapes_wh"]), 24)
+        self.assertEqual(tensorrt["engine_recipe"], "trt-25high-point-l5-v4")
+        self.assertEqual(len(contract["high_shapes_wh"]), 25)
         self.assertEqual(
             [(shape.width, shape.height) for shape in convex.supported_high_shapes()],
             [
@@ -144,6 +174,7 @@ class ProdZipDepthConvex2xTests(unittest.TestCase):
                 (868, 1148), (868, 1232), (868, 1260),
                 (868, 1316), (868, 1400), (868, 1736),
                 (868, 1876), (868, 1932), (868, 1960),
+                (868, 868),
             ],
         )
         for index, shape in enumerate(convex.supported_high_shapes()):
@@ -171,7 +202,7 @@ class ProdZipDepthConvex2xTests(unittest.TestCase):
         }
         for name, mutate in mutations.items():
             with self.subTest(name=name):
-                self._assert_contract_rejected(mutate, "exact ordered 24 calibrated")
+                self._assert_contract_rejected(mutate, "exact ordered 25 calibrated")
 
     def test_contract_rejects_profile_strategy_and_io_drift(self):
         for name, mutate in {

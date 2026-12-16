@@ -104,6 +104,28 @@ namespace models {
 
 
   namespace host_sbs_resolution_detail {
+    // Both profile selection and realization must use the same integer contain fit. Form the
+    // half-open rectangle on the coarse grid first, leaving any odd spare cell at the far edge.
+    inline constexpr depth_tensor_content_rect_t contained_cells(
+      const std::uint64_t width,
+      const std::uint64_t height,
+      const depth_tensor_shape_t shape
+    ) noexcept {
+      const auto target_width = static_cast<std::uint32_t>(shape.width);
+      const auto target_height = static_cast<std::uint32_t>(shape.height);
+      depth_tensor_content_rect_t content {0u, 0u, target_width, target_height};
+      if (width * target_height > height * target_width) {
+        const auto rows = static_cast<std::uint32_t>(std::max<std::uint64_t>(1u, target_width * height / width));
+        content.top = (target_height - rows) / 2u;
+        content.bottom = content.top + rows;
+      } else if (width * target_height < height * target_width) {
+        const auto columns = static_cast<std::uint32_t>(std::max<std::uint64_t>(1u, target_height * width / height));
+        content.left = (target_width - columns) / 2u;
+        content.right = content.left + columns;
+      }
+      return content;
+    }
+
     inline int round_to_patch(const float value, const int patch = 14) {
       return std::max(patch, static_cast<int>(std::round(value / patch)) * patch);
     }
@@ -315,7 +337,45 @@ namespace models {
   }
 
   /**
-   * Select an exact window-region source for one already-active authenticated tensor shape.
+   * Pick the calibrated coarse profile with the largest fraction of real cells after rounding.
+   * The capture profile wins an exact tie, then calibration order. Never depend on which window
+   * was processed last: the estimator and dump validator must reproduce this choice independently.
+   */
+  inline constexpr depth_tensor_shape_t select_host_sbs_v2_region_shape(
+    const std::uint32_t region_width,
+    const std::uint32_t region_height,
+    const depth_tensor_shape_t fallback
+  ) noexcept {
+    if (!region_width || !region_height || !host_sbs_v2_depth_shape_is_authenticated(fallback)) {
+      return {};
+    }
+    // Each profile area fits in 32 bits, hence the exact ratio comparison fits in 64.
+    static_assert(std::ranges::all_of(depth_coordinate_v2::model_calibrated_shapes, [](const auto &shape) {
+      return static_cast<std::uint64_t>(shape.width) * shape.height <= std::numeric_limits<std::uint32_t>::max();
+    }));
+    depth_tensor_shape_t best {};
+    std::uint64_t best_cells = 0u;
+    std::uint64_t best_area = 1u;
+    for (const auto &profile : depth_coordinate_v2::model_calibrated_shapes) {
+      if (profile.calibration_id != depth_coordinate_v2::model_calibrations.front().calibration_id) {
+        continue;
+      }
+      const depth_tensor_shape_t shape {static_cast<int>(profile.width), static_cast<int>(profile.height)};
+      const auto content = host_sbs_resolution_detail::contained_cells(region_width, region_height, shape);
+      const auto cells = static_cast<std::uint64_t>(content.width()) * content.height();
+      const auto area = static_cast<std::uint64_t>(profile.width) * profile.height;
+      if (cells * best_area > best_cells * area ||
+          (cells * best_area == best_cells * area && shape == fallback)) {
+        best = shape;
+        best_cells = cells;
+        best_area = area;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Select an exact window-region source for one explicitly requested authenticated tensor shape.
    *
    * The source rectangle is never cropped or stretched. A centered integer half-open content
    * rectangle letterboxes it into the fixed tensor, and the preprocess edge-replicates pixels
@@ -341,36 +401,14 @@ namespace models {
       return std::nullopt;
     }
 
-    const std::uint64_t width = video_rect.width();
-    const std::uint64_t height = video_rect.height();
-    const std::uint64_t target_width = static_cast<std::uint32_t>(required_shape.width);
-    const std::uint64_t target_height = static_cast<std::uint32_t>(required_shape.height);
-    depth_tensor_content_rect_t content {
-      0u,
-      0u,
-      static_cast<std::uint32_t>(required_shape.width),
-      static_cast<std::uint32_t>(required_shape.height),
-    };
-    if (width * target_height > height * target_width) {
-      const auto content_height = static_cast<std::uint32_t>(std::max<std::uint64_t>(
-        1u,
-        target_width * height / width
-      ));
-      content.top = (static_cast<std::uint32_t>(required_shape.height) - content_height) / 2u;
-      content.bottom = content.top + content_height;
-    } else if (width * target_height < height * target_width) {
-      const auto content_width = static_cast<std::uint32_t>(std::max<std::uint64_t>(
-        1u,
-        target_height * width / height
-      ));
-      content.left = (static_cast<std::uint32_t>(required_shape.width) - content_width) / 2u;
-      content.right = content.left + content_width;
-    }
+    const auto content = host_sbs_resolution_detail::contained_cells(
+      video_rect.width(), video_rect.height(), required_shape
+    );
     if (!content.valid(required_shape)) {
       return std::nullopt;
     }
     const double content_area = static_cast<double>(content.width()) * content.height();
-    const double tensor_area = static_cast<double>(target_width) * target_height;
+    const double tensor_area = static_cast<double>(required_shape.width) * required_shape.height;
     const float padded_fraction = static_cast<float>(1.0 - content_area / tensor_area);
     return depth_video_region_plan_t {
       video_rect,
@@ -378,6 +416,24 @@ namespace models {
       content,
       padded_fraction,
     };
+  }
+
+  /** Resolve a window against its capture's authenticated profiles. A full capture stays on the
+   * ordinary full-source path, even when a different profile would have less rounding loss.
+   */
+  inline std::optional<depth_video_region_plan_t> plan_host_sbs_v2_adaptive_video_region(
+    const depth_source_rect_t video_rect,
+    const std::uint32_t source_width,
+    const std::uint32_t source_height
+  ) noexcept {
+    if (!video_rect.valid() || video_rect.right > source_width || video_rect.bottom > source_height ||
+        video_rect == depth_source_rect_t {0u, 0u, source_width, source_height} ||
+        !host_sbs_v2_source_resolution_is_supported(source_width, source_height)) {
+      return std::nullopt;
+    }
+    const auto capture = fit_host_sbs_v2_depth_tensor_shape(source_width, source_height);
+    const auto selected = select_host_sbs_v2_region_shape(video_rect.width(), video_rect.height(), capture);
+    return plan_host_sbs_v2_video_region(video_rect, source_width, source_height, selected);
   }
 
 }  // namespace models

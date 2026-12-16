@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <ratio>
 #include <type_traits>
@@ -96,15 +97,31 @@ namespace video::detail {
     bool pending_ = false;
   };
 
-  /** Longest wait for capture to deliver the desktop to an encoder that starts without a source
-   * because its predecessor's input had no pixels (a live export owned them).
+  /** A replacement cannot inherit a real image across capture generations.
    *
-   * Capture re-reads the whole desktop for it no later than when one idle source wait times out,
-   * and retries after its idle backoff: 200 ms + 10 ms in platf::dxgi::detail::capture_wait_policy_t.
+   * Compare the actual leases when starting the replacement. Capture may revoke its display
+   * and drain the returned image after the previous encode loop has already exited. A weak
+   * owner preserves identity across address reuse without delaying display retirement.
+   * Frame one keeps the client's original startup handshake, even during a display restart.
+   */
+  template<class Display>
+  [[nodiscard]] bool display_rebuild_needs_startup_hold(
+    const std::weak_ptr<Display> &previous,
+    const std::shared_ptr<Display> &current,
+    int next_frame_nr
+  ) noexcept {
+    return next_frame_nr > 1 && (previous.owner_before(current) || current.owner_before(previous));
+  }
+
+  /** Longest wait for capture to deliver the desktop to a replacement encoder.
+   *
+   * After a live export releases the pixels, capture retries after one idle source wait and its
+   * idle backoff (200 ms + 10 ms in platf::dxgi::detail::capture_wait_policy_t). Use the same
+   * bound after a display restart, where the time of the next desktop update is unknown.
    */
   inline constexpr std::chrono::milliseconds desktop_after_export_wait {210};
 
-  /** Holds back the black startup input of an encoder whose predecessor's input had no pixels.
+  /** Holds back the black startup input of a replacement waiting for fresh pixels.
    *
    * Such an encoder starts with only its black startup input while capture re-reads the whole
    * desktop. Encoding that input, for the minimum-FPS keepalive or a recovery request, would flash

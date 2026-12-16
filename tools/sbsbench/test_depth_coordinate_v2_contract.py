@@ -232,6 +232,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # The mask engine holds one profile of exactly each shape, and a context binds its frame's.
             # Band capture reuses the area samples. Only the producer source identity changes.
             143: "94ce8e7def034145e0b888cb2f28378a462e67a71934c5c34beabb124bdec12e",
+            # Append the native square field to both authenticated shape tables.
+            144: "66382f7c907d2ed1b6bfebb6f666efe6c8988ae432835108e7966f518323db5b",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -239,14 +241,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0x45D66F12)
+        self.assertEqual(generator.contract_tag(contract), 0x547924B5)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "45d66f12897ed7acb5e9aa6fe38ebfec7e4275869a185efa4c3aa4b43a137e5b",
+            "547924b566023e07fad2820c18739f978cddbd4ea5dc746aed33298a8999a2e8",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "2c48894515a44033a248bd0772925da748db8cf3f8dac1d5677c06961f31fb3c",
+            "af29f352783f45da20a2a0a67860297ba549a52a0abc9872248e449187a77c34",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -387,7 +389,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.shader_source_closure_sha256())
         self.assertEqual(
             calibration.calibration_id,
-            "dav2-small-fp16-mobile-tablet-ui-shapes-v4",
+            "dav2-small-fp16-mobile-tablet-ui-shapes-v5",
         )
         self.assertEqual(
             calibration.calibrated_input_shapes,
@@ -404,6 +406,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 (434, 574), (434, 616), (434, 630),
                 (434, 658), (434, 700), (434, 868),
                 (434, 938), (434, 966), (434, 980),
+                (434, 434),
             ),
         )
         self.assertIs(
@@ -483,7 +486,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 143u',
+                'contract_schema = 144u',
                 'text_mask_contract_schema = 45u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
@@ -540,7 +543,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 143u',
+                '#define V2_CONTRACT_SCHEMA 144u',
                 '#define V2_SUBTITLE_PLANE_ADAPTIVE_KNOWN_FLAGS 28u',
                 '#define V2_TEXT_IDENTITY_RECIPE 27u',
                 '#define V2_TEXT_IDENTITY_SCHEMA 5u',
@@ -560,7 +563,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 '#define V2_SUBTITLE_CONDITION_PARAM_SCHEMA 4u',
                 '#define V2_SUBTITLE_CONDITION_PARAM_TAG 0x34504353u',
                 '#define V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT 6u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_COUNT 24u',
+                '#define V2_MODEL_CALIBRATED_SHAPE_COUNT 25u',
                 '#define V2_LIMITER_SERIAL_MAX_LINES 32u',
                 '#define V2_LIMITER_GROUP_LINES 8u',
                 '#define V2_LIMITER_LINE_CHUNKS 8u',
@@ -575,6 +578,10 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_6 434u',
                 '#define V2_MODEL_CALIBRATED_SHAPE_WIDTH_23 434u',
                 '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_23 980u',
+                '#define V2_MODEL_CALIBRATED_SHAPE_WIDTH_24 434u',
+                '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_24 434u',
+                '#define V2_SUBTITLE_LIVE_FIELD_WIDTH_24 868u',
+                '#define V2_SUBTITLE_LIVE_FIELD_HEIGHT_24 868u',
                 '#define V2_TEXT_MASK_CROP_WHOLE_PICTURE 1u',
                 '#define V2_TEXT_MASK_INPUT_HEIGHT 544u',
                 '#define V2_TEXT_MASK_OUTPUT_HEIGHT 544u',
@@ -653,6 +660,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             ((868, 1540), 2),
             ((868, 2044), 2),
             ((868, 2072), 2),
+            ((434, 434), 1),
+            ((868, 868), 2),
         )
         for field, expected_scale in cases:
             with self.subTest(field=field):
@@ -1034,7 +1043,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertIn("model_calibration_supports_shape", cpp)
         for width, height in python_contract.MODEL_CALIBRATIONS[0].calibrated_input_shapes:
             self.assertIn(
-                '{"dav2-small-fp16-mobile-tablet-ui-shapes-v4", '
+                '{"dav2-small-fp16-mobile-tablet-ui-shapes-v5", '
                 f'{width}u, {height}u}}',
                 cpp,
             )

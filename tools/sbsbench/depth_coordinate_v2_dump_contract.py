@@ -810,26 +810,10 @@ def validate_composite_runtime_provenance(
     return dict(value)
 
 
-def _plan_host_sbs_v2_window_region(
-        semantic: tuple[int, int, int, int], source_width: int, source_height: int,
-        tensor_width: int, tensor_height: int
-        ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int], float] | None:
-    """Mirror the exact-source, centered integer contain-fit used by production."""
-
-    left, top, right, bottom = semantic
-    width = right - left
-    height = bottom - top
-    grid = capture_grid_relation_for_source(
-        source_width, source_height, tensor_width, tensor_height)
-    if (width <= 0 or height <= 0 or right > source_width or bottom > source_height or
-            grid is None or semantic == (0, 0, source_width, source_height)):
-        return None
-
-    # Production chooses the ROI contain fit in the calibrated embedded-DAV2 grid. The fused
-    # single-high path then realizes that exact rectangle at 2x; planning independently in the
-    # high grid would silently authorize rounding variants that the producer cannot emit.
-    _, scale, plan_width, plan_height = grid
-
+def _window_content(
+        width: int, height: int, plan_width: int, plan_height: int
+        ) -> tuple[int, int, int, int]:
+    """Centered integer contain fit in coarse cells, with the odd spare cell at right/bottom."""
     content_left = 0
     content_top = 0
     content_right = plan_width
@@ -842,8 +826,57 @@ def _plan_host_sbs_v2_window_region(
         content_width = max(1, plan_height * width // height)
         content_left = (plan_width - content_width) // 2
         content_right = content_left + content_width
-    coarse_content = (content_left, content_top, content_right, content_bottom)
-    content_area = (content_right - content_left) * (content_bottom - content_top)
+    return content_left, content_top, content_right, content_bottom
+
+
+def _window_grid_relation(
+        source_width: int, source_height: int, width: int, height: int,
+        tensor_width: int, tensor_height: int) -> tuple[str, int, int, int] | None:
+    """Authenticate the window profile independently of the producer's tensor claim."""
+    if (width <= 0 or height <= 0 or width > source_width or height > source_height or
+            (width, height) == (source_width, source_height)):
+        return None
+    grid = _capture_grid_relation(tensor_width, tensor_height)
+    if grid is None:
+        return None
+    if grid[1] == 1:
+        # Historical coarse-only captures used the desktop profile even for an ROI.
+        return capture_grid_relation_for_source(
+            source_width, source_height, tensor_width, tensor_height)
+    desktop = expected_capture_grid_for_source(source_width, source_height, scale=1)
+    if desktop is None:
+        return None
+    # Compare exact integer fill ratios. Equal scores prefer the desktop, then the first
+    # profile in calibration order. A set iteration or rounded float can change that choice.
+    best = None
+    best_cells, best_area = 0, 1
+    for shape in _PRODUCTION_CALIBRATION.calibrated_input_shapes:
+        left, top, right, bottom = _window_content(width, height, *shape)
+        cells = (right - left) * (bottom - top)
+        area = shape[0] * shape[1]
+        if (cells * best_area > best_cells * area or
+                (cells * best_area == best_cells * area and shape == desktop)):
+            best, best_cells, best_area = shape, cells, area
+    return grid if best == grid[2:] else None
+
+
+def _plan_host_sbs_v2_window_region(
+        semantic: tuple[int, int, int, int], source_width: int, source_height: int,
+        tensor_width: int, tensor_height: int
+        ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int], float] | None:
+    """Recompute the selected window profile and double the exact coarse content edges."""
+    left, top, right, bottom = semantic
+    if left < 0 or top < 0 or right > source_width or bottom > source_height:
+        return None
+    width, height = right - left, bottom - top
+    grid = _window_grid_relation(
+        source_width, source_height, width, height, tensor_width, tensor_height)
+    if grid is None:
+        return None
+    _, scale, plan_width, plan_height = grid
+    coarse_content = _window_content(width, height, plan_width, plan_height)
+    x0, y0, x1, y1 = coarse_content
+    content_area = (x1 - x0) * (y1 - y0)
     padded_fraction = _float32(
         1.0 - content_area / (plan_width * plan_height))
     content = tuple(scale * value for value in coarse_content)
@@ -970,7 +1003,8 @@ def validate_depth_input_region_document(
     if ((tensor_width is not None and tensor_w != tensor_width) or
             (tensor_height is not None and tensor_h != tensor_height)):
         raise ValueError("depth_input_region.json tensor extent does not match dumped geometry")
-    if capture_grid_relation_for_source(width, height, tensor_w, tensor_h) is None:
+    if (mode == "full-source" and
+            capture_grid_relation_for_source(width, height, tensor_w, tensor_h) is None):
         raise ValueError(
             "depth_input_region.json tensor extent does not match the exact source-derived "
             "calibrated DAV2 or single-high convex-2x grid")
@@ -1014,8 +1048,11 @@ def validate_depth_input_region_document(
             raise ValueError("depth_input_region.json has incomplete window-region authority")
         expected_plan = _plan_host_sbs_v2_window_region(
             semantic, width, height, tensor_w, tensor_h)
-        if (expected_plan is None or expected_plan[0] != inference or
-                expected_plan[1] != tensor_content):
+        if expected_plan is None:
+            raise ValueError(
+                "depth_input_region.json tensor extent does not match the exact source-derived "
+                "window profile")
+        if expected_plan[0] != inference or expected_plan[1] != tensor_content:
             raise ValueError(
                 "depth_input_region.json is not the deterministic authenticated integer contain fit")
         expected_padding = expected_plan[2]
@@ -2527,9 +2564,15 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
                     extent_width * extent_height > _MAXIMUM_SOURCE_PIXELS):
                 raise ValueError(
                     f"dump_manifest.json {label} dimensions exceed supported Host SBS V2 bounds")
-        source_capture_grid = capture_grid_relation_for_source(
-            source_dimensions["width"], source_dimensions["height"],
-            geometry_width, geometry_height)
+        if input_mode == "window-region":
+            source_capture_grid = _window_grid_relation(
+                source_dimensions["width"], source_dimensions["height"],
+                analysis_source_dimensions["width"], analysis_source_dimensions["height"],
+                geometry_width, geometry_height)
+        else:
+            source_capture_grid = capture_grid_relation_for_source(
+                source_dimensions["width"], source_dimensions["height"],
+                geometry_width, geometry_height)
         if source_capture_grid is None:
             raise ValueError(
                 "active V2 geometry does not match the exact source-derived production profile")

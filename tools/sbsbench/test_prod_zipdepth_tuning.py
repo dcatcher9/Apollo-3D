@@ -60,14 +60,18 @@ def run(model: onnx.ModelProto, image: np.ndarray) -> np.ndarray:
 
 class VitInputTests(unittest.TestCase):
     def test_size_is_a_whole_number_of_patches_and_matches_the_production_grids(self):
-        self.assertEqual(tuning.vit_input_size(1540, 0.6875), 1064)
-        self.assertEqual(tuning.vit_input_size(868, 0.6875), 602)
-        self.assertEqual(tuning.vit_input_size(2072, 0.6875), 1428)
-        for high in (868, 1148, 1232, 1260, 1316, 1400, 1540, 2044, 2072):
-            self.assertEqual(tuning.vit_input_size(high, 0.6875) % tuning.VIT_PATCH, 0)
-            # the graph computes the same value with a float32 product and ONNX Round
-            patches = np.round(np.float32(high) * np.float32(0.6875 / tuning.VIT_PATCH))
-            self.assertEqual(int(patches) * tuning.VIT_PATCH, tuning.vit_input_size(high, 0.6875))
+        # Includes the four half-patch ties at 1400, 1736, 1960 and 2072 for the new scale.
+        high = (868, 1148, 1232, 1260, 1316, 1400, 1540, 1736, 1876, 1932, 1960, 2044, 2072)
+        expected = {
+            0.6875: (602, 784, 840, 868, 910, 966, 1064, 1190, 1288, 1330, 1344, 1400, 1428),
+            0.625: (546, 714, 770, 784, 826, 868, 966, 1092, 1176, 1204, 1232, 1274, 1288),
+        }
+        for scale, extents in expected.items():
+            for size, extent in zip(high, extents, strict=True):
+                with self.subTest(scale=scale, high=size):
+                    self.assertEqual(tuning.vit_input_size(size, scale), extent)
+                    patches = np.round(np.float32(size) * np.float32(scale / tuning.VIT_PATCH))
+                    self.assertEqual(int(patches) * tuning.VIT_PATCH, extent)
 
     def test_retarget_keeps_the_output_grid_and_feeds_the_vit_the_scaled_grid(self):
         model = make_composite()
@@ -118,6 +122,46 @@ class GainTests(unittest.TestCase):
             tuning.apply_output_gain(model, 1.25)
         with self.assertRaisesRegex(ValueError, "not positive"):
             tuning.apply_output_gain(make_composite(), 0.0)
+
+
+class HeadOverlayTests(unittest.TestCase):
+    def setUp(self):
+        self.model = make_composite()
+        tuning.retarget_vit_input(self.model, 0.6875)
+        tuning.apply_output_gain(self.model, 1.0258)
+        self.weights = {}
+        for i, name in enumerate(tuning.HEAD_OVERLAY_NAMES):
+            self.model.graph.initializer.append(numpy_helper.from_array(np.zeros(2, np.float16), name))
+            self.weights[name] = np.array([i + 0.123, -0.01], np.float32)
+
+    def test_overlay_replaces_five_weights_and_existing_scalars_once(self):
+        nodes = list(self.model.graph.node)
+        count = len(self.model.graph.initializer)
+        tuning.apply_head_overlay(self.model, self.weights, 0.625, 1.1)
+        self.assertEqual(list(self.model.graph.node), nodes)
+        self.assertEqual(len(self.model.graph.initializer), count)
+        stored = {i.name: numpy_helper.to_array(i) for i in self.model.graph.initializer}
+        for name, value in self.weights.items():
+            np.testing.assert_array_equal(stored[name], value.astype(np.float16), strict=True)
+        self.assertEqual(stored["single_high_io_vit_scale_over_patch"], np.float32(0.625 / 14))
+        self.assertEqual(stored["tuned_output_gain_value"], np.float32(1.1))
+        onnx.checker.check_model(self.model, full_check=True)
+
+    def test_invalid_overlay_fails_before_any_edits(self):
+        original = self.model.SerializeToString()
+        last = tuning.HEAD_OVERLAY_NAMES[-1]
+        for bad in (
+            np.zeros(2, np.float16), np.ones(3, np.float32),
+            np.array([0, np.nan], np.float32), np.array([0, 65536], np.float32),
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "invalid head overlay"):
+                tuning.apply_head_overlay(self.model, {**self.weights, last: bad}, 0.625, 1.0258)
+            self.assertEqual(self.model.SerializeToString(), original)
+        wrong = self.weights.copy()
+        wrong["depth_head.other.weight"] = wrong.pop(last)
+        with self.assertRaisesRegex(ValueError, "exactly"):
+            tuning.apply_head_overlay(self.model, wrong, 0.625, 1.0258)
+        self.assertEqual(self.model.SerializeToString(), original)
 
 
 class WeightSwapTests(unittest.TestCase):

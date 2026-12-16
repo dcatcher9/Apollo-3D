@@ -186,10 +186,7 @@ namespace models {
     }
 
     const auto &input_region = result.input_region;
-    const auto calibrated_dav2_shape = fit_host_sbs_v2_depth_tensor_shape(
-      input_region.source_width,
-      input_region.source_height
-    );
+    const auto calibrated_dav2_shape = input_region.calibrated_shape();
     const auto fused_shape = host_sbs_convex2x_field_shape(calibrated_dav2_shape);
     const depth_tensor_shape_t result_shape {result.raw_width, result.raw_height};
     const depth_tensor_shape_t field_shape {result.field_width, result.field_height};
@@ -404,8 +401,6 @@ namespace models {
     float ema_edge_change;
     float ema_edge_gradient;
     float ema_edge_strength;
-    int depth_short_side;  // depth map short-side resolution (clamped to native short side)
-    float max_aspect;  // aspect cap for short-side mode
     float minmax_alpha;  // temporal EMA blend for the normalized min/max
     const bool diagnostics_enabled;
     const bool normalized_depth_diagnostics_enabled;
@@ -1238,7 +1233,6 @@ namespace models {
     std::optional<publication_receipt::receipt_t> cached_current_publication;
     bool stream_error_logged = false;
     bool fused_input_region_error_logged = false;
-    bool shape_mismatch_warning_logged = false;
     bool execution_context_poisoned = false;
     bool readiness_preflighted = false;  // can_accept_frame() already counted/queried this source opportunity
     bool depth_context_pooled = false;  // context reused from the pool (modules already loaded -> skip warmup)
@@ -1286,10 +1280,16 @@ namespace models {
       if (!resolved.valid() || !production_depth_runtime_active()) {
         return resolved;
       }
-      const auto dav2_shape = fit_host_sbs_v2_depth_tensor_shape(
-        resolved.source_width,
-        resolved.source_height
-      );
+      const auto dav2_shape = resolved.calibrated_shape();
+      if (resolved.is_video_region()) {
+        const auto plan = plan_host_sbs_v2_video_region(
+          {resolved.left, resolved.top, resolved.right, resolved.bottom},
+          resolved.source_width, resolved.source_height, dav2_shape
+        );
+        if (!plan || plan->tensor_content != resolved.tensor_content) {
+          return {};
+        }
+      }
       const auto high_content = host_sbs_convex2x_content_rect(
         resolved.tensor_content,
         dav2_shape
@@ -2272,19 +2272,9 @@ namespace models {
       }
 
       invalidate_publication();
-      auto &cuda = cuda_driver_api::get();
-      if (
-        cuda_near_identical_decision_res &&
-        !unregister_near_identical_decision_interop(cuda)
-      ) {
-        mark_terminal_failure(true);
-        return false;
-      }
-
+      // Only the tile count depends on the profile. Keep the fixed-size decision
+      // registration and its history owner. The first new root clears history.
       near_identical_tile.reset();
-      near_identical_transaction.reset();
-      near_identical_history_owner.reset();
-
       const auto tile_layout = detail::checked_near_identical_tile_layout(
         static_cast<std::uint32_t>(target_w),
         static_cast<std::uint32_t>(target_h)
@@ -2395,17 +2385,20 @@ namespace models {
           near_identical_tile.srv,
           near_identical_tile.uav
         ) &&
-        create_structured_uint_buffer(
+        (near_identical_history_owner.ready() || create_structured_uint_buffer(
           static_cast<std::uint32_t>(near_identical_history_owner_word_count),
           1u,
           near_identical_history_owner.buffer,
           near_identical_history_owner.srv,
           near_identical_history_owner.uav
-        ) &&
-        create_decision_buffers();
+        )) &&
+        (near_identical_transaction.ready() || create_decision_buffers());
       if (!resources_ready) {
         near_identical_tile.reset();
-        near_identical_transaction.reset();
+        // Keep any registered decision buffer alive through terminal teardown.
+        if (!cuda_near_identical_decision_res) {
+          near_identical_transaction.reset();
+        }
         near_identical_history_owner.reset();
         near_identical_detector_available = false;
         std::ostringstream reason;
@@ -2962,8 +2955,6 @@ namespace models {
         ema_edge_change((float) config::host_sbs_v2_live_calibration::edge_change),
         ema_edge_gradient((float) config::host_sbs_v2_live_calibration::edge_gradient),
         ema_edge_strength((float) config::host_sbs_v2_live_calibration::edge_strength),
-        depth_short_side(config::host_sbs_v2_live_calibration::depth_short_side),
-        max_aspect((float) config::host_sbs_v2_live_calibration::depth_max_aspect),
         minmax_alpha((float) config::host_sbs_v2_live_calibration::minmax_ema),
         diagnostics_enabled(config::sunshine.diagnostics_enabled),
         normalized_depth_diagnostics_enabled(normalized_depth_diagnostics == normalized_depth_diagnostics_e::enabled),
@@ -5147,6 +5138,14 @@ namespace models {
 
       D3D11_BUFFER_DESC source_desc {};
       source->GetDesc(&source_desc);
+      // Never snapshot the unused tail of a larger registered buffer.
+      if (logical_element_count) {
+        if (!source_desc.StructureByteStride || !*logical_element_count ||
+            *logical_element_count > source_desc.ByteWidth / source_desc.StructureByteStride) {
+          return false;
+        }
+        source_desc.ByteWidth = *logical_element_count * source_desc.StructureByteStride;
+      }
       bool recreate = !snapshot || !snapshot_srv;
       if (!recreate) {
         D3D11_BUFFER_DESC snapshot_desc {};
@@ -5191,7 +5190,8 @@ namespace models {
           return false;
         }
       }
-      context->CopyResource(snapshot.Get(), source);
+      const D3D11_BOX range {0u, 0u, 0u, source_desc.ByteWidth, 1u, 1u};
+      context->CopySubresourceRegion(snapshot.Get(), 0u, 0u, 0u, 0u, source, 0u, &range);
       retry_frames = 0;
       return true;
     }
@@ -5254,7 +5254,8 @@ namespace models {
           model_input_snapshot_srv,
           model_input_snapshot_error_logged,
           model_input_snapshot_retry_frames,
-          "model-input"
+          "model-input",
+          static_cast<UINT>(target_w * target_h) * 3u
         );
         snapshots.composite = composite_depth_runtime_provenance &&
                               snapshots.raw_model_depth && snapshots.model_input;
@@ -6029,12 +6030,7 @@ namespace models {
       if (!input_region.valid()) {
         return make_result();
       }
-      const auto requested_dav2_shape = models::fit_depth_tensor_shape(
-        input_region.source_width,
-        input_region.source_height,
-        depth_short_side,
-        max_aspect
-      );
+      const auto requested_dav2_shape = input_region.calibrated_shape();
       const auto requested_fused_shape = host_sbs_convex2x_field_shape(
         requested_dav2_shape
       );
@@ -6050,14 +6046,9 @@ namespace models {
         target_w == 0 || target_h == 0 ||
         (target_w == requested_shape.width && target_h == requested_shape.height);
 
-      if (target_w == 0 || target_h == 0) {
-        // The capture surface can report a 0x0 descriptor mid HDR/mode transition or
-        // before the first real frame. Deriving the model resolution from that yields a
-        // garbage size (NaN aspect -> integer-overflow -> clamps to the profile max) that would
-        // be cached for the whole session. Wait for a valid frame instead.
-        if (input_desc.Width == 0 || input_desc.Height == 0) {
-          return {};
-        }
+      // A ready CUDA stream can still have a pending D3D publication. Retire it below
+      // against its original resources. Never relabel its color, fields or Dump views.
+      if (target_w == 0 || target_h == 0 || (!current_shape_matches && !pending_root)) {
         const auto fused_profile = prod_zipdepth_convex2x::fixed_profile_index(
           static_cast<std::uint32_t>(requested_shape.width),
           static_cast<std::uint32_t>(requested_shape.height)
@@ -6069,8 +6060,20 @@ namespace models {
           return {};
         }
 
-        // Keep the patch-aligned tensor as close as possible to source aspect while respecting
-        // the TensorRT profile, configured aspect cap, and native size.
+        // This point is reached only after nonblocking stream admission, with no
+        // pending publication. Destroy the wrapper before its captured TRT source.
+        const bool switching_profile = target_w != 0;
+        if (switching_profile) {
+          if (!reset_depth_conditional_graph() || !destroy_inference_graph(cuda, depth_inference_graph)) {
+            mark_terminal_failure(true);
+            return {};
+          }
+          // An empty domain and the publication invalidation below veto reuse until
+          // a fresh root completes. Reserve the repair flag for a dropped signature.
+          processed_input_domain = {};
+          cb_color_mode = -1;
+          trt_output_sizes_validated = false;
+        }
         target_w = requested_shape.width;
         target_h = requested_shape.height;
 
@@ -6078,59 +6081,47 @@ namespace models {
         int elems = target_w * target_h;
         reduce_groups = (UINT) std::min(64, std::max(1, (elems + 255) / 256));
 
-        // A failed CUDA registration resets target_w/target_h and retries shape setup on a later
-        // frame. Never let optional textures/state from that abandoned shape survive into the
-        // retry (whose source aspect may already have changed).
         release_parallax_v2_resources();
         field_w = target_w;
         field_h = target_h;
-        if (!unregister_near_identical_decision_interop(cuda)) {
-          mark_terminal_failure(true);
-          return {};
-        }
         near_identical_tile.reset();
-        near_identical_transaction.reset();
-        near_identical_history_owner.reset();
 
         BOOST_LOG(info) << "Depth Estimator dynamic resolution set to " << target_w << "x" << target_h;
 
-        const bool previous_input_unregistered =
-          unregister_cuda_graphics_resource(cuda, cuda_in_res);
-        const bool previous_output_unregistered =
-          unregister_cuda_graphics_resource(cuda, cuda_out_res);
-        if (!previous_input_unregistered || !previous_output_unregistered) {
-          // A retained registration still owns the old D3 backing. Shape setup must not release
-          // or overwrite it; quarantine this context and let terminal teardown retry safely.
-          BOOST_LOG(error)
-            << "Depth shape change to " << target_w << 'x' << target_h
-            << " could not unregister prior CUDA interop resources"
-            << " (input=" << (previous_input_unregistered ? "released" : "failed")
-            << ", output=" << (previous_output_unregistered ? "released" : "failed")
-            << "); the execution context is quarantined and the stream fails flat.";
-          execution_context_poisoned = true;
-          mark_terminal_failure(true);
-          return {};
-        }
-
+        // Keep one bounded pair of interop buffers registered for this estimator.
+        // Only their logical views and shape-dependent D3D fields change on a
+        // profile transition. No CUDA unregister/register on a window resize.
+        static constexpr UINT capacity = [] {
+          UINT largest = 0u;
+          for (const auto shape : prod_zipdepth_convex2x::fixed_profile_shapes) {
+            largest = std::max<UINT>(largest, shape.width * shape.height);
+          }
+          return largest;
+        }();
         D3D11_BUFFER_DESC buf_desc = {};
         buf_desc.Usage = D3D11_USAGE_DEFAULT;
-        buf_desc.ByteWidth = target_w * target_h * 3 * sizeof(float);
+        buf_desc.ByteWidth = capacity * 3u * sizeof(float);
         buf_desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
         buf_desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
         buf_desc.StructureByteStride = sizeof(float);
-        bool resources_ok = SUCCEEDED(device->CreateBuffer(&buf_desc, nullptr, &tensor_in_buf)) &&
+        D3D11_UNORDERED_ACCESS_VIEW_DESC input_uav {};
+        input_uav.Format = DXGI_FORMAT_UNKNOWN;
+        input_uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+        input_uav.Buffer.NumElements = static_cast<UINT>(elems) * 3u;
+        D3D11_SHADER_RESOURCE_VIEW_DESC input_srv_desc {};
+        input_srv_desc.Format = DXGI_FORMAT_UNKNOWN;
+        input_srv_desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+        input_srv_desc.Buffer.NumElements = input_uav.Buffer.NumElements;
+        bool resources_ok = (tensor_in_buf || SUCCEEDED(device->CreateBuffer(&buf_desc, nullptr, &tensor_in_buf))) &&
                             SUCCEEDED(device->CreateUnorderedAccessView(
-                              tensor_in_buf.Get(),
-                              nullptr,
-                              &tensor_in_uav
+                              tensor_in_buf.Get(), &input_uav, &tensor_in_uav
                             )) &&
                             SUCCEEDED(device->CreateShaderResourceView(
-                              tensor_in_buf.Get(),
-                              nullptr,
-                              &tensor_in_srv
+                              tensor_in_buf.Get(), &input_srv_desc, &tensor_in_srv
                             ));
 
         auto previous_input_desc = buf_desc;
+        previous_input_desc.ByteWidth = input_uav.Buffer.NumElements * sizeof(float);
         previous_input_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         resources_ok = resources_ok &&
                        SUCCEEDED(device->CreateBuffer(&previous_input_desc, nullptr, &tensor_previous_input_buf)) &&
@@ -6145,8 +6136,7 @@ namespace models {
                          &tensor_previous_input_uav
                        ));
 
-        const std::size_t output_logical_bytes =
-          static_cast<std::size_t>(target_w) * target_h * sizeof(float);
+        const std::size_t output_logical_bytes = capacity * sizeof(float);
         const std::optional<std::size_t> output_allocation_bytes =
           detail::checked_tensorrt_output_allocation_bytes(output_logical_bytes);
         resources_ok = resources_ok && output_allocation_bytes &&
@@ -6162,7 +6152,7 @@ namespace models {
         output_srv_desc.Buffer.NumElements =
           static_cast<UINT>(target_w * target_h);
         resources_ok = resources_ok &&
-                       SUCCEEDED(device->CreateBuffer(&buf_desc, nullptr, &tensor_out_buf)) &&
+                       (tensor_out_buf || SUCCEEDED(device->CreateBuffer(&buf_desc, nullptr, &tensor_out_buf))) &&
                        SUCCEEDED(device->CreateShaderResourceView(
                          tensor_out_buf.Get(),
                          &output_srv_desc,
@@ -6202,8 +6192,10 @@ namespace models {
         clear_normalized_depth_diagnostics();
         context->ClearUnorderedAccessViewUint(analysis_domain.uav.Get(), clear_uint);
 
-        auto res1 = cuda.cuGraphicsD3D11RegisterResource(&cuda_in_res, tensor_in_buf.Get(), 0);
-        auto res2 = cuda.cuGraphicsD3D11RegisterResource(&cuda_out_res, tensor_out_buf.Get(), 0);
+        const auto res1 = cuda_in_res ? CUDA_SUCCESS :
+          cuda.cuGraphicsD3D11RegisterResource(&cuda_in_res, tensor_in_buf.Get(), 0);
+        const auto res2 = cuda_out_res ? CUDA_SUCCESS :
+          cuda.cuGraphicsD3D11RegisterResource(&cuda_out_res, tensor_out_buf.Get(), 0);
         if (res1 != CUDA_SUCCESS || res2 != CUDA_SUCCESS) {
           BOOST_LOG(error) << "Atomic depth TensorRT interop registration failed: "
                            << res1 << ", " << res2;
@@ -6269,19 +6261,9 @@ namespace models {
         return make_result(completed);
       }
 
-      // The first ROI trial deliberately keeps one session tensor shape. A validated crop whose
-      // fitted shape differs is not allowed to poison the authenticated producer; consume any old
-      // completion above, skip this enqueue, and let the caller use its full-frame fallback.
-      if (!current_shape_matches) {
-        if (!shape_mismatch_warning_logged) {
-          BOOST_LOG(warning)
-            << "Depth input " << input_region.source_width << 'x' << input_region.source_height
-            << " maps to " << requested_shape.width << 'x' << requested_shape.height
-            << " but this estimator session owns " << target_w << 'x' << target_h
-            << "; skipping this ROI depth submission and using full-frame fallback."
-            << " Further shape-mismatch warnings are suppressed for this estimator.";
-          shape_mismatch_warning_logged = true;
-        }
+      // Return the old observation before replacing its singleton fields. A new
+      // profile always starts with an inference and a fresh analysis domain.
+      if (!current_shape_matches && completed.valid) {
         mark_d3d_pre_start(d3d_timer);
         end_d3d_perf(d3d_timer);
         return make_result(completed);

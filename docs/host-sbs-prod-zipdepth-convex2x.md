@@ -1,18 +1,10 @@
 # Production DAV2 + ZipDepth convex 2x
 
-Since 2026-11-21 the composite carries fine-tuned weights (`bt7`) and feeds DAV2 a larger input;
-[Fine-tuned weights](#fine-tuned-weights-bt7) owns that change. Sections below that describe the
-stock composite's export, timing and promotion evidence are kept as the record of the topology,
-which is unchanged.
-
-Status: single-high-I/O implementation candidate with the model-only optimization recipe integrated.
-The original deterministic ONNX export, six-profile TensorRT build, authenticated model parity,
-native build, all-high runtime, and six-shape limiter path are clean. The phone/tablet extension
-retains those ONNX bytes and expands the fixed profile recipe to the shapes owned by
-[Authenticated resolution fitting](host-sbs.md#authenticated-resolution-fitting).
-A paired evaluator report and explicit Galaxy
-XR visual acceptance remain required before this optimized artifact becomes the published production
-baseline.
+The default Host SBS model is [Q1920](#q1920). It uses the same V2 renderer and 25 fixed
+profiles as the BT11 development build. The historical BT11, BT7 and stock measurements below
+describe earlier weights, profiles and timings. The 2026-12-16 promotion used offline evaluation.
+Galaxy XR visual acceptance and live HDR streaming remain unverified for this build. The
+promotion leaves the committed evaluation baselines unchanged.
 
 This note records the implementation based on production commit
 `1a434f379b2a6d39ec9915deefa2277043cbce72`. The live geometry authority remains the generated
@@ -45,6 +37,44 @@ widths are `[288,192,144,96,32]`, and the mask head emits 36 logits. The two 1x1
 global mean pooling form channel attention on a `[1,192,1,1]` tensor; they are not a spatial
 attention convolution. ZipDepth's depth head remains absent.
 
+## Q1920
+
+Q1920 continues the BT11 decoder for 1,920 single-frame steps at the BT7 sampling scale and
+gain. At 1540×868 the transformer sees 1064×602. Each axis is rounded to the nearest multiple
+of 14 after scaling by 0.6875. The output multiplier is 1.0258. The ViT and ZipDepth weights
+stay fixed. Training compares thin foreground and recessed gaps with both neighboring
+surfaces, penalizes false depth edges on flat surfaces and uses BT7 for disparity consistency.
+The provenance file records the sample groups, manifest hash and parent overlay.
+
+For export, apply the five absolute decoder weights from `step-1920.npz` to the authenticated
+BT7 composite exactly once. The file is held outside the repository (628,282 bytes, SHA-256
+`6d27dd6768f7f0963755b63898fba51c4aee995b6d0523a9a9a7b7ceaa16e556`).
+The BT11 overlay is only needed to reproduce the starting point for training.
+
+## Historical fast hybrid (`bt11-video-3832`)
+
+The fast model retains the public input, output and 3×3 convex reconstruction. Internally it
+resizes the high grid to `round(extent * 0.625 / 14) * 14` per axis with half-pixel bilinear
+sampling and ties to even. At 1540×868 the transformer sees 966×546. On the square profile
+it sees 546×546. The decoder still produces the calibrated half grid.
+
+Reproduce the authenticated bt7 base using the sources below, then apply the five FP32 decoder
+weights in `step-3832.npz` as absolute replacements in their FP16 slots. This file is held
+outside the repository (628,282 bytes, SHA-256
+`4fe372a1ea2e1e764c01b51ef8406a2bf7f00fec3aa210c41c646076b8ce8023`).
+The model with the original gain has SHA-256
+`ffe3c90e8a6f7c70e4516c7f3566e728a90e2780f1becb74bdcbc2ac729be85c`.
+The selected candidate changes the existing final multiplier from 1.0258 to 1.066832.
+This gives 4% more raw separation where the camera divisor is at its floor. A scene whose
+range drives the divisor can cancel the increase. Compare the actual binocular disparity,
+including moving scenes, before drawing conclusions about perceived pop.
+
+The continuation used 2,445 paired TartanAir images and 4,531 images without ground truth,
+including photographs, animation, generated video, comics and game frames. The untargeted
+examples use frozen bt7 predictions for consistency. Video frames were trained individually.
+The asset provenance identifies the manifests and the limits of the source metadata.
+The user pop setting, geometric gain, camera floor, scene clock and text protection are unchanged.
+
 ## Fine-tuned weights (`bt7`)
 
 The stock composite flattens thin objects: on unseen synthetic scenes it recovers about 8% of the
@@ -59,7 +89,7 @@ step. The tuned composite differs from the stock one in four ways, all applied b
 | Weights | 60 DAV2 decoder-head tensors written by name, 48 ViT linear weights (folded rank-8 adapters) written over the stock weight they replace, and a tuned ZipDepth branch |
 | Output gain | `refined_depth` is multiplied by `1.0258`, which keeps the stock composite's raw range and therefore the depth-coordinate calibration |
 
-The exported composite is checked in as
+The current Q1920 derivative is checked in as
 `src_assets/windows/assets/prod_dav2_zipdepth_c2x_high_opset18.onnx`, with
 `prod_dav2_zipdepth_c2x_high_opset18.provenance.json` beside it and the Depth Anything V2 Small
 (Apache-2.0) and ZipDepth (MIT) licence texts under `assets/licenses`. The build copies it into its
@@ -69,21 +99,23 @@ identity and the provenance record together. The provenance record also states w
 were tuned with: the teacher was Depth Anything V2 Base, a CC-BY-NC-4.0 model whose depth output
 served as a training target; none of its weights are in the file.
 
-The export's inputs stay outside git: the tuned checkpoint `ckpt_bt7.pt` (126,531,328 bytes, SHA-256
+The base export's inputs stay outside git. The tuned checkpoint `ckpt_bt7.pt` (126,531,328 bytes, SHA-256
 `a08834f278e516f4ecfe179e9901d1633a318b97781a8d8f5aae7499d88f5f95`) and the stock DAV2 PyTorch
 weights `depth_anything_v2_vits.pth` (SHA-256
 `715fade13be8f229f8a70cc02066f656f2423a59effd0579197bbf57860e1378`), next to the stock DAV2 ONNX and
-ZipDepth repository named above. The contract records them under `sources.tuning`, and the exporter
-refuses any other file:
+ZipDepth repository named above are required alongside the head overlay. The exporter
+checks the contract pins in `sources.tuning` and the byte identity of the intermediate bt7 model.
 
 ```text
 python tools/sbsbench/export_prod_zipdepth_convex2x.py --dav2-onnx <depth_anything_v2_fp16.onnx>
   --zipdepth-repo <ZipDepth> --zipdepth-checkpoint <zipdepth_base.pth>
   --tuned-checkpoint <ckpt_bt7.pt> --dav2-torch-checkpoint <depth_anything_v2_vits.pth>
-  --output <dir> --skip-engine
+  --head-overlay <step-1920.npz> --output <dir> --skip-engine
 ```
 
-The export is deterministic: it reproduces the fused file of the identity table byte for byte.
+The deterministic export reproduces the fused file of the identity table byte for byte.
+
+### Historical BT7 measurements
 
 Measured against the stock composite (evidence and method in
 `reports/thin-object-depth-2026-11-20.md` of the development checkout):
@@ -164,11 +196,12 @@ source. Small-source and ROI cases remain explicit evaluation gates.
 | Property | Value |
 | --- | --- |
 | Logical model | `prod_dav2_zipdepth_c2x_high_opset18` |
-| Engine recipe | `trt-24high-point-l5-v3` |
+| Engine recipe | `trt-25high-point-l5-v4` |
 | Raw ZipDepth branch bytes / SHA-256 | `24,637,932` / `2c257b721fc4c6f13cd83be7cd03a7d012b1b77cb50fc82599b5938592ceb252` |
 | Optimized ZipDepth branch bytes / SHA-256 | `12,796,840` / `c4278ba6f5b9a82a5e5a4d6f644b9eed7e2350e62e7e22136113c95313886c4c` |
 | Fused ONNX bytes | `62,344,826` |
-| Fused ONNX SHA-256 | `134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05` |
+| Fused ONNX SHA-256 | `158b03d59f055c2d5e1d8ab3e2956aa53280e4986b8ce1d08d0b551dc7079f91` |
+| bt7 base ONNX SHA-256 | `134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05` |
 | Stock composite before the fine-tune (fused bytes / SHA-256) | `62,438,471` / `26684c5da8fdd4bdc5f1c9cf919cec8d1e2d027fbe95705a454f85d31eee2c23` |
 | Six-profile development plan bytes | `108,190,812` |
 | Historical six-profile development plan SHA-256 | `a16421b2972165efc88bf12f5740826f5769abcf832ed8fba2def6efc64b4fba` |
@@ -177,13 +210,11 @@ The plan hash is machine/runtime evidence, not a portable model identity. The ON
 recipe, TensorRT/GPU compatibility tag, active-engine manifest, and selected plan remain distinct.
 
 TensorRT 11.2 cannot compile the dynamic convex tail under one ranged H/W profile. The one engine
-therefore contains 24 exact `min=opt=max` point profiles. The original six retain their profile
-indices, followed by the nine added landscape shapes and then their portrait transposes. The
+therefore contains 25 exact `min=opt=max` point profiles. The original six retain their profile
+indices, followed by nine landscape shapes, their portrait transposes and the square grid. The
 complete source/coarse/high mapping is owned by
 [Authenticated resolution fitting](host-sbs.md#authenticated-resolution-fitting).
-The recipe change invalidates the old six-profile plan; the host builds and caches the expanded
-engine on first use. Model bytes, precision, optimization level, and the exact 2x operator remain
-unchanged.
+The recipe and ONNX identity select a new cached plan. The host builds it on first use.
 
 Historical ONNX checker, ONNX Runtime, and TensorRT evidence below covers the original six profiles.
 The native `TensorRtConditionalWrapperGpuTest.AllAuthenticatedShapesBuildAndExecute` gate covers

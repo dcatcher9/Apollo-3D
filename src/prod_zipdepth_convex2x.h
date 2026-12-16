@@ -22,13 +22,13 @@ namespace models::prod_zipdepth_convex2x {
   inline constexpr std::string_view logical_model =
     "prod_dav2_zipdepth_c2x_high_opset18";
   inline constexpr std::string_view engine_recipe =
-    "trt-24high-point-l5-v3";
+    "trt-25high-point-l5-v4";
   inline constexpr std::string_view dav2_onnx_sha256 =
     "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04";
   inline constexpr std::string_view zipdepth_checkpoint_sha256 =
     "a55910bb0b99c8c5e641cb9206e810b269690ad94e8a2ef08c827c4679391a65";
   inline constexpr std::string_view fused_onnx_sha256 =
-    "134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05";
+    "158b03d59f055c2d5e1d8ab3e2956aa53280e4986b8ce1d08d0b551dc7079f91";
 
   inline constexpr std::string_view input = "pixel_values";
   inline constexpr std::string_view refined_output = "refined_depth";
@@ -71,6 +71,7 @@ namespace models::prod_zipdepth_convex2x {
     high_shape_t {868u, 1876u},
     high_shape_t {868u, 1932u},
     high_shape_t {868u, 1960u},
+    high_shape_t {868u, 868u},
   };
 
   inline constexpr std::optional<std::uint32_t> fixed_profile_index(

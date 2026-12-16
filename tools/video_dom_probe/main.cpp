@@ -177,6 +177,8 @@ namespace {
     std::vector<std::string> error_notes;
     std::size_t vanished_nodes {};
     const char *stopped = "";
+    bool settle_used {};
+    bool provider_failure {};
     bool extended_properties_ready {};
     std::chrono::microseconds elapsed {};
     std::vector<observed_candidate_t> candidates;
@@ -660,7 +662,7 @@ namespace {
       // everything recorded of it is withdrawn, and the children of its parent are read again and
       // visited at once, which finds the node again if it is still there. Only when the bounds on
       // that are used up does the step count as the error that leaves the census incomplete.
-      const auto left_the_tree = [&](int line, HRESULT status) {
+      const auto left_the_tree = [&](int line, HRESULT status, const char *step = "provider") {
         if (self) {
           self->gone = true;
         }
@@ -676,8 +678,22 @@ namespace {
           .reread_pending = up && up->reread_pending,
           .parent_rewalks = up ? up->rewalks : 0u,
           .census_rewalks = census_rewalks,
+          .reread_failed = node.read_again != nullptr,
+          .settle_used = result.settle_used,
         });
-        if (decision == probe::vanished_node_e::read_parent_again) {
+        if (decision == probe::vanished_node_e::settle_then_read_parent) {
+          result.settle_used = true;
+          std::this_thread::sleep_for(probe::parent_settle_delay);
+          // COM can deliver a foreground change during the wait. The usual checkpoint
+          // at the head of the walk also gates the reread on time, service and node limits.
+          if (!foreground_current()) {
+            result.stopped = "foreground-or-service";
+            complete = false;
+            return false;
+          }
+        }
+        if (decision == probe::vanished_node_e::read_parent_again ||
+            decision == probe::vanished_node_e::settle_then_read_parent) {
           ++up->rewalks;
           ++census_rewalks;
           up->reread_pending = true;
@@ -691,7 +707,12 @@ namespace {
             result.error_notes.push_back(out.str());
           }
           note_error(result, line);
+          // No candidate from this scan can become authoritative. Avoid finishing a
+          // multi-second traversal just to discard it and start again.
+          result.stopped = step;
+          result.provider_failure = true;
           complete = false;
+          aborted = true;
           return false;
         }
         ++result.vanished_nodes;
@@ -762,8 +783,13 @@ namespace {
               node.accessible.get(), current_document.has_value(), state && (*state & STATE_SYSTEM_BUSY)
             );
             LONG unique_id_after = 0;
-            if (!state || !document_rect || ia2_accessible->get_uniqueID(&unique_id_after) != S_OK || unique_id_after == 0 || unique_id_after != unique_id_before) {
-              (void) left_the_tree(__LINE__, E_FAIL);
+            if (!state || !document_rect) {
+              (void) left_the_tree(__LINE__, E_FAIL, !state ? "document-state" :
+                (*state & STATE_SYSTEM_BUSY) ? "document-busy" : "document-bounds");
+              continue;
+            }
+            if (ia2_accessible->get_uniqueID(&unique_id_after) != S_OK || unique_id_after != unique_id_before) {
+              (void) left_the_tree(__LINE__, E_FAIL, "document-identity");
               continue;
             }
             if (!probe::rect_valid(*document_rect)) {
@@ -821,24 +847,18 @@ namespace {
         }
       }
 
-      if (node.depth >= maximum_depth) {
-        LONG child_count = 0;
-        if (node.accessible->get_accChildCount(&child_count) == S_OK && child_count > 0) {
-          complete = false;
-        }
-        continue;
-      }
-
       LONG child_count = 0;
       const HRESULT child_count_status = node.accessible->get_accChildCount(&child_count);
       if (child_count_status != S_OK || child_count < 0) {
-        (void) left_the_tree(__LINE__, child_count_status);
+        (void) left_the_tree(__LINE__, child_count_status, "child-count");
         continue;
       }
-      if (child_count > maximum_children_per_node) {
+      if (child_count > maximum_children_per_node || (node.depth >= maximum_depth && child_count > 0)) {
         note_error(result, __LINE__);
+        result.stopped = "child-or-depth-limit";
         complete = false;
-        continue;
+        aborted = true;
+        break;
       }
       if (child_count == 0) {
         continue;
@@ -1462,6 +1482,9 @@ namespace {
   [[nodiscard]] census_note_t census_note(const scan_result_t &result, std::string_view published) {
     std::ostringstream key;
     key << "census " << status_name(result.status) << " published=" << published;
+    if (result.selection.reason == probe::selection_reason_e::clipped_strip) {
+      key << " skipped=clipped-strip";
+    }
     if (*result.stopped) {
       key << " stopped=" << result.stopped;
     }
@@ -1480,6 +1503,9 @@ namespace {
     }
     std::ostringstream text;
     text << key.str() << " nodes=" << result.visited_nodes << " ms=" << result.elapsed.count() / 1000;
+    if (result.settle_used) {
+      text << " settle-ms=" << probe::parent_settle_delay.count();
+    }
     auto clean = [](std::string value) {
       for (auto &c : value) {
         if (c < 0x20 || c > 0x7e) {
@@ -1680,6 +1706,7 @@ namespace {
       }
     };
     unsigned cold_warmup_scans = 0;
+    bool provider_retry_used = false;
     machine_record_t current = invalid_machine_record("warming");
     machine_record_t last_emitted = invalid_machine_record("changed");
     std::uint64_t sequence = 0;
@@ -1752,6 +1779,7 @@ namespace {
         );
         set_aside();
         cold_warmup_scans = 0;
+        provider_retry_used = false;
         next_full_scan = std::chrono::steady_clock::now();
         publish(invalid_machine_record("changed"), true);
         std::this_thread::sleep_for(options.interval);
@@ -1855,6 +1883,7 @@ namespace {
         std::cerr << "census status=" << status_name(result.status) << " nodes=" << result.visited_nodes
                   << " candidates=" << result.candidates.size() << " errors=" << result.errors
                   << " ms=" << result.elapsed.count() / 1000 << " vanished=" << result.vanished_nodes
+                  << " settled=" << result.settle_used
                   << " stopped=" << result.stopped << " failed-steps=";
         for (const auto &[line, count] : result.error_lines) {
           std::cerr << line << 'x' << count << ' ';
@@ -1902,6 +1931,7 @@ namespace {
         observed_object_generation = object_generation_after_scan;
         set_aside();
         cold_warmup_scans = 0;
+        provider_retry_used = false;
         current = invalid_machine_record("changed");
         publish(current, true);
         next_full_scan = std::chrono::steady_clock::now() + options.interval;
@@ -2027,6 +2057,7 @@ namespace {
         observed_object_generation = object_generation_before_publish;
         set_aside();
         cold_warmup_scans = 0;
+        provider_retry_used = false;
         publish(invalid_machine_record("changed"), true);
         next_full_scan = std::chrono::steady_clock::now() + options.interval;
         continue;
@@ -2082,6 +2113,7 @@ namespace {
         object_generation_after_publish != observed_object_generation;
       observed_object_generation = object_generation_after_publish;
       if (staged_provisional || result.status == scan_status_e::ok) {
+        provider_retry_used = false;
         next_full_scan = last_full_scan +
                          (object_change_observed ? event_full_scan_min_interval :
                                                    periodic_full_scan_interval);
@@ -2091,12 +2123,19 @@ namespace {
         const auto outcome =
           result.status == scan_status_e::warming_up ?
             probe::uncached_scan_outcome_e::warming_up :
+          result.status == scan_status_e::traversal_incomplete && result.provider_failure ?
+            probe::uncached_scan_outcome_e::provider_failure :
           result.status == scan_status_e::traversal_incomplete ?
             probe::uncached_scan_outcome_e::traversal_incomplete :
           result.status == scan_status_e::accessibility_unavailable ?
             probe::uncached_scan_outcome_e::accessibility_unavailable :
             probe::uncached_scan_outcome_e::other;
-        auto retry_delay = probe::uncached_scan_retry_delay(outcome);
+        // One prompt restart after an unrecoverable provider failure. A persistently
+        // broken tree keeps the normal cadence until a complete reading or focus change.
+        auto retry_delay = probe::uncached_scan_retry_delay(outcome, provider_retry_used);
+        if (outcome == probe::uncached_scan_outcome_e::provider_failure) {
+          provider_retry_used = true;
+        }
         if (object_change_observed) {
           retry_delay = std::min(
             retry_delay,

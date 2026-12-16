@@ -832,15 +832,10 @@ namespace platf::dxgi {
             .authority = authority,
           };
         };
-      const auto active_shape = models::fit_host_sbs_v2_depth_tensor_shape(
-        source_desc.Width,
-        source_desc.Height
-      );
-      auto plan = models::plan_host_sbs_v2_video_region(
+      auto plan = models::plan_host_sbs_v2_adaptive_video_region(
         semantic_rect,
         source_desc.Width,
-        source_desc.Height,
-        active_shape
+        source_desc.Height
       );
       if (plan) {
         const auto key = make_domain_key(plan->source_rect);

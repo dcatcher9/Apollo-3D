@@ -225,11 +225,19 @@ namespace platf::dxgi {
       return std::nullopt;
     }
 
-    const auto calibrated_shape = models::fit_host_sbs_v2_depth_tensor_shape(
-      submitted_region.source_width,
-      submitted_region.source_height
-    );
+    const auto calibrated_shape = submitted_region.calibrated_shape();
     if (!models::host_sbs_v2_depth_shape_is_authenticated(calibrated_shape)) {
+      return std::nullopt;
+    }
+    if (submitted_region.is_video_region()) {
+      const auto plan = models::plan_host_sbs_v2_video_region(
+        {submitted_region.left, submitted_region.top, submitted_region.right, submitted_region.bottom},
+        submitted_region.source_width, submitted_region.source_height, calibrated_shape
+      );
+      if (!plan || plan->tensor_content != submitted_region.tensor_content) {
+        return std::nullopt;
+      }
+    } else if (!submitted_region.tensor_content.full(calibrated_shape)) {
       return std::nullopt;
     }
 
@@ -1842,6 +1850,9 @@ namespace platf::dxgi {
                   gpu_timer
                 );
               if (!matched_source_prepared) {
+                // A free slot can still carry its previous window's attribution.
+                // Only a prepared source may revoke an older profile below.
+                matched_candidate_slot = nullptr;
                 // Every timing slot needs a complete timestamp tuple. A skipped/failed copy gets
                 // adjacent markers and publishes no matched_frame_copy_gpu sample.
                 mark_sbs_matched_copy_end(gpu_timer, false);
@@ -2273,7 +2284,9 @@ namespace platf::dxgi {
           }
           if (
             render_attribution() && matched_candidate_slot &&
-            pending_matched_frame == matched_candidate_slot &&
+            (pending_matched_frame == matched_candidate_slot ||
+             render_attribution()->depth_input_region.calibrated_shape() !=
+               matched_candidate_slot->attribution.depth_input_region.calibrated_shape()) &&
             (
               // Both operands are display-selected submission regions here. Their calibrated
               // coarse raster is intentional; no estimator publication participates in this
@@ -2284,13 +2297,11 @@ namespace platf::dxgi {
               render_attribution()->color_space != matched_candidate_slot->attribution.color_space
             )
           ) {
-            // estimate_depth may retire domain A while enqueueing the first frame of domain B in
-            // the same call. Once B is observed, do not resurrect or repeat A; show current flat
-            // color until the exact B completion arrives and rearms its scene camera.
+            // A profile change can retire A without enqueuing B until the next call.
+            // Neither a borrowed view nor a packed repeat of A may outlive that change.
+            matched_presentation_cache.reset();
             clear_matched_selection();
-            if (completion_finalized_before_admission) {
-              latest_v2_lineage.reset();
-            }
+            latest_v2_lineage.reset();
             completion_finalized_before_admission = false;
           } else if (!completion_finalized_before_admission && render_attribution()) {
             (void) apply_completed_domain_and_renderer();

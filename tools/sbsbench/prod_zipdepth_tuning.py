@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Graph edits for a fine-tuned DAV2 + ZipDepth convex-2x composite.
 
-The production composite feeds DAV2 an exact 2x2 average of the high-resolution input and uses the
-stock DAV2 and ZipDepth weights. A tuned composite keeps the same topology and public tensors and
-changes four things, each of which is one function here:
+The initial composition feeds DAV2 a 2x2 average of the high-resolution input. Production export
+retargets that input and tunes the weights without changing the public tensors:
 
   swap_head_initializers        tuned DAV2 decoder-head weights, matched by initializer name
   swap_vit_linear_initializers  tuned ViT linear weights (folded low-rank adapters), matched by the
@@ -15,6 +14,8 @@ changes four things, each of which is one function here:
                                 output and everything after it keep their shapes
   apply_output_gain             one constant gain on the public output, so the raw range that the
                                 depth-coordinate calibration was measured with is preserved
+  apply_head_overlay            replace the five continued decoder weights and set the existing
+                                resize and gain constants on the authenticated base composite
 
 All sizes are computed from the bound input shape, so one graph serves every point profile. The
 functions take and return plain ONNX models and NumPy arrays; nothing here loads PyTorch except
@@ -42,6 +43,13 @@ VIT_PREFIX = "pretrained."
 VIT_BLOCK_PREFIX = "pretrained.blocks."
 FINAL_CONV_WEIGHT = "depth_head.scratch.output_conv2.0.weight"
 _PREFIX = "single_high_io_vit_"
+HEAD_OVERLAY_NAMES = (
+    "depth_head.projects.0.weight",
+    "depth_head.resize_layers.0.weight",
+    "depth_head.scratch.layer1_rn.weight",
+    "depth_head.scratch.refinenet1.resConfUnit1.conv1.weight",
+    "depth_head.scratch.refinenet1.resConfUnit1.conv2.weight",
+)
 
 
 def vit_input_size(high: int, scale: float) -> int:
@@ -244,3 +252,31 @@ def apply_output_gain(fused: onnx.ModelProto, gain: float) -> None:
     graph.initializer.append(numpy_helper.from_array(np.array(gain, np.float32), OUTPUT_GAIN_NODE + "_value"))
     graph.node.append(helper.make_node(
         "Mul", [UNGAINED_OUTPUT, OUTPUT_GAIN_NODE + "_value"], [PUBLIC_OUTPUT], name=OUTPUT_GAIN_NODE))
+
+
+def apply_head_overlay(
+        fused: onnx.ModelProto, weights: Mapping[str, np.ndarray], scale: float, gain: float) -> None:
+    """Apply absolute FP32 weights to the existing FP16 slots, keeping the graph intact."""
+    if len(weights) != len(HEAD_OVERLAY_NAMES) or set(weights) != set(HEAD_OVERLAY_NAMES):
+        raise ValueError("expected exactly the five production head overlay tensors")
+    if not 0.0 < scale <= 1.0 or not 0.5 < gain < 2.0:
+        raise ValueError("invalid head overlay scale or gain")
+    slots = _initializers(fused)
+    replacements = {}
+    for name in HEAD_OVERLAY_NAMES:
+        slot = slots.get(name)
+        value = weights[name]
+        if (slot is None or slot.data_type != TensorProto.FLOAT16 or
+                value.dtype != np.float32 or value.shape != tuple(slot.dims) or
+                not np.isfinite(value).all() or np.any(np.abs(value) > np.finfo(np.float16).max)):
+            raise ValueError(f"invalid head overlay weight or FP16 target: {name}")
+        replacements[name] = value.astype(np.float16)
+    for name, value in (
+            (_PREFIX + "scale_over_patch", scale / VIT_PATCH),
+            (OUTPUT_GAIN_NODE + "_value", gain)):
+        slot = slots.get(name)
+        if slot is None or slot.data_type != TensorProto.FLOAT or slot.dims:
+            raise ValueError(f"missing or invalid head overlay scalar: {name}")
+        replacements[name] = np.array(value, np.float32)
+    for name, value in replacements.items():
+        slots[name].CopyFrom(numpy_helper.from_array(value, name))

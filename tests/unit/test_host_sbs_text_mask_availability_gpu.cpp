@@ -6,6 +6,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -390,6 +391,91 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
   }
 }
 
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublishExactContent) {
+  using estimator_t = models::video_depth_estimator;
+  using authority_t = models::depth_analysis_authority_e;
+  const auto &calibration = v2::model_calibrations.front();
+  const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
+  estimator_t target(device, context, assets.path, config::video_t::sbs_t {}, model,
+    estimator_t::normalized_depth_diagnostics_e::enabled);
+  ASSERT_TRUE(target.is_valid());
+  const auto wait_ready = [&] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {5};
+    while (!target.can_accept_frame() && !target.has_terminal_failure() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+    ASSERT_TRUE(target.can_accept_frame());
+  };
+  std::uint64_t frame = 0;
+  const auto submit = [&](const models::depth_input_region_t &region) {
+    ++frame;
+    return target.estimate_depth(source.Get(), models::input_color_space::srgb, frame, true, region,
+      models::depth_optional_work_mode_e::disable_subtitle, {.observation_timestamp_us = frame * 33333u}, 1u);
+  };
+  // Keep a completed landscape root pending as the first portrait observation arrives.
+  ASSERT_NO_FATAL_FAILURE(wait_ready());
+  ASSERT_TRUE(submit({}).submission.inference_enqueued);
+  const auto exercise = [&](models::depth_source_rect_t rect, authority_t authority, int w, int h, bool reset) {
+    SCOPED_TRACE(frame);
+    models::depth_input_region_t region;
+    if (authority != authority_t::full_source) {
+      const auto plan = models::plan_host_sbs_v2_adaptive_video_region(rect, width, height);
+      ASSERT_TRUE(plan);
+      region = {width, height, rect.left, rect.top, rect.right, rect.bottom, plan->tensor_content,
+                1u, authority};
+    }
+    ASSERT_NO_FATAL_FAILURE(wait_ready());
+    if (frame == 1u) {
+      const auto retired = submit(region);
+      ASSERT_FALSE(retired.submission.inference_enqueued);
+      ASSERT_FALSE(retired.submission.gpu_undecided_transaction_enqueued);
+      ASSERT_TRUE(models::parallax_v2_result_is_authenticated(retired.observation));
+      ASSERT_EQ(retired.observation.completed_frame_id, 1u);
+      ASSERT_EQ(retired.observation.raw_width, 1540);
+      ASSERT_EQ(retired.observation.raw_height, 868);
+      ASSERT_NO_FATAL_FAILURE(wait_ready());
+    }
+    const auto sent = submit(region);
+    ASSERT_TRUE(sent.submission.inference_enqueued);
+    ASSERT_FALSE(sent.submission.gpu_undecided_transaction_enqueued);
+    const auto result = target.finish_pending_depth_for_evaluation(models::input_color_space::srgb, true);
+    ASSERT_FALSE(target.has_terminal_failure());
+    const auto &obs = result.observation;
+    ASSERT_TRUE(models::parallax_v2_result_is_authenticated(obs));
+    ASSERT_EQ(obs.completed_frame_id, frame);
+    EXPECT_EQ(result.completion.input_domain_reset, reset);
+    ASSERT_EQ(obs.raw_width, w);
+    ASSERT_EQ(obs.raw_height, h);
+    ASSERT_EQ(obs.input_region.authority, authority);
+    std::vector<std::uint32_t> pixels, raw;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.model_input_snapshot.Get(), pixels));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.raw_model_depth_snapshot.Get(), raw));
+    ASSERT_EQ(pixels.size(), static_cast<std::size_t>(w * h * 3));
+    ASSERT_EQ(raw.size(), static_cast<std::size_t>(w * h));
+    ASSERT_TRUE(std::all_of(raw.begin(), raw.end(), [](auto word) {
+      return std::isfinite(std::bit_cast<float>(word));
+    }));
+    const auto &content = obs.input_region.tensor_content;
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        const int sx = std::clamp<int>(x, content.left, content.right - 1);
+        const int sy = std::clamp<int>(y, content.top, content.bottom - 1);
+        if (sx == x && sy == y) {
+          continue;
+        }
+        for (int ch = 0; ch < 3; ++ch) {
+          ASSERT_EQ(pixels[(ch * h + y) * w + x], pixels[(ch * h + sy) * w + sx]);
+        }
+      }
+    }
+  };
+  ASSERT_NO_FATAL_FAILURE(exercise({200, 40, 560, 680}, authority_t::chromium_video, 868, 1540, true));
+  ASSERT_NO_FATAL_FAILURE(exercise({240, 40, 600, 680}, authority_t::chromium_video, 868, 1540, false));
+  ASSERT_NO_FATAL_FAILURE(exercise({100, 50, 700, 650}, authority_t::foreground_client, 868, 868, true));
+  ASSERT_NO_FATAL_FAILURE(exercise({20, 10, 1260, 530}, authority_t::foreground_client, 2072, 868, true));
+  ASSERT_NO_FATAL_FAILURE(exercise({}, authority_t::full_source, 1540, 868, true));
+}
+
 TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnosticsForLateSnapshot) {
   namespace shaders = models::host_sbs_shader_cache;
   const auto shader_sources = shaders::snapshot_sources(assets.path / "shaders" / "directx", shaders::parallax_v2_producer_specs);
@@ -413,10 +499,10 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
   };
 
   constexpr models::depth_source_rect_t crop {300u, 100u, 950u, 620u};
-  const auto coarse = models::fit_host_sbs_v2_depth_tensor_shape(width, height);
-  const auto plan = models::plan_host_sbs_v2_video_region(crop, width, height, coarse);
-  const auto high = models::host_sbs_convex2x_field_shape(coarse);
+  const auto plan = models::plan_host_sbs_v2_adaptive_video_region(crop, width, height);
   ASSERT_TRUE(plan);
+  const auto coarse = plan->tensor_shape;
+  const auto high = models::host_sbs_convex2x_field_shape(coarse);
   ASSERT_TRUE(high);
   const auto content = models::host_sbs_convex2x_content_rect(plan->tensor_content, coarse);
   ASSERT_TRUE(content);

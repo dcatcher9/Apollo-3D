@@ -498,6 +498,18 @@ namespace models {
     }
 
     constexpr bool operator==(const depth_input_region_t &) const = default;
+
+    // A submission carries coarse content bounds, a completion carries doubled bounds.
+    // Derive the profile from the observed rectangle, never from either set of bounds.
+    [[nodiscard]] depth_tensor_shape_t calibrated_shape() const noexcept {
+      if (!is_video_region()) {
+        return fit_host_sbs_v2_depth_tensor_shape(source_width, source_height);
+      }
+      const auto plan = plan_host_sbs_v2_adaptive_video_region(
+        {left, top, right, bottom}, source_width, source_height
+      );
+      return plan ? plan->tensor_shape : depth_tensor_shape_t {};
+    }
   };
 
   /** Stable semantic identity used to assign an ROI analysis generation.

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -42,7 +43,7 @@ RAW_BRANCH_FILENAME = "zipdepth_mask_convex2x_dynamic_opset18.raw.onnx"
 BRANCH_FILENAME = "zipdepth_mask_convex2x_dynamic_opset18.onnx"
 FUSED_FILENAME = "prod_dav2_zipdepth_c2x_high_opset18.onnx"
 TUNED_ZIPDEPTH_STATE_FILENAME = "zipdepth_tuned_state.pth"
-PLAN_FILENAME = "prod_dav2_zipdepth_c2x_high_24_profiles.plan"
+PLAN_FILENAME = "prod_dav2_zipdepth_c2x_high_25_profiles.plan"
 MODEL_OPTIMIZATION_RECIPE = (
     "zipdepth-selective-fp16-project-before-resize-dense-group4-v1"
 )
@@ -333,6 +334,29 @@ def save_deterministic_model(model: onnx.ModelProto, path: Path) -> onnx.ModelPr
     checked = onnx.load(os.fspath(path))
     onnx.checker.check_model(checked, full_check=True)
     return checked
+
+
+def apply_production_overlay(
+    fused: onnx.ModelProto, path: Path, recipe: dict[str, object],
+) -> dict[str, object]:
+    """Verify both inputs before editing the reproduced base graph in memory."""
+    base_hash = hashlib.sha256(deterministic_model_bytes(fused)).hexdigest()
+    if base_hash != recipe["base_onnx_sha256"]:
+        raise ValueError(f"base composite ONNX SHA-256 mismatch: observed {base_hash}")
+    expected = recipe["head_overlay"]
+    if path.name != expected["file"]:
+        raise ValueError(f"head overlay filename must be {expected['file']}: {path}")
+    payload = path.read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    if len(payload) != expected["bytes"] or digest != expected["sha256"]:
+        raise ValueError(f"head overlay byte count or SHA-256 mismatch: {path}")
+    with np.load(io.BytesIO(payload), allow_pickle=False) as weights:
+        if len(weights.files) != expected["tensors"]:
+            raise ValueError("head overlay tensor count mismatch")
+        tuning.apply_head_overlay(
+            fused, weights, float(recipe["vit_input_scale"]), float(recipe["output_gain"])
+        )
+    return {"path": os.fspath(path.resolve()), "bytes": len(payload), "sha256": digest}
 
 
 def _copy_model(model: onnx.ModelProto) -> onnx.ModelProto:
@@ -1333,6 +1357,10 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="fine-tuned DAV2 + ZipDepth checkpoint named by the contract's tuning section",
     )
     parser.add_argument(
+        "--head-overlay", type=Path, required=True,
+        help="FP32 decoder continuation NPZ named by the contract's head_overlay section",
+    )
+    parser.add_argument(
         "--dav2-torch-checkpoint",
         type=Path,
         help="stock DAV2 PyTorch weights; locate the ViT weights the tuned checkpoint replaces",
@@ -1494,16 +1522,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"contract ({tuning_contract['head_tensors']}, {tuning_contract['vit_linear_tensors']})"
             )
         report["tuning"] = {
+            "name": tuning_contract["name"],
+            "base_name": tuning_contract["base_name"],
             "head_tensors": head_tensors,
             "head_tensors_not_in_graph": absent_head_tensors,
             "vit_linear_tensors": vit_tensors,
         }
     fused = compose_fused_models(dav2_model, branch_model)
     if tuning_contract is not None:
-        report["tuning"]["vit_input"] = tuning.retarget_vit_input(
-            fused, float(tuning_contract["vit_input_scale"])
+        vit_input = tuning.retarget_vit_input(
+            fused, float(tuning_contract["base_vit_input_scale"])
         )
-        tuning.apply_output_gain(fused, float(tuning_contract["output_gain"]))
+        tuning.apply_output_gain(fused, float(tuning_contract["base_output_gain"]))
+        report["sources"]["head_overlay"] = apply_production_overlay(
+            fused, args.head_overlay.resolve(), tuning_contract
+        )
+        report["tuning"]["base_onnx_sha256"] = tuning_contract["base_onnx_sha256"]
+        report["tuning"]["head_overlay_tensors"] = list(tuning.HEAD_OVERLAY_NAMES)
+        report["tuning"]["vit_input"] = {**vit_input, "scale": tuning_contract["vit_input_scale"]}
         report["tuning"]["output_gain"] = float(tuning_contract["output_gain"])
         onnx.checker.check_model(fused, full_check=True)
     fused_path = output / FUSED_FILENAME

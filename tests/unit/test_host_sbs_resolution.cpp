@@ -53,8 +53,9 @@ TEST(HostSbsResolutionTest, EveryStandardMoonlight3dChoiceMapsToAuthenticatedSha
     resolution_case_t {1640u, 2360u, 434, 630},
     resolution_case_t {1668u, 2388u, 434, 616},
     resolution_case_t {1668u, 2420u, 434, 630},
+    resolution_case_t {1080u, 1080u, 434, 434},
   };
-  static_assert(cases.size() == 36u);
+  static_assert(cases.size() == 37u);
 
   for (const auto &test_case : cases) {
     SCOPED_TRACE(
@@ -99,6 +100,7 @@ TEST(HostSbsResolutionTest, AdmitsEveryAuthenticatedCoarseSubtitleField) {
     geometry_case_t {1080u, 2560u, 434, 1022},
     geometry_case_t {1440u, 3440u, 434, 1036},
     geometry_case_t {2160u, 5120u, 434, 1022},
+    geometry_case_t {1080u, 1080u, 434, 434},
   };
   const auto whole = [](const int width, const int height) {
     return models::depth_tensor_content_rect_t {
@@ -161,8 +163,9 @@ TEST(HostSbsResolutionTest, AdmitsAllExactConvex2xSubtitleFields) {
     geometry_case_t {1080u, 2340u, 868, 1876},
     geometry_case_t {1080u, 2400u, 868, 1932},
     geometry_case_t {1080u, 2424u, 868, 1960},
+    geometry_case_t {1080u, 1080u, 868, 868},
   };
-  static_assert(cases.size() == 24u);
+  static_assert(cases.size() == 25u);
   for (const auto &test_case : cases) {
     const models::depth_tensor_shape_t field {
       test_case.field_width, test_case.field_height,
@@ -263,6 +266,79 @@ TEST(HostSbsResolutionTest, KeepsAFullCaptureVideoOnTheOrdinaryFullFrameRoute) {
     2160u,
     {770, 434}
   ));
+  EXPECT_FALSE(models::plan_host_sbs_v2_adaptive_video_region(
+    {0u, 0u, 3840u, 2160u}, 3840u, 2160u
+  ));
+  EXPECT_FALSE(models::plan_host_sbs_v2_adaptive_video_region(
+    {0u, 0u, 1080u, 1080u}, 1080u, 1080u
+  ));
+}
+
+TEST(HostSbsResolutionTest, EveryCalibratedProfileCanBeSelectedWithinOneCapture) {
+  const auto &profiles = models::depth_coordinate_v2::model_calibrated_shapes;
+  ASSERT_EQ(profiles.size(), 25u);
+  for (const auto &profile : profiles) {
+    const models::depth_tensor_shape_t expected {
+      static_cast<int>(profile.width), static_cast<int>(profile.height),
+    };
+    const models::depth_source_rect_t rect {29u, 15u, 29u + profile.width, 15u + profile.height};
+    const auto plan = models::plan_host_sbs_v2_adaptive_video_region(rect, 1920u, 1080u);
+    ASSERT_TRUE(plan) << profile.width << 'x' << profile.height;
+    EXPECT_EQ(plan->tensor_shape, expected);
+    EXPECT_EQ(plan->source_rect, rect);
+    EXPECT_TRUE(plan->tensor_content.full(expected));
+    EXPECT_EQ(plan->padded_area_fraction, 0.0f);
+  }
+}
+
+TEST(HostSbsResolutionTest, AdaptiveChoiceUsesRealIntegerFillAndStableTies) {
+  using models::depth_tensor_shape_t;
+  using models::select_host_sbs_v2_region_shape;
+  // The continuous aspect ratio favors 574x434. Integer fitting leaves 418/434 rows
+  // there, less than the 594/616 columns usable on 616x434.
+  EXPECT_EQ(select_host_sbs_v2_region_shape(137u, 100u, {574, 434}), (depth_tensor_shape_t {616, 434}));
+  EXPECT_EQ(select_host_sbs_v2_region_shape(100u, 137u, {434, 574}), (depth_tensor_shape_t {434, 616}));
+
+  // Both widest profiles fit exactly 72 rows here. Prefer the capture profile when
+  // it is one of them, otherwise use the first matching profile in calibration order.
+  EXPECT_EQ(select_host_sbs_v2_region_shape(1774u, 125u, {1036, 434}), (depth_tensor_shape_t {1036, 434}));
+  EXPECT_EQ(select_host_sbs_v2_region_shape(1774u, 125u, {770, 434}), (depth_tensor_shape_t {1022, 434}));
+  constexpr auto largest = std::numeric_limits<std::uint32_t>::max();
+  EXPECT_EQ(select_host_sbs_v2_region_shape(largest, largest, {770, 434}), (depth_tensor_shape_t {434, 434}));
+  EXPECT_EQ(select_host_sbs_v2_region_shape(largest, 1u, {770, 434}), (depth_tensor_shape_t {770, 434}));
+}
+
+TEST(HostSbsResolutionTest, AdaptivePlanRetainsEverySourcePixelAndDoublesTheCoarseFitExactly) {
+  const models::depth_source_rect_t portrait {101u, 57u, 641u, 1017u};
+  const auto fixed = models::plan_host_sbs_v2_video_region(portrait, 1920u, 1080u, {770, 434});
+  const auto plan = models::plan_host_sbs_v2_adaptive_video_region(portrait, 1920u, 1080u);
+  ASSERT_TRUE(fixed);
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(fixed->tensor_shape, (models::depth_tensor_shape_t {770, 434}));
+  EXPECT_EQ(plan->tensor_shape, (models::depth_tensor_shape_t {434, 770}));
+  EXPECT_EQ(plan->source_rect, portrait);
+  EXPECT_GT(fixed->padded_area_fraction, 0.68f);
+  EXPECT_LT(plan->padded_area_fraction, 0.003f);
+  EXPECT_EQ(plan->tensor_content, (models::depth_tensor_content_rect_t {0u, 0u, 433u, 770u}));
+  const auto doubled = models::host_sbs_convex2x_content_rect(plan->tensor_content, plan->tensor_shape);
+  ASSERT_TRUE(doubled);
+  EXPECT_EQ(*doubled, (models::depth_tensor_content_rect_t {0u, 0u, 866u, 1540u}));
+
+  const auto wide = models::plan_host_sbs_v2_adaptive_video_region(
+    {37u, 41u, 1317u, 577u}, 1920u, 1080u
+  );
+  ASSERT_TRUE(wide);
+  EXPECT_EQ(wide->tensor_shape, (models::depth_tensor_shape_t {1036, 434}));
+  EXPECT_EQ(wide->tensor_content, (models::depth_tensor_content_rect_t {0u, 0u, 1036u, 433u}));
+}
+
+TEST(HostSbsResolutionTest, AdaptiveChoiceCannotAuthorizeAnInvalidWindowOrCapture) {
+  EXPECT_FALSE(models::select_host_sbs_v2_region_shape(0u, 100u, {770, 434}).valid());
+  EXPECT_FALSE(models::select_host_sbs_v2_region_shape(100u, 100u, {1008, 434}).valid());
+  EXPECT_FALSE(models::plan_host_sbs_v2_adaptive_video_region({8u, 7u, 8u, 12u}, 1920u, 1080u));
+  EXPECT_FALSE(models::plan_host_sbs_v2_adaptive_video_region({0u, 0u, 541u, 1081u}, 1920u, 1080u));
+  EXPECT_FALSE(models::plan_host_sbs_v2_adaptive_video_region({0u, 0u, 540u, 960u}, 1920u, 1536u));
+  EXPECT_FALSE(models::plan_host_sbs_v2_adaptive_video_region({0u, 0u, 540u, 960u}, 7680u, 4320u));
 }
 
 TEST(HostSbsResolutionTest, SupportsArbitraryWindowAspectsAndSmallWindows) {
@@ -305,6 +381,13 @@ TEST(HostSbsResolutionTest, ContentRectUsesDeterministicContainFitAndTrailingOdd
     square->tensor_content,
     (models::depth_tensor_content_rect_t {168u, 0u, 602u, 434u})
   );
+  const auto native_square = models::plan_host_sbs_v2_adaptive_video_region(
+    square->source_rect, 3840u, 2160u
+  );
+  ASSERT_TRUE(native_square);
+  EXPECT_EQ(native_square->tensor_shape, (models::depth_tensor_shape_t {434, 434}));
+  EXPECT_TRUE(native_square->tensor_content.full(native_square->tensor_shape));
+  EXPECT_EQ(native_square->padded_area_fraction, 0.0f);
 
   // 640x360 differs from the authenticated 770x434 aspect by less than one tensor row. The
   // integer contain fit keeps every source pixel and assigns the odd one-row pad to the trailing

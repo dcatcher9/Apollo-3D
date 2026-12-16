@@ -1898,13 +1898,14 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     conditional_width, conditional_height
   );
   ASSERT_EQ(coarse_shape, models::fit_host_sbs_v2_depth_tensor_shape(width, height));
-  // A video in a window of the picture: a whole picture is the ordinary full-frame domain and has
-  // no plan of its own.
-  constexpr UINT video_left = 160u, video_top = 60u, video_right = 1120u, video_bottom = 660u;
-  const auto conditional_plan = models::plan_host_sbs_v2_video_region(
-    {video_left, video_top, video_right, video_bottom}, conditional_width, conditional_height, coarse_shape
+  // Keep this padded window on the warm capture profile to exercise conditional child retention.
+  constexpr UINT video_left = 160u, video_top = 60u, video_right = 1200u, video_bottom = 660u;
+  const auto conditional_plan = models::plan_host_sbs_v2_adaptive_video_region(
+    {video_left, video_top, video_right, video_bottom}, conditional_width, conditional_height
   );
   ASSERT_TRUE(conditional_plan);
+  ASSERT_EQ(conditional_plan->tensor_shape, coarse_shape);
+  ASSERT_GT(conditional_plan->tensor_content.left, 0u);
   const auto high_content = models::host_sbs_convex2x_content_rect(
     conditional_plan->tensor_content, coarse_shape
   );
@@ -2761,20 +2762,19 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
     ASSERT_TRUE(wait_until_reusable(estimator));
     models::depth_input_region_t follower_region;
     if (test_case.request_dump) {
-      const auto plan = models::plan_host_sbs_v2_video_region(
-        {160u, 60u, 1120u, 660u},
-        source_width,
-        source_height,
-        models::fit_host_sbs_v2_depth_tensor_shape(source_width, source_height)
+      // This case must allow N+1 on the existing field while N's diagnostic views are inspected.
+      const auto plan = models::plan_host_sbs_v2_adaptive_video_region(
+        {160u, 60u, 1200u, 660u}, source_width, source_height
       );
       ASSERT_TRUE(plan);
+      ASSERT_EQ(plan->tensor_shape, models::fit_host_sbs_v2_depth_tensor_shape(source_width, source_height));
       ASSERT_GT(plan->tensor_content.left, 0u);
       follower_region = {
         .source_width = source_width,
         .source_height = source_height,
         .left = 160u,
         .top = 60u,
-        .right = 1120u,
+        .right = 1200u,
         .bottom = 660u,
         .tensor_content = plan->tensor_content,
         .analysis_generation = 1u,
@@ -3648,6 +3648,7 @@ TEST(TensorRtConditionalWrapperGpuTest, AllAuthenticatedShapesBuildAndExecute) {
     wrapper_shape_case_t {1080u, 2340u, 434, 938},
     wrapper_shape_case_t {1080u, 2400u, 434, 966},
     wrapper_shape_case_t {1080u, 2424u, 434, 980},
+    wrapper_shape_case_t {1080u, 1080u, 434, 434},
   };
   static_assert(
     wrapper_shapes.size() == models::prod_zipdepth_convex2x::fixed_profile_shapes.size()
@@ -4276,15 +4277,26 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   }
 
   const models::depth_source_rect_t video_rect {100u, 80u, 1460u, 980u};
-  const auto coarse_video_plan = models::plan_host_sbs_v2_video_region(
-    video_rect, 1920u, 1080u, {770, 434}
+  const auto coarse_video_plan = models::plan_host_sbs_v2_adaptive_video_region(
+    video_rect, 1920u, 1080u
   );
   ASSERT_TRUE(coarse_video_plan);
+  ASSERT_EQ(coarse_video_plan->tensor_shape, (models::depth_tensor_shape_t {658, 434}));
   const auto high_video_content = models::host_sbs_convex2x_content_rect(
-    coarse_video_plan->tensor_content, {770, 434}
+    coarse_video_plan->tensor_content, coarse_video_plan->tensor_shape
   );
   ASSERT_TRUE(high_video_content);
+  std::array<ComPtr<ID3D11ShaderResourceView>, 4u> video_field_views;
+  ASSERT_TRUE(create_field_views(1316u, 868u, video_field_views));
   auto refined_video_region = refined_result;
+  refined_video_region.shadow_candidate_parallax = video_field_views[0];
+  refined_video_region.shadow_vertical_majorant = video_field_views[1];
+  refined_video_region.shadow_vertical_conditioned = video_field_views[2];
+  refined_video_region.shadow_base_final_parallax = video_field_views[3];
+  refined_video_region.raw_width = 1316;
+  refined_video_region.field_width = 1316;
+  refined_video_region.guidance_width = 1316;
+  refined_video_region.refined_width = 1316;
   refined_video_region.input_region = {
     .source_width = 1920u,
     .source_height = 1080u,
@@ -4299,6 +4311,19 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   refined_video_region.field_content = *high_video_content;
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(refined_video_region));
   ASSERT_GT(high_video_content->left, 0u);
+
+  // An internally consistent old capture-sized ROI is still the wrong profile for this window.
+  const auto capture_plan = models::plan_host_sbs_v2_video_region(video_rect, 1920u, 1080u, {770, 434});
+  ASSERT_TRUE(capture_plan);
+  const auto capture_content = models::host_sbs_convex2x_content_rect(
+    capture_plan->tensor_content, capture_plan->tensor_shape
+  );
+  ASSERT_TRUE(capture_content);
+  auto stale_capture_profile = refined_result;
+  stale_capture_profile.input_region = refined_video_region.input_region;
+  stale_capture_profile.input_region.tensor_content = *capture_content;
+  stale_capture_profile.field_content = *capture_content;
+  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(stale_capture_profile));
   for (const bool omitted : {false, true}) {
     for (unsigned present = 0u; present < 8u; ++present) {
       auto roi = refined_video_region;
@@ -4317,7 +4342,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   }
 
   auto invalid_vertical_view = refined_video_region;
-  invalid_vertical_view.shadow_vertical_conditioned = refined_field_views[3];
+  invalid_vertical_view.shadow_vertical_conditioned = video_field_views[3];
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(invalid_vertical_view));
 
   auto omitted_without_base = refined_video_region;
@@ -4556,6 +4581,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     supported_shape_t {1080u, 2340u, 868, 1876},
     supported_shape_t {1080u, 2400u, 868, 1932},
     supported_shape_t {1080u, 2424u, 868, 1960},
+    supported_shape_t {1080u, 1080u, 868, 868},
   };
   for (const auto &[source_width, source_height, width, height] : supported_shapes) {
     std::array<ComPtr<ID3D11ShaderResourceView>, 4u> supported_field_views;
@@ -8171,17 +8197,58 @@ TEST(EncodeWakeLifecycleSourceTests, KeptInputGammaConversionAdvancesTheProvider
   EXPECT_LT(advance, next_branch) << "Without the advance, a past target makes the next wait zero.";
 }
 
+TEST(RemoteEncodeStartupInputHoldTest, DisplayRetirementPreservesBootAndSameDisplayHandoff) {
+  // Reuse an address for two successive owners, as a display allocator is free to do.
+  int storage = 0;
+  auto open = [&] { return std::shared_ptr<int>(&storage, [](int *) {}); };
+  std::weak_ptr<int> previous;
+  auto display = open();
+  EXPECT_FALSE(video::detail::display_rebuild_needs_startup_hold(previous, display, 1));
+  previous = display;
+  EXPECT_FALSE(video::detail::display_rebuild_needs_startup_hold(previous, display, 42));
+
+  // Capture can revoke the display after the encoder has returned its retained image.
+  display.reset();
+  ASSERT_TRUE(previous.expired());
+  display = open();
+  EXPECT_FALSE(video::detail::display_rebuild_needs_startup_hold(previous, display, 1));
+  EXPECT_TRUE(video::detail::display_rebuild_needs_startup_hold(previous, display, 42));
+}
+
+TEST(RemoteEncodeStartupInputHoldTest, ReopenedDisplayWaitsForRealPixelsOrTheDeadline) {
+  using namespace std::chrono_literals;
+  const auto start = std::chrono::steady_clock::time_point {};
+  std::weak_ptr<int> retired = std::make_shared<int>(1);
+  ASSERT_TRUE(retired.expired());
+  const auto display = std::make_shared<int>(2);
+  const bool hold = video::detail::display_rebuild_needs_startup_hold(retired, display, 42);
+  video::detail::startup_input_hold_t delayed {start, hold};
+  // A recovery wake has no pixels. The keepalive at 55 ms cannot end the hold either.
+  ASSERT_TRUE(delayed.active(start + 5ms));
+  EXPECT_EQ(delayed.wait(start + 5ms, 55ms), 55ms);
+  ASSERT_TRUE(delayed.active(start + 55ms));
+  ASSERT_TRUE(delayed.active(start + 150ms));
+  delayed.replaced();
+  EXPECT_FALSE(delayed.active(start + 150ms));
+
+  video::detail::startup_input_hold_t missing {start, hold};
+  const auto deadline = start + video::detail::desktop_after_export_wait;
+  EXPECT_EQ(missing.wait(deadline - 1ms, 55ms), 1ms);
+  EXPECT_TRUE(missing.active(deadline - 1ms));
+  EXPECT_FALSE(missing.active(deadline));
+}
+
 TEST(EncodeWakeLifecycleSourceTests, ReplacementHoldsAPixelLessPredecessorsStartupInput) {
   const auto scope = encode_run_source_scope();
   ASSERT_FALSE(scope.empty());
-  const auto hold = scope.find("detail::startup_input_hold_t startup_input_hold {std::chrono::steady_clock::now(), awaiting_desktop_after_export};");
+  const auto hold = scope.find("detail::startup_input_hold_t startup_input_hold {std::chrono::steady_clock::now(), awaiting_desktop};");
   const auto retain = scope.find("auto retain_source = util::fail_guard(");
   ASSERT_NE(hold, std::string::npos);
   ASSERT_NE(retain, std::string::npos);
   EXPECT_LT(hold, retain) << "The guard reads the hold on exit.";
   const auto retain_body = encode_run_guard_body(scope, "auto retain_source = util::fail_guard(");
   const auto handoff = retain_body.find("source.return_for_rebuild(*images, shutdown_event->peek(), generation.revoked(), holds_pixels);");
-  const auto carried = retain_body.find("awaiting_desktop_after_export = !holds_pixels || startup_input_hold.active(");
+  const auto carried = retain_body.find("awaiting_desktop = !holds_pixels || startup_input_hold.active(");
   ASSERT_NE(handoff, std::string::npos);
   ASSERT_NE(carried, std::string::npos);
 
@@ -8209,8 +8276,20 @@ TEST(EncodeWakeLifecycleSourceTests, ReplacementHoldsAPixelLessPredecessorsStart
   EXPECT_LT(keepalive_skip, encode);
 
   const auto video_source = read_source_file(SUNSHINE_SOURCE_DIR "/src/video.cpp");
-  const auto call = video_source.find("encode_run(\n        frame_nr,\n        awaiting_desktop_after_export,");
-  EXPECT_NE(call, std::string::npos) << "capture_async carries the hold across encode loops.";
+  const auto acquire = video_source.find("auto generation = capture_session.try_acquire_display();");
+  const auto carry = video_source.find("awaiting_desktop = awaiting_desktop ||", acquire);
+  const auto compare = video_source.find("detail::display_rebuild_needs_startup_hold(previous_encoder_display, display, frame_nr)", carry);
+  const auto remember = video_source.find("previous_encoder_display = display;", compare);
+  const auto call = video_source.find("encode_run(\n        frame_nr,\n        awaiting_desktop,", remember);
+  EXPECT_NE(call, std::string::npos) << "capture_async checks the replacement's actual lease before each encode loop.";
+
+  // A recovery request received during the hold remains latched until a successful submission.
+  const auto idr = scope.find("session->request_idr_frame();");
+  const auto normal = scope.find("session->request_normal_frame();");
+  ASSERT_NE(idr, std::string::npos);
+  ASSERT_NE(normal, std::string::npos);
+  EXPECT_LT(idr, held);
+  EXPECT_GT(normal, encode);
 }
 
 TEST(EncodeWakeLifecycleSourceTests, DesktopDuplicationReduplicatesOnlyAfterAnIdleSourceTimeout) {

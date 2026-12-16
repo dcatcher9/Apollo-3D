@@ -85,8 +85,8 @@ and timing.
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 143/tag `0x45D66F12`, canonical SHA-256
-`94ce8e7def034145e0b888cb2f28378a462e67a71934c5c34beabb124bdec12e`. It binds the
+schema 144/tag `0x547924B5`, canonical SHA-256
+`66382f7c907d2ed1b6bfebb6f666efe6c8988ae432835108e7966f518323db5b`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -105,8 +105,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 19 | `2c48894515a44033a248bd0772925da748db8cf3f8dac1d5677c06961f31fb3c` |
-| `parallax_v2_live_renderer` | 2 | `1beb47b68591b1caecd7a525ccb21f56fa03c0a1271f2e9e73f6447f0adb8cac` |
+| `parallax_v2_producer` | 19 | `af29f352783f45da20a2a0a67860297ba549a52a0abc9872248e449187a77c34` |
+| `parallax_v2_live_renderer` | 2 | `5a688f505a9f5c42037c4ebf6481f7d4f1eacd75491fd216fac7d91473c03239` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -116,7 +116,7 @@ The contract admits the following production calibration:
 | Calibrated depth estimator | Depth Anything V2 Small FP16 |
 | Calibrated model key | `depth_anything_v2_fp16` |
 | Production composite | `prod_dav2_zipdepth_c2x_high_opset18` |
-| Internal DAV2 output shapes | 12 landscape shapes and their portrait transposes in [Authenticated resolution fitting](#authenticated-resolution-fitting); DAV2's input is a 0.6875x bilinear resize of the fused grid ([fine-tuned weights](host-sbs-prod-zipdepth-convex2x.md#fine-tuned-weights-bt7)) |
+| Internal DAV2 output shapes | 12 landscape shapes, their portrait transposes and one square in [Authenticated resolution fitting](#authenticated-resolution-fitting). The [Q1920 hybrid](host-sbs-prod-zipdepth-convex2x.md#q1920) resizes the fused image to a patch-aligned 0.6875× ViT input. |
 | Fused public/analysis/live shapes | Exactly twice each internal width and height |
 | Raw coordinate scale | `2.25` DAV2 units |
 | Gain per pop unit | `0.00375` source U |
@@ -129,7 +129,7 @@ The contract admits the following production calibration:
 The embedded DAV2 bytes and calibration, composite ONNX bytes, ZipDepth checkpoint, engine recipe,
 preprocessing profile and shader closure, internal/public tensor relation, ordered producer closure,
 state checksum, and renderer closure must also authenticate. The fused engine has one FP32 high-grid
-input and one FP32 high-grid output; FP32 `2x2` average pooling supplies the internal DAV2 input and
+input and one FP32 high-grid output. A bilinear resize supplies the internal DAV2 input and
 the coarse DAV2 output never crosses the engine boundary. The same high output owns normalization,
 temporal history, camera state, geometry conditioning, and publication. Live
 Host SBS using Sunshine depth, production Web UI conversion, and the maintained benchmark harness require this pinned
@@ -823,6 +823,37 @@ model, the limiter with this extension and the per-eye band is `screen_neutral` 
 extended suites against the binary with the symmetric limiter, with no conformance failures. Not
 checked in a headset.
 
+## Authenticated resolution fitting
+
+For full-source frames the native bounds, 14-pixel patch fit and aspect cap select a calibrated
+DAV2 output grid. The host rejects an unsupported source raster or fitted grid. The public model
+width and height are exactly twice the calibrated dimensions. The existing landscape and portrait
+profile indices remain stable. Profile 24 adds a 434×434 calibrated grid and 868×868 public
+field for square content. This is a model profile, independent of the client display mode list.
+
+For a proven Chromium video or foreground-client rectangle smaller than the capture,
+`plan_host_sbs_v2_adaptive_video_region` first validates the capture. It then uses **the measured
+rectangle's width and height** to evaluate every authenticated grid. On each grid the centered
+integer contain fit preserves the entire picture. The short fitted dimension is rounded down
+with a one-cell minimum. Odd padding leaves the extra pixel on the trailing edge. Compare
+content area divided by grid area using exact integer cross products. Equal scores favor the
+capture's grid and then the first profile in calibration order. Double the chosen content
+coordinates once. The rectangle's desktop offset only affects source sampling and presentation.
+
+For example, a 1007×1793 portrait video on a 3840×2160 desktop occupies 864×1540 of an
+868×1540 input. It previously occupied 486×868 of a 1540×868 input. The two-column margins
+on each side repeat the adjacent image pixels. Model inference sees these repetitions, while
+analysis statistics exclude them. Bars already inside the measured source remain source pixels.
+There is no color-based cropping. An exact full capture retains full-frame behavior.
+
+The nonblocking admission gate drains any previous joined root and its pending publication on
+their original grid. A call returning that completion defers the new profile. Before the next
+inference, invalidate the old publication, captured graph and analysis history. One registered
+input/output pair per estimator accommodates the largest supported profile. Logical views,
+diagnostic copies, tile layout and field textures use the selected extents. A changed domain
+requires fresh inference. A pure window translation may retain position-independent history.
+Rendering continues to scale horizontal parallax by the physical region width over source width.
+
 ## Inverse warp and source sampling
 
 Each eye solves the same final signed parallax field with opposite signs using at most 11
@@ -1023,8 +1054,8 @@ analysis-domain tag and tensor dimensions, that the owner is no newer than the r
 strictly precedes current, and that its source observation timestamp is nonzero and nonregressed.
 Elapsed time and delivery count alone do not invalidate this owner. Each `16x16` thread group reduces its admitted, medium-change, strong-change, and
 nonfinite counts in group-shared memory and writes one compact tile record; the comparison uses no
-global atomics. One 64-thread resolve reduces the tile records and rejects any supported tile whose
-strong-change ratio exceeds the local limit. For each admitted texel it reconstructs the maximum
+global atomics. One 64-thread resolve reduces the same tile records for the frame totals,
+the local strong-change limit and the contrast test below. For each admitted texel it reconstructs the maximum
 model-RGB delta directly from NCHW differences as
 `abs(current - previous) * (0.229, 0.224, 0.225)`; the ImageNet means cancel.
 
@@ -1040,9 +1071,18 @@ oversized, or wrong-stride view marks the proposal malformed and selects inferen
 The GPU proposes reuse only when the owner, request, shape and admitted count authenticate, every
 value is finite, and all of these inclusive limits hold:
 
-- medium delta `>= 1/64` on at most `10%` of admitted texels;
-- strong delta `>= 0.20` on at most `2.5%` of admitted texels; and
-- every tile with at least `64` admitted texels has a strong-change ratio of at most `75%`.
+- medium delta `>= 1/64` on at most `10%` of admitted texels
+- strong delta `>= 0.20` on at most `2.5%` of admitted texels
+- every tile with at least `64` admitted texels has a strong-change ratio of at most `75%`
+- `4 * sum(max(S_i - 4, 0)) <= M + 64`, where `S_i` counts strong changes in a supported
+  tile (at least `64` admitted texels) and `M` counts all medium changes across the frame,
+  including strong ones and changes in unsupported slivers.
+
+The last test catches a thin high-contrast change spread across several tiles. Such a change
+can occupy little of the frame and little of any single tile. Discounting four strong changes
+per supported tile limits sensitivity to scattered speckles. The remaining allowance is
+16 changes plus a quarter of the medium count. This test uses only the existing color
+evidence. A cursor or a glyph can also cross the limit and cause a fresh inference.
 
 The detector deliberately has no text-band, localized subtitle-transition, or plane-state veto.
 Host-owned current text mask eligibility does not select force-infer and does not change the
@@ -1305,7 +1345,8 @@ The device-only malformed-SRV check remains nonblocking and fail-to-infer; authe
 trace validation exposes it without adding a CPU decision or reading comparison evidence.
 
 For GPU-undecided work, with or without eligible text mask work, the detector prefers reuse
-within the stated similarity bounds. A thin, small, localized or sub-threshold semantic change can
+within the stated similarity bounds. Contrast lost in input resampling, sparse changes across
+tile boundaries or numerous simultaneous medium changes can leave a thin object undetected. It can
 retain old geometry indefinitely while the comparison against the fixed real
 owner remains within those bounds. The text is still observed on each of those roots.
 Cumulative change may select
@@ -1422,7 +1463,8 @@ only those optional artifacts and cannot change rendering, DAV2/text mask schedu
 publication.
 
 Adaptive replay binds the staged corpus dimensions, raw provenance, `raw_shape.json`, capture
-metadata, and every trace record to one exact source-derived coarse or high profile. If preflight
+metadata, and every trace record to one exact source-derived coarse or high profile. Live window
+selection has separate [profile selection rules](#authenticated-resolution-fitting). If preflight
 selected the fused runtime, both control and treatment must carry explicit composite provenance
 matching the actual engine artifact/SHA and active-engine manifest; missing/null provenance or a
 legacy downgrade is rejected. Canonical trace and metadata filenames, exact keys and schemas,
@@ -1914,9 +1956,15 @@ Windowed ROI and true fullscreen use deliberately separate selection rules. Wind
 ranks credible IA2-available `<video>` elements by their full element area, including clipped
 elements; equal-largest elements remain ambiguous. Its authority is the exact visible intersection
 of that video, its available owning document and the foreground browser client. The winning
-viewport must occupy at least the existing five-percent credible-size threshold of the client;
-a tiny remaining sliver does not promote a smaller advert. Document clipping or overscan alone
-does not reject a meaningful visible viewport. Unavailable or fully occluded videos grant no
+viewport must occupy at least five percent of the client. After ranking, a second check excludes
+a strip of a scrolled player when the visible long side exceeds three times its short side and
+less than half the element remains along that short axis. A 2182×363 remnant of a 2182×1225
+player would otherwise use a grid with 60% padding. A fully visible video with the same wide
+aspect remains eligible. The retained-object check uses the same rule. A rejected winner cannot
+promote a smaller advert or another full-client clone in an ordinary browser window. The host
+uses its usual foreground-client or full-frame fallback until the player is visible again.
+The helper reports `skipped=clipped-strip` in its diagnostic note.
+Unavailable or fully occluded videos grant no
 windowed authority. In an ordinary browser window, a successful unique windowed selection takes
 priority even when its video covers the complete client: that coverage alone does not prove the
 browser fills the captured output. A current client exactly equal to its physical monitor bounds
@@ -1960,7 +2008,8 @@ selection again from them in that same tick; the next tick's exact refresh publi
 reads the same geometry, so such a move costs one tick without authority instead of two. A
 complete no-video or windowed ambiguity revokes an existing selection immediately. Foreground
 changes are hard vetoes, while unrelated descendant-object churn only requests a coalesced
-three-second audit. An uncached incomplete traversal retries within one second; confirmed
+three-second audit. On the first uncached provider failure, the helper schedules a retry after
+100 ms. Repeated failures and other incomplete traversals use a one-second retry. Confirmed
 accessibility unavailability retains the 15-second backoff.
 
 A selection that had been established is not forgotten when it is dropped for a foreground or
@@ -2000,8 +2049,11 @@ anything else, which finds the node again if it is still there; nodes queued und
 as gone are dropped the same way. A page also tears a whole part down at once: a node that an
 older reading of its parent listed, or whose parent is already queued to be read again, is
 dropped without another reading. A parent's children are read again at most four times and a
-census does so at most 256 times; past that the step is the error that leaves the census
-incomplete, so a node that is still listed and still answers nothing fails closed as before.
+census does so at most 256 times. Once per census the helper allows 50 ms before the fourth
+read to let a busy renderer settle, then checks the foreground and walk budget again.
+An unrecoverable provider failure ends the walk immediately. In particular, a failed reread
+of an already visited parent invalidates the walk. Restarting at its parent could silently
+skip the subtree because the original visit already recorded the identifier.
 A node is visited once by its own IAccessible2 identifier as well as by its object: read again
 from its parent, a node does not always come back as the object it was.
 At the end of the walk every video candidate must still answer under its own identity, and one
@@ -2138,8 +2190,9 @@ Whole-clip evaluation authenticates the raw contract, shape sidecar, and files b
 editable results metadata, then recomputes the grid class from producer identity and raw shape. An
 authenticated high grid requires explicit composite provenance and exact schema-2 fused diagnostics
 for the complete clip set; it cannot be relabelled unsupported or abstaining to make that evidence
-optional. Strict dump and sequence readers likewise reject a source-incompatible profile or
-transpose.
+optional. Strict dump and sequence readers recompute the full-source or window profile and
+its exact content coordinates. A portrait window on a landscape capture can use a portrait
+profile. A transposed grid that disagrees with the selected domain fails authentication.
 
 ## Known limitations
 

@@ -99,8 +99,10 @@ decoded-evidence hashes before publishing updated metadata.
 `real-capture`; TartanAir and Virtual KITTI are `simulation`; Sintel and Spring are `animation`.
 The evaluator never folds those categories into one unlabeled “real” average.
 
-The production V2 tensor contract supports the standard XR landscape, ultrawide, and portrait
-families. Six public sources use different native canvases: Bonn is `640x480`, TartanAir is
+The production V2 tensor contract supports landscape, ultrawide, portrait and square inputs.
+The frozen extended-v4 suite predates native square support. It preserves its prepared black
+canvases for reproducibility. Test the original square sources separately when evaluating the
+868×868 profile. Six public sources use different native canvases. Bonn is `640x480`, TartanAir is
 `640x640`, and Virtual KITTI is `1242x375`. Preparation centers those original pixels without
 resizing or cropping on deterministic black production-compatible canvases (`854x480`,
 `1138x640`, and `1242x520`, respectively). Every depth, flow, stereo, and validity sidecar receives

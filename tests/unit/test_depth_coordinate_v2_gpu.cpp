@@ -1335,8 +1335,9 @@ TEST(DepthCoordinateV2ShapeTest, StandardSourceAspectsFitEveryAuthenticatedTenso
     shape_case_t {1080u, 2340u, 434, 938},
     shape_case_t {1080u, 2400u, 434, 966},
     shape_case_t {1080u, 2424u, 434, 980},
+    shape_case_t {1080u, 1080u, 434, 434},
   };
-  static_assert(cases.size() == 24u);
+  static_assert(cases.size() == 25u);
 
   for (const auto &test_case : cases) {
     SCOPED_TRACE(
@@ -1391,7 +1392,7 @@ TEST(DepthCoordinateV2GpuTest, EveryAuthenticatedTensorShapeExecutesProductionPr
     }
     authenticated_shapes.push_back({shape.width, shape.height});
   }
-  ASSERT_EQ(authenticated_shapes.size(), 24u);
+  ASSERT_EQ(authenticated_shapes.size(), 25u);
   // Exercise the same producer closure at every public grid emitted by the fused runtime, in
   // addition to retaining every internal DAV2 calibration-grid replay above.
   for (const auto shape : prod::fixed_profile_shapes) {
@@ -1403,7 +1404,7 @@ TEST(DepthCoordinateV2GpuTest, EveryAuthenticatedTensorShapeExecutesProductionPr
     ));
     authenticated_shapes.push_back(shape);
   }
-  ASSERT_EQ(authenticated_shapes.size(), 48u);
+  ASSERT_EQ(authenticated_shapes.size(), 50u);
 
   for (const auto shape : authenticated_shapes) {
     const std::uint32_t width = shape.width;

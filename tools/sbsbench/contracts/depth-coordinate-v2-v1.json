@@ -1,5 +1,5 @@
 {
-  "schema": 143,
+  "schema": 144,
   "vector_width": 4,
   "capture_provenance": {
     "schema": 3,
@@ -174,6 +174,10 @@
         {
           "width": 868,
           "height": 1960
+        },
+        {
+          "width": 868,
+          "height": 868
         }
       ],
       "source_crop_whole_picture": true
@@ -338,7 +342,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "2c48894515a44033a248bd0772925da748db8cf3f8dac1d5677c06961f31fb3c"
+    "source_closure_sha256": "af29f352783f45da20a2a0a67860297ba549a52a0abc9872248e449187a77c34"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,
@@ -360,7 +364,7 @@
   },
   "model_calibrations": [
     {
-      "calibration_id": "dav2-small-fp16-mobile-tablet-ui-shapes-v4",
+      "calibration_id": "dav2-small-fp16-mobile-tablet-ui-shapes-v5",
       "depth_model": "depth_anything_v2_fp16",
       "depth_model_url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx",
       "onnx_sha256": "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
@@ -461,6 +465,10 @@
         {
           "width": 434,
           "height": 980
+        },
+        {
+          "width": 434,
+          "height": 434
         }
       ],
       "preprocess": {

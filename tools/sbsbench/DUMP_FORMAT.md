@@ -374,7 +374,9 @@ video pixels or a foreground outline cut off by the original image. Historical l
 packages retain their original identities and must be verified using their frozen original source;
 they cannot be relabeled as the current selected-map renderer.
 
-The deterministic ROI contain fit is planned on the embedded calibrated DAV2 grid. For a fused
+For a fused ROI, validate the full capture and select the calibrated DAV2 grid from the measured
+window rectangle. Maximize the integer contain-fit area fraction over the authenticated profiles.
+Ties prefer the full capture grid, then calibration order. A square can use 434×434. For a fused
 package, each half-open content-rectangle coordinate is then multiplied by exactly two; padding
 fraction is inherited from the coarse plan. Independently rounding a second fit on the high grid is
 not an accepted equivalent.

@@ -40,6 +40,7 @@ namespace {
       depth_tensor_shape_t {434, 938},
       depth_tensor_shape_t {434, 966},
       depth_tensor_shape_t {434, 980},
+      depth_tensor_shape_t {434, 434},
     };
     for (const auto coarse : coarse_shapes) {
       const auto refined = models::host_sbs_convex2x_field_shape(coarse);
@@ -134,7 +135,7 @@ namespace {
 
   TEST(HostSbsConvex2xContract, FreezesOneHighPointProfilePerProductionShape) {
     using namespace models::prod_zipdepth_convex2x;
-    static_assert(fixed_profile_shapes.size() == 24u);
+    static_assert(fixed_profile_shapes.size() == 25u);
     constexpr std::array expected {
       high_shape_t {1540u, 868u},
       high_shape_t {2044u, 868u},
@@ -160,6 +161,7 @@ namespace {
       high_shape_t {868u, 1876u},
       high_shape_t {868u, 1932u},
       high_shape_t {868u, 1960u},
+      high_shape_t {868u, 868u},
     };
     EXPECT_EQ(fixed_profile_shapes, expected);
     for (std::uint32_t index = 0u; index < fixed_profile_shapes.size(); ++index) {
@@ -167,6 +169,7 @@ namespace {
       EXPECT_EQ(fixed_profile_index(shape.width, shape.height), index);
     }
     EXPECT_FALSE(fixed_profile_index(434u, 434u));
+    EXPECT_EQ(fixed_profile_index(868u, 868u), 24u);
     EXPECT_FALSE(fixed_profile_index(1540u, 870u));
   }
 
@@ -176,6 +179,7 @@ namespace {
       5335u, 7040u, 7150u, 5335u, 7040u, 7150u,
       3960u, 4235u, 4345u, 4565u, 4840u, 5995u, 6490u, 6655u, 6765u,
       3960u, 4235u, 4345u, 4565u, 4840u, 5995u, 6490u, 6655u, 6765u,
+      3025u,
     };
     static_assert(expected_tile_counts.size() == fixed_profile_shapes.size());
     std::uint32_t observed_maximum = 0u;
@@ -214,7 +218,7 @@ namespace {
     );
     EXPECT_EQ(
       engine_recipe,
-      "trt-24high-point-l5-v3"
+      "trt-25high-point-l5-v4"
     );
     EXPECT_EQ(
       dav2_onnx_sha256,
@@ -222,7 +226,7 @@ namespace {
     );
     EXPECT_EQ(
       fused_onnx_sha256,
-      "134d92fa67ca746c4e03a42cc85666a7802bf459ae2245edc70d16d398d6ea05"
+      "158b03d59f055c2d5e1d8ab3e2956aa53280e4986b8ce1d08d0b551dc7079f91"
     );
   }
 

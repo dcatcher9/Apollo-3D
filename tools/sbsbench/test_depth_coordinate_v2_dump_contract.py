@@ -53,6 +53,7 @@ PRODUCTION_SOURCE_PROFILE_CASES = (
     (1080, 2340, 434, 938),
     (1080, 2400, 434, 966),
     (1120, 2520, 434, 980),
+    (1080, 1080, 434, 434),
 )
 
 
@@ -888,7 +889,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "legacy DAV2 dump"):
             dump_contract.validate_v2_dump_manifest_document(legacy_claim)
 
-    def test_source_fitter_binds_all_24_exact_coarse_and_high_profiles(self):
+    def test_source_fitter_binds_all_exact_coarse_and_high_profiles(self):
         cases = PRODUCTION_SOURCE_PROFILE_CASES
         self.assertEqual(
             tuple((width, height) for _, _, width, height in cases),
@@ -1687,6 +1688,31 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 tuple(words), 1920, 1080, joint_plane_mode=0)
 
 
+    def test_window_profile_selection_is_exact_and_has_stable_ties(self):
+        plan = dump_contract._plan_host_sbs_v2_window_region
+        for _, _, cw, ch in PRODUCTION_SOURCE_PROFILE_CASES:
+            # Every coarse aspect fits exactly on this desktop, including portrait profiles.
+            rect = (1, 1, 1 + cw, 1 + ch)
+            with self.subTest(profile=(cw, ch)):
+                self.assertEqual(plan(rect, 1920, 1080, 2 * cw, 2 * ch),
+                                 (rect, (0, 0, 2 * cw, 2 * ch), 0.0))
+        square = (20, 10, 532, 522)
+        for desktop in ((1920, 1080), (1536, 2048)):
+            self.assertEqual(plan(square, *desktop, 868, 868),
+                             (square, (0, 0, 868, 868), 0.0))
+            self.assertIsNone(plan(square, *desktop, 1148, 868))
+            self.assertIsNone(plan(square, *desktop, 868, 1148))
+        # A one-row region uses exactly one row on every landscape profile. Prefer
+        # the desktop on a tie, then calibration order if the desktop is portrait.
+        strip = (1, 2, 1401, 3)
+        self.assertIsNotNone(plan(strip, 2048, 1536, 1148, 868))
+        self.assertIsNone(plan(strip, 2048, 1536, 1540, 868))
+        self.assertIsNotNone(plan(strip, 1536, 2048, 1540, 868))
+        self.assertIsNone(plan(strip, 1536, 2048, 1148, 868))
+        self.assertIsNone(plan((0, 0, 400, 400), 1160, 496, 868, 868))
+        self.assertIsNone(plan((0, 0, 1920, 1080), 1920, 1080, 1540, 868))
+        self.assertIsNone(plan((-1, 0, 449, 800), 1920, 1080, 868, 1540))
+
     def test_depth_input_region_accepts_real_integer_floor_roi_and_float32_fitter(self):
         region = copy.deepcopy(self.depth_input_region)
         region["mode"] = "window-region"
@@ -2243,18 +2269,17 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
-    def _write_synthetic_roi_geometry_dump(self, root, *, near_full=False):
+    def _write_synthetic_roi_geometry_dump(self, root, *, near_full=False, fused=False):
         import hashlib
 
         import numpy as np
 
         source_width, source_height = ((774, 436) if near_full else (960, 540))
-        tensor_width, tensor_height = 770, 434
+        tensor_width, tensor_height = (868, 1260) if fused else (770, 434)
         if near_full:
             semantic = {"left": 1, "top": 1, "right": 773, "bottom": 435}
         else:
-            # A deliberately tall arbitrary-aspect client: production keeps all 300x434 source
-            # pixels and centers them in a 300-cell-wide content strip inside the 770x434 tensor.
+            # Preserve the same 300x434 source in legacy desktop and adaptive fused fixtures.
             semantic = {"left": 330, "top": 53, "right": 630, "bottom": 487}
         inference = dict(semantic)
         plan = dump_contract._plan_host_sbs_v2_window_region(
@@ -2264,6 +2289,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         _, tensor_content, padded_fraction = plan
 
         manifest = copy.deepcopy(self.manifest)
+        if fused:
+            manifest["composite_runtime_provenance"] = self._composite_runtime_provenance()
         manifest["depth_input_region"]["mode"] = "window-region"
         manifest["renderer"].update({
             "authority":
@@ -3449,6 +3476,38 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown warp-map semantics"):
             dump_contract._validate_warp_map_manifest(
                 exported, exported["artifacts"], exported["dimensions"], "full-source")
+
+    def test_fused_roi_authenticates_adaptive_profile_from_both_dimensions_and_region(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, region, _ = self._write_synthetic_roi_geometry_dump(root, fused=True)
+            decoded = dump_contract.validate_v2_dump_manifest_document(manifest)
+            self.assertEqual((decoded["embedded_dav2_width"], decoded["embedded_dav2_height"]),
+                             (434, 630))
+            self.assertEqual(region["analysis"]["tensor_content_rect_px"],
+                             {"left": 0, "top": 2, "right": 868, "bottom": 1256})
+            self.assertTrue(dump_contract.verify_v2_dump_geometry(root)["window_region_verified"])
+
+            stale = copy.deepcopy(manifest)
+            self._set_manifest_capture_grid(stale, 1540, 868)
+            with self.assertRaisesRegex(ValueError, "exact source-derived production profile"):
+                dump_contract.validate_v2_dump_manifest_document(stale)
+
+            # A valid, supported desktop shape with internally coherent padding still
+            # cannot stand in for a window-selected high profile.
+            old = copy.deepcopy(region)
+            old["analysis"].update({
+                "tensor_extent_px": {"width": 1540, "height": 868},
+                "tensor_content_rect_px": {"left": 470, "top": 0, "right": 1070, "bottom": 868},
+                "padded_area_fraction": dump_contract._float32(1.0 - 300 / 770),
+            })
+            with self.assertRaisesRegex(ValueError, "exact source-derived window profile"):
+                dump_contract.validate_depth_input_region_document(old)
+
+            shifted = copy.deepcopy(region)
+            shifted["analysis"]["tensor_content_rect_px"]["top"] += 1
+            with self.assertRaisesRegex(ValueError, "deterministic authenticated"):
+                dump_contract.validate_depth_input_region_document(shifted)
 
     def test_roi_geometry_verifier_authenticates_region_border_map_and_zero_plane(self):
         with tempfile.TemporaryDirectory() as temporary:

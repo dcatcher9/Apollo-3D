@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 143u;
-  inline constexpr std::uint32_t contract_tag = 0x45D66F12u;
-  inline constexpr std::string_view contract_canonical_sha256 = "94ce8e7def034145e0b888cb2f28378a462e67a71934c5c34beabb124bdec12e";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "45d66f12897ed7acb5e9aa6fe38ebfec7e4275869a185efa4c3aa4b43a137e5b";
+  inline constexpr std::uint32_t contract_schema = 144u;
+  inline constexpr std::uint32_t contract_tag = 0x547924B5u;
+  inline constexpr std::string_view contract_canonical_sha256 = "66382f7c907d2ed1b6bfebb6f666efe6c8988ae432835108e7966f518323db5b";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "547924b566023e07fad2820c18739f978cddbd4ea5dc746aed33298a8999a2e8";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -199,7 +199,7 @@ namespace models::depth_coordinate_v2 {
 
   inline constexpr std::array<model_calibration_t, 1> model_calibrations {{
     {
-      "dav2-small-fp16-mobile-tablet-ui-shapes-v4",
+      "dav2-small-fp16-mobile-tablet-ui-shapes-v5",
       "depth_anything_v2_fp16",
       "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx",
       "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
@@ -226,34 +226,35 @@ namespace models::depth_coordinate_v2 {
     },
   }};
 
-  inline constexpr std::array<model_calibrated_shape_t, 24> model_calibrated_shapes {{
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 770u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 1022u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 1036u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 770u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 1022u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 1036u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 574u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 616u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 630u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 658u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 700u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 868u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 938u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 966u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 980u, 434u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 574u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 616u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 630u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 658u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 700u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 868u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 938u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 966u},
-    {"dav2-small-fp16-mobile-tablet-ui-shapes-v4", 434u, 980u},
+  inline constexpr std::array<model_calibrated_shape_t, 25> model_calibrated_shapes {{
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 770u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 1022u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 1036u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 770u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 1022u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 1036u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 574u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 616u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 630u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 658u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 700u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 868u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 938u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 966u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 980u, 434u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 574u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 616u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 630u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 658u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 700u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 868u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 938u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 966u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 980u},
+    {"dav2-small-fp16-mobile-tablet-ui-shapes-v5", 434u, 434u},
   }};
 
-  inline constexpr std::array<std::array<std::uint32_t, 2>, 24> text_mask_live_field_shapes {{
+  inline constexpr std::array<std::array<std::uint32_t, 2>, 25> text_mask_live_field_shapes {{
     {{1540u, 868u}},
     {{2044u, 868u}},
     {{2072u, 868u}},
@@ -278,6 +279,7 @@ namespace models::depth_coordinate_v2 {
     {{868u, 1876u}},
     {{868u, 1932u}},
     {{868u, 1960u}},
+    {{868u, 868u}},
   }};
 
   constexpr std::uint32_t text_mask_field_cell_scale(

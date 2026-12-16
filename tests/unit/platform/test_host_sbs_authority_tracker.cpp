@@ -83,6 +83,82 @@ TEST(HostSbsAuthorityTrackerTest, NoWindowRegionSelectsTheCompleteSource) {
   EXPECT_FALSE(slot.window_region.has_value());
 }
 
+TEST(HostSbsAuthorityTrackerTest, BrowserAndPlayerSelectByWindowSizeAndRearmAfterFullCapture) {
+  using kind = platf::sbs_debug::window_region_authority_kind_e;
+  using authority = models::depth_analysis_authority_e;
+  for (const auto route : {kind::chromium_video, kind::foreground_client}) {
+    SCOPED_TRACE(platf::sbs_debug::window_region_authority_kind_name(route));
+    host_sbs_authority_tracker_t tracker;
+    host_sbs_region_attribution_t slot;
+    const auto desc = source(1920, 1080);
+    auto &window = slot.window_region.emplace();
+    window.authority_kind = route;
+    window.source_width = desc.Width;
+    window.source_height = desc.Height;
+    window.hwnd = 91u;
+    window.process_id = 7u;
+    window.left = 30;
+    window.top = 40;
+    window.right = 570;
+    window.bottom = 1000;
+    tracker.select_depth_input_region(slot, desc);
+    ASSERT_TRUE(slot.depth_video_plan);
+    ASSERT_TRUE(slot.window_region);
+    ASSERT_TRUE(slot.depth_input_region.valid());
+    EXPECT_EQ(slot.depth_input_region.authority,
+              route == kind::chromium_video ? authority::chromium_video : authority::foreground_client);
+    EXPECT_EQ(slot.depth_video_plan->tensor_shape, (models::depth_tensor_shape_t {434, 770}));
+    EXPECT_EQ(slot.depth_input_region.tensor_content, (models::depth_tensor_content_rect_t {0u, 0u, 433u, 770u}));
+    const auto portrait = slot.depth_input_region;
+
+    window.left += 112;
+    window.right += 112;
+    tracker.select_depth_input_region(slot, desc);
+    ASSERT_TRUE(slot.depth_video_plan);
+    ASSERT_TRUE(slot.window_region);
+    EXPECT_TRUE(slot.depth_input_region.same_analysis_domain(portrait));
+    EXPECT_EQ(slot.depth_input_region.left, 142u);
+    EXPECT_EQ(slot.depth_video_plan->source_rect, (models::depth_source_rect_t {142u, 40u, 682u, 1000u}));
+
+    window.right = window.left + 960;
+    window.bottom = window.top + 600;
+    tracker.select_depth_input_region(slot, desc);
+    ASSERT_TRUE(slot.depth_video_plan);
+    ASSERT_TRUE(slot.window_region);
+    EXPECT_EQ(slot.depth_video_plan->tensor_shape, (models::depth_tensor_shape_t {700, 434}));
+    EXPECT_EQ(slot.depth_input_region.tensor_content, (models::depth_tensor_content_rect_t {3u, 0u, 697u, 434u}));
+    const auto landscape = slot.depth_input_region;
+    EXPECT_NE(landscape.analysis_generation, portrait.analysis_generation);
+
+    window.right = window.left + 600;
+    tracker.select_depth_input_region(slot, desc);
+    ASSERT_TRUE(slot.depth_video_plan);
+    ASSERT_TRUE(slot.window_region);
+    EXPECT_EQ(slot.depth_video_plan->tensor_shape, (models::depth_tensor_shape_t {434, 434}));
+    EXPECT_TRUE(slot.depth_input_region.tensor_content.full({434, 434}));
+    EXPECT_NE(slot.depth_input_region.analysis_generation, landscape.analysis_generation);
+    const auto square = slot.depth_input_region;
+
+    window.left = 0;
+    window.top = 0;
+    window.right = 1920;
+    window.bottom = 1080;
+    tracker.select_depth_input_region(slot, desc);
+    ASSERT_TRUE(slot.window_region);
+    EXPECT_FALSE(slot.depth_video_plan);
+    EXPECT_EQ(slot.depth_input_region.authority, authority::full_source);
+    EXPECT_TRUE(slot.depth_input_region.tensor_content.full({770, 434}));
+    EXPECT_EQ(slot.depth_input_region.analysis_generation, 0u);
+
+    window.right = 600;
+    window.bottom = 600;
+    tracker.select_depth_input_region(slot, desc);
+    ASSERT_TRUE(slot.depth_video_plan);
+    EXPECT_EQ(slot.depth_video_plan->tensor_shape, (models::depth_tensor_shape_t {434, 434}));
+    EXPECT_NE(slot.depth_input_region.analysis_generation, square.analysis_generation);
+  }
+}
+
 TEST(HostSbsAuthorityTrackerTest, ResetForgetsTheSubtitleContext) {
   host_sbs_authority_tracker_t tracker;
   const platf::dxgi::converter_test_observer::context_t context {.width = 64, .height = 32, .instance = 7};

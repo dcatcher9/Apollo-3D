@@ -523,6 +523,7 @@ namespace {
       fused_shape_case_t {1080u, 1920u, 434, 770},
       fused_shape_case_t {1080u, 2560u, 434, 1022},
       fused_shape_case_t {1440u, 3440u, 434, 1036},
+      fused_shape_case_t {1080u, 1080u, 434, 434},
     };
     for (const auto &test_case : fused_shapes) {
       auto supported = coarse;
@@ -1032,6 +1033,88 @@ namespace {
       {1540, 868}
     );
     EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(high_grid_planner));
+  }
+
+  TEST(SbsDebugDumpTensorGridTest, PortraitWindowOnLandscapeRequiresItsOwnExactProfile) {
+    constexpr models::depth_source_rect_t crop {200u, 100u, 650u, 900u};
+    const auto plan = models::plan_host_sbs_v2_adaptive_video_region(crop, 1920u, 1080u);
+    ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->tensor_shape, (models::depth_tensor_shape_t {434, 770}));
+    // The odd spare coarse column is on the right. A high-grid refit can move the phase.
+    EXPECT_EQ(plan->tensor_content, (models::depth_tensor_content_rect_t {0u, 0u, 433u, 770u}));
+    auto frame = gpu_trace_frame();
+    frame.model_width = frame.raw_width = frame.field_width = 868;
+    frame.model_height = frame.raw_height = frame.field_height = 1540;
+    frame.field_content = {0u, 0u, 866u, 1540u};
+    frame.depth_input_region = {
+      .source_width = 1920u,
+      .source_height = 1080u,
+      .left = crop.left,
+      .top = crop.top,
+      .right = crop.right,
+      .bottom = crop.bottom,
+      .tensor_content = frame.field_content,
+      .analysis_generation = 7u,
+      .authority = models::depth_analysis_authority_e::chromium_video,
+    };
+    frame.depth_video_plan = plan;
+    frame.window_region = platf::sbs_debug::window_region_snapshot {
+      .authority_kind = platf::sbs_debug::window_region_authority_kind_e::chromium_video,
+      .matched_frame_id = frame.matched_frame_id,
+      .source_width = 1920u,
+      .source_height = 1080u,
+      .left = static_cast<std::int32_t>(crop.left),
+      .top = static_cast<std::int32_t>(crop.top),
+      .right = static_cast<std::int32_t>(crop.right),
+      .bottom = static_cast<std::int32_t>(crop.bottom),
+      .hwnd = 1u,
+      .process_id = 2u,
+      .document_id = 3,
+      .video_id = 4,
+      .generation = 5u,
+      .maximum_observation_age_ms = 100u,
+    };
+    frame.window_region_observer_status = "ok";
+    frame.window_region_mapping_status = "ok";
+    EXPECT_TRUE(dump_detail::capture_tensor_grid_is_authenticated(frame));
+
+    auto player = frame;
+    player.depth_input_region.authority = models::depth_analysis_authority_e::foreground_client;
+    player.window_region->authority_kind = platf::sbs_debug::window_region_authority_kind_e::foreground_client;
+    player.window_region->document_id = player.window_region->video_id = 0;
+    EXPECT_TRUE(dump_detail::capture_tensor_grid_is_authenticated(player));
+
+    auto square = player;
+    square.window_region->bottom = 550;
+    square.depth_input_region.bottom = 550u;
+    square.depth_video_plan = models::plan_host_sbs_v2_adaptive_video_region(
+      {200u, 100u, 650u, 550u}, 1920u, 1080u
+    );
+    ASSERT_TRUE(square.depth_video_plan);
+    EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(square));
+    square.model_height = square.raw_height = square.field_height = 868;
+    square.field_content = square.depth_input_region.tensor_content = {0u, 0u, 868u, 868u};
+    EXPECT_TRUE(dump_detail::capture_tensor_grid_is_authenticated(square));
+
+    auto translated = frame;
+    ++translated.window_region->left;
+    ++translated.window_region->right;
+    EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(translated));
+    auto wrong_padding = frame;
+    wrong_padding.depth_video_plan->padded_area_fraction = 0.0f;
+    EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(wrong_padding));
+    auto shifted = frame;
+    shifted.field_content = shifted.depth_input_region.tensor_content = {1u, 0u, 867u, 1540u};
+    EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(shifted));
+
+    // A coherent fixed-profile package is still stale when the crop selects a better profile.
+    auto desktop = frame;
+    desktop.depth_video_plan = models::plan_host_sbs_v2_video_region(crop, 1920u, 1080u, {770, 434});
+    ASSERT_TRUE(desktop.depth_video_plan);
+    desktop.model_width = desktop.raw_width = desktop.field_width = 1540;
+    desktop.model_height = desktop.raw_height = desktop.field_height = 868;
+    desktop.field_content = desktop.depth_input_region.tensor_content = {526u, 0u, 1014u, 868u};
+    EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(desktop));
   }
 
   TEST(SbsDebugDumpGpuTraceTest, OrdinaryReuseAuthenticatesItsOwnCurrentPlaneState) {

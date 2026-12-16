@@ -96,6 +96,7 @@ uint NearIdenticalTileAxisGroups(uint dimension) {
 
 groupshared uint4 NearIdenticalResolvePrimary[NEAR_IDENTICAL_RESOLVE_THREADS];
 groupshared uint NearIdenticalResolveFlags[NEAR_IDENTICAL_RESOLVE_THREADS];
+groupshared uint NearIdenticalResolveContrast[NEAR_IDENTICAL_RESOLVE_THREADS];
 
 bool NearIdenticalOwnerIsNewer() {
     return near_identical_current_frame_high > near_identical_baseline_frame_high ||
@@ -286,6 +287,7 @@ bool NearIdenticalDepthConstantsValid() {
 void resolve_main(uint3 group_thread : SV_GroupThreadID) {
     uint linear_thread = group_thread.x;
     uint4 primary = 0u;
+    uint contrast = 0u;
     uint tile_buffer_count = 0u;
     uint tile_buffer_stride = 0u;
     NearIdenticalTileInput.GetDimensions(tile_buffer_count, tile_buffer_stride);
@@ -321,16 +323,18 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
         if (!tile_well_formed) {
             resolve_flags |= NEAR_IDENTICAL_RESOLVE_FLAG_MALFORMED;
         }
-        // Unsupported edge slivers own no local veto. For every supported tile, the policy only
-        // needs to know whether its strong-change ratio exceeds the inclusive 75% limit; finding
-        // the maximum ratio adds no decision information.
-        if (tile_well_formed && tile.admitted >= 64u &&
-            tile.strong_changed * 4u > tile.admitted * 3u) {
-            resolve_flags |= NEAR_IDENTICAL_RESOLVE_FLAG_LOCAL_VETO;
+        if (tile_well_formed && tile.admitted >= 64u) {
+            if (tile.strong_changed * 4u > tile.admitted * 3u) {
+                resolve_flags |= NEAR_IDENTICAL_RESOLVE_FLAG_LOCAL_VETO;
+            }
+            // Count strong changes across the picture, discounting isolated speckles per
+            // tile. A thin moving edge can cross many tiles without filling any one tile.
+            contrast += tile.strong_changed - min(tile.strong_changed, 4u);
         }
     }
     NearIdenticalResolvePrimary[linear_thread] = primary;
     NearIdenticalResolveFlags[linear_thread] = resolve_flags;
+    NearIdenticalResolveContrast[linear_thread] = contrast;
     GroupMemoryBarrierWithGroupSync();
     [unroll]
     for (uint stride = NEAR_IDENTICAL_RESOLVE_THREADS / 2u;
@@ -341,6 +345,8 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
                 NearIdenticalResolvePrimary[linear_thread + stride];
             NearIdenticalResolveFlags[linear_thread] |=
                 NearIdenticalResolveFlags[linear_thread + stride];
+            NearIdenticalResolveContrast[linear_thread] +=
+                NearIdenticalResolveContrast[linear_thread + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -414,7 +420,11 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
         bool supported_tiles_quiet =
             (NearIdenticalResolveFlags[0] &
              NEAR_IDENTICAL_RESOLVE_FLAG_LOCAL_VETO) == 0u;
-        uint proposal = all_finite && global_quiet && supported_tiles_quiet ?
+        // Measure contrast against changed pixels, not the entire frame. Allow a small
+        // absolute remainder and the same 1:4 strong/medium ratio as the global limits.
+        bool contrast_quiet = NearIdenticalResolveContrast[0] * 4u <=
+            NearIdenticalResolvePrimary[0].y + 64u;
+        uint proposal = all_finite && global_quiet && supported_tiles_quiet && contrast_quiet ?
             NEAR_IDENTICAL_DECISION_REUSE : NEAR_IDENTICAL_DECISION_INFER;
         // Publish the 32-byte proposal as two naturally aligned vectors, with the tag lane zero.
         // This is also the exact pair of 128-bit records consumed by the CUDA bridge.

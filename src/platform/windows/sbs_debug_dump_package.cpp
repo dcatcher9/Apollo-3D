@@ -2957,6 +2957,14 @@ namespace platf::sbs_debug {
              << "raw_model_preprocess_source_closure_sha256="
              << model_identity.preprocess_source_closure_sha256
              << '\n';
+        if (video_region) {
+          // A readable summary of the verified plan. The hashed region document remains
+          // authoritative for the actual high-grid content and its placement in the source.
+          const auto &plan = *completed.depth_video_plan;
+          meta << "depth_roi_coarse_width=" << plan.tensor_shape.width << '\n'
+               << "depth_roi_coarse_height=" << plan.tensor_shape.height << '\n'
+               << "depth_roi_padded_area_fraction=" << plan.padded_area_fraction << '\n';
+        }
         const auto &shader_identity = *completed.parallax_v2_shader_provenance;
         meta << "parallax_v2_shader_source_closure_schema="
              << shader_identity.source_closure_schema << '\n'

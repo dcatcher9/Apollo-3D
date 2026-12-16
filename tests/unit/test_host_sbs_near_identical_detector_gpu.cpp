@@ -357,10 +357,13 @@ TEST(HostSbsNearIdenticalPolicyTest, FailurePathsLogExactReasonsWithoutPerFrameS
     std::string::npos
   );
   EXPECT_NE(
-    estimator.find("could not unregister prior CUDA interop resources"),
+    estimator.find("Atomic depth TensorRT interop registration failed: "),
     std::string::npos
   );
-  EXPECT_NE(estimator.find("shape_mismatch_warning_logged"), std::string::npos);
+  const auto missing_profile = estimator.find("Fused DAV2 + ZipDepth has no authenticated point profile for ");
+  ASSERT_NE(missing_profile, std::string::npos);
+  EXPECT_LT(estimator.find("mark_terminal_failure();", missing_profile),
+            estimator.find("target_w = requested_shape.width;", missing_profile));
   EXPECT_NE(
     display.find("Host SBS lost authenticated live-warp authority after parallax-v2 was active"),
     std::string::npos
@@ -689,21 +692,33 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     ),
     std::string::npos
   ) << "Only a CUDA signature change requires the separate force-infer repair path";
+  const auto switching = estimator.find("if (switching_profile)");
+  const auto select_shape = estimator.find("target_w = requested_shape.width;", switching);
+  ASSERT_NE(switching, std::string::npos);
+  ASSERT_NE(select_shape, std::string::npos);
+  EXPECT_LT(estimator.find("processed_input_domain = {};", switching), select_shape);
   EXPECT_NE(
     estimator.find("!detail::cuda_graph_signature_matches("),
     std::string::npos
   );
-  // Text does not decide about depth. The candidate route does not read the mask network's
-  // eligibility, and a candidate whose mask graph would need a capture is dropped like one whose
-  // depth graph signature changed: only a forced root captures either graph.
+  // The first eligible frame needs a forced root to capture a missing mask graph.
+  // Once captured, ordinary mask work must still allow GPU depth reuse. A later
+  // signature mismatch is handled after mapping the actual interop pointers.
   const auto candidate_begin = estimator.find("const bool gpu_undecided_host_candidate =");
   const auto candidate_end = estimator.find("auto accepted_submission_class =", candidate_begin);
   ASSERT_NE(candidate_begin, std::string::npos);
   ASSERT_NE(candidate_end, std::string::npos);
-  EXPECT_EQ(
-    estimator.substr(candidate_begin, candidate_end - candidate_begin).find("text_mask_frame_eligible"),
-    std::string::npos
-  ) << "A frame the mask network runs on may keep its depth like any other";
+  const auto candidate_gate = estimator.substr(candidate_begin, candidate_end - candidate_begin);
+  EXPECT_NE(candidate_gate.find("current_shape_matches"), std::string::npos);
+  EXPECT_NE(candidate_gate.find("processed_input_domain.matches_analysis_domain("), std::string::npos);
+  constexpr std::string_view first_capture =
+    "(!text_mask_frame_eligible || text_mask_inference_graph.graph) &&";
+  const auto capture_check = candidate_gate.find(first_capture);
+  ASSERT_NE(capture_check, std::string::npos);
+  auto ordinary_gate = candidate_gate;
+  ordinary_gate.erase(capture_check, first_capture.size());
+  EXPECT_EQ(ordinary_gate.find("text_mask_"), std::string::npos);
+  EXPECT_EQ(ordinary_gate.find("subtitle_work"), std::string::npos);
   EXPECT_NE(
     estimator.find(
       "const bool text_mask_needs_capture =\n"
@@ -3770,6 +3785,9 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SupportedTileThresholdIsInclusive) {
 
   auto tiles = quiet_tile_records();
   constexpr UINT supported_tile = 0u;
+  // Keep the frame-wide contrast test quiet on both sides of the 75% tile limit.
+  tiles[1] = {256u, 256u, 0u, 0u};
+  tiles[2] = {256u, 256u, 0u, 0u};
   tiles[supported_tile] = {256u, 192u, 192u, 0u};
   ASSERT_TRUE(fixture.resolve_seeded_tiles(tiles, decision, error)) << error;
   EXPECT_EQ(
@@ -3817,6 +3835,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, GlobalThresholdsAreInclusiveAndVetoAbo
   );
 
   current = previous;
+  // Include medium-only changes so the independent contrast limit is not the deciding one.
+  add_first_content_pixel_deltas(current, 785u, 0.02f);
   add_first_content_pixel_deltas(current, 196u, 0.21f);
   ASSERT_TRUE(fixture.run_detector(
     current, previous, health_state(), decision, error
@@ -3827,6 +3847,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, GlobalThresholdsAreInclusiveAndVetoAbo
   );
 
   current = previous;
+  add_first_content_pixel_deltas(current, 785u, 0.02f);
   add_first_content_pixel_deltas(current, 197u, 0.21f);
   ASSERT_TRUE(fixture.run_detector(
     current, previous, health_state(), decision, error
@@ -3835,6 +3856,82 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, GlobalThresholdsAreInclusiveAndVetoAbo
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)
   );
+}
+
+TEST(HostSbsNearIdenticalDetectorGpuTest, ConcentratedContrastRefreshesThinFeaturesInBothDirections) {
+  near_identical_gpu_fixture_t fixture;
+  std::string error;
+  const auto initialized = initialize_fixture(fixture, error);
+  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
+    GTEST_SKIP() << error;
+  }
+  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
+
+  const auto background = uniform_model_input();
+  decision_words_t decision {};
+  using branch = models::near_identical_gpu_branch_e;
+  const auto decision_index = word(models::near_identical_gpu_decision_word_e::decision);
+  for (const bool horizontal : {false, true}) {
+    SCOPED_TRACE(horizontal);
+    auto line = background;
+    for (UINT i = 8u; i < 72u; ++i) {
+      add_red_pixel_delta(line, horizontal ? i : 16u, horizontal ? 16u : i, 0.3f);
+    }
+    ASSERT_TRUE(fixture.run_detector(line, background, health_state(), decision, error)) << error;
+    EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::infer));
+    ASSERT_TRUE(fixture.run_detector(line, line, health_state(), decision, error)) << error;
+    EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::reuse));
+    ASSERT_TRUE(fixture.run_detector(background, line, health_state(), decision, error)) << error;
+    EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::infer));
+  }
+
+  // Same 64 strong changes, distributed as four isolated points in each of 16 tiles.
+  auto noise = background;
+  for (UINT y = 0u; y < 64u; y += 8u) {
+    for (UINT x = 0u; x < 64u; x += 8u) {
+      add_red_pixel_delta(noise, x, y, 0.3f);
+    }
+  }
+  ASSERT_TRUE(fixture.run_detector(noise, background, health_state(), decision, error)) << error;
+  EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::reuse));
+}
+
+TEST(HostSbsNearIdenticalDetectorGpuTest, ContrastLimitIncludesEqualityAndExcludesUnsupportedSlivers) {
+  near_identical_gpu_fixture_t fixture;
+  std::string error;
+  const auto initialized = initialize_fixture(fixture, error);
+  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
+    GTEST_SKIP() << error;
+  }
+  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
+  const auto input = uniform_model_input();
+  decision_words_t decision {};
+  ASSERT_TRUE(fixture.run_detector(input, input, health_state(), decision, error)) << error;
+  const auto decision_index = word(models::near_identical_gpu_decision_word_e::decision);
+  using branch = models::near_identical_gpu_branch_e;
+
+  auto tiles = quiet_tile_records();
+  // Two tiles contribute 12 + 12 supported strong samples, exactly 16 + 32/4.
+  tiles[0] = tiles[1] = {256u, 16u, 16u, 0u};
+  ASSERT_TRUE(fixture.resolve_seeded_tiles(tiles, decision, error)) << error;
+  EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::reuse));
+  tiles[tile_group_width - 1u] = {16u, 16u, 16u, 0u};
+  ASSERT_TRUE(fixture.resolve_seeded_tiles(tiles, decision, error)) << error;
+  EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::reuse));
+  tiles[tile_group_width - 1u] = {16u, 0u, 0u, 0u};
+  tiles[1] = {256u, 17u, 17u, 0u};
+  ASSERT_TRUE(fixture.resolve_seeded_tiles(tiles, decision, error)) << error;
+  EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::infer));
+
+  // Concentrating 27 strong changes in one tile exceeds the limit by one quarter.
+  // One more medium-only change anywhere in the frame restores equality.
+  tiles = quiet_tile_records();
+  tiles[0] = {256u, 27u, 27u, 0u};
+  ASSERT_TRUE(fixture.resolve_seeded_tiles(tiles, decision, error)) << error;
+  EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::infer));
+  tiles[1] = {256u, 1u, 0u, 0u};
+  ASSERT_TRUE(fixture.resolve_seeded_tiles(tiles, decision, error)) << error;
+  EXPECT_EQ(decision[decision_index], static_cast<std::uint32_t>(branch::reuse));
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest, MalformedTileShapeFailsClosed) {
@@ -3924,13 +4021,27 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, UnsupportedEdgeTileCannotMaskSupported
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
   const auto previous = uniform_model_input();
   auto current = previous;
-  for (UINT index = 0u; index < 193u; ++index) {
+  for (UINT index = 0u; index < 192u; ++index) {
     add_red_pixel_delta(current, index % 16u, index / 16u, 0.21f);
+  }
+  // Keep both global limits and the contrast limit quiet to isolate the supported tile veto.
+  for (UINT y = 0u; y < 16u; ++y) {
+    for (UINT x = 16u; x < 48u; ++x) {
+      add_red_pixel_delta(current, x, y, 0.02f);
+    }
   }
   // The final content tile contains exactly one admitted texel. Its 1/1 ratio outranks 193/256,
   // but it has no local-veto authority and must not hide the supported tile.
   add_red_pixel_delta(current, 96u, 80u, 0.21f);
   decision_words_t decision {};
+  ASSERT_TRUE(fixture.run_detector(
+    current, previous, health_state(), decision, error
+  )) << error;
+  EXPECT_EQ(
+    decision[word(models::near_identical_gpu_decision_word_e::decision)],
+    static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::reuse)
+  );
+  add_red_pixel_delta(current, 0u, 12u, 0.21f);
   ASSERT_TRUE(fixture.run_detector(
     current, previous, health_state(), decision, error
   )) << error;

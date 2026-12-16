@@ -113,10 +113,10 @@ def _exact_string_list(value: object, expected: list[str], label: str) -> None:
 def _expected_shape_profiles() -> tuple[tuple[Shape, ...], tuple[Shape, ...]]:
     calibration = coordinate_contract.MODEL_CALIBRATIONS[0]
     coarse = tuple(Shape(width, height) for width, height in calibration.calibrated_input_shapes)
-    if (len(coarse) != 24 or len(set(coarse)) != 24 or
+    if (len(coarse) != 25 or len(set(coarse)) != 25 or
             any(not shape.valid() for shape in coarse)):
         raise ValueError(
-            "depth-coordinate-v2 does not expose the exact 24 production DAV2 profiles")
+            "depth-coordinate-v2 does not expose the exact 25 production DAV2 profiles")
     high = tuple(Shape(2 * shape.width, 2 * shape.height) for shape in coarse)
     return coarse, high
 
@@ -144,22 +144,32 @@ def _validate_contract(value: object) -> dict[str, object]:
         contract.get("sources"), {"dav2", "zipdepth", "tuning", "fused_onnx"}, "sources")
     tuning = _exact_object(
         sources.get("tuning"),
-        {"name", "checkpoint", "checkpoint_bytes", "checkpoint_sha256",
+        {"name", "base_name", "base_onnx_sha256", "base_vit_input_scale",
+         "base_output_gain", "head_overlay", "checkpoint", "checkpoint_bytes", "checkpoint_sha256",
          "dav2_torch_checkpoint", "dav2_torch_checkpoint_sha256", "vit_input_scale",
          "output_gain", "head_tensors", "vit_linear_tensors", "semantics"},
         "tuning source")
-    for key in ("name", "checkpoint", "dav2_torch_checkpoint", "semantics"):
+    for key in ("name", "base_name", "checkpoint", "dav2_torch_checkpoint", "semantics"):
         _nonempty_string(tuning.get(key), f"tuning {key}")
+    _hash(tuning["base_onnx_sha256"], _SHA256, "base composite ONNX hash")
+    overlay = _exact_object(
+        tuning["head_overlay"], {"file", "bytes", "sha256", "tensors"}, "head overlay")
+    _hash(overlay["sha256"], _SHA256, "head overlay hash")
+    _positive_int(overlay["bytes"], "head overlay byte count")
+    if (not re.fullmatch(r"[A-Za-z0-9_-]+\.npz", _nonempty_string(overlay["file"], "head overlay file")) or
+            _positive_int(overlay["tensors"], "head overlay tensor count") != 5):
+        raise ValueError("prod ZipDepth convex2x contract has invalid head overlay")
     _positive_int(tuning.get("checkpoint_bytes"), "tuned checkpoint byte count")
     _hash(tuning.get("checkpoint_sha256"), _SHA256, "tuned checkpoint hash")
     _hash(tuning.get("dav2_torch_checkpoint_sha256"), _SHA256, "stock DAV2 PyTorch weights hash")
     _positive_int(tuning.get("head_tensors"), "tuned head tensor count")
     _positive_int(tuning.get("vit_linear_tensors"), "tuned ViT tensor count")
-    if (type(tuning.get("vit_input_scale")) is not float or
-            not 0.0 < tuning["vit_input_scale"] <= 1.0 or
-            type(tuning.get("output_gain")) is not float or
-            not 0.5 < tuning["output_gain"] < 2.0):
-        raise ValueError("prod ZipDepth convex2x contract has invalid tuning source")
+    for prefix in ("base_", ""):
+        scale = tuning[prefix + "vit_input_scale"]
+        gain = tuning[prefix + "output_gain"]
+        if (type(scale) is not float or not 0.0 < scale <= 1.0 or
+                type(gain) is not float or not 0.5 < gain < 2.0):
+            raise ValueError("prod ZipDepth convex2x contract has invalid tuning source")
     dav2 = _exact_object(
         sources.get("dav2"), {"logical_model", "onnx_sha256"}, "DAV2 source")
     _nonempty_string(dav2.get("logical_model"), "DAV2 logical model")
@@ -330,7 +340,7 @@ def _validate_contract(value: object) -> dict[str, object]:
                 for item in high_shapes) or
             tuple(Shape(item[0], item[1]) for item in high_shapes) != expected_high):
         raise ValueError(
-            "prod ZipDepth convex2x contract high profiles must be the exact ordered 24 "
+            "prod ZipDepth convex2x contract high profiles must be the exact ordered 25 "
             "calibrated convex-2x shapes")
 
     tensorrt = _exact_object(
@@ -341,7 +351,7 @@ def _validate_contract(value: object) -> dict[str, object]:
     if (tensorrt.get("minimum_tested_version") != "11.2.1" or
             type(tensorrt.get("builder_optimization_level")) is not int or
             tensorrt["builder_optimization_level"] != 5 or
-            tensorrt.get("engine_recipe") != "trt-24high-point-l5-v3" or
+            tensorrt.get("engine_recipe") != "trt-25high-point-l5-v4" or
             tensorrt.get("profile_strategy") !=
             "one-engine-fixed-high-point-profiles" or
             tensorrt.get("profile_order") != "high_shapes_wh" or

@@ -8,14 +8,17 @@ from pathlib import Path
 import sys
 import unittest
 
+import numpy as np
 import onnx
-from onnx import TensorProto
+from onnx import TensorProto, helper, numpy_helper
+from onnx.reference import ReferenceEvaluator
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import prod_zipdepth_convex2x as contract_api  # noqa: E402
+import prod_zipdepth_tuning as tuning_api  # noqa: E402
 
 REPO_ROOT = SCRIPT_DIR.parents[1]
 ASSETS_ROOT = REPO_ROOT / "src_assets" / "windows" / "assets"
@@ -55,10 +58,16 @@ class CompositeAssetTests(unittest.TestCase):
         )
         self.assertEqual(sources["tuned_checkpoint"]["sha256"], tuning["checkpoint_sha256"])
         self.assertEqual(sources["tuned_checkpoint"]["bytes"], tuning["checkpoint_bytes"])
+        self.assertEqual(sources["tuned_checkpoint"]["name"], tuning["base_name"])
+        self.assertEqual(sources["tuned_checkpoint"]["file"], tuning["checkpoint"])
+        for key in ("file", "bytes", "sha256"):
+            self.assertEqual(sources["head_overlay"][key], tuning["head_overlay"][key])
         self.assertEqual(
             sources["dav2_torch_checkpoint"]["sha256"], tuning["dav2_torch_checkpoint_sha256"]
         )
         recorded = self.provenance["tuning"]
+        self.assertEqual(recorded["name"], tuning["name"])
+        self.assertEqual(recorded["changed_tensors"]["head_overlay"], tuning["head_overlay"]["tensors"])
         self.assertEqual(recorded["vit_input_scale"], tuning["vit_input_scale"])
         self.assertEqual(recorded["output_gain"], tuning["output_gain"])
         self.assertEqual(recorded["changed_tensors"]["dav2_decoder_head"], tuning["head_tensors"])
@@ -67,6 +76,44 @@ class CompositeAssetTests(unittest.TestCase):
         )
         for name in ("Depth-Anything-V2-Small-Apache-2.0.txt", "ZipDepth-MIT.txt"):
             self.assertTrue((ASSETS_ROOT / "licenses" / name).is_file(), name)
+
+    def test_packaged_resize_sizes_and_gain_at_every_profile(self):
+        model = onnx.load(self.asset_path, load_external_data=False)
+        nodes = {n.name: n for n in model.graph.node}
+        weights = {w.name: w for w in model.graph.initializer}
+        recipe = self.sources["tuning"]
+        for name in tuning_api.HEAD_OVERLAY_NAMES:
+            self.assertEqual(weights[name].data_type, TensorProto.FLOAT16)
+        gain = nodes[tuning_api.OUTPUT_GAIN_NODE]
+        self.assertEqual(gain.op_type, "Mul")
+        self.assertEqual(list(gain.input), [tuning_api.UNGAINED_OUTPUT, "tuned_output_gain_value"])
+        self.assertEqual(list(gain.output), [tuning_api.PUBLIC_OUTPUT])
+        self.assertEqual(numpy_helper.to_array(weights[gain.input[1]]), np.float32(recipe["output_gain"]))
+
+        # Execute the packaged shape operators alone, with no network inference or GPU dependency.
+        resize = nodes[tuning_api.VIT_RESIZE_NODE]
+        coarse = nodes["/depth_head/Resize"]
+        shape_nodes = [n for n in model.graph.node
+                       if n.name.startswith("single_high_io_vit_") and n.op_type != "Resize"]
+        required = {name for n in shape_nodes for name in n.input}
+        shape_graph = helper.make_graph(
+            shape_nodes, "profile_sizes", [model.graph.input[0]],
+            [helper.make_tensor_value_info(n.input[3], TensorProto.INT64, [4])
+             for n in (resize, coarse)],
+            [w for w in model.graph.initializer if w.name in required],
+        )
+        evaluator = ReferenceEvaluator(helper.make_model(shape_graph, opset_imports=model.opset_import))
+        for shape in contract_api.supported_high_shapes():
+            h, w = shape.height, shape.width
+            with self.subTest(high=(w, h)):
+                image = np.broadcast_to(np.float32(0), (1, 3, h, w))
+                vit_sizes, half_sizes = evaluator.run(None, {tuning_api.PUBLIC_INPUT: image})
+                scale = recipe["vit_input_scale"]
+                np.testing.assert_array_equal(
+                    vit_sizes,
+                    [1, 3, tuning_api.vit_input_size(h, scale), tuning_api.vit_input_size(w, scale)],
+                )
+                np.testing.assert_array_equal(half_sizes, [1, 32, h // 2, w // 2])
 
     def test_model_is_self_contained_with_the_public_boundary(self):
         model = onnx.load(self.asset_path, load_external_data=False)

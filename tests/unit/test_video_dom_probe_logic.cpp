@@ -316,6 +316,37 @@ TEST(VideoDomProbeLogic, AFailedNodeHasItsParentReadAgainOncePerReading) {
   EXPECT_EQ(probe::vanished_node_policy({}), error);
 }
 
+TEST(VideoDomProbeLogic, BusyDocumentCanSettleBeforeTheLastRereadOnlyOncePerCensus) {
+  using enum probe::vanished_node_e;
+  using namespace std::chrono_literals;
+  probe::vanished_node_t node {.has_parent = true};
+  for (; node.parent_rewalks + 1 < probe::maximum_vanished_rewalks_per_parent; ++node.parent_rewalks) {
+    EXPECT_EQ(probe::vanished_node_policy(node), read_parent_again);
+  }
+  EXPECT_EQ(probe::vanished_node_policy(node), settle_then_read_parent);
+  EXPECT_EQ(probe::parent_settle_delay, 50ms);
+
+  node.settle_used = true;
+  ++node.parent_rewalks;
+  EXPECT_EQ(probe::vanished_node_policy(node), error);
+  // A different parent in this scan can still use its fourth read, without another wait.
+  --node.parent_rewalks;
+  EXPECT_EQ(probe::vanished_node_policy(node), read_parent_again);
+  node.settle_used = false;
+  node.census_rewalks = probe::maximum_vanished_rewalks_per_census;
+  EXPECT_EQ(probe::vanished_node_policy(node), error);
+}
+
+TEST(VideoDomProbeLogic, FailedParentRereadCannotHideAnUnverifiedSubtreeBehindVisitedIdentity) {
+  using enum probe::vanished_node_e;
+  probe::vanished_node_t node {.has_parent = true, .reread_failed = true};
+  EXPECT_EQ(probe::vanished_node_policy(node), error);
+  node.reread_pending = true;
+  EXPECT_EQ(probe::vanished_node_policy(node), error);
+  node.under_gone_ancestor = true;
+  EXPECT_EQ(probe::vanished_node_policy(node), drop);
+}
+
 // A page whose geometry never rests fails the refresh of every selection staged again: the helper
 // must come back to a census and not stage the same objects again for ever.
 TEST(VideoDomProbeLogic, ASelectionThatKeepsFailingItsRefreshIsNotRememberedForEver) {
@@ -565,6 +596,17 @@ TEST(VideoDomProbeLogic, UncachedIncompleteRetriesFastButAccessibilityBacksOff) 
   );
 }
 
+TEST(VideoDomProbeLogic, FirstUncachedProviderFailureGetsOnePromptRestart) {
+  using enum probe::uncached_scan_outcome_e;
+  using namespace std::chrono_literals;
+  EXPECT_EQ(probe::uncached_scan_retry_delay(provider_failure, false), 100ms);
+  EXPECT_EQ(probe::uncached_scan_retry_delay(provider_failure, true), 1s);
+  EXPECT_EQ(probe::uncached_scan_retry_delay(traversal_incomplete, false), 1s);
+  EXPECT_EQ(probe::uncached_scan_retry_delay(warming_up, false), 1s);
+  EXPECT_EQ(probe::uncached_scan_retry_delay(accessibility_unavailable, false), 15s);
+  EXPECT_EQ(probe::uncached_scan_retry_delay(accessibility_unavailable, true), 15s);
+}
+
 TEST(VideoDomProbeLogic, RectangleMathHandlesPartialAndNegativeCoordinates) {
   constexpr probe::rect_t monitor {-1920, 0, 0, 1080};
   constexpr probe::rect_t partial {-2000, 100, -100, 900};
@@ -708,6 +750,51 @@ TEST(VideoDomProbeLogic, TinyVisibleSliverDoesNotPromoteSmallerAdvert) {
   EXPECT_FALSE(selected.index);
   EXPECT_EQ(selected.reason, probe::selection_reason_e::none);
   EXPECT_FALSE(probe::windowed_cache_refresh_matches(main.element_rect, main.visible_rect, browser, browser, main.element_rect));
+}
+
+TEST(VideoDomProbeLogic, ScrolledVideoStripsDoNotBecomeNewScenesOrPromoteAnAdvert) {
+  constexpr probe::rect_t client {0, 0, 3840, 2088};
+  constexpr probe::rect_t document {0, 132, 3840, 2088};
+  // Two scrolled players from the XR session, plus horizontal scrolling.
+  for (const auto element : std::array {
+         probe::rect_t {818, -730, 3000, 495},
+         probe::rect_t {818, -400, 2451, 519},
+         probe::rect_t {-600, 132, 340, 1872},
+       }) {
+    auto video = candidate(1, element, true, false);
+    const auto visible = probe::windowed_video_viewport(client, document, element);
+    ASSERT_TRUE(visible);
+    ASSERT_TRUE(probe::credible_video_extent(*visible, client));
+    video.visible_rect = *visible;
+    const std::array candidates {video, candidate(2, {3100, 900, 3800, 1500})};
+    const auto ranked = probe::select_candidate(candidates, client);
+    ASSERT_EQ(ranked.index, 0u);
+    const auto selection = probe::select_authority_candidate(candidates, client);
+    EXPECT_FALSE(selection.index);
+    EXPECT_EQ(selection.reason, probe::selection_reason_e::clipped_strip);
+    EXPECT_FALSE(probe::selection_can_stage_provisional(selection));
+    EXPECT_FALSE(probe::selection_authority_rect(candidates, ranked, client));
+    EXPECT_FALSE(probe::windowed_cache_refresh_matches(element, *visible, client, document, element));
+  }
+}
+
+TEST(VideoDomProbeLogic, NativePanoramaAndMeaningfulClippingRemainEligible) {
+  constexpr probe::rect_t visible {0, 0, 1600, 400};
+  for (const auto element : std::array {visible, probe::rect_t {0, -400, 1600, 400}}) {
+    auto video = candidate(1, element);
+    video.visible_rect = visible;
+    const std::array candidates {video};
+    const auto selection = probe::select_authority_candidate(candidates, browser);
+    EXPECT_EQ(probe::selection_authority_rect(candidates, selection, browser), visible);
+    EXPECT_TRUE(probe::windowed_cache_refresh_matches(element, visible, browser, browser, element));
+  }
+  EXPECT_FALSE(probe::clipped_video_strip({0, -600, 1200, 400}, {0, 0, 1200, 400}));
+  EXPECT_TRUE(probe::clipped_video_strip({0, -600, 1201, 400}, {0, 0, 1201, 400}));
+  auto full = candidate(1, browser);
+  full.visible_rect = visible;
+  const std::array candidates {full};
+  EXPECT_FALSE(probe::select_authority_candidate(candidates, browser).index);
+  EXPECT_EQ(probe::select_authority_candidate(candidates, browser, 1, true).reason, probe::selection_reason_e::fullscreen);
 }
 
 TEST(VideoDomProbeLogic, VisibleViewportMustMeetExistingFivePercentThreshold) {

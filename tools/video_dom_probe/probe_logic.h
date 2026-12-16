@@ -45,6 +45,7 @@ namespace video_dom_probe {
   // answers nothing uses them up and then counts as the error it is.
   inline constexpr unsigned maximum_vanished_rewalks_per_parent = 4u;
   inline constexpr unsigned maximum_vanished_rewalks_per_census = 256u;
+  inline constexpr std::chrono::milliseconds parent_settle_delay {50};
   [[nodiscard]] inline constexpr bool vanished_node_rewalk_allowed(
     unsigned parent_rewalks,
     unsigned census_rewalks
@@ -68,6 +69,7 @@ namespace video_dom_probe {
   enum class vanished_node_e {
     drop,  // It is covered already: nothing more to read, and no error.
     read_parent_again,  // Its parent's children are read again and visited at once.
+    settle_then_read_parent,  // Use the last permitted reread after a short pause.
     error,  // The census is incomplete.
   };
 
@@ -78,6 +80,8 @@ namespace video_dom_probe {
     bool reread_pending {};  // Its parent is already queued to have its children read again.
     unsigned parent_rewalks {};
     unsigned census_rewalks {};
+    bool reread_failed {};  // The object whose children could not be reread is already in visited.
+    bool settle_used {};
   };
 
   // A page tears a whole part down at once, and every node of it fails in turn. Only a node of
@@ -86,14 +90,21 @@ namespace video_dom_probe {
     if (node.under_gone_ancestor) {
       return vanished_node_e::drop;
     }
-    if (!node.has_parent) {
+    // A failed reread cannot be repaired by asking the grandparent for its children.
+    // The original visit is still counted, so the walk would skip that entire subtree.
+    if (!node.has_parent || node.reread_failed) {
       return vanished_node_e::error;
     }
     if (node.older_reading || node.reread_pending) {
       return vanished_node_e::drop;
     }
-    return vanished_node_rewalk_allowed(node.parent_rewalks, node.census_rewalks) ?
-             vanished_node_e::read_parent_again : vanished_node_e::error;
+    if (!vanished_node_rewalk_allowed(node.parent_rewalks, node.census_rewalks)) {
+      return vanished_node_e::error;
+    }
+    // A cold renderer can return the same busy document for four back-to-back reads.
+    // Give it a little time only once per census, without adding another attempt.
+    return !node.settle_used && node.parent_rewalks + 1u == maximum_vanished_rewalks_per_parent ?
+             vanished_node_e::settle_then_read_parent : vanished_node_e::read_parent_again;
   }
 
   // Refresh may enter cross-process COM and deliver a foreground transition. Authenticate
@@ -180,6 +191,7 @@ namespace video_dom_probe {
   enum class uncached_scan_outcome_e {
     warming_up,
     traversal_incomplete,
+    provider_failure,
     accessibility_unavailable,
     other,
   };
@@ -187,10 +199,13 @@ namespace video_dom_probe {
   // Retry an interrupted tree walk promptly, but retain the deliberate long backoff after the
   // cold-accessibility limit so a Chromium provider without ExtendedProperties is not hammered.
   [[nodiscard]] inline constexpr std::chrono::milliseconds uncached_scan_retry_delay(
-    uncached_scan_outcome_e outcome
+    uncached_scan_outcome_e outcome,
+    bool already_retried = false
   ) noexcept {
     using namespace std::chrono_literals;
     switch (outcome) {
+      case uncached_scan_outcome_e::provider_failure:
+        return already_retried ? 1000ms : 100ms;
       case uncached_scan_outcome_e::warming_up:
       case uncached_scan_outcome_e::traversal_incomplete:
         return 1s;
@@ -291,6 +306,16 @@ namespace video_dom_probe {
   [[nodiscard]] inline bool credible_video_extent(const rect_t &video, const rect_t &client) noexcept {
     const auto client_area = rect_area(client);
     return rect_valid(video) && client_area > 0u && rect_area(video) >= client_area / 20u;
+  }
+
+  // A scrolled player can still cover 5% of a large browser while showing just
+  // a strip of the source. Check its short axis against the actual element.
+  // A native panorama, ordinary edge clipping and full-height portraits survive.
+  [[nodiscard]] inline bool clipped_video_strip(const rect_t &element, const rect_t &visible) noexcept {
+    const auto width = static_cast<std::int64_t>(visible.right) - visible.left;
+    const auto height = static_cast<std::int64_t>(visible.bottom) - visible.top;
+    return (width > 3 * height && 2 * height < static_cast<std::int64_t>(element.bottom) - element.top) ||
+           (height > 3 * width && 2 * width < static_cast<std::int64_t>(element.right) - element.left);
   }
 
   [[nodiscard]] inline bool client_fills_monitor(const rect_t &client, const rect_t &monitor) noexcept {
@@ -461,6 +486,7 @@ namespace video_dom_probe {
     largest,
     fullscreen,
     ambiguous,
+    clipped_strip,
   };
 
   struct selection_t {
@@ -562,7 +588,18 @@ namespace video_dom_probe {
     long coordinate_tolerance = 1,
     bool verified_full_monitor_client = false
   ) {
-    const auto windowed = select_candidate(candidates, client_rect);
+    auto windowed = select_candidate(candidates, client_rect);
+    if (windowed.index) {
+      const auto &winner = candidates[*windowed.index];
+      if (clipped_video_strip(winner.element_rect, winner.visible_rect)) {
+        // Apply only after ranking. Never substitute a smaller video or a
+        // full-client clone for a clipped winner in a non-fullscreen window.
+        windowed = {.reason = selection_reason_e::clipped_strip};
+        if (!verified_full_monitor_client) {
+          return windowed;
+        }
+      }
+    }
     if (windowed.index && !verified_full_monitor_client) {
       return windowed;
     }
@@ -608,7 +645,9 @@ namespace video_dom_probe {
       }
       return client_rect;
     }
-    if (!candidate.available || !credible_video_extent(candidate.visible_rect, client_rect) || !rect_contains(client_rect, candidate.visible_rect) || !rect_contains(candidate.element_rect, candidate.visible_rect)) {
+    if (!candidate.available || !credible_video_extent(candidate.visible_rect, client_rect) ||
+        !rect_contains(client_rect, candidate.visible_rect) || !rect_contains(candidate.element_rect, candidate.visible_rect) ||
+        clipped_video_strip(candidate.element_rect, candidate.visible_rect)) {
       return std::nullopt;
     }
     return candidate.visible_rect;
@@ -633,6 +672,7 @@ namespace video_dom_probe {
       current_video_rect
     );
     return visible && credible_video_extent(*visible, current_client_rect) &&
+           !clipped_video_strip(current_video_rect, *visible) &&
            *visible == cached_authority_rect;
   }
 
@@ -707,6 +747,8 @@ namespace video_dom_probe {
         return "fullscreen";
       case selection_reason_e::ambiguous:
         return "ambiguous";
+      case selection_reason_e::clipped_strip:
+        return "clipped-strip";
     }
     return "unknown";
   }
