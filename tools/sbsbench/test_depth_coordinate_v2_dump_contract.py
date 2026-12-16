@@ -985,7 +985,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
     def _pack_uint32_words(words):
         return struct.pack(f"<{len(words)}I", *words)
 
-    def _active_text_mask_manifest(self, base_manifest=None, *, given_rows=None):
+    def _active_text_mask_manifest(self, base_manifest=None, *, given_rows=None, mask_picture=None):
         """A manifest whose frame protects text: the mask, the plane and their artifacts.
 
         ``given_rows`` (first row, row count) makes the mask one the host was given, a text
@@ -1000,7 +1000,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "mode": "text-mask-v1",
             "protection": dump_contract._SUBTITLE_PROTECTION,
             "mask_rows": {"top": top, "count": count, "given": given_rows is not None},
-            "mask": (dump_contract._subtitle_mask_contract() if given_rows is None else
+            "mask": (dump_contract._subtitle_mask_contract(mask_picture) if given_rows is None else
                      dump_contract._subtitle_given_mask_contract()),
             "plane": dump_contract._subtitle_plane_contract(),
             "artifacts": dict(dump_contract._SUBTITLE_ARTIFACT_FILES),
@@ -1492,6 +1492,30 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertIsNone(dump_contract._subtitle_mask_picture_shape(odd))
         self.assertNotEqual(odd, dump_contract._subtitle_mask_contract(
             dump_contract._subtitle_mask_picture_shape(odd)))
+
+    def test_mask_shape_follows_the_portrait_window_on_a_landscape_desktop(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base, _, _ = self._write_synthetic_roi_geometry_dump(Path(temporary), fused=True)
+        # The desktop is 960x540, but the network reads the 300x434 window.
+        window = self._active_text_mask_manifest(base, mask_picture=(608, 832))
+        dump_contract.validate_v2_dump_manifest_document(window)
+        desktop = self._active_text_mask_manifest(base, mask_picture=(960, 544))
+        with self.assertRaisesRegex(ValueError, "mask-network shape does not fit analysis_source"):
+            dump_contract.validate_v2_dump_manifest_document(desktop)
+        given = self._active_text_mask_manifest(base, given_rows=(300, 96))
+        dump_contract.validate_v2_dump_manifest_document(given)
+
+    def test_mask_shape_hold_matches_the_host(self):
+        header = (REPO / "src/model_manager.h").read_text(encoding="utf-8")
+        hold = re.search(r"\btext_mask_shape_hold\s*=\s*([0-9.]+)\s*;", header)
+        self.assertIsNotNone(hold)
+        self.assertEqual(dump_contract._TEXT_MASK_SHAPE_HOLD, float(hold.group(1)))
+
+    def test_mask_shape_hold_expires_at_the_log_distance_boundary(self):
+        # Both widths favour 960x544. The 832x608 hold expires between them.
+        self.assertTrue(dump_contract._subtitle_mask_shape_fits((832, 608), 1569, 1000))
+        self.assertFalse(dump_contract._subtitle_mask_shape_fits((832, 608), 1570, 1000))
+        self.assertTrue(dump_contract._subtitle_mask_shape_fits((960, 544), 1570, 1000))
 
     def test_plane_goal_is_not_an_instantaneous_floor_of_the_applied_plane(self):
         for width, height, lower_bits in ((854, 480, 0x3c197ae7),

@@ -433,7 +433,9 @@ than the last binds that shape's profile and recaptures the graph on a forced ro
 buffer does; a picture whose ratio lies at the line between two shapes keeps the one it had
 (`text_mask_shape_hold`). Only a successful submission with the network armed updates the held
 shape. A dropped candidate leaves the captured profile and addresses untouched. `tools/text_mask/simple/host_shapes.py`
-checks the host's mask at four shapes against the model's own. How the
+checks six full-frame aspect ratios against the model's own mask. The native
+`PackagedMaskFollowsVideoProfileTransitions` test also covers 3.5:1 video windows
+and switches through all seven mask profiles. How the
 network was trained, scored and packaged, and how to rebuild the packaged files, is owned by
 [the text mask model's own folder](../tools/text_mask/README.md).
 
@@ -826,7 +828,8 @@ checked in a headset.
 ## Authenticated resolution fitting
 
 For full-source frames the native bounds, 14-pixel patch fit and aspect cap select a calibrated
-DAV2 output grid. The host rejects an unsupported source raster or fitted grid. The public model
+DAV2 output grid. The estimator checks the actual source texture against the raster budget and
+supported grid list before switching profiles or submitting work. The public model
 width and height are exactly twice the calibrated dimensions. The existing landscape and portrait
 profile indices remain stable. Profile 24 adds a 434×434 calibrated grid and 868×868 public
 field for square content. This is a model profile, independent of the client display mode list.
@@ -1004,11 +1007,10 @@ whether its depth is inferred or kept. The host first
 makes a three-way disposition using CPU-resident metadata only. An exact DDup
 content-clock or ROI-damage proof may use the authenticated completed cache. A frame that must be
 observed, or that lacks complete candidate authority, submits an authenticated force-infer
-request. Eligible current text mask work does not make a frame forced: the frame stays
-GPU-undecided and its root carries that work,
-using the same conditional root and joined completion. Only the remaining changed frame is
-GPU-undecided. Neither eligible nor missing or ineligible text mask removes otherwise valid detector
-authority. Completed-publication receipts supply
+request. An eligible text mask whose graph has yet to be captured needs a forced root for
+bootstrap. Once captured, the mask can run on the same GPU-undecided root as the depth
+decision. A changed mapped signature drops that candidate and forces a fresh capture on
+the next submission. Completed-publication receipts supply
 ownership metadata; the CPU never reads depth-health, model-input, appearance, depth or text mask tensor
 values to classify the current frame. After private per-signature warmup and graph capture, every actual DAV2 submission uses
 the same conditional wrapper; the bootstrap output is never published and there is no raw DAV2
@@ -1062,9 +1064,9 @@ model-RGB delta directly from NCHW differences as
 The host derives the evidence allocation from that authenticated active grid as
 `ceil(width/16) * ceil(height/16)` structured records of exactly 16 bytes. Checked ceil,
 multiplication, and D3D11 `ByteWidth` conversion reject overflow before resource creation. The
-current profiles require `97x55 = 5,335`, `128x55 = 7,040`, or `130x55 = 7,150` records; portrait
-transposes have the same counts. Thus `7,150` records / `114,400` bytes is the current derived
-maximum, not a fixed allocation cap. The resolve shader queries the bound SRV dimensions and reads
+square profile requires `55x55 = 3,025` records. Other examples include `97x55 = 5,335` and
+`128x55 = 7,040`. Portrait transposes have the same counts. The largest current allocation
+is `130x55 = 7,150` records or `114,400` bytes. The resolve shader queries the bound SRV dimensions and reads
 tile records only when both count and stride exactly match the active grid. An undersized,
 oversized, or wrong-stride view marks the proposal malformed and selects inference.
 
@@ -1085,8 +1087,7 @@ per supported tile limits sensitivity to scattered speckles. The remaining allow
 evidence. A cursor or a glyph can also cross the limit and cause a fresh inference.
 
 The detector deliberately has no text-band, localized subtitle-transition, or plane-state veto.
-Host-owned current text mask eligibility does not select force-infer and does not change the
-detector's decision.
+After graph bootstrap, mask eligibility leaves the detector's decision unchanged.
 A GPU-undecided change that remains within the detector limits against the true inference
 owner may retain the old depth indefinitely. There is no elapsed-time refresh
 deadline. New subtitle state does not wait for an inference: every committed root that asks for
@@ -1971,8 +1972,9 @@ browser fills the captured output. A current client exactly equal to its physica
 instead retains relaxed fullscreen priority, preserving its tolerance of harmless element overscan
 and document clipping. The helper rechecks that Win32 monitor/client fact across the census and
 retained-object refresh. When windowed selection cannot authorize a viewport, relaxed fullscreen
-also remains available as a fallback. For that route, an available semantic `<video>` need only cover the
-complete foreground client.
+also remains available as a fallback. In an ordinary window, if the unique largest video's visible
+area drops below five percent, only that same video can qualify for this fallback. An available
+semantic `<video>` qualifies by covering the complete foreground client.
 The element may overscan that client, the available owning document's rectangle may be clipped, and
 multiple full-cover Chromium clones do not make fullscreen ambiguous; the helper retains a stable
 semantic identity and publishes the client rectangle. Only the foreground browser root is scanned,
@@ -2104,8 +2106,10 @@ the source frame's content timestamp. Identical later heartbeats therefore prese
 through pause, but a changed identity or rectangle cannot be attached retroactively to older
 pixels. The run-begin timestamp is part of both the live authority epoch and the matched slot, so
 an A-to-B-to-A helper sequence cannot revive authority captured under the first A. Desktop
-Duplication derives the content time from `LastPresentTime` only; a later
-cursor-only update cannot make old desktop pixels appear new. This proves causal ordering and
+Duplication can supply the desktop on the first pointer-only acquisition after a display
+restart. Capture uses that bitmap for presentation and leaves the content time and damage
+history unset until a desktop present arrives. `LastPresentTime` supplies the content time.
+A later cursor-only update cannot make old desktop pixels appear new. This proves causal ordering and
 bounded liveness, not simultaneous compositor geometry: WinEvent delivery can still lag the pixels
 by a short interval. Rendering must never combine the latest browser rectangle with an older
 completed depth frame. If the helper becomes unavailable, the ordinary full-frame V2 path

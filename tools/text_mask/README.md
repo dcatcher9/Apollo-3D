@@ -1,12 +1,10 @@
 # Text mask model: training, evaluation and packaging
 
-This folder holds everything in the repository that made the packaged text mask network
-(`src_assets/windows/assets/models/text_mask_small_mixed_fp16_fp32io.onnx` and
-`text_mask_small_weights.bin`): the model code, the picture generator, the training and scoring
-scripts, the backbone it starts from, and the trained checkpoint. What the host does with the
-network is owned by [Host SBS pipeline](../../docs/host-sbs.md#text-mask); the measured results of
-every training round are in [RESULTS.md](RESULTS.md). Where the model stands, the open problems and what has
-been tried are summed up in [STATUS.md](STATUS.md).
+The host ships [Simple Aster45](#packaging-the-simple-model) as one self-contained file,
+`src_assets/windows/assets/models/text_mask_small_mixed_fp16_fp32io.onnx`.
+This folder holds its checkpoint, backbone, model code and training and scoring tools.
+[Host SBS pipeline](../../docs/host-sbs.md#text-mask) describes how the host uses the network.
+[RESULTS.md](RESULTS.md) and [STATUS.md](STATUS.md) record earlier training comparisons.
 
 ## What can be reproduced from the repository alone
 
@@ -21,18 +19,18 @@ fonts and a labelled caption study, about 2 GB together. Without them the model 
 exported, converted and run, but not retrained or rescored. The scripts name these folders through
 environment variables (`paths.py`); the values for a machine belong in its local `AGENTS.md`.
 
-A second limit: the mainline checkpoint is the last of a chain of nine rounds, and the generator
-and the loss changed between rounds. The scripts here are the final state and train only the
-whole-picture model's last recipe; the earlier rounds' code and commands are in git history
-(commit ad279868e and before). A new run gives the same pictures but other weights.
+The historical whole-picture checkpoint came from nine rounds with changes to the generator
+and loss. The earlier rounds' code and commands are in Git history (commit ad279868e and before).
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `weights/pp_ocrv6_small_stem_neck.onnx` | The backbone: stem and neck of PaddlePaddle's PP-OCRv6 small text detector (Apache-2.0), cut from the publisher's inference graph. SHA-256 `422abe6e...67dc`. |
-| `weights/text_mask_whole_lu27_step2000.pt` | The trained checkpoint the packaged model is exported from: a 2,000-step fine-tune of lzc27 step 1000 in the live round of 2 December 2026 with the overlay-unit head (run `claude-lu27`, step 2000, seed 27; `research/live-round-20261202/run8.sh`, whose training switches are in git history, commit ad279868e and before; scores in `research/live-round-20261202/lu27*.txt` and `.json`). Same network as rcF27 plus the unit head; `model.Mask` loads it as it is. SHA-256 `c2004012...9ca5`. A PyTorch state dictionary; load it with `weights_only=True`. The lw27, lz27 and lzc27 checkpoints packaged before it (`258e4f9d...a087`, `604ba584...c4fd`, `27fdb948...ad04`) stay in their run folders. The earlier packaged checkpoints (whole-picture rcF27 step 1000, `38195ee1...02c6`, the one lw27, lz27 and lzc27 start from; band a19 step 12000, `ef29ad16...352b`, and a13 step 16000, `681b035c...a35a`) are in git history only. |
-| `model.py` | The model: coarse part (backbone, small decoder, level-line region, logo area) and the per-pixel head. `Mask.predict` is the reference for the host's native pass. |
+| `weights/text_mask_simple_Aster45_161334d291f8.pt` | Current Simple checkpoint for `export_simple.py`. The [packaged provenance](../../src_assets/windows/assets/models/text_mask_small_mixed_fp16_fp32io.provenance.json) records its digest and training settings. |
+| `weights/text_mask_whole_lu27_step2000.pt` | Historical whole-picture checkpoint from a 2,000-step fine-tune of lzc27 step 1000 in the live round of 2 December 2026 with the overlay-unit head (run `claude-lu27`, step 2000, seed 27; `research/live-round-20261202/run8.sh`, whose training switches are in git history, commit ad279868e and before; scores in `research/live-round-20261202/lu27*.txt` and `.json`). Same network as rcF27 plus the unit head; `model.Mask` loads it as it is. SHA-256 `c2004012...9ca5`. A PyTorch state dictionary; load it with `weights_only=True`. The lw27, lz27 and lzc27 checkpoints packaged before it (`258e4f9d...a087`, `604ba584...c4fd`, `27fdb948...ad04`) stay in their run folders. The earlier packaged checkpoints (whole-picture rcF27 step 1000, `38195ee1...02c6`, the one lw27, lz27 and lzc27 start from; band a19 step 12000, `ef29ad16...352b`, and a13 step 16000, `681b035c...a35a`) are in git history only. |
+| `simple.py` | The packaged network. `Simple.shown_native` computes the protected pixels at the source size. |
+| `model.py` | Earlier whole-picture network with a coarse decoder and per-pixel head. |
 | `synth.py` | The drawing of captions, tilted text, logos and scene text that `full_synth.py` uses, and `Bands`: the background frames and the real captions of the study's fitting rows. |
 | `train.py` | Training. |
 | `evaluate.py` | Scores a checkpoint beside the released H52 masks with the study's labels and counts. |
@@ -41,7 +39,7 @@ whole-picture model's last recipe; the earlier rounds' code and commands are in 
 | `film_frames.py`, `film_plates.py`, `doodles.py`, `doodles_dense.py` | The drawn backgrounds (`plates-drawn/`): frames of drawn films without their bars, and pictures composed of Quick, Draw! doodles. |
 | `plates.py`, `plate_text.py`, `plate_text2.py` | Cut background frames from the study's videos and find those that carry text of their own. |
 | `plates_with_text.json` | The result of that search: of 5,028 cut frames, 3,328 are dropped and 1,700 kept. |
-| `export.py`, `convert.py` | The checkpoint as the host's two files, and the check that they are the packaged ones. |
+| `export_simple.py`, `convert.py` | Export the Simple checkpoint and check the FP32 and converted FP16 ONNX hashes. `export.py` covers the older whole-picture network. |
 | `backbone_bn.py` | Puts the backbone's batch normalization back from the publisher's safetensors. Its training trial gave no gain and was removed; the script stays as a check. |
 | `paths.py` | The folders outside the repository. |
 | `REDESIGN.md` | The approved redesign of the model and training system (3 December 2026); its phase P0 (below) is done ([results](RESULTS.md#redesign-p0)); P1 is being built (the rows below marked P1). |
@@ -186,7 +184,7 @@ of 255:
 ## Whole-picture model
 
 A second network of the same design reads the whole analysed picture instead of its bottom band. The
-candidate was round `rcF27` at step 1000, chosen by the owner on 1 December 2026; the packaged model is
+candidate was round `rcF27` at step 1000, chosen by the owner on 1 December 2026. The host previously shipped
 its fine-tune lu27 (`weights/text_mask_whole_lu27_step2000.pt`). This section says how it
 was made and scored; its rounds and measurements are in [RESULTS.md](RESULTS.md#whole-picture-model).
 
@@ -598,7 +596,7 @@ The exported network's height and width are free. The host reads a picture at th
 nearest its own shape, as training and scoring do (`net_size`; the contract lists the shapes as `picture_shapes`
 and `test_text_mask_model_asset.py` holds the two lists together). The evaluation suite is 16:9 only:
 `simple/host_shapes.py <build-dir> <work-dir>` runs the built host on one of its caption clips cut to 16:9, 4:3,
-9:16 and 21:9 and compares the opacity the host drew with the checkpoint's mask at the same shape; run it after a
+1:1, 3:4, 9:16 and 21:9 and compares the opacity the host drew with the checkpoint's mask at the same shape. Run it after a
 change to the shapes, the engine's profiles or the passes around the network. Stretching every picture to 960x544 instead
 was measured on the drawn test (letters found, own shape against stretched): 21:9 93 to 95%, 3.5:1 90 to 87%,
 4:3 90 to 87%, 1:1 87 to 75%, 3:4 94 to 65%, 9:16 92 to 53%.

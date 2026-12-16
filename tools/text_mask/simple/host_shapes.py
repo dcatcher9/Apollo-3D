@@ -1,7 +1,7 @@
 """The host's mask of pictures of several shapes against the model's own.  Usage: host_shapes.py <build-dir> <work-dir>
 
 The evaluation suite (tools/sbsbench) holds 16:9 clips only, so nothing there runs the mask engine at another
-shape. This cuts one of its caption clips to 16:9, 4:3, 9:16 and 21:9, runs the built host on each (the harness's
+shape. This cuts one of its caption clips to 16:9, 4:3, 1:1, 3:4, 9:16 and 21:9, runs the built host on each (the harness's
 --text-mask-qualification, which records the opacity it drew), and compares that with the packaged checkpoint's
 mask of the same frame read at the same shape (elements.net_size). It fails when a shape protects nothing, or when
 more than one protected pixel in a hundred falls on the other side of the cutoff (the engine is FP16, the
@@ -30,7 +30,7 @@ from simple import Simple  # noqa: E402
 from source_observation_timeline import write_observation_timeline  # noqa: E402
 
 CLIP = HERE.parents[1] / 'sbsbench' / 'clips' / 'subtitle_cjk_highres_transitions'
-SHAPES = dict(s16x9=(16, 9), s4x3=(4, 3), s9x16=(9, 16), s21x9=(64, 27))
+SHAPES = dict(s16x9=(16, 9), s4x3=(4, 3), s1x1=(1, 1), s3x4=(3, 4), s9x16=(9, 16), s21x9=(64, 27))
 FRAMES, CHECKED, MOST = 24, (8, 20), .01
 
 

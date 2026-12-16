@@ -1,4 +1,4 @@
-/** Production joined-inference regression for an absent text mask network, the optional model beside depth. */
+/** Production joined-inference regressions with and without the optional text mask network. */
 #include <gtest/gtest.h>
 
 #include "host_sbs_limiter_oracle.h"
@@ -177,6 +177,8 @@ namespace {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11ShaderResourceView> source;
+
+    void exercise_video_profiles(bool with_mask);
 
     void SetUp() override {
       const auto *enabled = std::getenv("APOLLO_RUN_TENSORRT_TESTS");
@@ -392,13 +394,59 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
 }
 
 TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublishExactContent) {
-  using estimator_t = models::video_depth_estimator;
-  using authority_t = models::depth_analysis_authority_e;
+  exercise_video_profiles(false);
+}
+
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, PackagedMaskFollowsVideoProfileTransitions) {
+  exercise_video_profiles(true);
+}
+
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, OverBudgetSquareCannotStartAProfileOrPoisonTheNextFrame) {
   const auto &calibration = v2::model_calibrations.front();
   const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
-  estimator_t target(device, context, assets.path, config::video_t::sbs_t {}, model,
+  models::video_depth_estimator target(device, context, assets.path, config::video_t::sbs_t {}, model);
+  ASSERT_TRUE(target.is_valid());
+  D3D11_TEXTURE2D_DESC desc {};
+  desc.Width = desc.Height = 3326u;  // Fits the square grid, but exceeds the source pixel budget.
+  desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1u;
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  ComPtr<ID3D11Texture2D> texture;
+  ComPtr<ID3D11ShaderResourceView> oversized;
+  ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+  ASSERT_TRUE(SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, &oversized)));
+  const auto submit = [&](ID3D11ShaderResourceView *input, std::uint64_t frame) {
+    return target.estimate_depth(input, models::input_color_space::srgb, frame, true, {},
+      models::depth_optional_work_mode_e::disable_subtitle, {.observation_timestamp_us = frame * 33333u}, 1u);
+  };
+  ASSERT_TRUE(target.can_accept_frame());
+  const auto rejected = submit(oversized.Get(), 1u);
+  ASSERT_FALSE(rejected.submission.inference_enqueued);
+  EXPECT_FALSE(rejected.submission.gpu_undecided_transaction_enqueued);
+  ASSERT_FALSE(target.has_terminal_failure());
+  ASSERT_TRUE(target.can_accept_frame());
+  ASSERT_TRUE(submit(source.Get(), 2u).submission.inference_enqueued);
+  const auto result = target.finish_pending_depth_for_evaluation(models::input_color_space::srgb, true);
+  ASSERT_TRUE(models::parallax_v2_result_is_authenticated(result.observation));
+  EXPECT_EQ(result.observation.completed_frame_id, 2u);
+}
+
+void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask) {
+  using estimator_t = models::video_depth_estimator;
+  using authority_t = models::depth_analysis_authority_e;
+  const auto root = with_mask ? std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets" : assets.path;
+  const auto &calibration = v2::model_calibrations.front();
+  const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
+  estimator_t target(device, context, root, config::video_t::sbs_t {}, model,
     estimator_t::normalized_depth_diagnostics_e::enabled);
   ASSERT_TRUE(target.is_valid());
+  if (with_mask) {
+    std::string error;
+    const auto protection = models::host_sbs_completed_subtitle_programs::canonical_configuration(root / "shaders" / "directx");
+    ASSERT_TRUE(target.configure_text_protection(protection, error)) << error;
+  }
+  const auto mode = with_mask ? models::depth_optional_work_mode_e::ordinary :
+                                models::depth_optional_work_mode_e::disable_subtitle;
   const auto wait_ready = [&] {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {5};
     while (!target.can_accept_frame() && !target.has_terminal_failure() && std::chrono::steady_clock::now() < deadline) {
@@ -410,11 +458,39 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublish
   const auto submit = [&](const models::depth_input_region_t &region) {
     ++frame;
     return target.estimate_depth(source.Get(), models::input_color_space::srgb, frame, true, region,
-      models::depth_optional_work_mode_e::disable_subtitle, {.observation_timestamp_us = frame * 33333u}, 1u);
+      mode, {.observation_timestamp_us = frame * 33333u}, 1u);
+  };
+  const auto check_mask = [&](const models::depth_observation_views_t &obs) {
+    ASSERT_EQ(models::subtitle_evidence_is_exact_frame(obs), with_mask);
+    if (!with_mask) {
+      return;
+    }
+    ASSERT_TRUE(obs.subtitle_draw_publication);
+    ASSERT_TRUE(obs.text_matte);
+    const auto &region = obs.input_region;
+    const auto shape = models::text_mask_shape_for(region.width(), region.height());
+    EXPECT_EQ(obs.text_mask_width, static_cast<UINT>(shape.width));
+    EXPECT_EQ(obs.text_mask_height, static_cast<UINT>(shape.height));
+    // Verify the GPU identity copied for this draw, including the old root retired on a resize.
+    std::vector<std::uint32_t> identity;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.text_identity.Get(), identity));
+    ASSERT_EQ(identity.size(), v2::text_identity_word_count);
+    EXPECT_EQ(identity[v2::text_identity_matte_valid_word], 1u);
+    EXPECT_EQ(models::host_sbs_subtitle_plane::join(identity.data() + 4u), obs.completed_frame_id);
+    EXPECT_EQ(identity[8], region.width());
+    EXPECT_EQ(identity[9], region.height());
+    EXPECT_EQ(identity[12], static_cast<UINT>(obs.field_width));
+    EXPECT_EQ(identity[13], static_cast<UINT>(obs.field_height));
+    EXPECT_EQ(identity[16], region.tensor_content.left);
+    EXPECT_EQ(identity[17], region.tensor_content.top);
+    EXPECT_EQ(identity[18], region.tensor_content.right);
+    EXPECT_EQ(identity[19], region.tensor_content.bottom);
   };
   // Keep a completed landscape root pending as the first portrait observation arrives.
   ASSERT_NO_FATAL_FAILURE(wait_ready());
-  ASSERT_TRUE(submit({}).submission.inference_enqueued);
+  const auto first = submit({});
+  ASSERT_TRUE(first.submission.inference_enqueued);
+  ASSERT_EQ(first.submission.text_mask_inference_enqueued, with_mask);
   const auto exercise = [&](models::depth_source_rect_t rect, authority_t authority, int w, int h, bool reset) {
     SCOPED_TRACE(frame);
     models::depth_input_region_t region;
@@ -433,10 +509,12 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublish
       ASSERT_EQ(retired.observation.completed_frame_id, 1u);
       ASSERT_EQ(retired.observation.raw_width, 1540);
       ASSERT_EQ(retired.observation.raw_height, 868);
+      ASSERT_NO_FATAL_FAILURE(check_mask(retired.observation));
       ASSERT_NO_FATAL_FAILURE(wait_ready());
     }
     const auto sent = submit(region);
     ASSERT_TRUE(sent.submission.inference_enqueued);
+    ASSERT_EQ(sent.submission.text_mask_inference_enqueued, with_mask);
     ASSERT_FALSE(sent.submission.gpu_undecided_transaction_enqueued);
     const auto result = target.finish_pending_depth_for_evaluation(models::input_color_space::srgb, true);
     ASSERT_FALSE(target.has_terminal_failure());
@@ -447,6 +525,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublish
     ASSERT_EQ(obs.raw_width, w);
     ASSERT_EQ(obs.raw_height, h);
     ASSERT_EQ(obs.input_region.authority, authority);
+    ASSERT_NO_FATAL_FAILURE(check_mask(obs));
     std::vector<std::uint32_t> pixels, raw;
     ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.model_input_snapshot.Get(), pixels));
     ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.raw_model_depth_snapshot.Get(), raw));
@@ -471,8 +550,12 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublish
   };
   ASSERT_NO_FATAL_FAILURE(exercise({200, 40, 560, 680}, authority_t::chromium_video, 868, 1540, true));
   ASSERT_NO_FATAL_FAILURE(exercise({240, 40, 600, 680}, authority_t::chromium_video, 868, 1540, false));
+  ASSERT_NO_FATAL_FAILURE(exercise({240, 40, 720, 680}, authority_t::chromium_video, 868, 1148, true));
   ASSERT_NO_FATAL_FAILURE(exercise({100, 50, 700, 650}, authority_t::foreground_client, 868, 868, true));
+  ASSERT_NO_FATAL_FAILURE(exercise({100, 50, 900, 650}, authority_t::foreground_client, 1148, 868, true));
   ASSERT_NO_FATAL_FAILURE(exercise({20, 10, 1260, 530}, authority_t::foreground_client, 2072, 868, true));
+  // A 3.5:1 window switches only the mask profile while the depth grid stays wide.
+  ASSERT_NO_FATAL_FAILURE(exercise({80, 100, 1200, 420}, authority_t::foreground_client, 2072, 868, true));
   ASSERT_NO_FATAL_FAILURE(exercise({}, authority_t::full_source, 1540, 868, true));
 }
 

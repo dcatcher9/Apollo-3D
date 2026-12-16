@@ -305,7 +305,9 @@ namespace video_dom_probe {
 
   [[nodiscard]] inline bool credible_video_extent(const rect_t &video, const rect_t &client) noexcept {
     const auto client_area = rect_area(client);
-    return rect_valid(video) && client_area > 0u && rect_area(video) >= client_area / 20u;
+    // Round the minimum up without overflowing on extreme desktop coordinates.
+    const auto minimum_area = client_area / 20u + (client_area % 20u != 0u);
+    return client_area > 0u && rect_area(video) >= minimum_area;
   }
 
   // A scrolled player can still cover 5% of a large browser while showing just
@@ -492,6 +494,9 @@ namespace video_dom_probe {
   struct selection_t {
     std::optional<std::size_t> index;
     selection_reason_e reason {selection_reason_e::none};
+    // A tiny viewport grants no windowed authority. Only its own full-cover
+    // element may still qualify via document clipping in an ordinary browser.
+    std::optional<std::size_t> undersized_winner {};
   };
 
   [[nodiscard]] inline bool selection_can_stage_provisional(
@@ -571,8 +576,11 @@ namespace video_dom_probe {
     // Rank the complete semantic element before testing its visible viewport. Cropping the
     // main video must not promote a smaller advert, even when only a tiny sliver remains.
     const auto &largest = candidates[largest_index];
-    if (!credible_video_extent(largest.visible_rect, client_rect) || !rect_contains(client_rect, largest.visible_rect) || !rect_contains(largest.element_rect, largest.visible_rect)) {
+    if (!rect_contains(client_rect, largest.visible_rect) || !rect_contains(largest.element_rect, largest.visible_rect)) {
       return {};
+    }
+    if (!credible_video_extent(largest.visible_rect, client_rect)) {
+      return {.undersized_winner = largest_index};
     }
     return {.index = largest_index, .reason = eligible.size() == 1u ? selection_reason_e::single : selection_reason_e::largest};
   }
@@ -606,6 +614,9 @@ namespace video_dom_probe {
     std::optional<std::size_t> fullscreen_index;
     if (rect_valid(client_rect) && coordinate_tolerance >= 0) {
       for (std::size_t index = 0; index < candidates.size(); ++index) {
+        if (!verified_full_monitor_client && windowed.undersized_winner && index != *windowed.undersized_winner) {
+          continue;
+        }
         const auto &candidate = candidates[index];
         if (!candidate.fullscreen_available || !rect_contains_with_tolerance(candidate.element_rect, client_rect, coordinate_tolerance)) {
           continue;

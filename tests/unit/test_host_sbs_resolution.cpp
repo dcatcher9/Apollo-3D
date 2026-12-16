@@ -210,6 +210,9 @@ TEST(HostSbsResolutionTest, UsesTensorAuthenticationInsteadOfAStreamSizeAllowlis
   EXPECT_FALSE(models::host_sbs_v2_source_resolution_is_supported(7680u, 4320u));
   EXPECT_FALSE(models::host_sbs_v2_source_resolution_is_supported(5121u, 2160u));
   EXPECT_FALSE(models::host_sbs_v2_source_resolution_is_supported(2160u, 5121u));
+  EXPECT_TRUE(models::host_sbs_v2_source_resolution_is_supported(3325u, 3325u));
+  EXPECT_FALSE(models::host_sbs_v2_source_resolution_is_supported(3326u, 3326u));
+  EXPECT_FALSE(models::host_sbs_v2_source_resolution_is_supported(4096u, 4096u));
 
   EXPECT_EQ(
     models::host_sbs_v2_source_resolution_rejection_reason(7680u, 4320u),
@@ -223,6 +226,14 @@ TEST(HostSbsResolutionTest, UsesTensorAuthenticationInsteadOfAStreamSizeAllowlis
     models::host_sbs_v2_source_resolution_rejection_reason(0u, 2160u),
     "source extent is empty"
   );
+}
+
+TEST(HostSbsResolutionTest, DatasetBoundaryRastersUseNativePatchRounding) {
+  // At these half-patch boundaries a double-precision fit chooses another profile.
+  EXPECT_EQ(models::fit_host_sbs_v2_depth_tensor_shape(992u, 1776u), (models::depth_tensor_shape_t {434, 770}));
+  EXPECT_EQ(models::fit_host_sbs_v2_depth_tensor_shape(2224u, 992u), (models::depth_tensor_shape_t {980, 434}));
+  EXPECT_EQ(models::fit_host_sbs_v2_depth_tensor_shape(992u, 1744u), (models::depth_tensor_shape_t {434, 756}));
+  EXPECT_FALSE(models::host_sbs_v2_source_resolution_is_supported(992u, 1744u));
 }
 
 TEST(HostSbsResolutionTest, LetterboxesMeasuredWindowWithoutCroppingIt) {

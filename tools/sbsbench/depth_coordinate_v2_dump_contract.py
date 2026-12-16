@@ -155,6 +155,10 @@ _TEXT_MASK_CONVERSION_RECIPE = coordinate_contract.TEXT_MASK.conversion_recipe
 _TEXT_MASK_CONVERSION_CALIBRATION_PROFILE = (
     coordinate_contract.TEXT_MASK.conversion_calibration_profile)
 _TEXT_MASK_ENGINE_RECIPE = coordinate_contract.TEXT_MASK.engine_recipe
+_TEXT_MASK_PICTURE_SHAPES = tuple(
+    (entry["width"], entry["height"])
+    for entry in coordinate_contract.EXPECTED_TEXT_MASK["picture_shapes"])
+_TEXT_MASK_SHAPE_HOLD = 0.02
 # The producer's subtitle passes, in the producer closure's order: the pass that makes the
 # mask network's input and the band, the pass that makes the matte, and the plane's three.
 _SUBTITLE_MASK_SHADER_SPECS = tuple(
@@ -667,6 +671,13 @@ def fit_host_sbs_v2_depth_tensor_shape(width: int, height: int) -> tuple[int, in
     return patch, patch
 
 
+def source_raster_within_budget(width: int, height: int) -> bool:
+    """Check the native exact-area preprocessing limits before fitting a tensor."""
+    return (type(width) is int and type(height) is int and
+            0 < width <= _MAXIMUM_SOURCE_LONG_SIDE and 0 < height <= _MAXIMUM_SOURCE_LONG_SIDE and
+            width * height <= _MAXIMUM_SOURCE_PIXELS)
+
+
 def expected_capture_grid_for_source(
         source_width: int, source_height: int, *, scale: int) -> tuple[int, int] | None:
     """Return the exact calibrated coarse or single-high grid for a source extent.
@@ -678,10 +689,7 @@ def expected_capture_grid_for_source(
 
     if type(scale) is not int or scale not in (1, 2):
         raise ValueError("capture-grid scale must be exactly 1 or 2")
-    if (type(source_width) is not int or type(source_height) is not int or
-            source_width <= 0 or source_height <= 0 or
-            max(source_width, source_height) > _MAXIMUM_SOURCE_LONG_SIDE or
-            source_width * source_height > _MAXIMUM_SOURCE_PIXELS):
+    if not source_raster_within_budget(source_width, source_height):
         return None
     coarse = fit_host_sbs_v2_depth_tensor_shape(source_width, source_height)
     if coarse not in _AUTHENTICATED_DAV2_TENSOR_SHAPES:
@@ -1800,16 +1808,25 @@ def _subtitle_shader_contract(
     }
 
 
-def _subtitle_mask_picture_shape(mask: Any) -> Any:
+def _subtitle_mask_picture_shape(mask: Any) -> tuple[int, int] | None:
     """The (width, height) a dump says its frame was read at, when it is one of the network's shapes."""
     try:
         shape = mask["model"]["input"]["shape"]
         picture = (shape[3], shape[2])
     except (KeyError, IndexError, TypeError):
         return None
-    known = [(entry["width"], entry["height"])
-             for entry in coordinate_contract.EXPECTED_TEXT_MASK["picture_shapes"]]
-    return picture if picture in known else None
+    return picture if picture in _TEXT_MASK_PICTURE_SHAPES else None
+
+
+def _subtitle_mask_shape_fits(picture: tuple[int, int], width: int, height: int) -> bool:
+    """A single dump can name any shape the host could have held for this analysis source."""
+    ratio = math.log(width / height)
+
+    def distance(shape: tuple[int, int]) -> float:
+        return abs(math.log(shape[0] / shape[1]) - ratio)
+
+    nearest = min(distance(shape) for shape in _TEXT_MASK_PICTURE_SHAPES)
+    return distance(picture) <= nearest + _TEXT_MASK_SHAPE_HOLD
 
 
 def _subtitle_mask_contract(picture: Any = None) -> Dict[str, Any]:
@@ -2006,9 +2023,12 @@ def _validate_subtitle_conditioning_manifest(
         # The mask's maker: the mask network and its passes, or the passes of a given mask.
         if given_rows is not None and subtitle.get("mask") != _subtitle_given_mask_contract():
             raise ValueError("active text protection has unknown given-mask provenance")
-        if given_rows is None and subtitle.get("mask") != _subtitle_mask_contract(
-                _subtitle_mask_picture_shape(subtitle.get("mask"))):
-            raise ValueError("active text protection has unknown mask-network provenance")
+        if given_rows is None:
+            picture = _subtitle_mask_picture_shape(subtitle["mask"])
+            if picture is None or subtitle["mask"] != _subtitle_mask_contract(picture):
+                raise ValueError("active text protection has unknown mask-network provenance")
+            if not _subtitle_mask_shape_fits(picture, source_shape["width"], source_shape["height"]):
+                raise ValueError("mask-network shape does not fit analysis_source")
         if subtitle.get("plane") != _subtitle_plane_contract():
             raise ValueError("active text protection has unknown plane provenance")
         if subtitle.get("artifacts") != _SUBTITLE_ARTIFACT_FILES:
@@ -2560,8 +2580,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
                 ("analysis-source", analysis_source_dimensions)):
             extent_width = extent["width"]
             extent_height = extent["height"]
-            if (max(extent_width, extent_height) > _MAXIMUM_SOURCE_LONG_SIDE or
-                    extent_width * extent_height > _MAXIMUM_SOURCE_PIXELS):
+            if not source_raster_within_budget(extent_width, extent_height):
                 raise ValueError(
                     f"dump_manifest.json {label} dimensions exceed supported Host SBS V2 bounds")
         if input_mode == "window-region":
@@ -4189,6 +4208,7 @@ __all__ = [
     "shadow_frame_valid_from_statistics",
     "shadow_state_constant_float32",
     "fit_host_sbs_v2_depth_tensor_shape",
+    "source_raster_within_budget",
     "expected_capture_grid_for_source",
     "capture_grid_relation_for_source",
     "validate_depth_input_region_document",

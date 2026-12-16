@@ -3247,6 +3247,33 @@ class EvalContractTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"fits unsupported V2 tensor 490x434"):
             prepare_public_datasets.preparation_geometry_contract("unsupported", clip)
 
+    def test_public_dataset_canvas_respects_the_source_raster_budget(self):
+        for width, height in ((5120, 2160), (2160, 5120), (3325, 3325)):
+            with self.subTest(canvas=(width, height)):
+                clip = {"source_shape": {"width": width, "height": height}}
+                geometry = prepare_public_datasets.preparation_geometry_contract("limit", clip)
+                self.assertEqual(geometry["canvas_shape"], clip["source_shape"])
+
+        for width, height in ((5121, 2159), (5120, 2161), (3326, 3326), (4096, 4096),
+                              (10 ** 400, 1080)):
+            canvas = {"width": width, "height": height}
+            for clip in ({"source_shape": canvas},
+                         {"source_shape": {"width": 640, "height": 640}, "evaluation_canvas": canvas}):
+                with self.subTest(clip=clip), self.assertRaisesRegex(RuntimeError, "raster budget"):
+                    prepare_public_datasets.preparation_geometry_contract("oversized", clip)
+
+    def test_public_dataset_canvas_matches_native_float32_patch_rounding(self):
+        # Double precision selects 434x784, 966x434 and 434x770 respectively.
+        for width, height, expected in ((992, 1776, (434, 770)), (2224, 992, (980, 434))):
+            with self.subTest(canvas=(width, height)):
+                clip = {"source_shape": {"width": width, "height": height}}
+                geometry = prepare_public_datasets.preparation_geometry_contract("boundary", clip)
+                self.assertEqual(geometry["depth_tensor_shape"],
+                                 {"width": expected[0], "height": expected[1]})
+        clip = {"source_shape": {"width": 992, "height": 1744}}
+        with self.assertRaisesRegex(RuntimeError, r"fits unsupported V2 tensor 434x756"):
+            prepare_public_datasets.preparation_geometry_contract("boundary", clip)
+
     def test_public_dataset_manifest_paths_are_single_safe_components(self):
         self.assertEqual(
             prepare_public_datasets.safe_path_component("clip-name", "clip ID"),

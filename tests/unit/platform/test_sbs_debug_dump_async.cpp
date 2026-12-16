@@ -660,12 +660,17 @@ namespace {
       completed.subtitle_condition_params = resource;
       completed.text_identity = resource;
       completed.text_band = resource;
+      completed.text_mask_width = 544u;
+      completed.text_mask_height = 960u;
       SCOPED_TRACE(
         std::to_string(test_case.field_width) + "x" +
         std::to_string(test_case.field_height)
       );
       ASSERT_TRUE(dump_detail::capture_tensor_grid_is_authenticated(completed));
       EXPECT_TRUE(dump_detail::subtitle_capture_resources_are_authenticated(completed));
+      auto wrong_mask = completed;
+      std::swap(wrong_mask.text_mask_width, wrong_mask.text_mask_height);
+      EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(wrong_mask));
       for (auto member : {
              &platf::sbs_debug::frame::shadow_final_parallax,
              &platf::sbs_debug::frame::subtitle_condition_params,
@@ -700,6 +705,44 @@ namespace {
     missing_rest.subtitle_plane_state = resource;
     missing_rest.text_identity = resource;
     EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(missing_rest));
+  }
+
+  TEST(SbsDebugDumpTensorGridTest, MaskProfileFollowsTheAnalysisRectangleAndAllowsBoundaryHold) {
+    int sentinel = 0;
+    auto *const resource = reinterpret_cast<ID3D11ShaderResourceView *>(&sentinel);
+    auto frame = gpu_trace_frame();
+    frame.shadow_final_parallax = frame.subtitle_plane_state = frame.subtitle_condition_params = resource;
+    frame.text_identity = frame.text_band = resource;
+    const auto set_crop = [&](const UINT width, const UINT height) {
+      const models::depth_source_rect_t rect {10u, 20u, 10u + width, 20u + height};
+      const auto plan = models::plan_host_sbs_v2_adaptive_video_region(rect, 1920u, 1080u);
+      ASSERT_TRUE(plan);
+      frame.model_width = 2 * plan->tensor_shape.width;
+      frame.model_height = 2 * plan->tensor_shape.height;
+      frame.depth_input_region = {
+        1920u, 1080u, rect.left, rect.top, rect.right, rect.bottom,
+        *models::host_sbs_convex2x_content_rect(plan->tensor_content, plan->tensor_shape),
+        1u, models::depth_analysis_authority_e::chromium_video
+      };
+    };
+    const auto accepts = [&](const UINT width, const UINT height) {
+      frame.text_mask_width = width;
+      frame.text_mask_height = height;
+      return dump_detail::subtitle_capture_resources_are_authenticated(frame);
+    };
+    ASSERT_NO_FATAL_FAILURE(set_crop(600u, 600u));
+    EXPECT_TRUE(accepts(704u, 704u));
+    EXPECT_FALSE(accepts(960u, 544u));
+    EXPECT_FALSE(accepts(0u, 0u));
+    ASSERT_NO_FATAL_FAILURE(set_crop(1550u, 1000u));
+    EXPECT_TRUE(accepts(832u, 608u));
+    EXPECT_TRUE(accepts(960u, 544u));
+    ASSERT_NO_FATAL_FAILURE(set_crop(1500u, 1000u));
+    EXPECT_TRUE(accepts(832u, 608u));
+    EXPECT_FALSE(accepts(960u, 544u));
+    frame.text_rows_given = 10u;
+    EXPECT_TRUE(accepts(0u, 0u));
+    EXPECT_FALSE(accepts(832u, 608u));
   }
 
   TEST(SbsDebugDumpTextProtectionTest, IdentityNamesTheObservationOfThePlaneState) {

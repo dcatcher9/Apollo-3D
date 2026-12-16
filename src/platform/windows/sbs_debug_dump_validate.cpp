@@ -568,15 +568,28 @@ namespace platf::sbs_debug {
       }
       const bool active =
         !completed.subtitle_work_suppressed && plane_present && identity_present;
-      return !active ||
-             (completed.shadow_final_parallax &&
-              completed.subtitle_condition_params &&
-              completed.text_band &&
-              completed.model_width > 0 && completed.model_height > 0 &&
-              models::depth_coordinate_v2::text_mask_field_is_calibrated(
-                static_cast<std::uint32_t>(completed.model_width),
-                static_cast<std::uint32_t>(completed.model_height)
-              ));
+      if (!active) {
+        return true;
+      }
+      if (!completed.shadow_final_parallax || !completed.subtitle_condition_params ||
+          !completed.text_band || completed.model_width <= 0 || completed.model_height <= 0 ||
+          !models::depth_coordinate_v2::text_mask_field_is_calibrated(
+            static_cast<std::uint32_t>(completed.model_width),
+            static_cast<std::uint32_t>(completed.model_height)
+          )) {
+        return false;
+      }
+      if (completed.text_rows_given != 0u) {
+        return completed.text_mask_width == 0u && completed.text_mask_height == 0u;
+      }
+      // A single dump has no prior frame. Accept the claimed network profile only if
+      // this picture could select it or retain it across a small change of aspect.
+      const auto &region = completed.depth_input_region;
+      const models::text_mask_shape_t claimed {
+        static_cast<int>(completed.text_mask_width), static_cast<int>(completed.text_mask_height)
+      };
+      return region.width() && region.height() &&
+             models::text_mask_shape_for(region.width(), region.height(), claimed) == claimed;
     }
 
     bool parallax_v2_shader_identity_matches_contract(

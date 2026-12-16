@@ -866,9 +866,10 @@ namespace models {
 #ifdef SUNSHINE_TESTS
         ++text_mask_graph_capture_count;
 #endif
+        const auto &signature = text_mask_inference_graph.policy.signature;
         BOOST_LOG(info)
-          << "The text mask network private source graph captured for fixed "
-          << text_mask_engine_width << 'x' << text_mask_engine_height
+          << "The text mask network private source graph captured for "
+          << signature.width << 'x' << signature.height
           << "; it now runs only as the authenticated optional child.";
         return true;
       }
@@ -6023,7 +6024,9 @@ namespace models {
       if (SUCCEEDED(input_res.As(&input_tex))) {
         input_tex->GetDesc(&input_desc);
       }
-      if (input_desc.Width == 0u || input_desc.Height == 0u) {
+      // Check the actual texture before any profile switch or GPU work. A fitted
+      // grid alone cannot establish the source's exact-area preprocessing cost.
+      if (!host_sbs_v2_source_resolution_is_supported(input_desc.Width, input_desc.Height)) {
         return make_result();
       }
       input_region = resolved_runtime_input_region(input_region, input_desc);

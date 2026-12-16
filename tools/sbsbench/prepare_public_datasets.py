@@ -14,7 +14,6 @@ import glob
 import hashlib
 import io
 import json
-import math
 import os
 import re
 import shutil
@@ -33,6 +32,9 @@ from PIL import Image
 
 from eval_support import confined_child as _confined_child, safe_path_component
 from depth_coordinate_v2_contract import MODEL_CALIBRATIONS
+from depth_coordinate_v2_dump_contract import (
+    expected_capture_grid_for_source, fit_host_sbs_v2_depth_tensor_shape, source_raster_within_budget,
+)
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,15 +44,8 @@ CONTENT_TYPES = {
     "real-capture", "animation", "simulation",
 }
 
-# Keep the external decision suite on the exact live/offline Host SBS V2 shape contract. Dataset
-# pixels may be centered on a larger black canvas, but are never resized or cropped. These values
-# mirror host_sbs_v2_live_calibration and the dynamic TensorRT profile; focused tests bind them to
-# the native declarations so a production fitter change cannot silently leave preparation stale.
-PRODUCTION_DEPTH_SHORT_SIDE = 432
-PRODUCTION_DEPTH_MAX_ASPECT = 4.0
 PRODUCTION_V2_CALIBRATION = MODEL_CALIBRATIONS[0]
 PRODUCTION_DEPTH_PATCH = PRODUCTION_V2_CALIBRATION.preprocess.patch_multiple
-PRODUCTION_DEPTH_MAX_DIM = PRODUCTION_V2_CALIBRATION.preprocess.maximum_dimension
 PRODUCTION_V2_TENSOR_SHAPES = frozenset(
     PRODUCTION_V2_CALIBRATION.calibrated_input_shapes)
 PREPARATION_GEOMETRY_SCHEMA = 1
@@ -99,43 +94,6 @@ def _positive_manifest_dimension(value, description):
     return value
 
 
-def _round_to_patch(value, patch=PRODUCTION_DEPTH_PATCH):
-    """Match C++ std::round for the fitter's positive dimensions."""
-    return max(patch, int(math.floor(float(value) / patch + 0.5)) * patch)
-
-
-def fit_host_sbs_v2_depth_tensor_shape(source_width, source_height):
-    """Python mirror of ``fit_host_sbs_v2_depth_tensor_shape`` for dataset preflight."""
-    if type(source_width) is not int or type(source_height) is not int:
-        return (0, 0)
-    if source_width <= 0 or source_height <= 0:
-        return (0, 0)
-
-    patch = PRODUCTION_DEPTH_PATCH
-    aspect = source_width / source_height
-    if aspect >= 1.0:
-        fitted_aspect = min(aspect, PRODUCTION_DEPTH_MAX_ASPECT)
-    else:
-        fitted_aspect = 1.0 / min(1.0 / aspect, PRODUCTION_DEPTH_MAX_ASPECT)
-    bounded_short = min(max(PRODUCTION_DEPTH_SHORT_SIDE, patch),
-                        PRODUCTION_DEPTH_MAX_DIM)
-    max_width = max(patch, (min(source_width, PRODUCTION_DEPTH_MAX_DIM) // patch) * patch)
-    max_height = max(patch, (min(source_height, PRODUCTION_DEPTH_MAX_DIM) // patch) * patch)
-    requested_short = _round_to_patch(bounded_short, patch)
-
-    if fitted_aspect >= 1.0:
-        for height in range(min(requested_short, max_height), patch - 1, -patch):
-            width = _round_to_patch(height * fitted_aspect, patch)
-            if width <= max_width:
-                return (width, height)
-    else:
-        for width in range(min(requested_short, max_width), patch - 1, -patch):
-            height = _round_to_patch(width / fitted_aspect, patch)
-            if height <= max_height:
-                return (width, height)
-    return (patch, patch)
-
-
 def preparation_geometry_contract(clip_id, clip):
     """Validate and resolve one manifest-owned identity or center-padding transform."""
     source = clip.get("source_shape")
@@ -165,17 +123,22 @@ def preparation_geometry_contract(clip_id, clip):
             fail(f"{clip_id}: redundant evaluation_canvas must be omitted")
         method = "center-pad-black-no-resize"
 
+    # The host sees the padded canvas. Use the dump reader's bounded float32 fit so
+    # preparation cannot select a different point profile at a half-patch boundary.
+    grid = expected_capture_grid_for_source(canvas_width, canvas_height, scale=1)
+    if grid is None:
+        # Do not convert unbounded manifest integers to floats for the diagnostic.
+        if not source_raster_within_budget(canvas_width, canvas_height):
+            fail(f"{clip_id}: prepared canvas exceeds the Host SBS V2 source raster budget")
+        tensor_width, tensor_height = fit_host_sbs_v2_depth_tensor_shape(canvas_width, canvas_height)
+        fail(
+            f"{clip_id}: prepared canvas {canvas_width}x{canvas_height} fits unsupported "
+            f"V2 tensor {tensor_width}x{tensor_height}")
+    tensor_width, tensor_height = grid
     left = (canvas_width - source_width) // 2
     top = (canvas_height - source_height) // 2
     right = canvas_width - source_width - left
     bottom = canvas_height - source_height - top
-    tensor_width, tensor_height = fit_host_sbs_v2_depth_tensor_shape(
-        canvas_width, canvas_height)
-    if (tensor_width, tensor_height) not in PRODUCTION_V2_TENSOR_SHAPES:
-        fail(
-            f"{clip_id}: prepared canvas {canvas_width}x{canvas_height} fits unsupported "
-            f"V2 tensor {tensor_width}x{tensor_height}")
-
     return {
         "schema": PREPARATION_GEOMETRY_SCHEMA,
         "method": method,

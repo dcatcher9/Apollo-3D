@@ -184,6 +184,10 @@ An active package (`subtitle_conditioning.mode` is `text-mask-v1`) records:
   the mask network's band, the whole picture, and the reader requires exactly that band. When it is `true`
   they must lie inside the picture, and the picture must be one that can have a band. An
   inactive package has `mask_rows` null.
+- For a network mask, the input and output shapes must agree with the analysed picture's
+  aspect ratio under the [host's shape selection rule](../../docs/host-sbs.md#text-mask).
+  A single dump can establish which profiles could be held at a boundary. It cannot prove
+  which one the preceding frame selected. A given mask has no network profile.
 - **The plane's state**, `subtitle_plane_state.u32`: 40 little-endian words, tag `UIP4`.
   Word 2 is 1 when the observation's mask and depth are both usable. Word 3 is 1 when at least
   one pixel is protected and held at the plane, otherwise 0. Words 4..19 are the observation's

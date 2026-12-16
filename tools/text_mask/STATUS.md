@@ -1,5 +1,8 @@
 # Text mask model: where it stands
 
+The host has shipped [Simple Aster45](README.md#packaging-the-simple-model) with Q1920
+since 16 December 2026. The measurements below cover base2 and its earlier challengers.
+
 Status on 11 December 2026: the current model, the problems still open, what has been tried, and what each
 attempt gave. The numbers behind each statement are in [RESULTS.md](RESULTS.md); how to train, score and package
 is in [README.md](README.md); the host's side is in [Host SBS pipeline](../../docs/host-sbs.md#text-mask).
@@ -16,9 +19,9 @@ too), their decoration (brackets, bars, underlines), and corner logos. Text that
 screens, text printed on objects), slide, code and chart text, signatures, watermarks and scrolling comments
 (danmaku) are out of scope: the mask should leave them, and tests score them as "ignore" or "no".
 
-## The current model
+## The base2 reference model
 
-- **Name:** base2 (`weights/text_mask_simple_base2s27.pt`), packaged and in the host since 10 December 2026.
+- **Name:** base2 (`weights/text_mask_simple_base2s27.pt`), packaged on 10 December 2026.
 - **Structure** (`simple.py`, fixed by the owner on 9 December 2026: gaps are closed with data, not with new outputs
   or loss terms): one output with three answers per network pixel (ground, text, line or decoration), plus a
   training-only block output derived from the text label.

@@ -7379,19 +7379,20 @@ namespace platf::dxgi {
     }
 
     const bool blend_mouse_cursor = (cursor_alpha.visible || cursor_xor.visible) && cursor_visible;
-    const bool skip_pixels =
-      (acquisition.skip_pixels || (dropped_desktop.dropped() && !desktop_update)) &&
-      (desktop_update || capture_format != DXGI_FORMAT_UNKNOWN);
-    const bool dummy = !desktop_update && !last_content_timestamp;
-    const bool redraw_pointer = !dummy && (blend_mouse_cursor || last_pixel_cursor_visible);
-    if (!skip_pixels && !desktop_update && !redraw_pointer && !dummy) {
-      // The consumer may still hold the preceding image. Leave its pixels and metadata intact.
-      img_out.reset();
-      return capture_e::timeout;
+    const bool skip_pixels = acquisition.skip_pixels || (dropped_desktop.dropped() && !desktop_update);
+    const bool redraw_pointer = blend_mouse_cursor || last_pixel_cursor_visible;
+    if (!skip_pixels && !desktop_update) {
+      // The first acquisition after a display restart can be pointer-only. Use its desktop
+      // even for a hidden pointer, without turning mouse time into a content or damage proof.
+      // A blank substitute would release the replacement encoder's startup hold.
+      if (capture_format == DXGI_FORMAT_UNKNOWN ? !res : !redraw_pointer) {
+        img_out.reset();
+        return capture_e::timeout;
+      }
     }
 
     texture2d_t src;
-    if (desktop_update || (!skip_pixels && redraw_pointer)) {
+    if (desktop_update || !skip_pixels) {
       // A successful DDup acquisition supplies the complete desktop, even on cursor-only
       // updates. Read it while this frame is held and keep content identity independent.
       if (!res) {
@@ -7477,21 +7478,17 @@ namespace platf::dxgi {
       // Export reads only metadata. Keep the cursor in the last real desktop image independent.
       image->ddup_damage.reset();
     } else {
-      const bool reclear_dummy = !src && dummy && !image->blank && image->capture_texture;
-      if (complete_img(image, dummy)) {
+      if (complete_img(image, false)) {
         return capture_e::error;
       }
-      detail::ddup_capture_copy_plan_t copy {detail::ddup_capture_copy_kind_e::none};
-      if (src) {
-        const auto &cursor_box = image->ddup_cursor_box;
-        const RECT old_cursor {static_cast<LONG>(cursor_box.left), static_cast<LONG>(cursor_box.top),
-                               static_cast<LONG>(cursor_box.right), static_cast<LONG>(cursor_box.bottom)};
-        copy = detail::plan_ddup_capture_copy(
-          image->ddup_desktop_serial, desktop_serial_, image->ddup_damage,
-          last_ddup_damage, damage, old_cursor, width_before_rotation, height_before_rotation
-        );
-      }
-      if (copy.kind != detail::ddup_capture_copy_kind_e::none || reclear_dummy || blend_mouse_cursor) {
+      const auto &cursor_box = image->ddup_cursor_box;
+      const RECT old_cursor {static_cast<LONG>(cursor_box.left), static_cast<LONG>(cursor_box.top),
+                             static_cast<LONG>(cursor_box.right), static_cast<LONG>(cursor_box.bottom)};
+      const auto copy = detail::plan_ddup_capture_copy(
+        image->ddup_desktop_serial, desktop_serial_, image->ddup_damage,
+        last_ddup_damage, damage, old_cursor, width_before_rotation, height_before_rotation
+      );
+      if (copy.kind != detail::ddup_capture_copy_kind_e::none || blend_mouse_cursor) {
         detail::keyed_mutex_lock_t lock {image->capture_mutex.get()};
         if (const auto status = lock.lock(); status != S_OK) {
           BOOST_LOG(error) << "Failed to lock capture texture [0x"sv << util::hex(status).to_string_view() << ']';
@@ -7506,9 +7503,6 @@ namespace platf::dxgi {
           const D3D11_BOX box {static_cast<UINT>(copy.region.left), static_cast<UINT>(copy.region.top), 0u,
                                static_cast<UINT>(copy.region.right), static_cast<UINT>(copy.region.bottom), 1u};
           device_ctx->CopySubresourceRegion(image->capture_texture.get(), 0u, box.left, box.top, 0u, src.get(), 0u, &box);
-        } else if (reclear_dummy) {
-          const float rgb_black[4] {};
-          device_ctx->ClearRenderTargetView(image->capture_rt.get(), rgb_black);
         }
 
         if (blend_mouse_cursor) {
@@ -7537,7 +7531,7 @@ namespace platf::dxgi {
           device_ctx->PSSetShaderResources(0, 1, &empty_srv);
         }
       }
-      image->ddup_desktop_serial = src && !uncertain_desktop ? desktop_serial_ : 0;
+      image->ddup_desktop_serial = !uncertain_desktop ? desktop_serial_ : 0;
       image->ddup_cursor_box = cursor.visible ? ddup_cursor_bounds(cursor) : D3D11_BOX {};
 
       if (desktop_update) {

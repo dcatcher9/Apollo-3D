@@ -1220,6 +1220,67 @@ TEST_F(WindowsDdupSnapshotTest, UncertainAcquisitionRetiresOlderTextureContents)
   }
 }
 
+TEST_F(WindowsDdupSnapshotTest, FirstPointerOnlyAcquisitionUsesTheDesktopWithoutClaimingAPresent) {
+  const auto pixels = desktop_pixels(0xff123400u);
+  const auto surface = desktop_surface(pixels);
+  ASSERT_TRUE(surface);
+  constexpr POINT position {2, 3};
+  DXGI_OUTDUPL_FRAME_INFO info {};
+  pointer_update(info, position, true, true);
+  img_t first;
+  EXPECT_EQ(snapshot(info, {}, first), platf::capture_e::timeout);
+  EXPECT_FALSE(first);
+  EXPECT_EQ(image_pulls, 0u);
+
+  ASSERT_EQ(snapshot(info, surface, first), platf::capture_e::ok);
+  ASSERT_TRUE(first && first->frame_timestamp);
+  EXPECT_TRUE(first->conversion_needed);
+  EXPECT_FALSE(first->pixels_skipped);
+  EXPECT_EQ(read_image(first), with_cursor(pixels, position));
+  EXPECT_FALSE(first->content_timestamp);
+  EXPECT_FALSE(display.last_ddup_damage);
+
+  info = {};
+  pointer_update(info, position, false);
+  img_t hidden;
+  ASSERT_EQ(snapshot(info, surface, hidden), platf::capture_e::ok);
+  ASSERT_TRUE(hidden && hidden->frame_timestamp);
+  EXPECT_EQ(read_image(hidden), pixels);
+  EXPECT_FALSE(hidden->content_timestamp);
+  EXPECT_FALSE(display.last_ddup_damage);
+
+  img_t baseline;
+  ASSERT_EQ(snapshot(desktop_present(), surface, baseline), platf::capture_e::ok);
+  ASSERT_TRUE(baseline && baseline->content_timestamp && display.last_ddup_damage);
+  EXPECT_EQ(display.last_ddup_damage->token, 1u);
+  EXPECT_EQ(read_image(baseline), pixels);
+}
+
+TEST_F(WindowsDdupSnapshotTest, PointerOnlyStartupKeepsExportMetadataSeparateFromTheFirstDesktop) {
+  display.external_pixels_owner = 123u;
+  DXGI_OUTDUPL_FRAME_INFO info {};
+  pointer_update(info, {2, 3}, true, true);
+  img_t metadata;
+  ASSERT_EQ(snapshot(info, {}, metadata), platf::capture_e::ok);
+  ASSERT_TRUE(metadata && metadata->pixels_skipped && metadata->conversion_needed);
+  EXPECT_FALSE(metadata->data);
+  EXPECT_FALSE(metadata->content_timestamp);
+  EXPECT_FALSE(display.last_ddup_damage);
+
+  display.external_pixels_owner = 0u;
+  const auto pixels = desktop_pixels(0xff123400u);
+  const auto surface = desktop_surface(pixels);
+  ASSERT_TRUE(surface);
+  info = {};
+  pointer_update(info, {2, 3}, false);
+  img_t first;
+  ASSERT_EQ(snapshot(info, surface, first), platf::capture_e::ok);
+  ASSERT_TRUE(first && !first->pixels_skipped && first->conversion_needed);
+  EXPECT_EQ(read_image(first), pixels);
+  EXPECT_FALSE(first->content_timestamp);
+  EXPECT_FALSE(display.last_ddup_damage);
+}
+
 TEST_F(WindowsDdupSnapshotTest, DuplicateVisibleCursorOnlyFramesSkipCopyAfterBitmapValidation) {
   constexpr POINT position {2, 3};
   const auto pixels = desktop_pixels(0xff123400u);

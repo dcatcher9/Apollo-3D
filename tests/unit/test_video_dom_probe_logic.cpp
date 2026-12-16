@@ -752,6 +752,23 @@ TEST(VideoDomProbeLogic, TinyVisibleSliverDoesNotPromoteSmallerAdvert) {
   EXPECT_FALSE(probe::windowed_cache_refresh_matches(main.element_rect, main.visible_rect, browser, browser, main.element_rect));
 }
 
+TEST(VideoDomProbeLogic, ScrollingBelowFivePercentCannotPromoteAnotherFullCoverVideo) {
+  // The same player wins by full element area on both sides of 5% (96 columns).
+  for (const long columns : {97L, 96L, 95L}) {
+    auto main = candidate(7, {columns - 2400, 0, columns, 1080}, true, false);
+    main.visible_rect = {0, 0, columns, 1080};
+    const auto clone = candidate(2, browser);
+    for (const auto &videos : {std::array {main, clone}, std::array {clone, main}}) {
+      SCOPED_TRACE(columns);
+      EXPECT_FALSE(probe::select_authority_candidate(videos, browser).index);
+      const auto fullscreen = probe::select_authority_candidate(videos, browser, 1, true);
+      ASSERT_TRUE(fullscreen.index);
+      EXPECT_EQ(videos[*fullscreen.index].unique_id, 2);
+      EXPECT_EQ(fullscreen.reason, probe::selection_reason_e::fullscreen);
+    }
+  }
+}
+
 TEST(VideoDomProbeLogic, ScrolledVideoStripsDoNotBecomeNewScenesOrPromoteAnAdvert) {
   constexpr probe::rect_t client {0, 0, 3840, 2088};
   constexpr probe::rect_t document {0, 132, 3840, 2088};
@@ -801,6 +818,9 @@ TEST(VideoDomProbeLogic, VisibleViewportMustMeetExistingFivePercentThreshold) {
   constexpr probe::rect_t client {0, 0, 1000, 1000};
   EXPECT_TRUE(probe::credible_video_extent({0, 0, 1000, 50}, client));
   EXPECT_FALSE(probe::credible_video_extent({0, 0, 1000, 49}, client));
+  constexpr probe::rect_t odd_client {0, 0, 1001, 1001};
+  EXPECT_FALSE(probe::credible_video_extent({0, 0, 334, 150}, odd_client));  // 50,100 < 50,100.05
+  EXPECT_TRUE(probe::credible_video_extent({0, 0, 335, 150}, odd_client));
   EXPECT_FALSE(probe::windowed_video_viewport(client, {0, 0, 0, 1000}, client));
   EXPECT_FALSE(probe::windowed_video_viewport(client, client, {1200, 0, 1500, 1000}));
 }

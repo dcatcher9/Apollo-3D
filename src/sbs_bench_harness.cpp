@@ -57,6 +57,7 @@
 #include "host_sbs_completed_subtitle_programs.h"
 #include "host_sbs_gpu_trace.h"
 #include "host_sbs_observation_timeline.h"
+#include "host_sbs_resolution.h"
 #include "host_sbs_shader_cache.h"
 #include "host_sbs_subtitle_render.h"
 #include "host_sbs_v2_geometry.h"
@@ -2332,6 +2333,16 @@ namespace sbs_bench {
         return 9;
       }
       if (source_width == 0) {
+        // Preflight the full clip before uploading its first image. Raw field replay
+        // has its own geometry contract and never submits the source to TensorRT.
+        if (estimator) {
+          const auto rejection = models::host_sbs_v2_source_resolution_rejection_reason(frame_width, frame_height);
+          if (!rejection.empty()) {
+            BOOST_LOG(error) << "sbs-bench: unsupported estimator source " << frame_width << 'x'
+                             << frame_height << ": " << rejection;
+            return 9;
+          }
+        }
         source_width = frame_width;
         source_height = frame_height;
       } else if (frame_width != source_width || frame_height != source_height) {

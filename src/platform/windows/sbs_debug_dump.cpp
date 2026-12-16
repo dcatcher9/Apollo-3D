@@ -1061,7 +1061,7 @@ namespace platf::sbs_debug {
         completed.text_identity != nullptr;
       if (!detail::subtitle_capture_resources_are_authenticated(completed)) {
         BOOST_LOG(warning)
-          << "SBS debug dump: the text protection's resources are partial; dump rejected."sv;
+          << "SBS debug dump: incomplete text protection resources or mismatched mask profile; dump rejected."sv;
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
