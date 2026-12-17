@@ -329,7 +329,7 @@ authority are distinct even if their rectangles happen to match. Translating the
 changing its dimensions is not a new analysis domain, so an ordinary window move does not by itself
 reacquire the camera.
 
-### Text protection and UI plane
+## Text protection and UI plane
 
 The `text_group_planes` shader group consumes native colour, immutable Base, ParallaxState,
 the R32_UINT matte, the RGBA16F reference band and the SCT6 identity. The b2 geometry and b3
@@ -338,7 +338,7 @@ current-colour check runs before grouping. It translates full source coordinates
 the helper's cropped rows using the crop origin. The depth grid still spans the whole
 analysis picture, including above and below those rows.
 
-#### Text mask
+### Text mask
 
 Text in the picture is protected pixel by pixel. There are no lines, boxes or rectangles
 anywhere in the chain: a pixel is protected because the text mask marks it, and for no other
@@ -448,7 +448,7 @@ and 22 the recipe. Words 24–25 hold the current observation time, 26 indicates
 geometry and 27 reports ink for a given mask. Words 3, 14–15 and 28–31 are zero.
 The producer queues GPU work without a separate text readback.
 
-#### Given text mask
+### Given text mask
 
 A [Game 3D text game](reshade-sbs.md#text-games) supplies its own text: the helper loaded into it
 publishes the coverage of every piece of text the game draws. That picture is the frame's text
@@ -526,7 +526,7 @@ picture under the rows as display colour, which the draw compares with the pictu
 to warp. The completed root publishes the identity with the given rows and
 the helper's ink flag. No mask network pass runs.
 
-##### Game text layers
+#### Game text layers
 
 On a full-source or foreground-window Game 3D submission, the given mask is observed on the original
 capture before depth preprocessing. The converter can then draw the confirmed glyphs
@@ -584,7 +584,7 @@ is `depth_input_source.png`, the premultiplied text preview is `game_ink.png`, a
 `sbs.png` includes the overlay. The native captures and optional per-pixel evidence are
 described in [the dump format](../tools/sbsbench/DUMP_FORMAT.md#game-3d-text-layers).
 
-##### Ordinary group protection
+#### Ordinary group protection
 
 SCT6 must match the retained depth clock, analysis generation, source, crop, field,
 content and recipe. Each draw checks current RGB against the retained band. A repeated
