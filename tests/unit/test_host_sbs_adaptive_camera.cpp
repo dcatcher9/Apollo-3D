@@ -254,13 +254,15 @@ namespace {
     }
 
     void observe(std::uint64_t timestamp_us, float low, float high,
-                 bool collapsed = false, bool quantile_valid = true) {
+                 bool collapsed = false, bool quantile_valid = true, float near_share = 0.5f) {
       config.joint_observation_timestamp_low = static_cast<std::uint32_t>(timestamp_us);
       config.joint_observation_timestamp_high = static_cast<std::uint32_t>(timestamp_us >> 32u);
       context->UpdateSubresource(constants.Get(), 0u, nullptr, &config, 0u, 0u);
-      // Exact equal-area two-layer moments provide a known distribution without a CPU renderer.
-      std::array<float, v2::frame_stats_float_count> frame {low * .5f + high * .5f,
-        collapsed ? 0.0f : (high - low) * .5f, low, high, float(width), float(width), 1.0f, 0.0f};
+      // Exact two-layer moments let coverage change without moving either surface.
+      const float far_share = 1.0f - near_share;
+      std::array<float, v2::frame_stats_float_count> frame {low * far_share + high * near_share,
+        collapsed ? 0.0f : (high - low) * std::sqrt(near_share * far_share),
+        low, high, float(width), float(width), 1.0f, 0.0f};
       {
         frame[v2::frame_stat_percentile_low] = low;
         frame[v2::frame_stat_percentile_high] = high;
@@ -412,6 +414,29 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, CapsCurrentNearPixelsWhileLogGainAndZeroAda
   }
 }
 
+TEST_F(HostSbsAdaptiveCameraGpuTest, ForegroundCoverageMovesZeroWithoutChangingRelief) {
+  observe(100000u, 0.0f, 8.0f, false, true, 0.75f);
+  ASSERT_EQ(scalar(v2::frame_valid), 1.0f);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 5.0f);  // mean 6, midpoint 4
+  EXPECT_FLOAT_EQ(scalar(v2::gain_seed_mean_zero), 5.0f);
+  EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), 0.25f);
+  const auto near_field = map_and_limit(8.0f);
+  const auto far_field = map_and_limit(0.0f);
+  ASSERT_EQ(near_field.size(), width);
+  ASSERT_EQ(far_field.size(), width);
+  EXPECT_NEAR(near_field.front(), 0.75f * config.requested_gain, 1e-7f);
+  EXPECT_NEAR(near_field.front() - far_field.front(), 2.0f * config.requested_gain, 1e-7f);
+
+  observe(200000u, 0.0f, 8.0f, false, true, 0.875f);
+  EXPECT_FLOAT_EQ(scalar(v2::gain_target_zero), 6.0f);  // correction capped at one
+  EXPECT_GT(scalar(v2::center), 5.0f);
+  EXPECT_LT(scalar(v2::center), 6.0f);
+  observe(300000u, 0.0f, 8.0f, false, true, 0.25f);
+  EXPECT_FLOAT_EQ(scalar(v2::gain_target_zero), 2.0f);
+  EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), 0.25f);
+  EXPECT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
+}
+
 TEST_F(HostSbsAdaptiveCameraGpuTest, GapAndBadClocksEarnNoCatchupAcrossLowWordRollover) {
   const std::uint64_t first = 0xffffffffull - 350000ull;
   seed(0.0f, 4.0f, first);
@@ -544,9 +569,14 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, HostMeanAdapterIsLinearUntilHardRepresentat
   observe(100000u, 0.0f, 4.0f);
   const float inverse = scalar(v2::inverse_scale);
   const float original_zero = scalar(v2::center);
-  const auto foreground = map_and_limit(6.5f); // coordinate +2, beyond the old linear curve segment.
-  const auto nearer = map_and_limit(8.75f); // coordinate +3, still below the representation cap.
-  const auto background = map_and_limit(-2.5f); // coordinate -2 must also remain linear.
+  // Place the samples at normalized coordinates +2, +3 and -2 for the calibrated divisor.
+  const float divisor = std::max(2.0f, config.raw_coordinate_scale);
+  ASSERT_FLOAT_EQ(inverse, 1.0f / divisor);
+  const float foreground_depth = original_zero + 2.0f * divisor;
+  const float nearer_depth = original_zero + 3.0f * divisor;
+  const auto foreground = map_and_limit(foreground_depth);
+  const auto nearer = map_and_limit(nearer_depth);
+  const auto background = map_and_limit(original_zero - 2.0f * divisor);
   ASSERT_EQ(foreground.size(), width);
   ASSERT_EQ(nearer.size(), width);
   ASSERT_EQ(background.size(), width);
@@ -561,8 +591,8 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, HostMeanAdapterIsLinearUntilHardRepresentat
   observe(200000u, 10.0f, 14.0f);
   ASSERT_GT(scalar(v2::center), original_zero);
   EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), inverse);
-  const auto shifted_foreground = map_and_limit(6.5f);
-  const auto shifted_nearer = map_and_limit(8.75f);
+  const auto shifted_foreground = map_and_limit(foreground_depth);
+  const auto shifted_nearer = map_and_limit(nearer_depth);
   ASSERT_EQ(shifted_foreground.size(), width);
   ASSERT_EQ(shifted_nearer.size(), width);
   EXPECT_NEAR(shifted_nearer.front() - shifted_foreground.front(), separation, 1.0e-8f);
@@ -587,7 +617,7 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, HostMeanAdapterIsLinearUntilHardRepresentat
   words = v2::state_initial_words;
   context->UpdateSubresource(state.buffer.Get(), 0u, nullptr, words.data(), 0u, 0u);
   observe(300000u, 10.0f, 14.0f);
-  const auto translated_coordinate = map_and_limit(16.5f);
+  const auto translated_coordinate = map_and_limit(foreground_depth + 10.0f);
   ASSERT_EQ(translated_coordinate.size(), width);
   EXPECT_NEAR(translated_coordinate.front(), foreground.front(), 1.0e-8f);
   observe(400000u, -14.0f, -10.0f);

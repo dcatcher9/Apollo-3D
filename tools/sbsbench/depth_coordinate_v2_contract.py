@@ -28,6 +28,8 @@ CALIBRATED_DEFAULT_NAMES = (
     "adaptive_time_constant_seconds",
     "adaptive_log_scale_rate",
     "adaptive_zero_budget_per_second",
+    "adaptive_zero_midpoint_share",
+    "adaptive_zero_max_half_span_share",
     "adaptive_max_tick_gap_ms",
     "host_percentile_bin_count",
     "host_percentile_low",
@@ -168,6 +170,8 @@ class CalibratedDefaults:
     adaptive_time_constant_seconds: float
     adaptive_log_scale_rate: float
     adaptive_zero_budget_per_second: float
+    adaptive_zero_midpoint_share: float
+    adaptive_zero_max_half_span_share: float
     adaptive_max_tick_gap_ms: float
     host_percentile_bin_count: float
     host_percentile_low: float
@@ -501,6 +505,9 @@ def load_contract(path: Path = CONTRACT_PATH) -> dict[str, Any]:
                 raise ValueError("convergence_curve_default must be exactly zero")
         elif float(value) <= 0.0:
             raise ValueError(f"depth-coordinate-v2 default {name} must be positive")
+    for name in ("adaptive_zero_midpoint_share", "adaptive_zero_max_half_span_share"):
+        if defaults[name] > 1.0:
+            raise ValueError(f"{name} cannot exceed one")
     if defaults["max_horizontal_slope"] >= 1.0:
         raise ValueError("max_horizontal_slope must be below one")
     majorant_share = _float32(defaults["vertical_majorant_share"])

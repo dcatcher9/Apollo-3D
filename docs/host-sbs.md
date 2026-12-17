@@ -37,7 +37,7 @@ flowchart LR
     DAV2["Authenticated DAV2 Small + frozen ZipDepth convex 2x"]
     MASKNET["Text mask network (whole picture, nearest trained shape)"]
     TEXTPLANE["Current matte and observation identity"]
-    CAMERA["Continuous mean zero and robust amplitude"]
+    CAMERA["Foreground-adjusted zero and robust amplitude"]
     CURVE["Linear relative-depth coordinate"]
     CONTAINER["Independent signed displacement bound"]
     VERTICAL["75/25 vertical envelope share"]
@@ -75,8 +75,8 @@ with their callers. ReShade games that export a finished stereo pair bypass this
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 147/tag `0xAD57F68B`, canonical SHA-256
-`19ea0b2aebc53dd82c7bac46469cfb3a0682c4daf811bd8c273e20d8e47fdc67`. It binds the
+schema 148/tag `0x15022F85`, canonical SHA-256
+`61fcf0f3654b17f8f55aa5228fde1a70bcfa99d5f96170fcba6075894e639b26`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -95,8 +95,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 17 | `ea340983298105719bb1b68497399e016887456b4436c38e158b8fc76979bb31` |
-| `parallax_v2_live_renderer` | 2 | `9ac8d5970f1ba0d083d0277ac0e3d18fc306c1bef463f557ea19e5f65bd6d737` |
+| `parallax_v2_producer` | 17 | `2ed73f0550372b05af04e697e12cea8f1f64934eec3da0dfbac4077a52a2179c` |
+| `parallax_v2_live_renderer` | 2 | `071858b5e409bdb936d92897f834440fc5531621c706e36c21a06671d7b2e769` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -108,7 +108,7 @@ The contract admits the following production calibration:
 | Production composite | `prod_dav2_zipdepth_c2x_high_opset18` |
 | Internal DAV2 output shapes | 12 landscape shapes, their portrait transposes and one square in [Authenticated resolution fitting](#authenticated-resolution-fitting). The [Q1920 hybrid](host-sbs-prod-zipdepth-convex2x.md#q1920) resizes the fused image to a patch-aligned 0.6875× ViT input. |
 | Fused public/analysis/live shapes | Exactly twice each internal width and height |
-| Raw coordinate scale | `2.25` DAV2 units |
+| Raw coordinate scale | `2.0` DAV2 units |
 | Gain per pop unit | `0.00375` source U |
 | Direct parallax container | `0.04` source U per eye |
 | Maximum horizontal slope | `0.5` |
@@ -154,9 +154,28 @@ and overwrites the normalization histogram before the unchanged range EMA consum
 separate normalization-histogram traversal is retired. Sharing the scan does not merge statistical
 authority or normalize geometry into `[0,1]`.
 
-The continuously observed targets are `zero_target = mean(raw)` and
-`D_target = max((P95-P05)/2, raw_coordinate_scale)`, where the authenticated model's
-`raw_coordinate_scale` is currently `2.25`. The inverse-scale target is `k_target = 1/D_target`.
+The camera observes two targets from the same statistics. Higher depth values are nearer.
+
+```text
+half_span   = (P95 - P05) / 2
+midpoint    = P05 + half_span
+correction  = clamp(0.5 * (mean(raw) - midpoint), 0, 0.25 * half_span)
+zero_target = mean(raw) - correction
+D_target    = max(half_span, raw_coordinate_scale)
+k_target    = 1 / D_target
+```
+
+When a near subject grows to fill most of the frame, the mean can follow it toward the
+viewer. Above the robust midpoint, the zero target follows half of that excess until
+the correction reaches one eighth of the P05–P95 span. Below the midpoint it stays at
+the mean. For example, with surfaces at 0 and 8 and near coverage rising from 50% to
+75%, the target moves from 4 to 5 instead of 6. The divisor stays at 4. This is a
+distribution heuristic. It does not track objects, and changes in percentile membership
+can move the midpoint. The cap uses the observed span even in shallow scenes.
+
+The authenticated model's `raw_coordinate_scale` is currently `2.0`. The floor sets the
+target divisor for a P05–P95 span up to 4.0 DAV2 units. Above that span, the observed
+half-span sets the target divisor.
 The floor is the existing model-specific artistic amplitude reference, not a measured noise floor
 or a conversion to physical inverse distance. It prevents tiny positive contrast from automatically
 earning full stereo strength. No normalized `[0,1]` depth texture is needed. This adapter does not
@@ -285,7 +304,7 @@ invalidates normalization without changing V2's finite-value moment semantics. T
 resolve writes both records before normalization continues; there is no second full-tensor min/max
 traversal.
 
-The first valid observation initializes the zero plane to the arithmetic mean and the amplitude
+The first valid observation initializes the zero plane to the foreground-adjusted target and the amplitude
 to its robust model-prior-bounded spread. Subsequent genuine source-time observations adapt both
 continuously. Occupancy-weighted mean statistics
 include peripheral foreground without selecting a preferred central object.

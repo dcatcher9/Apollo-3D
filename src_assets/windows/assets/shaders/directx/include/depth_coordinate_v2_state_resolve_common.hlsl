@@ -90,7 +90,12 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
     // The model's calibrated raw scale is an artistic amplitude prior, not a noise floor or a
     // physical inverse-distance conversion. Tiny raw contrast cannot earn full disparity.
     float target_reference = max(half_span, v2_raw_coordinate_scale);
-    precise float target_zero = mean;
+    // Resist following a foreground subject as it takes over the frame. Use the
+    // observed span for the cap so the scale floor cannot amplify a shallow scene.
+    precise float midpoint = low + half_span;
+    precise float correction = clamp((mean - midpoint) * v2_adaptive_zero_midpoint_share,
+        0.0f, half_span * v2_adaptive_zero_max_half_span_share);
+    precise float target_zero = mean - correction;
     precise float target_inverse = 1.0f / target_reference;
     bool usable = V2_FRAME_STATS_VALID(frame1) == 1.0f &&
         V2Finite(minimum) && V2Finite(maximum) && V2Finite(mean) &&
@@ -101,7 +106,7 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
         V2Finite(V2_FRAME_STATS_PERCENTILE_BIN_WIDTH(quantiles)) &&
         V2_FRAME_STATS_PERCENTILE_BIN_WIDTH(quantiles) >= 0.0f &&
         V2Finite(half_span) && V2Finite(v2_raw_coordinate_scale) && v2_raw_coordinate_scale > 0.0f &&
-        V2Finite(target_reference) && target_reference > 0.0f &&
+        V2Finite(target_zero) && V2Finite(target_reference) && target_reference > 0.0f &&
         V2Finite(target_inverse) && target_inverse > 0.0f;
     if (!usable) {
         DisarmAdaptiveCamera(camera_state);

@@ -4370,7 +4370,7 @@ namespace models {
       }
       parallax_v2_producer_active = true;
       BOOST_LOG(info)
-        << "Host SBS adaptive plane: continuous mean zero, robust Host depth scale, "
+        << "Host SBS adaptive plane: foreground-adjusted zero, robust Host depth scale, "
            "independent artistic gain, linear mapping, per-group text targets; "
         << "maximum per-eye source-U displacement=" << depth_coordinate_v2::direct_container_limit
         << ", source clock=monotonic microseconds.";

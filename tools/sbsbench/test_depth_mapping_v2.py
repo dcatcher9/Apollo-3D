@@ -48,7 +48,7 @@ class DepthMappingV2Test(unittest.TestCase):
         self.assertGreater(calibration.scale, 0.5)
         self.assertLessEqual(calibration.scale, 3.5)
 
-    def test_coordinate_observation_uses_arithmetic_mean_without_histogram_staging(self):
+    def test_background_dominated_field_keeps_mean_zero(self):
         raw = np.asarray([[-1.0, 0.0, 1.0, 8.0]], dtype=np.float64)
         selection = observe_raw_coordinate(raw)
         self.assertEqual(selection.selected_center, float(np.mean(raw)))
@@ -58,6 +58,18 @@ class DepthMappingV2Test(unittest.TestCase):
         self.assertAlmostEqual(result.diagnostics.center_mean, selection.observed_mean)
         self.assertAlmostEqual(result.diagnostics.selected_center, selection.selected_center)
         self.assertEqual(result.diagnostics.coordinate_observation, selection)
+
+    def test_foreground_correction_is_bounded_by_observed_span_even_below_floor(self):
+        for span in (1.0, 8.0):
+            for count, target in ((4, 0.5), (5, 0.5625), (6, 0.625), (7, 0.75)):
+                with self.subTest(span=span, count=count):
+                    raw = np.array([[0.0] * (8 - count) + [span] * count]) - 3.0
+                    result = generate_depth_mapping_v2(raw)
+                    self.assertAlmostEqual(result.diagnostics.center_mean, float(raw.mean()))
+                    self.assertAlmostEqual(result.diagnostics.selected_center, span * target - 3.0)
+                    self.assertAlmostEqual(float(np.ptp(result.canonical)),
+                                           span / max(span / 2, MappingV2Config().raw_coordinate_scale),
+                                           places=6)
 
     def test_collapse_is_absolute_and_keeps_requested_gain_diagnostic(self):
         config = MappingV2Config(

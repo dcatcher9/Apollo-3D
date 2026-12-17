@@ -1,5 +1,5 @@
 {
-  "schema": 147,
+  "schema": 148,
   "vector_width": 4,
   "capture_provenance": {
     "schema": 3,
@@ -294,7 +294,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "ea340983298105719bb1b68497399e016887456b4436c38e158b8fc76979bb31"
+    "source_closure_sha256": "2ed73f0550372b05af04e697e12cea8f1f64934eec3da0dfbac4077a52a2179c"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,
@@ -308,6 +308,8 @@
     "adaptive_time_constant_seconds": 0.5,
     "adaptive_log_scale_rate": 0.6931471805599453,
     "adaptive_zero_budget_per_second": 1.0,
+    "adaptive_zero_midpoint_share": 0.5,
+    "adaptive_zero_max_half_span_share": 0.25,
     "adaptive_max_tick_gap_ms": 250.0,
     "host_percentile_bin_count": 256.0,
     "host_percentile_low": 0.05,
@@ -320,7 +322,7 @@
       "depth_model": "depth_anything_v2_fp16",
       "depth_model_url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx",
       "onnx_sha256": "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
-      "raw_coordinate_scale": 2.25,
+      "raw_coordinate_scale": 2.0,
       "calibrated_input_shapes": [
         {
           "width": 770,

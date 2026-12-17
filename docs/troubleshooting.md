@@ -120,7 +120,7 @@ version, GPU, or authenticated shape contract.
 
 ### Depth or pop changes between shots
 
-V2 follows the mean zero plane and robust depth amplitude continuously at bounded rates and applies
+V2 follows the foreground-adjusted zero plane and robust depth amplitude at bounded rates and applies
 the literal configured pop. It has no scene-cut detection, so the plane moves smoothly after an
 editorial cut. Capture a Dump 3D frame and exact frame identity rather than tuning unrelated
 geometry constants. The controller is owned by

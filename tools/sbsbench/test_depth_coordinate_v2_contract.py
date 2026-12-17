@@ -236,6 +236,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             144: "66382f7c907d2ed1b6bfebb6f666efe6c8988ae432835108e7966f518323db5b",
             # Aster45 replaces the Simple text mask while retaining Q1920.
             147: "19ea0b2aebc53dd82c7bac46469cfb3a0682c4daf811bd8c273e20d8e47fdc67",
+            # Bound the foreground correction by observed span and lower the divisor floor to 2.0.
+            148: "61fcf0f3654b17f8f55aa5228fde1a70bcfa99d5f96170fcba6075894e639b26",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -243,14 +245,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0xAD57F68B)
+        self.assertEqual(generator.contract_tag(contract), 0x15022F85)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "ad57f68b661b9f9b30a761eae6d8dfcb5ad51d28bc5ed53197a31c0e09214b32",
+            "15022f854a7bd0207cc068f678b68cad0dc7dc08771895cbe3d46a622e1e4a6b",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "ea340983298105719bb1b68497399e016887456b4436c38e158b8fc76979bb31",
+            "2ed73f0550372b05af04e697e12cea8f1f64934eec3da0dfbac4077a52a2179c",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -366,7 +368,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertEqual(
             calibration.onnx_sha256,
             "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04")
-        self.assertEqual(calibration.raw_coordinate_scale, 2.25)
+        self.assertEqual(calibration.raw_coordinate_scale, 2.0)
         self.assertEqual(
             calibration.preprocess.profile,
             "apollo-dav2-centered-integer-contain-edge-pad-area-hdr-srgb-imagenet-v2")
@@ -470,7 +472,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 147u',
+                'contract_schema = 148u',
                 'text_mask_contract_schema = 47u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
@@ -509,7 +511,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 147u',
+                '#define V2_CONTRACT_SCHEMA 148u',
                 '#define V2_TEXT_IDENTITY_RECIPE 28u',
                 '#define V2_TEXT_IDENTITY_SCHEMA 6u',
                 '#define V2_TEXT_IDENTITY_MATTE_VALID_WORD 23u',

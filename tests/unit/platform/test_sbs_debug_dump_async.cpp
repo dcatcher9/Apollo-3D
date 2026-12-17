@@ -1461,7 +1461,7 @@ namespace {
   TEST(SbsDebugDumpAsyncTest, NativeAdaptiveStateSerializationAdmitsStartupAndDisarmedFlatTuples) {
     auto frame = gpu_trace_frame();
     frame.parallax_v2_joint_plane_mode = 3u;
-    frame.parallax_v2_raw_coordinate_scale = 2.25f;
+    frame.parallax_v2_raw_coordinate_scale = v2::model_calibrations.front().raw_coordinate_scale;
     frame.parallax_v2_requested_pop_strength = 1.75f;
     frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.75f);
     std::vector<float> stats {2.0f, 0.5f, 1.0f, 4.0f, 16.0f, 16.0f, 1.0f, 0.0f};
@@ -1517,7 +1517,7 @@ namespace {
   TEST(SbsDebugDumpAsyncTest, NativeAdaptiveSerializationRequiresQuantilesForValidOutput) {
     auto frame = gpu_trace_frame();
     frame.parallax_v2_joint_plane_mode = 3u;
-    frame.parallax_v2_raw_coordinate_scale = 2.25f;
+    frame.parallax_v2_raw_coordinate_scale = v2::model_calibrations.front().raw_coordinate_scale;
     frame.parallax_v2_requested_pop_strength = 1.0f;
     frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.0f);
     v2::state_words_t words {};
@@ -1557,7 +1557,7 @@ namespace {
 
   TEST(SbsDebugDumpAsyncTest, NativeFlatSerializationRejectsMalformedQuantileTails) {
     auto frame = gpu_trace_frame();
-    frame.parallax_v2_raw_coordinate_scale = 2.25f;
+    frame.parallax_v2_raw_coordinate_scale = v2::model_calibrations.front().raw_coordinate_scale;
     frame.parallax_v2_requested_pop_strength = 1.0f;
     frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.0f);
     for (const auto mode : {v2::adaptive_policy_id}) {

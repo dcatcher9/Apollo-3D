@@ -3,8 +3,8 @@
 #ifndef DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 #define DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 
-#define V2_CONTRACT_SCHEMA 147u
-#define V2_CONTRACT_TAG 0xAD57F68Bu
+#define V2_CONTRACT_SCHEMA 148u
+#define V2_CONTRACT_TAG 0x15022F85u
 #define V2_SHADOW_STATE_WORD_COUNT 28u
 #define V2_SHADOW_STATE_VECTOR_COUNT 7u
 #define V2_TEXT_IDENTITY_SCHEMA 6u
@@ -143,6 +143,10 @@ static const float v2_adaptive_time_constant_seconds = V2_ADAPTIVE_TIME_CONSTANT
 static const float v2_adaptive_log_scale_rate = V2_ADAPTIVE_LOG_SCALE_RATE;
 #define V2_ADAPTIVE_ZERO_BUDGET_PER_SECOND 1.0f
 static const float v2_adaptive_zero_budget_per_second = V2_ADAPTIVE_ZERO_BUDGET_PER_SECOND;
+#define V2_ADAPTIVE_ZERO_MIDPOINT_SHARE 0.5f
+static const float v2_adaptive_zero_midpoint_share = V2_ADAPTIVE_ZERO_MIDPOINT_SHARE;
+#define V2_ADAPTIVE_ZERO_MAX_HALF_SPAN_SHARE 0.25f
+static const float v2_adaptive_zero_max_half_span_share = V2_ADAPTIVE_ZERO_MAX_HALF_SPAN_SHARE;
 #define V2_ADAPTIVE_MAX_TICK_GAP_MS 250.0f
 static const float v2_adaptive_max_tick_gap_ms = V2_ADAPTIVE_MAX_TICK_GAP_MS;
 #define V2_HOST_PERCENTILE_BIN_COUNT 256.0f

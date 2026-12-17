@@ -51,6 +51,7 @@ class MappingV2Config:
 
 @dataclass(frozen=True)
 class CoordinateCalibration:
+    observed_mean: float
     center: float
     observed_std: float
     scale: float
@@ -62,7 +63,7 @@ class CoordinateCalibration:
 
 @dataclass(frozen=True)
 class CoordinateObservation:
-    """Deterministic diagnostics for one arithmetic-mean camera acquisition."""
+    """Observed mean and selected zero for one camera acquisition."""
 
     observed_mean: float
     selected_center: float
@@ -186,7 +187,8 @@ def calibrate_coordinate(
         config: MappingV2Config = MappingV2Config()) -> CoordinateCalibration:
     _validate_config(config)
     raw = _require_raw_depth(raw_depth)
-    center = float(np.mean(raw, dtype=np.float64))
+    observed_mean = float(np.mean(raw, dtype=np.float64))
+    center = observed_mean
     observed_std = float(np.std(raw, dtype=np.float64))
     # Match the native 256-bin bounded percentile definition, not sorted quantiles.
     raw_min, raw_max = float(np.min(raw)), float(np.max(raw))
@@ -200,13 +202,18 @@ def calibrate_coordinate(
         high = int(np.searchsorted(cumulative, math.ceil(raw.size * V2_DEFAULTS.host_percentile_high)))
         p05 = raw_min + span * low / bins
         p95 = min(raw_max, raw_min + span * (high + 1) / bins)
-        scale = max((p95 - p05) * 0.5, scale)
+        half_span = (p95 - p05) * 0.5
+        scale = max(half_span, scale)
+        excess = max(0.0, observed_mean - (p05 + half_span))
+        center -= min(excess * V2_DEFAULTS.adaptive_zero_midpoint_share,
+                      half_span * V2_DEFAULTS.adaptive_zero_max_half_span_share)
     raw_min = float(np.min(raw))
     raw_max = float(np.max(raw))
     if not all(math.isfinite(value) for value in (
             center, observed_std, scale, raw_min, raw_max)):
         raise ValueError("moment calibration produced a non-finite coordinate")
     return CoordinateCalibration(
+        observed_mean=observed_mean,
         center=center,
         observed_std=observed_std,
         scale=scale,
@@ -220,7 +227,7 @@ def calibrate_coordinate(
 def _observation_from_calibration(
         calibration: CoordinateCalibration) -> CoordinateObservation:
     return CoordinateObservation(
-        observed_mean=calibration.center,
+        observed_mean=calibration.observed_mean,
         selected_center=calibration.center,
         convergence_curve=V2_DEFAULTS.convergence_curve_default,
         raw_min=calibration.raw_min,
@@ -231,7 +238,7 @@ def _observation_from_calibration(
 def observe_raw_coordinate(
         raw_depth: np.ndarray,
         config: MappingV2Config = MappingV2Config()) -> CoordinateObservation:
-    """Observe the arithmetic-mean zero target for one diagnostic field."""
+    """Observe the foreground-adjusted zero target for one diagnostic field."""
 
     return _observation_from_calibration(calibrate_coordinate(raw_depth, config))
 
@@ -378,7 +385,7 @@ def generate_depth_mapping_v2(
         zero = np.zeros(raw.shape, dtype=np.float32)
         diagnostics = MappingV2Diagnostics(
             shape=raw.shape,
-            center_mean=calibration.center,
+            center_mean=calibration.observed_mean,
             selected_center=coordinate_observation.selected_center,
             coordinate_observation=coordinate_observation,
             observed_std=calibration.observed_std,
@@ -450,7 +457,7 @@ def generate_depth_mapping_v2(
     p01, p50, p99 = _canonical_quantiles(canonical)
     diagnostics = MappingV2Diagnostics(
         shape=raw.shape,
-        center_mean=calibration.center,
+        center_mean=calibration.observed_mean,
         selected_center=coordinate_observation.selected_center,
         coordinate_observation=coordinate_observation,
         observed_std=calibration.observed_std,

@@ -65,6 +65,8 @@ EXPECTED_DEFAULT_NAMES = (
     "adaptive_time_constant_seconds",
     "adaptive_log_scale_rate",
     "adaptive_zero_budget_per_second",
+    "adaptive_zero_midpoint_share",
+    "adaptive_zero_max_half_span_share",
     "adaptive_max_tick_gap_ms",
     "host_percentile_bin_count",
     "host_percentile_low",
@@ -415,6 +417,9 @@ def validate_contract(
             not 0.0 < calibrated_defaults["host_percentile_low"] <
             calibrated_defaults["host_percentile_high"] < 1.0):
         raise ValueError("Host percentile histogram bins or ranks are invalid")
+    for name in ("adaptive_zero_midpoint_share", "adaptive_zero_max_half_span_share"):
+        if calibrated_defaults[name] > 1.0:
+            raise ValueError(f"{name} cannot exceed one")
     if calibrated_defaults["adaptive_max_tick_gap_ms"] != 250:
         raise ValueError("adaptive source-clock gap limit is invalid")
     for name in ("max_horizontal_slope", "max_vertical_shear"):
