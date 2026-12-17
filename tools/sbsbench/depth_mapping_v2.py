@@ -25,6 +25,7 @@ except ImportError:  # Direct script/module loading from tools/sbsbench.
 
 DIRECT_PARALLAX_SOURCE_U_LIMIT = V2_DEFAULTS.direct_container_limit
 
+
 def vertical_share_coefficients(majorant_share: float) -> Tuple[float, float]:
     """Return the exact float32 coefficients consumed by the HLSL vertical blend."""
 
@@ -241,12 +242,6 @@ def observe_raw_coordinate(
     """Observe the foreground-adjusted zero target for one diagnostic field."""
 
     return _observation_from_calibration(calibrate_coordinate(raw_depth, config))
-
-
-
-
-
-
 
 
 def linear_relative_coordinate(raw_depth: np.ndarray, center: float, scale: float,

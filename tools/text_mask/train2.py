@@ -634,7 +634,7 @@ def main(keys=KEYS, *, model_factory=Net, loss_fn=losses, trainer='train2.py'):
             save_checkpoint(dict(kind='net', model=m.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
                                  step=step + 1, log=log, rng=torch.get_rng_state(), cuda_rng=torch.cuda.get_rng_state(),
                                  acc=acc, seen=seen, elapsed=time.monotonic() - t0, args=args),
-                       a.out / f'ckpt-{step + 1}.pt')
+                            a.out / f'ckpt-{step + 1}.pt')
     save_checkpoint(dict(kind='net', model=m.state_dict(), args=args), a.out / 'net.pt')
     (a.out / 'log.json').write_text(json.dumps(log), encoding='utf-8')
     print(f'done {a.steps} steps in {time.monotonic() - t0:.0f} s, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} '

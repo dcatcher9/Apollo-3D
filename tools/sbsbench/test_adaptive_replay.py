@@ -153,8 +153,7 @@ class AdaptiveReplayPreflightTests(unittest.TestCase):
                 mock.patch.object(replay.run_eval, "expected_depth_model", return_value=self.model), \
                 mock.patch.object(replay.run_eval, "run_engine_preflight") as generic, \
                 mock.patch.object(replay, "run_harness") as harness, \
-                mock.patch.object(replay, "run_engine_preflight", side_effect=
-                                  replay.EvidenceError("preflight sentinel")) as preflight, \
+                mock.patch.object(replay, "run_engine_preflight", side_effect=replay.EvidenceError("preflight sentinel")) as preflight, \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
             result = replay.main([
                 str(self.frames), "--build-dir", str(self.build), "--conf", str(self.conf),
@@ -259,7 +258,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     (16, (0, 0, *field_shape))):
                 for index, value in enumerate(values):
                     self.mutate_trace_word(treatment, frame_id,
-                        replay.TRACE_RECORD_IDENTITY_BEGIN + offset + index, value)
+                                           replay.TRACE_RECORD_IDENTITY_BEGIN + offset + index, value)
         engine_sha256 = "e" * 64
         manifest_sha256 = "f" * 64
         return {
@@ -515,10 +514,10 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 "field_height": 434,
                 "domain_tag": 0x1234,
                 "input_domain_reset": bool(modes and
-                    words[replay.TRACE_HEADER_WORDS +
-                          (frame_count - 1) * record_words +
-                          replay.TRACE_RECORD_FLAGS] &
-                    replay.TRACE_FLAG_INPUT_DOMAIN_RESET),
+                                           words[replay.TRACE_HEADER_WORDS +
+                                                 (frame_count - 1) * record_words +
+                                                 replay.TRACE_RECORD_FLAGS] &
+                                           replay.TRACE_FLAG_INPUT_DOMAIN_RESET),
             },
             "per_frame_artifact_scope": replay.PER_FRAME_ARTIFACT_SCOPE,
             "gpu_trace_source": {
@@ -1081,7 +1080,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                         (16, (0, 0, 770, 434))):
                     for index, value in enumerate(values):
                         self.mutate_trace_word(treatment, frame_id,
-                            replay.TRACE_RECORD_IDENTITY_BEGIN + offset + index, value)
+                                               replay.TRACE_RECORD_IDENTITY_BEGIN + offset + index, value)
             with self.assertRaisesRegex(replay.EvidenceError, "downgraded"):
                 replay.validate_contract_and_trace(
                     control, treatment, 2,

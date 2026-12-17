@@ -22,9 +22,9 @@ def line(t, text, level='INFO'):
 
 def output(t, published, fg, flat, fresh, missing, runtime='0x1', fading=0):
     return line(t, f'[Sunshine 3D] Sunshine SBS output: published={published} fg={fg} scene_flat={flat} '
-                   f'scene_fading={fading} published_fresh_depth={fresh} published_reused_depth=0 '
-                   f'published_depth_missing={missing} (unavailable={missing} reuse_after_gap=0 reuse_other_source=0) '
-                   f'runtime={runtime} generation=1; cumulative')
+                f'scene_fading={fading} published_fresh_depth={fresh} published_reused_depth=0 '
+                f'published_depth_missing={missing} (unavailable={missing} reuse_after_gap=0 reuse_other_source=0) '
+                f'runtime={runtime} generation=1; cumulative')
 
 
 def hitch(step, ms, began=5000.0):
@@ -54,30 +54,30 @@ def ui(t, source, covered, alpha, candidates, accepted, pixels=1000, hudless=(0,
                 'n=0 d=0.000 valid=0 ran=0 verdict=none')
     image, pre_ui_d, pre_ui_valid = pre_ui
     return line(t, f'[Sunshine 3D] Sunshine UI protection: runtime={runtime} mode={mode} rendered={rendered} '
-                   f'mask_path=1 input=automatic_gpu_mask retained=1 fg={fg} fg_known=1 fg_enabled={fg} '
-                   f'input_state=input_seen detection={detection} selected=automatic source=automatic '
-                   f'source_availability={availability} '
-                   f'sampled_source={source} sampled_covered={covered} sampled_pixels={pixels} '
-                   f'sampled_candidates=0x{candidates:x} sampled_alpha_covered={joined(alpha)} '
-                   f'sampled_alpha_invalid={joined(invalid)} '
-                   f'accepted=0x{accepted:x} sampled_layer={{covered={layer[0]} invalid={layer[1]} opaque=0}} '
-                   f'sampled_one_way={{strong={joined(strong)} contradicted={joined(contradicted)}}} '
-                   f'sampled_reason={reason} sampled_refused={refused} sampled_reused={reused} '
-                   f'sampled_hudless={{changed={hudless[0]} unchanged={hudless[1]} invalid=0 matching_tiles={tiles} '
-                   f'lit={lit}}} sampled_alpha_opaque=0/0 sampled_inferred_opaque=0/{alpha[3]} '
-                   f'sampled_claims=0x{claims:x} sampled_h1={{applied={h1} winner={winner}}} '
-                   f'sampled_scene={{{measured}}} '
-                   f'sampled_pre_ui_scene={{image={image} n={463 if pre_ui_valid else 0} d={pre_ui_d:.3f} '
-                   f'valid={pre_ui_valid}}} scene_guard={{hidden={guard[0]} pre_ui={guard[1]} refuted={guard[2]} '
-                   f'proven={guard[3]}}} '
-                   f'sampled_pre_ui_pixels={{match={pre_ui_pixels[0]} image_lit={pre_ui_pixels[1]}}} '
-                   f'sampled_declared_one_way={{strong={joined(declared[0])} contradicted={joined(declared[1])}}} '
-                   'status_revision=1')
+                f'mask_path=1 input=automatic_gpu_mask retained=1 fg={fg} fg_known=1 fg_enabled={fg} '
+                f'input_state=input_seen detection={detection} selected=automatic source=automatic '
+                f'source_availability={availability} '
+                f'sampled_source={source} sampled_covered={covered} sampled_pixels={pixels} '
+                f'sampled_candidates=0x{candidates:x} sampled_alpha_covered={joined(alpha)} '
+                f'sampled_alpha_invalid={joined(invalid)} '
+                f'accepted=0x{accepted:x} sampled_layer={{covered={layer[0]} invalid={layer[1]} opaque=0}} '
+                f'sampled_one_way={{strong={joined(strong)} contradicted={joined(contradicted)}}} '
+                f'sampled_reason={reason} sampled_refused={refused} sampled_reused={reused} '
+                f'sampled_hudless={{changed={hudless[0]} unchanged={hudless[1]} invalid=0 matching_tiles={tiles} '
+                f'lit={lit}}} sampled_alpha_opaque=0/0 sampled_inferred_opaque=0/{alpha[3]} '
+                f'sampled_claims=0x{claims:x} sampled_h1={{applied={h1} winner={winner}}} '
+                f'sampled_scene={{{measured}}} '
+                f'sampled_pre_ui_scene={{image={image} n={463 if pre_ui_valid else 0} d={pre_ui_d:.3f} '
+                f'valid={pre_ui_valid}}} scene_guard={{hidden={guard[0]} pre_ui={guard[1]} refuted={guard[2]} '
+                f'proven={guard[3]}}} '
+                f'sampled_pre_ui_pixels={{match={pre_ui_pixels[0]} image_lit={pre_ui_pixels[1]}}} '
+                f'sampled_declared_one_way={{strong={joined(declared[0])} contradicted={joined(declared[1])}}} '
+                'status_revision=1')
 
 
 def accepted_now(t, value):
     return line(t, f'[Sunshine 3D] Sunshine UI protection: accepted UI sources are now {value}; remembered for later '
-                   'sessions of this game')
+                'sessions of this game')
 
 
 # The groups and keys of format_ui_counters (game3d_ui_counters.h), in its order.
@@ -498,8 +498,8 @@ class ReadinessReport(unittest.TestCase):
         # Time with depth still counts around a loss, and only the runtime that lost depth is excused.
         def readiness(t, kind, present, runtime='0x1', reason='retained_depth_expired'):
             return line(t, f'[Sunshine 3D] Sunshine depth readiness: {kind} reason={reason} runtime={runtime} '
-                           f'present={present} unavailable_ms=0; provider=Streamline prior_present=1 '
-                           f'selection=inactive_views')
+                        f'present={present} unavailable_ms=0; provider=Streamline prior_present=1 '
+                        f'selection=inactive_views')
         head = BASE[:-3]  # Without its output counter lines.
         before = output('10:00:05', 100, 0, 0, 100, 0)
         bare = ui('10:00:06', 0, 0, (0, 0, 0, 0), 0x0, 0x0, pixels=0, detection='searching',
@@ -634,7 +634,7 @@ class ReadinessReport(unittest.TestCase):
     def test_export_pauses_are_judged_by_their_class(self):
         def pause(t, reason, kind):
             return line(t, f'[Sunshine 3D] Sunshine SBS: export inactive ({reason}, {kind}); waiting for a valid '
-                           'focused technique')
+                        'focused technique')
         # The host's and the game's own pauses are routine: a host that reconnects replaces the ring, an HDR toggle
         # changes the colour space, a host attaching between a render and its export changes the transfer.
         for reason in ('ring_replaced', 'color_space_changed', 'consumer_transfer_changed'):
@@ -758,12 +758,12 @@ class ReadinessReport(unittest.TestCase):
         def order(hooks='signal=1 wait=1 fence_signal=1 pending=0', queues=3, late=0, poisoned='cpu=0 second=1',
                   causes=' reset_conflicts=0 evicted_reads=0'):
             return line('10:00:07', f'[Sunshine 3D] Sunshine 3D queue order: hooks={{{hooks}}} queues={queues} fences=4 '
-                                    'settled=3 signals=900 waits=600 cpu_signals=0 '
-                                    f'poisoned={{shared=0 foreign=0 {poisoned} monotonic=0 unobserved=0 removed=0 '
-                                    'unrecorded=0} refused={disabled=0 pending_hooks=2 uncovered=0 untracked=0 overlap=1 '
-                                    'unresolved=0 baseline=0 unsettled=0 poisoned=0 evicted=0 cross_device=0} ordered=280 '
-                                    f'proofs={{inflight=270}} evicted_waits=0 resets=1 cpu_unhooked=1 late_conflict={late}'
-                                    f'{causes} contention=0 own_signals=4')
+                        'settled=3 signals=900 waits=600 cpu_signals=0 '
+                        f'poisoned={{shared=0 foreign=0 {poisoned} monotonic=0 unobserved=0 removed=0 '
+                        'unrecorded=0} refused={disabled=0 pending_hooks=2 uncovered=0 untracked=0 overlap=1 '
+                        'unresolved=0 baseline=0 unsettled=0 poisoned=0 evicted=0 cross_device=0} ordered=280 '
+                        f'proofs={{inflight=270}} evicted_waits=0 resets=1 cpu_unhooked=1 late_conflict={late}'
+                        f'{causes} contention=0 own_signals=4')
         clean = run(BASE + [order()])
         self.assertEqual(clean['Queue order'].status, 'PASS')
         self.assertIn('280 ordered verdicts, proofs inflight 270; poisoned second 1; refused pending_hooks 2, overlap 1',
@@ -1261,7 +1261,7 @@ class ReadinessReport(unittest.TestCase):
         # session crossing midnight keeps its order.
         def readiness(t, kind, runtime):
             return line(t, f'[Sunshine 3D] Sunshine depth readiness: {kind} reason=x runtime={runtime} '
-                           f'unavailable_ms=0; provider=NGX selection=inactive_views')
+                        f'unavailable_ms=0; provider=NGX selection=inactive_views')
         start = [line('23:59:58', '[Sunshine 3D] Sunshine SBS: generation 1, 7680x2160 full SBS, DXGI 10, D3D12, '
                                   'scRGB (source color 3)')]
         paused = line('00:00:02', '[Sunshine 3D] Sunshine SBS: export inactive (not_foreground, routine)')
@@ -1276,7 +1276,7 @@ class ReadinessReport(unittest.TestCase):
         # rule, but its projection controller calibrated within a second of the switch to Streamline depth.
         def readiness(t, kind, provider, prior):
             return line(t, f'[Sunshine 3D] Sunshine depth readiness: {kind} reason=x runtime=0x1 unavailable_ms=0; '
-                           f'provider={provider} prior_provider={prior} selection=completed_snapshot')
+                        f'provider={provider} prior_provider={prior} selection=completed_snapshot')
         switch = [
             readiness('10:00:05', 'lost', 'NGX', 'NGX'), readiness('10:00:05', 'recovered', 'NGX', 'NGX'),
             line('10:00:06', '[Sunshine 3D] Sunshine 3D raw automation: ready; source=3; samples=4 stereo_scale=5'),
@@ -1800,10 +1800,10 @@ class ReadinessReport(unittest.TestCase):
         # 90 fps, and the host claimed ~50/s (published - overwritten_unconsumed).
         def out(t, published, dropped, overwritten):
             return line(t, f'[Sunshine 3D] Sunshine SBS output: published={published} fg=0 scene_flat=0 '
-                           f'scene_fading=0 published_fresh_depth={published} published_reused_depth=0 '
-                           'published_depth_missing=0 '
-                           '(unavailable=0 reuse_after_gap=0 reuse_other_source=0) runtime=0x1 generation=7 '
-                           f'dropped={dropped} overwritten_unconsumed={overwritten}; cumulative')
+                        f'scene_fading=0 published_fresh_depth={published} published_reused_depth=0 '
+                        'published_depth_missing=0 '
+                        '(unavailable=0 reuse_after_gap=0 reuse_other_source=0) runtime=0x1 generation=7 '
+                        f'dropped={dropped} overwritten_unconsumed={overwritten}; cumulative')
         slow = [out(f'10:00:{5 * i:02}', 600 * i, 500 * i, 350 * i) for i in range(1, 6)]
 
         def judged(lines, fps):
@@ -2033,7 +2033,7 @@ class ReadinessReport(unittest.TestCase):
         self.assertEqual(report.parse(BASE + [teardown]).teardown, 36016.0)
         # Every timing window counts: Present-weighted CPU mean and the maximum over all windows.
         timing = [line(t, f'[Sunshine 3D] Sunshine Game 3D timing: presents={n} cpu_ms={{mean={mean} max={peak}}} '
-                          'gpu_frames=0 gpu_ms mean/max={total=0.00/0.00} gpu_profile=disabled')
+                       'gpu_frames=0 gpu_ms mean/max={total=0.00/0.00} gpu_profile=disabled')
                   for t, n, mean, peak in (('10:00:06', 100, '0.40', '900.0'), ('10:00:16', 300, '0.20', '0.5'))]
         self.assertEqual(run(BASE + timing)['Game 3D cost'].detail,
                          'CPU 0.25 ms mean (900.0 max) over 400 Presents; GPU timing off (Diagnostics=0)')
@@ -2390,10 +2390,10 @@ class ReadinessReport(unittest.TestCase):
 def timing(t, layer, window_ms=10000, presents=1000):
     """A 'Sunshine Game 3D timing' line whose ui_layer group holds the given fields."""
     return line(t, f'[Sunshine 3D] Sunshine Game 3D timing: presents={presents} cpu_ms={{mean=0.100 max=1.000}} '
-                   'cpu_worst_ms={setup=0.100 depth=0.000 ui=0.000 render=0.000 export=0.000} gpu_frames=0 '
-                   'gpu_ms mean/max={total=0.000/0.000 inputs=0.000/0.000} gpu_profile=disabled '
-                   f'dropped_fence_pending=0 dropped_unresolved=0 incomplete=0 ui_layer={{{layer}}} '
-                   f'window_ms={window_ms}')
+                'cpu_worst_ms={setup=0.100 depth=0.000 ui=0.000 render=0.000 export=0.000} gpu_frames=0 '
+                'gpu_ms mean/max={total=0.000/0.000 inputs=0.000/0.000} gpu_profile=disabled '
+                f'dropped_fence_pending=0 dropped_unresolved=0 incomplete=0 ui_layer={{{layer}}} '
+                f'window_ms={window_ms}')
 
 
 # The 11-03 shared contract's layer group: copies, skips and offers as before, then the clear-boundary copies refused
@@ -2572,8 +2572,8 @@ class LayerRefusal(unittest.TestCase):
 
         def written(t, n):
             return line(t, f'[Sunshine 3D] Sunshine 3D barrier coverage: written={n} (hooks written into lists\' own '
-                           'method tables at their execution: about one per list where the runtime keeps that table '
-                           'across Reset, one per execution where it rebuilds it)')
+                        'method tables at their execution: about one per list where the runtime keeps that table '
+                        'across Reset, one per execution where it rebuilds it)')
 
         session = report.parse(BASE + [line('10:00:05', own), line('10:00:06', moved), written('10:00:07', 40),
                                        written('10:00:17', 46)])

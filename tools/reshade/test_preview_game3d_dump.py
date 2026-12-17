@@ -66,7 +66,7 @@ class PreviewCliTests(unittest.TestCase):
         for name, data in self.native.items():
             self.assertEqual((self.root / name).read_bytes(), data)
         for name, expected_dimensions in (("color.png", (2, 1)), ("raw_depth.png", (2, 1)),
-                                           ("final_sbs.png", (4, 1))):
+                                          ("final_sbs.png", (4, 1))):
             png = (self.root / name).read_bytes()
             self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
             self.assertEqual(struct.unpack(">II", png[16:24]), expected_dimensions)
@@ -125,8 +125,8 @@ class PreviewCliTests(unittest.TestCase):
         # sharing violation. The CLI must release any allocated input storage.
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
-                                      ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
-                                      ctypes.c_void_p]
+                                       ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                                       ctypes.c_void_p]
         kernel.CreateFileW.restype = ctypes.c_void_p
         kernel.CloseHandle.argtypes = [ctypes.c_void_p]
         kernel.CloseHandle.restype = ctypes.c_int

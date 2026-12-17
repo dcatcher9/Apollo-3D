@@ -336,7 +336,7 @@ def _float32_bits(word: int) -> float:
 def _subtitle_tensor_content(
         field_width: int, field_height: int,
         tensor_content: tuple[int, int, int, int] | None
-        ) -> tuple[int, int, int, int]:
+) -> tuple[int, int, int, int]:
     """Validate the real-source half-open rectangle inside one DAV2 tensor."""
 
     content = ((0, 0, field_width, field_height)
@@ -648,7 +648,7 @@ def validate_composite_runtime_provenance(
 
 def _window_content(
         width: int, height: int, plan_width: int, plan_height: int
-        ) -> tuple[int, int, int, int]:
+) -> tuple[int, int, int, int]:
     """Centered integer contain fit in coarse cells, with the odd spare cell at right/bottom."""
     content_left = 0
     content_top = 0
@@ -699,7 +699,7 @@ def _window_grid_relation(
 def _plan_host_sbs_v2_window_region(
         semantic: tuple[int, int, int, int], source_width: int, source_height: int,
         tensor_width: int, tensor_height: int
-        ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int], float] | None:
+) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int], float] | None:
     """Recompute the selected window profile and double the exact coarse content edges."""
     left, top, right, bottom = semantic
     if left < 0 or top < 0 or right > source_width or bottom > source_height:
@@ -1582,7 +1582,7 @@ def _required_hashed_artifact(
                                descriptor["byte_count"] <= 0):
         raise ValueError(f"dump_manifest.json has an invalid {label} byte_count")
     if byte_count is not None and (type(descriptor.get("byte_count")) is not int or
-                                  descriptor["byte_count"] != byte_count):
+                                   descriptor["byte_count"] != byte_count):
         raise ValueError(f"dump_manifest.json has an invalid {label} byte_count")
     return descriptor
 
@@ -1590,7 +1590,7 @@ def _required_hashed_artifact(
 def _subtitle_artifact_layouts(
         source_width: int, source_height: int,
         given_rows: tuple[int, int] | None = None
-        ) -> Dict[str, tuple[Dict[str, Any] | None, int]]:
+) -> Dict[str, tuple[Dict[str, Any] | None, int]]:
     """Dimensions and byte lengths of the native text band and observation identity."""
     if any(type(value) is not int or not 0 < value <= 0xFFFFFFFF
            for value in (source_width, source_height)):
@@ -3039,8 +3039,8 @@ def _gpu_trace_depth_owner(
 
 
 def _summarize_actual_matte(
-        dump_dir: Any, artifacts: Dict[str, Any],
-    band_layout: Dict[str, Any]) -> Dict[str, Any]:
+    dump_dir: Any, artifacts: Dict[str, Any],
+        band_layout: Dict[str, Any]) -> Dict[str, Any]:
     """Report actual matte coverage when recorded by the draw."""
     import numpy as np
 
@@ -3094,7 +3094,7 @@ def _verify_subtitle_conditioning_artifacts(
     # state names the completed frame and its source time, while the scene's state keeps the
     # clock of the earlier frame the depth was inferred for.
     state_timestamp = _uint64_words(shadow_state["gain_last_observation_low"],
-                                   shadow_state["gain_last_observation_high"])
+                                    shadow_state["gain_last_observation_high"])
     identity_payload = _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["identity"])
     identity_words = _uint32_words(identity_payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT6 identity")
     # Identity words 20..21 are the clock the draw compares with the scene's state: the

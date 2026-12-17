@@ -157,6 +157,7 @@ class DirectInverseWarpMathTest(unittest.TestCase):
         # source pixel (0.075 at 3840), below a visible sampling displacement.
         self.assertLessEqual(theoretical_bound * 5120.0, 0.1)
 
+
 class DirectInverseWarpSourceTest(unittest.TestCase):
     def test_external_final_path_uses_only_the_contractive_inverse(self) -> None:
         reprojection = (SHADER_ROOT / "sbs_direct_replay_ps.hlsl").read_text(
@@ -200,6 +201,7 @@ class DirectInverseWarpSourceTest(unittest.TestCase):
             "gap_fill",
         ):
             self.assertNotIn(forbidden, reprojection)
+
 
 if __name__ == "__main__":
     unittest.main()

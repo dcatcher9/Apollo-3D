@@ -105,7 +105,6 @@ class RescoreMetadataTests(unittest.TestCase):
             self.assertEqual(rebuilt["source_frame_count"], 1)
             self.assertEqual(rebuilt["model"], "depth_anything_v2_fp16")
 
-
     def test_adaptive_policy_identity_cannot_be_shadowed_or_omitted(self):
         with tempfile.TemporaryDirectory() as root:
             data, clips_root, run_dir, _ = self._fixture(root)

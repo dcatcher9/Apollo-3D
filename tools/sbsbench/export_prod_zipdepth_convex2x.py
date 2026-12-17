@@ -625,16 +625,16 @@ def _selective_zipdepth_fp16(
     rebuilt_nodes = (
         candidate_nodes[:first]
         + [input_cast]
-        + candidate_nodes[first : last + 1]
+        + candidate_nodes[first: last + 1]
         + [output_cast]
-        + candidate_nodes[last + 1 :]
+        + candidate_nodes[last + 1:]
     )
     candidate.graph.ClearField("node")
     candidate.graph.node.extend(rebuilt_nodes)
 
     feature_outputs = {
         output
-        for node in source.graph.node[first : last + 1]
+        for node in source.graph.node[first: last + 1]
         for output in node.output
         if output
     }

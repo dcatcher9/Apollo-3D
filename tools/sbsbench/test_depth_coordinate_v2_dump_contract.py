@@ -147,7 +147,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         cls._set_state_word(document, "renderer_authorization_bits", authorization)
         document["decoded"]["renderer_authorization_bits"] = authorization
 
-
     @staticmethod
     def _state_words(document):
         return [struct.unpack("<I", struct.pack("<f", field["value"]))[0]
@@ -418,8 +417,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 "parallax_v2_render_selected": True,
                 "mapping_artifacts_match_selected_renderer": False,
                 "actual_draw_renderer": {"schema": 2, "kind": "ordinary-base-v1",
-                    "source_closure_sha256": "", "mapping_role": "authenticated Base inverse diagnostic",
-                    "evidence_artifact": "actual_draw_evidence.json"},
+                                         "source_closure_sha256": "", "mapping_role": "authenticated Base inverse diagnostic",
+                                         "evidence_artifact": "actual_draw_evidence.json"},
                 "parallax_v2_position_field": 'ordinary Base inverse',
                 "parallax_v2_coordinate_role":
                     "shadow_coordinate is diagnostic only; it has no renderer authority",
@@ -793,7 +792,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     ValueError, "state artifact attribution"):
                 dump_contract.validate_v2_dump_manifest_document(changed)
 
-
     def test_a_renderer_of_another_generation_is_not_a_current_capture(self):
         # The reader knows one generation: its own schema, shaders and fused model.
         other = copy.deepcopy(self.manifest)
@@ -947,7 +945,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "neither calibrated DAV2"):
                 dump_contract.validate_v2_dump_manifest_document(manifest)
 
-
     @staticmethod
     def _pack_uint32_words(words):
         return struct.pack(f"<{len(words)}I", *words)
@@ -1081,7 +1078,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
     def test_text_mask_manifest_rejects_provenance_role_and_layout_drift(self):
         def drop_first_mask_pass(manifest):
             del manifest["subtitle_conditioning"]["mask"]["shader_contract"]["source_specs"][0]
-
 
         mutations = {
             "retired-mode": (
@@ -1622,7 +1618,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         ring[base:base + dump_contract.GPU_TRACE_RECORD_WORD_COUNT] = record
         return self._pack_uint32_words(ring), parsed, domain_tag
 
-
     @staticmethod
     def _set_gpu_trace_reuse(words, *, work, host_outcome, mask_ran=False, retired_hold=False):
         """Turn the ring's first record into an authenticated reuse.
@@ -1859,7 +1854,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
     def _rewrite_words(self, root, manifest, name, words):
         self._write_hashed_payload(root, manifest, name, self._pack_uint32_words(words))
         (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
 
     def _write_synthetic_roi_geometry_dump(self, root, *, near_full=False, fused=False):
         import hashlib
@@ -2755,7 +2749,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     ValueError, "observation timestamp|publication timestamp"):
                 dump_contract.validate_v2_dump_manifest_document(changed)
 
-
     def test_geometry_verifier_rejects_text_protection_records_of_another_observation(self):
         faults = {
             "identity-time": ("text_identity.u32", 24, 1000002, "Text observation"),
@@ -2858,7 +2851,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "content hash mismatch"):
                 dump_contract.verify_v2_dump_geometry(root)
 
-
     def test_roi_warp_map_preserves_and_rejects_historical_analytic_export(self):
         # Literal Build122 schema50 exporter dictionary (3840x2160 ROI capture).
         # This checks manifest semantics only, not availability/authenticity of its pixels.
@@ -2957,8 +2949,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                       (REPO / "src/platform/windows/sbs_debug_dump_package.cpp").read_text())
         mutations = {
             "retired-pure-inverse": lambda c: c["validity"].update({"inverse":
-                "11-step contractive fixed-point solution of crop-local q embedded by "
-                "depth_input_region.json scale and outside-only zero-plane collar"}),
+                                                                    "11-step contractive fixed-point solution of crop-local q embedded by "
+                                                                    "depth_input_region.json scale and outside-only zero-plane collar"}),
             "unknown-inverse": lambda c: c["validity"].update({"inverse": "ordinary Base only"}),
             "extra-validity": lambda c: c["validity"].update({"unknown": True}),
             "extra-root": lambda c: c.update({"unknown": True}),
@@ -3644,7 +3636,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 field_width=16, field_height=12,
                 expected_domain_tag=domain_tag, input_domain_reset=False)
 
-
     def test_geometry_verifier_accepts_optional_gpu_trace_and_matches_raw_decode(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -4325,7 +4316,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         })
         with self.assertRaisesRegex(ValueError, "canonical zero"):
             dump_contract.validate_shadow_frame_stats_document(changed)
-
 
     def test_schema51_rejects_unknown_selected_map_even_with_valid_final_diagnostic(self):
         manifest = copy.deepcopy(self.manifest)

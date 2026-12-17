@@ -145,10 +145,10 @@ class SourceObservationTimelineTests(unittest.TestCase):
                              "extra_args": [], "git_dirty": False, "clip_sha1": "same-pixels"}
             baseline = {"meta": baseline_meta, "aggregate": {}, "perf_ms": {}}
             run_eval._validate_baseline_manifest(baseline, "clip", "authored test",
-                run_eval.baseline_required_context(control["meta"]), {"clip": "same-pixels"})
+                                                 run_eval.baseline_required_context(control["meta"]), {"clip": "same-pixels"})
             with self.assertRaisesRegex(ValueError, "observation_timeline_artifacts"):
                 run_eval._validate_baseline_manifest(baseline, "clip", "authored test",
-                    run_eval.baseline_required_context(treatment["meta"]), {"clip": "same-pixels"})
+                                                     run_eval.baseline_required_context(treatment["meta"]), {"clip": "same-pixels"})
             paths = []
             for name, run in (("control", control), ("treatment", treatment)):
                 path = root / name
@@ -157,8 +157,8 @@ class SourceObservationTimelineTests(unittest.TestCase):
                 paths.append(path)
             report = root / "must-not-exist.html"
             result = subprocess.run([sys.executable, "-B", str(Path(run_eval.SCRIPT_DIR) /
-                "build_report.py"), *(str(path) for path in paths), str(report),
-                "--allow-executable-diff", "--allow-config-diff"], capture_output=True, text=True)
+                                                               "build_report.py"), *(str(path) for path in paths), str(report),
+                                     "--allow-executable-diff", "--allow-config-diff"], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("observation_timeline_artifacts", result.stderr)
             self.assertFalse(report.exists())

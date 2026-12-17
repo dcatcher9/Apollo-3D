@@ -322,7 +322,6 @@ class SubtitleMetricTests(unittest.TestCase):
             [failure["metric"] for failure in failures],
             [])
 
-
     def test_plane_magnitude_is_diagnostic_after_exact_closure_migration(self):
         with open(os.path.join(SCRIPT_DIR, "thresholds.json"), encoding="utf-8") as stream:
             spec = json.load(stream)["metrics"]["subtitle_plane_abs_disparity_pct"]
@@ -826,7 +825,6 @@ class SubtitleSidecarContractTests(unittest.TestCase):
         self.assertEqual(filtered["subtitle_plane_abs_disparity_pct"], 0.5)
         self.assertEqual(filtered["subtitle_disparity_variance_pct2"], 0.0)
         self.assertEqual(filtered["subtitle_sharpness_preservation_pct"], 100.0)
-
 
     def test_measure_sequence_consumes_required_region_and_tight_mask_sidecars(self):
         with tempfile.TemporaryDirectory() as root:

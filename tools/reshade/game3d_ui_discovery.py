@@ -91,7 +91,7 @@ def _catalog(metadata):
     latest = _object(metadata.get("latest_observations"))
     if "ui_resources" in latest:
         return _rows(latest["ui_resources"]), latest, ("latest_observations.ui_resources" if
-                                                      isinstance(latest["ui_resources"], list) else "malformed")
+                                                       isinstance(latest["ui_resources"], list) else "malformed")
     if isinstance(metadata.get("ui_resources"), list):
         return _rows(metadata["ui_resources"]), latest, "ui_resources"
     return [], latest, "unavailable"
@@ -113,6 +113,7 @@ def _observation(row, raw_color=False):
     if raw_color:
         state = "render_artifact"
     observations = _rows(row.get("observations"))
+
     def order(item):
         stamp = _object(item.get("observation"))
         return tuple(value if isinstance(value, (int, float)) else 0 for value in
@@ -159,7 +160,7 @@ def _content(category, fact):
         return dict(channel=None, classification="supporting_evidence", channels=channels)
     result = channels.get(channel)
     return dict(channel=channel, **(result if isinstance(result, dict) else
-                                   dict(classification="channel_unavailable")))
+                                    dict(classification="channel_unavailable")))
 
 
 def _review(candidate, review, manifest_sha256, source_color_sha256):

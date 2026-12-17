@@ -5,6 +5,9 @@ max-line-length = 120
 extend-exclude =
     .venv/
     venv/
+    # Byte-locked: lock.json holds the SHA-256 of every file here (tools/text_mask/aster45/README.md).
+    tools/text_mask/aster45/original/
 # The text mask training scripts keep one statement per line of the method they implement.
 per-file-ignores =
     tools/text_mask/*.py: E501
+    tools/text_mask/simple/*.py: E501

@@ -73,5 +73,5 @@ for new, n in enumerate(keep):
 man.update(n=len(keep), shapes=[man['shapes'][n] for n in keep])
 new_index = [[new] + index[n][1:] for new, n in enumerate(keep)]
 finish_bank(out, man, new_index, scope_no=dict(test_sha256=label_digest(sorted(test)),
-                                             exclusions_sha256=label_digest(drop), alike=ALIKE, relabelled=no))
+                                               exclusions_sha256=label_digest(drop), alike=ALIKE, relabelled=no))
 print('mix', len(keep), "stills relabelled 'no'", no)

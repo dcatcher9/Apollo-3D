@@ -1649,7 +1649,7 @@ def evaluate(s: Session) -> list[Check]:
     if entries or unnamed:
         worst = sorted(entries + unnamed, key=lambda h: -h[2])[:3]
         add(Check('WARN', 'Present hitches', f'{len(entries) + len(unnamed)} not explained by a reset, FG switch or '
-                                             f'overlay opening, worst {worst[0][2]:.1f} ms',
+                  f'overlay opening, worst {worst[0][2]:.1f} ms',
                   [f'{clock(t)} {what} {ms:.1f} ms{named(step)}' for t, what, ms, step in worst]))
     else:
         count = len(expected) + len(unnamed_expected)
@@ -2035,8 +2035,8 @@ def ui_checks(s: Session, add) -> None:
     for t, change, key in pre_ui_proofs(s):
         add(Check('INFO', 'Pre-UI proof', f'{clock(t)} {key} ' + {
             'restored': f'restored from an earlier session, provisional: {PRE_UI_PROOF_RULE} confirm it, and it lapses '
-                        f'after {PRE_UI_RECONFIRM_S} s of testable time (the layer offered without coverage while the '
-                        'presented frame reads visible) without them',
+            f'after {PRE_UI_RECONFIRM_S} s of testable time (the layer offered without coverage while the '
+            'presented frame reads visible) without them',
             'earned': f'earned by {PRE_UI_PROOF_RULE}',
             'lapsed': f'lapsed: restored and not confirmed within {PRE_UI_RECONFIRM_S} s of testable time',
             'forgotten': 'forgotten by Forget'}[change]))
@@ -2211,7 +2211,7 @@ def counter_checks(c: dict[str, int], add, overrides_sampled: list[str], contrad
               f'{auto} Auto frames through the last of {get("samples")} committed samples: {detected} detected, '
               f'{held} held, {inactive} without detection'
               + ('' if reconciled else f"; the add-on's own accounting does not reconcile ({auto} Auto frames, "
-                                       f'{detected + held + inactive} detected, held or inactive)')))
+                 f'{detected + held + inactive} detected, held or inactive)')))
 
     # A contradicted accepted source keeps deciding until repeated contradictions revoke its acceptance, so a handled
     # case counts its frames first: contradicted counts the frames an accepted alpha decided by itself while the same
@@ -2368,7 +2368,7 @@ def delivery_checks(s: Session, add) -> None:
     if not s.stream_fps:
         offered = sum((b - a) * o for a, b, _, _, o in rows) / total
         add(Check('INFO', 'Stream delivery', f'stream rate unknown (pass --host-log to judge it): the host took '
-                                             f'{claimed:.1f} new frames/s, the game offered {offered:.1f}/s'))
+                  f'{claimed:.1f} new frames/s, the game offered {offered:.1f}/s'))
         return
     target = sum((b - a) * g for a, b, _, g, _ in rows) / total
     windows: list[list[float]] = []

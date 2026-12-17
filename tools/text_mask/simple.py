@@ -191,6 +191,7 @@ def load(state, dev):
                 return out
             m.predict_native = no_corner
         # not packaged: what it would show is its text answer
+
         def shown_native(rgb_u8, band_u8=None, *, return_lines=False):
             shown = m.predict_native(rgb_u8, band_u8=band_u8)[0]
             return (shown, m.last_lines >= .5) if return_lines else shown

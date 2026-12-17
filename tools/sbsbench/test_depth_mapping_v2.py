@@ -106,9 +106,6 @@ class DepthMappingV2Test(unittest.TestCase):
                 "source_u_safety_scale", "collapse_relative_epsilon"):
             self.assertNotIn(removed, names)
 
-
-
-
     def test_additive_raw_offset_preserves_mapping_with_fixed_scale(self):
         raw = np.asarray([[-2.0, -0.5, 0.0], [0.5, 1.0, 4.0]])
         config = MappingV2Config(raw_coordinate_scale=0.5)

@@ -260,7 +260,7 @@ def _validate_contract(value: object) -> dict[str, object]:
             "dav2": "frozen-source-mixed-fp16-with-fp32-boundary",
             "zipdepth_feature_mask": "float16",
             "predicted_depth_and_convex_tail": "float32",
-            }:
+    }:
         raise ValueError(
             "prod ZipDepth convex2x contract has invalid model optimization precision")
 
@@ -458,7 +458,7 @@ def convex2x(depth: np.ndarray, logits: np.ndarray) -> np.ndarray:
     padded = np.pad(depth, ((0, 0), (1, 1), (1, 1)), mode="edge")
     neighbors = np.stack(
         [
-            padded[:, dy : dy + height, dx : dx + width]
+            padded[:, dy: dy + height, dx: dx + width]
             for dy in range(3)
             for dx in range(3)
         ],
@@ -482,7 +482,7 @@ def local_bounds2x(depth: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     padded = np.pad(depth, ((0, 0), (1, 1), (1, 1)), mode="edge")
     neighbors = np.stack(
         [
-            padded[:, dy : dy + height, dx : dx + width]
+            padded[:, dy: dy + height, dx: dx + width]
             for dy in range(3)
             for dx in range(3)
         ],

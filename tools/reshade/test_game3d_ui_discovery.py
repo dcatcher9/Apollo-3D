@@ -232,7 +232,7 @@ class UIDiscoveryTest(unittest.TestCase):
             optional_captures=sum((m["producer_metadata"]["optional_captures"] for m in manifests), [])))
         before = copy.deepcopy(combined)
         report = self.report(combined, facts, dict(schema=discovery.REVIEW_SCHEMA, manifest_sha256=MANIFEST_SHA,
-                                                source_color_sha256=SOURCE_SHA, candidates=reviews))
+                                                   source_color_sha256=SOURCE_SHA, candidates=reviews))
         self.assertEqual([item["candidate"] for item in report["candidates"]],
                          ["alpha", "layer", "color", "source_color"])
         self.assertEqual(report["summary"]["selected_snapshot"], "alpha")
@@ -274,7 +274,7 @@ class UIDiscoveryTest(unittest.TestCase):
     def test_enabled_uses_exact_replay_flag_and_raw_fg_live_eligibility_is_separate(self):
         manifest, facts = self.candidate()
         manifest["producer_metadata"]["replay"] = dict(ui_alpha_source="source_color", source_alpha_ui=False,
-                                                      source_alpha_ui_fg_mode=dict(known=True, enabled=True))
+                                                       source_alpha_ui_fg_mode=dict(known=True, enabled=True))
         report = self.report(manifest, facts)
         self.assertIs(report["consumed_input"]["enabled"], False)
         raw = next(item for item in report["candidates"] if item["candidate"] == "source_color")

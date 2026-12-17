@@ -187,7 +187,7 @@ class Mining(unittest.TestCase):
         pd = self.root / 'pd12m'
         pd.mkdir()
         (pd / 'pictures.json').write_text(json.dumps([dict(n=0, picture=r'art\scene.jpg'),
-                                                         dict(n=1, picture='art/unreviewed.jpg')]))
+                                                      dict(n=1, picture='art/unreviewed.jpg')]))
         env = {'TEXT_MASK_' + key: str(self.root) for key in ['BLENDER', 'WORK', 'MINE', 'PD12M']}
         (self.root / 'mined').mkdir()
         (self.root / 'sorted').mkdir()
@@ -217,7 +217,7 @@ class Mining(unittest.TestCase):
     def test_missing_frame_and_corrupt_cache_cannot_enter_index(self):
         (self.src / 'a.webm').touch()
         with patch.object(film_cuts.paths, 'ffmpeg', return_value=('ffmpeg', 'ffprobe')), \
-             patch.object(film_cuts.subprocess, 'run') as run:
+                patch.object(film_cuts.subprocess, 'run') as run:
             run.return_value.stdout = b'{"format":{"duration":"24.2"}}'
             with self.assertRaisesRegex(OSError, 'no frame'):
                 film_cuts.cut(self.src, self.run_dir, lambda _: 'movie', 3)
@@ -227,7 +227,7 @@ class Mining(unittest.TestCase):
 
     def test_holdout_excludes_exact_training_seconds(self):
         with patch.object(film_cuts, 'cut', return_value=['elnino_0128.png', 'elnino_0131.png']), \
-             patch.object(film_cuts, 'review_sheets'):
+                patch.object(film_cuts, 'review_sheets'):
             (self.run_dir / 'frames').mkdir()
             self.script('film_test_cut.py', self.src, self.run_dir)
         self.assertEqual(json.loads((self.run_dir / 'keep.json').read_text()), ['elnino_0131.png'])

@@ -132,8 +132,6 @@ RUNTIME_COMPOSITE_PROVENANCE_KEYS = CONTRACT_COMPOSITE_PROVENANCE_KEYS | {
 }
 
 
-
-
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -396,14 +394,6 @@ def video_observation_timestamps(video: Path, ffprobe: Path,
     if any(timestamp <= 0 or timestamp > (1 << 64) - 1 for timestamp in timestamps):
         raise EvidenceError(f"FFprobe timeline exceeds uint64 microseconds: {video}")
     return timestamps
-
-
-
-
-
-
-
-
 
 
 def decode_video_once(video: Path, frames_dir: Path, ffmpeg: Path, max_frames: int) -> list[Path]:
@@ -703,7 +693,7 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
             "near_identical_detector_source_closure_sha256":
                 host_sbs_shader_manifest.NEAR_IDENTICAL_DETECTOR_GROUP.
                 source_closure_sha256,
-            }:
+    }:
         raise EvidenceError("adaptive request policy or detector identity is stale")
     if observation_timeline is None:
         observation_timeline = control_dir.parent / "observation_timeline.sbsotl"
@@ -732,7 +722,7 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
             "reuse_policy": final_contract.reuse_policy,
             "invalid_policy": final_contract.invalid_policy,
             "current_rgb_policy": final_contract.current_rgb_policy,
-            }:
+    }:
         raise EvidenceError("adaptive final-parallax field contract is stale or incomplete")
 
     descriptor = treatment.get("device_conditional_replay")
@@ -788,7 +778,7 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
             "compile_flags": host_sbs_shader_manifest.SHADER_COMPILE_FLAGS,
             "macro_count": host_sbs_shader_manifest.SOURCE_MACRO_COUNT,
             "closure_sha256": host_sbs_shader_manifest.GPU_TRACE_GROUP.source_closure_sha256,
-            }:
+    }:
         raise EvidenceError("GPU trace shader provenance is incomplete")
 
     records = decode_trace(trace_path, metadata, expected_frames)
@@ -891,7 +881,7 @@ def _selected_runtime_composite(runtime_identity: dict) -> dict | None:
     if (runtime_composite.get("engine_artifact") != runtime_identity["engine_name"] or
             runtime_composite.get("engine_sha256") != runtime_identity["engine_sha256"] or
             runtime_composite.get("embedded_dav2_onnx_sha256") !=
-                runtime_identity["onnx_sha256"] or
+        runtime_identity["onnx_sha256"] or
             not re.fullmatch(r"[0-9a-f]{64}", runtime_composite["engine_sha256"]) or
             not re.fullmatch(
                 r"[0-9a-f]{64}",
@@ -904,8 +894,7 @@ def _selected_runtime_composite(runtime_identity: dict) -> dict | None:
         depth_coordinate_v2_dump_contract.validate_composite_runtime_provenance(
             projected,
             expected_dav2_onnx_sha256=runtime_identity["onnx_sha256"],
-            expected_preprocess_source_closure_sha256=
-                runtime_identity["preprocess_source_closure_sha256"],
+            expected_preprocess_source_closure_sha256=runtime_identity["preprocess_source_closure_sha256"],
         )
     except ValueError as exc:
         raise EvidenceError(
@@ -941,7 +930,7 @@ def _validated_adaptive_grid_identity(
     provenance = provenances[0]
     if (provenance["onnx_sha256"] != runtime_identity.get("onnx_sha256") or
             provenance["preprocess_source_closure_sha256"] !=
-                runtime_identity.get("preprocess_source_closure_sha256")):
+            runtime_identity.get("preprocess_source_closure_sha256")):
         raise EvidenceError("adaptive raw producer differs from the preflight runtime identity")
     calibrations = [
         calibration for calibration in depth_coordinate_v2_contract.MODEL_CALIBRATIONS
@@ -987,7 +976,7 @@ def _validated_adaptive_grid_identity(
                 "dtype": "float32-le",
                 "layout": "row-major",
                 "stage": "raw model output before transform/normalization/EMA/curvature",
-                }:
+        }:
             raise EvidenceError("adaptive raw_shape.json disagrees with authenticated profile")
     for record in records:
         if ((record["source_width"], record["source_height"]) !=
@@ -1003,7 +992,7 @@ def validate_contract_and_trace(
         control_dir: Path, treatment_dir: Path, expected_frames: int,
         observation_timeline: Path, expected_source_shape: tuple[int, int],
         runtime_identity: dict
-        ) -> tuple[dict, list[dict]]:
+) -> tuple[dict, list[dict]]:
     """Validate production adaptive evidence with mandatory source/profile binding."""
 
     metadata, records = _validate_contract_and_trace(
@@ -1059,7 +1048,7 @@ def _authenticated_reuse_owner_ages(records: list[dict]) -> dict[int, int]:
             most_recent_infer_timestamp_us = record["observation_timestamp_us"]
         elif record["depth"] == TRACE_DEPTH_REUSE:
             if record["flags"] & (TRACE_FLAG_INPUT_DOMAIN_RESET |
-                                   TRACE_FLAG_SUBTITLE_SUPPRESSED):
+                                  TRACE_FLAG_SUBTITLE_SUPPRESSED):
                 raise EvidenceError("reuse crossed a CPU-known display snap boundary")
             if (most_recent_infer_frame_id is None or
                     most_recent_infer_timestamp_us is None):

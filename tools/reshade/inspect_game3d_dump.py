@@ -591,8 +591,8 @@ def inspect(root, previews=False, ui_review=None):
                     file = stem + ("_" + name if channel else "") + ".png"
                     save_preview(component, output / file, optional, result)
                     result["component_previews"].append(dict(channel=name, black=lo, white=hi,
-                                                              mapping="signed full finite range" if motion else "fixed [0,1]",
-                                                              **stats))
+                                                             mapping="signed full finite range" if motion else "fixed [0,1]",
+                                                             **stats))
                 report["artifacts"].append(result)
                 continue
             else:

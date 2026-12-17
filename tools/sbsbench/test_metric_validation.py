@@ -112,7 +112,7 @@ def render_exact_eyes(source, mapping, shape):
         (height, width))
     return [sbsbench._sample_scalar_uv(
         source, np.clip(mapping[:, index * width:(index + 1) * width], 0.0, 1.0), v)
-            for index in range(2)]
+        for index in range(2)]
 
 
 def shift_y(image, pixels):
@@ -1166,7 +1166,7 @@ class PerformanceEvidenceContractTests(unittest.TestCase):
                 "depth_conditional_transaction": baseline_ms, "warp_infer": 0.2,
             }}
             for current_ms, regression_expected in ((allowed_ms, False),
-                                                     (allowed_ms + 0.01, True)):
+                                                    (allowed_ms + 0.01, True)):
                 with self.subTest(baseline_ms=baseline_ms, current_ms=current_ms):
                     evidence, regressions = run_eval.score_baseline_comparison(
                         {}, {"depth_conditional_transaction": current_ms, "warp_infer": 0.2},
