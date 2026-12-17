@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/utils.h
+ * @brief Code page conversion, console session lock state, and a display-settings failure check.
+ */
 #pragma once
 
 #include <optional>

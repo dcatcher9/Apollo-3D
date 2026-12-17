@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/utils.cpp
+ * @brief Code page conversion, console session lock state, and a display-settings failure check.
+ */
 #include "utils.h"
 
 #include "display_config.h"

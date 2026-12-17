@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/open3d_emitter.cpp
+ * @brief Serial transport and configuration transaction for an Open3DOLED emitter on a COM port.
+ */
 #include "open3d_emitter.h"
 
 #include "src/logging.h"

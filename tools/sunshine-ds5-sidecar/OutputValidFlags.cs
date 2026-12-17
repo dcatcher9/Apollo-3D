@@ -1,3 +1,4 @@
+// The validity bits of a DualSense output report: which fields the game programmed.
 namespace Sunshine.Ds5Sidecar;
 
 /// <summary>

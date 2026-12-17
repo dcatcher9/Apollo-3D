@@ -1,3 +1,5 @@
+# Builds the Game 3D ReShade add-on (SunshineSBS.addon64), its test builds, the replay tools,
+# and the source checks.
 cmake_minimum_required(VERSION 3.24)
 project(SunshineReShadeSBS LANGUAGES CXX)
 

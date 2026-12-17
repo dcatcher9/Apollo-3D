@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/model_preparation_converter_test.h
+ * @brief Test fixtures that run the real Host 3D converter offscreen for preparation and pacing.
+ */
 #pragma once
 
 #ifdef SUNSHINE_TESTS

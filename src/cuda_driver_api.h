@@ -1,3 +1,7 @@
+/**
+ * @file src/cuda_driver_api.h
+ * @brief Minimal CUDA Driver API types and a function table resolved from nvcuda.dll at run time.
+ */
 #pragma once
 
 #include <windows.h>

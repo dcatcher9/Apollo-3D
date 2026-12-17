@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/virtual_display.h
+ * @brief Virtual display creation, modes, HDR, desktop refresh rates, and desktop detach.
+ */
 #pragma once
 
 #include "display_config.h"

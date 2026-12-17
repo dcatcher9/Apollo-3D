@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/shutter_slot_timing.h
+ * @brief Fixed-size diagnostic aggregate of shutter timing samples with histogram percentiles.
+ */
 #pragma once
 
 #include <algorithm>

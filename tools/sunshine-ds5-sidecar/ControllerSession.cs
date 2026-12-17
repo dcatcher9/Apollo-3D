@@ -1,3 +1,5 @@
+// One virtual DualSense: applies the client's input, touch, motion and battery state and
+// returns the game's output reports.
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;

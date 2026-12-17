@@ -1,3 +1,9 @@
+/**
+ * @file tools/utils.h
+ * @brief UTF-8 and UTF-16 string conversion helpers for the standalone tools.
+ */
+#pragma once
+
 #include <string>
 
 /**

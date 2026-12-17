@@ -1,3 +1,7 @@
+/**
+ * @file src/model_manager.cpp
+ * @brief Engine cache filenames, ONNX asset lookup, and file hashing for the depth and mask models.
+ */
 #include "model_manager.h"
 #include "logging.h"
 #include <openssl/evp.h>

@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/host_sbs_converter_test_observer.h
+ * @brief Event observer and synthetic scheduling context used by the converter test fixtures.
+ */
 #pragma once
 // Observer and synthetic scheduling context for the converter test fixtures
 // (model_preparation_converter_test.h). Ordinary streaming sets neither.

@@ -1,3 +1,7 @@
+/**
+ * @file src/host_sbs_drawn_source_order.h
+ * @brief Watermark that refuses to draw a source conversion older than the last one drawn.
+ */
 #pragma once
 // Source-conversion ordering only. This is neither model publication nor a presentation clock.
 #include <cstdint>

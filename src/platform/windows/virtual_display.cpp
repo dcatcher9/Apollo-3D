@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/virtual_display.cpp
+ * @brief Virtual display mode changes, desktop refresh rates, HDR state, and display name matching.
+ */
 #include "virtual_display.h"
 
 #include "display_config.h"

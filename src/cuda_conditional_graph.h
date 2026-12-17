@@ -1,3 +1,7 @@
+/**
+ * @file src/cuda_conditional_graph.h
+ * @brief Decision records and the CUDA conditional graph that runs depth inference or reuse.
+ */
 #pragma once
 
 #include "cuda_driver_api.h"

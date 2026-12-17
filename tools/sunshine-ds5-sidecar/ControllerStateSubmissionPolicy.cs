@@ -1,3 +1,5 @@
+// Tells when controller input crosses a state boundary (a button change, or analog input
+// leaving or returning to neutral) and must be submitted at once.
 namespace Sunshine.Ds5Sidecar;
 
 internal sealed class ControllerStateSubmissionPolicy

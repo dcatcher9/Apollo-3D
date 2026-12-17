@@ -1,3 +1,4 @@
+// Wire format of the SDS5 named-pipe protocol: header, message types, capabilities, encoding.
 using System.Buffers.Binary;
 
 namespace Sunshine.Ds5Sidecar;

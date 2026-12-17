@@ -1,3 +1,4 @@
+// Marks the virtual DualSense audio interface as never-default in the Windows registry.
 using Microsoft.Win32;
 
 namespace Sunshine.Ds5Sidecar;

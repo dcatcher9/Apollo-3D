@@ -1,3 +1,7 @@
+/**
+ * @file src/video_depth_estimator.h
+ * @brief Host 3D depth estimator: TensorRT depth and text mask inference with D3D11 interop.
+ */
 #pragma once
 
 #include "config.h"

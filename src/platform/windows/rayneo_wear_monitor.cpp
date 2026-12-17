@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/rayneo_wear_monitor.cpp
+ * @brief Reads the worn or off-head state of supported RayNeo glasses from their vendor HID.
+ */
 #include "rayneo_wear_monitor.h"
 
 // The Windows SDK HID headers require the Win32 base types. Keep this block

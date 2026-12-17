@@ -1,3 +1,7 @@
+/**
+ * @file src/host_sbs_telemetry_perf.h
+ * @brief Per-stage timing collector for Host 3D diagnostic telemetry.
+ */
 #pragma once
 
 #include "host_sbs_gpu_outcomes.h"

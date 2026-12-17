@@ -1,3 +1,5 @@
+// Entry point of the virtual DualSense helper: selects the driver setup, probe, self-test or
+// pipe server mode.
 using System.Reflection;
 using System.Security.Principal;
 using System.Text.Json;

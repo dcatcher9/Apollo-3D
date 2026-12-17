@@ -1,3 +1,4 @@
+// Temporary profile directory with a private ACL, given to HIDMaestro and deleted afterwards.
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;

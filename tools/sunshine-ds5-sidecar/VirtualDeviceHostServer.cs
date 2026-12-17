@@ -1,3 +1,5 @@
+// Named-pipe server that carries SDS5 messages between Sunshine 3D and the device registry,
+// with the queue of pending controller feedback.
 using System.IO.Pipes;
 using System.Threading.Channels;
 

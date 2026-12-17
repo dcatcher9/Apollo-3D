@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/monitor_desktop_handoff.cpp
+ * @brief Moves the selected physical desktop's application windows to the capture desktop and back.
+ */
 #include "monitor_desktop_handoff.h"
 
 #include "display_config.h"

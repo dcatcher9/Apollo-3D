@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/open3d_emitter.h
+ * @brief Open3DOLED emitter settings, timing limits, and the COM-port emitter handle.
+ */
 #pragma once
 
 #include <array>

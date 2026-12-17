@@ -1,3 +1,5 @@
+// Audio format constants and validation of the composite DualSense profile, and extraction
+// of the haptic channels from its four-channel frames.
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HIDMaestro;

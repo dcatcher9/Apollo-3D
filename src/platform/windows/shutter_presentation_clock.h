@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/shutter_presentation_clock.h
+ * @brief Eye phase, command planning, and presentation-feedback tracking for the shutter monitor.
+ */
 #pragma once
 
 #include <algorithm>

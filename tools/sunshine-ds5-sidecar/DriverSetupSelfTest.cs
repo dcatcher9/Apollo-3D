@@ -1,3 +1,4 @@
+// Checks DriverSetup's argument, version and installation handling against a fake backend.
 namespace Sunshine.Ds5Sidecar;
 
 internal static class DriverSetupSelfTest

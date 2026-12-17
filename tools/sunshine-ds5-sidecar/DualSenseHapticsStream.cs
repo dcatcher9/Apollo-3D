@@ -1,3 +1,4 @@
+// Turns the haptic channels of USB audio into sequenced, timestamped PCM packets.
 using System.Buffers.Binary;
 
 namespace Sunshine.Ds5Sidecar;

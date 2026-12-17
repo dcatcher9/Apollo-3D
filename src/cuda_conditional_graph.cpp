@@ -1,3 +1,7 @@
+/**
+ * @file src/cuda_conditional_graph.cpp
+ * @brief Embedded PTX bridge, child-graph audits, and construction of the CUDA conditional graph.
+ */
 #include "cuda_conditional_graph.h"
 
 #include <algorithm>

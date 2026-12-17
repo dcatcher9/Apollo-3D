@@ -1,3 +1,7 @@
+/**
+ * @file src/video_depth_estimator.cpp
+ * @brief Host 3D depth estimator: TensorRT depth and text mask inference with D3D11 interop.
+ */
 #include "video_depth_estimator.h"
 #include "live_model_preparation.h"
 #include "live_text_mask_handoff.h"

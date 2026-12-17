@@ -1,3 +1,4 @@
+// Sets the speaker layout of the virtual DualSense render endpoint through Core Audio.
 using System.Runtime.InteropServices;
 
 namespace Sunshine.Ds5Sidecar;

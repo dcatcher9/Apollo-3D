@@ -1,3 +1,4 @@
+// Detects a virtual DualSense audio endpoint that Windows selected as a default endpoint.
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Channels;

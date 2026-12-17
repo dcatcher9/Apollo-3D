@@ -1,3 +1,5 @@
+# Installs and verifies the optional virtual DualSense helper component and its HIDMaestro
+# drivers.
 [CmdletBinding()]
 param(
     [string]$PayloadDirectory,

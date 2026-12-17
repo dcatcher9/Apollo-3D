@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/ar_glasses_discovery_test.h
+ * @brief Test harness that runs AR display discovery against supplied Windows display inputs.
+ */
 #pragma once
 
 #ifdef SUNSHINE_TESTS

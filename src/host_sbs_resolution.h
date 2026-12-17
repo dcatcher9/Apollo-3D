@@ -1,3 +1,7 @@
+/**
+ * @file src/host_sbs_resolution.h
+ * @brief Depth tensor shape fitting, source resolution limits, and video-region plans for Host 3D.
+ */
 #pragma once
 
 #include "config.h"

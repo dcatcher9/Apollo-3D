@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/local_monitor_pointer_geometry.h
+ * @brief Finds the nearest point outside the presentation sink for a pointer that is inside it.
+ */
 #pragma once
 
 #include <algorithm>

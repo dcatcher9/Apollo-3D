@@ -1,3 +1,4 @@
+// Owns the HIDMaestro context, its DualSense profiles, and the attached virtual controllers.
 using System.Buffers.Binary;
 using System.Reflection;
 using HIDMaestro;

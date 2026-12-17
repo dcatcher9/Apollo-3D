@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/rayneo_wear_monitor.h
+ * @brief Reads the worn or off-head state of supported RayNeo glasses from their vendor HID.
+ */
 #pragma once
 
 #include <memory>

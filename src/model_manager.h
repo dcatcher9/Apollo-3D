@@ -1,3 +1,7 @@
+/**
+ * @file src/model_manager.h
+ * @brief TensorRT engine build constants and cache naming for the depth and text mask models.
+ */
 #pragma once
 #include <cmath>
 #include <cstdint>

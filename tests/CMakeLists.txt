@@ -1,3 +1,4 @@
+# Builds test_sunshine, the native GoogleTest executable, and the standalone test targets.
 cmake_minimum_required(VERSION 3.13)
 # https://github.com/google/oss-policies-info/blob/main/foundational-cxx-support-matrix.md#foundational-c-support
 

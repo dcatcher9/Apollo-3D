@@ -1,3 +1,7 @@
+/**
+ * @file src/capture_image_pool.h
+ * @brief Fixed-capacity pool of reusable capture images owned by the capture thread.
+ */
 #pragma once
 
 #include "platform/common.h"

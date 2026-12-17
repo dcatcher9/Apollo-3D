@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/virtual_display_session.cpp
+ * @brief Session owner that acquires, pauses, reactivates, and retires one virtual display.
+ */
 #include "virtual_display_session.h"
 
 #include <atomic>

@@ -1,3 +1,7 @@
+/**
+ * @file tools/utils.cpp
+ * @brief UTF-8 and UTF-16 string conversion helpers for the standalone tools.
+ */
 #include "utils.h"
 
 #include <windows.h>

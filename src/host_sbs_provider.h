@@ -1,3 +1,7 @@
+/**
+ * @file src/host_sbs_provider.h
+ * @brief Dimension check for a source that is already authored side-by-side.
+ */
 #pragma once
 
 #include <cstdint>

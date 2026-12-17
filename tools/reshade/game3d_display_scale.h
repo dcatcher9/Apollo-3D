@@ -1,3 +1,7 @@
+/**
+ * @file tools/reshade/game3d_display_scale.h
+ * @brief Detects a Game 3D back buffer held at the logical size by Windows display scaling.
+ */
 #pragma once
 
 #include <cstdint>

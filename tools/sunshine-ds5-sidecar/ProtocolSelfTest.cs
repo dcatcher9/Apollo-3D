@@ -1,3 +1,5 @@
+// Self-tests of the helper: deterministic protocol, profile, audio policy and haptics checks,
+// and a session run over the named pipe.
 using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Text.Json;

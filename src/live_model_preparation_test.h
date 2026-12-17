@@ -1,3 +1,7 @@
+/**
+ * @file src/live_model_preparation_test.h
+ * @brief Test hooks and test access for constructing and observing live model preparation.
+ */
 #pragma once
 
 #ifdef SUNSHINE_TESTS

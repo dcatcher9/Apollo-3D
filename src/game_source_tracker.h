@@ -1,3 +1,7 @@
+/**
+ * @file src/game_source_tracker.h
+ * @brief Coalesces game source observations into source revisions with a one-second heartbeat.
+ */
 #pragma once
 
 #include "game_stereo.h"

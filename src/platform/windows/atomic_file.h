@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/atomic_file.h
+ * @brief Staged file replacement and a sibling-file document lock for atomic writes.
+ */
 #pragma once
 
 #include <atomic>

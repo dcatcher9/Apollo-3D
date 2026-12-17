@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/conversion_poll_test.h
+ * @brief Test probe that calls the encode device's conversion-poll decision with scalar inputs.
+ */
 #pragma once
 
 #ifdef SUNSHINE_TESTS

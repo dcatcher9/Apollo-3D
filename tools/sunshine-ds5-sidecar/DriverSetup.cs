@@ -1,3 +1,5 @@
+// The --install-drivers mode: installs the HIDMaestro HID driver and USB/IP backend and
+// reports the result.
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;

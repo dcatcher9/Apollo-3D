@@ -1,3 +1,7 @@
+/**
+ * @file src/host_sbs_compute_program_lease.h
+ * @brief Retains a validated group of D3D11 compute shaders and their device across calls.
+ */
 #pragma once
 #include <array>
 #include <cstddef>

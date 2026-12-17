@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/ar_glasses.h
+ * @brief Local AR and shutter monitor control: device decisions, local sessions, display ownership.
+ */
 #pragma once
 
 #include "rayneo_wear_monitor.h"

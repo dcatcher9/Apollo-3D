@@ -1,3 +1,4 @@
+// Keeps each side's last adaptive trigger effect and builds a message when one changes.
 namespace Sunshine.Ds5Sidecar;
 
 internal sealed class AdaptiveTriggerState

@@ -1,3 +1,4 @@
+// Checks that the process on the other end of the named pipe is elevated.
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 

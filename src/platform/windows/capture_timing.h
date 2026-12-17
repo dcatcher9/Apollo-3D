@@ -1,3 +1,7 @@
+/**
+ * @file src/platform/windows/capture_timing.h
+ * @brief Pure timing and retry policies for Windows capture and the local presenter.
+ */
 #pragma once
 
 #include <algorithm>

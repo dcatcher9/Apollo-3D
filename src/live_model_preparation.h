@@ -1,3 +1,7 @@
+/**
+ * @file src/live_model_preparation.h
+ * @brief Process-scoped shader prewarm and on-demand GPU preparation of the live Host 3D models.
+ */
 #pragma once
 
 #include <future>
