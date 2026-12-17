@@ -194,7 +194,7 @@ exercised by the harness run with `--text-mask-qualification`. It reports every 
 
 The cleanup build does not authenticate subtitle authority or pre/post conditioning artifacts.
 Glyph visibility and soft-plane metrics score the final renderer output only. There is no
-text mask-box contract any more: text is protected by the
+OCR-box contract any more: text is protected by the
 [text mask](../../docs/host-sbs.md#text-mask), and the evaluator has no authority/effect
 qualification of it.
 

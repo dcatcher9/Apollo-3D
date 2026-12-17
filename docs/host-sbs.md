@@ -1045,7 +1045,7 @@ color publication supplies the continuity endpoint, while the next GPU request n
 depth owner from its receipt. These identities can differ after reuse. Admission checks DDup
 history continuity without inspecting rectangle geometry. Exact ROI reuse checks whether any
 retained damage rectangle overlaps the ROI after validating the whole interval.
-Observation ordering must not regress. Bottom text mask-crop damage is not admission authority: neither a
+Observation ordering must not regress. Damage in the bottom text-mask crop is not admission authority: neither a
 clean nor dirty crop changes the host-owned text mask eligibility rule, and either may enter the
 GPU-undecided path, with or without eligible current text mask work. Missing, late, stale or invalid completion
 proof rejects reuse and returns to the ordinary force-infer path without waiting for a receipt.
@@ -1121,7 +1121,7 @@ Before comparison the CPU publishes an authenticated `RQST`, unique nonzero fram
 optional-work flags, and zero proposal/argument records in one ordered D3D11 update. The resolve
 writes its authenticated `PROP` tag last. A small CUDA setter validates the current `RQST` and
 `PROP`, stages the resolved receipt with magic zero, and sets the depth handle plus the authenticated
-work-mode-gated optional-text mask handle. One parent kernel depending on both conditional children
+work-mode-gated optional text-mask handle. One parent kernel depending on both conditional children
 validates the staged fields and current request before publishing `CBRG` last. Invalid requests
 remain uncommitted; a valid request with a malformed proposal still selects infer without text mask.
 The tag establishes post-child execution ordering, not numeric model validity or CPU publication.
@@ -1179,7 +1179,7 @@ the first armed root, which also captures again after a change of the mapped add
 dormant; a valid infer proposal selects DAV2. Either may select current-ready
 text mask under the same authenticated request. The production root maps and releases its active
 interop buffers together on the CUDA root stream. The depth and decision buffers are always in
-that batch; a text mask-eligible observation, and the forced root that only captures the network's
+that batch; an observation eligible for the text mask, and the forced root that only captures the network's
 graph, add the text mask input and output buffers. A single
 completion event follows the release and covers both children and all participating resources.
 A force-infer request uses the same wrapper for every post-bootstrap DAV2 call.
@@ -1400,7 +1400,7 @@ Startup authenticates and resolves the same four source sets on the CPU. The opt
 shader is also embedded and loads independently of that readiness check.
 TensorRT GPU preparation starts on the first actual Host AI conversion that observes an unknown
 preparation state. Flat and Game presentation do not request it. The process-scoped owner admits
-one background depth-then-optional-text mask sequence under its own live GPU workload reservation and
+one background sequence of depth, then the optional text mask, under its own live GPU workload reservation and
 joins that worker before logging teardown. A denied reservation leaves the request unconsumed
 and the global preparation state unchanged. Ready depth remains usable without another request.
 First AI use streams flat during depth preparation, context creation and depth warmup. A missing
@@ -1660,7 +1660,7 @@ and gamma work retain their independent service paths.
 The optional `SOURCE_FRAME_ID_V1` capability carries a conservative encoder-input identity to
 Client SBS without comparing pixels or adding a per-frame control message. The host advertises
 feature bit `0x10000000`; it writes the extension only when the client's ANNOUNCE also advertises
-bit `0x10`. Bytes 6â€“7 of the existing eight-byte short video-frame header hold a little-endian
+bit `0x10`. Bytes 6–7 of the existing eight-byte short video-frame header hold a little-endian
 `uint16` token. Zero is unknown/unsupported, preserving the legacy header layout.
 
 The send channel advances the token once for each changed or unproven encoder input, wrapping
@@ -1696,7 +1696,7 @@ real cadence headroom the policy spent without changing frame ownership or imply
 hit rate.
 The same cadence line labels its denominator as `conversions` (not encoded packets) and partitions
 each converted SBS output into `warped_new/packed_repeat/flat`. `flat_pending_miss` is a narrower
-subset, so any same-frame busy resultâ€”cadence-ineligible, eligible timeout, or event-unavailableâ€”
+subset, so any same-frame busy result—cadence-ineligible, eligible timeout, or event-unavailable—
 that used the presentation-only cache is distinguishable from a route/reset invalidation that had
 to render identity. `matched_frame_copy_gpu` measures only a private matched-frame `CopyResource`
 when one is issued, outside completed-depth postprocess. `sbs_warp_gpu` covers the authenticated
@@ -1769,7 +1769,7 @@ Offsets 44..47 and 64..75 are reserved and always zero. Validity bits 3, 8 and 9
 bits 4, 5 and 8 are reserved and never set; protocol 13 clients still parse those offsets and
 bits. Runtime bit 0 (`profile_initialized`) is set once depth is ready.
 
-Bytes 0â€“87 retain the health/configuration fields serialized by `stream_wire.cpp`. The performance
+Bytes 0–87 retain the health/configuration fields serialized by `stream_wire.cpp`. The performance
 fields are:
 
 | Offset | Value |
@@ -1779,7 +1779,7 @@ fields are:
 | 104, 112, 120 | Cumulative GPU infer, reuse, invalid outcomes (u64 each) |
 | 128 | Latest output-counter host timestamp ms (u32) |
 | 132, 136, 140 | Cumulative warped, packed-repeat, flat output counts (u32 each) |
-| 144 + 12 Ã— stage | Mean ms f32, sample count u32, newest sample host timestamp ms u32 |
+| 144 + 12 × stage | Mean ms f32, sample count u32, newest sample host timestamp ms u32 |
 
 The eight stage records, in order, are conversion CPU, NVENC encode/retrieve CPU, new-content age
 at packetization admission, warp GPU, preprocess GPU, conditional infer-or-reuse transaction GPU,
@@ -1788,7 +1788,7 @@ encoder generation; they are not a rolling interval. Each stage has independent 
 Nested stages overlap and must not be summed. The conditional transaction includes arbitration and
 whichever infer/reuse branch ran; it is not a pure model-inference timer.
 
-Validity mask bits 11 and 12 mark GPU outcomes and output counters. Bits 13â€“20 mark the eight stage
+Validity mask bits 11 and 12 mark GPU outcomes and output counters. Bits 13–20 mark the eight stage
 records. Missing measurements stay invalid; a valid measured zero is distinct. Host timestamps are
 the low 32 bits of steady-clock milliseconds. Use bounded unsigned differences, never the client
 wall clock. Derive outcome FPS from distinct GPU sample sequences and their copy timestamps, and

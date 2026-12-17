@@ -89,8 +89,8 @@ namespace platf::game3d::text_hook {
   /** The text on the game's drawing surface, as a picture of it. */
   struct text_t {
     std::uint32_t sequence = 0u;  ///< Changes whenever the text or its picture changes.
-    /// The helper follows something it does not take for text, and reports none: the text is
-    /// to be found in the picture.
+    /// The helper follows something it does not take for text, and reports none: the frame's
+    /// text is not protected.
     bool unsure = false;
     std::uint32_t surface_width = 0u;
     std::uint32_t surface_height = 0u;

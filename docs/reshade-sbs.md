@@ -7751,7 +7751,7 @@ or by a GDI text function draws its text by calls the helper watches, and a game
 Direct3D 11 loaded is followed there whatever it composes its text with. A game known only by
 the glyph function that draws by other means composes its text where the helper cannot follow:
 it is offered and converted like every text game, nothing is loaded into it, and its text is
-found in the picture.
+not protected unless its owner lists the executable (see **Without the helper's text** below).
 
 **Chosen by the owner.** The rules above cannot know every 2D game. One with a font renderer
 of its own imports no text or glyph function of Windows, so nothing marks it; run fullscreen
@@ -7833,7 +7833,7 @@ with the process. It has three parts, and a game is served by whichever sees its
     such images: the parts of a figure's face are as small as glyphs, and a game loads each
     into a new texture of one size whenever it shows the figure. A game with a font renderer
     of its own that makes a new texture for every line is therefore not followed, and its
-    text is found in the picture. A text texture is asked the last two measures
+    text is not protected. A text texture is asked the last two measures
     only: a game that keeps its glyphs in one texture and draws each line from parts of it
     sets down more of them as the text goes on, until the texture is fuller than any text
     layer. It is no longer a text texture after three images in a row that are not glyphs by

@@ -56,7 +56,7 @@ that semantic source has priority. Otherwise a lightweight Win32/DWM observer ma
 foreground root client. Either ROI copies that authority rectangle whole and fits it into the
 session's fixed authenticated tensor with a deterministic centered integer contain-fit. It never
 crops or stretches source pixels; tensor padding replicates the nearest content edge and is excluded
-from depth statistics, history, and OCR. A selected client that maps exactly
+from depth statistics, history, and the text mask. A selected client that maps exactly
 to the capture canonicalizes to ordinary full-frame V2. Null/shell/desktop/self,
 hidden/minimized/cloaked or excluded windows, invalid/stale geometry, WGC, non-identity rotation, and
 off-output or spanning rectangles all retain ordinary full-frame V2; the route never switches
@@ -73,8 +73,8 @@ renders **flat** SBS; there is no alternate renderer and no fallback geometry.
 
 The live path is, in order: desktop capture (DXGI Desktop Duplication, with a Windows.Graphics.Capture
 path alongside it) → cursor blend → exact foreground window-region attribution or full-frame selection →
-`convert()` → DAV2 depth inference → V2 coordinate mapping → signed post-limit field → bounded
-bottom-band OCR8 detection and compact SLR13 final-field conditioning → an 11-iteration contractive
+`convert()` → DAV2 depth inference → V2 coordinate mapping → signed post-limit field → text mask and
+spatial text-group protection ([Text mask](host-sbs.md#text-mask)) → an 11-iteration contractive
 inverse warp → SBS packing → NVENC. The retired generic overlay sanitizer/exclusion graph is not in
 this path.
 
@@ -107,7 +107,7 @@ admitted. A deterministic centered integer contain-fit maps that logical source 
 content rectangle inside the fixed tensor without further cropping or stretching.
 Any tensor cells outside the content rectangle replicate the nearest content edge, but remain
 synthetic support: they are excluded from depth statistics, temporal
-history, and OCR authority. Invalid source geometry still selects ordinary full-frame V2; it does
+history, and text-mask authority. Invalid source geometry still selects ordinary full-frame V2; it does
 not turn an otherwise supported Host SBS stream flat.
 
 Separately authenticated Chromium true fullscreen is canonical full-frame V2: an available semantic
@@ -246,12 +246,12 @@ that are already pixels.
 
 #### W2a. Burned-in subtitles — adaptive constant-plane mask
 
-**Current implementation direction.** Burned-in subtitles remain part of the captured picture.
-The current production path consumes bounded OCR8 subtitle boxes and conditions only the final V2
-field through compact SLR13 rectangle state. It does not sanitize DAV2 input, classify arbitrary
-overlays, retain pixel histories, or run the retired GST/OGR/ORS detector graph. At most four
-same-frame authority rectangles receive the exact anisotropic slope-safe distance treatment; absent,
-stale, mismatched, or unsupported evidence copies ordinary V2 bit-for-bit.
+**Current implementation.** Burned-in subtitles remain part of the captured picture. The host
+protects them with its text mask network and spatial text groups; that contract is owned by
+[Text protection and UI plane](host-sbs.md#text-protection-and-ui-plane). The bounded OCR8-box
+route with compact SLR13 rectangle state that this section first described has been retired,
+as has the GST/OGR/ORS detector graph before it. The production path still does not sanitize
+DAV2 input or classify arbitrary overlays.
 
 Acceptance still emphasizes CJK and bilingual material, authored tight-mask scoring, sharpness,
 plane residual, transitions, cuts, and false-positive real-video evidence. Synthetic clips remain
@@ -261,9 +261,8 @@ deterministic contract tests rather than a substitute for a real-video distribut
 
 ### W3. Overlay-mask reuse in scene evidence (deferred)
 
-The current OCR8/SLR13 route does not sanitize DAV2 input and does not feed subtitle rectangles into
-V2 moments or the adaptive zero plane. It changes only the authenticated final field; no generic
-exclusion mask is published.
+Text protection does not sanitize DAV2 input and does not feed the text mask into V2 moments or
+the adaptive zero plane; no generic exclusion mask is published.
 
 Do not feed a subtitle box, cursor mask, HWND rectangle, browser chrome, or broad UI classifier into
 geometry reductions without authenticated traces proving that specific defect. Text-box evidence
@@ -448,8 +447,8 @@ windowed slot selects the complete video rectangle, and the generic foreground-c
 selects the complete root client. Either arbitrary-aspect logical source uses the current full-frame
 authenticated tensor and a deterministic centered integer contain-fit. The source is never stretched
 or further cropped. Tensor cells outside the integer content rectangle replicate the nearest content
-edge and are excluded from depth statistics, history comparison/authority, and OCR. The
-fused map copies their raw padded tuple with exclusion `1`; DAV2 and OCR address the exact rectangle
+edge and are excluded from depth statistics, history comparison/authority, and the text mask. The
+fused map copies their raw padded tuple with exclusion `1`; DAV2 and the text mask address the exact rectangle
 directly inside the retained matched full texture; analysis remains ROI-local. There is no ordinary live
 ROI allocation or copy. Dump 3D may reconstruct a same-format crop only after the completed frame is
 known and live timing has closed. The full captured texture remains the renderer color source.
@@ -507,7 +506,7 @@ external DOM rectangle that Sunshine can query.
   [the resolution constraint](#a-resolution-constraint-that-will-bite-roi-work). Any admitted ROI
   aspect uses a deterministic centered integer contain-fit inside the fixed authenticated tensor.
   Nearest-edge replicated padding is synthetic and cannot contribute depth, history
-  comparison/authority, or OCR evidence, although the fused map copies its raw excluded tuple.
+  comparison/authority, or text-mask evidence, although the fused map copies its raw excluded tuple.
 - **Motion is exact-frame attributed.** Rendering consumes only the rectangle attached to the same
   private color/depth slot. Analysis-domain changes reset temporal/camera state, while a pure
   position change of the same-sized ROI retains it. Stale geometry, and a client more than
@@ -526,7 +525,7 @@ before a user discovers it.
 video selection, separate full-client semantic fullscreen selection, the lightweight foreground-root
 client observer, Chromium-first priority, causal continuity, raw virtual-desktop coordinate mapping,
 same-output containment, exact-full-source canonicalization, arbitrary-aspect integer contain-fit,
-edge-replicated excluded padding, exact direct-offset DAV2/OCR sampling, authority-specific state,
+edge-replicated excluded padding, exact direct-offset DAV2/text-mask sampling, authority-specific state,
 full-source rendering, and the outside-only zero-plane collar are implemented. Active ROI frames are
 represented by current Dump 3D schema 41. Strict replay reproduces the integer content plan and
 validates both the ROI-local and full-source coordinate domains; mismatched evidence fails closed.
@@ -707,7 +706,7 @@ For accepted ROIs, verify that the exact authority rectangle is sampled whole by
 offsets and an arbitrary aspect uses the current authenticated tensor with a deterministic centered
 integer contain-fit. Source pixels must never be further cropped or stretched. Nearest-edge
 replicated padding must be excluded from
-depth statistics, history, and OCR. Inspect both disparity signs at all four
+depth statistics, history, and the text mask. Inspect both disparity signs at all four
 edges: the ROI interior must remain unchanged, the outside-only collar must respect the production
 slope limits, and the farther surround must be exactly zero. A pure window
 translation must retain scene state; ROI/full, authority, identity, size, and transfer-domain changes
@@ -720,8 +719,8 @@ identity beyond the conservative collar. The ROI-local final field alone is not 
 | # | Item | Why here |
 |---|---|---|
 | 1.1 | [W1 — cursor after the warp](#w1-composite-the-cursor-after-the-warp-candidate-defect) | Medium cross-backend change: first create an independent WGC cursor layer, then build the post-warp compositor. |
-| 1.2 | [W2a — burned-in subtitles](#w2a-burned-in-subtitles--adaptive-constant-plane-mask) | Current work is the bounded OCR-box/final-field route described above. The retired general overlay detector, inference sanitizer, and component-local mask graph are no longer production or replay dependencies. Semantic, cross-GPU, real-video, and headset qualification remain required. |
-| 1.3 | [W3 — overlay-mask reuse (deferred)](#w3-overlay-mask-reuse-in-scene-evidence-deferred) | No OCR8/SLR13 mask currently enters V2 moments; any future reuse remains evidence-gated. |
+| 1.2 | [W2a — burned-in subtitles](#w2a-burned-in-subtitles--adaptive-constant-plane-mask) | Implemented as the text mask and spatial text groups described above. The retired general overlay detector, inference sanitizer, and component-local mask graph are no longer production or replay dependencies. Semantic, cross-GPU, real-video, and headset qualification remain required. |
+| 1.3 | [W3 — overlay-mask reuse (deferred)](#w3-overlay-mask-reuse-in-scene-evidence-deferred) | No text mask currently enters V2 moments; any future reuse remains evidence-gated. |
 | 1.4 | [W12 — foreground/media classifier](#w12-foreground-process-and-media-state-classifier) | Evidence source only; it may choose a validated route but may not silently change V2 strength. |
 | 1.5 | [W13 — damage-guided depth reuse](#w13-damage-guided-depth-reuse-new-review-addition) | Start only with cursor-only reuse after W1. Broader reuse remains gated on move metadata and independent damage classification. |
 

@@ -477,7 +477,7 @@ namespace {
     EXPECT_FALSE(refused.convert);
     EXPECT_EQ(loads, 0);
     // The approval is for converting the game: a helper that does not come up is tried again,
-    // and the game is converted meanwhile with the text the picture shows.
+    // and the game is converted meanwhile without protection for its text.
     const auto failed = game3d::detail::apply_text_hook_setup(game, decisions, clear, load);
     EXPECT_EQ(failed.state, published::converting);
     EXPECT_TRUE(failed.convert);
@@ -532,7 +532,7 @@ namespace {
     EXPECT_TRUE(active.convert);
     EXPECT_FALSE(active.retry_load);
     EXPECT_FALSE(active.installation.addon_present);
-    EXPECT_EQ(active.installation.detail, "composes its text itself. Its text is found in the picture alone.");
+    EXPECT_EQ(active.installation.detail, "composes its text itself. Its text is not protected.");
     // Once the game has closed it is no longer converted, and the approval stands.
     running = load_state::not_running;
     const auto closed = game3d::detail::apply_text_hook_setup(game, decisions, refusal, state_of, false);

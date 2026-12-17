@@ -87,9 +87,7 @@ long-form temporal behavior. Native raw/field replay uses its own existing timin
 Host SBS has one adaptive zero/scale and subtitle UI-plane pipeline; the former experiment/mode
 selectors are rejected before launch.
 
-## text mask qualification
-
-The section keeps its name because the harness flag does; what it qualifies is the text mask.
+## Text mask qualification
 
 Ordinary `run_eval.py` metric images use only authenticated Base and pass no subtitle flag. They
 do not qualify the live subtitle route. This file-fed qualification is the only harness check of

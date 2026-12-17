@@ -29,7 +29,7 @@ namespace platf::game3d {
     std::uintptr_t window {};
     game_kind_e kind {game_kind_e::addon};
     /// A text game whose text the text helper can follow. Nothing is loaded into any other
-    /// text game, and its text is found in the picture.
+    /// text game, and its text is not protected.
     bool text_helper {};
     /// A text game because its owner chose it on the setup card, where no rule says it is one.
     bool chosen {};

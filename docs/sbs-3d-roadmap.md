@@ -153,7 +153,7 @@ the grouping joins does. Broader font, color, HDR, transition and false-positive
 required for the current policy.
 
 The earlier subtitle routes (the line finder with its covers and contour passes, the rule-based
-masks, and the text mask model) have been removed from the host. Their recorded outcomes
+masks, and the earlier Direct Glyph model) have been removed from the host. Their recorded outcomes
 remain in the repository history.
 The CUDA branch receipt commits only after both conditional children complete.
 
@@ -234,7 +234,7 @@ fading from an old depth field remains retired.
 
 The current policy is schema 7: the detector alone decides whether depth is kept, legal work is
 `0`/`1`/`2`, and text is observed for every submitted frame whether its depth is inferred or
-kept. The earlier independent due-text mask work `8`/`16`, host age/count budget and
+kept. The earlier independent due-text work `8`/`16`, host age/count budget and
 stable-tail forced observation have been removed. Live and offline replay share the same detector
 admission and joined completion proof. Every candidate compares cumulatively against the real last
 infer owner; reuse does not advance it. The offline replay authenticates long changed-source holds

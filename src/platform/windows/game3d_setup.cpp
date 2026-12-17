@@ -318,7 +318,7 @@ namespace platf::game3d {
       if (decision != setup_decision_e::install) {
         outcome.state = published_state_e::ready_to_install;
         status.detail = helper ? "This looks like a 2D text game. Sunshine 3D can convert its picture to 3D itself and load a small text helper into the game while it runs, so the game's own text stays readable. Nothing is written to the game's folder, and nothing is loaded until you confirm this game." :
-                                 "This looks like a 2D text game that composes its text itself. Sunshine 3D can convert its picture to 3D itself and keep the text readable from the picture alone. Nothing is loaded into the game or written to its folder, and nothing is converted until you confirm this game.";
+                                 "This looks like a 2D text game that composes its text itself. Sunshine 3D can convert its picture to 3D itself. The text helper cannot follow its text, so the text is not protected and takes the depth of the scene behind it. Nothing is loaded into the game or written to its folder, and nothing is converted until you confirm this game.";
         return outcome;
       }
       const auto loaded = load();
@@ -329,12 +329,12 @@ namespace platf::game3d {
         return outcome;
       }
       // The approval is for converting the game. The helper is how the game's own text is found
-      // exactly; without it the host still finds text in the picture.
+      // exactly; without it the game's text is not protected.
       outcome.state = published_state_e::converting;
       outcome.convert = true;
       if (!status.addon_present) {
         outcome.retry_load = helper && loaded.state == text_hook::load_state_e::failed;
-        status.detail += helper ? " The game is converted without it: its text is found in the picture alone." : " Its text is found in the picture alone.";
+        status.detail += helper ? " The game is converted without it: its text is not protected." : " Its text is not protected.";
       }
       return outcome;
     }
