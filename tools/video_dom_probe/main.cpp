@@ -502,7 +502,7 @@ namespace {
     unsigned rewalks {};  // How often its children were read again.
     unsigned reading {};  // Counts the readings of its children; a child knows which listed it.
     bool reread_pending {};  // Queued to have its children read again.
-    bool gone {};  // Taken as having left the tree; its queued descendants are dropped.
+    bool gone {};  // Taken as having left the tree; its queued descendants are not visited.
   };
 
   struct queued_node_t {
@@ -640,6 +640,15 @@ namespace {
         complete = false;
         continue;
       }
+      // A node whose child list failed part-way had queued its first children already, under a
+      // lineage then taken as gone. Its parent's children are read again and list the node again,
+      // which lists those children afresh. Visited from this older entry they would be counted as
+      // visited under the gone lineage, and a later failed step anywhere below them would be
+      // dropped instead of read again: a video the page replaced there would be missed by a
+      // census that still ends complete.
+      if (probe::under_gone_lineage(node.parent)) {
+        continue;
+      }
 
       // What this visit has recorded so far, so that a node found to have left the tree is
       // taken out of the census again.
@@ -667,10 +676,7 @@ namespace {
           self->gone = true;
         }
         const auto up = node.read_again ? node.read_again->parent : node.parent;
-        bool under_gone_ancestor = false;
-        for (auto ancestor = up; ancestor && !under_gone_ancestor; ancestor = ancestor->parent) {
-          under_gone_ancestor = ancestor->gone;
-        }
+        const bool under_gone_ancestor = probe::under_gone_lineage(up);
         const auto decision = probe::vanished_node_policy({
           .has_parent = up != nullptr,
           .under_gone_ancestor = under_gone_ancestor,
@@ -1981,6 +1987,18 @@ namespace {
             result.status = scan_status_e::traversal_incomplete;
             result.selection = {};
           } else {
+            // The census has chosen. Another video of this window, set aside while the census
+            // ran, is forgotten: staged again from memory it would be published as soon as the
+            // one chosen here failed its first exact refresh.
+            std::erase_if(remembered, [&](const remembered_t &entry) {
+              return entry.selection.window == result.window &&
+                     !probe::remembered_selection_survives_census(
+                       entry.selection.document_unique_id,
+                       entry.selection.video_unique_id,
+                       replacement->document_unique_id,
+                       replacement->video_unique_id
+                     );
+            });
             cached = std::move(replacement);
             note_phase();
             if (census_policy.publish_ok) {

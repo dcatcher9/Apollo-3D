@@ -74,7 +74,9 @@ stay outside the control directory. Equal contents in independent runs are valid
 
 `--update-baselines` rejects `--extra`; first move an accepted setting into production defaults.
 The process exit code is the verdict: `0` pass, `1` regression, and `2` invalid or incomplete
-evidence.
+evidence. A run bound to a control with `--report-control` also ends on that comparison's
+decision in `decision.json`: `tradeoff`, `reject_primary` and `reject_hard` exit `1`, and
+`reject_evidence` and `reject_run_gate` exit `2`.
 
 Every estimator clip receives an authenticated source-observation timeline. An explicit
 `--extra --observation-timeline <timeline>` overrides the authored prepared-source cadence;

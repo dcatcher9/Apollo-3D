@@ -40,11 +40,19 @@ namespace offline_sbs {
       4ull * 1024ull * 1024ull;
     constexpr std::uintmax_t max_stream_inventory_probe_bytes =
       8ull * 1024ull * 1024ull;
+    // FFprobe prints about 60 to 85 bytes for an audio packet without side data (measured with
+    // AAC, AC-3, DTS and TrueHD), and the document is parsed as it arrives and not kept. Its
+    // bound therefore has to admit every packet the retained-packet bound admits: at 64 MiB it
+    // refused a two-hour film with three AAC tracks at about half the packets allowed.
     constexpr std::uintmax_t max_packet_probe_bytes =
-      64ull * 1024ull * 1024ull;
+      256ull * 1024ull * 1024ull;
     constexpr std::uint64_t max_inventory_streams = 256;
     constexpr std::uint64_t max_inventory_chapters = 65536;
     constexpr std::uint64_t max_auxiliary_packets = 2000000;
+    static_assert(
+      max_packet_probe_bytes >= max_auxiliary_packets * 128ull,
+      "the packet document bound must not refuse packets the retained-packet bound admits"
+    );
     constexpr std::uint64_t max_retained_packet_bytes =
       128ull * 1024ull * 1024ull;
     constexpr std::uint64_t max_retained_timing_bytes =

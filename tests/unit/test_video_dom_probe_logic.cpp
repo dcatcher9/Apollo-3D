@@ -7,6 +7,7 @@
 
 #include <array>
 #include <gtest/gtest.h>
+#include <memory>
 
 namespace {
   namespace probe = video_dom_probe;
@@ -283,6 +284,36 @@ TEST(VideoDomProbeLogic, AVanishedNodeIsReadAgainFromItsParentWithinBounds) {
   EXPECT_FALSE(probe::vanished_node_rewalk_allowed(probe::maximum_vanished_rewalks_per_parent, 0u));
   EXPECT_TRUE(probe::vanished_node_rewalk_allowed(0u, probe::maximum_vanished_rewalks_per_census - 1u));
   EXPECT_FALSE(probe::vanished_node_rewalk_allowed(0u, probe::maximum_vanished_rewalks_per_census));
+}
+
+// The video selected before a census is set aside when it changes while the census runs. Once
+// that census stages another video, the one set aside is not staged again from memory.
+TEST(VideoDomProbeLogic, ACensusThatChoosesAnotherVideoForgetsTheOneSetAside) {
+  EXPECT_TRUE(probe::remembered_selection_survives_census(-7, -20, -7, -20));
+  EXPECT_FALSE(probe::remembered_selection_survives_census(-7, -20, -7, -21));
+  EXPECT_FALSE(probe::remembered_selection_survives_census(-7, -20, -8, -20));
+}
+
+// The first children of a list whose reading failed part-way stay queued under the lineage that
+// is then taken as gone. They are not visited from there: the list is read again and lists them.
+TEST(VideoDomProbeLogic, AQueuedNodeUnderAGoneLineageIsNotVisited) {
+  struct lineage_t {
+    std::shared_ptr<lineage_t> parent;
+    bool gone {};
+  };
+
+  const auto top = std::make_shared<lineage_t>();
+  const auto middle = std::make_shared<lineage_t>(top);
+  const auto bottom = std::make_shared<lineage_t>(middle);
+  EXPECT_FALSE(probe::under_gone_lineage(std::shared_ptr<lineage_t> {}));
+  EXPECT_FALSE(probe::under_gone_lineage(bottom));
+  top->gone = true;
+  EXPECT_TRUE(probe::under_gone_lineage(bottom));
+  EXPECT_TRUE(probe::under_gone_lineage(top));
+  top->gone = false;
+  bottom->gone = true;
+  EXPECT_TRUE(probe::under_gone_lineage(bottom));
+  EXPECT_FALSE(probe::under_gone_lineage(middle));
 }
 
 // The player's clock: its text node is listed, replaced, and fails when the walk reaches it.

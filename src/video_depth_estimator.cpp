@@ -6758,10 +6758,12 @@ namespace models {
             trt_output_sizes_validated = false;
           }
         }
-        if (trt_bound_width != target_w || trt_bound_height != target_h) {
+        // An earlier failure already left the bindings refused: the shape is then not asked for.
+        if (bindings_ok && (trt_bound_width != target_w || trt_bound_height != target_h)) {
           nvinfer1::Dims in_dims = make_input_dims(target_h, target_w);
-          bindings_ok = bindings_ok && exec_context->setInputShape(
-            prod_zipdepth_convex2x::input.data(), in_dims
+          bindings_ok = exec_context->setInputShape(
+            prod_zipdepth_convex2x::input.data(),
+            in_dims
           );
           if (bindings_ok) {
             trt_bound_width = target_w;

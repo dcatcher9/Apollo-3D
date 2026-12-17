@@ -87,3 +87,20 @@ test('an expired response cannot apply defaults before the countdown fires', asy
   assert.equal(view.pairingActive, false)
   assert.deepEqual(writes, [])
 })
+
+test('a device that was already paired completes the code without new-device defaults', async () => {
+  let response = { named_certs: [{ uuid: 'existing', name: 'Headset' }] }
+  const { view, writes } = setup(async () => response)
+  await view.refreshClients(0)
+  // The reserved identifier never appears for a certificate the host already knows.
+  assert.equal(view.pairingActive, true)
+  // A completion of another code is not this page's.
+  response = { ...response, otp_paired: { client_id: 'another-code', uuid: 'existing' } }
+  await view.refreshClients(0)
+  assert.equal(view.pairingActive, true)
+  response = { ...response, otp_paired: { client_id: 'reserved', uuid: 'existing' } }
+  await view.refreshClients(0)
+  assert.equal(view.pairingActive, false)
+  assert.equal(view.pairedDeviceName, 'Headset')
+  assert.deepEqual(writes, [])
+})

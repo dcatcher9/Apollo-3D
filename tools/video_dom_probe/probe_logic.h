@@ -54,6 +54,18 @@ namespace video_dom_probe {
            census_rewalks < maximum_vanished_rewalks_per_census;
   }
 
+  // A complete census that stages a selection has chosen the video of its window. A selection
+  // set aside for that window while the census ran is kept only when it is the video chosen:
+  // any other would be staged again, and published, once the chosen one fails an exact refresh.
+  [[nodiscard]] inline constexpr bool remembered_selection_survives_census(
+    long remembered_document_id,
+    long remembered_video_id,
+    long staged_document_id,
+    long staged_video_id
+  ) noexcept {
+    return remembered_document_id == staged_document_id && remembered_video_id == staged_video_id;
+  }
+
   // A selection staged again from remembered objects must pass the next tick's exact refresh.
   // One that keeps failing it, on a page whose geometry never rests, is not staged again without
   // end: after this many attempts in a row the census takes over, as it did before.
@@ -63,6 +75,17 @@ namespace video_dom_probe {
     unsigned restages_without_establishing
   ) noexcept {
     return established_once && restages_without_establishing < maximum_restages_without_establishing;
+  }
+
+  // Whether a lineage, or one above it, was taken as having left the tree.
+  template<typename Lineage>
+  [[nodiscard]] bool under_gone_lineage(Lineage lineage) {
+    for (; lineage; lineage = lineage->parent) {
+      if (lineage->gone) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // What the census does with a node one of whose steps failed.

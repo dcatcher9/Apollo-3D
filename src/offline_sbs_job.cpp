@@ -1905,15 +1905,20 @@ namespace offline_sbs {
           const bool user_canceled =
             record->snapshot.state == job_state_e::canceling;
           std::string completion_error;
-          if (cleanup_failed) {
-            record->snapshot.state = job_state_e::failed;
-            record->snapshot.progress.phase = "failed";
-            record->snapshot.error = std::move(outcome.error);
-          } else if (shutdown_interruption) {
+          if (shutdown_interruption) {
+            // Shutdown stops the worker through the same token as a cancellation. Nobody
+            // cancelled this job, so it stays restartable even when the worker could not be reaped.
             record->snapshot.state = job_state_e::interrupted;
             record->snapshot.progress.phase = "interrupted";
             record->snapshot.error =
               "Sunshine stopped while this job was active";
+            if (cleanup_failed) {
+              record->snapshot.error += ": " + outcome.error;
+            }
+          } else if (cleanup_failed) {
+            record->snapshot.state = job_state_e::failed;
+            record->snapshot.progress.phase = "failed";
+            record->snapshot.error = std::move(outcome.error);
           } else if (user_canceled || outcome.canceled) {
             record->snapshot.state = job_state_e::canceled;
             record->snapshot.progress.phase = "canceled";

@@ -792,7 +792,13 @@ TEST(OfflineSbsWorker, BoundsInventoryDocumentsAndRetainedPackets) {
   );
   EXPECT_EQ(
     offline_sbs::packet_probe_byte_limit_for_test(),
-    64ull * 1024ull * 1024ull
+    256ull * 1024ull * 1024ull
+  );
+  // The document is not kept, so its bound must not be the one that refuses a source: measured
+  // FFprobe packet lines are 60 to 85 bytes, and two hours of three AAC tracks are 1,012,500 packets.
+  EXPECT_GE(
+    offline_sbs::packet_probe_byte_limit_for_test(),
+    offline_sbs::auxiliary_packet_limit_for_test() * 128ull
   );
   EXPECT_EQ(
     offline_sbs::retained_packet_payload_limit_for_test(),
@@ -822,8 +828,8 @@ TEST(OfflineSbsWorker, BoundsInventoryDocumentsAndRetainedPackets) {
 
   const auto packet_probe_limit =
     offline_sbs::packet_probe_byte_limit_for_test();
-  constexpr std::uintmax_t audio_probe_bytes = 20ull * 1024ull * 1024ull;
-  constexpr std::uintmax_t subtitle_probe_bytes = 20ull * 1024ull * 1024ull;
+  constexpr std::uintmax_t audio_probe_bytes = 200ull * 1024ull * 1024ull;
+  constexpr std::uintmax_t subtitle_probe_bytes = 32ull * 1024ull * 1024ull;
   constexpr std::uintmax_t data_probe_bytes = 24ull * 1024ull * 1024ull;
   EXPECT_TRUE(offline_sbs::can_consume_packet_probe_bytes_for_test(
     0,

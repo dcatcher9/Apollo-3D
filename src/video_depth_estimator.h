@@ -379,11 +379,14 @@ namespace models {
       };
     }
 
-    /** TensorRT 11.2 optimization profiles cannot be shared by concurrent contexts.
+    /** The bound on execution contexts of one engine.
      *
      * The fused engine's profiles are shape identities, not concurrency duplicates, so one
      * physical context owns the engine for the process lifetime. A quarantined fused context
-     * therefore requires process restart. The text mask network retains the established standard pool bound.
+     * therefore requires process restart. That is the conservative reading of TensorRT's
+     * documented rule, not something TensorRT 11.2.1.2 enforces: see slot_context_limit in
+     * tensorrt_engine_pool.cpp for the measurement. The text mask network keeps the standard
+     * pool bound, and its contexts share its one profile of each shape.
      */
     inline constexpr std::size_t standard_tensorrt_context_limit = 4u;
     inline constexpr std::size_t fused_tensorrt_context_limit = 1u;

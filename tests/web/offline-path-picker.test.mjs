@@ -62,8 +62,33 @@ test('an older response cannot replace the latest listing or end its busy state'
   await second
   assert.equal(view.pickerCurrentPath, 'new')
   assert.equal(view.pickerBusy, false)
+  // A double click on a file: two clicks on it, then the double click.
+  view.selectPickerEntry(view.pickerEntries[0], 0)
+  view.selectPickerEntry(view.pickerEntries[0], 0)
   view.activatePickerEntry(view.pickerEntries[0])
   assert.deepEqual(view.emitted, [['input-chosen', 'new/file']])
+})
+
+test('a double click on a folder does not choose the file its listing puts under the pointer', async () => {
+  const { requests, create } = pickers()
+  const view = create()
+  const opened = view.navigatePicker('D:/')
+  requests[0].resolve({ path: 'D:/', entries: [{ path: 'D:/Movies', name: 'Movies', type: 'directory' }] })
+  await opened
+  // The first click opens the folder, and its listing arrives before the second click.
+  view.selectPickerEntry(view.pickerEntries[0], 0)
+  requests[1].resolve({ path: 'D:/Movies', entries: [{ path: 'D:/Movies/film.mkv', name: 'film.mkv', type: 'file' }] })
+  await new Promise(resolve => setTimeout(resolve))
+  assert.equal(view.pickerCurrentPath, 'D:/Movies')
+  // The browser sends the second click and the double click to the row that is there now.
+  view.selectPickerEntry(view.pickerEntries[0], 0)
+  view.activatePickerEntry(view.pickerEntries[0])
+  assert.deepEqual(view.emitted, [])
+  assert.equal(view.pickerSelectedPath, 'D:/Movies/film.mkv')
+  // Choosing it on purpose still works.
+  view.selectPickerEntry(view.pickerEntries[0], 0)
+  view.activatePickerEntry(view.pickerEntries[0])
+  assert.deepEqual(view.emitted, [['input-chosen', 'D:/Movies/film.mkv']])
 })
 
 test('output confirmation waits for the listing and checks names without regard to case', async () => {

@@ -138,6 +138,44 @@ def fail(message):
     raise SystemExit(2)
 
 
+# How the decision of a comparison bound with --report-control ends the process. A tradeoff has a
+# regressed primary axis that nothing has accepted yet, so it stops a caller like any regression.
+AB_VERDICT_EXIT_CODES = {
+    "screen_candidate": 0,
+    "screen_neutral": 0,
+    "tradeoff": 1,
+    "reject_primary": 1,
+    "reject_hard": 1,
+    "reject_evidence": 2,
+    "reject_run_gate": 2,
+}
+
+
+def process_exit_code(regressions, hard_failures, evidence_failures, ab_verdict=None):
+    """The documented verdict: 0 pass, 1 named regression, 2 invalid or incomplete evidence.
+
+    `ab_verdict` is the decision of the bound comparison, or None when the run has no control.
+    A decision this table does not know is not a pass.
+    """
+    if regressions or hard_failures:
+        return 1
+    if evidence_failures:
+        return 2
+    if ab_verdict is None:
+        return 0
+    return AB_VERDICT_EXIT_CODES.get(ab_verdict, 2)
+
+
+def read_ab_verdict(report_path):
+    """The verdict the report generator wrote beside the report it just built."""
+    decision_path = os.path.join(os.path.dirname(os.path.abspath(report_path)), "decision.json")
+    with open(decision_path, encoding="utf-8") as f:
+        verdict = json.load(f)["verdict"]
+    if not isinstance(verdict, str):
+        raise ValueError("the comparison decision has no verdict")
+    return verdict
+
+
 def _checked_git_output(args, purpose):
     try:
         result = subprocess.run(
@@ -3723,6 +3761,7 @@ def main():
         for tmp, path in pending_baselines:
             os.replace(tmp, path)
 
+    ab_verdict = None
     if args.report_control:
         report_argv = [os.path.join(SCRIPT_DIR, "generate_report.py"),
                        args.report_control, out_root, report_path,
@@ -3768,8 +3807,14 @@ def main():
         finally:
             sys.argv = original_argv
             _take_report_remeasurement_session()
+        try:
+            ab_verdict = read_ab_verdict(report_path)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            fail(f"cannot read the comparison decision: {exc}")
 
     print(f"\n=== {verdict.upper()} ===  ({res_path})")
+    if ab_verdict is not None:
+        print(f"  comparison decision: {ab_verdict}")
     for r in regressions:
         print(f"  REGRESSION {r['clip']}.{r['metric']}: {r['baseline']} -> {r['value']}"
               + (f"  (worst frame {r['frame']}, frame value {r['worst_value']})"
@@ -3794,9 +3839,7 @@ def main():
         print(f"  baselines updated in {base_dir} -- commit them with the change that justified it.")
     # 1 is reserved for a named regression. Missing or unauthenticated evidence on its own is
     # the documented "invalid or incomplete evidence" outcome, not a quality verdict.
-    if regressions or hard_failures:
-        sys.exit(1)
-    sys.exit(2 if evidence_failures else 0)
+    sys.exit(process_exit_code(regressions, hard_failures, evidence_failures, ab_verdict))
 
 
 if __name__ == "__main__":

@@ -291,13 +291,14 @@ namespace confighttp {
       const auto escaped = http::url_escape(key);
       if (escaped.empty()) throw std::runtime_error("Invalid cover key");
       std::string path = coverdir + escaped + ".png";
-      if (cover_busy.load()) {
-        bad_request(response, request, "Another cover download is still in progress");
-        return;
-      }
       if (!url.empty()) {
         if (http::url_get_host(url) != "images.igdb.com") {
           bad_request(response, request, "Only images.igdb.com is allowed");
+          return;
+        }
+        // Only a download uses the one worker. A picture sent with the request is saved at once.
+        if (cover_busy.load()) {
+          bad_request(response, request, "Another cover download is still in progress");
           return;
         }
         cover_busy = true;

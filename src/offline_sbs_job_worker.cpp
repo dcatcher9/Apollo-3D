@@ -1179,9 +1179,6 @@ namespace offline_sbs {
           return std::nullopt;
         }
         if (!value) {
-          if (contract_error == "contract does not exist") {
-            return std::nullopt;
-          }
           return "invalid native worker progress: " + contract_error;
         }
         try {

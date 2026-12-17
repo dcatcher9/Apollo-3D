@@ -1974,6 +1974,56 @@ TEST(OfflineSbsJob, CancellationReportsWorkerCleanupFailure) {
   service.shutdown();
 }
 
+TEST(OfflineSbsJob, ShutdownWithAWorkerItCannotReapLeavesTheJobInterrupted) {
+  temporary_tree_t tree;
+  const auto config = service_config(tree.path);
+  const auto input = tree.path / "source.mkv";
+  write_nonempty(input, "source");
+  std::atomic_bool entered {false};
+  std::string id;
+  {
+    offline_sbs::job_service_t service {
+      config,
+      [&entered](const offline_sbs::worker_context_t &, const std::stop_token stop, const offline_sbs::progress_callback_t &) {
+        entered = true;
+        while (!stop.stop_requested()) {
+          std::this_thread::sleep_for(2ms);
+        }
+        return offline_sbs::worker_outcome_t {.canceled = true, .error = "worker still running"};
+      }
+    };
+    std::string error;
+    ASSERT_TRUE(service.start(error)) << error;
+    const auto created = service.create({
+      .input_path = input,
+      .operation = offline_sbs::operation_e::evaluate,
+    });
+    ASSERT_TRUE(created.ok);
+    id = created.job->id;
+    for (int iteration = 0; iteration < 200 && !entered; ++iteration) {
+      std::this_thread::sleep_for(2ms);
+    }
+    ASSERT_TRUE(entered);
+    // Nobody cancels: the host stops while the job runs.
+    service.shutdown();
+  }
+
+  offline_sbs::job_service_t restarted {
+    config,
+    [](const offline_sbs::worker_context_t &, std::stop_token, const offline_sbs::progress_callback_t &) {
+      return offline_sbs::worker_outcome_t {.completed = true};
+    }
+  };
+  std::string error;
+  ASSERT_TRUE(restarted.start(error)) << error;
+  const auto recovered = restarted.get(id);
+  ASSERT_TRUE(recovered.ok) << recovered.error;
+  EXPECT_EQ(recovered.job->state, offline_sbs::job_state_e::interrupted);
+  EXPECT_NE(recovered.job->error.find("Sunshine stopped while this job was active"), std::string::npos);
+  EXPECT_NE(recovered.job->error.find("worker still running"), std::string::npos);
+  restarted.shutdown();
+}
+
 TEST(OfflineSbsJob, RestartRecoveryNeverResumesAnUnfinishedGpuJob) {
   temporary_tree_t tree;
   const auto config = service_config(tree.path);

@@ -486,13 +486,14 @@ export default {
       this.otpStatus = 'warning';
       this.otpMessage = this.i18n.t('pin.pairing_expired');
     },
-    async completeArtemisPairing(client) {
+    async completeArtemisPairing(client, newDevice = true) {
       this.clearPairingTimers();
       this.pairingActive = false;
       this.otp = '';
       const attempt = this.pairingAttempt;
       this.pairedDeviceName = this.displayClientName(client);
       this.otpMessage = '';
+      if (!newDevice) return;
 
       try {
         await this.applyArtemisDefaults(client);
@@ -710,10 +711,12 @@ export default {
         this.clientsError = '';
         if (!clients.includes(this.currentEditingClient)) this.currentEditingClient = null;
 
-        // Only the UUID reserved for this OTP can receive the new-device defaults.
+        // Only the UUID reserved for this OTP can receive the new-device defaults. A device that
+        // was already paired keeps its own UUID and settings: the host names it for this OTP.
         if (attempt !== null && this.pairingActive && this.pairingClientId) {
-          const newlyPaired = clients.find(client => client.uuid === this.pairingClientId);
-          if (newlyPaired) await this.completeArtemisPairing(newlyPaired);
+          const completed = body.otp_paired?.client_id === this.pairingClientId ? body.otp_paired.uuid : '';
+          const paired = clients.find(client => client.uuid === (completed || this.pairingClientId));
+          if (paired) await this.completeArtemisPairing(paired, paired.uuid === this.pairingClientId);
         }
         return clients;
       } catch (error) {

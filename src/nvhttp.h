@@ -291,6 +291,13 @@ namespace nvhttp {
 
   std::string request_otp(const std::string &passphrase, const std::string &deviceName, std::string *client_id = nullptr);
 
+  /**
+   * The device the last completed one-time-code pairing ended on: {"client_id", "uuid"}, or null.
+   * "client_id" is the identifier request_otp reserved; "uuid" differs from it when the
+   * certificate was already paired and kept its record.
+   */
+  nlohmann::json otp_completion();
+
   /** Stop and join the one remote session, then release its process and display state. */
   void terminate_active_session();
   std::uint32_t launch_generation();

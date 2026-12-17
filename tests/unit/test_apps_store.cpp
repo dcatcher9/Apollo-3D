@@ -143,6 +143,12 @@ TEST(AppsStoreValidation, RejectsBrokenDocumentsBeforeReplacement) {
   tree["apps"][0]["cmd"] = 42;
   EXPECT_THROW(proc::validate_apps(tree), nlohmann::json::type_error);
   tree["apps"][0].erase("cmd");
+  // The page must send a boolean: the text a checkbox would write is refused.
+  tree["apps"][0]["prep-cmd"] = {{{"do", "x"}, {"undo", "y"}, {"elevated", "true"}}};
+  EXPECT_THROW(proc::validate_apps(tree), nlohmann::json::type_error);
+  tree["apps"][0]["prep-cmd"] = {{{"do", "x"}, {"undo", "y"}, {"elevated", true}}, {{"do", "x"}}};
+  EXPECT_NO_THROW(proc::validate_apps(tree));
+  tree["apps"][0].erase("prep-cmd");
   tree["apps"].push_back({{"uuid", "app"}});
   EXPECT_THROW(proc::validate_apps(tree), std::invalid_argument);
   tree["apps"] = nullptr;

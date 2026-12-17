@@ -61,6 +61,11 @@ namespace nvhttp {
   static std::string otp_device_name;
   static std::string otp_client_id;
   static std::chrono::time_point<std::chrono::steady_clock> otp_creation_time;
+  // The device the last completed one-time-code pairing ended on, by the identifier reserved for
+  // that code. A certificate that was already authorized keeps its record, so the reserved
+  // identifier never appears in the device list. Guarded by pairing_state_mutex.
+  static std::string otp_completed_client_id;
+  static std::string otp_completed_device_uuid;
 
   struct conf_intern_t {
     std::string servercert;
@@ -314,6 +319,11 @@ namespace nvhttp {
       return;
     }
 
+    if (authorized_client && !sess.otp_client_id.empty()) {
+      std::lock_guard lock(pairing_state_mutex);
+      otp_completed_client_id = sess.otp_client_id;
+      otp_completed_device_uuid = authorized_client->uuid;
+    }
     remove_session(sess);
     tree.put("root.<xmlattr>.status_code", 200);
   }
@@ -559,12 +569,24 @@ namespace nvhttp {
       *client_id = otp_client_id;
     }
     otp_creation_time = std::chrono::steady_clock::now();
+    otp_completed_client_id.clear();
+    otp_completed_device_uuid.clear();
     return one_time_pin;
+  }
+
+  nlohmann::json otp_completion() {
+    std::lock_guard lock(pairing_state_mutex);
+    if (otp_completed_client_id.empty()) {
+      return nullptr;
+    }
+    return {{"client_id", otp_completed_client_id}, {"uuid", otp_completed_device_uuid}};
   }
 
   void clear_pairing_state() {
     std::lock_guard lock(pairing_state_mutex);
     map_id_sess.clear();
     clear_otp_locked();
+    otp_completed_client_id.clear();
+    otp_completed_device_uuid.clear();
   }
 }  // namespace nvhttp

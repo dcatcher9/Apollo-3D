@@ -445,6 +445,12 @@ const bundledCovers = {
   "virtual_desktop.png": virtualDesktopCover
 }
 
+// The host reads "elevated" of a preparation command as a JSON boolean. A row written without it
+// would have its checkbox write the text "true", and the host refuses that save.
+const prepCommandRows = rows => Array.isArray(rows) ?
+  rows.map(row => ({ ...row, elevated: row?.elevated === true || row?.elevated === "true" })) :
+  rows
+
 // The page fills in the name in the page's language (appTemplate).
 const newApp = {
   "output": "",
@@ -667,6 +673,7 @@ export default {
         this.appTemplate(),
         JSON.parse(JSON.stringify(app))
       );
+      this.editForm["prep-cmd"] = prepCommandRows(this.editForm["prep-cmd"]);
       this.editCoverPreview = this.coverPreviewUrl(app);
       this.showEditForm = true;
     },

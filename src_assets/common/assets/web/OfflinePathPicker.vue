@@ -187,6 +187,7 @@ export default {
       pickerTypedPath: '',
       pickerEntries: [],
       pickerSelectedPath: '',
+      pickerRepeatedPath: '',
       pickerOutputName: '',
       pickerBusy: false,
       pickerError: '',
@@ -251,6 +252,7 @@ export default {
       this.pickerTypedPath = ''
       this.pickerEntries = []
       this.pickerSelectedPath = ''
+      this.pickerRepeatedPath = ''
       this.pickerOutputName = mode === 'output' ? outputName.trim() : ''
       this.pickerError = ''
       this.pickerTruncated = false
@@ -278,6 +280,7 @@ export default {
       this.pickerBusy = true
       this.pickerError = ''
       this.pickerSelectedPath = ''
+      this.pickerRepeatedPath = ''
       try {
         const payload = await browseOfflineSbsFiles({
           path: String(path || '').trim(),
@@ -341,13 +344,17 @@ export default {
         this.navigatePicker(entry.path)
         return
       }
-      this.pickerSelectedPath = String(entry?.path || '')
+      const path = String(entry?.path || '')
+      // Remember a second click on the file that is already selected.
+      this.pickerRepeatedPath = path && path === this.pickerSelectedPath ? path : ''
+      this.pickerSelectedPath = path
       this.pickerError = ''
     },
     activatePickerEntry(entry) {
-      // A directory already navigates on the first click.
-      if (entry?.type !== 'file' || this.pickerBusy) return
-      this.selectPickerEntry(entry)
+      // A directory already navigates on the first click. Its second click lands on whatever the
+      // new listing put under the pointer, and the browser sends the double click there too: only
+      // a file that both clicks chose is confirmed.
+      if (entry?.type !== 'file' || this.pickerBusy || this.pickerRepeatedPath !== entry.path) return
       this.confirmPathPicker()
     },
     confirmPathPicker() {

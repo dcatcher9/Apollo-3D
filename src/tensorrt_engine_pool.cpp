@@ -217,10 +217,13 @@ namespace models::tensorrt_engine_pool {
     return slot.context_accounting.allocated();
   }
 
-  // TensorRT 11.2 does not permit one optimization profile to be used concurrently by two
-  // execution contexts. The fused engine's profiles are distinct shapes, so it has no duplicate
-  // profile available for transition concurrency and must remain a one-physical-context lifetime.
-  // Invalid is used by text mask slots and deliberately retains the established standard pool cap.
+  // TensorRT documents that contexts in concurrent use of a dynamic-shape engine each need their
+  // own optimization profile. The fused engine's profiles are distinct shapes with no duplicate,
+  // so it keeps one physical context for its lifetime as the reading of that rule that needs no
+  // proof. TensorRT 11.2.1.2 does not enforce it for these fixed-shape profiles: measured on
+  // 2026-12-16, four contexts on one profile of the text mask engine and two on one of the fused
+  // engine selected it, ran at once and gave bit-identical outputs. Invalid is used by text mask
+  // slots, which keep the standard pool cap.
   std::size_t slot_context_limit(const engine_slot &slot) {
     const bool fused =
       slot.io_kind == models::prod_zipdepth_convex2x::engine_io_e::

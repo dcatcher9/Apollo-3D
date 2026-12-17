@@ -97,6 +97,10 @@ source and synchronous encoder handoff. If the minimum reservation exceeds the c
 fails. The attested peak is this conservative handoff bound, not total process RSS, codec
 internals, TensorRT/D3D allocations, or driver-owned NVENC surfaces.
 
+The source and output probes keep the timing of every audio, subtitle and data packet to prove the
+copied streams, at most 2,000,000 packets a file. A source beyond that fails in the probe: a
+1200-packet-per-second TrueHD track reaches it after about 28 minutes.
+
 With `diagnostics = enabled`, the worker log's periodic performance summary includes decoder-read
 and encoder-write timings. These measure transfer and backpressure as well as copying; GPU stage
 timings remain separate. Compare matched source/output evidence before attributing a throughput

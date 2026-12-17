@@ -33,6 +33,9 @@ namespace confighttp {
   void getClients(resp_https_t response, req_https_t request) {
     nlohmann::json output_tree;
     output_tree["named_certs"] = nvhttp::get_all_clients();
+    if (auto completion = nvhttp::otp_completion(); !completion.is_null()) {
+      output_tree["otp_paired"] = std::move(completion);
+    }
     output_tree["status"] = true;
     send_response(response, output_tree);
   }

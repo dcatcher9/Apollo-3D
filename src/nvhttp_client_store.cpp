@@ -245,9 +245,12 @@ namespace nvhttp {
       // A certificate is the client identity. Re-pairing an already-authorized certificate is
       // idempotent: preserve its UUID, administrator-selected permissions, commands, and name.
       // This also makes simultaneous duplicate pair completions a single atomic insertion.
-      if (std::any_of(next.named_devices.begin(), next.named_devices.end(), [&](const auto &device) {
-            return device->cert == named_cert_p->cert;
-          })) {
+      const auto known = std::find_if(next.named_devices.begin(), next.named_devices.end(), [&](const auto &device) {
+        return device->cert == named_cert_p->cert;
+      });
+      if (known != next.named_devices.end()) {
+        // Tell the caller which device this certificate already is.
+        named_cert_p->uuid = (*known)->uuid;
         return true;
       }
 

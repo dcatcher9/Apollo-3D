@@ -177,6 +177,32 @@ TEST_P(PairingTest, Run) {
     // FRESH_STATE suppresses persistence, not live authorization. The certificate must be in the
     // same in-memory chain used by the HTTPS verifier immediately after phase 4.
     ASSERT_TRUE(is_client_certificate_authorized(PUBLIC_CERT));
+
+    // The same device pairs again with a one-time code. Its record is kept, so the identifier
+    // reserved for the code never appears in the list: the host has to name the device instead.
+    pair_session_t again;
+    again.client.uniqueID = input.session->client.uniqueID;
+    again.client.cert = input.session->client.cert;
+    again.client.name = input.session->client.name;
+    again.async_insert_pin.salt = input.session->async_insert_pin.salt;
+    again.otp_client_id = "reserved-for-the-code";
+    boost::property_tree::ptree again_tree;
+    getservercert(again, again_tree, input.pin);
+    clientchallenge(again, again_tree, input.client_challenge);
+    serverchallengeresp(again, again_tree, input.server_challenge_resp);
+    again.serverchallenge = input.override_server_challenge;
+    clientpairingsecret(again, again_tree, input.client_pairing_secret);
+    ASSERT_EQ(again_tree.get<int>("root.paired"), 1);
+    EXPECT_EQ(get_all_clients(), clients);
+    const auto completion = otp_completion();
+    ASSERT_TRUE(completion.is_object());
+    EXPECT_EQ(completion.at("client_id"), "reserved-for-the-code");
+    EXPECT_EQ(completion.at("uuid"), clients.back().at("uuid"));
+
+    // The next code starts without a completion.
+    std::string reserved;
+    ASSERT_FALSE(request_otp("passphrase", "device", &reserved).empty());
+    EXPECT_TRUE(otp_completion().is_null());
   }
 }
 
