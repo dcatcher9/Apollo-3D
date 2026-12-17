@@ -105,6 +105,8 @@ UINT64_MAX = (1 << 64) - 1
 ADAPTIVE_REQUEST_POLICY_SCHEMA = 7
 FRAME_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp"}
 from source_observation_timeline import (
+    # The timeline magic and header size are re-exported for the tests.
+    OBSERVATION_TIMELINE_MAGIC, OBSERVATION_TIMELINE_HEADER_BYTES,  # noqa: F401
     OBSERVATION_TIMELINE_SCHEMA, TimelineError as EvidenceError,
     prepared_observation_timestamps,
     write_observation_timeline, read_observation_timeline,
