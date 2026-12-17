@@ -1,0 +1,4 @@
+# Preserve the recorded source and lock hashes, including original whitespace.
+lock.json text eol=lf
+original/** text eol=lf whitespace=-blank-at-eof,-blank-at-eol
+original/code/simple.py text eol=crlf

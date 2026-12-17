@@ -1,0 +1,81 @@
+{
+ "base": {
+  "groups": [
+   34,
+   156
+  ],
+  "initial_step": 10496,
+  "lr": [
+   4.389939260872401e-06,
+   4.3899392608724e-07
+  ],
+  "model": "ee8fe38798fa27fa5b5db1d4194a51bc4e77c90b57edd18924964695b8183589",
+  "relative": "dose40\\L\\s4096.pt",
+  "resume": "81eb17a75302aefabe803ad58c49199a6518b6a9decafdc8fb7756b69dfab16d",
+  "states": 190
+ },
+ "batch": "5 pairs and 2 real",
+ "checkpoint": 512,
+ "exposure": "SHA256 of actual negative and positive network inputs in order, jointly unique within each arm, at least 100000",
+ "factors": {
+  "background": [
+   "expanded",
+   "control"
+  ],
+  "control": [
+   "control",
+   "control"
+  ],
+  "expanded": [
+   "expanded",
+   "expanded"
+  ],
+  "text": [
+   "control",
+   "expanded"
+  ]
+ },
+ "files": {
+  "data45/actual45.py": "f647805654becee545545227f93784955a1ca8ddd996ebea54b2a812eba6f61c",
+  "data45/fit45.py": "bb9449c13325336695e88df62bd43da4fcd24da642be44500dd2beb223c91a4e",
+  "data45/matched-abc.json": "f8c7bc32cbdf27162e541e79a2e0c6d6f1ba178aa5710943db2ae7800516ded9",
+  "data45/pilot-abc.json": "6cf06272ab06782e9a0696703a569d3b9b6c8d0aa57d43270daf7e891bd2d95b",
+  "data45/serial45.py": "0a445435b9c526b881b8a6f791ec15f70b2d626452b7cd8df16e8940cfb868ca",
+  "data45/split-abc.json": "ab26d25ce2c6c67a910a4ded91699df2b9b6330438b4e1ccbe2939b08b2cf3e8"
+ },
+ "lr_policy": "constant at C4096 terminal values",
+ "packages": {
+  "PIL": {
+   "file": "E:\\ApolloDev\\modelopt-py312\\Lib\\site-packages\\PIL\\__init__.py",
+   "version": "12.3.0"
+  },
+  "numpy": {
+   "file": "E:\\ApolloDev\\modelopt-py312\\Lib\\site-packages\\numpy\\__init__.py",
+   "version": "2.5.1"
+  },
+  "onnx": {
+   "file": "E:\\ApolloDev\\modelopt-py312\\Lib\\site-packages\\onnx\\__init__.py",
+   "version": "1.21.0"
+  },
+  "torch": {
+   "file": "E:\\ApolloDev\\venvs\\artistic-policy\\Lib\\site-packages\\torch\\__init__.py",
+   "version": "2.11.0+cu128"
+  }
+ },
+ "parts": [
+  "block",
+  "kind",
+  "line_dice",
+  "text_dice"
+ ],
+ "runtime": [
+  "E:\\ApolloDev\\modelopt-py312\\Scripts\\python.exe",
+  "3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]",
+  "numpy 2.5.1",
+  "Pillow 12.3.0",
+  "onnx 1.21.0"
+ ],
+ "scope": "Matched 2x2. Background and original text diversity. Four Simple losses. No calibration or scoring.",
+ "seed": 4127,
+ "steps": 20480
+}
