@@ -1,5 +1,5 @@
 {
-  "schema": 148,
+  "schema": 149,
   "vector_width": 4,
   "capture_provenance": {
     "schema": 3,
@@ -294,7 +294,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "2ed73f0550372b05af04e697e12cea8f1f64934eec3da0dfbac4077a52a2179c"
+    "source_closure_sha256": "a8cdaab87231fda7225e7d8e04b63f74047ed6d57599be8fca28768da8ed7f8d"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,
@@ -307,7 +307,6 @@
     "convergence_curve_default": 0.0,
     "adaptive_time_constant_seconds": 0.5,
     "adaptive_log_scale_rate": 0.6931471805599453,
-    "adaptive_zero_budget_per_second": 1.0,
     "adaptive_zero_midpoint_share": 0.5,
     "adaptive_zero_max_half_span_share": 0.25,
     "adaptive_max_tick_gap_ms": 250.0,

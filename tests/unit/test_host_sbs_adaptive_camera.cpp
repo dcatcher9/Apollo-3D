@@ -395,13 +395,12 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, CompactDomainClampsPaddedMapAndCoordinateEx
   }
 }
 
-TEST_F(HostSbsAdaptiveCameraGpuTest, CapsCurrentNearPixelsWhileLogGainAndZeroAdapt) {
+TEST_F(HostSbsAdaptiveCameraGpuTest, CapsCurrentNearPixelsWhileOnlyScaleAdapts) {
   seed(0.0f, 4.0f, 850000u);
-  const float old_gain = scalar(v2::inverse_scale), old_zero = scalar(v2::center);
+  const float old_gain = scalar(v2::inverse_scale);
   observe(950000u, 0.0f, 400.0f);
   EXPECT_NEAR(scalar(v2::inverse_scale), old_gain * std::exp(-std::log(2.0f) * .1f), 2.0e-7f);
-  EXPECT_GT(scalar(v2::center), old_zero);
-  EXPECT_LE(scalar(v2::center) - old_zero, .1f / scalar(v2::inverse_scale) + 1.0e-6f);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 200.0f);
   EXPECT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
   for (const bool horizontal : {false, true}) {
     const auto field = map_and_limit(400.0f, horizontal);
@@ -429,10 +428,10 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, ForegroundCoverageMovesZeroWithoutChangingR
 
   observe(200000u, 0.0f, 8.0f, false, true, 0.875f);
   EXPECT_FLOAT_EQ(scalar(v2::gain_target_zero), 6.0f);  // correction capped at one
-  EXPECT_GT(scalar(v2::center), 5.0f);
-  EXPECT_LT(scalar(v2::center), 6.0f);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 6.0f);
   observe(300000u, 0.0f, 8.0f, false, true, 0.25f);
   EXPECT_FLOAT_EQ(scalar(v2::gain_target_zero), 2.0f);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 2.0f);
   EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), 0.25f);
   EXPECT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
 }
@@ -441,19 +440,19 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, GapAndBadClocksEarnNoCatchupAcrossLowWordRo
   const std::uint64_t first = 0xffffffffull - 350000ull;
   seed(0.0f, 4.0f, first);
   const auto last = first;
-  float held_zero = scalar(v2::center), held_gain = scalar(v2::inverse_scale);
+  float held_gain = scalar(v2::inverse_scale);
   EXPECT_EQ(words[v2::gain_last_observation_high], 0u);
   observe(last + 300000u, 0.0f, 40.0f);
-  EXPECT_FLOAT_EQ(scalar(v2::center), held_zero);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 20.0f);
   EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), held_gain);
   observe(last + 400000u, 0.0f, 40.0f);
-  EXPECT_GT(scalar(v2::center), held_zero);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 20.0f);
   EXPECT_LT(scalar(v2::inverse_scale), held_gain);
-  held_zero = scalar(v2::center);
+  const float held_zero = scalar(v2::center);
   held_gain = scalar(v2::inverse_scale);
   EXPECT_NE(words[v2::gain_last_observation_high], 0u);
   for (const auto clock : {std::uint64_t(0u), last + 400000u, last + 399999u}) {
-    observe(clock, 0.0f, 40.0f);
+    observe(clock, 20.0f, 60.0f);
     EXPECT_FLOAT_EQ(scalar(v2::frame_valid), 0.0f);
     EXPECT_FLOAT_EQ(scalar(v2::center), held_zero);
     EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), held_gain);
@@ -461,8 +460,10 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, GapAndBadClocksEarnNoCatchupAcrossLowWordRo
   }
   observe(last + 500000u, 0.0f, 40.0f);
   EXPECT_FLOAT_EQ(scalar(v2::center), held_zero);
+  EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), held_gain);
   observe(last + 600000u, 0.0f, 40.0f);
-  EXPECT_GT(scalar(v2::center), held_zero);
+  EXPECT_FLOAT_EQ(scalar(v2::center), held_zero);
+  EXPECT_LT(scalar(v2::inverse_scale), held_gain);
 }
 
 TEST_F(HostSbsAdaptiveCameraGpuTest, CollapseFailsFlatAndSignedDepthRetainsCamera) {
@@ -513,7 +514,8 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, MissingQuantileAuthorityCannotFallBackToExt
   EXPECT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
   observe(300000u, -100.0f, 100.0f);
   EXPECT_FLOAT_EQ(scalar(v2::frame_valid), 1.0f);
-  EXPECT_FLOAT_EQ(scalar(v2::center), held_zero);
+  // Valid percentiles restore current placement immediately. Scale only rearms.
+  EXPECT_FLOAT_EQ(scalar(v2::center), 0.0f);
   EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), held_inverse);
 }
 
@@ -546,21 +548,23 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, HostMeanAdapterStartsImmediatelyWithModelAm
   EXPECT_NEAR(foreground.front(), config.requested_gain / config.raw_coordinate_scale, 1.0e-7f);
 }
 
-TEST_F(HostSbsAdaptiveCameraGpuTest, HostMeanAdapterTracksContentChangesWithoutSpendingGapTime) {
+TEST_F(HostSbsAdaptiveCameraGpuTest, UniformDepthOffsetsCancelOnTheSameFrameEvenAfterAGap) {
   config.joint_plane_mode = 3u;
   observe(100000u, 0.0f, 4.0f);
-  const float original = scalar(v2::center);
+  const auto original = map_and_limit(3.0f);
+  ASSERT_EQ(original.size(), width);
   observe(200000u, 10.0f, 14.0f);
-  EXPECT_GT(scalar(v2::center), original);
-  EXPECT_LE(scalar(v2::center) - original, .1f / scalar(v2::inverse_scale) + 1.0e-6f);
-  const float held = scalar(v2::center);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 12.0f);
+  EXPECT_EQ(map_and_limit(13.0f), original);
   observe(600000u, 100.0f, 104.0f);
-  EXPECT_FLOAT_EQ(scalar(v2::center), held);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 102.0f);
+  EXPECT_EQ(map_and_limit(103.0f), original);
   observe(700000u, 100.0f, 104.0f);
-  EXPECT_GT(scalar(v2::center), held);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 102.0f);
   EXPECT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
   observe(700000u, 200.0f, 204.0f);
   EXPECT_FLOAT_EQ(scalar(v2::frame_valid), 0.0f);
+  EXPECT_FLOAT_EQ(scalar(v2::center), 102.0f);
   EXPECT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
 }
 

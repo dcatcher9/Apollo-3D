@@ -64,7 +64,6 @@ EXPECTED_DEFAULT_NAMES = (
     "convergence_curve_default",
     "adaptive_time_constant_seconds",
     "adaptive_log_scale_rate",
-    "adaptive_zero_budget_per_second",
     "adaptive_zero_midpoint_share",
     "adaptive_zero_max_half_span_share",
     "adaptive_max_tick_gap_ms",

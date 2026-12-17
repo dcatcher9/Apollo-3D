@@ -64,7 +64,7 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
         DisarmAdaptiveCamera(camera_state);
         return;
     }
-    bool can_move = initialized && camera_state.clock.z == 1u &&
+    bool can_move_scale = initialized && camera_state.clock.z == 1u &&
         V2ClockWithin(now, previous, (uint)v2_adaptive_max_tick_gap_ms * 1000u);
     uint2 elapsed = V2ClockSubtract(now, previous);
     camera_state.clock.xy = now;
@@ -116,13 +116,14 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
     // Historical state-tail field names retain their ABI; the nearest reference carries Host D.
     camera_state.target.xyz = asuint(float3(target_zero, target_inverse, target_reference));
     camera_state.clock.z = 1u;
+    float inverse_scale = V2_STATE_INVERSE_SCALE(active);
     if (!initialized) {
         // Acquire on the first genuine observation, before DDup can freeze a static stream.
         camera_state.clock.w = 1u;
         camera_state.seed_times = uint4(now, now);
         camera_state.seed_values = uint4(asuint(float2(target_reference, target_zero)), 0u, 0u);
-        active = float4(target_zero, target_inverse, v2_convergence_curve_default, 1.0f);
-    } else if (can_move) {
+        inverse_scale = target_inverse;
+    } else if (can_move_scale) {
         float seconds = float(elapsed.x) * 0.000001f;
         float alpha = 1.0f - exp(-seconds / v2_adaptive_time_constant_seconds);
         float old_inverse = V2_STATE_INVERSE_SCALE(active);
@@ -130,17 +131,14 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
         float log_delta = alpha * (log(target_inverse) - log(old_inverse));
         float log_bound = v2_adaptive_log_scale_rate * seconds;
         precise float next_inverse = old_inverse * exp(clamp(log_delta, -log_bound, log_bound));
-        float zero_bound = v2_adaptive_zero_budget_per_second * seconds / next_inverse;
-        float old_zero = V2_STATE_CENTER(active);
-        float zero_delta = alpha * target_zero - alpha * old_zero;
-        precise float next_zero = old_zero + clamp(zero_delta, -zero_bound, zero_bound);
-        if (!V2Finite(next_inverse) || next_inverse <= 0.0f ||
-            !V2Finite(zero_bound) || !V2Finite(next_zero)) {
+        if (!V2Finite(next_inverse) || next_inverse <= 0.0f) {
             DisarmAdaptiveCamera(camera_state);
             return;
         }
-        active = float4(next_zero, next_inverse, v2_convergence_curve_default, 1.0f);
+        inverse_scale = next_inverse;
     }
+    // Center on this depth field even when the scale clock is only rearming.
+    active = float4(target_zero, inverse_scale, v2_convergence_curve_default, 1.0f);
     V2_STATE_CALIBRATION_REVISION(control) = asfloat(
         IncrementExactCounter(asuint(V2_STATE_CALIBRATION_REVISION(control))));
     V2_STATE_FRAME_VALID(control) = 1.0f;

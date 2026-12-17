@@ -1551,7 +1551,7 @@ TEST(DepthCoordinateV2GpuTest, ArithmeticMeanCenterAdaptsAcrossContentChangesAnd
       value += index == 11u ? 1.25f : 1.0f;
     }
   }
-  // A later unusable update and changed evidence after it must not replace the tracked camera.
+  // A collapsed observation holds the camera until a new valid depth field arrives.
   std::fill(fields[10].begin(), fields[10].end(), 2.0f);
 
   nlohmann::ordered_json frames = nlohmann::ordered_json::array();
@@ -1603,21 +1603,17 @@ TEST(DepthCoordinateV2GpuTest, ArithmeticMeanCenterAdaptsAcrossContentChangesAnd
   EXPECT_NEAR(rows[0]["center"].get<float>(), first_center, 2.0e-5f);
   EXPECT_FLOAT_EQ(
     rows[0]["convergence_curve"].get<float>(), v2::convergence_curve_default);
-  EXPECT_GT(rows[1]["center"].get<float>(), first_center);
-  EXPECT_LT(rows[1]["center"].get<float>(), first_center + 0.25f);
+  EXPECT_NEAR(rows[1]["center"].get<float>(), first_center + 0.25f, 2.0e-5f);
   EXPECT_EQ(rows[1]["calibration_revision"], 2u);
-  EXPECT_GT(rows[2]["center"].get<float>(), rows[1]["center"].get<float>());
-  EXPECT_LT(rows[2]["center"].get<float>(), first_center + 1.0f);
-  EXPECT_EQ(rows[2]["calibration_revision"], 3u);
-  for (std::size_t index = 3u; index < 10u; ++index) {
-    EXPECT_GT(rows[index]["center"].get<float>(), rows[index-1u]["center"].get<float>());
-    EXPECT_LT(rows[index]["center"].get<float>(), first_center + 1.0f);
+  for (std::size_t index = 2u; index < 10u; ++index) {
+    EXPECT_NEAR(rows[index]["center"].get<float>(), first_center + 1.0f, 2.0e-5f);
     EXPECT_EQ(rows[index]["calibration_revision"], index + 1u);
   }
   EXPECT_EQ(rows[10]["frame_valid"], false);
   EXPECT_FLOAT_EQ(rows[10]["center"].get<float>(), rows[9]["center"].get<float>());
   EXPECT_EQ(rows[11]["frame_valid"], true);
-  EXPECT_FLOAT_EQ(rows[11]["center"].get<float>(), rows[9]["center"].get<float>());
+  EXPECT_NEAR(rows[11]["center"].get<float>(), first_center + 1.25f, 2.0e-5f);
+  EXPECT_FLOAT_EQ(rows[11]["inverse_scale"].get<float>(), rows[9]["inverse_scale"].get<float>());
 }
 
 TEST(DepthCoordinateV2GpuTest, CoordinatePassReplayAuthenticatesAdaptiveStateAndRecoversExactly) {
@@ -1671,7 +1667,7 @@ TEST(DepthCoordinateV2GpuTest, CoordinatePassReplayAuthenticatesAdaptiveStateAnd
   raw_fields.push_back(base);  // one non-finite texel invalidates the authenticated field
   raw_fields.back()[element_count / 2u] = std::numeric_limits<float>::quiet_NaN();
   raw_fields.emplace_back(element_count, 2.0f);  // finite but collapsed
-  raw_fields.push_back(base);  // retained camera resumes without a gauge jump
+  raw_fields.push_back(base);  // recenter immediately while retaining the previous scale
   for (float &value : raw_fields.back()) {
     value += 0.5f;
   }
@@ -1804,7 +1800,7 @@ TEST(DepthCoordinateV2GpuTest, CoordinatePassReplayAuthenticatesAdaptiveStateAnd
   }
   const float first_center = rows[0]["center"].get<float>();
   EXPECT_GT(rows[1]["center"].get<float>(), first_center);
-  EXPECT_LT(rows[3]["center"].get<float>(), rows[3]["observed_mean"].get<float>());
+  EXPECT_FLOAT_EQ(rows[3]["center"].get<float>(), rows[3]["observed_mean"].get<float>());
 
   // The ABI field remains present but the source-U container is pointwise and stateless.
   for (const auto &row : rows) {
@@ -1831,7 +1827,8 @@ TEST(DepthCoordinateV2GpuTest, CoordinatePassReplayAuthenticatesAdaptiveStateAnd
   EXPECT_FLOAT_EQ(rows[5]["effective_gain"].get<float>(), 0.0f);
   EXPECT_EQ(rows[6]["frame_valid"], true);
   EXPECT_EQ(rows[6]["camera_valid"], true);
-  EXPECT_NEAR(rows[6]["center"].get<float>(), rows[3]["center"].get<float>(), 2.0e-5f);
+  EXPECT_NEAR(rows[6]["center"].get<float>(), 0.5f, 2.0e-5f);
+  EXPECT_FLOAT_EQ(rows[6]["inverse_scale"].get<float>(), rows[3]["inverse_scale"].get<float>());
   EXPECT_EQ(rows[7]["frame_valid"], false);
   EXPECT_EQ(rows[7]["camera_valid"], true);
   EXPECT_FLOAT_EQ(rows[7]["center"].get<float>(), rows[6]["center"].get<float>());
@@ -1839,7 +1836,8 @@ TEST(DepthCoordinateV2GpuTest, CoordinatePassReplayAuthenticatesAdaptiveStateAnd
   EXPECT_FLOAT_EQ(outputs[7].encoded_maximum, 0.5f);
   EXPECT_EQ(rows[8]["frame_valid"], true);
   EXPECT_EQ(rows[8]["camera_valid"], true);
-  EXPECT_FLOAT_EQ(rows[8]["center"].get<float>(), rows[6]["center"].get<float>());
+  EXPECT_FLOAT_EQ(rows[8]["center"].get<float>(), rows[8]["observed_mean"].get<float>());
+  EXPECT_FLOAT_EQ(rows[8]["inverse_scale"].get<float>(), rows[6]["inverse_scale"].get<float>());
 
   const auto expect_rejected = [&](const nlohmann::ordered_json &candidate,
                                    const std::string_view name) {
@@ -2589,11 +2587,9 @@ TEST(DepthCoordinateV2GpuTest, ContinuousHostPlaneTracksAcrossContentChangesAndH
     EXPECT_LE(rows[index]["inverse_scale"].get<float>(), 1.0f / calibration.raw_coordinate_scale);
     EXPECT_LE(outputs[index].maximum_absolute_source_u, v2::direct_container_limit + 2.0e-7f);
   }
-  // Acquisition uses all finite content, and subsequent source-time observations are bounded.
+  // Mean 5.25 exceeds midpoint 5, so the foreground correction moves zero to 5.125.
   EXPECT_NEAR(rows[0]["center"].get<float>(), 4.25f, 2.0e-5f);
-  EXPECT_GT(rows[1]["center"].get<float>(), rows[0]["center"].get<float>());
-  EXPECT_LE(rows[1]["center"].get<float>() - rows[0]["center"].get<float>(),
-    0.1f / rows[1]["inverse_scale"].get<float>() + 2.0e-5f);
+  EXPECT_NEAR(rows[1]["center"].get<float>(), 5.125f, 2.0e-5f);
   ASSERT_EQ(outputs[0].candidate_parallax_values.size(), count);
   const auto gain = v2::requested_gain_for_config(pop);
   // Observe actual native candidates across far/near raw samples; no CPU warp replica.
@@ -2611,7 +2607,8 @@ TEST(DepthCoordinateV2GpuTest, ContinuousHostPlaneTracksAcrossContentChangesAndH
   }
   EXPECT_TRUE(rows[8]["frame_valid"].get<bool>());
   // First observation after unusable evidence rearms the clock without spending skipped time.
-  EXPECT_FLOAT_EQ(rows[8]["center"].get<float>(), rows[7]["center"].get<float>());
+  EXPECT_FLOAT_EQ(rows[8]["center"].get<float>(), rows[3]["center"].get<float>());
+  EXPECT_FLOAT_EQ(rows[8]["inverse_scale"].get<float>(), rows[7]["inverse_scale"].get<float>());
 }
 
 TEST(DepthCoordinateV2GpuTest, JointPlaneModeTamperingRecoversAndUnknownModesAreRejected) {

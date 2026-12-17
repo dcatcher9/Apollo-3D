@@ -238,6 +238,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             147: "19ea0b2aebc53dd82c7bac46469cfb3a0682c4daf811bd8c273e20d8e47fdc67",
             # Bound the foreground correction by observed span and lower the divisor floor to 2.0.
             148: "61fcf0f3654b17f8f55aa5228fde1a70bcfa99d5f96170fcba6075894e639b26",
+            # Apply the current zero target immediately and smooth only the inverse scale.
+            149: "0ec08534648c68fb134bf74ed662269d117277f9f8b90d65cd4993358bf916ee",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -245,14 +247,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0x15022F85)
+        self.assertEqual(generator.contract_tag(contract), 0xB5E6CE69)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "15022f854a7bd0207cc068f678b68cad0dc7dc08771895cbe3d46a622e1e4a6b",
+            "b5e6ce69c8e7cf7ebca6089df9bb4d0db52d23d29da06da15a5bd6f64b0f38b6",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "2ed73f0550372b05af04e697e12cea8f1f64934eec3da0dfbac4077a52a2179c",
+            "a8cdaab87231fda7225e7d8e04b63f74047ed6d57599be8fca28768da8ed7f8d",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -472,7 +474,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 148u',
+                'contract_schema = 149u',
                 'text_mask_contract_schema = 47u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
@@ -511,7 +513,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 148u',
+                '#define V2_CONTRACT_SCHEMA 149u',
                 '#define V2_TEXT_IDENTITY_RECIPE 28u',
                 '#define V2_TEXT_IDENTITY_SCHEMA 6u',
                 '#define V2_TEXT_IDENTITY_MATTE_VALID_WORD 23u',

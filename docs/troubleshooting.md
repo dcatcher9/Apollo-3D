@@ -120,9 +120,9 @@ version, GPU, or authenticated shape contract.
 
 ### Depth or pop changes between shots
 
-V2 follows the foreground-adjusted zero plane and robust depth amplitude at bounded rates and applies
-the literal configured pop. It has no scene-cut detection, so the plane moves smoothly after an
-editorial cut. Capture a Dump 3D frame and exact frame identity rather than tuning unrelated
+V2 updates the foreground-adjusted zero plane on each fresh valid depth frame and smooths
+the depth scale. A cut or a change in foreground coverage can shift placement immediately,
+while separation may continue to settle. Capture a Dump 3D frame and exact frame identity before tuning
 geometry constants. The controller is owned by
 [Host SBS pipeline](host-sbs.md#adaptive-geometry-and-subtitle-plane).
 

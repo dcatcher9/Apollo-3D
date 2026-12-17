@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 148u;
-  inline constexpr std::uint32_t contract_tag = 0x15022F85u;
-  inline constexpr std::string_view contract_canonical_sha256 = "61fcf0f3654b17f8f55aa5228fde1a70bcfa99d5f96170fcba6075894e639b26";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "15022f854a7bd0207cc068f678b68cad0dc7dc08771895cbe3d46a622e1e4a6b";
+  inline constexpr std::uint32_t contract_schema = 149u;
+  inline constexpr std::uint32_t contract_tag = 0xB5E6CE69u;
+  inline constexpr std::string_view contract_canonical_sha256 = "0ec08534648c68fb134bf74ed662269d117277f9f8b90d65cd4993358bf916ee";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "b5e6ce69c8e7cf7ebca6089df9bb4d0db52d23d29da06da15a5bd6f64b0f38b6";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -100,7 +100,6 @@ namespace models::depth_coordinate_v2 {
   inline constexpr float convergence_curve_default = 0.0f;
   inline constexpr float adaptive_time_constant_seconds = 0.5f;
   inline constexpr float adaptive_log_scale_rate = 0.693147181f;
-  inline constexpr float adaptive_zero_budget_per_second = 1.0f;
   inline constexpr float adaptive_zero_midpoint_share = 0.5f;
   inline constexpr float adaptive_zero_max_half_span_share = 0.25f;
   inline constexpr float adaptive_max_tick_gap_ms = 250.0f;

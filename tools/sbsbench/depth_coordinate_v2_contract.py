@@ -27,7 +27,6 @@ CALIBRATED_DEFAULT_NAMES = (
     "convergence_curve_default",
     "adaptive_time_constant_seconds",
     "adaptive_log_scale_rate",
-    "adaptive_zero_budget_per_second",
     "adaptive_zero_midpoint_share",
     "adaptive_zero_max_half_span_share",
     "adaptive_max_tick_gap_ms",
@@ -169,7 +168,6 @@ class CalibratedDefaults:
     convergence_curve_default: float
     adaptive_time_constant_seconds: float
     adaptive_log_scale_rate: float
-    adaptive_zero_budget_per_second: float
     adaptive_zero_midpoint_share: float
     adaptive_zero_max_half_span_share: float
     adaptive_max_tick_gap_ms: float

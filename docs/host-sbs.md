@@ -75,8 +75,8 @@ with their callers. ReShade games that export a finished stereo pair bypass this
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 148/tag `0x15022F85`, canonical SHA-256
-`61fcf0f3654b17f8f55aa5228fde1a70bcfa99d5f96170fcba6075894e639b26`. It binds the
+schema 149/tag `0xB5E6CE69`, canonical SHA-256
+`0ec08534648c68fb134bf74ed662269d117277f9f8b90d65cd4993358bf916ee`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -95,8 +95,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 17 | `2ed73f0550372b05af04e697e12cea8f1f64934eec3da0dfbac4077a52a2179c` |
-| `parallax_v2_live_renderer` | 2 | `071858b5e409bdb936d92897f834440fc5531621c706e36c21a06671d7b2e769` |
+| `parallax_v2_producer` | 17 | `a8cdaab87231fda7225e7d8e04b63f74047ed6d57599be8fca28768da8ed7f8d` |
+| `parallax_v2_live_renderer` | 2 | `125b1634200e02e779b1362c579f7d6946f56785b0c7dfda00903d565dfeb141` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -181,14 +181,17 @@ or a conversion to physical inverse distance. It prevents tiny positive contrast
 earning full stereo strength. No normalized `[0,1]` depth texture is needed. This adapter does not
 establish a universal physical calibration between DAV2 values and Game 3D device/camera depth.
 
-The first valid source-time observation initializes zero and inverse scale immediately. Later
+Each fresh valid observation sets `zero = zero_target` immediately. Adding the same offset to
+every raw depth therefore moves zero by the same amount on that frame. A composition change
+can also move zero in a single frame, shifting objects that stayed at the same raw depth.
+
+The first valid source-time observation initializes inverse scale immediately. Later
 fresh valid observations use `alpha=1-exp(-dt/0.5)` and
-`k_new=k*exp(clamp(alpha*(log(k_target)-log(k)), -log(2)*dt, +log(2)*dt))`, followed by
-`zero += clamp(alpha*(zero_target-zero), -dt/k_new, +dt/k_new)`.
-Thus inverse scale can double/halve once per second and zero's rate is bounded in normalized-depth
-units. The sealed 64-bit source clock is in microseconds. Zero, repeated or regressed clocks cannot
-authorize adaptation; the first valid observation after interruption or a gap over 250 ms rearms
-without spending the missing interval. The controller has no scene-cut input. A true input-domain reset
+`k_new=k*exp(clamp(alpha*(log(k_target)-log(k)), -log(2)*dt, +log(2)*dt))`.
+Inverse scale can double or halve at most once per second. The sealed 64-bit source clock
+is in microseconds. Zero, repeated or regressed clocks cannot authorize either update.
+The first valid observation after interruption or a gap over 250 ms updates zero and retains
+the previous scale while rearming its clock. The controller has no scene-cut input. A true input-domain reset
 reinitializes the complete 28-word state to its sealed initial values. Authenticated reuse freezes
 the depth and this controller state, so a static input can pause unfinished adaptation. It does
 not freeze the text protection, which is observed on every committed root.
@@ -212,7 +215,7 @@ gain and divisor, two unsaturated pre-limiter samples have separation
 `requested_gain*(raw_a-raw_b)/D`, independent of the zero. Moving zero therefore shifts their
 pre-limiter placement together. Hard saturation can clip that separation, and the spatial
 limiters can alter local relief. Adaptive changes to D still change strength. The fixed floor
-intentionally breaks multiplicative affine invariance when active; filtering raw zero/scale state
+intentionally breaks multiplicative affine invariance when active; filtering inverse scale
 also does not cancel arbitrary independently changing per-frame model gauges. Composition changes,
 temporal pumping and foreground relief still require paired evaluation and physical live inspection.
 
@@ -304,9 +307,8 @@ invalidates normalization without changing V2's finite-value moment semantics. T
 resolve writes both records before normalization continues; there is no second full-tensor min/max
 traversal.
 
-The first valid observation initializes the zero plane to the foreground-adjusted target and the amplitude
-to its robust model-prior-bounded spread. Subsequent genuine source-time observations adapt both
-continuously. Occupancy-weighted mean statistics
+The zero plane follows the current foreground-adjusted target. Only the amplitude tracks
+its robust model-prior-bounded spread over time. Occupancy-weighted mean statistics
 include peripheral foreground without selecting a preferred central object.
 For an authorized window-region ROI, extrema, mean, standard deviation, and all depth
 histories are computed from the cropped analysis domain only. Pixels outside the selected Chromium
