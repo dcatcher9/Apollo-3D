@@ -9,7 +9,6 @@
 #include "model_manager.h"
 
 #include <array>
-#include <bit>
 #include <cstdint>
 #include <d3d11.h>
 #include <optional>
@@ -94,6 +93,29 @@ namespace models::host_sbs_text_protection {
     host_sbs_text_mask::pass_t mask_;
     buffer_t step_, given_verdict_, given_cells_;
     ComPtr<ID3D11Buffer> constants_, given_constants_;
+
+    /// Mirror of `cbuffer TextObservation` in host_sbs_text_identity_cs.hlsl.
+    struct alignas(16) observation_constants_t {
+      UINT field[4];  ///< field width, height, 0, 0
+      UINT source[4];  ///< source width, height, 0, 0
+      UINT frame[4];  ///< source frame low/high, analysis generation low/high
+      UINT content[4];  ///< the picture's cells in the field, half open
+      UINT observation[4];  ///< source time low/high, transaction token low/high
+      UINT request[4];  ///< postprocess mode, expected work, 1 when the mask can be used, the mask's source
+      UINT rows[4];  ///< a given mask's first row and row count in the analysed picture, 0, 0
+    };
+    static_assert(sizeof(observation_constants_t) == 112u);
+
+    /// Mirror of `cbuffer GivenMaskConstants` in host_sbs_text_given_mask_cs.hlsl.
+    struct alignas(16) given_mask_constants_t {
+      UINT source[4];  ///< the analysed picture: width, height, and its left, top in the captured texture
+      UINT rows[4];  ///< the matte's first row and row count, the current text's first and end row
+      float rect[4];  ///< the game's picture in analysed-picture pixels: left, top, 1/width, 1/height
+      UINT colour_mode;
+      float sdr_white;  ///< SDR white of an HDR capture, scRGB
+      UINT padding[2];
+    };
+    static_assert(sizeof(given_mask_constants_t) == 64u);
     bool mask_ready_ = false;
     bool dispatched_ = false;
     // The rows the matte in `mask_` was last made for by `observe_given`, or none.
@@ -149,7 +171,7 @@ namespace models::host_sbs_text_protection {
       }
       mask_ready_ = mask_.initialize(device, passes.mask, error, export_alpha8);
       D3D11_BUFFER_DESC constants {};
-      constants.ByteWidth = 112u;
+      constants.ByteWidth = sizeof(observation_constants_t);
       constants.Usage = D3D11_USAGE_DEFAULT;
       constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
       if (!raw_arguments(step_, step_bytes) ||
@@ -174,7 +196,7 @@ namespace models::host_sbs_text_protection {
         return false;
       }
       D3D11_BUFFER_DESC constants {};
-      constants.ByteWidth = 64u;
+      constants.ByteWidth = sizeof(given_mask_constants_t);
       constants.Usage = D3D11_USAGE_DEFAULT;
       constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
       if (!structured(given_verdict_, 4u) || !structured(given_cells_, given_cell_words) ||
@@ -214,13 +236,15 @@ namespace models::host_sbs_text_protection {
           !mask_.resize(g.source_width, g.rows)) {
         return false;
       }
-      const std::array<UINT, 16u> values {
-        g.source_width, g.source_height, g.source_left, g.source_top,
-        g.top, g.rows, g.text_first, g.text_end,
-        std::bit_cast<UINT>(g.rect[0]), std::bit_cast<UINT>(g.rect[1]), std::bit_cast<UINT>(g.rect[2]), std::bit_cast<UINT>(g.rect[3]),
-        g.colour_mode, std::bit_cast<UINT>(g.sdr_white), 0u, 0u
+      const given_mask_constants_t values {
+        .source = {g.source_width, g.source_height, g.source_left, g.source_top},
+        .rows = {g.top, g.rows, g.text_first, g.text_end},
+        .rect = {g.rect[0], g.rect[1], g.rect[2], g.rect[3]},
+        .colour_mode = g.colour_mode,
+        .sdr_white = g.sdr_white,
+        .padding = {},
       };
-      context->UpdateSubresource(given_constants_.Get(), 0u, nullptr, values.data(), 0u, 0u);
+      context->UpdateSubresource(given_constants_.Get(), 0u, nullptr, &values, 0u, 0u);
       const UINT zero[4] {};
       context->ClearUnorderedAccessViewUint(given_verdict_.uav.Get(), zero);
       if (g.coverage) {
@@ -291,16 +315,16 @@ namespace models::host_sbs_text_protection {
       const auto hi = [](std::uint64_t v) {
         return static_cast<UINT>(v >> 32u);
       };
-      const std::array<UINT, 28u> values {
-        f.field_width, f.field_height, 0u, 0u,
-        f.source_width, f.source_height, 0u, 0u,
-        lo(f.frame), hi(f.frame), lo(f.analysis_generation), hi(f.analysis_generation),
-        f.content[0], f.content[1], f.content[2], f.content[3],
-        lo(f.observation_us), hi(f.observation_us), lo(f.token), hi(f.token),
-        f.postprocess_mode, f.expected_work, mask ? 1u : 0u, f.given ? layout::TEXT_SOURCE_GIVEN : layout::TEXT_SOURCE_NETWORK,
-        f.given ? f.given_top : 0u, f.given ? f.given_rows : 0u, 0u, 0u
+      const observation_constants_t values {
+        .field = {f.field_width, f.field_height, 0u, 0u},
+        .source = {f.source_width, f.source_height, 0u, 0u},
+        .frame = {lo(f.frame), hi(f.frame), lo(f.analysis_generation), hi(f.analysis_generation)},
+        .content = {f.content[0], f.content[1], f.content[2], f.content[3]},
+        .observation = {lo(f.observation_us), hi(f.observation_us), lo(f.token), hi(f.token)},
+        .request = {f.postprocess_mode, f.expected_work, mask ? 1u : 0u, f.given ? layout::TEXT_SOURCE_GIVEN : layout::TEXT_SOURCE_NETWORK},
+        .rows = {f.given ? f.given_top : 0u, f.given ? f.given_rows : 0u, 0u, 0u},
       };
-      context->UpdateSubresource(constants_.Get(), 0u, nullptr, values.data(), 0u, 0u);
+      context->UpdateSubresource(constants_.Get(), 0u, nullptr, &values, 0u, 0u);
       {
         const compute_state_t restore(context);
         compute_state_t::unbind(context);

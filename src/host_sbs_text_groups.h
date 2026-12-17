@@ -16,7 +16,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <filesystem>
 #include <string>
 
@@ -111,7 +110,22 @@ namespace models::host_sbs_text_groups {
     ComPtr<ID3D11Buffer> layout_;
     ComPtr<ID3D11UnorderedAccessView> parent_, labels_, coverage_;
     ComPtr<ID3D11ShaderResourceView> view_, bits_;
-    std::array<UINT, 16> layout_values_ {};
+    /// Mirror of `cbuffer Layout` in host_sbs_text_groups_cs.hlsl, padded to a whole register.
+    struct alignas(16) layout_constants_t {
+      UINT picture[2];
+      UINT blocks[2];
+      UINT origin[2];
+      UINT extent[2];
+      UINT minimum_depth_cells;
+      UINT capacity;
+      float slopes[2];
+      UINT export_dense;
+      UINT padding[3];
+
+      bool operator==(const layout_constants_t &) const = default;
+    };
+    static_assert(sizeof(layout_constants_t) == 64u);
+    layout_constants_t layout_values_ {};
     view_t grid_ {};
     std::string closure_;
 
@@ -199,19 +213,24 @@ namespace models::host_sbs_text_groups {
         ComPtr<ID3D11Device> device;
         context->GetDevice(&device);
         plane_storage_t next;
-        if (width > 5120u || height > 5120u || !next.create(device.Get(), field, grid_.columns * grid_.rows, width, height)) {
+        if (width > depth_coordinate_v2::text_band_max_extent || height > depth_coordinate_v2::text_band_max_extent || !next.create(device.Get(), field, grid_.columns * grid_.rows, width, height)) {
           return {};
         }
         planes_ = std::move(next);
       }
-      const std::array<UINT, 16> values {width, height, grid_.columns, grid_.rows,
-                                         content.left, content.top, content.width(), content.height(),
-                                         minimum_depth_cells, UINT(field.width * field.height) / minimum_depth_cells,
-                                         std::bit_cast<UINT>(host_sbs_eye_field::covered_side_slope),
-                                         std::bit_cast<UINT>(float(depth_coordinate_v2::max_horizontal_slope)),
-                                         UINT(draw && draw->export_dense)};
+      const layout_constants_t values {
+        .picture = {width, height},
+        .blocks = {grid_.columns, grid_.rows},
+        .origin = {content.left, content.top},
+        .extent = {content.width(), content.height()},
+        .minimum_depth_cells = minimum_depth_cells,
+        .capacity = UINT(field.width * field.height) / minimum_depth_cells,
+        .slopes = {host_sbs_eye_field::covered_side_slope, float(depth_coordinate_v2::max_horizontal_slope)},
+        .export_dense = UINT(draw && draw->export_dense),
+        .padding = {},
+      };
       if (values != layout_values_) {
-        context->UpdateSubresource(layout_.Get(), 0u, nullptr, values.data(), 0u, 0u);
+        context->UpdateSubresource(layout_.Get(), 0u, nullptr, &values, 0u, 0u);
         layout_values_ = values;
       }
       using guard_t = host_sbs_compute_state::guard_t<16u, 7u, 4u>;

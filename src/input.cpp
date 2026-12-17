@@ -254,7 +254,8 @@ namespace input {
         key_repeat_generation {},
         mouse_left_button_timeout {},
         mouse_left_button_generation {},
-        touch_port {{0, 0, 0, 0}, 0, 0, 1.0f},
+        // No environment yet, so the port is invalid until the first touch port event.
+        touch_port {{0, 0, 0, 0}, 0, 0, 0.0f, 0.0f, 1.0f},
         accumulated_vscroll_delta {},
         accumulated_hscroll_delta {} {
     }

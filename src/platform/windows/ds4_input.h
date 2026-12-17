@@ -72,12 +72,16 @@ namespace platf::detail {
     std::uint8_t next = 0;
   };
 
+  /// The DS4 touchpad's reported resolution.
+  inline constexpr int ds4_touchpad_width = 1920;
+  inline constexpr int ds4_touchpad_height = 943;
+
   inline std::array<std::uint8_t, 3> ds4_touch_bytes(float x, float y) {
     const auto pixel = [](float value, int extent) {
       return std::isfinite(value) ? std::min(static_cast<int>(std::clamp(value, 0.0f, 1.0f) * extent), extent - 1) : 0;
     };
-    const auto px = pixel(x, 1920);
-    const auto py = pixel(y, 943);
+    const auto px = pixel(x, ds4_touchpad_width);
+    const auto py = pixel(y, ds4_touchpad_height);
     return {
       static_cast<std::uint8_t>(px),
       static_cast<std::uint8_t>((px >> 8) | ((py & 0x0f) << 4)),

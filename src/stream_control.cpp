@@ -92,7 +92,7 @@ namespace stream {
   struct control_rumble_t {
     control_header_v2 header;
 
-    std::uint32_t useless;
+    std::uint32_t reserved;
 
     std::uint16_t id;
     std::uint16_t lowfreq;
@@ -411,7 +411,7 @@ namespace stream {
 
       auto &data = msg.data.rumble;
 
-      plaintext.useless = 0xC0FFEE;
+      plaintext.reserved = 0xC0FFEE;
       plaintext.id = util::endian::little(msg.id);
       plaintext.lowfreq = util::endian::little(data.lowfreq);
       plaintext.highfreq = util::endian::little(data.highfreq);
@@ -714,7 +714,9 @@ namespace stream {
     control_terminate_t plaintext {};
     plaintext.header.type = control_packet::termination;
     plaintext.header.payloadLength = sizeof(plaintext.ec);
-    plaintext.ec = util::endian::big<std::uint32_t>(0x80030023);
+    // NVST_DISCONN_SERVER_TERMINATED_CLOSED: the client treats this as a graceful end of the stream.
+    constexpr std::uint32_t server_terminated_closed = 0x80030023;
+    plaintext.ec = util::endian::big<std::uint32_t>(server_terminated_closed);
 
     if (send_control_packet(&session, server, plaintext) != 0) {
       TUPLE_2D(port, addr, platf::from_sockaddr_ex((sockaddr *) &session.control.peer->address.address));
