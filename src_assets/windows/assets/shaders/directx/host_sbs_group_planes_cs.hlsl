@@ -10,11 +10,11 @@ RWByteAddressBuffer Work : register(u4);
 RWBuffer<uint> Samples : register(u5);
 RWTexture2D<float> Result : register(u6);
 
-bool activeRow(uint y);
+bool ActiveRow(uint y);
 
 // Revalidate the completed observation against the current RGB before
 // grouping. A reused depth estimate does not authorize stale glyphs.
-uint marked(uint2 p) {
+uint Marked(uint2 p) {
     // The common contributor maps the full source coordinate to either
     // a network matte or the helper's cropped rows (TextIdentity[10]).
     uint valid = TextMatteContributor(int2(p + subtitle_render_source.xy)) ? 1u : 0u;
@@ -24,15 +24,15 @@ uint marked(uint2 p) {
     return valid;
 }
 
-void reserveGroup(uint label, uint count);
+void ReserveGroup(uint label, uint count);
 
 #define HOST_GROUP_DRAW 1
 #include "host_sbs_text_groups_cs.hlsl"
 
 // The tail of Samples is also a read-only row view for the inverse.
 // Never consult cached pixels outside these rows, including after a crop change.
-uint rowIndex(uint y) { return Capacity + Picture.x * Picture.y + Blocks.x * Blocks.y + y; }
-bool activeRow(uint y) { return y < Picture.y && Samples[rowIndex(y)] != 0u; }
+uint RowIndex(uint y) { return Capacity + Picture.x * Picture.y + Blocks.x * Blocks.y + y; }
+bool ActiveRow(uint y) { return y < Picture.y && Samples[RowIndex(y)] != 0u; }
 
 groupshared uint rowInk;
 [numthreads(256, 1, 1)]
@@ -49,7 +49,7 @@ void rows_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (ink) InterlockedOr(rowInk, 1u);
     GroupMemoryBarrierWithGroupSync();
     if (!lane) {
-        Samples[rowIndex(y)] = rowInk;
+        Samples[RowIndex(y)] = rowInk;
         // Each entry is a DispatchIndirect triple. Empty frames leave X zero.
         if (rowInk) {
             Work.InterlockedOr(0u, (Blocks.x + 3u) / 4u);
@@ -63,49 +63,49 @@ void rows_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 // The two dispatch sizes are the number of labels and the total
 // number of chunks. Even one large subtitle uses many independent SMs.
 #define CHUNK_SIZE 4096u
-uint stateAt(uint slot) { return rowIndex(Picture.y) + 5u * slot; }
-uint chunkAt(uint chunk) { return stateAt(Capacity) + 513u * chunk; }
-uint chunksFor(uint n) { return (n + CHUNK_SIZE - 1u) / CHUNK_SIZE; }
+uint StateAt(uint slot) { return RowIndex(Picture.y) + 5u * slot; }
+uint ChunkAt(uint chunk) { return StateAt(Capacity) + 513u * chunk; }
+uint ChunksFor(uint n) { return (n + CHUNK_SIZE - 1u) / CHUNK_SIZE; }
 
-void reserveGroup(uint label, uint count) {
+void ReserveGroup(uint label, uint count) {
     uint slot, start, first;
     Work.InterlockedAdd(0u, 1u, slot);
     Work.InterlockedAdd(12u, count, start);
-    Work.InterlockedAdd(16u, chunksFor(count), first);
+    Work.InterlockedAdd(16u, ChunksFor(count), first);
     Samples[slot] = label;
     uint at = 4u * label;
     Stats[at] = start;
     Stats[at + 1u] = start + count;
     Stats[at + 2u] = first;
     Stats[at + 3u] = 0u;
-    uint state = stateAt(slot);
+    uint state = StateAt(slot);
     Samples[state] = 24u;
     Samples[state + 1u] = Samples[state + 2u] = 0u;
     Samples[state + 3u] = (count - 1u) / 20u;
     Samples[state + 4u] = (19u * count - 1u) / 20u;
-    for (uint k = 0u; k < chunksFor(count); ++k) Samples[chunkAt(first + k)] = slot;
+    for (uint k = 0u; k < ChunksFor(count); ++k) Samples[ChunkAt(first + k)] = slot;
 }
 
 // Map finite signed floats to unsigned keys in increasing numerical order.
-uint orderedKey(float v) {
+uint OrderedKey(float v) {
     uint b = asuint(v);
     return b ^ ((b >> 31u) ? 0xffffffffu : 0x80000000u);
 }
-float fromKey(uint k) {
+float FromKey(uint k) {
     return asfloat(k ^ ((k >> 31u) ? 0x80000000u : 0xffffffffu));
 }
 
 // Pixel centres in the source map to the authenticated content rectangle.
-float2 depthPosition(uint2 pixel) {
+float2 DepthPosition(uint2 pixel) {
     return float2(Origin) + (float2(pixel) + 0.5f) * (float2(Extent) / float2(Picture));
 }
 
 // The statistics use full-precision interpolation so quantile ranks
 // do not depend on the hardware sampler's fractional-coordinate bits.
-float pixelParallax(uint2 pixel) {
+float PixelParallax(uint2 pixel) {
     uint w, h;
     BaseParallax.GetDimensions(w, h);
-    float2 p = clamp(depthPosition(pixel) - 0.5f, 0.0f, float2(w - 1, h - 1));
+    float2 p = clamp(DepthPosition(pixel) - 0.5f, 0.0f, float2(w - 1, h - 1));
     uint2 a = uint2(p), b = min(a + 1u, uint2(w, h) - 1u);
     float2 f = frac(p);
     return lerp(lerp(BaseParallax[a], BaseParallax[uint2(b.x, a.y)], f.x),
@@ -119,17 +119,17 @@ void collect_main(uint3 tid : SV_DispatchThreadID) {
     uint label = Groups[block];
     if (!label) return;
     uint at = 4u * label;
-    uint offset = Samples[Capacity + Picture.x * Picture.y + blockLabel(block) - 1u];
+    uint offset = Samples[Capacity + Picture.x * Picture.y + BlockLabel(block) - 1u];
     uint index = Capacity + Stats[at] + offset;
-    uint2 first = firstPixel(block * 4u), end = firstPixel(block * 4u + 4u);
+    uint2 first = FirstPixel(block * 4u), end = FirstPixel(block * 4u + 4u);
     bool invalid = false;
     [loop] for (uint y = first.y; y < end.y; ++y) {
-        if (!activeRow(y)) continue;
+        if (!ActiveRow(y)) continue;
         [loop] for (uint x = first.x; x < end.x; ++x) {
             uint2 p = uint2(x, y);
             if (!Result[p]) continue;
-            float q = pixelParallax(p);
-            uint key = isfinite(q) && abs(q) <= V2_DIRECT_CONTAINER_LIMIT ? orderedKey(q) : 0xffffffffu;
+            float q = PixelParallax(p);
+            uint key = isfinite(q) && abs(q) <= V2_DIRECT_CONTAINER_LIMIT ? OrderedKey(q) : 0xffffffffu;
             invalid = invalid || key == 0xffffffffu;
             Samples[index++] = key;
         }
@@ -144,8 +144,8 @@ groupshared uint partial[32], prefix[2], nextRank[2];
 
 [numthreads(512, 1, 1)]
 void histogram_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    uint chunk = chunkAt(group.x), slot = Samples[chunk];
-    uint at = 4u * Samples[slot], state = stateAt(slot);
+    uint chunk = ChunkAt(group.x), slot = Samples[chunk];
+    uint at = 4u * Samples[slot], state = StateAt(slot);
     uint first = Stats[at] + (group.x - Stats[at + 2u]) * CHUNK_SIZE;
     uint end = min(first + CHUNK_SIZE, Stats[at + 1u]);
     uint shift = Samples[state], mask = ~(0xffffffffu >> (24u - shift));
@@ -166,15 +166,15 @@ void histogram_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 
 [numthreads(512, 1, 1)]
 void quantiles_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    uint at = 4u * Samples[group.x], state = stateAt(group.x);
+    uint at = 4u * Samples[group.x], state = StateAt(group.x);
     uint shift = Samples[state];
     uint a = Samples[state + 1u], b = Samples[state + 2u];
     uint which = lane >> 8u;
     uint rank = Samples[state + 3u + which];
-    uint first = Stats[at + 2u], n = chunksFor(Stats[at + 1u] - Stats[at]);
+    uint first = Stats[at + 2u], n = ChunksFor(Stats[at + 1u] - Stats[at]);
     uint bin = a == b ? lane & 255u : lane;
     uint sum = 0u;
-    for (uint i = 0u; i < n; ++i) sum += Samples[chunkAt(first + i) + 1u + bin];
+    for (uint i = 0u; i < n; ++i) sum += Samples[ChunkAt(first + i) + 1u + bin];
     uint own = sum;
     histogram[lane] = sum;
     GroupMemoryBarrierWithGroupSync();
@@ -213,7 +213,7 @@ void quantiles_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             all(Picture == subtitle_render_source.zw) &&
             all(Origin == uint2(TextIdentity[16u], TextIdentity[17u])) &&
             all(Origin + Extent == uint2(TextIdentity[18u], TextIdentity[19u]));
-        float low = fromKey(prefix[0]), high = fromKey(prefix[1]);
+        float low = FromKey(prefix[0]), high = FromKey(prefix[1]);
         float d = (high - low) * float(Picture.x);
         Stats[at + 2u] = asuint(high);
         Stats[at + 3u] = asuint(valid ? d * d / (1.0f + d * d) : 0.0f);
@@ -227,8 +227,8 @@ void quantiles_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 groupshared float4 border[LANES];
 
 
-float2 sceneEyes(uint2 pixel, uint2 size, bool stereo) {
-    float2 uv = depthPosition(pixel) / float2(size);
+float2 ReadSceneEyes(uint2 pixel, uint2 size, bool stereo) {
+    float2 uv = DepthPosition(pixel) / float2(size);
     float2 value = 0.0f;
     if (stereo) {
         uv.y = 0.5f * clamp(uv.y, 0.5f / size.y, 1.0f - 0.5f / size.y);
@@ -251,13 +251,13 @@ void field_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint first = span * lane;
     float2 step = Slopes / float(Picture.x);
     // Bilinear interpolation at the edge of an active row needs one neighbour.
-    if (!lane) rowInk = activeRow(y) ? 2u : uint(ExportDense || activeRow(y - 1u) || activeRow(y + 1u));
+    if (!lane) rowInk = ActiveRow(y) ? 2u : uint(ExportDense || ActiveRow(y - 1u) || ActiveRow(y + 1u));
     GroupMemoryBarrierWithGroupSync();
     if (!rowInk) return;
     uint bits = 0u;
     if (rowInk == 1u) {
         for (uint x = lane; x < Picture.x; x += LANES) {
-            float2 q = sceneEyes(uint2(x, y), size, stereo);
+            float2 q = ReadSceneEyes(uint2(x, y), size, stereo);
             Result[uint2(x, y)] = q.x;
             Result[uint2(x, y + Picture.y)] = q.y;
         }
@@ -273,7 +273,7 @@ void field_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         float2 q = -1.0f;
         if (i < span && first + i < Picture.x) {
             uint2 p = uint2(first + i, y);
-            q = sceneEyes(p, size, stereo);
+            q = ReadSceneEyes(p, size, stereo);
             [branch] if (bits & (1u << i)) {
                 uint2 cell = Origin + ((2u * p + 1u) * Extent) / (2u * Picture);
                 uint label = Groups[cell / 4u];

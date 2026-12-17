@@ -16,7 +16,7 @@ cbuffer Layer : register(b6) {
 };
 cbuffer Field : register(b7) { uint4 content; };
 
-float parallax(uint2 p) {
+float Parallax(uint2 p) {
     float2 uv = (float2(p - region.xy) + 0.5f) / float2(region.zw - region.xy);
     float2 pos = content.xy + uv * (content.zw - content.xy) - 0.5f;
     pos = clamp(pos, float2(content.xy), float2(content.zw - 1u));
@@ -35,7 +35,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     uint slot = 0xffffffffu, key = 0u;
     if (p.x < region.z && p.y < endRow && Ink[p].a > 0 &&
         Matte[p - uint2(region.x, top)] != 0u) {
-        float value = parallax(p);
+        float value = Parallax(p);
         if (isfinite(value)) {
             uint bits = asuint(value);
             key = bits ^ ((bits >> 31u) ? 0xffffffffu : 0x80000000u);

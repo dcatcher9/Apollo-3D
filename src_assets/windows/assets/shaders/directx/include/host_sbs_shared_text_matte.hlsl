@@ -101,6 +101,7 @@ bool TextMatteContributor(int2 full_pixel) {
 }
 
 float4 BackgroundOriginalSample(float2 uv) {
-    uv.x=saturate(uv.x);return SourceColor.Sample(LinearSampler,uv);
+    uv.x = saturate(uv.x);
+    return SourceColor.Sample(LinearSampler, uv);
 }
 #endif
