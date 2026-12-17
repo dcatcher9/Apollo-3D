@@ -1252,6 +1252,32 @@ namespace {
     EXPECT_FALSE(gate.accept(42u, copied_at));
   }
 
+  TEST(WindowsHostSbsCompletedSourceTest, StrengthChangeReprocessesStillCaptureAndUnchangedRoiOnce) {
+    using namespace platf::dxgi::detail;
+    const auto captured = std::chrono::steady_clock::now();
+    const host_sbs_completed_source_proof_t completed {11u, captured, true};
+    host_sbs_source_admission_t admission {
+      .pipeline_active = true, .parallax_v2_renderer = true, .strength_changed = true,
+    };
+    EXPECT_FALSE(admission.ddup_reuse_allowed(captured));
+    EXPECT_EQ(host_sbs_completed_source_action(captured, admission, completed, completed), host_sbs_completed_source_action_e::observe);
+    admission.strength_changed = false;
+    EXPECT_TRUE(admission.ddup_reuse_allowed(captured));
+    EXPECT_EQ(host_sbs_completed_source_action(captured, admission, {}, completed), host_sbs_completed_source_action_e::repeat_packed);
+  }
+
+  TEST(WindowsHostSbsCompletedSourceTest, TextGameFollowsGameOwnerIndependentlyOfHostDepth) {
+    using platf::dxgi::detail::requested_depth_strength;
+    config::video_t::sbs_t settings;
+    settings.live_pop_strength = std::make_shared<std::atomic<float>>(1.5f);
+    settings.live_game_strength = std::make_shared<std::atomic<float>>(2.5f);
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, false), 1.5f);
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, true), 2.5f);
+    settings.live_game_strength->store(2.f);
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, true), 2.f);
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, false), 1.5f);
+  }
+
   TEST(WindowsHostSbsCompletedSourceTest, PackedRedeliveryKeepsHeldAnalysisWithoutAnExpiration) {
     using namespace std::chrono_literals;
     using action_e = platf::dxgi::detail::host_sbs_completed_source_action_e;

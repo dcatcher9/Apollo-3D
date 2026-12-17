@@ -4,6 +4,7 @@
 
 #include "src/logging.h"
 #include "src/reshade_bridge_protocol.h"
+#include "src/reshade_bridge_strength.h"
 
 #include <algorithm>
 #include <array>
@@ -166,8 +167,8 @@ namespace platf::reshade_bridge {
       strength_milli_ = wire::strength_as_milli(strength);
       // A live request, read by the producer for the nonce strength_nonce names. That is this
       // receiver's from its declaration on; one that has been replaced leaves the other's alone.
-      if (shared_ && nonce_ && read64(shared_->strength_nonce) == nonce_ && static_cast<std::uint32_t>(read32(shared_->consumer_strength_milli)) != strength_milli_) {
-        InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_strength_milli), static_cast<LONG>(strength_milli_));
+      if (shared_ && nonce_) {
+        wire::update_strength(*shared_, {nonce_, strength_milli_});
       }
     }
 
@@ -352,7 +353,9 @@ namespace platf::reshade_bridge {
       // converter that replaced this one detached) or when another receiver's declaration
       // replaced this one's before the producer answered it (two requests interleaved): the
       // producer answers only the nonce its declaration names, so this request never would be.
-      if (!nonce_ || requested == 0 || (metadata.accepted_consumer_nonce != nonce_ && read64(shared_->capability_nonce) != nonce_)) {
+      if (!nonce_ || requested == 0 ||
+          (metadata.accepted_consumer_nonce != nonce_ &&
+           (read64(shared_->capability_nonce) != nonce_ || read64(shared_->strength_nonce) != nonce_))) {
         if (nonce_) {
           reset_resources();
         }
@@ -360,8 +363,7 @@ namespace platf::reshade_bridge {
         // Capabilities and protocol first, then their nonce, then the request itself (full
         // barriers). A producer trusts them only for the nonce they name, so it never applies
         // them to another consumer's request, and answers only a consumer of its own protocol.
-        InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_strength_milli), static_cast<LONG>(strength_milli_));
-        InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&shared_->strength_nonce), static_cast<LONG64>(nonce_));
+        wire::declare_strength(*shared_, {nonce_, strength_milli_});
         InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_capabilities), static_cast<LONG>(capabilities_));
         InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_protocol), static_cast<LONG>(wire::version));
         InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&shared_->capability_nonce), static_cast<LONG64>(nonce_));

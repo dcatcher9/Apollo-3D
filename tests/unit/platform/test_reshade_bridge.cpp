@@ -392,12 +392,26 @@ TEST(ReShadeBridgeProtocol, RejectsMalformedPlaneExtensionsAndUnknownVersions) {
 }
 
 #include "src/platform/windows/reshade_bridge.h"
+#include "src/reshade_bridge_strength.h"
 #include "tests/tests_log_checker.h"
 
 #include <d3d11_4.h>
 #include <d3d12.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
+
+TEST(ReShadeBridgeProtocol, ReplacementBetweenStrengthReadAndWriteWins) {
+  using namespace ::reshade_bridge;
+  shared_state_t state {};
+  declare_strength(state, {41, 1750});
+  const auto prior = read_strength(state);
+  declare_strength(state, {42, 1500});
+  const strength_request_t replacement {42, 1500};
+  EXPECT_EQ(compare_exchange_strength(state, prior, {41, 2500}), replacement);
+  EXPECT_EQ(read_strength(state), replacement);
+  update_strength(state, {42, 2000});
+  EXPECT_EQ(read_strength(state).milli, 2000u);
+}
 
 namespace {
   using Microsoft::WRL::ComPtr;
@@ -1726,10 +1740,14 @@ TEST_F(ReShadeBridgeGpu, RequestsAgainWhenItsDeclarationOrItsReplacementIsGone) 
 
   // An answered request is never sent again: a declaration written now belongs to another
   // receiver's request in progress, which takes the connection with its consumer_nonce.
+  protocol::declare_strength(*state, {other_nonce, 2500});
+  bridge->set_strength(1.5f);
   InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&state->capability_nonce), static_cast<LONG64>(other_nonce));
   publish(2);
   ASSERT_TRUE(await_frame_after(1));
   EXPECT_EQ(state->consumer_nonce, renewed);
+  EXPECT_EQ(state->strength_nonce, other_nonce);
+  EXPECT_EQ(state->consumer_strength_milli, 2500u);
 
   // A replaced receiver stays silent while its replacement owns the connection, and requests
   // again once the connection has no receiver (the replacement detached).

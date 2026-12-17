@@ -507,6 +507,18 @@ namespace {
     EXPECT_TRUE(slot.reserve(expected));
   }
 
+  TEST(HostSbsGpuCompletionReceipt, DelayedDiagnosticsRetainTheSampledStrength) {
+    auto current = fixture::expected();
+    current.pop_strength = 1.5f;
+    receipt::slot_state_t slot;
+    ASSERT_TRUE(slot.reserve(current));
+    const auto words = fixture::snapshot(current);
+    current.pop_strength = 2.5f;
+    const auto diagnostics = receipt::decode_diagnostics(words, *slot.expected(), true, true, {});
+    EXPECT_FLOAT_EQ(diagnostics.expected.pop_strength, 1.5f);
+    EXPECT_NE(diagnostics.expected, current);
+  }
+
   TEST(HostSbsGpuCompletionReceipt, DiagnosticsPreserveCaptureIdentityAndCumulativeCounts) {
     const auto expected = fixture::expected();
     const auto sampled_at = std::chrono::steady_clock::time_point {std::chrono::milliseconds {1234}};

@@ -7350,7 +7350,10 @@ declares another protocol.
 
 **Consumer strength.** A consumer may ask for a 3D strength while it is attached. It writes
 `consumer_strength_milli` (offset 168), a value in thousandths from 1500 to 2500, and with its
-declaration `strength_nonce` (offset 160) = its nonce; it may write the value again at any time.
+declaration `strength_nonce` (offset 160) = its nonce. The receiver publishes the pair with a
+single aligned 128-bit exchange and changes the strength only while the same nonce owns it.
+The producer reads the pair atomically and skips a frame if the consumer changes between
+render and export.
 1750 leaves the game's own `Strength` as it is, and any other value multiplies it by
 value / 1750 before the 0 to 100 clamp. A producer honours the value only when `strength_nonce`
 equals the nonce it answers (`answered_strength_scale`): zero, a value outside the range, a

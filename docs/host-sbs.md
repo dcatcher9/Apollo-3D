@@ -611,13 +611,15 @@ runs. The range is `1.5` to `2.5`, and a conversion has `1.75` until its owner s
   whichever 3D source it shows; the [configuration](configuration.md#local_ar_pop_strength)
   owns their options.
 
-The Game 3D strength uses the same range but sets no separation of its own: the add-on
-multiplies the game's own strength by it, `1.75` leaving that as it is
-([consumer strength](reshade-sbs.md)).
+For a Game 3D export the add-on scales the game's own strength, with `1.75` leaving it
+unchanged ([consumer strength](reshade-sbs.md)). A text game converted by the Host depth
+pipeline uses the Game 3D slider directly as its pop strength.
 
-The estimator takes a changed strength only with a depth root it admits and infers that root,
-because a field that is kept was mapped with the earlier gain; each completed observation
-reports the strength its field was mapped with. The offline pass and the evaluator keep the
+Changing strength requests a new depth root even on a paused capture or an unchanged video
+region. While the estimator is busy the latest value remains pending. Once admitted, the
+root is inferred because the retained field was mapped with the earlier gain. Each completed
+observation and telemetry sample reports the strength used for its own field.
+The offline pass and the evaluator keep the
 strength they start with: `1.75`, or the harness's `--pop-strength`.
 The signed bound is a pointwise representation guard. No nonlinear curve, soft container,
 endpoint normalization or adaptive gain controller participates in this map. The historical state slots `convergence_curve=0` and

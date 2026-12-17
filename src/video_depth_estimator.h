@@ -1202,6 +1202,7 @@ namespace models {
   struct depth_telemetry_sample {
     int depth_width = 0;
     int depth_height = 0;
+    float pop_strength = 0.0f;
     float adaptive_pop_ratio = 1.0f;  ///< Retained wire field; V2 always publishes 1.
     float edge_fraction = -1.0f;  ///< Retained wire field; unavailable in V2.
     float zero_anchor_shift_px = 0.0f;  ///< Retained wire field; unavailable in V2.

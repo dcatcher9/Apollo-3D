@@ -12,7 +12,12 @@ export function latestValueSender(send) {
       try {
         while (unsent) {
           unsent = false
-          await send(wanted)
+          try {
+            await send(wanted)
+          } catch (error) {
+            // Only the newest position decides the outcome of this drag.
+            if (!unsent) throw error
+          }
         }
       } finally {
         running = null

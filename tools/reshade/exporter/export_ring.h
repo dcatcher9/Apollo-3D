@@ -5,6 +5,7 @@
 // export_ring, the slot owner and wire producer that publisher_t holds.
 #pragma once
 #include "../exporter_base.h"
+#include "src/reshade_bridge_strength.h"
 
 namespace sunshine_exporter {
   inline bool exchange_state(wire::slot_t &slot, std::uint64_t generation, wire::slot_state desired, wire::slot_state expected) {
@@ -47,11 +48,8 @@ namespace sunshine_exporter {
   // What the consumer answering nonce scales the game's own strength by, one
   // for a consumer that asked for nothing (wire::answered_strength_scale).
   inline float read_strength_scale(wire::shared_state_t &shared, std::uint64_t nonce) {
-    const auto named = static_cast<std::uint64_t>(InterlockedCompareExchange64(
-      reinterpret_cast<volatile LONG64 *>(&shared.strength_nonce), 0, 0));
-    const auto milli = static_cast<std::uint32_t>(InterlockedCompareExchange(
-      reinterpret_cast<volatile LONG *>(&shared.consumer_strength_milli), 0, 0));
-    return wire::answered_strength_scale(nonce, named, milli);
+    const auto request = wire::read_strength(shared);
+    return wire::answered_strength_scale(nonce, request.nonce, request.milli);
   }
 
   // The export transfer of an HDR swapchain for the answered consumer's

@@ -48,3 +48,23 @@ test('a failed request reaches the caller and does not block the next move', asy
   await send(2)
   assert.deepEqual(sent, [3, 2])
 })
+
+test('a failed request still drains the newest queued position', async () => {
+  const sent = []
+  const send = latestValueSender(async value => {
+    sent.push(value)
+    if (value === 1.6) throw new Error('transient')
+  })
+  await Promise.all([send(1.6), send(1.9), send(2.2)])
+  assert.deepEqual(sent, [1.6, 2.2])
+})
+
+test('failure of the final queued position rejects the drag without retrying', async () => {
+  const sent = []
+  const send = latestValueSender(async value => {
+    sent.push(value)
+    throw new Error(String(value))
+  })
+  await assert.rejects(Promise.all([send(1.6), send(2.2)]), /2\.2/)
+  assert.deepEqual(sent, [1.6, 2.2])
+})

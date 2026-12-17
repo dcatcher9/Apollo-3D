@@ -39,6 +39,7 @@ namespace sunshine_exporter {
     // What the consumer this frame was read for scales the saved strength by
     // (read_strength_scale); one without a consumer's request.
     float strength_scale = 1.f;
+    std::uint64_t strength_consumer = 0;
     std::uint64_t swapchain = 0;
     std::uint64_t presentation_ordinal = 0;
     std::unique_ptr<sunshine_game3d::renderer> renderer;
@@ -396,14 +397,15 @@ namespace sunshine_exporter {
         const auto desc = device->get_resource_desc(backbuffer);
         proof.width = desc.texture.width; proof.height = desc.texture.height;
         // The consumer may scale the game's own strength while it is attached.
-        proof.strength_scale = read_strength_scale(*ring_.shared_, read_nonce(*ring_.shared_));
+        proof.strength_consumer = read_nonce(*ring_.shared_);
+        proof.strength_scale = read_strength_scale(*ring_.shared_, proof.strength_consumer);
         proof.frame_strength = settings.strength * proof.strength_scale;
         // The export transfer (docs/reshade-sbs.md, PQ wire transfer): an
         // HDR10 swapchain exports 10-bit PQ, and a native scRGB one exports
         // it to a consumer that encodes HDR10 PQ and FP16 scRGB to any other
         // (exports_pq).
         const auto space = swapchain->get_color_space();
-        proof.pq_requested = exports_pq(space, read_capabilities(*ring_.shared_, read_nonce(*ring_.shared_)));
+        proof.pq_requested = exports_pq(space, read_capabilities(*ring_.shared_, proof.strength_consumer));
         const bool pq = renderer->set_pq_output(proof.pq_requested);
         proof.color = {space, space == api::color_space::srgb ? wire::transfer::srgb : pq ? wire::transfer::pq : wire::transfer::scrgb};
         // The overlay compositor of this export is compiled off the Present
@@ -871,6 +873,8 @@ namespace sunshine_exporter {
         ring_.deactivate(runtime, "consumer_transfer_changed");
         return;
       }
+      // Never publish a frame scaled for the previous consumer under its replacement's nonce.
+      if (proof.strength_consumer != nonce) return;
       if (!ring_.serve(runtime, source, nonce, backend, export_views{*this})) return;
       if (ring_.generation_->signal_failed) {
         return;

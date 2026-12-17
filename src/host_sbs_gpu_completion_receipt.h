@@ -75,6 +75,8 @@ namespace models::host_sbs_gpu_completion_receipt {
     // The frame's text mask was given to the host. Its root asks for an observation without
     // the mask network, and that observation can protect text.
     bool text_given = false;
+    // CPU-side value captured with this publication, before asynchronous diagnostic readback.
+    float pop_strength = 0.0f;
 
     bool operator==(const expected_t &) const = default;
   };

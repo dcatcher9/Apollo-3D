@@ -2012,6 +2012,7 @@ namespace models {
               diagnostic.expected.width, diagnostic.expected.height,
               diagnostic.expected.frame_id, diagnostic.sampled_at, sample
             )) {
+          sample.pop_strength = diagnostic.expected.pop_strength;
           cached_depth_telemetry = {.sample = sample};
         } else {
           cached_depth_telemetry = {.failed = true};
@@ -4640,6 +4641,7 @@ namespace models {
         .host_subtitle_outcome = pending_gpu_trace_append.host_subtitle_outcome,
         .depth_only_history = pending_root->depth_only_history,
         .text_given = pending_root->text_given,
+        .pop_strength = parallax_v2_pop.strength(),
       };
     }
 

@@ -699,6 +699,12 @@ namespace platf::dxgi {
       // without creating conversion demand or changing the caller's wait policy.
       if (depth_estimator) {
         depth_estimator->poll_gpu_completion();
+        if ((sbs_mode == ::video::SBS_AI || text_game_text.uses_host_depth()) &&
+            models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer) &&
+            !depth_estimator->has_terminal_failure() &&
+            detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth()) != static_cast<float>(sbs_config.pop_strength)) {
+          return true;
+        }
       }
       const models::host_sbs_conversion_work_t work {
         .pipeline_enabled = sbs_mode != ::video::SBS_OFF &&
@@ -1657,6 +1663,8 @@ namespace platf::dxgi {
           const auto current_authority = live_presentation_authority();
           const bool producer_terminal =
             depth_estimator && depth_estimator->has_terminal_failure();
+          // Sample once for both cache eligibility and the root that may be submitted below.
+          const float requested_strength = detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth());
           const detail::host_sbs_source_admission_t source_admission {
             .pipeline_active = depth_estimator &&
                                models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer),
@@ -1666,6 +1674,7 @@ namespace platf::dxgi {
             .authority_reprocess_pending = depth_authority_reprocess_pending || subtitle_context_reprocess_pending,
             .producer_terminal = producer_terminal,
             .interactive_move_size = current_authority.interactive_move_size,
+            .strength_changed = requested_strength != static_cast<float>(sbs_config.pop_strength),
           };
           const bool dedup_gate_open =
             source_admission.ddup_reuse_allowed(current_content_timestamp);
@@ -1953,12 +1962,7 @@ namespace platf::dxgi {
                     }
                   }
                 }
-                // The strength follows its owner while the conversion runs. The estimator
-                // takes a changed one with the root it admits and infers that root.
-                if (sbs_config.live_pop_strength) {
-                  sbs_config.pop_strength = sbs_config.live_pop_strength->load(std::memory_order_relaxed);
-                }
-                depth_estimator->set_pop_strength(static_cast<float>(sbs_config.pop_strength));
+                depth_estimator->set_pop_strength(requested_strength);
                 auto submitted = depth_estimator->estimate_depth(
                   matched_candidate_slot->analysis_input_srv(),
                   input_color_space,
@@ -2048,6 +2052,8 @@ namespace platf::dxgi {
                   depth_authority_reprocess_pending = false;
                 }
                 if (depth_transaction_enqueued) {
+                  // A busy or declined submission must leave the retained image due for retry.
+                  sbs_config.pop_strength = requested_strength;
                   pending_matched_frame = matched_candidate_slot;
                   matched_candidate_slot->attribution.gpu_undecided_transaction =
                     gpu_undecided_transaction_enqueued;
@@ -3568,7 +3574,7 @@ namespace platf::dxgi {
         0,
         static_cast<int>(std::numeric_limits<std::uint16_t>::max())
       ));
-      snapshot.effective_pop = snapshot.pop_floor;
+      snapshot.pop_floor = snapshot.pop_ceiling = snapshot.effective_pop = sample.pop_strength;
       snapshot.edge_fraction = sample.edge_fraction;
       snapshot.zero_anchor_shift_px = sample.zero_anchor_shift_px;
       snapshot.subject_depth = sample.subject_depth;
@@ -6009,7 +6015,7 @@ namespace platf::dxgi {
     std::future<depth_pipeline_build_result_t> depth_estimator_build;
     unsigned engine_poll_counter = 0;  ///< Rate-limits the startup model-preparation wait warning.
     int sbs_mode = ::video::SBS_OFF;  ///< Host SBS mode for this encode device (set in init_output).
-    config::video_t::sbs_t sbs_config {};  ///< Host SBS settings for this device. Fixed, but for pop_strength, which follows live_pop_strength while Host 3D depth runs.
+    config::video_t::sbs_t sbs_config {};  ///< pop_strength tracks the last enqueued strength, initially the device's starting value.
     game_export_pipeline_t game_export;  ///< The Game 3D add-on export, its cursor and its source state.
     std::function<void()> external_frame_wake;  ///< See set_external_frame_wake().
     std::uint64_t capture_pixels_token = 0;  ///< This encoder's display->external_pixels_owner value.

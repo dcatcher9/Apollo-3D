@@ -336,9 +336,10 @@ namespace platf::dxgi {
       bool authority_reprocess_pending = false;
       bool producer_terminal = false;
       bool interactive_move_size = false;
+      bool strength_changed = false;
 
       [[nodiscard]] constexpr bool retention_allowed() const noexcept {
-        return pipeline_active && !snapshot_debug_inputs &&
+        return pipeline_active && !snapshot_debug_inputs && !strength_changed &&
                !authority_reprocess_pending && !producer_terminal;
       }
 
@@ -353,6 +354,12 @@ namespace platf::dxgi {
         return retention_allowed() && parallax_v2_renderer && !interactive_move_size;
       }
     };
+
+    // A text game uses Host depth but remains under the Game slider's control.
+    [[nodiscard]] inline float requested_depth_strength(const config::video_t::sbs_t &settings, bool text_game) noexcept {
+      const auto &owner = text_game ? settings.live_game_strength : settings.live_pop_strength;
+      return owner ? owner->load(std::memory_order_relaxed) : static_cast<float>(settings.pop_strength);
+    }
 
     /** Consume or redeliver work already completed for this immutable captured image.
      *
