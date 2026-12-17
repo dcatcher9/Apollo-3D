@@ -1658,8 +1658,8 @@ namespace sbs_bench {
         BOOST_LOG(error) << "sbs-bench: the transient-raster hard cap requires raw transport conversion";
         return false;
       }
-      if (o.pop_strength >= 0.0 && !(o.pop_strength >= 0.25 && o.pop_strength <= 2.0)) {
-        BOOST_LOG(error) << "sbs-bench: --pop-strength must be between 0.25 and 2";
+      if (o.pop_strength >= 0.0 && !(o.pop_strength >= 0.25 && o.pop_strength <= 2.5)) {
+        BOOST_LOG(error) << "sbs-bench: --pop-strength must be between 0.25 and 2.5";
         return false;
       }
       if (o.artifacts == artifact_mode_e::conversion && o.output_every != 1) {

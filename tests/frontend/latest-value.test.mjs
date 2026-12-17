@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { latestValueSender } from '../../src_assets/common/assets/web/latestValue.js'
+
+const gate = () => {
+  let open
+  const waiting = new Promise(resolve => { open = resolve })
+  return { waiting, open }
+}
+
+test('a slider drag sends one request at a time and ends on the newest position', async () => {
+  const sent = []
+  const gates = []
+  const send = latestValueSender(value => {
+    sent.push(value)
+    gates.push(gate())
+    return gates.at(-1).waiting
+  })
+  const done = send(1.5)
+  for (const value of [1.55, 1.6, 1.65, 2.2]) send(value)
+  assert.deepEqual(sent, [1.5])
+  gates[0].open()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepEqual(sent, [1.5, 2.2])
+  gates[1].open()
+  await done
+  assert.deepEqual(sent, [1.5, 2.2])
+})
+
+test('a position already sent is not sent twice, and a later move starts again', async () => {
+  const sent = []
+  const send = latestValueSender(async value => { sent.push(value) })
+  await send(1.75)
+  await send(1.8)
+  assert.deepEqual(sent, [1.75, 1.8])
+})
+
+test('a failed request reaches the caller and does not block the next move', async () => {
+  const sent = []
+  let fail = true
+  const send = latestValueSender(async value => {
+    sent.push(value)
+    if (fail) throw new Error('refused')
+  })
+  await assert.rejects(send(3), /refused/)
+  fail = false
+  await send(2)
+  assert.deepEqual(sent, [3, 2])
+})

@@ -923,6 +923,43 @@ TEST(ParallaxV2ContractTest, AdaptiveStateBindsModeClockAndModelScaleFloor) {
   EXPECT_TRUE(v2::parallax_state_words_are_authenticated(state, raw_scale, 3u));
 }
 
+TEST(ParallaxV2ContractTest, AChangedStrengthStartsWithAnAdmittedRootAndAsksForItOnce) {
+  namespace v2 = models::depth_coordinate_v2;
+  v2::live_pop_t pop {1.75f};
+  EXPECT_FLOAT_EQ(pop.strength(), 1.75f);
+  EXPECT_FLOAT_EQ(pop.gain(), v2::requested_gain_for_config(1.75f));
+  // The same strength again changes nothing, however often it is handed in.
+  pop.request(1.75f);
+  EXPECT_FALSE(pop.admit_root());
+
+  // A new strength waits for a root: an observation that completes before one is admitted
+  // still reports what its field was mapped with.
+  pop.request(2.5f);
+  EXPECT_FLOAT_EQ(pop.strength(), 1.75f);
+  EXPECT_TRUE(pop.admit_root());
+  EXPECT_FLOAT_EQ(pop.strength(), 2.5f);
+  EXPECT_FLOAT_EQ(pop.gain(), v2::requested_gain_for_config(2.5f));
+  EXPECT_TRUE(v2::parallax_runtime_constants_are_valid(v2::model_calibrations.front().raw_coordinate_scale, pop.strength(), pop.gain()));
+  EXPECT_FALSE(pop.admit_root());
+
+  // Only the last of several values handed in between two roots is taken.
+  pop.request(1.5f);
+  pop.request(2.0f);
+  EXPECT_TRUE(pop.admit_root());
+  EXPECT_FLOAT_EQ(pop.strength(), 2.0f);
+  // Going back to the active strength before a root is admitted asks for nothing.
+  pop.request(2.25f);
+  pop.request(2.0f);
+  EXPECT_FALSE(pop.admit_root());
+
+  // A value no gain can be made from leaves the strength alone.
+  for (const float invalid : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+    pop.request(invalid);
+    EXPECT_FALSE(pop.admit_root()) << invalid;
+    EXPECT_FLOAT_EQ(pop.strength(), 2.0f);
+  }
+}
+
 TEST(ParallaxV2ContractTest, RuntimeConstantsAndShaderProvenanceFailClosed) {
   namespace v2 = models::depth_coordinate_v2;
   const float raw_scale = v2::model_calibrations.front().raw_coordinate_scale;

@@ -2726,6 +2726,13 @@ namespace video {
       session_config.sbs_depth_pipeline_ready_event =
         std::make_shared<safe::event_t<bool>>();
       session_config.sbs_config = config::video.sbs;
+      // The strength is the stream's own, not a setting: keep its owner and start with what the
+      // owner has now.
+      session_config.sbs_config.live_pop_strength = config.sbs_config.live_pop_strength;
+      session_config.sbs_config.live_game_strength = config.sbs_config.live_game_strength;
+      if (const auto &strength = session_config.sbs_config.live_pop_strength) {
+        session_config.sbs_config.pop_strength = strength->load(std::memory_order_relaxed);
+      }
       // Remote provider selection is explicit and immutable within this presentation request.
       const bool game_provider = is_game_mode(current_sbs_mode);
       session_config.game_source_status_event = is_game_mode(current_sbs_mode) ? game_source_status_event : nullptr;

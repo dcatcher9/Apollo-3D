@@ -186,6 +186,46 @@ namespace models::depth_coordinate_v2 {
     return gain_per_pop * requested_pop_strength(configured_pop);
   }
 
+  /** The strength a stream's fields are mapped with. The setting may change while the stream
+   * runs: the estimator's owner hands the newest value in, and it replaces the active one only
+   * when a root is admitted. That root has to be inferred, because a field that is kept was
+   * mapped with the earlier gain. A completed observation carries the strength it was mapped
+   * with. */
+  class live_pop_t {
+  public:
+    explicit live_pop_t(const float configured_pop) noexcept:
+        strength_(requested_pop_strength(configured_pop)),
+        next_(strength_) {}
+
+    /// A value no gain can be made from is ignored.
+    void request(const float configured_pop) noexcept {
+      if (std::isfinite(configured_pop) && configured_pop > 0.0f) {
+        next_ = configured_pop;
+      }
+    }
+
+    /// At a root's admission. True when the strength changed with it.
+    [[nodiscard]] bool admit_root() noexcept {
+      if (next_ == strength_) {
+        return false;
+      }
+      strength_ = next_;
+      return true;
+    }
+
+    [[nodiscard]] float strength() const noexcept {
+      return strength_;
+    }
+
+    [[nodiscard]] float gain() const noexcept {
+      return requested_gain_for_config(strength_);
+    }
+
+  private:
+    float strength_;
+    float next_;
+  };
+
   constexpr float display_budget() {
     return direct_container_limit;
   }

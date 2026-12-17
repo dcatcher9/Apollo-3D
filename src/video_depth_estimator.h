@@ -989,7 +989,7 @@ namespace models {
     host_sbs_gpu_completion_receipt::expected_t publication {};
     bool parallax_v2_producer_active = false;  ///< All production V2 producer shaders/resources are active.
     float parallax_v2_raw_coordinate_scale = 0.0f;  ///< Fixed authenticated model/shape coordinate scale.
-    float parallax_v2_requested_pop_strength = 0.0f;  ///< Fixed V2 request from cfg.pop_strength only; no legacy adaptive ratio or ceiling is consumed.
+    float parallax_v2_requested_pop_strength = 0.0f;  ///< The strength this observation's field was mapped with: the configured strength at its root's admission. No legacy adaptive ratio or ceiling is consumed.
     float parallax_v2_requested_gain = 0.0f;  ///< One-eye source-U gain before safety attenuation.
     std::uint32_t parallax_v2_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;  ///< Fixed adaptive policy identity sealed in the completed GPU state.
     depth_input_region_t input_region {};  ///< Exact source domain that owns this completion.
@@ -1252,8 +1252,8 @@ namespace models {
      * @param context D3D11 Device Context
      * @param assets_dir Path to the assets directory (for model loading)
      * @param cfg Shared SBS controls; see config::video_t::sbs_t (the estimator consumes
-     *            pop_strength; the depth-side analysis parameters are the fixed
-     *            config::host_sbs_v2_live_calibration values).
+     *            pop_strength as its first strength, see set_pop_strength(); the depth-side
+     *            analysis parameters are the fixed config::host_sbs_v2_live_calibration values).
      * @param model The selected public DAV2 identity and preprocessing calibration. Production
      *            resolves it to the authenticated fused pixel_values -> refined_depth runtime.
      * @param normalized_depth_diagnostics Retain the normalized-depth and EMA mask history used by
@@ -1308,6 +1308,15 @@ namespace models {
      * color frame into its private matched slot.
      */
     bool can_accept_frame();
+
+    /**
+     * @brief Render owner only. The strength of the fields from the next admitted root on.
+     *
+     * The root that takes a changed strength is inferred; a completed observation reports the
+     * strength it was mapped with. A value that is not finite and positive is ignored. The
+     * offline pass and the evaluator do not call this: their strength is the constructor's.
+     */
+    void set_pop_strength(float strength);
 
     /** True after CUDA/TensorRT reports a non-recoverable execution/interoperability error. */
     bool has_terminal_failure() const;

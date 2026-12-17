@@ -1,6 +1,7 @@
 <script setup>
 import {computed, inject, onMounted, onUnmounted, ref} from 'vue'
 import {getJson, postJson} from './api'
+import {latestValueSender} from './latestValue'
 
 const $t = inject('i18n').t
 
@@ -39,8 +40,11 @@ const refresh = async (force = false) => {
   reading = true
   const withInventory = inventoryWanted || (force && props.inventory)
   inventoryWanted = false
+  const strengthSetBefore = strengthSets
   try {
     const body = await getJson(withInventory ? './api/local-monitor?inventory=1' : './api/local-monitor')
+    // A read that was under way while the slider set the strength may carry the earlier one.
+    if (strengthSets !== strengthSetBefore && status.value) body.strength = status.value.strength
     // A state-only reply keeps the monitors and ports from the last inventory read.
     status.value = body.devices === undefined && status.value ? {...body, devices: status.value.devices, ports: status.value.ports} : body
     emit('status', status.value)
@@ -81,6 +85,28 @@ const chooseSource = async source => {
     actionError.value = $t('local_monitor_session.source_failed', {error: String(reason)})
   } finally {
     sourceBusy.value = ''
+  }
+}
+// Each local display keeps its own 3D strength, for either source: Host 3D's own, or what the
+// game's is scaled by. The slider applies while it moves, also while 3D is running: one request
+// at a time, ending on the newest position.
+const strengthMoved = ref(null)
+let strengthSets = 0
+const strengthShown = computed(() => Number(strengthMoved.value ?? status.value?.strength ?? 1.75))
+const sendStrength = latestValueSender(async strength => {
+  const reply = await postJson('./api/local-monitor', {action: 'strength', strength})
+  strengthSets += 1
+  status.value = {...status.value, strength: reply.strength}
+})
+const moveStrength = async event => {
+  strengthMoved.value = Number(event.target.value)
+  try {
+    await sendStrength(strengthMoved.value)
+  } catch (reason) {
+    actionError.value = $t('local_monitor_session.strength_failed', {error: String(reason)})
+  } finally {
+    // Nothing is left to send, so the host's value is the one to show.
+    strengthMoved.value = null
   }
 }
 const control = async action => {
@@ -128,6 +154,12 @@ defineExpose({refresh})
         <button type="button" class="btn btn-sm" :class="status?.source === 'game' ? 'btn-apollo-primary' : 'btn-outline-secondary'" :aria-pressed="status?.source === 'game'" :disabled="Boolean(sourceBusy) || Boolean(error)" @click="chooseSource('game')">Game 3D</button>
       </div>
       <small>{{ status?.source === 'game' ? $t('local_monitor_session.source_game_desc') : $t('local_monitor_session.source_host_desc') }}</small>
+    </div>
+    <div v-if="status?.enabled" class="monitor-session-strength">
+      <label for="monitor-session-strength">{{ $t('local_monitor_session.strength_label') }}</label>
+      <input id="monitor-session-strength" type="range" class="form-range" :min="status?.strength_min ?? 1.5" :max="status?.strength_max ?? 2.5" step="0.05" :value="strengthShown" :disabled="Boolean(error)" @input="moveStrength" />
+      <output for="monitor-session-strength">{{ strengthShown.toFixed(2) }}</output>
+      <small>{{ status?.source === 'game' ? $t('local_monitor_session.strength_game_desc') : $t('local_monitor_session.strength_desc') }}</small>
     </div>
     <div class="monitor-session-actions">
       <button type="button" class="btn btn-apollo-primary" :disabled="Boolean(busy) || !status?.enabled || status?.requested || !props.canStart || Boolean(error)" @click="control('start')">
@@ -177,6 +209,26 @@ defineExpose({refresh})
 }
 .monitor-session-source > span {font-weight: 650;}
 .monitor-session-source small {
+  color: var(--bs-secondary-color);
+  flex-basis: 100%;
+}
+.monitor-session-strength {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin-bottom: 1rem;
+}
+.monitor-session-strength label {font-weight: 650;}
+.monitor-session-strength input {
+  flex: 1 1 12rem;
+  max-width: 20rem;
+}
+.monitor-session-strength output {
+  font-variant-numeric: tabular-nums;
+  min-width: 2.5rem;
+}
+.monitor-session-strength small {
   color: var(--bs-secondary-color);
   flex-basis: 100%;
 }

@@ -23,7 +23,7 @@ function settings(overrides = {}) {
   return {
     ...page.methods,
     editRevision: 0, saving: false, dirty: true,
-    config: { global_prep_cmd: [], packetsize: 0, sbs_3d_pop_strength: 1.75 },
+    config: { global_prep_cmd: [], packetsize: 0 },
     tabs: [{ options: { packetsize: 0 } }],
     $t: english,
   }

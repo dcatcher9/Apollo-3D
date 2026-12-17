@@ -36,6 +36,9 @@ namespace sunshine_exporter {
   struct runtime_t {
     bool addon_native = false;
     float frame_strength = sunshine_game3d::default_strength;
+    // What the consumer this frame was read for scales the saved strength by
+    // (read_strength_scale); one without a consumer's request.
+    float strength_scale = 1.f;
     std::uint64_t swapchain = 0;
     std::uint64_t presentation_ordinal = 0;
     std::unique_ptr<sunshine_game3d::renderer> renderer;
@@ -392,7 +395,9 @@ namespace sunshine_exporter {
         rtv = renderer->native_rtv(backbuffer);
         const auto desc = device->get_resource_desc(backbuffer);
         proof.width = desc.texture.width; proof.height = desc.texture.height;
-        proof.frame_strength = settings.strength;
+        // The consumer may scale the game's own strength while it is attached.
+        proof.strength_scale = read_strength_scale(*ring_.shared_, read_nonce(*ring_.shared_));
+        proof.frame_strength = settings.strength * proof.strength_scale;
         // The export transfer (docs/reshade-sbs.md, PQ wire transfer): an
         // HDR10 swapchain exports 10-bit PQ, and a native scRGB one exports
         // it to a consumer that encodes HDR10 PQ and FP16 scRGB to any other
@@ -455,7 +460,7 @@ namespace sunshine_exporter {
         auto &proof = runtimes_[runtime];
         const auto &scene = proof.frame.scene;
         sunshine_game3d::render_parameters p;
-        p.strength = std::min(settings.strength, scene.admitted_strength); p.depth_view = settings.depth_view;
+        p.strength = std::min(settings.strength * proof.strength_scale, scene.admitted_strength); p.depth_view = settings.depth_view;
         p.depth_ready = proof.frame.depth_ready; p.camera_ready = scene.ready;
         p.coordinate_basis = scene.basis; p.depth_scale = scene.scale; p.strength_blend = scene.blend;
         p.projection = scene.projection; p.raw_depth_range = scene.raw_range;

@@ -198,7 +198,7 @@ not freeze the text protection, which is observed on every committed root.
 
 The shader names this zero/scale/clock payload `V2AdaptiveCameraState`. Its four integer vectors
 and historical state-tail wire names retain their existing layout and checksum order. Requested
-pop gain remains stream configuration; there is no quality-responsive gain controller.
+pop gain remains configuration; there is no quality-responsive gain controller.
 
 Gain, depth mapping and the display guard remain separate. The coordinate is
 `u=(raw-zero)*k`, and the producer maps it directly:
@@ -587,7 +587,7 @@ its engine recipe and its preprocessing profile.
 
 ## Pop and the displacement bound
 
-`sbs_3d_pop_strength` is the sole artistic strength control. The mapping is linear:
+The pop strength is the sole artistic strength control. The mapping is linear:
 
 ```text
 u = (raw - zero) / D
@@ -595,10 +595,32 @@ requested_gain = pop_strength * 0.00375
 candidate = clamp(requested_gain * u, -0.04, +0.04)
 ```
 
-Zero controls placement, `D` controls relative relief, and configured gain controls strength.
-The signed bound is a pointwise representation guard. The [configuration](configuration.md#sbs_3d_pop_strength)
-owns the configured default. No nonlinear curve, soft container, endpoint normalization or adaptive
-gain controller participates in this map. The historical state slots `convergence_curve=0` and
+Zero controls placement, `D` controls relative relief, and the requested gain controls strength.
+
+Whoever presents a live conversion owns its strength and may change it while the conversion
+runs. The range is `1.5` to `2.5`, and a conversion has `1.75` until its owner says otherwise.
+
+- A remote stream's client sends the encrypted control message `0x300E` with an eight-byte
+  body: version `u8=1`, source `u8` (`0` Host 3D, `1` Game 3D), reserved `u16LE=0`, strength
+  `float32LE`. The host advertises it as `HostSbsStrengthV1Supported` in its server information
+  and as `a=x-ss-video.hostSbsStrengthVersion:1` in the session description. There is no
+  acknowledgement: the telemetry state reports the Host 3D strength in effect. A body of
+  another shape or a strength outside the range is dropped. The host keeps one strength per
+  source for the stream, across mode changes.
+- Each local surface has its own saved strength and a slider beside **Start 3D**, for
+  whichever 3D source it shows; the [configuration](configuration.md#local_ar_pop_strength)
+  owns their options.
+
+The Game 3D strength uses the same range but sets no separation of its own: the add-on
+multiplies the game's own strength by it, `1.75` leaving that as it is
+([consumer strength](reshade-sbs.md)).
+
+The estimator takes a changed strength only with a depth root it admits and infers that root,
+because a field that is kept was mapped with the earlier gain; each completed observation
+reports the strength its field was mapped with. The offline pass and the evaluator keep the
+strength they start with: `1.75`, or the harness's `--pop-strength`.
+The signed bound is a pointwise representation guard. No nonlinear curve, soft container,
+endpoint normalization or adaptive gain controller participates in this map. The historical state slots `convergence_curve=0` and
 `container_scale=1` remain checked inert ABI values and cannot select another mapping.
 
 ## Cliff conditioning

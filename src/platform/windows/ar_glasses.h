@@ -5,6 +5,7 @@
 #include "src/session_resume_lifecycle.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -587,6 +588,16 @@ namespace ar_glasses {
   bool ar_source_is_game();
   /** Switch the chosen surface's 3D source now and remember it. A running session continues. */
   bool set_local_source(bool game);
+  /** Each local surface owns the Host 3D strength of its conversion: the value its presenter
+   * follows while 3D runs. */
+  std::shared_ptr<std::atomic<float>> local_strength_source(bool monitor);
+  /** The strength of the chosen surface, and of each one, to two decimals. */
+  double local_strength();
+  double monitor_strength();
+  double ar_strength();
+  /** Change the chosen surface's strength now and remember it. False for a surface that is off
+   * and for a value outside config::host_sbs_pop_strength's range. */
+  bool set_local_strength(double strength);
 
   /** Approve or reject a discovered monitor model. Pending is not accepted from the UI. */
   bool set_device_decision(std::string_view id, device_decision_e decision);

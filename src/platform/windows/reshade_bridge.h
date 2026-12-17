@@ -81,6 +81,12 @@ namespace platf::reshade_bridge {
     // so a change while attached requests the connection again under a new nonce.
     void set_stream_pq(bool stream_pq);
 
+    // The presenter's Game 3D strength (config::host_sbs_pop_strength's range): the producer
+    // multiplies the game's own strength by strength / 1.75 while this consumer is attached. A
+    // value outside the range asks for nothing. Cheap to call for every frame; a change needs no
+    // new connection.
+    void set_strength(float strength);
+
     // Calls `wake` from a thread-pool thread each time the attached export's ready fence advances,
     // so the owner converts a finished frame when it completes instead of at its next poll. The
     // callback must only signal the owner. Never blocks; destruction waits for a running callback.

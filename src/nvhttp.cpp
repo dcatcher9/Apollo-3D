@@ -594,6 +594,7 @@ namespace nvhttp {
       tree.put("root.VirtualDisplayOnlySupported", 1);
       tree.put("root.GameProviderV1Supported", 1);
       tree.put("root.StreamGammaV1Supported", 1);
+      tree.put("root.HostSbsStrengthV1Supported", 1);
       if (!!(named_cert_p->perm & PERM::_all_actions)) {
         tree.put("root.VirtualDisplayDriverReady", proc::vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK);
       } else {

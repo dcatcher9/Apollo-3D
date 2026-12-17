@@ -44,6 +44,16 @@ namespace sunshine_exporter {
     return wire::answered_protocol(nonce, answered, protocol);
   }
 
+  // What the consumer answering nonce scales the game's own strength by, one
+  // for a consumer that asked for nothing (wire::answered_strength_scale).
+  inline float read_strength_scale(wire::shared_state_t &shared, std::uint64_t nonce) {
+    const auto named = static_cast<std::uint64_t>(InterlockedCompareExchange64(
+      reinterpret_cast<volatile LONG64 *>(&shared.strength_nonce), 0, 0));
+    const auto milli = static_cast<std::uint32_t>(InterlockedCompareExchange(
+      reinterpret_cast<volatile LONG *>(&shared.consumer_strength_milli), 0, 0));
+    return wire::answered_strength_scale(nonce, named, milli);
+  }
+
   // The export transfer of an HDR swapchain for the answered consumer's
   // capabilities (docs/reshade-sbs.md, PQ wire transfer): 10-bit PQ for an
   // HDR10 source, whose every protocol 4 consumer accepts PQ, and for a native

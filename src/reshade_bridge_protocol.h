@@ -27,6 +27,11 @@ namespace reshade_bridge {
   inline constexpr std::uint32_t consumer_accepts_pq = 1u;
   // The consumer encodes HDR10 PQ: pack any HDR source, scRGB included, as R10G10B10A2 PQ.
   inline constexpr std::uint32_t consumer_stream_pq = 2u;
+  // A consumer's 3D strength, in thousandths. The neutral value leaves the game's own strength
+  // as it is; another one in the range multiplies it by value / neutral.
+  inline constexpr std::uint32_t consumer_strength_minimum_milli = 1500;
+  inline constexpr std::uint32_t consumer_strength_neutral_milli = 1750;
+  inline constexpr std::uint32_t consumer_strength_maximum_milli = 2500;
 
   [[nodiscard]] constexpr bool valid_ui_parallax(float value) {
     // Ordered comparisons also reject NaN and either infinity.
@@ -130,8 +135,30 @@ namespace reshade_bridge {
     // The protocol the consumer speaks. A producer answers only a consumer that declared its
     // own `version`, and names any other.
     std::uint32_t consumer_protocol = 0;
+    // A consumer's live request for a 3D strength. It writes strength_nonce = its nonce with its
+    // declaration and may write consumer_strength_milli at any time while it is attached. A
+    // producer honours the value only when strength_nonce equals the nonce it answers, so a
+    // consumer that never wrote these fields, and a replaced one, ask for nothing. They occupy
+    // what was padding: every other offset and the protocol version are unchanged.
+    std::uint64_t strength_nonce = 0;
+    std::uint32_t consumer_strength_milli = 0;
     slot_t slots[slot_count];
   };
+
+  // What a strength is written as; zero, which asks for nothing, for one outside the range and
+  // for a value that is not a number.
+  [[nodiscard]] constexpr std::uint32_t strength_as_milli(float strength) {
+    return strength >= consumer_strength_minimum_milli * 0.001f - 0.0005f && strength <= consumer_strength_maximum_milli * 0.001f + 0.0005f ?
+             static_cast<std::uint32_t>(strength * 1000.f + 0.5f) :
+             0u;
+  }
+
+  // What the game's own strength is multiplied by for the consumer of `answered_nonce`.
+  [[nodiscard]] constexpr float answered_strength_scale(std::uint64_t answered_nonce, std::uint64_t strength_nonce, std::uint32_t milli) {
+    return answered_nonce != 0 && strength_nonce == answered_nonce && milli >= consumer_strength_minimum_milli && milli <= consumer_strength_maximum_milli ?
+             static_cast<float>(milli) / static_cast<float>(consumer_strength_neutral_milli) :
+             1.f;
+  }
 
   // The capabilities a producer may use while answering `answered_nonce`.
   [[nodiscard]] constexpr std::uint32_t answered_capabilities(std::uint64_t answered_nonce, std::uint64_t capability_nonce, std::uint32_t capabilities) {
@@ -257,5 +284,7 @@ namespace reshade_bridge {
   static_assert(offsetof(shared_state_t, capability_nonce) == 144);
   static_assert(offsetof(shared_state_t, consumer_capabilities) == 152);
   static_assert(offsetof(shared_state_t, consumer_protocol) == 156);
+  static_assert(offsetof(shared_state_t, strength_nonce) == 160);
+  static_assert(offsetof(shared_state_t, consumer_strength_milli) == 168);
   static_assert(offsetof(shared_state_t, slots) == 192);
 }  // namespace reshade_bridge

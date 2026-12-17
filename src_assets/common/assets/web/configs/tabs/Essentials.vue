@@ -81,20 +81,6 @@ const webAccess = computed(() => {
       </label>
 
 
-      <label class="simple-field" for="host-3d-strength">
-        <span>{{ $t('config.sbs_3d_pop_strength') }}</span>
-        <input
-          id="host-3d-strength"
-          v-model.number="config.sbs_3d_pop_strength"
-          class="form-control"
-          type="number"
-          min="0.25"
-          max="2"
-          step="0.05"
-        />
-        <small>{{ $t('config.essentials_strength_desc') }}</small>
-      </label>
-
       <Host3dSubtitleApps />
     </section>
 

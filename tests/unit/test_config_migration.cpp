@@ -21,6 +21,10 @@ TEST(ConfigMigration, RetiredOptionIsConsumedDuringParsing) {
 
 TEST(ConfigMigration, OnlyTheExactRetiredOptionIsScrubbed) {
   EXPECT_TRUE(config::is_retired_config_option("sbs_3d_foreground_subtitles"));
+  // One strength for every conversion is gone; the surfaces' own strengths are settings.
+  EXPECT_TRUE(config::is_retired_config_option("sbs_3d_pop_strength"));
+  EXPECT_FALSE(config::is_retired_config_option("local_ar_pop_strength"));
+  EXPECT_FALSE(config::is_retired_config_option("local_monitor_pop_strength"));
   EXPECT_FALSE(config::is_retired_config_option("sbs_3d_subtitle_apps"));
   EXPECT_FALSE(config::is_retired_config_option("sbs_3d_foreground"));
   EXPECT_FALSE(config::is_retired_config_option("SBS_3D_Foreground_Subtitles"));

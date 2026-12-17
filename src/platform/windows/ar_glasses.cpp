@@ -31,6 +31,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1057,6 +1059,59 @@ namespace ar_glasses {
                                    replace_config_value(std::move(*contents), "local_ar_mode", game ? "game" : "host");
     if (!write_config_atomically(updated)) {
       BOOST_LOG(warning) << "Could not save the 3D source to the configuration file."sv;
+    }
+    return true;
+  }
+
+  namespace {
+    // A surface's strength starts from its saved setting and is changed from the web UI while
+    // 3D runs, so it is not read from the configuration after start-up.
+    const std::shared_ptr<std::atomic<float>> &strength_of(const bool monitor) {
+      static const auto ar = std::make_shared<std::atomic<float>>(static_cast<float>(config::video.local_ar_pop_strength));
+      static const auto shutter = std::make_shared<std::atomic<float>>(static_cast<float>(config::video.local_monitor_pop_strength));
+      return monitor ? shutter : ar;
+    }
+
+    // The float nearest a two-decimal strength reads back with more digits.
+    double two_decimals(const float strength) {
+      return std::round(static_cast<double>(strength) * 100.0) / 100.0;
+    }
+  }  // namespace
+
+  std::shared_ptr<std::atomic<float>> local_strength_source(const bool monitor) {
+    return strength_of(monitor);
+  }
+
+  double monitor_strength() {
+    return two_decimals(strength_of(true)->load(std::memory_order_relaxed));
+  }
+
+  double ar_strength() {
+    return two_decimals(strength_of(false)->load(std::memory_order_relaxed));
+  }
+
+  double local_strength() {
+    return config::video.local_surface == config::video_t::local_surface_e::shutter_monitor ? monitor_strength() : ar_strength();
+  }
+
+  bool set_local_strength(const double strength) {
+    const auto surface = config::video.local_surface;
+    if (surface == config::video_t::local_surface_e::off || !config::host_sbs_pop_strength::valid(strength)) {
+      return false;
+    }
+    const bool monitor = surface == config::video_t::local_surface_e::shutter_monitor;
+    // A running Host 3D conversion takes it with its next depth root.
+    strength_of(monitor)->store(static_cast<float>(strength), std::memory_order_relaxed);
+    // Remember it for the next start. The surface keeps its own saved setting.
+    std::lock_guard lock(device_mutex);
+    auto contents = read_config_file_strict();
+    if (!contents) {
+      BOOST_LOG(warning) << "Could not read the configuration file; the 3D strength is changed but not saved."sv;
+      return true;
+    }
+    const auto value = std::format("{:.2f}", monitor ? monitor_strength() : ar_strength());
+    if (!write_config_atomically(replace_config_value(std::move(*contents), monitor ? "local_monitor_pop_strength" : "local_ar_pop_strength", value))) {
+      BOOST_LOG(warning) << "Could not save the 3D strength to the configuration file."sv;
     }
     return true;
   }

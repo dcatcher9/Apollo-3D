@@ -13,6 +13,7 @@ extern "C" {
 #include <atomic>
 #include <deque>
 #include <future>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 #include "test_exporter_async_d3d12.h"
@@ -1856,6 +1857,30 @@ namespace sunshine_exporter {
       require(!read_capabilities(shared, 41) && !read_consumer_protocol(shared, 41), "an undeclared consumer granted PQ or a protocol");
       shared.consumer_capabilities = 0;
       shared.consumer_protocol = 0;
+      // A consumer's strength scales the game's own only for the nonce it was
+      // written for, and only inside its range; everything else leaves the
+      // game's strength alone.
+      require(read_strength_scale(shared, 41) == 1.f, "a consumer that asked for no strength changed the game's");
+      shared.strength_nonce = 41;
+      shared.consumer_strength_milli = 2500;
+      require(read_strength_scale(shared, 41) == 2500.f / 1750.f, "the answered consumer's strength was not applied");
+      require(read_strength_scale(shared, 42) == 1.f && read_strength_scale(shared, 0) == 1.f,
+        "a replaced or absent consumer's strength was applied");
+      shared.consumer_strength_milli = 1500;
+      require(read_strength_scale(shared, 41) == 1500.f / 1750.f, "the lowest strength was not applied");
+      shared.consumer_strength_milli = 1750;
+      require(read_strength_scale(shared, 41) == 1.f, "the neutral strength changed the game's");
+      for (const std::uint32_t outside : {0u, 1u, 1499u, 2501u, 175000u, 0xffffffffu}) {
+        shared.consumer_strength_milli = outside;
+        require(read_strength_scale(shared, 41) == 1.f, "a strength outside the range was applied");
+      }
+      require(wire::strength_as_milli(1.75f) == 1750 && wire::strength_as_milli(1.5f) == 1500 &&
+          wire::strength_as_milli(2.5f) == 2500 && wire::strength_as_milli(1.55f) == 1550 &&
+          wire::strength_as_milli(1.49f) == 0 && wire::strength_as_milli(2.51f) == 0 &&
+          wire::strength_as_milli(0.f) == 0 && wire::strength_as_milli(std::numeric_limits<float>::quiet_NaN()) == 0,
+        "a strength was written as another value");
+      shared.strength_nonce = 0;
+      shared.consumer_strength_milli = 0;
       // The export transfer per source and capabilities: an HDR10 source
       // always packs PQ (every protocol 4 consumer accepts it), native scRGB
       // only for a consumer that encodes HDR10 PQ (consumer_stream_pq).

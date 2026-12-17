@@ -140,7 +140,7 @@ TEST(OfflineCompletionTransport, AuthenticatesGeneratedHeaderIdentityLayoutAndRe
        value.pop_strength = 0.249;
      }},
     {"large pop", [](auto &value) {
-       value.pop_strength = 2.001;
+       value.pop_strength = 2.501;
      }},
     {"retired cadence", [](auto &value) {
        value.depth_reuse_interval = 2;
@@ -170,7 +170,7 @@ TEST(OfflineCompletionTransport, AuthenticatesGeneratedHeaderIdentityLayoutAndRe
     EXPECT_NO_THROW(channel.publish_header(header()));
     EXPECT_EQ(channel.receive_header(0ms).source_frame_count, 1u);
   }
-  for (const double boundary : {0.25, 2.0}) {
+  for (const double boundary : {0.25, 2.5}) {
     completion_channel_t channel;
     auto valid = header();
     valid.pop_strength = boundary;

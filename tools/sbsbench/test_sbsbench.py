@@ -1503,9 +1503,6 @@ class EvalContractTests(unittest.TestCase):
         with open(os.path.join(repo, "src", "config.cpp"), encoding="utf-8") as fh:
             config = fh.read()
         self.assertIn(
-            'double_between_f(vars, "sbs_3d_pop_strength", video.sbs.pop_strength, '
-            '{0.25, 2.0})', config)
-        self.assertIn(
             'int_between_f(vars, "sbs_3d_max_encode_width", video.sbs.max_encode_width, '
             '{256, 16384})', config)
 
@@ -1604,32 +1601,36 @@ class EvalContractTests(unittest.TestCase):
         self.assertIn('"onnx_sha256"', report)
         self.assertIn('--allow-executable-diff', report)
 
-    def test_production_v2_pop_strength_has_one_configured_authority(self):
+    def test_production_v2_pop_strength_belongs_to_the_presenter(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         with open(os.path.join(repo, "src", "config.cpp"), encoding="utf-8") as fh:
             config = fh.read()
-        self.assertIn(
-            '"sbs_3d_pop_strength", video.sbs.pop_strength, {0.25, 2.0}', config)
+        # No option sets one strength for every conversion; each local surface has its own.
+        self.assertIn('name == "sbs_3d_pop_strength"sv', config)
+        self.assertNotIn('"sbs_3d_pop_strength", video.sbs.pop_strength', config)
+        for surface in ("local_ar_pop_strength", "local_monitor_pop_strength"):
+            self.assertIn(
+                f'double_between_f(vars, "{surface}", video.{surface}, '
+                '{host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});', config)
         with open(os.path.join(repo, "src", "config.h"), encoding="utf-8") as fh:
             config_header = fh.read()
         self.assertIn("double pop_strength = 1.75;", config_header)
+        self.assertIn("inline constexpr double initial = 1.75;", config_header)
         with open(os.path.join(repo, "src_assets", "common", "assets", "web",
                                "config.html"), encoding="utf-8") as fh:
             web_config = fh.read()
-        self.assertIn('"sbs_3d_pop_strength": 1.75,', web_config)
-        self.assertIn(": 1.75;", web_config)
+        self.assertNotIn("sbs_3d_pop_strength", web_config)
         with open(os.path.join(repo, "docs", "configuration.md"),
                   encoding="utf-8") as fh:
             configuration_doc = fh.read()
-        pop_doc = configuration_doc[configuration_doc.index("### sbs_3d_pop_strength"):]
+        self.assertNotIn("sbs_3d_pop_strength", configuration_doc)
+        pop_doc = configuration_doc[configuration_doc.index("### local_ar_pop_strength"):]
         self.assertIn("<td><code>1.75</code></td>", pop_doc.split("\n## ", 1)[0])
         with open(os.path.join(repo, "tools", "sbsbench", "run_eval.py"),
                   encoding="utf-8") as fh:
             run_eval_source = fh.read()
-        self.assertIn(
-            'args.conf, "pop_strength", 1.75, args.extra, "--pop-strength"',
-            run_eval_source,
-        )
+        self.assertIn("expected_pop = expected_pop_strength(args.extra)", run_eval_source)
+        self.assertIn('extra_value(extra, "--pop-strength", default)', run_eval_source)
         self.assertIn(
             '"renderer_source_closure_sha256": LIVE_RENDERER_SOURCE_CLOSURE_SHA256',
             run_eval_source,
@@ -1648,12 +1649,16 @@ class EvalContractTests(unittest.TestCase):
                   encoding="utf-8") as fh:
             estimator = fh.read()
         self.assertIn("static_cast<float>(cfg.pop_strength)", estimator)
-        self.assertIn(".requested_gain = parallax_v2_requested_gain", estimator)
+        # The gain is the live strength's, and a result reports the strength its own field
+        # was mapped with, not the one a later root may have taken.
+        self.assertIn(".requested_gain = parallax_v2_pop.gain(),", estimator)
+        self.assertNotIn("= parallax_v2_requested_gain", estimator)
+        self.assertIn("completed.requested_pop_strength = parallax_v2_pop.strength();", estimator)
         self.assertIn(
-            "r.parallax_v2_requested_pop_strength = parallax_v2_requested_pop_strength;",
+            "r.parallax_v2_requested_pop_strength = completed.requested_pop_strength;",
             estimator,
         )
-        self.assertIn("r.parallax_v2_requested_gain = parallax_v2_requested_gain;", estimator)
+        self.assertIn("r.parallax_v2_requested_gain = completed.requested_gain;", estimator)
 
         live_shader_path = os.path.join(
             repo, "src_assets", "windows", "assets", "shaders", "directx",
@@ -1891,15 +1896,11 @@ class EvalContractTests(unittest.TestCase):
         self.assertNotIn("extern std::atomic<bool> sbs_debug_dump_pending", dumper)
         self.assertIn("button_request_", dumper)
 
-    def test_shared_eval_numeric_controls_read_explicit_top_level_values(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as fh:
-            fh.write("sbs_3d_pop_strength = 1.45\n")
-            path = fh.name
-        try:
-            self.assertEqual(run_eval.expected_shared_number(
-                path, "pop_strength", 1.2, [], "--pop-strength"), 1.45)
-        finally:
-            os.unlink(path)
+    def test_eval_strength_is_the_harness_default_unless_the_lever_is_passed(self):
+        self.assertEqual(run_eval.expected_pop_strength([]), 1.75)
+        self.assertEqual(run_eval.expected_pop_strength(["--pop-strength", "2.5"]), 2.5)
+        self.assertEqual(
+            run_eval.expected_pop_strength(["--frames", "x", "--pop-strength", "1.45"]), 1.45)
 
     def test_edge_selective_ema_uses_immutable_history_and_exports_locality_mask(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

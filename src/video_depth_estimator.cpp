@@ -429,8 +429,8 @@ namespace models {
       return lifecycle_state == lifecycle_state_e::terminal;
     }
     float parallax_v2_raw_coordinate_scale = 0.0f;
-    const float parallax_v2_requested_pop_strength;
-    const float parallax_v2_requested_gain;
+    // The strength may change while the stream runs; see live_pop_t.
+    depth_coordinate_v2::live_pop_t parallax_v2_pop;
     static constexpr std::uint32_t joint_plane_mode = depth_coordinate_v2::adaptive_policy_id;
     std::shared_ptr<const raw_model_provenance_t> raw_model_provenance;
     std::shared_ptr<const composite_depth_runtime_provenance_t>
@@ -2940,12 +2940,7 @@ namespace models {
         minmax_alpha((float) config::host_sbs_v2_live_calibration::minmax_ema),
         diagnostics_enabled(config::sunshine.diagnostics_enabled),
         normalized_depth_diagnostics_enabled(normalized_depth_diagnostics == normalized_depth_diagnostics_e::enabled),
-        parallax_v2_requested_pop_strength(
-          depth_coordinate_v2::requested_pop_strength(
-            static_cast<float>(cfg.pop_strength)
-          )
-        ),
-        parallax_v2_requested_gain(depth_coordinate_v2::requested_gain_for_config(static_cast<float>(cfg.pop_strength))) {
+        parallax_v2_pop(static_cast<float>(cfg.pop_strength)) {
       const auto init_started = std::chrono::steady_clock::now();
       // Enable the process-wide rolling collector for diagnostic runs. Do not reset it here:
       // Galaxy XR and local-AR estimators may coexist, and one session must not invalidate the
@@ -3278,8 +3273,8 @@ namespace models {
       BOOST_LOG(info)
         << "Host SBS parallax-v2 GPU producer loaded for model '" << model.name
         << "' (fixed raw coordinate scale " << parallax_v2_raw_coordinate_scale
-        << ", requested pop " << parallax_v2_requested_pop_strength
-        << ", requested gain " << parallax_v2_requested_gain
+        << ", requested pop " << parallax_v2_pop.strength()
+        << ", requested gain " << parallax_v2_pop.gain()
         << "); completed fields remain separately authenticated before rendering.";
       BOOST_LOG(info)
         << "Host SBS RGB preprocess + near-identical tile fusion is active for every frame.";
@@ -4328,7 +4323,7 @@ namespace models {
         .collapse_abs_epsilon = collapse_abs_epsilon,
         .coordinate_reserved0 = 0.0f,
         .coordinate_reserved1 = 0.0f,
-        .requested_gain = parallax_v2_requested_gain,
+        .requested_gain = parallax_v2_pop.gain(),
         .max_horizontal_slope = max_horizontal_slope,
         .direct_container_limit = direct_container_limit,
         .convergence_curve_default = convergence_curve_default,
@@ -4394,7 +4389,7 @@ namespace models {
         .collapse_abs_epsilon = collapse_abs_epsilon,
         .coordinate_reserved0 = 0.0f,
         .coordinate_reserved1 = 0.0f,
-        .requested_gain = parallax_v2_requested_gain,
+        .requested_gain = parallax_v2_pop.gain(),
         .max_horizontal_slope = max_horizontal_slope,
         .direct_container_limit = direct_container_limit,
         .convergence_curve_default = convergence_curve_default,
@@ -4893,6 +4888,10 @@ namespace models {
       bool gpu_undecided = false;
       completion_snapshot_validity_t snapshots;
       std::shared_ptr<const subtitle_publication::views_t> subtitle_draw_publication;
+      // What the observation's field was mapped with. The estimator's own strength may already
+      // be the next root's by the time the observation is handed on.
+      float requested_pop_strength = 0.0f;
+      float requested_gain = 0.0f;
     };
 
     // Both completion paths call this only after ordered postprocess, receipt and debug copies.
@@ -4911,6 +4910,8 @@ namespace models {
         .gpu_undecided = gpu_undecided_postprocess_pending(),
         .snapshots = snapshots,
       };
+      completed.requested_pop_strength = parallax_v2_pop.strength();
+      completed.requested_gain = parallax_v2_pop.gain();
       if (!completed.gpu_undecided) {
         gpu_undecided_requires_force_infer_refresh = false;
       }
@@ -5022,8 +5023,8 @@ namespace models {
         }
         r.parallax_v2_producer_active = true;
         r.parallax_v2_raw_coordinate_scale = parallax_v2_raw_coordinate_scale;
-        r.parallax_v2_requested_pop_strength = parallax_v2_requested_pop_strength;
-        r.parallax_v2_requested_gain = parallax_v2_requested_gain;
+        r.parallax_v2_requested_pop_strength = completed.requested_pop_strength;
+        r.parallax_v2_requested_gain = completed.requested_gain;
         r.parallax_v2_joint_plane_mode = joint_plane_mode;
       }
       r.raw_width = target_w;
@@ -6351,6 +6352,14 @@ namespace models {
       );
       const bool depth_only_history = adaptive_reuse_request.depth_only_history &&
         accepted_optional_work == depth_optional_work_mode_e::disable_subtitle && !snapshot_raw_model_depth;
+      // A changed strength starts with this root. A field that is kept was mapped with the
+      // earlier gain, so this root is inferred; the request stays until an inferred root
+      // completes.
+      if (parallax_v2_pop.admit_root()) {
+        gpu_undecided_requires_force_infer_refresh = true;
+        BOOST_LOG(info) << "Host SBS strength is " << parallax_v2_pop.strength()
+                        << " from frame " << frame_id << "; its field is inferred.";
+      }
       // The CPU may only classify a frame as GPU-undecided from host-owned facts. The wrapper is
       // prepared after the exact D3D interop pointers are mapped; no pre-existing source graph is
       // an admission prerequisite and no admitted class may bypass the wrapper.
@@ -7220,6 +7229,12 @@ namespace models {
 
   bool video_depth_estimator::can_accept_frame() {
     return pimpl && pimpl->can_accept();
+  }
+
+  void video_depth_estimator::set_pop_strength(const float strength) {
+    if (pimpl) {
+      pimpl->parallax_v2_pop.request(strength);
+    }
   }
 
   bool video_depth_estimator::has_terminal_failure() const {

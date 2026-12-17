@@ -162,6 +162,15 @@ namespace platf::reshade_bridge {
       return source_status_t {metadata.producer_pid, metadata.producer_creation_time, metadata.generation};
     }
 
+    void set_strength(float strength) {
+      strength_milli_ = wire::strength_as_milli(strength);
+      // A live request, read by the producer for the nonce strength_nonce names. That is this
+      // receiver's from its declaration on; one that has been replaced leaves the other's alone.
+      if (shared_ && nonce_ && read64(shared_->strength_nonce) == nonce_ && static_cast<std::uint32_t>(read32(shared_->consumer_strength_milli)) != strength_milli_) {
+        InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_strength_milli), static_cast<LONG>(strength_milli_));
+      }
+    }
+
     void set_stream_pq(bool stream_pq) {
       const auto capabilities = wire::consumer_accepts_pq | (stream_pq ? wire::consumer_stream_pq : 0u);
       if (capabilities == capabilities_) {
@@ -351,6 +360,8 @@ namespace platf::reshade_bridge {
         // Capabilities and protocol first, then their nonce, then the request itself (full
         // barriers). A producer trusts them only for the nonce they name, so it never applies
         // them to another consumer's request, and answers only a consumer of its own protocol.
+        InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_strength_milli), static_cast<LONG>(strength_milli_));
+        InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&shared_->strength_nonce), static_cast<LONG64>(nonce_));
         InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_capabilities), static_cast<LONG>(capabilities_));
         InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_protocol), static_cast<LONG>(wire::version));
         InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&shared_->capability_nonce), static_cast<LONG64>(nonce_));
@@ -923,6 +934,8 @@ namespace platf::reshade_bridge {
     std::uint64_t window_ = 0, process_creation_ = 0, nonce_ = 0;
     // Advertised with each new nonce; see set_stream_pq().
     std::uint32_t capabilities_ = wire::consumer_accepts_pq;
+    // Written with each new nonce and whenever it changes; see set_strength(). Zero asks for nothing.
+    std::uint32_t strength_milli_ = 0;
     handle_t process_, mapping_;
     wire::shared_state_t *shared_ = nullptr;
     wire::metadata_t metadata_;
@@ -991,6 +1004,10 @@ namespace platf::reshade_bridge {
 
   std::optional<source_status_t> receiver_t::status(RECT source_rect, int output_width, int output_height) {
     return impl_->status(source_rect, output_width, output_height);
+  }
+
+  void receiver_t::set_strength(float strength) {
+    impl_->set_strength(strength);
   }
 
   void receiver_t::set_stream_pq(bool stream_pq) {

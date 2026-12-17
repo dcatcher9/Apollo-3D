@@ -790,6 +790,12 @@ namespace stream {
       session->config.monitor.stream_gamma_state = std::make_shared<video::stream_gamma_publisher_t>(
         session->config.monitor.stream_gamma
       );
+      // The client owns this stream's Host 3D and Game 3D strengths (0x300E). One that never
+      // sends them has the initial strength.
+      session->config.monitor.sbs_config.live_pop_strength =
+        std::make_shared<std::atomic<float>>(static_cast<float>(config::host_sbs_pop_strength::initial));
+      session->config.monitor.sbs_config.live_game_strength =
+        std::make_shared<std::atomic<float>>(static_cast<float>(config::host_sbs_pop_strength::initial));
 
       session->video = std::make_shared<video_channel_t>();
       session->video->packet_size = config.packetsize;

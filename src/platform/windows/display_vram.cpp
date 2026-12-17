@@ -785,6 +785,10 @@ namespace platf::dxgi {
         std::optional<platf::reshade_bridge::frame_t> external;
         std::optional<::video::game_source_identity_t> game_source;
         if (game_export.receiver) {
+          // The presenter's Game 3D strength scales the game's own; the add-on follows it live.
+          if (sbs_config.live_game_strength) {
+            game_export.receiver->set_strength(sbs_config.live_game_strength->load(std::memory_order_relaxed));
+          }
           game_source = game_export.observe(sbs_mode, display->screen_rect(), sbs_viewport, external);
         }
         // Without an add-on export, the game in front may be a text game. It is reported ready
@@ -1534,7 +1538,7 @@ namespace platf::dxgi {
                   << models::depth_coordinate_v2::shader_source_closure_sha256
                   << ", live renderer closure "sv
                   << sbs_reprojection_v2_live_source_closure_sha256
-                  << ", fixed cfg.pop_strength "sv
+                  << ", pop strength "sv
                   << est.parallax_v2_requested_pop_strength
                   << ", model shape "sv << est.raw_width << 'x' << est.raw_height
                   << ", live field "sv << est.field_width << 'x' << est.field_height
@@ -1949,6 +1953,12 @@ namespace platf::dxgi {
                     }
                   }
                 }
+                // The strength follows its owner while the conversion runs. The estimator
+                // takes a changed one with the root it admits and infers that root.
+                if (sbs_config.live_pop_strength) {
+                  sbs_config.pop_strength = sbs_config.live_pop_strength->load(std::memory_order_relaxed);
+                }
+                depth_estimator->set_pop_strength(static_cast<float>(sbs_config.pop_strength));
                 auto submitted = depth_estimator->estimate_depth(
                   matched_candidate_slot->analysis_input_srv(),
                   input_color_space,
@@ -5560,7 +5570,7 @@ namespace platf::dxgi {
         if (depth_path_on) {
           initialize_sbs_gpu_timers();
           BOOST_LOG(info)
-            << "Host SBS warp: authenticated Depth Coordinate V2 contractive renderer, fixed pop "
+            << "Host SBS warp: authenticated Depth Coordinate V2 contractive renderer, pop "
             << sbs_config.pop_strength << ".";
         } else {
           BOOST_LOG(info) << "Host SBS source: ReShade final full-SBS texture, with flat desktop fallback."sv;
@@ -5999,7 +6009,7 @@ namespace platf::dxgi {
     std::future<depth_pipeline_build_result_t> depth_estimator_build;
     unsigned engine_poll_counter = 0;  ///< Rate-limits the startup model-preparation wait warning.
     int sbs_mode = ::video::SBS_OFF;  ///< Host SBS mode for this encode device (set in init_output).
-    config::video_t::sbs_t sbs_config {};  ///< Immutable Host SBS settings for this device.
+    config::video_t::sbs_t sbs_config {};  ///< Host SBS settings for this device. Fixed, but for pop_strength, which follows live_pop_strength while Host 3D depth runs.
     game_export_pipeline_t game_export;  ///< The Game 3D add-on export, its cursor and its source state.
     std::function<void()> external_frame_wake;  ///< See set_external_frame_wake().
     std::uint64_t capture_pixels_token = 0;  ///< This encoder's display->external_pixels_owner value.

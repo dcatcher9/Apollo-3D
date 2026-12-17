@@ -175,7 +175,9 @@ namespace config {
 
   bool is_retired_config_option(const std::string_view name) {
     // sbs_3d_foreground_subtitles was a host-wide switch; sbs_3d_subtitle_apps replaces it.
-    return name == "sbs_3d_foreground_subtitles"sv;
+    // sbs_3d_pop_strength was one strength for every Host 3D conversion; a remote stream's
+    // client and each local surface now own theirs.
+    return name == "sbs_3d_foreground_subtitles"sv || name == "sbs_3d_pop_strength"sv;
   }
 
   template<class It>
@@ -676,7 +678,9 @@ namespace config {
     // evaluator's analysis/geometry keys (profiles, zero plane, subject shaping, adaptive pop,
     // EMA levers, dynamic depth sizing) no longer exist. Reload resets options.
     video.sbs = {};
-    double_between_f(vars, "sbs_3d_pop_strength", video.sbs.pop_strength, {0.25, 2.0});
+    video.local_ar_pop_strength = video.local_monitor_pop_strength = host_sbs_pop_strength::initial;
+    double_between_f(vars, "local_ar_pop_strength", video.local_ar_pop_strength, {host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});
+    double_between_f(vars, "local_monitor_pop_strength", video.local_monitor_pop_strength, {host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});
     {
       // Per-application Host 3D subtitle protection. Off for every application by default.
       std::string subtitle_apps;

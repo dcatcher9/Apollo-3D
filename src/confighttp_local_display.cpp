@@ -48,6 +48,9 @@ namespace confighttp {
       {"enabled", config::video.local_surface != config::video_t::local_surface_e::off},
       {"available", ar_glasses::local_surface_available()},
       {"source", ar_glasses::local_source_is_game() ? "game" : "host"},
+      {"strength", ar_glasses::local_strength()},
+      {"strength_min", config::host_sbs_pop_strength::minimum},
+      {"strength_max", config::host_sbs_pop_strength::maximum},
       {"requested", ar_glasses::local_session_requested()}, {"active", ar_glasses::local_session_active()},
       {"error", ar_glasses::monitor_error()},
       {"timing_limits", nlohmann::json::array()},
@@ -119,6 +122,15 @@ namespace confighttp {
           return;
         }
         send_response(response, nlohmann::json {{"status", true}, {"source", source}});
+        return;
+      }
+      if (action == "strength") {
+        const auto &strength = input.at("strength");
+        if (!strength.is_number() || !ar_glasses::set_local_strength(strength.get<double>())) {
+          bad_request(response, request, "Choose a 3D strength in range for a local display that is turned on.");
+          return;
+        }
+        send_response(response, nlohmann::json {{"status", true}, {"strength", ar_glasses::local_strength()}});
         return;
       }
       if (action != "start" && action != "stop") {

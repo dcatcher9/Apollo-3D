@@ -194,6 +194,23 @@ TEST(ReShadeBridgeProtocol, CapabilitiesBindToTheNonceTheyWereWrittenWith) {
   EXPECT_EQ(offsetof(shared_state_t, consumer_protocol), 156u);
   EXPECT_EQ(offsetof(shared_state_t, slots), 192u);
   EXPECT_EQ(sizeof(shared_state_t), 448u);
+  // A consumer's strength lives in what was padding and binds to its own nonce the same way.
+  EXPECT_EQ(offsetof(shared_state_t, strength_nonce), 160u);
+  EXPECT_EQ(offsetof(shared_state_t, consumer_strength_milli), 168u);
+  EXPECT_EQ(answered_strength_scale(7, 7, 1750), 1.f);
+  EXPECT_EQ(answered_strength_scale(7, 7, 2500), 2500.f / 1750.f);
+  EXPECT_EQ(answered_strength_scale(7, 7, 1500), 1500.f / 1750.f);
+  for (const std::uint32_t outside : {0u, 1499u, 2501u}) {
+    EXPECT_EQ(answered_strength_scale(7, 7, outside), 1.f) << outside;
+  }
+  EXPECT_EQ(answered_strength_scale(7, 6, 2500), 1.f);
+  EXPECT_EQ(answered_strength_scale(0, 0, 2500), 1.f);
+  EXPECT_EQ(strength_as_milli(1.75f), 1750u);
+  EXPECT_EQ(strength_as_milli(1.5f), 1500u);
+  EXPECT_EQ(strength_as_milli(2.5f), 2500u);
+  EXPECT_EQ(strength_as_milli(1.49f), 0u);
+  EXPECT_EQ(strength_as_milli(2.51f), 0u);
+  EXPECT_EQ(strength_as_milli(std::numeric_limits<float>::quiet_NaN()), 0u);
   EXPECT_EQ(answered_capabilities(7, 7, consumer_accepts_pq), consumer_accepts_pq);
   // The declared protocol binds to its nonce the same way: a producer answers only a consumer that
   // declared its own version for the request it answers.
@@ -702,6 +719,39 @@ namespace {
     int last_slot = 0;
   };
 }  // namespace
+
+TEST_F(ReShadeBridgeGpu, WritesItsStrengthForItsOwnNonceAndFollowsAChangeWithoutANewConnection) {
+  // SetUp's first poll declared this receiver. It asked for no strength, so the game's stays.
+  const auto nonce = state->consumer_nonce;
+  ASSERT_NE(nonce, 0u);
+  EXPECT_EQ(state->strength_nonce, nonce);
+  EXPECT_EQ(state->consumer_strength_milli, 0u);
+  EXPECT_EQ(protocol::answered_strength_scale(nonce, state->strength_nonce, state->consumer_strength_milli), 1.f);
+
+  bridge->set_strength(2.5f);
+  EXPECT_EQ(state->consumer_nonce, nonce);
+  EXPECT_EQ(state->consumer_strength_milli, 2500u);
+  EXPECT_EQ(protocol::answered_strength_scale(nonce, state->strength_nonce, state->consumer_strength_milli), 2500.f / 1750.f);
+  bridge->set_strength(1.5f);
+  EXPECT_EQ(state->consumer_strength_milli, 1500u);
+  // A value outside the range asks for nothing.
+  bridge->set_strength(9.f);
+  EXPECT_EQ(state->consumer_strength_milli, 0u);
+
+  // A value another writer left behind is put right by the next frame's call.
+  bridge->set_strength(2.f);
+  state->consumer_strength_milli = 1234;
+  bridge->set_strength(2.f);
+  EXPECT_EQ(state->consumer_strength_milli, 2000u);
+
+  // A replaced receiver leaves the other's request alone.
+  state->strength_nonce = nonce + 1;
+  state->consumer_strength_milli = 1800;
+  bridge->set_strength(2.5f);
+  EXPECT_EQ(state->consumer_strength_milli, 1800u);
+  state->strength_nonce = nonce;
+  EXPECT_EQ(state->consumer_nonce, nonce);
+}
 
 TEST_F(ReShadeBridgeGpu, AdvertisesPqBeforeItsNonceAndImportsAPqGeneration) {
   // SetUp's first poll wrote the request: capabilities and protocol, their nonce, then consumer_nonce.

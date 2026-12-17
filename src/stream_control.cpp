@@ -69,6 +69,7 @@ namespace stream {
     constexpr std::uint16_t game_source_status = 0x300B;
     constexpr std::uint16_t set_stream_gamma = 0x300C;
     constexpr std::uint16_t stream_gamma_ack = 0x300D;
+    constexpr std::uint16_t set_host_sbs_strength = 0x300E;
   }  // namespace control_packet
 
 #pragma pack(push, 1)
@@ -723,6 +724,23 @@ namespace stream {
 
   void controlBroadcastThread(control_server_t *server) {
     server->map(control_packet::periodic_ping, [](session_t *, const std::string_view &) {
+    });
+
+    server->map(control_packet::set_host_sbs_strength, [](session_t *session, const std::string_view &payload) {
+      const auto request = decode_host_sbs_strength_payload(payload);
+      const bool game = request && request->source == strength_source_e::game;
+      const auto &sbs = session->config.monitor.sbs_config;
+      const auto &live = game ? sbs.live_game_strength : sbs.live_pop_strength;
+      if (!request || !live) {
+        BOOST_LOG(warning) << "Dropping malformed or out-of-range 3D strength request"sv;
+        return;
+      }
+      // A running Host 3D conversion takes it with its next depth root, and the game's add-on
+      // with its next frame.
+      if (live->exchange(request->strength, std::memory_order_relaxed) != request->strength) {
+        BOOST_LOG(info) << "type [IDX_SET_HOST_SBS_STRENGTH]: client set the "sv << (game ? "Game 3D"sv : "Host 3D"sv) << " strength to "sv << request->strength;
+        session->video->wake_encoder();
+      }
     });
 
     server->map(control_packet::set_stream_gamma, [](session_t *session, const std::string_view &payload) {

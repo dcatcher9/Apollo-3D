@@ -26,6 +26,26 @@ namespace stream {
            (requested_sbs_mode == ::video::SBS_AI || ::video::is_game_mode(requested_sbs_mode));
   }
 
+  std::optional<host_sbs_strength_request_t> decode_host_sbs_strength_payload(const std::string_view payload) noexcept {
+    if (payload.size() != HOST_SBS_STRENGTH_PAYLOAD_SIZE) {
+      return std::nullopt;
+    }
+    const auto *bytes = reinterpret_cast<const std::uint8_t *>(payload.data());
+    if (bytes[0] != HOST_SBS_STRENGTH_VERSION || bytes[1] > static_cast<std::uint8_t>(strength_source_e::game) || bytes[2] != 0 || bytes[3] != 0) {
+      return std::nullopt;
+    }
+    std::uint32_t bits = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+      bits |= static_cast<std::uint32_t>(bytes[4 + i]) << (i * 8);
+    }
+    const float strength = std::bit_cast<float>(bits);
+    // The comparison is false for a value that is not a number.
+    if (!config::host_sbs_pop_strength::valid(strength)) {
+      return std::nullopt;
+    }
+    return host_sbs_strength_request_t {static_cast<strength_source_e>(bytes[1]), strength};
+  }
+
   stream_gamma_request_decode_e decode_stream_gamma_request_payload(
     std::string_view payload,
     video::stream_gamma_request_t &request

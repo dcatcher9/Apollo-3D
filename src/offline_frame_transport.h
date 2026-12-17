@@ -218,7 +218,7 @@ namespace offline_sbs {
           throw std::runtime_error("completion header adaptive field layout differs");
         }
       }
-      if (model.empty() || !std::isfinite(pop_strength) || pop_strength < 0.25 || pop_strength > 2.0 || depth_reuse_interval != 1 || !source_frame_count || source_frame_count == std::numeric_limits<std::uint64_t>::max() || first_sequence != 1 || (source_format != raw_pixel_format::bgra8 && source_format != raw_pixel_format::gbrpf32le)) {
+      if (model.empty() || !std::isfinite(pop_strength) || pop_strength < 0.25 || pop_strength > 2.5 || depth_reuse_interval != 1 || !source_frame_count || source_frame_count == std::numeric_limits<std::uint64_t>::max() || first_sequence != 1 || (source_format != raw_pixel_format::bgra8 && source_format != raw_pixel_format::gbrpf32le)) {
         throw std::runtime_error("completion header resolved configuration is invalid");
       }
     }

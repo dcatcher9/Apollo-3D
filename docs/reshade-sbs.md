@@ -7348,6 +7348,19 @@ neither side logs that pairing: the add-on's `exporter ready (export protocol 4,
 line is then followed by no generation. The add-on's named refusal guards a later host that
 declares another protocol.
 
+**Consumer strength.** A consumer may ask for a 3D strength while it is attached. It writes
+`consumer_strength_milli` (offset 168), a value in thousandths from 1500 to 2500, and with its
+declaration `strength_nonce` (offset 160) = its nonce; it may write the value again at any time.
+1750 leaves the game's own `Strength` as it is, and any other value multiplies it by
+value / 1750 before the 0 to 100 clamp. A producer honours the value only when `strength_nonce`
+equals the nonce it answers (`answered_strength_scale`): zero, a value outside the range, a
+consumer that never wrote the nonce and a replaced one all leave the game's strength alone. The
+two fields occupy what was padding, so the protocol version and every other offset are unchanged,
+and a host or an add-on from before them ignores them. Sunshine writes the Game 3D strength of
+whoever presents the picture: a remote stream's client, or the local surface's slider
+([Host SBS](host-sbs.md#pop-and-the-displacement-bound)). The panel keeps showing and saving the
+game's own setting.
+
 **PQ wire transfer.** `transfer::pq` (3) is Rec.2020 primaries and SMPTE ST 2084 code values,
 1.0 = 10000 cd/m2, valid only as R10G10B10A2_UNORM (DXGI 24); its slots carry the cursor plane
 like every other transfer. A consumer advertises what it accepts and the protocol it speaks: it

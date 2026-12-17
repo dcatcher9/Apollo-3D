@@ -2511,14 +2511,17 @@ def require_current_build(build_dir):
         fail("cannot build the current Sunshine executable: " + output[-2000:])
 
 
-def expected_shared_number(conf, key, default, extra, cli_key, cast=float):
-    """Resolve one canonical top-level live/offline control."""
-    value = conf_value(conf, f"sbs_3d_{key}", default)
-    value = extra_value(extra, cli_key, value)
+def expected_pop_strength(extra, default=1.75):
+    """The strength the harness maps with: its own, unless the caller passes the lever.
+
+    No configuration option sets it. A live conversion's strength belongs to whoever presents
+    it, and the host's sbs_3d_pop_strength option is retired.
+    """
+    value = extra_value(extra, "--pop-strength", default)
     try:
-        return cast(value)
+        return float(value)
     except (TypeError, ValueError):
-        fail(f"invalid numeric value for {key}: {value!r}")
+        fail(f"invalid numeric value for pop_strength: {value!r}")
 
 
 def observation_timeline_override(extra):
@@ -3091,8 +3094,7 @@ def main():
         "structure_file_pattern": "structure_<frame-id>.png",
         "structure_normalization": "per-frame-finite-minmax-16bit",
     }
-    expected_pop = expected_shared_number(
-        args.conf, "pop_strength", 1.75, args.extra, "--pop-strength")
+    expected_pop = expected_pop_strength(args.extra)
     try:
         timeline_override, harness_extra = observation_timeline_override(args.extra)
     except ValueError as exc:

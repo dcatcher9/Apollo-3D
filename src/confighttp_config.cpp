@@ -212,6 +212,9 @@ namespace confighttp {
       // current choice so a general save cannot bring back the one the form was loaded with.
       input_tree["local_monitor_mode"] = ar_glasses::monitor_source_is_game() ? "game" : "host";
       input_tree["local_ar_mode"] = ar_glasses::ar_source_is_game() ? "game" : "host";
+      // So is each local surface's 3D strength, by its slider.
+      input_tree["local_monitor_pop_strength"] = ar_glasses::monitor_strength();
+      input_tree["local_ar_pop_strength"] = ar_glasses::ar_strength();
       // The older name of the glasses' choice; local_ar_mode replaces it.
       input_tree.erase("sbs_reshade");
       input_tree.erase(std::string {platf::host3d_subtitle_apps::config_key});

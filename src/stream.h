@@ -316,6 +316,26 @@ namespace stream {
   constexpr std::size_t STREAM_GAMMA_ACK_PAYLOAD_SIZE = 16;
   constexpr std::uint32_t STREAM_GAMMA_QUEUE_LIMIT = video::stream_gamma_queue_limit;
 
+  // Encrypted Host 3D strength v1: client request 0x300E. There is no acknowledgement; the
+  // Host-SBS telemetry state reports the strength in effect.
+  constexpr std::uint8_t HOST_SBS_STRENGTH_VERSION = 1;
+  constexpr std::size_t HOST_SBS_STRENGTH_PAYLOAD_SIZE = 8;
+
+  /** Which conversion of the stream a strength is for. */
+  enum class strength_source_e : std::uint8_t {
+    host = 0,  ///< Host 3D: the literal strength of the converted picture.
+    game = 1,  ///< Game 3D: scales the game's own strength, the initial value leaving it as it is.
+  };
+
+  struct host_sbs_strength_request_t {
+    strength_source_e source;
+    float strength;
+  };
+
+  /** What a 0x300E body asks for. Empty for a body of another size or version, an unknown source,
+   * one with a reserved byte set, and a value outside config::host_sbs_pop_strength's range. */
+  [[nodiscard]] std::optional<host_sbs_strength_request_t> decode_host_sbs_strength_payload(std::string_view payload) noexcept;
+
   enum class stream_gamma_request_decode_e {
     ok,
     invalid,

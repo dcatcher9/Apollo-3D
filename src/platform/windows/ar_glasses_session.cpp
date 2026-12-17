@@ -1618,6 +1618,12 @@ namespace ar_glasses {
         presenter_config.source_switch = monitor_source_switch_;
       }
       presenter_config.sbs_config = config::video.sbs;
+      // The surface owns its strength; its slider in the web UI changes it while 3D runs.
+      // One slider serves both of the surface's 3D sources.
+      presenter_config.sbs_config.live_pop_strength = local_strength_source(monitor_surface_);
+      presenter_config.sbs_config.live_game_strength = presenter_config.sbs_config.live_pop_strength;
+      presenter_config.sbs_config.pop_strength =
+        presenter_config.sbs_config.live_pop_strength->load(std::memory_order_relaxed);
       // The saved choice only picks the source. A game's own stereo takes the same Game 3D
       // route on glasses as on the shutter monitor and in a remote stream.
       if (!monitor_surface_ && presentation_target.game_source && presenter_config.sbs_mode == ::video::SBS_AI) {
