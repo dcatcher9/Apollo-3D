@@ -950,6 +950,8 @@ namespace platf::dxgi {
     // rounding or the remote NTSC-rate interpretation.
     void set_local_frame_rate_millihz(int refresh_millihz);
 
+    // Set only when a desktop switch prevented DDup initialization.
+    bool retry_input_desktop = false;
     factory1_t factory;
     adapter_t adapter;
     output_t output;
@@ -1112,6 +1114,8 @@ namespace platf::dxgi {
     bool snapshot_filtered_acquisition() const noexcept override { return dup.has_frame; }
     std::atomic<unsigned> damage_observers_ {0};
     std::uint64_t desktop_serial_ = 0;
+    detail::ddup_acquisition_counts_t acquisition_counts_;
+    std::chrono::steady_clock::time_point acquisition_window_ {};
   };
 
   /**

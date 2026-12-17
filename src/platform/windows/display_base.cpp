@@ -542,11 +542,15 @@ namespace platf::dxgi {
         // We try this twice, in case we still get an error on reinitialization
         for (int x = 0; x < 2; ++x) {
           // Ensure we can duplicate the current display
-          syncThreadDesktop();
+          const bool synchronized = syncThreadDesktop();
 
           status = output5->DuplicateOutput1((IUnknown *) display->device.get(), 0, supported_formats.size(), supported_formats.data(), &dup);
           if (SUCCEEDED(status)) {
             break;
+          }
+          if (detail::retry_desktop_open(synchronized, status == E_ACCESSDENIED)) {
+            display->retry_input_desktop = true;
+            return -1;
           }
           std::this_thread::sleep_for(200ms);
         }
@@ -1035,7 +1039,7 @@ namespace platf::dxgi {
    * @param tested_device Receives the device the test succeeded with, so the caller can capture
    * with it instead of paying for a second device creation. Left untouched on failure.
    */
-  bool test_dxgi_duplication(adapter_t &adapter, output_t &output, bool enumeration_only, device_t *tested_device = nullptr) {
+  bool test_dxgi_duplication(adapter_t &adapter, output_t &output, bool enumeration_only, device_t *tested_device = nullptr, bool *retry_input_desktop = nullptr) {
     D3D_FEATURE_LEVEL featureLevels[] {
       D3D_FEATURE_LEVEL_11_1,
       D3D_FEATURE_LEVEL_11_0,
@@ -1078,9 +1082,7 @@ namespace platf::dxgi {
       // Only resynchronize the thread desktop when not enumerating displays.
       // During enumeration, the caller will do this only once to ensure
       // a consistent view of available outputs.
-      if (!enumeration_only) {
-        syncThreadDesktop();
-      }
+      const bool synchronized = enumeration_only || syncThreadDesktop();
 
       status = output1->DuplicateOutput((IUnknown *) device.get(), &dup);
       if (SUCCEEDED(status)) {
@@ -1094,6 +1096,10 @@ namespace platf::dxgi {
 
       // If we're not resyncing the thread desktop and we don't have permission to
       // capture the current desktop, just bail immediately. Retrying won't help.
+      if (retry_input_desktop && detail::retry_desktop_open(synchronized, status == E_ACCESSDENIED)) {
+        *retry_input_desktop = true;
+        return false;
+      }
       if (enumeration_only && status == E_ACCESSDENIED) {
         break;
       } else {
@@ -1195,7 +1201,10 @@ namespace platf::dxgi {
 
           device_t tested_device;
           const bool backend_available = backend == capture_backend_e::wgc ||
-                                         test_dxgi_duplication(adapter_tmp, output_tmp, false, std::addressof(tested_device));
+                                         test_dxgi_duplication(adapter_tmp, output_tmp, false, std::addressof(tested_device), &retry_input_desktop);
+          if (retry_input_desktop) {
+            return -1;
+          }
           if (backend_available) {
             output = std::move(output_tmp);
             device = std::move(tested_device);
@@ -1665,11 +1674,16 @@ namespace platf {
     std::weak_ptr<capture_display_retirement_t> retirement
   ) {
     const bool retirement_requested = !retirement.expired();
+    bool retry_input_desktop = false;
     auto open_backend = [&](capture_backend_e backend) -> std::shared_ptr<display_t> {
       if (backend == capture_backend_e::ddup) {
         auto disp = retirement_requested ? make_unarmed_capture_display<dxgi::display_ddup_vram_t>() :
                                            std::make_shared<dxgi::display_ddup_vram_t>();
-        return !disp->init(config, display_name) ? std::move(disp) : nullptr;
+        if (disp->init(config, display_name)) {
+          retry_input_desktop = disp->retry_input_desktop;
+          return {};
+        }
+        return disp;
       }
 
       auto disp = retirement_requested ? make_unarmed_capture_display<dxgi::display_wgc_vram_t>() :
@@ -1683,10 +1697,19 @@ namespace platf {
       }
       return disp;
     }
+    // Opening WGC here would latch it across the next reinit. WGC has
+    // no desktop-content clock, so text and window attribution would stay
+    // disabled even after the original desktop returns.
+    if (retry_input_desktop) {
+      BOOST_LOG(info) << "Input desktop unavailable, deferring Desktop Duplication until display retry"sv;
+      return {};
+    }
     const auto fallback_backend = preferred_backend == capture_backend_e::ddup ?
                                     capture_backend_e::wgc :
                                     capture_backend_e::ddup;
     if (auto disp = open_backend(fallback_backend)) {
+      BOOST_LOG(info) << "Capture fallback opened "sv <<
+        (fallback_backend == capture_backend_e::wgc ? "WGC (no desktop content clock)" : "Desktop Duplication");
       if (retirement_requested && !arm_capture_display_retirement(disp, retirement)) {
         return {};
       }

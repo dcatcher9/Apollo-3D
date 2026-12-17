@@ -2075,6 +2075,17 @@ is the other guard against a helper that outlives it.
 Both authority sources are currently Desktop-Duplication-only. WGC does not expose an equivalent of
 `LastPresentTime` that separates desktop content from cursor-only compositor frames, so a missing
 content timestamp selects ordinary full-frame V2 instead of claiming a false match.
+This also applies to a text game whose helper is running. The helper alone cannot
+authorize a mask on a frame without a desktop content timestamp. If the capture
+thread cannot switch to the input desktop and duplication reports access denied,
+the display reopen loop retries Desktop Duplication. Otherwise a transient desktop
+switch could select WGC for the rest of the session.
+
+With diagnostics enabled, `DDup acquisition` counts desktop pictures, extra desktop
+updates accumulated by DXGI, pointer-only acquisitions and timeouts before filtering.
+Compare these rates with the encoder's new-content rate over a stable interval.
+An accumulated update can reflect the requested pacing or a late acquisition.
+These counters cannot establish how often the game called Present.
 
 Immediately before attribution, the host also rechecks that the helper HWND still exists, remains
 the foreground root window, and still belongs to the reported process. This cheap Win32 guard

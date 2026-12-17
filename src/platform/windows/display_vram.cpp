@@ -7306,6 +7306,30 @@ namespace platf::dxgi {
     resource_t::pointer res_p {};
     const auto capture_status = dup.next_frame(frame_info, timeout, &res_p);
     resource_t res {res_p};
+    if (config::sunshine.diagnostics_enabled) {
+      const auto now = std::chrono::steady_clock::now();
+      if (acquisition_window_ == std::chrono::steady_clock::time_point {}) {
+        acquisition_window_ = now;
+      }
+      // Count before cursor filtering and before the encoder can replace a
+      // queued picture. DXGI counts desktop updates, not game swap-chain calls.
+      if (capture_status == capture_e::ok) {
+        acquisition_counts_.acquired(frame_info.LastPresentTime.QuadPart != 0, frame_info.AccumulatedFrames,
+                                     frame_info.LastMouseUpdateTime.QuadPart != 0 || frame_info.PointerShapeBufferSize > 0);
+      } else if (capture_status == capture_e::timeout) {
+        ++acquisition_counts_.timed_out;
+      }
+      if (now - acquisition_window_ >= 20s) {
+        const auto seconds = std::chrono::duration<double>(now - acquisition_window_).count();
+        BOOST_LOG(info) << "DDup acquisition: seconds="sv << seconds
+                        << " pictures="sv << acquisition_counts_.pictures
+                        << " accumulated_extra="sv << acquisition_counts_.accumulated_extra
+                        << " pointer_only="sv << acquisition_counts_.pointer_only
+                        << " timeouts="sv << acquisition_counts_.timed_out;
+        acquisition_counts_ = {};
+        acquisition_window_ = now;
+      }
+    }
 
     const bool record_damage = damage_observers_.load(std::memory_order_acquire) != 0;
     if (!record_damage && damage_history) {

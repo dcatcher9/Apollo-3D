@@ -7,6 +7,28 @@
 
 namespace platf::dxgi::detail {
 
+  // During a secure desktop switch, DDup can reject the capture device
+  // before the capture thread can rejoin the input desktop. Retrying the
+  // display open preserves the normal backend preference for this session.
+  [[nodiscard]] constexpr bool retry_desktop_open(bool synchronized, bool access_denied) noexcept {
+    return !synchronized && access_denied;
+  }
+
+  struct ddup_acquisition_counts_t {
+    std::uint64_t pictures {}, accumulated_extra {}, pointer_only {}, timed_out {};
+
+    void acquired(bool desktop_present, std::uint32_t accumulated, bool pointer_update) noexcept {
+      if (desktop_present) {
+        ++pictures;
+        if (accumulated > 1u) {
+          accumulated_extra += accumulated - 1u;
+        }
+      } else if (pointer_update) {
+        ++pointer_only;
+      }
+    }
+  };
+
   // Windows.Foundation.TimeSpan uses 100 ns ticks independently of the QPC frequency.
   using wgc_timestamp_t = std::chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
 

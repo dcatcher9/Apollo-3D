@@ -6,6 +6,25 @@ namespace {
   using namespace std::chrono_literals;
   using namespace platf::dxgi::detail;
 
+  TEST(WindowsCaptureRecoveryTest, OnlyAnInaccessibleDesktopDefersFallback) {
+    EXPECT_TRUE(retry_desktop_open(false, true));
+    EXPECT_FALSE(retry_desktop_open(true, true));
+    EXPECT_FALSE(retry_desktop_open(false, false));
+    EXPECT_FALSE(retry_desktop_open(true, false));
+  }
+
+  TEST(WindowsCaptureRecoveryTest, SeparatesAccumulatedPicturesFromMouseUpdates) {
+    ddup_acquisition_counts_t counts;
+    counts.acquired(true, 1, false);
+    counts.acquired(true, 3, true);
+    counts.acquired(false, 0, true);
+    counts.acquired(false, 4, false);
+    counts.acquired(true, 0, false);
+    EXPECT_EQ(counts.pictures, 3u);
+    EXPECT_EQ(counts.accumulated_extra, 2u);
+    EXPECT_EQ(counts.pointer_only, 1u);
+  }
+
   TEST(WindowsQpcWgcTest, DelayedFrameHasSameAgeAtDifferentCounterFrequencies) {
     // Frame at 9.975 s after boot, observed at 10 s. The ABI timestamp is independent of QPC Hz.
     const wgc_timestamp_t frame_time {99'750'000};
