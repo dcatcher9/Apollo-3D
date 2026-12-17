@@ -1,4 +1,7 @@
-/** @file Build the resources for Windows display and production Host SBS shaders. */
+/**
+ * @file tools/embed_host_sbs_shaders.cpp
+ * @brief Build the resources for Windows display and production Host SBS shaders.
+ */
 
 #include "src/host_sbs_bytecode_groups.h"
 #include "src/logging.h"

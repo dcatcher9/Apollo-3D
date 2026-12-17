@@ -1086,8 +1086,6 @@ def camera_center_integrity_for_state_values(values: Dict[str, Any]) -> int:
 
 
 def _validate_adaptive_controller_tail(values: Dict[str, Any]) -> None:
-    mode = values["joint_plane_mode_bits"]
-
     def clock(name: str) -> int:
         return _uint64_words(values[name + "_low"], values[name + "_high"])
 

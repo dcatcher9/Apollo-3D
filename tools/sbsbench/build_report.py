@@ -1880,8 +1880,8 @@ def conclusion_section():
                    f'with no compensating primary-axis win.')
     elif state == "tradeoff":
         verdict = ('<b>Primary-quality tradeoff:</b> coequal axes move in different or mixed '
-                   f'directions. Per-clip event counts are evidence, not weights. Use the '
-                   f'per-axis vector plus matched visual/headset evidence.')
+                   'directions. Per-clip event counts are evidence, not weights. Use the '
+                   'per-axis vector plus matched visual/headset evidence.')
     elif state == "screen_candidate":
         verdict = (f'<b>Experimental automated-screen candidate:</b> '
                    f'{decision["improved"]} primary-axis win(s), no primary-axis costs and no '

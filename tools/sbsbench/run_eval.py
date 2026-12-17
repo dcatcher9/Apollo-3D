@@ -12,9 +12,9 @@ a machine-readable results.json with provenance, and its EXIT CODE is the verdic
   2  setup/run error (engines missing, harness failed, ...)
 
 Typical use:
-  python tools/sbsbench/run_eval.py --comparison-only   # current V2 quality/perf evidence
-  python tools/sbsbench/run_eval.py --comparison-only --jobs 1  # serial CPU scoring reference
-  python tools/sbsbench/run_eval.py --update-baselines  # publish reviewed V2 baselines
+  $SbsbenchPython tools/sbsbench/run_eval.py --comparison-only   # current V2 quality/perf evidence
+  $SbsbenchPython tools/sbsbench/run_eval.py --comparison-only --jobs 1  # serial CPU scoring reference
+  $SbsbenchPython tools/sbsbench/run_eval.py --update-baselines  # publish reviewed V2 baselines
 
 GPU harnesses run serially so their performance evidence remains valid. CPU metric scoring runs
 concurrently across clips (up to eight jobs by default). Results land in

@@ -15,7 +15,7 @@ This tool removes both footguns: it intersects on clips where BOTH runs have a v
 value, and it never prints a single suite mean without the per-content-type breakdown beside it.
 
 Usage:
-    python tools/sbsbench/compare_runs.py <control-run-dir> <treatment-run-dir> [--metrics m1,m2]
+    $SbsbenchPython tools/sbsbench/compare_runs.py <control-run-dir> <treatment-run-dir> [--metrics m1,m2]
 """
 import argparse
 import importlib.util

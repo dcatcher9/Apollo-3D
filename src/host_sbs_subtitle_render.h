@@ -1,4 +1,7 @@
-/** @file Exact source/permission constants for the native glyph compositor. */
+/**
+ * @file src/host_sbs_subtitle_render.h
+ * @brief Exact source/permission constants for the Host SBS subtitle draw.
+ */
 #pragma once
 
 #include <cstddef>

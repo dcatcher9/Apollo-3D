@@ -1,6 +1,6 @@
 /**
  * @file src/platform/windows/display_vram.cpp
- * @brief Definitions for handling video ram.
+ * @brief Direct3D 11 capture, color conversion, Host SBS rendering and encoder frame delivery.
  */
 // standard includes
 #include <algorithm>

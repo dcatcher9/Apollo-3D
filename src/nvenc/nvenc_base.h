@@ -112,7 +112,7 @@ namespace nvenc {
 
     /**
      * @brief Destroy the encoder.
-     *        Derived classes classes call it in the destructor.
+     *        Derived classes call it in the destructor.
      */
     void destroy_encoder();
 

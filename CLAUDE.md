@@ -168,19 +168,45 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
 - Convert Video: `src/offline_sbs_job*.cpp` (job manager, its filesystem access, and worker
   supervision) and `src/offline_sbs_worker*.cpp` (worker entry, I/O, FFprobe, and FFmpeg).
 - Web UI pages: `src_assets/common/assets/web/*.html` entries; Library, Devices, and Convert Video
-  mount `AppsPage.vue`, `PinPage.vue`, and `OfflineConversionPage.vue`.
+  mount `AppsPage.vue`, `PinPage.vue`, and `OfflineConversionPage.vue`. Shared components are
+  beside them (`PrimaryNavigation.vue`, `PrepCommands.vue`, `AuthSubmit.vue`, `OfflineNotice.vue`,
+  `Game3dSetup.vue`, `LocalMonitorSession.vue`); settings tabs and their helpers are in
+  `configs/` (`configs/tabs/SettingSwitchRow.vue`, `configs/settingsValues.js`).
 - Windows capture, input, audio, local AR, and virtual display: `src/platform/windows/`; process
   launch, user tokens and scheduling in `process_launch.cpp`, `user_token.cpp`,
   `explorer_restart.cpp`, `network_win32.cpp` and `scheduling_win32.cpp` (shared `misc.h`); Local
   AR in `ar_glasses*.cpp`; the local presenter in `local_presenter.cpp` with its shutter thread in
-  `local_shutter_session.cpp`; Dump 3D in `sbs_debug_dump*.cpp` and the dumps' shared PNG writer in
-  `debug_dump_png.h`.
+  `local_shutter_session.cpp`, shutter timing in `shutter_presentation_clock.h` and
+  `shutter_slot_timing.h`, and the IR emitter in `open3d_emitter.*`; Dump 3D in
+  `sbs_debug_dump*.cpp` and the dumps' shared PNG writer in `debug_dump_png.h`.
 - Host SBS model, state, shaders, and harness: the pass shared by live Host 3D and the offline
   native pass in `src/platform/windows/host_sbs_pipeline.*`, Host 3D's authority decisions in
   `src/platform/windows/host_sbs_authority_tracker.*`, and `src/video_depth_estimator.*` with
   `src/tensorrt_engine_pool.*`, `src/host_sbs_text_mask_*`, `src/host_sbs_publication_readback.*`
   and `src/host_sbs_depth_gpu_timing.*`; `src_assets/windows/assets/shaders/directx/`, and
   `src/sbs_bench_harness.*`.
+- Text protection: the mask and its spatial groups in `src/host_sbs_text_protection.h` and
+  `src/host_sbs_text_groups.h`, the warmed mask context's transfer to a stream in
+  `src/live_text_mask_handoff.h`, and the mask network's training tools in `tools/text_mask/`.
+- Game 3D: the ReShade add-on in `tools/reshade/`, the text-game helper in `tools/text_hook/`,
+  and the browser video probe in `tools/video_dom_probe/`; on the host, `src/game_stereo.h`,
+  `src/game_source_tracker.h`, `src/confighttp_game3d.cpp`, and
+  `src/platform/windows/game3d_*.cpp` (detection, setup, installation, text hook, dumps) with
+  `game_export_pipeline.h` and `text_game_text.*`.
+- DualSense: the host client in `src/platform/windows/ds5/` and the sidecar in
+  `tools/sunshine-ds5-sidecar/`.
+- Evaluator: `tools/sbsbench/`.
+
+Product names and where each lives:
+
+| Name in the product | What it is | Main code | Owning document |
+|---|---|---|---|
+| Host AI 3D (Host 3D) | The host converts a 2D picture to 3D | `host_sbs_pipeline.*`, `video_depth_estimator.*` | [docs/host-sbs.md](docs/host-sbs.md) |
+| Game 3D | A game's own stereo through the ReShade add-on | `tools/reshade/`, `game3d_*.cpp` | [docs/reshade-sbs.md](docs/reshade-sbs.md) |
+| Convert Video | Offline Host 3D conversion of a file | `offline_sbs_*.cpp` | [docs/whole-clip-sbs-pipeline.md](docs/whole-clip-sbs-pipeline.md) |
+| Local AR | 3D on glasses connected to the host (`local_ar_mode`) | `ar_glasses*.cpp` | [docs/sbs-local-ar-glasses.md](docs/sbs-local-ar-glasses.md) |
+| Local monitor 3D | 3D on a monitor with shutter glasses (`local_monitor_*`) | `local_presenter.cpp`, `local_shutter_session.cpp` | [docs/sbs-local-monitor.md](docs/sbs-local-monitor.md) |
+| Moonlight 3D | The Android XR client, in its own repository | — | [README.md](README.md) |
 
 There is no non-Windows source; CMake rejects non-Windows builds. Vendored dependencies are
 submodules under `third-party/`; clone recursively.

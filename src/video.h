@@ -235,7 +235,7 @@ namespace video {
 
   /**
    * One renderer-produced Host SBS telemetry sample. This is an internal native structure, not a
-   * wire layout; stream.cpp serializes it field-by-field into the fixed 240-byte protocol body.
+   * wire layout; stream_wire.cpp serializes it field-by-field into the fixed 240-byte protocol body.
    */
   struct sbs_telemetry_snapshot_t {
     sbs_telemetry_sample_status_e status = sbs_telemetry_sample_status_e::unavailable;

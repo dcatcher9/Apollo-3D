@@ -2,7 +2,6 @@ import io
 import ast
 import glob
 import hashlib
-import html
 import json
 import os
 import re

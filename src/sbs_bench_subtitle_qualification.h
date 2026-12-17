@@ -1,4 +1,7 @@
-/** @file File-fed qualification of the actual completed text mask subtitle draw. */
+/**
+ * @file src/sbs_bench_subtitle_qualification.h
+ * @brief File-fed qualification of the actual completed text mask subtitle draw.
+ */
 #pragma once
 
 #include "generated/depth_coordinate_v2_contract.h"

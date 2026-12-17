@@ -1,4 +1,7 @@
-/** @file Windows display shaders shared by startup and the build-time resource generator. */
+/**
+ * @file src/platform/windows/display_shader_manifest.h
+ * @brief Windows display shaders shared by startup and the build-time resource generator.
+ */
 #pragma once
 
 #include "src/generated/host_sbs_shader_manifest.h"

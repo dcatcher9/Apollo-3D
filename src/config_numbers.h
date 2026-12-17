@@ -1,4 +1,7 @@
-/** @file Typed numeric options and virtual-key mappings from the host configuration. */
+/**
+ * @file src/config_numbers.h
+ * @brief Typed numeric options and virtual-key mappings from the host configuration.
+ */
 #pragma once
 
 #include <charconv>

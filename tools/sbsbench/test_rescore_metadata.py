@@ -16,7 +16,6 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import rescore_run  # noqa: E402
 import run_eval  # noqa: E402
-import sbsbench  # noqa: E402
 
 
 class RescoreMetadataTests(unittest.TestCase):

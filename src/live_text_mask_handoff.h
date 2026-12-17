@@ -1,4 +1,7 @@
-/** @file Single-owner transfer of a warmed optional text mask context to a live stream. */
+/**
+ * @file src/live_text_mask_handoff.h
+ * @brief Single-owner transfer of a warmed optional text mask context to a live stream.
+ */
 #pragma once
 
 #include <chrono>

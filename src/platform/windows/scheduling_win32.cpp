@@ -251,7 +251,7 @@ namespace platf {
 #endif
 
   void streaming_will_start() {
-    // stream.cpp serializes the remote hooks and retains this lease across reconnect grace.
+    // stream_platform_lifecycle.cpp serializes the remote hooks and retains this lease across reconnect grace.
     if (!remote_presentation_scheduling) {
       remote_presentation_scheduling = acquire_presentation_scheduling();
     }

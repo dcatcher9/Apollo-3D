@@ -16,7 +16,6 @@ import datetime
 import hashlib
 import html
 import json
-import os
 import platform
 import re
 import shutil
@@ -106,9 +105,8 @@ UINT64_MAX = (1 << 64) - 1
 ADAPTIVE_REQUEST_POLICY_SCHEMA = 7
 FRAME_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp"}
 from source_observation_timeline import (
-    OBSERVATION_TIMELINE_MAGIC, OBSERVATION_TIMELINE_SCHEMA,
-    OBSERVATION_TIMELINE_HEADER_BYTES, TimelineError as EvidenceError,
-    parse_positive_rational, prepared_observation_timestamps,
+    OBSERVATION_TIMELINE_SCHEMA, TimelineError as EvidenceError,
+    prepared_observation_timestamps,
     write_observation_timeline, read_observation_timeline,
 )
 CONTROL_SCOPE = "force-infer oracle for private adaptive replay"

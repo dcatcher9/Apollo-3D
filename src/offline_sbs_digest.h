@@ -1,4 +1,7 @@
-/** @file Lower-case hexadecimal SHA-256, as the offline worker and its job manager exchange it. */
+/**
+ * @file src/offline_sbs_digest.h
+ * @brief Lower-case hexadecimal SHA-256, as the offline worker and its job manager exchange it.
+ */
 #pragma once
 
 #include "crypto.h"

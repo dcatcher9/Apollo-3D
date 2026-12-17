@@ -1,4 +1,7 @@
-/** @file Device-independent handling of the two DS4 contacts and sensor conversions. */
+/**
+ * @file src/platform/windows/ds4_input.h
+ * @brief Device-independent handling of the two DS4 contacts and sensor conversions.
+ */
 #pragma once
 
 #include <algorithm>

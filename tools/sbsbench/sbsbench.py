@@ -26,10 +26,10 @@ Metric families:
   flow temporal         Output residual after authenticated optical-flow compensation.
 
 Usage:
-  python sbsbench.py DUMP_DIR [DUMP_DIR ...]        # one or more dump_* folders
-  python sbsbench.py --glob "E:/ApolloDev/sbs_dump/dump_2026070*"   # shell-free globbing
-  python sbsbench.py DUMP ... --json out.json       # write the scorecard
-  python sbsbench.py DUMP ... --baseline base.json  # print deltas vs a saved scorecard
+  $SbsbenchPython sbsbench.py DUMP_DIR [DUMP_DIR ...]        # one or more dump_* folders
+  $SbsbenchPython sbsbench.py --glob "E:/ApolloDev/sbs_dump/dump_2026070*"   # shell-free globbing
+  $SbsbenchPython sbsbench.py DUMP ... --json out.json       # write the scorecard
+  $SbsbenchPython sbsbench.py DUMP ... --baseline base.json  # print deltas vs a saved scorecard
 
 Dependencies: numpy + Pillow only.
 """
