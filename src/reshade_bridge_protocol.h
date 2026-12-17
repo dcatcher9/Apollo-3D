@@ -31,7 +31,7 @@ namespace reshade_bridge {
   // as it is; another one in the range multiplies it by value / neutral.
   inline constexpr std::uint32_t consumer_strength_minimum_milli = 1500;
   inline constexpr std::uint32_t consumer_strength_neutral_milli = 1750;
-  inline constexpr std::uint32_t consumer_strength_maximum_milli = 2500;
+  inline constexpr std::uint32_t consumer_strength_maximum_milli = 3500;
 
   [[nodiscard]] constexpr bool valid_ui_parallax(float value) {
     // Ordered comparisons also reject NaN and either infinity.

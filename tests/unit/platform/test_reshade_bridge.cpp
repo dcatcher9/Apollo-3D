@@ -198,18 +198,19 @@ TEST(ReShadeBridgeProtocol, CapabilitiesBindToTheNonceTheyWereWrittenWith) {
   EXPECT_EQ(offsetof(shared_state_t, strength_nonce), 160u);
   EXPECT_EQ(offsetof(shared_state_t, consumer_strength_milli), 168u);
   EXPECT_EQ(answered_strength_scale(7, 7, 1750), 1.f);
-  EXPECT_EQ(answered_strength_scale(7, 7, 2500), 2500.f / 1750.f);
+  EXPECT_EQ(answered_strength_scale(7, 7, 3500), 2.f);
+  EXPECT_EQ(answered_strength_scale(7, 7, 2000), 2000.f / 1750.f);
   EXPECT_EQ(answered_strength_scale(7, 7, 1500), 1500.f / 1750.f);
-  for (const std::uint32_t outside : {0u, 1499u, 2501u}) {
+  for (const std::uint32_t outside : {0u, 1499u, 3501u}) {
     EXPECT_EQ(answered_strength_scale(7, 7, outside), 1.f) << outside;
   }
   EXPECT_EQ(answered_strength_scale(7, 6, 2500), 1.f);
   EXPECT_EQ(answered_strength_scale(0, 0, 2500), 1.f);
   EXPECT_EQ(strength_as_milli(1.75f), 1750u);
   EXPECT_EQ(strength_as_milli(1.5f), 1500u);
-  EXPECT_EQ(strength_as_milli(2.5f), 2500u);
+  EXPECT_EQ(strength_as_milli(3.5f), 3500u);
   EXPECT_EQ(strength_as_milli(1.49f), 0u);
-  EXPECT_EQ(strength_as_milli(2.51f), 0u);
+  EXPECT_EQ(strength_as_milli(3.51f), 0u);
   EXPECT_EQ(strength_as_milli(std::numeric_limits<float>::quiet_NaN()), 0u);
   EXPECT_EQ(answered_capabilities(7, 7, consumer_accepts_pq), consumer_accepts_pq);
   // The declared protocol binds to its nonce the same way: a producer answers only a consumer that

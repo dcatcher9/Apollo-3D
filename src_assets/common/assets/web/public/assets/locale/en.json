@@ -602,6 +602,7 @@
     "source_game_desc": "Shows the game's own stereo through ReShade with the Sunshine 3D add-on. Without a compatible game the picture is flat.",
     "source_host_desc": "Converts whatever is on the desktop with Sunshine's AI pipeline.",
     "strength_label": "3D strength",
+    "strength_default": "Default",
     "strength_desc": "Applies at once, also while 3D is running. Each local display keeps its own strength.",
     "strength_game_desc": "Scales the strength set in the game's Sunshine 3D add-on panel: 1.75 leaves it as it is. Applies at once, also while 3D is running.",
     "strength_failed": "Could not change the 3D strength: {error}",

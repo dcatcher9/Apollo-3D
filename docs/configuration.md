@@ -56,9 +56,9 @@ codec requirements. Adjust stereo strength in **ReShade → Add-ons → Sunshine
 ### local_ar_pop_strength
 
 <table>
-    <tr><td>Description</td><td>The 3D strength of **locally connected AR glasses**. With Host 3D it is the literal 3D separation of the converted desktop; with Game 3D it scales the strength set in the game's Sunshine 3D add-on panel, <code>1.75</code> leaving that as it is. Higher values create more depth but may be harder to focus. Change it with the **3D strength** slider beside **Start 3D** in the web UI; the slider takes effect at once, also while 3D is running, and writes this option. The shutter monitor has its own, [local_monitor_pop_strength](#local_monitor_pop_strength). No host setting covers the other conversions: a remote stream's strength is set in the client, and an offline conversion uses <code>1.75</code>.</td></tr>
-    <tr><td>Default</td><td><code>1.75</code></td></tr>
-    <tr><td>Range</td><td><code>1.50</code>-<code>2.50</code></td></tr>
+    <tr><td>Description</td><td>Sets the 3D strength of **locally connected AR glasses**. Host 3D and text games use the value directly. For ReShade games, <code>1.75</code> leaves the game's own strength unchanged. Higher values create more depth but may be harder to focus. The **3D strength** slider beside **Start 3D** applies and saves changes immediately. **Default** restores this surface to <code>2.00</code>. The shutter monitor has its own [local_monitor_pop_strength](#local_monitor_pop_strength). Remote streams use the client's setting. Offline conversion uses <code>1.75</code>.</td></tr>
+    <tr><td>Default</td><td><code>2.00</code></td></tr>
+    <tr><td>Range</td><td><code>1.50</code>-<code>3.50</code></td></tr>
 </table>
 
 Host AI 3D always uses continuous adaptive zero/amplitude, linear depth displacement and the
@@ -1036,7 +1036,7 @@ scanout; other monitors stay usable. See
 
 | Default | Description |
 |---|---|
-| `1.75` | The 3D strength of the shutter-monitor surface, from `1.50` to `2.50`, for Host 3D and Game 3D alike. Change it with the **3D strength** slider beside **Start 3D** in the web UI; the slider takes effect at once, also while 3D is running, and writes this option. The glasses keep their own, [local_ar_pop_strength](#local_ar_pop_strength). |
+| `2.00` | The 3D strength of the shutter monitor, from `1.50` to `3.50`, for Host 3D and Game 3D alike. The **3D strength** slider beside **Start 3D** applies and saves changes immediately. **Default** restores the monitor to `2.00`. The glasses keep their own [local_ar_pop_strength](#local_ar_pop_strength). |
 
 ### local_monitor_emitter_port
 

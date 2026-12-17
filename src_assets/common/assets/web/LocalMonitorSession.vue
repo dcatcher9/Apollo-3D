@@ -92,14 +92,15 @@ const chooseSource = async source => {
 // at a time, ending on the newest position.
 const strengthMoved = ref(null)
 let strengthSets = 0
-const strengthShown = computed(() => Number(strengthMoved.value ?? status.value?.strength ?? 1.75))
+const defaultStrength = computed(() => status.value?.strength_default ?? 2.0)
+const strengthShown = computed(() => Number(strengthMoved.value ?? status.value?.strength ?? defaultStrength.value))
 const sendStrength = latestValueSender(async strength => {
   const reply = await postJson('./api/local-monitor', {action: 'strength', strength})
   strengthSets += 1
   status.value = {...status.value, strength: reply.strength}
 })
-const moveStrength = async event => {
-  strengthMoved.value = Number(event.target.value)
+const moveStrength = async strength => {
+  strengthMoved.value = Number(strength)
   try {
     await sendStrength(strengthMoved.value)
   } catch (reason) {
@@ -157,8 +158,9 @@ defineExpose({refresh})
     </div>
     <div v-if="status?.enabled" class="monitor-session-strength">
       <label for="monitor-session-strength">{{ $t('local_monitor_session.strength_label') }}</label>
-      <input id="monitor-session-strength" type="range" class="form-range" :min="status?.strength_min ?? 1.5" :max="status?.strength_max ?? 2.5" step="0.05" :value="strengthShown" :disabled="Boolean(error)" @input="moveStrength" />
+      <input id="monitor-session-strength" type="range" class="form-range" :min="status?.strength_min ?? 1.5" :max="status?.strength_max ?? 3.5" step="0.05" :value="strengthShown" :disabled="Boolean(error)" @input="moveStrength($event.target.value)" />
       <output for="monitor-session-strength">{{ strengthShown.toFixed(2) }}</output>
+      <button type="button" class="btn btn-outline-secondary" :disabled="Boolean(error) || strengthShown === defaultStrength" @click="moveStrength(defaultStrength)">{{ $t('local_monitor_session.strength_default') }}</button>
       <small>{{ status?.source === 'game' ? $t('local_monitor_session.strength_game_desc') : $t('local_monitor_session.strength_desc') }}</small>
     </div>
     <div class="monitor-session-actions">

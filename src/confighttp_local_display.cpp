@@ -51,6 +51,7 @@ namespace confighttp {
       {"strength", ar_glasses::local_strength()},
       {"strength_min", config::host_sbs_pop_strength::minimum},
       {"strength_max", config::host_sbs_pop_strength::maximum},
+      {"strength_default", config::host_sbs_pop_strength::initial},
       {"requested", ar_glasses::local_session_requested()}, {"active", ar_glasses::local_session_active()},
       {"error", ar_glasses::monitor_error()},
       {"timing_limits", nlohmann::json::array()},

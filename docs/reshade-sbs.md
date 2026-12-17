@@ -7349,7 +7349,7 @@ line is then followed by no generation. The add-on's named refusal guards a late
 declares another protocol.
 
 **Consumer strength.** A consumer may ask for a 3D strength while it is attached. It writes
-`consumer_strength_milli` (offset 168), a value in thousandths from 1500 to 2500, and with its
+`consumer_strength_milli` (offset 168), a value in thousandths from 1500 to 3500, and with its
 declaration `strength_nonce` (offset 160) = its nonce. The receiver publishes the pair with a
 single aligned 128-bit exchange and changes the strength only while the same nonce owns it.
 The producer reads the pair atomically and skips a frame if the consumer changes between

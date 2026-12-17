@@ -37,6 +37,17 @@ namespace config {
     inline constexpr double depth_max_aspect = 4.0;
   }
 
+  /// Range and initial value for live surfaces and remote streams.
+  namespace host_sbs_pop_strength {
+    inline constexpr double minimum = 1.5;
+    inline constexpr double maximum = 3.5;
+    inline constexpr double initial = 2.0;
+
+    [[nodiscard]] constexpr bool valid(const double strength) noexcept {
+      return strength >= minimum && strength <= maximum;
+    }
+  }  // namespace host_sbs_pop_strength
+
   // track modified config options
   inline std::unordered_map<std::string, std::string> modified_config_settings;
 
@@ -97,7 +108,7 @@ namespace config {
       /// surface. Empty for the evaluator and the offline pass.
       std::shared_ptr<std::atomic<float>> live_pop_strength;
       /// The same owner's Game 3D strength, in the same range. It does not set a separation: the
-      /// add-on multiplies the game's own strength by this / host_sbs_pop_strength::initial.
+      /// add-on multiplies the game's own strength by this / 1.75.
       std::shared_ptr<std::atomic<float>> live_game_strength;
       int max_encode_width = 8192;  ///< Configured packed Host SBS width cap. Output also respects both runtime NVENC axes (RTX 5080: H.264 4096x4096, HEVC/AV1 8192x8192) with aspect-preserving scaling.
     };
@@ -106,22 +117,9 @@ namespace config {
 
     // Each local surface keeps its own Host 3D strength. Its slider in the web UI changes it
     // while 3D runs, so it is read from here only at start-up.
-    double local_ar_pop_strength = 1.75;  ///< local_ar_pop_strength, in host_sbs_pop_strength's range.
-    double local_monitor_pop_strength = 1.75;  ///< local_monitor_pop_strength, in host_sbs_pop_strength's range.
+    double local_ar_pop_strength = host_sbs_pop_strength::initial;
+    double local_monitor_pop_strength = host_sbs_pop_strength::initial;
   };
-
-  /** The range every owner of a live Host 3D strength keeps to, and the strength a conversion
-   * has until its owner says otherwise. */
-  namespace host_sbs_pop_strength {
-    inline constexpr double minimum = 1.5;
-    inline constexpr double maximum = 2.5;
-    inline constexpr double initial = 1.75;
-
-    /// False for a value outside the range, also for one that is not a number.
-    [[nodiscard]] constexpr bool valid(const double strength) noexcept {
-      return strength >= minimum && strength <= maximum;
-    }
-  }  // namespace host_sbs_pop_strength
 
   // Consume this surface's keys together so invalid timing or mode cannot accidentally activate it.
   // local_display_surface chooses the local surface; the monitor is enabled only when it is chosen

@@ -179,7 +179,7 @@ namespace {
     config.sbs_telemetry_event = telemetry;
     config.sbs_telemetry_subscription = subscription;
     config.sbs_telemetry_generation = 1;
-    const auto strength = std::make_shared<std::atomic<float>>(1.75f);
+    const auto strength = std::make_shared<std::atomic<float>>(config::host_sbs_pop_strength::initial);
     config.sbs_config.live_pop_strength = strength;
 
     // Two visibly distinct shared images stay alive until their native encode ownership ends.
@@ -249,8 +249,8 @@ namespace {
       if (retained_source_published_depth) {
         const auto before = telemetry->view(0ms);
         ASSERT_TRUE(before);
-        EXPECT_FLOAT_EQ(before->effective_pop, 1.75f);
-        strength->store(2.5f);
+        EXPECT_FLOAT_EQ(before->effective_pop, 2.0f);
+        strength->store(3.5f);
         images->wake();
         const auto deadline = clock_t::now() + 3s;
         bool updated = false;
@@ -259,7 +259,7 @@ namespace {
           const auto sample = telemetry->view(0ms);
           if (packet && packet->content_timestamp == captured && sample &&
               sample->status == video::sbs_telemetry_sample_status_e::ready &&
-              sample->sampled_frame_id > before->sampled_frame_id && sample->effective_pop == 2.5f) {
+              sample->sampled_frame_id > before->sampled_frame_id && sample->effective_pop == 3.5f) {
             updated = true;
             break;
           }

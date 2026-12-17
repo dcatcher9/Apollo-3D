@@ -29,7 +29,7 @@ namespace {
 }  // namespace
 
 TEST(HostSbsStrengthRequest, TakesEveryValueInRangeIncludingBothEnds) {
-  for (const float strength : {1.5f, 1.55f, 1.75f, 2.0f, 2.5f}) {
+  for (const float strength : {1.5f, 1.55f, 1.75f, 2.0f, 2.5f, 3.0f, 3.45f, 3.5f}) {
     const auto decoded = stream::decode_host_sbs_strength_payload(strength_request(strength));
     ASSERT_TRUE(decoded.has_value()) << strength;
     EXPECT_EQ(decoded->strength, strength);
@@ -48,7 +48,7 @@ TEST(HostSbsStrengthRequest, NamesTheConversionItIsFor) {
 }
 
 TEST(HostSbsStrengthRequest, RefusesAValueOutsideTheRangeOrNotANumber) {
-  for (const float strength : {1.49f, 2.51f, 0.0f, -1.75f, 100.0f, std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+  for (const float strength : {1.49f, 3.51f, 0.0f, -1.75f, 100.0f, std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
     EXPECT_FALSE(stream::decode_host_sbs_strength_payload(strength_request(strength)).has_value()) << strength;
   }
 }
@@ -68,12 +68,14 @@ TEST(HostSbsStrengthRequest, RefusesABodyOfAnotherShape) {
   }
 }
 
-TEST(HostSbsStrengthRange, IsOnePointFiveToTwoPointFiveAndStartsAtOnePointSevenFive) {
-  EXPECT_EQ(config::host_sbs_pop_strength::initial, 1.75);
+TEST(HostSbsStrengthRange, LiveRangeAndDefaultAreIndependentOfOfflineConversion) {
+  EXPECT_EQ(config::host_sbs_pop_strength::initial, 2.0);
   EXPECT_TRUE(config::host_sbs_pop_strength::valid(1.5));
-  EXPECT_TRUE(config::host_sbs_pop_strength::valid(2.5));
+  EXPECT_TRUE(config::host_sbs_pop_strength::valid(3.5));
   EXPECT_FALSE(config::host_sbs_pop_strength::valid(1.499));
-  EXPECT_FALSE(config::host_sbs_pop_strength::valid(2.501));
+  EXPECT_FALSE(config::host_sbs_pop_strength::valid(3.501));
   EXPECT_FALSE(config::host_sbs_pop_strength::valid(std::numeric_limits<double>::quiet_NaN()));
-  EXPECT_EQ(config::video_t {}.sbs.pop_strength, config::host_sbs_pop_strength::initial);
+  EXPECT_EQ(config::video_t {}.local_ar_pop_strength, 2.0);
+  EXPECT_EQ(config::video_t {}.local_monitor_pop_strength, 2.0);
+  EXPECT_EQ(config::video_t {}.sbs.pop_strength, 1.75);
 }

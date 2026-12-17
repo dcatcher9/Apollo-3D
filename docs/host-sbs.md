@@ -598,7 +598,7 @@ candidate = clamp(requested_gain * u, -0.04, +0.04)
 Zero controls placement, `D` controls relative relief, and the requested gain controls strength.
 
 Whoever presents a live conversion owns its strength and may change it while the conversion
-runs. The range is `1.5` to `2.5`, and a conversion has `1.75` until its owner says otherwise.
+runs. The live range is `1.5` to `3.5` in steps of `0.05`. The default is `2.0`.
 
 - A remote stream's client sends the encrypted control message `0x300E` with an eight-byte
   body: version `u8=1`, source `u8` (`0` Host 3D, `1` Game 3D), reserved `u16LE=0`, strength
@@ -612,7 +612,7 @@ runs. The range is `1.5` to `2.5`, and a conversion has `1.75` until its owner s
   owns their options.
 
 For a Game 3D export the add-on scales the game's own strength, with `1.75` leaving it
-unchanged ([consumer strength](reshade-sbs.md)). A text game converted by the Host depth
+unchanged and the default `2.0` adding about 14% before clamping ([consumer strength](reshade-sbs.md)). A text game converted by the Host depth
 pipeline uses the Game 3D slider directly as its pop strength.
 
 Changing strength requests a new depth root even on a paused capture or an unchanged video

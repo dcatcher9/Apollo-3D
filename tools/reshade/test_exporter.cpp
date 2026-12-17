@@ -1862,21 +1862,21 @@ namespace sunshine_exporter {
       // game's strength alone.
       require(read_strength_scale(shared, 41) == 1.f, "a consumer that asked for no strength changed the game's");
       shared.strength_nonce = 41;
-      shared.consumer_strength_milli = 2500;
-      require(read_strength_scale(shared, 41) == 2500.f / 1750.f, "the answered consumer's strength was not applied");
+      shared.consumer_strength_milli = 3500;
+      require(read_strength_scale(shared, 41) == 2.f, "the answered consumer's strength was not applied");
       require(read_strength_scale(shared, 42) == 1.f && read_strength_scale(shared, 0) == 1.f,
         "a replaced or absent consumer's strength was applied");
       shared.consumer_strength_milli = 1500;
       require(read_strength_scale(shared, 41) == 1500.f / 1750.f, "the lowest strength was not applied");
       shared.consumer_strength_milli = 1750;
       require(read_strength_scale(shared, 41) == 1.f, "the neutral strength changed the game's");
-      for (const std::uint32_t outside : {0u, 1u, 1499u, 2501u, 175000u, 0xffffffffu}) {
+      for (const std::uint32_t outside : {0u, 1u, 1499u, 3501u, 175000u, 0xffffffffu}) {
         shared.consumer_strength_milli = outside;
         require(read_strength_scale(shared, 41) == 1.f, "a strength outside the range was applied");
       }
       require(wire::strength_as_milli(1.75f) == 1750 && wire::strength_as_milli(1.5f) == 1500 &&
-          wire::strength_as_milli(2.5f) == 2500 && wire::strength_as_milli(1.55f) == 1550 &&
-          wire::strength_as_milli(1.49f) == 0 && wire::strength_as_milli(2.51f) == 0 &&
+          wire::strength_as_milli(3.5f) == 3500 && wire::strength_as_milli(1.55f) == 1550 &&
+          wire::strength_as_milli(1.49f) == 0 && wire::strength_as_milli(3.51f) == 0 &&
           wire::strength_as_milli(0.f) == 0 && wire::strength_as_milli(std::numeric_limits<float>::quiet_NaN()) == 0,
         "a strength was written as another value");
       shared.strength_nonce = 0;
