@@ -199,6 +199,7 @@ namespace platf::sbs_debug {
     float parallax_v2_requested_pop_strength = 0.0f;
     float parallax_v2_requested_gain = 0.0f;
     float parallax_v2_window_multiplier = 1.0f;
+    float parallax_v2_zero_adjustment = 0.0f;
     std::uint32_t parallax_v2_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;
     models::input_color_space color_space {};
     std::string depth_model;

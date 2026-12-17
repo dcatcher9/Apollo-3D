@@ -103,6 +103,7 @@ namespace sunshine_text_hook::helper {
       }
       // Keep the named section open for the helper lifetime, like the state section.
       underlay->sequence = 0;
+      underlay->completed_qpc = 0;
       underlay->requested_ms = 0;
       underlay->process_created = shared->process_created;
       log_line("Direct2D: pre-text rows available on request");
@@ -111,7 +112,15 @@ namespace sunshine_text_hook::helper {
     return requested && GetTickCount() - requested < 500u;
   }
 
-  void publish_underlay(const BYTE *pixels, UINT pitch, UINT first, UINT end) {
+  void invalidate_underlay() {
+    if (!underlay || !underlay->completed_qpc) return;
+    auto *sequence = reinterpret_cast<volatile LONG *>(&underlay->sequence);
+    InterlockedIncrement(sequence);
+    underlay->completed_qpc = 0;
+    InterlockedIncrement(sequence);
+  }
+
+  void publish_underlay(const BYTE *pixels, UINT pitch, UINT first, UINT end, std::int64_t completed_qpc) {
     if (!underlay || !surface_pixels || shared->source != source_direct2d || first >= end ||
         end > surface.height || pitch < surface.width * 4u || (end - first) * surface.width > underlay_pixels ||
         shared->text_top < first || shared->text_bottom > end) return;
@@ -121,6 +130,7 @@ namespace sunshine_text_hook::helper {
     underlay->height = surface.height;
     underlay->mask_sequence = shared->sequence;
     underlay->drawn_ms = GetTickCount();
+    underlay->completed_qpc = completed_qpc;
     underlay->top = first;
     underlay->bottom = end;
     for (UINT y = first; y < end; ++y) {

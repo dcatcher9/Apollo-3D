@@ -21,10 +21,14 @@ bool V2JointPlaneModeValid(uint mode) {
 // Nonzero only on the first root after a horizontal pad change.
 #define V2_PREVIOUS_GAIN v2_coordinate_reserved1
 
-float V2DepthFloor(float gain) {
+float V2DepthFloorRatio(float gain) {
     float strength = gain / v2_gain_per_pop;
     float ratio = 1.0f + (v2_host_floor_neutral_strength - strength) * v2_host_floor_slope;
-    return v2_raw_coordinate_scale * clamp(ratio, v2_host_floor_min_ratio, v2_host_floor_max_ratio);
+    return clamp(ratio, v2_host_floor_min_ratio, v2_host_floor_max_ratio);
+}
+
+float V2DepthFloor(float gain) {
+    return v2_raw_coordinate_scale * V2DepthFloorRatio(gain);
 }
 
 bool V2JointPlaneConstantsValid() {
@@ -32,7 +36,7 @@ bool V2JointPlaneConstantsValid() {
         v2_joint_plane_reserved0 == 0u && v2_joint_plane_reserved1 == 0u &&
         v2_joint_plane_reserved2 == 0u &&
         v2_joint_observation_reserved0 == 0u && v2_joint_observation_reserved1 == 0u &&
-        V2Finite(V2_ZERO_ADJUSTMENT) && V2_ZERO_ADJUSTMENT >= -0.20f && V2_ZERO_ADJUSTMENT <= 0.40f &&
+        V2Finite(V2_ZERO_ADJUSTMENT) && V2_ZERO_ADJUSTMENT >= -0.20f && V2_ZERO_ADJUSTMENT <= 0.80f &&
         V2Finite(V2_PREVIOUS_GAIN) && V2_PREVIOUS_GAIN >= 0.0f &&
         v2_direct_container_limit == V2_DIRECT_CONTAINER_LIMIT &&
         v2_convergence_curve_default == V2_CONVERGENCE_CURVE_DEFAULT;
@@ -97,8 +101,11 @@ uint V2CameraIntegrityWithAdaptiveState(float4 active, float4 control, uint4 map
 bool V2AdaptiveCameraTailValid(uint mode, V2AdaptiveCameraState camera_state) {
     float4 target = asfloat(camera_state.target);
     float2 seed = asfloat(camera_state.seed_values.xy);
+    float pending = asfloat(camera_state.seed_values.z);
     if (mode != V2_ADAPTIVE_POLICY_ID || camera_state.clock.z > 1u || camera_state.clock.w > 1u ||
-        any(camera_state.seed_values.zw != 0u) ||
+        camera_state.seed_values.w != 0u ||
+        (camera_state.seed_values.z != 0u && (camera_state.clock.z != 0u || camera_state.clock.w != 1u ||
+         !V2Finite(pending) || pending < v2_host_floor_min_ratio || pending > v2_host_floor_max_ratio)) ||
         (camera_state.clock.z != 0u && all(camera_state.clock.xy == 0u)) ||
         !V2Finite(target.x) || !V2Finite(target.y) || !V2Finite(target.z) ||
         !V2Finite(target.w) || !V2Finite(seed.x) || !V2Finite(seed.y) ||

@@ -65,11 +65,20 @@ class HostAdaptiveAdapterAdmissionTests(unittest.TestCase):
 
     def test_resealed_foreign_seed_schedule_and_display_budget_are_rejected(self):
         for field, value in (('gain_seed_count', 4), ('gain_seed_last_low', 100001),
-                             ('gain_display_limit', .01), ('gain_reserved0', 1)):
+                             ('gain_display_limit', .01), ('gain_pending_floor_ratio_bits', 1)):
             bad = copy.deepcopy(self.values)
             bad[field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.admit(bad)
+
+    def test_pending_floor_only_survives_on_a_disarmed_camera(self):
+        ratio = struct.unpack('<I', struct.pack('<f', 1.0))[0]
+        interrupted = dict(self.values, gain_pending_floor_ratio_bits=ratio, gain_clock_armed=0,
+                           frame_valid=0.0, renderer_authorization_bits=0,
+                           gain_target_zero=0.0, gain_target_inverse_scale=0.0, gain_target_nearest=0.0)
+        self.admit(interrupted)
+        with self.assertRaises(ValueError):
+            self.admit(dict(self.values, gain_pending_floor_ratio_bits=ratio))
 
     def test_all_controller_words_are_covered_by_the_state_seal(self):
         words = self.words()

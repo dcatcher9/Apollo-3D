@@ -1,5 +1,5 @@
 {
-  "schema": 150,
+  "schema": 152,
   "vector_width": 4,
   "capture_provenance": {
     "schema": 3,
@@ -294,7 +294,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "f1a66c6be1c5a041db71e2d30114df35f903bfeb1da3601a9236e94309271f85"
+    "source_closure_sha256": "417094b6ab789264c30d6c353feb19000515fb7b1eb202f330fa8ddc767f7b1b"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,
@@ -800,7 +800,7 @@
       },
       {
         "index": 26,
-        "name": "gain_reserved0",
+        "name": "gain_pending_floor_ratio_bits",
         "type": "uint32",
         "gpu_encoding": "uint_bits",
         "initial": 0

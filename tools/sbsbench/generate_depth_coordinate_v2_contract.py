@@ -222,7 +222,7 @@ EXPECTED_SHADOW_STATE_FIELD_NAMES = (
     "gain_display_limit",
     "gain_seed_first_low", "gain_seed_first_high",
     "gain_seed_last_low", "gain_seed_last_high",
-    "gain_seed_mean_nearest", "gain_seed_mean_zero", "gain_reserved0", "gain_reserved1",
+    "gain_seed_mean_nearest", "gain_seed_mean_zero", "gain_pending_floor_ratio_bits", "gain_reserved1",
 )
 CONTRACT_TAG_SENTINEL = "contract_tag"
 SHADER_MANIFEST = shader_manifest_generator.load_manifest()

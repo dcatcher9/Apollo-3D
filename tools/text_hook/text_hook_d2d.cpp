@@ -319,11 +319,11 @@ namespace sunshine_text_hook::helper::d2d {
     ID2D1Bitmap1 *underlay_copy = nullptr;
     UINT copy_top = 0, copy_end = 0;
 
-    void finish_copy(bool publish_pixels) {
+    void finish_copy(std::int64_t completed_qpc) {
       if (!underlay_copy) return;
       D2D1_MAPPED_RECT mapped {};
-      if (publish_pixels && SUCCEEDED(underlay_copy->Map(D2D1_MAP_OPTIONS_READ, &mapped))) {
-        publish_underlay(mapped.bits, mapped.pitch, copy_top, copy_end);
+      if (completed_qpc && SUCCEEDED(underlay_copy->Map(D2D1_MAP_OPTIONS_READ, &mapped))) {
+        publish_underlay(mapped.bits, mapped.pitch, copy_top, copy_end, completed_qpc);
         underlay_copy->Unmap();
       }
       underlay_copy->Release();
@@ -332,7 +332,7 @@ namespace sunshine_text_hook::helper::d2d {
 
     void copy_before_text(ID2D1RenderTarget *target) {
       after_clear = false;
-      finish_copy(false);
+      finish_copy(0);
       if (published_bottom <= published_top || !surface.width || !underlay_requested() ||
           bitmap_of(target) != text_bitmap) return;
       const auto size = target->GetPixelSize();
@@ -356,7 +356,7 @@ namespace sunshine_text_hook::helper::d2d {
       if (SUCCEEDED(hr)) {
         // CopyFromBitmap alone can read the preceding frame while Direct2D batches.
         hr = underlay_copy->CopyFromRenderTarget(nullptr, target, &rows);
-        if (FAILED(hr)) finish_copy(false);
+        if (FAILED(hr)) finish_copy(0);
       }
       if (logging()) log_line("Direct2D: pre-text rows %u..%u copy=%08lx", copy_top, copy_end, hr);
       dc->Release();
@@ -364,7 +364,8 @@ namespace sunshine_text_hook::helper::d2d {
 
     void release_own() {
       after_clear = false;
-      finish_copy(false);
+      invalidate_underlay();
+      finish_copy(0);
       if (own_brush) {
         own_brush->Release();
         own_brush = nullptr;
@@ -897,7 +898,7 @@ namespace sunshine_text_hook::helper::d2d {
         // The application wiped the surface its text is on: that text is gone, whatever it draws
         // next. This is the only erasure Direct2D names; text painted over is not noticed here.
         if (self == text_target && own_target && bitmap_of(self) == text_bitmap) {
-          finish_copy(false);
+          finish_copy(0);
           after_clear = (colour && colour->a >= 0.999f) || self->GetPixelFormat().alphaMode == D2D1_ALPHA_MODE_IGNORE;
           const std::uint64_t tick = GetTickCount64();
           // Wiped again with nothing drawn since the last wipe: still the same wipe, also where
@@ -934,10 +935,26 @@ namespace sunshine_text_hook::helper::d2d {
 
     HRESULT STDMETHODCALLTYPE end_draw_hook(ID2D1RenderTarget *self, D2D1_TAG *tag1, D2D1_TAG *tag2) {
       const patched_vtable_t *originals = originals_of(self);
+      // Clear can be followed by a long draw while the previous picture is still
+      // displayed. Retire its underlay at the presentation boundary, before EndDraw
+      // can expose new pixels. Never hold the helper lock across the application's call.
+      LARGE_INTEGER submitted {};
+      if (!nested()) {
+        EnterCriticalSection(&state_lock);
+        if (seen && self == text_target) {
+          invalidate_underlay();
+          if (underlay_copy && bitmap_of(self) == text_bitmap && (!matching || match_index == frame_count)) {
+            QueryPerformanceCounter(&submitted);
+          }
+        }
+        LeaveCriticalSection(&state_lock);
+      }
+      const HRESULT result = originals ? originals->end_draw(self, tag1, tag2) : E_FAIL;
       if (!nested()) {
         EnterCriticalSection(&state_lock);
         // The application finished the drawing its text was part of: publish that text as one.
         if (seen && self == text_target) {
+          after_clear = false;
           if (matching && match_index < frame_count && !match_ended) {
             // It may go on drawing the rest in another step; the idle check tells if it does not.
             match_ended = true;
@@ -946,13 +963,13 @@ namespace sunshine_text_hook::helper::d2d {
           flush_batch();
           if (underlay_copy) {
             enter_call();
-            finish_copy(bitmap_of(self) == text_bitmap && (!matching || match_index == frame_count));
+            finish_copy(SUCCEEDED(result) ? submitted.QuadPart : 0);
             leave_call();
           }
         }
         LeaveCriticalSection(&state_lock);
       }
-      return originals ? originals->end_draw(self, tag1, tag2) : E_FAIL;
+      return result;
     }
 
     /**

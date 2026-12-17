@@ -90,7 +90,10 @@ namespace models::depth_coordinate_v2 {
     const auto first = clock(gain_seed_first_low);
     const auto seed_last = clock(gain_seed_last_low);
     if (mode != adaptive_policy_id || words[gain_clock_armed] > 1u || count > 1u ||
-        words[gain_reserved0] != 0u || words[gain_reserved1] != 0u ||
+        words[gain_reserved1] != 0u ||
+        (words[gain_pending_floor_ratio_bits] != 0u && (words[gain_clock_armed] != 0u || count != 1u ||
+          !std::isfinite(f(gain_pending_floor_ratio_bits)) || f(gain_pending_floor_ratio_bits) < host_floor_min_ratio ||
+          f(gain_pending_floor_ratio_bits) > host_floor_max_ratio)) ||
         (words[gain_clock_armed] != 0u && last == 0u) ||
         !std::isfinite(f(gain_target_zero)) ||
         !std::isfinite(f(gain_target_inverse_scale)) ||
@@ -201,7 +204,7 @@ namespace models::depth_coordinate_v2 {
 
     /// A value no gain can be made from is ignored.
     void request(const float configured_pop, const float adjustment = 0.f) noexcept {
-      if (std::isfinite(configured_pop) && configured_pop > 0.0f && adjustment >= -0.2f && adjustment <= 0.4f) {
+      if (std::isfinite(configured_pop) && configured_pop > 0.0f && adjustment >= -0.2f && adjustment <= 0.8f) {
         next_ = configured_pop;
         next_adjustment_ = adjustment;
       }

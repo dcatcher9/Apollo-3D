@@ -269,7 +269,8 @@ namespace platf::sbs_debug {
           })) return false;
       state_words_t words {};
       std::memcpy(words.data(), state.data(), sizeof(words));
-      if (!parallax_runtime_constants_are_valid(
+      if (!(completed.parallax_v2_zero_adjustment >= -0.2f && completed.parallax_v2_zero_adjustment <= 0.8f) ||
+          !parallax_runtime_constants_are_valid(
             completed.parallax_v2_raw_coordinate_scale,
             completed.parallax_v2_requested_pop_strength,
             completed.parallax_v2_requested_gain) ||

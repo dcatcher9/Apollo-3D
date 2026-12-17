@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 150u;
-  inline constexpr std::uint32_t contract_tag = 0xE79A578Bu;
-  inline constexpr std::string_view contract_canonical_sha256 = "808c7cd0796201f7f8fcfa9a80641f278a224cb68bc0e3e38a182643521b98a3";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "e79a578bbe52137c6907a2013f18c6e98361fe371a554700931789564f5712e1";
+  inline constexpr std::uint32_t contract_schema = 152u;
+  inline constexpr std::uint32_t contract_tag = 0xDF5A3CC7u;
+  inline constexpr std::string_view contract_canonical_sha256 = "060b283327b7ea2e4889398709f5536fd33236a17480698d8e8d3a3828b27dc6";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "df5a3cc7b2731f9b3555024c0ce34ede909313d23c8e92deb4f7926da5fa6ec3";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -461,7 +461,7 @@ namespace models::depth_coordinate_v2 {
     gain_seed_last_high = 23u,
     gain_seed_mean_nearest = 24u,
     gain_seed_mean_zero = 25u,
-    gain_reserved0 = 26u,
+    gain_pending_floor_ratio_bits = 26u,
     gain_reserved1 = 27u,
     count = 28u,
   };
@@ -496,7 +496,7 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::size_t gain_seed_last_high = state_index(state_word_e::gain_seed_last_high);
   inline constexpr std::size_t gain_seed_mean_nearest = state_index(state_word_e::gain_seed_mean_nearest);
   inline constexpr std::size_t gain_seed_mean_zero = state_index(state_word_e::gain_seed_mean_zero);
-  inline constexpr std::size_t gain_reserved0 = state_index(state_word_e::gain_reserved0);
+  inline constexpr std::size_t gain_pending_floor_ratio_bits = state_index(state_word_e::gain_pending_floor_ratio_bits);
   inline constexpr std::size_t gain_reserved1 = state_index(state_word_e::gain_reserved1);
 
   inline constexpr std::size_t state_float_count =
@@ -541,7 +541,7 @@ namespace models::depth_coordinate_v2 {
     {state_word_e::gain_seed_last_high, "gain_seed_last_high", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::gain_seed_mean_nearest, "gain_seed_mean_nearest", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::gain_seed_mean_zero, "gain_seed_mean_zero", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::gain_reserved0, "gain_reserved0", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::gain_pending_floor_ratio_bits, "gain_pending_floor_ratio_bits", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::gain_reserved1, "gain_reserved1", "uint32", state_gpu_encoding_e::uint_bits, 0u},
   }};
 
@@ -572,7 +572,7 @@ namespace models::depth_coordinate_v2 {
     "gain_seed_last_high",
     "gain_seed_mean_nearest",
     "gain_seed_mean_zero",
-    "gain_reserved0",
+    "gain_pending_floor_ratio_bits",
     "gain_reserved1",
   }};
 

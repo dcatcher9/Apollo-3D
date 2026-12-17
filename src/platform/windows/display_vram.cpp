@@ -672,7 +672,9 @@ namespace platf::dxgi {
         if (!external_frame_wake || game_export.dumper.needs_conversion_poll()) {
           return true;
         }
-        if ((game_export.receiver->frame_held() && !game_export.receiver->frame_wake_active()) || game_export.receiver->frame_pending()) {
+        if ((game_export.receiver->frame_held() &&
+             (!game_export.receiver->frame_wake_active() || detail::packed_pad_pending(sbs_config, applied_export_pad))) ||
+            game_export.receiver->frame_pending()) {
           return true;
         }
         // A text game is converted by the Host AI path, whose completed depth must be drawn even
@@ -792,10 +794,12 @@ namespace platf::dxgi {
         std::optional<platf::reshade_bridge::frame_t> external;
         std::optional<::video::game_source_identity_t> game_source;
         float game_eye_shift = 0.f;
+        std::optional<config::stereo_position_t> export_pad;
         if (game_export.receiver) {
           // The presenter's Game 3D strength scales the game's own; the add-on follows it live.
           if (sbs_config.live_game_strength) {
             const auto game_pad = sbs_config.live_game_strength->load(std::memory_order_relaxed);
+            export_pad = game_pad;
             game_export.receiver->set_strength(game_pad.strength);
             game_eye_shift = models::depth_coordinate_v2::requested_gain_for_config(game_pad.strength) * game_pad.zero_adjustment;
           }
@@ -1197,6 +1201,8 @@ namespace platf::dxgi {
               }
             }
           }
+          // A drag may have advanced again while drawing. Acknowledge only this draw's snapshot.
+          applied_export_pad = external ? export_pad : std::nullopt;
         } else if (depth_route) {
           const bool input_is_linear =
             img.format == DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -1965,7 +1971,8 @@ namespace platf::dxgi {
                     // The matched slot owns both the analysis SRV and its cached texture description.
                     if (auto text = text_game_text.give_text(
                           device.get(), device_ctx.get(), matched_candidate_slot->texture.description(),
-                          default_source_sdr_white_scrgb, std::chrono::steady_clock::now())) {
+                          default_source_sdr_white_scrgb, std::chrono::steady_clock::now(),
+                          current_content_timestamp.value_or(current_source_timestamp.value_or(std::chrono::steady_clock::time_point {})))) {
                       given_text = *text;
                       text_given = true;
                       if (host_sbs_pass.subtitles_ready() &&
@@ -3059,6 +3066,7 @@ namespace platf::dxgi {
                 dump_frame.parallax_v2_requested_gain =
                   est.parallax_v2_requested_gain;
                 dump_frame.parallax_v2_window_multiplier = est.parallax_v2_window_multiplier;
+                dump_frame.parallax_v2_zero_adjustment = est.parallax_v2_zero_adjustment;
                 dump_frame.parallax_v2_joint_plane_mode =
                   est.parallax_v2_joint_plane_mode;
                 dump_frame.color_space = dump_attribution.color_space;
@@ -6089,6 +6097,7 @@ namespace platf::dxgi {
     int sbs_mode = ::video::SBS_OFF;  ///< Host SBS mode for this encode device (set in init_output).
     config::video_t::sbs_t sbs_config {};  ///< pop_strength tracks the last enqueued strength, initially the device's starting value.
     game_export_pipeline_t game_export;  ///< The Game 3D add-on export, its cursor and its source state.
+    std::optional<config::stereo_position_t> applied_export_pad;
     std::function<void()> external_frame_wake;  ///< See set_external_frame_wake().
     std::uint64_t capture_pixels_token = 0;  ///< This encoder's display->external_pixels_owner value.
     bool conversion_missing_source = false;  ///< Skipped capture pixels have no external replacement.

@@ -145,7 +145,8 @@ namespace platf::dxgi {
     ID3D11DeviceContext *context,
     const D3D11_TEXTURE2D_DESC &captured,
     const float sdr_white,
-    const time_point_t now
+    const time_point_t now,
+    const time_point_t content_time
   ) {
     namespace hook = platf::game3d::text_hook;
     const auto &client = client_;
@@ -203,7 +204,7 @@ namespace platf::dxgi {
         client.bottom - client.top == static_cast<LONG>(text.surface_height) &&
         coverage_sequence_ == text.sequence) {
       bool uploaded = false;
-      const bool valid = reader_.read_underlay(text, source_->creation_time, [&](const void *pixels) {
+      const bool valid = reader_.read_underlay(text, source_->creation_time, content_time, [&](const void *pixels) {
         if (!underlay_srv_) {
           D3D11_TEXTURE2D_DESC desc {};
           coverage_texture_->GetDesc(&desc);

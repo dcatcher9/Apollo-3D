@@ -252,7 +252,11 @@ The sole adaptive policy (diagnostic identity3) uses the authenticated linear Ca
 `clamp(mapping_gain*((raw-zero)/D + zero_adjustment), -0.04, +0.04)`.
 The camera's requested gain remains tied to pad strength. The mapping stage multiplies it
 by the [window multiplier](../../docs/host-sbs.md) before limiting. New live dumps record
-`parallax_v2_window_multiplier` and `parallax_v2_mapping_gain` in `meta.txt`.
+`parallax_v2_window_multiplier`, `parallax_v2_mapping_gain` and the matched observation's
+`parallax_v2_zero_adjustment` in `meta.txt`. Older dumps without the adjustment cannot
+establish the vertical pad position. State word 26 (`gain_pending_floor_ratio_bits`) is normally zero.
+On an initialized, disarmed camera it can carry the previous floor ratio as FP32 bits
+until a valid observation applies the pending horizontal adjustment.
 Earlier dumps used a multiplier of one.
 Candidate and the post-limiter field remain separate actual numeric artifacts.
 The signed hard endpoint is in analysis-source U; it does not bypass the native slope/shear guards.

@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -122,6 +123,7 @@ namespace platf::game3d::text_hook {
     [[nodiscard]] bool still_current(const text_t &text) const;
     /** Optional background under this exact coverage. A change while uploading revokes it. */
     bool read_underlay(const text_t &text, std::uint64_t creation_time,
+                       std::chrono::steady_clock::time_point content_time,
                        const std::function<void(const void *)> &upload);
     void close();
 
@@ -132,6 +134,8 @@ namespace platf::game3d::text_hook {
     void *coverage_section_ = nullptr;
     void *underlay_ = nullptr;
     std::uint32_t next_underlay_open_ = 0;
+    std::uint32_t bound_underlay_ = 0;
+    std::chrono::steady_clock::time_point bound_content_ {};
     const void *coverage_ = nullptr;
     std::uint32_t coverage_width_ = 0u;
     std::uint32_t coverage_height_ = 0u;

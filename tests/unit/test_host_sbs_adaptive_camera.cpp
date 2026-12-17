@@ -490,7 +490,7 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, TailTamperingCannotAuthorizeOrPreservePseud
     corrupt[index] ^= 1u;
     EXPECT_FALSE(v2::parallax_state_words_are_authenticated(corrupt, config.raw_coordinate_scale, 3u)) << index;
   }
-  words[v2::gain_reserved0] = 1u;
+  words[v2::gain_pending_floor_ratio_bits] = 1u;
   words[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(words);
   EXPECT_FALSE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
   context->UpdateSubresource(state.buffer.Get(), 0u, nullptr, words.data(), 0u, 0u);
@@ -558,6 +558,23 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, HorizontalPadChangesShallowReliefOnOneObser
   }
 }
 
+TEST_F(HostSbsAdaptiveCameraGpuTest, PadFloorSurvivesInvalidObservationsUntilOneValidFrame) {
+  seed(0.f, 2.f);
+  config.coordinate_reserved1 = config.requested_gain;
+  config.requested_gain = v2::requested_gain_for_config(3.5f);
+  observe(200000u, 0.f, 2.f, false, false);
+  config.coordinate_reserved1 = 0.f;
+  observe(300000u, 0.f, 2.f, false, false);
+  ASSERT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
+  EXPECT_FLOAT_EQ(scalar(v2::frame_valid), 0.f);
+  EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), .5f);
+  EXPECT_NE(words[v2::gain_pending_floor_ratio_bits], 0u);
+  observe(900000u, 0.f, 2.f);
+  ASSERT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
+  EXPECT_NEAR(scalar(v2::inverse_scale), .8f, 2e-6f);
+  EXPECT_EQ(words[v2::gain_pending_floor_ratio_bits], 0u);
+}
+
 TEST_F(HostSbsAdaptiveCameraGpuTest, WideSceneKeepsDivisorAndVerticalPadOnlyTranslates) {
   seed(0.0f, 8.0f);
   config.coordinate_reserved1 = config.requested_gain;
@@ -576,6 +593,15 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, WideSceneKeepsDivisorAndVerticalPadOnlyTran
   ASSERT_EQ(far_field.size(), width);
   EXPECT_NEAR(shifted.front(), 1.4f * config.requested_gain, 1e-7f);
   EXPECT_NEAR(shifted.front() - far_field.front(), 2.0f * config.requested_gain, 1e-7f);
+  config.coordinate_reserved0 = 0.8f;
+  observe(160000u, 0.0f, 8.0f);
+  const auto closer = map_and_limit(8.0f, true);
+  ASSERT_EQ(closer.size(), width);
+  EXPECT_NEAR(closer.front() - near_field.front(), 2.f * (shifted.front() - near_field.front()), 1e-7f);
+  EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), 0.25f);
+  config.coordinate_reserved0 = 0.81f;
+  observe(180000u, 0.0f, 8.0f);
+  EXPECT_FLOAT_EQ(scalar(v2::frame_valid), 0.0f);
 }
 
 TEST_F(HostSbsAdaptiveCameraGpuTest, HostMeanAdapterStartsImmediatelyWithModelAmplitudePrior) {

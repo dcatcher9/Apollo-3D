@@ -505,6 +505,11 @@ TEST_F(Game3DHostConversion, OffsetGameWindowKeepsMaskUnderlayAndDumpInTheirOwnC
   ink[local] = ink[local + 5] = 0xffffffffu;
   mask[(y - 817) * cw + x] = mask[(y - 817) * cw + x + 5] = 1u;
   native[local] = 0xff161616u;
+  for (UINT edge : {2u, cw - 3u}) {
+    pixels[(top + y) * w + left + edge] = 0xffffffffu;
+    ink[y * cw + edge] = 0xffffffffu;
+    mask[(y - 817) * cw + edge] = 1u;
+  }
   auto source = make_texture(w, h, format, pixels.data(), w * 4);
   auto coverage = make_texture(cw, ch, format, ink.data(), cw * 4);
   auto before = make_texture(cw, ch, format, native.data(), cw * 4);
@@ -541,7 +546,7 @@ TEST_F(Game3DHostConversion, OffsetGameWindowKeepsMaskUnderlayAndDumpInTheirOwnC
   const auto kind = read(pair.background_kind.image.Get());
   EXPECT_EQ(kind[at], 2);
   EXPECT_EQ(kind[at + 5], 1);
-  EXPECT_EQ(std::count(kind.begin(), kind.end(), 0), w * h - 2);
+  EXPECT_EQ(std::count(kind.begin(), kind.end(), 0), w * h - 4);
   const auto overlay = read(pair.ink.image.Get());
   EXPECT_EQ(overlay[at * 4 + 3], 255);
   EXPECT_EQ(overlay[(at + 5) * 4 + 3], 255);
@@ -561,6 +566,10 @@ TEST_F(Game3DHostConversion, OffsetGameWindowKeepsMaskUnderlayAndDumpInTheirOwnC
     EXPECT_EQ(packed[pos * 4], 255);
     EXPECT_EQ(packed[(pos + 1) * 4], 0);
     EXPECT_EQ(packed[(pos + 5) * 4], 255);
+    const auto origin = ((top + y) * 2 + eye) * w + left;
+    EXPECT_EQ(packed[(origin - 4) * 4], 0);
+    EXPECT_EQ(packed[(origin + cw + 3) * 4], 0);
+    EXPECT_EQ(packed[(origin + (eye ? cw - 9 : 8)) * 4], 255);
   }
   region.authority = models::depth_analysis_authority_e::chromium_video;
   EXPECT_EQ(split(true), nullptr);

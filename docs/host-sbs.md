@@ -76,8 +76,8 @@ with their callers. ReShade games that export a finished stereo pair bypass this
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 150/tag `0xE79A578B`, canonical SHA-256
-`808c7cd0796201f7f8fcfa9a80641f278a224cb68bc0e3e38a182643521b98a3`. It binds the
+schema 152/tag `0xDF5A3CC7`, canonical SHA-256
+`060b283327b7ea2e4889398709f5536fd33236a17480698d8e8d3a3828b27dc6`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -96,8 +96,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 17 | `f1a66c6be1c5a041db71e2d30114df35f903bfeb1da3601a9236e94309271f85` |
-| `parallax_v2_live_renderer` | 2 | `4c78c00a02e0274cba48a27db45738074236c98ae30d26aa9a6feec3bbc52a75` |
+| `parallax_v2_producer` | 17 | `417094b6ab789264c30d6c353feb19000515fb7b1eb202f330fa8ddc767f7b1b` |
+| `parallax_v2_live_renderer` | 2 | `1343604e909be8afbdcdc34265b247b7496276ef20d66f2af54fcc31ccf242d4` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -184,6 +184,11 @@ The floor is the existing model-specific artistic amplitude reference, not a mea
 or a conversion to physical inverse distance. It prevents tiny positive contrast from automatically
 earning full stereo strength. No normalized `[0,1]` depth texture is needed. This adapter does not
 establish a universal physical calibration between DAV2 values and Game 3D device/camera depth.
+
+A horizontal pad change applies the new target divisor immediately if the change in the
+floor affects this observation. An invalid observation retains the last applied floor
+ratio in the sealed camera until the next usable observation. Further pad edits compare
+the latest request with that original ratio. A vertical-only change leaves this logic alone.
 
 Each fresh valid observation sets `zero = zero_target` immediately. Adding the same offset to
 every raw depth therefore moves zero by the same amount on that frame. A composition change
@@ -534,7 +539,9 @@ of signed FP32 keys gives the nearest-rank P95, the same rank as ordinary group 
 All visible dialogue shares this one value, with no forward bias, floor or frame history.
 A draw without samples uses zero. The overlay scales the local disparity by client width
 over captured width once and shifts the two eyes in opposite directions inside the content
-fit. Luma and chroma both come from the result. Text leaves the scene's eye fields intact.
+fit. The destination is clipped to the intersection of the client and the analysed region
+before either eye samples the shifted ink. Luma and chroma both come from the result.
+Text leaves the scene's eye fields intact.
 The matte is
 local to the analysed rectangle and its clipped row band. Both layer surfaces stay in
 desktop coordinates. The helper's underlay uses client coordinates, so moving a window
@@ -543,8 +550,13 @@ client and analysis boundaries. A Chromium video region cannot select this path.
 
 The optional Direct2D underlay covers a recent opaque redraw at 1:1 scale. The helper
 copies the previous text rows with a small margin before the first draw after a clear
-and publishes only pixels under ink. The host checks process creation time, dimensions,
-row bounds, freshness and both sequence counters. It tests the candidate colour against
+and publishes only pixels under ink after a successful EndDraw. The next EndDraw on
+that target invalidates the previous copy before presentation even if glyphs repeat. The host
+checks process creation time, dimensions, row bounds, freshness and both sequence
+counters. Each redraw may supply a single desktop content timestamp at or after EndDraw submission
+and within 50 ms of it. A cursor-only repeat with the same content timestamp can share it.
+An older helper without the timestamp still supplies the mask for local reconstruction.
+The shader tests the candidate colour against
 the captured composite. Opaque ink hides its background completely, so this test cannot
 prove the two frames coincide. Where the underlay is missing or rejected, the shader
 estimates the hidden colour from the current frame. It searches along eight directions
@@ -658,7 +670,7 @@ mapping cannot survive a resize or mode change. The boost precedes the hard boun
 spatial limiters. Full-width content and packed Game 3D exports are unchanged.
 
 The effective zero is `zero - D * zero_adjustment`. The vertical axis ranges from
-`-0.20` to `+0.40` in steps of `0.01`, starting at zero. Positive moves the image
+`-0.20` to `+0.80` in steps of `0.01`, starting at zero. Positive moves the image
 toward the viewer. The adjustment occupies the first spare coordinate constant in the live
 GPU mapping and leaves camera observations and adaptation intact. Local and offline paths keep zero adjustment.
 

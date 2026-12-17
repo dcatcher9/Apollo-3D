@@ -34,7 +34,7 @@ namespace stream {
     const int adjustment = bytes[2] < 128 ? bytes[2] : int(bytes[2]) - 256;
     if ((bytes[0] != HOST_SBS_STRENGTH_VERSION && bytes[0] != HOST_SBS_PAD_VERSION) ||
         (bytes[0] == HOST_SBS_STRENGTH_VERSION && adjustment != 0) ||
-        adjustment < -20 || adjustment > 40 ||
+        adjustment < -20 || adjustment > 80 ||
         bytes[1] > static_cast<std::uint8_t>(strength_source_e::game) || bytes[3] != 0) {
       return std::nullopt;
     }

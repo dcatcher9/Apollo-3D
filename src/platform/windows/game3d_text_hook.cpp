@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "game3d_win32_util.h"
 #include "game3d_text_hook.h"
+#include "misc.h"
 
 #include "tools/text_hook/text_hook_shared.h"
 
@@ -147,6 +148,8 @@ namespace platf::game3d::text_hook {
       underlay_ = nullptr;
     }
     next_underlay_open_ = 0;
+    bound_underlay_ = 0;
+    bound_content_ = {};
     if (coverage_) {
       UnmapViewOfFile(coverage_);
     }
@@ -259,6 +262,7 @@ namespace platf::game3d::text_hook {
   }
 
   bool reader_t::read_underlay(const text_t &text, std::uint64_t creation_time,
+                               std::chrono::steady_clock::time_point content_time,
                                const std::function<void(const void *)> &upload) {
     namespace shared = sunshine_text_hook;
     if (!still_current(text) || !text.surface_width || text.top >= text.bottom ||
@@ -279,13 +283,25 @@ namespace platf::game3d::text_hook {
     if (header.process_created != creation_time) return false;
     plane->requested_ms = now;
     const auto sequence = header.sequence;
+    const auto completed = header.completed_qpc;
     const auto first = header.top, end = header.bottom;
     if (!sequence || (sequence & 1u) || header.mask_sequence != text.sequence ||
         now - header.drawn_ms > 50u || header.width != text.surface_width || header.height != text.surface_height ||
         first > text.top || end < text.bottom || end > text.surface_height ||
         end - first > shared::underlay_pixels / text.surface_width) return false;
+    // Static glyphs can survive many different backgrounds. Bind a redraw to only
+    // one content timestamp, allowing repeats of that capture (including cursor moves).
+    if (completed <= 0 || (bound_underlay_ == sequence && bound_content_ != content_time)) return false;
+    const auto clock_now = std::chrono::steady_clock::now();
+    const auto counter = platf::qpc_counter();
+    if (completed > counter || counter - completed > platf::qpc_frequency()) return false;
+    const auto drawn_at = clock_now - platf::qpc_time_difference(counter, completed);
+    if (content_time < drawn_at || content_time > drawn_at + 50ms || content_time > clock_now) return false;
     upload(plane->bgra + (text.top - first) * text.surface_width);
-    return header.sequence == sequence && still_current(text);
+    if (header.sequence != sequence || !still_current(text)) return false;
+    bound_underlay_ = sequence;
+    bound_content_ = content_time;
+    return true;
   }
 
   std::string detail::injector_failure(const std::uint32_t exit_code) {

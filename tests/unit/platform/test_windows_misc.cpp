@@ -1266,6 +1266,20 @@ namespace {
     EXPECT_EQ(host_sbs_completed_source_action(captured, admission, {}, completed), host_sbs_completed_source_action_e::repeat_packed);
   }
 
+  TEST(WindowsHostSbsCompletedSourceTest, HeldExportPollsUntilTheCurrentPadWasDrawn) {
+    using platf::dxgi::detail::packed_pad_pending;
+    config::video_t::sbs_t settings;
+    const config::stereo_position_t first {2.f, 0.f}, drag {2.f, .23f};
+    settings.live_game_strength = std::make_shared<config::live_stereo_t>(first);
+    EXPECT_FALSE(packed_pad_pending(settings, std::nullopt));
+    EXPECT_FALSE(packed_pad_pending(settings, first));
+    settings.live_game_strength->store(drag);
+    EXPECT_TRUE(packed_pad_pending(settings, first));
+    EXPECT_FALSE(packed_pad_pending(settings, drag));
+    settings.live_game_strength->store({3.f, .23f});
+    EXPECT_TRUE(packed_pad_pending(settings, drag));
+  }
+
   TEST(WindowsHostSbsCompletedSourceTest, TextGameFollowsGameOwnerIndependentlyOfHostDepth) {
     using platf::dxgi::detail::requested_depth_strength;
     config::video_t::sbs_t settings;

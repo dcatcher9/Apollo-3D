@@ -2752,6 +2752,7 @@ namespace platf::sbs_debug {
              << "depth_input_right=" << completed.depth_input_region.right << '\n'
              << "depth_input_bottom=" << completed.depth_input_region.bottom << '\n'
              << "parallax_v2_window_multiplier=" << completed.parallax_v2_window_multiplier << '\n'
+             << "parallax_v2_zero_adjustment=" << completed.parallax_v2_zero_adjustment << '\n'
              << "parallax_v2_mapping_gain=" << completed.parallax_v2_requested_gain * completed.parallax_v2_window_multiplier << '\n'
              << "depth_input_analysis_generation="
              << completed.depth_input_region.analysis_generation << '\n'

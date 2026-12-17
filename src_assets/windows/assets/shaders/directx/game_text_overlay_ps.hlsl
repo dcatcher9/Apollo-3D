@@ -17,6 +17,11 @@ float4 main_ps(float4 position : SV_Position, float2 packed : TEXCOORD0) : SV_Ta
     uint width,height;
     Ink.GetDimensions(width,height);
     if (any(uv < 0) || any(uv >= 1)) discard;
+    // Clip the destination before translating the sample. A window owns neither
+    // the neighbouring desktop nor the part of its client outside the analysis.
+    float2 dst = uv * float2(width, height);
+    float2 client = (dst - rect.xy) * rect.zw;
+    if (any(dst < region.xy) || any(dst >= region.zw) || any(client < 0) || any(client >= 1)) discard;
     float q = asfloat(Plane[0]) * (float(region.z - region.x) / float(width));
     uv.x += packed.x > 0.5f ? q : -q;
     if (any(uv < 0) || any(uv >= 1) || uv.y * height < first || uv.y * height >= endRow) discard;

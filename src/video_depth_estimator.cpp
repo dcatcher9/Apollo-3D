@@ -4907,6 +4907,7 @@ namespace models {
       float requested_pop_strength = 0.0f;
       float requested_gain = 0.0f;
       float mapping_multiplier = 1.0f;
+      float zero_adjustment = 0.0f;
     };
 
     // Both completion paths call this only after ordered postprocess, receipt and debug copies.
@@ -4928,6 +4929,7 @@ namespace models {
       completed.requested_pop_strength = parallax_v2_pop.strength();
       completed.requested_gain = parallax_v2_pop.gain();
       completed.mapping_multiplier = window_multiplier;
+      completed.zero_adjustment = parallax_v2_pop.adjustment();
       if (!completed.gpu_undecided) {
         gpu_undecided_requires_force_infer_refresh = false;
       }
@@ -5042,6 +5044,7 @@ namespace models {
         r.parallax_v2_requested_pop_strength = completed.requested_pop_strength;
         r.parallax_v2_requested_gain = completed.requested_gain;
         r.parallax_v2_window_multiplier = completed.mapping_multiplier;
+        r.parallax_v2_zero_adjustment = completed.zero_adjustment;
         r.parallax_v2_joint_plane_mode = joint_plane_mode;
       }
       r.raw_width = target_w;
@@ -5738,6 +5741,8 @@ namespace models {
         mark_terminal_failure();
         return false;
       }
+      // The sealed camera now owns any pending change across invalid observations.
+      previous_pad_gain = 0.0f;
 
       if (normalized_depth_diagnostics_enabled) {
         dispatch_normalized_depth_diagnostics();
@@ -6374,7 +6379,9 @@ namespace models {
       // completes.
       const float prior_gain = parallax_v2_pop.gain();
       const bool pad_changed = parallax_v2_pop.admit_root();
-      previous_pad_gain = prior_gain != parallax_v2_pop.gain() ? prior_gain : 0.0f;
+      if (!previous_pad_gain && prior_gain != parallax_v2_pop.gain()) {
+        previous_pad_gain = prior_gain;
+      }
       const float multiplier = window_parallax_multiplier(input_region, requested_text_game);
       if (multiplier != window_multiplier) {
         window_multiplier = multiplier;

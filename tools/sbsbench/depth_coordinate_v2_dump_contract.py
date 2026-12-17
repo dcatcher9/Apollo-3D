@@ -1099,7 +1099,10 @@ def _validate_adaptive_controller_tail(values: Dict[str, Any]) -> None:
     cap = values["gain_display_limit"]
     samples = 1
     limit = _DEFAULTS.direct_container_limit
-    if (armed > 1 or count > samples or values["gain_reserved0"] != 0 or
+    pending = _float32_bits(values["gain_pending_floor_ratio_bits"])
+    if (armed > 1 or count > samples or
+            (values["gain_pending_floor_ratio_bits"] != 0 and (armed != 0 or count != 1 or
+             not _DEFAULTS.host_floor_min_ratio <= pending <= _DEFAULTS.host_floor_max_ratio)) or
             values["gain_reserved1"] != 0 or (armed != 0 and last == 0) or
             not 0.0 <= cap <= _float32(limit)):
         raise ValueError("adaptive controller tail has invalid clock, count, reserved words or display budget")

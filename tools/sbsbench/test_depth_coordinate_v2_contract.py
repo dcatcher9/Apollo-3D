@@ -242,6 +242,10 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             149: "0ec08534648c68fb134bf74ed662269d117277f9f8b90d65cd4993358bf916ee",
             # Link the Host divisor floor to horizontal strength.
             150: "808c7cd0796201f7f8fcfa9a80641f278a224cb68bc0e3e38a182643521b98a3",
+            # Keep a pending floor through invalid observations in camera word 26.
+            151: "893a9f35a3428a4bbff2329d93066f377d97913445ee3839d24d72b6039a5328",
+            # Extend vertical placement toward the viewer to +0.80.
+            152: "060b283327b7ea2e4889398709f5536fd33236a17480698d8e8d3a3828b27dc6",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -249,14 +253,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0xE79A578B)
+        self.assertEqual(generator.contract_tag(contract), 0xDF5A3CC7)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "e79a578bbe52137c6907a2013f18c6e98361fe371a554700931789564f5712e1",
+            "df5a3cc7b2731f9b3555024c0ce34ede909313d23c8e92deb4f7926da5fa6ec3",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "f1a66c6be1c5a041db71e2d30114df35f903bfeb1da3601a9236e94309271f85",
+            "417094b6ab789264c30d6c353feb19000515fb7b1eb202f330fa8ddc767f7b1b",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -320,7 +324,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 "gain_target_inverse_scale", "gain_target_nearest", "gain_display_limit",
                 "gain_seed_first_low", "gain_seed_first_high",
                 "gain_seed_last_low", "gain_seed_last_high",
-                "gain_seed_mean_nearest", "gain_seed_mean_zero", "gain_reserved0", "gain_reserved1",
+                "gain_seed_mean_nearest", "gain_seed_mean_zero", "gain_pending_floor_ratio_bits", "gain_reserved1",
             ],
         )
         uint_fields = [field for field in fields if field["gpu_encoding"] == "uint_bits"]
@@ -338,7 +342,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 ("gain_clock_armed", 0), ("gain_seed_count", 0),
                 ("gain_seed_first_low", 0), ("gain_seed_first_high", 0),
                 ("gain_seed_last_low", 0), ("gain_seed_last_high", 0),
-                ("gain_reserved0", 0), ("gain_reserved1", 0),
+                ("gain_pending_floor_ratio_bits", 0), ("gain_reserved1", 0),
             ],
         )
         self.assertEqual(fields[2]["initial"], 0.0)
@@ -476,7 +480,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 150u',
+                'contract_schema = 152u',
                 'text_mask_contract_schema = 47u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
@@ -515,7 +519,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 150u',
+                '#define V2_CONTRACT_SCHEMA 152u',
                 '#define V2_TEXT_IDENTITY_RECIPE 28u',
                 '#define V2_TEXT_IDENTITY_SCHEMA 6u',
                 '#define V2_TEXT_IDENTITY_MATTE_VALID_WORD 23u',

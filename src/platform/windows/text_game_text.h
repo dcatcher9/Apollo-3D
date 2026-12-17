@@ -94,13 +94,15 @@ namespace platf::dxgi {
      * @param captured The captured picture about to be analysed.
      * @param sdr_white What SDR white is in an HDR capture, in scRGB units.
      * @param now When the frame is submitted; it ages the rows the mask keeps.
+     * @param content_time Desktop picture timestamp, independent of cursor-only updates.
      */
     std::optional<models::given_text_mask_t> give_text(
       ID3D11Device *device,
       ID3D11DeviceContext *context,
       const D3D11_TEXTURE2D_DESC &captured,
       float sdr_white,
-      time_point_t now
+      time_point_t now,
+      time_point_t content_time = {}
     );
 
     ID3D11ShaderResourceView *underlay() noexcept {

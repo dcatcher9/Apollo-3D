@@ -58,7 +58,7 @@ TEST(HostSbsStrengthRequest, PadCarriesSignedHundredthsWithStrength) {
     auto body = strength_request(3.2f, 2, 1);
     body[2] = static_cast<char>(step);
     const auto result = stream::decode_host_sbs_strength_payload(body);
-    ASSERT_EQ(result.has_value(), step >= -20 && step <= 40);
+    ASSERT_EQ(result.has_value(), step >= -20 && step <= 80);
     if (result) {
       EXPECT_EQ(result->strength, 3.2f);
       EXPECT_EQ(result->zero_adjustment, step / 100.f);

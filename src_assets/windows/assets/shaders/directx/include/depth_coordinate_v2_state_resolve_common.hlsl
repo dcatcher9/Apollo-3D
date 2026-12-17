@@ -121,8 +121,8 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
         camera_state.seed_times = uint4(now, now);
         camera_state.seed_values = uint4(asuint(float2(target_reference, target_zero)), 0u, 0u);
         inverse_scale = target_inverse;
-    } else if (V2_PREVIOUS_GAIN > 0.0f &&
-               max(half_span, V2DepthFloor(V2_PREVIOUS_GAIN)) != target_reference) {
+    } else if (camera_state.seed_values.z != 0u &&
+               max(half_span, v2_raw_coordinate_scale * asfloat(camera_state.seed_values.z)) != target_reference) {
         // The viewer may be adjusting a paused frame with only one fresh root.
         // Apply the new floor immediately when it affects this observation.
         inverse_scale = target_inverse;
@@ -141,6 +141,7 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
         inverse_scale = next_inverse;
     }
     // Center on this depth field even when the scale clock is only rearming.
+    camera_state.seed_values.z = 0u;
     active = float4(target_zero, inverse_scale, v2_convergence_curve_default, 1.0f);
     V2_STATE_CALIBRATION_REVISION(control) = asfloat(
         IncrementExactCounter(asuint(V2_STATE_CALIBRATION_REVISION(control))));
@@ -206,6 +207,11 @@ void ResolveDepthCoordinateV2State() {
         StoreCameraState(active, control, mapping_state, camera_state);
         return;
     }
+
+    // During an interruption retain the floor from the last applied position, even if
+    // the viewer drags again before we get a usable observation. Word 26 is sealed.
+    if (camera_initialized && camera_state.seed_values.z == 0u && V2_PREVIOUS_GAIN > 0.0f)
+        camera_state.seed_values.z = asuint(V2DepthFloorRatio(V2_PREVIOUS_GAIN));
 
     // The health buffer is an independently authenticated producer. A stale or same-sized foreign
     // buffer makes this frame unavailable, but it must not erase the established adaptive camera.

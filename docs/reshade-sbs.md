@@ -7704,6 +7704,11 @@ IDR, reference-invalidation, stream-gamma, video-mode and shutdown requests, and
 reinit, wake an independent provider's encode loop at once; a reference invalidation then encodes
 a recovery frame immediately, like an IDR.
 
+While the receiver holds a packed export, a changed Game 3D pad position also requests
+conversion at the next provider slot. The converter can shift the retained eyes immediately
+and forwards strength to the producer for its next render. It acknowledges only the
+position sampled for that draw, so a second change during conversion remains pending.
+
 The cursor no longer needs a full-frame scratch copy: only its changed rectangles, grown by
 `ceil(5 + 3/s)` texels where s is the most minified pass's scale, are copied (decoded to FP16 scRGB
 for a PQ export) into a frame-sized patch, the existing blend draws run on the patch, and each

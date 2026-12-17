@@ -1544,6 +1544,13 @@ namespace {
     words[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
     words[v2::renderer_authorization_bits] = v2::contract_tag;
     ASSERT_TRUE(matches());
+    frame.parallax_v2_zero_adjustment = .8f;
+    EXPECT_TRUE(matches());
+    frame.parallax_v2_zero_adjustment = .81f;
+    EXPECT_FALSE(matches());
+    frame.parallax_v2_zero_adjustment = -.21f;
+    EXPECT_FALSE(matches());
+    frame.parallax_v2_zero_adjustment = -.2f;
     words[v2::frame_valid] = 0u;
     words[v2::renderer_authorization_bits] = 0u;
     words[v2::gain_clock_armed] = 0u;

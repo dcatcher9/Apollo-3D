@@ -362,6 +362,14 @@ namespace platf::dxgi {
                      config::stereo_position_t {static_cast<float>(settings.pop_strength), settings.zero_adjustment};
     }
 
+    [[nodiscard]] inline bool packed_pad_pending(
+      const config::video_t::sbs_t &settings,
+      const std::optional<config::stereo_position_t> &applied
+    ) noexcept {
+      return applied && settings.live_game_strength &&
+             settings.live_game_strength->load(std::memory_order_relaxed) != *applied;
+    }
+
     /** Consume or redeliver work already completed for this immutable captured image.
      *
      * This runs before changed-source arbitration. The caller separately proves that retained
