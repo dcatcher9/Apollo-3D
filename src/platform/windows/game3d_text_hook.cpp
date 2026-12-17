@@ -142,6 +142,11 @@ namespace platf::game3d::text_hook {
   }
 
   void reader_t::close() {
+    if (underlay_) {
+      UnmapViewOfFile(underlay_);
+      underlay_ = nullptr;
+    }
+    next_underlay_open_ = 0;
     if (coverage_) {
       UnmapViewOfFile(coverage_);
     }
@@ -251,6 +256,36 @@ namespace platf::game3d::text_hook {
   bool reader_t::still_current(const text_t &text) const {
     const auto *state = static_cast<const volatile sunshine_text_hook::snapshot_t *>(state_);
     return state && text.pixels == coverage_ && state->sequence == text.sequence;
+  }
+
+  bool reader_t::read_underlay(const text_t &text, std::uint64_t creation_time,
+                               const std::function<void(const void *)> &upload) {
+    namespace shared = sunshine_text_hook;
+    if (!still_current(text) || !text.surface_width || text.top >= text.bottom ||
+        text.bottom > text.surface_height || text.surface_width > shared::max_surface_extent) return false;
+    const DWORD now = GetTickCount();
+    if (!underlay_) {
+      if (next_underlay_open_ && static_cast<LONG>(now - next_underlay_open_) < 0) return false;
+      next_underlay_open_ = now + 500u;
+      const auto name = std::wstring {shared::underlay_prefix} + std::to_wstring(process_id_);
+      if (HANDLE section = OpenFileMappingW(FILE_MAP_WRITE, FALSE, name.c_str())) {
+        underlay_ = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, sizeof(shared::underlay_t));
+        CloseHandle(section);
+      }
+      if (!underlay_) return false;
+    }
+    auto *plane = static_cast<shared::underlay_t *>(underlay_);
+    const volatile auto &header = *plane;
+    if (header.process_created != creation_time) return false;
+    plane->requested_ms = now;
+    const auto sequence = header.sequence;
+    const auto first = header.top, end = header.bottom;
+    if (!sequence || (sequence & 1u) || header.mask_sequence != text.sequence ||
+        now - header.drawn_ms > 50u || header.width != text.surface_width || header.height != text.surface_height ||
+        first > text.top || end < text.bottom || end > text.surface_height ||
+        end - first > shared::underlay_pixels / text.surface_width) return false;
+    upload(plane->bgra + (text.top - first) * text.surface_width);
+    return header.sequence == sequence && still_current(text);
   }
 
   std::string detail::injector_failure(const std::uint32_t exit_code) {

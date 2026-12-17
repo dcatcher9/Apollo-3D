@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rayneo_wear_monitor.h"
+#include "src/config.h"
 #include "src/platform/common.h"
 #include "src/session_resume_lifecycle.h"
 
@@ -590,7 +591,7 @@ namespace ar_glasses {
   bool set_local_source(bool game);
   /** Each local surface owns the Host 3D strength of its conversion: the value its presenter
    * follows while 3D runs. */
-  std::shared_ptr<std::atomic<float>> local_strength_source(bool monitor);
+  std::shared_ptr<config::live_stereo_t> local_strength_source(bool monitor);
   /** The strength of the chosen surface, and of each one, to two decimals. */
   double local_strength();
   double monitor_strength();

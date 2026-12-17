@@ -52,10 +52,15 @@ namespace platf::sbs_debug {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> matte;
     Microsoft::WRL::ComPtr<ID3D11Buffer> geometry_constants, subtitle_constants;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> eyes;
+    bool game_layers = false, native_input = false;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> game_original, game_ink, game_background_kind;
 
     void release_resources() noexcept {
       matte.Reset();
       eyes.Reset();
+      game_original.Reset();
+      game_ink.Reset();
+      game_background_kind.Reset();
       geometry_constants.Reset();
       subtitle_constants.Reset();
     }
@@ -193,6 +198,7 @@ namespace platf::sbs_debug {
     float parallax_v2_raw_coordinate_scale = 0.0f;
     float parallax_v2_requested_pop_strength = 0.0f;
     float parallax_v2_requested_gain = 0.0f;
+    float parallax_v2_window_multiplier = 1.0f;
     std::uint32_t parallax_v2_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;
     models::input_color_space color_space {};
     std::string depth_model;

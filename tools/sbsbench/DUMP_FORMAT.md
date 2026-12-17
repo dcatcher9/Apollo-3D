@@ -8,6 +8,31 @@ schema are historical artifacts and are rejected by the current reader; schema 5
 describe subtitles as lines and rectangles, which the host no longer produces. Retired
 SLR3--SLR9, GST/OGR/ORS, and offline overlay-detector packages are intentionally unsupported.
 
+## Game 3D text layers
+
+For a Game 3D draw with separated text, schema 54 records
+`subtitle_conditioning.mode = game-text-layers-v2` and protection `ink-p95-overlay`.
+The reader also accepts v1 with its original `screen-plane-overlay` protection.
+The depth source and the
+inverse warp use the cleaned scene (`source.png` and native `render_source.bin`).
+`depth_input_source.png` shows the exact analysis rectangle. The final `sbs.png`
+includes the text composited after the scene warp. In v2 the shared text disparity is
+the signed nearest-rank P95 of post-limit Base at visible, successfully separated ink
+centres, in analysis-local U before embedding. The inverse map
+describes the scene only. Ordinary group replay cannot recreate this last blend.
+
+The optional full-source snapshots `game_original.bin` and `game_ink.bin` use
+the render source's transfer and native format. The latter stores premultiplied
+RGBA in that format, including coverage. The corresponding PNGs preview the original
+capture and text over black. The helper's visible matte stays in band coordinates.
+`game_background_kind.u8` has one byte per full-source pixel in row-major order.
+Zero means unchanged, one estimated from nearby scene pixels, two recovered using
+the game's pre-text copy, and three left unresolved. The GPU counts are reported
+under `background_pixels` in `subtitle_conditioning.json`. A null count means
+the map could not be collected. `native_input` alone says the helper offered a
+copy, even if no pixels passed validation. Check artifact availability in
+`actual_draw_evidence.json` before reading optional files.
+
 ## Current package
 
 `dump_manifest.json` binds the exact source frame, analysis domain, model/preprocess provenance,
@@ -224,7 +249,11 @@ destination identity by the full captured width to measure one-eye source pixels
 separation is twice a symmetric one-eye offset; these units must not be mixed.
 
 The sole adaptive policy (diagnostic identity3) uses the authenticated linear Candidate
-`clamp(requested_gain*(raw-zero)/D, -0.04, +0.04)`, with no depth curve or soft envelope.
+`clamp(mapping_gain*((raw-zero)/D + zero_adjustment), -0.04, +0.04)`.
+The camera's requested gain remains tied to pad strength. The mapping stage multiplies it
+by the [window multiplier](../../docs/host-sbs.md) before limiting. New live dumps record
+`parallax_v2_window_multiplier` and `parallax_v2_mapping_gain` in `meta.txt`.
+Earlier dumps used a multiplier of one.
 Candidate and the post-limiter field remain separate actual numeric artifacts.
 The signed hard endpoint is in analysis-source U; it does not bypass the native slope/shear guards.
 Older with-curve experiment artifacts retain their original geometry identity and mapping and

@@ -737,8 +737,9 @@ namespace stream {
       }
       // A running Host 3D conversion takes it with its next depth root, and the game's add-on
       // with its next frame.
-      if (live->exchange(request->strength, std::memory_order_relaxed) != request->strength) {
-        BOOST_LOG(info) << "type [IDX_SET_HOST_SBS_STRENGTH]: client set the "sv << (game ? "Game 3D"sv : "Host 3D"sv) << " strength to "sv << request->strength;
+      const config::stereo_position_t position {request->strength, request->zero_adjustment};
+      if (live->exchange(position, std::memory_order_relaxed) != position) {
+        BOOST_LOG(info) << "type [IDX_SET_HOST_SBS_STRENGTH]: client set the "sv << (game ? "Game 3D"sv : "Host 3D"sv) << " strength to "sv << request->strength << ", zero adjustment "sv << request->zero_adjustment;
         session->video->wake_encoder();
       }
     });

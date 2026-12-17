@@ -7871,10 +7871,13 @@ whose helper could not be loaded, or sees no text, is converted all the same. Du
 route: with a text game in front the button produces the Host package, as for any Host 3D frame.
 
 **The text.** The helper's text is the frame's text mask in the Host 3D text chain, in place of
-the mask the host's own network makes for a video. From there on a text game's text is treated
-like a video subtitle. Host 3D applies the same depth reuse policy, groups the visible ink on the
-depth grid, computes per-group P05/P95 and renders the ordinary per-eye scene field. How the helper's picture becomes the mask is described under
-[Given text mask](host-sbs.md#given-text-mask).
+the mask the host's own network makes for a video. On supported live frames, the host
+separates visible ink from the scene. After stereo rendering it overlays the dialogue at
+the signed P95 of the scene disparity behind its visible glyphs.
+The [game text layers](host-sbs.md#game-text-layers) section describes the optional
+Direct2D background, the current-frame estimate for other sources and the fallback
+to ordinary group protection. Dump 3D records the selected path, including the
+post-warp overlay on separated frames.
 
 **Without the helper's text.** In a game with a loaded helper, the helper's text is used only
 where the picture confirms it, and nothing else protects the game's text. Before the helper has

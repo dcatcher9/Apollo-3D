@@ -127,6 +127,15 @@ _MAXIMUM_SOURCE_PIXELS = 5120 * 2160
 
 _SUBTITLE_MODE_NONE = "none"
 _SUBTITLE_MODE_TEXT_MASK = "text-groups-v1"
+_GAME_LAYER_PROTECTIONS = {
+    "game-text-layers-v1": "screen-plane-overlay",
+    "game-text-layers-v2": "ink-p95-overlay",
+}
+_GAME_LAYER_ARTIFACTS = {
+    "clean_scene": "render_source.bin", "original": "game_original.bin",
+    "premultiplied_ink": "game_ink.bin", "background_kind": "game_background_kind.u8",
+}
+_BACKGROUND_KINDS = {"0": "unchanged", "1": "estimated", "2": "native", "3": "unresolved"}
 _SUBTITLE_PROTECTION = "per-group-p05-p95-on-final-parallax"
 _TEXT_MASK_CONTRACT_SCHEMA = coordinate_contract.TEXT_MASK.schema
 _TEXT_MASK_MODEL_NAME = coordinate_contract.TEXT_MASK.logical_model
@@ -279,7 +288,8 @@ def shadow_frame_valid_from_statistics(
         low, high, bin_width = (statistics[name] for name in (
             "percentile_low", "percentile_high", "percentile_bin_width"))
         half_span = _float32(_float32(high - low) * _float32(.5))
-        reference = _float32(max(half_span, raw_scale))
+        strength = shadow_state_constant_float32(state_document, "requested_pop_strength")
+        reference = _float32(max(half_span, _DEFAULTS.depth_floor(raw_scale, strength)))
         inverse = _float32(1.0 / reference) if reference > 0.0 else 0.0
         return bool(
             statistics["valid"] == 1.0 and statistics["percentile_valid"] == 1.0 and
@@ -1174,6 +1184,7 @@ def validate_parallax_state_words(
             (valid == 1.0 and not camera_initialized) or
             (valid == 0.0 and not (camera_initialized or camera_empty))):
         raise ValueError("ParallaxState violates frame/camera validity semantics")
+    scale = _float32(scale * _DEFAULTS.host_floor_min_ratio)
     if mode == 3 and (
             (camera_initialized and inverse > _float32(1.0 / scale) + 2.0e-6) or
             (values["gain_target_nearest"] != 0.0 and values["gain_target_nearest"] < scale) or
@@ -1365,13 +1376,14 @@ def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
             typed["mapping_state_reserved_2"] != 0):
         raise ValueError("shadow_state.json has nonzero reserved mapping state")
     _validate_adaptive_controller_tail(typed)
+    minimum = _float32(native_constants["raw_coordinate_scale"] * _DEFAULTS.host_floor_min_ratio)
     if decoded_mode == 3 and (
             (typed["inverse_scale"] > 0.0 and
-             typed["inverse_scale"] > _float32(1.0 / native_constants["raw_coordinate_scale"]) + 2.0e-6) or
+             typed["inverse_scale"] > _float32(1.0 / minimum) + 2.0e-6) or
             (typed["gain_target_nearest"] != 0.0 and
-             typed["gain_target_nearest"] < native_constants["raw_coordinate_scale"]) or
+             typed["gain_target_nearest"] < minimum) or
             (typed["gain_seed_mean_nearest"] != 0.0 and
-             typed["gain_seed_mean_nearest"] < native_constants["raw_coordinate_scale"])):
+             typed["gain_seed_mean_nearest"] < minimum)):
         raise ValueError("shadow_state.json Host amplitude reference is below the model prior")
     budget = _display_budget_for_mode(native_constants["requested_gain"], decoded_mode)
     stored_budget = typed["gain_display_limit"]
@@ -1747,6 +1759,34 @@ def _manifest_given_text_rows(manifest: Dict[str, Any]) -> tuple[int, int] | Non
     return rows["top"], rows["count"]
 
 
+def _validate_layer_inputs(subtitle, artifacts, native):
+    """The GPU classifies each recovery. The helper merely offers an input."""
+    counts = subtitle["background_pixels"]
+    area = native["width"] * native["height"]
+    if (type(subtitle["native_input"]) is not bool or
+            subtitle["background_kind_codes"] != _BACKGROUND_KINDS):
+        raise ValueError("invalid game layer source metadata")
+    if counts is not None and (
+            not isinstance(counts, dict) or set(counts) != {"estimated", "native", "unresolved"} or
+            any(type(n) is not int or n < 0 for n in counts.values()) or
+            sum(counts.values()) > area or (counts["native"] and not subtitle["native_input"])):
+        raise ValueError("invalid game layer background counts")
+    for key in ("original", "premultiplied_ink", "background_kind"):
+        name = _GAME_LAYER_ARTIFACTS[key]
+        record = artifacts.get(name)
+        if (not isinstance(record, dict) or type(record.get("available")) is not bool or
+                record.get("required") is not False or record.get("stage") != "actual draw binding observation"):
+            raise ValueError(f"invalid game layer descriptor for {name}")
+        if not record["available"]:
+            continue
+        is_kind = key == "background_kind"
+        texture = dict(native, format="DXGI_FORMAT_R8_UINT", format_value=62) if is_kind else native
+        size = area if is_kind else artifacts["render_source.bin"]["byte_count"]
+        if (record.get("texture") != texture or record.get("byte_count") != size or
+                not _is_sha256_hex(record.get("sha256")) or (is_kind and counts is None)):
+            raise ValueError(f"invalid game layer layout for {name}")
+
+
 def _validate_subtitle_conditioning_manifest(
         document: Dict[str, Any], artifacts: Dict[str, Any]) -> Dict[str, Any]:
     """Check the manifest's description of what protects text in the frame."""
@@ -1758,6 +1798,9 @@ def _validate_subtitle_conditioning_manifest(
         raise ValueError("dump_manifest.json misattributes subtitle_conditioning.json")
     subtitle = document.get("subtitle_conditioning")
     expected_keys = {"mode", "protection", "mask_rows", "mask", "artifacts"}
+    layers = isinstance(subtitle, dict) and isinstance(subtitle.get("mode"), str) and subtitle["mode"] in _GAME_LAYER_PROTECTIONS
+    if layers:
+        expected_keys.update(("native_input", "background_kind_codes", "background_pixels"))
     if not isinstance(subtitle, dict) or set(subtitle) != expected_keys:
         raise ValueError("dump_manifest.json has an invalid subtitle-protection contract")
     own_files = [name for role, name in _SUBTITLE_ARTIFACT_FILES.items() if role != "scene_field"]
@@ -1779,8 +1822,8 @@ def _validate_subtitle_conditioning_manifest(
             "artifact_files": {},
             "subtitle_evidence_complete": False,
         }
-    if mode == _SUBTITLE_MODE_TEXT_MASK:
-        if subtitle.get("protection") != _SUBTITLE_PROTECTION:
+    if mode == _SUBTITLE_MODE_TEXT_MASK or layers:
+        if subtitle.get("protection") != (_GAME_LAYER_PROTECTIONS[mode] if layers else _SUBTITLE_PROTECTION):
             raise ValueError("active text protection does not say what it protects")
         dimensions = document.get("dimensions", {})
         source_shape = dimensions.get("analysis_source", {})
@@ -1795,7 +1838,12 @@ def _validate_subtitle_conditioning_manifest(
                 raise ValueError("active text protection has unknown mask-network provenance")
             if not _subtitle_mask_shape_fits(picture, source_shape["width"], source_shape["height"]):
                 raise ValueError("mask-network shape does not fit analysis_source")
-        if subtitle.get("artifacts") != _SUBTITLE_ARTIFACT_FILES:
+        roles = dict(_SUBTITLE_ARTIFACT_FILES)
+        if layers:
+            if given_rows is None:
+                raise ValueError("game layers require a given mask")
+            roles.update(_GAME_LAYER_ARTIFACTS)
+        if subtitle.get("artifacts") != roles:
             raise ValueError("active text protection has unknown artifact roles")
         layouts = _subtitle_artifact_layouts(
             source_shape.get("width"), source_shape.get("height"), given_rows)
@@ -1814,12 +1862,14 @@ def _validate_subtitle_conditioning_manifest(
                 raise ValueError("dump_manifest.json misattributes text-protection metadata")
         if dimensions.get("render_source") != dimensions.get("source"):
             raise ValueError("native rendered source dimensions disagree with source")
+        if layers:
+            _validate_layer_inputs(subtitle, artifacts, dimensions["render_source"])
         return {
-            "mode": _SUBTITLE_MODE_TEXT_MASK,
+            "mode": mode,
             "live": True,
             "mask_given": given_rows is not None,
             "mask_rows": dict(subtitle["mask_rows"]),
-            "artifact_files": dict(_SUBTITLE_ARTIFACT_FILES),
+            "artifact_files": roles,
             "subtitle_evidence_complete": True,
         }
     raise ValueError("unsupported subtitle-protection authority")
@@ -3031,7 +3081,7 @@ def _verify_subtitle_conditioning_artifacts(
         raise ValueError("subtitle_conditioning.json is malformed") from error
     if metadata != manifest.get("subtitle_conditioning"):
         raise ValueError("subtitle_conditioning.json disagrees with the manifest")
-    if metadata.get("mode") != _SUBTITLE_MODE_TEXT_MASK:
+    if metadata.get("mode") not in (_SUBTITLE_MODE_TEXT_MASK, *_GAME_LAYER_PROTECTIONS):
         return {"mode": _SUBTITLE_MODE_NONE, "subtitle_evidence_verified": False}
     content = _subtitle_tensor_content(field_width, field_height, tensor_content)
     given_rows = _validate_subtitle_mask_rows(metadata.get("mask_rows"), source_width, source_height)
@@ -3089,8 +3139,20 @@ def _verify_subtitle_conditioning_artifacts(
     native_bpp = {87: 4, 88: 4, 28: 4, 10: 8}.get(source_layout.get("format_value"))
     if native_bpp is None or len(raw_source) != source_layout["width"] * source_layout["height"] * native_bpp:
         raise ValueError("exact rendered native source has invalid format or byte length")
+    if metadata["mode"] in _GAME_LAYER_PROTECTIONS:
+        for key in ("original", "premultiplied_ink", "background_kind"):
+            name = _GAME_LAYER_ARTIFACTS[key]
+            if artifacts[name]["available"]:
+                data = _read_hashed_artifact(dump_dir, artifacts, name)
+                if key == "background_kind":
+                    counts = {label: data.count(int(value)) for value, label in _BACKGROUND_KINDS.items()}
+                    if sum(counts.values()) != len(data):
+                        raise ValueError("unknown game layer background kind")
+                    del counts["unchanged"]
+                    if counts != metadata["background_pixels"]:
+                        raise ValueError("game layer background counts disagree with the GPU map")
     return {
-        "mode": _SUBTITLE_MODE_TEXT_MASK, "subtitle_evidence_verified": True,
+        "mode": metadata["mode"], "subtitle_evidence_verified": True,
         "scene_ready": scene_ready, "publication_timestamp_us": publication_timestamp,
         "evidence_frame_id": evidence_frame_id, "depth_kept": depth_kept,
         "scene_observation_timestamp_us": state_timestamp,

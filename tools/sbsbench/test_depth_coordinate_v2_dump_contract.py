@@ -2614,6 +2614,42 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 (json.dumps(trace["decoded"], indent=2) + "\n").encode("utf-8"))
         (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
+    def test_separated_game_dump_checks_pixel_sources_against_gpu_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
+            manifest, _ = self._activate_synthetic_text_mask_dump(
+                root, manifest, protected=True, given_rows=(640, 96))
+            subtitle = manifest["subtitle_conditioning"]
+            subtitle.update(mode="game-text-layers-v1", protection="screen-plane-overlay",
+                            native_input=True, background_kind_codes=dict(dump_contract._BACKGROUND_KINDS),
+                            background_pixels={"estimated": 1, "native": 2, "unresolved": 0})
+            subtitle["artifacts"].update(dump_contract._GAME_LAYER_ARTIFACTS)
+            source = manifest["dimensions"]["source"]
+            area = source["width"] * source["height"]
+            raw_size = manifest["artifacts"]["render_source.bin"]["byte_count"]
+            for name in ("game_original.bin", "game_ink.bin", "game_background_kind.u8"):
+                kind = name.endswith(".u8")
+                payload = bytes([2, 1, 2]) + bytes(area - 3) if kind else bytes(raw_size)
+                manifest["artifacts"][name] = {
+                    "available": True, "required": False, "stage": "actual draw binding observation",
+                    "texture": dict(source, format="DXGI_FORMAT_R8_UINT", format_value=62) if kind else source,
+                    "byte_count": len(payload), "description": "test capture", "unavailable_reason": ""}
+                self._write_hashed_payload(root, manifest, name, payload)
+            self._write_hashed_payload(root, manifest, "subtitle_conditioning.json", json.dumps(subtitle).encode())
+            (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            verified = dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]
+            self.assertEqual(verified["mode"], "game-text-layers-v1")
+            subtitle.update(mode="game-text-layers-v2", protection="ink-p95-overlay")
+            self._write_hashed_payload(root, manifest, "subtitle_conditioning.json", json.dumps(subtitle).encode())
+            (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            verified = dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]
+            self.assertEqual(verified["mode"], "game-text-layers-v2")
+            self._write_hashed_payload(root, manifest, "game_background_kind.u8", bytes(area))
+            (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "background counts disagree"):
+                dump_contract.verify_v2_dump_geometry(root)
+
     def test_given_mask_dump_is_the_ordinary_package_over_the_given_rows(self):
         import numpy as np
 

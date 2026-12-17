@@ -1623,7 +1623,7 @@ namespace ar_glasses {
       presenter_config.sbs_config.live_pop_strength = local_strength_source(monitor_surface_);
       presenter_config.sbs_config.live_game_strength = presenter_config.sbs_config.live_pop_strength;
       presenter_config.sbs_config.pop_strength =
-        presenter_config.sbs_config.live_pop_strength->load(std::memory_order_relaxed);
+        presenter_config.sbs_config.live_pop_strength->load(std::memory_order_relaxed).strength;
       // The saved choice only picks the source. A game's own stereo takes the same Game 3D
       // route on glasses as on the shutter monitor and in a remote stream.
       if (!monitor_surface_ && presentation_target.game_source && presenter_config.sbs_mode == ::video::SBS_AI) {

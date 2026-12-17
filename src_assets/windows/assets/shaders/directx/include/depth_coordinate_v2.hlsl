@@ -16,12 +16,24 @@ bool V2JointPlaneModeValid(uint mode) {
     return mode == V2_ADAPTIVE_POLICY_ID;
 }
 
+// The first spare coordinate word carries the live normalized zero shift.
+#define V2_ZERO_ADJUSTMENT v2_coordinate_reserved0
+// Nonzero only on the first root after a horizontal pad change.
+#define V2_PREVIOUS_GAIN v2_coordinate_reserved1
+
+float V2DepthFloor(float gain) {
+    float strength = gain / v2_gain_per_pop;
+    float ratio = 1.0f + (v2_host_floor_neutral_strength - strength) * v2_host_floor_slope;
+    return v2_raw_coordinate_scale * clamp(ratio, v2_host_floor_min_ratio, v2_host_floor_max_ratio);
+}
+
 bool V2JointPlaneConstantsValid() {
     return V2JointPlaneModeValid(v2_joint_plane_mode) &&
         v2_joint_plane_reserved0 == 0u && v2_joint_plane_reserved1 == 0u &&
         v2_joint_plane_reserved2 == 0u &&
         v2_joint_observation_reserved0 == 0u && v2_joint_observation_reserved1 == 0u &&
-        v2_coordinate_reserved0 == 0.0f && v2_coordinate_reserved1 == 0.0f &&
+        V2Finite(V2_ZERO_ADJUSTMENT) && V2_ZERO_ADJUSTMENT >= -0.20f && V2_ZERO_ADJUSTMENT <= 0.40f &&
+        V2Finite(V2_PREVIOUS_GAIN) && V2_PREVIOUS_GAIN >= 0.0f &&
         v2_direct_container_limit == V2_DIRECT_CONTAINER_LIMIT &&
         v2_convergence_curve_default == V2_CONVERGENCE_CURVE_DEFAULT;
 }
@@ -95,8 +107,9 @@ bool V2AdaptiveCameraTailValid(uint mode, V2AdaptiveCameraState camera_state) {
     bool valid_target = target.y > 0.0f && target.z > 0.0f &&
         abs(target.y * target.z - 1.0f) <= 2.0e-6f;
     if ((!no_target && !valid_target) || (camera_state.clock.z != 0u && !valid_target)) return false;
-    if ((!no_target && target.z < v2_raw_coordinate_scale) ||
-        (seed.x != 0.0f && seed.x < v2_raw_coordinate_scale)) return false;
+    float minimum = v2_raw_coordinate_scale * v2_host_floor_min_ratio;
+    if ((!no_target && target.z < minimum) ||
+        (seed.x != 0.0f && seed.x < minimum)) return false;
     if (camera_state.clock.w == 0u)
         return camera_state.clock.z == 0u && all(camera_state.seed_times == 0u) && all(seed == 0.0f);
     if (all(camera_state.seed_times.xy == 0u) ||
@@ -132,7 +145,7 @@ bool V2CameraParametersValid(
 ) {
     float frame_valid = V2_STATE_FRAME_VALID(control);
     float container_scale = V2_STATE_CONTAINER_SCALE(active);
-    float expected_inverse_scale = 1.0f / v2_raw_coordinate_scale;
+    float expected_inverse_scale = 1.0f / (v2_raw_coordinate_scale * v2_host_floor_min_ratio);
     float inverse_scale = V2_STATE_INVERSE_SCALE(active);
     bool scale_valid = V2Finite(inverse_scale) && inverse_scale > 0.0f &&
         inverse_scale <= expected_inverse_scale + 2.0e-6f;

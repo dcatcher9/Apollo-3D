@@ -56,6 +56,10 @@ EXPECTED_DEFAULT_NAMES = (
     "collapse_abs_epsilon",
     "adaptive_policy_id",
     "gain_per_pop",
+    "host_floor_neutral_strength",
+    "host_floor_slope",
+    "host_floor_min_ratio",
+    "host_floor_max_ratio",
     "reference_pop_strength",
     "direct_container_limit",
     "max_horizontal_slope",
@@ -1278,7 +1282,8 @@ def render_hlsl(contract: dict[str, Any]) -> str:
         f"#define V2_CONVERGENCE_CURVE_DEFAULT "
         f"{_float_literal(defaults['convergence_curve_default'])}",
         f"#define V2_ADAPTIVE_POLICY_ID {defaults['adaptive_policy_id']}u",
-        *[item for name in EXPECTED_DEFAULT_NAMES if name != "adaptive_policy_id" and name.startswith(("adaptive_", "host_percentile_"))
+        *[item for name in EXPECTED_DEFAULT_NAMES if name == "gain_per_pop" or
+          (name != "adaptive_policy_id" and name.startswith(("adaptive_", "host_percentile_", "host_floor_")))
           for item in (
               f"#define V2_{name.upper()} {_float_literal(defaults[name])}",
               f"static const float v2_{name} = V2_{name.upper()};")],

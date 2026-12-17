@@ -2731,7 +2731,9 @@ namespace video {
       session_config.sbs_config.live_pop_strength = config.sbs_config.live_pop_strength;
       session_config.sbs_config.live_game_strength = config.sbs_config.live_game_strength;
       if (const auto &strength = session_config.sbs_config.live_pop_strength) {
-        session_config.sbs_config.pop_strength = strength->load(std::memory_order_relaxed);
+        const auto position = strength->load(std::memory_order_relaxed);
+        session_config.sbs_config.pop_strength = position.strength;
+        session_config.sbs_config.zero_adjustment = position.zero_adjustment;
       }
       // Remote provider selection is explicit and immutable within this presentation request.
       const bool game_provider = is_game_mode(current_sbs_mode);

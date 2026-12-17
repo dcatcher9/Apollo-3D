@@ -431,6 +431,9 @@ namespace models {
     float parallax_v2_raw_coordinate_scale = 0.0f;
     // The strength may change while the stream runs; see live_pop_t.
     depth_coordinate_v2::live_pop_t parallax_v2_pop;
+    float previous_pad_gain = 0.0f;
+    bool requested_text_game = false;
+    float window_multiplier = 1.0f;
     static constexpr std::uint32_t joint_plane_mode = depth_coordinate_v2::adaptive_policy_id;
     std::shared_ptr<const raw_model_provenance_t> raw_model_provenance;
     std::shared_ptr<const composite_depth_runtime_provenance_t>
@@ -2941,7 +2944,7 @@ namespace models {
         minmax_alpha((float) config::host_sbs_v2_live_calibration::minmax_ema),
         diagnostics_enabled(config::sunshine.diagnostics_enabled),
         normalized_depth_diagnostics_enabled(normalized_depth_diagnostics == normalized_depth_diagnostics_e::enabled),
-        parallax_v2_pop(static_cast<float>(cfg.pop_strength)) {
+        parallax_v2_pop(static_cast<float>(cfg.pop_strength), cfg.zero_adjustment) {
       const auto init_started = std::chrono::steady_clock::now();
       // Enable the process-wide rolling collector for diagnostic runs. Do not reset it here:
       // Galaxy XR and local-AR estimators may coexist, and one session must not invalidate the
@@ -3273,7 +3276,7 @@ namespace models {
         );
       BOOST_LOG(info)
         << "Host SBS parallax-v2 GPU producer loaded for model '" << model.name
-        << "' (fixed raw coordinate scale " << parallax_v2_raw_coordinate_scale
+        << "' (neutral raw coordinate scale " << parallax_v2_raw_coordinate_scale
         << ", requested pop " << parallax_v2_pop.strength()
         << ", requested gain " << parallax_v2_pop.gain()
         << "); completed fields remain separately authenticated before rendering.";
@@ -4322,7 +4325,7 @@ namespace models {
       const constants_t constants {
         .raw_coordinate_scale = parallax_v2_raw_coordinate_scale,
         .collapse_abs_epsilon = collapse_abs_epsilon,
-        .coordinate_reserved0 = 0.0f,
+        .coordinate_reserved0 = parallax_v2_pop.adjustment(),
         .coordinate_reserved1 = 0.0f,
         .requested_gain = parallax_v2_pop.gain(),
         .max_horizontal_slope = max_horizontal_slope,
@@ -4367,7 +4370,7 @@ namespace models {
       parallax_v2_producer_active = true;
       BOOST_LOG(info)
         << "Host SBS adaptive plane: foreground-adjusted zero, robust Host depth scale, "
-           "independent artistic gain, linear mapping, per-group text targets; "
+           "strength-linked depth floor, linear mapping, per-group text targets; "
         << "maximum per-eye source-U displacement=" << depth_coordinate_v2::direct_container_limit
         << ", source clock=monotonic microseconds.";
       BOOST_LOG(info)
@@ -4380,7 +4383,7 @@ namespace models {
       return true;
     }
 
-    bool upload_parallax_v2_observation_constants() {
+    bool upload_parallax_v2_observation_constants(float gain) {
       if (!depth_coordinate_v2_cbuffer) {
         return false;
       }
@@ -4388,9 +4391,9 @@ namespace models {
       const constants_t constants {
         .raw_coordinate_scale = parallax_v2_raw_coordinate_scale,
         .collapse_abs_epsilon = collapse_abs_epsilon,
-        .coordinate_reserved0 = 0.0f,
-        .coordinate_reserved1 = 0.0f,
-        .requested_gain = parallax_v2_pop.gain(),
+        .coordinate_reserved0 = parallax_v2_pop.adjustment(),
+        .coordinate_reserved1 = previous_pad_gain,
+        .requested_gain = gain,
         .max_horizontal_slope = max_horizontal_slope,
         .direct_container_limit = direct_container_limit,
         .convergence_curve_default = convergence_curve_default,
@@ -4411,7 +4414,7 @@ namespace models {
       if (!parallax_v2_producer_active) {
         return false;
       }
-      if (!upload_parallax_v2_observation_constants()) {
+      if (!upload_parallax_v2_observation_constants(parallax_v2_pop.gain())) {
         return false;
       }
 
@@ -4472,6 +4475,13 @@ namespace models {
 
       const bool eye_pass = depth_coordinate_v2_eye_limit_cs && depth_coordinate_v2_eye_final_uav &&
                             depth_coordinate_v2_eye_limit_cbuffers[0u] && depth_coordinate_v2_eye_limit_cbuffers[1u];
+
+      // Camera publication above uses the unmodified pad gain for D. Only mapping gets
+      // the window boost, before the display bound and both spatial limiters. The next
+      // publication always restores the pad gain, including on return to full screen.
+      if (window_multiplier != 1.0f && !upload_parallax_v2_observation_constants(parallax_v2_pop.gain() * window_multiplier)) {
+        return false;
+      }
 
       // Mapping publishes the history owner and may copy NCHW input. An explicit Dump 3D
       // separately materializes the full-size canonical-coordinate field.
@@ -4657,7 +4667,9 @@ namespace models {
           depth_health_state_buf.Get(),
           gpu_outcome_buffer.Get(),
         }},
-        current_publication
+        current_publication,
+        diagnostics_enabled ? depth_coordinate_v2_frame_stats_buf.Get() : nullptr,
+        parallax_v2_pop.adjustment()
       );
     }
 
@@ -4894,6 +4906,7 @@ namespace models {
       // be the next root's by the time the observation is handed on.
       float requested_pop_strength = 0.0f;
       float requested_gain = 0.0f;
+      float mapping_multiplier = 1.0f;
     };
 
     // Both completion paths call this only after ordered postprocess, receipt and debug copies.
@@ -4914,6 +4927,7 @@ namespace models {
       };
       completed.requested_pop_strength = parallax_v2_pop.strength();
       completed.requested_gain = parallax_v2_pop.gain();
+      completed.mapping_multiplier = window_multiplier;
       if (!completed.gpu_undecided) {
         gpu_undecided_requires_force_infer_refresh = false;
       }
@@ -5027,6 +5041,7 @@ namespace models {
         r.parallax_v2_raw_coordinate_scale = parallax_v2_raw_coordinate_scale;
         r.parallax_v2_requested_pop_strength = completed.requested_pop_strength;
         r.parallax_v2_requested_gain = completed.requested_gain;
+        r.parallax_v2_window_multiplier = completed.mapping_multiplier;
         r.parallax_v2_joint_plane_mode = joint_plane_mode;
       }
       r.raw_width = target_w;
@@ -6357,9 +6372,21 @@ namespace models {
       // A changed strength starts with this root. A field that is kept was mapped with the
       // earlier gain, so this root is inferred; the request stays until an inferred root
       // completes.
-      if (parallax_v2_pop.admit_root()) {
+      const float prior_gain = parallax_v2_pop.gain();
+      const bool pad_changed = parallax_v2_pop.admit_root();
+      previous_pad_gain = prior_gain != parallax_v2_pop.gain() ? prior_gain : 0.0f;
+      const float multiplier = window_parallax_multiplier(input_region, requested_text_game);
+      if (multiplier != window_multiplier) {
+        window_multiplier = multiplier;
+        gpu_undecided_requires_force_infer_refresh = true;
+        BOOST_LOG(info) << "Host SBS window compensation " << multiplier << "x, width "
+                        << input_region.width() << "/" << input_region.source_width
+                        << ", frame " << frame_id;
+      }
+      if (pad_changed) {
         gpu_undecided_requires_force_infer_refresh = true;
         BOOST_LOG(info) << "Host SBS strength is " << parallax_v2_pop.strength()
+                        << ", zero adjustment " << parallax_v2_pop.adjustment()
                         << " from frame " << frame_id << "; its field is inferred.";
       }
       // The CPU may only classify a frame as GPU-undecided from host-owned facts. The wrapper is
@@ -6424,6 +6451,21 @@ namespace models {
 
       mark_d3d_pre_start(d3d_timer);
       ID3D11ShaderResourceView *analysis_input_srv = input_srv;
+      if (given_mask) {
+        // Verify ink against the unmodified capture, then let this same submission remove
+        // visible glyphs before both near-identical detection and depth preprocessing.
+        given_mask->picture = input_srv;
+        given_mask->band = text_band.uav.Get();
+        if (!text_protection.observe_given(context.Get(), *given_mask)) {
+          given_mask.reset();
+        } else if (given_mask->coverage && given_text->separate &&
+                   (input_region.authority == depth_analysis_authority_e::full_source ||
+                    input_region.authority == depth_analysis_authority_e::foreground_client)) {
+          if (auto *scene = given_text->separate(text_protection.given_matte(), input_region)) {
+            analysis_input_srv = scene;
+          }
+        }
+      }
 
       // The direct program is faster for small footprints after the area loop was unified.
       // Use the shared tile for stronger downsampling when both axes fit its 48-cell extent.
@@ -6520,15 +6562,6 @@ namespace models {
         context->CSSetShaderResources(0, 1, null_srvs);
         ID3D11Buffer *null_cbuffer = nullptr;
         context->CSSetConstantBuffers(0, 1, &null_cbuffer);
-      }
-      if (given_mask) {
-        // The given mask needs this frame's picture, so its matte is made now. The passes
-        // behind the completed root then only count the scene under it and place the plane.
-        given_mask->picture = analysis_input_srv;
-        given_mask->band = text_band.uav.Get();
-        if (!text_protection.observe_given(context.Get(), *given_mask)) {
-          given_mask.reset();
-        }
       }
 
       end_d3d_perf(d3d_timer);
@@ -7233,9 +7266,10 @@ namespace models {
     return pimpl && pimpl->can_accept();
   }
 
-  void video_depth_estimator::set_pop_strength(const float strength) {
+  void video_depth_estimator::set_pop_strength(const float strength, const float adjustment, const bool text_game) {
     if (pimpl) {
-      pimpl->parallax_v2_pop.request(strength);
+      pimpl->parallax_v2_pop.request(strength, adjustment);
+      pimpl->requested_text_game = text_game;
     }
   }
 

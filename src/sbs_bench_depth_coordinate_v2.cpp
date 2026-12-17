@@ -683,7 +683,7 @@ void main(uint3 id : SV_DispatchThreadID) {
           vertical_majorant_share != v2::vertical_majorant_share ||
           constants.direct_container_limit != v2::direct_container_limit ||
           constants.convergence_curve_default != v2::convergence_curve_default ||
-          pop_strength < 0.25f || pop_strength > 2.5f ||
+          pop_strength < 0.25f || pop_strength > 3.5f ||
           !v2::parallax_runtime_constants_are_valid(
             constants.raw_coordinate_scale,
             pop_strength,

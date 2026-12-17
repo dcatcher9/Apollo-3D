@@ -149,6 +149,7 @@ namespace platf::dxgi {
   ) {
     namespace hook = platf::game3d::text_hook;
     const auto &client = client_;
+    underlay_current_ = false;
     // Any refusal from here on that names no reason of its own is the host's.
     unprotected_ = hook::unprotected_e::unavailable;
     // The game's picture lies on the source, or reaches past it as far as observe() admits. The
@@ -168,6 +169,8 @@ namespace platf::dxgi {
       coverage_texture_->GetDesc(&current);
     }
     if (!coverage_srv_ || current.Width != text.surface_width || current.Height != text.surface_height) {
+      underlay_srv_.reset();
+      underlay_texture_.reset();
       coverage_srv_.reset();
       coverage_texture_.reset();
       coverage_uploaded_ = false;
@@ -194,6 +197,25 @@ namespace platf::dxgi {
       // for this frame, and read again for the next one.
       coverage_uploaded_ = true;
       coverage_sequence_ = reader_.still_current(text) ? text.sequence : text.sequence - 1u;
+    }
+    // The underlay is local to the game's client, even on a much larger desktop.
+    if (client.right - client.left == static_cast<LONG>(text.surface_width) &&
+        client.bottom - client.top == static_cast<LONG>(text.surface_height) &&
+        coverage_sequence_ == text.sequence) {
+      bool uploaded = false;
+      const bool valid = reader_.read_underlay(text, source_->creation_time, [&](const void *pixels) {
+        if (!underlay_srv_) {
+          D3D11_TEXTURE2D_DESC desc {};
+          coverage_texture_->GetDesc(&desc);
+          underlay_texture_.reset();
+          if (FAILED(device->CreateTexture2D(&desc, nullptr, &underlay_texture_)) ||
+              FAILED(device->CreateShaderResourceView(underlay_texture_.get(), nullptr, &underlay_srv_))) return;
+        }
+        const D3D11_BOX box {0u, text.top, 0u, text.surface_width, text.bottom, 1u};
+        context->UpdateSubresource(underlay_texture_.get(), 0u, &box, pixels, text.surface_width * 4u, 0u);
+        uploaded = true;
+      });
+      underlay_current_ = valid && uploaded;
     }
     const float scale_y = static_cast<float>(client.bottom - client.top) / static_cast<float>(text.surface_height);
     // The coverage picture was read for the surface rows [top, bottom) only, and a source row
@@ -304,12 +326,18 @@ namespace platf::dxgi {
       logged_at_ = now;
       BOOST_LOG(info) << "Game 3D text: frames with the helper's text="sv << frames_given_ << " without="sv << frames_without_
                       << " observations with confirmed ink="sv << observations_protected_ << " without confirmed ink="sv << observations_unprotected_
-                      << " rows="sv << rows_.top << '+' << (rows_.end - rows_.top);
+                      << " rows="sv << rows_.top << '+' << (rows_.end - rows_.top)
+                      << " separated_draws=" << separated_draws_ << " with_native_input=" << native_draws_
+                      << " ordinary_draws=" << ordinary_draws_;
+      separated_draws_ = native_draws_ = ordinary_draws_ = 0;
       frames_given_ = frames_without_ = observations_protected_ = observations_unprotected_ = 0u;
     }
   }
 
   void text_game_text_t::reset() {
+    underlay_srv_.reset();
+    underlay_texture_.reset();
+    underlay_current_ = false;
     reader_.close();
     protected_seen_ = false;
     observations_fresh_ = true;

@@ -589,6 +589,41 @@ namespace {
   // helper kept of the lines that stayed, which the sample has by then drawn only for comparison.
   class Game3DTextHookDirect2DSample: public Game3DTextHookSample {};
 
+  TEST_P(Game3DTextHookDirect2DSample, RepeatedTextPublishesOnlyTheBackgroundBehindInk) {
+    if (!start(GetParam())) {
+      GTEST_SKIP() << "Direct2D sample requires an interactive desktop";
+    }
+    const auto loaded = hook::load(process_.dwProcessId, created_, fs::path {SUNSHINE_TEST_TEXT_HOOK_DIR});
+    ASSERT_EQ(loaded.state, hook::load_state_e::loaded) << loaded.detail;
+    hook::text_t text;
+    show_text(true);
+    ASSERT_TRUE(wait_until([&] { return read(text) && text.bottom > text.top; }));
+    unsigned seen_colours = 0;
+    ASSERT_TRUE(wait_until([&] {
+      if (!read(text) || text.bottom <= text.top) return false;
+      unsigned first = 0, second = 0, outside = 0;
+      if (!reader_.read_underlay(text, created_, [&](const void *data) {
+        const auto *pixels = static_cast<const std::uint32_t *>(data);
+        for (auto y = text.top; y < text.bottom; ++y) {
+          for (unsigned x = 0; x < text.surface_width; ++x) {
+            const auto colour = pixels[(y - text.top) * text.surface_width + x];
+            if (!text.pixels[(y * text.surface_width + x) * 4 + 3]) {
+              outside += colour != 0;
+            } else {
+              first += colour == 0xff182040u;
+              second += colour == 0xff302040u;
+            }
+          }
+        }
+      })) return false;
+      EXPECT_EQ(outside, 0u);
+      if (first > 500u) seen_colours |= 1;
+      if (second > 500u) seen_colours |= 2;
+      return seen_colours == 3;
+    }));
+    EXPECT_FALSE(reader_.read_underlay(text, created_ + 1, [](const void *) { FAIL(); }));
+  }
+
   TEST_P(Game3DTextHookDirect2DSample, FollowsALineAddedToARepeatedFrameAndTakenAwayAgain) {
     const auto sample = GetParam();
     if (!start(sample)) {

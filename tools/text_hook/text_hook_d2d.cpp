@@ -312,7 +312,59 @@ namespace sunshine_text_hook::helper::d2d {
       return image;
     }
 
+    // Only a fresh, opaque picture can supply a native underlay. A cached transparent
+    // sprite or incremental draw may already contain yesterday's ink. Never overwrite
+    // the application's target or keep its bitmap alive across a resize.
+    bool after_clear = false;
+    ID2D1Bitmap1 *underlay_copy = nullptr;
+    UINT copy_top = 0, copy_end = 0;
+
+    void finish_copy(bool publish_pixels) {
+      if (!underlay_copy) return;
+      D2D1_MAPPED_RECT mapped {};
+      if (publish_pixels && SUCCEEDED(underlay_copy->Map(D2D1_MAP_OPTIONS_READ, &mapped))) {
+        publish_underlay(mapped.bits, mapped.pitch, copy_top, copy_end);
+        underlay_copy->Unmap();
+      }
+      underlay_copy->Release();
+      underlay_copy = nullptr;
+    }
+
+    void copy_before_text(ID2D1RenderTarget *target) {
+      after_clear = false;
+      finish_copy(false);
+      if (published_bottom <= published_top || !surface.width || !underlay_requested() ||
+          bitmap_of(target) != text_bitmap) return;
+      const auto size = target->GetPixelSize();
+      const auto format = target->GetPixelFormat();
+      if (size.width != surface.width || size.height != surface.height ||
+          format.format != DXGI_FORMAT_B8G8R8A8_UNORM) return;
+      copy_top = published_top > 16 ? published_top - 16 : 0;
+      copy_end = min_of<UINT>(published_bottom + 16, size.height);
+      if (copy_end <= copy_top || size.width * (copy_end - copy_top) > underlay_pixels) return;
+      ID2D1DeviceContext *dc = nullptr;
+      if (FAILED(target->QueryInterface(__uuidof(ID2D1DeviceContext), reinterpret_cast<void **>(&dc)))) {
+        log_line("Direct2D: no device context for pre-text copy");
+        return;
+      }
+      D2D1_BITMAP_PROPERTIES1 props {};
+      props.pixelFormat = format;
+      props.dpiX = props.dpiY = 96;
+      props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+      const D2D1_RECT_U rows {0, copy_top, size.width, copy_end};
+      HRESULT hr = dc->CreateBitmap({size.width, copy_end - copy_top}, nullptr, 0, &props, &underlay_copy);
+      if (SUCCEEDED(hr)) {
+        // CopyFromBitmap alone can read the preceding frame while Direct2D batches.
+        hr = underlay_copy->CopyFromRenderTarget(nullptr, target, &rows);
+        if (FAILED(hr)) finish_copy(false);
+      }
+      if (logging()) log_line("Direct2D: pre-text rows %u..%u copy=%08lx", copy_top, copy_end, hr);
+      dc->Release();
+    }
+
     void release_own() {
+      after_clear = false;
+      finish_copy(false);
       if (own_brush) {
         own_brush->Release();
         own_brush = nullptr;
@@ -737,6 +789,11 @@ namespace sunshine_text_hook::helper::d2d {
       draw.antialias = target->GetTextAntialiasMode();
       draw.signature = sign(draw, target);
       ++draws_seen;
+      if (after_clear && target == text_target) {
+        enter_call();
+        copy_before_text(target);
+        leave_call();
+      }
       if (matching) {
         if (target == text_target && match_index < frame_count && frame[match_index].signature == draw.signature) {
           ++match_index;
@@ -840,6 +897,8 @@ namespace sunshine_text_hook::helper::d2d {
         // The application wiped the surface its text is on: that text is gone, whatever it draws
         // next. This is the only erasure Direct2D names; text painted over is not noticed here.
         if (self == text_target && own_target && bitmap_of(self) == text_bitmap) {
+          finish_copy(false);
+          after_clear = (colour && colour->a >= 0.999f) || self->GetPixelFormat().alphaMode == D2D1_ALPHA_MODE_IGNORE;
           const std::uint64_t tick = GetTickCount64();
           // Wiped again with nothing drawn since the last wipe: still the same wipe, also where
           // the application ended a drawing in between, unless that was long enough ago for the
@@ -885,6 +944,11 @@ namespace sunshine_text_hook::helper::d2d {
             match_ended_tick = GetTickCount64();
           }
           flush_batch();
+          if (underlay_copy) {
+            enter_call();
+            finish_copy(bitmap_of(self) == text_bitmap && (!matching || match_index == frame_count));
+            leave_call();
+          }
         }
         LeaveCriticalSection(&state_lock);
       }

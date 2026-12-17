@@ -10,8 +10,10 @@
   #include "host_sbs_joined_completion_test_gate.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <d3d11.h>
@@ -515,6 +517,17 @@ namespace models {
     }
   };
 
+  // Compensate only a verified browser video or a Game 3D text game's client area.
+  // Measure the captured rectangle, independent of model padding and packed eye size.
+  [[nodiscard]] inline float window_parallax_multiplier(const depth_input_region_t &region, bool text_game) noexcept {
+    const bool eligible = region.authority == depth_analysis_authority_e::chromium_video ||
+      (text_game && region.authority == depth_analysis_authority_e::foreground_client);
+    if (!eligible || !region.valid() || region.width() == region.source_width) {
+      return 1.0f;
+    }
+    return (std::min)(1.5f, std::sqrt(static_cast<float>(region.source_width) / region.width()));
+  }
+
   /** Stable semantic identity used to assign an ROI analysis generation.
    *
    * Authority kind participates in identity so a Chromium video and a foreground client can never
@@ -902,6 +915,9 @@ namespace models {
     std::uint32_t top = 0u, rows = 0u;  ///< The captured rows the mask is to cover.
     std::uint32_t text_first = 0u, text_end = 0u;  ///< The captured rows the coverage is current in.
     float sdr_white = 0.0f;  ///< Of an HDR capture, in scRGB units.
+    // Called synchronously for a full-source or foreground game frame after visibility is judged on the
+    // original picture. The matched capture owns the result. Null keeps the ordinary matte path.
+    std::function<ID3D11ShaderResourceView *(ID3D11ShaderResourceView *, const depth_input_region_t &)> separate;
   };
 
   struct depth_observation_views_t {
@@ -990,7 +1006,8 @@ namespace models {
     bool parallax_v2_producer_active = false;  ///< All production V2 producer shaders/resources are active.
     float parallax_v2_raw_coordinate_scale = 0.0f;  ///< Fixed authenticated model/shape coordinate scale.
     float parallax_v2_requested_pop_strength = 0.0f;  ///< The strength this observation's field was mapped with: the configured strength at its root's admission. No legacy adaptive ratio or ceiling is consumed.
-    float parallax_v2_requested_gain = 0.0f;  ///< One-eye source-U gain before safety attenuation.
+    float parallax_v2_requested_gain = 0.0f;  ///< Pad gain used by the camera before window compensation.
+    float parallax_v2_window_multiplier = 1.0f;  ///< Applied only when mapping this observation.
     std::uint32_t parallax_v2_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;  ///< Fixed adaptive policy identity sealed in the completed GPU state.
     depth_input_region_t input_region {};  ///< Exact source domain that owns this completion.
     input_color_space color_space = input_color_space::srgb;  ///< Exact transfer domain used for this completion.
@@ -1317,7 +1334,7 @@ namespace models {
      * strength it was mapped with. A value that is not finite and positive is ignored. The
      * offline pass and the evaluator do not call this: their strength is the constructor's.
      */
-    void set_pop_strength(float strength);
+    void set_pop_strength(float strength, float adjustment = 0.f, bool text_game = false);
 
     /** True after CUDA/TensorRT reports a non-recoverable execution/interoperability error. */
     bool has_terminal_failure() const;

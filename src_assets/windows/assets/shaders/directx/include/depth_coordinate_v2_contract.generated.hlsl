@@ -3,8 +3,8 @@
 #ifndef DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 #define DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 
-#define V2_CONTRACT_SCHEMA 149u
-#define V2_CONTRACT_TAG 0xB5E6CE69u
+#define V2_CONTRACT_SCHEMA 150u
+#define V2_CONTRACT_TAG 0xE79A578Bu
 #define V2_SHADOW_STATE_WORD_COUNT 28u
 #define V2_SHADOW_STATE_VECTOR_COUNT 7u
 #define V2_TEXT_IDENTITY_SCHEMA 6u
@@ -137,6 +137,16 @@
 #define V2_VERTICAL_MAJORANT_SHARE 0.75f
 #define V2_CONVERGENCE_CURVE_DEFAULT 0.0f
 #define V2_ADAPTIVE_POLICY_ID 3u
+#define V2_GAIN_PER_POP 0.00375f
+static const float v2_gain_per_pop = V2_GAIN_PER_POP;
+#define V2_HOST_FLOOR_NEUTRAL_STRENGTH 2.0f
+static const float v2_host_floor_neutral_strength = V2_HOST_FLOOR_NEUTRAL_STRENGTH;
+#define V2_HOST_FLOOR_SLOPE 0.25f
+static const float v2_host_floor_slope = V2_HOST_FLOOR_SLOPE;
+#define V2_HOST_FLOOR_MIN_RATIO 0.625f
+static const float v2_host_floor_min_ratio = V2_HOST_FLOOR_MIN_RATIO;
+#define V2_HOST_FLOOR_MAX_RATIO 1.125f
+static const float v2_host_floor_max_ratio = V2_HOST_FLOOR_MAX_RATIO;
 #define V2_ADAPTIVE_TIME_CONSTANT_SECONDS 0.5f
 static const float v2_adaptive_time_constant_seconds = V2_ADAPTIVE_TIME_CONSTANT_SECONDS;
 #define V2_ADAPTIVE_LOG_SCALE_RATE 0.693147181f

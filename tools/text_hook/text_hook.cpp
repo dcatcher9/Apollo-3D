@@ -21,6 +21,7 @@ namespace sunshine_text_hook::helper {
 
   namespace {
     snapshot_t *shared = nullptr;
+    underlay_t *underlay = nullptr;
     std::uint32_t *surface_pixels = nullptr;
     HANDLE surface_section = nullptr;
     // The size that could not be created, so that it is not tried again for every text draw.
@@ -87,6 +88,51 @@ namespace sunshine_text_hook::helper {
 
   bool logging() {
     return log_file != nullptr && log_lines < 4000u;
+  }
+
+  bool underlay_requested() {
+    if (!underlay) {
+      wchar_t name[96];
+      std::swprintf(name, 96, L"%ls%lu", underlay_prefix, GetCurrentProcessId());
+      HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(underlay_t), name);
+      if (!mapping) return false;
+      underlay = static_cast<underlay_t *>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(underlay_t)));
+      if (!underlay) {
+        CloseHandle(mapping);
+        return false;
+      }
+      // Keep the named section open for the helper lifetime, like the state section.
+      underlay->sequence = 0;
+      underlay->requested_ms = 0;
+      underlay->process_created = shared->process_created;
+      log_line("Direct2D: pre-text rows available on request");
+    }
+    const DWORD requested = underlay->requested_ms;
+    return requested && GetTickCount() - requested < 500u;
+  }
+
+  void publish_underlay(const BYTE *pixels, UINT pitch, UINT first, UINT end) {
+    if (!underlay || !surface_pixels || shared->source != source_direct2d || first >= end ||
+        end > surface.height || pitch < surface.width * 4u || (end - first) * surface.width > underlay_pixels ||
+        shared->text_top < first || shared->text_bottom > end) return;
+    auto *sequence = reinterpret_cast<volatile LONG *>(&underlay->sequence);
+    InterlockedIncrement(sequence);
+    underlay->width = surface.width;
+    underlay->height = surface.height;
+    underlay->mask_sequence = shared->sequence;
+    underlay->drawn_ms = GetTickCount();
+    underlay->top = first;
+    underlay->bottom = end;
+    for (UINT y = first; y < end; ++y) {
+      const auto *src = reinterpret_cast<const std::uint32_t *>(pixels + pitch * (y - first));
+      const auto *ink = surface_pixels + surface.width * y;
+      auto *dst = underlay->bgra + surface.width * (y - first);
+      // Only publish background hidden by a glyph. Nothing from the rest of the rows.
+      for (UINT x = 0; x < surface.width; ++x) {
+        dst[x] = (ink[x] >> 24u) ? src[x] : 0u;
+      }
+    }
+    InterlockedIncrement(sequence);
   }
 
   bool nested() {

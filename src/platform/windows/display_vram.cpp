@@ -39,6 +39,7 @@
 #include "game_export_pipeline.h"
 #include "game3d_setup.h"
 #include "game3d_text_hook.h"
+#include "game_text_layers.h"
 #include "tools/reshade/game3d_ui_adaptive.h"
 #include "host_sbs_authority_tracker.h"
 #include "host_sbs_pipeline.h"
@@ -702,7 +703,7 @@ namespace platf::dxgi {
         if ((sbs_mode == ::video::SBS_AI || text_game_text.uses_host_depth()) &&
             models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer) &&
             !depth_estimator->has_terminal_failure() &&
-            detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth()) != static_cast<float>(sbs_config.pop_strength)) {
+            detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth()) != config::stereo_position_t {static_cast<float>(sbs_config.pop_strength), sbs_config.zero_adjustment}) {
           return true;
         }
       }
@@ -790,10 +791,13 @@ namespace platf::dxgi {
       if (!img.blank) {
         std::optional<platf::reshade_bridge::frame_t> external;
         std::optional<::video::game_source_identity_t> game_source;
+        float game_eye_shift = 0.f;
         if (game_export.receiver) {
           // The presenter's Game 3D strength scales the game's own; the add-on follows it live.
           if (sbs_config.live_game_strength) {
-            game_export.receiver->set_strength(sbs_config.live_game_strength->load(std::memory_order_relaxed));
+            const auto game_pad = sbs_config.live_game_strength->load(std::memory_order_relaxed);
+            game_export.receiver->set_strength(game_pad.strength);
+            game_eye_shift = models::depth_coordinate_v2::requested_gain_for_config(game_pad.strength) * game_pad.zero_adjustment;
           }
           game_source = game_export.observe(sbs_mode, display->screen_rect(), sbs_viewport, external);
         }
@@ -1035,8 +1039,8 @@ namespace platf::dxgi {
             const auto output_width = static_cast<std::uint32_t>(std::lround(sbs_viewport.Width));
             const auto output_height = static_cast<std::uint32_t>(std::lround(sbs_viewport.Height));
             const auto placement = ::reshade_bridge::place_output(packed_desc.Width, packed_desc.Height, output_width, output_height);
-            const auto fit_passes = platf::packed_output::resample_passes(placement, output_width, output_height);
-            const bool resample = placement.fit != ::reshade_bridge::output_fit::exact;
+            const auto fit_passes = platf::packed_output::resample_passes(placement, output_width, output_height, game_eye_shift);
+            const bool resample = fit_passes.count != 0;
             // The patch must hold the footprint of the most minified pass that reads the
             // export: the resample, the Local AR presentation, or the half-size chroma plane.
             const auto scale = [&](const D3D11_VIEWPORT &viewport) {
@@ -1286,6 +1290,10 @@ namespace platf::dxgi {
           // Each lineage copy advances its own transitive proof. Repeated same-token queries
           // are constant-time, so a cross-slot memo would only leave another copy's anchor stale.
           const auto current_input_reuse_kind = [&](const matched_frame_attribution_t &attribution) {
+            if (!game_text_layers::can_reuse_colour_warp(
+                  attribution.subtitle_text_given, attribution.source_timestamp, current_source_timestamp)) {
+              return detail::host_sbs_ddup_reuse_proof_e::none;
+            }
             return matched_input_reuse_kind(
               attribution,
               current_content_timestamp,
@@ -1664,7 +1672,7 @@ namespace platf::dxgi {
           const bool producer_terminal =
             depth_estimator && depth_estimator->has_terminal_failure();
           // Sample once for both cache eligibility and the root that may be submitted below.
-          const float requested_strength = detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth());
+          const auto requested_strength = detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth());
           const detail::host_sbs_source_admission_t source_admission {
             .pipeline_active = depth_estimator &&
                                models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer),
@@ -1674,7 +1682,7 @@ namespace platf::dxgi {
             .authority_reprocess_pending = depth_authority_reprocess_pending || subtitle_context_reprocess_pending,
             .producer_terminal = producer_terminal,
             .interactive_move_size = current_authority.interactive_move_size,
-            .strength_changed = requested_strength != static_cast<float>(sbs_config.pop_strength),
+            .strength_changed = requested_strength != config::stereo_position_t {static_cast<float>(sbs_config.pop_strength), sbs_config.zero_adjustment},
           };
           const bool dedup_gate_open =
             source_admission.ddup_reuse_allowed(current_content_timestamp);
@@ -1949,6 +1957,7 @@ namespace platf::dxgi {
                 // estimator is given in place of the mask network's. A frame of such a game for
                 // which the helper gives nothing has no text mask; the host never looks for one.
                 std::optional<models::given_text_mask_t> given_text;
+                matched_candidate_slot->layers.frame = 0;
                 bool text_given = false;
                 if (text_game_text.uses_host_depth() && matched_candidate_slot->attribution.subtitle_text_given) {
                   given_text.emplace();
@@ -1959,10 +1968,23 @@ namespace platf::dxgi {
                           default_source_sdr_white_scrgb, std::chrono::steady_clock::now())) {
                       given_text = *text;
                       text_given = true;
+                      if (host_sbs_pass.subtitles_ready() &&
+                          !current_authority.interactive_move_size) {
+                        given_text->separate = [&](ID3D11ShaderResourceView *matte, const models::depth_input_region_t &region) {
+                          auto &slot = *matched_candidate_slot;
+                          return layer_pass.split(device.get(), device_ctx.get(), sbs_reprojection_vs.get(),
+                                                  sampler_linear.get(), slot.texture.get(), slot.srv.get(),
+                                                  matte, text_game_text.underlay(), *given_text, input_color_space,
+                                                  sbs_content_scale_x, sbs_content_scale_y, frame_id, slot.layers,
+                                                  region, snapshot_debug_inputs);
+                        };
+                      }
                     }
                   }
                 }
-                depth_estimator->set_pop_strength(requested_strength);
+                depth_estimator->set_pop_strength(
+                  requested_strength.strength, requested_strength.zero_adjustment, text_game_text.uses_host_depth()
+                );
                 auto submitted = depth_estimator->estimate_depth(
                   matched_candidate_slot->analysis_input_srv(),
                   input_color_space,
@@ -2053,7 +2075,8 @@ namespace platf::dxgi {
                 }
                 if (depth_transaction_enqueued) {
                   // A busy or declined submission must leave the retained image due for retry.
-                  sbs_config.pop_strength = requested_strength;
+                  sbs_config.pop_strength = requested_strength.strength;
+                  sbs_config.zero_adjustment = requested_strength.zero_adjustment;
                   pending_matched_frame = matched_candidate_slot;
                   matched_candidate_slot->attribution.gpu_undecided_transaction =
                     gpu_undecided_transaction_enqueued;
@@ -2488,6 +2511,7 @@ namespace platf::dxgi {
           ID3D11Buffer *dump_subtitle_constants = nullptr;
           bool dump_subtitle_render_enabled = false;
           std::optional<sbs_debug::actual_draw_evidence> dump_actual_draw;
+          const game_text_layers::pair_t *dump_layers = nullptr;
           if (snapshot_debug_inputs) {
             dump_actual_draw.emplace();
             dump_actual_draw->requested = true;
@@ -2579,6 +2603,20 @@ namespace platf::dxgi {
               return -1;
             }
 
+            // A later capture can borrow depth but must never borrow earlier dialogue.
+            // On missing or mismatched layers keep the original RGB and ordinary text protection.
+            const game_text_layers::pair_t *layers = nullptr;
+            if (subtitle_constants.enabled && text_game_text.uses_host_depth() &&
+                draw_source_attribution->subtitle_text_given &&
+                (!uses_current_colour || same_source(draw_source_attribution->source_timestamp, current_source_timestamp))) {
+              for (const auto &slot : matched_frame_slots) {
+                if (slot.layers.frame && slot.layers.frame == geometry.frame_id &&
+                    slot.attribution.frame_id == geometry.frame_id) {
+                  layers = &slot.layers;
+                  break;
+                }
+              }
+            }
             // Only an authenticated V2 stream selects the production warp. Awaiting, stale, and
             // terminal failure states use the independent current-frame identity shader, so V2
             // shader authentication/device-creation failures cannot freeze or end the stream.
@@ -2596,7 +2634,7 @@ namespace platf::dxgi {
                 native_luma != nullptr
               );
             const bool p010_y_mrt_selected =
-              p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
+              !layers && p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
             if (p010_y_mrt_selected && diagnostics_enabled) {
               ++matched_stats_output_p010_y_mrt;
             }
@@ -2612,7 +2650,7 @@ namespace platf::dxgi {
                 .viewport = sbs_viewport,
                 .sampler = sampler_linear.get(),
               },
-              {draw_colour.srv, geometry.base, geometry.state},
+              {layers ? layers->scene.srv.Get() : draw_colour.srv, geometry.base, geometry.state},
               &geometry.subtitles
             );
             if (p010_y_mrt_selected) {
@@ -2621,7 +2659,7 @@ namespace platf::dxgi {
             }
             // The shared pass validates the completed mask and preserves the original
             // eye pair on fallback. Its compute guard saves and restores predication.
-            const auto grid = host_sbs_pass.prepare_group_field(
+            const auto grid = layers ? models::host_sbs_text_groups::view_t {} : host_sbs_pass.prepare_group_field(
               device_ctx.get(), draw_command, subtitle_constants, geometry.subtitles, dump_actual_draw.has_value());
             if (!group_field_reported && grid.groups) {
               BOOST_LOG(info) << "Host SBS GPU text groups active on " << geometry.field_width
@@ -2692,11 +2730,24 @@ namespace platf::dxgi {
               BOOST_LOG(error) << "Host SBS V2 draw operands are incomplete."sv;
               return -1;
             }
+            if (layers) {
+              layer_pass.composite(device_ctx.get(), sbs_reprojection_vs.get(), sampler_linear.get(),
+                                   sbs_viewport, draw_command.render_targets[0], *layers,
+                                   geometry.base, geometry.subtitles.text_matte, *geometry.field_content);
+              if (!layer_reported) {
+                BOOST_LOG(info) << "Game 3D text: separated scene and adaptive P95 glyph plane active, frame=" << geometry.frame_id;
+                layer_reported = true;
+              }
+            }
+            if (text_game_text.uses_host_depth() && diagnostics_enabled) {
+              text_game_text.note_layers(layers != nullptr, layers && layers->native);
+            }
             if (presentation_output != presentation_output_e::flat) {
               v2_live_warp_seen = true;
             }
             final_sbs_has_p010_y = draw_recorded && p010_y_mrt_selected;
             if (snapshot_debug_inputs) {
+              dump_layers = layers;
               dump_warp_inputs = draw_command.shader_resources;
               dump_eye_field = draw_command.eye_field;
               dump_subtitle_constants = draw_command.subtitle_constants;
@@ -2850,6 +2901,7 @@ namespace platf::dxgi {
               v2_renderer_selected &&
               v2_result_authenticated;
             ID3D11ShaderResourceView *dump_depth_input_source =
+              dump_layers ? dump_layers->scene.srv.Get() :
               matched_render_capture ? matched_render_capture->analysis_input_srv() : nullptr;
             if (complete_dump_snapshot && est.input_region.is_video_region() && matched_render_capture->texture) {
               // This explicit diagnostic copy targets the exact completed slot after all live
@@ -2858,7 +2910,7 @@ namespace platf::dxgi {
               dump_depth_input_source = sbs_dumper.prepare_diagnostic_roi_crop(
                 device.get(),
                 device_ctx.get(),
-                matched_render_capture->texture.get(),
+                dump_layers ? dump_layers->scene.image.Get() : matched_render_capture->texture.get(),
                 est.input_region
               );
               if (dump_depth_input_source && diagnostics_enabled) {
@@ -2921,7 +2973,19 @@ namespace platf::dxgi {
               if (!roi_mapping_unavailable) {
                 sbs_debug::frame dump_frame;
                 if (dump_actual_draw) dump_frame.actual_draw = *dump_actual_draw;
-                dump_frame.source = draw_colour.srv;
+                dump_frame.source = dump_warp_inputs[0];
+                if (dump_layers) {
+                  auto &e = dump_frame.actual_draw;
+                  e.game_layers = true;
+                  e.native_input = dump_layers->native;
+                  e.game_original = draw_colour.srv;
+                  // Only dump submissions initialize all rows and emit pixel provenance.
+                  if (dump_layers->diagnostic) {
+                    e.game_ink = dump_layers->ink.srv;
+                    e.game_background_kind = dump_layers->background_kind.srv;
+                  }
+                  e.matte = geometry.subtitles.text_matte;
+                }
                 dump_frame.depth_input_source = dump_depth_input_source;
                 dump_frame.model_input = est.model_input_snapshot.Get();
                 dump_frame.raw_depth = est.raw_model_depth_snapshot.Get();
@@ -2994,6 +3058,7 @@ namespace platf::dxgi {
                   est.parallax_v2_requested_pop_strength;
                 dump_frame.parallax_v2_requested_gain =
                   est.parallax_v2_requested_gain;
+                dump_frame.parallax_v2_window_multiplier = est.parallax_v2_window_multiplier;
                 dump_frame.parallax_v2_joint_plane_mode =
                   est.parallax_v2_joint_plane_mode;
                 dump_frame.color_space = dump_attribution.color_space;
@@ -4046,6 +4111,7 @@ namespace platf::dxgi {
       IDXGIKeyedMutex *capture_mutex = nullptr;
       described_texture_t texture;
       shader_res_t srv;
+      game_text_layers::pair_t layers;
       matched_frame_attribution_t attribution;
 
       ID3D11ShaderResourceView *analysis_input_srv() noexcept {
@@ -5238,6 +5304,8 @@ namespace platf::dxgi {
       sbs_telemetry_last_publish_attempt = {};
       pending_matched_frame = nullptr;
       matched_frame_slots = {};
+      layer_pass = {};
+      layer_reported = false;
       authority.reset();
       subtitle_context_reprocess_pending = false;
       sbs_frame_sequence = 0;
@@ -5400,6 +5468,10 @@ namespace platf::dxgi {
           return -1;
         }
         create_pixel_shader_helper(sbs_packed_resample_ps_hlsl, game_export.resample_ps);
+        if (text_game_eligible && !layer_pass.initialize(device.get(), game_text_split_ps_hlsl.get(), game_text_overlay_ps_hlsl.get(),
+                                                         game_text_collect_cs_hlsl.get(), game_text_plane_cs_hlsl.get())) {
+          BOOST_LOG(warning) << "Game 3D text: layer separation unavailable, retaining text protection";
+        }
         create_pixel_shader_helper(sbs_packed_resample_pq_input_ps_hlsl, game_export.resample_pq_ps);
         // Re-runs a conversion pass from the Game 3D cursor patch over the cursor's pixels only.
         // Otherwise identical to the default rasterizer state the conversion passes use.
@@ -6081,6 +6153,8 @@ namespace platf::dxgi {
     bool sbs_debug_geometry_ready = false;
     D3D11_VIEWPORT sbs_viewport;
     std::array<matched_frame_slot_t, 2> matched_frame_slots;
+    game_text_layers::pass_t layer_pass;
+    bool layer_reported = false;
     // The estimator's sole pending root pins this source and keeps conversion polling active.
     matched_frame_slot_t *pending_matched_frame = nullptr;
     /// Foreground window, subtitle context, browser video lease and the ROI crop. Declared where
@@ -7922,7 +7996,9 @@ namespace platf::dxgi {
         const auto path = SUNSHINE_SHADERS_DIR "/" + std::string {spec.filename};
         bytecode = compile_shader(path.c_str(), spec.entrypoint.data(), spec.target.data());
         // The tiled P010 chroma program is optional: its encoder falls back to raster chroma.
-        if (!bytecode && spec.filename != "p010_uv_tile_cs.hlsl"sv) {
+        if (!bytecode && spec.filename != "p010_uv_tile_cs.hlsl"sv &&
+            spec.filename != "game_text_split_ps.hlsl"sv && spec.filename != "game_text_overlay_ps.hlsl"sv &&
+            spec.filename != "game_text_collect_cs.hlsl"sv && spec.filename != "game_text_plane_cs.hlsl"sv) {
           return -1;
         }
       }

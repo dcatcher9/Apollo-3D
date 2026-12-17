@@ -154,7 +154,7 @@ void MapDepth(uint3 id, bool use_domain, bool compact_requested) {
     }
     float4 active = ShadowState[0];
     float requested = v2_requested_gain *
-        (coordinate - V2_STATE_CONVERGENCE_CURVE(active));
+        (coordinate - V2_STATE_CONVERGENCE_CURVE(active) + V2_ZERO_ADJUSTMENT);
     float candidate = V2BoundDisplayParallax(requested);
     if (!V2Finite(candidate)) {
         candidate = 0.0f;

@@ -1241,7 +1241,9 @@ namespace platf::sbs_debug {
 
       if (completed.actual_draw.requested) {
         const auto &e = completed.actual_draw;
-        const std::array<ID3D11ShaderResourceView *, actual_draw_texture_count> textures {e.matte.Get(), e.eyes.Get()};
+        const std::array<ID3D11ShaderResourceView *, actual_draw_texture_count> textures {
+          e.matte.Get(), e.eyes.Get(), e.game_original.Get(), e.game_ink.Get(), e.game_background_kind.Get()
+        };
         for (std::size_t i = 0u; i < textures.size(); ++i) {
           const auto artifact = i;
           job.actual_draw_available[artifact] = e.captured && textures[i] &&

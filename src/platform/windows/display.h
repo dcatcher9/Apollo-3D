@@ -356,9 +356,10 @@ namespace platf::dxgi {
     };
 
     // A text game uses Host depth but remains under the Game slider's control.
-    [[nodiscard]] inline float requested_depth_strength(const config::video_t::sbs_t &settings, bool text_game) noexcept {
+    [[nodiscard]] inline config::stereo_position_t requested_depth_strength(const config::video_t::sbs_t &settings, bool text_game) noexcept {
       const auto &owner = text_game ? settings.live_game_strength : settings.live_pop_strength;
-      return owner ? owner->load(std::memory_order_relaxed) : static_cast<float>(settings.pop_strength);
+      return owner ? owner->load(std::memory_order_relaxed) :
+                     config::stereo_position_t {static_cast<float>(settings.pop_strength), settings.zero_adjustment};
     }
 
     /** Consume or redeliver work already completed for this immutable captured image.

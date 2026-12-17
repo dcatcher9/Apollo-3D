@@ -166,9 +166,11 @@ namespace models::depth_coordinate_v2 {
     if (frame_is_valid && words[gain_clock_armed] != 1u) {
       return false;
     }
-    if ((camera_initialized && inverse_scale_value > 1.0f / raw_coordinate_scale + 2.0e-6f) ||
-        (scalar(gain_target_nearest) != 0.0f && scalar(gain_target_nearest) < raw_coordinate_scale) ||
-        (scalar(gain_seed_mean_nearest) != 0.0f && scalar(gain_seed_mean_nearest) < raw_coordinate_scale)) {
+    // Seed and smoothed scale can come from a different pad position.
+    const float minimum = raw_coordinate_scale * host_floor_min_ratio;
+    if ((camera_initialized && inverse_scale_value > 1.0f / minimum + 2.0e-6f) ||
+        (scalar(gain_target_nearest) != 0.0f && scalar(gain_target_nearest) < minimum) ||
+        (scalar(gain_seed_mean_nearest) != 0.0f && scalar(gain_seed_mean_nearest) < minimum)) {
       return false;
     }
     return frame_is_valid ? camera_initialized : (camera_initialized || camera_empty);
@@ -193,28 +195,34 @@ namespace models::depth_coordinate_v2 {
    * with. */
   class live_pop_t {
   public:
-    explicit live_pop_t(const float configured_pop) noexcept:
+    explicit live_pop_t(const float configured_pop, const float adjustment = 0.f) noexcept:
         strength_(requested_pop_strength(configured_pop)),
-        next_(strength_) {}
+        next_(strength_), adjustment_(adjustment), next_adjustment_(adjustment) {}
 
     /// A value no gain can be made from is ignored.
-    void request(const float configured_pop) noexcept {
-      if (std::isfinite(configured_pop) && configured_pop > 0.0f) {
+    void request(const float configured_pop, const float adjustment = 0.f) noexcept {
+      if (std::isfinite(configured_pop) && configured_pop > 0.0f && adjustment >= -0.2f && adjustment <= 0.4f) {
         next_ = configured_pop;
+        next_adjustment_ = adjustment;
       }
     }
 
     /// At a root's admission. True when the strength changed with it.
     [[nodiscard]] bool admit_root() noexcept {
-      if (next_ == strength_) {
+      if (next_ == strength_ && next_adjustment_ == adjustment_) {
         return false;
       }
       strength_ = next_;
+      adjustment_ = next_adjustment_;
       return true;
     }
 
     [[nodiscard]] float strength() const noexcept {
       return strength_;
+    }
+
+    [[nodiscard]] float adjustment() const noexcept {
+      return adjustment_;
     }
 
     [[nodiscard]] float gain() const noexcept {
@@ -224,6 +232,8 @@ namespace models::depth_coordinate_v2 {
   private:
     float strength_;
     float next_;
+    float adjustment_;
+    float next_adjustment_;
   };
 
   constexpr float display_budget() {

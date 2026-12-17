@@ -232,6 +232,8 @@ namespace platf::sbs_debug {
 
     std::string format_name(const DXGI_FORMAT format) {
       switch (format) {
+        case DXGI_FORMAT_R8_UINT:
+          return "DXGI_FORMAT_R8_UINT";
         case DXGI_FORMAT_R32_FLOAT:
           return "DXGI_FORMAT_R32_FLOAT";
         case DXGI_FORMAT_R32_UINT:
@@ -925,12 +927,41 @@ namespace platf::sbs_debug {
       return descriptor;
     }
 
+  }  // namespace
+
+  namespace detail {
+    void describe_game_layers(const captured_dump_job &job, nlohmann::json &subtitle_conditioning) {
+      if (!job.completed.actual_draw.game_layers) return;
+      subtitle_conditioning["mode"] = "game-text-layers-v2";
+      subtitle_conditioning["protection"] = "ink-p95-overlay";
+      subtitle_conditioning["native_input"] = job.completed.actual_draw.native_input;
+      auto &files = subtitle_conditioning["artifacts"];
+      files["clean_scene"] = "render_source.bin";
+      files["original"] = "game_original.bin";
+      files["premultiplied_ink"] = "game_ink.bin";
+      files["background_kind"] = "game_background_kind.u8";
+      subtitle_conditioning["background_kind_codes"] = {
+        {"0", "unchanged"}, {"1", "estimated"}, {"2", "native"}, {"3", "unresolved"}
+      };
+      subtitle_conditioning["background_pixels"] = nullptr;
+      if (job.actual_draw_available[detail::game_kind_index]) {
+        std::array<std::uint64_t, 4> counts {};
+        for (auto value : job.actual_draw_textures[detail::game_kind_index].bytes) {
+          if (value < counts.size()) ++counts[value];
+        }
+        subtitle_conditioning["background_pixels"] = {
+          {"estimated", counts[1]}, {"native", counts[2]}, {"unresolved", counts[3]}
+        };
+      }
+    }
+
     void write_actual_draw_evidence(const captured_dump_job &job, const std::filesystem::path &dir,
       nlohmann::json &artifacts) {
       const auto &e = job.completed.actual_draw;
       if (!e.requested) return;
       nlohmann::json entries = nlohmann::json::object();
       for (std::size_t i = 0u; i < actual_draw_artifacts.size(); ++i) {
+        if (!e.game_layers && i >= detail::game_original_index && i <= detail::game_kind_index) continue;
         const auto storage = actual_draw_storage_index(i);
         const auto &bytes = actual_draw_is_texture(i) ? job.actual_draw_textures[storage].bytes : job.actual_draw_buffers[storage];
         bool available = job.actual_draw_available[i];
@@ -965,6 +996,26 @@ namespace platf::sbs_debug {
         {"analysis_source_rect_layout", "left,top,width,height in full-source native pixels"},
         {"artifacts", entries},
       };
+      if (e.game_layers) {
+        metadata["binding_roles"] = {
+          {"split_t1", "actual_draw_M.u32"}, {"split_t0", "game_original.bin"},
+          {"scene_t0", "render_source.bin"}, {"overlay_t0", "game_ink.bin"},
+          {"split_target2", "game_background_kind.u8"}
+        };
+        metadata["observation_point"] = "Matched game layer split, scene warp and ink P95 overlay on the same immediate context";
+        metadata["group_shader_sha256"] = "";
+        metadata["game_text_layers"] = true;
+        metadata["native_input"] = e.native_input;
+        for (const auto &[index, name] : std::array<std::pair<std::size_t, const char *>, 2> {{
+               {detail::game_original_index, "game_original.png"}, {detail::game_ink_index, "game_ink.png"}
+             }}) {
+          const bool preview = job.actual_draw_available[index] &&
+            write_color_preview(dir / name, job.actual_draw_textures[index], job.completed.color_space);
+          artifacts[name] = artifact_description(preview, false, "game text separation",
+            index == detail::game_original_index ? "Original capture before the layer split." :
+              "Premultiplied text on black. The native binary preserves alpha.");
+        }
+      }
       const auto path = dir / "actual_draw_evidence.json";
       const bool written = write_json(path, metadata);
       const auto digest = written ? models::file_sha256_hex(path) : std::string {};
@@ -975,6 +1026,9 @@ namespace platf::sbs_debug {
       artifacts["actual_draw_evidence.json"] = std::move(descriptor);
     }
 
+  }  // namespace detail
+
+  namespace {
     const char *gpu_trace_submission_class_name(const std::uint32_t value) noexcept {
       using models::host_sbs_gpu_trace::submission_class_e;
       switch (static_cast<submission_class_e>(value)) {
@@ -1766,7 +1820,7 @@ namespace platf::sbs_debug {
           mask_rows = {{"top", rows->top}, {"count", rows->count}, {"given", rows->given}};
           mask_given = rows->given;
         }
-        const nlohmann::json subtitle_conditioning = text_active ?
+        nlohmann::json subtitle_conditioning = text_active ?
           nlohmann::json {
             {"mode", "text-groups-v1"},
             {"protection", "per-group-p05-p95-on-final-parallax"},
@@ -1786,6 +1840,7 @@ namespace platf::sbs_debug {
             {"mask", nullptr},
             {"artifacts", nlohmann::json::object()},
           };
+        describe_game_layers(job, subtitle_conditioning);
         const auto region_error = depth_input_region_error(completed);
         if (!region_error.empty()) {
           BOOST_LOG(warning) << "SBS debug dump: depth input region rejected: "sv
@@ -2696,6 +2751,8 @@ namespace platf::sbs_debug {
              << "depth_input_top=" << completed.depth_input_region.top << '\n'
              << "depth_input_right=" << completed.depth_input_region.right << '\n'
              << "depth_input_bottom=" << completed.depth_input_region.bottom << '\n'
+             << "parallax_v2_window_multiplier=" << completed.parallax_v2_window_multiplier << '\n'
+             << "parallax_v2_mapping_gain=" << completed.parallax_v2_requested_gain * completed.parallax_v2_window_multiplier << '\n'
              << "depth_input_analysis_generation="
              << completed.depth_input_region.analysis_generation << '\n'
              << "depth_input_domain_reset="

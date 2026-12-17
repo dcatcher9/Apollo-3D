@@ -17,6 +17,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <nlohmann/json_fwd.hpp>
 
 // local includes
 #include "src/config.h"
@@ -39,10 +40,13 @@ namespace platf::sbs_debug {
       std::size_t row_bytes = 0;
     };
 
-    inline constexpr std::array<const char *, 4u> actual_draw_artifacts {{
-      "actual_draw_M.u32", "actual_eye_field.f32", "actual_geometry_constants.u32", "actual_subtitle_constants.u32",
+    inline constexpr std::array<const char *, 7u> actual_draw_artifacts {{
+      "actual_draw_M.u32", "actual_eye_field.f32",
+      "game_original.bin", "game_ink.bin", "game_background_kind.u8",
+      "actual_geometry_constants.u32", "actual_subtitle_constants.u32",
     }};
-    inline constexpr std::size_t actual_draw_texture_count = 2u, actual_draw_buffer_count = 2u;
+    inline constexpr std::size_t actual_draw_texture_count = 5u, actual_draw_buffer_count = 2u;
+    inline constexpr std::size_t game_original_index = 2u, game_ink_index = 3u, game_kind_index = 4u;
     constexpr bool actual_draw_is_texture(std::size_t index) {
       return index < actual_draw_texture_count;
     }
@@ -120,6 +124,8 @@ namespace platf::sbs_debug {
      * worker and never touches the D3D11 device or context.
      */
     dump_publish_result publish_captured_dump(const captured_dump_job &job);
+    void describe_game_layers(const captured_dump_job &job, nlohmann::json &subtitle_conditioning);
+    void write_actual_draw_evidence(const captured_dump_job &job, const std::filesystem::path &dir, nlohmann::json &artifacts);
 
   }  // namespace detail
 }  // namespace platf::sbs_debug

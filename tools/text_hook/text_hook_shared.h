@@ -66,4 +66,17 @@ namespace sunshine_text_hook {
   };
 
   static_assert(sizeof(snapshot_t) == 48u);
+
+  // Optional, independent of the mask ABI. The host renews demand while a 1:1 game
+  // is in front. A repeated mask may have a different underlay on every draw.
+  inline constexpr wchar_t underlay_prefix[] = L"Local\\SunshineTextUnderlay1-";
+  inline constexpr std::uint32_t underlay_pixels = 4096u * 768u;
+  struct underlay_t {
+    volatile std::uint32_t requested_ms;
+    volatile std::uint32_t sequence;
+    std::uint32_t mask_sequence, drawn_ms, width, height, top, bottom;
+    std::uint64_t process_created;
+    std::uint32_t bgra[underlay_pixels];
+  };
+  static_assert(sizeof(underlay_t) == 40u + underlay_pixels * 4u);
 }  // namespace sunshine_text_hook

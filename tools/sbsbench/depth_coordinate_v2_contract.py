@@ -19,6 +19,10 @@ CALIBRATED_DEFAULT_NAMES = (
     "collapse_abs_epsilon",
     "adaptive_policy_id",
     "gain_per_pop",
+    "host_floor_neutral_strength",
+    "host_floor_slope",
+    "host_floor_min_ratio",
+    "host_floor_max_ratio",
     "reference_pop_strength",
     "direct_container_limit",
     "max_horizontal_slope",
@@ -160,6 +164,10 @@ class CalibratedDefaults:
     collapse_abs_epsilon: float
     adaptive_policy_id: int
     gain_per_pop: float
+    host_floor_neutral_strength: float
+    host_floor_slope: float
+    host_floor_min_ratio: float
+    host_floor_max_ratio: float
     reference_pop_strength: float
     direct_container_limit: float
     max_horizontal_slope: float
@@ -174,6 +182,10 @@ class CalibratedDefaults:
     host_percentile_bin_count: float
     host_percentile_low: float
     host_percentile_high: float
+
+    def depth_floor(self, raw_scale: float, strength: float) -> float:
+        ratio = 1.0 + (self.host_floor_neutral_strength - strength) * self.host_floor_slope
+        return raw_scale * max(self.host_floor_min_ratio, min(ratio, self.host_floor_max_ratio))
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@
 #include "src/platform/windows/model_preparation_converter_test.h"
 #include "src/utility.h"
 #include "src/video_capture_test.h"
+#include "tests/tests_log_checker.h"
 
 #include <algorithm>
 #include <atomic>
@@ -151,6 +152,11 @@ namespace {
 
     const auto adapter = nvidia_adapter();
     ASSERT_TRUE(adapter);
+    const bool previous_diagnostics = config::sunshine.diagnostics_enabled;
+    const auto restore_diagnostics = util::fail_guard([previous_diagnostics] {
+      config::sunshine.diagnostics_enabled = previous_diagnostics;
+    });
+    config::sunshine.diagnostics_enabled = true;
     constexpr unsigned width = 1280, height = 720;
     auto display = fixture::make_native_pacing_display(*adapter, width, height);
     auto mail = std::make_shared<safe::mail_raw_t>();
@@ -179,7 +185,7 @@ namespace {
     config.sbs_telemetry_event = telemetry;
     config.sbs_telemetry_subscription = subscription;
     config.sbs_telemetry_generation = 1;
-    const auto strength = std::make_shared<std::atomic<float>>(config::host_sbs_pop_strength::initial);
+    const auto strength = std::make_shared<config::live_stereo_t>();
     config.sbs_config.live_pop_strength = strength;
 
     // Two visibly distinct shared images stay alive until their native encode ownership ends.
@@ -245,12 +251,19 @@ namespace {
       }
       EXPECT_TRUE(retained_source_published_depth);
 
-      // Change only the live control. No new capture, source timestamp or damaged pixels.
-      if (retained_source_published_depth) {
+      // First a horizontal move, then a vertical-only move, then a diagonal move.
+      // No new capture, source timestamp or damaged pixels.
+      for (const auto position : {config::stereo_position_t {3.5f}, config::stereo_position_t {3.5f, .4f},
+                                  config::stereo_position_t {2.f, -.1f}}) {
+        if (!retained_source_published_depth) {
+          break;
+        }
         const auto before = telemetry->view(0ms);
         ASSERT_TRUE(before);
-        EXPECT_FLOAT_EQ(before->effective_pop, 2.0f);
-        strength->store(3.5f);
+        if (position.strength == 3.5f && position.zero_adjustment == 0.f) {
+          EXPECT_FLOAT_EQ(before->effective_pop, 2.0f);
+        }
+        strength->store(position);
         images->wake();
         const auto deadline = clock_t::now() + 3s;
         bool updated = false;
@@ -259,12 +272,13 @@ namespace {
           const auto sample = telemetry->view(0ms);
           if (packet && packet->content_timestamp == captured && sample &&
               sample->status == video::sbs_telemetry_sample_status_e::ready &&
-              sample->sampled_frame_id > before->sampled_frame_id && sample->effective_pop == 3.5f) {
+              sample->sampled_frame_id > before->sampled_frame_id && sample->effective_pop == position.strength) {
             updated = true;
             break;
           }
         }
-        EXPECT_TRUE(updated) << "The retained frame should be mapped again at the new strength";
+        EXPECT_TRUE(updated) << "Retained frame did not refresh for " << position.strength
+                             << ", adjustment " << position.zero_adjustment;
       }
 
       captured = clock_t::now();
@@ -298,6 +312,13 @@ namespace {
     EXPECT_TRUE(result.session_created);
     EXPECT_EQ(result.pipeline_depth, 2u);
     EXPECT_GT(result.next_frame_nr, 2);
+    for (const auto *position : {"strength=3.5 zero_adjustment=0 minimum_D=1.25",
+                                 "strength=3.5 zero_adjustment=0.4 minimum_D=1.25",
+                                 "strength=2 zero_adjustment=-0.1 minimum_D=2"}) {
+      EXPECT_TRUE(log_checker::line_contains("test_sunshine.log", std::string(position) + " scene_half_span="))
+        << position;
+    }
+    EXPECT_TRUE(log_checker::line_contains("test_sunshine.log", " actual_D=1.25 target_D=1.25 depth=infer"));
   }
 
   namespace probe = platf::dxgi::converter_test_observer;

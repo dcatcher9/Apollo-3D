@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <d3d11.h>
 #include <optional>
@@ -34,16 +35,17 @@ namespace platf::packed_output {
   // eye: its viewport spans twice the fitted eye width, placed so that the eye's own source half
   // maps exactly onto the eye's fitted rectangle, and its scissor is that rectangle; the rest of
   // the output stays black. `exact` needs no resample and `refused` has no output: both are empty.
-  [[nodiscard]] inline passes_t resample_passes(const ::reshade_bridge::output_placement_t &placement, std::uint32_t width, std::uint32_t height) {
+  [[nodiscard]] inline passes_t resample_passes(const ::reshade_bridge::output_placement_t &placement, std::uint32_t width, std::uint32_t height, float shift = 0.f) {
     passes_t result;
-    if (placement.fit == ::reshade_bridge::output_fit::scaled) {
+    if (shift == 0.f && placement.fit == ::reshade_bridge::output_fit::scaled) {
       result.passes[0].viewport = {0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
       result.count = 1;
       return result;
     }
     const auto &eye = placement.eye;
     const std::uint32_t eye_width = width / 2;
-    if (placement.fit != ::reshade_bridge::output_fit::fitted || !eye.width || !eye.height || eye.x + eye.width > eye_width || eye.y + eye.height > height) {
+    if (placement.fit == ::reshade_bridge::output_fit::refused ||
+        (shift == 0.f && placement.fit != ::reshade_bridge::output_fit::fitted) || !eye.width || !eye.height || eye.x + eye.width > eye_width || eye.y + eye.height > height) {
       return result;
     }
     for (std::uint32_t side = 0; side < 2; ++side) {
@@ -52,6 +54,16 @@ namespace platf::packed_output {
       // Left eye: its fitted rectangle is the first half of the viewport (coordinates below
       // 0.5). Right eye: the second half (coordinates above 0.5).
       pass.viewport = {float(left) - float(side * eye.width), float(eye.y), float(2 * eye.width), float(eye.height), 0.0f, 1.0f};
+      // A packed source has no raw depth here. Translate each eye equally and oppositely.
+      // Overscan just enough to cover the exposed edge, retaining the original eye scissor.
+      if (shift != 0.f) {
+        const float margin = std::abs(shift);
+        const float scaled_width = eye.width * (1.f + 2.f * margin);
+        pass.viewport.TopLeftX = float(left) - side * scaled_width + eye.width * ((side ? -shift : shift) - margin);
+        pass.viewport.TopLeftY -= eye.height * margin;
+        pass.viewport.Width = 2.f * scaled_width;
+        pass.viewport.Height *= 1.f + 2.f * margin;
+      }
       pass.scissor = D3D11_RECT {LONG(left), LONG(eye.y), LONG(left + eye.width), LONG(eye.y + eye.height)};
     }
     result.count = 2;

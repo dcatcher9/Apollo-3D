@@ -1269,13 +1269,15 @@ namespace {
   TEST(WindowsHostSbsCompletedSourceTest, TextGameFollowsGameOwnerIndependentlyOfHostDepth) {
     using platf::dxgi::detail::requested_depth_strength;
     config::video_t::sbs_t settings;
-    settings.live_pop_strength = std::make_shared<std::atomic<float>>(1.5f);
-    settings.live_game_strength = std::make_shared<std::atomic<float>>(2.5f);
-    EXPECT_FLOAT_EQ(requested_depth_strength(settings, false), 1.5f);
-    EXPECT_FLOAT_EQ(requested_depth_strength(settings, true), 2.5f);
-    settings.live_game_strength->store(2.f);
-    EXPECT_FLOAT_EQ(requested_depth_strength(settings, true), 2.f);
-    EXPECT_FLOAT_EQ(requested_depth_strength(settings, false), 1.5f);
+    settings.live_pop_strength = std::make_shared<config::live_stereo_t>(config::stereo_position_t {1.5f});
+    settings.live_game_strength = std::make_shared<config::live_stereo_t>(config::stereo_position_t {2.5f});
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, false).strength, 1.5f);
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, true).strength, 2.5f);
+    settings.live_game_strength->store({2.f, .2f});
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, true).zero_adjustment, .2f);
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, false).zero_adjustment, 0.f);
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, true).strength, 2.f);
+    EXPECT_FLOAT_EQ(requested_depth_strength(settings, false).strength, 1.5f);
   }
 
   TEST(WindowsHostSbsCompletedSourceTest, PackedRedeliveryKeepsHeldAnalysisWithoutAnExpiration) {

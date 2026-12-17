@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -108,12 +109,51 @@ namespace models::host_sbs_publication_readback {
   static_assert(publication_copy_ranges[health_source].first == publication_receipt::depth_health_state_begin);
   static_assert(publication_copy_ranges[outcomes_source].first == publication_receipt::outcome_counts_begin);
 
+  namespace {
+    namespace v2 = depth_coordinate_v2;
+    // Keep the optional percentile vector outside the authenticated receipt.
+    using percentiles_t = std::array<float, 4>;
+    constexpr auto first_percentile = v2::frame_stat_percentile_low;
+    static_assert(first_percentile + percentiles_t {}.size() == v2::frame_stats_float_count);
+
+    void log_depth_pad(const publication_receipt::receipt_t &receipt,
+                       const publication_receipt::snapshot_words_t &words,
+                       const percentiles_t &percentiles, float adjustment) {
+      const auto &expected = receipt.expected;
+      const float ratio = std::clamp(
+        1.0f + (v2::host_floor_neutral_strength - expected.pop_strength) * v2::host_floor_slope,
+        v2::host_floor_min_ratio, v2::host_floor_max_ratio);
+      const float minimum = expected.raw_coordinate_scale * ratio;
+      const float low = percentiles[v2::frame_stat_percentile_low - first_percentile];
+      const float high = percentiles[v2::frame_stat_percentile_high - first_percentile];
+      const float half_span = (high - low) * 0.5f;
+      const auto state = [&](std::size_t index) {
+        return std::bit_cast<float>(words[publication_receipt::parallax_state_begin + index]);
+      };
+      if (!receipt.geometry_valid || percentiles[v2::frame_stat_percentile_valid - first_percentile] != 1.0f ||
+          !std::isfinite(half_span) || half_span < 0.0f) {
+        BOOST_LOG(info) << "Host SBS depth pad frame=" << expected.frame_id
+                        << " strength=" << expected.pop_strength << " zero_adjustment=" << adjustment
+                        << " minimum_D=" << minimum << " scene_half_span=unavailable actual_D=unavailable";
+        return;
+      }
+      BOOST_LOG(info) << "Host SBS depth pad frame=" << expected.frame_id
+                      << " strength=" << expected.pop_strength << " zero_adjustment=" << adjustment
+                      << " minimum_D=" << minimum << " scene_half_span=" << half_span
+                      << " actual_D=" << 1.0f / state(v2::inverse_scale)
+                      << " target_D=" << state(v2::gain_target_nearest)
+                      << " depth=" << (receipt.depth == publication_receipt::depth_disposition_e::infer ? "infer" : "reuse");
+    }
+  }  // namespace
+
   publication_readback_t::publication_readback_t(ID3D11Device *device, ID3D11DeviceContext *context):
       device_(device), context_(context) {}
 
   bool publication_readback_t::submit(
     const std::array<ID3D11Buffer *, publication_copy_ranges.size()> &sources,
-    const publication_receipt::expected_t &expected
+    const publication_receipt::expected_t &expected,
+    ID3D11Buffer *frame_stats,
+    float zero_adjustment
   ) {
     if (!publication_receipt::valid_expected(expected) ||
         std::any_of(sources.begin(), sources.begin() + health_source, [](auto *source) { return !source; })) {
@@ -143,6 +183,18 @@ namespace models::host_sbs_publication_readback {
           slot.staging.Get(), 0u, static_cast<UINT>(begin * sizeof(std::uint32_t)),
           0u, 0u, sources[index], 0u, &range
         );
+      }
+      slot.pad_adjustment.reset();
+      if (frame_stats && (slot.sampled_at >= next_pad_sample_ ||
+                          expected.pop_strength != last_strength_ || zero_adjustment != last_adjustment_)) {
+        constexpr UINT offset = first_percentile * sizeof(float);
+        constexpr D3D11_BOX range {offset, 0u, 0u, offset + sizeof(percentiles_t), 1u, 1u};
+        context_->CopySubresourceRegion(slot.staging.Get(), 0u, publication_receipt::snapshot_byte_count,
+                                        0u, 0u, frame_stats, 0u, &range);
+        slot.pad_adjustment = zero_adjustment;
+        last_strength_ = expected.pop_strength;
+        last_adjustment_ = zero_adjustment;
+        next_pad_sample_ = slot.sampled_at + 1s;
       }
       // This proves the complete D3D publication and its immutable snapshot, not merely the
       // CUDA branch/unmap event. The next transaction may now reuse every source record.
@@ -189,6 +241,10 @@ namespace models::host_sbs_publication_readback {
       }
       publication_receipt::snapshot_words_t words {};
       std::memcpy(words.data(), mapped.pData, sizeof(words));
+      percentiles_t percentiles {};
+      if (slot.pad_adjustment) {
+        std::memcpy(percentiles.data(), static_cast<const std::byte *>(mapped.pData) + sizeof(words), sizeof(percentiles));
+      }
       context_->Unmap(slot.staging.Get(), 0u);
       // Diagnostics remain independently useful when publication authentication fails.
       // Presence bits belong to this slot; absent sources can never expose stale bytes.
@@ -199,6 +255,9 @@ namespace models::host_sbs_publication_readback {
         );
       }
       if (auto receipt = slot.state.retire(words, estimator_generation)) {
+        if (slot.pad_adjustment) {
+          log_depth_pad(*receipt, words, percentiles, *slot.pad_adjustment);
+        }
         result.receipts[result.count++] = *receipt;
         ++decoded_;
       } else {
@@ -242,7 +301,7 @@ namespace models::host_sbs_publication_readback {
       return false;
     }
     D3D11_BUFFER_DESC buffer_desc {};
-    buffer_desc.ByteWidth = publication_receipt::snapshot_byte_count;
+    buffer_desc.ByteWidth = publication_receipt::snapshot_byte_count + sizeof(percentiles_t);
     buffer_desc.Usage = D3D11_USAGE_STAGING;
     buffer_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     const D3D11_QUERY_DESC query_desc {D3D11_QUERY_EVENT, 0u};

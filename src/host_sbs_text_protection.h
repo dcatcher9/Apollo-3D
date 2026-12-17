@@ -263,6 +263,11 @@ namespace models::host_sbs_text_protection {
       return true;
     }
 
+    /** Borrow only within this submission, before another observation can reuse the planes. */
+    ID3D11ShaderResourceView *given_matte() const {
+      return given_made_ ? mask_.text_matte() : nullptr;
+    }
+
     /** The mask pass has its shader and weights. */
     [[nodiscard]] bool mask_ready() const {
       return mask_ready_;

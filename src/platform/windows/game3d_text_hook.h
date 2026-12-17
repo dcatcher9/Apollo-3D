@@ -120,6 +120,9 @@ namespace platf::game3d::text_hook {
     [[nodiscard]] bool read(std::uint32_t process_id, std::uint64_t creation_time, text_t &text);
     /** True when nothing changed since `text` was read, so pixels copied meanwhile belong to it. */
     [[nodiscard]] bool still_current(const text_t &text) const;
+    /** Optional background under this exact coverage. A change while uploading revokes it. */
+    bool read_underlay(const text_t &text, std::uint64_t creation_time,
+                       const std::function<void(const void *)> &upload);
     void close();
 
   private:
@@ -127,6 +130,8 @@ namespace platf::game3d::text_hook {
     void *state_section_ = nullptr;
     const void *state_ = nullptr;
     void *coverage_section_ = nullptr;
+    void *underlay_ = nullptr;
+    std::uint32_t next_underlay_open_ = 0;
     const void *coverage_ = nullptr;
     std::uint32_t coverage_width_ = 0u;
     std::uint32_t coverage_height_ = 0u;

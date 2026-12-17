@@ -57,7 +57,8 @@ flowchart LR
     INVERSE --> COLOR --> ENCODE
 ```
 
-Host 3D, Game 3D text games and Convert Video use one scene renderer. The text network
+Host 3D, Game 3D text games and Convert Video use one scene renderer. Live Game 3D can
+separate [visible game text](#game-text-layers) around that renderer. The text network
 or game helper supplies a matte. The GPU validates the matte against the current source,
 groups its ink on the depth grid, and computes signed displacement quantiles under each
 group. The [group pass](#text-mask) writes a draw-local pair of eye fields. The ordinary
@@ -75,8 +76,8 @@ with their callers. ReShade games that export a finished stereo pair bypass this
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 149/tag `0xB5E6CE69`, canonical SHA-256
-`0ec08534648c68fb134bf74ed662269d117277f9f8b90d65cd4993358bf916ee`. It binds the
+schema 150/tag `0xE79A578B`, canonical SHA-256
+`808c7cd0796201f7f8fcfa9a80641f278a224cb68bc0e3e38a182643521b98a3`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -95,8 +96,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 17 | `a8cdaab87231fda7225e7d8e04b63f74047ed6d57599be8fca28768da8ed7f8d` |
-| `parallax_v2_live_renderer` | 2 | `125b1634200e02e779b1362c579f7d6946f56785b0c7dfda00903d565dfeb141` |
+| `parallax_v2_producer` | 17 | `f1a66c6be1c5a041db71e2d30114df35f903bfeb1da3601a9236e94309271f85` |
+| `parallax_v2_live_renderer` | 2 | `4c78c00a02e0274cba48a27db45738074236c98ae30d26aa9a6feec3bbc52a75` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -161,7 +162,9 @@ half_span   = (P95 - P05) / 2
 midpoint    = P05 + half_span
 correction  = clamp(0.5 * (mean(raw) - midpoint), 0, 0.25 * half_span)
 zero_target = mean(raw) - correction
-D_target    = max(half_span, raw_coordinate_scale)
+floor_ratio = clamp(1 + (2 - pop_strength) * 0.25, 0.625, 1.125)
+minimum_D   = raw_coordinate_scale * floor_ratio
+D_target    = max(half_span, minimum_D)
 k_target    = 1 / D_target
 ```
 
@@ -173,9 +176,10 @@ the mean. For example, with surfaces at 0 and 8 and near coverage rising from 50
 distribution heuristic. It does not track objects, and changes in percentile membership
 can move the midpoint. The cap uses the observed span even in shallow scenes.
 
-The authenticated model's `raw_coordinate_scale` is currently `2.0`. The floor sets the
-target divisor for a P05–P95 span up to 4.0 DAV2 units. Above that span, the observed
-half-span sets the target divisor.
+The authenticated model's `raw_coordinate_scale` is currently `2.0`. This gives
+`minimum_D = 3.0 - 0.5 * pop_strength` across the pad. At strengths 1.5, 2.0 and 3.5
+the floor is 2.25, 2.0 and 1.25 respectively. The observed half-span takes over above
+each floor. Evaluator strengths outside the pad range keep the nearest endpoint floor.
 The floor is the existing model-specific artistic amplitude reference, not a measured noise floor
 or a conversion to physical inverse distance. It prevents tiny positive contrast from automatically
 earning full stereo strength. No normalized `[0,1]` depth texture is needed. This adapter does not
@@ -188,9 +192,9 @@ can also move zero in a single frame, shifting objects that stayed at the same r
 The first valid source-time observation initializes inverse scale immediately. Later
 fresh valid observations use `alpha=1-exp(-dt/0.5)` and
 `k_new=k*exp(clamp(alpha*(log(k_target)-log(k)), -log(2)*dt, +log(2)*dt))`.
-Inverse scale can double or halve at most once per second. The sealed 64-bit source clock
+Automatic scale changes can double or halve inverse scale at most once per second. The sealed 64-bit source clock
 is in microseconds. Zero, repeated or regressed clocks cannot authorize either update.
-The first valid observation after interruption or a gap over 250 ms updates zero and retains
+During automatic adaptation the first valid observation after a gap over 250 ms or an interruption updates zero and retains
 the previous scale while rearming its clock. The controller has no scene-cut input. A true input-domain reset
 reinitializes the complete 28-word state to its sealed initial values. Authenticated reuse freezes
 the depth and this controller state, so a static input can pause unfinished adaptation. It does
@@ -205,16 +209,17 @@ Gain, depth mapping and the display guard remain separate. The coordinate is
 
 ```text
 requested_gain = 0.00375 * pop_strength
-candidate      = clamp(requested_gain * u, -0.04, +0.04)
+mapping_gain   = requested_gain * window_multiplier
+candidate      = clamp(mapping_gain * (u + zero_adjustment), -0.04, +0.04)
 ```
 
 The coordinate map has no depth curve or soft envelope. The signed hard bound is a representation guard,
 independent of requested gain; it does not turn small raw-depth contrast into full disparity.
 The native 75/25 vertical envelope and row majorant still condition that candidate. At fixed
 gain and divisor, two unsaturated pre-limiter samples have separation
-`requested_gain*(raw_a-raw_b)/D`, independent of the zero. Moving zero therefore shifts their
+`mapping_gain*(raw_a-raw_b)/D`, independent of the zero. Moving zero therefore shifts their
 pre-limiter placement together. Hard saturation can clip that separation, and the spatial
-limiters can alter local relief. Adaptive changes to D still change strength. The fixed floor
+limiters can alter local relief. Adaptive changes to D still change strength. The floor
 intentionally breaks multiplicative affine invariance when active; filtering inverse scale
 also does not cancel arbitrary independently changing per-frame model gauges. Composition changes,
 temporal pumping and foreground relief still require paired evaluation and physical live inspection.
@@ -442,9 +447,8 @@ The producer queues GPU work without a separate text readback.
 
 A [Game 3D text game](reshade-sbs.md#text-games) supplies its own text: the helper loaded into it
 publishes the coverage of every piece of text the game draws. That picture is the frame's text
-mask in place of the [mask network's](#text-mask). Nothing else about a text game's text is its
-own. The identity, grouping, sampling, reuse rule and draw are shared, and
-they do not know where the matte came from. The host never looks for such a game's text in the
+mask in place of the [mask network's](#text-mask). The identity and reuse rules are shared.
+The host never looks for such a game's text in the
 picture. A frame for which the helper gives nothing has a mask all the same, an empty one over
 the rows the last mask covered: its records say that there is no text, exactly as they do for
 text the picture does not show, and the planes keep their size while lines come and go.
@@ -517,9 +521,58 @@ picture under the rows as display colour, which the draw compares with the pictu
 to warp. The completed root publishes the identity with the given rows and
 the helper's ink flag. No mask network pass runs.
 
-The game contributes the matte only. The same 128-texel filter, signed group quantiles,
-per-eye field and ordinary warp apply. A game frame uses the same depth reuse policy
-and Host Dump 3D package as a video frame. Current RGB can revoke stale glyphs.
+##### Game text layers
+
+On a full-source or foreground-window Game 3D submission, the given mask is observed on the original
+capture before depth preprocessing. The converter can then draw the confirmed glyphs
+into two surfaces owned by that matched capture slot. The first is the scene used for
+depth, near-identical detection and ordinary stereo reprojection. The second holds
+premultiplied glyphs in the captured transfer. After the scene warp the GPU samples the
+signed post-limit Base field bilinearly at each confirmed ink pixel centre with nonzero
+separated alpha. It uses the field content rectangle to exclude padding. A compact list
+of signed FP32 keys gives the nearest-rank P95, the same rank as ordinary group protection.
+All visible dialogue shares this one value, with no forward bias, floor or frame history.
+A draw without samples uses zero. The overlay scales the local disparity by client width
+over captured width once and shifts the two eyes in opposite directions inside the content
+fit. Luma and chroma both come from the result. Text leaves the scene's eye fields intact.
+The matte is
+local to the analysed rectangle and its clipped row band. Both layer surfaces stay in
+desktop coordinates. The helper's underlay uses client coordinates, so moving a window
+changes its origin without changing its texture dimensions. Sample searches stop at the
+client and analysis boundaries. A Chromium video region cannot select this path.
+
+The optional Direct2D underlay covers a recent opaque redraw at 1:1 scale. The helper
+copies the previous text rows with a small margin before the first draw after a clear
+and publishes only pixels under ink. The host checks process creation time, dimensions,
+row bounds, freshness and both sequence counters. It tests the candidate colour against
+the captured composite. Opaque ink hides its background completely, so this test cannot
+prove the two frames coincide. Where the underlay is missing or rejected, the shader
+estimates the hidden colour from the current frame. It searches along eight directions
+for two consecutive clear samples within the game client and analysis rectangle, then
+combines the nearest valid colour on each ray with inverse squared distance weights.
+The first search covers 16 steps. Only enclosed stroke interiors extend to 32 and then
+64 steps. If all rays remain covered, the shader samples just outside the reported
+text band at the same column, subject to the same client and analysis bounds.
+This can lose detail across edges and complex textures. With no finite, usable samples
+the pixel stays in the scene and Dump 3D marks it unresolved. The separate layer
+derives its colour from the actual source, including fades. An unchanged text mask
+never freezes a background.
+
+When a helper supplies the text context, a changed capture timestamp requires a fresh
+split even if DDup reports only cursor motion or damage outside the game window. The GPU
+can still reuse scene depth after observing the new picture. This avoids switching to
+ordinary group protection on cursor updates and avoids retaining stale dialogue. An unavailable
+layer pass uses ordinary matched RGB and group protection. A repeated packed frame already
+contains both layers.
+
+Dump 3D keeps the same scene warp and overlay. For a separated frame, the mode in
+`subtitle_conditioning.json` is `game-text-layers-v2`. The original picture is
+`game_original.png`, the scene supplied to the warp is `source.png`, its analysis crop
+is `depth_input_source.png`, the premultiplied text preview is `game_ink.png`, and
+`sbs.png` includes the overlay. The native captures and optional per-pixel evidence are
+described in [the dump format](../tools/sbsbench/DUMP_FORMAT.md#game-3d-text-layers).
+
+##### Ordinary group protection
 
 SCT6 must match the retained depth clock, analysis generation, source, crop, field,
 content and recipe. Each draw checks current RGB against the retained band. A repeated
@@ -587,15 +640,27 @@ its engine recipe and its preprocessing profile.
 
 ## Pop and the displacement bound
 
-The pop strength is the sole artistic strength control. The mapping is linear:
+The horizontal axis controls both gain and the minimum divisor. The vertical axis controls
+placement. For a given pad position the depth mapping is linear.
 
 ```text
 u = (raw - zero) / D
 requested_gain = pop_strength * 0.00375
-candidate = clamp(requested_gain * u, -0.04, +0.04)
+mapping_gain = requested_gain * window_multiplier
+candidate = clamp(mapping_gain * (u + zero_adjustment), -0.04, +0.04)
 ```
 
-Zero controls placement, `D` controls relative relief, and the requested gain controls strength.
+For an authenticated Chromium video rectangle or a Game 3D text game's foreground client
+rectangle, `window_multiplier = min(1.5, sqrt(source_width / ROI_width))`. All other inputs
+use 1. The estimator takes both widths from the same captured frame. The camera still
+uses the pad gain for its minimum D. A multiplier change forces inference so the previous
+mapping cannot survive a resize or mode change. The boost precedes the hard bound and both
+spatial limiters. Full-width content and packed Game 3D exports are unchanged.
+
+The effective zero is `zero - D * zero_adjustment`. The vertical axis ranges from
+`-0.20` to `+0.40` in steps of `0.01`, starting at zero. Positive moves the image
+toward the viewer. The adjustment occupies the first spare coordinate constant in the live
+GPU mapping and leaves camera observations and adaptation intact. Local and offline paths keep zero adjustment.
 
 Whoever presents a live conversion owns its strength and may change it while the conversion
 runs. The live range is `1.5` to `3.5` in steps of `0.05`. The default is `2.0`.
@@ -604,7 +669,10 @@ runs. The live range is `1.5` to `3.5` in steps of `0.05`. The default is `2.0`.
   body: version `u8=1`, source `u8` (`0` Host 3D, `1` Game 3D), reserved `u16LE=0`, strength
   `float32LE`. The host advertises it as `HostSbsStrengthV1Supported` in its server information
   and as `a=x-ss-video.hostSbsStrengthVersion:1` in the session description. There is no
-  acknowledgement: the telemetry state reports the Host 3D strength in effect. A body of
+  acknowledgement. The telemetry state reports the Host 3D strength in effect.
+  With `a=x-ss-video.hostSbsDepthPadVersion:1` the client can instead send version 2
+  with signed adjustment hundredths in byte 2 and zero in byte 3. Both coordinates
+  are published atomically per source. Version 1 selects zero adjustment. A body of
   another shape or a strength outside the range is dropped. The host keeps one strength per
   source for the stream, across mode changes.
 - Each local surface has its own saved strength and a slider beside **Start 3D**, for
@@ -613,11 +681,17 @@ runs. The live range is `1.5` to `3.5` in steps of `0.05`. The default is `2.0`.
 
 For a Game 3D export the add-on scales the game's own strength, with `1.75` leaving it
 unchanged and the default `2.0` adding about 14% before clamping ([consumer strength](reshade-sbs.md)). A text game converted by the Host depth
-pipeline uses the Game 3D slider directly as its pop strength.
+pipeline uses the Game 3D pad directly. For packed exports the host translates each eye by
+`±requested_gain * zero_adjustment` in eye-width units and applies uniform overscan of
+`1 + 2 * abs(shift)` inside each original eye rectangle. Zero adjustment keeps the original pass.
 
-Changing strength requests a new depth root even on a paused capture or an unchanged video
+Changing either axis requests a new depth root even on a paused capture or an unchanged video
 region. While the estimator is busy the latest value remains pending. Once admitted, the
-root is inferred because the retained field was mapped with the earlier gain. Each completed
+root is inferred because the retained field was mapped with the earlier settings.
+On a horizontal change the second spare coordinate constant carries the previous gain.
+If the two settings give different target divisors for this observation, the camera applies
+the new target immediately, even on the first valid observation after a pause. Vertical-only
+edits and wide scenes retain normal scale smoothing. Each completed
 observation and telemetry sample reports the strength used for its own field.
 The offline pass and the evaluator keep the
 strength they start with: `1.75`, or the harness's `--pop-strength`.
@@ -808,8 +882,9 @@ reports that source-boundary condition rather than internal disocclusion.
 An ROI final-parallax texture remains local to the selected window-region analysis rectangle. Its
 integer tensor-content rectangle maps back to the complete uncropped source ROI. Before
 the full-source inverse, the renderer converts that field to source-U units by multiplying it by
-`ROI_width / source_width`; this preserves the intended pixel displacement rather than shrinking or
-amplifying it with the crop. The ROI interior is unchanged. Outside the rectangle, the renderer
+`ROI_width / source_width`. With partial compensation, an unsaturated half-width video has
+about 71% of the full-width displacement for the same coordinate, up from 50% before
+compensation, subject to spatial conditioning. The renderer applies no further boost. Outside the rectangle, the renderer
 continues the signed boundary value only through the minimum collar permitted by the horizontal and
 vertical slope limits, then reaches exact zero parallax. The surrounding desktop beyond that collar
 therefore stays on the screen plane, while the inverse remains continuous and contractive. Color is
@@ -1154,7 +1229,8 @@ The GPU selects the depth branch without a CPU decision fence. Once CUDA has com
 root and unmaps, D3D submits the complete normalization, history, Base and subtitle
 publication. Only after that unit does the host enqueue a compact completion snapshot. The existing
 CBRG/RQST transaction, history-owner record, SCT6 identity, V2 state and depth-frame
-state share a 154-word/616-byte staging record followed by one D3D event. SCT6 starts at
+state share a 154-word/616-byte receipt followed by a 16-byte diagnostic slot in the
+same staging buffer. One D3D event covers both. SCT6 starts at
 word 74 and ParallaxState at word 106. An 8-word tagged depth-health section
 (`DepthHealthState`) is copied on every publication. An eight-word cumulative-outcome
 section is copied when the diagnostics-enabled outcome buffer exists. There is no additional shader,
@@ -1181,6 +1257,15 @@ copy submission. Consumers reject retired generations and regressed diagnostic s
 age starts at capture rather than at delayed polling. Diagnostic data never supplies rendering or
 admission authority. Dump 3D keeps its separate capture lifecycle; timing and GPU safety queries retain
 their existing owners.
+
+With diagnostics enabled, each change of either pad coordinate and the first publication
+at least a second after the last sample copy the GPU percentile vector into the diagnostic
+slot. A completed, authenticated receipt logs `Host SBS depth pad` with its frame, strength
+and zero adjustment. `minimum_D` comes from that strength and the calibrated model scale.
+`scene_half_span` comes from the captured P05 and P95. `target_D` and `actual_D` come from
+the GPU camera target and reciprocal active inverse scale. A reused depth field keeps the
+prior observation. Invalid geometry reports unavailable values. A busy ring can skip
+samples without blocking capture.
 
 Consumers service ready receipts before the next admission. A valid receipt can establish known
 completed lineage; pending, missing, stale or malformed proof cannot authorize reuse. The latest

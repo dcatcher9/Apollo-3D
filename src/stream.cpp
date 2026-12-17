@@ -793,9 +793,9 @@ namespace stream {
       // The client owns this stream's Host 3D and Game 3D strengths (0x300E). One that never
       // sends them has the initial strength.
       session->config.monitor.sbs_config.live_pop_strength =
-        std::make_shared<std::atomic<float>>(static_cast<float>(config::host_sbs_pop_strength::initial));
+        std::make_shared<config::live_stereo_t>();
       session->config.monitor.sbs_config.live_game_strength =
-        std::make_shared<std::atomic<float>>(static_cast<float>(config::host_sbs_pop_strength::initial));
+        std::make_shared<config::live_stereo_t>();
 
       session->video = std::make_shared<video_channel_t>();
       session->video->packet_size = config.packetsize;

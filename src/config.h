@@ -48,6 +48,14 @@ namespace config {
     }
   }  // namespace host_sbs_pop_strength
 
+  // Commit both coordinates in one atomic operation, including diagonal gestures.
+  struct stereo_position_t {
+    float strength = static_cast<float>(host_sbs_pop_strength::initial);
+    float zero_adjustment = 0.f;
+    bool operator==(const stereo_position_t &) const = default;
+  };
+  using live_stereo_t = std::atomic<stereo_position_t>;
+
   // track modified config options
   inline std::unordered_map<std::string, std::string> modified_config_settings;
 
@@ -103,13 +111,14 @@ namespace config {
     // fixed calibration. A session's Game 3D route is its sbs_mode, not a setting here.
     struct sbs_t {
       double pop_strength = 1.75;  ///< Literal V2 stereo strength a conversion starts with. No setting changes it: the evaluator and the offline pass keep it, a live conversion follows live_pop_strength.
+      float zero_adjustment = 0.f;
       /// Whoever presents a live Host 3D conversion owns its strength and may change it while
       /// the conversion runs: the client of a remote stream, or the web UI's slider of a local
       /// surface. Empty for the evaluator and the offline pass.
-      std::shared_ptr<std::atomic<float>> live_pop_strength;
+      std::shared_ptr<live_stereo_t> live_pop_strength;
       /// The same owner's Game 3D strength, in the same range. It does not set a separation: the
       /// add-on multiplies the game's own strength by this / 1.75.
-      std::shared_ptr<std::atomic<float>> live_game_strength;
+      std::shared_ptr<live_stereo_t> live_game_strength;
       int max_encode_width = 8192;  ///< Configured packed Host SBS width cap. Output also respects both runtime NVENC axes (RTX 5080: H.264 4096x4096, HEVC/AV1 8192x8192) with aspect-preserving scaling.
     };
 

@@ -71,7 +71,7 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
 
     float budget = V2DisplayBudget();
     float recorded_budget = asfloat(camera_state.target.w);
-    // Artistic strength is stream configuration, not another adaptive normalization variable.
+    // The display budget stays fixed across strength changes.
     if (!V2Finite(budget) || budget <= 0.0f ||
         (recorded_budget != 0.0f && recorded_budget != budget)) {
         DisarmAdaptiveCamera(camera_state);
@@ -87,9 +87,7 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
     float low = V2_FRAME_STATS_PERCENTILE_LOW(quantiles);
     float high = V2_FRAME_STATS_PERCENTILE_HIGH(quantiles);
     precise float half_span = 0.5f * (high - low);
-    // The model's calibrated raw scale is an artistic amplitude prior, not a noise floor or a
-    // physical inverse-distance conversion. Tiny raw contrast cannot earn full disparity.
-    float target_reference = max(half_span, v2_raw_coordinate_scale);
+    float target_reference = max(half_span, V2DepthFloor(v2_requested_gain));
     // Resist following a foreground subject as it takes over the frame. Use the
     // observed span for the cap so the scale floor cannot amplify a shallow scene.
     precise float midpoint = low + half_span;
@@ -122,6 +120,11 @@ void ObserveAdaptiveCamera(inout float4 active, inout float4 control, inout uint
         camera_state.clock.w = 1u;
         camera_state.seed_times = uint4(now, now);
         camera_state.seed_values = uint4(asuint(float2(target_reference, target_zero)), 0u, 0u);
+        inverse_scale = target_inverse;
+    } else if (V2_PREVIOUS_GAIN > 0.0f &&
+               max(half_span, V2DepthFloor(V2_PREVIOUS_GAIN)) != target_reference) {
+        // The viewer may be adjusting a paused frame with only one fresh root.
+        // Apply the new floor immediately when it affects this observation.
         inverse_scale = target_inverse;
     } else if (can_move_scale) {
         float seconds = float(elapsed.x) * 0.000001f;

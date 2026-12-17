@@ -368,6 +368,35 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
   }
 }
 
+TEST(HostSbsWindowCompensation, UsesOnlyEligibleCapturedWidthsAndCapsSmallWindows) {
+  using authority = models::depth_analysis_authority_e;
+  models::depth_input_region_t region {1920u, 1080u, 0u, 0u, 960u, 540u, {0u, 0u, 868u, 868u},
+                                        1u, authority::chromium_video};
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), std::sqrt(2.f));
+  region.left = 200u;
+  region.right = 1160u;
+  region.bottom = 900u;
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), std::sqrt(2.f));
+  region.authority = authority::foreground_client;
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), 1.f);
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), std::sqrt(2.f));
+  region.source_width = 3840u;
+  region.right = 2120u;
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), std::sqrt(2.f));
+  region.right = 840u;
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), 1.5f);
+  region.right = region.left;
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), 1.f);
+  region.left = 0u;
+  region.right = region.source_width;
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), 1.f);
+  region.authority = authority::chromium_video;
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), 1.f);
+  region.analysis_generation = 0u;
+  region.right = 960u;
+  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), 1.f);
+}
+
 TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublishExactContent) {
   exercise_video_profiles(false);
 }
@@ -487,6 +516,9 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
       ASSERT_NO_FATAL_FAILURE(check_mask(retired.observation));
       ASSERT_NO_FATAL_FAILURE(wait_ready());
     }
+    // Run both browser and text game mappings, including a return to full source.
+    const bool text_game = authority == authority_t::foreground_client && with_mask;
+    target.set_pop_strength(2.f, .2f, text_game);
     const auto sent = submit(region);
     ASSERT_TRUE(sent.submission.inference_enqueued);
     ASSERT_EQ(sent.submission.text_mask_inference_enqueued, with_mask);
@@ -500,6 +532,29 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
     ASSERT_EQ(obs.raw_width, w);
     ASSERT_EQ(obs.raw_height, h);
     ASSERT_EQ(obs.input_region.authority, authority);
+    const float multiplier = authority == authority_t::chromium_video || text_game ?
+      std::min(1.5f, std::sqrt(float(width) / rect.width())) : 1.f;
+    EXPECT_FLOAT_EQ(obs.parallax_v2_window_multiplier, multiplier);
+    EXPECT_FLOAT_EQ(obs.parallax_v2_requested_gain, 2.f * v2::gain_per_pop);
+    // At strength 2 the floor is the calibrated raw scale even when mapping is boosted.
+    std::vector<std::uint32_t> state, stats;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.shadow_state.Get(), state));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.shadow_frame_stats.Get(), stats));
+    const float span = std::bit_cast<float>(stats.at(v2::frame_stat_percentile_high)) -
+                       std::bit_cast<float>(stats.at(v2::frame_stat_percentile_low));
+    EXPECT_FLOAT_EQ(std::bit_cast<float>(state.at(v2::gain_target_nearest)),
+                    std::max(.5f * span, obs.parallax_v2_raw_coordinate_scale));
+    std::vector<std::uint32_t> coordinates, candidates;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.shadow_coordinate.Get(), coordinates));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.shadow_candidate_parallax.Get(), candidates));
+    ASSERT_EQ(coordinates.size(), candidates.size());
+    ASSERT_FALSE(coordinates.empty());
+    for (std::size_t i = 0; i < coordinates.size(); i += 997u) {
+      const float shifted = std::bit_cast<float>(coordinates[i]) + .2f;
+      const float expected = std::clamp(2.f * v2::gain_per_pop * multiplier * shifted,
+                                        -v2::direct_container_limit, v2::direct_container_limit);
+      ASSERT_NEAR(std::bit_cast<float>(candidates[i]), expected, 1.e-7f) << i;
+    }
     ASSERT_NO_FATAL_FAILURE(check_mask(obs));
     std::vector<std::uint32_t> pixels, raw;
     ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.model_input_snapshot.Get(), pixels));

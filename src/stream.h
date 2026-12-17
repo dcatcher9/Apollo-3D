@@ -319,6 +319,7 @@ namespace stream {
   // Encrypted Host 3D strength v1: client request 0x300E. There is no acknowledgement; the
   // Host-SBS telemetry state reports the strength in effect.
   constexpr std::uint8_t HOST_SBS_STRENGTH_VERSION = 1;
+  constexpr std::uint8_t HOST_SBS_PAD_VERSION = 2;
   constexpr std::size_t HOST_SBS_STRENGTH_PAYLOAD_SIZE = 8;
 
   /** Which conversion of the stream a strength is for. */
@@ -330,6 +331,7 @@ namespace stream {
   struct host_sbs_strength_request_t {
     strength_source_e source;
     float strength;
+    float zero_adjustment;
   };
 
   /** What a 0x300E body asks for. Empty for a body of another size or version, an unknown source,

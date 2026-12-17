@@ -275,6 +275,7 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
                            models::make_gpu_adaptive_request(frame_id, true, &*owner, baseline.observation.publication, clock_us) :
                            models::gpu_adaptive_reuse_request {.observation_timestamp_us = clock_us};
     models::given_text_mask_t given;
+    bool called = false;
     if (text_end != 0u) {
       given = {
         .coverage = coverage.Get(),
@@ -284,9 +285,19 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
         .text_first = lines[0][0],
         .text_end = text_end,
         .sdr_white = 0.0f,
+        .separate = [&](ID3D11ShaderResourceView *visible, const models::depth_input_region_t &region) -> ID3D11ShaderResourceView * {
+          EXPECT_NE(visible, nullptr);
+          EXPECT_EQ(region.width(), width);
+          EXPECT_EQ(region.height(), height);
+          EXPECT_FALSE(called);
+          called = true;
+          // Exercise the optional pass declining the frame. The original matte must survive.
+          return nullptr;
+        },
       };
     }
     const auto submitted = estimator.estimate_depth(input, models::input_color_space::srgb, frame_id, false, {}, models::depth_optional_work_mode_e::ordinary, request, 1u, &given);
+    EXPECT_EQ(called, text_end != 0u);
     ASSERT_NE(submitted.submission.inference_enqueued, submitted.submission.gpu_undecided_transaction_enqueued);
     EXPECT_EQ(submitted.submission.gpu_undecided_transaction_enqueued, offered) << "text does not decide about depth";
     EXPECT_FALSE(submitted.submission.text_mask_inference_enqueued) << "the mask network does not run for a frame whose text is given";

@@ -445,7 +445,10 @@ namespace {
     }
     if (target && brush && format) {
       target->BeginDraw();
-      target->Clear(D2D1::ColorF(24.0f / 255.0f, 32.0f / 255.0f, 64.0f / 255.0f, 1.0f));
+      // The letters repeat while the background changes, even without a new line.
+      static unsigned frame = 0;
+      const float red = mode == mode_e::d2d && (++frame & 1u) ? 48.0f : 24.0f;
+      target->Clear(D2D1::ColorF(red / 255.0f, 32.0f / 255.0f, 64.0f / 255.0f, 1.0f));
       if (mode == mode_e::d2d_busy) {
         static ID2D1SolidColorBrush *edge = nullptr;
         if (!edge) {

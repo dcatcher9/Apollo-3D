@@ -1066,9 +1066,9 @@ namespace ar_glasses {
   namespace {
     // A surface's strength starts from its saved setting and is changed from the web UI while
     // 3D runs, so it is not read from the configuration after start-up.
-    const std::shared_ptr<std::atomic<float>> &strength_of(const bool monitor) {
-      static const auto ar = std::make_shared<std::atomic<float>>(static_cast<float>(config::video.local_ar_pop_strength));
-      static const auto shutter = std::make_shared<std::atomic<float>>(static_cast<float>(config::video.local_monitor_pop_strength));
+    const std::shared_ptr<config::live_stereo_t> &strength_of(const bool monitor) {
+      static const auto ar = std::make_shared<config::live_stereo_t>(config::stereo_position_t {static_cast<float>(config::video.local_ar_pop_strength)});
+      static const auto shutter = std::make_shared<config::live_stereo_t>(config::stereo_position_t {static_cast<float>(config::video.local_monitor_pop_strength)});
       return monitor ? shutter : ar;
     }
 
@@ -1078,16 +1078,16 @@ namespace ar_glasses {
     }
   }  // namespace
 
-  std::shared_ptr<std::atomic<float>> local_strength_source(const bool monitor) {
+  std::shared_ptr<config::live_stereo_t> local_strength_source(const bool monitor) {
     return strength_of(monitor);
   }
 
   double monitor_strength() {
-    return two_decimals(strength_of(true)->load(std::memory_order_relaxed));
+    return two_decimals(strength_of(true)->load(std::memory_order_relaxed).strength);
   }
 
   double ar_strength() {
-    return two_decimals(strength_of(false)->load(std::memory_order_relaxed));
+    return two_decimals(strength_of(false)->load(std::memory_order_relaxed).strength);
   }
 
   double local_strength() {
@@ -1101,7 +1101,7 @@ namespace ar_glasses {
     }
     const bool monitor = surface == config::video_t::local_surface_e::shutter_monitor;
     // A running Host 3D conversion takes it with its next depth root.
-    strength_of(monitor)->store(static_cast<float>(strength), std::memory_order_relaxed);
+    strength_of(monitor)->store({static_cast<float>(strength)}, std::memory_order_relaxed);
     // Remember it for the next start. The surface keeps its own saved setting.
     std::lock_guard lock(device_mutex);
     auto contents = read_config_file_strict();

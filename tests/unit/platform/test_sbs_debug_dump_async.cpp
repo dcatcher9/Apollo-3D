@@ -34,6 +34,7 @@
 #include <src/host_sbs_shader_cache.h>
 #include <src/platform/windows/sbs_debug_dump.h>
 #include <src/platform/windows/sbs_debug_dump_async.h>
+#include <src/platform/windows/sbs_debug_dump_package.h>
 #include <src/platform/windows/sbs_debug_dump_validate.h>
 #include <src/prod_zipdepth_convex2x.h>
 
@@ -782,6 +783,51 @@ namespace {
     renamed.identity[4u] = static_cast<std::uint32_t>(held.completed.matched_frame_id);
     renamed.identity[5u] = static_cast<std::uint32_t>(held.completed.matched_frame_id >> 32u);
     EXPECT_FALSE(identity_matches(renamed));
+  }
+
+  TEST(SbsDebugDumpTextProtectionTest, LayerDumpPreservesOriginalInkAndActualBackgroundChoices) {
+    scoped_dump_trigger_environment directory;
+    ASSERT_TRUE(directory.ready());
+    const std::filesystem::path path {std::getenv("APOLLO_SBS_DUMP")};
+    dump_detail::captured_dump_job job;
+    auto &e = job.completed.actual_draw;
+    e.captured = e.requested = e.game_layers = e.native_input = true;
+    e.model_frame = 5073;
+    e.conversion_frame = 5074;
+    for (const auto i : {dump_detail::game_original_index, dump_detail::game_ink_index, dump_detail::game_kind_index}) {
+      auto &plane = job.actual_draw_textures[i];
+      plane.desc.Width = 4;
+      plane.desc.Height = 1;
+      if (i == dump_detail::game_kind_index) {
+        plane.desc.Format = DXGI_FORMAT_R8_UINT;
+        plane.bytes = {1, 0, 2, 2};
+      } else {
+        plane.desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        plane.bytes.assign(16, i == dump_detail::game_ink_index ? 42 : 127);
+      }
+      plane.row_bytes = plane.bytes.size();
+      job.actual_draw_available[i] = true;
+    }
+    nlohmann::json conditioning, artifacts;
+    dump_detail::describe_game_layers(job, conditioning);
+    EXPECT_EQ(conditioning["mode"], "game-text-layers-v2");
+    EXPECT_EQ(conditioning["protection"], "ink-p95-overlay");
+    EXPECT_EQ(conditioning["background_pixels"]["native"], 2);
+    EXPECT_EQ(conditioning["background_pixels"]["estimated"], 1);
+    EXPECT_EQ(conditioning["background_pixels"]["unresolved"], 0);
+    dump_detail::write_actual_draw_evidence(job, path, artifacts);
+    const auto evidence = nlohmann::json::parse(std::ifstream(path / "actual_draw_evidence.json"));
+    EXPECT_EQ(evidence["model_frame"], 5073);
+    EXPECT_EQ(evidence["binding_roles"]["overlay_t0"], "game_ink.bin");
+    EXPECT_EQ(evidence["binding_roles"]["scene_t0"], "render_source.bin");
+    EXPECT_EQ(evidence["artifacts"]["game_background_kind.u8"]["byte_count"], 4);
+    EXPECT_EQ(std::ifstream(path / "game_ink.bin", std::ios::binary).get(), 42);
+    EXPECT_EQ(std::ifstream(path / "game_original.bin", std::ios::binary).get(), 127);
+    EXPECT_TRUE(std::filesystem::is_regular_file(path / "game_original.png"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(path / "game_ink.png"));
+    job.actual_draw_available[dump_detail::game_kind_index] = false;
+    dump_detail::describe_game_layers(job, conditioning);
+    EXPECT_TRUE(conditioning["background_pixels"].is_null());
   }
 
   TEST(SbsDebugDumpTextProtectionTest, GivenMaskRowsAreTheIdentitysAndTheBands) {

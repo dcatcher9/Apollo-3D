@@ -668,7 +668,7 @@ TEST(DirectxShaderTest, LoadsPackagedDisplayShadersBitForBitWithoutRuntimeCompil
   };
   const auto before = cache::cache_statistics();
   constexpr auto optimized_flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-  static_assert(display_shader_specs.size() == 30u);
+  static_assert(display_shader_specs.size() == 34u);
   for (const auto &spec : display_shader_specs) {
     SCOPED_TRACE(std::string {spec.filename});
     const auto embedded = cache::get_embedded(sources, spec);
@@ -847,8 +847,9 @@ TEST(ParallaxV2ContractTest, SerializedRendererStateFailsClosedOnAnyBrokenSeal) 
 
   auto initialized = empty;
   initialized[v2::center] = std::bit_cast<std::uint32_t>(0.25f);
+  // Exercise the tightest valid divisor, including a seed at maximum strength.
   initialized[v2::inverse_scale] =
-    std::bit_cast<std::uint32_t>(1.0f / raw_scale);
+    std::bit_cast<std::uint32_t>(1.0f / (raw_scale * v2::host_floor_min_ratio));
   initialized[v2::calibration_revision] = 1u;
   initialized[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
   initialized[v2::renderer_authorization_bits] = v2::contract_tag;
@@ -921,6 +922,26 @@ TEST(ParallaxV2ContractTest, AdaptiveStateBindsModeClockAndModelScaleFloor) {
   std::fill(state.begin() + v2::gain_last_observation_low, state.end(), 0u);
   seal(state);
   EXPECT_TRUE(v2::parallax_state_words_are_authenticated(state, raw_scale, 3u));
+}
+
+TEST(ParallaxV2ContractTest, VerticalMotionRefreshesOnceWithoutChangingGain) {
+  models::depth_coordinate_v2::live_pop_t pad {2.f};
+  const auto gain = pad.gain();
+  for (float y : {0.2f, 0.21f, 0.4f, -0.2f, 0.f}) {
+    pad.request(2.f, y);
+    EXPECT_TRUE(pad.admit_root());
+    EXPECT_EQ(pad.adjustment(), y);
+    EXPECT_EQ(pad.gain(), gain);
+    EXPECT_FALSE(pad.admit_root());
+  }
+  pad.request(3.f, .41f);
+  EXPECT_FALSE(pad.admit_root());
+  pad.request(3.f, -.21f);
+  EXPECT_FALSE(pad.admit_root());
+  pad.request(3.f, -.12f);
+  EXPECT_TRUE(pad.admit_root());
+  EXPECT_EQ(pad.adjustment(), -.12f);
+  EXPECT_EQ(pad.strength(), 3.f);
 }
 
 TEST(ParallaxV2ContractTest, AChangedStrengthStartsWithAnAdmittedRootAndAsksForItOnce) {

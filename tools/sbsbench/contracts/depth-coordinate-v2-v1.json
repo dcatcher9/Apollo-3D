@@ -1,5 +1,5 @@
 {
-  "schema": 149,
+  "schema": 150,
   "vector_width": 4,
   "capture_provenance": {
     "schema": 3,
@@ -294,11 +294,15 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "a8cdaab87231fda7225e7d8e04b63f74047ed6d57599be8fca28768da8ed7f8d"
+    "source_closure_sha256": "f1a66c6be1c5a041db71e2d30114df35f903bfeb1da3601a9236e94309271f85"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,
     "gain_per_pop": 0.00375,
+    "host_floor_neutral_strength": 2.0,
+    "host_floor_slope": 0.25,
+    "host_floor_min_ratio": 0.625,
+    "host_floor_max_ratio": 1.125,
     "reference_pop_strength": 1.0,
     "direct_container_limit": 0.04,
     "max_horizontal_slope": 0.5,

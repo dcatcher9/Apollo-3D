@@ -193,7 +193,7 @@ def calibrate_coordinate(
     # Match the native 256-bin bounded percentile definition, not sorted quantiles.
     raw_min, raw_max = float(np.min(raw)), float(np.max(raw))
     span = raw_max - raw_min
-    scale = config.raw_coordinate_scale
+    scale = V2_DEFAULTS.depth_floor(config.raw_coordinate_scale, config.pop_strength)
     if math.isfinite(span) and span > 0.0:
         bins = int(V2_DEFAULTS.host_percentile_bin_count)
         indices = np.minimum(np.floor((raw - raw_min) / span * bins).astype(np.int64), bins - 1)

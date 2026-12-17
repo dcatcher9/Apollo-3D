@@ -100,7 +100,7 @@ namespace {
       ASSERT_TRUE(compile("depth_coordinate_v2_limit_cs.hlsl", horizontal_shader));
       config.raw_coordinate_scale = v2::model_calibrations.front().raw_coordinate_scale;
       config.collapse_abs_epsilon = v2::collapse_abs_epsilon;
-      config.requested_gain = v2::requested_gain_for_config(1.75f);
+      config.requested_gain = v2::requested_gain_for_config(2.0f);
       config.max_horizontal_slope = v2::max_horizontal_slope;
       config.direct_container_limit = v2::direct_container_limit;
       config.convergence_curve_default = v2::convergence_curve_default;
@@ -529,6 +529,53 @@ TEST_F(HostSbsAdaptiveCameraGpuTest, RemovedCameraModesCannotAuthorizeGeometry) 
     ASSERT_EQ(field.size(), width);
     EXPECT_TRUE(std::all_of(field.begin(), field.end(), [](float value) { return value == 0.0f; }));
   }
+}
+
+TEST_F(HostSbsAdaptiveCameraGpuTest, HorizontalPadChangesShallowReliefOnOneObservation) {
+  seed(0.0f, 2.0f);
+  const auto initial = map_and_limit(2.0f, true);
+  ASSERT_EQ(initial.size(), width);
+  EXPECT_NEAR(initial.front(), 0.00375f, 1e-7f);
+  std::uint64_t now = 100000u;
+  for (const float strength : {3.5f, 1.5f, 2.5f, 3.0f, 2.0f}) {
+    SCOPED_TRACE(strength);
+    config.coordinate_reserved1 = config.requested_gain;
+    config.requested_gain = v2::requested_gain_for_config(strength);
+    // Only one refreshed root is available after a pause.
+    now += 500000u;
+    observe(now, 0.0f, 2.0f);
+    ASSERT_TRUE(v2::parallax_state_words_are_authenticated(words, config.raw_coordinate_scale, 3u));
+    EXPECT_EQ(words[v2::gain_seed_first_low], 100000u);
+    const float floor = 3.0f - 0.5f * strength;
+    EXPECT_NEAR(scalar(v2::inverse_scale), 1.0f / floor, 2e-6f);
+    EXPECT_FLOAT_EQ(scalar(v2::center), 1.0f);
+    const auto near_field = map_and_limit(2.0f, true);
+    ASSERT_EQ(near_field.size(), width);
+    EXPECT_NEAR(near_field.front(), config.requested_gain / floor, 1e-7f);
+    if (strength == 3.5f) {
+      EXPECT_NEAR(near_field.front() / initial.front(), 2.8f, 1e-5f);
+    }
+  }
+}
+
+TEST_F(HostSbsAdaptiveCameraGpuTest, WideSceneKeepsDivisorAndVerticalPadOnlyTranslates) {
+  seed(0.0f, 8.0f);
+  config.coordinate_reserved1 = config.requested_gain;
+  config.requested_gain = v2::requested_gain_for_config(3.5f);
+  observe(120000u, 0.0f, 8.0f);
+  EXPECT_FLOAT_EQ(scalar(v2::inverse_scale), 0.25f);
+  const auto near_field = map_and_limit(8.0f, true);
+  ASSERT_EQ(near_field.size(), width);
+  EXPECT_NEAR(near_field.front(), config.requested_gain, 1e-7f);
+  config.coordinate_reserved1 = 0.0f;
+  config.coordinate_reserved0 = 0.4f;
+  observe(140000u, 0.0f, 8.0f);
+  const auto shifted = map_and_limit(8.0f, true);
+  const auto far_field = map_and_limit(0.0f, true);
+  ASSERT_EQ(shifted.size(), width);
+  ASSERT_EQ(far_field.size(), width);
+  EXPECT_NEAR(shifted.front(), 1.4f * config.requested_gain, 1e-7f);
+  EXPECT_NEAR(shifted.front() - far_field.front(), 2.0f * config.requested_gain, 1e-7f);
 }
 
 TEST_F(HostSbsAdaptiveCameraGpuTest, HostMeanAdapterStartsImmediatelyWithModelAmplitudePrior) {

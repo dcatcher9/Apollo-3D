@@ -28,6 +28,13 @@ from depth_mapping_v2 import (  # noqa: E402
 
 
 class DepthMappingV2Test(unittest.TestCase):
+    def test_strength_changes_only_the_floor_for_shallow_scenes(self):
+        for strength, floor in ((1.5, 2.25), (2.0, 2.0), (2.5, 1.75), (3.0, 1.5), (3.5, 1.25)):
+            config = MappingV2Config(pop_strength=strength)
+            for half_span in (0.5, 1.75, 4.0):
+                raw = np.asarray([[0., 2. * half_span]])
+                self.assertAlmostEqual(calibrate_coordinate(raw, config).scale, max(floor, half_span))
+
     def test_rejects_invalid_raw_input(self):
         for raw in (
                 np.asarray([]), np.empty((0, 2)), np.zeros((1, 1, 1)),
@@ -64,7 +71,7 @@ class DepthMappingV2Test(unittest.TestCase):
             for count, target in ((4, 0.5), (5, 0.5625), (6, 0.625), (7, 0.75)):
                 with self.subTest(span=span, count=count):
                     raw = np.array([[0.0] * (8 - count) + [span] * count]) - 3.0
-                    result = generate_depth_mapping_v2(raw)
+                    result = generate_depth_mapping_v2(raw, MappingV2Config(pop_strength=2.0))
                     self.assertAlmostEqual(result.diagnostics.center_mean, float(raw.mean()))
                     self.assertAlmostEqual(result.diagnostics.selected_center, span * target - 3.0)
                     self.assertAlmostEqual(float(np.ptp(result.canonical)),
@@ -154,7 +161,7 @@ class DepthMappingV2Test(unittest.TestCase):
         raw = np.arange(1000, dtype=np.float64).reshape(20, 50) / 1000
         raw[0, 0] = -100.0
         raw[-1, -1] = 100.0
-        observed = calibrate_coordinate(raw)
+        observed = calibrate_coordinate(raw, MappingV2Config(pop_strength=2.0))
         self.assertAlmostEqual(observed.scale, MappingV2Config().raw_coordinate_scale)
 
     def test_horizontal_majorant_never_lowers_and_honors_step(self):

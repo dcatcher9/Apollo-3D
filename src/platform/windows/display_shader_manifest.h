@@ -30,6 +30,10 @@
   X(cursor_ps, ps) \
   X(cursor_ps_normalize_white, ps) \
   X(sbs_packed_resample_ps, ps) \
+  X(game_text_split_ps, ps) \
+  X(game_text_overlay_ps, ps) \
+  X(game_text_collect_cs, cs) \
+  X(game_text_plane_cs, cs) \
   X(rgb_present_linear_to_srgb_ps, ps) \
   X(rgb_present_hdr_to_srgb_ps, ps) \
   X(rgb_present_srgb_to_linear_ps, ps) \

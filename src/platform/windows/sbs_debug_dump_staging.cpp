@@ -28,6 +28,8 @@ namespace platf::sbs_debug {
 
     std::uint32_t format_bytes_per_pixel(const DXGI_FORMAT format) {
       switch (format) {
+        case DXGI_FORMAT_R8_UINT:
+          return 1;
         case DXGI_FORMAT_R32_FLOAT:
         case DXGI_FORMAT_R32_UINT:
         case DXGI_FORMAT_B8G8R8A8_UNORM:
