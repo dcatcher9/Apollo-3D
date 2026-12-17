@@ -89,8 +89,8 @@ namespace models::host_sbs_gpu_completion_receipt {
     subtitle_disposition_e subtitle = subtitle_disposition_e::invalid;
     std::uint64_t subtitle_frame_id = 0u;
     std::uint64_t subtitle_domain_tag = 0u;
-    // The observation found text and holds it at its plane. Informative only: the draw decides
-    // from the GPU's own records.
+    // The scene is usable and a given mask has ink (identity words 26 and 27). Informative
+    // only: the draw decides from the GPU's own records.
     bool text_protected = false;
 
     // A selected infer can complete without advancing valid comparison/depth history.

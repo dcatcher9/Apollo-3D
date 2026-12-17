@@ -14,6 +14,23 @@ namespace platf::dxgi::detail {
     return !synchronized && access_denied;
   }
 
+  // What the display open does after such a refusal. A caller that retries by itself gets no
+  // display and keeps its backend. Any other caller has only this open: it waits out a short
+  // switch, and then takes the other backend so that it still gets a display.
+  enum class denied_desktop_step_e {
+    defer,
+    wait,
+    fall_back,
+  };
+  inline constexpr int denied_desktop_waits = 2;
+
+  [[nodiscard]] constexpr denied_desktop_step_e denied_desktop_step(bool caller_retries, int waits_done) noexcept {
+    if (caller_retries) {
+      return denied_desktop_step_e::defer;
+    }
+    return waits_done < denied_desktop_waits ? denied_desktop_step_e::wait : denied_desktop_step_e::fall_back;
+  }
+
   struct ddup_acquisition_counts_t {
     std::uint64_t pictures {}, accumulated_extra {}, pointer_only {}, timed_out {};
 

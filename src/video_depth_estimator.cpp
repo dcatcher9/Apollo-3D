@@ -939,7 +939,7 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_eye_limit_cs;
     std::array<Microsoft::WRL::ComPtr<ID3D11Buffer>, 2u> depth_coordinate_v2_eye_limit_cbuffers;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_preprocess_cs;
-    // The text protection's passes: begin, mask, count, resolve (host_sbs_text_protection.h).
+    // The text protection's passes: the identity and the mask (host_sbs_text_protection.h).
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_identity_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_resolve_cs;
@@ -3762,9 +3762,9 @@ namespace models {
     }
 
     // Queues the pending observation's text protection behind its completed root: whether the
-    // mask network ran for it, the mask of the whole band or the given mask's rows, the scene
-    // under the masked pixels, and the plane with the records the draw reads. Nothing here
-    // names a line or a rectangle.
+    // mask network ran for it, the mask of the whole band or the given mask's rows, and the
+    // identity the draw checks the mask by. Nothing here names a line or a rectangle, and
+    // nothing here places the text: the draw's group pass does.
     bool dispatch_text_protection() {
       if (!ensure_text_protection() ||
           !text_identity.ready() || !near_identical_transaction.dispatch ||
@@ -3866,7 +3866,7 @@ namespace models {
       return ok;
     }
 
-    // The text protection's passes and buffers, made once. The plane passes are needed by
+    // The text protection's passes and buffers, made once. The identity pass is needed by
     // every observation; without the mask pass nothing is protected (said once in the log).
     bool ensure_text_protection(bool export_alpha8 = false) {
       if (text_protection.ready()) {

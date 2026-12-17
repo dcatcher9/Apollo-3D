@@ -13,6 +13,18 @@ namespace {
     EXPECT_FALSE(retry_desktop_open(true, false));
   }
 
+  TEST(WindowsCaptureRecoveryTest, OnlyACallerThatRetriesIsLeftWithoutADisplay) {
+    // The reinitialization loop retries for as long as the desktop is away.
+    EXPECT_EQ(denied_desktop_step(true, 0), denied_desktop_step_e::defer);
+    EXPECT_EQ(denied_desktop_step(true, denied_desktop_waits), denied_desktop_step_e::defer);
+    // A new session and the encoder check wait a bounded time and then take the other backend.
+    for (int waits = 0; waits < denied_desktop_waits; ++waits) {
+      EXPECT_EQ(denied_desktop_step(false, waits), denied_desktop_step_e::wait);
+    }
+    EXPECT_EQ(denied_desktop_step(false, denied_desktop_waits), denied_desktop_step_e::fall_back);
+    EXPECT_EQ(denied_desktop_step(false, denied_desktop_waits + 1), denied_desktop_step_e::fall_back);
+  }
+
   TEST(WindowsCaptureRecoveryTest, SeparatesAccumulatedPicturesFromMouseUpdates) {
     ddup_acquisition_counts_t counts;
     counts.acquired(true, 1, false);

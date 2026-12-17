@@ -937,7 +937,7 @@ namespace models {
     /// An authenticated live result may omit all three Base intermediate fields.
     bool base_diagnostics_omitted = false;
 
-    /// The scene's parallax field. Text is held at its plane by the draw, never in this field.
+    /// The scene's parallax field. Text groups are placed in the draw's own eye field, never in this one.
     [[nodiscard]] ID3D11ShaderResourceView *final_parallax() const noexcept {
       return shadow_base_final_parallax.Get();
     }
@@ -945,8 +945,8 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_state;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_frame_stats;
     // The text protection of the same observation: the matte of the band (1 where a pixel is
-    // text), the band it was made from, the plane the draw holds the text at, and the
-    // observation's identity. They are this frame's also when its depth is a kept one.
+    // text), the band it was made from, and the observation's identity. They are this
+    // frame's also when its depth is a kept one.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte;
     // The first row of the analysed picture the matte covers: 0, the whole picture, for the mask
     // network, the text's own rows for a mask the host was given.

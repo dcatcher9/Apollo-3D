@@ -163,7 +163,7 @@ runtime shader tree, production composite
 engine/ONNX, text mask engine/contract ONNX, and generated coordinate contract across both serial legs.
 The default gate requires at least one actual reuse and proves that every reuse retained the
 preceding fused `refined_depth` and `final_parallax_<frame-id>.f32` bit-exactly, while its text
-plane state and condition parameters are the observation of its own frame. Native geometry replay authenticates the paired source
+identity is the observation of its own frame. Native geometry replay authenticates the paired source
 snapshot hash but receives no source texture, color mode or HDR scale. Every reuse keeps the depth and
 the final field; the text of a frame is observed on either branch, as a current text mask or an
 abstention. The runner derives
@@ -211,13 +211,12 @@ unrecognized historical options fail argument parsing.
 ### Current subtitle authority
 
 The current dump reader accepts the text protection records of the
-[text mask](../../docs/host-sbs.md#text-mask) as live subtitle authority: the 40-word UIP4 plane
-state, the six-word condition, the 32-word identity and the band. [Dump and replay format](DUMP_FORMAT.md)
+[text mask](../../docs/host-sbs.md#text-mask) as live subtitle authority: the 32-word identity
+and the band. [Dump and replay format](DUMP_FORMAT.md)
 owns their layout. Retired packages, including those of the line-and-rectangle chain, are not
 accepted as live or replay authority.
-The generated coordinate contract owns the current schema numbers. The text plane takes its goal
-at once when text appears, follows it over source time afterwards, and is cleared by a genuinely
-newer usable observation that protects nothing. A duplicate clock holds state; a reuse keeps
+The generated coordinate contract owns the current schema numbers. Text groups and their targets
+are made anew for every frame and carry nothing into the next; a reuse keeps
 the depth and observes its own frame's text. These rules do not by themselves qualify live timing, glyph recall or comfort.
 
 ## Reports and comparisons
@@ -262,7 +261,7 @@ captures directly with:
 
 See [Dump and replay format](DUMP_FORMAT.md) before generating or interpreting preview PNGs. The
 reader accepts only the current dump schema; older experimental captures are
-intentionally unsupported. An active package authenticates the text plane's state, the condition,
+intentionally unsupported. An active package authenticates
 the identity and the band for the completed frame. `shadow_final_parallax.f32` is the one scene
 field, authenticated once as both the final field and the warp input; text is never written into
 it. An inactive package uses the one canonical `none` descriptor.

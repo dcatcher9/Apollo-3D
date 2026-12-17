@@ -21,7 +21,6 @@ drawn with every picture shape (Pictures2(1, ...)).
                  alone, after grouping), and the two-sided sign test's p
 Usage: score6.py <N> <name=checkpoint> ..."""
 import math
-import os
 import sys
 from pathlib import Path
 
@@ -47,7 +46,6 @@ SLOTS = list(synth2.DOMAIN_SLOTS)
 DOMS = ('live', '3d', '2d', 'flat', 'dense')
 COUNT = {d: (N // 2 if d == '3d' else N) for d in DOMS}
 synth2.BARE = 0.
-CACHE = os.environ.get('SCORE6_PICTURES')  # a folder of score6_gen.py's pictures
 NEAR = 48  # network pixels: two glyph heights of 24-pixel text
 BESIDE = 6  # cells: a wordless unit this near a unit with letters is kept
 KEYS = ('n', 'yes', 'no', 'hit', 'f', 'blob', 'hit_g', 'f_g', 'blob_g', 'l_yes', 'l_no', 'l_hit', 'l_f', 'l_blob',
@@ -93,18 +91,12 @@ def cells_of(x):
 
 
 for di, dom in enumerate(DOMS):
-    if not CACHE:
-        synth2.DOMAIN_SLOTS = [dom]
-        ds = synth2.Pictures2(1, seed=131 + di, split='test')
+    synth2.DOMAIN_SLOTS = [dom]
+    ds = synth2.Pictures2(1, seed=131 + di, split='test')
     for i in range(COUNT[dom]):
-        if CACHE:  # drawn before by score6_gen.py, many processes
-            with np.load(f'{CACHE}/{dom}_{i:04d}.npz') as z:
-                it = {k: z[k] for k in z.files}
-            active = tuple(int(v) for v in it.pop('active'))
-        else:
-            it = ds[i]
-            assert ds.domain == dom
-            active = tuple(ds.active)
+        it = ds[i]
+        assert ds.domain == dom
+        active = tuple(ds.active)
         hh, ww = it['rgb'].shape[:2]
         shapes.add((hh, ww))
         bars = active != (0, 0, ww, hh)

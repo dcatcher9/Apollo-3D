@@ -1671,11 +1671,13 @@ namespace platf {
     const std::string &display_name,
     const video::config_t &config,
     capture_backend_e preferred_backend,
-    std::weak_ptr<capture_display_retirement_t> retirement
+    std::weak_ptr<capture_display_retirement_t> retirement,
+    denied_desktop_e denied_desktop
   ) {
     const bool retirement_requested = !retirement.expired();
     bool retry_input_desktop = false;
     auto open_backend = [&](capture_backend_e backend) -> std::shared_ptr<display_t> {
+      retry_input_desktop = false;
       if (backend == capture_backend_e::ddup) {
         auto disp = retirement_requested ? make_unarmed_capture_display<dxgi::display_ddup_vram_t>() :
                                            std::make_shared<dxgi::display_ddup_vram_t>();
@@ -1691,18 +1693,30 @@ namespace platf {
       return !disp->init(config, display_name) ? std::move(disp) : nullptr;
     };
 
-    if (auto disp = open_backend(preferred_backend)) {
-      if (retirement_requested && !arm_capture_display_retirement(disp, retirement)) {
+    auto preferred = open_backend(preferred_backend);
+    // Opening WGC while the input desktop is switching would latch it across the next reinit.
+    // WGC has no desktop-content clock, so text and window attribution would stay disabled even
+    // after the original desktop returns. A caller that retries is therefore given no display.
+    // A caller without a retry waits out a short switch here and then takes the other backend:
+    // a new session and the encoder check must still get a display.
+    for (int waits = 0; !preferred && retry_input_desktop; ++waits) {
+      const auto step = dxgi::detail::denied_desktop_step(denied_desktop == denied_desktop_e::defer, waits);
+      if (step == dxgi::detail::denied_desktop_step_e::defer) {
+        BOOST_LOG(info) << "Input desktop unavailable, deferring Desktop Duplication until display retry"sv;
         return {};
       }
-      return disp;
+      if (step == dxgi::detail::denied_desktop_step_e::fall_back) {
+        BOOST_LOG(info) << "Input desktop still unavailable, opening the other capture backend"sv;
+        break;
+      }
+      std::this_thread::sleep_for(200ms);
+      preferred = open_backend(preferred_backend);
     }
-    // Opening WGC here would latch it across the next reinit. WGC has
-    // no desktop-content clock, so text and window attribution would stay
-    // disabled even after the original desktop returns.
-    if (retry_input_desktop) {
-      BOOST_LOG(info) << "Input desktop unavailable, deferring Desktop Duplication until display retry"sv;
-      return {};
+    if (preferred) {
+      if (retirement_requested && !arm_capture_display_retirement(preferred, retirement)) {
+        return {};
+      }
+      return preferred;
     }
     const auto fallback_backend = preferred_backend == capture_backend_e::ddup ?
                                     capture_backend_e::wgc :

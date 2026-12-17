@@ -12,9 +12,9 @@ semantic video independently of a spanning browser's nearest monitor. These fixe
 of every scene object.
 
 The only manual development launcher is `E:\ApolloDev\run-dev.cmd`. Physical monitor
-recovery, live XR acceptance and live FPS remain unqualified by the headless checks. Shared pinning
-still accepts nearby scene deformation and possible UI-row transitions; the preceding renderer
-comparison has no universal quality winner.
+recovery, live XR acceptance and live FPS remain unqualified by the headless checks. Text groups
+can merge or split as the mask changes, and a group's target can then change abruptly between
+frames.
 
 Sunshine 3D ships one host-side geometry pipeline: Depth Coordinate V2. This document describes
 only the current product, its known limitations, and work that may still be justified.
@@ -130,25 +130,26 @@ The helper reports strict windowed evidence as `ok` and relaxed full-client evid
 the full-source domain only after exact capture mapping.
 
 The route has no compositor-visible-region oracle. The subtitle treatment is the
-[text mask](host-sbs.md#text-mask) over the whole analysed picture, with one plane
-state (UIP4) at the authenticated active field shape. It keeps no line, box or cover record.
+[text mask](host-sbs.md#text-mask) over the whole analysed picture, whose ink is grouped on the
+depth grid anew for every frame. It keeps no line, box or cover record, and no group or target
+from an earlier frame.
 Unsupported identities and shapes preserve ordinary V2 exactly. Dump and replay accept only the
 current schema. The host does not reconstruct hidden video.
 
-Actual rendering uses one shared pin field over the text matte and the surrounding
-scene; ordinary Base remains the fallback when subtitle preparation or authority is unavailable.
-The analytic subtitle selector is removed.
+Actual rendering uses the ordinary inverse on a per-eye field in which each text group is moved
+toward its own target; an unavailable or unauthorized mask leaves the scene's field as it is.
+The analytic subtitle selector, the text plane state and the shared pin field are removed.
 Ordinary scene depth retains both axis guards.
-The plane's current clearance goal uses the conflict budgets of the shared plane rule; it is not
-an instantaneous continuation floor, the maximum scene depth, a guarantee of clearance for every
-glyph, or a comfort qualification. Its entry, continuation and reset policy is owned by
-[Host SBS](host-sbs.md#adaptive-geometry-and-subtitle-plane). A reuse keeps the depth and
+A group's target is the 95th percentile of the scene displacement under its ink, and the group
+moves further toward it the more that displacement varies; it is not the maximum scene depth, a
+guarantee of clearance for every glyph, or a comfort qualification. The rule is owned by
+[Host SBS](host-sbs.md#text-mask). A reuse keeps the depth and
 observes its own frame's text. There is no second subtitle pipeline.
 
 The mask is a learned estimate and does not identify semantic dialogue. Text it misses gets no
-protection, and a scene pixel it marks is held at the text plane. Every marked pixel, a caption's
-and a corner logo's alike, shares one plane, so text far apart in the picture is held at the depth
-of the whole set rather than of its own neighbourhood. Broader font, color, HDR, transition and false-positive qualification remains
+protection, and a scene pixel it marks can receive a group target. Each group has one target of
+its own, so a caption and a corner logo far apart in the picture do not share a depth; ink that
+the grouping joins does. Broader font, color, HDR, transition and false-positive qualification remains
 required for the current policy.
 
 The earlier subtitle routes (the line finder with its covers and contour passes, the rule-based
@@ -160,7 +161,8 @@ Damage reuse is deliberately DDup-only and fail-open. Dirty and move metadata is
 proof that the exact current ROI pixels did not change: damage outside the crop may save inference,
 whereas an intersecting move source or destination, a sequence gap, metadata failure, protected
 content, route movement, authority change, or WGC forces the wrapper's inference path. Reuse freezes the
-depth, camera and text plane observation state and always warps the current capture color rather than
+depth and camera observation state, observes the current frame's text against that depth, and always
+warps the current capture color rather than
 repeating a packed SBS frame. This exact-current DDup proof is distinct from the presentation-only
 fallback below, which is eligible only when no matched completion reaches the render deadline.
 
@@ -180,11 +182,11 @@ global medium/strong, and supported-tile local bounds. For GPU-undecided work, t
 DAV2 infer/reuse branch without a CPU decision poll or wait. Only after final D3D publication may a
 nonblocking receipt report the completed outcome to the CPU. Depth and subtitle use one joint
 observation policy. Current-ready text mask (`1`) or current
-ineligible abstention (`2`) publishes only on valid infer; native USER32 suppression (`0`) advances
-neither the mask nor the plane state. Every reuse preserves depth/camera/V2 Base and the complete
-text-protection tuple: plane state, condition, identity, band and matte. No mode relabels
-a retained mask as a new observation, and there is no adaptive text-band, localized subtitle or
-plane-state veto.
+ineligible abstention (`2`) publishes on a valid infer and on a valid reuse alike; native USER32
+suppression (`0`) publishes no observation. Every reuse preserves depth/camera/V2 Base and observes
+its own frame's text: identity, band and matte. No mode relabels
+a retained mask as a new observation, and there is no adaptive text-band or localized subtitle
+veto.
 
 Reprojection consumes the complete atomic final field directly with current capture color. A
 validated completed-publication receipt distinguishes completed color from the actual depth and
@@ -226,8 +228,8 @@ Completed in schema 67: the schedule-coupled three-phase display recurrence was 
 complete atomic final field is rendered directly. The recurrence was introduced for the
 earlier infer/reuse clocking hypothesis; removing it eliminates a persistent full-field resource and
 pass, effective field lag, and rendering semantics coupled to reuse-owner age. Keep the GPU history
-owner and diagnostic trace. The subtitle route is the [text mask](host-sbs.md#text-mask); the
-only state it keeps between observations is the text plane's. Historical compatible-handoff
+owner and diagnostic trace. The subtitle route is the [text mask](host-sbs.md#text-mask); its
+groups and targets are made anew for every observation. Historical compatible-handoff
 fading from an old depth field remains retired.
 
 The current policy is schema 7: the detector alone decides whether depth is kept, legal work is
@@ -254,8 +256,8 @@ Diagnostic-only parent event nodes now measure both sibling conditional completi
 post-setter start. They include scheduling and skipped bodies, are consumed only after exact current
 root completion, and do not establish isolated model time or text mask slack. Their semantics are owned
 by [Host SBS performance observations](host-sbs.md#performance-observations). Keep shared
-RGB-to-NCHW and similarity work before the root, and keep the text mask, text plane and warp passes
-after the join.
+RGB-to-NCHW and similarity work before the root, and keep the text mask, text identity, text group
+and warp passes after the join.
 Saved common-start observations show earlier text mask conditional completion, but a source audit finds
 that both text mask interop release and the shared transaction proof remain behind the full graph on
 the existing host stream. An earlier diagnostic event alone therefore cannot publish a D3D-readable
@@ -312,9 +314,8 @@ has been seen on a stream yet.
   resized or moved its player. The browser helper answered a changed video rectangle by dropping
   its selection for two of its ticks (about 0.2 s), during which the host has no browser
   authority and text is unprotected. It now stages the moved video again in the failing tick, so
-  the gap is one tick. The context still changes across that tick, and the text plane starts
-  again after it: keeping the context alive would not keep the text state, which belongs to the
-  analysed region.
+  the gap is one tick. The context still changes across that tick: the analysed region is a new
+  one, and its text is observed anew.
 - **Flat pictures in the report that contained the first arming of the mask network.** One was
   the first armed root capturing the network's CUDA graph inside its own submission, which used
   up that frame's wait budget (`flat_pending_miss`); the stream's first forced root now captures

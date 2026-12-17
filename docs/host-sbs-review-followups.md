@@ -306,6 +306,9 @@ source files, optimized binary, runtime assets, validation outputs and live laun
 
 ### P16 shared-warp review and cleanup
 
+The shared pin shader this review covered has since been replaced by the
+[text group pass](host-sbs.md#text-mask); the entry is kept as the record of that review.
+
 The review preserves the shared pin shader, ordered source pins, calibration, G1 mask policy
 and original RGB sampling. It fixes three diagnostic/resource edge cases:
 

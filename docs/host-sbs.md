@@ -856,7 +856,7 @@ requires no periodic model refresh. Source, transfer, route, placement, authorit
 checks still apply on every delivery; the rolling ROI proof is discarded with its owning lineage
 or matched slot on those transitions. A reuse may poll the one matching pending inference or render an
 authenticated cached field against the current captured color, but it does not create a new depth
-observation, relabel the geometry completion, or advance normalization, camera or text plane
+observation, relabel the geometry completion, or advance normalization or camera
 state. Any pending completion advances those states at most once under its original exact-frame
 identity. A failed proof returns to the ordinary matched-frame admission gate. A newly accepted
 frame can use the bounded same-frame completion query below. Each reused delivery warps current
@@ -1005,17 +1005,17 @@ one-thread detector finalizer validates the depth receipt, geometry constants an
 subtitle proof together before authorizing any
 infer postprocess shape. A committed reuse is an observation too, of the frame's text against the
 depth that is kept. A valid inference or reuse whose mask network did not run still completes its
-observation: the text plane pass then publishes that no mask is usable, and nothing is protected.
+observation: the text identity pass then publishes that no mask is usable, and nothing is protected.
 Malformed or unauthenticated conditional authority holds both depth and subtitle. It never writes force-infer depth shapes; those stages remain host-authored direct
 dispatches. D3D then copies the finalized transaction once for all indirect consumers. From byte
 64 the record holds twelve 16-byte argument records: `reduce`, `one`, `grid16`, an unused record
 at byte 112, `columns`, `rows`, `reuse_grid16`, two reserved records at bytes 176..207, optional
 one, subtitle-record, and observation-one. The reserved bytes 176..207 are zero: the finalizer
 writes them as zero for every root, and the completion receipt refuses a record where they are
-not. The text plane's resolve pass is dispatched from observation-one. No pass is dispatched from
-optional one or subtitle-record. The text plane's first pass reads both as proof words, together
-with `one` and observation-one: optional one says the mask network's child ran, subtitle-record
-says the observation completed without it.
+not. No pass is dispatched from optional one, subtitle-record or observation-one. The text
+identity pass is dispatched directly and reads all three as proof words, together with `one`:
+a zero observation-one publishes nothing new, optional one says the mask network's child ran, and
+subtitle-record says the observation completed without it.
 The
 little-endian tags are `PROP = 0x504F5250`, `RQST = 0x54535152`, and `CBRG = 0x47524243`; the
 decision uses XOR cookie `0xD1EC15A5` and the token halves use `0xA3756C91` and `0x5C8A936E`.
@@ -1027,7 +1027,7 @@ authorize TensorRT output. Ordinary work publishes on a valid infer and on a val
 receipt it publishes that no mask is usable. Work `1` consumes text mask only with a valid `OOCR` marker;
 work `2` requires the marker to remain zero. Suppression publishes no observation. A CPU-known force
 root always has exact current Base, so with malformed receipt proof the observation still completes
-and the text plane publishes that no mask is usable. Invalid GPU-undecided
+and the text identity pass publishes that no mask is usable. Invalid GPU-undecided
 authority holds depth and subtitle temporal and ownership state. When the evaluator retains
 normalized-depth diagnostics, the retained-depth copy restores the previous field into the
 rotated diagnostic target.
@@ -1176,7 +1176,7 @@ collapsed raw counts, word 3 is reserved zero, and words 4--7 are the valid-dept
 effective raw range width, `range_collapsed` and `depth_ready`. The frame publication
 (`publish_main` of `depth_coordinate_v2_quantiles_cs`) is its only GPU producer; receipt, harness
 and Dump 3D readers reject a non-zero reserved word. State resolve,
-the V2 map and the text plane pass fail closed without the tag. State resolve
+the V2 map and the text identity pass fail closed without the tag. State resolve
 writes the V2 state word `control_reserved_0` as zero. That word and SCT6 word 3
 are reserved zero. The shared text-matte include, receipt and
 Dump 3D readers require zero.
@@ -1958,7 +1958,9 @@ This also applies to a text game whose helper is running. The helper alone canno
 authorize a mask on a frame without a desktop content timestamp. If the capture
 thread cannot switch to the input desktop and duplication reports access denied,
 the display reopen loop retries Desktop Duplication. Otherwise a transient desktop
-switch could select WGC for the rest of the session.
+switch could select WGC for the rest of the session. A session's first open and the
+encoder check have no such loop: they retry Desktop Duplication twice, 200 ms apart,
+and then open WGC, so that a session can still start while the desktop stays refused.
 
 With diagnostics enabled, `DDup acquisition` counts desktop pictures, extra desktop
 updates accumulated by DXGI, pointer-only acquisitions and timeouts before filtering.

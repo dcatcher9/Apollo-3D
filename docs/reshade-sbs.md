@@ -7878,12 +7878,12 @@ picture is not observed and changes nothing. The capture path reports
 about once a second while frames are converted; the card shows nothing once the report is three
 seconds old.
 
-**Text depth.** The text plane is the Host 3D subtitle plane
-([Adaptive geometry and subtitle plane](host-sbs.md#adaptive-geometry-and-subtitle-plane)): the
-first plane, in whole source pixels in front of the screen and no further than the display
-bound, that the plane rule there admits over the scene under the text. Text that appears
-takes that plane at once; while it stays, the plane follows the scene smoothly both ways. It is
-placed on the GPU for the same frame the text is in, from the scene under the protected pixels,
+**Text depth.** A text game's text takes the Host 3D text treatment
+([Given text mask](host-sbs.md#given-text-mask)): the helper's coverage is the matte, its ink is
+grouped on the depth grid, and each group is moved toward the 95th percentile of the scene
+displacement under it, further the more that displacement varies. Nothing is kept from one frame
+to the next. The text is
+placed on the GPU for the same frame it is in, from the scene under the protected pixels,
 whether that frame's depth was inferred or kept from an earlier frame.
 
 **Limits.** The helper sees text only where the game hands it to Direct2D or GDI to draw, or

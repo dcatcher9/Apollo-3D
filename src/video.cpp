@@ -576,6 +576,10 @@ namespace video {
       std::function<void(const std::string &)> set_display_name;
       /// Re-enumerate the displays, keeping the index on the preferred (or else the current) one.
       std::function<void(std::vector<std::string> &, int &, const std::string &)> refresh_displays;
+      /// Open for a session that has no display yet. Nothing retries this open, so a desktop
+      /// that refuses Desktop Duplication ends in the other capture backend.
+      open_display_t open_initial_display;
+      /// Open again inside the reinitialization, whose loop retries a failure.
       open_display_t open_display;
       /// Open after a reinitialization, where a first failure is retried.
       open_display_t reopen_display;
@@ -789,12 +793,13 @@ namespace video {
     const std::string &display_name,
     const config_t &config,
     platf::capture_backend_e preferred_backend = platf::capture_backend_e::ddup,
-    std::weak_ptr<platf::capture_display_retirement_t> retirement = {}
+    std::weak_ptr<platf::capture_display_retirement_t> retirement = {},
+    platf::denied_desktop_e denied_desktop = platf::denied_desktop_e::defer
   ) {
     // We try this twice, in case we still get an error on reinitialization
     for (int x = 0; x < 2; ++x) {
       disp.reset();
-      disp = platf::display(display_name, config, preferred_backend, retirement);
+      disp = platf::display(display_name, config, preferred_backend, retirement, denied_desktop);
       if (disp) {
         break;
       }
@@ -872,6 +877,9 @@ namespace video {
     platform.refresh_displays = [](std::vector<std::string> &display_names, int &current_display_index, const std::string &preferred) {
       auto preferred_display_name = preferred;
       refresh_displays(display_names, current_display_index, preferred_display_name);
+    };
+    platform.open_initial_display = [](const std::string &name, const config_t &config, platf::capture_backend_e backend, std::weak_ptr<platf::capture_display_retirement_t> retirement) {
+      return platf::display(name, config, backend, std::move(retirement), platf::denied_desktop_e::fall_back);
     };
     platform.open_display = [](const std::string &name, const config_t &config, platf::capture_backend_e backend, std::weak_ptr<platf::capture_display_retirement_t> retirement) {
       return platf::display(name, config, backend, std::move(retirement));
@@ -966,7 +974,7 @@ namespace video {
     const auto initial_display_name = platform_.preferred_display_name();
     if (!initial_display_name.empty()) {
       active_display_name = initial_display_name;
-      disp = platform_.open_display(initial_display_name, config, capture_failover.preferred_backend(), generation->retirement());
+      disp = platform_.open_initial_display(initial_display_name, config, capture_failover.preferred_backend(), generation->retirement());
       if (disp) {
         capture_failover.note_backend_opened(disp->capture_backend());
       }
@@ -982,7 +990,7 @@ namespace video {
         capture_failover.reset();
         active_display_name = display_names[display_p];
       }
-      disp = platform_.open_display(active_display_name, config, capture_failover.preferred_backend(), generation->retirement());
+      disp = platform_.open_initial_display(active_display_name, config, capture_failover.preferred_backend(), generation->retirement());
       if (disp) {
         capture_failover.note_backend_opened(disp->capture_backend());
         platform_.set_display_name(active_display_name);
@@ -2977,7 +2985,8 @@ namespace video {
       config_t config_autoselect {1920, 1080, 60, 1000, 1, 0, 1, 0, 0};
 
       // If the encoder isn't supported at all (not even H.264), bail early
-      reset_display(disp, output_name, config_autoselect);
+      // The check runs once and needs any display the encoder can open on.
+      reset_display(disp, output_name, config_autoselect, platf::capture_backend_e::ddup, {}, platf::denied_desktop_e::fall_back);
       if (!disp) {
         return std::nullopt;
       }
@@ -3026,7 +3035,7 @@ namespace video {
         const config_t generic_hdr_config = {1920, 1080, 60, 1000, 1, 0, 3, 1, 1};
 
         // Reset the display since we're switching from SDR to HDR
-        reset_display(disp, output_name, generic_hdr_config);
+        reset_display(disp, output_name, generic_hdr_config, platf::capture_backend_e::ddup, {}, platf::denied_desktop_e::fall_back);
         if (!disp) {
           BOOST_LOG(warning) << "Could not initialize 10-bit capture for the NVENC HDR probe; keeping validated SDR codecs."sv;
         } else {
@@ -3166,6 +3175,7 @@ namespace video {
         platform.preferred_display_name = std::move(hooks.preferred_display_name);
         platform.set_display_name = std::move(hooks.set_display_name);
         platform.refresh_displays = std::move(hooks.refresh_displays);
+        platform.open_initial_display = hooks.open_display;
         platform.reopen_display = hooks.open_display;
         platform.open_display = std::move(hooks.open_display);
         platform.adjust_thread_priority = std::move(hooks.adjust_thread_priority);

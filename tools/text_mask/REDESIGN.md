@@ -1042,7 +1042,7 @@ Owner's rulings after Gemini's eighth answer, and Gemini's ninth answer on the a
 
 One seed. Trained at batch 20 for 4,800 steps (the same 96,000 pictures as 24 x 4,000): at batch 24 the card filled
 with seven shapes and the run stopped as too slow. Both nets are fed at the seven shapes and scored with the host's
-corner rule (`score6.py` on 450 drawn pictures kept by `score6_gen.py`, `real_host2.py`, `yi_test2.py`; logs
+corner rule (`score6.py` on 450 drawn pictures, `real_host2.py`, `yi_test2.py`; logs
 `score_c21.log`, `real_host_c21.log`, `yi_test_c21.log`). The drawn pictures' labels follow c21's dash rule.
 
 | | c20 | c21 |

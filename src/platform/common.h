@@ -552,6 +552,15 @@ namespace platf {
     wgc,
   };
 
+  /**
+   * What display() does when Desktop Duplication is refused because the capture thread could
+   * not join the input desktop, as during a switch to or from the lock screen or a UAC prompt.
+   */
+  enum class denied_desktop_e : std::uint8_t {
+    defer,  ///< Return no display. The caller retries until the desktop is back and keeps its backend.
+    fall_back,  ///< Wait briefly, then open the other backend. The caller has no retry of its own.
+  };
+
   namespace detail {
     inline std::atomic<std::uint64_t> display_change_epoch {0};
   }  // namespace detail
@@ -735,13 +744,16 @@ namespace platf {
    * @param display_name The name of the monitor that SHOULD be displayed
    * @param config Stream configuration
    * @param retirement Optional capture-thread ownership-return slot for the selected display.
-   * @return The display_t instance, or nullptr when both DDUP and WGC initialization fail.
+   * @param denied_desktop What to do when Desktop Duplication is refused during a desktop switch.
+   * @return The display_t instance, or nullptr when both DDUP and WGC initialization fail, or
+   *         when the open was deferred.
    */
   std::shared_ptr<display_t> display(
     const std::string &display_name,
     const video::config_t &config,
     capture_backend_e preferred_backend = capture_backend_e::ddup,
-    std::weak_ptr<capture_display_retirement_t> retirement = {}
+    std::weak_ptr<capture_display_retirement_t> retirement = {},
+    denied_desktop_e denied_desktop = denied_desktop_e::defer
   );
 
   // A list of names accepted by display().

@@ -183,6 +183,11 @@ namespace models::host_sbs_text_groups {
     ID3D11Buffer *stats() const { return planes_.stats.Get(); }
     ID3D11ShaderResourceView *eyes() const { return planes_.result.Get(); }
 
+    // With draw operands this is the converter's pass: the matte is checked against the current
+    // picture, grouped, and each group's eye field is written. Every converter passes them.
+    // Without them only the grouping runs, on the matte exactly as given. That form has no
+    // converter caller; the grouping rules are tested through it, apart from depth and colour
+    // (HostSbsTextMaskGpuTest.GroupsFollowInkAcrossSpacesAndRowsWithoutFillingTheGaps).
     view_t dispatch(ID3D11DeviceContext *context, ID3D11ShaderResourceView *matte, UINT width, UINT height,
                     depth_tensor_shape_t field, depth_tensor_content_rect_t content, const draw_t *draw = nullptr) {
       if (!context || !layout_ || !matte || !subtitle_analysis_field_valid(width, height, field, content) ||
