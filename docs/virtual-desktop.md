@@ -242,7 +242,7 @@ a new wear or connection event occurs. Both paths share the grace deadline rules
 pause/reactivation implementation; their network and hardware event adapters remain separate.
 
 Local AR, local shutter monitors, and remote streaming use the same `VDISPLAY::session_t` resource owner in
-`platform/windows/virtual_display_session.h`. It saves the baseline before creation, records the
+`src/platform/windows/virtual_display_session.h`. It saves the baseline before creation, records the
 driver identity even if Windows delays publication, and owns binding, pause, reactivation, and
 retirement. A failed resume retains its recovery snapshot until mode, HDR, and topology checks all
 succeed. Deferred cleanup receives the same owner by move; it cannot reconstruct a second owner
@@ -271,7 +271,7 @@ best effort; games bound to an exclusive physical output require separate live v
 The event adapters keep their admission locks and hardware-specific work: remote app/Explorer
 cleanup and local glasses presentation/row cleanup. The shared owner handles removal retries,
 publication quarantine, settled absence, and one-time cleanup through the existing bounded proof
-in `platform/windows/virtual_display_retirement.h`. Driver removal acknowledgment alone never
+in `src/platform/windows/virtual_display_retirement.h`. Driver removal acknowledgment alone never
 releases ownership.
 
 The temporary startup encoder-probe display also uses this owner for retirement. It adopts the raw

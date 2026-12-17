@@ -245,7 +245,7 @@ only with the corresponding explicit `--report-allow-*` flag.
 artifacts:
 
 ```powershell
-python tools/sbsbench/rescore_run.py `
+& $SbsbenchPython tools/sbsbench/rescore_run.py `
   cmake-build-relwithdebinfo/sbs_eval/<comparison-run> `
   --in-place
 ```
@@ -261,21 +261,21 @@ GPU contention and disables the performance gate.
 The maintained unit-test entry point is:
 
 ```powershell
-python -m unittest discover -s tools/sbsbench -p "test_*.py"
+& $SbsbenchPython -m unittest discover -s tools/sbsbench -p "test_*.py"
 ```
 
 Run each standalone validator affected by a metric change:
 
 ```powershell
-python tools/sbsbench/validate_real_stereo_window_metric.py `
+& $SbsbenchPython tools/sbsbench/validate_real_stereo_window_metric.py `
   --suite both --strict --output <window.json>
 
-python tools/sbsbench/validate_disocclusion_topology_real_sources.py `
+& $SbsbenchPython tools/sbsbench/validate_disocclusion_topology_real_sources.py `
   --suite both --strict --output <topology.json>
 
-python tools/sbsbench/validate_interocular_phase_chroma.py --output <phase.json>
+& $SbsbenchPython tools/sbsbench/validate_interocular_phase_chroma.py --output <phase.json>
 
-python tools/sbsbench/validate_interocular_photometric_rivalry.py `
+& $SbsbenchPython tools/sbsbench/validate_interocular_photometric_rivalry.py `
   --run <current-run> --output <photometric.json>
 ```
 

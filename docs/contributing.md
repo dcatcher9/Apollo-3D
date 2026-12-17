@@ -21,7 +21,7 @@ renderer, a CPU depth fallback, or duplicate algorithm policy in a second docume
 Use the Windows MSYS2 UCRT64 `RelWithDebInfo` build described in [Building](building.md):
 
 ```bash
-export PATH="/c/Program Files/nodejs:$PATH"
+export PATH="/ucrt64/bin:/c/Program Files/nodejs:$PATH"
 cmake -B cmake-build-relwithdebinfo -G Ninja -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo
 ninja -C cmake-build-relwithdebinfo
 ```
@@ -35,7 +35,7 @@ cmake-build-relwithdebinfo\tests\test_sunshine.exe
 Run evaluator tests when `tools/sbsbench` changes:
 
 ```powershell
-python -m unittest discover -s tools/sbsbench -p "test_*.py"
+& $SbsbenchPython -m unittest discover -s tools/sbsbench -p "test_*.py"
 ```
 
 Host SBS changes also require a matched GPU A/B through the current evaluator and headset review.

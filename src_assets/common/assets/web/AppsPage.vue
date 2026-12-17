@@ -717,7 +717,7 @@ export default {
       const link = document.createElement('a');
       const fileContent = `# Moonlight 3D app entry
 # Exported by Sunshine 3D
-# https://github.com/ClassicOldSong/Apollo
+# https://github.com/dcatcher9/Apollo-3D
 
 [host_uuid] ${this.hostUUID}
 [host_name] ${this.hostName}

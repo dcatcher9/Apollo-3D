@@ -37,13 +37,13 @@ Use a Python environment containing PyTorch and each selected model's official d
 uses the official package:
 
 ```powershell
-python -m pip install flip-evaluator==1.7
+& $SbsbenchPython -m pip install flip-evaluator==1.7
 ```
 
 Then run any desired subset:
 
 ```powershell
-python tools/sbsbench/run_offline_oracles.py `
+& $SbsbenchPython tools/sbsbench/run_offline_oracles.py `
   --run-dir cmake-build-relwithdebinfo/sbs_eval/<run-name> `
   --oracles raft-stereo sea-raft nvidia-flip apple-isqoe `
   --raft-repo E:/ApolloDev/third_party/RAFT-Stereo `

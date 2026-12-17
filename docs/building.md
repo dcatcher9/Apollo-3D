@@ -245,6 +245,7 @@ setup, stop Sunshine and run the scripts as Administrator, passing
 `-PackageDirectory <root>/drivers/vbcable` to `scripts/install-vbcable.ps1`, or
 `-PayloadDirectory <root>/tools/sunshine-ds5-component/payload -ComponentRoot <root>/tools/sunshine-ds5-component`
 to `scripts/install-dualsense.ps1`; both accept `-LogDirectory <root>/config/driver-setup`.
+In the repository both scripts are under `src_assets/windows/misc/client-drivers/`.
 The DualSense destination must be protected against writes by unprivileged users.
 
 Installer regression checks use Windows PowerShell 5.1 with an already installed Pester 3/4:

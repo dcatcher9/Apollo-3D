@@ -3914,8 +3914,8 @@ container fail instead of being silently clipped. GPU intermediates, compiled
 shaders, complete shader-source closure, output images and hashes are retained.
 Verify that closure against the production sources when reporting a run.
 
-The [2026-09-18 experiment](../../cmake-build-reshade/sunshine-warp-game3d-20260918/RESULTS.md)
-records matched native-depth GPU comparisons and the distortion tradeoff. It is
+The 2026-09-18 experiment (its `RESULTS.md` stayed in the untracked build directory
+`cmake-build-reshade/sunshine-warp-game3d-20260918/`) recorded matched native-depth GPU comparisons and the distortion tradeoff. It is
 synthetic evidence, not game/headset or performance acceptance.
 
 ### Fixture crash dumps

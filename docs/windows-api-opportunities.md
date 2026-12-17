@@ -126,7 +126,7 @@ An implementer who ignores this section will produce changes that cannot be acce
 1. **Build**: MSYS2 UCRT64, build directory name starting `cmake-build-`, official Node.js on
    `PATH` before CMake. Use `RelWithDebInfo`. See [Building](building.md).
 2. **Never validate a geometry or shader change by looking at the headset.** The mandated loop is
-   `python tools/sbsbench/run_eval.py --comparison-only --label control`, then the treatment run,
+   `& $SbsbenchPython tools/sbsbench/run_eval.py --comparison-only --label control`, then the treatment run,
    then bind them with `--report-control`. Exit codes: `0` pass, `1` named regression, `2` setup or
    provenance failure.
 3. **Committed baselines are intentionally empty.** `tools/sbsbench/baselines/` holds only a README;
@@ -135,7 +135,7 @@ An implementer who ignores this section will produce changes that cannot be acce
    source, contract, and clip changes.
 4. **Tests**: `ninja -C cmake-build-relwithdebinfo test_sunshine` then run
    `cmake-build-relwithdebinfo/tests/test_sunshine.exe`. Python:
-   `python -m unittest discover -s tools/sbsbench -p "test_*.py"`. The native suite passes after the Phase 0.1 probe
+   `& $SbsbenchPython -m unittest discover -s tools/sbsbench -p "test_*.py"`. The native suite passes after the Phase 0.1 probe
    (533 passed, 8 expected skips); the previously verified Python suite remains 570 passed, 14
    expected skips. Keep both suites passing.
 5. **Conventions**: `.clang-format` for C/C++, `.flake8` for Python, `.prettierrc.json` for web

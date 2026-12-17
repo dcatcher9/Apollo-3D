@@ -21,10 +21,10 @@
             <h2>{{ $t('resource_card.legal') }}</h2>
             <p>{{ $t('resource_card.legal_desc') }}</p>
             <div class="apollo-resource-actions">
-                <a class="btn btn-apollo-quiet" href="https://github.com/ClassicOldSong/Apollo/blob/master/LICENSE"
+                <a class="btn btn-apollo-quiet" href="https://github.com/dcatcher9/Apollo-3D/blob/master/LICENSE"
                     target="_blank">
                     <i class="fas fa-fw fa-file-alt"></i> {{ $t('resource_card.license') }}</a>
-                <a class="btn btn-apollo-quiet" href="https://github.com/ClassicOldSong/Apollo/blob/master/NOTICE"
+                <a class="btn btn-apollo-quiet" href="https://github.com/dcatcher9/Apollo-3D/blob/master/NOTICE"
                     target="_blank">
                     <i class="fas fa-fw fa-exclamation"></i> {{ $t('resource_card.third_party_notice') }}</a>
             </div>

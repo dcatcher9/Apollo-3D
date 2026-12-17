@@ -152,7 +152,7 @@ of that time):
 One round of 16000 steps took about half an hour on the RTX 5080. The side rounds that were not
 kept are in RESULTS.md.
 
-## Scoring
+## Scoring (band model)
 
 ```
 python -I evaluate.py <checkpoint> <out-dir> [--save]     # writes result.json, prints the tables
@@ -445,7 +445,7 @@ git history, commit ad279868e and before, and their measurements in RESULTS.md.
 `train.py` sets no deterministic mode, so a new run gives other weights from the same pictures.
 `fingerprint.py` shows that the pictures are the same: RESULTS.md has the lineage's values.
 
-### Scoring
+### Scoring (whole-picture model)
 
 ```
 FP_NEW=1 FP_ALSO_BAND=1 python -I curve.py <checkpoint> <out>/<name>.json        # writes <name>-band.json too

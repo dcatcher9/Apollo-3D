@@ -4,7 +4,7 @@ All numbers were measured from 29 November to 1 December 2026 on one machine (RT
 scripts in this folder. The band model's are at the host's cutoff of 38 of 255. The whole-picture
 model's are at a matched cutoff ([below](#whole-picture-model)). "H52" is the released mask of the
 earlier line-based chain, scored by the same script on the same frames. The meaning of each count is in
-[README.md](README.md#scoring). Nothing here is a product guarantee; the owner's live judgement and
+[README.md](README.md#scoring-band-model). Nothing here is a product guarantee; the owner's live judgement and
 the open questions are in the [roadmap](../../docs/sbs-3d-roadmap.md).
 
 ## The band model packaged before the whole-picture model (round a19, step 12000)
@@ -425,7 +425,7 @@ only); 100 training steps of the old and the new code gave the same losses. The 
 (a brand mark is no longer text ink; a font corner logo's unit is its whole mark) change the data to
 `4854dd43...17587e`.
 
-How each number is measured is in [README.md](README.md#scoring-1). In short:
+How each number is measured is in [README.md](README.md#scoring-whole-picture-model). In short:
 
 - Every count is taken at the cutoff where the study's dev caption coverage is 98%.
 - **px/MP** is protected pixels per megapixel on text-free frames. The headline is the mean of the films,

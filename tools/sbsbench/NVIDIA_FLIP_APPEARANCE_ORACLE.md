@@ -10,7 +10,7 @@ thresholds, acceptance decisions, conclusions, or DA-V2 training labels.
 Install the official optional Python package in the environment used for offline analysis:
 
 ```powershell
-python -m pip install flip-evaluator==1.7
+& $SbsbenchPython -m pip install flip-evaluator==1.7
 ```
 
 The module imports FLIP lazily. A missing package produces `status=unavailable`; it never falls
@@ -52,7 +52,7 @@ display/viewing conditions, not a tone-mapped PNG.
 ## One-frame command
 
 ```powershell
-python tools/sbsbench/flip_appearance_oracle.py `
+& $SbsbenchPython tools/sbsbench/flip_appearance_oracle.py `
   --source E:/path/to/source/frame_00001.png `
   --sbs E:/path/to/run/clip/sbs_00001.png `
   --warp-map E:/path/to/run/clip/warp_map_00001.f32 `
@@ -67,7 +67,7 @@ audit.
 ## Existing-run command
 
 ```powershell
-python tools/sbsbench/run_offline_oracles.py `
+& $SbsbenchPython tools/sbsbench/run_offline_oracles.py `
   --run-dir cmake-build-relwithdebinfo/sbs_eval/<run-name> `
   --oracles nvidia-flip `
   --flip-ppd 67 `
@@ -86,7 +86,7 @@ builder renders it only in the collapsed, non-decisive offline-oracle appendix.
 Run the synthetic suite with the same Python environment:
 
 ```powershell
-python -m unittest tools.sbsbench.test_flip_appearance_oracle -v
+& $SbsbenchPython -m unittest tools.sbsbench.test_flip_appearance_oracle -v
 ```
 
 It checks blur, thin-line deletion, ringing, halo, jagged edges, and double edges; monotonic
@@ -97,7 +97,7 @@ The authenticated-source falsification pass uses only clips accepted by the shar
 provenance contract:
 
 ```powershell
-python tools/sbsbench/validate_flip_appearance_real_sources.py `
+& $SbsbenchPython tools/sbsbench/validate_flip_appearance_real_sources.py `
   --suite core --max-clips 4 --frames-per-clip 1 --max-width 512 `
   --output cmake-build-relwithdebinfo/sbs_eval/flip-appearance-validator-core.json
 ```

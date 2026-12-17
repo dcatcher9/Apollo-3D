@@ -30,13 +30,13 @@ iteration and contains real/curated content plus deterministic failure-mode prob
 Generate the deterministic fixtures with:
 
 ```powershell
-python tools/sbsbench/make_synth_clips.py
+& $SbsbenchPython tools/sbsbench/make_synth_clips.py
 ```
 
 The four subtitle fixtures can be regenerated without rewriting any older fixture:
 
 ```powershell
-python tools/sbsbench/make_synth_clips.py subtitle_cjk_dense `
+& $SbsbenchPython tools/sbsbench/make_synth_clips.py subtitle_cjk_dense `
   subtitle_bilingual_tall_stack subtitle_top_bottom_disjoint `
   subtitle_cjk_highres_transitions
 ```
@@ -69,8 +69,8 @@ repository-owned [manifest](datasets/manifest.json) pins URLs, checksums, source
 semantic types, and reference evidence.
 
 ```powershell
-python tools/sbsbench/prepare_public_datasets.py
-python tools/sbsbench/run_eval.py --suite extended --comparison-only --label public-control
+& $SbsbenchPython tools/sbsbench/prepare_public_datasets.py
+& $SbsbenchPython tools/sbsbench/run_eval.py --suite extended --comparison-only --label public-control
 ```
 
 The default cache is `E:\ApolloDev\sbs_bench\datasets`. Set `APOLLO_SBS_DATASETS` or pass
@@ -246,7 +246,7 @@ separately versioned offline correspondence oracles.
 Extract a short bounded clip with:
 
 ```powershell
-python tools/sbsbench/split_video.py clip.mp4 `
+& $SbsbenchPython tools/sbsbench/split_video.py clip.mp4 `
   -o tools/sbsbench/clips/mine `
   --width 854 --jpg --max 24
 ```

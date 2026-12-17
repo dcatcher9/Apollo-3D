@@ -107,7 +107,7 @@ ZipDepth repository named above are required alongside the head overlay. The exp
 checks the contract pins in `sources.tuning` and the byte identity of the intermediate bt7 model.
 
 ```text
-python tools/sbsbench/export_prod_zipdepth_convex2x.py --dav2-onnx <depth_anything_v2_fp16.onnx>
+& $SbsbenchPython tools/sbsbench/export_prod_zipdepth_convex2x.py --dav2-onnx <depth_anything_v2_fp16.onnx>
   --zipdepth-repo <ZipDepth> --zipdepth-checkpoint <zipdepth_base.pth>
   --tuned-checkpoint <ckpt_bt7.pt> --dav2-torch-checkpoint <depth_anything_v2_vits.pth>
   --head-overlay <step-1920.npz> --output <dir> --skip-engine
