@@ -33,7 +33,7 @@ const webAccess = computed(() => {
   <div class="essentials-grid">
     <section class="settings-card settings-card-wide">
       <div class="settings-card-heading">
-        <div class="settings-icon"><i class="fas fa-desktop"></i></div>
+        <div class="settings-icon"><i class="fa-solid fa-desktop"></i></div>
         <div>
           <p class="settings-eyebrow">
             {{ $t('config.essentials_identity_eyebrow') }}
@@ -69,7 +69,7 @@ const webAccess = computed(() => {
 
     <section class="settings-card">
       <div class="settings-card-heading compact">
-        <div class="settings-icon"><i class="fas fa-wave-square"></i></div>
+        <div class="settings-icon"><i class="fa-solid fa-wave-square"></i></div>
         <div>
           <p class="settings-eyebrow">
             {{ $t('config.essentials_streaming_eyebrow') }}
@@ -116,7 +116,7 @@ const webAccess = computed(() => {
 
     <section class="settings-card">
       <div class="settings-card-heading compact">
-        <div class="settings-icon"><i class="fas fa-shield-alt"></i></div>
+        <div class="settings-icon"><i class="fa-solid fa-shield-alt"></i></div>
         <div>
           <p class="settings-eyebrow">
             {{ $t('config.essentials_access_eyebrow') }}
@@ -130,18 +130,20 @@ const webAccess = computed(() => {
           <span>{{ $t('config.essentials_web_interface') }}</span>
           <strong>{{ webAccess }}</strong>
         </div>
-        <i class="fas fa-wifi" aria-hidden="true"></i>
+        <i class="fa-solid fa-wifi" aria-hidden="true"></i>
       </div>
       <p class="card-note">{{ $t('config.essentials_web_access_note') }}</p>
       <a class="quiet-link" href="#network"
         >{{ $t('config.essentials_review_network') }}
-        <i class="fas fa-arrow-right"></i
+        <i class="fa-solid fa-arrow-right"></i
       ></a>
     </section>
 
     <section class="settings-card settings-card-wide">
       <div class="settings-card-heading compact">
-        <div class="settings-icon"><i class="fas fa-vr-cardboard"></i></div>
+        <div class="settings-icon">
+          <i class="fa-solid fa-vr-cardboard"></i>
+        </div>
         <div>
           <p class="settings-eyebrow">
             {{ $t('config.essentials_3d_readiness_eyebrow') }}
@@ -159,7 +161,7 @@ const webAccess = computed(() => {
         href="./troubleshooting"
       >
         {{ $t('config.essentials_open_diagnostics') }}
-        <i class="fas fa-arrow-right"></i>
+        <i class="fa-solid fa-arrow-right"></i>
       </a>
     </section>
 

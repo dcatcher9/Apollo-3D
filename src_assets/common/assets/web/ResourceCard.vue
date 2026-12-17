@@ -10,7 +10,7 @@
           href="https://github.com/ClassicOldSong/Apollo/discussions"
           target="_blank"
         >
-          <i class="fab fa-fw fa-github"></i>
+          <i class="fa-brands fa-fw fa-github"></i>
           {{ $t('resource_card.github_discussions') }}</a
         >
         <a
@@ -18,7 +18,7 @@
           href="https://github.com/ClassicOldSong/Apollo/wiki"
           target="_blank"
         >
-          <i class="fab fa-fw fa-github"></i>
+          <i class="fa-brands fa-fw fa-github"></i>
           {{ $t('resource_card.github_wiki') }}</a
         >
         <a
@@ -26,7 +26,7 @@
           href="https://github.com/ClassicOldSong/Apollo/wiki/Stuttering-Clinic"
           target="_blank"
         >
-          <i class="fab fa-fw fa-github"></i>
+          <i class="fa-brands fa-fw fa-github"></i>
           {{ $t('resource_card.github_stuttering_clinic') }}</a
         >
       </div>
@@ -44,7 +44,7 @@
           href="https://github.com/dcatcher9/Apollo-3D/blob/master/LICENSE"
           target="_blank"
         >
-          <i class="fas fa-fw fa-file-alt"></i>
+          <i class="fa-solid fa-fw fa-file-alt"></i>
           {{ $t('resource_card.license') }}</a
         >
         <a
@@ -52,7 +52,7 @@
           href="https://github.com/dcatcher9/Apollo-3D/blob/master/NOTICE"
           target="_blank"
         >
-          <i class="fas fa-fw fa-exclamation"></i>
+          <i class="fa-solid fa-fw fa-exclamation"></i>
           {{ $t('resource_card.third_party_notice') }}</a
         >
       </div>

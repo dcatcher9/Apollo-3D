@@ -16,7 +16,7 @@
           @click="newApp"
           :disabled="actionDisabled"
         >
-          <i class="fas fa-plus me-2"></i>{{ $t('apps.add_new') }}
+          <i class="fa-solid fa-plus me-2"></i>{{ $t('apps.add_new') }}
         </button>
       </header>
 
@@ -26,7 +26,7 @@
       >
         <label class="library-search">
           <span class="visually-hidden">{{ $t('apps.search_label') }}</span>
-          <i class="fas fa-magnifying-glass"></i>
+          <i class="fa-solid fa-magnifying-glass"></i>
           <input
             v-model.trim="searchQuery"
             class="form-control"
@@ -48,7 +48,7 @@
           :disabled="actionDisabled || !!searchQuery || reorderableAppCount < 2"
           v-if="!listReordered"
         >
-          <i class="fas fa-arrow-down-a-z me-1"></i>
+          <i class="fa-solid fa-arrow-down-a-z me-1"></i>
           <span class="d-none d-sm-inline">{{ $t('apps.alphabetize') }}</span>
         </button>
         <button
@@ -58,7 +58,8 @@
           :disabled="actionDisabled"
           v-else
         >
-          <i class="fas fa-floppy-disk me-1"></i>{{ $t('apps.save_order') }}
+          <i class="fa-solid fa-floppy-disk me-1"></i
+          >{{ $t('apps.save_order') }}
         </button>
       </section>
 
@@ -66,7 +67,7 @@
         class="small text-body-secondary mb-3"
         v-if="!searchQuery && reorderableAppCount > 1"
       >
-        <i class="fas fa-grip-vertical me-1"></i>{{ $t('apps.drag_hint') }}
+        <i class="fa-solid fa-grip-vertical me-1"></i>{{ $t('apps.drag_hint') }}
       </p>
 
       <section class="library-grid" aria-live="polite">
@@ -100,10 +101,11 @@
                 class="app-status-badge running"
                 v-if="currentApp === app.uuid"
               >
-                <i class="fas fa-circle fa-2xs"></i>{{ $t('apps.running') }}
+                <i class="fa-solid fa-circle fa-2xs"></i
+                >{{ $t('apps.running') }}
               </span>
               <span class="app-status-badge" v-if="app.builtin">
-                <i class="fas fa-display"></i>{{ $t('apps.built_in') }}
+                <i class="fa-solid fa-display"></i>{{ $t('apps.built_in') }}
               </span>
             </div>
             <span
@@ -111,7 +113,7 @@
               v-if="!app.builtin && !searchQuery"
               :title="$t('apps.applications_reorder_desc')"
             >
-              <i class="fas fa-grip-vertical"></i>
+              <i class="fa-solid fa-grip-vertical"></i>
             </span>
           </div>
           <div class="app-card-body">
@@ -131,7 +133,7 @@
                 @click="closeApp"
                 v-if="currentApp === app.uuid"
               >
-                <i class="fas fa-stop me-1"></i>{{ $t('apps.close') }}
+                <i class="fa-solid fa-stop me-1"></i>{{ $t('apps.close') }}
               </button>
               <button
                 type="button"
@@ -142,7 +144,7 @@
                 :title="$t('apps.edit')"
                 v-if="!app.builtin"
               >
-                <i class="fas fa-pen"></i>
+                <i class="fa-solid fa-pen"></i>
               </button>
               <div class="dropdown">
                 <button
@@ -153,7 +155,7 @@
                   :disabled="actionDisabled"
                   :aria-label="$t('apps.more_actions')"
                 >
-                  <i class="fas fa-ellipsis"></i>
+                  <i class="fa-solid fa-ellipsis"></i>
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end">
                   <li>
@@ -162,7 +164,9 @@
                       class="dropdown-item"
                       @click="exportLauncherFile(app)"
                     >
-                      <i class="fas fa-arrow-up-from-bracket fa-fw me-2"></i
+                      <i
+                        class="fa-solid fa-arrow-up-from-bracket fa-fw me-2"
+                      ></i
                       >{{ $t('apps.export_launcher_file') }}
                     </button>
                   </li>
@@ -173,7 +177,7 @@
                       class="dropdown-item text-danger"
                       @click="showDeleteForm(app)"
                     >
-                      <i class="fas fa-trash fa-fw me-2"></i
+                      <i class="fa-solid fa-trash fa-fw me-2"></i
                       >{{ $t('apps.delete') }}
                     </button>
                   </li>
@@ -190,7 +194,7 @@
           @drop="onDropAtEnd"
         >
           <span
-            ><i class="fas fa-arrow-down me-2"></i
+            ><i class="fa-solid fa-arrow-down me-2"></i
             >{{ $t('apps.move_to_end') }}</span
           >
         </div>
@@ -202,7 +206,7 @@
           :disabled="actionDisabled"
           v-if="!searchQuery"
         >
-          <span class="add-app-icon"><i class="fas fa-plus"></i></span>
+          <span class="add-app-icon"><i class="fa-solid fa-plus"></i></span>
           <strong>{{ $t('apps.add_new') }}</strong>
           <span class="small mt-1">{{ $t('apps.add_new_desc') }}</span>
         </button>
@@ -211,7 +215,7 @@
           class="library-empty"
           v-if="filteredApps.length === 0 && searchQuery"
         >
-          <i class="fas fa-magnifying-glass fa-2x mb-3"></i>
+          <i class="fa-solid fa-magnifying-glass fa-2x mb-3"></i>
           <strong>{{ $t('apps.no_results') }}</strong>
           <span class="small mt-1">{{ $t('apps.no_results_desc') }}</span>
           <button
@@ -234,7 +238,7 @@
             @click="closeEditor"
             :aria-label="$t('_common.cancel')"
           >
-            <i class="fas fa-arrow-left"></i>
+            <i class="fa-solid fa-arrow-left"></i>
           </button>
           <div class="min-w-0">
             <div class="library-eyebrow mb-1">
@@ -251,7 +255,7 @@
           @click="exportLauncherFile(editForm)"
           :disabled="!editForm.uuid"
         >
-          <i class="fas fa-arrow-up-from-bracket me-1"></i>
+          <i class="fa-solid fa-arrow-up-from-bracket me-1"></i>
           <span class="d-none d-md-inline">{{
             $t('apps.export_launcher_file')
           }}</span>
@@ -410,7 +414,7 @@
         <details class="advanced-panel">
           <summary>
             <span class="advanced-summary-icon"
-              ><i class="fas fa-sliders"></i
+              ><i class="fa-solid fa-sliders"></i
             ></span>
             <span>
               <strong class="d-block">{{ $t('apps.advanced_title') }}</strong>
@@ -447,7 +451,7 @@
                   @click="editForm.detached.splice(i, 1)"
                   :aria-label="$t('apps.delete')"
                 >
-                  <i class="fas fa-trash"></i>
+                  <i class="fa-solid fa-trash"></i>
                 </button>
                 <button
                   type="button"
@@ -455,7 +459,7 @@
                   @click="editForm.detached.splice(i, 0, '')"
                   :aria-label="$t('apps.add_new')"
                 >
-                  <i class="fas fa-plus"></i>
+                  <i class="fa-solid fa-plus"></i>
                 </button>
               </div>
               <button
@@ -463,7 +467,7 @@
                 class="btn btn-outline-success mt-2"
                 @click="editForm.detached.push('')"
               >
-                <i class="fas fa-plus me-1"></i
+                <i class="fa-solid fa-plus me-1"></i
                 >{{ $t('apps.detached_cmds_add') }}
               </button>
               <div class="form-text">
@@ -648,7 +652,7 @@ cmd /C \path\to\rtss-cli.exe limit:set %APOLLO_CLIENT_FPS%</pre>
             class="btn btn-primary"
             :disabled="actionDisabled || !editForm.name.trim()"
           >
-            <i class="fas fa-floppy-disk me-1"></i>{{ $t('_common.save') }}
+            <i class="fa-solid fa-floppy-disk me-1"></i>{{ $t('_common.save') }}
           </button>
         </div>
       </form>

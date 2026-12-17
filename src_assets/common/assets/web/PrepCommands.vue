@@ -22,13 +22,13 @@ function remove(index) {
       <thead>
         <tr>
           <th scope="col">
-            <i class="fas fa-play"></i> {{ $t('_common.do_cmd') }}
+            <i class="fa-solid fa-play"></i> {{ $t('_common.do_cmd') }}
           </th>
           <th scope="col">
-            <i class="fas fa-undo"></i> {{ $t('_common.undo_cmd') }}
+            <i class="fa-solid fa-undo"></i> {{ $t('_common.undo_cmd') }}
           </th>
           <th scope="col">
-            <i class="fas fa-shield-alt"></i> {{ $t('_common.run_as') }}
+            <i class="fa-solid fa-shield-alt"></i> {{ $t('_common.run_as') }}
           </th>
           <th scope="col">
             <span class="visually-hidden">{{ $t('apps.actions') }}</span>
@@ -69,7 +69,7 @@ function remove(index) {
                 :aria-label="$t('apps.delete')"
                 @click="remove(i)"
               >
-                <i class="fas fa-trash"></i>
+                <i class="fa-solid fa-trash"></i>
               </button>
               <button
                 type="button"
@@ -77,7 +77,7 @@ function remove(index) {
                 :aria-label="$t('config.add')"
                 @click="insert(i)"
               >
-                <i class="fas fa-plus"></i>
+                <i class="fa-solid fa-plus"></i>
               </button>
             </div>
           </td>
@@ -90,6 +90,6 @@ function remove(index) {
     class="btn btn-outline-success align-self-start"
     @click="insert(commands.length)"
   >
-    <i class="fas fa-plus me-1"></i>{{ $t('apps.add_cmds') }}
+    <i class="fa-solid fa-plus me-1"></i>{{ $t('apps.add_cmds') }}
   </button>
 </template>

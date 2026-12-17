@@ -259,15 +259,15 @@
           type="button"
           @click="selectTab('essential')"
         >
-          <i class="fas fa-sliders-h"></i>
+          <i class="fa-solid fa-sliders-h"></i>
           {{ $t('config.tab_essentials') }}
         </button>
 
         <div class="settings-nav-label">{{ $t('config.settings_more_control') }}</div>
         <button class="settings-nav-button" type="button" @click="advancedOpen = !advancedOpen">
-          <i class="fas fa-wrench"></i>
+          <i class="fa-solid fa-wrench"></i>
           {{ $t('config.settings_advanced_settings') }}
-          <i class="fas fa-chevron-down chevron" :class="{ open: advancedOpen }"></i>
+          <i class="fa-solid fa-chevron-down chevron" :class="{ open: advancedOpen }"></i>
         </button>
 
         <div v-show="advancedOpen" class="settings-advanced-list">
@@ -365,11 +365,11 @@
         <span v-else>{{ $t('config.save_stored') }}</span>
       </div>
       <button class="btn-apollo-quiet" type="button" :disabled="saving" @click="save">
-        <i class="fas fa-save me-1"></i> {{ $t('_common.save') }}
+        <i class="fa-solid fa-save me-1"></i> {{ $t('_common.save') }}
       </button>
       <button class="btn-apollo-primary" type="button" :disabled="saving" @click="apply">
         <span v-if="saving" class="spinner-border spinner-border-sm me-1"></span>
-        <i v-else class="fas fa-redo-alt me-1"></i>
+        <i v-else class="fa-solid fa-redo-alt me-1"></i>
         {{ $t('config.save_and_restart') }}
       </button>
     </div>
@@ -608,16 +608,16 @@
       },
       tabIcon(tabId) {
         const icons = {
-          general: 'fas fa-cog',
-          input: 'fas fa-gamepad',
-          av: 'fas fa-photo-video',
-          'local-display': 'fas fa-display',
-          network: 'fas fa-network-wired',
-          files: 'fas fa-folder-open',
-          advanced: 'fas fa-code',
-          nv: 'fas fa-microchip',
+          general: 'fa-solid fa-cog',
+          input: 'fa-solid fa-gamepad',
+          av: 'fa-solid fa-photo-video',
+          'local-display': 'fa-solid fa-display',
+          network: 'fa-solid fa-network-wired',
+          files: 'fa-solid fa-folder-open',
+          advanced: 'fa-solid fa-code',
+          nv: 'fa-solid fa-microchip',
         }
-        return icons[tabId] || 'fas fa-circle'
+        return icons[tabId] || 'fa-solid fa-circle'
       },
       serialize() {
         this.config.packetsize = validPacketSize(this.config.packetsize) ? Number(this.config.packetsize) : 0;

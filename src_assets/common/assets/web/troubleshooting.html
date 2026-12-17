@@ -156,7 +156,7 @@
 
         .details-card summary::after {
           margin-left: auto;
-          font-family: "Font Awesome 5 Free";
+          font-family: "Font Awesome 7 Free";
           font-size: var(--apollo-text-caption);
           font-weight: 900;
           content: "\f078";
@@ -314,15 +314,15 @@
 
     <section class="health-strip" :aria-label="$t('troubleshooting.health_label')">
       <div class="health-item">
-        <div class="health-icon"><i class="fas fa-check"></i></div>
+        <div class="health-icon"><i class="fa-solid fa-check"></i></div>
         <div><span>{{ $t('troubleshooting.host_service') }}</span><strong>{{ $t('troubleshooting.running') }}</strong></div>
       </div>
       <div class="health-item">
-        <div class="health-icon" :class="{ idle: !sessionActive }"><i class="fas fa-satellite-dish"></i></div>
+        <div class="health-icon" :class="{ idle: !sessionActive }"><i class="fa-solid fa-satellite-dish"></i></div>
         <div><span>{{ $t('troubleshooting.streaming_session') }}</span><strong>{{ sessionActive ? $t('troubleshooting.session_active') : $t('troubleshooting.session_idle') }}</strong></div>
       </div>
       <div class="health-item">
-        <div class="health-icon" :class="{ warning: !virtualDisplayReady }"><i class="fas fa-vr-cardboard"></i></div>
+        <div class="health-icon" :class="{ warning: !virtualDisplayReady }"><i class="fa-solid fa-vr-cardboard"></i></div>
         <div><span>{{ $t('troubleshooting.virtual_display') }}</span><strong>{{ virtualDisplayLabel }}</strong></div>
       </div>
     </section>
@@ -330,7 +330,7 @@
     <h2 class="section-heading">{{ $t('troubleshooting.quick_recovery') }}</h2>
     <section class="recovery-grid">
       <article class="recovery-card" id="close_apps">
-        <div class="recovery-card-icon"><i class="fas fa-stop"></i></div>
+        <div class="recovery-card-icon"><i class="fa-solid fa-stop"></i></div>
         <h2>{{ $t('troubleshooting.stop_session_title') }}</h2>
         <p>{{ $t('troubleshooting.stop_session_desc') }}</p>
         <div class="inline-result alert-success" v-if="closeAppStatus === true">
@@ -346,7 +346,7 @@
       </article>
 
       <article class="recovery-card" id="restart">
-        <div class="recovery-card-icon"><i class="fas fa-redo-alt"></i></div>
+        <div class="recovery-card-icon"><i class="fa-solid fa-redo-alt"></i></div>
         <h2>{{ $t('troubleshooting.restart_apollo') }}</h2>
         <p>{{ $t('troubleshooting.restart_apollo_desc') }}</p>
         <div class="inline-result alert-success" v-if="serverRestarting">
@@ -373,10 +373,10 @@
           <div class="log-actions">
             <input type="text" class="form-control form-control-sm" v-model="logFilter" :placeholder="$t('troubleshooting.logs_find')">
             <button class="btn btn-outline-secondary btn-sm" type="button" @click="refreshLogs">
-              <i class="fas fa-rotate me-1"></i> {{ $t('troubleshooting.refresh') }}
+              <i class="fa-solid fa-rotate me-1"></i> {{ $t('troubleshooting.refresh') }}
             </button>
             <button class="btn btn-outline-secondary btn-sm" type="button" @click="copyLogs">
-              <i class="fas fa-copy me-1"></i> {{ $t('troubleshooting.copy') }}
+              <i class="fa-solid fa-copy me-1"></i> {{ $t('troubleshooting.copy') }}
             </button>
           </div>
         </div>
@@ -385,7 +385,7 @@
     </section>
 
     <details class="details-card" :open="advancedRecoveryOpen" @toggle="advancedRecoveryOpen = $event.target.open">
-      <summary><i class="fas fa-tools"></i> {{ $t('troubleshooting.advanced_recovery') }}</summary>
+      <summary><i class="fa-solid fa-tools"></i> {{ $t('troubleshooting.advanced_recovery') }}</summary>
       <div class="details-content advanced-actions">
         <article class="advanced-action" id="quit">
           <h3>{{ $t('troubleshooting.quit_apollo') }}</h3>
