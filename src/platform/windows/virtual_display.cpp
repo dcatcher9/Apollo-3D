@@ -18,8 +18,8 @@
 
 namespace VDISPLAY {
   LONG getDeviceSettings(const wchar_t* deviceName, DEVMODEW& devMode) {
-	devMode.dmSize = sizeof(DEVMODEW);
-	return EnumDisplaySettingsW(deviceName, ENUM_CURRENT_SETTINGS, &devMode);
+  devMode.dmSize = sizeof(DEVMODEW);
+  return EnumDisplaySettingsW(deviceName, ENUM_CURRENT_SETTINGS, &devMode);
 }
 
 namespace {
@@ -406,25 +406,25 @@ std::optional<bool> queryDisplayHDRByName(const wchar_t* displayName) {
 // Result: L"\\\\.\\Display2"
 
 std::vector <std::wstring> matchDisplay(std::wstring sMatch) {
-	// The size of the structure that is passed: this file is built without UNICODE, where
-	// DISPLAY_DEVICE names the smaller narrow structure.
-	DISPLAY_DEVICEW displayDevice {};
-	displayDevice.cb = sizeof(displayDevice);
+  // The size of the structure that is passed: this file is built without UNICODE, where
+  // DISPLAY_DEVICE names the smaller narrow structure.
+  DISPLAY_DEVICEW displayDevice {};
+  displayDevice.cb = sizeof(displayDevice);
 
-	std::wstring matchDeviceName;
+  std::wstring matchDeviceName;
 
-	std::vector <std::wstring>vMatches;
+  std::vector <std::wstring>vMatches;
 
-	int deviceIndex = 0;
-	while (EnumDisplayDevicesW(NULL, deviceIndex, &displayDevice, 0)) {
-		if (std::wstring(displayDevice.DeviceString) == sMatch &&
-			displayDevice.StateFlags > 0) {
-			matchDeviceName = displayDevice.DeviceName;
-			vMatches.push_back(matchDeviceName);
-		}
-		deviceIndex++;
-	}
-	return vMatches;
+  int deviceIndex = 0;
+  while (EnumDisplayDevicesW(NULL, deviceIndex, &displayDevice, 0)) {
+    if (std::wstring(displayDevice.DeviceString) == sMatch &&
+      displayDevice.StateFlags > 0) {
+      matchDeviceName = displayDevice.DeviceName;
+      vMatches.push_back(matchDeviceName);
+    }
+    deviceIndex++;
+  }
+  return vMatches;
 }
 
 }  // namespace VDISPLAY

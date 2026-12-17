@@ -25,32 +25,32 @@
 #include <sudovda/sudovda.h>
 
 namespace VDISPLAY {
-	struct creation_result_t {
-		std::wstring display_name;
-		std::wstring device_path;
-		std::wstring friendly_name;
-		std::optional<SUDOVDA::VIRTUAL_DISPLAY_ADD_OUT> identity;
-		std::optional<LUID> render_adapter_luid;
+  struct creation_result_t {
+    std::wstring display_name;
+    std::wstring device_path;
+    std::wstring friendly_name;
+    std::optional<SUDOVDA::VIRTUAL_DISPLAY_ADD_OUT> identity;
+    std::optional<LUID> render_adapter_luid;
 
-		[[nodiscard]] bool added() const {
-			return identity.has_value();
-		}
-	};
+    [[nodiscard]] bool added() const {
+      return identity.has_value();
+    }
+  };
 
-	struct display_identity_query_t {
-		display_identity_state_e state {display_identity_state_e::indeterminate};
-		std::wstring display_name;
-		std::wstring device_path;
-		std::wstring friendly_name;
-	};
+  struct display_identity_query_t {
+    display_identity_state_e state {display_identity_state_e::indeterminate};
+    std::wstring display_name;
+    std::wstring device_path;
+    std::wstring friendly_name;
+  };
 
-	enum class DRIVER_STATUS {
-		UNKNOWN              = 1,
-		OK                   = 0,
-		FAILED               = -1,
-		VERSION_INCOMPATIBLE = -2,
-		WATCHDOG_FAILED      = -3
-	};
+  enum class DRIVER_STATUS {
+    UNKNOWN              = 1,
+    OK                   = 0,
+    FAILED               = -1,
+    VERSION_INCOMPATIBLE = -2,
+    WATCHDOG_FAILED      = -3
+  };
 
   enum class desktop_detach_state_e {
     detached,
@@ -82,8 +82,8 @@ namespace VDISPLAY {
     decltype(&::Sleep) sleep = &::Sleep;
   };
 
-	LONG getDeviceSettings(const wchar_t* deviceName, DEVMODEW& devMode);
-	LONG testDisplaySettings(const wchar_t* deviceName, int width, int height, int refresh_rate);
+  LONG getDeviceSettings(const wchar_t* deviceName, DEVMODEW& devMode);
+  LONG testDisplaySettings(const wchar_t* deviceName, int width, int height, int refresh_rate);
   // Remote sessions use temporary modes so a live resize cannot persist their primary display.
   // Every call is recorded with platf::note_display_change() before and after the mode set.
   LONG changeDisplaySettings(const wchar_t *deviceName, int width, int height, int refresh_rate, bool persist_settings = true);
@@ -121,9 +121,9 @@ namespace VDISPLAY {
   std::optional<bool> queryDisplayHDR(const LUID &adapterLuid, uint32_t targetId);
   bool setDisplayHDR(const LUID &adapterId, const uint32_t &targetId, bool enableAdvancedColor);
 
-	void closeVDisplayDevice();
-	DRIVER_STATUS openVDisplayDevice();
-	bool startPingThread(std::function<void()> failCb);
+  void closeVDisplayDevice();
+  DRIVER_STATUS openVDisplayDevice();
+  bool startPingThread(std::function<void()> failCb);
   /** Whether a CCD monitor device path names a SudoVDA target: its hardware ID, or the legacy
    * driver-name marker, appears in the path in any case.
    */

@@ -18,34 +18,34 @@
 
 namespace {
   std::string utf16ToAcp(const std::wstring &utf16Str) {
-	const auto acp = GetACP();
+  const auto acp = GetACP();
 
-	int codepageLen = WideCharToMultiByte(acp, 0, utf16Str.c_str(), utf16Str.size(), NULL, 0, NULL, NULL);
-	if (codepageLen == 0) {
-		return "";
-	}
+  int codepageLen = WideCharToMultiByte(acp, 0, utf16Str.c_str(), utf16Str.size(), NULL, 0, NULL, NULL);
+  if (codepageLen == 0) {
+    return "";
+  }
 
-	std::string codepageStr(codepageLen, '\0');
-	WideCharToMultiByte(acp, 0, utf16Str.c_str(), utf16Str.size(), &codepageStr[0], codepageLen, NULL, NULL);
+  std::string codepageStr(codepageLen, '\0');
+  WideCharToMultiByte(acp, 0, utf16Str.c_str(), utf16Str.size(), &codepageStr[0], codepageLen, NULL, NULL);
 
-	return codepageStr;
+  return codepageStr;
   }
 }  // namespace
 
 std::string utf8ToAcp(const std::string& utf8Str) {
-	if (GetACP() == CP_UTF8) {
-		return std::string(utf8Str);
-	}
+  if (GetACP() == CP_UTF8) {
+    return std::string(utf8Str);
+  }
 
-	int utf16Len = MultiByteToWideChar(CP_UTF8, 0, utf8Str.c_str(), utf8Str.size(), NULL, 0);
-	if (utf16Len == 0) {
-		return std::string(utf8Str);
-	}
+  int utf16Len = MultiByteToWideChar(CP_UTF8, 0, utf8Str.c_str(), utf8Str.size(), NULL, 0);
+  if (utf16Len == 0) {
+    return std::string(utf8Str);
+  }
 
-	std::wstring utf16Str(utf16Len, L'\0');
-	MultiByteToWideChar(CP_UTF8, 0, utf8Str.c_str(), utf8Str.size(), &utf16Str[0], utf16Len);
+  std::wstring utf16Str(utf16Len, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8Str.c_str(), utf8Str.size(), &utf16Str[0], utf16Len);
 
-	return utf16ToAcp(utf16Str);
+  return utf16ToAcp(utf16Str);
 }
 
 std::string currentCodePageToCharset() {
@@ -90,33 +90,33 @@ std::string currentCodePageToCharset() {
 namespace {
   // Modified from https://github.com/FrogTheFrog/Sunshine/blob/b6f8573d35eff7c55da6965dfa317dc9722bd4ef/src/platform/windows/display_device/windows_utils.cpp
   std::string get_error_string(const LONG error_code) {
-	std::stringstream error;
-	error << "[code: ";
-	switch (error_code) {
-		case ERROR_INVALID_PARAMETER:
-			error << "ERROR_INVALID_PARAMETER";
-			break;
-		case ERROR_NOT_SUPPORTED:
-			error << "ERROR_NOT_SUPPORTED";
-			break;
-		case ERROR_ACCESS_DENIED:
-			error << "ERROR_ACCESS_DENIED";
-			break;
-		case ERROR_INSUFFICIENT_BUFFER:
-			error << "ERROR_INSUFFICIENT_BUFFER";
-			break;
-		case ERROR_GEN_FAILURE:
-			error << "ERROR_GEN_FAILURE";
-			break;
-		case ERROR_SUCCESS:
-			error << "ERROR_SUCCESS";
-			break;
-		default:
-			error << error_code;
-			break;
-	}
-	error << ", message: " << std::system_category().message(static_cast<int>(error_code)) << "]";
-	return error.str();
+  std::stringstream error;
+  error << "[code: ";
+  switch (error_code) {
+    case ERROR_INVALID_PARAMETER:
+      error << "ERROR_INVALID_PARAMETER";
+      break;
+    case ERROR_NOT_SUPPORTED:
+      error << "ERROR_NOT_SUPPORTED";
+      break;
+    case ERROR_ACCESS_DENIED:
+      error << "ERROR_ACCESS_DENIED";
+      break;
+    case ERROR_INSUFFICIENT_BUFFER:
+      error << "ERROR_INSUFFICIENT_BUFFER";
+      break;
+    case ERROR_GEN_FAILURE:
+      error << "ERROR_GEN_FAILURE";
+      break;
+    case ERROR_SUCCESS:
+      error << "ERROR_SUCCESS";
+      break;
+    default:
+      error << error_code;
+      break;
+  }
+  error << ", message: " << std::system_category().message(static_cast<int>(error_code)) << "]";
+  return error.str();
   }
 
   bool test_no_access_to_ccd_api() {
@@ -134,13 +134,13 @@ namespace {
       return true;
     }
 
-	// Here we are supplying the retrieved display data back to SetDisplayConfig (with VALIDATE flag only, so that we make no actual changes).
-	// Unless something is really broken on Windows, this call should never fail under normal circumstances - the configuration is 100% correct, since it was
-	// provided by Windows.
-	const LONG result = platf::display_config::set_display_config(topology, SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VIRTUAL_MODE_AWARE);
+  // Here we are supplying the retrieved display data back to SetDisplayConfig (with VALIDATE flag only, so that we make no actual changes).
+  // Unless something is really broken on Windows, this call should never fail under normal circumstances - the configuration is 100% correct, since it was
+  // provided by Windows.
+  const LONG result = platf::display_config::set_display_config(topology, SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VIRTUAL_MODE_AWARE);
 
-	BOOST_LOG(debug) << "test_no_access_to_ccd_api result: " << get_error_string(result);
-	return result == ERROR_ACCESS_DENIED;
+  BOOST_LOG(debug) << "test_no_access_to_ccd_api result: " << get_error_string(result);
+  return result == ERROR_ACCESS_DENIED;
   }
 }  // namespace
 
@@ -172,5 +172,5 @@ std::optional<bool> query_console_session_locked() {
 }
 
 bool is_changing_settings_going_to_fail() {
-	return query_console_session_locked().value_or(false) || test_no_access_to_ccd_api();
+  return query_console_session_locked().value_or(false) || test_no_access_to_ccd_api();
 }
