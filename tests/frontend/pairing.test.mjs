@@ -4,10 +4,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 
 // Exercise the component methods with controlled HTTP completion order.
-const source = readFileSync(
-  new URL('../../src_assets/common/assets/web/PinPage.vue', import.meta.url),
-  'utf8',
-)
+const source = readFileSync(new URL('../../src_assets/common/assets/web/PinPage.vue', import.meta.url), 'utf8')
 const script = source
   .slice(source.indexOf('const permissionMapping'), source.indexOf('</script>'))
   .replace('export default', 'globalThis.page =')
@@ -31,7 +28,7 @@ function setup(getJson) {
   const view = {
     ...page.data(),
     ...page.methods,
-    i18n: { t: (key) => key },
+    i18n: { t: key => key },
     pairingActive: true,
     pairingClientId: 'reserved',
   }
@@ -56,9 +53,7 @@ test('only the reserved OTP device gets defaults after an initial list failure',
 
 test('a delayed response cannot replace a newer list or complete an expired attempt', async () => {
   const reads = []
-  const { view, writes } = setup(
-    () => new Promise((resolve) => reads.push(resolve)),
-  )
+  const { view, writes } = setup(() => new Promise(resolve => reads.push(resolve)))
   const old = view.refreshClients(0)
   const latest = view.refreshClients(0)
   reads[1]({ named_certs: [{ uuid: 'newer' }] })
@@ -77,7 +72,7 @@ test('unmount invalidates a pending list read', async () => {
   let resolve
   const { view, writes, unmount } = setup(
     () =>
-      new Promise((done) => {
+      new Promise(done => {
         resolve = done
       }),
   )

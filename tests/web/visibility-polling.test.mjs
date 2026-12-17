@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers'
 import test from 'node:test'
 import { startVisibilityPolling } from '../../src_assets/common/assets/web/visibility-polling.js'
 
-const settle = () => new Promise((resolve) => setImmediate(resolve))
+const settle = () => new Promise(resolve => setImmediate(resolve))
 
 function fixture(initialVisibility = 'visible') {
   const listeners = new Set()
@@ -38,13 +38,13 @@ function fixture(initialVisibility = 'visible') {
     },
   }
   const errors = []
-  const options = { document, timers, onError: (error) => errors.push(error) }
+  const options = { document, timers, onError: error => errors.push(error) }
   return { document, timers, intervals, listeners, errors, options }
 }
 
 function deferred() {
   let resolve
-  const promise = new Promise((complete) => {
+  const promise = new Promise(complete => {
     resolve = complete
   })
   return { promise, resolve }

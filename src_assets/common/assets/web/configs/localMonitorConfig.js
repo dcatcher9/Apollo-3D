@@ -5,21 +5,18 @@ import { settingEnabled } from './settingEnabled.js'
 // is local_monitor_mode: the 3D source is switched live while 3D runs, so the running value
 // differs from the page's copy without anything left to save. Save writes the live choice in
 // its place (confighttp_config.cpp), so the form neither shows nor validates it.
-export const localMonitorFingerprint = (config) =>
+export const localMonitorFingerprint = config =>
   JSON.stringify(
     Object.keys(config || {})
       .filter(
-        (key) =>
+        key =>
           key === 'local_display_surface' ||
-          (key.startsWith('local_monitor_') &&
-            key !== 'local_monitor_enabled' &&
-            key !== 'local_monitor_mode'),
+          (key.startsWith('local_monitor_') && key !== 'local_monitor_enabled' && key !== 'local_monitor_mode'),
       )
       .sort()
-      .map((key) => [
+      .map(key => [
         key,
-        key === 'local_monitor_flip_eyes' ||
-        key === 'local_monitor_emitter_averaging'
+        key === 'local_monitor_flip_eyes' || key === 'local_monitor_emitter_averaging'
           ? settingEnabled(config[key])
             ? 'enabled'
             : 'disabled'
@@ -27,16 +24,12 @@ export const localMonitorFingerprint = (config) =>
       ]),
   )
 
-export const shutterMonitorSelected = (config) =>
-  config?.local_display_surface === 'shutter_monitor'
+export const shutterMonitorSelected = config => config?.local_display_surface === 'shutter_monitor'
 
 // A configuration written before the surface choice existed enabled the monitor with its own
 // switch. Carry that into the choice once, and stop writing the old switch.
-export const migrateLocalDisplaySurface = (config) => {
-  if (
-    config.local_display_surface === undefined &&
-    settingEnabled(config.local_monitor_enabled)
-  ) {
+export const migrateLocalDisplaySurface = config => {
+  if (config.local_display_surface === undefined && settingEnabled(config.local_monitor_enabled)) {
     config.local_display_surface = 'shutter_monitor'
   }
   delete config.local_monitor_enabled
@@ -58,30 +51,26 @@ const timingFields = [
   'min_period_tail_base_us',
 ]
 // Same rule as the native driver: COM followed by 1-65535, optionally with the \\.\ prefix.
-export const validLocalMonitorPort = (port) => {
+export const validLocalMonitorPort = port => {
   const match = /^(?:\\\\\.\\)?COM(\d{1,5})$/i.exec(String(port ?? ''))
   return Boolean(match) && Number(match[1]) >= 1 && Number(match[1]) <= 65535
 }
-export const validLocalMonitorTimingLimits = (profile) =>
+export const validLocalMonitorTimingLimits = profile =>
   profile &&
   [2, 4, 5, 6].includes(Number(profile.protocol)) &&
-  timingFields.every(
-    (key) => Number.isInteger(profile[key]) && profile[key] >= 0,
-  )
-export const rememberLocalMonitorDevices = (devices) => {
+  timingFields.every(key => Number.isInteger(profile[key]) && profile[key] >= 0)
+export const rememberLocalMonitorDevices = devices => {
   monitorRefreshRates.clear()
   for (const device of devices) {
     const rate = Number(device.refresh_millihz)
-    if (device.id && Number.isFinite(rate) && rate > 0)
-      monitorRefreshRates.set(device.id, rate)
+    if (device.id && Number.isFinite(rate) && rate > 0) monitorRefreshRates.set(device.id, rate)
   }
 }
 
-export const rememberLocalMonitorTimingLimits = (profiles) => {
+export const rememberLocalMonitorTimingLimits = profiles => {
   monitorTimingLimits.clear()
   for (const profile of profiles) {
-    if (validLocalMonitorTimingLimits(profile))
-      monitorTimingLimits.set(Number(profile.protocol), profile)
+    if (validLocalMonitorTimingLimits(profile)) monitorTimingLimits.set(Number(profile.protocol), profile)
   }
 }
 
@@ -109,31 +98,21 @@ export const validateLocalMonitorConfig = (
 ) => {
   if (!shutterMonitorSelected(config)) return []
   const errors = []
-  if (!config.local_monitor_display_id)
-    errors.push({ key: 'config.local_monitor_error_display' })
-  if (!config.local_monitor_emitter_port?.trim())
-    errors.push({ key: 'config.local_monitor_error_port_missing' })
+  if (!config.local_monitor_display_id) errors.push({ key: 'config.local_monitor_error_display' })
+  if (!config.local_monitor_emitter_port?.trim()) errors.push({ key: 'config.local_monitor_error_port_missing' })
   else if (!validLocalMonitorPort(config.local_monitor_emitter_port))
     errors.push({ key: 'config.local_monitor_error_port_invalid' })
   const protocolText = String(config.local_monitor_ir_protocol ?? '')
-  if (
-    !/^\d+$/.test(protocolText) ||
-    ![2, 4, 5, 6].includes(Number(protocolText))
-  ) {
+  if (!/^\d+$/.test(protocolText) || ![2, 4, 5, 6].includes(Number(protocolText))) {
     errors.push({ key: 'config.local_monitor_error_protocol' })
   }
   const parsed = new Map()
   timing =
-    validLocalMonitorTimingLimits(timing) &&
-    Number(timing.protocol) === Number(config.local_monitor_ir_protocol)
+    validLocalMonitorTimingLimits(timing) && Number(timing.protocol) === Number(config.local_monitor_ir_protocol)
       ? timing
       : undefined
   const rate = Number(refreshMillihz)
-  if (
-    /^\d+$/.test(protocolText) &&
-    [2, 4, 5, 6].includes(Number(protocolText)) &&
-    !timing
-  ) {
+  if (/^\d+$/.test(protocolText) && [2, 4, 5, 6].includes(Number(protocolText)) && !timing) {
     errors.push({ key: 'config.local_monitor_error_timing_unavailable' })
   }
   const spacing = Number(config.local_monitor_signal_spacing_us)
@@ -141,10 +120,7 @@ export const validateLocalMonitorConfig = (
     Number.isInteger(spacing) &&
     spacing >= (timing?.min_signal_spacing_us ?? 1) &&
     spacing <= (timing?.max_signal_spacing_us ?? 1023)
-  const minDuration = timing
-    ? timing.min_duration_base_us +
-      (validSpacing ? spacing : timing.min_signal_spacing_us)
-    : 1
+  const minDuration = timing ? timing.min_duration_base_us + (validSpacing ? spacing : timing.min_signal_spacing_us) : 1
   const ranges = [
     [
       'local_monitor_frame_delay_us',
@@ -164,12 +140,7 @@ export const validateLocalMonitorConfig = (
       timing?.min_signal_spacing_us ?? 1,
       timing?.max_signal_spacing_us ?? 1023,
     ],
-    [
-      'local_monitor_eye_repeats',
-      'config.local_monitor_error_repeats_range',
-      1,
-      4,
-    ],
+    ['local_monitor_eye_repeats', 'config.local_monitor_error_repeats_range', 1, 4],
   ]
   for (const [key, message, min, max] of ranges) {
     const text = String(config[key] ?? '')
@@ -211,11 +182,7 @@ export const validateLocalMonitorConfig = (
         })
       }
       const spacing = parsed.get('local_monitor_signal_spacing_us')
-      if (
-        timing &&
-        spacing !== undefined &&
-        duration + timing.min_period_tail_base_us + spacing > interval
-      ) {
+      if (timing && spacing !== undefined && duration + timing.min_period_tail_base_us + spacing > interval) {
         errors.push({
           key: 'config.local_monitor_error_close_margin',
           params: {

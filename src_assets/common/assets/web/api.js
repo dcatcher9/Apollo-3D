@@ -13,7 +13,7 @@
 
 // The Web UI's own error text (the `api` locale messages) in the page's language. init.js installs
 // the page's translator before the page mounts; until then a message reads as its key.
-let translate = (key) => key
+let translate = key => key
 
 export function setApiTranslator(t) {
   translate = t
@@ -42,10 +42,7 @@ function parseObject(text) {
 
 async function errorFrom(response) {
   const payload = parseObject(await response.text())
-  const message =
-    payload?.error ||
-    payload?.message ||
-    apiText('api.http_error', { status: response.status })
+  const message = payload?.error || payload?.message || apiText('api.http_error', { status: response.status })
   return new ApiError(message, { status: response.status, payload })
 }
 
@@ -53,10 +50,7 @@ async function errorFrom(response) {
  * Send one request and return its 2xx `Response`. Use it directly only for a reply the helpers
  * below do not read, such as text in the charset the host declares.
  */
-export async function apiFetch(
-  url,
-  { method = 'GET', body, signal, accept } = {},
-) {
+export async function apiFetch(url, { method = 'GET', body, signal, accept } = {}) {
   const response = await fetch(url, {
     method,
     credentials: 'include',
@@ -85,12 +79,9 @@ export async function requestJson(url, { method = 'GET', body, signal } = {}) {
   try {
     return JSON.parse(text)
   } catch {
-    throw new ApiError(
-      apiText('api.invalid_json', { status: response.status }),
-      {
-        status: response.status,
-      },
-    )
+    throw new ApiError(apiText('api.invalid_json', { status: response.status }), {
+      status: response.status,
+    })
   }
 }
 

@@ -6,16 +6,10 @@ import { english } from '../frontend/english_messages.mjs'
 import { joinHostPath } from '../../src_assets/common/assets/web/offline-host-path.js'
 
 const source = readFileSync(
-  new URL(
-    '../../src_assets/common/assets/web/OfflinePathPicker.vue',
-    import.meta.url,
-  ),
+  new URL('../../src_assets/common/assets/web/OfflinePathPicker.vue', import.meta.url),
   'utf8',
 )
-const script = source.slice(
-  source.indexOf('const OUTPUT_NAME_PATTERN'),
-  source.indexOf('</script>'),
-)
+const script = source.slice(source.indexOf('const OUTPUT_NAME_PATTERN'), source.indexOf('</script>'))
 
 function pickers() {
   const requests = []
@@ -26,9 +20,7 @@ function pickers() {
       joinHostPath,
       OfflineNotice: {},
       browseOfflineSbsFiles({ path, signal }) {
-        return new Promise((resolve, reject) =>
-          requests.push({ path, signal, resolve, reject }),
-        )
+        return new Promise((resolve, reject) => requests.push({ path, signal, resolve, reject }))
       },
     },
     { timeout: 1000 },
@@ -111,7 +103,7 @@ test('a double click on a folder does not choose the file its listing puts under
     path: 'D:/Movies',
     entries: [{ path: 'D:/Movies/film.mkv', name: 'film.mkv', type: 'file' }],
   })
-  await new Promise((resolve) => setTimeout(resolve))
+  await new Promise(resolve => setTimeout(resolve))
   assert.equal(view.pickerCurrentPath, 'D:/Movies')
   // The browser sends the second click and the double click to the row that is there now.
   view.selectPickerEntry(view.pickerEntries[0], 0)

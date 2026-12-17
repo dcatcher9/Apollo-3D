@@ -1,10 +1,7 @@
 <script setup>
 import { computed, inject } from 'vue'
 import { settingEnabled } from '../settingEnabled'
-import {
-  validLocalMonitorTimingLimits,
-  validateLocalMonitorConfig,
-} from '../localMonitorConfig'
+import { validLocalMonitorTimingLimits, validateLocalMonitorConfig } from '../localMonitorConfig'
 
 // status is the host's latest /api/local-monitor reply, read by the Local display page.
 const props = defineProps({
@@ -16,25 +13,14 @@ const $t = inject('i18n').t
 const devices = computed(() => props.status?.devices || [])
 const ports = computed(() => props.status?.ports || [])
 const timingProfiles = computed(() => props.status?.timing_limits || [])
-const flipEyes = computed(() =>
-  settingEnabled(props.config.local_monitor_flip_eyes),
-)
-const emitterAveraging = computed(() =>
-  settingEnabled(props.config.local_monitor_emitter_averaging),
-)
-const selectedDevice = computed(() =>
-  devices.value.find(
-    (device) => device.id === props.config.local_monitor_display_id,
-  ),
-)
-const missingDevice = computed(
-  () => props.config.local_monitor_display_id && !selectedDevice.value,
-)
+const flipEyes = computed(() => settingEnabled(props.config.local_monitor_flip_eyes))
+const emitterAveraging = computed(() => settingEnabled(props.config.local_monitor_emitter_averaging))
+const selectedDevice = computed(() => devices.value.find(device => device.id === props.config.local_monitor_display_id))
+const missingDevice = computed(() => props.config.local_monitor_display_id && !selectedDevice.value)
 const timing = computed(() =>
   timingProfiles.value.find(
-    (profile) =>
-      Number(profile.protocol) ===
-        Number(props.config.local_monitor_ir_protocol) &&
+    profile =>
+      Number(profile.protocol) === Number(props.config.local_monitor_ir_protocol) &&
       validLocalMonitorTimingLimits(profile),
   ),
 )
@@ -51,41 +37,27 @@ const minimumDuration = computed(() => {
   )
 })
 const validation = computed(() =>
-  validateLocalMonitorConfig(
-    props.config,
-    selectedDevice.value?.refresh_millihz,
-    timing.value,
-  ),
+  validateLocalMonitorConfig(props.config, selectedDevice.value?.refresh_millihz, timing.value),
 )
 const eyeRate = computed(() => {
   const refresh = Number(selectedDevice.value?.refresh_millihz) / 1000
   const repeats = Number(props.config.local_monitor_eye_repeats)
-  return refresh > 0 && repeats >= 1
-    ? (refresh / (2 * repeats)).toFixed(1)
-    : null
+  return refresh > 0 && repeats >= 1 ? (refresh / (2 * repeats)).toFixed(1) : null
 })
 const setEnabled = (key, event) => {
   props.config[key] = event.target.checked ? 'enabled' : 'disabled'
 }
-const displayLabel = (device) =>
-  $t(
-    device.is_primary
-      ? 'config.local_monitor_device_label_primary'
-      : 'config.local_monitor_device_label',
-    {
-      name: device.name || $t('config.local_monitor_display_id'),
-      width: device.width,
-      height: device.height,
-      refresh: (device.refresh_millihz / 1000).toFixed(2),
-    },
-  )
+const displayLabel = device =>
+  $t(device.is_primary ? 'config.local_monitor_device_label_primary' : 'config.local_monitor_device_label', {
+    name: device.name || $t('config.local_monitor_display_id'),
+    width: device.width,
+    height: device.height,
+    refresh: (device.refresh_millihz / 1000).toFixed(2),
+  })
 </script>
 
 <template>
-  <section
-    class="config-page local-monitor"
-    aria-labelledby="local-monitor-heading"
-  >
+  <section class="config-page local-monitor" aria-labelledby="local-monitor-heading">
     <header class="monitor-heading">
       <div>
         <h2 id="local-monitor-heading">
@@ -102,19 +74,10 @@ const displayLabel = (device) =>
     </p>
     <div class="monitor-fields">
       <div>
-        <label for="local_monitor_display_id" class="form-label">{{
-          $t('config.local_monitor_display_id')
-        }}</label>
-        <select
-          id="local_monitor_display_id"
-          v-model="props.config.local_monitor_display_id"
-          class="form-select"
-        >
+        <label for="local_monitor_display_id" class="form-label">{{ $t('config.local_monitor_display_id') }}</label>
+        <select id="local_monitor_display_id" v-model="props.config.local_monitor_display_id" class="form-select">
           <option value="">{{ $t('config.local_monitor_select') }}</option>
-          <option
-            v-if="missingDevice"
-            :value="props.config.local_monitor_display_id"
-          >
+          <option v-if="missingDevice" :value="props.config.local_monitor_display_id">
             {{ $t('config.local_monitor_saved_missing') }}
           </option>
           <option v-for="device in devices" :key="device.id" :value="device.id">
@@ -126,9 +89,7 @@ const displayLabel = (device) =>
         </p>
       </div>
       <div>
-        <label for="local_monitor_emitter_port" class="form-label">{{
-          $t('config.local_monitor_emitter_port')
-        }}</label>
+        <label for="local_monitor_emitter_port" class="form-label">{{ $t('config.local_monitor_emitter_port') }}</label>
         <input
           id="local_monitor_emitter_port"
           v-model.trim="props.config.local_monitor_emitter_port"
@@ -145,9 +106,7 @@ const displayLabel = (device) =>
         </p>
       </div>
       <div>
-        <label for="local_monitor_eye_repeats" class="form-label">{{
-          $t('config.local_monitor_eye_repeats')
-        }}</label>
+        <label for="local_monitor_eye_repeats" class="form-label">{{ $t('config.local_monitor_eye_repeats') }}</label>
         <select
           id="local_monitor_eye_repeats"
           v-model.number="props.config.local_monitor_eye_repeats"
@@ -160,9 +119,7 @@ const displayLabel = (device) =>
         </select>
         <p class="form-text">
           {{
-            eyeRate
-              ? $t('config.local_monitor_pair_rate', { rate: eyeRate })
-              : $t('config.local_monitor_pair_contents')
+            eyeRate ? $t('config.local_monitor_pair_rate', { rate: eyeRate }) : $t('config.local_monitor_pair_contents')
           }}
           {{ $t('config.local_monitor_eye_repeats_desc') }}
         </p>
@@ -174,20 +131,14 @@ const displayLabel = (device) =>
       <p class="form-text">{{ $t('config.local_monitor_calibration_desc') }}</p>
       <div class="monitor-fields">
         <div>
-          <label for="local_monitor_ir_protocol" class="form-label">{{
-            $t('config.local_monitor_ir_protocol')
-          }}</label>
+          <label for="local_monitor_ir_protocol" class="form-label">{{ $t('config.local_monitor_ir_protocol') }}</label>
           <select
             id="local_monitor_ir_protocol"
             v-model.number="props.config.local_monitor_ir_protocol"
             class="form-select"
           >
             <option
-              v-if="
-                ![2, 4, 5, 6].includes(
-                  Number(props.config.local_monitor_ir_protocol),
-                )
-              "
+              v-if="![2, 4, 5, 6].includes(Number(props.config.local_monitor_ir_protocol))"
               :value="props.config.local_monitor_ir_protocol"
               disabled
             >
@@ -311,11 +262,7 @@ const displayLabel = (device) =>
       </ul>
     </div>
     <p class="monitor-note">{{ $t('config.local_monitor_vrr_note') }}</p>
-    <button
-      type="button"
-      class="btn btn-outline-secondary"
-      @click="emit('refresh')"
-    >
+    <button type="button" class="btn btn-outline-secondary" @click="emit('refresh')">
       <i class="fa-solid fa-rotate" aria-hidden="true"></i>
       {{ $t('config.local_monitor_refresh') }}
     </button>

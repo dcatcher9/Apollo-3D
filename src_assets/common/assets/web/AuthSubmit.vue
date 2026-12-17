@@ -8,11 +8,7 @@ defineProps({
 </script>
 
 <template>
-  <button
-    type="submit"
-    class="btn btn-apollo-primary w-100"
-    :disabled="loading || success"
-  >
+  <button type="submit" class="btn btn-apollo-primary w-100" :disabled="loading || success">
     {{ $t('welcome.login') }}
   </button>
   <div v-if="error" class="alert alert-danger" role="alert">

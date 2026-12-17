@@ -10,20 +10,12 @@
             {{ $t('apps.library_subtitle') }}
           </p>
         </div>
-        <button
-          type="button"
-          class="btn btn-primary btn-lg"
-          @click="newApp"
-          :disabled="actionDisabled"
-        >
+        <button type="button" class="btn btn-primary btn-lg" @click="newApp" :disabled="actionDisabled">
           <i class="fa-solid fa-plus me-2"></i>{{ $t('apps.add_new') }}
         </button>
       </header>
 
-      <section
-        class="library-toolbar"
-        :aria-label="$t('apps.library_controls')"
-      >
+      <section class="library-toolbar" :aria-label="$t('apps.library_controls')">
         <label class="library-search">
           <span class="visually-hidden">{{ $t('apps.search_label') }}</span>
           <i class="fa-solid fa-magnifying-glass"></i>
@@ -51,22 +43,12 @@
           <i class="fa-solid fa-arrow-down-a-z me-1"></i>
           <span class="d-none d-sm-inline">{{ $t('apps.alphabetize') }}</span>
         </button>
-        <button
-          type="button"
-          class="btn btn-warning"
-          @click="saveOrder"
-          :disabled="actionDisabled"
-          v-else
-        >
-          <i class="fa-solid fa-floppy-disk me-1"></i
-          >{{ $t('apps.save_order') }}
+        <button type="button" class="btn btn-warning" @click="saveOrder" :disabled="actionDisabled" v-else>
+          <i class="fa-solid fa-floppy-disk me-1"></i>{{ $t('apps.save_order') }}
         </button>
       </section>
 
-      <p
-        class="small text-body-secondary mb-3"
-        v-if="!searchQuery && reorderableAppCount > 1"
-      >
+      <p class="small text-body-secondary mb-3" v-if="!searchQuery && reorderableAppCount > 1">
         <i class="fa-solid fa-grip-vertical me-1"></i>{{ $t('apps.drag_hint') }}
       </p>
 
@@ -89,20 +71,11 @@
           @drop="onDrop($event, app)"
         >
           <div class="app-cover" @dblclick="exportLauncherFile(app)">
-            <img
-              v-if="coverPreviewUrl(app)"
-              class="app-cover-image"
-              :src="coverPreviewUrl(app)"
-              :alt="app.name"
-            />
+            <img v-if="coverPreviewUrl(app)" class="app-cover-image" :src="coverPreviewUrl(app)" :alt="app.name" />
             <span class="app-cover-letter" v-else>{{ appInitial(app) }}</span>
             <div class="app-card-badges">
-              <span
-                class="app-status-badge running"
-                v-if="currentApp === app.uuid"
-              >
-                <i class="fa-solid fa-circle fa-2xs"></i
-                >{{ $t('apps.running') }}
+              <span class="app-status-badge running" v-if="currentApp === app.uuid">
+                <i class="fa-solid fa-circle fa-2xs"></i>{{ $t('apps.running') }}
               </span>
               <span class="app-status-badge" v-if="app.builtin">
                 <i class="fa-solid fa-display"></i>{{ $t('apps.built_in') }}
@@ -159,26 +132,14 @@
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end">
                   <li>
-                    <button
-                      type="button"
-                      class="dropdown-item"
-                      @click="exportLauncherFile(app)"
-                    >
-                      <i
-                        class="fa-solid fa-arrow-up-from-bracket fa-fw me-2"
-                      ></i
-                      >{{ $t('apps.export_launcher_file') }}
+                    <button type="button" class="dropdown-item" @click="exportLauncherFile(app)">
+                      <i class="fa-solid fa-arrow-up-from-bracket fa-fw me-2"></i>{{ $t('apps.export_launcher_file') }}
                     </button>
                   </li>
                   <li v-if="!app.builtin"><hr class="dropdown-divider" /></li>
                   <li v-if="!app.builtin">
-                    <button
-                      type="button"
-                      class="dropdown-item text-danger"
-                      @click="showDeleteForm(app)"
-                    >
-                      <i class="fa-solid fa-trash fa-fw me-2"></i
-                      >{{ $t('apps.delete') }}
+                    <button type="button" class="dropdown-item text-danger" @click="showDeleteForm(app)">
+                      <i class="fa-solid fa-trash fa-fw me-2"></i>{{ $t('apps.delete') }}
                     </button>
                   </li>
                 </ul>
@@ -187,42 +148,21 @@
           </div>
         </article>
 
-        <div
-          class="library-drop-tail"
-          v-if="draggingApp >= 0"
-          @dragover="onDragOver"
-          @drop="onDropAtEnd"
-        >
-          <span
-            ><i class="fa-solid fa-arrow-down me-2"></i
-            >{{ $t('apps.move_to_end') }}</span
-          >
+        <div class="library-drop-tail" v-if="draggingApp >= 0" @dragover="onDragOver" @drop="onDropAtEnd">
+          <span><i class="fa-solid fa-arrow-down me-2"></i>{{ $t('apps.move_to_end') }}</span>
         </div>
 
-        <button
-          type="button"
-          class="add-app-card"
-          @click="newApp"
-          :disabled="actionDisabled"
-          v-if="!searchQuery"
-        >
+        <button type="button" class="add-app-card" @click="newApp" :disabled="actionDisabled" v-if="!searchQuery">
           <span class="add-app-icon"><i class="fa-solid fa-plus"></i></span>
           <strong>{{ $t('apps.add_new') }}</strong>
           <span class="small mt-1">{{ $t('apps.add_new_desc') }}</span>
         </button>
 
-        <div
-          class="library-empty"
-          v-if="filteredApps.length === 0 && searchQuery"
-        >
+        <div class="library-empty" v-if="filteredApps.length === 0 && searchQuery">
           <i class="fa-solid fa-magnifying-glass fa-2x mb-3"></i>
           <strong>{{ $t('apps.no_results') }}</strong>
           <span class="small mt-1">{{ $t('apps.no_results_desc') }}</span>
-          <button
-            type="button"
-            class="btn btn-link mt-2"
-            @click="searchQuery = ''"
-          >
+          <button type="button" class="btn btn-link mt-2" @click="searchQuery = ''">
             {{ $t('apps.clear_search') }}
           </button>
         </div>
@@ -256,9 +196,7 @@
           :disabled="!editForm.uuid"
         >
           <i class="fa-solid fa-arrow-up-from-bracket me-1"></i>
-          <span class="d-none d-md-inline">{{
-            $t('apps.export_launcher_file')
-          }}</span>
+          <span class="d-none d-md-inline">{{ $t('apps.export_launcher_file') }}</span>
         </button>
       </header>
 
@@ -267,18 +205,9 @@
           <h2 class="editor-section-title">{{ $t('apps.details_title') }}</h2>
           <div class="row g-4">
             <div class="col-8 col-sm-5 col-md-4 col-lg-3 mx-auto mx-md-0">
-              <div
-                class="editor-cover-preview"
-                :style="{ '--edit-accent': appAccent(editForm) }"
-              >
-                <img
-                  v-if="editCoverPreview"
-                  :src="editCoverPreview"
-                  :alt="editForm.name"
-                />
-                <span class="app-cover-letter" v-else>{{
-                  appInitial(editForm)
-                }}</span>
+              <div class="editor-cover-preview" :style="{ '--edit-accent': appAccent(editForm) }">
+                <img v-if="editCoverPreview" :src="editCoverPreview" :alt="editForm.name" />
+                <span class="app-cover-letter" v-else>{{ appInitial(editForm) }}</span>
               </div>
               <p class="form-text text-center mb-0 mt-2">
                 {{ $t('apps.artwork_desc') }}
@@ -286,9 +215,7 @@
             </div>
             <div class="col-md-8 col-lg-9">
               <div class="mb-3">
-                <label for="appName" class="form-label">{{
-                  $t('apps.app_name')
-                }}</label>
+                <label for="appName" class="form-label">{{ $t('apps.app_name') }}</label>
                 <input
                   type="text"
                   class="form-control form-control-lg"
@@ -303,9 +230,7 @@
               </div>
 
               <div class="mb-3 dropdown">
-                <label for="appImagePath" class="form-label">{{
-                  $t('apps.artwork')
-                }}</label>
+                <label for="appImagePath" class="form-label">{{ $t('apps.artwork') }}</label>
                 <div class="input-group">
                   <input
                     type="text"
@@ -344,17 +269,12 @@
                       @click="closeCoverFinder"
                     ></button>
                   </div>
-                  <div
-                    class="modal-body cover-results px-3 pt-3"
-                    :class="{ busy: coverFinderBusy }"
-                  >
+                  <div class="modal-body cover-results px-3 pt-3" :class="{ busy: coverFinderBusy }">
                     <div class="row">
                       <div v-if="coverSearching" class="col-6 col-lg-4 mb-3">
                         <div class="cover-container">
                           <div class="spinner-border" role="status">
-                            <span class="visually-hidden">{{
-                              $t('apps.loading')
-                            }}</span>
+                            <span class="visually-hidden">{{ $t('apps.loading') }}</span>
                           </div>
                         </div>
                       </div>
@@ -366,16 +286,9 @@
                         @click="useCover(cover)"
                       >
                         <span class="cover-container result d-block">
-                          <img
-                            class="rounded"
-                            :src="cover.url"
-                            :alt="cover.name"
-                          />
+                          <img class="rounded" :src="cover.url" :alt="cover.name" />
                         </span>
-                        <span
-                          class="d-block text-nowrap text-center text-truncate mt-1"
-                          >{{ cover.name }}</span
-                        >
+                        <span class="d-block text-nowrap text-center text-truncate mt-1">{{ cover.name }}</span>
                       </button>
                       <div
                         class="col-12 text-center text-body-secondary py-4"
@@ -389,9 +302,7 @@
               </div>
 
               <div class="mb-3">
-                <label for="appCmd" class="form-label">{{
-                  $t('apps.cmd')
-                }}</label>
+                <label for="appCmd" class="form-label">{{ $t('apps.cmd') }}</label>
                 <input
                   type="text"
                   class="form-control monospace"
@@ -402,8 +313,7 @@
                 <div id="appCmdHelp" class="form-text">
                   {{ $t('apps.cmd_desc') }}
                   <span class="d-block"
-                    ><b>{{ $t('_common.note') }}</b>
-                    {{ $t('apps.cmd_note') }}</span
+                    ><b>{{ $t('_common.note') }}</b> {{ $t('apps.cmd_note') }}</span
                   >
                 </div>
               </div>
@@ -413,14 +323,10 @@
 
         <details class="advanced-panel">
           <summary>
-            <span class="advanced-summary-icon"
-              ><i class="fa-solid fa-sliders"></i
-            ></span>
+            <span class="advanced-summary-icon"><i class="fa-solid fa-sliders"></i></span>
             <span>
               <strong class="d-block">{{ $t('apps.advanced_title') }}</strong>
-              <small class="text-body-secondary">{{
-                $t('apps.advanced_desc')
-              }}</small>
+              <small class="text-body-secondary">{{ $t('apps.advanced_desc') }}</small>
             </span>
           </summary>
           <div class="advanced-content">
@@ -435,16 +341,8 @@
 
             <div class="mb-4">
               <label class="form-label">{{ $t('apps.detached_cmds') }}</label>
-              <div
-                v-for="(c, i) in editForm.detached"
-                :key="'detached-' + i"
-                class="d-flex gap-2 my-2"
-              >
-                <input
-                  type="text"
-                  v-model="editForm.detached[i]"
-                  class="form-control monospace"
-                />
+              <div v-for="(c, i) in editForm.detached" :key="'detached-' + i" class="d-flex gap-2 my-2">
+                <input type="text" v-model="editForm.detached[i]" class="form-control monospace" />
                 <button
                   type="button"
                   class="btn btn-outline-danger"
@@ -462,13 +360,8 @@
                   <i class="fa-solid fa-plus"></i>
                 </button>
               </div>
-              <button
-                type="button"
-                class="btn btn-outline-success mt-2"
-                @click="editForm.detached.push('')"
-              >
-                <i class="fa-solid fa-plus me-1"></i
-                >{{ $t('apps.detached_cmds_add') }}
+              <button type="button" class="btn btn-outline-success mt-2" @click="editForm.detached.push('')">
+                <i class="fa-solid fa-plus me-1"></i>{{ $t('apps.detached_cmds_add') }}
               </button>
               <div class="form-text">
                 {{ $t('apps.detached_cmds_desc') }}<br />
@@ -496,9 +389,7 @@
 
             <div class="row g-3">
               <div class="col-md-6">
-                <label for="appWorkingDir" class="form-label">{{
-                  $t('apps.working_dir')
-                }}</label>
+                <label for="appWorkingDir" class="form-label">{{ $t('apps.working_dir') }}</label>
                 <input
                   type="text"
                   class="form-control monospace"
@@ -511,9 +402,7 @@
                 </div>
               </div>
               <div class="col-md-6">
-                <label for="appOutput" class="form-label">{{
-                  $t('apps.output_name')
-                }}</label>
+                <label for="appOutput" class="form-label">{{ $t('apps.output_name') }}</label>
                 <input
                   type="text"
                   class="form-control monospace"
@@ -552,9 +441,7 @@
 
             <div class="row g-3 mt-1">
               <div class="col-md-6">
-                <label for="exitTimeout" class="form-label">{{
-                  $t('apps.exit_timeout')
-                }}</label>
+                <label for="exitTimeout" class="form-label">{{ $t('apps.exit_timeout') }}</label>
                 <input
                   type="number"
                   class="form-control monospace"
@@ -621,9 +508,7 @@
                       <td>{{ $t('apps.env_client_host_audio') }}</td>
                     </tr>
                     <tr>
-                      <td class="monospace">
-                        APOLLO_CLIENT_AUDIO_CONFIGURATION
-                      </td>
+                      <td class="monospace">APOLLO_CLIENT_AUDIO_CONFIGURATION</td>
                       <td>{{ $t('apps.env_client_audio_config') }}</td>
                     </tr>
                   </tbody>
@@ -631,8 +516,7 @@
 
                 <div class="form-text mt-3">
                   <b>{{ $t('apps.env_rtss_cli_example') }}</b>
-                  <pre>
-cmd /C \path\to\rtss-cli.exe limit:set %APOLLO_CLIENT_FPS%</pre>
+                  <pre>cmd /C \path\to\rtss-cli.exe limit:set %APOLLO_CLIENT_FPS%</pre>
                 </div>
               </div>
             </details>
@@ -640,18 +524,10 @@ cmd /C \path\to\rtss-cli.exe limit:set %APOLLO_CLIENT_FPS%</pre>
         </details>
 
         <div class="editor-actions">
-          <button
-            type="button"
-            class="btn btn-outline-secondary"
-            @click="closeEditor"
-          >
+          <button type="button" class="btn btn-outline-secondary" @click="closeEditor">
             {{ $t('_common.cancel') }}
           </button>
-          <button
-            type="submit"
-            class="btn btn-primary"
-            :disabled="actionDisabled || !editForm.name.trim()"
-          >
+          <button type="submit" class="btn btn-primary" :disabled="actionDisabled || !editForm.name.trim()">
             <i class="fa-solid fa-floppy-disk me-1"></i>{{ $t('_common.save') }}
           </button>
         </div>
@@ -680,9 +556,9 @@ const bundledCovers = {
 
 // The host reads "elevated" of a preparation command as a JSON boolean. A row written without it
 // would have its checkbox write the text "true", and the host refuses that save.
-const prepCommandRows = (rows) =>
+const prepCommandRows = rows =>
   Array.isArray(rows)
-    ? rows.map((row) => ({
+    ? rows.map(row => ({
         ...row,
         elevated: row?.elevated === true || row?.elevated === 'true',
       }))
@@ -728,7 +604,7 @@ export default {
   },
   computed: {
     reorderableAppCount() {
-      return this.apps.filter((app) => !app.builtin).length
+      return this.apps.filter(app => !app.builtin).length
     },
     filteredApps() {
       const query = this.searchQuery.toLocaleLowerCase()
@@ -736,7 +612,7 @@ export default {
         return this.apps
       }
 
-      return this.apps.filter((app) => {
+      return this.apps.filter(app => {
         const name = app.name?.toString().toLocaleLowerCase() || ''
         const command = app.cmd?.toString().toLocaleLowerCase() || ''
         return name.includes(query) || command.includes(query)
@@ -748,12 +624,7 @@ export default {
   },
   methods: {
     onDragStart(e, app) {
-      if (
-        app.builtin ||
-        this.showEditForm ||
-        this.searchQuery ||
-        this.actionDisabled
-      ) {
+      if (app.builtin || this.showEditForm || this.searchQuery || this.actionDisabled) {
         e.preventDefault()
         return
       }
@@ -768,7 +639,7 @@ export default {
       }
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
-      this.apps.forEach((item) => (item.dragover = false))
+      this.apps.forEach(item => (item.dragover = false))
       app.dragover = true
     },
     onDragOver(e) {
@@ -782,7 +653,7 @@ export default {
       app.dragover = false
     },
     onDragEnd() {
-      this.apps.forEach((app) => (app.dragover = false))
+      this.apps.forEach(app => (app.dragover = false))
       this.draggingApp = -1
     },
     onDrop(e, app) {
@@ -794,11 +665,7 @@ export default {
 
       const sourceIndex = this.draggingApp
       let targetIndex = this.apps.indexOf(app)
-      if (
-        targetIndex < 0 ||
-        targetIndex === sourceIndex ||
-        targetIndex - 1 === sourceIndex
-      ) {
+      if (targetIndex < 0 || targetIndex === sourceIndex || targetIndex - 1 === sourceIndex) {
         this.onDragEnd()
         return
       }
@@ -820,30 +687,21 @@ export default {
       e.preventDefault()
 
       const sourceIndex = this.draggingApp
-      const configurableApps = this.apps.filter((app) => !app.builtin)
-      if (
-        configurableApps[configurableApps.length - 1] !== this.apps[sourceIndex]
-      ) {
+      const configurableApps = this.apps.filter(app => !app.builtin)
+      if (configurableApps[configurableApps.length - 1] !== this.apps[sourceIndex]) {
         const [draggedApp] = this.apps.splice(sourceIndex, 1)
-        const builtinIndex = this.apps.findIndex((app) => app.builtin)
-        this.apps.splice(
-          builtinIndex < 0 ? this.apps.length : builtinIndex,
-          0,
-          draggedApp,
-        )
+        const builtinIndex = this.apps.findIndex(app => app.builtin)
+        this.apps.splice(builtinIndex < 0 ? this.apps.length : builtinIndex, 0, draggedApp)
         this.listReordered = true
       }
       this.onDragEnd()
     },
     alphabetizeApps() {
-      const originalOrder = this.apps.map((app) => app.uuid).join('\n')
-      const configurableApps = this.apps
-        .filter((app) => !app.builtin)
-        .sort((a, b) => a.name.localeCompare(b.name))
-      const builtinApps = this.apps.filter((app) => app.builtin)
+      const originalOrder = this.apps.map(app => app.uuid).join('\n')
+      const configurableApps = this.apps.filter(app => !app.builtin).sort((a, b) => a.name.localeCompare(b.name))
+      const builtinApps = this.apps.filter(app => app.builtin)
       this.apps.splice(0, this.apps.length, ...configurableApps, ...builtinApps)
-      this.listReordered =
-        originalOrder !== this.apps.map((app) => app.uuid).join('\n')
+      this.listReordered = originalOrder !== this.apps.map(app => app.uuid).join('\n')
       if (!this.listReordered) {
         alert(this.$t('apps.already_ordered'))
       }
@@ -864,7 +722,7 @@ export default {
       }, [])
 
       return this.commitApps('./api/apps/reorder', { order: reorderedUUIDs })
-        .catch((error) => {
+        .catch(error => {
           alert(this.$t('apps.reorder_failed') + error.message)
         })
         .finally(() => {
@@ -876,21 +734,19 @@ export default {
     },
     loadApps() {
       return getJson('./api/apps')
-        .then((r) => {
-          const builtinApps = (
-            Array.isArray(r.builtin_apps) ? r.builtin_apps : []
-          )
-            .filter((i) => i.uuid)
-            .map((i) => ({
+        .then(r => {
+          const builtinApps = (Array.isArray(r.builtin_apps) ? r.builtin_apps : [])
+            .filter(i => i.uuid)
+            .map(i => ({
               ...i,
               builtin: true,
               launching: false,
               dragover: false,
             }))
-          const builtinUUIDs = new Set(builtinApps.map((i) => i.uuid))
+          const builtinUUIDs = new Set(builtinApps.map(i => i.uuid))
           const configurableApps = (Array.isArray(r.apps) ? r.apps : [])
-            .filter((i) => i.uuid && !builtinUUIDs.has(i.uuid))
-            .map((i) => ({
+            .filter(i => i.uuid && !builtinUUIDs.has(i.uuid))
+            .map(i => ({
               ...i,
               builtin: false,
               launching: false,
@@ -902,7 +758,7 @@ export default {
           this.hostUUID = r.host_uuid
           this.listReordered = false
         })
-        .catch((error) => console.error('Could not load the app list', error))
+        .catch(error => console.error('Could not load the app list', error))
     },
     appTemplate() {
       return {
@@ -938,10 +794,7 @@ export default {
       if (app.builtin) {
         return
       }
-      this.editForm = Object.assign(
-        this.appTemplate(),
-        JSON.parse(JSON.stringify(app)),
-      )
+      this.editForm = Object.assign(this.appTemplate(), JSON.parse(JSON.stringify(app)))
       this.editForm['prep-cmd'] = prepCommandRows(this.editForm['prep-cmd'])
       this.editCoverPreview = this.coverPreviewUrl(app)
       this.showEditForm = true
@@ -951,14 +804,7 @@ export default {
       return name ? name.charAt(0).toLocaleUpperCase() : 'A'
     },
     appAccent(app) {
-      const palette = [
-        '#f8b400',
-        '#ff7a45',
-        '#8b7cf6',
-        '#27b3a2',
-        '#4c8dff',
-        '#e45c92',
-      ]
+      const palette = ['#f8b400', '#ff7a45', '#8b7cf6', '#27b3a2', '#4c8dff', '#e45c92']
       const name = app?.name?.toString() || 'Sunshine 3D'
       let hash = 0
       for (let i = 0; i < name.length; i += 1) {
@@ -972,11 +818,7 @@ export default {
         return path
       }
 
-      const filename = path
-        .replaceAll('\\', '/')
-        .split('/')
-        .pop()
-        ?.toLowerCase()
+      const filename = path.replaceAll('\\', '/').split('/').pop()?.toLowerCase()
       return bundledCovers[filename] || ''
     },
     appCommandSummary(app) {
@@ -1017,7 +859,7 @@ export default {
       if (resp) {
         this.actionDisabled = true
         return this.commitApps('./api/apps/delete', { uuid: app.uuid })
-          .catch((error) => {
+          .catch(error => {
             alert(this.$t('apps.delete_failed', { error: error.message }))
           })
           .finally(() => {
@@ -1060,25 +902,19 @@ export default {
         let searchName = name.replaceAll(/\s+/g, '.').toLowerCase()
 
         // Use raw.githubusercontent.com to avoid CORS issues as we migrate the CNAME
-        let dbUrl =
-          'https://raw.githubusercontent.com/LizardByte/GameDB/gh-pages'
+        let dbUrl = 'https://raw.githubusercontent.com/LizardByte/GameDB/gh-pages'
         let bucket = getSearchBucket(name)
         return fetch(`${dbUrl}/buckets/${bucket}.json`)
           .then(function (r) {
             if (!r.ok) throw new Error('Failed to search covers')
             return r.json()
           })
-          .then((maps) =>
+          .then(maps =>
             Promise.all(
               Object.keys(maps)
-                .map((id) => {
+                .map(id => {
                   let item = maps[id]
-                  if (
-                    item.name
-                      .replaceAll(/\s+/g, '.')
-                      .toLowerCase()
-                      .startsWith(searchName)
-                  ) {
+                  if (item.name.replaceAll(/\s+/g, '.').toLowerCase().startsWith(searchName)) {
                     return fetch(`${dbUrl}/games/${id}.json`)
                       .then(function (r) {
                         return r.json()
@@ -1087,13 +923,13 @@ export default {
                   }
                   return null
                 })
-                .filter((item) => item),
+                .filter(item => item),
             ),
           )
-          .then((results) =>
+          .then(results =>
             results
-              .filter((item) => item && item.cover && item.cover.url)
-              .map((game) => {
+              .filter(item => item && item.cover && item.cover.url)
+              .map(game => {
                 const thumb = game.cover.url
                 const dotIndex = thumb.lastIndexOf('.')
                 const slashIndex = thumb.lastIndexOf('/')
@@ -1108,12 +944,12 @@ export default {
                   saveUrl: `https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${slug}.png`,
                 }
               })
-              .filter((item) => item),
+              .filter(item => item),
           )
       }
 
       searchCovers(this.editForm['name'].toString().trim())
-        .then((list) => (this.coverCandidates = list))
+        .then(list => (this.coverCandidates = list))
         .catch(() => (this.coverCandidates = []))
         .finally(() => (this.coverSearching = false))
     },
@@ -1134,12 +970,12 @@ export default {
         key: cover.key,
         url: cover.saveUrl,
       })
-        .then((body) => {
+        .then(body => {
           this.editForm['image-path'] = body.path
           this.editCoverPreview = cover.url
         })
         .then(() => this.closeCoverFinder())
-        .catch((error) => console.error('Failed to download covers', error))
+        .catch(error => console.error('Failed to download covers', error))
         .finally(() => (this.coverFinderBusy = false))
     },
     save() {
@@ -1150,13 +986,8 @@ export default {
       // Zero is a valid choice (end the app at once); only a missing or unreadable value
       // falls back to the default.
       const exitTimeout = parseInt(this.editForm['exit-timeout'])
-      this.editForm['exit-timeout'] = Number.isFinite(exitTimeout)
-        ? exitTimeout
-        : 5
-      this.editForm['image-path'] = this.editForm['image-path']
-        .toString()
-        .trim()
-        .replace(/"/g, '')
+      this.editForm['exit-timeout'] = Number.isFinite(exitTimeout) ? exitTimeout : 5
+      this.editForm['image-path'] = this.editForm['image-path'].toString().trim().replace(/"/g, '')
       delete this.editForm.id
       delete this.editForm.builtin
       delete this.editForm.launching
@@ -1169,7 +1000,7 @@ export default {
           this.editCoverPreview = ''
           return this.loadApps()
         })
-        .catch((error) => {
+        .catch(error => {
           alert(this.$t('apps.save_failed') + error.message)
         })
         .finally(() => (this.actionDisabled = false))

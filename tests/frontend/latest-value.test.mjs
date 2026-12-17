@@ -4,7 +4,7 @@ import { latestValueSender } from '../../src_assets/common/assets/web/latestValu
 
 const gate = () => {
   let open
-  const waiting = new Promise((resolve) => {
+  const waiting = new Promise(resolve => {
     open = resolve
   })
   return { waiting, open }
@@ -13,7 +13,7 @@ const gate = () => {
 test('a slider drag sends one request at a time and ends on the newest position', async () => {
   const sent = []
   const gates = []
-  const send = latestValueSender((value) => {
+  const send = latestValueSender(value => {
     sent.push(value)
     gates.push(gate())
     return gates.at(-1).waiting
@@ -32,7 +32,7 @@ test('a slider drag sends one request at a time and ends on the newest position'
 
 test('a position already sent is not sent twice, and a later move starts again', async () => {
   const sent = []
-  const send = latestValueSender(async (value) => {
+  const send = latestValueSender(async value => {
     sent.push(value)
   })
   await send(1.75)
@@ -43,7 +43,7 @@ test('a position already sent is not sent twice, and a later move starts again',
 test('a failed request reaches the caller and does not block the next move', async () => {
   const sent = []
   let fail = true
-  const send = latestValueSender(async (value) => {
+  const send = latestValueSender(async value => {
     sent.push(value)
     if (fail) throw new Error('refused')
   })
@@ -55,7 +55,7 @@ test('a failed request reaches the caller and does not block the next move', asy
 
 test('a failed request still drains the newest queued position', async () => {
   const sent = []
-  const send = latestValueSender(async (value) => {
+  const send = latestValueSender(async value => {
     sent.push(value)
     if (value === 1.6) throw new Error('transient')
   })
@@ -65,7 +65,7 @@ test('a failed request still drains the newest queued position', async () => {
 
 test('failure of the final queued position rejects the drag without retrying', async () => {
   const sent = []
-  const send = latestValueSender(async (value) => {
+  const send = latestValueSender(async value => {
     sent.push(value)
     throw new Error(String(value))
   })

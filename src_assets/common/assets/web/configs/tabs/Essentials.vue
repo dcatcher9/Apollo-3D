@@ -80,11 +80,7 @@ const webAccess = computed(() => {
 
       <label class="simple-field" for="resume-window">
         <span>{{ $t('config.essentials_reconnect_window') }}</span>
-        <select
-          id="resume-window"
-          v-model.number="config.session_resume_grace"
-          class="form-select"
-        >
+        <select id="resume-window" v-model.number="config.session_resume_grace" class="form-select">
           <option
             v-if="!resumeWindows.includes(Number(config.session_resume_grace))"
             :value="Number(config.session_resume_grace)"
@@ -134,8 +130,7 @@ const webAccess = computed(() => {
       </div>
       <p class="card-note">{{ $t('config.essentials_web_access_note') }}</p>
       <a class="quiet-link" href="#network"
-        >{{ $t('config.essentials_review_network') }}
-        <i class="fa-solid fa-arrow-right"></i
+        >{{ $t('config.essentials_review_network') }} <i class="fa-solid fa-arrow-right"></i
       ></a>
     </section>
 
@@ -155,11 +150,7 @@ const webAccess = computed(() => {
         </span>
       </div>
       <p class="card-note driver-note">{{ $t(driverState.detailKey) }}</p>
-      <a
-        v-if="driverState.tone !== 'success'"
-        class="quiet-link"
-        href="./troubleshooting"
-      >
+      <a v-if="driverState.tone !== 'success'" class="quiet-link" href="./troubleshooting">
         {{ $t('config.essentials_open_diagnostics') }}
         <i class="fa-solid fa-arrow-right"></i>
       </a>

@@ -69,12 +69,9 @@ const refresh = async (force = false) => {
   inventoryWanted = false
   const strengthSetBefore = strengthSets
   try {
-    const body = await getJson(
-      withInventory ? './api/local-monitor?inventory=1' : './api/local-monitor',
-    )
+    const body = await getJson(withInventory ? './api/local-monitor?inventory=1' : './api/local-monitor')
     // A read that was under way while the slider set the strength may carry the earlier one.
-    if (strengthSets !== strengthSetBefore && status.value)
-      body.strength = status.value.strength
+    if (strengthSets !== strengthSetBefore && status.value) body.strength = status.value.strength
     // A state-only reply keeps the monitors and ports from the last inventory read.
     status.value =
       body.devices === undefined && status.value
@@ -100,8 +97,7 @@ const refresh = async (force = false) => {
 // while the page is hidden.
 const schedule = () => {
   if (unmounted) return
-  const brisk =
-    props.showWhenDisabled || status.value?.requested || status.value?.active
+  const brisk = props.showWhenDisabled || status.value?.requested || status.value?.active
   refreshTimer = window.setTimeout(
     async () => {
       if (!document.hidden) await refresh()
@@ -113,7 +109,7 @@ const schedule = () => {
 // Host 3D converts the desktop; Game 3D shows the game's own stereo. Each local display keeps
 // its own choice, and switching takes effect at once, also while 3D is running.
 const sourceBusy = ref('')
-const chooseSource = async (source) => {
+const chooseSource = async source => {
   if (status.value?.source === source || sourceBusy.value) return
   sourceBusy.value = source
   actionError.value = ''
@@ -134,12 +130,8 @@ const chooseSource = async (source) => {
 const strengthMoved = ref(null)
 let strengthSets = 0
 const defaultStrength = computed(() => status.value?.strength_default ?? 2.0)
-const strengthShown = computed(() =>
-  Number(
-    strengthMoved.value ?? status.value?.strength ?? defaultStrength.value,
-  ),
-)
-const sendStrength = latestValueSender(async (strength) => {
+const strengthShown = computed(() => Number(strengthMoved.value ?? status.value?.strength ?? defaultStrength.value))
+const sendStrength = latestValueSender(async strength => {
   const reply = await postJson('./api/local-monitor', {
     action: 'strength',
     strength,
@@ -147,7 +139,7 @@ const sendStrength = latestValueSender(async (strength) => {
   strengthSets += 1
   status.value = { ...status.value, strength: reply.strength }
 })
-const moveStrength = async (strength) => {
+const moveStrength = async strength => {
   strengthMoved.value = Number(strength)
   try {
     await sendStrength(strengthMoved.value)
@@ -160,7 +152,7 @@ const moveStrength = async (strength) => {
     strengthMoved.value = null
   }
 }
-const control = async (action) => {
+const control = async action => {
   busy.value = action
   actionError.value = ''
   try {
@@ -187,19 +179,13 @@ defineExpose({ refresh })
 </script>
 
 <template>
-  <section
-    v-if="visible"
-    class="monitor-session"
-    aria-labelledby="monitor-session-heading"
-  >
+  <section v-if="visible" class="monitor-session" aria-labelledby="monitor-session-heading">
     <div class="monitor-session-title">
       <div>
         <h3 id="monitor-session-heading">
           <i
             class="fa-solid"
-            :class="
-              status?.surface === 'ar_glasses' ? 'fa-glasses' : 'fa-display'
-            "
+            :class="status?.surface === 'ar_glasses' ? 'fa-glasses' : 'fa-display'"
             aria-hidden="true"
           ></i>
           {{ $t('local_monitor_session.heading', { surface: surfaceName }) }}
@@ -208,13 +194,7 @@ defineExpose({ refresh })
       </div>
       <span
         class="badge"
-        :class="
-          status?.error
-            ? 'text-bg-danger'
-            : status?.active && !error
-              ? 'text-bg-success'
-              : 'text-bg-secondary'
-        "
+        :class="status?.error ? 'text-bg-danger' : status?.active && !error ? 'text-bg-success' : 'text-bg-secondary'"
         role="status"
         >{{ label }}</span
       >
@@ -224,10 +204,7 @@ defineExpose({ refresh })
     <p v-if="status?.error && !actionError" class="text-danger" role="alert">
       {{ $t('local_monitor_session.stopped_error', { error: status.error }) }}
     </p>
-    <p
-      v-if="!error && !status?.error && status?.requested && !status?.active"
-      class="text-body-secondary"
-    >
+    <p v-if="!error && !status?.error && status?.requested && !status?.active" class="text-body-secondary">
       {{
         status?.surface === 'ar_glasses'
           ? $t('local_monitor_session.waiting_ar_glasses')
@@ -248,11 +225,7 @@ defineExpose({ refresh })
         <button
           type="button"
           class="btn btn-sm"
-          :class="
-            status?.source === 'host'
-              ? 'btn-apollo-primary'
-              : 'btn-outline-secondary'
-          "
+          :class="status?.source === 'host' ? 'btn-apollo-primary' : 'btn-outline-secondary'"
           :aria-pressed="status?.source === 'host'"
           :disabled="Boolean(sourceBusy) || Boolean(error)"
           @click="chooseSource('host')"
@@ -262,11 +235,7 @@ defineExpose({ refresh })
         <button
           type="button"
           class="btn btn-sm"
-          :class="
-            status?.source === 'game'
-              ? 'btn-apollo-primary'
-              : 'btn-outline-secondary'
-          "
+          :class="status?.source === 'game' ? 'btn-apollo-primary' : 'btn-outline-secondary'"
           :aria-pressed="status?.source === 'game'"
           :disabled="Boolean(sourceBusy) || Boolean(error)"
           @click="chooseSource('game')"
@@ -281,9 +250,7 @@ defineExpose({ refresh })
       }}</small>
     </div>
     <div v-if="status?.enabled" class="monitor-session-strength">
-      <label for="monitor-session-strength">{{
-        $t('local_monitor_session.strength_label')
-      }}</label>
+      <label for="monitor-session-strength">{{ $t('local_monitor_session.strength_label') }}</label>
       <input
         id="monitor-session-strength"
         type="range"
@@ -295,9 +262,7 @@ defineExpose({ refresh })
         :disabled="Boolean(error)"
         @input="moveStrength($event.target.value)"
       />
-      <output for="monitor-session-strength">{{
-        strengthShown.toFixed(2)
-      }}</output>
+      <output for="monitor-session-strength">{{ strengthShown.toFixed(2) }}</output>
       <button
         type="button"
         class="btn btn-outline-secondary"
@@ -316,20 +281,10 @@ defineExpose({ refresh })
       <button
         type="button"
         class="btn btn-apollo-primary"
-        :disabled="
-          Boolean(busy) ||
-          !status?.enabled ||
-          status?.requested ||
-          !props.canStart ||
-          Boolean(error)
-        "
+        :disabled="Boolean(busy) || !status?.enabled || status?.requested || !props.canStart || Boolean(error)"
         @click="control('start')"
       >
-        {{
-          busy === 'start'
-            ? $t('local_monitor_session.starting')
-            : $t('local_monitor_session.start_3d')
-        }}
+        {{ busy === 'start' ? $t('local_monitor_session.starting') : $t('local_monitor_session.start_3d') }}
       </button>
       <button
         type="button"
@@ -337,29 +292,13 @@ defineExpose({ refresh })
         :disabled="Boolean(busy) || (!status?.requested && !status?.active)"
         @click="control('stop')"
       >
-        {{
-          busy === 'stop'
-            ? $t('local_monitor_session.returning')
-            : $t('local_monitor_session.return_2d')
-        }}
+        {{ busy === 'stop' ? $t('local_monitor_session.returning') : $t('local_monitor_session.return_2d') }}
       </button>
-      <a href="./config#local-display">{{
-        $t('local_monitor_session.settings_link')
-      }}</a>
+      <a href="./config#local-display">{{ $t('local_monitor_session.settings_link') }}</a>
     </div>
-    <i18n-t
-      keypath="local_monitor_session.shortcuts"
-      tag="p"
-      class="monitor-session-shortcuts"
-    >
-      <template #toggle
-        ><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> +
-        <kbd>3</kbd></template
-      >
-      <template #stop
-        ><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> +
-        <kbd>0</kbd></template
-      >
+    <i18n-t keypath="local_monitor_session.shortcuts" tag="p" class="monitor-session-shortcuts">
+      <template #toggle><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>3</kbd></template>
+      <template #stop><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd></template>
     </i18n-t>
   </section>
 </template>

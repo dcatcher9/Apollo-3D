@@ -16,9 +16,7 @@ for (const [on, off] of [
 }
 
 export function settingFlag(value) {
-  return flags.get(
-    typeof value === 'string' ? value.trim().toLowerCase() : value,
-  )
+  return flags.get(typeof value === 'string' ? value.trim().toLowerCase() : value)
 }
 
 export function settingEnabled(value, fallback = false) {

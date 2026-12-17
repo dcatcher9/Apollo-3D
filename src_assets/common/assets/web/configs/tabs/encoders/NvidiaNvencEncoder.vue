@@ -8,14 +8,8 @@ defineProps({ config: Object })
   <div id="nvidia-nvenc-encoder" class="config-page">
     <!-- Performance preset -->
     <div class="mb-3">
-      <label for="nvenc_preset" class="form-label">{{
-        $t('config.nvenc_preset')
-      }}</label>
-      <select
-        id="nvenc_preset"
-        class="form-select"
-        v-model="config.nvenc_preset"
-      >
+      <label for="nvenc_preset" class="form-label">{{ $t('config.nvenc_preset') }}</label>
+      <select id="nvenc_preset" class="form-select" v-model="config.nvenc_preset">
         <option value="1">P1 {{ $t('config.nvenc_preset_1') }}</option>
         <option value="2">P2</option>
         <option value="3">P3</option>
@@ -29,14 +23,8 @@ defineProps({ config: Object })
 
     <!-- Two-pass mode -->
     <div class="mb-3">
-      <label for="nvenc_twopass" class="form-label">{{
-        $t('config.nvenc_twopass')
-      }}</label>
-      <select
-        id="nvenc_twopass"
-        class="form-select"
-        v-model="config.nvenc_twopass"
-      >
+      <label for="nvenc_twopass" class="form-label">{{ $t('config.nvenc_twopass') }}</label>
+      <select id="nvenc_twopass" class="form-select" v-model="config.nvenc_twopass">
         <option value="disabled">
           {{ $t('config.nvenc_twopass_disabled') }}
         </option>
@@ -70,9 +58,7 @@ defineProps({ config: Object })
     />
     <!-- VBV/HRD buffer percentage increase -->
     <div class="mb-3">
-      <label for="nvenc_vbv_increase" class="form-label">{{
-        $t('config.nvenc_vbv_increase')
-      }}</label>
+      <label for="nvenc_vbv_increase" class="form-label">{{ $t('config.nvenc_vbv_increase') }}</label>
       <input
         type="number"
         min="0"
@@ -85,9 +71,7 @@ defineProps({ config: Object })
       <div class="form-text">
         {{ $t('config.nvenc_vbv_increase_desc') }}<br />
         <br />
-        <a href="https://en.wikipedia.org/wiki/Video_buffering_verifier"
-          >VBV/HRD</a
-        >
+        <a href="https://en.wikipedia.org/wiki/Video_buffering_verifier">VBV/HRD</a>
       </div>
     </div>
 
@@ -120,17 +104,11 @@ defineProps({ config: Object })
             >
               <br />
               <br />
-              <a
-                href="https://devblogs.microsoft.com/directx/hardware-accelerated-gpu-scheduling/"
-                >HAGS</a
-              >
+              <a href="https://devblogs.microsoft.com/directx/hardware-accelerated-gpu-scheduling/">HAGS</a>
             </Checkbox>
 
             <Checkbox
-              v-for="key in [
-                'nvenc_latency_over_power',
-                'nvenc_opengl_vulkan_on_dxgi',
-              ]"
+              v-for="key in ['nvenc_latency_over_power', 'nvenc_opengl_vulkan_on_dxgi']"
               :key="key"
               class="mb-3"
               :id="key"

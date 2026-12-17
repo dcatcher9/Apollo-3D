@@ -10,21 +10,13 @@
           {{ $t('offline_conversion.intro') }}
         </p>
       </div>
-      <span
-        v-if="selectedJob"
-        class="apollo-state-pill"
-        :class="`is-${jobTone(selectedJob)}`"
-        role="status"
-      >
+      <span v-if="selectedJob" class="apollo-state-pill" :class="`is-${jobTone(selectedJob)}`" role="status">
         <span class="apollo-state-dot" aria-hidden="true"></span>
         {{ statusLabel(selectedJob) }}
       </span>
     </header>
 
-    <section
-      class="offline-limit-grid"
-      :aria-label="$t('offline_conversion.requirements')"
-    >
+    <section class="offline-limit-grid" :aria-label="$t('offline_conversion.requirements')">
       <article class="offline-limit-card">
         <span class="offline-limit-icon" aria-hidden="true">
           <i class="fa-brands fa-windows"></i>
@@ -65,11 +57,7 @@
       :heading="$t('offline_conversion.manager_unavailable')"
       :message="apiError"
     >
-      <button
-        class="btn btn-apollo-quiet"
-        type="button"
-        @click="loadJobs(false)"
-      >
+      <button class="btn btn-apollo-quiet" type="button" @click="loadJobs(false)">
         {{ $t('offline_conversion.try_again') }}
       </button>
     </OfflineNotice>
@@ -81,15 +69,9 @@
       aria-live="polite"
       icon="fa-clock-rotate-left"
       :heading="$t('offline_conversion.updates_delayed')"
-      :message="
-        $t('offline_conversion.updates_delayed_desc', { error: pollWarning })
-      "
+      :message="$t('offline_conversion.updates_delayed_desc', { error: pollWarning })"
     >
-      <button
-        class="btn btn-apollo-quiet"
-        type="button"
-        @click="loadJobs(false)"
-      >
+      <button class="btn btn-apollo-quiet" type="button" @click="loadJobs(false)">
         {{ $t('offline_conversion.refresh_now') }}
       </button>
     </OfflineNotice>
@@ -150,47 +132,29 @@
                 :class="{ selected: form.operation === 'convert' }"
                 for="offlineOperationConvert"
               >
-                <input
-                  id="offlineOperationConvert"
-                  v-model="form.operation"
-                  type="radio"
-                  value="convert"
-                />
+                <input id="offlineOperationConvert" v-model="form.operation" type="radio" value="convert" />
                 <span class="offline-codec-copy">
                   <strong>{{ $t('offline_conversion.convert_video') }}</strong>
-                  <small>{{
-                    $t('offline_conversion.convert_video_desc')
-                  }}</small>
+                  <small>{{ $t('offline_conversion.convert_video_desc') }}</small>
                 </span>
-                <span class="badge text-bg-primary">{{
-                  $t('offline_conversion.recommended')
-                }}</span>
+                <span class="badge text-bg-primary">{{ $t('offline_conversion.recommended') }}</span>
               </label>
               <label
                 class="offline-codec-option"
                 :class="{ selected: form.operation === 'evaluate' }"
                 for="offlineOperationEvaluate"
               >
-                <input
-                  id="offlineOperationEvaluate"
-                  v-model="form.operation"
-                  type="radio"
-                  value="evaluate"
-                />
+                <input id="offlineOperationEvaluate" v-model="form.operation" type="radio" value="evaluate" />
                 <span class="offline-codec-copy">
                   <strong>{{ $t('offline_conversion.analyze_only') }}</strong>
-                  <small>{{
-                    $t('offline_conversion.analyze_only_desc')
-                  }}</small>
+                  <small>{{ $t('offline_conversion.analyze_only_desc') }}</small>
                 </span>
               </label>
             </div>
           </fieldset>
 
           <div>
-            <label class="form-label" for="offlineInputPath">{{
-              $t('offline_conversion.input_path')
-            }}</label>
+            <label class="form-label" for="offlineInputPath">{{ $t('offline_conversion.input_path') }}</label>
             <div class="input-group">
               <input
                 id="offlineInputPath"
@@ -220,17 +184,10 @@
           </div>
 
           <div v-if="form.operation === 'convert'">
-            <label class="form-label" for="offlineOutputName">{{
-              $t('offline_conversion.output_name')
-            }}</label>
-            <div
-              class="offline-output-location offline-output-location-inline"
-              aria-live="polite"
-            >
+            <label class="form-label" for="offlineOutputName">{{ $t('offline_conversion.output_name') }}</label>
+            <div class="offline-output-location offline-output-location-inline" aria-live="polite">
               <span>{{ $t('offline_conversion.output_folder') }}</span>
-              <code>{{
-                inputDirectory || $t('offline_conversion.choose_input_first')
-              }}</code>
+              <code>{{ inputDirectory || $t('offline_conversion.choose_input_first') }}</code>
             </div>
             <div class="input-group">
               <input
@@ -250,9 +207,7 @@
                 class="btn btn-outline-secondary offline-browse-button"
                 type="button"
                 :aria-label="$t('offline_conversion.choose_output_label')"
-                :disabled="
-                  initialLoading || capabilities.initializing || !inputDirectory
-                "
+                :disabled="initialLoading || capabilities.initializing || !inputDirectory"
                 @click="openOutputPicker"
               >
                 <i class="fa-solid fa-file-circle-plus" aria-hidden="true"></i>
@@ -274,10 +229,7 @@
             </div>
           </div>
 
-          <fieldset
-            v-if="form.operation === 'convert'"
-            aria-describedby="offlineCodecHelp"
-          >
+          <fieldset v-if="form.operation === 'convert'" aria-describedby="offlineCodecHelp">
             <legend class="form-label">
               {{ $t('offline_conversion.video_codec') }}
             </legend>
@@ -303,9 +255,7 @@
                 <span class="offline-codec-copy">
                   <strong>{{ option.label }}</strong>
                   <small>{{
-                    option.available
-                      ? option.description
-                      : $t('offline_conversion.codec_not_packaged')
+                    option.available ? option.description : $t('offline_conversion.codec_not_packaged')
                   }}</small>
                 </span>
                 <span v-if="option.recommended" class="badge text-bg-primary">
@@ -319,11 +269,7 @@
           </fieldset>
 
           <div class="offline-form-actions">
-            <p
-              id="offlineStartHelp"
-              :class="{ 'offline-start-blocked': startDisabledReason }"
-              aria-live="polite"
-            >
+            <p id="offlineStartHelp" :class="{ 'offline-start-blocked': startDisabledReason }" aria-live="polite">
               {{
                 startDisabledReason ||
                 (form.operation === 'evaluate'
@@ -339,11 +285,7 @@
             >
               <i
                 class="fa-solid"
-                :class="
-                  pendingAction === 'start'
-                    ? 'fa-spinner fa-spin'
-                    : 'fa-wand-magic-sparkles'
-                "
+                :class="pendingAction === 'start' ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'"
                 aria-hidden="true"
               ></i>
               {{
@@ -375,11 +317,7 @@
             :aria-label="$t('offline_conversion.refresh_jobs')"
             @click="loadJobs(false)"
           >
-            <i
-              class="fa-solid fa-rotate"
-              :class="{ 'fa-spin': refreshing }"
-              aria-hidden="true"
-            ></i>
+            <i class="fa-solid fa-rotate" :class="{ 'fa-spin': refreshing }" aria-hidden="true"></i>
             <span>{{ $t('offline_conversion.refresh') }}</span>
           </button>
         </div>
@@ -387,10 +325,7 @@
         <article v-if="selectedJob" class="offline-progress-card">
           <div class="offline-progress-topline">
             <div>
-              <span
-                class="offline-status-label"
-                :class="`is-${jobTone(selectedJob)}`"
-              >
+              <span class="offline-status-label" :class="`is-${jobTone(selectedJob)}`">
                 <span class="apollo-state-dot" aria-hidden="true"></span>
                 {{ statusLabel(selectedJob) }}
               </span>
@@ -410,8 +345,7 @@
             <div
               class="progress-bar"
               :class="{
-                'progress-bar-striped progress-bar-animated':
-                  isActive(selectedJob),
+                'progress-bar-striped progress-bar-animated': isActive(selectedJob),
               }"
               :style="{ width: `${selectedProgress}%` }"
             ></div>
@@ -448,19 +382,13 @@
                   ? $t('offline_conversion.analysis_only_output')
                   : selectedSettings.output_path ||
                     $t('offline_conversion.managed_export', {
-                      name:
-                        selectedSettings.output_name ||
-                        $t('offline_conversion.pending'),
+                      name: selectedSettings.output_name || $t('offline_conversion.pending'),
                     })
               }}
             </code>
           </div>
 
-          <div
-            v-if="jobError(selectedJob)"
-            class="offline-job-error"
-            role="alert"
-          >
+          <div v-if="jobError(selectedJob)" class="offline-job-error" role="alert">
             <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
             <p>{{ jobError(selectedJob) }}</p>
           </div>
@@ -471,9 +399,7 @@
                 <i class="fa-solid fa-plug-circle-xmark"></i>
               </span>
               <div>
-                <strong>{{
-                  $t('offline_conversion.interrupted_title')
-                }}</strong>
+                <strong>{{ $t('offline_conversion.interrupted_title') }}</strong>
                 <p>
                   {{ $t('offline_conversion.interrupted_desc') }}
                 </p>
@@ -502,9 +428,7 @@
           </div>
 
           <div class="offline-progress-actions">
-            <small class="monospace">{{
-              $t('offline_conversion.job_id', { id: jobId(selectedJob) })
-            }}</small>
+            <small class="monospace">{{ $t('offline_conversion.job_id', { id: jobId(selectedJob) }) }}</small>
             <button
               v-if="isCancelable(selectedJob)"
               class="btn btn-apollo-danger"
@@ -514,15 +438,11 @@
             >
               <i
                 class="fa-solid"
-                :class="
-                  pendingAction === 'cancel' ? 'fa-spinner fa-spin' : 'fa-stop'
-                "
+                :class="pendingAction === 'cancel' ? 'fa-spinner fa-spin' : 'fa-stop'"
                 aria-hidden="true"
               ></i>
               {{
-                pendingAction === 'cancel'
-                  ? $t('offline_conversion.canceling')
-                  : $t('offline_conversion.cancel_job')
+                pendingAction === 'cancel' ? $t('offline_conversion.canceling') : $t('offline_conversion.cancel_job')
               }}
             </button>
             <button
@@ -534,18 +454,10 @@
             >
               <i
                 class="fa-solid"
-                :class="
-                  pendingAction === 'clear'
-                    ? 'fa-spinner fa-spin'
-                    : 'fa-trash-can'
-                "
+                :class="pendingAction === 'clear' ? 'fa-spinner fa-spin' : 'fa-trash-can'"
                 aria-hidden="true"
               ></i>
-              {{
-                pendingAction === 'clear'
-                  ? $t('offline_conversion.clearing')
-                  : $t('offline_conversion.clear_job')
-              }}
+              {{ pendingAction === 'clear' ? $t('offline_conversion.clearing') : $t('offline_conversion.clear_job') }}
             </button>
           </div>
         </article>
@@ -586,12 +498,7 @@ import Navbar from './Navbar.vue'
 import OfflinePathPicker from './OfflinePathPicker.vue'
 import { ApiError } from './api'
 import { joinHostPath, parentHostPath } from './offline-host-path'
-import {
-  cancelOfflineSbsJob,
-  clearOfflineSbsJob,
-  createOfflineSbsJob,
-  getOfflineSbsOverview,
-} from './offline-sbs-api'
+import { cancelOfflineSbsJob, clearOfflineSbsJob, createOfflineSbsJob, getOfflineSbsOverview } from './offline-sbs-api'
 import { startVisibilityPolling } from './visibility-polling'
 
 const ACTIVE_STATUSES = new Set([
@@ -605,14 +512,7 @@ const ACTIVE_STATUSES = new Set([
   'canceling',
 ])
 const INTERRUPTED_STATUSES = new Set(['interrupted', 'abandoned', 'orphaned'])
-const TERMINAL_STATUSES = new Set([
-  'canceled',
-  'cancelled',
-  'complete',
-  'completed',
-  'failed',
-  ...INTERRUPTED_STATUSES,
-])
+const TERMINAL_STATUSES = new Set(['canceled', 'cancelled', 'complete', 'completed', 'failed', ...INTERRUPTED_STATUSES])
 
 function normalizedStatus(job) {
   return String(job?.status || job?.state || 'unknown')
@@ -622,11 +522,7 @@ function normalizedStatus(job) {
 
 function finiteNumber(...values) {
   for (const value of values) {
-    if (
-      typeof value !== 'number' &&
-      !(typeof value === 'string' && value.trim())
-    )
-      continue
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) continue
     const number = Number(value)
     if (Number.isFinite(number)) return number
   }
@@ -636,16 +532,8 @@ function finiteNumber(...values) {
 function frameCounts(job) {
   const progress = job?.progress
   return {
-    processed: finiteNumber(
-      job?.processed_frames,
-      progress?.processed_frames,
-      progress?.current,
-    ),
-    total: finiteNumber(
-      job?.total_frames,
-      progress?.total_frames,
-      progress?.total,
-    ),
+    processed: finiteNumber(job?.processed_frames, progress?.processed_frames, progress?.current),
+    total: finiteNumber(job?.total_frames, progress?.total_frames, progress?.total),
   }
 }
 
@@ -677,7 +565,7 @@ export default {
   computed: {
     selectedJob() {
       // The overview omits only worker_result, which this page does not display.
-      return this.jobs.find((job) => this.isActive(job)) || this.jobs[0] || null
+      return this.jobs.find(job => this.isActive(job)) || this.jobs[0] || null
     },
     selectedProgress() {
       return this.progressPercent(this.selectedJob)
@@ -700,14 +588,14 @@ export default {
           label: 'AV1',
           description: this.$t('offline_conversion.av1_desc'),
         },
-      ].map((option) => ({
+      ].map(option => ({
         ...option,
         available: this.codecAvailable(option.codec),
       }))
     },
     supportedCodecs() {
       return Array.isArray(this.capabilities?.codecs)
-        ? this.capabilities.codecs.map((codec) => String(codec).toLowerCase())
+        ? this.capabilities.codecs.map(codec => String(codec).toLowerCase())
         : []
     },
     liveStreamActive() {
@@ -724,9 +612,7 @@ export default {
     },
     restartDisabledReason() {
       const settings = this.immutableSettings(this.selectedJob)
-      return settings
-        ? this.startBlocker(settings)
-        : this.$t('offline_conversion.restart_incomplete_settings')
+      return settings ? this.startBlocker(settings) : this.$t('offline_conversion.restart_incomplete_settings')
     },
     canStart() {
       return !this.startDisabledReason
@@ -750,27 +636,15 @@ export default {
   },
   methods: {
     startBlocker(settings) {
-      if (this.pendingAction === 'start')
-        return this.$t('offline_conversion.start_blocked_starting')
-      if (this.initialLoading || this.pendingAction)
-        return this.$t('offline_conversion.start_blocked_checking')
-      if (this.capabilities.initializing)
-        return this.$t('offline_conversion.start_blocked_preparing')
-      if (
-        this.apiError ||
-        this.pollWarning ||
-        this.capabilities.available === false
-      ) {
+      if (this.pendingAction === 'start') return this.$t('offline_conversion.start_blocked_starting')
+      if (this.initialLoading || this.pendingAction) return this.$t('offline_conversion.start_blocked_checking')
+      if (this.capabilities.initializing) return this.$t('offline_conversion.start_blocked_preparing')
+      if (this.apiError || this.pollWarning || this.capabilities.available === false) {
         return this.$t('offline_conversion.start_blocked_reconnect')
       }
-      if (this.isActive(this.selectedJob))
-        return this.$t('offline_conversion.start_blocked_active_job')
-      if (this.liveStreamActive)
-        return this.$t('offline_conversion.start_blocked_live_stream')
-      if (
-        settings.operation === 'convert' &&
-        !this.codecAvailable(settings.codec)
-      ) {
+      if (this.isActive(this.selectedJob)) return this.$t('offline_conversion.start_blocked_active_job')
+      if (this.liveStreamActive) return this.$t('offline_conversion.start_blocked_live_stream')
+      if (settings.operation === 'convert' && !this.codecAvailable(settings.codec)) {
         return this.$t('offline_conversion.start_blocked_codec')
       }
       return ''
@@ -786,11 +660,7 @@ export default {
     },
     isCancelable(job) {
       const status = normalizedStatus(job)
-      return (
-        ACTIVE_STATUSES.has(status) &&
-        status !== 'canceling' &&
-        status !== 'publishing'
-      )
+      return ACTIVE_STATUSES.has(status) && status !== 'canceling' && status !== 'publishing'
     },
     isClearable(job) {
       return TERMINAL_STATUSES.has(normalizedStatus(job))
@@ -800,23 +670,15 @@ export default {
     },
     suggestOutputName(inputPath) {
       const source = String(inputPath || '').trim()
-      const separatorIndex = Math.max(
-        source.lastIndexOf('\\'),
-        source.lastIndexOf('/'),
-      )
+      const separatorIndex = Math.max(source.lastIndexOf('\\'), source.lastIndexOf('/'))
       const leaf = source.slice(separatorIndex + 1)
       if (!leaf) return ''
 
       const extensionIndex = leaf.lastIndexOf('.')
-      const hasExtension =
-        extensionIndex > 0 && extensionIndex < leaf.length - 1
+      const hasExtension = extensionIndex > 0 && extensionIndex < leaf.length - 1
       const sourceStem = hasExtension ? leaf.slice(0, extensionIndex) : leaf
-      const sourceExtension = hasExtension
-        ? leaf.slice(extensionIndex + 1).toLowerCase()
-        : ''
-      const outputExtension = ['mkv', 'mp4'].includes(sourceExtension)
-        ? sourceExtension
-        : 'mkv'
+      const sourceExtension = hasExtension ? leaf.slice(extensionIndex + 1).toLowerCase() : ''
+      const outputExtension = ['mkv', 'mp4'].includes(sourceExtension) ? sourceExtension : 'mkv'
       const safeStem = sourceStem
         .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '-')
         .replace(/[ .]+$/g, '')
@@ -828,10 +690,7 @@ export default {
       const maximumStemBytes = 180 - encoder.encode(suffix).length
       let fittedStem = ''
       for (const character of safeStem) {
-        if (
-          encoder.encode(`${fittedStem}${character}`).length > maximumStemBytes
-        )
-          break
+        if (encoder.encode(`${fittedStem}${character}`).length > maximumStemBytes) break
         fittedStem += character
       }
       return fittedStem ? `${fittedStem}${suffix}` : ''
@@ -839,8 +698,7 @@ export default {
     applySuggestedOutputName(inputPath) {
       const suggestion = this.suggestOutputName(inputPath)
       const current = this.form.outputName.trim()
-      const followsPreviousSuggestion =
-        !this.outputNameUserEdited && current === this.lastAutoOutputName
+      const followsPreviousSuggestion = !this.outputNameUserEdited && current === this.lastAutoOutputName
       if (!current || followsPreviousSuggestion) {
         this.form.outputName = suggestion
         this.outputNameUserEdited = false
@@ -852,9 +710,7 @@ export default {
     },
     async openOutputPicker() {
       if (!this.inputDirectory) {
-        this.actionError = this.$t(
-          'offline_conversion.choose_input_before_output',
-        )
+        this.actionError = this.$t('offline_conversion.choose_input_before_output')
         return
       }
       await this.$refs.pathPicker.openOutputPicker(this.form.outputName)
@@ -870,8 +726,7 @@ export default {
       const status = normalizedStatus(job)
       if (status === 'completed' || status === 'complete') return 'success'
       if (status === 'failed') return 'danger'
-      if (INTERRUPTED_STATUSES.has(status) || status === 'canceled')
-        return 'warning'
+      if (INTERRUPTED_STATUSES.has(status) || status === 'canceled') return 'warning'
       if (ACTIVE_STATUSES.has(status)) return 'active'
       return 'neutral'
     },
@@ -897,8 +752,7 @@ export default {
       return this.$t(labels[status] || 'offline_conversion.status_unknown')
     },
     phaseLabel(job) {
-      const phase =
-        job?.phase_label || job?.progress?.phase_label || job?.progress?.phase
+      const phase = job?.phase_label || job?.progress?.phase_label || job?.progress?.phase
       return phase ? this.decisionLabel(phase) : this.statusLabel(job)
     },
     progressPercent(job) {
@@ -907,18 +761,14 @@ export default {
       if (percent === null && processed !== null && total > 0) {
         percent = (processed / total) * 100
       }
-      if (
-        normalizedStatus(job) === 'completed' ||
-        normalizedStatus(job) === 'complete'
-      ) {
+      if (normalizedStatus(job) === 'completed' || normalizedStatus(job) === 'complete') {
         percent = 100
       }
       return Math.round(Math.min(Math.max(percent ?? 0, 0), 100))
     },
     frameProgress(job) {
       const { processed, total } = frameCounts(job)
-      if (processed === null && total === null)
-        return this.$t('offline_conversion.waiting_for_analysis')
+      if (processed === null && total === null) return this.$t('offline_conversion.waiting_for_analysis')
       if (total === null || total <= 0) {
         return this.$t('offline_conversion.frames_processed', {
           count: Math.max(processed ?? 0, 0),
@@ -929,27 +779,19 @@ export default {
     jobSettings(job) {
       const settings = job?.settings || job?.request || {}
       const outputPath = settings.output_path ?? job?.output_path ?? ''
-      const resolvedOutputName = outputPath
-        .replaceAll('\\', '/')
-        .split('/')
-        .pop()
+      const resolvedOutputName = outputPath.replaceAll('\\', '/').split('/').pop()
       return {
         input_path: settings.input_path ?? job?.input_path ?? '',
         operation: settings.operation ?? job?.operation ?? 'convert',
-        output_name:
-          settings.output_name ?? job?.output_name ?? resolvedOutputName ?? '',
+        output_name: settings.output_name ?? job?.output_name ?? resolvedOutputName ?? '',
         output_path: outputPath,
         codec: settings.codec ?? job?.codec ?? 'hevc_nvenc',
       }
     },
     immutableSettings(job) {
       const settings = this.jobSettings(job)
-      const operation =
-        settings.operation === 'evaluate' ? 'evaluate' : 'convert'
-      if (
-        !settings.input_path ||
-        (operation === 'convert' && !settings.output_name)
-      ) {
+      const operation = settings.operation === 'evaluate' ? 'evaluate' : 'convert'
+      if (!settings.input_path || (operation === 'convert' && !settings.output_name)) {
         return null
       }
       const immutable = {
@@ -978,26 +820,16 @@ export default {
       return job?.error?.message || job?.error || job?.failure_reason || ''
     },
     retainedArtifactsLabel(job) {
-      const retained =
-        job?.recovery?.retained_artifacts ?? job?.retained_artifacts
-      if (retained === true)
-        return this.$t('offline_conversion.retained_for_inspection')
+      const retained = job?.recovery?.retained_artifacts ?? job?.retained_artifacts
+      if (retained === true) return this.$t('offline_conversion.retained_for_inspection')
       if (retained === false) return this.$t('offline_conversion.retained_none')
       if (Array.isArray(retained)) {
-        return this.$t(
-          'offline_conversion.paths_retained',
-          { count: retained.length },
-          retained.length,
-        )
+        return this.$t('offline_conversion.paths_retained', { count: retained.length }, retained.length)
       }
       return retained || this.$t('offline_conversion.retained_reported')
     },
     cleanupLabel(job) {
-      return (
-        job?.recovery?.cleanup_message ||
-        job?.cleanup?.message ||
-        this.$t('offline_conversion.cleanup_wait')
-      )
+      return job?.recovery?.cleanup_message || job?.cleanup?.message || this.$t('offline_conversion.cleanup_wait')
     },
     async loadJobs(silent = false) {
       if (this.disposed || (silent && this.refreshing)) return
@@ -1013,7 +845,7 @@ export default {
         this.capabilities = overview.capabilities
         this.jobs = overview.jobs
         if (!this.codecAvailable(this.form.codec)) {
-          const fallback = this.codecOptions.find((option) => option.available)
+          const fallback = this.codecOptions.find(option => option.available)
           if (fallback) this.form.codec = fallback.codec
         }
         this.apiError = ''
@@ -1021,11 +853,7 @@ export default {
       } catch (error) {
         if (controller.signal.aborted || error?.name === 'AbortError') return
         const capabilities = error?.payload?.capabilities
-        if (
-          error?.status === 503 &&
-          capabilities?.available === false &&
-          capabilities.initializing === false
-        ) {
+        if (error?.status === 503 && capabilities?.available === false && capabilities.initializing === false) {
           this.capabilities = capabilities
         }
         const message = this.apiMessage(error)
@@ -1072,16 +900,12 @@ export default {
     },
     startJob() {
       if (!this.canStart) return
-      return this.runJobAction('start', () =>
-        createOfflineSbsJob(this.requestFromForm()),
-      )
+      return this.runJobAction('start', () => createOfflineSbsJob(this.requestFromForm()))
     },
     restartJob(job) {
       const settings = this.immutableSettings(job)
       if (!settings || !this.isInterrupted(job)) {
-        this.actionError = this.$t(
-          'offline_conversion.restart_incomplete_settings',
-        )
+        this.actionError = this.$t('offline_conversion.restart_incomplete_settings')
         return
       }
       if (this.startBlocker(settings)) return
@@ -1110,7 +934,7 @@ export default {
       if (!decision) return this.$t('offline_conversion.decision_committed')
       return String(decision)
         .replaceAll('_', ' ')
-        .replace(/\b\w/g, (character) => character.toUpperCase())
+        .replace(/\b\w/g, character => character.toUpperCase())
     },
   },
 }
@@ -1142,16 +966,8 @@ export default {
 }
 
 .offline-limit-card.is-warning {
-  border-color: color-mix(
-    in srgb,
-    var(--apollo-status-warn) 34%,
-    var(--apollo-border)
-  );
-  background: color-mix(
-    in srgb,
-    var(--apollo-status-warn) 7%,
-    var(--apollo-surface)
-  );
+  border-color: color-mix(in srgb, var(--apollo-status-warn) 34%, var(--apollo-border));
+  background: color-mix(in srgb, var(--apollo-status-warn) 7%, var(--apollo-surface));
 }
 
 .offline-limit-icon,
@@ -1281,11 +1097,7 @@ export default {
 
 .offline-codec-option.selected {
   border-color: var(--apollo-accent);
-  background: color-mix(
-    in srgb,
-    var(--apollo-accent) 9%,
-    var(--apollo-surface)
-  );
+  background: color-mix(in srgb, var(--apollo-accent) 9%, var(--apollo-surface));
 }
 
 .offline-codec-option.disabled,
@@ -1325,8 +1137,7 @@ export default {
   align-items: flex-start;
   gap: var(--apollo-space-sm);
   color: var(--apollo-status-warn);
-  border: 1px solid
-    color-mix(in srgb, var(--apollo-status-warn) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--apollo-status-warn) 30%, transparent);
   border-radius: var(--apollo-radius-control);
   background: color-mix(in srgb, var(--apollo-status-warn) 8%, transparent);
 }
@@ -1457,14 +1268,9 @@ export default {
   margin-top: var(--apollo-space-lg);
   padding: var(--apollo-space-lg);
   gap: var(--apollo-space-lg);
-  border: 1px solid
-    color-mix(in srgb, var(--apollo-status-warn) 34%, transparent);
+  border: 1px solid color-mix(in srgb, var(--apollo-status-warn) 34%, transparent);
   border-radius: var(--apollo-radius-card);
-  background: color-mix(
-    in srgb,
-    var(--apollo-status-warn) 7%,
-    var(--apollo-surface)
-  );
+  background: color-mix(in srgb, var(--apollo-status-warn) 7%, var(--apollo-surface));
 }
 
 .offline-recovery-card > div {
@@ -1618,11 +1424,7 @@ export default {
 
 .offline-picker-entry:hover,
 .offline-picker-entry.selected {
-  background: color-mix(
-    in srgb,
-    var(--apollo-accent) 10%,
-    var(--apollo-surface)
-  );
+  background: color-mix(in srgb, var(--apollo-accent) 10%, var(--apollo-surface));
 }
 
 .offline-picker-entry.selected {

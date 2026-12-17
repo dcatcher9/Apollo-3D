@@ -55,9 +55,7 @@ const checked = computed({
     model.value = value !== props.inverseValues ? flag.on : flag.off
   },
 })
-const parsedDefaultPropValue = computed(
-  () => settingFlag(props.default)?.enabled,
-)
+const parsedDefaultPropValue = computed(() => settingFlag(props.default)?.enabled)
 
 const labelField = props.label ?? `${props.localePrefix}.${props.id}`
 const descField = props.desc ?? `${props.localePrefix}.${props.id}_desc`
@@ -66,27 +64,13 @@ const showDesc = props.desc !== '' || Object.entries(slots).length > 0
 
 <template>
   <div :class="extendedClassStr">
-    <label
-      :for="props.id"
-      :class="`form-check-label${showDesc ? ' mb-2' : ''}`"
-    >
+    <label :for="props.id" :class="`form-check-label${showDesc ? ' mb-2' : ''}`">
       {{ $t(labelField) }}
       <div class="mt-0 form-text" v-if="parsedDefaultPropValue !== undefined">
-        {{
-          $t(
-            parsedDefaultPropValue
-              ? '_common.enabled_def_cbox'
-              : '_common.disabled_def_cbox',
-          )
-        }}
+        {{ $t(parsedDefaultPropValue ? '_common.enabled_def_cbox' : '_common.disabled_def_cbox') }}
       </div>
     </label>
-    <input
-      type="checkbox"
-      class="form-check-input"
-      :id="props.id"
-      v-model="checked"
-    />
+    <input type="checkbox" class="form-check-input" :id="props.id" v-model="checked" />
     <div class="form-text" v-if="showDesc">
       {{ $t(descField) }}
       <slot></slot>

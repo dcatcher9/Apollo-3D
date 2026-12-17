@@ -33,14 +33,10 @@ const config = Object.freeze({
   local_monitor_eye_repeats: 1,
 })
 // The validator returns message descriptors; the page shows their en text the same way.
-const messages = (errors) =>
-  errors.map((error) => english(error.key, error.params))
+const messages = errors => errors.map(error => english(error.key, error.params))
 const validate = (draft = {}, rate = 120000, profile = timing) =>
   messages(validateLocalMonitorConfig({ ...config, ...draft }, rate, profile))
-const feedbackError = (errors) =>
-  errors.some((error) =>
-    error.includes('no time for current-eye presentation feedback'),
-  )
+const feedbackError = errors => errors.some(error => error.includes('no time for current-eye presentation feedback'))
 
 test('does not block Save on the 3D source, which Save replaces with the live choice', () => {
   assert.deepEqual(validate({ local_monitor_mode: 'hand-edited' }), [])
@@ -65,32 +61,16 @@ test('requires a strictly positive feedback budget without inventing a minimum c
 
 test('uses native tail metadata, rounded eye intervals and the configured repeat count', () => {
   const changedTail = { ...timing, min_period_tail_base_us: 420 }
-  assert.deepEqual(
-    validate({ local_monitor_frame_duration_us: 7382 }, 120000, changedTail),
-    [],
-  )
-  assert(
-    feedbackError(
-      validate({ local_monitor_frame_duration_us: 7383 }, 120000, changedTail),
-    ),
-  )
-  assert.deepEqual(
-    validate({ local_monitor_frame_duration_us: 7491 }, 119880),
-    [],
-  )
-  assert(
-    feedbackError(validate({ local_monitor_frame_duration_us: 7492 }, 119880)),
-  )
+  assert.deepEqual(validate({ local_monitor_frame_duration_us: 7382 }, 120000, changedTail), [])
+  assert(feedbackError(validate({ local_monitor_frame_duration_us: 7383 }, 120000, changedTail)))
+  assert.deepEqual(validate({ local_monitor_frame_duration_us: 7491 }, 119880), [])
+  assert(feedbackError(validate({ local_monitor_frame_duration_us: 7492 }, 119880)))
   const repeated = {
     local_monitor_eye_repeats: 2,
     local_monitor_frame_duration_us: 5210,
   }
   assert.deepEqual(validate(repeated, 330000), []) // 6061 µs interval, 1 µs remains.
-  assert(
-    feedbackError(
-      validate({ ...repeated, local_monitor_frame_duration_us: 5211 }, 330000),
-    ),
-  )
+  assert(feedbackError(validate({ ...repeated, local_monitor_frame_duration_us: 5211 }, 330000)))
 })
 
 test('a window may reach into the next eye interval while the host can hold its command back', () => {
@@ -101,12 +81,9 @@ test('a window may reach into the next eye interval while the host can hold its 
   }
   assert.deepEqual(validate(late), [])
   // Emitter delay 8333 - 2300 - 350 - 1000 = 4683 µs; the host may hold at most 4166 µs.
-  assert.deepEqual(
-    validate({ ...late, local_monitor_frame_delay_us: 8849 }),
-    [],
-  )
+  assert.deepEqual(validate({ ...late, local_monitor_frame_delay_us: 8849 }), [])
   assert(
-    validate({ ...late, local_monitor_frame_delay_us: 8850 }).some((error) =>
+    validate({ ...late, local_monitor_frame_delay_us: 8850 }).some(error =>
       error.startsWith('Shutter delay plus duration'),
     ),
   )
@@ -136,11 +113,7 @@ test('a window may reach into the next eye interval while the host can hold its 
 })
 
 test('retains distinct firmware, pulse-tail and missing-metadata errors', () => {
-  assert(
-    validate({ local_monitor_signal_spacing_us: 29 }).some((error) =>
-      error.includes('IR signal spacing'),
-    ),
-  )
+  assert(validate({ local_monitor_signal_spacing_us: 29 }).some(error => error.includes('IR signal spacing')))
   assert(
     validate(
       {
@@ -148,28 +121,18 @@ test('retains distinct firmware, pulse-tail and missing-metadata errors', () => 
         local_monitor_frame_duration_us: 16768,
       },
       60000,
-    ).some((error) => error.includes('must not exceed 32767')),
+    ).some(error => error.includes('must not exceed 32767')),
   )
   const tail = validate({ local_monitor_frame_duration_us: 8100 })
-  assert(tail.some((error) => error.startsWith('Shutter delay plus duration')))
-  assert(
-    tail.some((error) =>
-      error.startsWith('Shutter duration plus the emitter close-pulse margin'),
-    ),
-  )
+  assert(tail.some(error => error.startsWith('Shutter delay plus duration')))
+  assert(tail.some(error => error.startsWith('Shutter duration plus the emitter close-pulse margin')))
   assert(!feedbackError(tail)) // Existing precise errors already explain these violations.
-  assert(
-    validate({}, 120000, {}).some((error) =>
-      error.includes('limits are unavailable'),
-    ),
-  )
+  assert(validate({}, 120000, {}).some(error => error.includes('limits are unavailable')))
   assert.deepEqual(validate({ local_monitor_frame_duration_us: 7800 }, NaN), []) // Driver checks an unknown rate.
 })
 
 test('the global Save metadata cache applies the same check without mounting the monitor tab', () => {
-  rememberLocalMonitorDevices([
-    { id: config.local_monitor_display_id, refresh_millihz: 120000 },
-  ])
+  rememberLocalMonitorDevices([{ id: config.local_monitor_display_id, refresh_millihz: 120000 }])
   rememberLocalMonitorTimingLimits([timing])
   assert.deepEqual(validateLocalMonitorConfig({ ...config }), [])
   assert(
@@ -192,30 +155,12 @@ test('the global Save metadata cache applies the same check without mounting the
 })
 
 test('accepts only COM ports, by the same rule as the native driver', () => {
-  const portError = (errors) =>
-    errors.some((error) => error.includes('must be a COM port'))
+  const portError = errors => errors.some(error => error.includes('must be a COM port'))
   for (const port of ['COM1', 'com4', 'COM65535', String.raw`\\.\COM12`]) {
-    assert.equal(
-      portError(validate({ local_monitor_emitter_port: port })),
-      false,
-      port,
-    )
+    assert.equal(portError(validate({ local_monitor_emitter_port: port })), false, port)
   }
-  for (const port of [
-    'LPT1',
-    'ttyUSB0',
-    'COM0',
-    'COM65536',
-    'COM',
-    'COM4 ',
-    'COM4x',
-    'XCOM4',
-  ]) {
-    assert.equal(
-      portError(validate({ local_monitor_emitter_port: port })),
-      true,
-      port,
-    )
+  for (const port of ['LPT1', 'ttyUSB0', 'COM0', 'COM65536', 'COM', 'COM4 ', 'COM4x', 'XCOM4']) {
+    assert.equal(portError(validate({ local_monitor_emitter_port: port })), true, port)
   }
 })
 
@@ -235,10 +180,7 @@ test('the running-settings fingerprint ignores value types and unrelated keys', 
 
 test('a live 3D source switch leaves the running-settings fingerprint unchanged', () => {
   const form = { ...config, local_monitor_mode: 'host' }
-  assert.equal(
-    localMonitorFingerprint(form),
-    localMonitorFingerprint({ ...form, local_monitor_mode: 'game' }),
-  )
+  assert.equal(localMonitorFingerprint(form), localMonitorFingerprint({ ...form, local_monitor_mode: 'game' }))
 })
 
 test('only a chosen shutter monitor is validated', () => {
@@ -257,26 +199,16 @@ test('only a chosen shutter monitor is validated', () => {
     )
   }
   assert.deepEqual(
-    messages(
-      validateLocalMonitorConfig(
-        { ...config, local_monitor_emitter_port: '' },
-        120000,
-        timing,
-      ),
-    ),
+    messages(validateLocalMonitorConfig({ ...config, local_monitor_emitter_port: '' }, 120000, timing)),
     ['Select the emitter COM port.'],
   )
 })
 
 test('the earlier monitor switch becomes the surface choice once', () => {
-  assert.deepEqual(
-    migrateLocalDisplaySurface({ local_monitor_enabled: 'enabled' }),
-    { local_display_surface: 'shutter_monitor' },
-  )
-  assert.deepEqual(
-    migrateLocalDisplaySurface({ local_monitor_enabled: 'disabled' }),
-    {},
-  )
+  assert.deepEqual(migrateLocalDisplaySurface({ local_monitor_enabled: 'enabled' }), {
+    local_display_surface: 'shutter_monitor',
+  })
+  assert.deepEqual(migrateLocalDisplaySurface({ local_monitor_enabled: 'disabled' }), {})
   assert.deepEqual(
     migrateLocalDisplaySurface({
       local_monitor_enabled: 'enabled',

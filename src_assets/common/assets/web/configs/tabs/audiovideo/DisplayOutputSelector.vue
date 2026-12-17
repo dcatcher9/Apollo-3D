@@ -8,9 +8,7 @@ const config = ref(props.config)
 
 <template>
   <div class="mb-3">
-    <label for="output_name" class="form-label">{{
-      $t('config.output_name_windows')
-    }}</label>
+    <label for="output_name" class="form-label">{{ $t('config.output_name_windows') }}</label>
     <input
       type="text"
       class="form-control"

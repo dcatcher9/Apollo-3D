@@ -37,14 +37,10 @@ const setEnabled = async (app, event) => {
       executable: app.executable,
       enabled,
     })
-    if (body.saved === false)
-      saveErrors.value.set(app.executable, $t('config.subtitle_apps_not_saved'))
+    if (body.saved === false) saveErrors.value.set(app.executable, $t('config.subtitle_apps_not_saved'))
     else saveErrors.value.delete(app.executable)
   } catch (reason) {
-    saveErrors.value.set(
-      app.executable,
-      $t('config.subtitle_apps_change_failed', { reason: String(reason) }),
-    )
+    saveErrors.value.set(app.executable, $t('config.subtitle_apps_change_failed', { reason: String(reason) }))
   } finally {
     savingExecutable.value = ''
     await refresh()
@@ -70,12 +66,7 @@ onUnmounted(() => {
       <span>{{ $t('config.subtitle_apps_desc') }}</span>
     </div>
     <div v-if="readError" class="alert alert-danger">{{ readError }}</div>
-    <div
-      v-for="[executable, message] in saveErrors"
-      :key="executable"
-      class="alert alert-danger"
-      role="alert"
-    >
+    <div v-for="[executable, message] in saveErrors" :key="executable" class="alert alert-danger" role="alert">
       {{ executable }} — {{ message }}
     </div>
     <p v-if="apps.length === 0" class="card-note">
@@ -86,10 +77,7 @@ onUnmounted(() => {
         <strong>{{ app.name }}</strong>
         <span class="subtitle-app-path">{{ app.executable }}</span>
       </div>
-      <label
-        class="form-switch"
-        :aria-label="$t('config.subtitle_apps_protect', { app: app.name })"
-      >
+      <label class="form-switch" :aria-label="$t('config.subtitle_apps_protect', { app: app.name })">
         <input
           class="form-check-input"
           type="checkbox"

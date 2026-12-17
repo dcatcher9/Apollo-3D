@@ -11,23 +11,15 @@ const effectivePort = computed(() => {
   return Number.isFinite(port) && port > 0 ? port : defaultArtemisPort
 })
 
-const packetSizeIsValid = computed(() =>
-  validPacketSize(props.config?.packetsize),
-)
+const packetSizeIsValid = computed(() => validPacketSize(props.config?.packetsize))
 </script>
 
 <template>
   <div id="network" class="config-page">
     <!-- Address family -->
     <div class="mb-3">
-      <label for="address_family" class="form-label">{{
-        $t('config.address_family')
-      }}</label>
-      <select
-        id="address_family"
-        class="form-select"
-        v-model="config.address_family"
-      >
+      <label for="address_family" class="form-label">{{ $t('config.address_family') }}</label>
+      <select id="address_family" class="form-select" v-model="config.address_family">
         <option value="ipv4">{{ $t('config.address_family_ipv4') }}</option>
         <option value="both">{{ $t('config.address_family_both') }}</option>
       </select>
@@ -36,9 +28,7 @@ const packetSizeIsValid = computed(() =>
 
     <!-- Bind address -->
     <div class="mb-3">
-      <label for="bind_address" class="form-label">{{
-        $t('config.bind_address')
-      }}</label>
+      <label for="bind_address" class="form-label">{{ $t('config.bind_address') }}</label>
       <input
         type="text"
         class="form-control"
@@ -93,11 +83,7 @@ const packetSizeIsValid = computed(() =>
             <td>{{ $t('config.port_tcp') }}</td>
             <td>{{ +effectivePort }}</td>
             <td>
-              <div
-                class="alert alert-primary"
-                role="alert"
-                v-if="+effectivePort !== defaultArtemisPort"
-              >
+              <div class="alert alert-primary" role="alert" v-if="+effectivePort !== defaultArtemisPort">
                 <i class="fa-solid fa-xl fa-circle-info"></i>
                 {{ $t('config.port_http_port_note') }}
               </div>
@@ -130,10 +116,7 @@ const packetSizeIsValid = computed(() =>
         </tbody>
       </table>
       <!-- add warning about exposing web ui to the internet -->
-      <div
-        class="alert alert-warning"
-        v-if="config.origin_web_ui_allowed === 'wan'"
-      >
+      <div class="alert alert-warning" v-if="config.origin_web_ui_allowed === 'wan'">
         <i class="fa-solid fa-xl fa-triangle-exclamation"></i>
         {{ $t('config.port_warning') }}
       </div>
@@ -141,14 +124,8 @@ const packetSizeIsValid = computed(() =>
 
     <!-- Origin Web UI Allowed -->
     <div class="mb-3">
-      <label for="origin_web_ui_allowed" class="form-label">{{
-        $t('config.origin_web_ui_allowed')
-      }}</label>
-      <select
-        id="origin_web_ui_allowed"
-        class="form-select"
-        v-model="config.origin_web_ui_allowed"
-      >
+      <label for="origin_web_ui_allowed" class="form-label">{{ $t('config.origin_web_ui_allowed') }}</label>
+      <select id="origin_web_ui_allowed" class="form-select" v-model="config.origin_web_ui_allowed">
         <option value="pc">{{ $t('config.origin_web_ui_allowed_pc') }}</option>
         <option value="lan">
           {{ $t('config.origin_web_ui_allowed_lan') }}
@@ -162,24 +139,14 @@ const packetSizeIsValid = computed(() =>
 
     <!-- Ping Timeout -->
     <div class="mb-3">
-      <label for="ping_timeout" class="form-label">{{
-        $t('config.ping_timeout')
-      }}</label>
-      <input
-        type="text"
-        class="form-control"
-        id="ping_timeout"
-        placeholder="10000"
-        v-model="config.ping_timeout"
-      />
+      <label for="ping_timeout" class="form-label">{{ $t('config.ping_timeout') }}</label>
+      <input type="text" class="form-control" id="ping_timeout" placeholder="10000" v-model="config.ping_timeout" />
       <div class="form-text">{{ $t('config.ping_timeout_desc') }}</div>
     </div>
 
     <!-- Session Resume Grace -->
     <div class="mb-3">
-      <label for="session_resume_grace" class="form-label">{{
-        $t('config.session_resume_grace')
-      }}</label>
+      <label for="session_resume_grace" class="form-label">{{ $t('config.session_resume_grace') }}</label>
       <input
         type="number"
         min="0"
@@ -195,9 +162,7 @@ const packetSizeIsValid = computed(() =>
 
     <!-- Packet Size Limit -->
     <div class="mb-3">
-      <label for="packetsize" class="form-label">{{
-        $t('config.packetsize')
-      }}</label>
+      <label for="packetsize" class="form-label">{{ $t('config.packetsize') }}</label>
       <input
         type="number"
         min="0"

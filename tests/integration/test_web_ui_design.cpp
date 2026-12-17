@@ -70,11 +70,19 @@ namespace {
     return found;
   }
 
-  // The text as an element's whole content: >text</tag> or {{ $t('key') }}</tag>.
+  // The text as an element's whole content: >text</tag> or {{ $t('key') }}</tag>, where the
+  // formatter may put the closing tag on the line after the interpolation.
   std::size_t find_shown_element(const std::string &source, std::string_view text, std::string_view closing) {
     auto found = source.find(">" + std::string(text) + std::string(closing));
     for (const auto &key : english_keys_containing(text, true)) {
-      found = std::min(found, source.find("$t('" + key + "') }}" + std::string(closing)));
+      const auto shown = "$t('" + key + "') }}";
+      for (auto at = source.find(shown); at != std::string::npos; at = source.find(shown, at + 1u)) {
+        const auto after = source.find_first_not_of(" \t\r\n", at + shown.size());
+        if (after != std::string::npos && source.compare(after, closing.size(), closing) == 0) {
+          found = std::min(found, at);
+          break;
+        }
+      }
     }
     return found;
   }
@@ -535,8 +543,10 @@ TEST(WebUiDesign, OfflineConversionKeepsNativeJobApiIsolated) {
   EXPECT_EQ(find_shown(page, "numbered frame directory"), std::string::npos);
   EXPECT_NE(page.find("v-for=\"option in codecOptions\""), std::string::npos);
   EXPECT_NE(page.find(":value=\"option.codec\""), std::string::npos);
-  EXPECT_NE(page.find("codec: 'hevc_nvenc', label: 'H.265 / HEVC'"), std::string::npos);
-  EXPECT_NE(page.find("codec: 'av1_nvenc', label: 'AV1'"), std::string::npos);
+  EXPECT_NE(page.find("codec: 'hevc_nvenc',"), std::string::npos);
+  EXPECT_NE(page.find("label: 'H.265 / HEVC',"), std::string::npos);
+  EXPECT_NE(page.find("codec: 'av1_nvenc',"), std::string::npos);
+  EXPECT_NE(page.find("label: 'AV1',"), std::string::npos);
   EXPECT_NE(page.find("<strong>{{ option.label }}</strong>"), std::string::npos);
   EXPECT_NE(
     find_shown(page, "Static HDR uses 10-bit output; SDR uses 8-bit output."),

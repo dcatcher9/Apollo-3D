@@ -26,9 +26,7 @@ defineEmits(['dirty'])
         <option value="ko">한국어 (Korean)</option>
         <option value="pl">Polski (Polish)</option>
         <option value="pt">Português (Portuguese)</option>
-        <option value="pt_BR">
-          Português, Brasileiro (Portuguese, Brazilian)
-        </option>
+        <option value="pt_BR">Português, Brasileiro (Portuguese, Brazilian)</option>
         <option value="ru">Русский (Russian)</option>
         <option value="sv">svenska (Swedish)</option>
         <option value="tr">Türkçe (Turkish)</option>
@@ -42,9 +40,7 @@ defineEmits(['dirty'])
 
     <!-- Sunshine 3D Name -->
     <div class="mb-3">
-      <label for="sunshine_name" class="form-label">{{
-        $t('config.sunshine_name')
-      }}</label>
+      <label for="sunshine_name" class="form-label">{{ $t('config.sunshine_name') }}</label>
       <input
         type="text"
         class="form-control"
@@ -57,14 +53,8 @@ defineEmits(['dirty'])
 
     <!-- Log Level -->
     <div class="mb-3">
-      <label for="min_log_level" class="form-label">{{
-        $t('config.min_log_level')
-      }}</label>
-      <select
-        id="min_log_level"
-        class="form-select"
-        v-model="config.min_log_level"
-      >
+      <label for="min_log_level" class="form-label">{{ $t('config.min_log_level') }}</label>
+      <select id="min_log_level" class="form-select" v-model="config.min_log_level">
         <option value="0">{{ $t('config.min_log_level_0') }}</option>
         <option value="1">{{ $t('config.min_log_level_1') }}</option>
         <option value="2">{{ $t('config.min_log_level_2') }}</option>
@@ -101,11 +91,7 @@ defineEmits(['dirty'])
         <pre>{{ config.global_prep_cmd }}</pre>
         <!-- Two statements: Vue needs the semicolon that Prettier would remove. -->
         <!-- prettier-ignore-attribute @click -->
-        <button
-          type="button"
-          class="btn btn-outline-danger"
-          @click="config.global_prep_cmd = []; $emit('dirty')"
-        >
+        <button type="button" class="btn btn-outline-danger" @click="config.global_prep_cmd = []; $emit('dirty')">
           {{ $t('config.prep_clear') }}
         </button>
       </div>

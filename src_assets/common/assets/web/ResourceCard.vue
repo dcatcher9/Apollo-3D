@@ -5,19 +5,11 @@
       <h2>{{ $t('resource_card.resources') }}</h2>
       <p>{{ $t('resource_card.resources_desc') }}</p>
       <div class="apollo-resource-actions">
-        <a
-          class="btn btn-apollo-quiet"
-          href="https://github.com/ClassicOldSong/Apollo/discussions"
-          target="_blank"
-        >
+        <a class="btn btn-apollo-quiet" href="https://github.com/ClassicOldSong/Apollo/discussions" target="_blank">
           <i class="fa-brands fa-fw fa-github"></i>
           {{ $t('resource_card.github_discussions') }}</a
         >
-        <a
-          class="btn btn-apollo-quiet"
-          href="https://github.com/ClassicOldSong/Apollo/wiki"
-          target="_blank"
-        >
+        <a class="btn btn-apollo-quiet" href="https://github.com/ClassicOldSong/Apollo/wiki" target="_blank">
           <i class="fa-brands fa-fw fa-github"></i>
           {{ $t('resource_card.github_wiki') }}</a
         >

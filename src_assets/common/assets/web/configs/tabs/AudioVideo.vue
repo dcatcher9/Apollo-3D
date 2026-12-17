@@ -19,9 +19,7 @@ const config = ref(props.config)
   <div id="audio-video" class="config-page">
     <!-- Audio Sink -->
     <div class="mb-3">
-      <label for="audio_sink" class="form-label">{{
-        $t('config.audio_sink')
-      }}</label>
+      <label for="audio_sink" class="form-label">{{ $t('config.audio_sink') }}</label>
       <input
         type="text"
         class="form-control"
@@ -37,9 +35,7 @@ const config = ref(props.config)
 
     <!-- Virtual Sink -->
     <div class="mb-3">
-      <label for="virtual_sink" class="form-label">{{
-        $t('config.virtual_sink')
-      }}</label>
+      <label for="virtual_sink" class="form-label">{{ $t('config.virtual_sink') }}</label>
       <input
         type="text"
         class="form-control"
@@ -58,15 +54,8 @@ const config = ref(props.config)
       default="false"
     ></Checkbox>
     <div class="mb-3">
-      <label for="microphone_sink" class="form-label">{{
-        $t('config.microphone_sink')
-      }}</label>
-      <input
-        type="text"
-        class="form-control"
-        id="microphone_sink"
-        v-model="config.microphone_sink"
-      />
+      <label for="microphone_sink" class="form-label">{{ $t('config.microphone_sink') }}</label>
+      <input type="text" class="form-control" id="microphone_sink" v-model="config.microphone_sink" />
       <div class="form-text">{{ $t('config.microphone_sink_desc') }}</div>
     </div>
 
@@ -78,12 +67,7 @@ const config = ref(props.config)
     <DisplayModesSettings :config="config" />
 
     <!-- SudoVDA Driver Status -->
-    <div
-      class="alert"
-      :class="[
-        driverState.tone === 'success' ? 'alert-success' : 'alert-warning',
-      ]"
-    >
+    <div class="alert" :class="[driverState.tone === 'success' ? 'alert-success' : 'alert-warning']">
       <i class="fa-solid fa-xl fa-circle-info"></i>
       {{ $t('config.av_driver_status', { status: $t(driverState.labelKey) }) }}
     </div>

@@ -7,18 +7,12 @@ import { english } from '../frontend/english_messages.mjs'
 import { ApiError } from '../../src_assets/common/assets/web/api.js'
 
 const source = readFileSync(
-  new URL(
-    '../../src_assets/common/assets/web/OfflineConversionPage.vue',
-    import.meta.url,
-  ),
+  new URL('../../src_assets/common/assets/web/OfflineConversionPage.vue', import.meta.url),
   'utf8',
 )
 
 function pageFactory(overrides = {}) {
-  const script = source.slice(
-    source.indexOf('const ACTIVE_STATUSES'),
-    source.indexOf('</script>'),
-  )
+  const script = source.slice(source.indexOf('const ACTIVE_STATUSES'), source.indexOf('</script>'))
   const page = vm.runInNewContext(
     script.replace('export default', 'const page =') + '\npage',
     {
@@ -50,7 +44,7 @@ function pageFactory(overrides = {}) {
 test(
   'the actual page replaces preparing metadata with terminal failure and leaves actions disabled',
   { timeout: 3000 },
-  async (t) => {
+  async t => {
     const view = pageFactory()()
     const preparing = { available: false, initializing: true }
     const failed = {
@@ -66,8 +60,7 @@ test(
           status: false,
           jobs: [],
           capabilities,
-          error:
-            capabilities.error || 'offline SBS job manager is initializing',
+          error: capabilities.error || 'offline SBS job manager is initializing',
         }),
         { status: 503 },
       )
@@ -83,10 +76,7 @@ test(
     assert.equal(view.capabilities.initializing, false)
     assert.equal(view.apiError, failed.error)
     assert.equal(view.pollWarning, '')
-    assert.equal(
-      view.startDisabledReason,
-      'Reconnect to the offline job manager before starting.',
-    )
+    assert.equal(view.startDisabledReason, 'Reconnect to the offline job manager before starting.')
     assert.equal(view.initialLoading, false)
     assert.equal(view.refreshing, false)
     assert.equal(replies.length, 0)
@@ -107,8 +97,7 @@ const saved = {
 test('one overview selects the active job and late responses cannot overwrite an explicit refresh', async () => {
   const requests = []
   const view = pageFactory({
-    getOfflineSbsOverview: ({ signal }) =>
-      new Promise((resolve) => requests.push({ resolve, signal })),
+    getOfflineSbsOverview: ({ signal }) => new Promise(resolve => requests.push({ resolve, signal })),
   })()
   const stale = view.loadJobs()
   await view.loadJobs(true)
@@ -130,10 +119,9 @@ test('a late action on a disposed page cannot cancel polling in a new page', asy
   let finish
   const requests = []
   const mount = pageFactory({
-    getOfflineSbsOverview: ({ signal }) =>
-      new Promise((resolve) => requests.push({ resolve, signal })),
+    getOfflineSbsOverview: ({ signal }) => new Promise(resolve => requests.push({ resolve, signal })),
     createOfflineSbsJob: () =>
-      new Promise((resolve) => {
+      new Promise(resolve => {
         finish = resolve
       }),
   })
@@ -157,7 +145,7 @@ test('a late action on a disposed page cannot cancel polling in a new page', asy
 test('restart uses the saved codec, observes live streams and suppresses double submits', async () => {
   const calls = []
   const view = pageFactory({
-    createOfflineSbsJob: async (settings) => calls.push(settings),
+    createOfflineSbsJob: async settings => calls.push(settings),
     getOfflineSbsOverview: async () => ({ capabilities, jobs: [active] }),
   })()
   Object.assign(view, { initialLoading: false, capabilities, jobs: [saved] })

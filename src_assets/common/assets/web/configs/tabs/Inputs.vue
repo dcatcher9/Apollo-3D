@@ -39,13 +39,7 @@ defineProps({ config: Object })
               data-bs-toggle="collapse"
               data-bs-target="#panelsStayOpen-collapseOne"
             >
-              {{
-                $t(
-                  config.gamepad === 'ds4'
-                    ? 'config.gamepad_ds4_manual'
-                    : 'config.gamepad_auto',
-                )
-              }}
+              {{ $t(config.gamepad === 'ds4' ? 'config.gamepad_ds4_manual' : 'config.gamepad_auto') }}
             </button>
           </h2>
           <div
@@ -82,9 +76,7 @@ defineProps({ config: Object })
 
     <!-- Home/Guide Button Emulation Timeout -->
     <div class="mb-3">
-      <label for="back_button_timeout" class="form-label">{{
-        $t('config.back_button_timeout')
-      }}</label>
+      <label for="back_button_timeout" class="form-label">{{ $t('config.back_button_timeout') }}</label>
       <input
         type="text"
         class="form-control"
@@ -98,9 +90,7 @@ defineProps({ config: Object })
     <hr />
     <!-- Key Repeat Delay-->
     <div class="mb-3">
-      <label for="key_repeat_delay" class="form-label">{{
-        $t('config.key_repeat_delay')
-      }}</label>
+      <label for="key_repeat_delay" class="form-label">{{ $t('config.key_repeat_delay') }}</label>
       <input
         type="text"
         class="form-control"
@@ -113,9 +103,7 @@ defineProps({ config: Object })
 
     <!-- Key Repeat Frequency-->
     <div class="mb-3">
-      <label for="key_repeat_frequency" class="form-label">{{
-        $t('config.key_repeat_frequency')
-      }}</label>
+      <label for="key_repeat_frequency" class="form-label">{{ $t('config.key_repeat_frequency') }}</label>
       <input
         type="text"
         class="form-control"

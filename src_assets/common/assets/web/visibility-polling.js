@@ -7,7 +7,7 @@ export function startVisibilityPolling(
     initialRequest = null,
     document: observedDocument = globalThis.document,
     timers = globalThis,
-    onError = (error) => console.error('Could not refresh visible page', error),
+    onError = error => console.error('Could not refresh visible page', error),
   } = {},
 ) {
   let disposed = false

@@ -39,7 +39,7 @@ const currentPage = computed(() => {
   const page = path.substring(path.lastIndexOf('/') + 1).replace(/\.html$/, '')
   if (!page || page === 'index') return 'overview'
   if (page === 'troubleshooting') return 'help'
-  return primaryItems.find((item) => item.href === './' + page)?.id ?? ''
+  return primaryItems.find(item => item.href === './' + page)?.id ?? ''
 })
 
 onMounted(async () => {
@@ -82,11 +82,7 @@ onMounted(async () => {
   </aside>
 
   <header class="apollo-mobile-header">
-    <a
-      class="apollo-mobile-brand"
-      href="./"
-      :aria-label="$t('navbar.brand_label')"
-    >
+    <a class="apollo-mobile-brand" href="./" :aria-label="$t('navbar.brand_label')">
       <img src="/images/logo-sunshine3d-45.png" alt="" />
       <strong>Sunshine 3D</strong>
     </a>

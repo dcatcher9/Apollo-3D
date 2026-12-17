@@ -43,8 +43,7 @@ const session = ref(null)
 const runningDiffers = computed(
   () =>
     Boolean(status.value?.running) &&
-    localMonitorFingerprint(props.config) !==
-      localMonitorFingerprint(status.value.running),
+    localMonitorFingerprint(props.config) !== localMonitorFingerprint(status.value.running),
 )
 const validation = computed(() => {
   // Re-evaluate when the host reports new monitor rates or timing limits.
@@ -52,11 +51,9 @@ const validation = computed(() => {
   return validateLocalMonitorConfig(props.config)
 })
 const canStart = computed(
-  () =>
-    (status.value?.running ? !runningDiffers.value : !props.settingsChanged) &&
-    validation.value.length === 0,
+  () => (status.value?.running ? !runningDiffers.value : !props.settingsChanged) && validation.value.length === 0,
 )
-const receiveStatus = (body) => {
+const receiveStatus = body => {
   rememberLocalMonitorDevices(body.devices || [])
   rememberLocalMonitorTimingLimits(body.timing_limits || [])
   status.value = body
@@ -64,10 +61,7 @@ const receiveStatus = (body) => {
 </script>
 
 <template>
-  <section
-    class="config-page local-display"
-    aria-labelledby="local-display-heading"
-  >
+  <section class="config-page local-display" aria-labelledby="local-display-heading">
     <header class="local-display-heading">
       <h2 id="local-display-heading">
         {{ $t('config.local_display_surface') }}
@@ -108,10 +102,7 @@ const receiveStatus = (body) => {
       @status="receiveStatus"
     />
 
-    <ArGlasses
-      v-if="props.config.local_display_surface === 'ar_glasses'"
-      :config="props.config"
-    />
+    <ArGlasses v-if="props.config.local_display_surface === 'ar_glasses'" :config="props.config" />
     <LocalMonitor
       v-else-if="props.config.local_display_surface === 'shutter_monitor'"
       :config="props.config"

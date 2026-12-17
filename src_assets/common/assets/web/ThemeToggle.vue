@@ -1,11 +1,5 @@
 <script setup>
-import {
-  computed,
-  getCurrentInstance,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-} from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref } from 'vue'
 import { writePreference } from './preferences.js'
 import { applyTheme, getPreferredTheme, systemThemeQuery } from './theme.js'
 
@@ -26,25 +20,20 @@ const instanceId = `apollo-theme-${getCurrentInstance().uid}`
 const selectedTheme = ref(getPreferredTheme())
 const mediaQuery = systemThemeQuery()
 
-const activeTheme = computed(
-  () =>
-    themes.find((theme) => theme.value === selectedTheme.value) || themes[2],
-)
+const activeTheme = computed(() => themes.find(theme => theme.value === selectedTheme.value) || themes[2])
 
-const chooseTheme = (theme) => {
+const chooseTheme = theme => {
   selectedTheme.value = theme
   writePreference('theme', theme)
   applyTheme(theme, mediaQuery)
-  window.dispatchEvent(
-    new CustomEvent('apollo-theme-change', { detail: theme }),
-  )
+  window.dispatchEvent(new CustomEvent('apollo-theme-change', { detail: theme }))
 }
 
 const handleSystemThemeChange = () => {
   if (selectedTheme.value === 'auto') applyTheme('auto', mediaQuery)
 }
 
-const handleThemeEvent = (event) => {
+const handleThemeEvent = event => {
   if (!event.detail || event.detail === selectedTheme.value) return
   selectedTheme.value = event.detail
   applyTheme(event.detail, mediaQuery)
@@ -70,22 +59,12 @@ onBeforeUnmount(() => {
       data-bs-toggle="dropdown"
       aria-expanded="false"
       :aria-controls="instanceId"
-      :aria-label="
-        $t('theme.appearance_label', { theme: $t(activeTheme.labelKey) })
-      "
+      :aria-label="$t('theme.appearance_label', { theme: $t(activeTheme.labelKey) })"
       :title="$t('theme.change_appearance')"
     >
-      <i
-        class="fa-solid fa-fw"
-        :class="activeTheme.icon"
-        aria-hidden="true"
-      ></i>
+      <i class="fa-solid fa-fw" :class="activeTheme.icon" aria-hidden="true"></i>
       <span v-if="!compact">{{ $t('theme.appearance') }}</span>
-      <i
-        v-if="!compact"
-        class="fa-solid fa-chevron-down apollo-theme-chevron"
-        aria-hidden="true"
-      ></i>
+      <i v-if="!compact" class="fa-solid fa-chevron-down apollo-theme-chevron" aria-hidden="true"></i>
     </button>
     <ul :id="instanceId" class="dropdown-menu apollo-theme-menu">
       <li v-for="theme in themes" :key="theme.value">
@@ -98,11 +77,7 @@ onBeforeUnmount(() => {
         >
           <i class="fa-solid fa-fw" :class="theme.icon" aria-hidden="true"></i>
           <span>{{ $t(theme.labelKey) }}</span>
-          <i
-            v-if="selectedTheme === theme.value"
-            class="fa-solid fa-check ms-auto"
-            aria-hidden="true"
-          ></i>
+          <i v-if="selectedTheme === theme.value" class="fa-solid fa-check ms-auto" aria-hidden="true"></i>
         </button>
       </li>
     </ul>
