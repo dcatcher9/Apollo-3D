@@ -5,22 +5,46 @@ import vm from 'node:vm'
 import { english } from '../frontend/english_messages.mjs'
 import { joinHostPath } from '../../src_assets/common/assets/web/offline-host-path.js'
 
-const source = readFileSync(new URL('../../src_assets/common/assets/web/OfflinePathPicker.vue', import.meta.url), 'utf8')
-const script = source.slice(source.indexOf('const OUTPUT_NAME_PATTERN'), source.indexOf('</script>'))
+const source = readFileSync(
+  new URL(
+    '../../src_assets/common/assets/web/OfflinePathPicker.vue',
+    import.meta.url,
+  ),
+  'utf8',
+)
+const script = source.slice(
+  source.indexOf('const OUTPUT_NAME_PATTERN'),
+  source.indexOf('</script>'),
+)
 
 function pickers() {
   const requests = []
-  const component = vm.runInNewContext(script.replace('export default', 'const picker =') + '\npicker', {
-    AbortController, joinHostPath, OfflineNotice: {},
-    browseOfflineSbsFiles({ path, signal }) {
-      return new Promise((resolve, reject) => requests.push({ path, signal, resolve, reject }))
+  const component = vm.runInNewContext(
+    script.replace('export default', 'const picker =') + '\npicker',
+    {
+      AbortController,
+      joinHostPath,
+      OfflineNotice: {},
+      browseOfflineSbsFiles({ path, signal }) {
+        return new Promise((resolve, reject) =>
+          requests.push({ path, signal, resolve, reject }),
+        )
+      },
     },
-  }, { timeout: 1000 })
+    { timeout: 1000 },
+  )
   function create() {
     const view = {
-      ...component.data(), ...component.methods, beforeUnmount: component.beforeUnmount,
-      $t: english, $refs: {}, $nextTick: async () => {}, emitted: [],
-      $emit(...args) { this.emitted.push(args) },
+      ...component.data(),
+      ...component.methods,
+      beforeUnmount: component.beforeUnmount,
+      $t: english,
+      $refs: {},
+      $nextTick: async () => {},
+      emitted: [],
+      $emit(...args) {
+        this.emitted.push(args)
+      },
     }
     for (const [key, get] of Object.entries(component.computed)) {
       Object.defineProperty(view, key, { get })
@@ -58,7 +82,10 @@ test('an older response cannot replace the latest listing or end its busy state'
   await first
   assert.equal(view.pickerBusy, true)
   assert.equal(view.pickerError, '')
-  requests[1].resolve({ path: 'new', entries: [{ path: 'new/file', type: 'file' }] })
+  requests[1].resolve({
+    path: 'new',
+    entries: [{ path: 'new/file', type: 'file' }],
+  })
   await second
   assert.equal(view.pickerCurrentPath, 'new')
   assert.equal(view.pickerBusy, false)
@@ -73,12 +100,18 @@ test('a double click on a folder does not choose the file its listing puts under
   const { requests, create } = pickers()
   const view = create()
   const opened = view.navigatePicker('D:/')
-  requests[0].resolve({ path: 'D:/', entries: [{ path: 'D:/Movies', name: 'Movies', type: 'directory' }] })
+  requests[0].resolve({
+    path: 'D:/',
+    entries: [{ path: 'D:/Movies', name: 'Movies', type: 'directory' }],
+  })
   await opened
   // The first click opens the folder, and its listing arrives before the second click.
   view.selectPickerEntry(view.pickerEntries[0], 0)
-  requests[1].resolve({ path: 'D:/Movies', entries: [{ path: 'D:/Movies/film.mkv', name: 'film.mkv', type: 'file' }] })
-  await new Promise(resolve => setTimeout(resolve))
+  requests[1].resolve({
+    path: 'D:/Movies',
+    entries: [{ path: 'D:/Movies/film.mkv', name: 'film.mkv', type: 'file' }],
+  })
+  await new Promise((resolve) => setTimeout(resolve))
   assert.equal(view.pickerCurrentPath, 'D:/Movies')
   // The browser sends the second click and the double click to the row that is there now.
   view.selectPickerEntry(view.pickerEntries[0], 0)
@@ -95,11 +128,18 @@ test('output confirmation waits for the listing and checks names without regard 
   const { requests, create } = pickers()
   const view = create()
   view.resetPathPicker('output', 'Movie.MKV')
-  view.$refs.pickerOutputName = { reportValidity: () => true, focus() {}, select() {} }
+  view.$refs.pickerOutputName = {
+    reportValidity: () => true,
+    focus() {},
+    select() {},
+  }
   const loading = view.navigatePicker('D:/video')
   view.confirmPathPicker()
   assert.deepEqual(view.emitted, [])
-  requests[0].resolve({ path: 'D:/video', entries: [{ name: 'movie.mkv', type: 'file' }] })
+  requests[0].resolve({
+    path: 'D:/video',
+    entries: [{ name: 'movie.mkv', type: 'file' }],
+  })
   await loading
   assert.equal(view.pickerCanConfirm, false)
   view.confirmPathPicker()
@@ -113,8 +153,19 @@ test('closing an output picker prevents stale focus after a late response', asyn
   const { requests, create } = pickers()
   const view = create()
   let focused = 0
-  view.$refs.pathPickerDialog = { open: true, showModal() {}, close() { this.open = false } }
-  view.$refs.pickerOutputName = { focus() { focused++ }, select() {} }
+  view.$refs.pathPickerDialog = {
+    open: true,
+    showModal() {},
+    close() {
+      this.open = false
+    },
+  }
+  view.$refs.pickerOutputName = {
+    focus() {
+      focused++
+    },
+    select() {},
+  }
   const loading = view.openOutputPicker('out.mkv')
   view.closePathPicker()
   requests[0].resolve({ path: 'old' })

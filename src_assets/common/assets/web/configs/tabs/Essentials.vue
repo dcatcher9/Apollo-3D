@@ -35,7 +35,9 @@ const webAccess = computed(() => {
       <div class="settings-card-heading">
         <div class="settings-icon"><i class="fas fa-desktop"></i></div>
         <div>
-          <p class="settings-eyebrow">{{ $t('config.essentials_identity_eyebrow') }}</p>
+          <p class="settings-eyebrow">
+            {{ $t('config.essentials_identity_eyebrow') }}
+          </p>
           <h2>{{ $t('config.essentials_this_pc_title') }}</h2>
           <p>{{ $t('config.essentials_this_pc_desc') }}</p>
         </div>
@@ -43,43 +45,71 @@ const webAccess = computed(() => {
 
       <label class="simple-field" for="host-name">
         <span>{{ $t('config.essentials_computer_name') }}</span>
-        <input id="host-name" v-model="config.sunshine_name" class="form-control" type="text" placeholder="Sunshine 3D" />
+        <input
+          id="host-name"
+          v-model="config.sunshine_name"
+          class="form-control"
+          type="text"
+          placeholder="Sunshine 3D"
+        />
       </label>
 
       <SettingSwitchRow
         v-model="config.enable_discovery"
         :label="$t('config.essentials_discovery')"
-        :description="$t('config.essentials_discovery_desc')" />
+        :description="$t('config.essentials_discovery_desc')"
+      />
 
       <SettingSwitchRow
         v-model="config.enable_pairing"
         :label="$t('config.essentials_pairing')"
-        :description="$t('config.essentials_pairing_desc')" />
+        :description="$t('config.essentials_pairing_desc')"
+      />
     </section>
 
     <section class="settings-card">
       <div class="settings-card-heading compact">
         <div class="settings-icon"><i class="fas fa-wave-square"></i></div>
         <div>
-          <p class="settings-eyebrow">{{ $t('config.essentials_streaming_eyebrow') }}</p>
+          <p class="settings-eyebrow">
+            {{ $t('config.essentials_streaming_eyebrow') }}
+          </p>
           <h2>{{ $t('config.essentials_session_title') }}</h2>
         </div>
       </div>
 
       <label class="simple-field" for="resume-window">
         <span>{{ $t('config.essentials_reconnect_window') }}</span>
-        <select id="resume-window" v-model.number="config.session_resume_grace" class="form-select">
-          <option v-if="!resumeWindows.includes(Number(config.session_resume_grace))" :value="Number(config.session_resume_grace)">
-            {{ $t('config.essentials_reconnect_custom', { seconds: Math.round(Number(config.session_resume_grace) / 1000) }) }}
+        <select
+          id="resume-window"
+          v-model.number="config.session_resume_grace"
+          class="form-select"
+        >
+          <option
+            v-if="!resumeWindows.includes(Number(config.session_resume_grace))"
+            :value="Number(config.session_resume_grace)"
+          >
+            {{
+              $t('config.essentials_reconnect_custom', {
+                seconds: Math.round(Number(config.session_resume_grace) / 1000),
+              })
+            }}
           </option>
-          <option :value="0">{{ $t('config.essentials_reconnect_none') }}</option>
-          <option :value="30000">{{ $t('config.essentials_reconnect_30s') }}</option>
-          <option :value="60000">{{ $t('config.essentials_reconnect_1min') }}</option>
-          <option :value="300000">{{ $t('config.essentials_reconnect_5min') }}</option>
+          <option :value="0">
+            {{ $t('config.essentials_reconnect_none') }}
+          </option>
+          <option :value="30000">
+            {{ $t('config.essentials_reconnect_30s') }}
+          </option>
+          <option :value="60000">
+            {{ $t('config.essentials_reconnect_1min') }}
+          </option>
+          <option :value="300000">
+            {{ $t('config.essentials_reconnect_5min') }}
+          </option>
         </select>
         <small>{{ $t('config.essentials_reconnect_window_desc') }}</small>
       </label>
-
 
       <Host3dSubtitleApps />
     </section>
@@ -88,7 +118,9 @@ const webAccess = computed(() => {
       <div class="settings-card-heading compact">
         <div class="settings-icon"><i class="fas fa-shield-alt"></i></div>
         <div>
-          <p class="settings-eyebrow">{{ $t('config.essentials_access_eyebrow') }}</p>
+          <p class="settings-eyebrow">
+            {{ $t('config.essentials_access_eyebrow') }}
+          </p>
           <h2>{{ $t('config.essentials_host_controls_title') }}</h2>
         </div>
       </div>
@@ -101,14 +133,19 @@ const webAccess = computed(() => {
         <i class="fas fa-wifi" aria-hidden="true"></i>
       </div>
       <p class="card-note">{{ $t('config.essentials_web_access_note') }}</p>
-      <a class="quiet-link" href="#network">{{ $t('config.essentials_review_network') }} <i class="fas fa-arrow-right"></i></a>
+      <a class="quiet-link" href="#network"
+        >{{ $t('config.essentials_review_network') }}
+        <i class="fas fa-arrow-right"></i
+      ></a>
     </section>
 
     <section class="settings-card settings-card-wide">
       <div class="settings-card-heading compact">
         <div class="settings-icon"><i class="fas fa-vr-cardboard"></i></div>
         <div>
-          <p class="settings-eyebrow">{{ $t('config.essentials_3d_readiness_eyebrow') }}</p>
+          <p class="settings-eyebrow">
+            {{ $t('config.essentials_3d_readiness_eyebrow') }}
+          </p>
           <h2>{{ $t('config.essentials_virtual_display_title') }}</h2>
         </div>
         <span class="status-pill" :class="`status-${driverState.tone}`">
@@ -116,8 +153,13 @@ const webAccess = computed(() => {
         </span>
       </div>
       <p class="card-note driver-note">{{ $t(driverState.detailKey) }}</p>
-      <a v-if="driverState.tone !== 'success'" class="quiet-link" href="./troubleshooting">
-        {{ $t('config.essentials_open_diagnostics') }} <i class="fas fa-arrow-right"></i>
+      <a
+        v-if="driverState.tone !== 'success'"
+        class="quiet-link"
+        href="./troubleshooting"
+      >
+        {{ $t('config.essentials_open_diagnostics') }}
+        <i class="fas fa-arrow-right"></i>
       </a>
     </section>
 
@@ -126,13 +168,15 @@ const webAccess = computed(() => {
         v-model="config.system_tray"
         class="flush"
         :label="$t('config.essentials_tray')"
-        :description="$t('config.essentials_tray_desc')" />
+        :description="$t('config.essentials_tray_desc')"
+      />
       <SettingSwitchRow
         v-model="config.virtual_display_restart_explorer"
         class="tray-taskbar-repair"
         off-value="off"
         :label="$t('config.virtual_display_restart_explorer')"
-        :description="$t('config.virtual_display_restart_explorer_desc')" />
+        :description="$t('config.virtual_display_restart_explorer_desc')"
+      />
     </section>
   </div>
 </template>

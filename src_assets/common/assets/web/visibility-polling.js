@@ -1,11 +1,15 @@
 // Own timer-driven reads separately from explicit actions. A hidden page keeps
 // its last result, then refreshes once when it becomes visible again.
-export function startVisibilityPolling(refresh, intervalMs, {
-  initialRequest = null,
-  document: observedDocument = globalThis.document,
-  timers = globalThis,
-  onError = error => console.error('Could not refresh visible page', error),
-} = {}) {
+export function startVisibilityPolling(
+  refresh,
+  intervalMs,
+  {
+    initialRequest = null,
+    document: observedDocument = globalThis.document,
+    timers = globalThis,
+    onError = (error) => console.error('Could not refresh visible page', error),
+  } = {},
+) {
   let disposed = false
   let timer = null
   let inFlight = false
@@ -48,7 +52,9 @@ export function startVisibilityPolling(refresh, intervalMs, {
 
   const startTimer = () => {
     if (!disposed && startupReady && isVisible() && timer === null) {
-      timer = timers.setInterval(() => { void refreshNow() }, intervalMs)
+      timer = timers.setInterval(() => {
+        void refreshNow()
+      }, intervalMs)
     }
   }
 

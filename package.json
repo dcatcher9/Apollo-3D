@@ -8,6 +8,8 @@
     "build": "vite build --debug",
     "build-clean": "vite build --debug --emptyOutDir",
     "dev": "vite build --watch",
+    "format": "prettier --write \"src_assets/common/assets/web/**/*.{vue,js}\" \"tests/frontend/*.mjs\" \"tests/web/*.mjs\"",
+    "format:check": "prettier --check \"src_assets/common/assets/web/**/*.{vue,js}\" \"tests/frontend/*.mjs\" \"tests/web/*.mjs\"",
     "serve": "serve ./tests/fixtures/http --no-port-switching",
     "test": "node --test tests/frontend/*.test.mjs tests/web/*.test.mjs"
   },
@@ -19,6 +21,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.0.8",
+    "prettier": "3.10.3",
     "serve": "14.2.6",
     "vite": "6.4.3",
     "vite-plugin-ejs": "1.7.0"

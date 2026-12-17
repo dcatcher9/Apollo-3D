@@ -27,7 +27,8 @@ function update(event) {
         type="checkbox"
         :aria-label="label"
         :checked="settingFlag(modelValue)?.enabled ?? false"
-        @change="update" />
+        @change="update"
+      />
     </label>
   </div>
 </template>

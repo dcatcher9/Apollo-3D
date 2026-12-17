@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers'
 import test from 'node:test'
 import { startVisibilityPolling } from '../../src_assets/common/assets/web/visibility-polling.js'
 
-const settle = () => new Promise(resolve => setImmediate(resolve))
+const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 function fixture(initialVisibility = 'visible') {
   const listeners = new Set()
@@ -38,20 +38,28 @@ function fixture(initialVisibility = 'visible') {
     },
   }
   const errors = []
-  const options = { document, timers, onError: error => errors.push(error) }
+  const options = { document, timers, onError: (error) => errors.push(error) }
   return { document, timers, intervals, listeners, errors, options }
 }
 
 function deferred() {
   let resolve
-  const promise = new Promise(complete => { resolve = complete })
+  const promise = new Promise((complete) => {
+    resolve = complete
+  })
   return { promise, resolve }
 }
 
 test('visible reads pause while hidden, refresh once on return, and dispose completely', async () => {
   const environment = fixture()
   let requests = 0
-  const stop = startVisibilityPolling(() => { requests += 1 }, 5000, environment.options)
+  const stop = startVisibilityPolling(
+    () => {
+      requests += 1
+    },
+    5000,
+    environment.options,
+  )
   assert.equal(requests, 1)
   assert.equal(environment.intervals.size, 1)
   assert.equal([...environment.intervals.values()][0].intervalMs, 5000)
@@ -89,7 +97,13 @@ test('visible reads pause while hidden, refresh once on return, and dispose comp
 test('an initially hidden page waits until visible before reading', async () => {
   const environment = fixture('hidden')
   let requests = 0
-  const stop = startVisibilityPolling(() => { requests += 1 }, 2000, environment.options)
+  const stop = startVisibilityPolling(
+    () => {
+      requests += 1
+    },
+    2000,
+    environment.options,
+  )
   assert.equal(requests, 0)
   assert.equal(environment.intervals.size, 0)
   environment.timers.tick()
@@ -106,7 +120,9 @@ test('an initially hidden page waits until visible before reading', async () => 
 test('explicit action refreshes remain usable hidden without restarting timers', async () => {
   const environment = fixture()
   let requests = 0
-  const refresh = () => { requests += 1 }
+  const refresh = () => {
+    requests += 1
+  }
   const stop = startVisibilityPolling(refresh, 2000, environment.options)
   assert.equal(requests, 1)
   await settle()
@@ -126,10 +142,16 @@ test('an existing startup request delays timers without duplicating the initial 
   const environment = fixture()
   const initialRequest = deferred()
   let requests = 1
-  const stop = startVisibilityPolling(() => { requests += 1 }, 2000, {
-    ...environment.options,
-    initialRequest: initialRequest.promise,
-  })
+  const stop = startVisibilityPolling(
+    () => {
+      requests += 1
+    },
+    2000,
+    {
+      ...environment.options,
+      initialRequest: initialRequest.promise,
+    },
+  )
   assert.equal(requests, 1)
   assert.equal(environment.intervals.size, 0)
   environment.timers.tick()
@@ -148,10 +170,16 @@ test('resuming during startup queues one read, and disposal prevents late startu
   const environment = fixture()
   const initialRequest = deferred()
   let requests = 1
-  const stop = startVisibilityPolling(() => { requests += 1 }, 2000, {
-    ...environment.options,
-    initialRequest: initialRequest.promise,
-  })
+  const stop = startVisibilityPolling(
+    () => {
+      requests += 1
+    },
+    2000,
+    {
+      ...environment.options,
+      initialRequest: initialRequest.promise,
+    },
+  )
   environment.document.show('hidden')
   environment.document.show('visible')
   assert.equal(requests, 1)
@@ -163,10 +191,16 @@ test('resuming during startup queues one read, and disposal prevents late startu
 
   const lateEnvironment = fixture()
   const lateStartup = deferred()
-  const stopLate = startVisibilityPolling(() => { requests += 1 }, 2000, {
-    ...lateEnvironment.options,
-    initialRequest: lateStartup.promise,
-  })
+  const stopLate = startVisibilityPolling(
+    () => {
+      requests += 1
+    },
+    2000,
+    {
+      ...lateEnvironment.options,
+      initialRequest: lateStartup.promise,
+    },
+  )
   lateEnvironment.document.show('hidden')
   lateEnvironment.document.show('visible')
   stopLate()
@@ -183,15 +217,19 @@ test('slow reads never overlap, and resuming coalesces one fresh read after comp
   let requests = 0
   let active = 0
   let maximumActive = 0
-  const stop = startVisibilityPolling(async () => {
-    requests += 1
-    active += 1
-    maximumActive = Math.max(maximumActive, active)
-    const request = deferred()
-    pending.push(request)
-    await request.promise
-    active -= 1
-  }, 2000, environment.options)
+  const stop = startVisibilityPolling(
+    async () => {
+      requests += 1
+      active += 1
+      maximumActive = Math.max(maximumActive, active)
+      const request = deferred()
+      pending.push(request)
+      await request.promise
+      active -= 1
+    },
+    2000,
+    environment.options,
+  )
 
   for (let tick = 0; tick < 5; tick += 1) environment.timers.tick()
   assert.equal(requests, 1)
@@ -216,10 +254,14 @@ test('a failed read releases its pending slot and later ticks still refresh', as
   const environment = fixture()
   let requests = 0
   const failure = new Error('host temporarily unavailable')
-  const stop = startVisibilityPolling(async () => {
-    requests += 1
-    if (requests === 1) throw failure
-  }, 5000, environment.options)
+  const stop = startVisibilityPolling(
+    async () => {
+      requests += 1
+      if (requests === 1) throw failure
+    },
+    5000,
+    environment.options,
+  )
   await settle()
   assert.deepEqual(environment.errors, [failure])
   environment.timers.tick()
@@ -233,10 +275,14 @@ test('disposal cancels a queued resume even when the previous read finishes late
   const environment = fixture()
   const pending = deferred()
   let requests = 0
-  const stop = startVisibilityPolling(() => {
-    requests += 1
-    return pending.promise
-  }, 2000, environment.options)
+  const stop = startVisibilityPolling(
+    () => {
+      requests += 1
+      return pending.promise
+    },
+    2000,
+    environment.options,
+  )
   environment.document.show('hidden')
   environment.document.show('visible')
   assert.equal(requests, 1)

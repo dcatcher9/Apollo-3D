@@ -11,18 +11,30 @@ test('home polls current runtime state without reading the log or retaining a re
   const calls = []
   let runtime = { depth_model: 'unknown', stream_depth: 'inactive' }
   let poll
-  const page = vm.runInNewContext(source.slice(source.indexOf('  const app = createApp('), source.indexOf('  initApp(app)')) + '\napp', {
-    createApp: options => options, Navbar: {}, Game3dSetup: {}, LocalMonitorSession: {},
-    window: { location: { hash: '' } },
-    virtualDisplayStatus: () => ({}),
-    startVisibilityPolling: callback => { poll = callback },
-    getJson: async path => {
-      calls.push(path)
-      return path === './api/runtime-status' ? runtime : {}
+  const page = vm.runInNewContext(
+    source.slice(
+      source.indexOf('  const app = createApp('),
+      source.indexOf('  initApp(app)'),
+    ) + '\napp',
+    {
+      createApp: (options) => options,
+      Navbar: {},
+      Game3dSetup: {},
+      LocalMonitorSession: {},
+      window: { location: { hash: '' } },
+      virtualDisplayStatus: () => ({}),
+      startVisibilityPolling: (callback) => {
+        poll = callback
+      },
+      getJson: async (path) => {
+        calls.push(path)
+        return path === './api/runtime-status' ? runtime : {}
+      },
     },
-  })
-  const state = { ...page.data(), ...page.methods, $t: key => key }
-  for (const [key, get] of Object.entries(page.computed)) Object.defineProperty(state, key, { get })
+  )
+  const state = { ...page.data(), ...page.methods, $t: (key) => key }
+  for (const [key, get] of Object.entries(page.computed))
+    Object.defineProperty(state, key, { get })
   await page.created.call(state)
   assert.equal(state.readiness[1].status, 'index.status_on_demand')
   for (const [model, stream, expected] of [
@@ -39,22 +51,40 @@ test('home polls current runtime state without reading the log or retaining a re
     assert.equal(state.readiness[1].status, 'index.' + expected)
     assert.equal(state.encoderReady, true)
   }
-  assert.equal(calls.filter(path => path === './api/runtime-status').length, 8)
+  assert.equal(
+    calls.filter((path) => path === './api/runtime-status').length,
+    8,
+  )
   assert.equal(calls.includes('./api/logs'), false)
 })
 
 test('subtitle save errors survive successful polls and unrelated application changes', async () => {
-  const source = readFileSync(new URL('configs/tabs/Host3dSubtitleApps.vue', assets), 'utf8')
+  const source = readFileSync(
+    new URL('configs/tabs/Host3dSubtitleApps.vue', assets),
+    'utf8',
+  )
   let saved = false
   const page = vm.runInNewContext(
-    source.slice(source.indexOf('const apps ='), source.indexOf('onMounted(()')) +
-      '\n({ refresh, setEnabled, saveErrors, readError })',
-    { ref, $t: key => key, getJson: async () => ({ apps: [] }), postJson: async () => ({ saved }) })
-  const change = executable => page.setEnabled({ executable }, { target: { checked: true } })
+    source.slice(
+      source.indexOf('const apps ='),
+      source.indexOf('onMounted(()'),
+    ) + '\n({ refresh, setEnabled, saveErrors, readError })',
+    {
+      ref,
+      $t: (key) => key,
+      getJson: async () => ({ apps: [] }),
+      postJson: async () => ({ saved }),
+    },
+  )
+  const change = (executable) =>
+    page.setEnabled({ executable }, { target: { checked: true } })
   await change('player.exe')
   for (let i = 0; i < 3; ++i) await page.refresh()
   assert.equal(page.readError.value, '')
-  assert.equal(page.saveErrors.value.get('player.exe'), 'config.subtitle_apps_not_saved')
+  assert.equal(
+    page.saveErrors.value.get('player.exe'),
+    'config.subtitle_apps_not_saved',
+  )
   saved = true
   await change('browser.exe')
   assert.equal(page.saveErrors.value.size, 1)

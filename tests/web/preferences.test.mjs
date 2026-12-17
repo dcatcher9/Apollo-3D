@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadLoginUsername, writePreference } from '../../src_assets/common/assets/web/preferences.js'
-import { applyTheme, getPreferredTheme } from '../../src_assets/common/assets/web/theme.js'
+import {
+  loadLoginUsername,
+  writePreference,
+} from '../../src_assets/common/assets/web/preferences.js'
+import {
+  applyTheme,
+  getPreferredTheme,
+} from '../../src_assets/common/assets/web/theme.js'
 
 function install(t, key, descriptor) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, key)
@@ -13,26 +19,42 @@ function install(t, key, descriptor) {
 }
 
 function storage(t, data) {
-  install(t, 'localStorage', { value: {
-    getItem: key => data.get(key) ?? null,
-    setItem: (key, value) => data.set(key, value),
-    removeItem: key => data.delete(key),
-  } })
+  install(t, 'localStorage', {
+    value: {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => data.set(key, value),
+      removeItem: (key) => data.delete(key),
+    },
+  })
 }
 
-test('denying access to storage does not prevent login or applying a theme', t => {
-  install(t, 'localStorage', { get() { throw new Error('denied') } })
+test('denying access to storage does not prevent login or applying a theme', (t) => {
+  install(t, 'localStorage', {
+    get() {
+      throw new Error('denied')
+    },
+  })
   assert.equal(loadLoginUsername(), null)
   writePreference('login_username', 'example')
   assert.equal(getPreferredTheme(), 'auto')
   let applied
-  install(t, 'document', { value: { documentElement: { setAttribute: (key, value) => { applied = [key, value] } } } })
+  install(t, 'document', {
+    value: {
+      documentElement: {
+        setAttribute: (key, value) => {
+          applied = [key, value]
+        },
+      },
+    },
+  })
   applyTheme(getPreferredTheme(), { matches: true })
   assert.deepEqual(applied, ['data-bs-theme', 'dark'])
 })
 
-test('keep only the username and remove stale or corrupt legacy login records', t => {
-  const data = new Map([['login', JSON.stringify({ username: 'user', password: 'secret' })]])
+test('keep only the username and remove stale or corrupt legacy login records', (t) => {
+  const data = new Map([
+    ['login', JSON.stringify({ username: 'user', password: 'secret' })],
+  ])
   storage(t, data)
   assert.equal(loadLoginUsername(), 'user')
   assert.deepEqual([...data], [['login_username', 'user']])
@@ -47,10 +69,12 @@ test('keep only the username and remove stale or corrupt legacy login records', 
   }
 })
 
-test('even a failed preference write clears the old credentials', t => {
+test('even a failed preference write clears the old credentials', (t) => {
   const data = new Map([['login', '{"username":"name","password":"secret"}']])
   storage(t, data)
-  localStorage.setItem = () => { throw new Error('quota') }
+  localStorage.setItem = () => {
+    throw new Error('quota')
+  }
   assert.equal(loadLoginUsername(), 'name')
   assert.equal(data.size, 0)
 })

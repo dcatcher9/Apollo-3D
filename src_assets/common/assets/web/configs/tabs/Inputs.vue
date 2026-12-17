@@ -1,5 +1,5 @@
 <script setup>
-import Checkbox from "../../Checkbox.vue";
+import Checkbox from '../../Checkbox.vue'
 
 defineProps({ config: Object })
 </script>
@@ -21,35 +21,57 @@ defineProps({ config: Object })
     <!-- Additional options based on gamepad type -->
     <template v-if="config.gamepad === 'ds5'">
       <div class="alert alert-info">{{ $t('config.gamepad_ds5_desc') }}</div>
-      <Checkbox class="mb-3"
-                id="ds5_audio_haptics"
-                locale-prefix="config"
-                v-model="config.ds5_audio_haptics"
-                default="true"
+      <Checkbox
+        class="mb-3"
+        id="ds5_audio_haptics"
+        locale-prefix="config"
+        v-model="config.ds5_audio_haptics"
+        default="true"
       ></Checkbox>
     </template>
     <template v-if="config.gamepad === 'ds4' || config.gamepad === 'auto'">
       <div class="mb-3 accordion">
         <div class="accordion-item">
           <h2 class="accordion-header">
-            <button class="accordion-button" type="button" data-bs-toggle="collapse"
-                    data-bs-target="#panelsStayOpen-collapseOne">
-              {{ $t(config.gamepad === 'ds4' ? 'config.gamepad_ds4_manual' : 'config.gamepad_auto') }}
+            <button
+              class="accordion-button"
+              type="button"
+              data-bs-toggle="collapse"
+              data-bs-target="#panelsStayOpen-collapseOne"
+            >
+              {{
+                $t(
+                  config.gamepad === 'ds4'
+                    ? 'config.gamepad_ds4_manual'
+                    : 'config.gamepad_auto',
+                )
+              }}
             </button>
           </h2>
-          <div id="panelsStayOpen-collapseOne" class="accordion-collapse collapse show"
-               aria-labelledby="panelsStayOpen-headingOne">
+          <div
+            id="panelsStayOpen-collapseOne"
+            class="accordion-collapse collapse show"
+            aria-labelledby="panelsStayOpen-headingOne"
+          >
             <div class="accordion-body">
               <template v-if="config.gamepad === 'auto'">
-                <Checkbox v-for="key in ['motion_as_ds4', 'touchpad_as_ds4']" :key="key"
-                          class="mb-3" :id="key" locale-prefix="config" v-model="config[key]" default="true" />
+                <Checkbox
+                  v-for="key in ['motion_as_ds4', 'touchpad_as_ds4']"
+                  :key="key"
+                  class="mb-3"
+                  :id="key"
+                  locale-prefix="config"
+                  v-model="config[key]"
+                  default="true"
+                />
               </template>
               <template v-else>
-                <Checkbox class="mb-3"
-                          id="ds4_back_as_touchpad_click"
-                          locale-prefix="config"
-                          v-model="config.ds4_back_as_touchpad_click"
-                          default="true"
+                <Checkbox
+                  class="mb-3"
+                  id="ds4_back_as_touchpad_click"
+                  locale-prefix="config"
+                  v-model="config.ds4_back_as_touchpad_click"
+                  default="true"
                 ></Checkbox>
               </template>
             </div>
@@ -60,52 +82,79 @@ defineProps({ config: Object })
 
     <!-- Home/Guide Button Emulation Timeout -->
     <div class="mb-3">
-      <label for="back_button_timeout" class="form-label">{{ $t('config.back_button_timeout') }}</label>
-      <input type="text" class="form-control" id="back_button_timeout" placeholder="-1"
-             v-model="config.back_button_timeout" />
+      <label for="back_button_timeout" class="form-label">{{
+        $t('config.back_button_timeout')
+      }}</label>
+      <input
+        type="text"
+        class="form-control"
+        id="back_button_timeout"
+        placeholder="-1"
+        v-model="config.back_button_timeout"
+      />
       <div class="form-text">{{ $t('config.back_button_timeout_desc') }}</div>
     </div>
 
-    <hr>
+    <hr />
     <!-- Key Repeat Delay-->
     <div class="mb-3">
-      <label for="key_repeat_delay" class="form-label">{{ $t('config.key_repeat_delay') }}</label>
-      <input type="text" class="form-control" id="key_repeat_delay" placeholder="500"
-             v-model="config.key_repeat_delay" />
+      <label for="key_repeat_delay" class="form-label">{{
+        $t('config.key_repeat_delay')
+      }}</label>
+      <input
+        type="text"
+        class="form-control"
+        id="key_repeat_delay"
+        placeholder="500"
+        v-model="config.key_repeat_delay"
+      />
       <div class="form-text">{{ $t('config.key_repeat_delay_desc') }}</div>
     </div>
 
     <!-- Key Repeat Frequency-->
     <div class="mb-3">
-      <label for="key_repeat_frequency" class="form-label">{{ $t('config.key_repeat_frequency') }}</label>
-      <input type="text" class="form-control" id="key_repeat_frequency" placeholder="24.9"
-             v-model="config.key_repeat_frequency" />
+      <label for="key_repeat_frequency" class="form-label">{{
+        $t('config.key_repeat_frequency')
+      }}</label>
+      <input
+        type="text"
+        class="form-control"
+        id="key_repeat_frequency"
+        placeholder="24.9"
+        v-model="config.key_repeat_frequency"
+      />
       <div class="form-text">{{ $t('config.key_repeat_frequency_desc') }}</div>
     </div>
 
     <!-- Always send scancodes -->
-    <Checkbox class="mb-3"
-              id="always_send_scancodes"
-              locale-prefix="config"
-              v-model="config.always_send_scancodes"
-              default="true"
+    <Checkbox
+      class="mb-3"
+      id="always_send_scancodes"
+      locale-prefix="config"
+      v-model="config.always_send_scancodes"
+      default="true"
     ></Checkbox>
 
-    <hr>
-    <Checkbox v-for="key in ['high_resolution_scrolling', 'native_pen_touch']" :key="key"
-              class="mb-3" :id="key" locale-prefix="config" v-model="config[key]" default="true" />
+    <hr />
+    <Checkbox
+      v-for="key in ['high_resolution_scrolling', 'native_pen_touch']"
+      :key="key"
+      class="mb-3"
+      :id="key"
+      locale-prefix="config"
+      v-model="config[key]"
+      default="true"
+    />
     <!-- Enable Rumble Messages to Controllers -->
-    <hr>
-    <Checkbox class="mb-3"
-              id="forward_rumble"
-              locale-prefix="config"
-              v-model="config.forward_rumble"
-              default="true"
+    <hr />
+    <Checkbox
+      class="mb-3"
+      id="forward_rumble"
+      locale-prefix="config"
+      v-model="config.forward_rumble"
+      default="true"
     ></Checkbox>
-
   </div>
 </template>
 
-<style scoped>
-
-</style>
+<style scoped></style>

@@ -1,5 +1,5 @@
 <script setup>
-import {computed, inject, onMounted, onUnmounted, ref} from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import { getJson, postJson } from '../../api'
 import { startVisibilityPolling } from '../../visibility-polling'
 import { settingEnabled } from '../settingEnabled'
@@ -26,15 +26,17 @@ const virtualDisplayOnlyEnabled = computed(() => {
   return settingEnabled(props.config?.local_ar_virtual_display_only, true)
 })
 
-const setVirtualDisplayOnly = event => {
+const setVirtualDisplayOnly = (event) => {
   if (props.config) {
-    props.config.local_ar_virtual_display_only = event.target.checked ? 'enabled' : 'disabled'
+    props.config.local_ar_virtual_display_only = event.target.checked
+      ? 'enabled'
+      : 'disabled'
   }
 }
 
 const visibleDevices = computed(() => {
   if (!props.embedded) return devices.value
-  return devices.value.filter(device => device.decision === 'approved')
+  return devices.value.filter((device) => device.decision === 'approved')
 })
 
 const refresh = async () => {
@@ -43,17 +45,19 @@ const refresh = async () => {
     devices.value = body.devices || []
     error.value = ''
   } catch (reason) {
-    error.value = $t('config.ar_status_read_failed', {reason: String(reason)})
+    error.value = $t('config.ar_status_read_failed', { reason: String(reason) })
   }
 }
 
 const decide = async (device, decision) => {
   savingId.value = device.id
   try {
-    await postJson('./api/ar-glasses', {id: device.id, decision})
+    await postJson('./api/ar-glasses', { id: device.id, decision })
     await refresh()
   } catch (reason) {
-    error.value = $t('config.ar_decision_save_failed', {reason: String(reason)})
+    error.value = $t('config.ar_decision_save_failed', {
+      reason: String(reason),
+    })
   } finally {
     savingId.value = ''
   }
@@ -73,8 +77,9 @@ onUnmounted(() => {
     v-if="!props.embedded || visibleDevices.length > 0 || error"
     id="ar-glasses"
     class="config-page ar-glasses-section"
-    :class="{'ar-glasses-embedded': props.embedded}"
-    aria-labelledby="ar-glasses-heading">
+    :class="{ 'ar-glasses-embedded': props.embedded }"
+    aria-labelledby="ar-glasses-heading"
+  >
     <header class="ar-glasses-heading">
       <div>
         <h2 id="ar-glasses-heading">{{ $t('config.ar_title') }}</h2>
@@ -88,7 +93,10 @@ onUnmounted(() => {
         <strong>{{ $t('config.local_ar_virtual_display_only') }}</strong>
         <span>{{ $t('config.local_ar_virtual_display_only_desc') }}</span>
       </div>
-      <label class="form-switch" :aria-label="$t('config.local_ar_virtual_display_only')">
+      <label
+        class="form-switch"
+        :aria-label="$t('config.local_ar_virtual_display_only')"
+      >
         <input
           class="form-check-input"
           type="checkbox"
@@ -103,17 +111,32 @@ onUnmounted(() => {
     </div>
 
     <div class="ar-device-grid">
-      <article v-for="device in visibleDevices" :key="device.id" class="ar-display-card">
+      <article
+        v-for="device in visibleDevices"
+        :key="device.id"
+        class="ar-display-card"
+      >
         <div class="ar-display-header">
           <div class="ar-display-icon"><i class="fa-solid fa-glasses"></i></div>
           <div>
             <h3>{{ device.name || $t('config.ar_unknown_display') }}</h3>
             <div class="ar-display-state">
-              <span class="ar-status-dot" :class="{offline: !device.connected}"></span>
-              {{ device.connected ? $t('config.ar_connected') : $t('config.ar_not_connected') }}
+              <span
+                class="ar-status-dot"
+                :class="{ offline: !device.connected }"
+              ></span>
+              {{
+                device.connected
+                  ? $t('config.ar_connected')
+                  : $t('config.ar_not_connected')
+              }}
             </div>
           </div>
-          <span v-if="device.autoDetected" class="badge rounded-pill text-bg-info ms-auto">{{ $t('config.ar_recognized') }}</span>
+          <span
+            v-if="device.autoDetected"
+            class="badge rounded-pill text-bg-info ms-auto"
+            >{{ $t('config.ar_recognized') }}</span
+          >
         </div>
 
         <div class="ar-mode-guide">
@@ -127,32 +150,56 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="ar-display-actions" role="group" :aria-label="$t('config.ar_decision_group', {name: device.name})">
+        <div
+          class="ar-display-actions"
+          role="group"
+          :aria-label="$t('config.ar_decision_group', { name: device.name })"
+        >
           <button
             type="button"
             class="btn"
-            :class="device.decision === 'approved' ? 'btn-success' : 'btn-outline-success'"
+            :class="
+              device.decision === 'approved'
+                ? 'btn-success'
+                : 'btn-outline-success'
+            "
             :disabled="savingId === device.id"
-            @click="decide(device, 'approved')">
-            <span v-if="savingId === device.id" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+            @click="decide(device, 'approved')"
+          >
+            <span
+              v-if="savingId === device.id"
+              class="spinner-border spinner-border-sm"
+              aria-hidden="true"
+            ></span>
             <i v-else class="fa-solid fa-check"></i>
             {{ $t('config.ar_use') }}
           </button>
           <button
             type="button"
             class="btn"
-            :class="device.decision === 'rejected' ? 'btn-secondary' : 'btn-outline-secondary'"
+            :class="
+              device.decision === 'rejected'
+                ? 'btn-secondary'
+                : 'btn-outline-secondary'
+            "
             :disabled="savingId === device.id"
-            @click="decide(device, 'rejected')">
+            @click="decide(device, 'rejected')"
+          >
             {{ $t('config.ar_ignore') }}
           </button>
         </div>
 
         <details class="ar-technical-details">
           <summary>{{ $t('config.ar_technical_details') }}</summary>
-          <div class="font-monospace small text-body-secondary mt-2">{{ device.id }}</div>
+          <div class="font-monospace small text-body-secondary mt-2">
+            {{ device.id }}
+          </div>
           <div class="small text-body-secondary mt-1">
-            {{ device.autoDetected ? $t('config.ar_auto_detected') : $t('config.ar_choice_saved') }}
+            {{
+              device.autoDetected
+                ? $t('config.ar_auto_detected')
+                : $t('config.ar_choice_saved')
+            }}
           </div>
         </details>
       </article>
@@ -176,7 +223,7 @@ onUnmounted(() => {
 .ar-glasses-heading h2 {
   font-size: var(--apollo-text-title);
   font-weight: 680;
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
   margin: 0;
 }
 
@@ -263,15 +310,16 @@ onUnmounted(() => {
 .ar-status-dot {
   background: var(--apollo-status-ok);
   border-radius: 50%;
-  box-shadow: 0 0 0 var(--apollo-space-xs) color-mix(in srgb, var(--apollo-status-ok) 18%, transparent);
-  height: .55rem;
-  width: .55rem;
+  box-shadow: 0 0 0 var(--apollo-space-xs)
+    color-mix(in srgb, var(--apollo-status-ok) 18%, transparent);
+  height: 0.55rem;
+  width: 0.55rem;
 }
 
 .ar-status-dot.offline {
   background: var(--apollo-text-disabled);
   box-shadow: none;
-  opacity: .55;
+  opacity: 0.55;
 }
 
 .ar-mode-guide {

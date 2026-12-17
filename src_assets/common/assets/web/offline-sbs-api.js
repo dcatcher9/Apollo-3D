@@ -35,16 +35,24 @@ export async function getOfflineSbsOverview({ signal } = {}) {
     }
     throw error
   }
-  if (payload?.status === false || !Array.isArray(payload?.jobs) ||
-      payload.jobs.some(job => !job || !(job.id ?? job.job_id) || !(job.state ?? job.status))) {
-    throw new ApiError(payload?.error || apiText('offline_conversion.manager_unreachable'), { payload })
+  if (
+    payload?.status === false ||
+    !Array.isArray(payload?.jobs) ||
+    payload.jobs.some(
+      (job) => !job || !(job.id ?? job.job_id) || !(job.state ?? job.status),
+    )
+  ) {
+    throw new ApiError(
+      payload?.error || apiText('offline_conversion.manager_unreachable'),
+      { payload },
+    )
   }
   return {
     jobs: payload.jobs,
     capabilities:
-      payload?.capabilities && typeof payload.capabilities === 'object' ?
-        payload.capabilities :
-        {},
+      payload?.capabilities && typeof payload.capabilities === 'object'
+        ? payload.capabilities
+        : {},
   }
 }
 
@@ -56,9 +64,11 @@ export async function getOfflineSbsJob(jobId, { signal } = {}) {
   return payload?.job && typeof payload.job === 'object' ? payload.job : null
 }
 
-export async function browseOfflineSbsFiles(
-  { path = '', type = 'file', signal } = {},
-) {
+export async function browseOfflineSbsFiles({
+  path = '',
+  type = 'file',
+  signal,
+} = {}) {
   if (!['any', 'directory', 'file'].includes(type)) {
     throw new ApiError(apiText('offline_conversion.browse_type_invalid'))
   }

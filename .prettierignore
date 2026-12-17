@@ -1,0 +1,5 @@
+# Vendored or generated; not ours to format.
+src_assets/common/assets/web/public/
+node_modules/
+cmake-build-*/
+third-party/

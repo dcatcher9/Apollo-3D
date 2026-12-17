@@ -6,17 +6,40 @@ import { getOfflineSbsOverview } from '../../src_assets/common/assets/web/offlin
 import { english } from '../frontend/english_messages.mjs'
 import { ApiError } from '../../src_assets/common/assets/web/api.js'
 
-const source = readFileSync(new URL('../../src_assets/common/assets/web/OfflineConversionPage.vue', import.meta.url), 'utf8')
+const source = readFileSync(
+  new URL(
+    '../../src_assets/common/assets/web/OfflineConversionPage.vue',
+    import.meta.url,
+  ),
+  'utf8',
+)
 
 function pageFactory(overrides = {}) {
-  const script = source.slice(source.indexOf('const ACTIVE_STATUSES'), source.indexOf('</script>'))
-  const page = vm.runInNewContext(script.replace('export default', 'const page =') + '\npage', {
-    AbortController, ApiError, getOfflineSbsOverview,
-    window: { confirm: () => true }, Navbar: {}, OfflineNotice: {}, OfflinePathPicker: {},
-    ...overrides,
-  }, { timeout: 1000 })
+  const script = source.slice(
+    source.indexOf('const ACTIVE_STATUSES'),
+    source.indexOf('</script>'),
+  )
+  const page = vm.runInNewContext(
+    script.replace('export default', 'const page =') + '\npage',
+    {
+      AbortController,
+      ApiError,
+      getOfflineSbsOverview,
+      window: { confirm: () => true },
+      Navbar: {},
+      OfflineNotice: {},
+      OfflinePathPicker: {},
+      ...overrides,
+    },
+    { timeout: 1000 },
+  )
   return () => {
-    const view = { ...page.data(), ...page.methods, beforeUnmount: page.beforeUnmount, $t: english }
+    const view = {
+      ...page.data(),
+      ...page.methods,
+      beforeUnmount: page.beforeUnmount,
+      $t: english,
+    }
     for (const [name, get] of Object.entries(page.computed)) {
       Object.defineProperty(view, name, { get })
     }
@@ -24,48 +47,68 @@ function pageFactory(overrides = {}) {
   }
 }
 
-test('the actual page replaces preparing metadata with terminal failure and leaves actions disabled', { timeout: 3000 }, async t => {
-  const view = pageFactory()()
-  const preparing = { available: false, initializing: true }
-  const failed = { available: false, initializing: false, error: 'fixture tool discovery failed' }
-  const replies = [preparing, failed]
-  t.mock.method(globalThis, 'fetch', async () => {
-    const capabilities = replies.shift()
-    return new Response(JSON.stringify({
-      status: false,
-      jobs: [],
-      capabilities,
-      error: capabilities.error || 'offline SBS job manager is initializing',
-    }), { status: 503 })
-  })
+test(
+  'the actual page replaces preparing metadata with terminal failure and leaves actions disabled',
+  { timeout: 3000 },
+  async (t) => {
+    const view = pageFactory()()
+    const preparing = { available: false, initializing: true }
+    const failed = {
+      available: false,
+      initializing: false,
+      error: 'fixture tool discovery failed',
+    }
+    const replies = [preparing, failed]
+    t.mock.method(globalThis, 'fetch', async () => {
+      const capabilities = replies.shift()
+      return new Response(
+        JSON.stringify({
+          status: false,
+          jobs: [],
+          capabilities,
+          error:
+            capabilities.error || 'offline SBS job manager is initializing',
+        }),
+        { status: 503 },
+      )
+    })
 
-  await view.loadJobs()
-  assert.deepEqual(view.capabilities, preparing)
-  assert.equal(view.apiError, '')
-  assert.equal(view.startDisabledReason, 'Preparing offline conversion…')
+    await view.loadJobs()
+    assert.deepEqual(view.capabilities, preparing)
+    assert.equal(view.apiError, '')
+    assert.equal(view.startDisabledReason, 'Preparing offline conversion…')
 
-  await view.loadJobs()
-  assert.deepEqual(view.capabilities, failed)
-  assert.equal(view.capabilities.initializing, false)
-  assert.equal(view.apiError, failed.error)
-  assert.equal(view.pollWarning, '')
-  assert.equal(view.startDisabledReason, 'Reconnect to the offline job manager before starting.')
-  assert.equal(view.initialLoading, false)
-  assert.equal(view.refreshing, false)
-  assert.equal(replies.length, 0)
-})
+    await view.loadJobs()
+    assert.deepEqual(view.capabilities, failed)
+    assert.equal(view.capabilities.initializing, false)
+    assert.equal(view.apiError, failed.error)
+    assert.equal(view.pollWarning, '')
+    assert.equal(
+      view.startDisabledReason,
+      'Reconnect to the offline job manager before starting.',
+    )
+    assert.equal(view.initialLoading, false)
+    assert.equal(view.refreshing, false)
+    assert.equal(replies.length, 0)
+  },
+)
 
 const capabilities = { available: true, codecs: ['hevc_nvenc'] }
 const active = { id: 'working', state: 'running' }
 const saved = {
-  id: 'saved', state: 'interrupted', input_path: 'movie.mp4', output_path: 'movie-3d.mp4',
-  codec: 'av1_nvenc', operation: 'convert',
+  id: 'saved',
+  state: 'interrupted',
+  input_path: 'movie.mp4',
+  output_path: 'movie-3d.mp4',
+  codec: 'av1_nvenc',
+  operation: 'convert',
 }
 
 test('one overview selects the active job and late responses cannot overwrite an explicit refresh', async () => {
   const requests = []
   const view = pageFactory({
-    getOfflineSbsOverview: ({ signal }) => new Promise(resolve => requests.push({ resolve, signal })),
+    getOfflineSbsOverview: ({ signal }) =>
+      new Promise((resolve) => requests.push({ resolve, signal })),
   })()
   const stale = view.loadJobs()
   await view.loadJobs(true)
@@ -87,8 +130,12 @@ test('a late action on a disposed page cannot cancel polling in a new page', asy
   let finish
   const requests = []
   const mount = pageFactory({
-    getOfflineSbsOverview: ({ signal }) => new Promise(resolve => requests.push({ resolve, signal })),
-    createOfflineSbsJob: () => new Promise(resolve => { finish = resolve }),
+    getOfflineSbsOverview: ({ signal }) =>
+      new Promise((resolve) => requests.push({ resolve, signal })),
+    createOfflineSbsJob: () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
   })
   const old = mount()
   Object.assign(old, { initialLoading: false, capabilities })
@@ -110,7 +157,7 @@ test('a late action on a disposed page cannot cancel polling in a new page', asy
 test('restart uses the saved codec, observes live streams and suppresses double submits', async () => {
   const calls = []
   const view = pageFactory({
-    createOfflineSbsJob: async settings => calls.push(settings),
+    createOfflineSbsJob: async (settings) => calls.push(settings),
     getOfflineSbsOverview: async () => ({ capabilities, jobs: [active] }),
   })()
   Object.assign(view, { initialLoading: false, capabilities, jobs: [saved] })
@@ -131,10 +178,16 @@ test('restart uses the saved codec, observes live streams and suppresses double 
 
 test('only clear accepts a missing job as success and reloads the catalog', async () => {
   let polls = 0
-  const missing = async () => { throw new ApiError('gone', { status: 404 }) }
+  const missing = async () => {
+    throw new ApiError('gone', { status: 404 })
+  }
   const view = pageFactory({
-    getOfflineSbsOverview: async () => { polls++; return { capabilities, jobs: [] } },
-    clearOfflineSbsJob: missing, cancelOfflineSbsJob: missing,
+    getOfflineSbsOverview: async () => {
+      polls++
+      return { capabilities, jobs: [] }
+    },
+    clearOfflineSbsJob: missing,
+    cancelOfflineSbsJob: missing,
   })()
   await view.cancelJob(active)
   assert.equal(view.actionError, 'gone')
@@ -148,10 +201,12 @@ test('only clear accepts a missing job as success and reloads the catalog', asyn
 
 test('poll failures preserve the last catalog but suspend starts until recovery', async () => {
   let fail = true
-  const view = pageFactory({ getOfflineSbsOverview: async () => {
-    if (fail) throw new Error('timeout')
-    return { jobs: [], capabilities: { codecs: ['unknown', 'av1_nvenc'] } }
-  } })()
+  const view = pageFactory({
+    getOfflineSbsOverview: async () => {
+      if (fail) throw new Error('timeout')
+      return { jobs: [], capabilities: { codecs: ['unknown', 'av1_nvenc'] } }
+    },
+  })()
   Object.assign(view, { initialLoading: false, capabilities, jobs: [saved] })
   await view.loadJobs(true)
   assert.equal(view.selectedJob, saved)
@@ -166,7 +221,9 @@ test('poll failures preserve the last catalog but suspend starts until recovery'
 test('null, blank and nonnumeric progress fall through while zero stays valid', () => {
   const view = pageFactory()()
   const job = {
-    processed_frames: null, total_frames: ' ', progress_percent: false,
+    processed_frames: null,
+    total_frames: ' ',
+    progress_percent: false,
     progress: { current: '5', total: 20, percent: null },
   }
   assert.equal(view.frameProgress(job), '5 / 20')

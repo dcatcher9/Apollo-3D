@@ -5,7 +5,7 @@ export function latestValueSender(send) {
   let wanted
   let unsent = false
   let running = null
-  return value => {
+  return (value) => {
     wanted = value
     unsent = true
     running ??= (async () => {

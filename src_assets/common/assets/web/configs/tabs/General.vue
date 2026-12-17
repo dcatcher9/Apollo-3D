@@ -26,7 +26,9 @@ defineEmits(['dirty'])
         <option value="ko">한국어 (Korean)</option>
         <option value="pl">Polski (Polish)</option>
         <option value="pt">Português (Portuguese)</option>
-        <option value="pt_BR">Português, Brasileiro (Portuguese, Brazilian)</option>
+        <option value="pt_BR">
+          Português, Brasileiro (Portuguese, Brazilian)
+        </option>
         <option value="ru">Русский (Russian)</option>
         <option value="sv">svenska (Swedish)</option>
         <option value="tr">Türkçe (Turkish)</option>
@@ -40,16 +42,29 @@ defineEmits(['dirty'])
 
     <!-- Sunshine 3D Name -->
     <div class="mb-3">
-      <label for="sunshine_name" class="form-label">{{ $t('config.sunshine_name') }}</label>
-      <input type="text" class="form-control" id="sunshine_name" placeholder="Sunshine 3D"
-             v-model="config.sunshine_name" />
+      <label for="sunshine_name" class="form-label">{{
+        $t('config.sunshine_name')
+      }}</label>
+      <input
+        type="text"
+        class="form-control"
+        id="sunshine_name"
+        placeholder="Sunshine 3D"
+        v-model="config.sunshine_name"
+      />
       <div class="form-text">{{ $t('config.sunshine_name_desc') }}</div>
     </div>
 
     <!-- Log Level -->
     <div class="mb-3">
-      <label for="min_log_level" class="form-label">{{ $t('config.min_log_level') }}</label>
-      <select id="min_log_level" class="form-select" v-model="config.min_log_level">
+      <label for="min_log_level" class="form-label">{{
+        $t('config.min_log_level')
+      }}</label>
+      <select
+        id="min_log_level"
+        class="form-select"
+        v-model="config.min_log_level"
+      >
         <option value="0">{{ $t('config.min_log_level_0') }}</option>
         <option value="1">{{ $t('config.min_log_level_1') }}</option>
         <option value="2">{{ $t('config.min_log_level_2') }}</option>
@@ -62,44 +77,59 @@ defineEmits(['dirty'])
     </div>
 
     <!-- Runtime diagnostics -->
-    <Checkbox class="mb-3"
-              id="diagnostics"
-              locale-prefix="config"
-              v-model="config.diagnostics"
-              default="false"
+    <Checkbox
+      class="mb-3"
+      id="diagnostics"
+      locale-prefix="config"
+      v-model="config.diagnostics"
+      default="false"
     ></Checkbox>
 
     <!-- Global Preparation Commands -->
     <div id="global_prep_cmd" class="mb-3 d-flex flex-column">
       <label class="form-label">{{ $t('config.global_prep_cmd') }}</label>
-      <div class="form-text pre-wrap">{{ $t('config.global_prep_cmd_desc') }}</div>
+      <div class="form-text pre-wrap">
+        {{ $t('config.global_prep_cmd_desc') }}
+      </div>
       <PrepCommands
         v-if="Array.isArray(config.global_prep_cmd)"
         v-model="config.global_prep_cmd"
-        @update:model-value="$emit('dirty')" />
+        @update:model-value="$emit('dirty')"
+      />
       <div v-else class="alert alert-warning" role="alert">
         <p>{{ $t('config.prep_invalid') }}</p>
         <pre>{{ config.global_prep_cmd }}</pre>
-        <button type="button" class="btn btn-outline-danger" @click="config.global_prep_cmd = []; $emit('dirty')">
+        <!-- Two statements: Vue needs the semicolon that Prettier would remove. -->
+        <!-- prettier-ignore-attribute @click -->
+        <button
+          type="button"
+          class="btn btn-outline-danger"
+          @click="config.global_prep_cmd = []; $emit('dirty')"
+        >
           {{ $t('config.prep_clear') }}
         </button>
       </div>
     </div>
 
-    <Checkbox v-for="key in ['enable_pairing', 'enable_discovery', 'system_tray']"
-              :key="key" :id="key" v-model="config[key]"
-              class="mb-3" locale-prefix="config" default="true" />
+    <Checkbox
+      v-for="key in ['enable_pairing', 'enable_discovery', 'system_tray']"
+      :key="key"
+      :id="key"
+      v-model="config[key]"
+      class="mb-3"
+      locale-prefix="config"
+      default="true"
+    />
 
     <!-- Hide Tray Controls -->
-    <Checkbox class="mb-3"
-              id="hide_tray_controls"
-              locale-prefix="config"
-              v-model="config.hide_tray_controls"
-              default="false"
+    <Checkbox
+      class="mb-3"
+      id="hide_tray_controls"
+      locale-prefix="config"
+      v-model="config.hide_tray_controls"
+      default="false"
     ></Checkbox>
   </div>
 </template>
 
-<style scoped>
-
-</style>
+<style scoped></style>

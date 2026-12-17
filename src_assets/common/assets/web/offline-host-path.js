@@ -6,7 +6,10 @@
 /** The folder that holds `path`, keeping a drive root such as `D:\`. */
 export function parentHostPath(path) {
   const source = String(path || '').trim()
-  const separatorIndex = Math.max(source.lastIndexOf('\\'), source.lastIndexOf('/'))
+  const separatorIndex = Math.max(
+    source.lastIndexOf('\\'),
+    source.lastIndexOf('/'),
+  )
   if (separatorIndex < 0) return ''
 
   const parent = source.slice(0, separatorIndex)
@@ -21,6 +24,7 @@ export function joinHostPath(root, name) {
   const directory = String(root || '').trim()
   const leaf = String(name || '').trim()
   if (!directory || !leaf) return ''
-  const separator = directory.includes('\\') && !directory.includes('/') ? '\\' : '/'
+  const separator =
+    directory.includes('\\') && !directory.includes('/') ? '\\' : '/'
   return `${directory.replace(/[\\/]+$/, '')}${separator}${leaf}`
 }
