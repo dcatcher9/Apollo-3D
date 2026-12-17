@@ -56,6 +56,7 @@ namespace models::host_sbs_text_mask {
     ComPtr<ID3D11ComputeShader> mask_shader_;
     ComPtr<ID3D11Buffer> mask_constants_;
     plane_t text_, matte_;
+    bool export_alpha8_ = false;
     UINT width_ = 0u, height_ = 0u;
 
     bool plane(UINT width, UINT height, DXGI_FORMAT format, plane_t &out) const {
@@ -77,7 +78,8 @@ namespace models::host_sbs_text_mask {
      * Takes the compiled pass (`host_sbs_shader_cache::host_sbs_text_mask_resolve`). `error` says
      * what was wrong when the result is false; the pass is then unusable.
      */
-    bool initialize(ID3D11Device *device, ID3D11ComputeShader *mask_shader, std::string &error) {
+    bool initialize(ID3D11Device *device, ID3D11ComputeShader *mask_shader, std::string &error, bool export_alpha8 = true) {
+      export_alpha8_ = export_alpha8;
       device_ = device;
       mask_shader_ = mask_shader;
       if (!mask_shader_) {
@@ -97,12 +99,12 @@ namespace models::host_sbs_text_mask {
 
     /** Makes the planes fit a band of this size; they keep their contents while the size stays. */
     bool resize(UINT band_width, UINT band_height) {
-      if (band_width == width_ && band_height == height_ && text_.texture) {
+      if (band_width == width_ && band_height == height_ && matte_.texture) {
         return true;
       }
       width_ = height_ = 0u;
       if (!mask_shader_ || band_width == 0u || band_height == 0u ||
-          !plane(band_width, band_height, DXGI_FORMAT_R32_UINT, text_) ||
+          (export_alpha8_ && !plane(band_width, band_height, DXGI_FORMAT_R32_UINT, text_)) ||
           !plane(band_width, band_height, DXGI_FORMAT_R32_UINT, matte_)) {
         return false;
       }

@@ -816,9 +816,11 @@ namespace {
     // The first frame of a session takes a route, which is a switch from none.
     EXPECT_TRUE(controller.switch_route(false));
     EXPECT_FALSE(controller.switch_route(false));
+    EXPECT_FALSE(controller.uses_host_depth());
     // A text game comes in front: the Host AI path.
     EXPECT_TRUE(controller.switch_route(true));
     EXPECT_FALSE(controller.switch_route(true));
+    EXPECT_TRUE(controller.uses_host_depth());
     // It goes: the export or flat path again.
     EXPECT_TRUE(controller.switch_route(false));
     // A new session starts without a route, whichever one it takes first.

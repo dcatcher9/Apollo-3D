@@ -54,7 +54,6 @@
 #include "config.h"
 #include "depth_coordinate_v2.h"
 #include "generated/sbs_adaptive_state_contract.h"
-#include "host_sbs_completed_subtitle_programs.h"
 #include "host_sbs_gpu_trace.h"
 #include "host_sbs_observation_timeline.h"
 #include "host_sbs_resolution.h"
@@ -69,6 +68,7 @@
 #include "platform/windows/host_sbs_pipeline.h"
 #include "platform/windows/host_sbs_v2_renderer.h"
 #include "prod_zipdepth_convex2x.h"
+#include "host_sbs_text_groups.h"
 #include "host_sbs_text_protection.h"
 #include "sbs_bench_subtitle_qualification.h"
 #include "sbs_bench_depth_coordinate_v2.h"
@@ -1509,6 +1509,8 @@ namespace sbs_bench {
       // Separate actual text mask sidecars; ordinary metric images retain the Base renderer and
       // its attestation.
       bool text_mask_qualification = false;
+      bool text_groups = false;
+      bool text_group_planes = false;
       std::string follow_format;  // bgra8 or gbrpf32le, the raw transport's source format
       std::size_t follow_count = 0;  // the raw transport's exact source frame count
       double pop_strength = -1.0;  // final shared stereo-parallax multiplier; <0 = conf
@@ -1551,6 +1553,12 @@ namespace sbs_bench {
           o.device_conditional_replay = true;
         } else if (a == "--device-conditional-replay-control") {
           o.device_conditional_replay_control = true;
+        } else if (a == "--text-groups") {
+          if (o.text_groups) return false;
+          o.text_groups = true;
+        } else if (a == "--text-group-planes") {
+          if (o.text_group_planes) return false;
+          o.text_group_planes = true;
         } else if (a == "--text-mask-qualification") {
           if (o.text_mask_qualification) return false;
           o.text_mask_qualification = true;
@@ -1584,6 +1592,14 @@ namespace sbs_bench {
       const unsigned direct_geometry_input_count =
         (!o.direct_parallax_root.empty() ? 1u : 0u) +
         (!o.depth_coordinate_v2_manifest.empty() ? 1u : 0u);
+      if (o.text_group_planes && !o.text_groups) {
+        BOOST_LOG(error) << "sbs-bench: --text-group-planes requires --text-groups";
+        return false;
+      }
+      if (o.text_groups && !o.text_mask_qualification) {
+        BOOST_LOG(error) << "sbs-bench: --text-groups requires --text-mask-qualification";
+        return false;
+      }
       if (o.text_mask_qualification && (o.observation_timeline.empty() || o.follow || direct_geometry_input_count != 0u || o.device_conditional_replay || o.device_conditional_replay_control || o.artifacts != artifact_mode_e::evaluation || o.output_every != 1)) {
         BOOST_LOG(error) << "sbs-bench: --text-mask-qualification requires ordinary SDR evaluation, "
                             "an explicit timeline, cadence1, and no replay/follow protocol";
@@ -1985,7 +2001,7 @@ namespace sbs_bench {
     }
 
     // The production V2 pass shared with live Host 3D: b2/b3, the text mask programs and the
-    // shared pin storage. b2 is uploaded after the first source frame reveals the source/output
+    // draw-local eye grid. b2 is uploaded after the first source frame reveals the source/output
     // aspect relationship.
     host_pass::pass_t production_pass;
 
@@ -2040,9 +2056,8 @@ namespace sbs_bench {
     if (o.follow || o.text_mask_qualification) {
       std::string qualification_error;
       // Follow conversion and qualification both take the live route.
-      const auto configuration = models::host_sbs_completed_subtitle_programs::canonical_configuration(fs::path(SUNSHINE_SHADERS_DIR));
       if (estimator) {
-        auto programs = host_pass::prepare_subtitle_programs(*estimator, dev.Get(), configuration);
+        auto programs = host_pass::prepare_subtitle_programs(*estimator, dev.Get(), {fs::path(SUNSHINE_SHADERS_DIR).string(), o.text_mask_qualification});
         qualification_error = programs.error;
         production_pass.adopt(std::move(programs));
         subtitle_draw_ready = production_pass.subtitles_ready();
@@ -2069,6 +2084,11 @@ namespace sbs_bench {
     ComPtr<ID3D11Texture2D> evidence_field_stage;
     ComPtr<ID3D11Buffer> evidence_buffer_stage;
     nlohmann::json qualified_text_mask_frames = nlohmann::json::array();
+    auto &text_groups = production_pass.groups();
+    nlohmann::json grouped_frames = nlohmann::json::array();
+    ComPtr<ID3D11Texture2D> group_stage;
+    ComPtr<ID3D11Texture2D> group_eyes_stage;
+    ComPtr<ID3D11Buffer> group_stats_stage;
     ComPtr<ID3D11Texture2D> warp_mask_tex, warp_mask_stage;
     ComPtr<ID3D11RenderTargetView> warp_mask_rtv;
     ComPtr<ID3D11Texture2D> warp_mapping_tex, warp_mapping_stage;
@@ -2954,7 +2974,7 @@ namespace sbs_bench {
         continue;
       }
 
-      // Composite the ordinary Base diagnostic. Selected shared output is recorded separately.
+      // Base diagnostic for evaluation, grouped scene for conversion.
       const auto comp_t0 = std::chrono::steady_clock::now();
       const bool time_warp = warp_disjoint && warp_start && warp_end;
       if (time_warp) {
@@ -2992,13 +3012,10 @@ namespace sbs_bench {
       );
       const auto ordinary_command = draw_command;
       if (follow_subtitles) {
-        std::string shared_error;
-        host_pass::subtitle_pin_t pin;
-        const bool follow_shared_draw = subtitle_qualification::select_completed_pin(
-          dev.Get(), ctx.Get(), production_pass, draw_command, est, subtitle_render, pin, shared_error
-        );
-        if (!follow_shared_draw && !follow_subtitle_fallback_logged) {
-          BOOST_LOG(warning) << "sbs-bench: follow subtitle authority unavailable; retaining ordinary Base: " << shared_error;
+        const bool grouped =
+          production_pass.prepare_group_field(ctx.Get(), draw_command, subtitle_render, production_subtitles).groups != nullptr;
+        if (!grouped && !follow_subtitle_fallback_logged) {
+          BOOST_LOG(warning) << "sbs-bench: grouped text unavailable, retaining ordinary Base";
           follow_subtitle_fallback_logged = true;
         }
       }
@@ -3077,8 +3094,9 @@ namespace sbs_bench {
         }
         subtitle_qualification::evidence_t evidence;
         std::string qualification_error;
-        const bool rendered = subtitle_draw.record(dev.Get(), ctx.Get(), production_pass,
-          production_pass.command({qualified_sbs_rtv.Get(), vs.Get(), ps.Get(), vp, sampler.Get()}, production_frame, &production_subtitles),
+        const auto qualified_draw = production_pass.command(
+          {qualified_sbs_rtv.Get(), vs.Get(), ps.Get(), vp, sampler.Get()}, production_frame, &production_subtitles);
+        const bool rendered = subtitle_draw.record(dev.Get(), ctx.Get(), production_pass, qualified_draw,
           est, subtitle_render, &evidence, qualification_error);
         if (!rendered) {
           BOOST_LOG(error) << "sbs-bench: selected-compositor draw qualification failed: " << qualification_error;
@@ -3104,7 +3122,7 @@ namespace sbs_bench {
         if (output_digest.empty()) {
           return 6;
         }
-        // Preserve the literal selected t3 input after that exact authenticated draw.
+        // Preserve the literal t3 input of group preparation.
         // This is the native source crop, with no projection, filtering or CPU mask recreation.
         const auto relative_mask = evidence_directory / "selected.u32";
         const auto mask_height = models::text_mask_source_crop_height(frame_width, frame_height);
@@ -3157,7 +3175,7 @@ namespace sbs_bench {
                                step[0u] == models::host_sbs_text_protection::step_current;
           // Protected: a pixel of the mask is held at the plane. Empty: the mask is this
           // observation's and marks nothing, or its depth cannot be used.
-          const bool active = current && evidence.condition[2u] == 1u && evidence.condition[4u] == 2u;
+          const bool active = current && evidence.identity[26u] == 1u;
           if (!current) {
             BOOST_LOG(error) << "sbs-bench: the draw did not bind a current text mask";
             return 6;
@@ -3174,13 +3192,97 @@ namespace sbs_bench {
               {"word_count", bytes / 4u}, {"byte_count", bytes}, {"format", "uint32-little-endian"}};
           };
           const auto &publication = est.publication;
+          if (o.text_groups) {
+            const auto content = est.field_content;
+            const auto grid = evidence.grid;
+            nlohmann::json labels, coverage;
+            if (!grid.groups || !export_native_band_texture(dev.Get(), ctx.Get(), grid.groups, DXGI_FORMAT_R32_UINT,
+                  "r32_uint_little_endian_block_id", fs::path(o.out), evidence_directory / "groups.u32",
+                  {0u, 0u, grid.columns, grid.rows}, group_stage, labels) ||
+                !export_native_band_texture(dev.Get(), ctx.Get(), grid.coverage, DXGI_FORMAT_R32_UINT,
+                  "r32_uint_little_endian_depth_bits_4x4", fs::path(o.out), evidence_directory / "coverage.u32",
+                  {0u, 0u, grid.columns, grid.rows}, group_stage, coverage)) {
+              BOOST_LOG(error) << "sbs-bench: text group export failed";
+              return 6;
+            }
+            grouped_frames.push_back({
+              {"completed_frame_id", est.completed_frame_id}, {"observation_timestamp_us", publication.observation_timestamp_us},
+              {"source_snapshot_sha256", exact_source_sha256}, {"selected_mask_sha256", mask_digest},
+              {"field_size", {est.field_width, est.field_height}},
+              {"field_content", {content.left, content.top, content.right, content.bottom}},
+              {"labels", std::move(labels)}, {"coverage", std::move(coverage)}
+            });
+            // Export the immutable Base sampled by the group pass.
+            if (o.text_group_planes && !export_native_band_texture(dev.Get(), ctx.Get(), est.final_parallax(),
+                  DXGI_FORMAT_R32_FLOAT, "r32_float_little_endian_base_q", fs::path(o.out),
+                  evidence_directory / "base.f32",
+                  {0u, 0u, static_cast<UINT>(est.field_width), static_cast<UINT>(est.field_height)},
+                  final_parallax_field_stage, grouped_frames.back()["base"])) {
+              BOOST_LOG(error) << "sbs-bench: text group Base export failed";
+              return 6;
+            }
+            if (o.text_group_planes) {
+              const auto stats = evidence_directory / "planes.u32";
+              const UINT bytes = 16u * (grid.columns * grid.rows + 1u);
+              if (!dump_text_mask_working_buffer(dev.Get(), ctx.Get(), text_groups.stats(), bytes,
+                                                fs::path(o.out) / stats, group_stats_stage) ||
+                  !export_native_band_texture(dev.Get(), ctx.Get(), evidence.eyes, DXGI_FORMAT_R32_FLOAT,
+                    "r32_float_little_endian_stacked_eyes", fs::path(o.out), evidence_directory / "eyes.f32",
+                    {0u, 0u, subtitle_render.source_width, 2u * subtitle_render.source_height},
+                    group_eyes_stage, grouped_frames.back()["eyes"])) {
+                BOOST_LOG(error) << "sbs-bench: grouped GPU draw export failed";
+                return 6;
+              }
+              // Time only the live compute and ordinary scene draw, after the evidence
+              // copies. Batch the queries so there is no CPU wait between samples.
+              if (time_warp) {
+                std::array<ComPtr<ID3D11Query>, 8> stamps;
+                D3D11_QUERY_DESC desc {D3D11_QUERY_TIMESTAMP, 0};
+                for (auto &stamp : stamps) {
+                  if (FAILED(dev->CreateQuery(&desc, &stamp))) return 7;
+                }
+                ctx->Begin(warp_disjoint.Get());
+                ctx->End(stamps.front().Get());
+                for (std::size_t i = 1; i < stamps.size(); ++i) {
+                  auto sample = qualified_draw;
+                  if (!production_pass.prepare_group_field(ctx.Get(), sample, subtitle_render, production_subtitles).groups ||
+                      !platf::dxgi::record_host_sbs_v2_draw(ctx.Get(), sample)) {
+                    ctx->End(warp_disjoint.Get());
+                    return 7;
+                  }
+                  ctx->End(stamps[i].Get());
+                }
+                ctx->End(warp_disjoint.Get());
+                ctx->Flush();
+                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock {};
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                HRESULT hr;
+                while ((hr = ctx->GetData(warp_disjoint.Get(), &clock, sizeof(clock), D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) {
+                  if (std::chrono::steady_clock::now() >= deadline) return 7;
+                  std::this_thread::sleep_for(std::chrono::microseconds(100));
+                }
+                if (hr != S_OK || clock.Disjoint || !clock.Frequency) return 7;
+                std::array<double, 7> ms {};
+                UINT64 previous = 0;
+                for (std::size_t i = 0; i < stamps.size(); ++i) {
+                  UINT64 tick;
+                  if (ctx->GetData(stamps[i].Get(), &tick, sizeof(tick), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK || tick < previous) return 7;
+                  if (i) ms[i - 1] = double(tick - previous) * 1000.0 / double(clock.Frequency);
+                  previous = tick;
+                }
+                std::sort(ms.begin(), ms.end());
+                grouped_frames.back()["gpu_ms"]["grouped_total"] = ms[ms.size() / 2];
+              }
+              grouped_frames.back()["planes"] = {{"file", stats.generic_string()}, {"sha256", sha256_file_hex(fs::path(o.out) / stats)}};
+            }
+          }
           qualified_text_mask_frames.push_back({
             {"observation_ordinal", global_sequence}, {"source_file", current_frame.filename().string()},
             {"source_file_id", output_id}, {"source_snapshot_sha256", exact_source_sha256}, {"source_size", {frame_width, frame_height}},
             {"completed_frame_id", est.completed_frame_id}, {"observation_timestamp_us", publication.observation_timestamp_us},
             {"transaction_token", publication.transaction_token}, {"analysis_generation", publication.analysis_generation},
             {"bindings_observed", evidence.bindings_observed},
-            {"text_identity", evidence.identity}, {"condition_params", evidence.condition},
+            {"text_identity", evidence.identity},
             {"branch", active ? "active" : "empty"}, {"step", step},
             {"step_buffer", binding(step_path, sizeof(step))},
             {"selected_mask", {{"file", relative_mask.generic_string()}, {"sha256", mask_digest},
@@ -3188,9 +3290,7 @@ namespace sbs_bench {
                 {"byte_count", static_cast<std::uint64_t>(frame_width) * mask_height * 4u}, {"format", "r32_uint_little_endian_0_1_or_2"}}},
             {"alpha8", alpha8}, {"output_file", relative_output.generic_string()}, {"output_sha256", output_digest},
             {"output_size", {sbs_w, sbs_h}},
-            {"shared_warp", {{"renderer", "shared-ui-pin-band"}, {"shape", evidence.shared_warp_shape},
-                {"draw_serial", evidence.shared_warp_serial},
-                {"active_rows", evidence.shared_warp_rows}}}
+            {"renderer", "ordinary-v2"}, {"group_shader_sha256", text_groups.closure()}
           });
         }
       }
@@ -3615,8 +3715,18 @@ namespace sbs_bench {
         return 8;
       }
       {
+        if (o.text_groups && (grouped_frames.size() != completed_frame_count ||
+            !publish_json_atomically(fs::path(o.out) / "text_groups.json", {
+              {"schema", 2u}, {"shader_source_closure_sha256", text_groups.closure()},
+              {"minimum_depth_cells", models::host_sbs_text_groups::minimum_depth_cells},
+              {"has_base", o.text_group_planes},
+              {"executable_sha256", executable_digest}, {"frames", grouped_frames}
+            }))) {
+          BOOST_LOG(error) << "sbs-bench: could not publish text group evidence";
+          return 8;
+        }
         if (!publish_json_atomically(fs::path(o.out) / "text_mask_qualification.json", {
-              {"schema", 9u}, {"status", "COMPLETE"},
+              {"schema", 11u}, {"status", "COMPLETE"},
               {"role", "file-fed-actual-completed-text-mask"},
               {"source_transfer", "encoded-srgb"}, {"frame_count", completed_frame_count}, {"executable_sha256", executable_digest},
               {"observation_timeline", {"text-mask/observation.timeline", observation_timeline_sha256}},

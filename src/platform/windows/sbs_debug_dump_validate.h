@@ -41,22 +41,6 @@ namespace platf::sbs_debug {
     );
 
     /**
-     * True when the captured text-plane state is canonical and is the state of `completed`'s own
-     * frame: same frame, analysis generation, source time, source and field extents, band rows
-     * and content rectangle.
-     */
-    bool subtitle_plane_state_matches_frame(
-      const std::vector<std::uint8_t> &plane,
-      const frame &completed
-    );
-
-    /** True when the six condition words the draw reads agree with the captured plane state. */
-    bool subtitle_condition_matches_plane_state(
-      const std::vector<std::uint8_t> &condition,
-      const std::vector<std::uint8_t> &plane
-    );
-
-    /**
      * Validate one optional diagnostic completion ring and require the dump's matched root.
      * Every record carries the text observation of its own frame. The mask network's abstention
      * holds no text; a root that asked for an observation without the network may hold the text
@@ -105,22 +89,17 @@ namespace platf::sbs_debug {
     ) noexcept;
 
     /**
-     * True when the 32 identity words name the observation the plane state is of, the completed
-     * frame's, with the completion's analysis generation, source, mask rows, field and content,
-     * their clock is the completed frame's or a kept depth's earlier one that the scene's state
-     * carries, and their mask word agrees with the plane state and the scene's state.
+     * Check the observed frame, analysis generation, source, mask rows, field and
+     * content against SCT6. Its depth clock must match the retained scene owner.
      */
     bool text_identity_matches_completion(
       const std::vector<std::uint8_t> &identity,
-      const std::vector<std::uint8_t> &plane,
       const std::vector<float> &state,
       const frame &completed
     ) noexcept;
 
     /**
-     * The text protection's resources arrive together. Without the plane state and identity
-     * there is no subtitle evidence; with them the scene's field, the condition and the band
-     * must be there too, on a field size the mask network is calibrated for.
+     * Text evidence requires the identity, band and a matching scene field.
      */
     bool subtitle_capture_resources_are_authenticated(const frame &completed) noexcept;
 

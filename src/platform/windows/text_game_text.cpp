@@ -303,7 +303,7 @@ namespace platf::dxgi {
     if (diagnostics && now - logged_at_ >= std::chrono::seconds(5)) {
       logged_at_ = now;
       BOOST_LOG(info) << "Game 3D text: frames with the helper's text="sv << frames_given_ << " without="sv << frames_without_
-                      << " observations protected="sv << observations_protected_ << " not protected="sv << observations_unprotected_
+                      << " observations with confirmed ink="sv << observations_protected_ << " without confirmed ink="sv << observations_unprotected_
                       << " rows="sv << rows_.top << '+' << (rows_.end - rows_.top);
       frames_given_ = frames_without_ = observations_protected_ = observations_unprotected_ = 0u;
     }

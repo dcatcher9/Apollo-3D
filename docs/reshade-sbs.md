@@ -7856,8 +7856,8 @@ route: with a text game in front the button produces the Host package, as for an
 
 **The text.** The helper's text is the frame's text mask in the Host 3D text chain, in place of
 the mask the host's own network makes for a video. From there on a text game's text is treated
-exactly as a video subtitle is: the same plane rule, the same pin, the same rule for keeping or
-inferring depth. How the helper's picture becomes the mask is described under
+like a video subtitle. Host 3D applies the same depth reuse policy, groups the visible ink on the
+depth grid, computes per-group P05/P95 and renders the ordinary per-eye scene field. How the helper's picture becomes the mask is described under
 [Given text mask](host-sbs.md#given-text-mask).
 
 **Without the helper's text.** In a game with a loaded helper, the helper's text is used only

@@ -81,8 +81,6 @@ namespace platf::sbs_debug {
     enum class collection_stage_e : std::uint8_t {
       shadow_state,
       shadow_frame_stats,
-      subtitle_plane_state,
-      subtitle_condition_params,
       text_identity,
       text_band,
       gpu_trace_ring,
@@ -125,8 +123,6 @@ namespace platf::sbs_debug {
       staged_texture shadow_vertical;
       staged_texture shadow_vertical_conditioned;
       staged_texture shadow_final;
-      staged_buffer subtitle_plane_state;
-      staged_buffer subtitle_condition_params;
       staged_buffer text_identity;
       staged_texture text_band;
       staged_buffer gpu_trace_ring;
@@ -143,7 +139,7 @@ namespace platf::sbs_debug {
       std::vector<std::uint8_t> normalization_state_bytes;
       collection_stage_e collection_stage = collection_stage_e::shadow_state;
 
-      bool subtitle_plane_active = false;
+      bool text_active = false;
       bool gpu_trace_requested = false;
       bool depth_input_source_available = false;
       bool depth_health_state_requested = false;
@@ -547,34 +543,15 @@ namespace platf::sbs_debug {
                     job.shadow_frame_stats,
                     budget
                   ),
-                  stage_e::subtitle_plane_state
-                )) return;
-            break;
-
-          case stage_e::subtitle_plane_state:
-            if (!pending.subtitle_plane_active) {
-              pending.collection_stage = stage_e::gpu_trace_ring;
-              break;
-            }
-            if (!collect_required(
-                  collect_buffer(
-                    ctx,
-                    pending.subtitle_plane_state,
-                    job.subtitle_plane_state,
-                    budget
-                  ),
-                  stage_e::subtitle_condition_params
-                )) return;
-            break;
-
-          case stage_e::subtitle_condition_params:
-            if (!collect_required(
-                  collect_buffer(ctx, pending.subtitle_condition_params, job.subtitle_condition_params, budget),
                   stage_e::text_identity
                 )) return;
             break;
 
           case stage_e::text_identity:
+            if (!pending.text_active) {
+              pending.collection_stage = stage_e::gpu_trace_ring;
+              break;
+            }
             if (!collect_required(
                   collect_buffer(ctx, pending.text_identity, job.text_identity, budget),
                   stage_e::text_band
@@ -639,23 +616,9 @@ namespace platf::sbs_debug {
               );
               return;
             }
-            // The plane state is the completed frame's own, also when its depth was kept.
-            if (pending.subtitle_plane_active && !detail::subtitle_plane_state_matches_frame(
-                  job.subtitle_plane_state,
-                  job.completed
-                )) {
-              finish_poll();
-              fail_capture("the text plane's state is not canonical or not this completion's", false);
-              return;
-            }
-            if (pending.subtitle_plane_active && !detail::subtitle_condition_matches_plane_state(
-                  job.subtitle_condition_params, job.subtitle_plane_state)) {
-              finish_poll();
-              fail_capture("the condition the draw reads does not match the text plane's state", false);
-              return;
-            }
-            if (pending.subtitle_plane_active && !detail::text_identity_matches_completion(
-                  job.text_identity, job.subtitle_plane_state, job.shadow_state, job.completed)) {
+            // The current text identity can refer to a retained depth owner.
+            if (pending.text_active && !detail::text_identity_matches_completion(
+                  job.text_identity, job.shadow_state, job.completed)) {
               finish_poll();
               fail_capture("the text mask's identity does not match the completed observation", false);
               return;
@@ -1055,9 +1018,8 @@ namespace platf::sbs_debug {
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
-      const bool subtitle_plane_active =
+      const bool text_active =
         !completed.subtitle_work_suppressed &&
-        completed.subtitle_plane_state != nullptr &&
         completed.text_identity != nullptr;
       if (!detail::subtitle_capture_resources_are_authenticated(completed)) {
         BOOST_LOG(warning)
@@ -1136,7 +1098,7 @@ namespace platf::sbs_debug {
       job.preprocess = &capture_calibration->preprocess;
       job.warp_map_available = completed.warp_map != nullptr;
       job.warp_mask_available = completed.warp_mask != nullptr;
-      pending->subtitle_plane_active = subtitle_plane_active;
+      pending->text_active = text_active;
       pending->gpu_trace_requested = completed.gpu_trace_ring != nullptr &&
         gpu_trace_shader_identity_matches_contract(completed.gpu_trace_provenance);
       pending->depth_input_source_available =
@@ -1212,19 +1174,8 @@ namespace platf::sbs_debug {
           models::depth_coordinate_v2::frame_stats_float_count * sizeof(float),
           pending->shadow_frame_stats
         );
-      if (staged && subtitle_plane_active) {
+      if (staged && text_active) {
         staged =
-          stage_buffer(
-            device,
-            ctx,
-            completed.subtitle_plane_state,
-            subtitle_plane_state_word_count * sizeof(std::uint32_t),
-            pending->subtitle_plane_state
-          ) &&
-          stage_exact_scalar_buffer(
-            device, ctx, completed.subtitle_condition_params, subtitle_condition_param_word_count,
-            pending->subtitle_condition_params
-          ) &&
           stage_exact_scalar_buffer(
             device, ctx, completed.text_identity, text_identity_word_count,
             pending->text_identity
@@ -1290,24 +1241,18 @@ namespace platf::sbs_debug {
 
       if (completed.actual_draw.requested) {
         const auto &e = completed.actual_draw;
-        const std::array<ID3D11ShaderResourceView *, actual_draw_texture_count> textures {
-          e.matte.Get(),
-          e.shared_pin_weights.Get(), e.shared_pin_field.Get(), e.shared_pin_rows.Get(),
-          e.shared_pin_mapping.Get(), e.shared_pin_boundary.Get()
-        };
-        const std::array<std::size_t, actual_draw_texture_count> texture_artifacts {0u, 3u, 4u, 5u, 7u, 8u};
+        const std::array<ID3D11ShaderResourceView *, actual_draw_texture_count> textures {e.matte.Get(), e.eyes.Get()};
         for (std::size_t i = 0u; i < textures.size(); ++i) {
-          const auto artifact = texture_artifacts[i];
+          const auto artifact = i;
           job.actual_draw_available[artifact] = e.captured && textures[i] &&
             stage_texture(device, ctx, textures[i], pending->actual_draw_textures[i]);
           if (!job.actual_draw_available[artifact]) job.actual_draw_unavailable[artifact] = !e.captured ? e.unavailable_reason :
             !textures[i] ? "not bound by observed draw" : "optional texture staging failed";
         }
-        const std::array<ID3D11Buffer *, 3u> constants {e.geometry_constants.Get(), e.subtitle_constants.Get(), e.shared_pin_geometry.Get()};
-        const std::array<UINT, 3u> constant_bytes {48u, 32u, 16u};
-        const std::array<std::size_t, 3u> constant_artifacts {1u, 2u, 6u};
+        const std::array<ID3D11Buffer *, 2u> constants {e.geometry_constants.Get(), e.subtitle_constants.Get()};
+        const std::array<UINT, 2u> constant_bytes {48u, 32u};
         for (std::size_t i = 0u; i < constants.size(); ++i) {
-          const auto artifact = constant_artifacts[i];
+          const auto artifact = actual_draw_texture_count + i;
           job.actual_draw_available[artifact] = e.captured && constants[i] &&
             stage_exact_constants(device, ctx, constants[i], constant_bytes[i], pending->actual_draw_buffers[i]);
           if (!job.actual_draw_available[artifact]) job.actual_draw_unavailable[artifact] = !e.captured ? e.unavailable_reason :
@@ -1338,8 +1283,6 @@ namespace platf::sbs_debug {
       job.completed.shadow_vertical_majorant = nullptr;
       job.completed.shadow_vertical_conditioned = nullptr;
       job.completed.shadow_final_parallax = nullptr;
-      job.completed.subtitle_plane_state = nullptr;
-      job.completed.subtitle_condition_params = nullptr;
       job.completed.text_identity = nullptr;
       job.completed.text_band = nullptr;
       job.completed.gpu_trace_ring = nullptr;

@@ -31,7 +31,6 @@
 #include <src/generated/depth_coordinate_v2_contract.h>
 #include <src/depth_coordinate_v2.h>
 #include <src/host_sbs_gpu_trace.h>
-#include <src/host_sbs_subtitle_plane.h>
 #include <src/host_sbs_shader_cache.h>
 #include <src/platform/windows/sbs_debug_dump.h>
 #include <src/platform/windows/sbs_debug_dump_async.h>
@@ -49,13 +48,6 @@ namespace {
     std::vector<std::uint8_t> bytes(sizeof(words));
     std::memcpy(bytes.data(), words.data(), sizeof(words));
     return bytes;
-  }
-
-  bool plane_state_matches_frame(
-    const models::host_sbs_subtitle_plane::words_t &plane,
-    const platf::sbs_debug::frame &frame
-  ) {
-    return dump_detail::subtitle_plane_state_matches_frame(word_bytes(plane), frame);
   }
 
   platf::sbs_debug::frame subtitle_frame(
@@ -113,39 +105,6 @@ namespace {
       .authority = models::depth_analysis_authority_e::full_source,
     };
     return frame;
-  }
-
-  models::host_sbs_subtitle_plane::words_t current_subtitle_plane(
-    const platf::sbs_debug::frame &frame, const bool text_held,
-    const bool current_valid = true, const float target = 0.001f
-  ) {
-    models::host_sbs_subtitle_plane::words_t words {};
-    words[0u] = v2::subtitle_plane_state_schema;
-    words[1u] = v2::subtitle_plane_state_tag;
-    words[v2::subtitle_plane_flags_word] = current_valid ? v2::subtitle_plane_current_valid_flag : 0u;
-    words[v2::subtitle_plane_current_slot_mask_word] = current_valid && text_held ? 1u : 0u;
-    const auto put64 = [&words](const std::size_t index, const std::uint64_t value) {
-      words[index] = static_cast<std::uint32_t>(value);
-      words[index + 1u] = static_cast<std::uint32_t>(value >> 32u);
-    };
-    put64(v2::subtitle_plane_frame_offset, frame.matched_frame_id);
-    put64(v2::subtitle_plane_analysis_generation_offset, frame.depth_input_region.analysis_generation);
-    put64(v2::subtitle_plane_observation_timestamp_offset, frame.matched_observation_timestamp_us);
-    words[v2::subtitle_plane_source_extent_offset] = frame.depth_input_region.width();
-    words[v2::subtitle_plane_source_extent_offset + 1u] = frame.depth_input_region.height();
-    words[v2::subtitle_plane_field_extent_offset] = static_cast<std::uint32_t>(frame.field_width);
-    words[v2::subtitle_plane_field_extent_offset + 1u] = static_cast<std::uint32_t>(frame.field_height);
-    // The two words after the field extent are reserved and stay zero.
-    words[v2::subtitle_plane_content_offset] = frame.field_content.left;
-    words[v2::subtitle_plane_content_offset + 1u] = frame.field_content.top;
-    words[v2::subtitle_plane_content_offset + 2u] = frame.field_content.right;
-    words[v2::subtitle_plane_content_offset + 3u] = frame.field_content.bottom;
-    const auto a = v2::subtitle_plane_adaptive_offset;
-    words[a] = 1u; words[a + 1u] = 8u;
-    words[a + 3u] = std::bit_cast<std::uint32_t>(current_valid && !text_held ? 0.0f : target);
-    put64(a + 4u, frame.matched_observation_timestamp_us);
-    words[a + 12u] = std::bit_cast<std::uint32_t>(v2::display_budget());
-    return words;
   }
 
   std::vector<std::uint8_t> canonical_gpu_trace_ring(
@@ -236,7 +195,7 @@ namespace {
     );
     const auto flags =
       (branch_gated ? gpu_trace::subtitle_branch_gated :
-                      gpu_trace::text_mask_record_submitted | gpu_trace::condition_executed) |
+                      gpu_trace::text_mask_record_submitted) |
       (frame.input_domain_reset ? gpu_trace::input_domain_reset : 0u);
     set(gpu_trace::record_word_e::flags, flags);
     set(gpu_trace::record_word_e::host_subtitle_outcome,
@@ -263,20 +222,28 @@ namespace {
       &request,
       sizeof(request)
     );
-    const auto plane_state =
-      base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
-    const auto target = std::bit_cast<std::uint32_t>(0.01f);
-    const auto plane = current_subtitle_plane(
-      frame, subtitle_current, subtitle_current, 0.01f);
-    std::copy(plane.begin(), plane.end(), words.begin() + plane_state);
-    const auto condition = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_condition_begin);
-    words[condition] = v2::subtitle_condition_param_schema;
-    words[condition + 1u] = v2::subtitle_condition_param_tag;
-    if (subtitle_current) {
-      words[condition + 2u] = 1u;
-      words[condition + 4u] = v2::subtitle_condition_param_fully_active_value;
-      words[condition + 5u] = target;
-    }
+    auto *id = words.data() + base + gpu_trace::word_index(gpu_trace::record_word_e::identity_begin);
+    const auto put = [id](unsigned i, std::uint64_t v) {
+      id[i] = std::uint32_t(v);
+      id[i + 1] = std::uint32_t(v >> 32);
+    };
+    id[0] = v2::text_identity_schema;
+    id[1] = v2::text_identity_tag;
+    id[2] = id[23] = subtitle_current;
+    put(4, frame.matched_frame_id);
+    put(6, frame.depth_input_region.analysis_generation);
+    id[8] = frame.depth_input_region.width();
+    id[9] = id[11] = frame.depth_input_region.height();
+    id[12] = frame.field_width;
+    id[13] = frame.field_height;
+    id[16] = frame.field_content.left;
+    id[17] = frame.field_content.top;
+    id[18] = frame.field_content.right;
+    id[19] = frame.field_content.bottom;
+    put(20, frame.matched_observation_timestamp_us);
+    id[22] = v2::text_identity_recipe;
+    put(24, frame.matched_observation_timestamp_us);
+    id[26] = 1u;
     set(gpu_trace::record_word_e::observation_timestamp_low, static_cast<std::uint32_t>(frame.matched_observation_timestamp_us));
     set(gpu_trace::record_word_e::observation_timestamp_high, static_cast<std::uint32_t>(frame.matched_observation_timestamp_us >> 32u));
 
@@ -306,31 +273,9 @@ namespace {
     std::memcpy(bytes.data() + index * sizeof(value), &value, sizeof(value));
   }
 
-  // A usable observation with `covered` protected source pixels held at the plane.
-  models::host_sbs_subtitle_plane::words_t protected_subtitle_plane(
-    const platf::sbs_debug::frame &frame, const std::uint32_t covered = 4000u
-  ) {
-    auto words = current_subtitle_plane(frame, true);
-    words[v2::subtitle_plane_adaptive_offset + 13u] = covered;
-    return words;
-  }
-
-  // The six words the draw reads for a plane state that holds text at its plane.
-  models::host_sbs_subtitle_plane::condition_words_t active_condition(
-    const models::host_sbs_subtitle_plane::words_t &plane
-  ) {
-    models::host_sbs_subtitle_plane::condition_words_t words {};
-    words[0u] = v2::subtitle_condition_param_schema;
-    words[1u] = v2::subtitle_condition_param_tag;
-    words[v2::subtitle_condition_param_current_count_word] = 1u;
-    words[v2::subtitle_condition_param_active_word] = v2::subtitle_condition_param_fully_active_value;
-    words[v2::subtitle_condition_param_target_word] = plane[v2::subtitle_plane_adaptive_offset + 3u];
-    return words;
-  }
 
   struct text_protection_fixture {
     platf::sbs_debug::frame completed;
-    models::host_sbs_subtitle_plane::words_t plane {};
     std::array<std::uint32_t, v2::text_identity_word_count> identity {};
     std::vector<float> state;
   };
@@ -344,7 +289,6 @@ namespace {
     completed.matched_frame_id = 0x200000041ull;
     completed.matched_observation_timestamp_us = 0x300000001ull;
     completed.depth_input_region.analysis_generation = 0x400000011ull;
-    fixture.plane = protected_subtitle_plane(completed);
 
     auto &identity = fixture.identity;
     identity[0u] = v2::text_identity_schema;
@@ -369,7 +313,10 @@ namespace {
     identity[20u] = static_cast<std::uint32_t>(completed.matched_observation_timestamp_us);
     identity[21u] = static_cast<std::uint32_t>(completed.matched_observation_timestamp_us >> 32u);
     identity[22u] = v2::text_identity_recipe;
-    identity[v2::text_identity_matte_valid_word] = 1u;
+    identity[23] = 1u;
+    identity[24] = identity[20];
+    identity[25] = identity[21];
+    identity[26] = 1u;
 
     // The scene-state tests validate its seal separately; these tests join the identity to
     // a full-sized completed state.
@@ -384,7 +331,7 @@ namespace {
 
   bool identity_matches(const text_protection_fixture &fixture) {
     return dump_detail::text_identity_matches_completion(
-      word_bytes(fixture.identity), word_bytes(fixture.plane), fixture.state, fixture.completed);
+      word_bytes(fixture.identity), fixture.state, fixture.completed);
   }
 
   class scoped_dump_trigger_environment {
@@ -656,8 +603,6 @@ namespace {
       completed.depth_input_region.bottom = test_case.source_height;
       completed.depth_input_region.tensor_content = completed.field_content;
       completed.shadow_final_parallax = resource;
-      completed.subtitle_plane_state = resource;
-      completed.subtitle_condition_params = resource;
       completed.text_identity = resource;
       completed.text_band = resource;
       completed.text_mask_width = 544u;
@@ -673,7 +618,6 @@ namespace {
       EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(wrong_mask));
       for (auto member : {
              &platf::sbs_debug::frame::shadow_final_parallax,
-             &platf::sbs_debug::frame::subtitle_condition_params,
              &platf::sbs_debug::frame::text_band,
            }) {
         auto partial = completed;
@@ -692,26 +636,17 @@ namespace {
     auto none = gpu_trace_frame();
     EXPECT_TRUE(dump_detail::subtitle_capture_resources_are_authenticated(none));
 
-    auto state_only = gpu_trace_frame();
-    state_only.subtitle_plane_state = resource;
-    EXPECT_TRUE(dump_detail::subtitle_capture_resources_are_authenticated(state_only))
-      << "a plane state with no identity is a frame nothing was published for";
-
     auto identity_only = gpu_trace_frame();
     identity_only.text_identity = resource;
     EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(identity_only));
 
-    auto missing_rest = gpu_trace_frame();
-    missing_rest.subtitle_plane_state = resource;
-    missing_rest.text_identity = resource;
-    EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(missing_rest));
   }
 
   TEST(SbsDebugDumpTensorGridTest, MaskProfileFollowsTheAnalysisRectangleAndAllowsBoundaryHold) {
     int sentinel = 0;
     auto *const resource = reinterpret_cast<ID3D11ShaderResourceView *>(&sentinel);
     auto frame = gpu_trace_frame();
-    frame.shadow_final_parallax = frame.subtitle_plane_state = frame.subtitle_condition_params = resource;
+    frame.shadow_final_parallax = resource;
     frame.text_identity = frame.text_band = resource;
     const auto set_crop = [&](const UINT width, const UINT height) {
       const models::depth_source_rect_t rect {10u, 20u, 10u + width, 20u + height};
@@ -747,7 +682,6 @@ namespace {
 
   TEST(SbsDebugDumpTextProtectionTest, IdentityNamesTheObservationOfThePlaneState) {
     const auto fixture = current_text_protection_fixture();
-    ASSERT_TRUE(plane_state_matches_frame(fixture.plane, fixture.completed));
     ASSERT_TRUE(identity_matches(fixture));
     for (std::size_t index = 0u; index < fixture.identity.size(); ++index) {
       auto forged = fixture;
@@ -765,54 +699,20 @@ namespace {
     EXPECT_FALSE(identity_matches(forged));
     EXPECT_FALSE(dump_detail::text_identity_matches_completion(
       std::vector<std::uint8_t>(word_bytes(fixture.identity).size() - 4u),
-      word_bytes(fixture.plane), fixture.state, fixture.completed));
+      fixture.state, fixture.completed));
   }
 
-  TEST(SbsDebugDumpTextProtectionTest, MaskWordAgreesWithThePlaneStateAndTheScene) {
-    const auto fixture = current_text_protection_fixture();
-    constexpr auto mask_current = 2u;
-    constexpr auto mask_current_copy = v2::text_identity_matte_valid_word;
-
-    // The mask is current and the scene is usable, so the plane state must say both are.
-    auto unusable = fixture;
-    unusable.plane[v2::subtitle_plane_flags_word] = 0u;
-    unusable.plane[v2::subtitle_plane_current_slot_mask_word] = 0u;
-    EXPECT_FALSE(identity_matches(unusable));
-
-    // A current mask can protect nothing.
-    auto nothing_protected = fixture;
-    nothing_protected.plane = current_subtitle_plane(fixture.completed, false);
-    EXPECT_TRUE(identity_matches(nothing_protected));
-
-    // The mask network did not run for the observation: the plane state cannot be usable.
-    auto no_mask = fixture;
-    no_mask.identity[mask_current] = no_mask.identity[mask_current_copy] = 0u;
-    EXPECT_FALSE(identity_matches(no_mask));
-    no_mask.plane = current_subtitle_plane(fixture.completed, false, false);
-    EXPECT_TRUE(identity_matches(no_mask));
-
-    // The scene's state is not published for this source time: nothing is usable either.
-    auto stale_scene = fixture;
-    stale_scene.state[v2::gain_last_observation_low] = std::bit_cast<float>(fixture.identity[20u] + 1u);
-    EXPECT_FALSE(identity_matches(stale_scene));
-    stale_scene.plane = current_subtitle_plane(fixture.completed, false, false);
-    EXPECT_TRUE(identity_matches(stale_scene)) << "the mask stays current while the depth is not usable";
-
-    auto invalid_scene = fixture;
-    invalid_scene.state[v2::frame_valid] = 0.0f;
-    EXPECT_FALSE(identity_matches(invalid_scene));
-    invalid_scene.state[v2::renderer_authorization_bits] = 0.0f;
-    invalid_scene.plane = current_subtitle_plane(fixture.completed, false, false);
-    EXPECT_TRUE(identity_matches(invalid_scene));
-
-    // A picture too large for the mask cannot have a current one.
-    auto too_large = fixture;
-    too_large.completed.depth_input_region.source_width =
-      too_large.completed.depth_input_region.right = v2::text_band_max_extent + 1u;
-    EXPECT_FALSE(identity_matches(too_large));
+  TEST(SbsDebugDumpTextProtectionTest, MaskMustBelongToTheCompletedScene) {
+    auto fixture = current_text_protection_fixture();
+    ASSERT_TRUE(identity_matches(fixture));
+    fixture.identity[26] = 0;
+    EXPECT_FALSE(identity_matches(fixture));
+    fixture.state[v2::frame_valid] = 0.0f;
+    EXPECT_TRUE(identity_matches(fixture));
+    fixture.identity[27] = 1;
+    EXPECT_FALSE(identity_matches(fixture));
   }
 
-  // The clock in identity words 20/21, and the scene state's clock it is compared with.
   void set_identity_clock(text_protection_fixture &fixture, const std::uint64_t clock) {
     fixture.identity[20u] = static_cast<std::uint32_t>(clock);
     fixture.identity[21u] = static_cast<std::uint32_t>(clock >> 32u);
@@ -833,7 +733,6 @@ namespace {
     set_identity_clock(kept, scene_clock);
     set_scene_clock(kept, scene_clock);
     kept.completed.gpu_undecided_completion = true;
-    ASSERT_TRUE(plane_state_matches_frame(kept.plane, kept.completed));
     ASSERT_TRUE(identity_matches(kept));
 
     // Only a root the GPU decided can keep a depth.
@@ -870,7 +769,6 @@ namespace {
     ++held.completed.matched_frame_id;
     held.completed.matched_observation_timestamp_us += 33333u;
     held.completed.gpu_undecided_completion = true;
-    EXPECT_FALSE(plane_state_matches_frame(held.plane, held.completed));
     EXPECT_FALSE(identity_matches(held));
 
     // The same at an unchanged source time: the older frame is still not the completed one.
@@ -956,54 +854,6 @@ namespace {
     EXPECT_TRUE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 1u, 8u, 8u));
     EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 2u, 8u, 16u));
     EXPECT_FALSE(accepts(DXGI_FORMAT_R16G16B16A16_FLOAT, 1280u, band_height, row_bytes, byte_count));
-  }
-
-  TEST(SbsDebugDumpTextProtectionTest, ConditionWordsAgreeWithThePlaneState) {
-    const auto frame = subtitle_frame({0u, 0u, 770u, 434u}, 1920u, 1080u);
-    const auto matches = [](const models::host_sbs_subtitle_plane::condition_words_t &condition,
-                            const models::host_sbs_subtitle_plane::words_t &plane) {
-      return dump_detail::subtitle_condition_matches_plane_state(word_bytes(condition), word_bytes(plane));
-    };
-    const auto held = protected_subtitle_plane(frame);
-    const auto active = active_condition(held);
-    ASSERT_TRUE(matches(active, held));
-    for (const auto &[word, value] : std::array<std::pair<std::size_t, std::uint32_t>, 6u> {{
-           {0u, v2::subtitle_condition_param_schema + 1u},
-           {1u, 0u},
-           {v2::subtitle_condition_param_current_count_word, 2u},
-           {v2::subtitle_condition_param_current_kind_mask_word, 1u},
-           {v2::subtitle_condition_param_active_word, 1u},
-           {v2::subtitle_condition_param_target_word, active[v2::subtitle_condition_param_target_word] ^ 1u},
-         }}) {
-      auto changed = active;
-      changed[word] = value;
-      EXPECT_FALSE(matches(changed, held)) << "condition word " << word;
-    }
-
-    // With nothing held at a plane the payload is zero under a fresh schema and tag.
-    models::host_sbs_subtitle_plane::condition_words_t inactive {};
-    inactive[0u] = v2::subtitle_condition_param_schema;
-    inactive[1u] = v2::subtitle_condition_param_tag;
-    EXPECT_FALSE(matches(inactive, held));
-    const auto nothing_protected = current_subtitle_plane(frame, false);
-    EXPECT_TRUE(matches(inactive, nothing_protected));
-    EXPECT_FALSE(matches(active, nothing_protected));
-    const auto unusable = current_subtitle_plane(frame, false, false);
-    EXPECT_TRUE(matches(inactive, unusable));
-    EXPECT_FALSE(matches({}, unusable)) << "a dumped condition always has its schema and tag";
-
-    // Protected pixels over a scene sample that is not a number hold nothing at a plane.
-    auto invalid_sample = held;
-    invalid_sample[v2::subtitle_plane_adaptive_offset + 15u] = 1u;
-    EXPECT_FALSE(matches(active, invalid_sample));
-    EXPECT_TRUE(matches(inactive, invalid_sample));
-
-    auto short_condition = word_bytes(active);
-    short_condition.pop_back();
-    EXPECT_FALSE(dump_detail::subtitle_condition_matches_plane_state(short_condition, word_bytes(held)));
-    auto corrupt_plane = held;
-    corrupt_plane[v2::subtitle_plane_current_slot_mask_word] = 3u;
-    EXPECT_FALSE(matches(active, corrupt_plane));
   }
 
   TEST(SbsDebugDumpTensorGridTest, SingleHighRoiRetainsCoarsePlannerAndDoublesContent) {
@@ -1160,49 +1010,6 @@ namespace {
     EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(desktop));
   }
 
-  TEST(SbsDebugDumpGpuTraceTest, OrdinaryReuseAuthenticatesItsOwnCurrentPlaneState) {
-    auto completed = gpu_trace_frame();
-    completed.gpu_undecided_completion = true;
-    // The text of a reused frame is its own observation: its plane state names that frame.
-    const auto plane = protected_subtitle_plane(completed);
-    auto evidence = completed;
-    --evidence.matched_frame_id;
-    --evidence.matched_observation_timestamp_us;
-    const auto older_plane = protected_subtitle_plane(evidence);
-
-    auto ring = canonical_gpu_trace_ring(
-      completed,
-      gpu_trace::submission_class_e::gpu_undecided,
-      cuda_conditional_graph::branch_e::reuse
-    );
-    const auto base = gpu_trace::record_base(0u);
-    const auto plane_state_base = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_plane_begin
-    );
-    const auto condition_base = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_condition_begin
-    );
-    const auto publish = [&](std::vector<std::uint8_t> &target, const models::host_sbs_subtitle_plane::words_t &state) {
-      for (std::size_t index = 0u; index < state.size(); ++index) {
-        set_trace_word(target, plane_state_base + index, state[index]);
-      }
-      const auto condition = active_condition(state);
-      for (std::size_t index = 0u; index < condition.size(); ++index) {
-        set_trace_word(target, condition_base + index, condition[index]);
-      }
-    };
-    publish(ring, plane);
-    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(ring, completed));
-    EXPECT_TRUE(plane_state_matches_frame(plane, completed));
-
-    EXPECT_FALSE(plane_state_matches_frame(older_plane, completed))
-      << "an authenticated ordinary reuse does not hold the plane state of an earlier frame";
-    auto older_ring = ring;
-    publish(older_ring, older_plane);
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(older_ring, completed))
-      << "a reuse's trace row names its own frame and source time";
-  }
-
   TEST(SbsDebugDumpGpuTraceTest, NativeValidatorRejectsTornAuthDerivedAndDomainDrift) {
     const auto frame = gpu_trace_frame();
     const auto canonical = canonical_gpu_trace_ring(frame);
@@ -1210,11 +1017,8 @@ namespace {
     const auto transaction = base + gpu_trace::word_index(
       gpu_trace::record_word_e::transaction_begin
     );
-    const auto plane_state = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_plane_begin
-    );
-    const auto condition = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_condition_begin
+    const auto identity_base = base + gpu_trace::word_index(
+      gpu_trace::record_word_e::identity_begin
     );
     const auto reject = [&](const std::size_t index, const std::uint32_t value) {
       auto changed = canonical;
@@ -1236,141 +1040,19 @@ namespace {
         base + gpu_trace::word_index(gpu_trace::record_word_e::domain_tag_low)
       ) ^ 1u
     );
-    reject(condition + 5u, trace_word(canonical, condition + 5u) ^ 1u);
-    reject(plane_state + 2u, trace_word(canonical, plane_state + 2u) | 0x10u);
-    reject(plane_state + v2::subtitle_plane_current_slot_mask_word, 3u);
-    reject(plane_state + v2::subtitle_plane_history_reset_mask_word, 1u);
-  }
-
-  TEST(SbsDebugDumpGpuTraceTest, AbstentionCannotClaimAUsableObservationWithNothingProtected) {
-    const auto frame = gpu_trace_frame();
-    const auto abstention = canonical_gpu_trace_ring(
-      frame, gpu_trace::submission_class_e::force_infer,
-      cuda_conditional_graph::branch_e::infer, true, false);
-    const auto base = gpu_trace::record_base(0u);
-    const auto plane = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
-    const auto condition = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_condition_begin);
-    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(abstention, frame));
-    EXPECT_EQ(trace_word(abstention, plane + v2::subtitle_plane_flags_word), 0u);
-    EXPECT_EQ(trace_word(abstention, plane + v2::subtitle_plane_current_slot_mask_word), 0u);
-
-    auto forged_empty_authority = abstention;
-    set_trace_word(forged_empty_authority, plane + v2::subtitle_plane_flags_word, v2::subtitle_plane_current_valid_flag);
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(forged_empty_authority, frame))
-      << "a root without the mask network's child cannot claim a usable observation, even an empty one";
-    auto forged_active = canonical_gpu_trace_ring(frame);
-    std::memcpy(forged_active.data() + base * sizeof(std::uint32_t),
-                abstention.data() + base * sizeof(std::uint32_t),
-                gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin) * sizeof(std::uint32_t));
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(forged_active, frame));
-
-    auto valid_empty = canonical_gpu_trace_ring(frame);
-    set_trace_word(valid_empty, plane + v2::subtitle_plane_current_slot_mask_word, 0u);
-    for (std::size_t index = 2u; index < v2::subtitle_condition_param_word_count; ++index)
-      set_trace_word(valid_empty, condition + index, 0u);
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(valid_empty, frame))
-      << "a root whose mask network ran may publish a usable observation that protects nothing";
-  }
-
-  // The record of a root whose mask the host was given: it asks for an observation without the
-  // mask network (work 2, so an abstention), and its plane holds the given text.
-  std::vector<std::uint8_t> given_text_gpu_trace_ring(const platf::sbs_debug::frame &frame) {
-    auto ring = canonical_gpu_trace_ring(frame, gpu_trace::submission_class_e::gpu_undecided);
-    const auto base = gpu_trace::record_base(0u);
-    constexpr std::uint64_t token = 0x1020304050607080ull;
-    const auto request = cuda_conditional_graph::make_request(
-      token, cuda_conditional_graph::work_flag_e::subtitle_observation
-    );
-    const auto receipt = cuda_conditional_graph::resolve_proposal(
-      cuda_conditional_graph::make_proposal(cuda_conditional_graph::branch_e::infer, token), request, false
-    );
-    const auto transaction = base + gpu_trace::word_index(gpu_trace::record_word_e::transaction_begin);
-    std::memcpy(ring.data() + transaction * sizeof(std::uint32_t), &receipt, sizeof(receipt));
-    std::memcpy(ring.data() + (transaction + 8u) * sizeof(std::uint32_t), &request, sizeof(request));
-    set_trace_word(
-      ring, base + gpu_trace::word_index(gpu_trace::record_word_e::expected_work),
-      cuda_conditional_graph::work_flags_value(cuda_conditional_graph::work_flag_e::subtitle_observation)
-    );
-    set_trace_word(
-      ring, base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_disposition),
-      static_cast<std::uint32_t>(gpu_trace::subtitle_disposition_e::abstention)
-    );
-    return ring;
-  }
-
-  TEST(SbsDebugDumpGpuTraceTest, AbstentionHoldsTextOnlyWhenTheMaskWasGiven) {
-    auto frame = gpu_trace_frame();
-    const auto ring = given_text_gpu_trace_ring(frame);
-    const auto base = gpu_trace::record_base(0u);
-    const auto plane = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
-    ASSERT_EQ(trace_word(ring, plane + v2::subtitle_plane_current_slot_mask_word), 1u);
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(ring, frame))
-      << "without given rows the dump's own abstention holds no text";
-
-    auto given = frame;
-    given.text_rows_top = 800u;
-    given.text_rows_given = 160u;
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(ring, given))
-      << "a given mask is observed without the mask network and can hold text";
-
-    // A given mask takes the mask network's place: its root never asks for the network.
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(canonical_gpu_trace_ring(frame), frame));
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(canonical_gpu_trace_ring(given), given));
-
-    // The mask network's own abstention holds no text, whatever the package says of its rows.
-    auto network_abstention = canonical_gpu_trace_ring(
-      given, gpu_trace::submission_class_e::gpu_undecided,
-      cuda_conditional_graph::branch_e::infer, true, false);
-    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(network_abstention, frame));
-    for (std::size_t index = 0u; index < gpu_trace::subtitle_plane_word_count + gpu_trace::subtitle_condition_word_count; ++index) {
-      set_trace_word(network_abstention, plane + index, trace_word(ring, plane + index));
+    for (auto i : {0u, 1u, 2u, 4u, 6u, 8u, 12u, 22u, 23u, 24u, 26u, 28u}) {
+      reject(identity_base + i, trace_word(canonical, identity_base + i) ^ 4u);
     }
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(network_abstention, frame));
-
-    // An earlier root is held only to the work it asked for: the ring does not record whether
-    // its mask was given, and a text game's later frame may have no text of its own.
-    auto later = frame;
-    ++later.matched_frame_id;
-    later.matched_observation_timestamp_us += 33333u;
-    auto two = canonical_gpu_trace_ring(later);
-    const auto second = gpu_trace::record_base(1u);
-    std::memcpy(
-      two.data() + second * sizeof(std::uint32_t), two.data() + base * sizeof(std::uint32_t),
-      gpu_trace::record_word_count * sizeof(std::uint32_t)
-    );
-    std::memcpy(
-      two.data() + base * sizeof(std::uint32_t), ring.data() + base * sizeof(std::uint32_t),
-      gpu_trace::record_word_count * sizeof(std::uint32_t)
-    );
-    set_trace_word(two, second + gpu_trace::word_index(gpu_trace::record_word_e::sequence_low), 2u);
-    set_trace_word(two, gpu_trace::word_index(gpu_trace::header_word_e::next_sequence_low), 3u);
-    set_trace_word(two, gpu_trace::word_index(gpu_trace::header_word_e::next_slot), 2u);
-    set_trace_word(two, gpu_trace::word_index(gpu_trace::header_word_e::committed_count), 2u);
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(two, later));
   }
 
-  TEST(SbsDebugDumpGpuTraceTest, ReuseRowRejectsAnOlderStateEvenAtTheCurrentTimestamp) {
-    auto completed = gpu_trace_frame();
-    completed.gpu_undecided_completion = true;
-    auto evidence = completed;
-    --evidence.matched_frame_id;
-    // An earlier frame's state at the same source time is still not this frame's observation.
-    const auto plane = current_subtitle_plane(evidence, true, true, 0.01f);
-    const auto ring = canonical_gpu_trace_ring(
-      completed, gpu_trace::submission_class_e::gpu_undecided,
-      cuda_conditional_graph::branch_e::reuse);
-    const auto base = gpu_trace::record_base(0u);
-    const auto plane_base = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
-    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(ring, completed));
-    EXPECT_FALSE(plane_state_matches_frame(plane, completed));
-    auto older = ring;
-    for (std::size_t index = 0u; index < plane.size(); ++index)
-      set_trace_word(older, plane_base + index, plane[index]);
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(older, completed));
-    auto future = ring;
-    set_trace_word(future, plane_base + v2::subtitle_plane_observation_timestamp_offset,
-                   static_cast<std::uint32_t>(completed.matched_observation_timestamp_us + 1u));
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(future, completed));
+  TEST(SbsDebugDumpGpuTraceTest, ReuseJoinsTheCurrentTextObservationToKeptDepth) {
+    auto frame = gpu_trace_frame();
+    auto ring = canonical_gpu_trace_ring(frame, gpu_trace::submission_class_e::gpu_undecided,
+                                        cuda_conditional_graph::branch_e::reuse);
+    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(ring, frame));
+    const auto id = gpu_trace::record_base(0u) + gpu_trace::word_index(gpu_trace::record_word_e::identity_begin);
+    set_trace_word(ring, id + 4, trace_word(ring, id + 4) - 1);
+    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(ring, frame));
   }
 
   TEST(SbsDebugDumpGpuTraceTest, ForceReuseIsInvalidButSubtitleFallbackRemainsExact) {
@@ -1402,167 +1084,6 @@ namespace {
     EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(mislabeled, frame));
   }
 
-  TEST(SbsDebugDumpGpuTraceTest, AuthenticatedOrdinaryReuseCarriesItsOwnSubtitleObservation) {
-    const auto frame = gpu_trace_frame();
-    auto reused = canonical_gpu_trace_ring(
-      frame,
-      gpu_trace::submission_class_e::gpu_undecided,
-      cuda_conditional_graph::branch_e::reuse
-    );
-    const auto base = gpu_trace::record_base(0u);
-    const auto flags = base + gpu_trace::word_index(gpu_trace::record_word_e::flags);
-    const auto disposition =
-      base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_disposition);
-    EXPECT_EQ(
-      trace_word(reused, base + gpu_trace::word_index(gpu_trace::record_word_e::depth_disposition)),
-      static_cast<std::uint32_t>(gpu_trace::depth_disposition_e::reuse)
-    );
-    // The depth is kept; the mask network's child ran for this frame's text.
-    EXPECT_EQ(trace_word(reused, disposition), static_cast<std::uint32_t>(
-      gpu_trace::subtitle_disposition_e::optional_text_mask
-    ));
-    EXPECT_EQ(
-      trace_word(reused, flags) &
-        (gpu_trace::text_mask_record_submitted | gpu_trace::condition_executed |
-         gpu_trace::subtitle_branch_gated),
-      gpu_trace::subtitle_branch_gated
-    );
-    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(reused, frame));
-
-    const auto plane_state =
-      base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
-    EXPECT_EQ(trace_word(reused, plane_state + v2::subtitle_plane_frame_offset), frame.matched_frame_id);
-    auto held_plane_state = reused;
-    set_trace_word(
-      held_plane_state,
-      plane_state + v2::subtitle_plane_frame_offset,
-      static_cast<std::uint32_t>(frame.matched_frame_id - 1u)
-    );
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(held_plane_state, frame))
-      << "a reuse's plane state names its own frame, not the kept depth's";
-
-    // A reuse whose mask network child did not run abstains, as an infer does.
-    const auto abstained = canonical_gpu_trace_ring(
-      frame,
-      gpu_trace::submission_class_e::gpu_undecided,
-      cuda_conditional_graph::branch_e::reuse,
-      true,
-      false
-    );
-    EXPECT_EQ(trace_word(abstained, disposition), static_cast<std::uint32_t>(
-      gpu_trace::subtitle_disposition_e::abstention
-    ));
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(abstained, frame));
-
-    for (const std::uint32_t retired_or_wrong : {
-           retired_held_disposition,
-           static_cast<std::uint32_t>(gpu_trace::subtitle_disposition_e::abstention),
-         }) {
-      auto mislabeled = reused;
-      set_trace_word(mislabeled, disposition, retired_or_wrong);
-      EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(mislabeled, frame))
-        << retired_or_wrong;
-    }
-
-    for (const auto forbidden_host_claim : {
-           gpu_trace::text_mask_record_submitted, gpu_trace::condition_executed,
-         }) {
-      auto false_execution_proof = reused;
-      set_trace_word(
-        false_execution_proof, flags,
-        trace_word(reused, flags) | forbidden_host_claim
-      );
-      EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(
-        false_execution_proof, frame
-      ));
-    }
-
-    auto relabeled = reused;
-    set_trace_word(
-      relabeled, disposition,
-      static_cast<std::uint32_t>(gpu_trace::subtitle_disposition_e::invalid)
-    );
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(relabeled, frame));
-  }
-
-  TEST(SbsDebugDumpGpuTraceTest, ReuseSubtitleTupleIsItsOwnAfterAPriorRecord) {
-    const auto frame = gpu_trace_frame();
-    // `held` is the two-record ring: the prior frame's inferred record, then this frame's reuse.
-    auto held = canonical_gpu_trace_ring(
-      frame,
-      gpu_trace::submission_class_e::gpu_undecided,
-      cuda_conditional_graph::branch_e::reuse
-    );
-    auto prior_frame = frame;
-    --prior_frame.matched_frame_id;
-    --prior_frame.matched_observation_timestamp_us;
-    const auto prior = canonical_gpu_trace_ring(prior_frame);
-    const auto current_base = gpu_trace::record_base(0u);
-    const auto oldest_base = gpu_trace::record_base(gpu_trace::capacity - 1u);
-    std::memcpy(
-      held.data() + oldest_base * sizeof(std::uint32_t),
-      prior.data() + current_base * sizeof(std::uint32_t),
-      gpu_trace::record_word_count * sizeof(std::uint32_t)
-    );
-    set_trace_word(
-      held,
-      oldest_base + gpu_trace::word_index(gpu_trace::record_word_e::sequence_low),
-      1u
-    );
-    set_trace_word(
-      held,
-      current_base + gpu_trace::word_index(gpu_trace::record_word_e::sequence_low),
-      2u
-    );
-    set_trace_word(
-      held, gpu_trace::word_index(gpu_trace::header_word_e::next_sequence_low), 3u
-    );
-    set_trace_word(
-      held, gpu_trace::word_index(gpu_trace::header_word_e::next_slot), 1u
-    );
-    set_trace_word(
-      held, gpu_trace::word_index(gpu_trace::header_word_e::committed_count), 2u
-    );
-    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(held, frame));
-
-    auto changed = held;
-    const auto current_plane_state = current_base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_plane_begin
-    );
-    const auto current_condition = current_base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_condition_begin
-    );
-    const auto changed_target = trace_word(changed, current_plane_state + v2::subtitle_plane_adaptive_offset + 3u) ^ 1u;
-    set_trace_word(changed, current_plane_state + v2::subtitle_plane_adaptive_offset + 3u, changed_target);
-    set_trace_word(changed, current_condition + 5u, changed_target);
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(changed, frame))
-      << "a reuse observes its own text: its plane need not equal the prior record's";
-
-    // The retired shape: the reuse row repeats the prior record's plane state and condition.
-    auto repeated = held;
-    const auto prior_plane_state = oldest_base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_plane_begin
-    );
-    const auto prior_condition = oldest_base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_condition_begin
-    );
-    for (std::size_t index = 0u; index < gpu_trace::subtitle_plane_word_count; ++index) {
-      set_trace_word(repeated, current_plane_state + index, trace_word(held, prior_plane_state + index));
-    }
-    for (std::size_t index = 0u; index < gpu_trace::subtitle_condition_word_count; ++index) {
-      set_trace_word(repeated, current_condition + index, trace_word(held, prior_condition + index));
-    }
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(repeated, frame));
-    auto relabeled = repeated;
-    set_trace_word(
-      relabeled,
-      current_base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_disposition),
-      retired_held_disposition
-    );
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(relabeled, frame))
-      << "no authenticated receipt is classified as the retired held value";
-  }
-
   TEST(SbsDebugDumpGpuTraceTest, JsonSerializerPublishesBranchGatedObservationSemantics) {
     const models::host_sbs_gpu_trace_provenance_t provenance {
       .source_closure_schema = models::host_sbs_shader_cache::source_closure_schema,
@@ -1575,8 +1096,8 @@ namespace {
     const auto contract = nlohmann::json::parse(
       dump_detail::gpu_trace_contract_json(provenance)
     );
-    EXPECT_EQ(contract.at("schema"), 7u);
-    EXPECT_EQ(contract.at("decoded_trace_schema"), 9u);
+    EXPECT_EQ(contract.at("schema"), 8u);
+    EXPECT_EQ(contract.at("decoded_trace_schema"), 10u);
     // The retired value keeps its number out of use: it has no name, and the values around it
     // are not renumbered.
     EXPECT_EQ(
@@ -1587,12 +1108,6 @@ namespace {
       contract.at("enums").at("retired_subtitle_disposition_values"),
       nlohmann::json::array({retired_held_disposition})
     );
-    for (const auto section : {"subtitle_plane", "subtitle_condition"}) {
-      EXPECT_EQ(
-        contract.at("record_sections").at(section).at("validity").get<std::string>().find("held_with_depth"),
-        std::string::npos
-      ) << section;
-    }
     EXPECT_EQ(
       contract.at("enums").at("flags").at("subtitle_branch_gated"),
       gpu_trace::subtitle_branch_gated
@@ -1609,107 +1124,8 @@ namespace {
     ));
     // A reuse's record reads like an infer's: its observation executed for its own frame.
     const auto &reuse_record = reused.at("records").at(0u);
-    EXPECT_EQ(reuse_record.at("depth_disposition").at("value"),
-              static_cast<std::uint32_t>(gpu_trace::depth_disposition_e::reuse));
-    EXPECT_EQ(reuse_record.at("subtitle_disposition").at("name"), "optional-text-mask");
-    EXPECT_TRUE(reuse_record.at("flags").at("subtitle_branch_gated"));
-    EXPECT_TRUE(reuse_record.at("flags").at("condition_executed"));
-    EXPECT_FALSE(reuse_record.at("flags").at("condition_executed_host_proven"));
-    EXPECT_EQ(reused.at("schema"), 9u);
-    EXPECT_FALSE(reuse_record.at("subtitle_condition").contains("held_with_depth"));
-    EXPECT_TRUE(reuse_record.at("subtitle_condition").at("executed"));
-    EXPECT_TRUE(reuse_record.at("subtitle_condition").at("active"));
-    EXPECT_EQ(reuse_record.at("subtitle_plane").at("frame_id"), frame.matched_frame_id);
-
-    const auto inferred = nlohmann::json::parse(dump_detail::gpu_trace_decoded_json(
-      canonical_gpu_trace_ring(
-        frame,
-        gpu_trace::submission_class_e::gpu_undecided,
-        cuda_conditional_graph::branch_e::infer
-      ),
-      frame
-    ));
-    const auto &infer_record = inferred.at("records").at(0u);
-    EXPECT_TRUE(infer_record.at("flags").at("subtitle_branch_gated"));
-    EXPECT_TRUE(infer_record.at("flags").at("condition_executed"));
-    EXPECT_FALSE(infer_record.at("flags").at("condition_executed_host_proven"));
-    EXPECT_FALSE(infer_record.at("subtitle_condition").contains("held_with_depth"));
-    EXPECT_TRUE(infer_record.at("subtitle_condition").at("executed"));
-    EXPECT_TRUE(infer_record.at("subtitle_condition").at("active"));
-    const auto &adaptive = infer_record.at("subtitle_plane").at("adaptive");
-    EXPECT_EQ(adaptive.at("current_entry_requirement_level"), adaptive.at("current_level"));
-    EXPECT_FALSE(adaptive.contains("retreat_time_constant_ms"));
-    for (const auto key : {"approach_since_us", "retreat_since_us", "approach_level", "retreat_level"})
-      EXPECT_EQ(adaptive.at(key), 0u) << key;
-  }
-
-  TEST(SbsDebugDumpGpuTraceTest, EmptyAndInvalidProbeRequireFreshInactiveScp4) {
-    const auto frame = gpu_trace_frame();
-    const auto canonical = canonical_gpu_trace_ring(frame);
-    const auto base = gpu_trace::record_base(0u);
-    const auto plane = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
-    const auto condition = base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_condition_begin);
-    auto inactive = canonical;
-    set_trace_word(inactive, plane + v2::subtitle_plane_flags_word, 0u);
-    set_trace_word(inactive, plane + v2::subtitle_plane_current_slot_mask_word, 0u);
-    for (std::size_t index = 2u; index < v2::subtitle_condition_param_word_count; ++index)
-      set_trace_word(inactive, condition + index, 0u);
-    ASSERT_TRUE(dump_detail::gpu_trace_ring_is_canonical(inactive, frame));
-    auto missing_schema = inactive;
-    set_trace_word(missing_schema, condition, 0u);
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(missing_schema, frame));
-    auto stale_payload = inactive;
-    set_trace_word(stale_payload, condition + 2u, 1u);
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(stale_payload, frame));
-    auto invalid_probe = canonical;
-    set_trace_word(invalid_probe, plane + v2::subtitle_plane_adaptive_offset + 13u, 100u);
-    set_trace_word(invalid_probe, plane + v2::subtitle_plane_adaptive_offset + 15u, 1u);
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(invalid_probe, frame))
-      << "a scene sample that is not a number cannot leave the condition active";
-    for (std::size_t index = 2u; index < v2::subtitle_condition_param_word_count; ++index)
-      set_trace_word(invalid_probe, condition + index, 0u);
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(invalid_probe, frame));
-  }
-
-  TEST(SbsDebugDumpGpuTraceTest, NewEmptyClearsHiddenPlaneWhileRepeatedClockCanHoldIt) {
-    const auto previous = gpu_trace_frame();
-    auto current = previous;
-    ++current.matched_frame_id;
-    current.matched_observation_timestamp_us += 33333u;
-    const auto make_ring = [&](const platf::sbs_debug::frame &now, bool two_records, float hidden) {
-      auto ring = canonical_gpu_trace_ring(now);
-      const auto first_base = gpu_trace::record_base(0u);
-      const auto current_base = gpu_trace::record_base(two_records ? 1u : 0u);
-      if (two_records) {
-        const auto older = canonical_gpu_trace_ring(previous);
-        std::memcpy(ring.data() + current_base * sizeof(std::uint32_t),
-          ring.data() + first_base * sizeof(std::uint32_t), gpu_trace::record_word_count * sizeof(std::uint32_t));
-        std::memcpy(ring.data() + first_base * sizeof(std::uint32_t),
-          older.data() + first_base * sizeof(std::uint32_t), gpu_trace::record_word_count * sizeof(std::uint32_t));
-        set_trace_word(ring, current_base + gpu_trace::word_index(gpu_trace::record_word_e::sequence_low), 2u);
-        set_trace_word(ring, gpu_trace::word_index(gpu_trace::header_word_e::next_sequence_low), 3u);
-        set_trace_word(ring, gpu_trace::word_index(gpu_trace::header_word_e::next_slot), 2u);
-        set_trace_word(ring, gpu_trace::word_index(gpu_trace::header_word_e::committed_count), 2u);
-      }
-      auto empty = current_subtitle_plane(now, false);
-      empty[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(hidden);
-      const auto plane = current_base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_plane_begin);
-      std::memcpy(ring.data() + plane * sizeof(std::uint32_t), empty.data(), sizeof(empty));
-      const auto condition = current_base + gpu_trace::word_index(gpu_trace::record_word_e::subtitle_condition_begin);
-      for (std::size_t word = 2u; word < v2::subtitle_condition_param_word_count; ++word)
-        set_trace_word(ring, condition + word, 0u);
-      return ring;
-    };
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(make_ring(current, true, 0.0f), current));
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(make_ring(current, true, .01f), current))
-      << "proven genuinely newer empty cannot retain hidden appliedplane";
-    auto duplicate_clock = current;
-    duplicate_clock.matched_observation_timestamp_us = previous.matched_observation_timestamp_us;
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(make_ring(duplicate_clock, true, .01f), duplicate_clock))
-      << "same-clock fault holds hiddenstate; it is not a genuine emptyadvance";
-    auto reset = current; reset.input_domain_reset = true;
-    EXPECT_FALSE(dump_detail::gpu_trace_ring_is_canonical(make_ring(reset, false, .01f), reset));
-    EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(make_ring(reset, false, 0.0f), reset));
+    EXPECT_EQ(reuse_record.at("text_identity_words").size(), v2::text_identity_word_count);
+    EXPECT_EQ(reuse_record.at("text_identity_words").at(4), frame.matched_frame_id);
   }
 
   TEST(SbsDebugDumpGpuTraceTest, WrappedChronologyAndSuppressedFrozenSectionsValidate) {
@@ -1803,15 +1219,11 @@ namespace {
       base + gpu_trace::word_index(gpu_trace::record_word_e::host_subtitle_outcome),
       static_cast<std::uint32_t>(gpu_trace::host_subtitle_outcome_e::suppressed)
     );
-    const auto plane_state = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_plane_begin
+    const auto identity_base = base + gpu_trace::word_index(
+      gpu_trace::record_word_e::identity_begin
     );
-    const auto condition = base + gpu_trace::word_index(
-      gpu_trace::record_word_e::subtitle_condition_begin
-    );
-    set_trace_word(suppressed, plane_state, 0xffffffffu);
-    set_trace_word(suppressed, plane_state + 2u, 0xffffffffu);
-    set_trace_word(suppressed, condition, 0xffffffffu);
+    set_trace_word(suppressed, identity_base, 0xffffffffu);
+    set_trace_word(suppressed, identity_base + 2u, 0xffffffffu);
     EXPECT_TRUE(dump_detail::gpu_trace_ring_is_canonical(suppressed, reset_frame))
       << "explicit suppression remains distinct even when depth authentically reuses";
   }
@@ -2046,213 +1458,6 @@ namespace {
     );
   }
 
-  TEST(SbsDebugDumpAsyncTest, PlaneStateBelongsToItsFrameAndProtectsPixelsNotLines) {
-    const auto frame = subtitle_frame({0u, 0u, 770u, 434u}, 1920u, 1080u);
-    const auto plane = protected_subtitle_plane(frame);
-    ASSERT_TRUE(plane_state_matches_frame(plane, frame));
-    for (const auto index : {v2::subtitle_plane_frame_offset, v2::subtitle_plane_analysis_generation_offset,
-        v2::subtitle_plane_observation_timestamp_offset, v2::subtitle_plane_source_extent_offset,
-        v2::subtitle_plane_field_extent_offset,
-        // The two reserved words after the field extent.
-        v2::subtitle_plane_field_extent_offset + 2u, v2::subtitle_plane_field_extent_offset + 3u,
-        v2::subtitle_plane_content_offset, v2::subtitle_plane_identity_reserved_word,
-        v2::subtitle_plane_history_reset_mask_word, v2::subtitle_plane_warmup_word,
-        v2::subtitle_plane_reserved_offset}) {
-      auto corrupt = plane; corrupt[index] ^= 1u;
-      EXPECT_FALSE(plane_state_matches_frame(corrupt, frame)) << index;
-    }
-    for (const auto index : {0u, 1u}) {
-      auto corrupt = plane; corrupt[index] ^= 1u;
-      EXPECT_FALSE(plane_state_matches_frame(corrupt, frame)) << index;
-    }
-    auto short_state = word_bytes(plane);
-    short_state.pop_back();
-    EXPECT_FALSE(dump_detail::subtitle_plane_state_matches_frame(short_state, frame));
-
-    // One word says whether a pixel is protected; it is zero or one.
-    for (const auto more_than_one : {2u, 3u, 255u}) {
-      auto corrupt = plane;
-      corrupt[v2::subtitle_plane_current_slot_mask_word] = more_than_one;
-      EXPECT_FALSE(plane_state_matches_frame(corrupt, frame)) << more_than_one;
-    }
-    // A usable observation can protect nothing; an unusable one cannot protect anything.
-    EXPECT_TRUE(plane_state_matches_frame(current_subtitle_plane(frame, false), frame));
-    auto unusable = plane;
-    unusable[v2::subtitle_plane_flags_word] = 0u;
-    EXPECT_FALSE(plane_state_matches_frame(unusable, frame));
-    unusable[v2::subtitle_plane_current_slot_mask_word] = 0u;
-    EXPECT_TRUE(plane_state_matches_frame(unusable, frame));
-    auto unknown_flag = plane;
-    unknown_flag[v2::subtitle_plane_flags_word] |= 2u;
-    EXPECT_FALSE(plane_state_matches_frame(unknown_flag, frame));
-
-    auto other_frame = frame;
-    ++other_frame.matched_frame_id;
-    EXPECT_FALSE(plane_state_matches_frame(plane, other_frame));
-    other_frame = frame;
-    ++other_frame.matched_observation_timestamp_us;
-    EXPECT_FALSE(plane_state_matches_frame(plane, other_frame));
-  }
-
-  TEST(SbsDebugDumpAsyncTest, PlaneStateCountsAreSourcePixelsOfTheWholePicture) {
-    const auto frame = subtitle_frame({0u, 0u, 770u, 434u}, 1920u, 1080u);
-    constexpr auto a = v2::subtitle_plane_adaptive_offset;
-    constexpr std::uint32_t field_cells = 770u * 434u;
-    constexpr std::uint32_t source_pixels = 1920u * 1080u;
-    // More protected pixels than the field has cells, up to every pixel of the picture.
-    EXPECT_TRUE(plane_state_matches_frame(protected_subtitle_plane(frame, field_cells + 1u), frame));
-    EXPECT_TRUE(plane_state_matches_frame(protected_subtitle_plane(frame, source_pixels), frame));
-    EXPECT_FALSE(plane_state_matches_frame(protected_subtitle_plane(frame, source_pixels + 1u), frame));
-
-    auto plane = protected_subtitle_plane(frame, 1000u);
-    plane[a + 14u] = 200u;  // a fifth of the protected pixels is still within the limit
-    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-    plane[a + 14u] = 201u;
-    EXPECT_FALSE(plane_state_matches_frame(plane, frame)) << "past a fifth the capped flag is required";
-    plane[a + 1u] |= 4u;
-    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-    plane[a + 14u] = 1001u;
-    EXPECT_FALSE(plane_state_matches_frame(plane, frame)) << "no more conflicts than protected pixels";
-
-    // A fiftieth of the picture's source pixels is the other limit.
-    plane = protected_subtitle_plane(frame, source_pixels);
-    plane[a + 14u] = source_pixels / 50u;
-    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-    ++plane[a + 14u];
-    EXPECT_FALSE(plane_state_matches_frame(plane, frame));
-    plane[a + 1u] |= 4u;
-    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-
-    plane = protected_subtitle_plane(frame, 1000u);
-    plane[a + 15u] = 1000u;
-    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-    plane[a + 15u] = 1001u;
-    EXPECT_FALSE(plane_state_matches_frame(plane, frame)) << "no more unusable samples than protected pixels";
-  }
-
-  TEST(SbsDebugDumpAsyncTest, PlaneStateOfVerticallyPaddedContentKeepsItsReservedWordsZero) {
-    const auto frame = subtitle_frame({0u, 0u, 770u, 433u}, 2536u, 1427u);
-    ASSERT_TRUE(models::subtitle_analysis_field_valid(
-      frame.depth_input_region.width(), frame.depth_input_region.height(),
-      {frame.model_width, frame.model_height}, frame.depth_input_region.tensor_content
-    ));
-
-    const auto plane = current_subtitle_plane(frame, false);
-    EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-
-    // The words after the field extent once held a row interval of the field. They are
-    // reserved: neither that interval nor any other value is accepted in them.
-    for (const auto &rows : {std::array {324u, 429u}, std::array {325u, 430u}, std::array {0u, 434u}, std::array {1u, 0u}}) {
-      auto changed = plane;
-      changed[v2::subtitle_plane_field_extent_offset + 2u] = rows[0];
-      changed[v2::subtitle_plane_field_extent_offset + 3u] = rows[1];
-      EXPECT_FALSE(plane_state_matches_frame(changed, frame)) << rows[0] << ".." << rows[1];
-    }
-  }
-
-
-  TEST(SbsDebugDumpAsyncTest, NativeAdaptiveUiAuthenticatesHostCapAndRejectsOtherModes) {
-    constexpr models::depth_tensor_content_rect_t content {0u, 0u, 770u, 434u};
-    auto frame = subtitle_frame(content, 3840u, 2160u);
-    frame.parallax_v2_joint_plane_mode = 3u;
-    frame.parallax_v2_requested_gain = 0.0065625f;
-    ASSERT_TRUE(models::subtitle_analysis_field_valid(
-      frame.depth_input_region.width(), frame.depth_input_region.height(),
-      {frame.field_width, frame.field_height}, content));
-    auto plane_state = current_subtitle_plane(frame, false, false);
-    constexpr auto a = v2::subtitle_plane_adaptive_offset;
-    plane_state[a] = 1u;
-    plane_state[a + 1u] = 8u;
-    plane_state[a + 4u] = 1234u;
-    const auto cap = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
-    plane_state[a + 12u] = cap;
-    ASSERT_TRUE(plane_state_matches_frame(plane_state, frame));
-    for (const auto wrong_cap : {cap - 1u, cap + 1u, 0x7fc00000u, 0x7f800000u}) {
-      plane_state[a + 12u] = wrong_cap;
-      EXPECT_FALSE(plane_state_matches_frame(plane_state, frame));
-    }
-    plane_state[a + 12u] = cap;
-    const auto maximum_level = (frame.depth_input_region.width() + 99u) / 100u;
-    plane_state[a + 2u] = maximum_level;
-    plane_state[a + 3u] = cap;  // Current goal and presentation each remain within their own range.
-    EXPECT_TRUE(plane_state_matches_frame(plane_state, frame));
-    ++plane_state[a + 2u];
-    EXPECT_FALSE(plane_state_matches_frame(plane_state, frame));
-    plane_state[a + 2u] = 0u;
-    for (const auto mode : {0u, 1u, 2u, 4u}) {
-      auto wrong_mode = frame;
-      wrong_mode.parallax_v2_joint_plane_mode = mode;
-      EXPECT_FALSE(plane_state_matches_frame(plane_state, wrong_mode));
-    }
-    // Depth strength is independent of the full Host UI representation guard.
-    frame.parallax_v2_requested_gain = 0.03f;
-    EXPECT_TRUE(plane_state_matches_frame(plane_state, frame));
-    for (const auto gain : {0.0f, -0.001f, std::numeric_limits<float>::infinity(),
-           std::numeric_limits<float>::quiet_NaN()}) {
-      auto wrong_gain = frame;
-      wrong_gain.parallax_v2_requested_gain = gain;
-      EXPECT_FALSE(plane_state_matches_frame(plane_state, wrong_gain));
-    }
-    // The capped-conflict bit must agree with the observed top-candidate counters.
-    plane_state[a + 13u] = 100u;
-    plane_state[a + 14u] = 21u;
-    EXPECT_FALSE(plane_state_matches_frame(plane_state, frame));
-    plane_state[a + 1u] |= 4u;
-    EXPECT_TRUE(plane_state_matches_frame(plane_state, frame));
-  }
-
-  TEST(SbsDebugDumpAsyncTest, CurrentGoalAllowsSlewedPresentationWithinAuthenticatedRange) {
-    constexpr models::depth_tensor_content_rect_t content {0u, 0u, 770u, 434u};
-    // The former8/W floor boundaries are deliberate regression inputs. Contract124
-    // allows presentation below the current goal without weakening range authentication.
-    struct example_t { std::uint32_t width, height, lower_bits; };
-    for (const auto example : {example_t {854u, 480u, 0x3c197ae7u},
-           example_t {2536u, 1427u, 0x3b4ebcf8u}, example_t {1920u, 1080u, 0x3b888888u}}) {
-      SCOPED_TRACE(example.width);
-      auto frame = subtitle_frame(content, example.width, example.height);
-      ASSERT_TRUE(models::subtitle_analysis_field_valid(example.width, example.height,
-        {frame.field_width, frame.field_height}, content));
-      auto plane = current_subtitle_plane(frame, true);
-      constexpr auto a = v2::subtitle_plane_adaptive_offset;
-      plane[a + 2u] = 2u;
-      plane[a + 1u] |= v2::subtitle_plane_adaptive_presented_flag;
-      plane[a + 3u] = example.lower_bits;
-      EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-      --plane[a + 3u];
-      EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-      plane[a + 3u] = std::bit_cast<std::uint32_t>(20.0f / example.width);
-      EXPECT_TRUE(plane_state_matches_frame(plane, frame))
-        << "a filtered presentation may also remain above a falling current goal";
-      plane[a + 2u] = (example.width + 99u) / 100u;
-      plane[a + 3u] = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
-      EXPECT_TRUE(plane_state_matches_frame(plane, frame));
-      --plane[a + 3u];
-      EXPECT_TRUE(plane_state_matches_frame(plane, frame))
-        << "the goal can be the cap while current presentation is still catching up";
-      for (const auto invalid : {std::bit_cast<std::uint32_t>(-0.001f),
-             std::bit_cast<std::uint32_t>(0.05f), 0x7fc00000u}) {
-        plane[a + 3u] = invalid;
-        EXPECT_FALSE(plane_state_matches_frame(plane, frame));
-      }
-    }
-  }
-
-  TEST(SbsDebugDumpAsyncTest, AllRetiredUiDwellFlagsAndWordsAreRejected) {
-    constexpr models::depth_tensor_content_rect_t content {0u, 0u, 770u, 434u};
-    const auto frame = subtitle_frame(content, 1920u, 1080u);
-    const auto canonical = current_subtitle_plane(frame, false);
-    ASSERT_TRUE(plane_state_matches_frame(canonical, frame));
-    constexpr auto a = v2::subtitle_plane_adaptive_offset;
-    const std::array<std::pair<std::uint32_t, std::uint32_t>, 8u> retired {{
-      {1u, 1u}, {1u, 2u}, {6u, 1u}, {7u, 1u}, {8u, 1u}, {9u, 1u}, {10u, 1u}, {11u, 1u}}};
-    for (const auto &[word, value] : retired) {
-        SCOPED_TRACE(word);
-        SCOPED_TRACE(value);
-      auto corrupt = canonical; corrupt[a + word] |= value;
-      EXPECT_FALSE(plane_state_matches_frame(corrupt, frame));
-    }
-  }
-
   TEST(SbsDebugDumpAsyncTest, NativeAdaptiveStateSerializationAdmitsStartupAndDisarmedFlatTuples) {
     auto frame = gpu_trace_frame();
     frame.parallax_v2_joint_plane_mode = 3u;
@@ -2404,42 +1609,6 @@ namespace {
       auto reversed = declared;
       reversed[v2::frame_stat_percentile_low] = 0.75f;
       EXPECT_FALSE(matches(reversed));
-    }
-  }
-
-  TEST(SbsDebugDumpAsyncTest, NativeSubtitleValidationAcceptsOnlyNonnegativeUiPlaneWithinContainer) {
-    constexpr models::depth_tensor_content_rect_t content {0u, 0u, 770u, 434u};
-    const auto frame = subtitle_frame(content, 3440u, 1440u);
-    ASSERT_TRUE(models::subtitle_analysis_field_valid(
-      frame.depth_input_region.width(), frame.depth_input_region.height(),
-      {frame.model_width, frame.model_height}, content
-    ));
-    auto plane_state = current_subtitle_plane(frame, false, false);
-
-    const float local_plane = 4.0f / 3440.0f;
-    for (const float candidate : {
-           0.0f,
-           local_plane,
-           v2::direct_container_limit,
-         }) {
-      plane_state[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(candidate);
-      EXPECT_TRUE(plane_state_matches_frame(plane_state, frame));
-    }
-    for (const float candidate : {
-           -local_plane,
-           -v2::direct_container_limit,
-           std::nextafter(
-             -v2::direct_container_limit,
-             -std::numeric_limits<float>::infinity()
-           ),
-           std::nextafter(
-             v2::direct_container_limit,
-             std::numeric_limits<float>::infinity()
-           ),
-           std::numeric_limits<float>::quiet_NaN(),
-         }) {
-      plane_state[v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(candidate);
-      EXPECT_FALSE(plane_state_matches_frame(plane_state, frame));
     }
   }
 

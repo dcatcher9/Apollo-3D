@@ -39,20 +39,15 @@ namespace platf::sbs_debug {
       std::size_t row_bytes = 0;
     };
 
-    // Schema 2 records only maintained bindings: no shader reads the retired t8 mask or the
-    // t9/t11/b4 background roles.
-    inline constexpr std::array<const char *, 9u> actual_draw_artifacts {{
-      "actual_draw_M.u32",
-      "actual_geometry_constants.u32", "actual_subtitle_constants.u32",
-      "actual_shared_pin_weights.f32", "actual_shared_pin_field.f32", "actual_shared_pin_rows.u32",
-      "actual_shared_pin_geometry.u32", "actual_shared_pin_map.rgba32f", "actual_shared_pin_boundary.rgba32f",
+    inline constexpr std::array<const char *, 4u> actual_draw_artifacts {{
+      "actual_draw_M.u32", "actual_eye_field.f32", "actual_geometry_constants.u32", "actual_subtitle_constants.u32",
     }};
-    inline constexpr std::size_t actual_draw_texture_count = 6u, actual_draw_buffer_count = 3u;
+    inline constexpr std::size_t actual_draw_texture_count = 2u, actual_draw_buffer_count = 2u;
     constexpr bool actual_draw_is_texture(std::size_t index) {
-      return index == 0u || (index >= 3u && index <= 5u) || index >= 7u;
+      return index < actual_draw_texture_count;
     }
     constexpr std::size_t actual_draw_storage_index(std::size_t index) {
-      return index == 0u ? 0u : index < 3u ? index - 1u : index < 6u ? index - 2u : index == 6u ? 2u : index - 3u;
+      return actual_draw_is_texture(index) ? index : index - actual_draw_texture_count;
     }
     static_assert([] {
       std::array<bool, actual_draw_texture_count> textures {};
@@ -97,10 +92,7 @@ namespace platf::sbs_debug {
       texture_snapshot shadow_vertical;
       texture_snapshot shadow_vertical_conditioned;
       texture_snapshot shadow_final;
-      // The text protection's records, empty when the frame has no subtitle evidence: the
-      // plane state, the condition the draw reads, the observation's identity and the band.
-      std::vector<std::uint8_t> subtitle_plane_state;
-      std::vector<std::uint8_t> subtitle_condition_params;
+      // Both records are empty when this frame has no text evidence.
       std::vector<std::uint8_t> text_identity;
       texture_snapshot text_band;
       std::vector<std::uint8_t> gpu_trace_ring;

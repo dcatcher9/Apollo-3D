@@ -1,7 +1,6 @@
 /**
  * @file tests/unit/test_host_sbs_text_protection_gpu.cpp
- * @brief The text protection on a D3D11 device: the matte of the band, the plane from the scene
- *        under the protected pixels, and the records the draw reads.
+ * @brief Validate network and helper mattes against their completed observation.
  */
 #include <gtest/gtest.h>
 
@@ -9,7 +8,6 @@
 #include "src/generated/sbs_adaptive_state_contract.h"
 #include "src/host_sbs_resolution.h"
 #include "src/host_sbs_shader_cache.h"
-#include "src/host_sbs_subtitle_plane.h"
 #include "src/host_sbs_text_protection.h"
 
 #include <algorithm>
@@ -77,12 +75,10 @@ namespace {
         const auto code = cache::get(sources, spec);
         return code && !code->empty() && SUCCEEDED(device_->CreateComputeShader(code->data(), code->size(), nullptr, &out));
       };
-      ASSERT_TRUE(shader(cache::host_sbs_text_plane_begin, begin_));
+      ASSERT_TRUE(shader(cache::host_sbs_text_identity, begin_));
       ASSERT_TRUE(shader(cache::host_sbs_text_mask_resolve, mask_));
-      ASSERT_TRUE(shader(cache::host_sbs_text_plane_count, count_));
-      ASSERT_TRUE(shader(cache::host_sbs_text_plane_resolve, resolve_));
       std::string error;
-      ASSERT_TRUE(unit_.prepare(device_.Get(), {begin_.Get(), mask_.Get(), count_.Get(), resolve_.Get()}, error)) << error;
+      ASSERT_TRUE(unit_.prepare(device_.Get(), {begin_.Get(), mask_.Get()}, error)) << error;
       ASSERT_TRUE(unit_.mask_ready()) << error;
 
       // The band: mid grey, display colour, alpha one.
@@ -91,9 +87,7 @@ namespace {
         band[i] = 1.0f;
       }
       ASSERT_TRUE(texture(source_w, band_h, DXGI_FORMAT_R32G32B32A32_FLOAT, band.data(), source_w * 16u, band_srv_));
-      ASSERT_TRUE(words(v2::subtitle_plane_state_word_count, 4u, nullptr, state_, nullptr, &state_uav_));
       ASSERT_TRUE(words(v2::text_identity_word_count, 4u, nullptr, identity_, nullptr, &identity_uav_));
-      ASSERT_TRUE(words(v2::subtitle_condition_param_word_count, 4u, nullptr, condition_, nullptr, &condition_uav_));
       const auto health = sbs_adaptive_state::initial_words;
       ASSERT_TRUE(words(health.size(), 16u, health.data(), health_, &health_srv_, nullptr));
       const auto scene = v2::state_initial_words;
@@ -345,7 +339,6 @@ namespace {
         .token = token,
         .postprocess_mode = mode,
         .expected_work = expected,
-        .input_domain_reset = false,
         .given = given_rows_ != 0u,
         .given_top = given_top_,
         .given_rows = given_rows_,
@@ -354,28 +347,21 @@ namespace {
         .map_width = map_width,
         .map_height = map_height,
         .root = root_srv_.Get(),
-        .root_arguments = root_.Get(),
-        .observation_arguments = 240u,
         .scene_state = scene_srv_.Get(),
         .depth_health = health_srv_.Get(),
-        .base_field = base_srv_.Get(),
         .depth_constants = depth_cb_.Get(),
         .coordinate_constants = coordinate_cb_.Get(),
-        .plane_state = state_uav_.Get(),
         .identity = identity_uav_.Get(),
-        .condition = condition_uav_.Get(),
       };
       if (!unit_.dispatch(context_.Get(), f)) {
         return false;
       }
-      state_words_ = read(state_.Get());
       identity_words_ = read(identity_.Get());
-      condition_words_ = read(condition_.Get());
       const auto views = unit_.views();
       std::uint32_t width = 0u;
       matte_ = read(views.matte.Get(), width);
       step_ = read(views.step.Get());
-      return state_words_.size() == v2::subtitle_plane_state_word_count &&
+      return identity_words_.size() == v2::text_identity_word_count &&
              matte_.size() == static_cast<std::size_t>(source_w) * (given_rows_ != 0u ? given_rows_ : band_h);
     }
 
@@ -504,54 +490,36 @@ namespace {
     ComPtr<ID3D11UnorderedAccessView> given_band_uav_;
     ComPtr<ID3D11SamplerState> sampler_;
 
-    [[nodiscard]] float plane() const {
-      return std::bit_cast<float>(condition_words_[v2::subtitle_condition_param_target_word]);
-    }
-
-    // What every reader of a completed observation checks first: the plane state is canonical
-    // and the condition says what the state says.
     void expect_records_agree() const {
-      models::host_sbs_subtitle_plane::words_t state {};
-      ASSERT_EQ(state_words_.size(), state.size());
-      std::copy(state_words_.begin(), state_words_.end(), state.begin());
-      EXPECT_TRUE(models::host_sbs_subtitle_plane::state_words_are_canonical(state, v2::display_budget()));
-      models::host_sbs_subtitle_plane::condition_words_t condition {};
-      ASSERT_EQ(condition_words_.size(), condition.size());
-      std::copy(condition_words_.begin(), condition_words_.end(), condition.begin());
-      const bool geometry = state[v2::subtitle_plane_flags_word] == v2::subtitle_plane_current_valid_flag;
-      EXPECT_TRUE(models::host_sbs_subtitle_plane::condition_words_match_plane(condition, state, geometry));
-    }
-
-    // The plane a scene at `base` asks for: the first whole-pixel level two pixels in front of it.
-    [[nodiscard]] static float level_for(float base) {
-      const float desired = base + 2.0f / static_cast<float>(source_w);
-      return std::ceil(desired * static_cast<float>(source_w)) / static_cast<float>(source_w);
+      ASSERT_EQ(identity_words_.size(), v2::text_identity_word_count);
+      EXPECT_EQ(identity_words_[2], identity_words_[23]);
+      EXPECT_EQ(identity_words_[2], step_[0] == protection::step_current);
+      EXPECT_LE(identity_words_[26], 1u);
+      EXPECT_LE(identity_words_[27], identity_words_[2]);
     }
 
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
-    ComPtr<ID3D11ComputeShader> begin_, mask_, count_, resolve_;
+    ComPtr<ID3D11ComputeShader> begin_, mask_;
     protection::protection_t unit_;
     v2_constants_t coordinate_ {0.04f, 0.0001f, 0.0f, 0.0f, 1.0f, 0.5f, 0.04f, 0.0f, v2::adaptive_policy_id, {}, 0u, 0u, {}};
-    ComPtr<ID3D11Buffer> state_, identity_, condition_, health_, scene_, maps_, root_, depth_cb_, coordinate_cb_;
-    ComPtr<ID3D11UnorderedAccessView> state_uav_, identity_uav_, condition_uav_;
+    ComPtr<ID3D11Buffer> identity_, health_, scene_, maps_, root_, depth_cb_, coordinate_cb_;
+    ComPtr<ID3D11UnorderedAccessView> identity_uav_;
     ComPtr<ID3D11ShaderResourceView> band_srv_, maps_srv_, base_srv_, health_srv_, scene_srv_, root_srv_;
-    std::vector<std::uint32_t> state_words_, identity_words_, condition_words_, matte_, step_;
+    std::vector<std::uint32_t> identity_words_, matte_, step_;
   };
 
   // Every pixel the mask marks is protected, wherever it lies in the band, and nothing else is.
-  // The plane is the first level that clears the scene under those pixels.
-  TEST_F(HostSbsTextProtectionGpuTest, ProtectsTheMaskedPixelsAndTakesThePlaneFromTheSceneUnderThem) {
+  TEST_F(HostSbsTextProtectionGpuTest, PublishesTheMaskedPixelsAndTheirOwner) {
     set_maps(true);
     set_scene(0.01f, 0.03f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
     EXPECT_EQ(step_[0u], protection::step_current);
-    std::size_t inside_missing = 0u, outside_marked = 0u, marked = 0u;
+    std::size_t inside_missing = 0u, outside_marked = 0u;
     for (std::uint32_t y = 0u; y < band_h; ++y) {
       for (std::uint32_t x = 0u; x < source_w; ++x) {
         const auto value = matte_[static_cast<std::size_t>(y) * source_w + x];
         ASSERT_LE(value, 1u);  // text alone: every protected pixel is text
-        marked += value;
         const bool well_inside = x >= text_left + 2u && x + 2u < text_right && y >= text_top + 2u && y + 2u < text_bottom;
         const bool well_outside = x + 2u < text_left || x >= text_right + 2u || y + 2u < text_top || y >= text_bottom + 2u;
         inside_missing += well_inside && value != 1u;
@@ -561,22 +529,6 @@ namespace {
     EXPECT_EQ(inside_missing, 0u);
     EXPECT_EQ(outside_marked, 0u);
 
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_kind_mask_word], 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], v2::subtitle_condition_param_fully_active_value);
-    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
-
-    models::host_sbs_subtitle_plane::words_t state {};
-    std::copy(state_words_.begin(), state_words_.end(), state.begin());
-    EXPECT_TRUE(models::host_sbs_subtitle_plane::state_words_are_canonical(state, v2::display_budget()));
-    EXPECT_EQ(state[v2::subtitle_plane_current_slot_mask_word], 1u);
-    EXPECT_EQ(state[v2::subtitle_plane_adaptive_offset + 13u], marked) << "the plane counts every protected pixel";
-    models::host_sbs_subtitle_plane::condition_words_t condition {};
-    std::copy(condition_words_.begin(), condition_words_.end(), condition.begin());
-    EXPECT_TRUE(models::host_sbs_subtitle_plane::condition_words_match_plane(condition, state, true));
-
-    // The identity names the observation and its band, and says its matte was made.
-    ASSERT_EQ(identity_words_.size(), v2::text_identity_word_count);
     EXPECT_EQ(identity_words_[0u], v2::text_identity_schema);
     EXPECT_EQ(identity_words_[1u], v2::text_identity_tag);
     EXPECT_EQ(identity_words_[2u], 1u);
@@ -592,20 +544,12 @@ namespace {
     // are zero in the identity and in the plane state.
     EXPECT_EQ(identity_words_[14u], 0u);
     EXPECT_EQ(identity_words_[15u], 0u);
-    EXPECT_EQ(state[v2::subtitle_plane_field_extent_offset], field_w);
-    EXPECT_EQ(state[v2::subtitle_plane_field_extent_offset + 1u], field_h);
-    EXPECT_EQ(state[v2::subtitle_plane_field_extent_offset + 2u], 0u);
-    EXPECT_EQ(state[v2::subtitle_plane_field_extent_offset + 3u], 0u);
     EXPECT_EQ(identity_words_[20u], 1'000'000u);
     EXPECT_EQ(identity_words_[21u], 0u);
     EXPECT_EQ(identity_words_[22u], v2::text_identity_recipe);
     EXPECT_EQ(identity_words_[23u], 1u);
   }
 
-  // A logo in a corner of the picture is protected with the text, in the same matte and at the same
-  // plane: a pixel is protected where the greater of the text's and the logo's opacity reaches the
-  // cutoff, as text (1) or, where only the logo protects it, as a logo (2). The text's pixels choose
-  // the plane; the logo's only when there is no text (owner, 2 December 2026).
   TEST_F(HostSbsTextProtectionGpuTest, ACornerLogoIsProtectedInTheSameMatteAsTheText) {
     struct block_t {
       std::uint32_t left, right, top, bottom;
@@ -623,13 +567,11 @@ namespace {
       set_maps(with_text, true);
       ASSERT_TRUE(observe(with_text ? 2u : 1u, with_text ? 1'016'667u : 1'000'000u));
       ASSERT_EQ(step_[0u], protection::step_current);
-      std::size_t missing = 0u, stray = 0u, as_text = 0u, as_logo = 0u, wrong_kind = 0u;
+      std::size_t missing = 0u, stray = 0u, wrong_kind = 0u;
       for (std::uint32_t y = 0u; y < band_h; ++y) {
         for (std::uint32_t x = 0u; x < source_w; ++x) {
           const auto value = matte_[static_cast<std::size_t>(y) * source_w + x];
           ASSERT_LE(value, 2u);
-          as_text += value == 1u;
-          as_logo += value == 2u;
           missing += (well_inside(logo, x, y) || (with_text && well_inside(text, x, y))) && value == 0u;
           wrong_kind += (well_inside(logo, x, y) && value != 2u) || (with_text && well_inside(text, x, y) && value != 1u);
           stray += !around(logo, x, y) && !(with_text && around(text, x, y)) && value != 0u;
@@ -638,87 +580,9 @@ namespace {
       EXPECT_EQ(missing, 0u) << "a logo or text pixel is not protected";
       EXPECT_EQ(wrong_kind, 0u) << "a logo pixel is not 2 or a text pixel not 1";
       EXPECT_EQ(stray, 0u);
-      EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], with_text ? as_text : as_logo)
-        << "the plane counts the pixels that choose it: the text's, or the logo's when there is none";
-      EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-      if (with_text) {
-        EXPECT_FLOAT_EQ(plane(), level_for(0.01f)) << "the logo over a nearer scene does not push the text's plane";
-      } else {
-        EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "the plane clears the scene under the logo";
-      }
       expect_records_agree();
     }
   }
-
-  // Text that stays follows a nearer scene at no more than the contract's rate; text over a
-  // scene it cannot be told from takes the scene's own plane at once when it first appears.
-  TEST_F(HostSbsTextProtectionGpuTest, TextThatAppearsTakesItsPlaneAtOnceAndThenFollows) {
-    set_maps(true);
-    set_scene(0.03f, 0.0f);
-    ASSERT_TRUE(observe(1u, 1'000'000u));
-    EXPECT_FLOAT_EQ(plane(), level_for(0.03f));
-    set_scene(0.01f, 0.0f);
-    ASSERT_TRUE(observe(2u, 1'016'667u));
-    const float limit = static_cast<float>(v2::subtitle_plane_slew_source_pixels_per_second) * 0.016667f / static_cast<float>(source_w);
-    EXPECT_LT(plane(), level_for(0.03f));
-    EXPECT_GE(plane(), level_for(0.03f) - limit * 1.01f);
-    EXPECT_GT(plane(), level_for(0.01f));
-    expect_records_agree();
-  }
-
-  // A new line that follows the last one without a gap takes its own plane at once, as text that
-  // appears does (owner, 2 December 2026); the same text then keeps following its plane.
-  TEST_F(HostSbsTextProtectionGpuTest, ANewLineTakesItsPlaneAtOnceAndTheSameTextFollows) {
-    set_maps(true);
-    set_scene(0.01f, 0.0f);
-    ASSERT_TRUE(observe(1u, 1'000'000u));
-    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
-    // The next line, most of it where the last one had none, over a nearer scene.
-    set_maps(true, false, 100u, 820u);
-    set_scene(0.03f, 0.0f);
-    ASSERT_TRUE(observe(2u, 1'016'667u));
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-    EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "a new line is not pulled in from the last one's plane";
-    expect_records_agree();
-    // The same line over a farther scene follows it.
-    set_scene(0.01f, 0.0f);
-    ASSERT_TRUE(observe(3u, 1'033'334u));
-    EXPECT_LT(plane(), level_for(0.03f));
-    EXPECT_GT(plane(), level_for(0.01f));
-    expect_records_agree();
-    // A shorter line in the last one's place: all of its pixels were protected before, but most of
-    // the last line's are gone. Judged both ways, it is new and takes its plane at once.
-    set_maps(true, false, 300u, 560u);
-    set_scene(0.03f, 0.0f);
-    ASSERT_TRUE(observe(4u, 1'050'001u));
-    EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "a shorter line in the last one's place is a new line";
-    expect_records_agree();
-  }
-
-  // The text is compared with the text: a corner logo that stays on screen, larger than the line,
-  // does not make a change of line look like the same text (owner, 2 December 2026).
-  TEST_F(HostSbsTextProtectionGpuTest, ALogoThatStaysDoesNotHideANewLine) {
-    set_maps(true, true, 100u, 130u);
-    set_scene(0.01f, 0.0f);
-    ASSERT_TRUE(observe(1u, 1'000'000u));
-    ASSERT_TRUE(observe(2u, 1'016'667u));
-    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
-    std::size_t text = 0u, logo = 0u;
-    for (const auto value : matte_) {
-      text += value == 1u;
-      logo += value == 2u;
-    }
-    ASSERT_GT(text, 0u);
-    ASSERT_GT(logo * 10u, (text + logo) * 7u) << "the logo is most of what is protected";
-    set_maps(true, true, 700u, 730u);
-    set_scene(0.03f, 0.0f);
-    ASSERT_TRUE(observe(3u, 1'033'334u));
-    EXPECT_FLOAT_EQ(plane(), level_for(0.03f)) << "the new line beside the logo takes its plane at once";
-    expect_records_agree();
-  }
-
-  // A root the GPU decided is an observation like a forced one: with the network its mask is
-  // current, without it the observation publishes that no mask is.
   TEST_F(HostSbsTextProtectionGpuTest, ARootTheGpuDecidedIsObservedLikeAForcedOne) {
     set_maps(true);
     set_scene(0.01f, 0.03f);
@@ -727,15 +591,12 @@ namespace {
     EXPECT_EQ(step_[2u], 0u) << "its depth is its own";
     EXPECT_EQ(identity_words_[2u], 1u);
     EXPECT_EQ(identity_words_[20u], 1'000'000u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], v2::subtitle_condition_param_fully_active_value);
-    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
     expect_records_agree();
 
     ASSERT_TRUE(observe(2u, 1'016'667u, false, false, 1u));
     EXPECT_NE(step_[0u], protection::step_current);
     EXPECT_EQ(identity_words_[2u], 0u);
     EXPECT_EQ(identity_words_[4u], 2u) << "the identity still names the observation";
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
     expect_records_agree();
   }
 
@@ -746,7 +607,7 @@ namespace {
     set_maps(false);
     set_scene(0.03f, 0.0f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
-    ASSERT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
+
 
     // Text appears on a frame whose depth is kept: it is protected at once.
     set_maps(true);
@@ -754,23 +615,17 @@ namespace {
     EXPECT_EQ(step_[0u], protection::step_current);
     EXPECT_EQ(step_[2u], 1u) << "the step says the depth is a kept one";
     EXPECT_GT(std::count(matte_.begin(), matte_.end(), 1u), 0);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], v2::subtitle_condition_param_fully_active_value);
-    EXPECT_FLOAT_EQ(plane(), level_for(0.03f));
+
     EXPECT_EQ(identity_words_[2u], 1u);
     EXPECT_EQ(identity_words_[4u], 2u) << "the mask is frame 2's";
     EXPECT_EQ(identity_words_[20u], 1'000'000u) << "observed against the depth of the first observation";
     EXPECT_EQ(identity_words_[21u], 0u);
     EXPECT_EQ(identity_words_[23u], 1u);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_frame_offset], 2u);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_observation_timestamp_offset], 1'016'667u);
+    EXPECT_EQ(identity_words_[24u], 1'016'667u);
     expect_records_agree();
 
-    // The plane follows over the frames' own time while the depth stays the kept one.
     set_scene(0.01f, 0.0f);
     ASSERT_TRUE(observe(3u, 1'033'334u, true, false, 1u, -1, 1'000'000u));
-    EXPECT_LT(plane(), level_for(0.03f));
-    EXPECT_GT(plane(), level_for(0.01f));
     EXPECT_EQ(identity_words_[4u], 3u);
     EXPECT_EQ(identity_words_[20u], 1'000'000u);
     expect_records_agree();
@@ -779,7 +634,7 @@ namespace {
     set_maps(false);
     ASSERT_TRUE(observe(4u, 1'050'001u, true, false, 1u, -1, 1'000'000u));
     EXPECT_EQ(std::count(matte_.begin(), matte_.end(), 1u), 0);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
+
     EXPECT_EQ(identity_words_[2u], 1u);
     expect_records_agree();
   }
@@ -792,61 +647,23 @@ namespace {
     ASSERT_TRUE(observe(1u, 1'016'667u, true, false, 2u, -1, 1'000'000u));
     EXPECT_NE(step_[0u], protection::step_current);
     EXPECT_EQ(step_[1u], 2u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
     expect_records_agree();
     // A scene newer than the frame is not the depth this frame was observed against.
     ASSERT_TRUE(observe(2u, 1'033'334u, true, false, 1u, -1, 1'050'000u));
     EXPECT_EQ(step_[0u], protection::step_current) << "the mask itself is this frame's";
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
+
     expect_records_agree();
   }
-
-  // No frame count stands in for a clock: when the source time does not advance, the text stays
-  // at the plane it has, and the follow starts again with the next time that does.
-  TEST_F(HostSbsTextProtectionGpuTest, TextStaysAtItsPlaneWhileTheClockDoesNotAdvance) {
-    set_maps(true);
-    set_scene(0.03f, 0.0f);
-    ASSERT_TRUE(observe(1u, 1'000'000u));
-    const float first = plane();
-    EXPECT_FLOAT_EQ(first, level_for(0.03f));
-    set_scene(0.01f, 0.0f);
-    // The same time again: the text is held where it is and the clock is dropped.
-    ASSERT_TRUE(observe(2u, 1'000'000u));
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-    EXPECT_EQ(plane(), first);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 4u], 0u);
-    expect_records_agree();
-    // The next time only rearms the clock, whatever it is; the one after it follows.
-    ASSERT_TRUE(observe(3u, 900'000u));
-    EXPECT_EQ(plane(), first);
-    expect_records_agree();
-    ASSERT_TRUE(observe(4u, 916'667u));
-    EXPECT_LT(plane(), first);
-    EXPECT_GT(plane(), level_for(0.01f));
-    expect_records_agree();
-    // A time that runs backwards against a kept clock holds the text as well.
-    const float followed = plane();
-    ASSERT_TRUE(observe(5u, 800'000u));
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-    EXPECT_EQ(plane(), followed);
-    expect_records_agree();
-  }
-
-  // A mask without a protected pixel is this observation's own answer: nothing is held.
   TEST_F(HostSbsTextProtectionGpuTest, AMaskThatMarksNothingHoldsNothing) {
     set_maps(true);
     set_scene(0.01f, 0.03f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
-    ASSERT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+
     set_maps(false);
     ASSERT_TRUE(observe(2u, 1'016'667u));
     EXPECT_EQ(step_[0u], protection::step_current);
     EXPECT_EQ(std::count(matte_.begin(), matte_.end(), 1u), 0);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_current_slot_mask_word], 0u);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_flags_word], v2::subtitle_plane_current_valid_flag);
+
     EXPECT_EQ(identity_words_[2u], 1u) << "the empty mask is still this observation's";
     EXPECT_EQ(identity_words_[23u], 1u);
     EXPECT_EQ(identity_words_[4u], 2u);
@@ -866,9 +683,6 @@ namespace {
     EXPECT_EQ(identity_words_[2u], 0u);
     EXPECT_EQ(identity_words_[4u], 2u) << "the identity still names the observation";
     EXPECT_EQ(identity_words_[23u], 0u) << "and says its matte was not made";
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_flags_word], 0u);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_frame_offset], 2u);
     expect_records_agree();
 
     // The two forced roots without the network: asked for and not run (work 1), and an
@@ -880,7 +694,6 @@ namespace {
       EXPECT_EQ(step_[1u], 3u) << asked;
       EXPECT_EQ(identity_words_[2u], 0u) << asked;
       EXPECT_EQ(identity_words_[23u], 0u) << asked;
-      EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u) << asked;
       expect_records_agree();
     }
   }
@@ -900,20 +713,18 @@ namespace {
     ASSERT_TRUE(give());
     ASSERT_TRUE(observe(1u, 1'000'000u, false));
     EXPECT_EQ(step_[0u], protection::step_current);
+    EXPECT_EQ(identity_words_[27u], 1u);
     auto counts = count_given();
     EXPECT_EQ(counts.on_line[0u], bar_pixels_per_line);
     EXPECT_EQ(counts.on_line[1u], bar_pixels_per_line);
     EXPECT_EQ(counts.elsewhere, 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], v2::subtitle_condition_param_fully_active_value);
-    EXPECT_FLOAT_EQ(plane(), level_for(0.01f));
+
     EXPECT_EQ(identity_words_[2u], 1u);
     EXPECT_EQ(identity_words_[8u], source_w);
     EXPECT_EQ(identity_words_[9u], source_h);
     EXPECT_EQ(identity_words_[10u], given_top) << "the rows are the text's own, not the whole picture";
     EXPECT_EQ(identity_words_[11u], given_rows);
     EXPECT_EQ(identity_words_[23u], 1u);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], 2u * bar_pixels_per_line);
     expect_records_agree();
 
     // The second line goes from the picture while the helper still reports it: only it is let go.
@@ -924,7 +735,7 @@ namespace {
     EXPECT_EQ(counts.on_line[0u], bar_pixels_per_line);
     EXPECT_EQ(counts.on_line[1u], 0u);
     EXPECT_EQ(counts.elsewhere, 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+
     expect_records_agree();
 
     // The same on a frame whose depth is a kept one: the text is this frame's all the same.
@@ -936,7 +747,7 @@ namespace {
     EXPECT_EQ(counts.on_line[0u], 0u);
     EXPECT_EQ(counts.on_line[1u], bar_pixels_per_line);
     EXPECT_EQ(counts.elsewhere, 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+
     expect_records_agree();
 
     // Hidden text over the scene: nothing is protected, and the observation says so.
@@ -946,8 +757,7 @@ namespace {
     counts = count_given();
     EXPECT_EQ(counts.on_line[0u] + counts.on_line[1u] + counts.elsewhere, 0u);
     EXPECT_EQ(step_[0u], protection::step_current) << "the empty mask is still this observation's";
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
+
     expect_records_agree();
   }
 
@@ -982,7 +792,7 @@ namespace {
     EXPECT_EQ(typed_missing, 0u);
     EXPECT_EQ(untyped_marked, 0u);
     EXPECT_EQ(off_text, 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
+
     expect_records_agree();
   }
 
@@ -998,8 +808,7 @@ namespace {
     set_picture({true, true});
     ASSERT_TRUE(give());
     ASSERT_TRUE(observe(1u, 1'000'000u, false));
-    ASSERT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-    ASSERT_FLOAT_EQ(plane(), level_for(0.01f));
+
     const auto kept = unit_.given_rows(source_w);
     ASSERT_TRUE(kept);
     EXPECT_EQ(*kept, (std::array<UINT, 2u> {given_top, given_rows}));
@@ -1010,14 +819,13 @@ namespace {
     ASSERT_TRUE(give(false));
     ASSERT_TRUE(observe(2u, 1'016'667u, false));
     EXPECT_EQ(step_[0u], protection::step_current) << "an empty mask is a mask";
+    EXPECT_EQ(identity_words_[27u], 0u);
     const auto counts = count_given();
     EXPECT_EQ(counts.on_line[0u] + counts.on_line[1u] + counts.elsewhere, 0u);
     EXPECT_EQ(identity_words_[2u], 1u);
     EXPECT_EQ(identity_words_[10u], given_top);
     EXPECT_EQ(identity_words_[11u], given_rows);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
-    EXPECT_EQ(state_words_[v2::subtitle_plane_adaptive_offset + 13u], 0u);
+
     expect_records_agree();
     EXPECT_EQ(unit_.given_rows(source_w), kept);
 
@@ -1028,8 +836,7 @@ namespace {
     set_picture({true, true});
     ASSERT_TRUE(give());
     ASSERT_TRUE(observe(3u, 1'033'334u, false));
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_current_count_word], 1u);
-    EXPECT_FLOAT_EQ(plane(), level_for(0.03f));
+
     expect_records_agree();
   }
 
@@ -1046,7 +853,6 @@ namespace {
     ASSERT_TRUE(observe(1u, 1'000'000u, false));
     EXPECT_NE(step_[0u], protection::step_current);
     EXPECT_EQ(identity_words_[2u], 0u);
-    EXPECT_EQ(condition_words_[v2::subtitle_condition_param_active_word], 0u);
     expect_records_agree();
   }
 
@@ -1055,13 +861,11 @@ namespace {
     set_maps(true);
     set_scene(0.01f, 0.03f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
-    const auto state = state_words_, identity = identity_words_, condition = condition_words_, matte = matte_;
+    const auto identity = identity_words_, matte = matte_;
     set_maps(false);
     set_scene(0.03f, 0.03f);
     ASSERT_TRUE(observe(2u, 1'016'667u, true, true));
-    EXPECT_EQ(state_words_, state);
     EXPECT_EQ(identity_words_, identity);
-    EXPECT_EQ(condition_words_, condition);
     EXPECT_EQ(matte_, matte);
   }
 }  // namespace

@@ -235,7 +235,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # Append the native square field to both authenticated shape tables.
             144: "66382f7c907d2ed1b6bfebb6f666efe6c8988ae432835108e7966f518323db5b",
             # Aster45 replaces the Simple text mask while retaining Q1920.
-            145: "e1b9643a2436973d8af65b4265cf3a2d3591e72f693b4126726a3414ddfe0c30",
+            147: "19ea0b2aebc53dd82c7bac46469cfb3a0682c4daf811bd8c273e20d8e47fdc67",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -243,14 +243,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0xADDE4131)
+        self.assertEqual(generator.contract_tag(contract), 0xAD57F68B)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "adde41318e7c0a724ef4652c11c259a6a2cfe29f402d529fa55c9625e878d218",
+            "ad57f68b661b9f9b30a761eae6d8dfcb5ad51d28bc5ed53197a31c0e09214b32",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "6c119d1cd8d1f1889a4388dde2951d9b242a464af5b630e0064abd207d23727d",
+            "ea340983298105719bb1b68497399e016887456b4436c38e158b8fc76979bb31",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -421,9 +421,9 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
 
     def test_text_mask_contract_binds_model_profile_tensor_and_record_abis(self):
         text_mask = python_contract.TEXT_MASK
-        self.assertEqual(text_mask.schema, 46)
+        self.assertEqual(text_mask.schema, 47)
         self.assertEqual(
-            text_mask.geometry_authority, "text-mask-pixels-held-at-one-plane-with-ordinary-base")
+            text_mask.geometry_authority, "per-group-p05-p95-on-final-parallax")
         self.assertEqual(text_mask.logical_model, "text_mask_small_modelopt_fp16")
         self.assertEqual(text_mask.asset_path, "models/text_mask_small_mixed_fp16_fp32io.onnx")
         self.assertEqual(
@@ -466,30 +466,12 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                    "plane_roi_", "plane_adaptive_retired_", "plane_retreat_")
         self.assertFalse([name for name in python_contract.TextMaskContract.__dataclass_fields__
                           if name.startswith(retired)])
-        self.assertEqual((text_mask.plane_schema, text_mask.plane_tag), (4, 0x34504955))
-        self.assertEqual(
-            text_mask.ui_plane_policy,
-            "current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4")
-        self.assertEqual((text_mask.plane_adaptive_known_flags, text_mask.plane_adaptive_presented_flag), (28, 16))
-        self.assertEqual(
-            (text_mask.plane_word_count, text_mask.plane_header_word_count, text_mask.plane_adaptive_offset,
-             text_mask.plane_adaptive_word_count), (40, 24, 24, 16))
-        self.assertEqual(
-            (text_mask.condition_param_schema, text_mask.condition_param_tag,
-             text_mask.condition_param_word_count), (4, 0x34504353, 6))
-        self.assertEqual(
-            (text_mask.condition_param_current_count_word,
-             text_mask.condition_param_current_kind_mask_word,
-             text_mask.condition_param_active_word,
-             text_mask.condition_param_fully_active_value,
-             text_mask.condition_param_target_word), (2, 3, 4, 2, 5))
-
         contract = generator.load_contract(verify_shader_source_closure=False)
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
         for token in (
-                'contract_schema = 145u',
-                'text_mask_contract_schema = 46u',
+                'contract_schema = 147u',
+                'text_mask_contract_schema = 47u',
                 'text_mask_model_name = "text_mask_small_modelopt_fp16"',
                 'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
                 'text_mask_artifact_onnx_sha256 = "ff576e5958a4391a4c3d1333117d6b0888d85d0571647aed9a77fb16982c8afd"',
@@ -505,34 +487,16 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'final_parallax_publication_policy = "atomic-joined-publication-retains-independent-final-diagnostic"',
                 'final_parallax_reuse_policy = '
                 '"reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame"',
-                'subtitle_ui_plane_policy = '
-                '"current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4"',
-                'subtitle_plane_adaptive_known_flags = 28u',
-                'text_identity_recipe = 27u',
-                'text_identity_schema = 5u',
+                'text_identity_recipe = 28u',
+                'text_identity_schema = 6u',
                 'text_identity_matte_valid_word = 23u',
                 'text_mask_conversion_tool = "nvidia-modelopt"',
                 'text_mask_conversion_version = "0.45.0"',
                 'text_mask_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1"',
                 'text_mask_output_width = 960u',
-                'subtitle_plane_state_schema = 4u',
-                'subtitle_plane_state_tag = 0x34504955u',
-                'subtitle_plane_state_word_count = 40u',
-                'subtitle_plane_header_word_count = 24u',
-                'subtitle_plane_current_valid_flag = 1u',
-                'subtitle_plane_current_slot_mask_word = 3u',
-                'subtitle_plane_history_reset_mask_word = 21u',
-                'subtitle_plane_warmup_word = 22u',
-                'subtitle_plane_reserved_offset = 23u',
-                'subtitle_plane_reserved_word_count = 1u',
-                'subtitle_plane_adaptive_offset = 24u',
-                'subtitle_plane_adaptive_word_count = 16u',
-                'text_identity_reserved_offset = 24u',
-                'text_identity_reserved_word_count = 8u',
+                'text_identity_reserved_offset = 28u',
+                'text_identity_reserved_word_count = 4u',
                 'constexpr std::uint32_t text_mask_field_cell_scale(',
-                'subtitle_condition_param_schema = 4u',
-                'subtitle_condition_param_tag = 0x34504353u',
-                'subtitle_condition_param_word_count = 6u',
                 'limiter_serial_max_lines = 32u',
                 'limiter_group_lines = 8u',
                 'limiter_line_chunks = 8u',
@@ -545,26 +509,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 'constexpr bool text_mask_field_is_calibrated('):
             self.assertIn(token, cpp)
         for token in (
-                '#define V2_CONTRACT_SCHEMA 145u',
-                '#define V2_SUBTITLE_PLANE_ADAPTIVE_KNOWN_FLAGS 28u',
-                '#define V2_TEXT_IDENTITY_RECIPE 27u',
-                '#define V2_TEXT_IDENTITY_SCHEMA 5u',
+                '#define V2_CONTRACT_SCHEMA 147u',
+                '#define V2_TEXT_IDENTITY_RECIPE 28u',
+                '#define V2_TEXT_IDENTITY_SCHEMA 6u',
                 '#define V2_TEXT_IDENTITY_MATTE_VALID_WORD 23u',
                 '#define V2_TEXT_BAND_RGB_DISTANCE 0.08f',
                 '#define V2_TEXT_MASK_INPUT_WIDTH 960u',
                 '#define V2_TEXT_MASK_OUTPUT_WIDTH 960u',
-                '#define V2_SUBTITLE_PLANE_STATE_SCHEMA 4u',
-                '#define V2_SUBTITLE_PLANE_STATE_TAG 0x34504955u',
-                '#define V2_SUBTITLE_PLANE_STATE_WORD_COUNT 40u',
-                '#define V2_SUBTITLE_PLANE_HEADER_WORD_COUNT 24u',
-                '#define V2_SUBTITLE_PLANE_CURRENT_VALID_FLAG 1u',
-                '#define V2_SUBTITLE_PLANE_CURRENT_SLOT_MASK_WORD 3u',
-                '#define V2_SUBTITLE_PLANE_ADAPTIVE_OFFSET 24u',
-                '#define V2_SUBTITLE_PLANE_ADAPTIVE_WORD_COUNT 16u',
-                '#define V2_TEXT_IDENTITY_RESERVED_OFFSET 24u',
-                '#define V2_SUBTITLE_CONDITION_PARAM_SCHEMA 4u',
-                '#define V2_SUBTITLE_CONDITION_PARAM_TAG 0x34504353u',
-                '#define V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT 6u',
+                '#define V2_TEXT_IDENTITY_RESERVED_OFFSET 28u',
                 '#define V2_MODEL_CALIBRATED_SHAPE_COUNT 25u',
                 '#define V2_LIMITER_SERIAL_MAX_LINES 32u',
                 '#define V2_LIMITER_GROUP_LINES 8u',
@@ -621,32 +573,11 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
     def test_direct_current_plane_has_no_historical_cover_authority(self):
         contract = generator.load_contract(verify_shader_source_closure=False)
         text_mask = contract["text_mask"]
-        self.assertEqual(text_mask["plane_state"], {
-            "schema": 4, "tag": 0x34504955, "word_count": 40,
-            "header_word_count": 24,
-            "flags_word": 2, "current_valid_flag": 1,
-            "current_slot_mask_word": 3, "frame_offset": 4,
-            "analysis_generation_offset": 6, "observation_timestamp_offset": 8,
-            "source_extent_offset": 10, "field_extent_offset": 12,
-            "content_offset": 16, "identity_reserved_word": 20,
-            "history_reset_mask_word": 21, "warmup_word": 22,
-            "reserved_offset": 23, "reserved_word_count": 1,
-            "adaptive_offset": 24, "adaptive_word_count": 16,
-            "adaptive_known_flags": 28,
-            "adaptive_presented_flag": 16, "smoothing_time_constant_ms": 100,
-            "slew_source_pixels_per_second": 30, "max_tick_gap_ms": 50,
-        })
-        self.assertNotIn("classifier", text_mask)
-        self.assertEqual(
-            set(text_mask["field_policy"]),
-            {"live_field_shapes", "source_crop_whole_picture"})
-        self.assertEqual(text_mask["identity_policy"]["reserved_offset"], 24)
-        self.assertEqual(text_mask["identity_policy"]["reserved_word_count"], 8)
+        self.assertNotIn("plane_state", text_mask)
+        self.assertNotIn("condition_params", text_mask)
         for key in ("history_owner_generation_word", "history_current_count_word",
                     "history_current_kind_mask_word", "history_group_policy"):
             self.assertNotIn(key, text_mask["identity_policy"])
-        for key, value in text_mask["plane_state"].items():
-            self.assertEqual(getattr(python_contract.TEXT_MASK, "plane_" + key), value)
 
     def test_subtitle_field_cell_scale_covers_all_calibrated_fields(self):
         cases = (
@@ -680,10 +611,10 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         original = generator.load_contract(verify_shader_source_closure=False)
         policy = original["text_mask"]["identity_policy"]
         self.assertEqual(policy, {
-            "schema": 5, "recipe": 27, "band_max_extent": 5120,
-            "tag": 0x35544353, "word_count": 32,
+            "schema": 6, "recipe": 28, "band_max_extent": 5120,
+            "tag": 0x36544353, "word_count": 32,
             "matte_valid_word": 23, "band_rgb_distance": 0.08,
-            "reserved_offset": 24, "reserved_word_count": 8,
+            "reserved_offset": 28, "reserved_word_count": 4,
         })
         cpp = generator.render_cpp(original)
         hlsl = generator.render_hlsl(original)
@@ -694,7 +625,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             ("gaussian_center_offset_source_pixels", 2), ("gaussian_sigma_short_side_divisor", 120.0),
             ("distance_completion_source_pixels", 3), ("presentation_margin_field_cells", 2),
             ("local_contrast_distance", 0.16), ("history_confirmation_observations", 4),
-            ("recipe", 28), ("word_count", 64), ("schema", 5.0),
+            ("recipe", 27), ("word_count", 64), ("schema", 5.0),
             # The second schema word the section once carried is not accepted back.
             ("history_schema", 5),
         ]
@@ -733,11 +664,6 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 {"shape": [1, 1, 544, 960]}),
             "old-safe-rows": lambda value: value["text_mask"]["field_policy"].update(
                 {"text_mask_safe_row_top": 24, "text_mask_safe_row_bottom": 155}),
-            "old-plane-rows": lambda value: value["text_mask"]["plane_state"].update(
-                {"roi_offset": 14}),
-            "old-plane-retired-flags": lambda value: value["text_mask"]["plane_state"].update(
-                {"adaptive_retired_approach_flag": 1, "adaptive_retired_retreat_flag": 2,
-                 "retreat_time_constant_ms": 100}),
             "old-crop-aspect": lambda value: value["text_mask"]["field_policy"].update(
                 {"source_crop_aspect_width": 6, "source_crop_aspect_height": 1}),
             "crop-not-whole": lambda value: value["text_mask"]["field_policy"].update(
@@ -766,30 +692,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 {"classifier": {"policy": "centered-lines"}}),
             "old-box-record": lambda value: value["text_mask"].update(
                 {"text_mask_record": {"schema": 4, "tag": 0x3852434F, "word_count": 256}}),
-            "plane-cover-slots": lambda value: value["text_mask"]["plane_state"].update(
-                {"cover_capacity": 8}),
-            "plane-warmup-count": lambda value: value["text_mask"]["plane_state"].update(
-                {"warmup_observations": 4}),
-            "plane-words": lambda value: value["text_mask"]["plane_state"].update(
-                {"word_count": 96}),
-            "plane-bool-schema": lambda value: value["text_mask"]["plane_state"].update(
-                {"schema": True}),
-            "plane-float-schema": lambda value: value["text_mask"]["plane_state"].update(
-                {"schema": 1.0}),
             "old-plane_state-state": lambda value: value["text_mask"].update(
                 {"plane_state": {"schema": 14, "word_count": 96}}),
-            "plane-extra-owner": lambda value: value["text_mask"]["plane_state"].update(
-                {"owner_offset": 32}),
-            "plane-mask-word": lambda value: value["text_mask"]["plane_state"].update(
-                {"current_slot_mask_word": 31}),
-            "plane-reserved": lambda value: value["text_mask"]["plane_state"].update(
-                {"reserved_word_count": 4}),
-            "old-condition": lambda value: value["text_mask"]["condition_params"].update(
-                {"schema": 3, "tag": 0x33504353}),
-            "condition-fade-alias": lambda value: value["text_mask"]["condition_params"].update(
-                {"fade_word": 4}),
-            "condition-float-active": lambda value: value["text_mask"]["condition_params"].update(
-                {"fully_active_value": 2.0}),
             "history-owner-identity": lambda value: value["text_mask"]["identity_policy"].update(
                 {"history_owner_generation_word": 24}),
             "history-reserved": lambda value: value["text_mask"]["identity_policy"].update(

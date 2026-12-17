@@ -440,14 +440,10 @@ TEST(HostSbsNearIdenticalPolicyTest, ProducerOutputsMatchCanonicalShaderOrder) {
                std::string_view {"depth_coordinate_v2_limit_compact_cs"}},
     std::pair {std::string_view {"host_sbs_text_mask_preprocess"},
                std::string_view {"text_mask_preprocess_cs"}},
-    std::pair {std::string_view {"host_sbs_text_plane_begin"},
-               std::string_view {"text_plane_begin_cs"}},
+    std::pair {std::string_view {"host_sbs_text_identity"},
+               std::string_view {"text_identity_cs"}},
     std::pair {std::string_view {"host_sbs_text_mask_resolve"},
                std::string_view {"text_mask_cs"}},
-    std::pair {std::string_view {"host_sbs_text_plane_count"},
-               std::string_view {"text_plane_count_cs"}},
-    std::pair {std::string_view {"host_sbs_text_plane_resolve"},
-               std::string_view {"text_plane_resolve_cs"}},
   };
   EXPECT_EQ(
     static_cast<std::size_t>(std::count(specs.begin(), specs.end(), ',')),

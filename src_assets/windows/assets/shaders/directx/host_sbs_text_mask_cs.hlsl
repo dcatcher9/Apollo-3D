@@ -53,7 +53,9 @@ void main_cs(uint3 id : SV_DispatchThreadID) {
     // pixel only a line protects shares it.
     uint text = Enlarged(0u, cell, blend);
     uint lines = Enlarged(1u, cell, blend);
-    TextAlpha8[id.xy] = max(text, lines);
+    uint alphaWidth, alphaHeight;
+    TextAlpha8.GetDimensions(alphaWidth, alphaHeight);
+    if (alphaWidth) TextAlpha8[id.xy] = max(text, lines);
     TextMatte[id.xy] = text >= TEXT_MASK_CUTOFF_ALPHA8 ? TEXT_MATTE_TEXT :
         lines >= TEXT_MASK_CUTOFF_ALPHA8 ? TEXT_MATTE_LOGO : 0u;
 }

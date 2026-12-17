@@ -92,10 +92,10 @@ namespace {
       bytecodes
     );
     groups::authenticate_group(
-      "completed shared UI",
+      "Text group planes",
       shader_root,
-      cache::shared_ui_warp_completed_specs,
-      cache::shared_ui_warp_completed_source_closure_sha256,
+      cache::text_group_planes_specs,
+      cache::text_group_planes_source_closure_sha256,
       bytecodes
     );
     groups::authenticate_group(

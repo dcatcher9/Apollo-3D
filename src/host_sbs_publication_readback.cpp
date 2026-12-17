@@ -101,6 +101,13 @@ namespace models::host_sbs_publication_readback {
     return created;
   }
 
+  // Only the last two records are optional. Keep the presence checks and
+  // the staging copy order tied to the same layout.
+  inline constexpr auto health_source = publication_copy_ranges.size() - 2u;
+  inline constexpr auto outcomes_source = publication_copy_ranges.size() - 1u;
+  static_assert(publication_copy_ranges[health_source].first == publication_receipt::depth_health_state_begin);
+  static_assert(publication_copy_ranges[outcomes_source].first == publication_receipt::outcome_counts_begin);
+
   publication_readback_t::publication_readback_t(ID3D11Device *device, ID3D11DeviceContext *context):
       device_(device), context_(context) {}
 
@@ -109,7 +116,7 @@ namespace models::host_sbs_publication_readback {
     const publication_receipt::expected_t &expected
   ) {
     if (!publication_receipt::valid_expected(expected) ||
-        std::any_of(sources.begin(), sources.begin() + 6u, [](auto *source) { return !source; })) {
+        std::any_of(sources.begin(), sources.begin() + health_source, [](auto *source) { return !source; })) {
       ++skipped_;
       return false;
     }
@@ -122,8 +129,8 @@ namespace models::host_sbs_publication_readback {
         continue;
       }
       slot.sampled_at = std::chrono::steady_clock::now();
-      slot.depth_health_present = sources[6u] != nullptr;
-      slot.outcomes_present = sources[7u] != nullptr;
+      slot.depth_health_present = sources[health_source] != nullptr;
+      slot.outcomes_present = sources[outcomes_source] != nullptr;
       for (std::size_t index = 0u; index < sources.size(); ++index) {
         if (!sources[index]) {
           continue;
@@ -298,10 +305,10 @@ namespace models {
     }
     result.resources_created = true;
     if (!depth_health_present) {
-      sources[6u] = nullptr;
+      sources[health_source] = nullptr;
     }
     if (!outcomes_present) {
-      sources[7u] = nullptr;
+      sources[outcomes_source] = nullptr;
     }
     publication_readback_t readback {device, context};
     for (std::size_t index = 0u; index <= publication_receipt::slot_count; ++index) {

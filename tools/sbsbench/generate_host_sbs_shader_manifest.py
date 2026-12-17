@@ -50,8 +50,7 @@ EXPECTED_GROUP_NAMES = (
     "parallax_v2_p010_y",
     "sbs_flat_fallback",
     "parallax_v2_live_diagnostic",
-    "shared_ui_warp_completed",
-    "shared_ui_warp_completed_diagnostic",
+    "text_group_planes",
     "text_given_mask",
 )
 # Only these closures bind stored provenance: the model calibration (preprocess), the DVC

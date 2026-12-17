@@ -103,7 +103,7 @@ CANONICAL_FINAL_PARALLAX = {'schema': 4,
  'reuse_policy': 'reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame',
  'invalid_policy': 'fail-closed-flat',
  'current_rgb_policy': 'bounded-matched-color-reuse-current-draw-can-only-revoke-matte'}
-CANONICAL_TEXT_MASK = {'schema': 46,
+CANONICAL_TEXT_MASK = {'schema': 47,
  'logical_model': 'text_mask_small_modelopt_fp16',
  'asset_path': 'models/text_mask_small_mixed_fp16_fp32io.onnx',
  'artifact_onnx_sha256': 'ff576e5958a4391a4c3d1333117d6b0888d85d0571647aed9a77fb16982c8afd',
@@ -121,7 +121,10 @@ CANONICAL_TEXT_MASK = {'schema': 46,
                   'layout': 'NCHW',
                   'shape': [1, 3, 544, 960],
                   'channels': ['R', 'G', 'B']},
- 'output_tensor': {'name': 'maps', 'dtype': 'float32', 'layout': 'NCHW', 'shape': [1, 2, 544, 960]},
+ 'output_tensor': {'name': 'maps',
+                   'dtype': 'float32',
+                   'layout': 'NCHW',
+                   'shape': [1, 2, 544, 960]},
  'picture_shapes': [{'width': 544, 'height': 960},
                     {'width': 608, 'height': 832},
                     {'width': 704, 'height': 704},
@@ -155,50 +158,16 @@ CANONICAL_TEXT_MASK = {'schema': 46,
                                         {'width': 868, 'height': 1960},
                                         {'width': 868, 'height': 868}],
                   'source_crop_whole_picture': True},
- 'condition_params': {'schema': 4,
-                      'word_count': 6,
-                      'current_count_word': 2,
-                      'current_kind_mask_word': 3,
-                      'active_word': 4,
-                      'fully_active_value': 2,
-                      'target_word': 5,
-                      'tag': 877675347},
- 'geometry_authority': 'text-mask-pixels-held-at-one-plane-with-ordinary-base',
- 'ui_plane_policy': 'current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4',
- 'identity_policy': {'schema': 5,
-                    'recipe': 27,
-                    'band_max_extent': 5120,
-                    'tag': 894714707,
-                    'word_count': 32,
-                    'matte_valid_word': 23,
-                    'band_rgb_distance': 0.08,
-                    'reserved_offset': 24,
-                    'reserved_word_count': 8},
- 'plane_state': {'schema': 4,
-                 'word_count': 40,
-                 'header_word_count': 24,
-                 'flags_word': 2,
-                 'current_valid_flag': 1,
-                 'current_slot_mask_word': 3,
-                 'frame_offset': 4,
-                 'analysis_generation_offset': 6,
-                 'observation_timestamp_offset': 8,
-                 'source_extent_offset': 10,
-                 'field_extent_offset': 12,
-                 'content_offset': 16,
-                 'identity_reserved_word': 20,
-                 'reserved_offset': 23,
-                 'reserved_word_count': 1,
-                 'adaptive_offset': 24,
-                 'adaptive_word_count': 16,
-                 'adaptive_known_flags': 28,
-                 'tag': 877676885,
-                 'history_reset_mask_word': 21,
-                 'warmup_word': 22,
-                 'adaptive_presented_flag': 16,
-                 'smoothing_time_constant_ms': 100,
-                 'slew_source_pixels_per_second': 30,
-                 'max_tick_gap_ms': 50}}
+ 'geometry_authority': 'per-group-p05-p95-on-final-parallax',
+ 'identity_policy': {'schema': 6,
+                     'recipe': 28,
+                     'band_max_extent': 5120,
+                     'tag': 911491923,
+                     'word_count': 32,
+                     'matte_valid_word': 23,
+                     'band_rgb_distance': 0.08,
+                     'reserved_offset': 28,
+                     'reserved_word_count': 4}}
 
 EXPECTED_CONSTANT_FIELD_NAMES = (
     "raw_coordinate_scale",
@@ -372,9 +341,6 @@ def validate_contract(
             "text_mask must exactly match the authenticated text mask contract")
     if contract["text_mask"]["field_policy"]["source_crop_whole_picture"] is not True:
         raise ValueError("text_mask.field_policy.source_crop_whole_picture must be exactly true")
-    for name in ("plane_state", "condition_params"):
-        if any(type(value) is not int for value in contract["text_mask"][name].values()):
-            raise ValueError(f"text_mask.{name} layout words must be exact integers")
     for name, expected in CANONICAL_TEXT_MASK["identity_policy"].items():
         if type(expected) is bool:
             if type(contract["text_mask"]["identity_policy"][name]) is not bool:
@@ -715,8 +681,6 @@ def render_cpp(contract: dict[str, Any]) -> str:
     text_mask_input = text_mask["input_tensor"]
     text_mask_output = text_mask["output_tensor"]
     field_policy = text_mask["field_policy"]
-    plane_state = text_mask["plane_state"]
-    condition_params = text_mask["condition_params"]
     calibrated_shapes = [
         (calibration["calibration_id"], shape["width"], shape["height"])
         for calibration in calibrations
@@ -771,7 +735,6 @@ def render_cpp(contract: dict[str, Any]) -> str:
         f"  inline constexpr std::string_view selected_map_contract_json = {json.dumps(json.dumps(contract['selected_map'], separators=(',', ':')))};",
         f"  inline constexpr std::string_view subtitle_geometry_authority = "
         f"{json.dumps(text_mask['geometry_authority'])};",
-        f"  inline constexpr std::string_view subtitle_ui_plane_policy = {json.dumps(text_mask['ui_plane_policy'])};",
         f"  inline constexpr std::uint32_t text_mask_contract_schema = "
         f"{text_mask['schema']}u;",
         f"  inline constexpr std::uint32_t text_identity_schema = {text_mask['identity_policy']['schema']}u;",
@@ -836,54 +799,9 @@ def render_cpp(contract: dict[str, Any]) -> str:
         "  // The mask network reads the whole picture: its crop is every row, stretched to the input.",
         f"  inline constexpr bool text_mask_crop_whole_picture = "
         f"{'true' if field_policy['source_crop_whole_picture'] else 'false'};",
-        f"  inline constexpr std::uint32_t subtitle_plane_state_schema = {plane_state['schema']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_state_word_count = {plane_state['word_count']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_header_word_count = {plane_state['header_word_count']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_flags_word = {plane_state['flags_word']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_current_valid_flag = {plane_state['current_valid_flag']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_current_slot_mask_word = {plane_state['current_slot_mask_word']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_frame_offset = {plane_state['frame_offset']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_analysis_generation_offset = {plane_state['analysis_generation_offset']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_observation_timestamp_offset = {plane_state['observation_timestamp_offset']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_source_extent_offset = {plane_state['source_extent_offset']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_field_extent_offset = {plane_state['field_extent_offset']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_content_offset = {plane_state['content_offset']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_identity_reserved_word = {plane_state['identity_reserved_word']}u;",
-        "  // Legacy reset-mask name: current-core probability cues block neighbor fallback only.",
-        f"  inline constexpr std::uint32_t subtitle_plane_history_reset_mask_word = {plane_state['history_reset_mask_word']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_warmup_word = {plane_state['warmup_word']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_reserved_offset = {plane_state['reserved_offset']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_reserved_word_count = {plane_state['reserved_word_count']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_adaptive_offset = {plane_state['adaptive_offset']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_adaptive_word_count = {plane_state['adaptive_word_count']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_adaptive_known_flags = {plane_state['adaptive_known_flags']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_adaptive_presented_flag = {plane_state['adaptive_presented_flag']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_smoothing_time_constant_ms = {plane_state['smoothing_time_constant_ms']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_slew_source_pixels_per_second = {plane_state['slew_source_pixels_per_second']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_max_tick_gap_ms = {plane_state['max_tick_gap_ms']}u;",
-        f"  inline constexpr std::uint32_t subtitle_plane_state_tag = 0x{plane_state['tag']:08X}u;",
-        f"  inline constexpr std::uint32_t subtitle_condition_param_schema = "
-        f"{condition_params['schema']}u;",
-        f"  inline constexpr std::uint32_t subtitle_condition_param_tag = "
-        f"0x{condition_params['tag']:08X}u;",
-        f"  inline constexpr std::uint32_t subtitle_condition_param_word_count = "
-        f"{condition_params['word_count']}u;",
-        f"  inline constexpr std::uint32_t subtitle_condition_param_current_count_word = {condition_params['current_count_word']}u;",
-        f"  inline constexpr std::uint32_t subtitle_condition_param_current_kind_mask_word = {condition_params['current_kind_mask_word']}u;",
-        f"  inline constexpr std::uint32_t subtitle_condition_param_active_word = {condition_params['active_word']}u;",
-        f"  inline constexpr std::uint32_t subtitle_condition_param_fully_active_value = {condition_params['fully_active_value']}u;",
-        f"  inline constexpr std::uint32_t subtitle_condition_param_target_word = {condition_params['target_word']}u;",
-        '  static_assert(subtitle_plane_state_schema == 4u && subtitle_plane_state_tag == 0x34504955u);',
-        '  static_assert(subtitle_plane_state_word_count == 40u && subtitle_plane_header_word_count == 24u);',
-        '  static_assert(subtitle_plane_reserved_offset + subtitle_plane_reserved_word_count == subtitle_plane_adaptive_offset);',
-        '  static_assert(subtitle_plane_adaptive_offset == subtitle_plane_header_word_count);',
-        '  static_assert(subtitle_plane_state_word_count == subtitle_plane_adaptive_offset + subtitle_plane_adaptive_word_count);',
-        '  static_assert(subtitle_condition_param_schema == 4u && subtitle_condition_param_word_count == 6u);',
-        '  static_assert(subtitle_condition_param_target_word + 1u == subtitle_condition_param_word_count);',
-        '  static_assert(text_identity_reserved_offset == 24u && text_identity_reserved_word_count == 8u);',
+        '  static_assert(text_identity_reserved_offset == 28u && text_identity_reserved_word_count == 4u);',
         "  static_assert(text_mask_input_n == 1u && text_mask_input_c == 3u);",
         "  static_assert(text_mask_output_n == 1u && text_mask_output_c == 2u);",
-        "  static_assert(subtitle_condition_param_word_count == 6u);",
         "  inline constexpr std::uint32_t shader_source_closure_schema =",
         "    host_sbs_shader_cache::source_closure_schema;",
         "  inline constexpr std::uint32_t shader_source_compile_flags =",
@@ -1254,8 +1172,6 @@ def render_hlsl(contract: dict[str, Any]) -> str:
     text_mask_input = text_mask["input_tensor"]
     text_mask_output = text_mask["output_tensor"]
     field_policy = text_mask["field_policy"]
-    plane_state = text_mask["plane_state"]
-    condition_params = text_mask["condition_params"]
     calibrated_shapes = [
         (shape["width"], shape["height"])
         for calibration in contract["model_calibrations"]
@@ -1346,35 +1262,6 @@ def render_hlsl(contract: dict[str, Any]) -> str:
         *live_field_shape_macros,
         f"#define V2_TEXT_MASK_CROP_WHOLE_PICTURE "
         f"{1 if field_policy['source_crop_whole_picture'] else 0}u",
-        f"#define V2_SUBTITLE_PLANE_STATE_SCHEMA {plane_state['schema']}u",
-        f"#define V2_SUBTITLE_PLANE_STATE_WORD_COUNT {plane_state['word_count']}u",
-        f"#define V2_SUBTITLE_PLANE_HEADER_WORD_COUNT {plane_state['header_word_count']}u",
-        f"#define V2_SUBTITLE_PLANE_FLAGS_WORD {plane_state['flags_word']}u",
-        f"#define V2_SUBTITLE_PLANE_CURRENT_VALID_FLAG {plane_state['current_valid_flag']}u",
-        f"#define V2_SUBTITLE_PLANE_CURRENT_SLOT_MASK_WORD {plane_state['current_slot_mask_word']}u",
-        f"#define V2_SUBTITLE_PLANE_FRAME_OFFSET {plane_state['frame_offset']}u",
-        f"#define V2_SUBTITLE_PLANE_ANALYSIS_GENERATION_OFFSET {plane_state['analysis_generation_offset']}u",
-        f"#define V2_SUBTITLE_PLANE_OBSERVATION_TIMESTAMP_OFFSET {plane_state['observation_timestamp_offset']}u",
-        f"#define V2_SUBTITLE_PLANE_SOURCE_EXTENT_OFFSET {plane_state['source_extent_offset']}u",
-        f"#define V2_SUBTITLE_PLANE_FIELD_EXTENT_OFFSET {plane_state['field_extent_offset']}u",
-        f"#define V2_SUBTITLE_PLANE_CONTENT_OFFSET {plane_state['content_offset']}u",
-        f"#define V2_SUBTITLE_PLANE_IDENTITY_RESERVED_WORD {plane_state['identity_reserved_word']}u",
-        f"#define V2_SUBTITLE_PLANE_ADAPTIVE_OFFSET {plane_state['adaptive_offset']}u",
-        f"#define V2_SUBTITLE_PLANE_ADAPTIVE_WORD_COUNT {plane_state['adaptive_word_count']}u",
-        f"#define V2_SUBTITLE_PLANE_ADAPTIVE_KNOWN_FLAGS {plane_state['adaptive_known_flags']}u",
-        f"#define V2_SUBTITLE_PLANE_ADAPTIVE_PRESENTED_FLAG {plane_state['adaptive_presented_flag']}u",
-        f"#define V2_SUBTITLE_PLANE_SMOOTHING_TIME_CONSTANT_MS {plane_state['smoothing_time_constant_ms']}u",
-        f"#define V2_SUBTITLE_PLANE_SLEW_SOURCE_PIXELS_PER_SECOND {plane_state['slew_source_pixels_per_second']}u",
-        f"#define V2_SUBTITLE_PLANE_MAX_TICK_GAP_MS {plane_state['max_tick_gap_ms']}u",
-        f"#define V2_SUBTITLE_PLANE_STATE_TAG 0x{plane_state['tag']:08X}u",
-        f"#define V2_SUBTITLE_CONDITION_PARAM_SCHEMA {condition_params['schema']}u",
-        f"#define V2_SUBTITLE_CONDITION_PARAM_TAG 0x{condition_params['tag']:08X}u",
-        f"#define V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT {condition_params['word_count']}u",
-        f"#define V2_SUBTITLE_CONDITION_PARAM_CURRENT_COUNT_WORD {condition_params['current_count_word']}u",
-        f"#define V2_SUBTITLE_CONDITION_PARAM_CURRENT_KIND_MASK_WORD {condition_params['current_kind_mask_word']}u",
-        f"#define V2_SUBTITLE_CONDITION_PARAM_ACTIVE_WORD {condition_params['active_word']}u",
-        f"#define V2_SUBTITLE_CONDITION_PARAM_FULLY_ACTIVE_VALUE {condition_params['fully_active_value']}u",
-        f"#define V2_SUBTITLE_CONDITION_PARAM_TARGET_WORD {condition_params['target_word']}u",
         f"#define V2_DIRECT_CONTAINER_LIMIT "
         f"{_float_literal(defaults['direct_container_limit'])}",
         f"#define V2_MAX_VERTICAL_SHEAR "

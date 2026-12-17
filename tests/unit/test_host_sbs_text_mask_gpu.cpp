@@ -6,6 +6,7 @@
 
 #include "src/host_sbs_resolution.h"
 #include "src/host_sbs_shader_cache.h"
+#include "src/host_sbs_text_groups.h"
 #include "src/host_sbs_text_mask_gpu.h"
 #include "src/model_manager.h"
 
@@ -122,6 +123,132 @@ namespace {
     ComPtr<ID3D11DeviceContext> context_;
   };
 
+  TEST_F(HostSbsTextMaskGpuTest, GroupsFollowInkAcrossSpacesAndRowsWithoutFillingTheGaps) {
+    models::host_sbs_text_groups::pass_t pass;
+    ASSERT_TRUE(pass.initialize(device_.Get(), SUNSHINE_SHADERS_DIR));
+    const auto check = [&](UINT width, UINT height, models::depth_tensor_shape_t field,
+                           models::depth_tensor_content_rect_t content) {
+      std::vector<UINT> matte(width * height);
+      const UINT scale = width >= 3080u ? 2u : 1u;
+      const bool exact_cells = width == 1540u * scale;
+      const auto rect = [&](UINT x, UINT y, UINT w, UINT h, UINT kind = 1u) {
+        for (UINT row = y * scale; row < (y + h) * scale; ++row) {
+          std::fill_n(matte.begin() + row * width + x * scale, w * scale, kind);
+        }
+      };
+      // Two independently positioned corner labels, a title, a bilingual
+      // caption with detached punctuation and a short decoration.
+      rect(8, 4, 24, 12);
+      rect(34, 16, 1, 1);
+      rect(76, 88, 5, 2, 2u);
+      rect(284, 4, 22, 13);
+      rect(110, 65, 38, 27);
+      rect(183, 65, 30, 27);
+      rect(90, 154, 42, 20);
+      rect(151, 154, 50, 20);
+      rect(205, 170, 3, 4);
+      rect(104, 181, 90, 13);
+      rect(116, 197, 64, 2, 2u);
+      // The first group is one depth cell below the cutoff. The second
+      // touches the last (partial neighbourhood) cell and meets it exactly.
+      // Run both at 1:1 and at four source pixels per depth cell.
+      if (exact_cells) {
+        rect(512, 512, 16, 8);
+        rect(527, 519, 1, 1, 0u);
+        rect(1524, 860, 16, 8);
+      } else {
+        matte.back() = 1u;
+      }
+      D3D11_TEXTURE2D_DESC desc {};
+      desc.Width = width;
+      desc.Height = height;
+      desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1u;
+      desc.Format = DXGI_FORMAT_R32_UINT;
+      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+      ComPtr<ID3D11Texture2D> surface;
+      ComPtr<ID3D11ShaderResourceView> input;
+      ASSERT_TRUE(SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &surface)));
+      ASSERT_TRUE(SUCCEEDED(device_->CreateShaderResourceView(surface.Get(), nullptr, &input)));
+      std::vector<UINT> last;
+      for (int iteration = 0; iteration < 3; ++iteration) {
+        if (iteration == 2) {
+          std::fill(matte.begin(), matte.end(), 0u);
+        }
+        context_->UpdateSubresource(surface.Get(), 0, nullptr, matte.data(), width * sizeof(UINT), 0);
+        const auto grid = pass.dispatch(context_.Get(), input.Get(), width, height, field, content);
+        ASSERT_TRUE(grid.groups);
+        ASSERT_TRUE(grid.coverage);
+        EXPECT_EQ(grid.columns, (field.width + 3u) / 4u);
+        EXPECT_EQ(grid.rows, (field.height + 3u) / 4u);
+        ComPtr<ID3D11Resource> resource;
+        ComPtr<ID3D11Texture2D> labels;
+        grid.groups->GetResource(&resource);
+        ASSERT_TRUE(SUCCEEDED(resource.As(&labels)));
+        const auto ids = texels<UINT>(labels.Get(), 1);
+        ASSERT_EQ(ids.size(), grid.columns * grid.rows);
+        grid.coverage->GetResource(resource.ReleaseAndGetAddressOf());
+        ASSERT_TRUE(SUCCEEDED(resource.As(&labels)));
+        const auto bits = texels<UINT>(labels.Get(), 1);
+        ASSERT_EQ(bits.size(), ids.size());
+        if (iteration == 2) {
+          EXPECT_TRUE(std::all_of(ids.begin(), ids.end(), [](UINT v) { return v == 0u; }));
+          EXPECT_TRUE(bits == ids);
+          continue;
+        }
+        if (iteration == 1) {
+          EXPECT_TRUE(ids == last);
+        }
+        last = ids;
+        const auto cell = [&](UINT x, UINT y) {
+          const UINT dx = content.left + (2 * x + 1) * content.width() / (2 * width);
+          const UINT dy = content.top + (2 * y + 1) * content.height() / (2 * height);
+          return std::pair {(dy / 4) * grid.columns + dx / 4, 1u << ((dy % 4) * 4 + dx % 4)};
+        };
+        const auto at = [&](UINT x, UINT y) { return ids[cell(x * scale, y * scale).first]; };
+        std::vector<UINT> occupied(ids.size());
+        for (UINT y = 0; y < height; ++y) {
+          for (UINT x = 0; x < width; ++x) {
+            if (matte[y * width + x]) {
+              const auto [index, bit] = cell(x, y);
+              const bool tiny = exact_cells ?
+                (x / scale >= 512 && x / scale < 528 && y / scale >= 512 && y / scale < 520) :
+                (x == width - 1 && y == height - 1);
+              if (tiny) {
+                ASSERT_EQ(ids[index], 0u);
+              } else {
+                ASSERT_NE(ids[index], 0u);
+                occupied[index] |= bit;
+              }
+            }
+          }
+        }
+        EXPECT_TRUE(occupied == bits);
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+          ASSERT_EQ(ids[i] != 0u, bits[i] != 0u);
+        }
+        EXPECT_EQ(at(8, 4), at(34, 16));
+        EXPECT_EQ(at(76, 88), at(110, 65));
+        EXPECT_EQ(at(110, 65), at(183, 65));
+        EXPECT_EQ(at(90, 154), at(205, 170));
+        EXPECT_EQ(at(90, 154), at(104, 181));
+        EXPECT_EQ(at(90, 154), at(116, 197));
+        EXPECT_EQ(at(142, 161), 0u);
+        const auto corner = ids[cell(width - 1, height - 1).first];
+        EXPECT_EQ(corner != 0u, exact_cells);
+        std::array distinct {at(8, 4), at(284, 4), at(110, 65), at(90, 154), corner};
+        std::sort(distinct.begin(), distinct.end());
+        EXPECT_EQ(std::adjacent_find(distinct.begin(), distinct.end()), distinct.end());
+      }
+    };
+    ASSERT_NO_FATAL_FAILURE(check(641, 361, {1540, 868}, {0, 0, 1282, 722}));
+    ASSERT_NO_FATAL_FAILURE(check(641, 361, {1540, 868}, {126, 72, 1408, 794}));
+    ASSERT_NO_FATAL_FAILURE(check(385, 769, {868, 1540}, {0, 0, 770, 1538}));
+    ASSERT_NO_FATAL_FAILURE(check(1540, 868, {1540, 868}, {0, 0, 1540, 868}));
+    ASSERT_NO_FATAL_FAILURE(check(3080, 1736, {1540, 868}, {0, 0, 1540, 868}));
+    ASSERT_NO_FATAL_FAILURE(check(1920, 1080, {1540, 868}, {0, 0, 1540, 868}));
+    ASSERT_NO_FATAL_FAILURE(check(3840, 2160, {1540, 868}, {0, 0, 1540, 868}));
+  }
+
   // The network's picture of a picture is the trained shape nearest its own, as elements.net_size
   // chooses it in training and scoring.
   TEST(HostSbsTextMaskShapeTest, APictureIsReadAtTheTrainedShapeNearestItsOwn) {
@@ -194,6 +321,12 @@ namespace {
     const auto matte = texels<std::uint32_t>(pass.text_matte_texture(), 1u);
     ASSERT_EQ(alpha.size(), static_cast<std::size_t>(w) * h);
     ASSERT_EQ(matte.size(), alpha.size());
+    text_mask::pass_t live;
+    ASSERT_TRUE(live.initialize(device_.Get(), shader.Get(), error, false)) << error;
+    ASSERT_TRUE(live.resize(w, h));
+    EXPECT_EQ(live.text_alpha8_texture(), nullptr);
+    live.resolve(context_.Get(), maps_srv.Get(), gw, gh);
+    EXPECT_EQ(texels<std::uint32_t>(live.text_matte_texture(), 1u), matte);
     const auto enlarged = [&](std::size_t plane, std::uint32_t x, std::uint32_t y) {
       const float gx = (static_cast<float>(x) + 0.5f) * static_cast<float>(gw) / static_cast<float>(w) - 0.5f;
       const float gy = (static_cast<float>(y) + 0.5f) * static_cast<float>(gh) / static_cast<float>(h) - 0.5f;

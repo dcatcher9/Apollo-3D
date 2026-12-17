@@ -944,7 +944,6 @@ namespace models {
 
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_state;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_frame_stats;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_plane_state;  ///< The text plane's state of this observation.
     // The text protection of the same observation: the matte of the band (1 where a pixel is
     // text), the band it was made from, the plane the draw holds the text at, and the
     // observation's identity. They are this frame's also when its depth is a kept one.
@@ -958,7 +957,6 @@ namespace models {
     std::uint32_t text_mask_width = 0u, text_mask_height = 0u;
     // Retained draws hold this lease while sampling a completed publication.
     std::shared_ptr<const subtitle_publication::views_t> subtitle_draw_publication;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_condition_params;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_identity;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_band;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> gpu_trace_ring;  ///< Optional diagnostic-only rolling completion trace; never rendering authority.
@@ -1027,7 +1025,7 @@ namespace models {
   ) noexcept {
     return result.completed_frame_valid && !result.gpu_undecided_completion &&
            !result.subtitle_work_suppressed &&
-           result.subtitle_plane_state.Get() != nullptr;
+           result.text_identity.Get() != nullptr;
   }
 
   /** Synchronous owner-thread source guard. Its callback and state are never retained. */
@@ -1231,6 +1229,7 @@ namespace models {
   /** The text protection's setup, configured once before the first input. */
   struct text_protection_configuration_t {
     std::string shader_root;
+    bool export_alpha8 = false;
   };
   /** Evaluation aliases of the completed text protection; never drawing authority. `alpha8` is
    *  the mask's opacity (0 to 255) and `work` the step record: word 0 is 1 when the mask

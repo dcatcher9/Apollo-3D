@@ -285,8 +285,8 @@ namespace {
         return false;
       }
       ComPtr<ID3D11Texture2D> glyph_texture, snapshot_texture;
-      ComPtr<ID3D11ShaderResourceView> glyph_srv, snapshot_srv, condition_srv, identity_srv;
-      ComPtr<ID3D11Buffer> condition_buffer, identity_buffer, subtitle_buffer;
+      ComPtr<ID3D11ShaderResourceView> glyph_srv, snapshot_srv, identity_srv;
+      ComPtr<ID3D11Buffer> identity_buffer, subtitle_buffer;
       if (native_glyph) {
         namespace v2 = models::depth_coordinate_v2;
         const auto count = static_cast<std::size_t>(source_width) * source_height;
@@ -295,11 +295,6 @@ namespace {
         mask[glyph] = 1u;
         std::vector<rgba16_bits_t> snapshot(count, {0u, 0u, 0u, 0x3c00u});
         snapshot[glyph] = {0x39e2u, 0x39e2u, 0x39e2u, 0x3c00u};
-        const std::array<std::uint32_t, 6u> condition {
-          v2::subtitle_condition_param_schema, v2::subtitle_condition_param_tag,
-          1u, 0u, v2::subtitle_condition_param_fully_active_value,
-          std::bit_cast<std::uint32_t>(2.0f / static_cast<float>(source_width)),
-        };
         std::array<std::uint32_t, 32u> identity {};
         identity[0] = v2::text_identity_schema; identity[1] = v2::text_identity_tag;
         identity[2] = 1u; identity[3] = 0u;
@@ -327,7 +322,6 @@ namespace {
               sizeof(std::uint32_t), mask.data(), glyph_texture, glyph_srv, error) ||
             !create_immutable_texture_srv(DXGI_FORMAT_R16G16B16A16_FLOAT, source_width, source_height,
               sizeof(rgba16_bits_t), snapshot.data(), snapshot_texture, snapshot_srv, error) ||
-            !words(condition, condition_buffer, condition_srv) ||
             !words(identity, identity_buffer, identity_srv) ||
             !create_constant_buffer(subtitle, subtitle_buffer, error)) {
           error = "could not create active native glyph parity tuple: " + error;
@@ -447,7 +441,7 @@ namespace {
         source_srv.Get(),
         parallax_srv.Get(),
         state_srv.Get(),
-        glyph_srv.Get(), snapshot_srv.Get(), condition_srv.Get(), identity_srv.Get(),
+        glyph_srv.Get(), snapshot_srv.Get(), identity_srv.Get(),
       };
       ID3D11SamplerState *samplers[] = {linear_sampler.Get()};
       ID3D11Buffer *geometry_buffers[] = {geometry_buffer.Get()};
@@ -893,7 +887,7 @@ namespace {
     void unbind_outputs_and_srvs() {
       std::array<ID3D11RenderTargetView *, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT>
         null_targets {};
-      std::array<ID3D11ShaderResourceView *, 7u> null_srvs {};
+      std::array<ID3D11ShaderResourceView *, 6u> null_srvs {};
       context->OMSetRenderTargets(
         static_cast<UINT>(null_targets.size()),
         null_targets.data(),

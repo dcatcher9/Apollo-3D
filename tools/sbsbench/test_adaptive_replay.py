@@ -251,16 +251,15 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     (replay.TRACE_RECORD_FIELD_WIDTH, field_shape[0]),
                     (replay.TRACE_RECORD_FIELD_HEIGHT, field_shape[1])):
                 self.mutate_trace_word(treatment, frame_id, word, value)
-            policy = replay.depth_coordinate_v2_contract.TEXT_MASK
             self.assertTrue(replay.depth_coordinate_v2_contract.text_mask_field_is_calibrated(*field_shape))
             # The two words after the field extent are reserved and stay zero.
             for offset, values in (
-                    (policy.plane_source_extent_offset, source_shape),
-                    (policy.plane_field_extent_offset, field_shape),
-                    (policy.plane_content_offset, (0, 0, *field_shape))):
+                    (8, (*source_shape, 0, source_shape[1])),
+                    (12, field_shape),
+                    (16, (0, 0, *field_shape))):
                 for index, value in enumerate(values):
                     self.mutate_trace_word(treatment, frame_id,
-                        replay.TRACE_RECORD_PLANE_BEGIN + offset + index, value)
+                        replay.TRACE_RECORD_IDENTITY_BEGIN + offset + index, value)
         engine_sha256 = "e" * 64
         manifest_sha256 = "f" * 64
         return {
@@ -276,16 +275,14 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             },
         }
 
-    def make_pair(self, root: Path, modes=("force", "reuse"), corrupt_reuse_plane=False,
+    def make_pair(self, root: Path, modes=("force", "reuse"), corrupt_reuse_identity=False,
                   invalid_reuse_disposition=False, corrupt_target_hold=False,
                   corrupt_display=False, timestamps=None, analysis_generation=9,
                   retired_held_reuse=False):
         """Write one control/treatment pair.
 
-        A reuse row observes its own frame's text against the kept depth: its plane and
-        condition are this row's, exactly as an infer row's. ``retired_held_reuse`` writes the
-        retired shape instead, where a reuse held the previous row's plane and condition under
-        the retired held disposition (5). The summary has no count for it, so the fixture
+        A reuse row observes its own text against the kept depth. The retired fixture
+        holds the previous observation under the retired disposition (5). The summary has no count for it, so the fixture
         counts that row as the abstention its root proves.
         """
         control = root / "control"
@@ -370,25 +367,21 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             replay.TRACE_RING_SCHEMA, replay.TRACE_RING_TAG, capacity, record_words,
             frame_count + 1, 0, frame_count, frame_count,
         ]
-        plane = [0] * replay.TRACE_PLANE_WORDS
-        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
-        plane[:2] = [policy.plane_schema, policy.plane_tag]
-        plane[policy.plane_analysis_generation_offset:policy.plane_analysis_generation_offset + 2] = [
-            analysis_generation & 0xFFFFFFFF, analysis_generation >> 32]
-        plane[policy.plane_source_extent_offset:policy.plane_source_extent_offset + 2] = [1920, 1080]
-        plane[policy.plane_field_extent_offset:policy.plane_field_extent_offset + 2] = [770, 434]
-        plane[policy.plane_content_offset:policy.plane_content_offset + 4] = [0, 0, 770, 434]
-        condition = [0] * replay.TRACE_CONDITION_WORDS
-        subtitle_counts = {"suppressed": 0, "optional_text_mask": 0, "abstention": 0}
+        identity = [0] * replay.TRACE_IDENTITY_WORDS
+        contract = replay.depth_coordinate_v2_dump_contract
+        identity[:2] = [contract.SUBTITLE_IDENTITY_SCHEMA, contract.SUBTITLE_IDENTITY_TAG]
+        identity[6:8] = [analysis_generation & 0xFFFFFFFF, analysis_generation >> 32]
+        identity[8:14] = [1920, 1080, 0, 1080, 770, 434]
+        identity[16:20] = [0, 0, 770, 434]
+        identity[22] = contract.SUBTITLE_IDENTITY_RECIPE
         infer_count = 0
         reuse_count = 0
-        previous_plane = plane.copy()
-        previous_condition = condition.copy()
+        previous_identity = identity.copy()
+        subtitle_counts = {"suppressed": 0, "optional_text_mask": 0, "abstention": 0}
         for slot, mode in enumerate(modes):
             frame_id = slot + 1
             timestamp = timestamps[slot]
-            row_plane = previous_plane.copy()
-            row_condition = previous_condition.copy()
+            row_identity = previous_identity.copy()
             if mode == "suppress":
                 submission = replay.TRACE_SUBMISSION_FORCE
                 depth = replay.TRACE_DEPTH_INFER
@@ -424,8 +417,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 else:
                     subtitle = replay.TRACE_SUBTITLE_ABSTENTION
                     subtitle_counts["abstention"] += 1
-                flags = (replay.TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
-                         replay.TRACE_FLAG_CONDITION_EXECUTED if is_force else
+                flags = (replay.TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED if is_force else
                          replay.TRACE_FLAG_SUBTITLE_BRANCH_GATED)
                 host_outcome = replay.TRACE_HOST_SUBTITLE_ORDINARY
                 if mode == "reset":
@@ -435,20 +427,12 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 else:
                     reuse_count += 1
                 if not retired_hold:
-                    row_plane[replay.TRACE_PLANE_FRAME_WORD] = frame_id
-                    row_plane[replay.TRACE_PLANE_FRAME_WORD + 1] = 0
-                    row_plane[policy.plane_flags_word] = policy.plane_current_valid_flag if optional_executed else 0
-                    row_plane[policy.plane_current_slot_mask_word] = 1 if optional_executed else 0
-                    row_plane[policy.plane_observation_timestamp_offset:policy.plane_observation_timestamp_offset + 2] = [
-                        timestamp & 0xFFFFFFFF, timestamp >> 32]
-                    applied = struct.unpack('<I', struct.pack('<f', .01))[0]
-                    limit = struct.unpack('<I', struct.pack('<f', .04))[0]
-                    row_plane[policy.plane_adaptive_offset:] = [
-                        1, 8, 0, applied, timestamp & 0xFFFFFFFF, timestamp >> 32,
-                        0, 0, 0, 0, 0, 0, limit, 1000, 0, 0]
-                    row_condition = [policy.condition_param_schema, policy.condition_param_tag,
-                        1, 0, 2, applied] if optional_executed else [
-                        policy.condition_param_schema, policy.condition_param_tag, 0, 0, 0, 0]
+                    row_identity[4:6] = [frame_id, 0]
+                    row_identity[2] = row_identity[23] = int(optional_executed)
+                    row_identity[24:26] = [timestamp & 0xFFFFFFFF, timestamp >> 32]
+                    if depth == replay.TRACE_DEPTH_INFER:
+                        row_identity[20:22] = row_identity[24:26]
+                    row_identity[26] = 1
 
             if invalid_reuse_disposition and mode.startswith("reuse"):
                 subtitle = replay.TRACE_SUBTITLE_INVALID
@@ -492,20 +476,15 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 base + replay.TRACE_RECORD_TRANSACTION_BEGIN:
                 base + replay.TRACE_RECORD_TRANSACTION_BEGIN + replay.TRACE_TRANSACTION_WORDS
             ] = transaction
-            if corrupt_reuse_plane and mode.startswith("reuse"):
-                row_plane[0] += 1
+            if corrupt_reuse_identity and mode.startswith("reuse"):
+                row_identity[0] += 1
             words[
-                base + replay.TRACE_RECORD_PLANE_BEGIN:
-                base + replay.TRACE_RECORD_PLANE_BEGIN + replay.TRACE_PLANE_WORDS
-            ] = row_plane
-            words[
-                base + replay.TRACE_RECORD_CONDITION_BEGIN:
-                base + replay.TRACE_RECORD_CONDITION_BEGIN + replay.TRACE_CONDITION_WORDS
-            ] = row_condition
+                base + replay.TRACE_RECORD_IDENTITY_BEGIN:
+                base + replay.TRACE_RECORD_IDENTITY_BEGIN + replay.TRACE_IDENTITY_WORDS
+            ] = row_identity
             words[base + replay.TRACE_RECORD_OBSERVATION_TIMESTAMP] = timestamp & 0xFFFFFFFF
             words[base + replay.TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH] = timestamp >> 32
-            previous_plane = row_plane
-            previous_condition = row_condition
+            previous_identity = row_identity
         trace_name = "device_conditional_gpu_trace_ring.u32"
         (treatment / trace_name).write_bytes(struct.pack(f"<{len(words)}I", *words))
         metadata = {
@@ -630,7 +609,6 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     ["final_step_mae"]["count"], 1)
 
     def test_reuse_observes_its_own_text_against_the_kept_depth(self):
-        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
         timestamps = [1, 11_112, 22_223]
         for reuse_mode, disposition, name, executed in (
                 ("reuse", replay.TRACE_SUBTITLE_OPTIONAL_TEXT_MASK, "optional_text_mask", True),
@@ -649,13 +627,11 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     self.assertEqual(record["submission"], replay.TRACE_SUBMISSION_GPU_UNDECIDED)
                     self.assertEqual(record["subtitle"], disposition)
                     self.assertEqual(record["optional_text_mask_executed"], executed)
-                    plane = record["subtitle_plane"]
-                    # The plane names the reuse's own frame and clock, not the depth owner's.
-                    self.assertEqual(plane[replay.TRACE_PLANE_FRAME_WORD], record["frame_id"])
-                    self.assertEqual(plane[replay.TRACE_PLANE_TIMESTAMP_WORD], timestamp)
-                    self.assertEqual(plane[policy.plane_flags_word],
-                                     policy.plane_current_valid_flag if executed else 0)
-                self.assertNotEqual(records[1]["subtitle_plane"], records[2]["subtitle_plane"])
+                    identity = record["text_identity"]
+                    self.assertEqual(identity[4], record["frame_id"])
+                    self.assertEqual(identity[24], timestamp)
+                    self.assertEqual(identity[2], int(executed))
+                self.assertNotEqual(records[1]["text_identity"], records[2]["text_identity"])
                 # The depth and the scene's final field are still kept exactly.
                 self.assertEqual(checks["authenticated_reuse_owner_ages"], {"2": 1, "3": 2})
                 self.assertEqual(checks["reuse_previous_raw_bit_exact_frames"], 2)
@@ -666,17 +642,17 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             control, treatment = self.make_pair(Path(directory), retired_held_reuse=True)
             with self.assertRaisesRegex(replay.EvidenceError, "retired held subtitle disposition"):
                 replay._validate_contract_and_trace(control, treatment, 2)
-            # Renaming the disposition does not rescue a plane that still names the depth
+            # Renaming the disposition does not rescue an identity that still names the depth
             # owner's frame: the root carries no marker, so the record claims an abstention.
             self.mutate_trace_word(
                 treatment, 2, replay.TRACE_RECORD_SUBTITLE, replay.TRACE_SUBTITLE_ABSTENTION)
             with self.assertRaisesRegex(replay.EvidenceError, "not bound to the current frame"):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
-    def test_rejects_reuse_plane_that_is_not_a_canonical_current_observation(self):
+    def test_rejects_reuse_identity_that_is_not_a_canonical_current_observation(self):
         with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(Path(directory), corrupt_reuse_plane=True)
-            with self.assertRaisesRegex(replay.EvidenceError, "subtitle plane publication"):
+            control, treatment = self.make_pair(Path(directory), corrupt_reuse_identity=True)
+            with self.assertRaisesRegex(replay.EvidenceError, "subtitle identity publication"):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
     def test_rejects_treatment_infer_raw_that_differs_from_force_control(self):
@@ -782,14 +758,14 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(replay.EvidenceError, error):
                     self.validate_pair(control, treatment, 9)
 
-    def test_long_reuse_chain_still_rejects_condition_that_disagrees_with_its_plane(self):
+    def test_long_reuse_chain_rejects_inconsistent_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(
                 Path(directory), modes=("force",) + ("reuse",) * 8,
                 timestamps=[1 + index * 1_000_000 for index in range(9)])
             self.mutate_trace_word(
-                treatment, 9, replay.TRACE_RECORD_CONDITION_BEGIN, 999)
-            with self.assertRaisesRegex(replay.EvidenceError, "subtitle plane publication"):
+                treatment, 9, replay.TRACE_RECORD_IDENTITY_BEGIN + 23, 999)
+            with self.assertRaisesRegex(replay.EvidenceError, "subtitle identity publication"):
                 self.validate_pair(control, treatment, 9)
 
     def test_offline_joint_replay_still_rejects_subtitle_suppression(self):
@@ -900,130 +876,43 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             with self.assertRaisesRegex(replay.EvidenceError, "unexpected trace identity"):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
-    def test_decodes_current_native_layout_and_complete_canonical_adaptive_tail(self):
-        self.assertEqual((
-            replay.TRACE_RING_SCHEMA, replay.TRACE_RECORD_WORDS, replay.TRACE_PLANE_WORDS,
-            replay.TRACE_RECORD_PLANE_BEGIN, replay.TRACE_RECORD_CONDITION_BEGIN,
-            replay.TRACE_RECORD_OBSERVATION_TIMESTAMP,
-            replay.TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH, replay.TRACE_RECORD_RESERVED_BEGIN,
-        ), (5, 136, 40, 88, 128, 134, 135, 136))
-        self.assertEqual((replay.CONTROL_HARNESS_SCHEMA, replay.CONDITIONAL_HARNESS_SCHEMA), (31, 30))
-        self.assertEqual((replay.depth_coordinate_v2_dump_contract.GPU_TRACE_CONTRACT_SCHEMA,
-                          replay.depth_coordinate_v2_dump_contract.GPU_TRACE_DECODED_SCHEMA), (7, 9))
+    def test_decodes_native_text_identity_and_owner_time(self):
+        self.assertEqual((replay.TRACE_RING_SCHEMA, replay.TRACE_RECORD_WORDS,
+                          replay.TRACE_IDENTITY_WORDS, replay.TRACE_RECORD_IDENTITY_BEGIN,
+                          replay.TRACE_RECORD_OBSERVATION_TIMESTAMP), (6, 122, 32, 88, 120))
+        with tempfile.TemporaryDirectory() as directory:
+            control, treatment = self.make_pair(Path(directory), timestamps=(10, 20))
+            _, records = replay._validate_contract_and_trace(control, treatment, 2)
+            self.assertEqual([r["text_identity"][20] for r in records], [10, 10])
+            self.assertEqual([r["text_identity"][24] for r in records], [10, 20])
+
+    def test_rejects_mixed_source_domain_owner_and_invalid_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(Path(directory))
             trace = treatment / replay.TRACE_FILENAME
-            words = list(struct.unpack(f"<{trace.stat().st_size // 4}I", trace.read_bytes()))
-            applied = struct.unpack('<I', struct.pack('<f', .01))[0]
-            limit = struct.unpack('<I', struct.pack('<f', .04))[0]
-            # Current entry requirement2 and a filtered plane above it. The accepted
-            # controller clock remains1 while the reuse's own source clock advances.
-            tail = [1, 8, 2, applied, 1, 0, 0, 0, 0, 0, 0, 0, limit, 1000, 1, 0]
-            for slot in (0, 1):
-                base = replay.TRACE_HEADER_WORDS + slot * replay.TRACE_RECORD_WORDS
-                start = base + replay.TRACE_RECORD_PLANE_BEGIN + 24
-                words[start:start + 16] = tail
-            trace.write_bytes(struct.pack(f"<{len(words)}I", *words))
-            _, records = replay._validate_contract_and_trace(control, treatment, 2)
-            for record in records:
-                self.assertEqual(len(record["subtitle_plane"]), 40)
-                self.assertEqual(record["subtitle_plane"][24:40], tuple(tail))
-                policy = replay.depth_coordinate_v2_contract.TEXT_MASK
-                self.assertEqual(record["condition"], (policy.condition_param_schema,
-                    policy.condition_param_tag, 1, 0, 2, applied))
-            self.assertEqual([row["observation_timestamp_us"] for row in records], [1, 16668])
-            self.assertEqual([row["subtitle_plane"][28:30] for row in records], [(1, 0), (1, 0)])
+            original = trace.read_bytes()
+            for offset in range(replay.TRACE_IDENTITY_WORDS):
+                with self.subTest(offset=offset):
+                    trace.write_bytes(original)
+                    self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_IDENTITY_BEGIN + offset, 0x40000000)
+                    with self.assertRaises(replay.EvidenceError):
+                        replay._validate_contract_and_trace(control, treatment, 2)
 
-    def test_rejects_retired_ui_dwell_fields_even_when_infer_and_reuse_carry_them_alike(self):
-        adaptive = replay.TRACE_RECORD_PLANE_BEGIN + 24
-        for word, value in ((1, 9), (1, 10), (6, 1), (7, 1), (8, 1),
-                            (9, 1), (10, 1), (11, 1)):
-            with self.subTest(word=word, value=value), tempfile.TemporaryDirectory() as directory:
-                control, treatment = self.make_pair(Path(directory))
-                # Forge both publications identically: each row must fail current UI
-                # semantics on its own, whether its depth was inferred or kept.
-                for frame in (1, 2):
-                    self.mutate_trace_word(treatment, frame, adaptive + word, value)
-                with self.assertRaisesRegex(replay.EvidenceError, "adaptive UI"):
-                    replay._validate_contract_and_trace(control, treatment, 2)
-
-    def test_rejects_noncanonical_first_or_last_adaptive_tail_word_on_reuse(self):
-        for tail_word in (24, 39):
-            with self.subTest(word=tail_word), tempfile.TemporaryDirectory() as directory:
-                control, treatment = self.make_pair(Path(directory))
-                self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_PLANE_BEGIN + tail_word, 0x40000000)
-                with self.assertRaisesRegex(replay.EvidenceError, "adaptive UI"):
-                    replay._validate_contract_and_trace(control, treatment, 2)
-
-    def test_rejects_current_plane_mixed_source_domain_and_controller_payloads(self):
-        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
-        mutations = (
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_frame_offset, 1),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_observation_timestamp_offset, 1),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_analysis_generation_offset, 10),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_source_extent_offset, 1919),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_field_extent_offset, 769),
-            # The two reserved words after the field extent.
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_field_extent_offset + 2, 1),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_field_extent_offset + 3, 430),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_reserved_offset, 1),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_current_slot_mask_word, 5),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_adaptive_offset + 2, 21),
-            (replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_adaptive_offset + 12, 0),
-            (replay.TRACE_RECORD_CONDITION_BEGIN + 2, 2),
-            (replay.TRACE_RECORD_CONDITION_BEGIN + 4, 1),
-            (replay.TRACE_RECORD_CONDITION_BEGIN + 5, 0),
-        )
-        for word, value in mutations:
-            with self.subTest(word=word), tempfile.TemporaryDirectory() as directory:
-                control, treatment = self.make_pair(Path(directory), modes=('force', 'opaque'))
-                self.mutate_trace_word(treatment, 2, word, value)
-                with self.assertRaises(replay.EvidenceError):
-                    replay._validate_contract_and_trace(control, treatment, 2)
-
-    def test_invalid_probe_requires_inactive_positive_zero_condition(self):
-        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
+    def test_abstaining_text_mask_cannot_forge_a_current_identity(self):
         with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(Path(directory), modes=('force', 'opaque'))
-            self.mutate_trace_word(treatment, 2,
-                replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_adaptive_offset + 15, 1)
-            with self.assertRaisesRegex(replay.EvidenceError, 'inactive payload'):
+            control, treatment = self.make_pair(Path(directory), modes=("force", "reuse_no_text_mask"))
+            for offset in (2, 23):
+                self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_IDENTITY_BEGIN + offset, 1)
+            with self.assertRaisesRegex(replay.EvidenceError, "abstaining text mask"):
                 replay._validate_contract_and_trace(control, treatment, 2)
-            for word in range(2, replay.TRACE_CONDITION_WORDS):
-                self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_CONDITION_BEGIN + word, 0)
-            replay._validate_contract_and_trace(control, treatment, 2)
-            self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_CONDITION_BEGIN + 5, 0x80000000)
-            with self.assertRaisesRegex(replay.EvidenceError, 'inactive payload'):
-                replay._validate_contract_and_trace(control, treatment, 2)
-
-    def test_abstaining_text_mask_cannot_forge_an_otherwise_valid_current_union(self):
-        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
-        with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(Path(directory), modes=('force_no_text_mask', 'opaque_no_text_mask'))
-            for offset in (policy.plane_flags_word, policy.plane_current_slot_mask_word):
-                self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_PLANE_BEGIN + offset, 1)
-            for offset, value in ((2, 1), (4, 2), (5, struct.unpack('<I', struct.pack('<f', .01))[0])):
-                self.mutate_trace_word(treatment, 2, replay.TRACE_RECORD_CONDITION_BEGIN + offset, value)
-            with self.assertRaisesRegex(replay.EvidenceError, 'abstaining text mask'):
-                replay._validate_contract_and_trace(control, treatment, 2)
-
-    def test_controller_clock_can_hold_independently_from_current_source_time(self):
-        policy = replay.depth_coordinate_v2_contract.TEXT_MASK
-        with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(Path(directory), modes=('force', 'opaque'))
-            self.mutate_trace_word(treatment, 2,
-                replay.TRACE_RECORD_PLANE_BEGIN + policy.plane_adaptive_offset + 4, 1)
-            _, records = replay._validate_contract_and_trace(control, treatment, 2)
-            self.assertEqual(records[1]['subtitle_plane'][policy.plane_observation_timestamp_offset], 16668)
-            self.assertEqual(records[1]['subtitle_plane'][policy.plane_adaptive_offset + 4], 1)
 
     def test_reuse_source_clock_must_be_its_own_observation_not_the_depth_owner(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(Path(directory), timestamps=(10, 20))
-            # The depth owner's clock (10) in the reuse's plane is the retired relation.
+            # The depth owner's clock (10) in the reuse's identity is the retired relation.
             self.mutate_trace_word(
                 treatment, 2,
-                replay.TRACE_RECORD_PLANE_BEGIN + replay.TRACE_PLANE_TIMESTAMP_WORD, 10)
+                replay.TRACE_RECORD_IDENTITY_BEGIN + 24, 10)
             with self.assertRaisesRegex(replay.EvidenceError, 'observation timestamp differs'):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
@@ -1032,15 +921,14 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             control, treatment = self.make_pair(Path(directory), timestamps=(10, 10))
             _, records, checks = self.validate_pair(control, treatment, 2)
             self.assertEqual(
-                [row['subtitle_plane'][replay.TRACE_PLANE_FRAME_WORD] for row in records], [1, 2])
+                [row['text_identity'][4] for row in records], [1, 2])
             self.assertEqual(
-                [row['subtitle_plane'][replay.TRACE_PLANE_TIMESTAMP_WORD] for row in records],
+                [row['text_identity'][24] for row in records],
                 [10, 10])
-            self.assertEqual(records[0]['condition'], records[1]['condition'])
-            self.assertEqual(checks['authenticated_reuse_owner_ages'], {'2': 1})
+            self.assertEqual(checks["authenticated_reuse_owner_ages"], {"2": 1})
             records[1]['observation_timestamp_us'] = 9
             with self.assertRaisesRegex(replay.EvidenceError, 'observation timestamp differs'):
-                replay._validate_subtitle_record(records[1])
+                replay._validate_subtitle_record(records[1], 10)
 
     def test_decodes_shifted_timestamp_low_and_high_words_and_rejects_mutations(self):
         timestamps = [(1 << 32) + 1, (1 << 32) + 33334]
@@ -1050,7 +938,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual([row["observation_timestamp_us"] for row in records], timestamps)
             trace = treatment / replay.TRACE_FILENAME
             original = trace.read_bytes()
-            for timestamp_word in (134, 135):
+            for timestamp_word in (120, 121):
                 with self.subTest(word=timestamp_word):
                     trace.write_bytes(original)
                     self.mutate_trace_word(treatment, 2, timestamp_word, 0)
@@ -1058,7 +946,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                         replay._validate_contract_and_trace(control, treatment, 2)
 
     def test_rejects_obsolete_layout_even_when_binary_and_metadata_agree(self):
-        for schema, record_words in ((4, 192), (3, 176), (5, 192), (4, 136)):
+        for schema, record_words in ((4, 192), (3, 176), (5, 192), (4, 136), (5, 136)):
             with self.subTest(schema=schema, words=record_words), \
                     tempfile.TemporaryDirectory() as directory:
                 _, treatment = self.make_pair(Path(directory))
@@ -1066,8 +954,9 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 native = list(struct.unpack(f"<{trace.stat().st_size // 4}I", trace.read_bytes()))
                 words = native[:16] + [0] * (300 * record_words)
                 words[0], words[3] = schema, record_words
+                record_native = replay.TRACE_RECORD_WORDS
                 for slot in (0, 1):
-                    row = native[16 + slot * 136:16 + (slot + 1) * 136]
+                    row = native[16 + slot * record_native:16 + (slot + 1) * record_native]
                     row = row[:record_words] + [0] * max(0, record_words - len(row))
                     row[0] = schema
                     words[16 + slot * record_words:16 + (slot + 1) * record_words] = row
@@ -1187,13 +1076,12 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     treatment, frame_id, replay.TRACE_RECORD_FIELD_WIDTH, 770)
                 self.mutate_trace_word(
                     treatment, frame_id, replay.TRACE_RECORD_FIELD_HEIGHT, 434)
-                policy = replay.depth_coordinate_v2_contract.TEXT_MASK
                 for offset, values in (
-                        (policy.plane_field_extent_offset, (770, 434)),
-                        (policy.plane_content_offset, (0, 0, 770, 434))):
+                        (12, (770, 434)),
+                        (16, (0, 0, 770, 434))):
                     for index, value in enumerate(values):
                         self.mutate_trace_word(treatment, frame_id,
-                            replay.TRACE_RECORD_PLANE_BEGIN + offset + index, value)
+                            replay.TRACE_RECORD_IDENTITY_BEGIN + offset + index, value)
             with self.assertRaisesRegex(replay.EvidenceError, "downgraded"):
                 replay.validate_contract_and_trace(
                     control, treatment, 2,

@@ -6,8 +6,6 @@
 
 #include "src/host_sbs_eye_field.h"
 
-#include <algorithm>
-#include <wrl/client.h>
 
 namespace platf::dxgi {
 
@@ -33,28 +31,6 @@ namespace platf::dxgi {
       }
     }
 
-    if (command.shared_pin) {
-      if (!command.shared_pin->geometry_constants) {
-        return false;
-      }
-      for (auto *plane : command.shared_pin->planes) {
-        if (!plane) {
-          return false;
-        }
-      }
-    }
-    if (command.shared_pin) {
-      if (context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
-        return false;
-      }
-      Microsoft::WRL::ComPtr<ID3D11Predicate> predicate;
-      BOOL value = FALSE;
-      context->GetPredication(&predicate, &value);
-      if (predicate) {
-        return false;
-      }
-    }
-
     context->OMSetRenderTargets(
       command.render_target_count,
       command.render_targets.data(),
@@ -67,40 +43,29 @@ namespace platf::dxgi {
     context->RSSetViewports(1u, &command.viewport);
     auto *sampler = command.sampler;
     context->PSSetSamplers(0u, 1u, &sampler);
-    const auto *resources = command.shader_resources.data();
-    auto resource_count = static_cast<UINT>(command.shader_resources.size());
-    UINT constant_count = 2u;
-    std::array<ID3D11ShaderResourceView *, 15u> shared_resources {};
-    std::array<ID3D11Buffer *, 5u> constants {command.geometry_constants, command.subtitle_constants};
-    if (const auto &pin = command.shared_pin) {
-      std::copy(command.shader_resources.begin(), command.shader_resources.end(), shared_resources.begin());
-      std::copy(pin->planes.begin(), pin->planes.end(), shared_resources.begin() + 12u);
-      constants[4u] = pin->geometry_constants;
-      resources = shared_resources.data();
-      resource_count = static_cast<UINT>(shared_resources.size());
-      constant_count = static_cast<UINT>(constants.size());
-    }
-    context->PSSetShaderResources(0u, resource_count, resources);
-    // A Base view carries its eye-specific limiter field. It rides in its own slot, outside
-    // t0..t14, and is absent for views the producer attached none to (flat, replay, tests).
-    const auto eye_field = models::host_sbs_eye_field::companion(command.shader_resources[1]);
-    auto *eye_view = eye_field.Get();
-    context->PSSetShaderResources(models::host_sbs_eye_field::pixel_slot, 1u, &eye_view);
-    context->PSSetConstantBuffers(2u, constant_count, constants.data());
+    constexpr UINT resource_count = UINT(std::tuple_size_v<decltype(command.shader_resources)>);
+    context->PSSetShaderResources(0u, resource_count, command.shader_resources.data());
+    std::array<ID3D11Buffer *, 2u> constants {command.geometry_constants, command.subtitle_constants};
+    namespace eye = models::host_sbs_eye_field;
+    const auto scene = eye::companion(command.shader_resources[1]);
+    const auto rows = eye::companion(command.eye_field);
+    ID3D11ShaderResourceView *fields[] {rows.Get(), command.eye_field ? scene.Get() : nullptr,
+                                       command.eye_field ? command.eye_field : scene.Get()};
+    context->PSSetShaderResources(eye::pixel_slot - 2u, 3u, fields);
+    context->PSSetConstantBuffers(2u, command.observe_bound_draw ? 2u : 1u, constants.data());
     if (command.observe_bound_draw) {
       command.observe_bound_draw(command.bound_draw_observer_state, context);
     }
     context->Draw(3u, 0u);
 
     context->OMSetRenderTargets(0u, nullptr, nullptr);
-    constexpr std::array<ID3D11ShaderResourceView *, 15u> null_resources {};
-    constexpr std::array<ID3D11Buffer *, 4u> null_constants {};
+    constexpr std::array<ID3D11ShaderResourceView *, resource_count> null_resources {};
+    constexpr std::array<ID3D11Buffer *, 1u> null_constants {};
     context->PSSetShaderResources(0u, resource_count, null_resources.data());
-    if (eye_field) {
-      ID3D11ShaderResourceView *null_view = nullptr;
-      context->PSSetShaderResources(models::host_sbs_eye_field::pixel_slot, 1u, &null_view);
+    context->PSSetShaderResources(eye::pixel_slot - 2u, 3u, null_resources.data());
+    if (command.observe_bound_draw) {
+      context->PSSetConstantBuffers(3u, 1u, null_constants.data());
     }
-    context->PSSetConstantBuffers(3u, constant_count - 1u, null_constants.data());
     return true;
   }
 

@@ -21,7 +21,6 @@
 #include "src/host_sbs_gpu_trace.h"
 #include "src/host_sbs_resolution.h"
 #include "src/host_sbs_shader_cache.h"
-#include "src/host_sbs_subtitle_plane.h"
 #include "src/model_manager.h"
 #include "src/prod_zipdepth_convex2x.h"
 #include "sbs_debug_dump.h"
@@ -34,33 +33,6 @@ namespace platf::sbs_debug {
     using detail::subtitle_u64;
     using detail::subtitle_word;
 
-    models::host_sbs_subtitle_plane::words_t subtitle_plane_words(
-      const std::vector<std::uint8_t> &bytes
-    ) noexcept {
-      models::host_sbs_subtitle_plane::words_t words {};
-      if (bytes.size() == sizeof(words)) std::memcpy(words.data(), bytes.data(), sizeof(words));
-      return words;
-    }
-
-    bool subtitle_ui_empty_has_no_hidden_plane(
-      const models::host_sbs_subtitle_plane::words_t &words
-    ) noexcept {
-      const auto a = subtitle_plane_adaptive_offset;
-      return words[a + 2u] == 0u && words[a + 3u] == 0u &&
-        (words[a + 1u] & 4u) == 0u && words[a + 13u] == 0u &&
-        words[a + 14u] == 0u && words[a + 15u] == 0u;
-    }
-
-    // The shared check (which also requires the two reserved words after the field extent to
-    // be zero), and what the text plane adds to it: the protected word is zero or one, and the
-    // word after the identity's reserved word is zero.
-    bool subtitle_plane_words_are_canonical(
-      const models::host_sbs_subtitle_plane::words_t &words
-    ) noexcept {
-      return models::host_sbs_subtitle_plane::state_words_are_canonical(words, display_budget()) &&
-             words[subtitle_plane_current_slot_mask_word] <= 1u &&
-             words[subtitle_plane_history_reset_mask_word] == 0u;
-    }
 
   }  // namespace
 
@@ -81,52 +53,6 @@ namespace platf::sbs_debug {
     ) {
       return static_cast<std::uint64_t>(subtitle_word(bytes, low_index)) |
              (static_cast<std::uint64_t>(subtitle_word(bytes, low_index + 1u)) << 32u);
-    }
-
-    bool subtitle_plane_state_matches_frame(
-      const std::vector<std::uint8_t> &plane,
-      const frame &completed
-    ) {
-      namespace ui = models::host_sbs_subtitle_plane;
-      if (!joint_plane_mode_word_is_valid(completed.parallax_v2_joint_plane_mode) ||
-          !std::isfinite(completed.parallax_v2_requested_gain) || completed.parallax_v2_requested_gain <= 0.0f ||
-          completed.matched_frame_id == 0u || completed.matched_observation_timestamp_us == 0u ||
-          plane.size() != sizeof(ui::words_t)) return false;
-      const auto words = subtitle_plane_words(plane);
-      const bool field_valid = models::subtitle_analysis_field_valid(
-        completed.depth_input_region.width(), completed.depth_input_region.height(),
-        {completed.field_width, completed.field_height}, completed.field_content);
-      // The state holds no rectangle and no line: only whether a pixel is protected, the
-      // observation's identity, and the plane with its counts of protected source pixels.
-      return field_valid && subtitle_plane_words_are_canonical(words) &&
-        ui::join(words.data() + subtitle_plane_frame_offset) == completed.matched_frame_id &&
-        ui::join(words.data() + subtitle_plane_analysis_generation_offset) == completed.depth_input_region.analysis_generation &&
-        ui::join(words.data() + subtitle_plane_observation_timestamp_offset) == completed.matched_observation_timestamp_us &&
-        words[subtitle_plane_source_extent_offset] == completed.depth_input_region.width() &&
-        words[subtitle_plane_source_extent_offset + 1u] == completed.depth_input_region.height() &&
-        words[subtitle_plane_field_extent_offset] == static_cast<std::uint32_t>(completed.field_width) &&
-        words[subtitle_plane_field_extent_offset + 1u] == static_cast<std::uint32_t>(completed.field_height) &&
-        words[subtitle_plane_content_offset] == completed.field_content.left &&
-        words[subtitle_plane_content_offset + 1u] == completed.field_content.top &&
-        words[subtitle_plane_content_offset + 2u] == completed.field_content.right &&
-        words[subtitle_plane_content_offset + 3u] == completed.field_content.bottom;
-    }
-
-    bool subtitle_condition_matches_plane_state(
-      const std::vector<std::uint8_t> &condition,
-      const std::vector<std::uint8_t> &plane
-    ) {
-      namespace ui = models::host_sbs_subtitle_plane;
-      if (condition.size() != sizeof(ui::condition_words_t) || plane.size() != sizeof(ui::words_t)) return false;
-      ui::condition_words_t params {};
-      std::memcpy(params.data(), condition.data(), sizeof(params));
-      const auto words = subtitle_plane_words(plane);
-      // Text is held at one plane or not at all, and nothing has a kind: the count word is
-      // zero or one and the word after it is zero.
-      return subtitle_plane_words_are_canonical(words) &&
-        params[subtitle_condition_param_current_count_word] <= 1u &&
-        params[subtitle_condition_param_current_kind_mask_word] == 0u &&
-        ui::condition_words_match_plane(params, words, true);
     }
 
     bool gpu_trace_ring_is_canonical(
@@ -177,8 +103,6 @@ namespace platf::sbs_debug {
       const auto oldest_slot = (next_slot + capacity - count) % capacity;
       bool matched_frame_present = false;
       std::uint64_t previous_observation_timestamp_us = 0u;
-      std::optional<models::host_sbs_subtitle_plane::words_t> previous_ui_plane;
-      std::uint64_t previous_ui_domain_tag = 0u;
       for (std::uint32_t ordinal = 0u; ordinal < count; ++ordinal) {
         const auto slot = (oldest_slot + ordinal) % capacity;
         const auto base = record_base(slot);
@@ -281,53 +205,20 @@ namespace platf::sbs_debug {
 
         const bool suppressed = (flags & subtitle_suppressed) != 0u;
         if (!suppressed) {
-          namespace ui = models::host_sbs_subtitle_plane;
-          const auto plane_base = base + word_index(record_word_e::subtitle_plane_begin);
-          const auto condition_base = base + word_index(record_word_e::subtitle_condition_begin);
-          ui::words_t plane {};
-          ui::condition_words_t condition {};
-          for (std::size_t index = 0u; index < plane.size(); ++index) plane[index] = word(plane_base + index);
-          for (std::size_t index = 0u; index < condition.size(); ++index) condition[index] = word(condition_base + index);
-          const auto published_frame = ui::join(plane.data() + subtitle_plane_frame_offset);
-          const auto published_time = ui::join(plane.data() + subtitle_plane_observation_timestamp_offset);
-          const auto content = models::depth_tensor_content_rect_t {
-            plane[subtitle_plane_content_offset], plane[subtitle_plane_content_offset + 1u],
-            plane[subtitle_plane_content_offset + 2u], plane[subtitle_plane_content_offset + 3u],
-          };
-          const bool field_valid = models::subtitle_analysis_field_valid(
-            plane[subtitle_plane_source_extent_offset], plane[subtitle_plane_source_extent_offset + 1u],
-            {static_cast<int>(plane[subtitle_plane_field_extent_offset]), static_cast<int>(plane[subtitle_plane_field_extent_offset + 1u])}, content);
-          if (!subtitle_plane_words_are_canonical(plane) ||
-              !field_valid ||
-              (subtitle_disposition == subtitle_disposition_e::abstention && !text_may_be_given &&
-               (plane[subtitle_plane_flags_word] != 0u || plane[subtitle_plane_current_slot_mask_word] != 0u)) ||
-              ui::join(plane.data() + subtitle_plane_analysis_generation_offset) != analysis_generation ||
-              plane[subtitle_plane_source_extent_offset] != record(record_word_e::source_width) ||
-              plane[subtitle_plane_source_extent_offset + 1u] != record(record_word_e::source_height) ||
-              plane[subtitle_plane_field_extent_offset] != record(record_word_e::field_width) ||
-              plane[subtitle_plane_field_extent_offset + 1u] != record(record_word_e::field_height) ||
-              // The observation is the record's own frame's, also when its depth was kept.
-              published_frame != frame_id || published_time != observation_timestamp_us ||
-              !ui::condition_words_match_plane(condition, plane, true)) return false;
-          // A standalone snapshot cannot distinguish a genuine empty from a clock-fault
-          // redispatch with held hidden state. Only a proven new current observation (or an
-          // explicit domain reset) must have cleared that invisible plane immediately.
-          const bool explicit_reset = (flags & input_domain_reset) != 0u ||
-            (previous_ui_plane && previous_ui_domain_tag != domain_tag);
-          const bool genuinely_newer = previous_ui_plane &&
-            previous_ui_domain_tag == domain_tag &&
-            published_frame != ui::join(previous_ui_plane->data() + subtitle_plane_frame_offset) &&
-            published_time > ui::join(previous_ui_plane->data() + subtitle_plane_adaptive_offset + 4u);
-          if (plane[subtitle_plane_flags_word] == subtitle_plane_current_valid_flag &&
-              ui::current_count(plane) == 0u &&
-              ui::join(plane.data() + subtitle_plane_adaptive_offset + 4u) == published_time &&
-              (explicit_reset || genuinely_newer) && !subtitle_ui_empty_has_no_hidden_plane(plane)) return false;
-          previous_ui_plane = plane;
-          previous_ui_domain_tag = domain_tag;
-          // A trace row carries the plane state and the condition of its observation, and
-          // nothing of the mask itself.
-        } else {
-          previous_ui_plane.reset();
+          const auto id = [&](unsigned i) { return word(base + word_index(record_word_e::identity_begin) + i); };
+          const auto pair = [&](unsigned i) { return join_u64(id(i), id(i + 1)); };
+          if (id(0) != text_identity_schema || id(1) != text_identity_tag || id(2) > 1u || id(3) ||
+              pair(4) != frame_id || pair(6) != analysis_generation || pair(24) != observation_timestamp_us ||
+              id(8) != record(record_word_e::source_width) || id(9) != record(record_word_e::source_height) ||
+              id(12) != record(record_word_e::field_width) || id(13) != record(record_word_e::field_height) ||
+              id(14) || id(15) || id(22) != text_identity_recipe || id(23) != id(2) ||
+              id(26) > 1u || id(27) > 1u || (id(27) && (!id(2) || !text_may_be_given)) ||
+              id(10) > id(9) || id(11) > id(9) - id(10) || (id(2) && !id(11)) ||
+              (subtitle_disposition == subtitle_disposition_e::abstention && !text_may_be_given && id(2)) ||
+              !models::subtitle_analysis_field_valid(id(8), id(9), {int(id(12)), int(id(13))},
+                                                    {id(16), id(17), id(18), id(19)})) return false;
+          for (unsigned i = text_identity_reserved_offset; i < text_identity_word_count; ++i)
+            if (id(i)) return false;
         }
         if (matched_frame) {
           const auto expected_domain_tag = models::near_identical_input_domain_tag(
@@ -494,19 +385,17 @@ namespace platf::sbs_debug {
 
     bool text_identity_matches_completion(
       const std::vector<std::uint8_t> &identity,
-      const std::vector<std::uint8_t> &plane,
       const std::vector<float> &state,
       const frame &completed
     ) noexcept {
       using namespace models::depth_coordinate_v2;
       if (identity.size() != text_identity_word_count * sizeof(std::uint32_t) ||
-          plane.size() != subtitle_plane_state_word_count * sizeof(std::uint32_t) ||
           state.size() != state_float_count) return false;
       const auto word = [&identity](std::size_t index) { return subtitle_word(identity, index); };
       state_words_t scene {};
       std::memcpy(scene.data(), state.data(), sizeof(scene));
-      // The observation the plane state is of: the completed frame.
-      const auto owner_frame = subtitle_u64(plane, subtitle_plane_frame_offset);
+      // Text belongs to this completion, including on depth reuse.
+      const auto owner_frame = completed.matched_frame_id;
       const auto scene_clock = static_cast<std::uint64_t>(scene[gain_last_observation_low]) |
         (static_cast<std::uint64_t>(scene[gain_last_observation_high]) << 32u);
       const auto source_width = completed.depth_input_region.width();
@@ -542,36 +431,25 @@ namespace platf::sbs_debug {
       // mask was observed against: the frame's own, or with a kept depth the earlier one the
       // scene state still carries, which only a root the GPU decided can have.
       const auto clock = subtitle_u64(identity, 20u);
-      const auto plane_clock = subtitle_u64(plane, subtitle_plane_observation_timestamp_offset);
+      const auto observation = subtitle_u64(identity, 24u);
       if (owner_frame == 0u || owner_frame != completed.matched_frame_id || clock == 0u ||
-          plane_clock != completed.matched_observation_timestamp_us ||
-          (clock != plane_clock &&
-           (!completed.gpu_undecided_completion || clock > plane_clock || clock != scene_clock))) return false;
-      if (!subtitle_plane_state_matches_frame(plane, completed) || scene[control_reserved_0] != 0u) return false;
-      // The caller authenticates the complete sealed scene state before this join. The plane
-      // state says the mask and the depth are both usable exactly when the mask is current and
-      // the scene's state is the one the mask was observed against.
+          observation != completed.matched_observation_timestamp_us ||
+          (clock != observation &&
+           (!completed.gpu_undecided_completion || clock > observation || clock != scene_clock))) return false;
+      if (scene[control_reserved_0] != 0u) return false;
       const bool scene_ready = state[frame_valid] == 1.0f &&
         scene[renderer_authorization_bits] == contract_tag &&
         scene[joint_plane_mode_bits] == adaptive_policy_id && clock == scene_clock;
-      const auto words = subtitle_plane_words(plane);
-      return (words[subtitle_plane_flags_word] == subtitle_plane_current_valid_flag) ==
-             (scene_ready && mask_current == 1u);
+      return word(26u) == unsigned(scene_ready) && word(27u) <= 1u &&
+             (!word(27u) || (mask_current && completed.text_rows_given));
     }
 
     bool subtitle_capture_resources_are_authenticated(const frame &completed) noexcept {
-      const bool plane_present = completed.subtitle_plane_state != nullptr;
-      const bool identity_present = completed.text_identity != nullptr;
-      // An identity names the observation of a plane state and cannot arrive without one.
-      if (identity_present && !plane_present) {
-        return false;
-      }
-      const bool active =
-        !completed.subtitle_work_suppressed && plane_present && identity_present;
+      const bool active = !completed.subtitle_work_suppressed && completed.text_identity;
       if (!active) {
         return true;
       }
-      if (!completed.shadow_final_parallax || !completed.subtitle_condition_params ||
+      if (!completed.shadow_final_parallax ||
           !completed.text_band || completed.model_width <= 0 || completed.model_height <= 0 ||
           !models::depth_coordinate_v2::text_mask_field_is_calibrated(
             static_cast<std::uint32_t>(completed.model_width),

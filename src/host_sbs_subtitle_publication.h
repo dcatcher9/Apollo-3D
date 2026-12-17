@@ -13,7 +13,7 @@ namespace models::subtitle_publication {
 
   // These are the six GPU operands of one completed subtitle draw. Current source RGB
   // still comes from the converter on every draw and is compared with this display band.
-  enum operand : std::size_t { base, state, matte, display_band, condition, identity, count };
+  enum operand : std::size_t { base, state, matte, display_band, identity, count };
   using inputs_t = std::array<ID3D11ShaderResourceView *, count>;
   struct views_t {
     std::array<ComPtr<ID3D11ShaderResourceView>, count> srv;

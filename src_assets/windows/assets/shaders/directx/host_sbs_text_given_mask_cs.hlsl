@@ -283,28 +283,38 @@ void given_judge_main(uint3 group : SV_GroupID) {
 // rows is copied as display colour for the draw's check that it still shows what was masked.
 // A frame for which nothing is given runs this pass alone, with no text rows: its matte is
 // empty and its copy of the picture is its own.
+groupshared uint tileInk;
 [numthreads(TEXT_MASK_TILE, TEXT_MASK_TILE, 1)]
-void given_matte_main(uint3 id : SV_DispatchThreadID) {
+void given_matte_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    if (!lane) tileInk = 0u;
+    GroupMemoryBarrierWithGroupSync();
     uint matte_w, matte_h;
     TextMatte.GetDimensions(matte_w, matte_h);
-    if (id.x >= matte_w || id.y >= matte_h) return;
-    uint alpha8 = 0u;
-    bool valid = GivenConstantsValid() && matte_w == given_source.x && matte_h == given_rows.y;
-    int2 pixel = int2(id.x, id.y + given_rows.x);
-    if (valid && GivenInText(pixel)) {
-        uint block = id.x / GivenBlockColumns;
-        bool shown = id.y < GivenRowLimit && block < GivenBlockLimit ?
-            (GivenCells[GivenCell(id.y, block)] & 0x80000000u) != 0u :
-            GivenCells[GivenWholeShown] != 0u;
-        if (shown) alpha8 = (uint)round(saturate(GivenDrawn(pixel).a) * 255.0f);
+    if (id.x < matte_w && id.y < matte_h) {
+        uint alpha8 = 0u;
+        bool valid = GivenConstantsValid() && matte_w == given_source.x && matte_h == given_rows.y;
+        int2 pixel = int2(id.x, id.y + given_rows.x);
+        if (valid && GivenInText(pixel)) {
+            uint block = id.x / GivenBlockColumns;
+            bool shown = id.y < GivenRowLimit && block < GivenBlockLimit ?
+                (GivenCells[GivenCell(id.y, block)] & 0x80000000u) != 0u :
+                GivenCells[GivenWholeShown] != 0u;
+            if (shown) alpha8 = (uint)round(saturate(GivenDrawn(pixel).a) * 255.0f);
+        }
+        uint alphaWidth, alphaHeight;
+        TextAlpha8.GetDimensions(alphaWidth, alphaHeight);
+        if (alphaWidth) TextAlpha8[id.xy] = alpha8;
+        bool ink = alpha8 >= TEXT_MASK_CUTOFF_ALPHA8;
+        TextMatte[id.xy] = ink ? 1u : 0u;
+        if (ink) InterlockedOr(tileInk, 1u);
+        float4 band = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (valid) {
+            float3 captured = GivenCaptured(pixel);
+            float3 display = DepthColorToSrgb(captured, given_colour.x);
+            if (all(isfinite(captured)) && all(isfinite(display))) band = float4(display, 1.0f);
+        }
+        TextBand[id.xy] = band;
     }
-    TextAlpha8[id.xy] = alpha8;
-    TextMatte[id.xy] = alpha8 >= TEXT_MASK_CUTOFF_ALPHA8 ? 1u : 0u;
-    float4 band = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    if (valid) {
-        float3 captured = GivenCaptured(pixel);
-        float3 display = DepthColorToSrgb(captured, given_colour.x);
-        if (all(isfinite(captured)) && all(isfinite(display))) band = float4(display, 1.0f);
-    }
-    TextBand[id.xy] = band;
+    GroupMemoryBarrierWithGroupSync();
+    if (!lane && tileInk) InterlockedOr(GivenVerdict[3u], 1u);
 }

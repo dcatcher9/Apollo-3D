@@ -31,9 +31,8 @@ namespace platf::dxgi {
    * a game is in front, packed Game 3D converts the captured picture with the Host AI path.
    *
    * The helper's text is that path's text mask for the frame, in place of the mask network's.
-   * Everything after the mask is Host 3D's own: which of the text the picture shows, the plane
-   * it is held at and the pin are decided for the frame on the GPU, exactly as for a video
-   * subtitle. This owns only what comes before: the approved game in front, the packed route,
+   * Both masks feed Host 3D's group planes and ordinary scene draw. This controller owns
+   * the approved game in front, the packed route,
    * the helper's text on this device, and where it lies in the captured picture.
    */
   class text_game_text_t {
@@ -69,6 +68,10 @@ namespace platf::dxgi {
      * resets what one route must never reuse from the other.
      */
     bool switch_route(bool text_game);
+
+    [[nodiscard]] bool uses_host_depth() const noexcept {
+      return route_ == route_e::host;
+    }
 
     /**
      * The window in front and the process of a game whose helper is loaded, or zero: what names

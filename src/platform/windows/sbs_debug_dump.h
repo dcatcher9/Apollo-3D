@@ -40,28 +40,24 @@ namespace platf::sbs_debug {
 
   /** Optional requested-dump observation of one successful draw, not UI authority. */
   struct actual_draw_evidence {
-    bool requested = false, captured = false, selected_shader = false;
-    bool shared_pin_selected = false;
+    bool requested = false, captured = false;
     std::uint64_t conversion_frame = 0, model_frame = 0, observation_us = 0;
-    std::uint64_t owner_serial = 0, context_address = 0, pixel_shader_address = 0;
+    std::uint64_t context_address = 0, pixel_shader_address = 0;
     std::array<std::uint64_t, 4> colour_key {};
-    /// The source view and its resource, the matte, the band, the identity, the context.
-    std::array<std::uint64_t, 6> actual_role_pointers {};
-    std::array<std::uint32_t, 4> analysis_source_rect {}, analysis_shape {};
+    /// The source view and its resource, the per-eye field and the context.
+    std::array<std::uint64_t, 4> actual_role_pointers {};
+    std::array<std::uint32_t, 4> analysis_source_rect {};
     std::string program = "not-observed", pixel_shader_closure;
-    std::string shared_pin_source_closure;
     std::string unavailable_reason = "no successful attributable draw";
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> matte;
     Microsoft::WRL::ComPtr<ID3D11Buffer> geometry_constants, subtitle_constants;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shared_pin_weights, shared_pin_field, shared_pin_rows;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shared_pin_mapping, shared_pin_boundary;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> shared_pin_geometry;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> eyes;
 
     void release_resources() noexcept {
       matte.Reset();
-      geometry_constants.Reset(); subtitle_constants.Reset();
-      shared_pin_weights.Reset(); shared_pin_field.Reset(); shared_pin_rows.Reset();
-      shared_pin_mapping.Reset(); shared_pin_boundary.Reset(); shared_pin_geometry.Reset();
+      eyes.Reset();
+      geometry_constants.Reset();
+      subtitle_constants.Reset();
     }
   };
 
@@ -143,10 +139,6 @@ namespace platf::sbs_debug {
     ID3D11ShaderResourceView *shadow_vertical_conditioned = nullptr;
     /** The scene's parallax field after the limiter. Text is never written into it. */
     ID3D11ShaderResourceView *shadow_final_parallax = nullptr;
-    /** The text plane's state: 40 words. */
-    ID3D11ShaderResourceView *subtitle_plane_state = nullptr;
-    /** The condition the draw reads: 6 words, with the plane the text is held at. */
-    ID3D11ShaderResourceView *subtitle_condition_params = nullptr;
     /** The identity of the observation the text mask is of: 32 words. */
     ID3D11ShaderResourceView *text_identity = nullptr;
     /** The band the mask was made from, at native size, as display colour. */
@@ -186,7 +178,7 @@ namespace platf::sbs_debug {
     bool input_domain_reset = false;
     /** True when the GPU decided whether this completion's depth was inferred or kept. */
     bool gpu_undecided_completion = false;
-    /** True when this completion did no subtitle work and left the plane state as it was. */
+    /** True when this completion did no subtitle work and did not publish a text identity. */
     bool subtitle_work_suppressed = false;
     /** Exact b3 draw permission, independent of retained subtitle observation authority. */
     bool subtitle_render_enabled = false;

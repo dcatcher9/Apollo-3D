@@ -63,8 +63,6 @@
 #include <cstring>
 #include <stdexcept>
 #include "src/host_sbs_provider.h"
-#include "src/host_sbs_completed_subtitle_programs.h"
-#include "src/host_sbs_shared_ui_warp_runtime.h"
 #include "src/host_sbs_resolution.h"
 #include "src/host_sbs_shader_cache.h"
 #include "src/host_sbs_subtitle_render.h"
@@ -556,7 +554,7 @@ namespace platf::dxgi {
 
     // A text game in front is converted from its captured picture by the Host AI path.
     bool capture_paced() const {
-      return text_game_ai_active;
+      return text_game_text.uses_host_depth();
     }
 
     void encoder_consumed_input() {
@@ -682,7 +680,7 @@ namespace platf::dxgi {
         // Its picture comes from capture, and a still one would otherwise never be converted
         // again: a few times a second the conversion looks again at which window is in front
         // and at the owner's consent, and tells the setup card what protects the text.
-        return text_game_ai_active && (depth_work_needs_service() || std::chrono::steady_clock::now() - text_game_serviced_at >= std::chrono::milliseconds(250));
+        return text_game_text.uses_host_depth() && (depth_work_needs_service() || std::chrono::steady_clock::now() - text_game_serviced_at >= std::chrono::milliseconds(250));
       }
       if (white_query_due) {
         return true;
@@ -805,14 +803,13 @@ namespace platf::dxgi {
         if (local_presentation && text_game_eligible && models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer)) {
           ensure_depth_estimator();
         }
-        text_game_ai_active = sbs_mode == ::video::SBS_GAME_SBS && text_game_in_front;
-        text_game_serviced_at = std::chrono::steady_clock::now();
         if (sbs_mode == ::video::SBS_GAME_SBS) {
+          text_game_serviced_at = std::chrono::steady_clock::now();
           // The client stays in packed Game 3D while games come and go, so one encoder session
           // moves between the Host AI path and the export or flat path. Both draw into the same
           // packed intermediate and encoder input: pixels and geometry of one route must never
           // be repeated or reused as the other's.
-          if (text_game_text.switch_route(text_game_ai_active)) {
+          if (text_game_text.switch_route(text_game_in_front)) {
             matched_presentation_cache.reset();
             latest_v2_lineage.reset();
             host_sbs_encoder_input_state.reset();
@@ -822,8 +819,8 @@ namespace platf::dxgi {
             subtitle_context_reprocess_pending = true;
             // Dump 3D follows the route: a text game is converted by the Host path, so its dump
             // is the Host package; an add-on game's is the add-on's own.
-            game_export.dumper.set_button_request(text_game_ai_active ? nullptr : dump_button_request);
-            sbs_dumper.set_button_request(text_game_ai_active ? dump_button_request : nullptr);
+            game_export.dumper.set_button_request(text_game_text.uses_host_depth() ? nullptr : dump_button_request);
+            sbs_dumper.set_button_request(text_game_text.uses_host_depth() ? dump_button_request : nullptr);
           }
         }
         game_export.publish_status(sbs_mode, game_source);
@@ -849,7 +846,7 @@ namespace platf::dxgi {
         // from capture. Do not open or wait on an unrelated desktop resource on that path.
         // Flat fallback, unpacked discovery and Host AI retain the desktop context and lock.
         encoder_img_ctx_t *img_ctx = nullptr;
-        if (!external || !::video::is_packed_mode(sbs_mode)) {
+        if (!export_owns_output) {
           auto [it, inserted] = img_ctx_map.try_emplace(img.id);
           if (inserted) {
             // Capture's pool bounds the cache. Collect expired images only on insertion;
@@ -875,7 +872,7 @@ namespace platf::dxgi {
           }
           return status == S_OK;
         };
-        const bool depth_route = sbs_mode == ::video::SBS_AI || text_game_ai_active;
+        const bool depth_route = sbs_mode == ::video::SBS_AI || text_game_text.uses_host_depth();
         // Snapshot probes may read the current source even on an otherwise source-free repeat.
         if (img_ctx && (!depth_route || test_context) && !acquire_current_capture()) {
           return -1;
@@ -1002,7 +999,7 @@ namespace platf::dxgi {
           return recorded;
         };
 
-        if (game_export.receiver && ::video::is_packed_mode(sbs_mode) && !text_game_ai_active) {
+        if (game_export.receiver && ::video::is_packed_mode(sbs_mode) && !depth_route) {
           ID3D11Texture2D *packed_texture = nullptr;
           ID3D11ShaderResourceView *packed_view = nullptr;
           bool packed_linear = false;
@@ -1303,7 +1300,8 @@ namespace platf::dxgi {
             depth_estimator && depth_estimator->live_text_mask_ready_to_adopt();
           if (text_mask_pending_handoff && !pending_matched_frame &&
               depth_estimator->try_adopt_live_text_mask() &&
-              authority.subtitle_context().eligible() && !text_game_ai_active &&
+              authority.subtitle_context().eligible() &&
+              authority.subtitle_context().kind() != models::host_subtitle_context::kind_e::game_text &&
               !live_presentation_authority().interactive_move_size) {
             // A stationary player may otherwise keep reusing the depth-only frame indefinitely.
             // Revoke just subtitle evidence and request one fresh observation of the same source.
@@ -1591,7 +1589,7 @@ namespace platf::dxgi {
                 if (late && diagnostics_enabled && !latest_v2_lineage.receipt) {
                   ++matched_stats_publication_late_ready;
                 }
-                if (text_game_ai_active && !latest_v2_lineage.receipt) {
+                if (text_game_text.uses_host_depth() && !latest_v2_lineage.receipt) {
                   // What the GPU found for a text game's frame, for the setup card and the log.
                   // Only a mask its helper gave is the game's own text.
                   text_game_text.note_observation(
@@ -1605,7 +1603,7 @@ namespace platf::dxgi {
             }
           };
           consume_publications(false);
-          if (text_game_ai_active) {
+          if (text_game_text.uses_host_depth()) {
             // Every conversion, also the few a second of a still picture: the card forgets what
             // it is not told again.
             text_game_text.report(std::chrono::steady_clock::now(), diagnostics_enabled);
@@ -1939,19 +1937,15 @@ namespace platf::dxgi {
                 // which the helper gives nothing has no text mask; the host never looks for one.
                 std::optional<models::given_text_mask_t> given_text;
                 bool text_given = false;
-                if (text_game_ai_active && matched_candidate_slot->attribution.subtitle_text_given) {
+                if (text_game_text.uses_host_depth() && matched_candidate_slot->attribution.subtitle_text_given) {
                   given_text.emplace();
                   if (optional_work == models::depth_optional_work_mode_e::ordinary) {
-                    Microsoft::WRL::ComPtr<ID3D11Resource> captured_resource;
-                    Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_texture;
-                    matched_candidate_slot->analysis_input_srv()->GetResource(&captured_resource);
-                    if (SUCCEEDED(captured_resource.As(&captured_texture))) {
-                      D3D11_TEXTURE2D_DESC captured_desc {};
-                      captured_texture->GetDesc(&captured_desc);
-                      if (auto text = text_game_text.give_text(device.get(), device_ctx.get(), captured_desc, default_source_sdr_white_scrgb, std::chrono::steady_clock::now())) {
-                        given_text = *text;
-                        text_given = true;
-                      }
+                    // The matched slot owns both the analysis SRV and its cached texture description.
+                    if (auto text = text_game_text.give_text(
+                          device.get(), device_ctx.get(), matched_candidate_slot->texture.description(),
+                          default_source_sdr_white_scrgb, std::chrono::steady_clock::now())) {
+                      given_text = *text;
+                      text_given = true;
                     }
                   }
                 }
@@ -1966,7 +1960,7 @@ namespace platf::dxgi {
                   matched_candidate_slot->attribution.subtitle_context_generation,
                   given_text ? &*given_text : nullptr
                 );
-                if (text_game_ai_active) {
+                if (text_game_text.uses_host_depth()) {
                   // The Host path serves the game's text when its draw is ready and the frame
                   // that was submitted took the mask it was given.
                   const bool refused = text_given &&
@@ -2473,7 +2467,8 @@ namespace platf::dxgi {
           bool final_sbs_is_linear = sbs_intermediate_is_linear;
           bool final_sbs_has_p010_y = false;
           bool rendered_directly_to_rgb = false;
-          std::array<ID3D11ShaderResourceView *, 7u> dump_warp_inputs {};
+          std::array<ID3D11ShaderResourceView *, 3u> dump_warp_inputs {};
+          ID3D11ShaderResourceView *dump_eye_field = nullptr;
           ID3D11Buffer *dump_subtitle_constants = nullptr;
           bool dump_subtitle_render_enabled = false;
           std::optional<sbs_debug::actual_draw_evidence> dump_actual_draw;
@@ -2568,19 +2563,6 @@ namespace platf::dxgi {
               return -1;
             }
 
-            const bool subtitle_pin_candidate = host_sbs_pass.subtitles_ready() && geometry.subtitles.text_matte &&
-              host_sbs_pass.programs().ready();
-            Microsoft::WRL::ComPtr<ID3D11Predicate> predicate;
-            if (subtitle_pin_candidate) {
-              BOOL value = FALSE;
-              device_ctx->GetPredication(&predicate, &value);
-            }
-            // The shared pin is prepared only for an enabled subtitle band (below). Without one
-            // this is the ordinary draw from the start, so it keeps the fused P010 luma target
-            // instead of giving it up for a pin that is then never prepared.
-            auto *text_matte = subtitle_pin_candidate && subtitle_constants.enabled == 1u && !predicate ?
-                                 geometry.subtitles.text_matte : nullptr;
-            bool selected_draw = text_matte != nullptr;
             // Only an authenticated V2 stream selects the production warp. Awaiting, stale, and
             // terminal failure states use the independent current-frame identity shader, so V2
             // shader authentication/device-creation failures cannot freeze or end the stream.
@@ -2598,7 +2580,7 @@ namespace platf::dxgi {
                 native_luma != nullptr
               );
             const bool p010_y_mrt_selected =
-              !selected_draw && p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
+              p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
             if (p010_y_mrt_selected && diagnostics_enabled) {
               ++matched_stats_output_p010_y_mrt;
             }
@@ -2606,8 +2588,6 @@ namespace platf::dxgi {
               ID3D11Buffer *matrix = color_matrix.get();
               device_ctx->PSSetConstantBuffers(0, 1, &matrix);
             }
-            // The production operands, text mask pin and its ordinary-Base fallback are the
-            // shared pass's, exactly as the offline native pass records them.
             auto draw_command = host_sbs_pass.command(
               {
                 .target = rendered_directly_to_rgb ? rgb->target : sbs_intermediate_rtv.get(),
@@ -2623,23 +2603,14 @@ namespace platf::dxgi {
               draw_command.render_targets[1u] = native_luma;
               draw_command.render_target_count = 2u;
             }
-            namespace shared_warp = models::host_sbs_shared_ui_warp;
-            host_sbs_pipeline::subtitle_pin_t subtitle_pin;
-            {
-              std::string shared_error;
-              if (!host_sbs_pass.select_subtitle_pin(
-                    device.get(), device_ctx.get(), draw_command, text_matte,
-                    subtitle_constants, snapshot_debug_inputs, subtitle_pin, shared_error,
-                    geometry.subtitles.rows_top
-                  )) {
-                return -1;
-              }
-            }
-            const bool shared_warp_selected = subtitle_pin.selected;
-            const auto &current_shared_warp = subtitle_pin.views;
-            if (!shared_warp_selected) {
-              // Finalize before the recorder binding and evidence.
-              selected_draw = false;
+            // The shared pass validates the completed mask and preserves the original
+            // eye pair on fallback. Its compute guard saves and restores predication.
+            const auto grid = host_sbs_pass.prepare_group_field(
+              device_ctx.get(), draw_command, subtitle_constants, geometry.subtitles, dump_actual_draw.has_value());
+            if (!group_field_reported && grid.groups) {
+              BOOST_LOG(info) << "Host SBS GPU text groups active on " << geometry.field_width
+                              << "x" << geometry.field_height << " grid, ordinary per-eye warp";
+              group_field_reported = true;
             }
             bool draw_recorded = false;
             {
@@ -2650,32 +2621,22 @@ namespace platf::dxgi {
                 try {
                   // Observe the recorder's actual operands before Draw and cleanup. Strong references survive unbinding; maybe_dump below
                   // issues their GPU copies before the next conversion can reuse these buffers.
-                  std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, 15u> actual;
-                  ID3D11ShaderResourceView *raw[15] {};
-                  observed_context->PSGetShaderResources(0u, 15u, raw);
-                  for (std::size_t i = 0u; i < actual.size(); ++i) {
-                    actual[i].Attach(raw[i]);
+                  auto &e = *dump_actual_draw;
+                  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> source;
+                  observed_context->PSGetShaderResources(0u, 1u, &source);
+                  observed_context->PSGetShaderResources(models::host_sbs_eye_field::pixel_slot, 1u, &e.eyes);
+                  if (draw_command.eye_field && draw_command.eye_field == e.eyes.Get()) {
+                    e.matte = geometry.subtitles.text_matte;
                   }
                   Microsoft::WRL::ComPtr<ID3D11PixelShader> actual_shader;
                   observed_context->PSGetShader(actual_shader.GetAddressOf(), nullptr, nullptr);
-                  std::array<Microsoft::WRL::ComPtr<ID3D11Buffer>, 5u> constants;
-                  ID3D11Buffer *raw_constants[5] {};
-                  observed_context->PSGetConstantBuffers(2u, 5u, raw_constants);
-                  for (std::size_t i = 0u; i < constants.size(); ++i) {
-                    constants[i].Attach(raw_constants[i]);
-                  }
-                  auto &e = *dump_actual_draw;
-
+                  observed_context->PSGetConstantBuffers(2u, 1u, &e.geometry_constants);
+                  observed_context->PSGetConstantBuffers(3u, 1u, &e.subtitle_constants);
                   e.conversion_frame = frame_id;
                   e.model_frame = draw_source_attribution ? draw_source_attribution->frame_id : 0u;
                   e.observation_us = draw_source_attribution ? host_sbs_observation_timestamp_us(draw_source_attribution->captured_at) : 0u;
-                  e.selected_shader = selected_draw && actual_shader.Get() == draw_command.pixel_shader;
-                  e.shared_pin_selected = e.selected_shader && shared_warp_selected;
                   e.pixel_shader_address = reinterpret_cast<std::uintptr_t>(actual_shader.Get());
-                  if (e.shared_pin_selected) {
-                    e.program = shared_warp::renderer_kind;
-                    e.pixel_shader_closure = models::host_sbs_shader_cache::shared_ui_warp_completed_source_closure_sha256;
-                  } else if (actual_shader.Get() == sbs_reprojection_v2_live_ps.get()) {
+                  if (actual_shader.Get() == sbs_reprojection_v2_live_ps.get()) {
                     e.program = "ordinary-v2";
                     e.pixel_shader_closure = sbs_reprojection_v2_live_source_closure_sha256;
                   } else if (actual_shader.Get() == sbs_flat_identity_ps.get()) {
@@ -2683,27 +2644,14 @@ namespace platf::dxgi {
                   } else {
                     e.program = "other-observed-draw";
                   }
-                  e.matte = actual[3];
-                  if (e.shared_pin_selected) {
-                    e.shared_pin_weights = actual[12];
-                    e.shared_pin_field = actual[13];
-                    e.shared_pin_rows = actual[14];
-                    e.shared_pin_geometry = constants[4];
-                    e.shared_pin_source_closure = e.pixel_shader_closure;
-                  }
-                  e.geometry_constants = constants[0];
-                  e.subtitle_constants = constants[1];
-                  e.owner_serial = e.shared_pin_selected ? current_shared_warp.serial : 0u;
                   e.colour_key = {frame_id, draw_source_attribution ? draw_source_attribution->frame_id : 0u, draw_source_attribution ? static_cast<std::uint64_t>(draw_colour.captured_at.time_since_epoch().count()) : 0u, static_cast<std::uint64_t>(subtitle_constants.color_mode)};
                   e.analysis_source_rect = {subtitle_constants.source_left, subtitle_constants.source_top, subtitle_constants.source_width, subtitle_constants.source_height};
-                  e.analysis_shape = e.shared_pin_selected ? current_shared_warp.shape : std::array<std::uint32_t, 4u> {};
                   e.context_address = reinterpret_cast<std::uintptr_t>(observed_context);
                   Microsoft::WRL::ComPtr<ID3D11Resource> source_resource;
-                  if (actual[0]) {
-                    actual[0]->GetResource(&source_resource);
-                  }
-                  e.actual_role_pointers = {reinterpret_cast<std::uintptr_t>(actual[0].Get()), reinterpret_cast<std::uintptr_t>(source_resource.Get()), reinterpret_cast<std::uintptr_t>(actual[3].Get()), reinterpret_cast<std::uintptr_t>(actual[4].Get()), reinterpret_cast<std::uintptr_t>(actual[6].Get()), e.context_address};
-
+                  if (source) source->GetResource(&source_resource);
+                  e.actual_role_pointers = {reinterpret_cast<std::uintptr_t>(source.Get()),
+                                            reinterpret_cast<std::uintptr_t>(source_resource.Get()),
+                                            reinterpret_cast<std::uintptr_t>(e.eyes.Get()), e.context_address};
                   e.captured = true;
                   e.unavailable_reason.clear();
                 } catch (...) {
@@ -2721,15 +2669,8 @@ namespace platf::dxgi {
                 };
               }
               draw_recorded = record_host_sbs_v2_draw(device_ctx.get(), draw_command);
-              // The diagnostic draws below reuse draw_command after this stack observer has
-              // expired. Never let them call a dangling state.
               draw_command.observe_bound_draw = nullptr;
               draw_command.bound_draw_observer_state = nullptr;
-              if (draw_recorded && shared_warp_selected && dump_actual_draw && dump_actual_draw->captured) {
-                // Requested-only diagnostics reuse this exact field and header before the
-                // owner can be queued again. They do not allocate or run on ordinary draws.
-                (void) render_shared_ui_debug_geometry(draw_command, *dump_actual_draw);
-              }
             }
             if (!draw_recorded) {
               BOOST_LOG(error) << "Host SBS V2 draw operands are incomplete."sv;
@@ -2741,6 +2682,7 @@ namespace platf::dxgi {
             final_sbs_has_p010_y = draw_recorded && p010_y_mrt_selected;
             if (snapshot_debug_inputs) {
               dump_warp_inputs = draw_command.shader_resources;
+              dump_eye_field = draw_command.eye_field;
               dump_subtitle_constants = draw_command.subtitle_constants;
               dump_subtitle_render_enabled = subtitle_constants.enabled != 0u;
             }
@@ -2932,7 +2874,8 @@ namespace platf::dxgi {
                 geometry_available = render_sbs_debug_geometry(
                   dump_warp_inputs,
                   completed_constants,
-                  dump_subtitle_constants
+                  dump_subtitle_constants,
+                  dump_eye_field
                 );
               } catch (const std::exception &error) {
                 try {
@@ -2982,9 +2925,6 @@ namespace platf::dxgi {
                 dump_frame.shadow_vertical_conditioned =
                   est.shadow_vertical_conditioned.Get();
                 dump_frame.shadow_final_parallax = est.final_parallax();
-                dump_frame.subtitle_plane_state =
-                  est.subtitle_plane_state.Get();
-                dump_frame.subtitle_condition_params = est.subtitle_condition_params.Get();
                 dump_frame.subtitle_render_enabled = dump_subtitle_render_enabled;
                 dump_frame.text_identity = est.text_identity.Get();
                 dump_frame.text_band = est.text_band.Get();
@@ -3511,10 +3451,8 @@ namespace platf::dxgi {
         );
         if (prepare_live_subtitles && result.estimator->is_valid() &&
             !result.estimator->has_terminal_failure()) {
-          namespace completed_subtitles = models::host_sbs_completed_subtitle_programs;
-          const std::filesystem::path root(SUNSHINE_SHADERS_DIR);
           result.text_matte = host_sbs_pipeline::prepare_subtitle_programs(
-            *result.estimator, dev.Get(), completed_subtitles::canonical_configuration(root)
+            *result.estimator, dev.Get(), {std::filesystem::path(SUNSHINE_SHADERS_DIR).string()}
           );
         }
         return result;
@@ -4252,8 +4190,11 @@ namespace platf::dxgi {
       return slot.texture && source_signatures_match(slot.texture.description(), source_desc);
     }
 
-    // Shared subtitle warp activation for text mask, before the first input.
+    // Log the first group dispatch per converter.
+    bool group_field_reported = false;
+
     void adopt_text_matte_programs(host_sbs_pipeline::subtitle_programs_t programs) {
+      group_field_reported = false;
       host_sbs_pass.adopt(std::move(programs));
     }
 
@@ -4594,8 +4535,8 @@ namespace platf::dxgi {
         .registry = video_player_registry.get(),
         .pending_roi_completion =
           pending_matched_frame && pending_matched_frame->attribution.depth_input_region.is_video_region(),
-        .text_game_window = text_game_ai_active ? text_game_text.window() : 0u,
-        .text_game_process_id = text_game_ai_active ? text_game_text.process_id() : 0u,
+        .text_game_window = text_game_text.uses_host_depth() ? text_game_text.window() : 0u,
+        .text_game_process_id = text_game_text.uses_host_depth() ? text_game_text.process_id() : 0u,
       };
     }
 
@@ -5072,54 +5013,11 @@ namespace platf::dxgi {
       return true;
     }
 
-    bool render_shared_ui_debug_geometry(
-      const host_sbs_v2_draw_command_t &actual_draw,
-      sbs_debug::actual_draw_evidence &evidence
-    ) {
-      std::string error;
-      if (!evidence.shared_pin_selected || !sbs_intermediate_texture || !host_sbs_pass.programs().load_diagnostics(device.get(), host_sbs_pass.shader_root(), error)) {
-        return false;
-      }
-      D3D11_TEXTURE2D_DESC desc {};
-      sbs_intermediate_texture->GetDesc(&desc);
-      desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-      desc.Usage = D3D11_USAGE_DEFAULT;
-      desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-      desc.CPUAccessFlags = desc.MiscFlags = 0u;
-      std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, 2u> textures;
-      std::array<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>, 2u> targets;
-      std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, 2u> views;
-      for (std::size_t i = 0u; i < textures.size(); ++i) {
-        if (FAILED(device->CreateTexture2D(&desc, nullptr, &textures[i])) || FAILED(device->CreateRenderTargetView(textures[i].Get(), nullptr, &targets[i])) || FAILED(device->CreateShaderResourceView(textures[i].Get(), nullptr, &views[i]))) {
-          return false;
-        }
-      }
-      auto draw = actual_draw;
-      draw.render_target_count = 1u;
-      draw.render_targets[1] = nullptr;
-      draw.bound_draw_observer_state = nullptr;
-      draw.observe_bound_draw = nullptr;
-      device_ctx->OMSetBlendState(blend_disable.get(), nullptr, 0xFFFFFFFFu);
-      const std::array<ID3D11PixelShader *, 2u> shaders {
-        host_sbs_pass.programs().mapping(),
-        host_sbs_pass.programs().boundary()
-      };
-      for (std::size_t i = 0u; i < targets.size(); ++i) {
-        draw.render_targets[0] = targets[i].Get();
-        draw.pixel_shader = shaders[i];
-        if (!record_host_sbs_v2_draw(device_ctx.get(), draw)) {
-          return false;
-        }
-      }
-      evidence.shared_pin_mapping = views[0];
-      evidence.shared_pin_boundary = views[1];
-      return true;
-    }
-
     bool render_sbs_debug_geometry(
-      const std::array<ID3D11ShaderResourceView *, 7u> &inputs,
+      const std::array<ID3D11ShaderResourceView *, 3u> &inputs,
       ID3D11Buffer *constants,
-      ID3D11Buffer *subtitle_constants
+      ID3D11Buffer *subtitle_constants,
+      ID3D11ShaderResourceView *eye_field
     ) {
       if (!inputs[0] || !inputs[1] || !inputs[2] || !constants || !ensure_sbs_debug_geometry_resources()) {
         return false;
@@ -5135,6 +5033,7 @@ namespace platf::dxgi {
         .shader_resources = inputs,
         .geometry_constants = constants,
         .subtitle_constants = subtitle_constants,
+        .eye_field = eye_field,
       };
       if (!record_host_sbs_v2_draw(device_ctx.get(), command)) {
         return false;
@@ -5299,7 +5198,7 @@ namespace platf::dxgi {
       game_export.resample_pq_ps.reset();
       cursor_scissor_raster.Reset();
       sbs_reprojection_v2_live_ps.reset();
-      host_sbs_pass.reset_warp();
+      host_sbs_pass.reset_text_groups();
       text_game_text.reset();
       sbs_reprojection_v2_p010_y_ps.reset();
       sbs_debug_v2_mapping_ps.Reset();
@@ -5394,7 +5293,6 @@ namespace platf::dxgi {
       // A text game needs the same depth path as Host AI. A surface that path rejects simply
       // makes this Game 3D session unable to convert one; it stays valid for add-on games.
       text_game_eligible = ::video::is_game_mode(sbs_mode) && game_export.source_supported && host_sbs_rejection.empty() && !test_context;
-      text_game_ai_active = false;
       text_game_text.restart_session();
       const bool depth_path_on = ai_on || (sbs_mode == ::video::SBS_GAME_SBS && text_game_eligible);
       if (ai_on && !host_sbs_rejection.empty()) {
@@ -6110,7 +6008,6 @@ namespace platf::dxgi {
     // text is, through the text helper loaded into it, and the host supplies the rest: while such
     // a game is in front, packed Game 3D converts the captured picture with the Host AI path.
     bool text_game_eligible = false;  ///< This session can convert a text game; decided at init.
-    bool text_game_ai_active = false;  ///< The current frame takes the Host AI path for one.
     bool local_presentation = false;  ///< Output goes to a local display, not to an encoder.
     std::shared_ptr<std::atomic<bool>> dump_button_request;
     /// The latest conversion that looked at which window is in front; see needs_conversion_poll().
@@ -6142,7 +6039,7 @@ namespace platf::dxgi {
       models::host_sbs_renderer_e::awaiting_v2;
     bool v2_live_warp_seen = false;
     bool v2_live_warp_loss_logged = false;
-    // The production V2 pass: b2/b3, text mask programs and the shared pin storage.
+    // The production V2 pass: b2/b3, text mask programs and the draw-local eye grid.
     host_sbs_pipeline::pass_t host_sbs_pass;
     bool flat_fallback_notified = false;
     detail::host_sbs_drawn_source_order_t drawn_source_order;

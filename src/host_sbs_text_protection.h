@@ -1,22 +1,6 @@
 /**
  * @file src/host_sbs_text_protection.h
- * @brief The subtitle protection of one completed observation: the text mask and its plane.
- *
- * There are no lines and no rectangles. The text mask network's maps and the band give one
- * matte for the whole band, its text and its corner logos together (`host_sbs_text_mask_gpu.h`);
- * every pixel of it is protected. The depth under those pixels gives the plane the text is held at
- * (`host_sbs_text_plane_cs.hlsl`). A mask the host is given instead, a text game's own text,
- * becomes the same matte for the rows its text is in when its frame is submitted
- * (`observe_given`, `host_sbs_text_given_mask_cs.hlsl`); everything after the matte is the
- * same. One `dispatch` queues all of it behind the completed root:
- *
- *   begin    reads the root: held, or the mask network ran for this observation, or not;
- *            and whether the observation's depth is its own or a kept one
- *   mask     the matte, when the network ran (a given mask already has its matte)
- *   count    the scene under the protected pixels, by plane level
- *   resolve  the plane over time and the condition the draw reads
- *
- * Nothing waits and nothing is read back: every decision is taken on the GPU.
+ * @brief Publish a network or Game 3D matte with its observation and depth owner.
  */
 #pragma once
 
@@ -36,29 +20,10 @@ namespace models::host_sbs_text_protection {
   using Microsoft::WRL::ComPtr;
   namespace layout = host_sbs_text_mask::layout;
 
-  // The step record begin writes: state and reason, then the groups of the mask and the count pass.
+  // The step record begin writes: state and reason, then the groups of the mask.
   inline constexpr UINT step_bytes = layout::TEXT_STEP_BYTES;
   inline constexpr UINT step_mask_arguments = layout::TEXT_STEP_MASK_ARGUMENTS;
-  inline constexpr UINT step_count_arguments = layout::TEXT_STEP_COUNT_ARGUMENTS;
   inline constexpr UINT step_current = layout::TEXT_STEP_CURRENT;
-  // Covered, invalid, one bucket per plane level and one above the last, for the text and for the
-  // pixels only a logo protects, and how each compares with the previous observation's matte.
-  inline constexpr UINT count_words = layout::TEXT_COUNT_WORDS;
-  // The count pass keeps the previous matte one word a count group's row of 16 pixels (text in the
-  // low half, logo in the high half).
-  static_assert(layout::TEXT_COUNT_TILE == 16u);
-  static_assert(layout::TEXT_LAST_MATTE_ROW_WORDS == (models::depth_coordinate_v2::text_band_max_extent + 15u) / 16u);
-  static_assert(layout::TEXT_LAST_MATTE_WORDS == layout::TEXT_LAST_MATTE_ROW_WORDS * models::depth_coordinate_v2::text_band_max_extent);
-  static_assert(layout::TEXT_COUNT_SAME == 209u && layout::TEXT_COUNT_FRESH == 210u && layout::TEXT_COUNT_KEPT == 211u);
-  static_assert(layout::TEXT_COUNT_PREVIOUS + 1u == layout::TEXT_COUNT_LOGO);
-  static_assert(layout::TEXT_COUNT_BUCKETS + 2u == layout::TEXT_COUNT_SAME);
-  static_assert(layout::TEXT_COUNT_LOGO + 2u + layout::TEXT_COUNT_BUCKETS == layout::TEXT_COUNT_LOGO_SAME);
-  static_assert(layout::TEXT_COUNT_LOGO_KEPT == layout::TEXT_COUNT_LOGO_SAME + 1u &&
-                layout::TEXT_COUNT_LOGO_PREVIOUS == layout::TEXT_COUNT_LOGO_SAME + 2u &&
-                layout::TEXT_COUNT_WORDS == layout::TEXT_COUNT_LOGO_SAME + 3u);
-  static_assert(layout::TEXT_MATTE_TEXT == 1u && layout::TEXT_MATTE_LOGO == 2u);
-  static_assert(layout::TEXT_LAST_MATTE_KEY == layout::TEXT_LAST_MATTE_WORDS);
-  static_assert(layout::TEXT_LAST_MATTE_BUFFER_WORDS == layout::TEXT_LAST_MATTE_WORDS + 4u);
 
   /** What one dispatch reads of the estimator's completed observation. */
   struct frame_t {
@@ -68,23 +33,20 @@ namespace models::host_sbs_text_protection {
     std::array<UINT, 4u> content {};  // the picture's cells in the field, half open
     std::uint64_t frame = 0u, analysis_generation = 0u, observation_us = 0u, token = 0u;
     UINT postprocess_mode = 0u, expected_work = 0u;
-    bool input_domain_reset = false;
     // The mask is a given one, made for these rows of the analysed picture by `observe_given`
     // when the frame was submitted. Then `band_height` and `maps` are not read.
     bool given = false;
     UINT given_top = 0u, given_rows = 0u;
     // The band (display colour, native size) and the mask network's output. Without either,
-    // the observation publishes its plane state with nothing protected.
+    // the observation publishes an unavailable identity.
     ID3D11ShaderResourceView *band = nullptr;
     ID3D11ShaderResourceView *maps = nullptr;
     UINT map_width = 0u, map_height = 0u;  // the size of the network's picture of this frame
     ID3D11ShaderResourceView *root = nullptr;  // the conditional root, raw view
-    ID3D11Buffer *root_arguments = nullptr;  // the same buffer, for its indirect arguments
-    UINT observation_arguments = 0u;  // byte offset of the "an observation completed" groups
-    ID3D11ShaderResourceView *scene_state = nullptr, *depth_health = nullptr, *base_field = nullptr;
+    ID3D11ShaderResourceView *scene_state = nullptr, *depth_health = nullptr;
     ID3D11Buffer *depth_constants = nullptr, *coordinate_constants = nullptr;
     // The estimator's own records, written here.
-    ID3D11UnorderedAccessView *plane_state = nullptr, *identity = nullptr, *condition = nullptr;
+    ID3D11UnorderedAccessView *identity = nullptr;
   };
 
   struct views_t {
@@ -127,14 +89,13 @@ namespace models::host_sbs_text_protection {
     };
 
     ComPtr<ID3D11Device> device_;
-    ComPtr<ID3D11ComputeShader> begin_, count_, resolve_;
+    ComPtr<ID3D11ComputeShader> begin_;
     ComPtr<ID3D11ComputeShader> given_observe_, given_judge_, given_matte_;
     host_sbs_text_mask::pass_t mask_;
-    buffer_t step_, counts_, last_matte_, given_verdict_, given_cells_;
+    buffer_t step_, given_verdict_, given_cells_;
     ComPtr<ID3D11Buffer> constants_, given_constants_;
     bool mask_ready_ = false;
     bool dispatched_ = false;
-    bool last_matte_clear_ = false;  // the previous matte starts empty: the first text is a new line
     // The rows the matte in `mask_` was last made for by `observe_given`, or none.
     bool given_made_ = false;
     UINT given_top_ = 0u, given_rows_ = 0u;
@@ -169,9 +130,9 @@ namespace models::host_sbs_text_protection {
     }
 
   public:
-    /** The four compiled passes, in the order the producer's shader set lists them. */
+    /** The two compiled passes, in the order the producer's shader set lists them. */
     struct passes_t {
-      ID3D11ComputeShader *begin = nullptr, *mask = nullptr, *count = nullptr, *resolve = nullptr;
+      ID3D11ComputeShader *begin = nullptr, *mask = nullptr;
     };
 
     /** The three compiled passes of a given mask, in the order its shader group lists them. */
@@ -179,38 +140,28 @@ namespace models::host_sbs_text_protection {
       ID3D11ComputeShader *observe = nullptr, *judge = nullptr, *matte = nullptr;
     };
 
-    /**
-     * Takes the compiled passes. False when the
-     * plane passes or their buffers are missing: nothing can be published then. A mask that
-     * cannot be made (`mask_ready()` false, `error` says why) leaves the plane passes usable;
-     * they then publish that nothing is protected.
-     */
-    bool prepare(ID3D11Device *device, const passes_t &passes, std::string &error) {
+    bool prepare(ID3D11Device *device, const passes_t &passes, std::string &error, bool export_alpha8 = false) {
       device_ = device;
       begin_ = passes.begin;
-      count_ = passes.count;
-      resolve_ = passes.resolve;
-      if (!begin_ || !count_ || !resolve_) {
-        error = "the text plane shaders are missing";
+      if (!begin_) {
+        error = "the text identity shader is missing";
         return false;
       }
-      mask_ready_ = mask_.initialize(device, passes.mask, error);
+      mask_ready_ = mask_.initialize(device, passes.mask, error, export_alpha8);
       D3D11_BUFFER_DESC constants {};
       constants.ByteWidth = 112u;
       constants.Usage = D3D11_USAGE_DEFAULT;
       constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-      if (!raw_arguments(step_, step_bytes) || !structured(counts_, count_words) ||
-          !structured(last_matte_, layout::TEXT_LAST_MATTE_BUFFER_WORDS) ||
+      if (!raw_arguments(step_, step_bytes) ||
           FAILED(device_->CreateBuffer(&constants, nullptr, &constants_))) {
         error = "the text protection buffers could not be created";
         return false;
       }
-      last_matte_clear_ = false;  // a new record: cleared before its first use
       return true;
     }
 
     [[nodiscard]] bool ready() const {
-      return resolve_ && constants_;
+      return begin_ && constants_;
     }
 
     /**
@@ -226,7 +177,7 @@ namespace models::host_sbs_text_protection {
       constants.ByteWidth = 64u;
       constants.Usage = D3D11_USAGE_DEFAULT;
       constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-      if (!structured(given_verdict_, 3u) || !structured(given_cells_, given_cell_words) ||
+      if (!structured(given_verdict_, 4u) || !structured(given_cells_, given_cell_words) ||
           FAILED(device_->CreateBuffer(&constants, nullptr, &given_constants_))) {
         given_constants_.Reset();
         return false;
@@ -270,9 +221,9 @@ namespace models::host_sbs_text_protection {
         g.colour_mode, std::bit_cast<UINT>(g.sdr_white), 0u, 0u
       };
       context->UpdateSubresource(given_constants_.Get(), 0u, nullptr, values.data(), 0u, 0u);
+      const UINT zero[4] {};
+      context->ClearUnorderedAccessViewUint(given_verdict_.uav.Get(), zero);
       if (g.coverage) {
-        const UINT zero[4] {};
-        context->ClearUnorderedAccessViewUint(given_verdict_.uav.Get(), zero);
         context->ClearUnorderedAccessViewUint(given_cells_.uav.Get(), zero);
       }
       ComPtr<ID3D11SamplerState> previous_sampler;
@@ -319,9 +270,8 @@ namespace models::host_sbs_text_protection {
 
     /** Queues the observation's protection. False when a resource it needs is missing. */
     bool dispatch(ID3D11DeviceContext *context, const frame_t &f) {
-      if (!ready() || !f.root || !f.root_arguments || !f.scene_state || !f.depth_health ||
-          !f.base_field || !f.depth_constants || !f.coordinate_constants || !f.plane_state || !f.identity ||
-          !f.condition) {
+      if (!ready() || !f.root || !f.scene_state || !f.depth_health ||
+          !f.depth_constants || !f.coordinate_constants || !f.identity) {
         return false;
       }
       // A given mask is usable when it was made for exactly these rows; the network's when its
@@ -338,7 +288,7 @@ namespace models::host_sbs_text_protection {
       };
       const std::array<UINT, 28u> values {
         f.field_width, f.field_height, 0u, 0u,
-        f.source_width, f.source_height, 0u, f.input_domain_reset ? 1u : 0u,
+        f.source_width, f.source_height, 0u, 0u,
         lo(f.frame), hi(f.frame), lo(f.analysis_generation), hi(f.analysis_generation),
         f.content[0], f.content[1], f.content[2], f.content[3],
         lo(f.observation_us), hi(f.observation_us), lo(f.token), hi(f.token),
@@ -346,22 +296,16 @@ namespace models::host_sbs_text_protection {
         f.given ? f.given_top : 0u, f.given ? f.given_rows : 0u, 0u, 0u
       };
       context->UpdateSubresource(constants_.Get(), 0u, nullptr, values.data(), 0u, 0u);
-      if (!last_matte_clear_) {
-        const UINT zero[4] {};
-        context->ClearUnorderedAccessViewUint(last_matte_.uav.Get(), zero);
-        last_matte_clear_ = true;
-      }
       {
         const compute_state_t restore(context);
         compute_state_t::unbind(context);
         ID3D11Buffer *const buffers[3] {f.depth_constants, f.coordinate_constants, constants_.Get()};
         context->CSSetConstantBuffers(0u, 3u, buffers);
         // The scene state names the depth a kept observation was made against.
-        const std::array<ID3D11ShaderResourceView *, 5u> begin_inputs {f.scene_state, nullptr, nullptr, nullptr, f.root};
-        context->CSSetShaderResources(0u, 5u, begin_inputs.data());
-        // Begin also keeps the band the previous matte is of.
-        const std::array<ID3D11UnorderedAccessView *, 6u> begin_outputs {step_.uav.Get(), counts_.uav.Get(), nullptr, f.identity, nullptr, last_matte_.uav.Get()};
-        context->CSSetUnorderedAccessViews(0u, 6u, begin_outputs.data(), nullptr);
+        ID3D11ShaderResourceView *inputs[] {f.scene_state, f.depth_health, f.given ? given_verdict_.srv.Get() : nullptr, f.root};
+        context->CSSetShaderResources(0u, 4u, inputs);
+        ID3D11UnorderedAccessView *outputs[] {step_.uav.Get(), f.identity};
+        context->CSSetUnorderedAccessViews(0u, 2u, outputs, nullptr);
         context->CSSetShader(begin_.Get(), nullptr, 0u);
         context->Dispatch(1u, 1u, 1u);
         compute_state_t::unbind(context);
@@ -369,34 +313,6 @@ namespace models::host_sbs_text_protection {
       // The mask restores the compute state itself. A given mask already has its matte.
       if (mask && !f.given) {
         mask_.resolve(context, f.maps, f.map_width, f.map_height, step_.data.Get(), step_mask_arguments);
-      }
-      {
-        const compute_state_t restore(context);
-        compute_state_t::unbind(context);
-        ID3D11Buffer *const buffers[3] {f.depth_constants, f.coordinate_constants, constants_.Get()};
-        context->CSSetConstantBuffers(0u, 3u, buffers);
-        if (mask) {
-          const std::array<ID3D11ShaderResourceView *, 5u> count_inputs {nullptr, nullptr, f.base_field, mask_.text_matte(), nullptr};
-          context->CSSetShaderResources(0u, 5u, count_inputs.data());
-          // The count pass also keeps this matte, for the next observation to tell a new line by.
-          const std::array<ID3D11UnorderedAccessView *, 6u> count_outputs {nullptr, counts_.uav.Get(), nullptr, nullptr, nullptr, last_matte_.uav.Get()};
-          context->CSSetUnorderedAccessViews(0u, 6u, count_outputs.data(), nullptr);
-          context->CSSetShader(count_.Get(), nullptr, 0u);
-          context->DispatchIndirect(step_.data.Get(), step_count_arguments);
-          compute_state_t::unbind(context);
-        }
-
-        context->CSSetConstantBuffers(0u, 3u, buffers);
-        const std::array<ID3D11ShaderResourceView *, 5u> resolve_inputs {f.scene_state, f.depth_health, nullptr, nullptr, nullptr};
-        context->CSSetShaderResources(0u, 5u, resolve_inputs.data());
-        // The identity is begin's: resolve does not touch it.
-        const std::array<ID3D11UnorderedAccessView *, 5u> resolve_outputs {
-          step_.uav.Get(), counts_.uav.Get(), f.plane_state, nullptr, f.condition
-        };
-        context->CSSetUnorderedAccessViews(0u, 5u, resolve_outputs.data(), nullptr);
-        context->CSSetShader(resolve_.Get(), nullptr, 0u);
-        context->DispatchIndirect(f.root_arguments, f.observation_arguments);
-        compute_state_t::unbind(context);
       }
       dispatched_ = true;
       return true;

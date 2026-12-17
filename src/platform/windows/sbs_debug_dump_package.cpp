@@ -200,58 +200,6 @@ namespace platf::sbs_debug {
 
     // The plane the protected pixels are held at: the layout of its records, the rule's
     // numbers, and the passes that write the records.
-    nlohmann::json subtitle_plane_contract_json(
-      const models::parallax_v2_shader_provenance_t &identity
-    ) {
-      namespace shaders = models::host_sbs_shader_cache;
-      return {
-        {"state", {
-          {"schema", subtitle_plane_state_schema},
-          {"tag", subtitle_plane_state_tag},
-          {"word_count", subtitle_plane_state_word_count},
-          {"tail_offset", subtitle_plane_adaptive_offset},
-          {"tail_word_count", subtitle_plane_adaptive_word_count},
-          {"tail_known_flags", subtitle_plane_adaptive_known_flags},
-          {"count_unit", "protected source pixels"},
-          {"count_area", "source width times source height"},
-        }},
-        {"condition", {
-          {"schema", subtitle_condition_param_schema},
-          {"tag", subtitle_condition_param_tag},
-          {"word_count", subtitle_condition_param_word_count},
-          {"active_value", subtitle_condition_param_fully_active_value},
-        }},
-        {"identity", {
-          {"schema", text_identity_schema},
-          {"tag", text_identity_tag},
-          {"word_count", text_identity_word_count},
-          {"recipe", text_identity_recipe},
-        }},
-        {"rule", {
-          {"units", "one-eye analysis-source U"},
-          {"clock", "source observation microseconds"},
-          {"maximum_plane_source_u", direct_container_limit},
-          {"clearance_per_eye_source_pixels", 2u},
-          {"behind_text_divisor", 5u},
-          {"behind_picture_divisor", 50u},
-          {"first_visible", "takes its goal at once"},
-          {"new_line", "under seven tenths of its text pixels within a pixel of a text pixel of the observation before, or of that observation's within a pixel of one of its own (a logo's only when neither has text), takes its goal at once"},
-          {"smoothing_time_constant_ms", subtitle_plane_smoothing_time_constant_ms},
-          {"slew_per_eye_source_pixels_per_second", subtitle_plane_slew_source_pixels_per_second},
-          {"longest_tick_ms", subtitle_plane_max_tick_gap_ms},
-        }},
-        {"shader_contract", subtitle_shader_contract_json(identity, nlohmann::json::array({
-          shader_spec_json(shaders::host_sbs_text_plane_begin),
-          shader_spec_json(shaders::host_sbs_text_plane_count),
-          shader_spec_json(shaders::host_sbs_text_plane_resolve),
-        }))},
-      };
-    }
-
-    bool subtitle_target_is_representable(const float target) {
-      return std::isfinite(target) && target >= 0.0f && target <= direct_container_limit;
-    }
-
     const char *normalization_frame_state_name(const float value) {
       if (value < 0.5f) {
         return "invalid-held";
@@ -1002,45 +950,19 @@ namespace platf::sbs_debug {
         entries[actual_draw_artifacts[i]] = entry;
         artifacts[actual_draw_artifacts[i]] = entry;
       }
-      const auto words = [](const std::vector<std::uint8_t> &bytes, std::size_t first, std::size_t count) {
-        nlohmann::json values = nlohmann::json::array();
-        if ((first + count) * sizeof(std::uint32_t) > bytes.size()) return values;
-        for (std::size_t i = first; i < first + count; ++i) {
-          std::uint32_t value;
-          std::memcpy(&value, bytes.data() + i * sizeof(value), sizeof(value));
-          values.push_back(value);
-        }
-        return values;
-      };
       nlohmann::json metadata {
-        {"schema", 2u}, {"diagnostic_only", true}, {"captured", e.captured},
+        {"schema", 3u}, {"diagnostic_only", true}, {"captured", e.captured},
         {"unavailable_reason", e.unavailable_reason},
         {"observation_point", "PSGet bindings inside the recorder immediately before Draw and cleanup"},
         {"snapshot_order", "same immediate-context conversion; copies precede terminal dump event and next live reuse"},
         {"conversion_frame", e.conversion_frame}, {"model_frame", e.model_frame}, {"observation_us", e.observation_us},
-        {"program", e.program}, {"selected_shader", e.selected_shader},
+        {"program", e.program},
         {"pixel_shader_address", e.pixel_shader_address}, {"pixel_shader_closure", e.pixel_shader_closure},
-        {"pixel_route_map", e.shared_pin_selected ? "actual_shared_pin_map.rgba32f" : "not_exported"},
-        {"shared_pin", {
-          {"selected", e.shared_pin_selected}, {"source_closure_sha256", e.shared_pin_source_closure},
-          {"source_shape", words(job.actual_draw_buffers[2u], 0u, 4u)},
-          {"source_shape_layout", "fullSourceWidth,fullSourceHeight,nativeBandTop,nativeBandHeight"},
-          {"map_artifact", "actual_shared_pin_map.rgba32f"}, {"boundary_artifact", "actual_shared_pin_boundary.rgba32f"},
-          {"map_layout", "packed-output row-major float32-le RGBA: sourceU,sourceV,pinnedRow,contentValid"},
-          {"boundary_layout", "packed-output row-major float32-le RGBA: finiteSourceBoundary,0,0,1"},
-          {"map_authority", "same-draw shared-field inverse before native source clamp; warp_map.f32 remains a separate ordinary Base diagnostic"},
-          {"replay", "native field, current authorized weights, rows/header and exact b6 are literal GPU readbacks; no CPU pin-field replica"},
-        }},
-        {"fallback_policy", "Unavailable shared preparation or invalid selected authority preserves authenticated ordinary Base with subtitle permission disabled; empty or revoked pin rows also preserve Base. Independent flat rendering is reserved for invalid or unavailable depth. Binding flags alone do not establish GPU authorization."},
-        {"published_matte_artifact", "actual_draw_M.u32 is the text matte the draw read at t3; the package holds no other copy of it"},
-        {"binding_roles", {{"t3", "actual_draw_M.u32"},
-          {"t12", "actual_shared_pin_weights.f32"}, {"t13", "actual_shared_pin_field.f32"},
-          {"t14", "actual_shared_pin_rows.u32"}, {"b6", "actual_shared_pin_geometry.u32"}}},
-        {"owner_serial", e.owner_serial},
+        {"binding_roles", {{"compute_t3", "actual_draw_M.u32"}, {"pixel_t15", "actual_eye_field.f32"}}},
+        {"group_shader_sha256", e.matte ? std::string {models::host_sbs_shader_cache::text_group_planes_source_closure_sha256} : std::string {}},
         {"context_address", e.context_address}, {"colour_key", e.colour_key},
-        {"actual_role_pointers", e.actual_role_pointers}, {"analysis_source_rect", e.analysis_source_rect}, {"analysis_shape", e.analysis_shape},
+        {"actual_role_pointers", e.actual_role_pointers}, {"analysis_source_rect", e.analysis_source_rect},
         {"analysis_source_rect_layout", "left,top,width,height in full-source native pixels"},
-        {"analysis_shape_layout", e.shared_pin_selected ? "fullSourceWidth,fullSourceHeight,nativeBandTop,nativeBandHeight" : "analysisWidth,analysisHeight,cropTop,bandHeight"},
         {"artifacts", entries},
       };
       const auto path = dir / "actual_draw_evidence.json";
@@ -1048,7 +970,7 @@ namespace platf::sbs_debug {
       const auto digest = written ? models::file_sha256_hex(path) : std::string {};
       const bool available = written && !digest.empty();
       auto descriptor = hashed_artifact_description(available, false,
-        "actual draw binding observation", "Optional schema-2 literal selected/shared bindings; does not replace tuple authentication.", digest);
+        "actual draw binding observation", "Optional schema-3 group input and scene draw bindings.", digest);
       descriptor["unavailable_reason"] = available ? "" : "optional metadata write/hash failed";
       artifacts["actual_draw_evidence.json"] = std::move(descriptor);
     }
@@ -1210,8 +1132,7 @@ namespace platf::sbs_debug {
           {"transaction_words", offset(record_word_e::transaction_words)},
           {"reserved0", offset(record_word_e::reserved0)},
           {"transaction_begin", offset(record_word_e::transaction_begin)},
-          {"subtitle_plane_begin", offset(record_word_e::subtitle_plane_begin)},
-          {"subtitle_condition_begin", offset(record_word_e::subtitle_condition_begin)},
+          {"identity_begin", offset(record_word_e::identity_begin)},
           {"observation_timestamp_low", offset(record_word_e::observation_timestamp_low)},
           {"observation_timestamp_high", offset(record_word_e::observation_timestamp_high)},
           {"reserved_begin", offset(record_word_e::reserved_begin)},
@@ -1223,15 +1144,10 @@ namespace platf::sbs_debug {
             {"word_count", transaction_word_count},
             {"validity", "immutable postprocessed transaction snapshot; branch remains invalid unless RQST/CBRG/cookies/token/class all authenticate"},
           }},
-          {"subtitle_plane", {
-            {"word_offset", offset(record_word_e::subtitle_plane_begin)},
-            {"word_count", subtitle_plane_word_count},
-            {"validity", "the text plane's state after the authenticated subtitle observation of the record's own frame, whether its depth was inferred or kept; subtitle_suppressed bytes are frozen/unused"},
-          }},
-          {"subtitle_condition", {
-            {"word_offset", offset(record_word_e::subtitle_condition_begin)},
-            {"word_count", models::depth_coordinate_v2::subtitle_condition_param_word_count},
-            {"validity", "the condition the draw reads after the authenticated subtitle observation of the record's own frame; an active payload is count one, kinds zero, value two and the state's applied plane, an inactive payload is zero with fresh schema/tag; suppressed words are unused"},
+          {"text_identity", {
+            {"word_offset", offset(record_word_e::identity_begin)},
+            {"word_count", identity_word_count},
+            {"validity", "completed observation and depth owner, unused when suppressed"},
           }},
           {"observation_timestamp", {
             {"word_offset", offset(record_word_e::observation_timestamp_low)},
@@ -1295,20 +1211,14 @@ namespace platf::sbs_debug {
             {"dump_forced_at_enqueue", dump_forced},
             {"text_mask_record_submitted", text_mask_record_submitted},
             {"subtitle_suppressed", subtitle_suppressed},
-            {"condition_executed", condition_executed},
             {"subtitle_branch_gated", subtitle_branch_gated},
             {"known_mask", known_record_flags},
           }},
         }},
-        {"subtitle_plane", {
-          {"schema", subtitle_plane_state_schema},
-          {"tag", subtitle_plane_state_tag},
-          {"word_count", subtitle_plane_word_count},
-        }},
-        {"subtitle_condition", {
-          {"schema", subtitle_condition_param_schema},
-          {"tag", subtitle_condition_param_tag},
-          {"word_count", models::depth_coordinate_v2::subtitle_condition_param_word_count},
+        {"text_identity", {
+          {"schema", text_identity_schema},
+          {"tag", text_identity_tag},
+          {"word_count", text_identity_word_count},
         }},
         {"shader", {
           {"source_file", std::string {host_sbs_gpu_trace.filename}},
@@ -1365,41 +1275,7 @@ namespace platf::sbs_debug {
           word(record_word_e::transaction_token_high)
         );
         const auto flags = word(record_word_e::flags);
-        const auto plane_state_base =
-          base + word_index(record_word_e::subtitle_plane_begin);
-        const auto condition_base =
-          base + word_index(record_word_e::subtitle_condition_begin);
-        const auto plane_state_word = [&ring, plane_state_base](const std::size_t index) {
-          return gpu_trace_word(ring, plane_state_base + index);
-        };
-        const auto condition_word = [&ring, condition_base](const std::size_t index) {
-          return gpu_trace_word(ring, condition_base + index);
-        };
-        const auto plane_flags = plane_state_word(subtitle_plane_flags_word);
-        const auto slot_mask = plane_state_word(subtitle_plane_current_slot_mask_word);
-        const auto target_bits = plane_state_word(subtitle_plane_adaptive_offset + 3u);
-        const auto target = std::bit_cast<float>(target_bits);
-        const bool suppressed = (flags & subtitle_suppressed) != 0u;
-        const bool condition_valid = !suppressed &&
-          condition_word(0u) == subtitle_condition_param_schema &&
-          condition_word(1u) == subtitle_condition_param_tag;
-        const auto condition_target_bits = condition_word(5u);
-        const auto condition_target = std::bit_cast<float>(condition_target_bits);
-        const bool condition_executed_host_proven =
-          (flags & condition_executed) != 0u;
         const bool branch_gated = (flags & subtitle_branch_gated) != 0u;
-        const auto subtitle_disposition = static_cast<subtitle_disposition_e>(
-          word(record_word_e::subtitle_disposition)
-        );
-        const bool subtitle_observation_executed =
-          subtitle_disposition == subtitle_disposition_e::optional_text_mask ||
-          subtitle_disposition == subtitle_disposition_e::abstention;
-        const bool condition_was_executed = condition_executed_host_proven ||
-          (branch_gated && subtitle_observation_executed);
-        const bool condition_active = condition_was_executed && condition_valid &&
-          condition_word(2u) != 0u &&
-          condition_word(4u) == 2u &&
-          subtitle_target_is_representable(condition_target);
         const bool matched = frame_id == completed.matched_frame_id;
         if (matched) {
           matched_sequence = sequence;
@@ -1441,8 +1317,6 @@ namespace platf::sbs_debug {
             {"dump_forced_at_enqueue", (flags & dump_forced) != 0u},
             {"text_mask_record_submitted", (flags & text_mask_record_submitted) != 0u},
             {"subtitle_suppressed", (flags & subtitle_suppressed) != 0u},
-            {"condition_executed", condition_was_executed},
-            {"condition_executed_host_proven", condition_executed_host_proven},
             {"subtitle_branch_gated", branch_gated},
           }},
           {"analysis_source", {
@@ -1454,66 +1328,13 @@ namespace platf::sbs_debug {
             {"height", word(record_word_e::field_height)},
           }},
           {"matched_dump_frame", matched},
-          {"subtitle_plane", {
-            {"schema", plane_state_word(0u)}, {"tag", plane_state_word(1u)},
-            {"flags", {{"value", plane_flags}, {"current_valid", (plane_flags & subtitle_plane_current_valid_flag) != 0u}}},
-            {"current_slot_mask", slot_mask}, {"current_count", std::popcount(slot_mask)},
-            {"target", target}, {"target_bits", target_bits},
-            {"analysis_generation", join_u64(plane_state_word(subtitle_plane_analysis_generation_offset), plane_state_word(subtitle_plane_analysis_generation_offset + 1u))},
-            {"frame_id", join_u64(plane_state_word(subtitle_plane_frame_offset), plane_state_word(subtitle_plane_frame_offset + 1u))},
-            {"observation_timestamp_us", join_u64(plane_state_word(subtitle_plane_observation_timestamp_offset), plane_state_word(subtitle_plane_observation_timestamp_offset + 1u))},
-            {"adaptive", {
-              {"initialized", plane_state_word(subtitle_plane_adaptive_offset)},
-              {"flags", plane_state_word(subtitle_plane_adaptive_offset + 1u)},
-              {"current_level", plane_state_word(subtitle_plane_adaptive_offset + 2u)},
-              {"current_entry_requirement_level", plane_state_word(subtitle_plane_adaptive_offset + 2u)},
-              {"presented_active", (plane_state_word(subtitle_plane_adaptive_offset + 1u) & subtitle_plane_adaptive_presented_flag) != 0u},
-              {"smoothing_time_constant_ms", subtitle_plane_smoothing_time_constant_ms},
-              {"slew_per_eye_source_pixels_per_second", subtitle_plane_slew_source_pixels_per_second},
-              {"accepted_observation_timestamp_us", join_u64(plane_state_word(subtitle_plane_adaptive_offset + 4u), plane_state_word(subtitle_plane_adaptive_offset + 5u))},
-              {"approach_since_us", join_u64(plane_state_word(subtitle_plane_adaptive_offset + 6u), plane_state_word(subtitle_plane_adaptive_offset + 7u))},
-              {"retreat_since_us", join_u64(plane_state_word(subtitle_plane_adaptive_offset + 8u), plane_state_word(subtitle_plane_adaptive_offset + 9u))},
-              {"approach_level", plane_state_word(subtitle_plane_adaptive_offset + 10u)},
-              {"retreat_level", plane_state_word(subtitle_plane_adaptive_offset + 11u)},
-              {"display_budget", std::bit_cast<float>(plane_state_word(subtitle_plane_adaptive_offset + 12u))},
-              {"covered_count", plane_state_word(subtitle_plane_adaptive_offset + 13u)},
-              {"conflict_count", plane_state_word(subtitle_plane_adaptive_offset + 14u)},
-              {"invalid_count", plane_state_word(subtitle_plane_adaptive_offset + 15u)},
-            }},
-          }},
-          {"subtitle_condition", suppressed ?
-            nlohmann::json {
-              {"active", false},
-              {"unused", true},
-              {"reason", "subtitle-suppressed transaction freezes UIP4 and skips conditioning"},
-            } :
-            nlohmann::json {
-              {"active", condition_active},
-              {"valid", condition_valid},
-              {"executed", condition_was_executed},
-              {"unused", false},
-              {"schema", condition_word(0u)},
-              {"tag", condition_word(1u)},
-              {"current_count", condition_word(2u)},
-              {"current_kinds", condition_word(3u)},
-              {"active_level", condition_word(4u)},
-              {"target", condition_target},
-              {"target_bits", condition_target_bits},
-            }},
           {"transaction_words", gpu_trace_word_array(
             ring,
             base + word_index(record_word_e::transaction_begin),
             transaction_word_count
           )},
-          {"subtitle_plane_words", gpu_trace_word_array(
-            ring,
-            base + word_index(record_word_e::subtitle_plane_begin),
-            subtitle_plane_word_count
-          )},
-          {"subtitle_condition_words", gpu_trace_word_array(
-            ring,
-            base + word_index(record_word_e::subtitle_condition_begin),
-            models::depth_coordinate_v2::subtitle_condition_param_word_count
+          {"text_identity_words", gpu_trace_word_array(
+            ring, base + word_index(record_word_e::identity_begin), identity_word_count
           )},
         });
       }
@@ -1936,29 +1757,23 @@ namespace platf::sbs_debug {
                                            job.source;
         const auto &sbs = job.sbs;
         // The text protection's records are captured together or not at all.
-        const bool subtitle_plane_active =
-          !job.subtitle_plane_state.empty() && !job.text_identity.empty();
+        const bool text_active = !job.text_identity.empty();
         // The rows of the analysed picture the matte and the band cover: the mask network's
         // whole picture, or the rows of a mask the host was given (a text game's own text).
         nlohmann::json mask_rows = nullptr;
         bool mask_given = false;
-        if (const auto rows = text_mask_rows(completed); subtitle_plane_active && rows) {
+        if (const auto rows = text_mask_rows(completed); text_active && rows) {
           mask_rows = {{"top", rows->top}, {"count", rows->count}, {"given", rows->given}};
           mask_given = rows->given;
         }
-        const nlohmann::json subtitle_conditioning = subtitle_plane_active ?
+        const nlohmann::json subtitle_conditioning = text_active ?
           nlohmann::json {
-            {"mode", "text-mask-v1"},
-            {"protection", "every band pixel the text matte marks is held at the plane; there are no lines and no rectangles"},
+            {"mode", "text-groups-v1"},
+            {"protection", "per-group-p05-p95-on-final-parallax"},
             {"mask_rows", mask_rows},
             {"mask", mask_given ? subtitle_given_mask_contract_json() :
                                   subtitle_mask_contract_json(*completed.parallax_v2_shader_provenance, completed.text_mask_width, completed.text_mask_height)},
-            {"plane", subtitle_plane_contract_json(
-              *completed.parallax_v2_shader_provenance
-            )},
             {"artifacts", {
-              {"plane_state", "subtitle_plane_state.u32"},
-              {"condition", "subtitle_condition_params.u32"},
               {"identity", "text_identity.u32"},
               {"band", "text_band.rgba16f"},
               {"scene_field", "shadow_final_parallax.f32"},
@@ -1969,13 +1784,8 @@ namespace platf::sbs_debug {
             {"protection", nullptr},
             {"mask_rows", nullptr},
             {"mask", nullptr},
-            {"plane", nullptr},
             {"artifacts", nlohmann::json::object()},
           };
-        const nlohmann::json condition_descriptor {
-          {"schema", subtitle_condition_param_schema}, {"artifact", "subtitle_condition_params.u32"},
-          {"word_count", models::depth_coordinate_v2::subtitle_condition_param_word_count}, {"identity_artifact", "text_identity.u32"},
-        };
         const auto region_error = depth_input_region_error(completed);
         if (!region_error.empty()) {
           BOOST_LOG(warning) << "SBS debug dump: depth input region rejected: "sv
@@ -2024,21 +1834,17 @@ namespace platf::sbs_debug {
                "the authenticated model extent/R32_FLOAT contract."sv;
           break;
         }
-        const std::array<std::pair<const char *, const std::vector<std::uint8_t> *>, 4u> subtitle_artifacts {{
-          {"subtitle_plane_state.u32", &job.subtitle_plane_state},
-          {"subtitle_condition_params.u32", &job.subtitle_condition_params},
+        const std::array<std::pair<const char *, const std::vector<std::uint8_t> *>, 2u> subtitle_artifacts {{
           {"text_identity.u32", &job.text_identity},
           {"text_band.rgba16f", &job.text_band.bytes},
         }};
-        std::array<std::string, 4u> subtitle_sha256 {};
-        if (subtitle_plane_active) {
+        std::array<std::string, 2u> subtitle_sha256 {};
+        if (text_active) {
           if (!detail::subtitle_band_layout_is_authenticated(
                 job.text_band.desc.Format, job.text_band.desc.Width, job.text_band.desc.Height,
                 job.text_band.row_bytes, job.text_band.bytes.size(), completed) ||
-              !detail::subtitle_condition_matches_plane_state(
-                job.subtitle_condition_params, job.subtitle_plane_state) ||
               !detail::text_identity_matches_completion(
-                job.text_identity, job.subtitle_plane_state, job.shadow_state, completed)) {
+                job.text_identity, job.shadow_state, completed)) {
             BOOST_LOG(warning)
               << "SBS debug dump: the text protection's records do not agree with the completed observation."sv;
             break;
@@ -2048,7 +1854,6 @@ namespace platf::sbs_debug {
             written = written && write_bytes(paths.temporary / name, bytes->data(), bytes->size());
           }
           written = written &&
-            write_json(paths.temporary / "subtitle_condition_params.json", condition_descriptor) &&
             write_bytes(paths.temporary / "render_source.bin", source.bytes.data(), source.bytes.size());
           if (!written) break;
         }
@@ -2145,7 +1950,7 @@ namespace platf::sbs_debug {
           paths.temporary / "subtitle_conditioning.json"
         );
         bool subtitle_hashes_complete = true;
-        if (subtitle_plane_active) {
+        if (text_active) {
           for (std::size_t index = 0u; index < subtitle_artifacts.size(); ++index) {
             subtitle_sha256[index] = models::file_sha256_hex(paths.temporary / subtitle_artifacts[index].first);
             subtitle_hashes_complete = subtitle_hashes_complete && !subtitle_sha256[index].empty();
@@ -2389,12 +2194,8 @@ namespace platf::sbs_debug {
           "What protects text in this frame: none, or the text mask with the plane its pixels are held at.",
           subtitle_conditioning_sha256
         );
-        if (subtitle_plane_active) {
-          constexpr std::array<std::pair<const char *, const char *>, 4u> subtitle_stages {{
-            {"text plane state",
-             "The 40 words of the text plane's state: whether a pixel is protected, the observation's identity, and the plane with its counts of protected source pixels."},
-            {"text plane condition",
-             "The 6 words the draw reads: whether text is held at the plane, and the plane."},
+        if (text_active) {
+          constexpr std::array<std::pair<const char *, const char *>, 2u> subtitle_stages {{
             {"text mask identity",
              "The 32 words that name the observation the text mask is of: frame, analysis generation, source, band, field, content and source time."},
             {"text band",
@@ -2407,8 +2208,7 @@ namespace platf::sbs_debug {
             descriptor["byte_count"] = subtitle_artifacts[index].second->size();
             artifacts[subtitle_artifacts[index].first] = std::move(descriptor);
           }
-          for (const auto &[name, stage] : std::array<std::pair<const char *, const char *>, 2u> {{
-                 {"subtitle_condition_params.json", "text plane condition metadata"},
+          for (const auto &[name, stage] : std::array<std::pair<const char *, const char *>, 1u> {{
                  {"render_source.bin", "exact rendered native color source"},
                }}) {
             const auto digest = models::file_sha256_hex(paths.temporary / name);
@@ -2439,7 +2239,7 @@ namespace platf::sbs_debug {
             true,
             false,
             "decoded diagnostic GPU history",
-            "Chronological decoded records with raw transaction, UIP4, and condition words plus authenticated device dispositions.",
+            "Chronological decoded records with raw transaction and SCT6 identity words plus authenticated device dispositions.",
             gpu_trace.decoded_sha256
           ) :
           artifact_description(
@@ -2655,9 +2455,8 @@ namespace platf::sbs_debug {
           texture_description(shadow_vertical);
         dimensions["shadow_vertical_conditioned"] =
           texture_description(shadow_vertical_conditioned);
-        if (subtitle_plane_active) {
+        if (text_active) {
           dimensions["render_source"] = texture_description(source);
-          dimensions["subtitle_condition_params"] = {{"word_count", models::depth_coordinate_v2::subtitle_condition_param_word_count}, {"format", "uint32-le structured buffer"}};
           dimensions["text_band"] = texture_description(job.text_band);
           dimensions["text_identity"] = {
             {"word_count", text_identity_word_count},
@@ -2743,19 +2542,19 @@ namespace platf::sbs_debug {
                            "authenticated-ordinary-base-inverse"},
                          {"parallax_v2_render_requested", true},
                          {"parallax_v2_render_selected", true},
-                         {"mapping_artifacts_match_selected_renderer", !completed.actual_draw.shared_pin_selected && warp_map_available && warp_mask_available},
+                         {"mapping_artifacts_match_selected_renderer", warp_map_available && warp_mask_available},
                          {"actual_draw_renderer", {
                            {"schema", 2u},
-                           {"kind", completed.actual_draw.shared_pin_selected ? completed.actual_draw.program : "ordinary-base-v1"},
-                           {"source_closure_sha256", completed.actual_draw.shared_pin_selected ? completed.actual_draw.shared_pin_source_closure : std::string {}},
-                           {"mapping_role", completed.actual_draw.shared_pin_selected ? "independent Base diagnostic; does not describe rendered shared warp" : "authenticated Base inverse diagnostic"},
+                           {"kind", "ordinary-base-v1"},
+                           {"source_closure_sha256", ""},
+                           {"mapping_role", "authenticated Base inverse diagnostic"},
                            {"evidence_artifact", "actual_draw_evidence.json"},
                          }},
                          {"parallax_v2_position_field", video_region ? "ordinary Base inverse + depth_input_region embedding" : "ordinary Base inverse"},
                          {"parallax_v2_coordinate_role", "shadow_coordinate is diagnostic only; it has no renderer authority"},
                          {"parallax_v2_vertical_majorant_role", "least column-wise upper envelope v+ >= candidate with adjacent-row source-U change <= max_vertical_shear/content_width; diagnostic evidence only"},
                          {"parallax_v2_vertical_conditioned_role", "fixed 75/25 share of column upper/lower envelopes; may raise or lower candidate and feeds the row majorant"},
-                         {"parallax_v2_conditioner_role", "the scene's field keeps its slope bounds; text is never in a field: the draw's shared pin field holds the protected pixels at their plane"},
+                         {"parallax_v2_conditioner_role", "the ordinary inverse samples the slope-limited eye field including any text groups"},
                          {"parallax_v2_inverse", "at-most-11-step authenticated Base inverse; no subtitle selector or synthetic fill"},
                          {"collar_defocus", nlohmann::json {
                               {"enabled", false},

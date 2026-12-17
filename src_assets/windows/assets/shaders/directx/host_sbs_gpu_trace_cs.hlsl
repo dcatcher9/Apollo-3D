@@ -1,11 +1,10 @@
 // Diagnostic-only completion ring. This pass snapshots the immutable postprocessed CBRG/RQST
-// transaction, current UIP1 state, and condition parameters. A separate cumulative counter
+// transaction and completed text identity. A separate cumulative counter
 // buffer permits asynchronous aggregate diagnostics without reading back individual decisions.
 // Neither output has rendering authority; failures must not affect Host SBS production.
 
 ByteAddressBuffer TraceTransaction : register(t0);
-StructuredBuffer<uint> TraceSubtitlePlane : register(t1);
-StructuredBuffer<uint> TraceSubtitleCondition : register(t2);
+StructuredBuffer<uint> TraceTextIdentity : register(t1);
 RWStructuredBuffer<uint> TraceRing : register(u0);
 RWStructuredBuffer<uint> TraceOutcomeCounters : register(u1);
 
@@ -34,15 +33,14 @@ cbuffer TraceConstants : register(b0) {
     uint trace_padding1;
 };
 
-#define GPU_TRACE_RING_SCHEMA 5u
+#define GPU_TRACE_RING_SCHEMA 6u
 #define GPU_TRACE_RING_TAG 0x48525447u
 #define GPU_TRACE_RECORD_TAG 0x31525447u
 #define GPU_TRACE_CAPACITY 300u
 #define GPU_TRACE_HEADER_WORDS 16u
-#define GPU_TRACE_RECORD_WORDS 136u
+#define GPU_TRACE_RECORD_WORDS 122u
 #define GPU_TRACE_TRANSACTION_WORDS 64u
-#define GPU_TRACE_PLANE_WORDS 40u
-#define GPU_TRACE_CONDITION_WORDS 6u
+#define GPU_TRACE_IDENTITY_WORDS V2_TEXT_IDENTITY_WORD_COUNT
 
 // Independent of the Dump ring ABI: schema, tag, then infer/reuse/invalid low/high pairs.
 #define GPU_OUTCOME_SCHEMA 1u
@@ -84,10 +82,9 @@ cbuffer TraceConstants : register(b0) {
 #define GPU_TRACE_RECORD_TRANSACTION_WORD_COUNT 22u
 #define GPU_TRACE_RECORD_RESERVED0 23u
 #define GPU_TRACE_RECORD_TRANSACTION_BEGIN 24u
-#define GPU_TRACE_RECORD_PLANE_BEGIN 88u
-#define GPU_TRACE_RECORD_CONDITION_BEGIN 128u
-#define GPU_TRACE_RECORD_OBSERVATION_TIMESTAMP_LOW 134u
-#define GPU_TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH 135u
+#define GPU_TRACE_RECORD_IDENTITY_BEGIN 88u
+#define GPU_TRACE_RECORD_OBSERVATION_TIMESTAMP_LOW 120u
+#define GPU_TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH 121u
 
 #define GPU_TRACE_CLASS_FORCE_INFER 1u
 #define GPU_TRACE_CLASS_GPU_UNDECIDED 2u
@@ -103,9 +100,8 @@ cbuffer TraceConstants : register(b0) {
 #define GPU_TRACE_HOST_ORDINARY_RECORD 1u
 #define GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED (1u << 2u)
 #define GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED (1u << 3u)
-#define GPU_TRACE_FLAG_CONDITION_EXECUTED (1u << 4u)
 #define GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED (1u << 5u)
-#define GPU_TRACE_KNOWN_FLAGS 0x3fu
+#define GPU_TRACE_KNOWN_FLAGS 0x2fu
 
 #define GPU_TRACE_DECISION_COOKIE 0xD1EC15A5u
 #define GPU_TRACE_TOKEN_LOW_COOKIE 0xA3756C91u
@@ -118,12 +114,6 @@ cbuffer TraceConstants : register(b0) {
 #define GPU_TRACE_WORK_OPTIONAL_TEXT_MASK (1u << 0u)
 #define GPU_TRACE_WORK_SUBTITLE_OBSERVATION (1u << 1u)
 
-#if V2_SUBTITLE_PLANE_STATE_WORD_COUNT != GPU_TRACE_PLANE_WORDS
-#error GPU trace plane_state word count is stale
-#endif
-#if V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT != GPU_TRACE_CONDITION_WORDS
-#error GPU trace condition word count is stale
-#endif
 
 uint TraceTransactionWord(uint index) {
     return TraceTransaction.Load(index * 4u);
@@ -203,8 +193,6 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_t
         (trace_flags & GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED) != 0u;
     bool suppressed =
         (trace_flags & GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED) != 0u;
-    bool conditioned =
-        (trace_flags & GPU_TRACE_FLAG_CONDITION_EXECUTED) != 0u;
     bool branch_gated =
         (trace_flags & GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED) != 0u;
     if (branch_gated) {
@@ -213,7 +201,7 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_t
              trace_expected_work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION) &&
             trace_host_subtitle_outcome == GPU_TRACE_HOST_ORDINARY_RECORD;
         if (!receipt_valid || trace_expected_work == 0u || suppressed ||
-            record_submitted || conditioned || !observation_asked) {
+            record_submitted || !observation_asked) {
             return GPU_TRACE_SUBTITLE_INVALID;
         }
         // The text of a frame is observed whether its depth was inferred or kept.
@@ -231,7 +219,7 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_t
     }
     if (trace_expected_work == 0u) {
         return trace_host_subtitle_outcome == GPU_TRACE_HOST_SUPPRESSED && suppressed &&
-            !record_submitted && !conditioned ?
+            !record_submitted ?
             GPU_TRACE_SUBTITLE_SUPPRESSED : GPU_TRACE_SUBTITLE_INVALID;
     }
     if (receipt_valid && decision == 0u) {
@@ -239,7 +227,7 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_t
     }
     if (trace_expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK) {
         if (trace_host_subtitle_outcome != GPU_TRACE_HOST_ORDINARY_RECORD || suppressed ||
-            !record_submitted || !conditioned) {
+            !record_submitted) {
             return GPU_TRACE_SUBTITLE_INVALID;
         }
         return optional_text_mask ?
@@ -247,7 +235,7 @@ uint TraceSubtitleDisposition(bool receipt_valid, uint decision, bool optional_t
     }
     if (trace_expected_work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION) {
         return trace_host_subtitle_outcome == GPU_TRACE_HOST_ORDINARY_RECORD &&
-            !suppressed && record_submitted && conditioned ?
+            !suppressed && record_submitted ?
             GPU_TRACE_SUBTITLE_ABSTENTION : GPU_TRACE_SUBTITLE_INVALID;
     }
     return GPU_TRACE_SUBTITLE_INVALID;
@@ -348,14 +336,9 @@ void main(uint3 dispatch_thread : SV_DispatchThreadID) {
             TraceTransactionWord(word);
     }
     [loop]
-    for (uint word = 0u; word < GPU_TRACE_PLANE_WORDS; ++word) {
-        TraceRing[base + GPU_TRACE_RECORD_PLANE_BEGIN + word] =
-            TraceSubtitlePlane[word];
-    }
-    [unroll]
-    for (uint word = 0u; word < GPU_TRACE_CONDITION_WORDS; ++word) {
-        TraceRing[base + GPU_TRACE_RECORD_CONDITION_BEGIN + word] =
-            TraceSubtitleCondition[word];
+    for (uint word = 0u; word < GPU_TRACE_IDENTITY_WORDS; ++word) {
+        TraceRing[base + GPU_TRACE_RECORD_IDENTITY_BEGIN + word] =
+            TraceTextIdentity[word];
     }
     DeviceMemoryBarrier();
     TraceRing[base + GPU_TRACE_RECORD_COMMIT_TAG] = GPU_TRACE_RECORD_TAG;

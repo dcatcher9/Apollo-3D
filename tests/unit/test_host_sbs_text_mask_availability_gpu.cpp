@@ -16,9 +16,7 @@
 #include <memory>
 #include <optional>
 #include <src/depth_coordinate_v2.h>
-#include <src/host_sbs_completed_subtitle_programs.h>
 #include <src/host_sbs_shader_cache.h>
-#include <src/host_sbs_subtitle_plane.h>
 #include <src/host_sbs_text_protection.h>
 #include <src/model_manager.h>
 #include <src/prod_zipdepth_convex2x.h>
@@ -221,7 +219,6 @@ namespace {
 }  // namespace
 
 TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoinedDepthAndExactBase) {
-  namespace plane_words = models::host_sbs_subtitle_plane;
   std::string error;
   const auto &calibration = v2::model_calibrations.front();
   const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
@@ -230,7 +227,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
                          estimator_t::normalized_depth_diagnostics_e::enabled};
   ASSERT_TRUE(estimator.is_valid());
   // The protection has its shaders and its weights; only the network that feeds it is absent.
-  const auto protection = models::host_sbs_completed_subtitle_programs::canonical_configuration(assets.path / "shaders" / "directx");
+  const models::text_protection_configuration_t protection {(assets.path / "shaders" / "directx").string()};
   ASSERT_TRUE(estimator.configure_text_protection(protection, error)) << error;
 
   // Every completion of this estimator publishes the scene's field with its intermediate fields.
@@ -241,47 +238,25 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
     ASSERT_TRUE(observation.shadow_base_final_parallax);
     EXPECT_EQ(observation.final_parallax(), observation.shadow_base_final_parallax.Get());
   };
-  // A completion whose subtitle work is suppressed leaves the text state alone: the plane's
-  // record does not name its frame, and no matte or draw input is published for it.
   const auto expect_text_state_untouched = [&](const models::depth_observation_views_t &observation, std::uint64_t frame) {
     EXPECT_TRUE(observation.subtitle_work_suppressed);
     EXPECT_FALSE(models::subtitle_evidence_is_exact_frame(observation));
     EXPECT_FALSE(observation.subtitle_draw_publication);
     EXPECT_FALSE(observation.text_matte);
-    std::vector<std::uint32_t> plane;
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.subtitle_plane_state.Get(), plane));
-    ASSERT_EQ(plane.size(), v2::subtitle_plane_state_word_count);
-    EXPECT_NE(plane_words::join(plane.data() + v2::subtitle_plane_frame_offset), frame);
-    EXPECT_EQ(plane[v2::subtitle_plane_flags_word], 0u);
-    EXPECT_EQ(plane[v2::subtitle_plane_current_slot_mask_word], 0u);
-  };
-  // An ordinary completion without the mask network: the plane's record names the completed
-  // frame and says that no mask is usable and no pixel is protected, the condition the draw
-  // reads holds nothing at a plane, and the identity says the network did not run.
-  const auto expect_no_protection = [&](const models::depth_observation_views_t &observation, std::uint64_t frame, std::uint64_t clock) {
-    EXPECT_FALSE(observation.subtitle_work_suppressed);
-    std::vector<std::uint32_t> plane, condition, identity;
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.subtitle_plane_state.Get(), plane));
-    ASSERT_EQ(plane.size(), v2::subtitle_plane_state_word_count);
-    EXPECT_EQ(plane[0u], v2::subtitle_plane_state_schema);
-    EXPECT_EQ(plane[1u], v2::subtitle_plane_state_tag);
-    EXPECT_EQ(plane[v2::subtitle_plane_flags_word], 0u);
-    EXPECT_EQ(plane[v2::subtitle_plane_current_slot_mask_word], 0u);
-    EXPECT_EQ(plane_words::join(plane.data() + v2::subtitle_plane_frame_offset), frame);
-    EXPECT_EQ(plane_words::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset), clock);
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.subtitle_condition_params.Get(), condition));
-    ASSERT_EQ(condition.size(), v2::subtitle_condition_param_word_count);
-    EXPECT_EQ(condition[v2::subtitle_condition_param_active_word], 0u);
-    EXPECT_EQ(condition[v2::subtitle_condition_param_current_count_word], 0u);
-    EXPECT_EQ(condition[v2::subtitle_condition_param_target_word], 0u);
-    plane_words::words_t plane_record {};
-    plane_words::condition_words_t condition_record {};
-    std::copy(plane.begin(), plane.end(), plane_record.begin());
-    std::copy(condition.begin(), condition.end(), condition_record.begin());
-    EXPECT_TRUE(plane_words::condition_words_match_plane(condition_record, plane_record, false));
+    std::vector<std::uint32_t> identity;
     ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.text_identity.Get(), identity));
     ASSERT_EQ(identity.size(), v2::text_identity_word_count);
-    EXPECT_EQ(identity[2u], 0u);
+    EXPECT_NE((std::uint64_t(identity[5]) << 32 | identity[4]), frame);
+    EXPECT_EQ(identity[2], 0u);
+  };
+  const auto expect_no_protection = [&](const models::depth_observation_views_t &observation, std::uint64_t frame, std::uint64_t clock) {
+    EXPECT_FALSE(observation.subtitle_work_suppressed);
+    std::vector<std::uint32_t> identity;
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.text_identity.Get(), identity));
+    ASSERT_EQ(identity.size(), v2::text_identity_word_count);
+    EXPECT_EQ((std::uint64_t(identity[5]) << 32 | identity[4]), frame);
+    EXPECT_EQ((std::uint64_t(identity[25]) << 32 | identity[24]), clock);
+    EXPECT_EQ(identity[2], 0u);
     EXPECT_EQ(identity[v2::text_identity_matte_valid_word], 0u);
     // A matte that reaches the draw all the same is read with this identity, which says the
     // matte of this observation was not made: the draw protects nothing with it.
@@ -442,7 +417,7 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
   ASSERT_TRUE(target.is_valid());
   if (with_mask) {
     std::string error;
-    const auto protection = models::host_sbs_completed_subtitle_programs::canonical_configuration(root / "shaders" / "directx");
+    const models::text_protection_configuration_t protection {(root / "shaders" / "directx").string()};
     ASSERT_TRUE(target.configure_text_protection(protection, error)) << error;
   }
   const auto mode = with_mask ? models::depth_optional_work_mode_e::ordinary :
@@ -476,7 +451,7 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
     ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.text_identity.Get(), identity));
     ASSERT_EQ(identity.size(), v2::text_identity_word_count);
     EXPECT_EQ(identity[v2::text_identity_matte_valid_word], 1u);
-    EXPECT_EQ(models::host_sbs_subtitle_plane::join(identity.data() + 4u), obs.completed_frame_id);
+    EXPECT_EQ((std::uint64_t(identity[5]) << 32 | identity[4]), obs.completed_frame_id);
     EXPECT_EQ(identity[8], region.width());
     EXPECT_EQ(identity[9], region.height());
     EXPECT_EQ(identity[12], static_cast<UINT>(obs.field_width));
@@ -694,7 +669,6 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
 // captures the network's graph all the same, so the first root that arms the network only runs
 // it, and it publishes what the same root publishes on a host without the network.
 TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphAndPublishesAsWithoutTheNetwork) {
-  namespace plane_words = models::host_sbs_subtitle_plane;
   using estimator_t = models::video_depth_estimator;
   const auto packaged = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
   if (!std::filesystem::is_regular_file(packaged / std::filesystem::path {models::text_mask_model_asset_path})) {
@@ -715,7 +689,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphA
     receipt::subtitle_disposition_e subtitle = receipt::subtitle_disposition_e::invalid;
     bool depth_cache_authorized = false, subtitle_is_current = false, text_protected = false;
     std::uint64_t depth_owner_frame = 0u, depth_owner_clock = 0u;
-    std::vector<std::uint32_t> plane;
+    std::vector<std::uint32_t> identity;
 
     bool operator==(const published_t &) const = default;
   };
@@ -768,8 +742,8 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphA
     published.text_protected = publication->text_protected;
     published.depth_owner_frame = publication->depth_owner_frame_id;
     published.depth_owner_clock = publication->depth_owner_timestamp_us;
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.subtitle_plane_state.Get(), published.plane));
-    ASSERT_EQ(published.plane.size(), v2::subtitle_plane_state_word_count);
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.text_identity.Get(), published.identity));
+    ASSERT_EQ(published.identity.size(), v2::text_identity_word_count);
   };
 
   constexpr std::uint64_t first_frame = 0x300000001ull, first_clock = 0x400000000ull + 33333u;
@@ -811,9 +785,8 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphA
   EXPECT_EQ(first.depth_owner_frame, first_frame);
   EXPECT_EQ(first.depth_owner_clock, first_clock);
   EXPECT_FALSE(first.text_protected);
-  EXPECT_NE(plane_words::join(first.plane.data() + v2::subtitle_plane_frame_offset), first_frame);
-  EXPECT_EQ(first.plane[v2::subtitle_plane_flags_word], 0u);
-  EXPECT_EQ(first.plane[v2::subtitle_plane_current_slot_mask_word], 0u);
+  EXPECT_NE(first.identity[4], first_frame);
+  EXPECT_EQ(first.identity[2], 0u);
 
   // A second forced root without a context neither maps the network nor captures again, and
   // leaves the same text state.
@@ -823,7 +796,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphA
   EXPECT_FALSE(second.mask_armed);
   EXPECT_EQ(second.expected_work, first.expected_work);
   EXPECT_EQ(second.subtitle, first.subtitle);
-  EXPECT_EQ(second.plane, first.plane);
+  EXPECT_EQ(second.identity, first.identity);
 
   // The first root that arms the network finds its graph captured and only runs it.
   published_t armed;
@@ -871,7 +844,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, LiveTextMaskAttachesOnceAfterThePend
                          estimator_t::normalized_depth_diagnostics_e::disabled, [wake] { wake->set_value(); }};
   ASSERT_TRUE(estimator.is_valid());
   std::string error;
-  const auto protection = models::host_sbs_completed_subtitle_programs::canonical_configuration(packaged / "shaders" / "directx");
+  const models::text_protection_configuration_t protection {(packaged / "shaders" / "directx").string()};
   ASSERT_TRUE(estimator.configure_text_protection(protection, error)) << error;
 
   ASSERT_FALSE(estimator.live_text_mask_ready_to_adopt());

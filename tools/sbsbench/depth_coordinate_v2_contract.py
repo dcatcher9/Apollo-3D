@@ -69,10 +69,8 @@ SHADER_SOURCE_SPECS = (
     ("depth_coordinate_v2_vertical_limit_cs.hlsl", "compact_main", "cs_5_0"),
     ("depth_coordinate_v2_limit_cs.hlsl", "compact_main", "cs_5_0"),
     ("host_sbs_text_mask_preprocess_cs.hlsl", "main", "cs_5_0"),
-    ("host_sbs_text_plane_cs.hlsl", "begin_main", "cs_5_0"),
+    ("host_sbs_text_identity_cs.hlsl", "begin_main", "cs_5_0"),
     ("host_sbs_text_mask_cs.hlsl", "main_cs", "cs_5_0"),
-    ("host_sbs_text_plane_cs.hlsl", "count_main", "cs_5_0"),
-    ("host_sbs_text_plane_cs.hlsl", "resolve_main", "cs_5_0"),
 )
 EXPECTED_SELECTED_MAP = {'schema': 2,
  'authority': 'authenticated-ordinary-base-inverse-v2',
@@ -89,7 +87,7 @@ EXPECTED_FINAL_PARALLAX = {'schema': 4,
  'reuse_policy': 'reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame',
  'invalid_policy': 'fail-closed-flat',
  'current_rgb_policy': 'bounded-matched-color-reuse-current-draw-can-only-revoke-matte'}
-EXPECTED_TEXT_MASK = {'schema': 46,
+EXPECTED_TEXT_MASK = {'schema': 47,
  'logical_model': 'text_mask_small_modelopt_fp16',
  'asset_path': 'models/text_mask_small_mixed_fp16_fp32io.onnx',
  'artifact_onnx_sha256': 'ff576e5958a4391a4c3d1333117d6b0888d85d0571647aed9a77fb16982c8afd',
@@ -107,7 +105,10 @@ EXPECTED_TEXT_MASK = {'schema': 46,
                   'layout': 'NCHW',
                   'shape': [1, 3, 544, 960],
                   'channels': ['R', 'G', 'B']},
- 'output_tensor': {'name': 'maps', 'dtype': 'float32', 'layout': 'NCHW', 'shape': [1, 2, 544, 960]},
+ 'output_tensor': {'name': 'maps',
+                   'dtype': 'float32',
+                   'layout': 'NCHW',
+                   'shape': [1, 2, 544, 960]},
  'picture_shapes': [{'width': 544, 'height': 960},
                     {'width': 608, 'height': 832},
                     {'width': 704, 'height': 704},
@@ -141,50 +142,16 @@ EXPECTED_TEXT_MASK = {'schema': 46,
                                         {'width': 868, 'height': 1960},
                                         {'width': 868, 'height': 868}],
                   'source_crop_whole_picture': True},
- 'condition_params': {'schema': 4,
-                      'word_count': 6,
-                      'current_count_word': 2,
-                      'current_kind_mask_word': 3,
-                      'active_word': 4,
-                      'fully_active_value': 2,
-                      'target_word': 5,
-                      'tag': 877675347},
- 'geometry_authority': 'text-mask-pixels-held-at-one-plane-with-ordinary-base',
- 'ui_plane_policy': 'current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4',
- 'identity_policy': {'schema': 5,
-                    'recipe': 27,
-                    'band_max_extent': 5120,
-                    'tag': 894714707,
-                    'word_count': 32,
-                    'matte_valid_word': 23,
-                    'band_rgb_distance': 0.08,
-                    'reserved_offset': 24,
-                    'reserved_word_count': 8},
- 'plane_state': {'schema': 4,
-                 'word_count': 40,
-                 'header_word_count': 24,
-                 'flags_word': 2,
-                 'current_valid_flag': 1,
-                 'current_slot_mask_word': 3,
-                 'frame_offset': 4,
-                 'analysis_generation_offset': 6,
-                 'observation_timestamp_offset': 8,
-                 'source_extent_offset': 10,
-                 'field_extent_offset': 12,
-                 'content_offset': 16,
-                 'identity_reserved_word': 20,
-                 'reserved_offset': 23,
-                 'reserved_word_count': 1,
-                 'adaptive_offset': 24,
-                 'adaptive_word_count': 16,
-                 'adaptive_known_flags': 28,
-                 'tag': 877676885,
-                 'history_reset_mask_word': 21,
-                 'warmup_word': 22,
-                 'adaptive_presented_flag': 16,
-                 'smoothing_time_constant_ms': 100,
-                 'slew_source_pixels_per_second': 30,
-                 'max_tick_gap_ms': 50}}
+ 'geometry_authority': 'per-group-p05-p95-on-final-parallax',
+ 'identity_policy': {'schema': 6,
+                     'recipe': 28,
+                     'band_max_extent': 5120,
+                     'tag': 911491923,
+                     'word_count': 32,
+                     'matte_valid_word': 23,
+                     'band_rgb_distance': 0.08,
+                     'reserved_offset': 28,
+                     'reserved_word_count': 4}}
 
 
 @dataclass(frozen=True)
@@ -261,7 +228,6 @@ class FinalParallaxContract:
 @dataclass(frozen=True)
 class TextMaskContract:
     geometry_authority: str
-    ui_plane_policy: str
     schema: int
     logical_model: str
     asset_path: str
@@ -285,40 +251,6 @@ class TextMaskContract:
     output_layout: str
     output_shape: tuple[int, int, int, int]
     source_crop_whole_picture: bool
-    plane_schema: int
-    plane_word_count: int
-    plane_header_word_count: int
-    plane_flags_word: int
-    plane_current_valid_flag: int
-    plane_current_slot_mask_word: int
-    plane_frame_offset: int
-    plane_analysis_generation_offset: int
-    plane_observation_timestamp_offset: int
-    plane_source_extent_offset: int
-    plane_field_extent_offset: int
-    plane_content_offset: int
-    plane_identity_reserved_word: int
-    # Legacy reset-mask name: word21 is the current-core probability cue mask.
-    plane_history_reset_mask_word: int
-    plane_warmup_word: int
-    plane_reserved_offset: int
-    plane_reserved_word_count: int
-    plane_adaptive_offset: int
-    plane_adaptive_word_count: int
-    plane_adaptive_known_flags: int
-    plane_adaptive_presented_flag: int
-    plane_smoothing_time_constant_ms: int
-    plane_slew_source_pixels_per_second: int
-    plane_max_tick_gap_ms: int
-    plane_tag: int
-    condition_param_schema: int
-    condition_param_tag: int
-    condition_param_word_count: int
-    condition_param_current_count_word: int
-    condition_param_current_kind_mask_word: int
-    condition_param_active_word: int
-    condition_param_fully_active_value: int
-    condition_param_target_word: int
 
 
 def _text_mask_contract(contract: dict[str, Any]) -> TextMaskContract:
@@ -329,9 +261,6 @@ def _text_mask_contract(contract: dict[str, Any]) -> TextMaskContract:
             "authenticated text mask contract")
     if value["field_policy"]["source_crop_whole_picture"] is not True:
         raise ValueError("text_mask.field_policy.source_crop_whole_picture must be exactly true")
-    for name in ("plane_state", "condition_params"):
-        if any(type(word) is not int for word in value[name].values()):
-            raise ValueError(f"text_mask.{name} layout words must be exact integers")
     for name, expected in EXPECTED_TEXT_MASK["identity_policy"].items():
         if type(expected) is bool:
             if type(value["identity_policy"][name]) is not bool:
@@ -344,11 +273,8 @@ def _text_mask_contract(contract: dict[str, Any]) -> TextMaskContract:
     input_tensor = value["input_tensor"]
     output_tensor = value["output_tensor"]
     field_policy = value["field_policy"]
-    plane = value["plane_state"]
-    condition = value["condition_params"]
     return TextMaskContract(
         geometry_authority=value["geometry_authority"],
-        ui_plane_policy=value["ui_plane_policy"],
         schema=value["schema"],
         logical_model=value["logical_model"],
         asset_path=value["asset_path"],
@@ -372,39 +298,6 @@ def _text_mask_contract(contract: dict[str, Any]) -> TextMaskContract:
         output_layout=output_tensor["layout"],
         output_shape=tuple(output_tensor["shape"]),
         source_crop_whole_picture=field_policy["source_crop_whole_picture"],
-        plane_schema=plane["schema"],
-        plane_word_count=plane["word_count"],
-        plane_header_word_count=plane["header_word_count"],
-        plane_flags_word=plane["flags_word"],
-        plane_current_valid_flag=plane["current_valid_flag"],
-        plane_current_slot_mask_word=plane["current_slot_mask_word"],
-        plane_frame_offset=plane["frame_offset"],
-        plane_analysis_generation_offset=plane["analysis_generation_offset"],
-        plane_observation_timestamp_offset=plane["observation_timestamp_offset"],
-        plane_source_extent_offset=plane["source_extent_offset"],
-        plane_field_extent_offset=plane["field_extent_offset"],
-        plane_content_offset=plane["content_offset"],
-        plane_identity_reserved_word=plane["identity_reserved_word"],
-        plane_history_reset_mask_word=plane["history_reset_mask_word"],
-        plane_warmup_word=plane["warmup_word"],
-        plane_reserved_offset=plane["reserved_offset"],
-        plane_reserved_word_count=plane["reserved_word_count"],
-        plane_adaptive_offset=plane["adaptive_offset"],
-        plane_adaptive_word_count=plane["adaptive_word_count"],
-        plane_adaptive_known_flags=plane["adaptive_known_flags"],
-        plane_adaptive_presented_flag=plane["adaptive_presented_flag"],
-        plane_smoothing_time_constant_ms=plane["smoothing_time_constant_ms"],
-        plane_slew_source_pixels_per_second=plane["slew_source_pixels_per_second"],
-        plane_max_tick_gap_ms=plane["max_tick_gap_ms"],
-        plane_tag=plane["tag"],
-        condition_param_schema=condition["schema"],
-        condition_param_tag=condition["tag"],
-        condition_param_word_count=condition["word_count"],
-        condition_param_current_count_word=condition["current_count_word"],
-        condition_param_current_kind_mask_word=condition["current_kind_mask_word"],
-        condition_param_active_word=condition["active_word"],
-        condition_param_fully_active_value=condition["fully_active_value"],
-        condition_param_target_word=condition["target_word"],
     )
 
 

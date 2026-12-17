@@ -267,7 +267,7 @@ namespace models {
         }
       }
     }
-    if (!result.subtitle_plane_state) {
+    if (!result.text_identity) {
       return false;
     }
 
@@ -338,10 +338,6 @@ namespace models {
   }  // namespace
 
   struct video_depth_estimator::impl {
-    static constexpr std::uint32_t subtitle_plane_state_word_count =
-      depth_coordinate_v2::subtitle_plane_state_word_count;
-    static constexpr std::uint32_t subtitle_condition_param_word_count =
-      depth_coordinate_v2::subtitle_condition_param_word_count;
     using near_identical_constants_t = std::array<std::uint32_t, 20u>;
     using text_mask_resolve_constants_t = std::array<std::uint32_t, 8u>;
     static_assert(sizeof(near_identical_constants_t) == 80u);
@@ -350,12 +346,6 @@ namespace models {
     static_assert(sizeof(text_mask_resolve_constants_t) % 16u == 0u);
     static_assert(
       host_sbs_gpu_trace::transaction_word_count == near_identical_gpu_decision_word_count
-    );
-    static_assert(
-      host_sbs_gpu_trace::subtitle_plane_word_count == subtitle_plane_state_word_count
-    );
-    static_assert(
-      host_sbs_gpu_trace::subtitle_condition_word_count == subtitle_condition_param_word_count
     );
 
     Microsoft::WRL::ComPtr<ID3D11Device> device;
@@ -950,10 +940,8 @@ namespace models {
     std::array<Microsoft::WRL::ComPtr<ID3D11Buffer>, 2u> depth_coordinate_v2_eye_limit_cbuffers;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_preprocess_cs;
     // The text protection's passes: begin, mask, count, resolve (host_sbs_text_protection.h).
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_plane_begin_cs;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_identity_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_plane_count_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_plane_resolve_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_resolve_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_finalize_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_reuse_depth_cs;
@@ -1000,7 +988,7 @@ namespace models {
     d3d_buffer_views_t text_identity;
     // What the draw reads of the last observation that published its text protection.
     struct completed_text_views_t {
-      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> identity, source, condition_params;
+      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> identity, source;
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_matte;
       std::uint32_t rows_top = 0u;  // the first row of the analysed picture the matte covers
       std::uint32_t rows_given = 0u;  // the rows of a given mask; zero for the mask network's band
@@ -1061,7 +1049,6 @@ namespace models {
         host_sbs_gpu_trace::host_subtitle_outcome_e::suppressed;
       bool text_mask_record_submitted = false;
       bool subtitle_work_suppressed = false;
-      bool condition_executed = false;
       bool subtitle_branch_gated = false;
       bool input_domain_reset = false;
       bool valid = false;
@@ -1138,12 +1125,6 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> depth_coordinate_v2_eye_final_tex;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_eye_final_uav;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_eye_final_srv;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> subtitle_plane_state_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> subtitle_plane_state_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_plane_state_srv;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> subtitle_condition_params_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> subtitle_condition_params_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> subtitle_condition_params_srv;
     bool depth_coordinate_v2_coordinate_diagnostic_error_logged = false;
 
     CUgraphicsResource cuda_in_res = nullptr;
@@ -3220,10 +3201,8 @@ namespace models {
         normalized_depth_diagnostics_enabled ? nullptr : std::addressof(depth_coordinate_v2_vertical_limit_compact_cs),
         normalized_depth_diagnostics_enabled ? nullptr : std::addressof(depth_coordinate_v2_limit_compact_cs),
         std::addressof(text_mask_preprocess_cs),
-        std::addressof(text_plane_begin_cs),
+        std::addressof(text_identity_cs),
         std::addressof(text_mask_cs),
-        std::addressof(text_plane_count_cs),
-        std::addressof(text_plane_resolve_cs),
       };
       static_assert(
         producer_shader_outputs.size() ==
@@ -3772,12 +3751,6 @@ namespace models {
       depth_coordinate_v2_eye_final_tex.Reset();
       depth_coordinate_v2_eye_final_uav.Reset();
       depth_coordinate_v2_eye_final_srv.Reset();
-      subtitle_plane_state_buf.Reset();
-      subtitle_plane_state_uav.Reset();
-      subtitle_plane_state_srv.Reset();
-      subtitle_condition_params_buf.Reset();
-      subtitle_condition_params_uav.Reset();
-      subtitle_condition_params_srv.Reset();
     }
     void fail_parallax_v2_producer(std::string_view reason) {
       // The lazy resource initializer is the sole caller, and its sole caller immediately
@@ -3792,8 +3765,8 @@ namespace models {
     // mask network ran for it, the mask of the whole band or the given mask's rows, the scene
     // under the masked pixels, and the plane with the records the draw reads. Nothing here
     // names a line or a rectangle.
-    bool dispatch_text_protection(const bool input_domain_reset) {
-      if (!ensure_text_protection() || !subtitle_plane_state_uav || !subtitle_condition_params_uav ||
+    bool dispatch_text_protection() {
+      if (!ensure_text_protection() ||
           !text_identity.ready() || !near_identical_transaction.dispatch ||
           !near_identical_transaction.srv || !depth_coordinate_v2_state_srv || !depth_coordinate_v2_final_srv ||
           !depth_health_state_srv) {
@@ -3824,7 +3797,6 @@ namespace models {
         .token = pending_root->transaction_token,
         .postprocess_mode = pending_near_identical_postprocess_mode(),
         .expected_work = cuda_conditional_graph::work_flags_value(pending_root->subtitle_work),
-        .input_domain_reset = input_domain_reset,
         .given = given,
         .given_top = given ? pending_root->text_given_top : 0u,
         .given_rows = given ? pending_root->text_given_rows : 0u,
@@ -3834,16 +3806,11 @@ namespace models {
         .map_width = static_cast<UINT>(map_shape.width),
         .map_height = static_cast<UINT>(map_shape.height),
         .root = near_identical_transaction.srv.Get(),
-        .root_arguments = near_identical_transaction.dispatch.Get(),
-        .observation_arguments = near_identical_gpu_observation_one_byte_offset,
         .scene_state = depth_coordinate_v2_state_srv.Get(),
         .depth_health = depth_health_state_srv.Get(),
-        .base_field = depth_coordinate_v2_final_srv.Get(),
         .depth_constants = cbuffer.Get(),
         .coordinate_constants = depth_coordinate_v2_cbuffer.Get(),
-        .plane_state = subtitle_plane_state_uav.Get(),
         .identity = text_identity.uav.Get(),
-        .condition = subtitle_condition_params_uav.Get(),
       };
       if (!text_protection.dispatch(context.Get(), frame)) {
         return false;
@@ -3854,7 +3821,6 @@ namespace models {
       completed_text = {};
       completed_text.identity = text_identity.srv;
       completed_text.source = text_band.ready() ? text_band.srv : nullptr;
-      completed_text.condition_params = subtitle_condition_params_srv;
       completed_text.text_matte = views.matte;
       completed_text.rows_top = given ? pending_root->text_given_top :
                                         source_height - std::min(band_height, source_height);
@@ -3902,7 +3868,7 @@ namespace models {
 
     // The text protection's passes and buffers, made once. The plane passes are needed by
     // every observation; without the mask pass nothing is protected (said once in the log).
-    bool ensure_text_protection() {
+    bool ensure_text_protection(bool export_alpha8 = false) {
       if (text_protection.ready()) {
         return true;
       }
@@ -3912,8 +3878,8 @@ namespace models {
       std::string why;
       if (!text_protection.prepare(
             device.Get(),
-            {text_plane_begin_cs.Get(), text_mask_cs.Get(), text_plane_count_cs.Get(), text_plane_resolve_cs.Get()},
-            why
+            {text_identity_cs.Get(), text_mask_cs.Get()},
+            why, export_alpha8
           )) {
         text_protection_failed = true;
         BOOST_LOG(error) << "Host SBS text protection is unavailable: " << why;
@@ -3932,7 +3898,7 @@ namespace models {
         error = "Subtitle protection shader root missing";
         return false;
       }
-      if (!ensure_text_protection() || !text_protection_enabled) {
+      if (!ensure_text_protection(cfg.export_alpha8) || !text_protection_enabled) {
         error = "the text mask is unavailable";
         return false;
       }
@@ -4017,7 +3983,6 @@ namespace models {
       // zero-initialized subtitle resources used at startup; depth and camera stay intact.
       const UINT zero[4] = {};
       for (auto *uav : {
-             subtitle_plane_state_uav.Get(), subtitle_condition_params_uav.Get(),
              text_identity.uav.Get(), text_band.uav.Get(),
            }) {
         if (uav) {
@@ -4063,34 +4028,7 @@ namespace models {
 
     bool ensure_subtitle_resources() {
       invalidate_publication();
-      bool resources_ok = true;
-      if (!subtitle_plane_state_buf || !subtitle_plane_state_srv ||
-          !subtitle_plane_state_uav) {
-        subtitle_plane_state_buf.Reset();
-        subtitle_plane_state_srv.Reset();
-        subtitle_plane_state_uav.Reset();
-        resources_ok = create_shader_uint_buffer(
-          subtitle_plane_state_word_count,
-          subtitle_plane_state_buf,
-          subtitle_plane_state_srv,
-          subtitle_plane_state_uav
-        );
-      }
-      if (!subtitle_condition_params_buf || !subtitle_condition_params_srv ||
-          !subtitle_condition_params_uav) {
-        subtitle_condition_params_buf.Reset();
-        subtitle_condition_params_srv.Reset();
-        subtitle_condition_params_uav.Reset();
-        resources_ok = resources_ok && create_shader_uint_buffer(
-          subtitle_condition_param_word_count,
-          subtitle_condition_params_buf,
-          subtitle_condition_params_srv,
-          subtitle_condition_params_uav
-        );
-      }
-      // The finalizer's field constants are needed even when the mask network never
-      // acquired an engine or its interop buffers.
-      resources_ok = resources_ok &&
+      const bool resources_ok =
         ensure_subtitle_constant_buffer(sizeof(text_mask_resolve_constants_t), text_mask_resolve_cbuffer) &&
         create_shader_uint_buffer(depth_coordinate_v2::text_identity_word_count,
                                     text_identity.buffer,
@@ -4433,7 +4371,7 @@ namespace models {
       parallax_v2_producer_active = true;
       BOOST_LOG(info)
         << "Host SBS adaptive plane: continuous mean zero, robust Host depth scale, "
-           "independent artistic gain, linear mapping, adaptive subtitle plane; "
+           "independent artistic gain, linear mapping, per-group text targets; "
         << "maximum per-eye source-U displacement=" << depth_coordinate_v2::direct_container_limit
         << ", source clock=monotonic microseconds.";
       BOOST_LOG(info)
@@ -4672,9 +4610,6 @@ namespace models {
       if (append.subtitle_work_suppressed) {
         flags |= host_sbs_gpu_trace::record_flag_e::subtitle_suppressed;
       }
-      if (append.condition_executed) {
-        flags |= host_sbs_gpu_trace::record_flag_e::condition_executed;
-      }
       if (append.subtitle_branch_gated) {
         flags |= host_sbs_gpu_trace::record_flag_e::subtitle_branch_gated;
       }
@@ -4699,7 +4634,6 @@ namespace models {
         .height = static_cast<std::uint32_t>(target_h),
         .subtitle_domain = {pending_root->input_region.width(), pending_root->input_region.height(),
           static_cast<std::uint32_t>(field_w), static_cast<std::uint32_t>(field_h),
-          0u, 0u,
           content.left, content.top, content.right, content.bottom},
         .raw_coordinate_scale = parallax_v2_raw_coordinate_scale,
         .joint_plane_mode = joint_plane_mode,
@@ -4720,8 +4654,7 @@ namespace models {
         {{
           near_identical_transaction.buffer.Get(),
           near_identical_history_owner.buffer.Get(),
-          subtitle_plane_state_buf.Get(),
-          subtitle_condition_params_buf.Get(),
+          text_identity.buffer.Get(),
           depth_coordinate_v2_state_buf.Get(),
           minmax_ema_buf.Get(),
           depth_health_state_buf.Get(),
@@ -4768,8 +4701,7 @@ namespace models {
       }
       const auto append = pending_gpu_trace_append;
       if (!append.valid || !gpu_trace_cs || !near_identical_transaction.srv ||
-          !gpu_trace_cbuffer || !gpu_trace_ring_uav || !subtitle_plane_state_srv ||
-          !subtitle_condition_params_srv || !gpu_trace_provenance) {
+          !gpu_trace_cbuffer || !gpu_trace_ring_uav || !text_identity.srv || !gpu_trace_provenance) {
         return;
       }
       // Append after complete postprocessing and before the shared completion snapshot, so its
@@ -4813,14 +4745,13 @@ namespace models {
       context->UpdateSubresource(
         gpu_trace_cbuffer.Get(), 0u, nullptr, constants.data(), 0u, 0u
       );
-      ID3D11ShaderResourceView *inputs[3] = {
+      ID3D11ShaderResourceView *inputs[2] = {
         near_identical_transaction.srv.Get(),
-        subtitle_plane_state_srv.Get(),
-        subtitle_condition_params_srv.Get(),
+        text_identity.srv.Get(),
       };
       context->CSSetShader(gpu_trace_cs.Get(), nullptr, 0u);
       context->CSSetConstantBuffers(0u, 1u, gpu_trace_cbuffer.GetAddressOf());
-      context->CSSetShaderResources(0u, 3u, inputs);
+      context->CSSetShaderResources(0u, 2u, inputs);
       ID3D11UnorderedAccessView *outputs[2] = {
         gpu_trace_ring_uav.Get(), gpu_outcome_uav.Get()
       };
@@ -4829,10 +4760,10 @@ namespace models {
       );
       context->Dispatch(1u, 1u, 1u);
 
-      ID3D11ShaderResourceView *null_inputs[3] = {};
+      ID3D11ShaderResourceView *null_inputs[2] = {};
       ID3D11UnorderedAccessView *null_outputs[2] = {};
       ID3D11Buffer *null_constant = nullptr;
-      context->CSSetShaderResources(0u, 3u, null_inputs);
+      context->CSSetShaderResources(0u, 2u, null_inputs);
       context->CSSetUnorderedAccessViews(0u, 2u, null_outputs, nullptr);
       context->CSSetConstantBuffers(0u, 1u, &null_constant);
       context->CSSetShader(nullptr, nullptr, 0u);
@@ -4988,7 +4919,7 @@ namespace models {
         completed.subtitle_draw_publication = subtitle_draw_pool.publish(device.Get(), context.Get(), {
           depth_coordinate_v2_final_srv.Get(), depth_coordinate_v2_state_srv.Get(),
           completed_text.text_matte.Get(), completed_text.source.Get(),
-          completed_text.condition_params.Get(), completed_text.identity.Get()
+          completed_text.identity.Get()
         });
         if (!completed.subtitle_draw_publication && !subtitle_draw_copy_failure_logged) {
           BOOST_LOG(warning) << "Could not retain the completed text mask draw inputs; using ordinary scene depth.";
@@ -5063,14 +4994,12 @@ namespace models {
         const auto calibration_shape = calibrated_dav2_shape();
         if (calibration_shape &&
             host_sbs_v2_depth_shape_is_authenticated(*calibration_shape)) {
-          r.subtitle_plane_state = subtitle_plane_state_srv;
+          r.text_identity = text_identity.srv;
           r.text_matte = completed_text.text_matte;
           r.text_rows_top = completed_text.rows_top;
           r.text_rows_given = completed_text.rows_given;
           r.text_mask_width = static_cast<std::uint32_t>(completed_text.mask_shape.width);
           r.text_mask_height = static_cast<std::uint32_t>(completed_text.mask_shape.height);
-          r.subtitle_condition_params = completed_text.condition_params;
-          r.text_identity = completed_text.identity;
           r.text_band = completed_text.source;
           if (text_protection_enabled) {
             r.subtitle_draw_publication = completed.subtitle_draw_publication;
@@ -5080,7 +5009,6 @@ namespace models {
               r.shadow_state = srv[subtitle_publication::state];
               r.text_matte = srv[subtitle_publication::matte];
               r.text_band = srv[subtitle_publication::display_band];
-              r.subtitle_condition_params = srv[subtitle_publication::condition];
               r.text_identity = srv[subtitle_publication::identity];
             } else {
               r.text_matte.Reset();
@@ -5635,12 +5563,6 @@ namespace models {
         );
       }
       clear_normalized_depth_diagnostics();
-      if (subtitle_plane_state_uav) {
-        context->ClearUnorderedAccessViewUint(
-          subtitle_plane_state_uav.Get(),
-          zero_uint4
-        );
-      }
       if (depth_coordinate_v2_state_buf) {
         context->UpdateSubresource(
           depth_coordinate_v2_state_buf.Get(),
@@ -5823,7 +5745,7 @@ namespace models {
         return false;
       }
       // A suppressed observation publishes the scene alone and leaves the text state as it is.
-      if (!subtitle_work_suppressed && !dispatch_text_protection(input_domain_reset)) {
+      if (!subtitle_work_suppressed && !dispatch_text_protection()) {
         mark_terminal_failure();
         if (!text_mask_error_logged) {
           BOOST_LOG(error) << "Host SBS could not queue the text protection; the V2 producer is terminal.";
@@ -5841,7 +5763,6 @@ namespace models {
           !subtitle_publication_branch_opaque && text_mask_record_submitted,
         .subtitle_work_suppressed = subtitle_work_suppressed,
         // For opaque roots the trace shader derives execution from the device receipt.
-        .condition_executed = !subtitle_publication_branch_opaque && !subtitle_work_suppressed,
         .subtitle_branch_gated =
           subtitle_publication_branch_opaque && !subtitle_work_suppressed,
         .input_domain_reset = input_domain_reset,

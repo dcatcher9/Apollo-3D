@@ -7,25 +7,21 @@
 
 Texture2D<uint> TextMatte : register(t3);
 Texture2D<float4> TextBand : register(t4);
-StructuredBuffer<uint> SubtitleCondition : register(t5);
-StructuredBuffer<uint> TextIdentity : register(t6);
+StructuredBuffer<uint> TextIdentity : register(t5);
 
 cbuffer HostSbsSubtitleRender : register(b3) {
     uint4 subtitle_render_control; // enabled, color mode, analysis generation lo/hi
     uint4 subtitle_render_source;  // exact analysis source left/top/width/height
 };
 
-bool SubtitleRenderAuthorized(out uint2 source_size, out float full_source_plane) {
+bool SubtitleRenderAuthorized(out uint2 source_size) {
     source_size = 0u;
-    full_source_plane = 0.0f;
     // Reject an absent b3 before touching optional resources.
     if (subtitle_render_control.x != 1u || subtitle_render_control.y > 2u ||
         !WarpAuthorized()) return false;
-    uint condition_words, condition_stride, identity_words, identity_stride;
-    SubtitleCondition.GetDimensions(condition_words, condition_stride);
+    uint identity_words, identity_stride;
     TextIdentity.GetDimensions(identity_words, identity_stride);
-    if (condition_words != V2_SUBTITLE_CONDITION_PARAM_WORD_COUNT || condition_stride != 4u ||
-        identity_words != V2_TEXT_IDENTITY_WORD_COUNT || identity_stride != 4u)
+    if (identity_words != V2_TEXT_IDENTITY_WORD_COUNT || identity_stride != 4u)
         return false;
     SourceColor.GetDimensions(source_size.x, source_size.y);
     uint2 analysis_size = subtitle_render_source.zw;
@@ -76,18 +72,7 @@ bool SubtitleRenderAuthorized(out uint2 source_size, out float full_source_plane
     } else if (any(subtitle_render_source.xy != 0u) || any(analysis_size != source_size)) {
         return false;
     }
-    uint count = SubtitleCondition[V2_SUBTITLE_CONDITION_PARAM_CURRENT_COUNT_WORD];
-    uint kinds = SubtitleCondition[V2_SUBTITLE_CONDITION_PARAM_CURRENT_KIND_MASK_WORD];
-    float plane = asfloat(SubtitleCondition[V2_SUBTITLE_CONDITION_PARAM_TARGET_WORD]);
-    if (SubtitleCondition[0u] != V2_SUBTITLE_CONDITION_PARAM_SCHEMA ||
-        SubtitleCondition[1u] != V2_SUBTITLE_CONDITION_PARAM_TAG ||
-        count != 1u || kinds != 0u ||
-        SubtitleCondition[V2_SUBTITLE_CONDITION_PARAM_ACTIVE_WORD] !=
-            V2_SUBTITLE_CONDITION_PARAM_FULLY_ACTIVE_VALUE ||
-        !isfinite(plane) || plane < 0.0f || plane > V2_DIRECT_CONTAINER_LIMIT)
-        return false;
-    full_source_plane = plane * ((float)analysis_size.x / (float)source_size.x);
-    return true;
+    return TextIdentity[26u] == 1u;
 }
 
 float3 SubtitleDisplayRoundTrip(float3 native_color) {

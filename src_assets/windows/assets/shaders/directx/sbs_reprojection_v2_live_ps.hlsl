@@ -9,8 +9,12 @@
 Texture2D<float4> SourceColor : register(t0);
 Texture2D<float> BaseParallax : register(t1);
 StructuredBuffer<float4> ParallaxState : register(t2);
-// Eye-specific limiter field of twice the Base height (left-eye rows first, then right-eye rows),
+// Eye-specific limiter field at depth or native resolution (left-eye rows first, then right-eye rows),
 // produced with Base from the same vertical share. Unbound reads as zero-sized and selects Base.
+// A sparse native field overrides the ordinary field only for the two
+// rows touched by the vertical filter. Field selection is invariant in X.
+Buffer<uint> NativeRows : register(t13);
+Texture2D<float> SceneEyes : register(t14);
 Texture2D<float> EyeParallax : register(t15);
 SamplerState LinearSampler : register(s0);
 
@@ -70,19 +74,23 @@ bool ContentToSourceUV(float2 output_uv, out float2 source_uv) {
     return true;
 }
 
-// {rows per eye, 1 / (2 * rows), 1 when an eye field is bound}. The producer creates the field
-// with the Base width and twice the Base height and attaches it to that Base view only, so its own
-// size is the only query needed and the ordinary route issues none on Base. Without one, Base is
-// the scene field of both eyes.
-float3 EyeFieldState() {
-    uint eye_width;
-    uint eye_height;
-    EyeParallax.GetDimensions(eye_width, eye_height);
-    if (eye_height < 2u) {
-        return float3(0.0f, 0.0f, 0.0f);
+// Rows per eye, normalized row height and signed width. An unbound
+// row view selects the original dense route, including a Base-only draw.
+float3 EyeFieldState(float v) {
+    uint w, h, rows;
+    NativeRows.GetDimensions(rows);
+    if (rows) {
+        if (video_roi_active != 0.0f)
+            v = saturate((v - video_roi_source_uv.y) / (video_roi_source_uv.w - video_roi_source_uv.y));
+        uint y = uint(clamp(v * rows - 0.5f, 0.0f, float(rows - 1u)));
+        if (!(NativeRows[y] | NativeRows[min(y + 1u, rows - 1u)])) {
+            SceneEyes.GetDimensions(w, h);
+            // A negative width selects the original companion in SceneParallax.
+            return h ? float3(0.5f * h, 1.0f / h, -float(w)) : 0.0f;
+        }
     }
-    float rows = 0.5f * (float)eye_height;
-    return float3(rows, 0.5f / rows, 1.0f);
+    EyeParallax.GetDimensions(w, h);
+    return h ? float3(0.5f * h, 1.0f / h, float(w)) : 0.0f;
 }
 
 // Row coordinate inside this eye's half. The clamp reproduces the sampler's edge clamp on Base.
@@ -95,7 +103,9 @@ float EyeFieldV(float3 eye, float field_v, float eye_sign) {
 float SceneParallax(float2 field_uv, float eye_v, float eye_field) {
     float parallax;
     [branch]
-    if (eye_field != 0.0f) {
+    if (eye_field < 0.0f) {
+        parallax = SceneEyes.SampleLevel(LinearSampler, float2(field_uv.x, eye_v), 0);
+    } else if (eye_field != 0.0f) {
         parallax = EyeParallax.SampleLevel(LinearSampler, float2(field_uv.x, eye_v), 0);
     } else {
         parallax = BaseParallax.SampleLevel(LinearSampler, field_uv, 0);
@@ -137,14 +147,13 @@ float SampleVideoRoiParallax(
     return 0.0f;
 }
 
-float2 ReprojectFull(float2 destination_uv, float eye_sign, float3 eye) {
+float2 ReprojectFull(float2 destination_uv, float eye_sign, float eye_v, Texture2D<float> field) {
     // out(x) = x - eye_sign * parallax(x). The authenticated field is contractive, so this
     // iteration converges to its unique inverse without ownership search or hole filling.
     float source_x = destination_uv.x;
-    float eye_v = EyeFieldV(eye, destination_uv.y, eye_sign);
     [loop]
     for (int iteration = 0; iteration < 11; ++iteration) {
-        float parallax = SceneParallax(float2(source_x, destination_uv.y), eye_v, eye.z);
+        float parallax = field.SampleLevel(LinearSampler, float2(source_x, eye_v), 0);
         float next_source_x = destination_uv.x + eye_sign * parallax;
         bool exactly_settled = asuint(next_source_x) == asuint(source_x);
         source_x = next_source_x;
@@ -167,6 +176,11 @@ float2 ReprojectVideoRoi(float2 destination_uv, float eye_sign, uint2 depth_size
     float2 depth_size_f = float2(depth_size);
     float2 content_min = float2(video_roi_tensor_content_rect.xy) / depth_size_f;
     float2 content_max = float2(video_roi_tensor_content_rect.zw) / depth_size_f;
+    // A native eye field already covers exactly the analysis rectangle.
+    if (eye.z != 0.0f && any(abs(eye.zx) != depth_size_f)) {
+        content_min = 0.0f;
+        content_max = 1.0f;
+    }
     // Hoist the ROI-to-tensor affine transform out of the inverse loop. Destination V is
     // invariant across all fixed-point steps, so its projection, tensor coordinate, and vertical
     // collar contribution are also one-time work.
@@ -233,9 +247,16 @@ bool PackedToSource(float2 packed_uv, out float2 source_uv, out float eye_sign) 
 float2 ReprojectIfAuthorized(float2 source_uv, float eye_sign) {
     float2 sample_uv = source_uv;
     if (WarpAuthorized()) {
-        float3 eye = EyeFieldState();
+        float3 eye = EyeFieldState(source_uv.y);
         if (video_roi_active == 0.0f) {
-            sample_uv = ReprojectFull(source_uv, eye_sign, eye);
+            // Choose the texture once, outside the fixed-point loop.
+            float v = EyeFieldV(eye, source_uv.y, eye_sign);
+            [branch] if (eye.z < 0.0f)
+                sample_uv = ReprojectFull(source_uv, eye_sign, v, SceneEyes);
+            else if (eye.z > 0.0f)
+                sample_uv = ReprojectFull(source_uv, eye_sign, v, EyeParallax);
+            else
+                sample_uv = ReprojectFull(source_uv, eye_sign, source_uv.y, BaseParallax);
         } else if (VideoRoiRectValid()) {
             uint depth_width;
             uint depth_height;

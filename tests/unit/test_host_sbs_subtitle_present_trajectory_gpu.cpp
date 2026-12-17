@@ -35,7 +35,7 @@
 #include <src/host_sbs_shader_cache.h>
 #include <src/host_sbs_v2_geometry.h>
 #include <src/host_sbs_subtitle_render.h>
-#include <src/host_sbs_shared_ui_warp_runtime.h>
+#include <src/host_sbs_text_groups.h>
 #include <src/platform/windows/host_sbs_v2_renderer.h>
 #include <tests/fixtures/host_sbs_adaptive_camera_state.h>
 
@@ -93,7 +93,6 @@ namespace {
     UINT height = 0u;
     std::vector<std::uint32_t> matte;
     std::vector<rgba16_bits_t> snapshot;
-    std::array<std::uint32_t, 6u> condition {};
     std::array<std::uint32_t, 32u> identity {};
   };
 
@@ -297,7 +296,7 @@ namespace {
         return false;
       }
 
-      if (shared_subtitle_route && !shared_programs.load(device.Get(), SUNSHINE_SHADERS_DIR, error)) return false;
+      if (shared_subtitle_route && !groups.initialize(device.Get(), SUNSHINE_SHADERS_DIR)) return false;
       return true;
     }
 
@@ -421,8 +420,8 @@ namespace {
       }
 
       ComPtr<ID3D11Texture2D> matte_texture, snapshot_texture;
-      ComPtr<ID3D11ShaderResourceView> matte_srv, snapshot_srv, condition_srv, identity_srv;
-      ComPtr<ID3D11Buffer> subtitle_buffer, condition_buffer, identity_buffer;
+      ComPtr<ID3D11ShaderResourceView> matte_srv, snapshot_srv, identity_srv;
+      ComPtr<ID3D11Buffer> subtitle_buffer, identity_buffer;
       if (subtitle) {
         if (subtitle->matte.size() != static_cast<std::size_t>(subtitle->width) * subtitle->height ||
             subtitle->snapshot.size() != subtitle->matte.size() ||
@@ -452,10 +451,9 @@ namespace {
         desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         D3D11_SUBRESOURCE_DATA initial {};
         initial.pSysMem = &subtitle->constants;
-        if (!words_srv(subtitle->condition, condition_buffer, condition_srv) ||
-            !words_srv(subtitle->identity, identity_buffer, identity_srv) ||
+        if (!words_srv(subtitle->identity, identity_buffer, identity_srv) ||
             FAILED(device->CreateBuffer(&desc, &initial, &subtitle_buffer))) {
-          error = "could not create glyph owner/plane/constants operands";
+          error = "could not create glyph identity/constants operands";
           return false;
         }
         // The fixture's complete SCT authorizes the shared draw. The actual shared shader
@@ -529,42 +527,26 @@ namespace {
         .render_targets = {output_rtv.Get(), nullptr},
         .render_target_count = 1u,
         .vertex_shader = vertex_shader.Get(),
-        .pixel_shader = shared_draw ? shared_programs.program().pixel : pixel_shader.Get(),
+        .pixel_shader = pixel_shader.Get(),
         .viewport = viewport,
         .sampler = sampler.Get(),
         .shader_resources = {
           color_srv.Get(),
           parallax_srv.Get(),
           state_srv.Get(),
-          matte_srv.Get(),
-          snapshot_srv.Get(),
-          condition_srv.Get(),
-          identity_srv.Get(),
         },
         .geometry_constants = geometry_buffer.Get(),
         .subtitle_constants = subtitle_buffer.Get(),
       };
-      models::host_sbs_shared_ui_warp::views_t shared_views;
       if (shared_draw) {
-        const UINT crop_top = subtitle->constants.source_top + subtitle->identity[10u];
-        if (crop_top >= source_height || subtitle->height > source_height - crop_top) {
-          error = "trajectory shared native crop is outside the current source";return false;
-        }
-        const UINT band_top = crop_top > 0u ? crop_top - 1u : 0u;
-        const UINT band_end = std::min(source_height, crop_top + subtitle->height + 1u);
-        namespace shared = models::host_sbs_shared_ui_warp;
-        shared::request_t request;
-        std::copy(draw_command.shader_resources.begin(), draw_command.shader_resources.end(), request.draw_srvs.begin());
-        request.geometry_constants = geometry_buffer.Get();request.subtitle_constants = subtitle_buffer.Get();
-        request.sampler = sampler.Get();
-        if (!shared_owner.ensure(device.Get(), {source_width, source_height, band_top, band_end - band_top}, error) ||
-            !shared_owner.queue(context.Get(), shared_programs.program(), request, error) ||
-            !shared_owner.matches(context.Get(), request)) return false;
-        shared_views = shared_owner.views();
-        draw_command.shared_pin = platf::dxgi::host_sbs_v2_shared_pin_bindings_t {
-          {shared_views.weights.Get(), shared_views.field.Get(), shared_views.rows.Get()},
-          shared_views.geometry.Get(),
+        const models::host_sbs_text_groups::draw_t inputs {
+          {color_srv.Get(), parallax_srv.Get(), state_srv.Get(), matte_srv.Get(), snapshot_srv.Get(), identity_srv.Get()},
+          geometry_buffer.Get(), subtitle_buffer.Get(), sampler.Get()
         };
+        if (!groups.dispatch(context.Get(), matte_srv.Get(), source_width, source_height,
+              {int(resolved_depth_width), int(resolved_depth_height)},
+              {0u, 0u, resolved_depth_width, resolved_depth_height}, &inputs).groups) return false;
+        draw_command.eye_field = groups.eyes();
       }
       const bool submitted = platf::dxgi::record_host_sbs_v2_draw(context.Get(), draw_command);
       ID3D11Buffer *null_constants = nullptr;
@@ -574,7 +556,7 @@ namespace {
         return false;
       }
 
-      std::array<ID3D11ShaderResourceView *, 7u> remaining_resources {};
+      std::array<ID3D11ShaderResourceView *, 6u> remaining_resources {};
       context->PSGetShaderResources(0u, static_cast<UINT>(remaining_resources.size()), remaining_resources.data());
       ID3D11Buffer *remaining_subtitle = nullptr;
       context->PSGetConstantBuffers(3u, 1u, &remaining_subtitle);
@@ -655,8 +637,7 @@ namespace {
     ComPtr<ID3D11PixelShader> pixel_shader;
     ComPtr<ID3D11SamplerState> sampler;
     bool shared_subtitle_route = false;
-    models::host_sbs_shared_ui_warp::programs_t shared_programs;
-    models::host_sbs_shared_ui_warp::resources_t shared_owner;
+    models::host_sbs_text_groups::pass_t groups;
     bool mapping_output = false;
     bool direct_replay = false;
   };
@@ -691,7 +672,7 @@ namespace {
   subtitle_inputs_t make_subtitle_inputs(
     const UINT width, const UINT height,
     const models::depth_coordinate_v2::state_words_t &state,
-    const float plane, const UINT field_width = 0u, const UINT field_height = 0u
+    const UINT field_width = 0u, const UINT field_height = 0u
   ) {
     namespace v2 = models::depth_coordinate_v2;
     subtitle_inputs_t input;
@@ -700,8 +681,6 @@ namespace {
     input.constants = {1u, 0u, 7u, 0u, 0u, 0u, width, height};
     input.matte.resize(static_cast<std::size_t>(width) * height);
     input.snapshot.resize(input.matte.size(), {0u, 0u, 0u, 0x3c00u});
-    input.condition = {v2::subtitle_condition_param_schema, v2::subtitle_condition_param_tag,
-      1u, 0u, v2::subtitle_condition_param_fully_active_value, std::bit_cast<std::uint32_t>(plane)};
     auto &id = input.identity;
     id[0] = v2::text_identity_schema;
     id[1] = v2::text_identity_tag;
@@ -720,17 +699,18 @@ namespace {
     id[21] = state[v2::gain_last_observation_high];
     id[22] = v2::text_identity_recipe;
     id[23] = 1u;
+    id[24] = id[20]; id[25] = id[21]; id[26] = 1u;
     return input;
   }
 
 
   struct subtitle_trajectory_t {
-    static constexpr UINT width = 128u, height = 8u, row = 4u, a_x = 56u, b_x = 72u;
+    static constexpr UINT width = 574u, height = 434u, row = 204u, a_x = 256u;
     models::depth_coordinate_v2::state_words_t state = make_live_state(true, true);
     std::vector<float> base = std::vector<float>(width * height, -2.0f / width);
     std::vector<rgba32f_t> empty = std::vector<rgba32f_t>(width * height);
     std::vector<rgba32f_t> a, b;
-    subtitle_inputs_t subtitle_a = make_subtitle_inputs(width, height, state, 2.0f / width);
+    subtitle_inputs_t subtitle_a = make_subtitle_inputs(width, height, state);
     live_v2_warp_fixture_t renderer;
     std::string error;
     bool initialize() {
@@ -739,16 +719,22 @@ namespace {
               hardware && std::string_view {hardware} == "1")) return false;
       for (UINT y = 0u; y < height; ++y) {
         for (UINT x = 0u; x < width; ++x) {
-          empty[y * width + x] = {float(x) / 512.0f, float(y) / 64.0f, 0.125f, 1.0f};
+          empty[y * width + x] = {float(x) / 1024.0f, float(y) / 512.0f, 0.125f, 1.0f};
+          base[y * width + x] = std::clamp((float(x) - a_x - 8.0f) * 0.25f, -2.0f, 2.0f) / width;
         }
       }
       a = empty;
       b = empty;
-      a[row * width + a_x] = {1.0f, 1.0f, 1.0f, 1.0f};
-      b[row * width + b_x] = {0.0f, 1.0f, 1.0f, 1.0f};
       subtitle_a.identity[4] = 17u;
-      subtitle_a.matte[row * width + a_x] = 1u;
-      subtitle_a.snapshot[row * width + a_x] = {0x3c00u, 0x3c00u, 0x3c00u, 0x3c00u};
+      for (UINT y = row; y < row + 8; ++y) {
+        for (UINT x = a_x; x < a_x + 16; ++x) {
+          const auto i = y * width + x;
+          a[i] = {1.0f, 1.0f, 1.0f, 1.0f};
+          b[i] = {0.0f, 1.0f, 1.0f, 1.0f};
+          subtitle_a.matte[i] = 1u;
+          subtitle_a.snapshot[i] = {0x3c00u, 0x3c00u, 0x3c00u, 0x3c00u};
+        }
+      }
       return true;
     }
     bool draw(const std::vector<rgba32f_t> &rgb, const subtitle_inputs_t *subtitle,
@@ -779,7 +765,7 @@ TEST(HostSbsSubtitlePresentTrajectoryGpuTest, HeldTupleUsesActualCurrentBAndEmpt
   std::vector<std::byte> a_ui, a_base, b_held, b_base, empty_held, empty_base;
   ASSERT_TRUE(t.draw(t.a, &t.subtitle_a, a_ui)) << t.error;
   ASSERT_TRUE(t.draw(t.a, nullptr, a_base)) << t.error;
-  ASSERT_NE(a_ui, a_base) << "A must actually exercise current shared UI pinning.";
+  ASSERT_NE(a_ui, a_base) << "A must actually exercise the grouped scene field.";
   ASSERT_GT(gpu_white_pixels(a_ui), 0u);
   ASSERT_TRUE(t.draw(t.b, &t.subtitle_a, b_held)) << t.error;
   ASSERT_TRUE(t.draw(t.b, nullptr, b_base)) << t.error;
@@ -787,7 +773,7 @@ TEST(HostSbsSubtitlePresentTrajectoryGpuTest, HeldTupleUsesActualCurrentBAndEmpt
   EXPECT_EQ(gpu_white_pixels(b_held), 0u);
   ASSERT_TRUE(t.draw(t.empty, &t.subtitle_a, empty_held)) << t.error;
   ASSERT_TRUE(t.draw(t.empty, nullptr, empty_base)) << t.error;
-  EXPECT_EQ(empty_held, empty_base) << "Current empty RGB revokes old A at the actual shared pin shader.";
+  EXPECT_EQ(empty_held, empty_base) << "Current empty RGB revokes old A during group preparation.";
   EXPECT_EQ(gpu_white_pixels(empty_held), 0u);
   EXPECT_EQ(t.subtitle_a.identity, identity_before);
   EXPECT_EQ(t.subtitle_a.matte, matte_before);
@@ -850,9 +836,7 @@ TEST(HostSbsSubtitlePresentTrajectoryGpuTest, CurrentUiClockCannotBorrowCachedBa
   auto fresh_b = t.subtitle_a;
   fresh_b.identity[4] = 18u;
   fresh_b.identity[20] ^= 1u;
-  std::fill(fresh_b.matte.begin(), fresh_b.matte.end(), 0u);
-  fresh_b.matte[t.row * t.width + t.b_x] = 1u;
-  fresh_b.snapshot[t.row * t.width + t.b_x] = {0u, 0x3c00u, 0x3c00u, 0x3c00u};
+  for (auto &pixel : fresh_b.snapshot) pixel.r = 0u;
   std::vector<std::byte> rejected, base;
   ASSERT_TRUE(t.draw(t.b, &fresh_b, rejected)) << t.error;
   ASSERT_TRUE(t.draw(t.b, nullptr, base)) << t.error;

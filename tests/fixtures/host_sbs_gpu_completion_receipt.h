@@ -26,13 +26,13 @@ namespace host_sbs_gpu_completion_receipt_fixture {
       .width = 770u,
       .height = 434u,
       // Source extent, field extent, two reserved zero words, content.
-      .subtitle_domain = {1920u, 1080u, 770u, 434u, 0u, 0u, 1u, 1u, 769u, 433u},
+      .subtitle_domain = {1920u, 1080u, 770u, 434u, 1u, 1u, 769u, 433u},
       .raw_coordinate_scale = 4.0f,
       .expected_work = graph::work_flags_value(work),
       .submission_class = submission,
       .flags = suppressed ? trace::subtitle_suppressed : submission == receipt::submission_class_e::gpu_undecided ?
                                                           trace::subtitle_branch_gated :
-                                                          trace::text_mask_record_submitted | trace::condition_executed,
+                                                          trace::text_mask_record_submitted,
       .host_subtitle_outcome = suppressed ? trace::host_subtitle_outcome_e::suppressed : trace::host_subtitle_outcome_e::ordinary_record,
     };
   }
@@ -99,19 +99,22 @@ namespace host_sbs_gpu_completion_receipt_fixture {
     words[owner + 7u] = expected.height;
     put_u64(words, owner + 8u, infer ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
     if (subtitle != receipt::subtitle_disposition_e::suppressed) {
-      const auto plane_state = receipt::subtitle_plane_begin;
-      words[plane_state] = v2::subtitle_plane_state_schema;
-      words[plane_state + 1u] = v2::subtitle_plane_state_tag;
-      words[plane_state + v2::subtitle_plane_flags_word] = subtitle == receipt::subtitle_disposition_e::abstention ?
-        0u : v2::subtitle_plane_current_valid_flag;
-      put_u64(words, plane_state + v2::subtitle_plane_analysis_generation_offset, expected.analysis_generation);
-      put_u64(words, plane_state + v2::subtitle_plane_frame_offset, observation ? expected.frame_id : expected.baseline_frame_id);
-      put_u64(words, plane_state + v2::subtitle_plane_observation_timestamp_offset,
-        observation ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
-      std::copy(expected.subtitle_domain.begin(), expected.subtitle_domain.end(),
-        words.begin() + plane_state + v2::subtitle_plane_source_extent_offset);
-      words[receipt::subtitle_condition_begin] = v2::subtitle_condition_param_schema;
-      words[receipt::subtitle_condition_begin + 1u] = v2::subtitle_condition_param_tag;
+      const auto id = receipt::identity_begin;
+      words[id] = v2::text_identity_schema;
+      words[id + 1] = v2::text_identity_tag;
+      words[id + 2] = words[id + 23] = subtitle == receipt::subtitle_disposition_e::optional_text_mask;
+      put_u64(words, id + 4, observation ? expected.frame_id : expected.baseline_frame_id);
+      put_u64(words, id + 6, expected.analysis_generation);
+      const auto &domain = expected.subtitle_domain;
+      words[id + 8] = domain[0];
+      words[id + 9] = words[id + 11] = domain[1];
+      words[id + 12] = domain[2];
+      words[id + 13] = domain[3];
+      std::copy(domain.begin() + 4, domain.end(), words.begin() + id + 16);
+      put_u64(words, id + 20, infer ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
+      words[id + 22] = v2::text_identity_recipe;
+      put_u64(words, id + 24, observation ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
+      words[id + 26] = 1u;
     }
     auto state = v2::state_initial_words;
     state[v2::inverse_scale] = std::bit_cast<std::uint32_t>(1.0f / expected.raw_coordinate_scale);

@@ -68,12 +68,8 @@ TRACE_RECORD_RESERVED0 = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFS
 TRACE_RECORD_TRANSACTION_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
     "transaction_begin"]
 TRACE_TRANSACTION_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_TRANSACTION_WORD_COUNT
-TRACE_PLANE_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_PLANE_WORD_COUNT
-TRACE_CONDITION_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_CONDITION_WORD_COUNT
-TRACE_RECORD_PLANE_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
-    "subtitle_plane_begin"]
-TRACE_RECORD_CONDITION_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
-    "subtitle_condition_begin"]
+TRACE_IDENTITY_WORDS = depth_coordinate_v2_dump_contract.SUBTITLE_IDENTITY_WORD_COUNT
+TRACE_RECORD_IDENTITY_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS["identity_begin"]
 TRACE_RECORD_OBSERVATION_TIMESTAMP = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
     "observation_timestamp_low"]
 TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
@@ -95,11 +91,8 @@ TRACE_HOST_SUBTITLE_ORDINARY = 1
 TRACE_FLAG_INPUT_DOMAIN_RESET = 1 << 0
 TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED = 1 << 2
 TRACE_FLAG_SUBTITLE_SUPPRESSED = 1 << 3
-TRACE_FLAG_CONDITION_EXECUTED = 1 << 4
 TRACE_FLAG_SUBTITLE_BRANCH_GATED = 1 << 5
-TRACE_KNOWN_FLAGS = ((1 << 6) - 1)
-TRACE_PLANE_FRAME_WORD = depth_coordinate_v2_contract.TEXT_MASK.plane_frame_offset
-TRACE_PLANE_TIMESTAMP_WORD = depth_coordinate_v2_contract.TEXT_MASK.plane_observation_timestamp_offset
+TRACE_KNOWN_FLAGS = depth_coordinate_v2_dump_contract.GPU_TRACE_KNOWN_FLAGS
 WORK_NONE = 0
 WORK_OPTIONAL_TEXT_MASK = 1
 WORK_SUBTITLE_OBSERVATION = 2
@@ -586,12 +579,8 @@ def decode_trace(path: Path, metadata: dict, expected_frames: int) -> list[dict]
             "field_height": row[TRACE_RECORD_FIELD_HEIGHT],
             "transaction": transaction,
             "optional_text_mask_executed": transaction[7] == OPTIONAL_TEXT_MASK_RECEIPT_MAGIC,
-            "subtitle_plane": tuple(row[
-                TRACE_RECORD_PLANE_BEGIN:
-                TRACE_RECORD_PLANE_BEGIN + TRACE_PLANE_WORDS]),
-            "condition": tuple(row[
-                TRACE_RECORD_CONDITION_BEGIN:
-                TRACE_RECORD_CONDITION_BEGIN + TRACE_CONDITION_WORDS]),
+            "text_identity": tuple(row[
+                TRACE_RECORD_IDENTITY_BEGIN:TRACE_RECORD_IDENTITY_BEGIN + TRACE_IDENTITY_WORDS]),
             "observation_timestamp_us": _join_u64(
                 row[TRACE_RECORD_OBSERVATION_TIMESTAMP],
                 row[TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH]),
@@ -630,13 +619,12 @@ def _validate_trace_transaction(record: dict) -> None:
             f"frame {record['frame_id']} trace transaction disagrees with its disposition")
 
 
-def _validate_subtitle_record(record: dict) -> None:
+def _validate_subtitle_record(record: dict, depth_owner_time: int) -> None:
     frame_id = record["frame_id"]
     submission = record["submission"]
     flags = record["flags"]
     branch_gated = bool(flags & TRACE_FLAG_SUBTITLE_BRANCH_GATED)
     record_published = bool(flags & TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED)
-    conditioned = bool(flags & TRACE_FLAG_CONDITION_EXECUTED)
     suppressed = bool(flags & TRACE_FLAG_SUBTITLE_SUPPRESSED)
     work = record["expected_work"]
     if record["subtitle"] == TRACE_SUBTITLE_RETIRED_HELD:
@@ -649,7 +637,7 @@ def _validate_subtitle_record(record: dict) -> None:
             f"frame {frame_id} subtitle disposition disagrees with authenticated work/receipt")
     if submission == TRACE_SUBMISSION_GPU_UNDECIDED:
         if (record["host_subtitle_outcome"] != TRACE_HOST_SUBTITLE_ORDINARY or
-                not branch_gated or record_published or conditioned or suppressed):
+                not branch_gated or record_published or suppressed):
             raise EvidenceError(
                 f"frame {frame_id} opaque subtitle work has invalid host execution flags")
     elif submission == TRACE_SUBMISSION_FORCE:
@@ -657,40 +645,33 @@ def _validate_subtitle_record(record: dict) -> None:
             raise EvidenceError(f"frame {frame_id} force work is incorrectly branch-gated")
         if work == WORK_NONE:
             if (record["host_subtitle_outcome"] != TRACE_HOST_SUBTITLE_SUPPRESSED or
-                    not suppressed or record_published or conditioned):
+                    not suppressed or record_published):
                 raise EvidenceError(f"frame {frame_id} suppression flags are inconsistent")
         elif (record["host_subtitle_outcome"] != TRACE_HOST_SUBTITLE_ORDINARY or
-              suppressed or not record_published or not conditioned):
+              suppressed or not record_published):
             raise EvidenceError(f"frame {frame_id} force subtitle publication is incomplete")
     else:
         raise EvidenceError(f"frame {frame_id} has an invalid submission class")
 
     if expected_subtitle not in (TRACE_SUBTITLE_OPTIONAL_TEXT_MASK, TRACE_SUBTITLE_ABSTENTION):
         return  # A suppressed dispatch grants no current subtitle state authority.
-    plane_frame = _join_u64(
-        record["subtitle_plane"][TRACE_PLANE_FRAME_WORD],
-        record["subtitle_plane"][TRACE_PLANE_FRAME_WORD + 1])
-    if plane_frame != frame_id:
+    identity = record["text_identity"]
+    if _join_u64(*identity[4:6]) != frame_id:
         raise EvidenceError("published subtitle tuple is not bound to the current frame")
-
-    # Trace bytes prove a source-bound plane/controller publication, not actual text mask geometry.
-    # A reuse is an observation of this row's text made against the kept depth, so its plane
-    # names this row's frame and clock exactly as an infer's does. The adaptive controller's
-    # accepted clock may legitimately lag the source clock.
+    if _join_u64(*identity[24:26]) != record["observation_timestamp_us"]:
+        raise EvidenceError("subtitle identity observation timestamp differs from the current frame")
     try:
-        plane = depth_coordinate_v2_dump_contract.validate_subtitle_plane_snapshot(
-            struct.pack(f"<{TRACE_PLANE_WORDS}I", *record["subtitle_plane"]), matched_frame_id=plane_frame,
+        depth_coordinate_v2_dump_contract.validate_subtitle_identity_words(
+            struct.pack(f"<{TRACE_IDENTITY_WORDS}I", *identity), evidence_frame_id=frame_id,
             analysis_generation=record["analysis_generation"],
             source_width=record["source_width"], source_height=record["source_height"],
             field_width=record["field_width"], field_height=record["field_height"],
-            expected_observation_timestamp_us=record["observation_timestamp_us"])
-        depth_coordinate_v2_dump_contract.validate_subtitle_condition_words(
-            struct.pack(f"<{TRACE_CONDITION_WORDS}I", *record["condition"]), plane_state=plane,
-            geometry_ready=plane["current_valid"])
+            tensor_content=(0, 0, record["field_width"], record["field_height"]),
+            observation_timestamp_us=depth_owner_time)
     except ValueError as exc:
-        raise EvidenceError(f"frame {frame_id} subtitle plane publication: {exc}") from exc
-    if expected_subtitle == TRACE_SUBTITLE_ABSTENTION and plane["current_valid"]:
-        raise EvidenceError("abstaining text mask cannot grant a current subtitle plane union")
+        raise EvidenceError(f"frame {frame_id} subtitle identity publication: {exc}") from exc
+    if expected_subtitle == TRACE_SUBTITLE_ABSTENTION and identity[2]:
+        raise EvidenceError("abstaining text mask cannot grant a current mask")
 
 
 def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
@@ -863,11 +844,14 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
         TRACE_SUBTITLE_OPTIONAL_TEXT_MASK: "optional_text_mask",
         TRACE_SUBTITLE_ABSTENTION: "abstention",
     }
+    depth_owner_time = 0
     for record in records:
         if record["expected_work"] not in (WORK_OPTIONAL_TEXT_MASK, WORK_SUBTITLE_OBSERVATION):
             raise EvidenceError("offline replay requires ordinary joint analysis work")
         _validate_trace_transaction(record)
-        _validate_subtitle_record(record)
+        if record["depth"] == TRACE_DEPTH_INFER:
+            depth_owner_time = record["observation_timestamp_us"]
+        _validate_subtitle_record(record, depth_owner_time)
         decoded_subtitles[subtitle_names[record["subtitle"]]] += 1
         if record["depth"] == TRACE_DEPTH_REUSE:
             reuse_count += 1
@@ -1092,8 +1076,6 @@ def _authenticated_reuse_owner_ages(records: list[dict]) -> dict[int, int]:
                     record["observation_timestamp_us"] <= 0 or observation_age < 0):
                 raise EvidenceError(
                     "reuse has invalid authenticated GPU history-owner time ordering")
-            # The text plane of a reuse names this row's own frame and clock, not the depth
-            # owner's; _validate_subtitle_record owns that binding.
             result[frame_id] = owner_age
         else:
             raise EvidenceError("cannot derive owner age for invalid depth disposition")

@@ -19,7 +19,6 @@
 #include <src/depth_coordinate_v2.h>
 #include <src/generated/sbs_adaptive_state_contract.h>
 #include <src/host_sbs_shader_cache.h>
-#include <src/host_sbs_subtitle_plane.h>
 #include <src/host_sbs_subtitle_publication.h>
 #include <src/host_subtitle_context.h>
 #include <src/model_manager.h>
@@ -467,10 +466,8 @@ TEST(DirectxShaderTest, ProductionV2ShadersArePermanentPrewarmSet) {
   };
   // The mask network's input pass and the four passes of the text protection.
   EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_mask_preprocess));
-  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_plane_begin));
+  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_identity));
   EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_mask_resolve));
-  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_plane_count));
-  EXPECT_TRUE(has_producer_shader(cache::host_sbs_text_plane_resolve));
   EXPECT_TRUE(has_producer_shader(cache::host_sbs_near_identical_fused_preprocess));
   EXPECT_TRUE(has_producer_shader(cache::host_sbs_near_identical_tiled_preprocess));
 
@@ -1678,7 +1675,6 @@ namespace {
     EXPECT_FALSE(observation.text_band);
     EXPECT_FALSE(observation.text_matte);
     EXPECT_FALSE(observation.subtitle_draw_publication);
-    EXPECT_FALSE(observation.subtitle_condition_params);
     EXPECT_FALSE(observation.raw_model_provenance);
     EXPECT_FALSE(observation.composite_depth_runtime_provenance);
     EXPECT_FALSE(observation.parallax_v2_shader_provenance);
@@ -2045,23 +2041,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     return true;
   };
   namespace v2 = models::depth_coordinate_v2;
-  std::vector<std::uint32_t> plane_state_words;
-  ASSERT_TRUE(read_words(baseline_completed.observation.subtitle_plane_state.Get(), plane_state_words));
-  ASSERT_EQ(plane_state_words.size(), v2::subtitle_plane_state_word_count);
-  EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane_state_words.data() + v2::subtitle_plane_frame_offset),
-    baseline_frame_id);
-  EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane_state_words.data() + v2::subtitle_plane_analysis_generation_offset),
-    conditional_region.analysis_generation);
-  EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane_state_words.data() + v2::subtitle_plane_observation_timestamp_offset),
-    baseline_frame_id);
-  EXPECT_TRUE(std::equal(baseline_completed.observation.publication.subtitle_domain.begin(), baseline_completed.observation.publication.subtitle_domain.end(), plane_state_words.begin() + v2::subtitle_plane_source_extent_offset));
-  EXPECT_EQ(plane_state_words[v2::subtitle_plane_current_slot_mask_word], 0u);
-  std::vector<std::uint32_t> condition_words, identity_words;
-  ASSERT_TRUE(read_words(baseline_completed.observation.subtitle_condition_params.Get(), condition_words));
-  ASSERT_EQ(condition_words.size(), v2::subtitle_condition_param_word_count);
-  EXPECT_EQ(condition_words[0u], v2::subtitle_condition_param_schema);
-  EXPECT_EQ(condition_words[1u], v2::subtitle_condition_param_tag);
-  EXPECT_TRUE(std::all_of(condition_words.begin() + 2u, condition_words.end(), [](auto word) { return word == 0u; }));
+  std::vector<std::uint32_t> identity_words;
   ASSERT_TRUE(read_words(baseline_completed.observation.text_identity.Get(), identity_words));
   ASSERT_EQ(identity_words.size(), v2::text_identity_word_count);
   EXPECT_EQ(identity_words[2u], 1u) << "an empty given mask is a mask";
@@ -2564,10 +2544,10 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
   // What one completed observation publishes for text and its draw: the observation's identity,
   // the band the mask was made from, the scene's field, the plane's state, the matte and the
   // condition the draw reads.
-  enum view_e : std::size_t { identity_view, band_view, base_view, plane_view, matte_view, condition_view, view_count };
+  enum view_e : std::size_t { identity_view, band_view, base_view, matte_view, view_count };
   using tuple_t = std::array<payload_t, view_count>;
   constexpr std::array<const char *, view_count> names {
-    "identity", "band", "Base", "plane state", "matte", "condition"
+    "identity", "band", "Base", "matte"
   };
   const auto read_view = [&](ID3D11ShaderResourceView *view, payload_t &out) {
     if (!view) return false;
@@ -2628,8 +2608,7 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
   const auto read_tuple = [&](const models::depth_observation_views_t &result, tuple_t &out) {
     const std::array<ID3D11ShaderResourceView *, view_count> views {
       result.text_identity.Get(), result.text_band.Get(),
-      result.final_parallax(), result.subtitle_plane_state.Get(),
-      result.text_matte.Get(), result.subtitle_condition_params.Get()
+      result.final_parallax(), result.text_matte.Get()
     };
     for (std::size_t i = 0u; i < views.size(); ++i) {
       if (!read_view(views[i], out[i]))
@@ -2855,18 +2834,7 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
     EXPECT_EQ(before[band_view].element_stride, 4u * sizeof(std::uint16_t));
     EXPECT_EQ(before[band_view].bytes.size(), std::size_t(source_width) * crop_height * 4u * sizeof(std::uint16_t));
     EXPECT_EQ(before[matte_view].format, DXGI_FORMAT_R32_UINT);
-    ASSERT_EQ(before[condition_view].dimension, D3D11_RESOURCE_DIMENSION_BUFFER);
-    ASSERT_EQ(before[condition_view].bytes.size(), v2::subtitle_condition_param_word_count * sizeof(std::uint32_t));
-    EXPECT_EQ(before[condition_view].element_stride, sizeof(std::uint32_t));
-    models::host_sbs_subtitle_plane::words_t plane {};
-    models::host_sbs_subtitle_plane::condition_words_t condition {};
-    ASSERT_EQ(before[plane_view].bytes.size(), sizeof(plane));
-    std::memcpy(plane.data(), before[plane_view].bytes.data(), sizeof(plane));
-    std::memcpy(condition.data(), before[condition_view].bytes.data(), sizeof(condition));
-    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_frame_offset), frame_n);
-    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset), clock_n);
-    EXPECT_LE(plane[v2::subtitle_plane_current_slot_mask_word], 1u);
-    EXPECT_TRUE(models::host_sbs_subtitle_plane::condition_words_match_plane(condition, plane, true));
+    EXPECT_EQ(identity[24], static_cast<std::uint32_t>(clock_n));
     // The matte is of this observation's mask: the identity checked above says so in words 2
     // and 23, and the draw's copies of the two are taken together.
     ASSERT_TRUE(completed_n.observation.subtitle_draw_publication);
@@ -2951,21 +2919,17 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
       EXPECT_FALSE(completed_follower.observation.text_matte);
       EXPECT_FALSE(completed_follower.observation.subtitle_draw_publication);
       EXPECT_FALSE(models::subtitle_evidence_is_exact_frame(completed_follower.observation));
-      payload_t follower_plane;
-      ASSERT_TRUE(read_view(completed_follower.observation.subtitle_plane_state.Get(), follower_plane));
-      ASSERT_EQ(follower_plane.bytes.size(), before[plane_view].bytes.size());
+      payload_t follower_identity;
+      ASSERT_TRUE(read_view(completed_follower.observation.text_identity.Get(), follower_identity));
+      ASSERT_EQ(follower_identity.bytes.size(), before[identity_view].bytes.size());
       if (test_case.optional_work == models::depth_optional_work_mode_e::disable_subtitle) {
         // Entering a context that excludes subtitle work empties the plane's state.
-        EXPECT_TRUE(std::all_of(follower_plane.bytes.begin(), follower_plane.bytes.end(),
+        EXPECT_TRUE(std::all_of(follower_identity.bytes.begin(), follower_identity.bytes.end(),
           [](std::uint8_t value) { return value == 0u; }));
       } else {
-        // A suppressed observation leaves the text state alone: the plane's state, the
-        // identity, the band and the condition are still observation N's.
-        EXPECT_EQ(follower_plane.bytes, before[plane_view].bytes);
-        const std::array<std::pair<view_e, ID3D11ShaderResourceView *>, 3u> kept {{
+        const std::array<std::pair<view_e, ID3D11ShaderResourceView *>, 2u> kept {{
           {identity_view, completed_follower.observation.text_identity.Get()},
           {band_view, completed_follower.observation.text_band.Get()},
-          {condition_view, completed_follower.observation.subtitle_condition_params.Get()},
         }};
         for (const auto &[index, view] : kept) {
           SCOPED_TRACE(names[index]);
@@ -3079,12 +3043,12 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   enum view_e : std::size_t {
     depth_view, depth_health_view, depth_frame_state_view, raw_model_depth_view, candidate_view,
     vertical_majorant_view, vertical_conditioned_view, base_view, camera_view, frame_statistics_view,
-    plane_view, identity_view, band_view, matte_view, condition_view, view_count
+    identity_view, band_view, matte_view, view_count
   };
   constexpr std::array<const char *, view_count> names {
     "depth", "depth health", "depth frame state", "raw model depth", "candidate", "vertical majorant",
-    "vertical conditioned", "Base", "camera", "frame statistics", "plane state", "identity", "band",
-    "matte", "condition"
+    "vertical conditioned", "Base", "camera", "frame statistics", "identity", "band",
+    "matte"
   };
   using tuple_t = std::array<payload_t, view_count>;
   const auto read_view = [&](ID3D11ShaderResourceView *view, payload_t &out) {
@@ -3141,9 +3105,8 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
       result.shadow_candidate_parallax.Get(), result.shadow_vertical_majorant.Get(),
       result.shadow_vertical_conditioned.Get(), result.final_parallax(),
       result.shadow_state.Get(), result.shadow_frame_stats.Get(),
-      result.subtitle_plane_state.Get(), result.text_identity.Get(),
+      result.text_identity.Get(),
       result.text_band.Get(), result.text_matte.Get(),
-      result.subtitle_condition_params.Get()
     };
     for (std::size_t i = 0u; i < views.size(); ++i) {
       if (!read_view(views[i], out[i]))
@@ -3168,11 +3131,8 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   // Text is protected and held: the plane's state says the mask and the depth are usable and
   // that a pixel is protected, the matte marks one, and the condition holds it at the plane.
   const auto nonempty = [&](const tuple_t &tuple) {
-    return word(tuple[plane_view], v2::subtitle_plane_flags_word) == v2::subtitle_plane_current_valid_flag &&
-      word(tuple[plane_view], v2::subtitle_plane_current_slot_mask_word) == 1u &&
-      protected_pixels(tuple[matte_view]) != 0u &&
-      word(tuple[condition_view], v2::subtitle_condition_param_current_count_word) == 1u &&
-      word(tuple[condition_view], v2::subtitle_condition_param_active_word) == v2::subtitle_condition_param_fully_active_value;
+    return word(tuple[identity_view], 2) && word(tuple[identity_view], 26) &&
+           protected_pixels(tuple[matte_view]) != 0u;
   };
   // A binary16 value as binary32 bits; signed zero, subnormals, infinities and NaN payloads kept.
   const auto half_bits = [](const std::uint16_t value) -> std::uint32_t {
@@ -3268,7 +3228,7 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     const auto identity_clock = static_cast<std::uint64_t>(word(tuple[identity_view], 20u)) |
       (static_cast<std::uint64_t>(word(tuple[identity_view], 21u)) << 32u);
     if (scene_clock == clock ||
-        word(tuple[plane_view], v2::subtitle_plane_flags_word) == v2::subtitle_plane_current_valid_flag) {
+        word(tuple[identity_view], 26u)) {
       EXPECT_EQ(identity_clock, scene_clock);
     } else {
       EXPECT_NE(identity_clock, 0u);
@@ -3280,31 +3240,14 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     ASSERT_EQ(tuple[matte_view].format, DXGI_FORMAT_R32_UINT);
     EXPECT_EQ(tuple[matte_view].width, tuple[band_view].width);
     EXPECT_EQ(tuple[matte_view].height, tuple[band_view].height);
-    ASSERT_EQ(tuple[condition_view].dimension, D3D11_RESOURCE_DIMENSION_BUFFER);
-    ASSERT_EQ(tuple[condition_view].bytes.size(), v2::subtitle_condition_param_word_count * sizeof(std::uint32_t));
-    EXPECT_EQ(tuple[condition_view].stride, sizeof(std::uint32_t));
-    models::host_sbs_subtitle_plane::words_t plane {};
-    models::host_sbs_subtitle_plane::condition_words_t condition {};
-    ASSERT_EQ(tuple[plane_view].bytes.size(), sizeof(plane));
-    std::memcpy(plane.data(), tuple[plane_view].bytes.data(), sizeof(plane));
-    std::memcpy(condition.data(), tuple[condition_view].bytes.data(), sizeof(condition));
-    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_frame_offset), frame);
-    EXPECT_EQ(models::host_sbs_subtitle_plane::join(plane.data() + v2::subtitle_plane_observation_timestamp_offset), clock);
-    EXPECT_LE(plane[v2::subtitle_plane_current_slot_mask_word], 1u);
-    EXPECT_EQ(plane[v2::subtitle_plane_identity_reserved_word], 0u);
-    EXPECT_EQ(plane[v2::subtitle_plane_warmup_word], 0u);
-    EXPECT_TRUE(models::host_sbs_subtitle_plane::state_words_are_canonical(plane, v2::display_budget()));
-    EXPECT_TRUE(models::host_sbs_subtitle_plane::condition_words_match_plane(condition, plane, true));
+    EXPECT_EQ(word(tuple[identity_view], 24), static_cast<std::uint32_t>(clock));
+    EXPECT_EQ(word(tuple[identity_view], 25), static_cast<std::uint32_t>(clock >> 32));
     // 1 where text protects a pixel, 2 where only a line does (docs/host-sbs.md, the native pass).
     bool known_matte = true;
     for (std::size_t pixel = 0u; pixel < tuple[matte_view].bytes.size() / sizeof(std::uint32_t); ++pixel) {
       known_matte &= word(tuple[matte_view], pixel) <= 2u;
     }
     EXPECT_TRUE(known_matte);
-    if (plane[v2::subtitle_plane_flags_word] == v2::subtitle_plane_current_valid_flag) {
-      // The counts are source pixels: the protected ones are exactly the matte's.
-      EXPECT_EQ(plane[v2::subtitle_plane_adaptive_offset + 13u], protected_pixels(tuple[matte_view]));
-    }
   };
   // How an observation is submitted. A fresh one names no earlier owner, so its depth is
   // inferred. An offered one names the current owner: text does not decide about depth, so the
@@ -3346,7 +3289,7 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     baseline = estimator.finish_pending_depth_for_evaluation();
     ASSERT_TRUE(baseline.observation.completed_frame_valid);
     ASSERT_FALSE(baseline.observation.subtitle_work_suppressed);
-    ASSERT_TRUE(baseline.observation.subtitle_plane_state);
+    ASSERT_TRUE(baseline.observation.text_identity);
     EXPECT_EQ(baseline.observation.gpu_undecided_completion, gpu_decides);
     // The CPU learns a device-decided root's outcome only from its receipt, checked below.
     EXPECT_EQ(models::subtitle_evidence_is_exact_frame(baseline.observation), !gpu_decides);
@@ -3511,9 +3454,9 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   EXPECT_EQ(baseline.observation.final_parallax(), baseline.observation.shadow_base_final_parallax.Get());
   EXPECT_FALSE(baseline.observation.text_matte);
   EXPECT_FALSE(baseline.observation.subtitle_draw_publication);
-  payload_t disabled_plane;
-  ASSERT_TRUE(read_view(baseline.observation.subtitle_plane_state.Get(), disabled_plane));
-  EXPECT_TRUE(std::all_of(disabled_plane.bytes.begin(), disabled_plane.bytes.end(),
+  payload_t disabled_identity;
+  ASSERT_TRUE(read_view(baseline.observation.text_identity.Get(), disabled_identity));
+  EXPECT_TRUE(std::all_of(disabled_identity.bytes.begin(), disabled_identity.bytes.end(),
     [](const std::uint8_t byte) { return byte == 0u; }));
 
   // Returning to ordinary work under that same epoch starts from the emptied state. The mask
@@ -4152,7 +4095,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   result.shadow_base_final_parallax = coarse_field_views[3];
   result.shadow_state = view;
   result.shadow_frame_stats = view;
-  result.subtitle_plane_state = view;
+  result.text_identity = view;
   result.raw_model_provenance =
     std::make_shared<const models::raw_model_provenance_t>(
       models::raw_model_provenance_t {
@@ -4546,7 +4489,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_vertical_conditioned));
 
   auto missing_subtitle_state = refined_result;
-  missing_subtitle_state.subtitle_plane_state.Reset();
+  missing_subtitle_state.text_identity.Reset();
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_subtitle_state));
 
   struct supported_shape_t {

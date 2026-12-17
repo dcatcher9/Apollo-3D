@@ -6,28 +6,18 @@
 
 // standard includes
 #include <array>
-#include <optional>
 
 // platform includes
 #include <d3d11.h>
 
 namespace platf::dxgi {
 
-  /** Non-owning prepared pin planes and bindings owned by one production draw. */
-  struct host_sbs_v2_shared_pin_bindings_t {
-    /** Weights, conditioned field and current row/header evidence at t12..t14. */
-    std::array<ID3D11ShaderResourceView *, 3u> planes {};
-    /** Exact SharedPinGeometry constant buffer at b6. */
-    ID3D11Buffer *geometry_constants = nullptr;
-  };
-
   /**
    * Non-owning operands for one already-authorized Host-SBS draw.
    *
    * The caller retains every lifecycle decision: live V2 versus fail-flat, optional P010 MRT,
    * packed-presentation reuse, direct replay, and offline timing. The recorder only emits the
-   * common D3D11 binding/draw/unbind sequence. Without shared_pin, pixel constant buffers outside
-   * b2/b3 (for example the live P010 matrix at b0 or direct-replay constants at b4) remain caller-owned.
+   * common D3D11 binding/draw/unbind sequence.
    */
   struct host_sbs_v2_draw_command_t {
     std::array<ID3D11RenderTargetView *, 2u> render_targets {};
@@ -36,23 +26,21 @@ namespace platf::dxgi {
     ID3D11PixelShader *pixel_shader = nullptr;
     D3D11_VIEWPORT viewport {};
     ID3D11SamplerState *sampler = nullptr;
-    /** Source, Base, state, native glyph matte, joined RGB snapshot, SCP, SCT. */
-    std::array<ID3D11ShaderResourceView *, 7u> shader_resources {};
+    /** The ordinary inverse reads source colour, Base and scene state. */
+    std::array<ID3D11ShaderResourceView *, 3u> shader_resources {};
     /** Exact HostSbsV2Geometry/HostSbsFlatGeometry constant buffer at b2. */
     ID3D11Buffer *geometry_constants = nullptr;
-    /** Optional HostSbsSubtitleRender constants at b3; null disables glyph selection. */
+    /** Group compute constants, also bound at b3 during a diagnostic observation. */
     ID3D11Buffer *subtitle_constants = nullptr;
-    /** Own t0..t14 and b3..b6 for this draw; require an unpredicated immediate context.
-     * The caller has already validated the prepared resources and their device ownership.
-     */
-    std::optional<host_sbs_v2_shared_pin_bindings_t> shared_pin;
+    /** Optional conditioned stereo grid at t15, borrowed until the draw. */
+    ID3D11ShaderResourceView *eye_field = nullptr;
     /** Requested diagnostics only: observe actual bindings before Draw and cleanup. */
     void *bound_draw_observer_state = nullptr;
     void (*observe_bound_draw)(void *, ID3D11DeviceContext *) noexcept = nullptr;
   };
 
-  /** Record one fullscreen-triangle draw and leave all RTVs, t0..t6 and b3 unbound.
-   * A shared-pin draw also clears t7..t14 and b4..b6; b2 remains the recorded geometry.
+  /** Record one fullscreen-triangle draw and leave all RTVs, t0..t5 and b3 unbound.
+   * The per-eye grid at t15 is also unbound. b2 remains the recorded geometry.
    */
   [[nodiscard]] bool record_host_sbs_v2_draw(
     ID3D11DeviceContext *context,

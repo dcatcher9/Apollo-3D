@@ -22,46 +22,6 @@ namespace {
     grouped_limiter_shape_t {1540u, 868u, 193u, 109u},
   };
 
-  // Makes the receipt's plane state one whose mask and depth are usable, with protected text
-  // held at a plane; the condition and the geometry are left as they are.
-  void publish_retained_coverage(receipt::snapshot_words_t &words) {
-    std::array<std::uint32_t, receipt::parallax_state_word_count> geometry_before;
-    std::array<std::uint32_t, receipt::subtitle_condition_word_count> condition_before;
-    std::copy_n(words.begin() + receipt::parallax_state_begin, geometry_before.size(), geometry_before.begin());
-    std::copy_n(words.begin() + receipt::subtitle_condition_begin, condition_before.size(), condition_before.begin());
-    const auto plane_state = receipt::subtitle_plane_begin;
-    // The complete 40-word plane state is inside the receipt, before condition and geometry.
-    static_assert(receipt::subtitle_plane_word_count == 40u);
-    words[plane_state + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
-    words[plane_state + v2::subtitle_plane_current_slot_mask_word] = 1u;
-    words[plane_state + v2::subtitle_plane_adaptive_offset] = 1u;
-    words[plane_state + v2::subtitle_plane_adaptive_offset + 3u] = std::bit_cast<std::uint32_t>(0.01f);
-    words[plane_state + v2::subtitle_plane_adaptive_offset + 12u] = std::bit_cast<std::uint32_t>(v2::display_budget());
-    EXPECT_TRUE(std::equal(geometry_before.begin(), geometry_before.end(), words.begin() + receipt::parallax_state_begin));
-    EXPECT_TRUE(std::equal(condition_before.begin(), condition_before.end(), words.begin() + receipt::subtitle_condition_begin));
-  }
-
-  void publish_active_condition(receipt::snapshot_words_t &words) {
-    const auto plane_state = receipt::subtitle_plane_begin;
-    const auto condition = receipt::subtitle_condition_begin;
-    words[condition] = v2::subtitle_condition_param_schema;
-    words[condition + 1u] = v2::subtitle_condition_param_tag;
-    words[plane_state + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
-    words[plane_state + v2::subtitle_plane_current_slot_mask_word] = 1u;
-    words[condition + 2u] = 1u;
-    words[condition + 4u] = 2u;
-    words[condition + 5u] = words[plane_state + v2::subtitle_plane_adaptive_offset + 3u];
-  }
-
-  void publish_zero_condition(receipt::snapshot_words_t &words) {
-    std::fill_n(words.begin() + receipt::subtitle_condition_begin,
-      receipt::subtitle_condition_word_count, 0u);
-    words[receipt::subtitle_condition_begin] = v2::subtitle_condition_param_schema;
-    words[receipt::subtitle_condition_begin + 1u] = v2::subtitle_condition_param_tag;
-    words[receipt::subtitle_plane_begin + v2::subtitle_plane_flags_word] = 0u;
-    words[receipt::subtitle_plane_begin + v2::subtitle_plane_current_slot_mask_word] = 0u;
-  }
-
   // Gives the receipt's geometry a clock, sealed as the fixture seals its own.
   void publish_geometry_clock(receipt::snapshot_words_t &words, const std::uint64_t timestamp_us) {
     v2::state_words_t state {};
@@ -158,8 +118,8 @@ namespace {
     // The plane carries this frame's clock and the geometry the kept depth's.
     EXPECT_EQ(
       models::host_sbs_gpu_trace::join_u64(
-        words[receipt::subtitle_plane_begin + v2::subtitle_plane_observation_timestamp_offset],
-        words[receipt::subtitle_plane_begin + v2::subtitle_plane_observation_timestamp_offset + 1u]),
+        words[receipt::identity_begin + 24u],
+        words[receipt::identity_begin + 24u + 1u]),
       expected.observation_timestamp_us);
     EXPECT_EQ(
       models::host_sbs_gpu_trace::join_u64(
@@ -182,6 +142,7 @@ namespace {
         // The depth owner and its geometry keep their old clock; the plane keeps this frame's.
         fixture::put_u64(words, receipt::history_owner_begin + 8u, owner_timestamp_us);
         publish_geometry_clock(words, owner_timestamp_us);
+        fixture::put_u64(words, receipt::identity_begin + 20u, owner_timestamp_us);
         const auto kept = receipt::decode(words, expected);
         ASSERT_TRUE(kept);
         EXPECT_TRUE(kept->depth_cache_authorized());
@@ -193,7 +154,7 @@ namespace {
         EXPECT_EQ(kept->subtitle_frame_id, expected.frame_id);
         EXPECT_TRUE(kept->subtitle_is_current());
         // A plane that names the depth owner's clock is not this frame's observation.
-        fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_observation_timestamp_offset, owner_timestamp_us);
+        fixture::put_u64(words, receipt::identity_begin + 24u, owner_timestamp_us);
         EXPECT_FALSE(receipt::decode(words, expected));
       }
     }
@@ -213,123 +174,17 @@ namespace {
     EXPECT_TRUE(decoded->subtitle_is_current());
   }
 
-  TEST(HostSbsGpuCompletionReceipt, CollapsedGeometryClearsCurrentSlotsWithZeroConditioning) {
-    const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
-    auto words = fixture::snapshot(expected, graph::branch_e::infer);
-    auto state = v2::state_initial_words;
-    std::copy_n(words.begin() + receipt::parallax_state_begin, state.size(), state.begin());
-    // Match an established camera after a collapsed current depth observation: its plane holds,
-    // frame authorization and timing are disarmed, and no comparison-history owner is published.
-    state[v2::frame_valid] = std::bit_cast<std::uint32_t>(0.0f);
-    state[v2::renderer_authorization_bits] = 0u;
-    state[v2::gain_last_observation_low] = static_cast<std::uint32_t>(expected.observation_timestamp_us);
-    state[v2::gain_last_observation_high] = static_cast<std::uint32_t>(expected.observation_timestamp_us >> 32u);
-    state[v2::gain_clock_armed] = 0u;
-    state[v2::gain_target_zero] = 0u;
-    state[v2::gain_target_inverse_scale] = 0u;
-    state[v2::gain_target_nearest] = 0u;
-    state[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(state);
-    ASSERT_TRUE(v2::parallax_state_words_are_authenticated(state, expected.raw_coordinate_scale, expected.joint_plane_mode));
-    std::copy(state.begin(), state.end(), words.begin() + receipt::parallax_state_begin);
-    words[receipt::history_owner_begin] = 0u;
-    words[receipt::depth_frame_state_begin + 3u] = std::bit_cast<std::uint32_t>(0.0f);
-    publish_zero_condition(words);
-    ASSERT_TRUE(receipt::decode(words, expected));  // Invalid geometry itself is a valid receipt.
-
-    publish_retained_coverage(words);
-    EXPECT_FALSE(receipt::decode(words, expected));  // Protected text cannot survive invalid geometry.
-    publish_zero_condition(words);
-    const auto decoded = receipt::decode(words, expected);
-    EXPECT_TRUE(decoded);  // The shader copies exact Base and publishes SCP4 with zero payload.
-    if (decoded) {
-      EXPECT_FALSE(decoded->geometry_valid);
-      EXPECT_FALSE(decoded->depth_cache_authorized());
-      EXPECT_TRUE(decoded->subtitle_is_current());
-    }
-
-    // An unavailable geometry publication must never authenticate a forged active conditioner.
-    publish_active_condition(words);
-    EXPECT_FALSE(receipt::decode(words, expected));
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, CurrentCoverageRequiresTheGeometryOwnerClockOnBothBranches) {
+  TEST(HostSbsGpuCompletionReceipt, IdentityRequiresItsOwnFrameDomainAndOwnerClock) {
     const auto expected = fixture::expected();
-    for (const auto branch : {graph::branch_e::infer, graph::branch_e::reuse}) {
-      SCOPED_TRACE(branch == graph::branch_e::infer ? "inferred depth" : "kept depth");
-      auto words = fixture::snapshot(expected, branch);
-      publish_retained_coverage(words);
-      publish_active_condition(words);
-      const auto active = receipt::decode(words, expected);
-      ASSERT_TRUE(active);
-      EXPECT_TRUE(active->depth_cache_authorized());
-      EXPECT_TRUE(active->subtitle_is_current());
-      const auto geometry_time = models::host_sbs_gpu_trace::join_u64(
-        words[receipt::parallax_state_begin + v2::gain_last_observation_low],
-        words[receipt::parallax_state_begin + v2::gain_last_observation_high]);
-      EXPECT_EQ(geometry_time, active->depth_owner_timestamp_us);
-      if (branch == graph::branch_e::reuse) {
-        // The text is this frame's, but the scene it is held against is the kept one: a geometry
-        // clock that names this frame is not the depth owner's.
-        ASSERT_NE(geometry_time, expected.observation_timestamp_us);
-        auto current_clock = words;
-        publish_geometry_clock(current_clock, expected.observation_timestamp_us);
-        EXPECT_FALSE(receipt::decode(current_clock, expected));
+    for (auto branch : {graph::branch_e::infer, graph::branch_e::reuse}) {
+      auto good = fixture::snapshot(expected, branch);
+      ASSERT_TRUE(receipt::decode(good, expected));
+      for (auto index : {0u, 1u, 2u, 3u, 4u, 6u, 14u, 15u, 20u, 22u, 23u, 24u, 26u, 27u, 28u, 31u}) {
+        auto words = good;
+        words[receipt::identity_begin + index] ^= 4u;
+        EXPECT_FALSE(receipt::decode(words, expected)) << index;
       }
-
-      // A complete valid seal for an older observation still lacks current conditioning authority.
-      auto state = v2::state_initial_words;
-      std::copy_n(words.begin() + receipt::parallax_state_begin, state.size(), state.begin());
-      state[v2::gain_last_observation_low] = static_cast<std::uint32_t>(geometry_time - 1u);
-      state[v2::gain_last_observation_high] = static_cast<std::uint32_t>((geometry_time - 1u) >> 32u);
-      state[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(state);
-      ASSERT_TRUE(v2::parallax_state_words_are_authenticated(state, expected.raw_coordinate_scale, expected.joint_plane_mode));
-      std::copy(state.begin(), state.end(), words.begin() + receipt::parallax_state_begin);
-      EXPECT_FALSE(receipt::decode(words, expected));
-      publish_zero_condition(words);
-      EXPECT_TRUE(receipt::decode(words, expected));
     }
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, CurrentCoverageRequiresZeroReservedIdentityWordsOnBothBranches) {
-    const auto expected = fixture::expected();
-    for (const auto branch : {graph::branch_e::infer, graph::branch_e::reuse}) {
-      SCOPED_TRACE(branch == graph::branch_e::infer ? "inferred depth" : "kept depth");
-      auto words = fixture::snapshot(expected, branch);
-      publish_retained_coverage(words);
-      publish_active_condition(words);
-      ASSERT_TRUE(receipt::decode(words, expected));
-      // Mandatory geometry and plane_state words own this relation. Diagnostic depth-health bytes
-      // deliberately remain unchanged, so they cannot supply or revoke functional authority.
-      words[receipt::parallax_state_begin + v2::control_reserved_0] = 1u;
-      EXPECT_FALSE(receipt::decode(words, expected));
-      publish_zero_condition(words);
-      EXPECT_TRUE(receipt::decode(words, expected));
-      words[receipt::parallax_state_begin + v2::control_reserved_0] = 0u;
-      words[receipt::subtitle_plane_begin + v2::subtitle_plane_identity_reserved_word] = 1u;
-      publish_active_condition(words);
-      EXPECT_FALSE(receipt::decode(words, expected));
-    }
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, CurrentActiveCoverageUsesV2ValidityWithoutNormalizationAuthority) {
-    const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
-    auto words = fixture::snapshot(expected, graph::branch_e::infer);
-    // Signed finite raw depth can initialize V2 while the independent nonnegative normalization
-    // population is unavailable. That bars comparison reuse, but does not bar the UI conditioner.
-    words[receipt::history_owner_begin] = 0u;
-    words[receipt::depth_frame_state_begin + 3u] = std::bit_cast<std::uint32_t>(0.0f);
-    ASSERT_EQ(words[receipt::parallax_state_begin + v2::frame_valid], std::bit_cast<std::uint32_t>(1.0f));
-    publish_retained_coverage(words);
-    publish_active_condition(words);
-    const auto decoded = receipt::decode(words, expected);
-    ASSERT_TRUE(decoded);
-    EXPECT_FALSE(decoded->geometry_valid);
-    EXPECT_FALSE(decoded->depth_owner_valid);
-    EXPECT_FALSE(decoded->depth_cache_authorized());
-    EXPECT_TRUE(decoded->subtitle_is_current());
-    publish_zero_condition(words);
-    publish_retained_coverage(words);  // Keep the claim of protected text while forging an inactive condition.
-    EXPECT_FALSE(receipt::decode(words, expected));
   }
 
   TEST(HostSbsGpuCompletionReceipt, BothBranchesObserveTheCurrentSubtitleBesideTheirDepthOwner) {
@@ -363,14 +218,14 @@ namespace {
     // The plane names this frame: neither the depth owner (7) nor any other frame.
     for (const auto subtitle_frame : {6u, 7u, 8u, 11u, 13u}) {
       auto words = good;
-      fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_frame_offset, subtitle_frame);
+      fixture::put_u64(words, receipt::identity_begin + 4u, subtitle_frame);
       EXPECT_FALSE(receipt::decode(words, expected)) << "subtitle frame " << subtitle_frame;
     }
     // The shape a reuse had while it held the text with the depth: the plane names the depth
     // owner's frame and clock.
     auto held = good;
-    fixture::put_u64(held, receipt::subtitle_plane_begin + v2::subtitle_plane_frame_offset, decoded->depth_owner_frame_id);
-    fixture::put_u64(held, receipt::subtitle_plane_begin + v2::subtitle_plane_observation_timestamp_offset,
+    fixture::put_u64(held, receipt::identity_begin + 4u, decoded->depth_owner_frame_id);
+    fixture::put_u64(held, receipt::identity_begin + 24u,
       decoded->depth_owner_timestamp_us);
     EXPECT_FALSE(receipt::decode(held, expected));
     // The same with no observation record at all, as that reuse published it.
@@ -492,86 +347,21 @@ namespace {
     expected.analysis_generation = 0u;  // Full-source domains legitimately use generation zero.
     auto words = fixture::snapshot(expected, graph::branch_e::infer);
     ASSERT_TRUE(receipt::decode(words, expected));
-    fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_analysis_generation_offset, expected.domain_tag);
+    fixture::put_u64(words, receipt::identity_begin + 6u, expected.domain_tag);
     EXPECT_FALSE(receipt::decode(words, expected));
     words = fixture::snapshot(expected, graph::branch_e::infer);
-    fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_frame_offset, expected.frame_id - 1u);
+    fixture::put_u64(words, receipt::identity_begin + 4u, expected.frame_id - 1u);
     EXPECT_FALSE(receipt::decode(words, expected));
     words = fixture::snapshot(expected, graph::branch_e::infer);
-    words[receipt::subtitle_plane_begin + 2u] |= 1u << 31u;
+    words[receipt::identity_begin + 2u] |= 1u << 31u;
     EXPECT_FALSE(receipt::decode(words, expected));
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, ConditionPublicationMustMatchFullCurrentController) {
-    const auto expected = fixture::expected();
-    const auto plane_state = receipt::subtitle_plane_begin;
-    const auto condition = receipt::subtitle_condition_begin;
-    auto words = fixture::snapshot(expected);
-    ASSERT_TRUE(receipt::decode(words, expected));  // Legal empty has schema/tag and zero payload.
-    words[condition + 5u] = 1u;
-    EXPECT_FALSE(receipt::decode(words, expected));
-    words = fixture::snapshot(expected);
-    publish_retained_coverage(words);
-    publish_active_condition(words);
-    ASSERT_TRUE(receipt::decode(words, expected));
-    words[condition + 4u] = 1u;
-    EXPECT_FALSE(receipt::decode(words, expected));  // No birth or per-pixel fade.
-    words[condition + 4u] = 2u;
-    words[condition + 5u] ^= 1u;
-    EXPECT_FALSE(receipt::decode(words, expected));
-
-    publish_active_condition(words);
-    for (const auto offset : {v2::subtitle_plane_reserved_offset,
-           v2::subtitle_plane_adaptive_offset + 2u,
-           v2::subtitle_plane_adaptive_offset + 12u,
-           v2::subtitle_plane_adaptive_offset + 14u}) {
-      auto corrupt = words;
-      corrupt[plane_state + offset] = 0xffffffffu;
-      EXPECT_FALSE(receipt::decode(corrupt, expected));
-    }
-    // Word 3 says whether a pixel is protected, 0 or 1; 5 is not a value it takes.
-    words[plane_state + v2::subtitle_plane_current_slot_mask_word] = 5u;
-    EXPECT_FALSE(receipt::decode(words, expected));
-  }
-
-  // The plane state's counts (tail words 13, 14 and 15) are protected pixels of the source
-  // picture, so the area they are a share of is the source's width by its height.
-  TEST(HostSbsGpuCompletionReceipt, PlaneCountsAreSharesOfTheSourcePicture) {
-    const auto expected = fixture::expected();
-    constexpr auto tail = receipt::subtitle_plane_begin + v2::subtitle_plane_adaptive_offset;
-    const auto source_area = expected.subtitle_domain[0u] * expected.subtitle_domain[1u];
-    const auto field_area = expected.subtitle_domain[2u] * expected.subtitle_domain[3u];
-    ASSERT_GT(source_area, field_area);
-    ASSERT_EQ(source_area % 50u, 0u);
-    auto words = fixture::snapshot(expected, graph::branch_e::infer);
-    publish_retained_coverage(words);
-    publish_active_condition(words);
-    ASSERT_TRUE(receipt::decode(words, expected));
-
-    // More pixels can be protected than the field has cells, up to every pixel of the picture.
-    words[tail + 13u] = field_area + 1u;
-    EXPECT_TRUE(receipt::decode(words, expected));
-    words[tail + 13u] = source_area;
-    EXPECT_TRUE(receipt::decode(words, expected));
-    words[tail + 13u] = source_area + 1u;
-    EXPECT_FALSE(receipt::decode(words, expected));
-
-    // The pixels no level clears reach the bound's flag (4) only above a fiftieth of the
-    // picture's pixels, while they stay under a fifth of the protected ones.
-    words[tail + 13u] = source_area;
-    words[tail + 14u] = source_area / 50u;
-    EXPECT_TRUE(receipt::decode(words, expected));
-    words[tail + 14u] = source_area / 50u + 1u;
-    EXPECT_FALSE(receipt::decode(words, expected));
-    words[tail + 1u] = 4u;
-    EXPECT_TRUE(receipt::decode(words, expected));
   }
 
   TEST(HostSbsGpuCompletionReceipt, AbstentionCannotClaimAnExecutedValidEmptyTextMaskRecord) {
     const auto expected = fixture::expected(graph::work_flag_e::subtitle_observation);
     auto words = fixture::snapshot(expected, graph::branch_e::infer, false);
     ASSERT_TRUE(receipt::decode(words, expected));
-    words[receipt::subtitle_plane_begin + v2::subtitle_plane_flags_word] = v2::subtitle_plane_current_valid_flag;
+    words[receipt::identity_begin + 2] = words[receipt::identity_begin + 23] = 1u;
     EXPECT_FALSE(receipt::decode(words, expected));
   }
 
@@ -594,8 +384,7 @@ namespace {
       EXPECT_FALSE(empty->text_protected);
 
       // The picture shows it: the observation that ran without the mask network holds text.
-      publish_retained_coverage(words);
-      publish_active_condition(words);
+      words[receipt::identity_begin + 2] = words[receipt::identity_begin + 23] = words[receipt::identity_begin + 27] = 1u;
       EXPECT_EQ(words[56u], 1u);
       EXPECT_EQ(words[52u], 0u);
       const auto held = receipt::decode(words, expected);
@@ -612,7 +401,7 @@ namespace {
       EXPECT_FALSE(receipt::decode(words, found));
       if (branch == graph::branch_e::reuse) {
         // Given text is this frame's too: a plane that names the kept depth's frame is refused.
-        fixture::put_u64(words, receipt::subtitle_plane_begin + v2::subtitle_plane_frame_offset, held->depth_owner_frame_id);
+        fixture::put_u64(words, receipt::identity_begin + 4u, held->depth_owner_frame_id);
         EXPECT_FALSE(receipt::decode(words, expected));
       }
     }
@@ -633,115 +422,18 @@ namespace {
     }
   }
 
-  TEST(HostSbsGpuCompletionReceipt, CurrentHistoryResetMaskIsAnEightBitSubsetOfCurrentSlots) {
-    const auto expected = fixture::expected();
-    const auto plane_state = receipt::subtitle_plane_begin;
-    auto words = fixture::snapshot(expected, graph::branch_e::infer);
-    publish_retained_coverage(words);
-    publish_active_condition(words);
-    words[plane_state + v2::subtitle_plane_history_reset_mask_word] = 1u;
-    const auto valid = receipt::decode(words, expected);
-    ASSERT_TRUE(valid);
-    EXPECT_TRUE(valid->subtitle_is_current());
-    // This proves header integrity, not the reduction or prior-P witness that produced the bit.
-    for (const auto forged : {2u, 256u, 0xffffffffu}) {
-      auto corrupt = words;
-      corrupt[plane_state + v2::subtitle_plane_history_reset_mask_word] = forged;
-      EXPECT_FALSE(receipt::decode(corrupt, expected)) << "mask=" << forged;
-    }
-    for (auto reserved = v2::subtitle_plane_reserved_offset;
-         reserved < v2::subtitle_plane_reserved_offset + v2::subtitle_plane_reserved_word_count; ++reserved) {
-      auto corrupt = words;
-      corrupt[plane_state + reserved] = 1u;
-      EXPECT_FALSE(receipt::decode(corrupt, expected));
-    }
-    for (const auto malformed : {5u, 6u, 7u, 13u, 14u, 15u, 16u}) {
-      auto malformed_warmup = words;
-      malformed_warmup[plane_state + v2::subtitle_plane_warmup_word] = malformed;
-      EXPECT_FALSE(receipt::decode(malformed_warmup, expected)) << "warmup=" << malformed;
-    }
-    for (const auto legal : {0u, 1u, 2u, 3u, 4u, 8u, 9u, 10u, 11u, 12u}) {
-      auto retired_warmup = words;
-      retired_warmup[plane_state + v2::subtitle_plane_warmup_word] = legal;
-      EXPECT_EQ(bool(receipt::decode(retired_warmup, expected)), legal == 0u)
-        << "only canonical zero remains legal, warmup=" << legal;
-    }
-    publish_zero_condition(words);
-    EXPECT_FALSE(receipt::decode(words, expected)); // A state without protected text cannot carry a reset bit.
-    words[plane_state + v2::subtitle_plane_history_reset_mask_word] = 0u;
-    EXPECT_TRUE(receipt::decode(words, expected));
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, ReuseObservationMayCarryAResetMaskForItsOwnFrame) {
-    const auto expected = fixture::expected();
-    const auto plane_state = receipt::subtitle_plane_begin;
-    auto words = fixture::snapshot(expected, graph::branch_e::reuse);
-    publish_retained_coverage(words);
-    publish_active_condition(words);
-    words[plane_state + v2::subtitle_plane_history_reset_mask_word] = 1u;
-    const auto kept = receipt::decode(words, expected);
-    ASSERT_TRUE(kept);
-    EXPECT_EQ(kept->depth, receipt::depth_disposition_e::reuse);
-    EXPECT_EQ(kept->subtitle, receipt::subtitle_disposition_e::optional_text_mask);
-    EXPECT_EQ(kept->subtitle_frame_id, expected.frame_id);
-    EXPECT_TRUE(kept->subtitle_is_current());
-    // The same header rule as for an inferred depth: the bit names a protected slot.
-    words[plane_state + v2::subtitle_plane_history_reset_mask_word] = 2u;
-    EXPECT_FALSE(receipt::decode(words, expected));
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, EqualSourceClockReuseKeepsOriginalDepthOwnerAndObservesItsFrame) {
-    const auto expected = fixture::expected();
-    auto words = fixture::snapshot(expected);
-    // The kept depth's owner carries the same source clock as this frame; the plane already does.
-    fixture::put_u64(words, receipt::history_owner_begin + 8u, expected.observation_timestamp_us);
-    publish_geometry_clock(words, expected.observation_timestamp_us);
-    const auto kept = receipt::decode(words, expected);
-    ASSERT_TRUE(kept);
-    EXPECT_EQ(kept->depth, receipt::depth_disposition_e::reuse);
-    EXPECT_EQ(kept->depth_owner_frame_id, expected.baseline_frame_id);
-    EXPECT_EQ(kept->depth_owner_timestamp_us, expected.observation_timestamp_us);
-    EXPECT_EQ(kept->subtitle, receipt::subtitle_disposition_e::optional_text_mask);
-    EXPECT_EQ(kept->subtitle_frame_id, expected.frame_id);
-    EXPECT_TRUE(kept->subtitle_is_current());
-    fixture::put_u64(words, receipt::history_owner_begin + 8u, expected.observation_timestamp_us + 1u);
-    EXPECT_FALSE(receipt::decode(words, expected));
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, RetiredApproachStateCannotAuthorizeProtectionOnEitherBranch) {
-    const auto expected = fixture::expected();
-    constexpr auto tail = receipt::subtitle_plane_begin + v2::subtitle_plane_adaptive_offset;
-    for (const auto branch : {graph::branch_e::infer, graph::branch_e::reuse}) {
-      auto good = fixture::snapshot(expected, branch);
-      publish_retained_coverage(good);
-      publish_active_condition(good);
-      ASSERT_TRUE(receipt::decode(good, expected));
-      for (const auto offset : {6u, 7u, 10u}) {
-        auto retired = good;
-        retired[tail + offset] = 1u;
-        EXPECT_FALSE(receipt::decode(retired, expected)) << "retired approach word " << offset;
-      }
-      auto retired = good;
-      retired[tail + 1u] = 9u;  // Former approach flag plus a valid accepted clock.
-      fixture::put_u64(retired, tail + 4u, expected.observation_timestamp_us);
-      fixture::put_u64(retired, tail + 6u, expected.observation_timestamp_us);
-      retired[tail + 10u] = 1u;
-      EXPECT_FALSE(receipt::decode(retired, expected));
-    }
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, CurrentPlaneRequiresExactSourceClockAndCompleteDomain) {
+  TEST(HostSbsGpuCompletionReceipt, CurrentIdentityRequiresExactSourceClockAndCompleteDomain) {
     const auto expected = fixture::expected();
     for (const auto branch : {graph::branch_e::infer, graph::branch_e::reuse}) {
       const auto good = fixture::snapshot(expected, branch);
       ASSERT_TRUE(receipt::decode(good, expected));
       for (std::size_t index = 0u; index < expected.subtitle_domain.size(); ++index) {
         auto bad = good;
-        bad[receipt::subtitle_plane_begin + v2::subtitle_plane_source_extent_offset + index] ^= 1u;
+        bad[receipt::identity_begin + std::array {8u,9u,12u,13u,16u,17u,18u,19u}[index]] ^= 1u;
         EXPECT_FALSE(receipt::decode(bad, expected));
       }
       auto bad = good;
-      ++bad[receipt::subtitle_plane_begin + v2::subtitle_plane_observation_timestamp_offset];
+      ++bad[receipt::identity_begin + 24u];
       EXPECT_FALSE(receipt::decode(bad, expected));
     }
   }
@@ -749,59 +441,12 @@ namespace {
   TEST(HostSbsGpuCompletionReceipt, UnprojectableAbstentionRetainsExactInactiveSourceIdentity) {
     auto expected = fixture::expected(graph::work_flag_e::subtitle_observation,
       receipt::submission_class_e::force_infer);
-    expected.subtitle_domain = {1u,1080u,770u,434u,0u,0u,384u,0u,386u,434u};
+    expected.subtitle_domain = {1u,1080u,770u,434u,384u,0u,386u,434u};
     const auto words = fixture::snapshot(expected,graph::branch_e::infer);
     const auto decoded = receipt::decode(words,expected);
     ASSERT_TRUE(decoded);
-    EXPECT_EQ(decoded->subtitle,receipt::subtitle_disposition_e::abstention);
     EXPECT_TRUE(decoded->subtitle_is_current());
-    EXPECT_TRUE(decoded->depth_cache_authorized());
-    for (const auto offset : {
-           v2::subtitle_plane_frame_offset,
-           v2::subtitle_plane_analysis_generation_offset,
-           v2::subtitle_plane_observation_timestamp_offset,
-           v2::subtitle_plane_source_extent_offset,
-           v2::subtitle_plane_field_extent_offset,
-           // The two reserved words after the field extent.
-           v2::subtitle_plane_field_extent_offset + 2u,
-           v2::subtitle_plane_field_extent_offset + 3u,
-           v2::subtitle_plane_content_offset,
-         }) {
-      auto stale = words;
-      stale[receipt::subtitle_plane_begin + offset] ^= 1u;
-      EXPECT_FALSE(receipt::decode(stale,expected)) << offset;
-    }
-    for (const auto offset : {
-           v2::subtitle_plane_flags_word,
-           v2::subtitle_plane_current_slot_mask_word,
-           v2::subtitle_plane_history_reset_mask_word,
-           v2::subtitle_plane_warmup_word,
-           v2::subtitle_plane_adaptive_offset,
-         }) {
-      auto active = words;
-      active[receipt::subtitle_plane_begin + offset] = 1u;
-      EXPECT_FALSE(receipt::decode(active,expected)) << offset;
-    }
-    auto active_condition = words;
-    active_condition[receipt::subtitle_condition_begin + v2::subtitle_condition_param_active_word] =
-      v2::subtitle_condition_param_fully_active_value;
-    EXPECT_FALSE(receipt::decode(active_condition,expected));
-  }
-
-  TEST(HostSbsGpuCompletionReceipt, InvalidProbeRetainsCurrentUnionWithoutConditioningAuthority) {
-    const auto expected = fixture::expected();
-    auto words = fixture::snapshot(expected, graph::branch_e::infer);
-    publish_retained_coverage(words);
-    publish_active_condition(words);
-    const auto tail = receipt::subtitle_plane_begin + v2::subtitle_plane_adaptive_offset;
-    words[tail + 13u] = 1000u;
-    words[tail + 15u] = 1u;
-    EXPECT_FALSE(receipt::decode(words, expected));  // Invalid Base samples cannot condition.
-    std::fill_n(words.begin() + receipt::subtitle_condition_begin + 2u, 4u, 0u);
-    ASSERT_TRUE(receipt::decode(words, expected));
-    EXPECT_EQ(words[receipt::subtitle_plane_begin + v2::subtitle_plane_current_slot_mask_word], 1u);
-    words[receipt::subtitle_condition_begin + 5u] = words[tail + 3u];
-    EXPECT_FALSE(receipt::decode(words, expected));  // Inactive target must be positive zero.
+    EXPECT_FALSE(decoded->text_protected);
   }
 
   TEST(HostSbsGpuCompletionReceipt, PublicationSequenceRejectsStaleBorrowedResourcesWithRepeatedFrameId) {

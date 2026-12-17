@@ -129,24 +129,14 @@ HOST_SBS_TEXT_MASK_PREPROCESS = ShaderSpec(
     source_entrypoint="main",
     source_target="cs_5_0",
 )
-HOST_SBS_TEXT_PLANE_BEGIN = ShaderSpec(
-    source_file="host_sbs_text_plane_cs.hlsl",
+HOST_SBS_TEXT_IDENTITY = ShaderSpec(
+    source_file="host_sbs_text_identity_cs.hlsl",
     source_entrypoint="begin_main",
     source_target="cs_5_0",
 )
 HOST_SBS_TEXT_MASK_RESOLVE = ShaderSpec(
     source_file="host_sbs_text_mask_cs.hlsl",
     source_entrypoint="main_cs",
-    source_target="cs_5_0",
-)
-HOST_SBS_TEXT_PLANE_COUNT = ShaderSpec(
-    source_file="host_sbs_text_plane_cs.hlsl",
-    source_entrypoint="count_main",
-    source_target="cs_5_0",
-)
-HOST_SBS_TEXT_PLANE_RESOLVE = ShaderSpec(
-    source_file="host_sbs_text_plane_cs.hlsl",
-    source_entrypoint="resolve_main",
     source_target="cs_5_0",
 )
 HOST_SBS_NEAR_IDENTICAL_FUSED_PREPROCESS = ShaderSpec(
@@ -209,40 +199,75 @@ SBS_FLAT_IDENTITY = ShaderSpec(
     source_entrypoint="main_ps",
     source_target="ps_5_0",
 )
-HOST_SBS_SHARED_UI_WARP_INITIALIZE = ShaderSpec(
-    source_file="host_sbs_shared_ui_warp.hlsl",
-    source_entrypoint="initialize_main",
+HOST_SBS_GROUP_SEED = ShaderSpec(
+    source_file="host_sbs_text_groups_cs.hlsl",
+    source_entrypoint="seed_main",
     source_target="cs_5_0",
 )
-HOST_SBS_SHARED_UI_WARP_PIN = ShaderSpec(
-    source_file="host_sbs_shared_ui_warp.hlsl",
-    source_entrypoint="HostBinaryPinCS",
+HOST_SBS_GROUP_SEED_LARGE = ShaderSpec(
+    source_file="host_sbs_text_groups_cs.hlsl",
+    source_entrypoint="seed_large_main",
     source_target="cs_5_0",
 )
-HOST_SBS_SHARED_UI_WARP_PREPARE = ShaderSpec(
-    source_file="host_sbs_shared_ui_warp.hlsl",
-    source_entrypoint="prepare_main",
+HOST_SBS_GROUP_LINK = ShaderSpec(
+    source_file="host_sbs_text_groups_cs.hlsl",
+    source_entrypoint="link_main",
     source_target="cs_5_0",
 )
-HOST_SBS_SHARED_UI_WARP_DRAW = ShaderSpec(
-    source_file="host_sbs_shared_ui_warp.hlsl",
-    source_entrypoint="shared_pin_main_ps",
-    source_target="ps_5_0",
+HOST_SBS_GROUP_FLATTEN = ShaderSpec(
+    source_file="host_sbs_text_groups_cs.hlsl",
+    source_entrypoint="flatten_main",
+    source_target="cs_5_0",
 )
-HOST_SBS_SHARED_UI_WARP_MAPPING = ShaderSpec(
-    source_file="host_sbs_shared_ui_warp.hlsl",
-    source_entrypoint="shared_pin_mapping_ps",
-    source_target="ps_5_0",
+HOST_SBS_GROUP_FILTER = ShaderSpec(
+    source_file="host_sbs_text_groups_cs.hlsl",
+    source_entrypoint="filter_main",
+    source_target="cs_5_0",
 )
-HOST_SBS_SHARED_UI_WARP_COVERAGE = ShaderSpec(
-    source_file="host_sbs_shared_ui_warp.hlsl",
-    source_entrypoint="shared_pin_coverage_ps",
-    source_target="ps_5_0",
+HOST_SBS_GROUP_DRAW_SEED = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="seed_main",
+    source_target="cs_5_0",
 )
-HOST_SBS_SHARED_UI_WARP_BOUNDARY = ShaderSpec(
-    source_file="host_sbs_shared_ui_warp.hlsl",
-    source_entrypoint="shared_pin_boundary_ps",
-    source_target="ps_5_0",
+HOST_SBS_GROUP_DRAW_SEED_LARGE = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="seed_large_main",
+    source_target="cs_5_0",
+)
+HOST_SBS_GROUP_DRAW_FLATTEN = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="flatten_main",
+    source_target="cs_5_0",
+)
+HOST_SBS_GROUP_DRAW_FILTER = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="filter_main",
+    source_target="cs_5_0",
+)
+HOST_SBS_GROUP_ROWS = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="rows_main",
+    source_target="cs_5_0",
+)
+HOST_SBS_GROUP_COLLECT = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="collect_main",
+    source_target="cs_5_0",
+)
+HOST_SBS_GROUP_HISTOGRAM = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="histogram_main",
+    source_target="cs_5_0",
+)
+HOST_SBS_GROUP_QUANTILES = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="quantiles_main",
+    source_target="cs_5_0",
+)
+HOST_SBS_GROUP_FIELD = ShaderSpec(
+    source_file="host_sbs_group_planes_cs.hlsl",
+    source_entrypoint="field_main",
+    source_target="cs_5_0",
 )
 HOST_SBS_TEXT_GIVEN_MASK_OBSERVE = ShaderSpec(
     source_file="host_sbs_text_given_mask_cs.hlsl",
@@ -277,10 +302,8 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "depth_coordinate_v2_vertical_limit_compact": DEPTH_COORDINATE_V2_VERTICAL_LIMIT_COMPACT,
     "depth_coordinate_v2_limit_compact": DEPTH_COORDINATE_V2_LIMIT_COMPACT,
     "host_sbs_text_mask_preprocess": HOST_SBS_TEXT_MASK_PREPROCESS,
-    "host_sbs_text_plane_begin": HOST_SBS_TEXT_PLANE_BEGIN,
+    "host_sbs_text_identity": HOST_SBS_TEXT_IDENTITY,
     "host_sbs_text_mask_resolve": HOST_SBS_TEXT_MASK_RESOLVE,
-    "host_sbs_text_plane_count": HOST_SBS_TEXT_PLANE_COUNT,
-    "host_sbs_text_plane_resolve": HOST_SBS_TEXT_PLANE_RESOLVE,
     "host_sbs_near_identical_fused_preprocess": HOST_SBS_NEAR_IDENTICAL_FUSED_PREPROCESS,
     "host_sbs_near_identical_tiled_preprocess": HOST_SBS_NEAR_IDENTICAL_TILED_PREPROCESS,
     "host_sbs_near_identical_resolve": HOST_SBS_NEAR_IDENTICAL_RESOLVE,
@@ -293,13 +316,20 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "parallax_v2_live_mask": PARALLAX_V2_LIVE_MASK,
     "sbs_reprojection_vertex": SBS_REPROJECTION_VERTEX,
     "sbs_flat_identity": SBS_FLAT_IDENTITY,
-    "host_sbs_shared_ui_warp_initialize": HOST_SBS_SHARED_UI_WARP_INITIALIZE,
-    "host_sbs_shared_ui_warp_pin": HOST_SBS_SHARED_UI_WARP_PIN,
-    "host_sbs_shared_ui_warp_prepare": HOST_SBS_SHARED_UI_WARP_PREPARE,
-    "host_sbs_shared_ui_warp_draw": HOST_SBS_SHARED_UI_WARP_DRAW,
-    "host_sbs_shared_ui_warp_mapping": HOST_SBS_SHARED_UI_WARP_MAPPING,
-    "host_sbs_shared_ui_warp_coverage": HOST_SBS_SHARED_UI_WARP_COVERAGE,
-    "host_sbs_shared_ui_warp_boundary": HOST_SBS_SHARED_UI_WARP_BOUNDARY,
+    "host_sbs_group_seed": HOST_SBS_GROUP_SEED,
+    "host_sbs_group_seed_large": HOST_SBS_GROUP_SEED_LARGE,
+    "host_sbs_group_link": HOST_SBS_GROUP_LINK,
+    "host_sbs_group_flatten": HOST_SBS_GROUP_FLATTEN,
+    "host_sbs_group_filter": HOST_SBS_GROUP_FILTER,
+    "host_sbs_group_draw_seed": HOST_SBS_GROUP_DRAW_SEED,
+    "host_sbs_group_draw_seed_large": HOST_SBS_GROUP_DRAW_SEED_LARGE,
+    "host_sbs_group_draw_flatten": HOST_SBS_GROUP_DRAW_FLATTEN,
+    "host_sbs_group_draw_filter": HOST_SBS_GROUP_DRAW_FILTER,
+    "host_sbs_group_rows": HOST_SBS_GROUP_ROWS,
+    "host_sbs_group_collect": HOST_SBS_GROUP_COLLECT,
+    "host_sbs_group_histogram": HOST_SBS_GROUP_HISTOGRAM,
+    "host_sbs_group_quantiles": HOST_SBS_GROUP_QUANTILES,
+    "host_sbs_group_field": HOST_SBS_GROUP_FIELD,
     "host_sbs_text_given_mask_observe": HOST_SBS_TEXT_GIVEN_MASK_OBSERVE,
     "host_sbs_text_given_mask_judge": HOST_SBS_TEXT_GIVEN_MASK_JUDGE,
     "host_sbs_text_given_mask_matte": HOST_SBS_TEXT_GIVEN_MASK_MATTE,
@@ -321,7 +351,7 @@ PREPROCESS_GROUP = ClosureGroup(
 PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
     name="parallax_v2_producer",
     description=(
-        "Complete authenticated producer: the depth model's input and the text mask network's, the final coordinate, and the text mask with its plane."
+        "Complete authenticated producer: the depth model's input and the text mask network's, the final coordinate, and the completed text mask and identity."
     ),
     specs=(
         HOST_SBS_NEAR_IDENTICAL_FUSED_PREPROCESS,
@@ -339,13 +369,11 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         DEPTH_COORDINATE_V2_VERTICAL_LIMIT_COMPACT,
         DEPTH_COORDINATE_V2_LIMIT_COMPACT,
         HOST_SBS_TEXT_MASK_PREPROCESS,
-        HOST_SBS_TEXT_PLANE_BEGIN,
+        HOST_SBS_TEXT_IDENTITY,
         HOST_SBS_TEXT_MASK_RESOLVE,
-        HOST_SBS_TEXT_PLANE_COUNT,
-        HOST_SBS_TEXT_PLANE_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="6c119d1cd8d1f1889a4388dde2951d9b242a464af5b630e0064abd207d23727d",
+    pinned_source_closure_sha256="ea340983298105719bb1b68497399e016887456b4436c38e158b8fc76979bb31",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(
@@ -409,7 +437,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_REPROJECTION_VERTEX,
     ),
     root="",
-    pinned_source_closure_sha256="13aa907f7a508b1af9bc179af12c7351b4ea848831cf67d85302b64a6ca09352",
+    pinned_source_closure_sha256="9ac8d5970f1ba0d083d0277ac0e3d18fc306c1bef463f557ea19e5f65bd6d737",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(
@@ -450,30 +478,26 @@ PARALLAX_V2_LIVE_DIAGNOSTIC_GROUP = ClosureGroup(
     pinned_source_closure_sha256=None,
 )
 
-SHARED_UI_WARP_COMPLETED_GROUP = ClosureGroup(
-    name="shared_ui_warp_completed",
+TEXT_GROUP_PLANES_GROUP = ClosureGroup(
+    name="text_group_planes",
     description=(
-        "Completed shared UI warp: pin weights, pin field, draw preparation and the pinned draw."
+        "Spatial text groups, signed depth quantiles and the conditioned per-eye scene field."
     ),
     specs=(
-        HOST_SBS_SHARED_UI_WARP_INITIALIZE,
-        HOST_SBS_SHARED_UI_WARP_PIN,
-        HOST_SBS_SHARED_UI_WARP_PREPARE,
-        HOST_SBS_SHARED_UI_WARP_DRAW,
-    ),
-    root="",
-    pinned_source_closure_sha256=None,
-)
-
-SHARED_UI_WARP_COMPLETED_DIAGNOSTIC_GROUP = ClosureGroup(
-    name="shared_ui_warp_completed_diagnostic",
-    description=(
-        "Dump-only actual-map, coverage and boundary readback of the completed shared UI warp."
-    ),
-    specs=(
-        HOST_SBS_SHARED_UI_WARP_MAPPING,
-        HOST_SBS_SHARED_UI_WARP_COVERAGE,
-        HOST_SBS_SHARED_UI_WARP_BOUNDARY,
+        HOST_SBS_GROUP_SEED,
+        HOST_SBS_GROUP_SEED_LARGE,
+        HOST_SBS_GROUP_LINK,
+        HOST_SBS_GROUP_FLATTEN,
+        HOST_SBS_GROUP_FILTER,
+        HOST_SBS_GROUP_DRAW_SEED,
+        HOST_SBS_GROUP_DRAW_SEED_LARGE,
+        HOST_SBS_GROUP_DRAW_FLATTEN,
+        HOST_SBS_GROUP_DRAW_FILTER,
+        HOST_SBS_GROUP_ROWS,
+        HOST_SBS_GROUP_COLLECT,
+        HOST_SBS_GROUP_HISTOGRAM,
+        HOST_SBS_GROUP_QUANTILES,
+        HOST_SBS_GROUP_FIELD,
     ),
     root="",
     pinned_source_closure_sha256=None,
@@ -504,7 +528,6 @@ CLOSURE_GROUPS: Dict[str, ClosureGroup] = {
     "parallax_v2_p010_y": PARALLAX_V2_P010_Y_GROUP,
     "sbs_flat_fallback": SBS_FLAT_FALLBACK_GROUP,
     "parallax_v2_live_diagnostic": PARALLAX_V2_LIVE_DIAGNOSTIC_GROUP,
-    "shared_ui_warp_completed": SHARED_UI_WARP_COMPLETED_GROUP,
-    "shared_ui_warp_completed_diagnostic": SHARED_UI_WARP_COMPLETED_DIAGNOSTIC_GROUP,
+    "text_group_planes": TEXT_GROUP_PLANES_GROUP,
     "text_given_mask": TEXT_GIVEN_MASK_GROUP,
 }

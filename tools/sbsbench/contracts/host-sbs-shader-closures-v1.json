@@ -101,8 +101,8 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_text_plane_begin",
-      "source_file": "host_sbs_text_plane_cs.hlsl",
+      "name": "host_sbs_text_identity",
+      "source_file": "host_sbs_text_identity_cs.hlsl",
       "source_entrypoint": "begin_main",
       "source_target": "cs_5_0"
     },
@@ -110,18 +110,6 @@
       "name": "host_sbs_text_mask_resolve",
       "source_file": "host_sbs_text_mask_cs.hlsl",
       "source_entrypoint": "main_cs",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_text_plane_count",
-      "source_file": "host_sbs_text_plane_cs.hlsl",
-      "source_entrypoint": "count_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_text_plane_resolve",
-      "source_file": "host_sbs_text_plane_cs.hlsl",
-      "source_entrypoint": "resolve_main",
       "source_target": "cs_5_0"
     },
     {
@@ -197,46 +185,88 @@
       "source_target": "ps_5_0"
     },
     {
-      "name": "host_sbs_shared_ui_warp_initialize",
-      "source_file": "host_sbs_shared_ui_warp.hlsl",
-      "source_entrypoint": "initialize_main",
+      "name": "host_sbs_group_seed",
+      "source_file": "host_sbs_text_groups_cs.hlsl",
+      "source_entrypoint": "seed_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_shared_ui_warp_pin",
-      "source_file": "host_sbs_shared_ui_warp.hlsl",
-      "source_entrypoint": "HostBinaryPinCS",
+      "name": "host_sbs_group_seed_large",
+      "source_file": "host_sbs_text_groups_cs.hlsl",
+      "source_entrypoint": "seed_large_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_shared_ui_warp_prepare",
-      "source_file": "host_sbs_shared_ui_warp.hlsl",
-      "source_entrypoint": "prepare_main",
+      "name": "host_sbs_group_link",
+      "source_file": "host_sbs_text_groups_cs.hlsl",
+      "source_entrypoint": "link_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_shared_ui_warp_draw",
-      "source_file": "host_sbs_shared_ui_warp.hlsl",
-      "source_entrypoint": "shared_pin_main_ps",
-      "source_target": "ps_5_0"
+      "name": "host_sbs_group_flatten",
+      "source_file": "host_sbs_text_groups_cs.hlsl",
+      "source_entrypoint": "flatten_main",
+      "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_shared_ui_warp_mapping",
-      "source_file": "host_sbs_shared_ui_warp.hlsl",
-      "source_entrypoint": "shared_pin_mapping_ps",
-      "source_target": "ps_5_0"
+      "name": "host_sbs_group_filter",
+      "source_file": "host_sbs_text_groups_cs.hlsl",
+      "source_entrypoint": "filter_main",
+      "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_shared_ui_warp_coverage",
-      "source_file": "host_sbs_shared_ui_warp.hlsl",
-      "source_entrypoint": "shared_pin_coverage_ps",
-      "source_target": "ps_5_0"
+      "name": "host_sbs_group_draw_seed",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "seed_main",
+      "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_shared_ui_warp_boundary",
-      "source_file": "host_sbs_shared_ui_warp.hlsl",
-      "source_entrypoint": "shared_pin_boundary_ps",
-      "source_target": "ps_5_0"
+      "name": "host_sbs_group_draw_seed_large",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "seed_large_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_draw_flatten",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "flatten_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_draw_filter",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "filter_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_rows",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "rows_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_collect",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "collect_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_histogram",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "histogram_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_quantiles",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "quantiles_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_field",
+      "source_file": "host_sbs_group_planes_cs.hlsl",
+      "source_entrypoint": "field_main",
+      "source_target": "cs_5_0"
     },
     {
       "name": "host_sbs_text_given_mask_observe",
@@ -269,7 +299,7 @@
     },
     {
       "name": "parallax_v2_producer",
-      "description": "Complete authenticated producer: the depth model's input and the text mask network's, the final coordinate, and the text mask with its plane.",
+      "description": "Complete authenticated producer: the depth model's input and the text mask network's, the final coordinate, and the completed text mask and identity.",
       "specs": [
         "host_sbs_near_identical_fused_preprocess",
         "host_sbs_near_identical_tiled_preprocess",
@@ -286,12 +316,10 @@
         "depth_coordinate_v2_vertical_limit_compact",
         "depth_coordinate_v2_limit_compact",
         "host_sbs_text_mask_preprocess",
-        "host_sbs_text_plane_begin",
-        "host_sbs_text_mask_resolve",
-        "host_sbs_text_plane_count",
-        "host_sbs_text_plane_resolve"
+        "host_sbs_text_identity",
+        "host_sbs_text_mask_resolve"
       ],
-      "source_closure_sha256": "6c119d1cd8d1f1889a4388dde2951d9b242a464af5b630e0064abd207d23727d"
+      "source_closure_sha256": "ea340983298105719bb1b68497399e016887456b4436c38e158b8fc76979bb31"
     },
     {
       "name": "parallax_v2_replay_resolve",
@@ -331,7 +359,7 @@
         "parallax_v2_live_renderer",
         "sbs_reprojection_vertex"
       ],
-      "source_closure_sha256": "13aa907f7a508b1af9bc179af12c7351b4ea848831cf67d85302b64a6ca09352"
+      "source_closure_sha256": "9ac8d5970f1ba0d083d0277ac0e3d18fc306c1bef463f557ea19e5f65bd6d737"
     },
     {
       "name": "parallax_v2_p010_y",
@@ -357,22 +385,23 @@
       ]
     },
     {
-      "name": "shared_ui_warp_completed",
-      "description": "Completed shared UI warp: pin weights, pin field, draw preparation and the pinned draw.",
+      "name": "text_group_planes",
+      "description": "Spatial text groups, signed depth quantiles and the conditioned per-eye scene field.",
       "specs": [
-        "host_sbs_shared_ui_warp_initialize",
-        "host_sbs_shared_ui_warp_pin",
-        "host_sbs_shared_ui_warp_prepare",
-        "host_sbs_shared_ui_warp_draw"
-      ]
-    },
-    {
-      "name": "shared_ui_warp_completed_diagnostic",
-      "description": "Dump-only actual-map, coverage and boundary readback of the completed shared UI warp.",
-      "specs": [
-        "host_sbs_shared_ui_warp_mapping",
-        "host_sbs_shared_ui_warp_coverage",
-        "host_sbs_shared_ui_warp_boundary"
+        "host_sbs_group_seed",
+        "host_sbs_group_seed_large",
+        "host_sbs_group_link",
+        "host_sbs_group_flatten",
+        "host_sbs_group_filter",
+        "host_sbs_group_draw_seed",
+        "host_sbs_group_draw_seed_large",
+        "host_sbs_group_draw_flatten",
+        "host_sbs_group_draw_filter",
+        "host_sbs_group_rows",
+        "host_sbs_group_collect",
+        "host_sbs_group_histogram",
+        "host_sbs_group_quantiles",
+        "host_sbs_group_field"
       ]
     },
     {

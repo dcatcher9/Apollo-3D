@@ -58,18 +58,10 @@ PRODUCTION_SOURCE_PROFILE_CASES = (
 
 
 class DepthCoordinateV2DumpContractTests(unittest.TestCase):
-    def test_shared_warp_attribution_keeps_legacy_maps_diagnostic(self):
-        import shared_ui_pin_dump as pin
+    def test_only_the_ordinary_scene_inverse_can_own_the_draw(self):
         changed = copy.deepcopy(self.manifest)
-        closure = pin._expected_closure(pin.COMPLETED_KIND)
-        changed["renderer"]["actual_draw_renderer"] = {
-            "schema": 2, "kind": pin.COMPLETED_KIND, "source_closure_sha256": closure,
-            "mapping_role": pin.SHARED_ROLE, "evidence_artifact": pin.EVIDENCE}
-        summary = dump_contract.validate_v2_dump_manifest_document(changed)
-        self.assertTrue(summary["actual_draw_renderer"]["shared_pin_selected"])
-        self.assertFalse(summary["mapping_artifacts_match_selected_renderer"])
-        changed["renderer"]["mapping_artifacts_match_selected_renderer"] = True
-        with self.assertRaisesRegex(ValueError, "legacy analytic map"):
+        changed["renderer"]["actual_draw_renderer"]["kind"] = "shared-ui-pin-completed-v2"
+        with self.assertRaisesRegex(ValueError, "unknown source or map attribution"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
     @staticmethod
@@ -82,7 +74,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
         for function, expected in (
                 ("subtitle_mask_contract_json", dump_contract._SUBTITLE_MASK_SHADER_SPECS),
-                ("subtitle_plane_contract_json", dump_contract._SUBTITLE_PLANE_SHADER_SPECS)):
+        ):
             names = re.findall(r"shader_spec_json\(shaders::(\w+)\)",
                                self._native_contract_body(function))
             specs = [getattr(shader_manifest, name.upper()) for name in names]
@@ -91,27 +83,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             with self.subTest(function=function):
                 self.assertEqual(native, expected)
         # The mask's two passes and the plane's three are the producer's own subtitle passes.
-        subtitle_passes = (dump_contract._SUBTITLE_MASK_SHADER_SPECS +
-                           dump_contract._SUBTITLE_PLANE_SHADER_SPECS)
-        self.assertEqual(
-            sorted(subtitle_passes, key=coordinate.SHADER_SOURCE_SPECS.index),
-            [spec for spec in coordinate.SHADER_SOURCE_SPECS if spec[0].startswith("host_sbs_")])
-        self.assertEqual(len(subtitle_passes), 5)
 
-    def test_live_dump_plane_rule_and_schema_match_the_canonical_reader(self):
-        body = self._native_contract_body("subtitle_plane_contract_json")
-        rule = dump_contract._subtitle_plane_contract()["rule"]
-        for field in ("clearance_per_eye_source_pixels", "behind_text_divisor",
-                      "behind_picture_divisor"):
-            with self.subTest(field=field):
-                literals = re.findall(r'\{"' + field + r'",\s*(\d+)u\}', body)
-                self.assertEqual(len(literals), 1, "native rule number missing or repeated")
-                self.assertEqual(int(literals[0]), rule[field])
-        for field in ("units", "clock", "first_visible", "new_line"):
-            with self.subTest(field=field):
-                literals = re.findall(r'\{"' + field + r'",\s*("[^"]*")\}', body)
-                self.assertEqual(len(literals), 1, "native rule text missing or repeated")
-                self.assertEqual(json.loads(literals[0]), rule[field])
+    def test_live_dump_schema_matches_the_canonical_reader(self):
         source = (REPO / "src/platform/windows/sbs_debug_dump_package.cpp").read_text()
         schema = re.search(r'nlohmann::json manifest \{\s*\{"schema", (\d+)\}', source)
         self.assertIsNotNone(schema)
@@ -122,7 +95,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
     def test_live_dump_writes_the_names_and_texts_the_canonical_reader_requires(self):
         source = (REPO / "src/platform/windows/sbs_debug_dump_package.cpp").read_text()
         sections = dump_contract._gpu_trace_contract_expected_sections()["record_sections"]
-        plane = dump_contract._subtitle_plane_contract()
         mask = dump_contract._subtitle_mask_contract()
         required = [
             *dump_contract._SUBTITLE_ARTIFACT_FILES.values(),
@@ -133,15 +105,11 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "subtitle protection descriptor",
             "parallax-v2 final displacement field of the scene",
             "the scene's field the ordinary mapping reads; text is not in it",
-            "the scene's field keeps its slope bounds; text is never in a field: the draw's "
-            "shared pin field holds the protected pixels at their plane",
-            sections["subtitle_plane"]["validity"],
-            sections["subtitle_condition"]["validity"],
+            "the ordinary inverse samples the slope-limited eye field including any text groups",
+            sections["text_identity"]["validity"],
             "retired_subtitle_disposition_values",
             # The rows the mask covers, and that a host-given mask has rows of its own.
             "mask_rows", "top", "count", "given",
-            plane["state"]["count_unit"], plane["state"]["count_area"],
-            *(key for block in ("state", "condition", "identity", "rule") for key in plane[block]),
             *mask["matte"], *mask["matte"].values(),
         ]
         for text in required:
@@ -428,7 +396,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "protection": None,
             "mask_rows": None,
             "mask": None,
-            "plane": None,
             "artifacts": {},
         }
         self.manifest = {
@@ -464,7 +431,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     "fixed 75/25 share of column upper/lower envelopes; may raise or lower "
                     "candidate and feeds the row majorant",
                 "parallax_v2_conditioner_role":
-                    "the scene's field keeps its slope bounds; text is never in a field: the draw's shared pin field holds the protected pixels at their plane",
+                    "the ordinary inverse samples the slope-limited eye field including any text groups",
                 "parallax_v2_inverse":
                     "at-most-11-step authenticated Base inverse; no subtitle selector or synthetic fill",
                 "collar_defocus": {
@@ -997,12 +964,11 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         top, count = dump_contract._subtitle_mask_rows(
             analysed["width"], analysed["height"], given_rows)
         subtitle = {
-            "mode": "text-mask-v1",
+            "mode": "text-groups-v1",
             "protection": dump_contract._SUBTITLE_PROTECTION,
             "mask_rows": {"top": top, "count": count, "given": given_rows is not None},
             "mask": (dump_contract._subtitle_mask_contract(mask_picture) if given_rows is None else
                      dump_contract._subtitle_given_mask_contract()),
-            "plane": dump_contract._subtitle_plane_contract(),
             "artifacts": dict(dump_contract._SUBTITLE_ARTIFACT_FILES),
         }
         manifest["subtitle_conditioning"] = subtitle
@@ -1020,8 +986,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         native = manifest["dimensions"]["source"]
         manifest["dimensions"]["render_source"] = dict(native)
         sidecar_bytes = {
-            "subtitle_condition_params.json": len(json.dumps(
-                dump_contract._subtitle_condition_metadata()).encode("utf-8")),
             "render_source.bin": (native["width"] * native["height"] *
                                   (8 if native["format_value"] == 10 else 4)),
         }
@@ -1039,14 +1003,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         manifest = self._active_text_mask_manifest()
         summary = dump_contract.validate_v2_dump_manifest_document(manifest)
         subtitle = summary["subtitle_conditioning"]
-        self.assertEqual(subtitle["mode"], "text-mask-v1")
+        self.assertEqual(subtitle["mode"], "text-groups-v1")
         self.assertTrue(subtitle["live"])
         self.assertTrue(subtitle["subtitle_evidence_complete"])
         self.assertFalse(subtitle["mask_given"])
         self.assertEqual(subtitle["mask_rows"], {"top": 0, "count": 1080, "given": False})
         self.assertEqual(subtitle["artifact_files"], {
-            "plane_state": "subtitle_plane_state.u32",
-            "condition": "subtitle_condition_params.u32",
             "identity": "text_identity.u32",
             "band": "text_band.rgba16f",
             "scene_field": "shadow_final_parallax.f32",
@@ -1054,12 +1016,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual(manifest["dimensions"]["text_band"], {
             "width": 1920, "height": 1080,
             "format": "DXGI_FORMAT_R16G16B16A16_FLOAT", "format_value": 10})
-        self.assertEqual(manifest["artifacts"]["subtitle_plane_state.u32"]["byte_count"], 160)
-        self.assertEqual(manifest["artifacts"]["subtitle_condition_params.u32"]["byte_count"], 24)
         self.assertEqual(manifest["artifacts"]["text_identity.u32"]["byte_count"], 128)
         self.assertEqual(manifest["artifacts"]["text_band.rgba16f"]["byte_count"], 1920 * 1080 * 8)
         self.assertEqual(summary["position_authority"], [
-            "shadow_final_parallax", "text_band", "subtitle_condition_params",
+            "shadow_final_parallax", "text_band",
             "text_identity", "render_source"])
         matte = manifest["subtitle_conditioning"]["mask"]["matte"]
         self.assertEqual(matte["artifact"], "actual_draw_M.u32")
@@ -1122,8 +1082,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         def drop_first_mask_pass(manifest):
             del manifest["subtitle_conditioning"]["mask"]["shader_contract"]["source_specs"][0]
 
-        def reorder_plane_passes(manifest):
-            manifest["subtitle_conditioning"]["plane"]["shader_contract"]["source_specs"].reverse()
 
         mutations = {
             "retired-mode": (
@@ -1146,29 +1104,16 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     {"artifact": "subtitle_glyph_matte.u32"}),
                 "mask-network provenance"),
             "mask-passes": (drop_first_mask_pass, "mask-network provenance"),
-            "plane-state": (
-                lambda manifest: manifest["subtitle_conditioning"]["plane"]["state"].update(
-                    {"tag": 0}),
-                "plane provenance"),
-            "plane-counts": (
-                lambda manifest: manifest["subtitle_conditioning"]["plane"]["state"].update(
-                    {"count_area": "field content cells"}),
-                "plane provenance"),
-            "plane-rule": (
-                lambda manifest: manifest["subtitle_conditioning"]["plane"]["rule"].update(
-                    {"behind_text_divisor": 4}),
-                "plane provenance"),
-            "plane-passes": (reorder_plane_passes, "plane provenance"),
             "artifact-role": (
                 lambda manifest: manifest["subtitle_conditioning"]["artifacts"].update(
-                    {"plane_state": "wrong.u32"}),
+                    {"identity": "wrong.u32"}),
                 "artifact roles"),
             "artifact-stage": (
-                lambda manifest: manifest["artifacts"]["subtitle_plane_state.u32"].update(
+                lambda manifest: manifest["artifacts"]["text_identity.u32"].update(
                     {"stage": "diagnostic only"}),
                 "misattributes"),
             "state-bytes": (
-                lambda manifest: manifest["artifacts"]["subtitle_plane_state.u32"].update(
+                lambda manifest: manifest["artifacts"]["text_identity.u32"].update(
                     {"byte_count": 164}),
                 "byte_count"),
             "band-dimension": (
@@ -1213,17 +1158,15 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "mode": "none", "live": False, "artifact_files": {},
             "subtitle_evidence_complete": False})
         self.assertEqual(summary["position_authority"], ["shadow_final_parallax"])
-        for key, value in (("protection", "none"), ("mask", {}), ("plane", {}),
+        for key, value in (("protection", "none"), ("mask", {}),
                            ("mask_rows", {"top": 0, "count": 1080, "given": False}),
-                           ("artifacts", {"plane_state": "subtitle_plane_state.u32"})):
+                           ("artifacts", {"identity": "text_identity.u32"})):
             changed = copy.deepcopy(self.manifest)
             changed["subtitle_conditioning"][key] = value
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "not canonical"):
                 dump_contract.validate_v2_dump_manifest_document(changed)
         active = self._active_text_mask_manifest()
-        for name in ("subtitle_plane_state.u32", "subtitle_condition_params.u32",
-                     "text_identity.u32", "text_band.rgba16f",
-                     "subtitle_condition_params.json", "render_source.bin"):
+        for name in ("text_identity.u32", "text_band.rgba16f", "render_source.bin"):
             changed = copy.deepcopy(self.manifest)
             changed["artifacts"][name] = active["artifacts"][name]
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "exposes text-protection"):
@@ -1235,8 +1178,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
     def test_band_layout_is_native_display_colour_or_one_pixel(self):
         layouts = dump_contract._subtitle_artifact_layouts(1920, 1080)
-        self.assertEqual(set(layouts), {"plane_state", "condition", "identity", "band"})
-        self.assertEqual(layouts["plane_state"], (None, 160))
+        self.assertEqual(set(layouts), {"identity", "band"})
+        self.assertEqual(layouts["identity"][1], 128)
         self.assertEqual(layouts["band"][0]["height"], 1080)
         # Every source's band is the whole picture, whatever its shape.
         self.assertEqual(dump_contract._subtitle_artifact_layouts(1280, 200)["band"][0]["height"], 200)
@@ -1253,39 +1196,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 dump_contract._subtitle_artifact_layouts(*extent)
 
     @staticmethod
-    def _valid_plane_state_words(*, frame=41, generation=17, timestamp=1000001,
-                                 source=(1920, 1080), field=(770, 434), content=None,
-                                 protected=True, usable=True, invalid_probe=0, covered=None):
-        """The 40 words of a text plane's state.
-
-        ``usable`` says the observation's mask and depth are both usable; ``protected`` that
-        at least one pixel is protected and held at the plane.
-        """
-        content = (0, 0, *field) if content is None else content
-        protected = bool(protected and usable)
-        # A plane can stay above a goal of zero while it follows it. A usable observation
-        # that protects nothing has no plane at all.
-        target = struct.unpack("<I", struct.pack("<f", 0.0 if usable and not protected else 0.00075))[0]
-        limit = struct.unpack("<I", struct.pack("<f", 0.04))[0]
-        covered = max(int(protected), invalid_probe) if covered is None else covered
-        words = [dump_contract.SUBTITLE_PLANE_STATE_SCHEMA, dump_contract.SUBTITLE_PLANE_STATE_TAG,
-                 int(usable), int(protected), frame & 0xffffffff, frame >> 32,
-                 generation & 0xffffffff, generation >> 32, timestamp & 0xffffffff, timestamp >> 32,
-                 *source, *field, 0, 0, *content, 0, 0, 0, 0,
-                 1, 8, 0, target, timestamp & 0xffffffff, timestamp >> 32, 0, 0, 0, 0,
-                 0, 0, limit, covered, 0, invalid_probe]
-        assert len(words) == 40
-        return words
-
-    @staticmethod
-    def _plane_context(*, source=(1920, 1080), field=(770, 434), content=None):
-        return {"matched_frame_id": 41, "analysis_generation": 17,
-                "source_width": source[0], "source_height": source[1],
-                "field_width": field[0], "field_height": field[1],
-                "tensor_content": (0, 0, *field) if content is None else content,
-                "expected_observation_timestamp_us": 1000001}
-
-    @staticmethod
     def _valid_identity_words(*, frame=41, generation=17, timestamp=1000001,
                               source=(1920, 1080), field=(770, 434), content=None,
                               mask_current=True, given_rows=None):
@@ -1300,7 +1210,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                  generation & 0xffffffff, generation >> 32,
                  *source, band_top, band_height, *field, 0, 0, *content,
                  timestamp & 0xffffffff, timestamp >> 32, dump_contract.SUBTITLE_IDENTITY_RECIPE,
-                 int(mask_current), *([0] * 8)]
+                 int(mask_current), timestamp & 0xffffffff, timestamp >> 32, 1, 0, 0, 0, 0, 0]
         assert len(words) == 32
         return words
 
@@ -1312,327 +1222,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 "tensor_content": (0, 0, *field) if content is None else content,
                 "observation_timestamp_us": 1000001}
 
-    def test_plane_state_says_whether_pixels_are_protected_and_names_no_line(self):
-        state = dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(self._valid_plane_state_words()), **self._plane_context())
-        self.assertTrue(state["current_valid"])
-        self.assertTrue(state["protected"])
-        self.assertEqual((state["current_slot_mask"], state["current_count"]), (1, 1))
-        self.assertEqual(state["adaptive"]["covered_count"], 1)
-        for retired in ("current_rectangles", "current_ribbon_mask", "cover_geometry_verified",
-                        "history_reset_mask", "warmup_packed", "warmup_remaining"):
-            self.assertNotIn(retired, state)
-        nothing = dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(self._valid_plane_state_words(protected=False)),
-            **self._plane_context())
-        self.assertTrue(nothing["current_valid"])
-        self.assertFalse(nothing["protected"])
-        self.assertEqual(nothing["current_count"], 0)
-        unusable = dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(self._valid_plane_state_words(usable=False)),
-            **self._plane_context())
-        self.assertFalse(unusable["current_valid"])
-        self.assertFalse(unusable["protected"])
-
-    def test_plane_state_header_names_its_exact_observation_and_keeps_reserved_words_zero(self):
-        good = self._valid_plane_state_words()
-        for index in (0, 1, *range(4, 24)):
-            changed = good.copy()
-            changed[index] ^= 1
-            with self.subTest(word=index), self.assertRaises(ValueError):
-                dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(changed), **self._plane_context())
-        for index in (20, 21, 22, 23):
-            for value in (1, 2, 8, 0xffffffff):
-                changed = good.copy()
-                changed[index] = value
-                with self.subTest(word=index, value=value), self.assertRaisesRegex(ValueError, "reserved words"):
-                    dump_contract.validate_subtitle_plane_snapshot(
-                        self._pack_uint32_words(changed), **self._plane_context())
-        payload = self._pack_uint32_words(good)
-        for bad in (payload[:-4], payload + bytes(4), list(good)):
-            with self.subTest(kind=type(bad).__name__, length=len(bad)), self.assertRaises(ValueError):
-                dump_contract.validate_subtitle_plane_snapshot(bad, **self._plane_context())
-        for key, value in (("matched_frame_id", 42), ("analysis_generation", 18),
-                           ("source_width", 1921), ("field_height", 433),
-                           ("tensor_content", (1, 0, 770, 434)),
-                           ("expected_observation_timestamp_us", 1000002)):
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                dump_contract.validate_subtitle_plane_snapshot(
-                    payload, **{**self._plane_context(), key: value})
-
-    def test_plane_state_rejects_unknown_flags_and_more_than_one_protected_word(self):
-        for flags, protected in ((2, 1), (3, 1), (0, 1), (1, 2), (1, 3), (1, 255), (1, 0xffffffff)):
-            words = self._valid_plane_state_words()
-            words[2:4] = [flags, protected]
-            with self.subTest(flags=flags, protected=protected), self.assertRaisesRegex(
-                    ValueError, "flags/protected word"):
-                dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(words), **self._plane_context())
-
-    def test_plane_state_accepts_independent_held_or_disarmed_plane_clock(self):
-        for accepted_clock, flags in ((999900, 8), (0, 0)):
-            words = self._valid_plane_state_words()
-            words[25], words[28], words[29] = flags, accepted_clock, 0
-            state = dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._plane_context())
-            self.assertEqual(state["observation_timestamp_us"], 1000001)
-            self.assertEqual(state["adaptive"]["accepted_observation_timestamp_us"], accepted_clock)
-            self.assertEqual(state["current_count"], 1)
-
-    def test_plane_presented_flag_survives_a_dropped_clock_but_is_not_an_empty_state(self):
-        for flags, clock in ((24, 999900), (16, 0)):
-            words = self._valid_plane_state_words()
-            words[25], words[28], words[29] = flags, clock, 0
-            state = dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._plane_context())
-            self.assertTrue(state["adaptive"]["presented_active"])
-        words = self._valid_plane_state_words(protected=False)
-        self.assertTrue(dump_contract._subtitle_ui_empty_has_no_hidden_plane(tuple(words)))
-        words[25] |= coordinate.TEXT_MASK.plane_adaptive_presented_flag
-        self.assertFalse(dump_contract._subtitle_ui_empty_has_no_hidden_plane(tuple(words)))
-
-    def test_plane_tail_flags_clocks_levels_and_counts_are_canonical(self):
-        float_bits = lambda value: struct.unpack("<I", struct.pack("<f", value))[0]
-        faults = ((24, 2), (25, 16), (25, 1), (25, 9), (25, 3), (26, 21), (27, 0x7fc00000),
-                  (27, float_bits(-0.001)), (27, float_bits(0.05)), (28, 0),
-                  (30, 1), (31, 1), (32, 1), (34, 1), (34, 21), (35, 21), (36, float_bits(0.039)),
-                  (37, 1920 * 1080 + 1), (38, 2), (39, 2), (25, 12))
-        for index, value in faults:
-            words = self._valid_plane_state_words()
-            words[index] = value
-            with self.subTest(word=index, value=value), self.assertRaisesRegex(ValueError, "adaptive UI"):
-                dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(words), **self._plane_context())
-        for flagged, offset in ((10, 32),):
-            words = self._valid_plane_state_words()
-            words[25], words[offset] = flagged, 1000002
-            with self.subTest(flags=flagged), self.assertRaisesRegex(ValueError, "adaptive UI"):
-                dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(words), **self._plane_context())
-
-    def test_plane_counts_are_source_pixels_of_the_whole_picture(self):
-        field_cells, source_pixels = 770 * 434, 1920 * 1080
-
-        def validate(covered, conflicts=0, invalid=0, capped=False):
-            words = self._valid_plane_state_words(covered=covered)
-            words[38], words[39] = conflicts, invalid
-            if capped:
-                words[25] |= 4
-            return dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._plane_context())
-
-        # More protected pixels than the field has cells, up to every pixel of the picture.
-        self.assertEqual(validate(field_cells + 1)["adaptive"]["covered_count"], field_cells + 1)
-        validate(source_pixels)
-        with self.assertRaisesRegex(ValueError, "adaptive UI range, clock, or count"):
-            validate(source_pixels + 1)
-        # No plane level clears more than a fifth of the text: the capped flag follows.
-        validate(1000, conflicts=200)
-        with self.assertRaisesRegex(ValueError, "capped-conflict"):
-            validate(1000, conflicts=201)
-        validate(1000, conflicts=201, capped=True)
-        with self.assertRaisesRegex(ValueError, "capped-conflict"):
-            validate(1000, conflicts=200, capped=True)
-        # Or more than a fiftieth of the picture's source pixels.
-        validate(source_pixels, conflicts=source_pixels // 50)
-        with self.assertRaisesRegex(ValueError, "capped-conflict"):
-            validate(source_pixels, conflicts=source_pixels // 50 + 1)
-        validate(source_pixels, conflicts=source_pixels // 50 + 1, capped=True)
-        # A fiftieth of the field's cells is not the limit.
-        validate(source_pixels // 5, conflicts=field_cells // 50 + 1)
-        validate(1000, invalid=1000)
-        with self.assertRaisesRegex(ValueError, "adaptive UI range, clock, or count"):
-            validate(1000, invalid=1001)
-        with self.assertRaisesRegex(ValueError, "adaptive UI range, clock, or count"):
-            validate(1000, conflicts=1001, capped=True)
-
-    def test_plane_contract_describes_the_rule_and_the_three_records(self):
-        plane = dump_contract._subtitle_plane_contract()
-        self.assertEqual(set(plane), {"state", "condition", "identity", "rule", "shader_contract"})
-        state = plane["state"]
-        self.assertEqual((state["word_count"], state["tail_offset"], state["tail_word_count"]),
-                         (40, 24, 16))
-        self.assertEqual(state["tail_known_flags"], 28)
-        self.assertEqual(state["count_unit"], "protected source pixels")
-        self.assertEqual(state["count_area"], "source width times source height")
-        self.assertEqual((plane["condition"]["word_count"], plane["condition"]["active_value"]), (6, 2))
-        self.assertEqual((plane["identity"]["schema"], plane["identity"]["word_count"],
-                          plane["identity"]["recipe"]), (5, 32, 27))
-        self.assertEqual(plane["identity"]["tag"], 0x35544353)
-        rule = plane["rule"]
-        self.assertEqual(rule["maximum_plane_source_u"], dump_contract._float32(0.04))
-        self.assertEqual((rule["clearance_per_eye_source_pixels"], rule["behind_text_divisor"],
-                          rule["behind_picture_divisor"]), (2, 5, 50))
-        self.assertEqual((rule["smoothing_time_constant_ms"],
-                          rule["slew_per_eye_source_pixels_per_second"],
-                          rule["longest_tick_ms"]), (100, 30, 50))
-        self.assertEqual(rule["first_visible"], "takes its goal at once")
-        self.assertEqual(rule["new_line"], "under seven tenths of its text pixels within a pixel of a text pixel "
-                         "of the observation before, or of that observation's within a pixel of one of its own "
-                         "(a logo's only when neither has text), takes its goal at once")
-        self.assertEqual([spec["entrypoint"] for spec in plane["shader_contract"]["source_specs"]],
-                         ["begin_main", "count_main", "resolve_main"])
-        mask = dump_contract._subtitle_mask_contract()
-        self.assertEqual(set(mask), {"contract_schema", "model", "matte", "shader_contract"})
-        self.assertEqual(mask["model"]["name"], coordinate.TEXT_MASK.logical_model)
-        self.assertEqual([spec["source_file"] for spec in mask["shader_contract"]["source_specs"]],
-                         ["host_sbs_text_mask_preprocess_cs.hlsl", "host_sbs_text_mask_cs.hlsl"])
-
-    def test_mask_record_names_the_shape_its_frame_was_read_at(self):
-        # A frame read at another of the network's shapes is recorded at that shape; a shape it does
-        # not have is no known record.
-        default = dump_contract._subtitle_mask_contract()
-        self.assertEqual(default["model"]["input"]["shape"][2:], [544, 960])
-        portrait = dump_contract._subtitle_mask_contract((832, 608))
-        self.assertEqual(portrait["model"]["input"]["shape"][2:], [608, 832])
-        self.assertEqual(portrait["model"]["output"]["shape"][2:], [608, 832])
-        self.assertEqual(dump_contract._subtitle_mask_picture_shape(portrait), (832, 608))
-        odd = dump_contract._subtitle_mask_contract((800, 600))
-        self.assertIsNone(dump_contract._subtitle_mask_picture_shape(odd))
-        self.assertNotEqual(odd, dump_contract._subtitle_mask_contract(
-            dump_contract._subtitle_mask_picture_shape(odd)))
-
-    def test_mask_shape_follows_the_portrait_window_on_a_landscape_desktop(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            base, _, _ = self._write_synthetic_roi_geometry_dump(Path(temporary), fused=True)
-        # The desktop is 960x540, but the network reads the 300x434 window.
-        window = self._active_text_mask_manifest(base, mask_picture=(608, 832))
-        dump_contract.validate_v2_dump_manifest_document(window)
-        desktop = self._active_text_mask_manifest(base, mask_picture=(960, 544))
-        with self.assertRaisesRegex(ValueError, "mask-network shape does not fit analysis_source"):
-            dump_contract.validate_v2_dump_manifest_document(desktop)
-        given = self._active_text_mask_manifest(base, given_rows=(300, 96))
-        dump_contract.validate_v2_dump_manifest_document(given)
-
-    def test_mask_shape_hold_matches_the_host(self):
-        header = (REPO / "src/model_manager.h").read_text(encoding="utf-8")
-        hold = re.search(r"\btext_mask_shape_hold\s*=\s*([0-9.]+)\s*;", header)
-        self.assertIsNotNone(hold)
-        self.assertEqual(dump_contract._TEXT_MASK_SHAPE_HOLD, float(hold.group(1)))
-
-    def test_mask_shape_hold_expires_at_the_log_distance_boundary(self):
-        # Both widths favour 960x544. The 832x608 hold expires between them.
-        self.assertTrue(dump_contract._subtitle_mask_shape_fits((832, 608), 1569, 1000))
-        self.assertFalse(dump_contract._subtitle_mask_shape_fits((832, 608), 1570, 1000))
-        self.assertTrue(dump_contract._subtitle_mask_shape_fits((960, 544), 1570, 1000))
-
-    def test_plane_goal_is_not_an_instantaneous_floor_of_the_applied_plane(self):
-        for width, height, lower_bits in ((854, 480, 0x3c197ae7),
-                                           (2536, 1427, 0x3b4ebcf8),
-                                           (1920, 1080, 0x3b888888)):
-            words = self._valid_plane_state_words(source=(width, height))
-            words[26], words[27] = 2, lower_bits
-            context = self._plane_context(source=(width, height))
-            decoded = dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **context)
-            self.assertEqual(decoded["adaptive"]["current_entry_requirement_level"], 2)
-            self.assertNotIn("retreat_time_constant_ms", decoded["adaptive"])
-            words[27] -= 1
-            # Text that stays may be below its current goal while the plane follows it.
-            dump_contract.validate_subtitle_plane_snapshot(self._pack_uint32_words(words), **context)
-            words[26] = (width + 99) // 100
-            words[27] = struct.unpack("<I", struct.pack("<f", .04))[0]
-            dump_contract.validate_subtitle_plane_snapshot(self._pack_uint32_words(words), **context)
-            words[27] -= 1
-            dump_contract.validate_subtitle_plane_snapshot(self._pack_uint32_words(words), **context)
-            words[27] = struct.unpack("<I", struct.pack("<f", .05))[0]
-            with self.assertRaisesRegex(ValueError, "adaptive UI range"):
-                dump_contract.validate_subtitle_plane_snapshot(self._pack_uint32_words(words), **context)
-
-    def test_plane_state_without_a_tail_is_zero_and_protects_nothing(self):
-        words = self._valid_plane_state_words(protected=False)
-        words[24:] = [0] * 16
-        dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(words), **self._plane_context())
-        for index in range(25, 40):
-            changed = words.copy()
-            changed[index] = 1
-            with self.subTest(word=index), self.assertRaisesRegex(ValueError, "inactive adaptive"):
-                dump_contract.validate_subtitle_plane_snapshot(
-                    self._pack_uint32_words(changed), **self._plane_context())
-        words[3] = 1
-        with self.assertRaisesRegex(ValueError, "active adaptive UI tail"):
-            dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._plane_context())
-
-    def test_condition_holds_text_at_the_applied_plane_with_count_one_and_no_kind(self):
-        plane = dump_contract.validate_subtitle_plane_snapshot(
-            self._pack_uint32_words(self._valid_plane_state_words()), **self._plane_context())
-        params = [4, coordinate.TEXT_MASK.condition_param_tag, 1, 0, 2, plane["target_bits"]]
-        self.assertEqual(dump_contract.validate_subtitle_condition_words(
-            self._pack_uint32_words(params), plane_state=plane, geometry_ready=True), tuple(params))
-        for index, value in ((0, 3), (1, 0), (2, 0), (2, 2), (3, 1), (3, 2),
-                             (4, 1), (4, 3), (5, plane["target_bits"] ^ 1)):
-            changed = params.copy()
-            changed[index] = value
-            with self.subTest(word=index), self.assertRaisesRegex(ValueError, "SCP4"):
-                dump_contract.validate_subtitle_condition_words(
-                    self._pack_uint32_words(changed), plane_state=plane, geometry_ready=True)
-        with self.assertRaisesRegex(ValueError, "positive zero"):
-            dump_contract.validate_subtitle_condition_words(
-                self._pack_uint32_words(params), plane_state=plane, geometry_ready=False)
-
-    def test_condition_is_fresh_tagged_positive_zero_when_nothing_is_held(self):
-        inactive = [4, coordinate.TEXT_MASK.condition_param_tag, 0, 0, 0, 0]
-        states = {
-            "nothing-protected": self._valid_plane_state_words(protected=False),
-            "unusable": self._valid_plane_state_words(usable=False),
-            "sample-not-a-number": self._valid_plane_state_words(invalid_probe=1),
-        }
-        for name, words in states.items():
-            plane = dump_contract.validate_subtitle_plane_snapshot(
-                self._pack_uint32_words(words), **self._plane_context())
-            with self.subTest(state=name):
-                dump_contract.validate_subtitle_condition_words(
-                    self._pack_uint32_words(inactive), plane_state=plane, geometry_ready=True)
-                for index in range(2, 6):
-                    for value in (1, 0x80000000):
-                        changed = inactive.copy()
-                        changed[index] = value
-                        with self.assertRaisesRegex(ValueError, "positive zero"):
-                            dump_contract.validate_subtitle_condition_words(
-                                self._pack_uint32_words(changed), plane_state=plane,
-                                geometry_ready=True)
-                with self.assertRaisesRegex(ValueError, "schema/tag"):
-                    dump_contract.validate_subtitle_condition_words(
-                        bytes(24), plane_state=plane, geometry_ready=True)
-
-    def test_plane_and_identity_cover_all_calibrated_source_shapes_and_native_grids(self):
-        for source_width, source_height, logical_width, logical_height in PRODUCTION_SOURCE_PROFILE_CASES:
-            for multiplier in (1, 2):
-                source = (source_width, source_height)
-                field = (logical_width * multiplier, logical_height * multiplier)
-                with self.subTest(source=source, field=field):
-                    plane_words = self._valid_plane_state_words(source=source, field=field, protected=False)
-                    state = dump_contract.validate_subtitle_plane_snapshot(
-                        self._pack_uint32_words(plane_words),
-                        **self._plane_context(source=source, field=field))
-                    self.assertEqual((state["field_width"], state["field_height"]), field)
-                    self.assertNotIn("roi_top", state)
-                    identity_words = self._valid_identity_words(source=source, field=field)
-                    identity = dump_contract.validate_subtitle_identity_words(
-                        self._pack_uint32_words(identity_words),
-                        **self._identity_context(source=source, field=field))
-                    self.assertNotIn("roi_top", identity)
-                    self.assertEqual(identity["band_top"] + identity["band_height"], source_height)
-                    # The two words after the field extent are reserved: no row interval of
-                    # the field is accepted in them.
-                    for word in (14, 15):
-                        for value in (1, field[1]):
-                            changed = plane_words.copy()
-                            changed[word] = value
-                            with self.assertRaisesRegex(ValueError, "reserved identity"):
-                                dump_contract.validate_subtitle_plane_snapshot(
-                                    self._pack_uint32_words(changed),
-                                    **self._plane_context(source=source, field=field))
-                            changed = identity_words.copy()
-                            changed[word] = value
-                            with self.assertRaisesRegex(ValueError, "SCT5 identity"):
-                                dump_contract.validate_subtitle_identity_words(
-                                    self._pack_uint32_words(changed),
-                                    **self._identity_context(source=source, field=field))
-
     def test_identity_names_the_observation_word_for_word(self):
         good = self._valid_identity_words()
         identity = dump_contract.validate_subtitle_identity_words(
@@ -1641,9 +1230,11 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual((identity["band_top"], identity["band_height"]), (0, 1080))
         self.assertEqual(identity["words"], tuple(good))
         for index in range(32):
+            if index in (24, 25, 26):
+                continue  # Checked against the publication and scene in the joined verifier.
             changed = good.copy()
             changed[index] ^= 1
-            with self.subTest(word=index), self.assertRaisesRegex(ValueError, "SCT5 identity"):
+            with self.subTest(word=index), self.assertRaisesRegex(ValueError, "SCT6 identity"):
                 dump_contract.validate_subtitle_identity_words(
                     self._pack_uint32_words(changed), **self._identity_context())
         payload = self._pack_uint32_words(good)
@@ -1654,7 +1245,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                            ("observation_timestamp_us", 1000002), ("source_width", 1921),
                            ("source_height", 1081), ("field_width", 771),
                            ("tensor_content", (1, 0, 770, 434))):
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "SCT5 identity"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "SCT6 identity"):
                 dump_contract.validate_subtitle_identity_words(
                     payload, **{**self._identity_context(), key: value})
         for key in ("evidence_frame_id", "observation_timestamp_us"):
@@ -1669,14 +1260,14 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self._pack_uint32_words(given), **self._identity_context(), given_rows=(640, 96))
         self.assertEqual((identity["band_top"], identity["band_height"]), (640, 96))
         # The rows are the given ones exactly: neither the whole picture nor other rows.
-        with self.assertRaisesRegex(ValueError, "SCT5 identity"):
+        with self.assertRaisesRegex(ValueError, "SCT6 identity"):
             dump_contract.validate_subtitle_identity_words(
                 self._pack_uint32_words(given), **self._identity_context())
-        with self.assertRaisesRegex(ValueError, "SCT5 identity"):
+        with self.assertRaisesRegex(ValueError, "SCT6 identity"):
             dump_contract.validate_subtitle_identity_words(
                 self._pack_uint32_words(self._valid_identity_words()),
                 **self._identity_context(), given_rows=(640, 96))
-        with self.assertRaisesRegex(ValueError, "SCT5 identity"):
+        with self.assertRaisesRegex(ValueError, "SCT6 identity"):
             dump_contract.validate_subtitle_identity_words(
                 self._pack_uint32_words(given), **self._identity_context(), given_rows=(640, 112))
         with self.assertRaisesRegex(ValueError, "inside the analysed picture"):
@@ -1692,7 +1283,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             changed = absent.copy()
             changed[2], changed[23] = first, copy_word
             with self.subTest(word2=first, word23=copy_word), self.assertRaisesRegex(
-                    ValueError, "SCT5 identity"):
+                    ValueError, "SCT6 identity"):
                 dump_contract.validate_subtitle_identity_words(
                     self._pack_uint32_words(changed), **self._identity_context())
         # A picture too large for the mask cannot have a current one.
@@ -1704,13 +1295,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             dump_contract.validate_subtitle_identity_words(
                 self._pack_uint32_words(self._valid_identity_words(**large)),
                 **self._identity_context(**large))
-
-    def test_production_plane_state_cannot_inherit_a_tail_of_another_mode(self):
-        words = self._valid_plane_state_words()
-        with self.assertRaisesRegex(ValueError, "invalid joint plane mode"):
-            dump_contract._validate_adaptive_ui_tail(
-                tuple(words), 1920, 1080, joint_plane_mode=0)
-
 
     def test_window_profile_selection_is_exact_and_has_stable_ties(self):
         plan = dump_contract._plan_host_sbs_v2_window_region
@@ -1938,7 +1522,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         (root / name).write_bytes(payload)
         manifest["artifacts"][name]["sha256"] = hashlib.sha256(payload).hexdigest()
         # These two descriptors use the actual serialized file size in the C++ exporter.
-        if name in ("subtitle_condition_params.json", "render_source.bin"):
+        if name in ("render_source.bin"):
             manifest["artifacts"][name]["byte_count"] = len(payload)
 
     def _gpu_trace_ring_payload(
@@ -1979,15 +1563,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             0,
         ]
         timestamp = self.manifest["matched_observation_timestamp_us"]
-        plane_state = self._valid_plane_state_words(
+        identity = self._valid_identity_words(
             frame=self.manifest["matched_frame_id"], generation=parsed["analysis_generation"],
             timestamp=timestamp, source=(parsed["inference_width"], parsed["inference_height"]),
             field=(field_width, field_height), content=parsed["tensor_content_rect"],
-            protected=False, usable=False)
-        condition = [coordinate.TEXT_MASK.condition_param_schema,
-                     coordinate.TEXT_MASK.condition_param_tag, 0, 0, 0, 0]
-        flags = (dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
-                 dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED)
+            mask_current=False)
+        flags = dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED
         if parsed["input_domain_reset"]:
             flags |= dump_contract.GPU_TRACE_FLAG_INPUT_DOMAIN_RESET
         if dump_forced_at_enqueue:
@@ -2021,8 +1602,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         ]
         record[24:88] = transaction
         offsets = dump_contract.GPU_TRACE_RECORD_OFFSETS
-        record[offsets["subtitle_plane_begin"]:offsets["subtitle_condition_begin"]] = plane_state
-        record[offsets["subtitle_condition_begin"]:offsets["observation_timestamp_low"]] = condition
+        record[offsets["identity_begin"]:offsets["observation_timestamp_low"]] = identity
         observation_timestamp_us = self.manifest["matched_observation_timestamp_us"]
         record[offsets["observation_timestamp_low"]] = observation_timestamp_us & 0xFFFFFFFF
         record[offsets["observation_timestamp_high"]] = observation_timestamp_us >> 32
@@ -2063,24 +1643,21 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             disposition = 0
             words[flags] &= ~(
                 dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
-                dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED |
                 dump_contract.GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED)
             words[flags] |= dump_contract.GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED
         else:
-            words[flags] &= ~(
-                dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
-                dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED)
+            words[flags] &= ~dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED
             words[flags] |= dump_contract.GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED
             disposition = 1 if mask_ran else 2
             if retired_hold:
                 disposition = 5
-                plane_state = base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
-                    "subtitle_plane_begin"]
+                identity = base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
+                    "identity_begin"]
                 frame = words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS["frame_low"]]
-                words[plane_state + 4] = frame - 1
-                words[plane_state + 5] = 0
-                words[plane_state + 8] -= 1
-                words[plane_state + 28] -= 1
+                words[identity + 4] = frame - 1
+                words[identity + 5] = 0
+                words[identity + 20] -= 1
+                words[identity + 24] -= 1
         words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
             "subtitle_disposition"]] = disposition
         words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS["host_subtitle_outcome"]] = (
@@ -2109,12 +1686,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             words[newest_base:newest_base + dump_contract.GPU_TRACE_RECORD_WORD_COUNT])
         newest_sequence = words[newest_base + 2]
         words[oldest_base + 2:oldest_base + 6] = [newest_sequence - 1, 0, frame, 0]
-        oldest_plane_state = oldest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
-            "subtitle_plane_begin"]
-        words[oldest_plane_state + 4] = frame
-        words[oldest_plane_state + 8] = timestamp
-        words[oldest_plane_state + 28] = timestamp
-        words[oldest_base + 134:oldest_base + 136] = [timestamp, 0]
+        oldest_identity = oldest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
+            "identity_begin"]
+        words[oldest_identity + 4] = frame
+        words[oldest_identity + 20] = timestamp
+        words[oldest_identity + 24] = timestamp
+        words[oldest_base + 120:oldest_base + 122] = [timestamp, 0]
         words[4:8] = [newest_sequence + 1, 0, 1, 2]
 
     def _small_gpu_trace_words(self, **payload):
@@ -2261,24 +1838,15 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "source": (analysed["width"], analysed["height"]),
             "field": (field["width"], field["height"]),
         }
-        plane = self._valid_plane_state_words(
-            **observation, protected=protected, usable=mask_current)
         identity = self._valid_identity_words(
             **observation, mask_current=mask_current, given_rows=given_rows)
-        held = bool(plane[3])
-        condition = [coordinate.TEXT_MASK.condition_param_schema,
-                     coordinate.TEXT_MASK.condition_param_tag,
-                     int(held), 0, 2 if held else 0, plane[27] if held else 0]
+        identity[27] = int(given_rows is not None and protected and mask_current)
         band_bytes = dump_contract._subtitle_artifact_layouts(
             analysed["width"], analysed["height"], given_rows)["band"][1]
         native = manifest["dimensions"]["source"]
         payloads = {
-            "subtitle_plane_state.u32": self._pack_uint32_words(plane),
-            "subtitle_condition_params.u32": self._pack_uint32_words(condition),
             "text_identity.u32": self._pack_uint32_words(identity),
             "text_band.rgba16f": bytes(band_bytes),
-            "subtitle_condition_params.json": json.dumps(
-                dump_contract._subtitle_condition_metadata()).encode("utf-8"),
             "render_source.bin": bytes(native["width"] * native["height"] *
                                        (8 if native["format_value"] == 10 else 4)),
         }
@@ -2286,7 +1854,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self._write_hashed_payload(root, manifest, name, payload)
         self._write_subtitle_conditioning_document(root, manifest)
         (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        return manifest, plane, identity
+        return manifest, identity
 
     def _rewrite_words(self, root, manifest, name, words):
         self._write_hashed_payload(root, manifest, name, self._pack_uint32_words(words))
@@ -2323,7 +1891,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "parallax_v2_position_field":
                 'ordinary Base inverse + depth_input_region embedding',
             "parallax_v2_conditioner_role":
-                "the scene's field keeps its slope bounds; text is never in a field: the draw's shared pin field holds the protected pixels at their plane",
+                "the ordinary inverse samples the slope-limited eye field including any text groups",
         })
         manifest["dimensions"].update({
             "source": {
@@ -2849,17 +2417,14 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             summary = dump_contract.verify_v2_dump_geometry(root)
 
             subtitle = summary["subtitle_conditioning"]
-            self.assertEqual(subtitle["mode"], "text-mask-v1")
+            self.assertEqual(subtitle["mode"], "text-groups-v1")
             self.assertTrue(subtitle["subtitle_evidence_verified"])
             self.assertTrue(subtitle["mask_current"])
             self.assertTrue(subtitle["scene_ready"])
             self.assertTrue(subtitle["current_valid"])
-            self.assertFalse(subtitle["protected"])
-            self.assertEqual(subtitle["voting_pixels"], 0)
-            self.assertEqual(subtitle["active_level"], 0)
             self.assertEqual((subtitle["band_top"], subtitle["band_height"]), (0, 1080))
             self.assertEqual(subtitle["matte"], {
-                "available": False, "protected_pixels": None, "count_matches_plane_state": None})
+                "available": False, "protected_pixels": None})
             # The scene's field is the one field, with or without text.
             self.assertEqual(summary["chain_fields_verified"],
                              list(dump_contract._GEOMETRY_CHAIN_FIELDS))
@@ -2874,15 +2439,13 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertFalse(subtitle["mask_current"])
             self.assertTrue(subtitle["scene_ready"])
             self.assertFalse(subtitle["current_valid"])
-            self.assertFalse(subtitle["protected"])
-            self.assertEqual(subtitle["active_level"], 0)
 
     def test_geometry_verifier_authenticates_every_text_protection_artifact_hash_and_byte_count(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest, _, _ = self._activate_synthetic_text_mask_dump(root, manifest, protected=True)
-            for role in ("plane_state", "condition", "identity", "band"):
+            manifest, identity = self._activate_synthetic_text_mask_dump(root, manifest, protected=True)
+            for role in ("identity", "band"):
                 name = dump_contract._SUBTITLE_ARTIFACT_FILES[role]
                 original = (root / name).read_bytes()
                 changed = bytearray(original)
@@ -2899,23 +2462,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertTrue(dump_contract.verify_v2_dump_geometry(root)[
                 "subtitle_conditioning"]["subtitle_evidence_verified"])
 
-    def test_protected_dump_keeps_an_independent_plane_clock(self):
-        for accepted_clock, clock_flags in ((999900, 8), (0, 0)):
-            with self.subTest(accepted_clock=accepted_clock), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-                manifest, plane, _ = self._activate_synthetic_text_mask_dump(
-                    root, manifest, protected=True)
-                plane[25], plane[28], plane[29] = clock_flags, accepted_clock, 0
-                self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
-                result = dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]
-                self.assertTrue(result["scene_ready"])
-                self.assertTrue(result["protected"])
-                self.assertEqual(result["active_level"], 2)
-                self.assertEqual(result["publication_timestamp_us"], 1000001)
-                self.assertEqual(result["adaptive"]["accepted_observation_timestamp_us"], accepted_clock)
-                self.assertEqual(result["voting_pixels"], 1)
-
     def _rewrite_scene_clock(self, root, manifest, clock):
         """Give the dumped scene state the source time of the observation its depth is of."""
         state = copy.deepcopy(self.live_state)
@@ -2930,7 +2476,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
     def _write_reuse_text_mask_dump(self, root, *, owner_clock=1_000_000):
         """A text-mask dump of frame 41, observed against the depth frame 40 was inferred for."""
         manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-        manifest, plane, identity = self._activate_synthetic_text_mask_dump(
+        manifest, identity = self._activate_synthetic_text_mask_dump(
             root, manifest, protected=True)
         # Identity words 20..21 are the clock the draw compares with the scene's state.
         identity[20] = owner_clock
@@ -2945,10 +2491,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         base, _ = self._set_gpu_trace_reuse(
             words, work=dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK, host_outcome=1,
             mask_ran=True)
-        words[base + 88:base + 128] = plane
-        words[base + 128:base + 134] = [coordinate.TEXT_MASK.condition_param_schema,
-                                       coordinate.TEXT_MASK.condition_param_tag,
-                                       1, 0, 2, plane[27]]
+        words[base + 88:base + 120] = identity
         raw = self._pack_uint32_words(words)
         trace = dump_contract.validate_gpu_trace_ring(
             raw, matched_frame_id=41, analysis_generation=parsed["analysis_generation"],
@@ -2961,12 +2504,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         manifest["gpu_trace"].update({key: trace[key] for key in (
             "record_count", "oldest_sequence", "next_sequence", "matched_sequence")})
         (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        return manifest, plane, identity
+        return manifest, identity
 
     def test_reuse_dump_names_the_completed_frame_and_the_kept_scene_clock(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest, plane, identity = self._write_reuse_text_mask_dump(root)
+            manifest, identity = self._write_reuse_text_mask_dump(root)
             verified = dump_contract.verify_v2_dump_geometry(root)
             self.assertEqual(
                 [(row["frame_id"], row["depth_disposition"]["name"],
@@ -2980,24 +2523,24 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertEqual(result["scene_observation_timestamp_us"], 1000000)
             self.assertTrue(result["scene_ready"])
             self.assertTrue(result["mask_current"])
-            self.assertTrue(result["protected"])
+            self.assertTrue(result["current_valid"])
 
             # A usable plane cannot be bound to the completion's own clock: the scene it was
             # observed against is the kept one.
             identity[20] = 1000001
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            with self.assertRaisesRegex(ValueError, "UIP4 usable verdict differs"):
+            with self.assertRaisesRegex(ValueError, "Text observation differs"):
                 dump_contract.verify_v2_dump_geometry(root)
             # Nor can the identity name a third clock.
             identity[20] = 999998
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            with self.assertRaisesRegex(ValueError, "SCT5 identity names a clock"):
+            with self.assertRaisesRegex(ValueError, "SCT6 identity names a clock"):
                 dump_contract.verify_v2_dump_geometry(root)
             # A scene state that is not the depth owner's is not the one observed against.
             identity[20] = 999999
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
             self._rewrite_scene_clock(root, manifest, 999999)
-            with self.assertRaisesRegex(ValueError, "UIP4 usable verdict differs"):
+            with self.assertRaisesRegex(ValueError, "Text observation differs"):
                 dump_contract.verify_v2_dump_geometry(root)
 
     def test_kept_depth_dump_needs_no_trace(self):
@@ -3006,7 +2549,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest, plane, identity = self._activate_synthetic_text_mask_dump(
+            manifest, identity = self._activate_synthetic_text_mask_dump(
                 root, manifest, protected=True)
             identity[20] = 1000000
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
@@ -3016,44 +2559,31 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertEqual(result["publication_timestamp_us"], 1000001)
             self.assertEqual(result["scene_observation_timestamp_us"], 1000000)
             self.assertTrue(result["scene_ready"])
-            self.assertTrue(result["protected"])
+            self.assertTrue(result["current_valid"])
             # The clock must still be the scene's own, and an earlier one.
             identity[20] = 999999
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            with self.assertRaisesRegex(ValueError, "SCT5 identity names a clock"):
+            with self.assertRaisesRegex(ValueError, "SCT6 identity names a clock"):
                 dump_contract.verify_v2_dump_geometry(root)
             identity[20] = 1000002
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
             self._rewrite_scene_clock(root, manifest, 1000002)
-            with self.assertRaisesRegex(ValueError, "SCT5 identity names a clock"):
+            with self.assertRaisesRegex(ValueError, "SCT6 identity names a clock"):
                 dump_contract.verify_v2_dump_geometry(root)
 
     def test_reuse_dump_rejects_the_retired_held_records_of_the_depth_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest, plane, identity = self._write_reuse_text_mask_dump(root)
-            # The retired shape named the depth owner's frame in the state and the identity,
-            # and its source time in the state.
-            plane[4], identity[4] = 40, 40
-            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
-            self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            with self.assertRaisesRegex(ValueError, "UIP4 frame/time/source/field/reserved"):
-                dump_contract.verify_v2_dump_geometry(root)
-            plane[4], identity[4] = 41, 41
-            plane[8] = 1000000
-            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
-            self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            with self.assertRaisesRegex(ValueError, "observation timestamp differs"):
-                dump_contract.verify_v2_dump_geometry(root)
-            plane[8] = 1000001
-            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
-            identity[4] = 40
-            self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            with self.assertRaisesRegex(ValueError, "SCT5 identity"):
-                dump_contract.verify_v2_dump_geometry(root)
+            manifest, identity = self._write_reuse_text_mask_dump(root)
+            for word in (4, 24, 26):
+                changed = identity.copy()
+                changed[word] ^= 1
+                self._rewrite_words(root, manifest, "text_identity.u32", changed)
+                with self.assertRaisesRegex(ValueError, "SCT6 identity|Text observation"):
+                    dump_contract.verify_v2_dump_geometry(root)
 
-    def _attach_text_holding_gpu_trace(self, root, manifest, plane, *, work=None):
-        """Attach a trace whose matched record carries ``plane`` held at its plane.
+    def _attach_text_holding_gpu_trace(self, root, manifest, identity, *, work=None):
+        """Attach a matched trace with the given observation identity.
 
         The record is the fixture's forced root that asked for an observation without the mask
         network (work 2, an abstention), the root of a mask the host was given. ``work`` 1 makes
@@ -3068,10 +2598,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             words[base + 14] = work
             words[base + 24 + 13] = work
             words[base + 24 + 14] = work ^ dump_contract.GPU_TRACE_WORK_FLAGS_COOKIE
-        words[base + 88:base + 128] = plane
-        words[base + 128:base + 134] = [
-            coordinate.TEXT_MASK.condition_param_schema, coordinate.TEXT_MASK.condition_param_tag,
-            1, 0, 2, plane[27]]
+        words[base + 88:base + 120] = identity
         raw = self._pack_uint32_words(words)
         self._write_hashed_payload(root, manifest, "gpu_trace_ring.u32", raw)
         if work is None:
@@ -3093,25 +2620,23 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest, plane, identity = self._activate_synthetic_text_mask_dump(
+            manifest, identity = self._activate_synthetic_text_mask_dump(
                 root, manifest, protected=True, given_rows=(640, 96))
             # Without the optional trace the package is complete.
             subtitle = dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]
             self.assertTrue(subtitle["mask_given"])
             self.assertTrue(subtitle["mask_current"])
-            self.assertTrue(subtitle["protected"])
+            self.assertTrue(subtitle["current_valid"])
             self.assertEqual((subtitle["band_top"], subtitle["band_height"]), (640, 96))
-            self.assertEqual(subtitle["active_level"], 2)
 
             # Its root asked for an observation without the mask network, and that abstention
             # holds the given text.
-            self._attach_text_holding_gpu_trace(root, manifest, plane)
+            self._attach_text_holding_gpu_trace(root, manifest, identity)
             verified = dump_contract.verify_v2_dump_geometry(root)
             matched = verified["gpu_trace"]["matched_record"]
             self.assertEqual(matched["expected_work"]["name"], "subtitle-observation")
             self.assertEqual(matched["subtitle_disposition"]["name"], "abstention")
-            self.assertEqual(matched["subtitle_plane"]["current_count"], 1)
-            self.assertTrue(verified["subtitle_conditioning"]["protected"])
+            self.assertEqual(matched["text_identity_words"][27], 1)
 
             # The matte the draw read has the given rows, not the whole picture's.
             def publish(matte_values):
@@ -3129,14 +2654,14 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             matte = np.zeros((96, 1920), dtype="<u4")
             matte[5, 10] = 1
             self.assertEqual(publish(matte), {
-                "available": True, "protected_pixels": 1, "count_matches_plane_state": True})
+                "available": True, "protected_pixels": 1})
             self.assertFalse(publish(np.zeros((1080, 1920), dtype="<u4"))["available"])
 
     def test_given_mask_dump_rejects_network_band_sized_records(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest, plane, identity = self._activate_synthetic_text_mask_dump(
+            manifest, identity = self._activate_synthetic_text_mask_dump(
                 root, manifest, protected=True, given_rows=(640, 96))
             dump_contract.verify_v2_dump_geometry(root)
 
@@ -3160,14 +2685,14 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             # Nor does the identity of a given mask name the whole picture.
             identity[10:12] = [0, 1080]
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            with self.assertRaisesRegex(ValueError, "SCT5 identity"):
+            with self.assertRaisesRegex(ValueError, "SCT6 identity"):
                 dump_contract.verify_v2_dump_geometry(root)
             identity[10:12] = [640, 96]
             self._rewrite_words(root, manifest, "text_identity.u32", identity)
 
             # A given mask takes the mask network's place: its root never asks for the network.
             self._attach_text_holding_gpu_trace(
-                root, manifest, plane, work=dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK)
+                root, manifest, identity, work=dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK)
             with self.assertRaisesRegex(ValueError, "asked for the mask network on a given mask"):
                 dump_contract.verify_v2_dump_geometry(root)
 
@@ -3176,65 +2701,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
             # The mask network's package: its rows are the whole picture, so nothing was given.
-            manifest, plane, _ = self._activate_synthetic_text_mask_dump(
+            manifest, identity = self._activate_synthetic_text_mask_dump(
                 root, manifest, protected=True)
             dump_contract.verify_v2_dump_geometry(root)
-            self._attach_text_holding_gpu_trace(root, manifest, plane)
-            with self.assertRaisesRegex(ValueError, "abstention cannot claim"):
+            self._attach_text_holding_gpu_trace(root, manifest, identity)
+            with self.assertRaisesRegex(ValueError, "stale or unauthorized text observation"):
                 dump_contract.verify_v2_dump_geometry(root)
-
-    def test_gpu_trace_abstention_holds_text_only_for_a_given_mask(self):
-        offsets = dump_contract.GPU_TRACE_RECORD_OFFSETS
-        base = dump_contract.GPU_TRACE_HEADER_WORD_COUNT
-        optional = dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK
-
-        def holding_text(words, record_base):
-            plane = record_base + offsets["subtitle_plane_begin"]
-            condition = record_base + offsets["subtitle_condition_begin"]
-            words[plane + 2], words[plane + 3], words[plane + 37] = 1, 1, 1
-            words[condition + 2:condition + 6] = [1, 0, 2, words[plane + 27]]
-
-        def ask_for_the_mask_network(words, record_base):
-            transaction = record_base + offsets["transaction_begin"]
-            words[record_base + offsets["expected_work"]] = optional
-            words[transaction + 13] = optional
-            words[transaction + 14] = optional ^ dump_contract.GPU_TRACE_WORK_FLAGS_COOKIE
-
-        # The fixture's root asked for an observation without the mask network: an abstention.
-        words, domain_tag = self._small_gpu_trace_words()
-        holding_text(words, base)
-        with self.assertRaisesRegex(ValueError, "abstention cannot claim"):
-            self._validate_small_gpu_trace(words, domain_tag)
-        row = self._validate_small_gpu_trace(
-            words, domain_tag, matched_text_given=True)["decoded"]["records"][0]
-        self.assertEqual(row["subtitle_disposition"]["name"], "abstention")
-        self.assertEqual(row["expected_work"]["name"], "subtitle-observation")
-        self.assertEqual(row["subtitle_plane"]["current_count"], 1)
-        self.assertTrue(row["subtitle_condition"]["active"])
-
-        # A given mask without text in the picture is an ordinary empty abstention.
-        empty, _ = self._small_gpu_trace_words()
-        self._validate_small_gpu_trace(empty, domain_tag, matched_text_given=True)
-
-        # The mask network's own abstention holds no text, and is not a given mask's root.
-        network = words.copy()
-        ask_for_the_mask_network(network, base)
-        with self.assertRaisesRegex(ValueError, "abstention cannot claim"):
-            self._validate_small_gpu_trace(network, domain_tag)
-        with self.assertRaisesRegex(ValueError, "asked for the mask network on a given mask"):
-            self._validate_small_gpu_trace(network, domain_tag, matched_text_given=True)
-
-        # An earlier root is held only to the work it asked for: the ring does not record
-        # whether its mask was given, and the dumped later frame may have no text of its own.
-        earlier, domain_tag = self._small_gpu_trace_words(slot=0, sequence=2)
-        self._add_prior_gpu_trace_infer(earlier, frame=40, timestamp=1_000_000)
-        oldest = base + (dump_contract.GPU_TRACE_CAPACITY - 1) * dump_contract.GPU_TRACE_RECORD_WORD_COUNT
-        holding_text(earlier, oldest)
-        records = self._validate_small_gpu_trace(earlier, domain_tag)["decoded"]["records"]
-        self.assertEqual([row["subtitle_plane"]["current_count"] for row in records], [1, 0])
-        ask_for_the_mask_network(earlier, oldest)
-        with self.assertRaisesRegex(ValueError, "abstention cannot claim"):
-            self._validate_small_gpu_trace(earlier, domain_tag)
 
     def test_schema46_requires_an_independent_positive_publication_clock(self):
         for timestamp in (None, 0, -1, True, 1.0, 1 << 64):
@@ -3249,26 +2721,18 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
 
     def test_geometry_verifier_rejects_text_protection_records_of_another_observation(self):
-        condition_name = "subtitle_condition_params.u32"
         faults = {
-            "state-frame": ("subtitle_plane_state.u32", 4, 42, "UIP4 frame/time/source/field/reserved"),
-            "state-time": ("subtitle_plane_state.u32", 8, 1000002, "observation timestamp differs"),
-            "state-protected-word": ("subtitle_plane_state.u32", 3, 3, "flags/protected word"),
-            "state-reserved-word": ("subtitle_plane_state.u32", 21, 1, "reserved words"),
-            "state-tail": ("subtitle_plane_state.u32", 24, 0, "inactive adaptive UI tail"),
-            "identity-frame": ("text_identity.u32", 4, 42, "SCT5 identity"),
-            "identity-band": ("text_identity.u32", 11, 319, "SCT5 identity"),
-            "identity-recipe": ("text_identity.u32", 22, 26, "SCT5 identity"),
-            "condition-count": (condition_name, 2, 2, "SCP4 active payload"),
-            "condition-kind": (condition_name, 3, 1, "SCP4 active payload"),
-            "condition-plane": (condition_name, 5, 0, "SCP4 active payload"),
-            "condition-tag": (condition_name, 1, 999, "SCP4 condition has an invalid schema/tag"),
+            "identity-time": ("text_identity.u32", 24, 1000002, "Text observation"),
+            "identity-reserved": ("text_identity.u32", 3, 3, "SCT6 identity"),
+            "identity-frame": ("text_identity.u32", 4, 42, "SCT6 identity"),
+            "identity-band": ("text_identity.u32", 11, 319, "SCT6 identity"),
+            "identity-recipe": ("text_identity.u32", 22, 26, "SCT6 identity"),
         }
         for name, (artifact, index, value, expected) in faults.items():
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-                manifest, _, _ = self._activate_synthetic_text_mask_dump(
+                manifest, identity = self._activate_synthetic_text_mask_dump(
                     root, manifest, protected=True)
                 payload = (root / artifact).read_bytes()
                 words = list(struct.unpack(f"<{len(payload) // 4}I", payload))
@@ -3277,39 +2741,15 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, expected):
                     dump_contract.verify_v2_dump_geometry(root)
 
-    def test_geometry_verifier_joins_the_mask_word_to_the_plane_state_and_the_scene(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest, plane, identity = self._activate_synthetic_text_mask_dump(
-                root, manifest, protected=True)
-            # A usable plane state needs a current mask.
-            identity[2] = identity[23] = 0
-            self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            with self.assertRaisesRegex(ValueError, "usable verdict"):
-                dump_contract.verify_v2_dump_geometry(root)
-            # And a current mask over a usable scene needs a usable plane state.
-            identity[2] = identity[23] = 1
-            self._rewrite_words(root, manifest, "text_identity.u32", identity)
-            unusable = self._valid_plane_state_words(generation=0, usable=False)
-            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", unusable)
-            with self.assertRaisesRegex(ValueError, "usable verdict"):
-                dump_contract.verify_v2_dump_geometry(root)
-
     def test_geometry_verifier_rejects_rehashed_sidecar_corruption(self):
         corruptions = {
             "source-size": ("render_source.bin", lambda data: data[:-1], "native source"),
-            "condition-binding": (
-                "subtitle_condition_params.json",
-                lambda data: data.replace(b'text_identity.u32', b'foreign_identity.u32'),
-                "unknown tuple binding"),
-            "condition-json": ("subtitle_condition_params.json", lambda data: data[:-1], "invalid JSON"),
         }
         for name, (artifact, corrupt, expected) in corruptions.items():
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-                manifest, _, _ = self._activate_synthetic_text_mask_dump(root, manifest)
+                manifest, identity = self._activate_synthetic_text_mask_dump(root, manifest)
                 original = (root / artifact).read_bytes()
                 self._write_hashed_payload(root, manifest, artifact, corrupt(original))
                 (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -3322,7 +2762,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, fields = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest, _, _ = self._activate_synthetic_text_mask_dump(
+            manifest, identity = self._activate_synthetic_text_mask_dump(
                 root, manifest, protected=True)
             dump_contract.verify_v2_dump_geometry(root)
             # Text is held at its plane by the draw. A field that moved under the band is not
@@ -3348,10 +2788,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root, width=770, height=434)
-            manifest, plane, identity = self._activate_synthetic_text_mask_dump(
+            manifest, identity = self._activate_synthetic_text_mask_dump(
                 root, manifest, protected=True)
-            plane[37] = 3
-            self._rewrite_words(root, manifest, "subtitle_plane_state.u32", plane)
             matte = np.zeros((1080, 1920), dtype="<u4")
             matte[5, 10:13] = 1
 
@@ -3363,20 +2801,20 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 return dump_contract.verify_v2_dump_geometry(root)["subtitle_conditioning"]["matte"]
 
             self.assertEqual(publish(matte), {
-                "available": True, "protected_pixels": 3, "count_matches_plane_state": True})
+                "available": True, "protected_pixels": 3})
             # A corner logo's pixels (2) are protected but do not choose the plane while there is text.
             matte[6, 10] = 2
             self.assertEqual(publish(matte), {
-                "available": True, "protected_pixels": 4, "count_matches_plane_state": True})
+                "available": True, "protected_pixels": 4})
             # A matte that marks another count than the plane state recorded is reported.
             matte[6, 11] = 1
             self.assertEqual(publish(matte), {
-                "available": True, "protected_pixels": 5, "count_matches_plane_state": False})
+                "available": True, "protected_pixels": 5})
             # With no text the logo's pixels choose the plane.
             logo_only = np.zeros((1080, 1920), dtype="<u4")
             logo_only[5, 10:13] = 2
             self.assertEqual(publish(logo_only), {
-                "available": True, "protected_pixels": 3, "count_matches_plane_state": True})
+                "available": True, "protected_pixels": 3})
             # A texture that is not a 0/1/2 matte of the band is not summarized as one.
             self.assertFalse(publish(np.full((1080, 1920), 3, dtype="<u4"))["available"])
             self.assertFalse(publish(np.zeros((1, 1920), dtype="<u4"))["available"])
@@ -3890,14 +3328,13 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         contract = self._gpu_trace_contract_document()
         summary = dump_contract.validate_gpu_trace_contract_document(contract)
         self.assertEqual(summary["capacity"], 300)
-        self.assertEqual(dump_contract.GPU_TRACE_RING_SCHEMA, 5)
-        self.assertEqual(dump_contract.GPU_TRACE_CONTRACT_SCHEMA, 7)
-        self.assertEqual(dump_contract.GPU_TRACE_DECODED_SCHEMA, 9)
-        self.assertEqual(summary["record_words"], 136)
-        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"], 88)
-        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_condition_begin"], 128)
-        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["observation_timestamp_low"], 134)
-        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["observation_timestamp_high"], 135)
+        self.assertEqual(dump_contract.GPU_TRACE_RING_SCHEMA, 6)
+        self.assertEqual(dump_contract.GPU_TRACE_CONTRACT_SCHEMA, 8)
+        self.assertEqual(dump_contract.GPU_TRACE_DECODED_SCHEMA, 10)
+        self.assertEqual(summary["record_words"], 122)
+        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["identity_begin"], 88)
+        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["observation_timestamp_low"], 120)
+        self.assertEqual(dump_contract.GPU_TRACE_RECORD_OFFSETS["observation_timestamp_high"], 121)
         self.assertEqual(
             summary["source_closure_sha256"],
             dump_contract.GPU_TRACE_SOURCE_CLOSURE_SHA256)
@@ -3905,13 +3342,11 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual(contract["enums"]["subtitle_disposition"], {
             "suppressed": 0, "optional_text_mask": 1, "abstention": 2, "invalid": 6})
         self.assertEqual(contract["enums"]["retired_subtitle_disposition_values"], [5])
-        for section in ("subtitle_plane", "subtitle_condition"):
-            self.assertNotIn("held", contract["record_sections"][section]["validity"])
         retired = copy.deepcopy(contract)
         retired["enums"]["subtitle_disposition"]["held_with_depth"] = 5
         with self.assertRaisesRegex(ValueError, "stale enums"):
             dump_contract.validate_gpu_trace_contract_document(retired)
-        for schema in (6, 8):
+        for schema in (7, 9):
             with self.assertRaisesRegex(ValueError, "unknown layout"):
                 dump_contract.validate_gpu_trace_contract_document({**contract, "schema": schema})
         input_region = copy.deepcopy(self.depth_input_region)
@@ -3941,7 +3376,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         transaction = oldest_base + 24
         words[transaction + 13] = dump_contract.GPU_TRACE_WORK_NONE
         words[transaction + 14] = 0
-        words[oldest_base + 88:oldest_base + 134] = [0xFFFFFFFF] * 46
+        words[oldest_base + 88:oldest_base + 120] = [0xFFFFFFFF] * 32
         words[4:8] = [502, 0, 1, 2]
         raw = struct.pack(f"<{len(words)}I", *words)
         decoded = dump_contract.validate_gpu_trace_ring(
@@ -3963,7 +3398,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual([record["ring_slot"] for record in records], [299, 0])
         self.assertTrue(records[0]["flags"]["subtitle_suppressed"])
         self.assertTrue(records[0]["flags"]["input_domain_reset"])
-        self.assertTrue(records[0]["subtitle_condition"]["unused"])
         record = records[1]
         self.assertEqual(record["ring_slot"], 0)
         self.assertFalse(record["flags"]["dump_forced_at_enqueue"])
@@ -3992,7 +3426,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             expected_domain_tag=domain_tag, input_domain_reset=False)
         record = decoded["decoded"]["records"][0]
         self.assertEqual(record["subtitle_disposition"]["name"], "suppressed")
-        self.assertIn("subtitle-suppressed", record["subtitle_condition"]["reason"])
 
     def test_gpu_trace_authenticated_reuse_records_its_own_text_observation(self):
         optional = dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK
@@ -4010,14 +3443,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 self.assertEqual(record["subtitle_disposition"]["name"], name)
                 self.assertTrue(record["flags"]["subtitle_branch_gated"])
                 # The receipt, not a host flag, proves that the condition was written.
-                self.assertTrue(record["flags"]["condition_executed"])
-                self.assertFalse(record["flags"]["condition_executed_host_proven"])
-                self.assertTrue(record["subtitle_condition"]["executed"])
-                self.assertNotIn("held_with_depth", record["subtitle_condition"])
-                # The plane is this record's own observation, not the depth owner's.
-                self.assertEqual(record["subtitle_plane"]["frame_id"], 41)
-                self.assertEqual(record["subtitle_plane"]["observation_timestamp_us"],
-                                 record["observation_timestamp_us"])
+        self.assertEqual(record["text_identity_words"][4], 41)
+        self.assertEqual(record["text_identity_words"][24], record["observation_timestamp_us"])
 
     def test_gpu_trace_rejects_the_retired_held_reuse_shape(self):
         offsets = dump_contract.GPU_TRACE_RECORD_OFFSETS
@@ -4032,172 +3459,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 # Naming the disposition the receipt proves does not rescue a plane that
                 # still names the depth owner's frame and source time.
                 words[base + offsets["subtitle_disposition"]] = 2
-                with self.assertRaisesRegex(ValueError, "invalid finalized UIP4"):
+                with self.assertRaisesRegex(ValueError, "stale or unauthorized text observation"):
                     self._validate_small_gpu_trace(words, domain_tag)
-                words[base + offsets["subtitle_plane_begin"] + 4] = 41
+                words[base + offsets["identity_begin"] + 4] = 41
                 with self.assertRaisesRegex(
-                        ValueError, "source time differs from current publication"):
+                        ValueError, "stale or unauthorized text observation"):
                     self._validate_small_gpu_trace(words, domain_tag)
-
-    def test_gpu_trace_reuse_plane_follows_over_time_apart_from_the_prior_record(self):
-        words, domain_tag = self._small_gpu_trace_words(slot=0, sequence=2)
-        self._add_prior_gpu_trace_infer(words, frame=40, timestamp=1_000_000)
-        base, _ = self._set_gpu_trace_reuse(
-            words, work=dump_contract.GPU_TRACE_WORK_SUBTITLE_OBSERVATION, host_outcome=1)
-        # The plane keeps following over time on a reuse: its applied plane moves on.
-        words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"] + 27] ^= 1
-        records = self._validate_small_gpu_trace(words, domain_tag)["decoded"]["records"]
-        self.assertEqual([row["depth_disposition"]["name"] for row in records],
-                         ["infer", "reuse"])
-        self.assertEqual([row["subtitle_disposition"]["name"] for row in records],
-                         ["abstention", "abstention"])
-        self.assertEqual([row["subtitle_plane"]["frame_id"] for row in records], [40, 41])
-        self.assertEqual([row["subtitle_plane"]["observation_timestamp_us"] for row in records],
-                         [row["observation_timestamp_us"] for row in records])
-        self.assertNotEqual(records[0]["subtitle_plane"]["target_bits"],
-                            records[1]["subtitle_plane"]["target_bits"])
-
-    def test_gpu_trace_reuse_plane_requires_this_records_own_frame_and_clock(self):
-        words, domain_tag = self._small_gpu_trace_words()
-        base, _ = self._set_gpu_trace_reuse(
-            words, work=dump_contract.GPU_TRACE_WORK_SUBTITLE_OBSERVATION, host_outcome=1)
-        plane = base + dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"]
-        row = self._validate_small_gpu_trace(words, domain_tag)["decoded"]["records"][0]
-        self.assertEqual(row["subtitle_plane"]["frame_id"], 41)
-        self.assertEqual(row["subtitle_plane"]["observation_timestamp_us"],
-                         row["observation_timestamp_us"])
-        # The depth owner's older clock is as wrong as a newer one.
-        for delta in (-1, 1):
-            changed = words.copy()
-            changed[plane + 8] += delta
-            with self.subTest(delta=delta), self.assertRaisesRegex(
-                    ValueError, "source time differs from current publication"):
-                self._validate_small_gpu_trace(changed, domain_tag)
-        changed = words.copy()
-        changed[plane + 4] = 40
-        with self.assertRaisesRegex(ValueError, "invalid finalized UIP4"):
-            self._validate_small_gpu_trace(changed, domain_tag)
-
-    def test_gpu_trace_abstention_cannot_claim_a_usable_observation(self):
-        input_region = copy.deepcopy(self.depth_input_region)
-        input_region["analysis"]["tensor_extent_px"] = {"width": 16, "height": 12}
-        input_region["analysis"]["tensor_content_rect_px"] = {
-            "left": 0, "top": 0, "right": 16, "bottom": 12}
-        raw, _, domain_tag = self._gpu_trace_ring_payload(input_region, 16, 12)
-        words = list(struct.unpack(f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
-        plane = dump_contract.GPU_TRACE_HEADER_WORD_COUNT + 88
-        for mask in (0, 1):
-            changed = words.copy()
-            changed[plane + 2], changed[plane + 3] = 1, mask
-            with self.subTest(mask=mask), self.assertRaisesRegex(ValueError, "abstention cannot claim"):
-                dump_contract.validate_gpu_trace_ring(
-                    self._pack_uint32_words(changed), matched_frame_id=41, analysis_generation=0,
-                    source_width=1920, source_height=1080, field_width=16, field_height=12,
-                    expected_domain_tag=domain_tag, input_domain_reset=False)
-
-    def test_gpu_trace_current_tuple_holds_text_with_count_one_and_no_kind(self):
-        input_region = copy.deepcopy(self.depth_input_region)
-        input_region["analysis"]["tensor_extent_px"] = {"width": 16, "height": 12}
-        input_region["analysis"]["tensor_content_rect_px"] = {
-            "left": 0, "top": 0, "right": 16, "bottom": 12}
-        raw, _, domain_tag = self._gpu_trace_ring_payload(input_region, 16, 12)
-        words = list(struct.unpack(f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
-        base = dump_contract.GPU_TRACE_HEADER_WORD_COUNT
-        transaction = base + 24
-        work = dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK
-        words[base + 14], words[base + 15] = work, 1
-        words[transaction + 7] = dump_contract.GPU_TRACE_OPTIONAL_RECEIPT_MAGIC
-        words[transaction + 1] = (1 ^ dump_contract.GPU_TRACE_DECISION_COOKIE ^
-                                  dump_contract.GPU_TRACE_OPTIONAL_RECEIPT_MAGIC)
-        words[transaction + 13] = work
-        words[transaction + 14] = work ^ dump_contract.GPU_TRACE_WORK_FLAGS_COOKIE
-        words[base + 90], words[base + 91] = 1, 1
-        words[base + 128:base + 134] = [4, coordinate.TEXT_MASK.condition_param_tag,
-                                       1, 0, 2, words[base + 88 + 27]]
-        decoded = dump_contract.validate_gpu_trace_ring(
-            self._pack_uint32_words(words), matched_frame_id=41, analysis_generation=0,
-            source_width=1920, source_height=1080, field_width=16, field_height=12,
-            expected_domain_tag=domain_tag, input_domain_reset=False)
-        row = decoded["decoded"]["records"][0]
-        self.assertEqual(row["subtitle_disposition"]["name"], "optional-text-mask")
-        self.assertTrue(row["subtitle_condition"]["active"])
-        self.assertEqual(row["subtitle_plane"]["current_count"], 1)
-        self.assertNotIn("current_rectangles", row["subtitle_plane"])
-
-    def test_gpu_trace_rejects_all_retired_approach_and_retreat_fields(self):
-        input_region = copy.deepcopy(self.depth_input_region)
-        input_region["analysis"]["tensor_extent_px"] = {"width": 16, "height": 12}
-        input_region["analysis"]["tensor_content_rect_px"] = {
-            "left": 0, "top": 0, "right": 16, "bottom": 12}
-        raw, _, domain_tag = self._gpu_trace_ring_payload(input_region, 16, 12)
-        original = list(struct.unpack(f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
-        adaptive = (dump_contract.GPU_TRACE_HEADER_WORD_COUNT +
-                    dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"] +
-                    coordinate.TEXT_MASK.plane_adaptive_offset)
-        for field in (1, 6, 7, 8, 9, 10, 11):
-            words = original.copy()
-            words[adaptive + field] |= 1
-            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "adaptive UI"):
-                dump_contract.validate_gpu_trace_ring(
-                    self._pack_uint32_words(words), matched_frame_id=41, analysis_generation=0,
-                    source_width=1920, source_height=1080, field_width=16, field_height=12,
-                    expected_domain_tag=domain_tag, input_domain_reset=False)
-        words = original.copy()
-        words[adaptive + 1] |= 2
-        with self.assertRaisesRegex(ValueError, "adaptive UI"):
-            dump_contract.validate_gpu_trace_ring(
-                self._pack_uint32_words(words), matched_frame_id=41, analysis_generation=0,
-                source_width=1920, source_height=1080, field_width=16, field_height=12,
-                expected_domain_tag=domain_tag, input_domain_reset=False)
-
-    def test_gpu_trace_newer_valid_empty_clears_hidden_plane_but_duplicate_clock_holds(self):
-        input_region = copy.deepcopy(self.depth_input_region)
-        input_region["analysis"]["tensor_extent_px"] = {"width": 16, "height": 12}
-        input_region["analysis"]["tensor_content_rect_px"] = {
-            "left": 0, "top": 0, "right": 16, "bottom": 12}
-        raw, _, domain_tag = self._gpu_trace_ring_payload(input_region, 16, 12)
-        template = list(struct.unpack(f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
-        h, n = dump_contract.GPU_TRACE_HEADER_WORD_COUNT, dump_contract.GPU_TRACE_RECORD_WORD_COUNT
-        timestamp = self.manifest["matched_observation_timestamp_us"]
-        float_bits = lambda value: struct.unpack("<I", struct.pack("<f", value))[0]
-
-        def record(frame, sequence, clock, count, target):
-            row = template[h:h + n].copy()
-            row[2:6] = [sequence, 0, frame, 0]
-            work, marker = dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK, dump_contract.GPU_TRACE_OPTIONAL_RECEIPT_MAGIC
-            row[14], row[15] = work, 1
-            row[25] = 1 ^ dump_contract.GPU_TRACE_DECISION_COOKIE ^ marker
-            row[31], row[37], row[38] = marker, work, work ^ dump_contract.GPU_TRACE_WORK_FLAGS_COOKIE
-            plane = self._valid_plane_state_words(frame=frame, generation=0, timestamp=clock,
-                source=(1920, 1080), field=(16, 12), protected=bool(count), usable=True)
-            plane[27] = float_bits(target)
-            row[88:128] = plane
-            row[128:134] = [4, coordinate.TEXT_MASK.condition_param_tag,
-                             count, 0, 2 if count else 0, plane[27] if count else 0]
-            row[134:136] = [clock & 0xffffffff, clock >> 32]
-            return row
-
-        def check(clock, target, *, reset=False, prior=True):
-            words = template.copy()
-            rows = ([record(41, 1, timestamp, 1, .01)] if prior else [])
-            current = record(42, 2 if prior else 1, clock, 0, target)
-            if reset:
-                current[16] |= dump_contract.GPU_TRACE_FLAG_INPUT_DOMAIN_RESET
-            rows.append(current)
-            words[4:8] = [len(rows) + 1, 0, len(rows), len(rows)]
-            for slot, row in enumerate(rows):
-                words[h + slot * n:h + (slot + 1) * n] = row
-            return dump_contract.validate_gpu_trace_ring(self._pack_uint32_words(words),
-                matched_frame_id=42, analysis_generation=0, source_width=1920, source_height=1080,
-                field_width=16, field_height=12, expected_domain_tag=domain_tag, input_domain_reset=reset)
-
-        check(timestamp + 33333, 0)
-        with self.assertRaisesRegex(ValueError, "newer empty UI"):
-            check(timestamp + 33333, .01)
-        check(timestamp, .01)  # A genuinely new frame with repeated source time must hold.
-        check(timestamp, 0, reset=True, prior=False)
-        with self.assertRaisesRegex(ValueError, "newer empty UI"):
-            check(timestamp, .01, reset=True, prior=False)
 
     def test_gpu_trace_rejects_retired_due_work_and_a_marker_without_its_work_on_reuse(self):
         for work in (4, 8, 16):
@@ -4220,8 +3487,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         optional = dump_contract.GPU_TRACE_WORK_OPTIONAL_TEXT_MASK
         observation = dump_contract.GPU_TRACE_WORK_SUBTITLE_OBSERVATION
         gated = dump_contract.GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED
-        host_proven = (dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED |
-                       dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED)
+        host_proven = (dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED)
         classify = dump_contract._gpu_trace_subtitle_disposition
         for depth in (1, 2):
             with self.subTest(depth=depth):
@@ -4247,8 +3513,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         words = list(struct.unpack(
             f"<{dump_contract.GPU_TRACE_RING_WORD_COUNT}I", raw))
         newest_base = dump_contract.GPU_TRACE_HEADER_WORD_COUNT
-        words[newest_base + 134] = 0
-        words[newest_base + 135] = 0
+        words[newest_base + 120] = 0
+        words[newest_base + 121] = 0
         with self.assertRaisesRegex(ValueError, "observation timestamp"):
             dump_contract.validate_gpu_trace_ring(
                 struct.pack(f"<{len(words)}I", *words),
@@ -4268,20 +3534,20 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         words[oldest_base + 3] = 0
         words[oldest_base + 4] = 40
         words[oldest_base + 5] = 0
-        oldest_plane_state = oldest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
-            "subtitle_plane_begin"]
-        words[oldest_plane_state + 4] = 40
+        oldest_identity = oldest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS[
+            "identity_begin"]
+        words[oldest_identity + 4] = 40
         newer_timestamp = 1_000_041
         older_timestamp = newer_timestamp + 1
-        words[oldest_plane_state + 8] = older_timestamp
-        words[oldest_plane_state + 28] = older_timestamp
-        newest_plane_state = newest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_plane_begin"]
-        words[newest_plane_state + 8] = newer_timestamp
-        words[newest_plane_state + 28] = newer_timestamp
-        words[oldest_base + 134] = older_timestamp
-        words[oldest_base + 135] = 0
-        words[newest_base + 134] = newer_timestamp
-        words[newest_base + 135] = 0
+        words[oldest_identity + 20] = older_timestamp
+        words[oldest_identity + 24] = older_timestamp
+        newest_plane_state = newest_base + dump_contract.GPU_TRACE_RECORD_OFFSETS["identity_begin"]
+        words[newest_plane_state + 20] = newer_timestamp
+        words[newest_plane_state + 24] = newer_timestamp
+        words[oldest_base + 120] = older_timestamp
+        words[oldest_base + 121] = 0
+        words[newest_base + 120] = newer_timestamp
+        words[newest_base + 121] = 0
         words[4:8] = [3, 0, 1, 2]
         with self.assertRaisesRegex(ValueError, "observation timestamp"):
             dump_contract.validate_gpu_trace_ring(
@@ -4321,11 +3587,9 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "invalid")
         record = decoded["decoded"]["records"][0]
         self.assertEqual(record["subtitle_disposition"]["name"], "abstention")
-        self.assertFalse(record["subtitle_condition"]["unused"])
-        self.assertTrue(record["subtitle_condition"]["executed"])
 
         words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS["flags"]] &= ~(
-            dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED)
+            dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED)
         with self.assertRaisesRegex(ValueError, "subtitle disposition disagrees"):
             dump_contract.validate_gpu_trace_ring(
                 struct.pack(f"<{len(words)}I", *words),
@@ -4334,7 +3598,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 field_width=16, field_height=12,
                 expected_domain_tag=domain_tag, input_domain_reset=False)
         words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS["flags"]] |= (
-            dump_contract.GPU_TRACE_FLAG_CONDITION_EXECUTED)
+            dump_contract.GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED)
         words[base + dump_contract.GPU_TRACE_RECORD_OFFSETS["subtitle_disposition"]] = 6
         with self.assertRaisesRegex(ValueError, "subtitle disposition disagrees"):
             dump_contract.validate_gpu_trace_ring(
@@ -4400,7 +3664,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 else:
                     path = root / "gpu_trace_contract.json"
                     document = json.loads(path.read_text())
-                    document["record_word_offsets"]["subtitle_plane_begin"] += 1
+                    document["record_word_offsets"]["identity_begin"] += 1
                     payload = json.dumps(document).encode()
                     path.write_bytes(payload)
                     manifest["artifacts"]["gpu_trace_contract.json"]["sha256"] = (
@@ -5054,7 +4318,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 self.assertIn("shadow_final_parallax", decoded["position_authority"])
 
     def test_schema51_selected_map_metadata_requires_exported_byte_counts(self):
-        names = ("subtitle_condition_params.json", "render_source.bin")
+        names = ("render_source.bin",)
         valid = self._active_text_mask_manifest(self.manifest)
         dump_contract.validate_v2_dump_manifest_document(valid)
         for name in names:
@@ -5084,7 +4348,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
     def test_schema51_selected_map_metadata_authenticates_actual_length_and_hash(self):
         payloads = {
-            "subtitle_condition_params.json": b'{"artifact": "subtitle_condition_params.u32"}\n',
             "render_source.bin": b"\x00" * 16,
         }
         with tempfile.TemporaryDirectory() as temporary:

@@ -18,27 +18,23 @@ try:
     from . import generate_depth_coordinate_v2_contract as generator
     from . import host_sbs_shader_manifest as shader_manifest
     from . import prod_zipdepth_convex2x as convex2x_contract
-    from . import shared_ui_pin_dump
 except ImportError:  # Direct script/module loading from tools/sbsbench.
     import depth_coordinate_v2_contract as coordinate_contract  # type: ignore
     import generate_depth_coordinate_v2_contract as generator  # type: ignore
     import host_sbs_shader_manifest as shader_manifest  # type: ignore
     import prod_zipdepth_convex2x as convex2x_contract  # type: ignore
-    import shared_ui_pin_dump  # type: ignore
 
 
 DUMP_MANIFEST_SCHEMA = 54
-GPU_TRACE_RING_SCHEMA = 5
-GPU_TRACE_CONTRACT_SCHEMA = 7
-GPU_TRACE_DECODED_SCHEMA = 9
+GPU_TRACE_RING_SCHEMA = 6
+GPU_TRACE_CONTRACT_SCHEMA = 8
+GPU_TRACE_DECODED_SCHEMA = 10
 GPU_TRACE_RING_TAG = 0x48525447
 GPU_TRACE_RECORD_TAG = 0x31525447
 GPU_TRACE_CAPACITY = 300
 GPU_TRACE_HEADER_WORD_COUNT = 16
-GPU_TRACE_RECORD_WORD_COUNT = 136
+GPU_TRACE_RECORD_WORD_COUNT = 122
 GPU_TRACE_TRANSACTION_WORD_COUNT = 64
-GPU_TRACE_PLANE_WORD_COUNT = 40
-GPU_TRACE_CONDITION_WORD_COUNT = 6
 GPU_TRACE_RING_WORD_COUNT = (
     GPU_TRACE_HEADER_WORD_COUNT + GPU_TRACE_CAPACITY * GPU_TRACE_RECORD_WORD_COUNT)
 GPU_TRACE_RING_BYTE_COUNT = GPU_TRACE_RING_WORD_COUNT * 4
@@ -60,13 +56,12 @@ GPU_TRACE_OPTIONAL_RECEIPT_MAGIC = 0x52434F4F
 GPU_TRACE_WORK_NONE = 0
 GPU_TRACE_WORK_OPTIONAL_TEXT_MASK = 1 << 0
 GPU_TRACE_WORK_SUBTITLE_OBSERVATION = 1 << 1
-GPU_TRACE_KNOWN_FLAGS = 0x3F
+GPU_TRACE_KNOWN_FLAGS = 0x2f
 GPU_TRACE_FLAG_INPUT_DOMAIN_RESET = 1 << 0
 GPU_TRACE_FLAG_DUMP_FORCED_AT_ENQUEUE = 1 << 1
 # The trace format keeps this name. It says the mask network's child of the root was consumed.
 GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED = 1 << 2
 GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED = 1 << 3
-GPU_TRACE_FLAG_CONDITION_EXECUTED = 1 << 4
 GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED = 1 << 5
 GPU_TRACE_HEADER_OFFSETS = {
     "schema": 0, "tag": 1, "capacity": 2, "record_words": 3,
@@ -84,17 +79,10 @@ GPU_TRACE_RECORD_OFFSETS = {
     "subtitle_disposition": 15, "flags": 16, "host_subtitle_outcome": 17,
     "source_width": 18, "source_height": 19,
     "field_width": 20, "field_height": 21, "transaction_words": 22,
-    "reserved0": 23, "transaction_begin": 24, "subtitle_plane_begin": 88,
-    "subtitle_condition_begin": 128,
-    "observation_timestamp_low": 134, "observation_timestamp_high": 135,
-    "reserved_begin": 136, "end": 136,
+    "reserved0": 23, "transaction_begin": 24, "identity_begin": 88,
+    "observation_timestamp_low": 120, "observation_timestamp_high": 121,
+    "reserved_begin": 122, "end": 122,
 }
-SUBTITLE_PLANE_STATE_SCHEMA = coordinate_contract.TEXT_MASK.plane_schema
-SUBTITLE_PLANE_STATE_TAG = coordinate_contract.TEXT_MASK.plane_tag
-SUBTITLE_PLANE_STATE_WORD_COUNT = coordinate_contract.TEXT_MASK.plane_word_count
-SUBTITLE_PLANE_CURRENT_VALID_FLAG = coordinate_contract.TEXT_MASK.plane_current_valid_flag
-SUBTITLE_PLANE_ADAPTIVE_OFFSET = coordinate_contract.TEXT_MASK.plane_adaptive_offset
-SUBTITLE_CONDITION_WORD_COUNT = coordinate_contract.TEXT_MASK.condition_param_word_count
 # The identity of the observation a text mask is of.
 _SUBTITLE_IDENTITY_LAYOUT = coordinate_contract.EXPECTED_TEXT_MASK["identity_policy"]
 SUBTITLE_IDENTITY_SCHEMA = _SUBTITLE_IDENTITY_LAYOUT["schema"]
@@ -138,10 +126,8 @@ _MAXIMUM_SOURCE_LONG_SIDE = 5120
 _MAXIMUM_SOURCE_PIXELS = 5120 * 2160
 
 _SUBTITLE_MODE_NONE = "none"
-_SUBTITLE_MODE_TEXT_MASK = "text-mask-v1"
-_SUBTITLE_PROTECTION = (
-    "every band pixel the text matte marks is held at the plane; "
-    "there are no lines and no rectangles")
+_SUBTITLE_MODE_TEXT_MASK = "text-groups-v1"
+_SUBTITLE_PROTECTION = "per-group-p05-p95-on-final-parallax"
 _TEXT_MASK_CONTRACT_SCHEMA = coordinate_contract.TEXT_MASK.schema
 _TEXT_MASK_MODEL_NAME = coordinate_contract.TEXT_MASK.logical_model
 _TEXT_MASK_ASSET_PATH = coordinate_contract.TEXT_MASK.asset_path
@@ -164,42 +150,24 @@ _TEXT_MASK_SHAPE_HOLD = 0.02
 _SUBTITLE_MASK_SHADER_SPECS = tuple(
     spec for spec in coordinate_contract.SHADER_SOURCE_SPECS
     if spec[0] in {"host_sbs_text_mask_preprocess_cs.hlsl", "host_sbs_text_mask_cs.hlsl"})
-_SUBTITLE_PLANE_SHADER_SPECS = tuple(
-    spec for spec in coordinate_contract.SHADER_SOURCE_SPECS
-    if spec[0] == "host_sbs_text_plane_cs.hlsl")
 # The text protection's artifacts by role. The matte itself is recorded with the actual draw.
 _SUBTITLE_ARTIFACT_FILES = {
-    "plane_state": "subtitle_plane_state.u32",
-    "condition": "subtitle_condition_params.u32",
     "identity": "text_identity.u32",
     "band": "text_band.rgba16f",
     "scene_field": "shadow_final_parallax.f32",
 }
 _SUBTITLE_ARTIFACT_STAGES = {
-    "plane_state": "text plane state",
-    "condition": "text plane condition",
     "identity": "text mask identity",
     "band": "text band",
 }
 _SUBTITLE_ARTIFACT_DIMENSIONS = {
-    "condition": "subtitle_condition_params",
     "identity": "text_identity",
     "band": "text_band",
 }
 _SUBTITLE_SIDECAR_STAGES = {
-    "subtitle_condition_params.json": "text plane condition metadata",
     "render_source.bin": "exact rendered native color source",
 }
 _SUBTITLE_MATTE_ARTIFACT = "actual_draw_M.u32"
-
-
-def _subtitle_condition_metadata() -> Dict[str, Any]:
-    return {
-        "schema": coordinate_contract.TEXT_MASK.condition_param_schema,
-        "artifact": "subtitle_condition_params.u32",
-        "word_count": SUBTITLE_CONDITION_WORD_COUNT,
-        "identity_artifact": "text_identity.u32",
-    }
 
 
 def _float32(value: float) -> float:
@@ -398,179 +366,26 @@ def _subtitle_mask_rows(
     return top, count
 
 
-def _subtitle_ui_empty_has_no_hidden_plane(words: tuple[int, ...]) -> bool:
-    tail = words[SUBTITLE_PLANE_ADAPTIVE_OFFSET:SUBTITLE_PLANE_STATE_WORD_COUNT]
-    return (tail[2] == 0 and tail[3] == 0 and
-            not tail[1] & (4 | coordinate_contract.TEXT_MASK.plane_adaptive_presented_flag) and
-            not any(tail[index] for index in (13, 14, 15)))
-
-
-def _validate_adaptive_ui_tail(words: tuple[int, ...], source_width: int,
-                               source_height: int, *,
-                               joint_plane_mode: int | None = 3,
-                               requested_gain: float | None = None) -> None:
-    """Check the sixteen words that follow the plane over time.
-
-    Their three counts are protected source pixels: all of them, those no plane level clears,
-    and those whose scene sample is not a number. The picture they are a share of is the
-    analysed source, ``source_width`` by ``source_height``.
-    """
-    display_budget = _display_budget_for_mode(requested_gain, joint_plane_mode)
-    tail = words[SUBTITLE_PLANE_ADAPTIVE_OFFSET:SUBTITLE_PLANE_STATE_WORD_COUNT]
-    if tail[0] == 0:
-        if any(tail):
-            raise ValueError("UIP4 inactive adaptive UI tail must be zero")
-        if words[coordinate_contract.TEXT_MASK.plane_current_slot_mask_word] != 0:
-            raise ValueError("UIP4 protected pixels require an active adaptive UI tail")
-        return
-    if not 0 < source_width <= _MAXIMUM_SOURCE_LONG_SIDE or source_height <= 0:
-        raise ValueError("UIP4 mode3 source extent exceeds its supported range")
-    maximum_level = (source_width + 99) // 100
-    policy = coordinate_contract.TEXT_MASK
-    if (tail[0] != 1 or tail[1] & ~policy.plane_adaptive_known_flags or
-            any(tail[i] != 0 for i in (6, 7, 8, 9, 10, 11)) or
-            tail[2] > maximum_level):
-        raise ValueError("UIP4 adaptive UI schema, flags, or index is invalid")
-    applied, limit = _float32_bits(tail[3]), _float32_bits(tail[12])
-    expected_limit = _float32(display_budget)
-    # The representation constant is copied directly, so it requires its exact bits.
-    expected_limit_bits = struct.unpack("<I", struct.pack("<f", expected_limit))[0]
-    area = source_width * source_height
-    last = _uint64_words(tail[4], tail[5])
-    if (not math.isfinite(applied) or not math.isfinite(limit) or
-            tail[12] != expected_limit_bits or
-            not 0.0 <= applied <= limit or
-            tail[13] > area or tail[14] > tail[13] or tail[15] > tail[13] or
-            (bool(tail[1] & 8) != (last != 0))):
-        raise ValueError("UIP4 adaptive UI range, clock, or count is invalid")
-    # The goal and the plane applied are separate: after text appears the plane may lag its
-    # goal while it follows it, so the applied plane is not checked against the counts.
-    capped_conflict = tail[14] * 5 > tail[13] or tail[14] * 50 > area
-    if bool(tail[1] & 4) != capped_conflict:
-        raise ValueError("UIP4 adaptive UI capped-conflict flag does not match its counts")
-
-
-def validate_subtitle_plane_snapshot(
-        payload: Any, *, matched_frame_id: int, analysis_generation: int,
-        source_width: int, source_height: int, field_width: int, field_height: int,
-        tensor_content: tuple[int, int, int, int] | None = None,
-        expected_observation_timestamp_us: int | None = None,
-        joint_plane_mode: int = 3, requested_gain: float | None = None) -> Dict[str, Any]:
-    """Check the 40 words of the text plane's state (tag UIP4) against their observation.
-
-    The state names no line and no rectangle. Word 2 is one when the observation's mask and
-    depth are both usable, word 3 is one when at least one pixel is protected and held at the
-    plane, words 4..19 are the observation's identity (with words 14..15 reserved and zero),
-    words 20..23 are zero, and the tail from word 24 follows the plane over time.
-    """
-    policy = coordinate_contract.TEXT_MASK
-    words = _uint32_words(payload, SUBTITLE_PLANE_STATE_WORD_COUNT, "UIP4 plane state")
-    expected_frame = _uint64(matched_frame_id, "UIP4 matched frame")
-    expected_generation = _uint64(analysis_generation, "UIP4 analysis generation")
-    expected_extents = tuple(_uint32(value, "UIP4 extent") for value in
-                             (source_width, source_height, field_width, field_height))
-    if (not expected_frame or any(value == 0 for value in expected_extents) or
-            words[0] != SUBTITLE_PLANE_STATE_SCHEMA or words[1] != SUBTITLE_PLANE_STATE_TAG):
-        raise ValueError("UIP4 state has invalid schema/tag/expected domain")
-    flags = words[policy.plane_flags_word]
-    protected = words[policy.plane_current_slot_mask_word]
-    if (flags & ~SUBTITLE_PLANE_CURRENT_VALID_FLAG or protected > 1 or
-            (flags == 0 and protected != 0) or
-            any(words[policy.plane_identity_reserved_word:policy.plane_adaptive_offset])):
-        raise ValueError("UIP4 flags/protected word/reserved words are not canonical")
-    frame = _uint64_words(*words[policy.plane_frame_offset:policy.plane_frame_offset + 2])
-    generation = _uint64_words(*words[policy.plane_analysis_generation_offset:policy.plane_analysis_generation_offset + 2])
-    timestamp = _uint64_words(*words[policy.plane_observation_timestamp_offset:policy.plane_observation_timestamp_offset + 2])
-    content = _subtitle_tensor_content(field_width, field_height,
-                                      tuple(words[policy.plane_content_offset:policy.plane_content_offset + 4]))
-    if tensor_content is not None and content != _subtitle_tensor_content(field_width, field_height, tensor_content):
-        raise ValueError("UIP4 content differs from the exact analysis domain")
-    # The two words after the field extent are reserved.
-    if (frame != expected_frame or generation != expected_generation or timestamp == 0 or
-            tuple(words[policy.plane_source_extent_offset:policy.plane_source_extent_offset + 2]) != expected_extents[:2] or
-            tuple(words[policy.plane_field_extent_offset:policy.plane_field_extent_offset + 2]) != expected_extents[2:] or
-            any(words[policy.plane_field_extent_offset + 2:policy.plane_content_offset])):
-        raise ValueError("UIP4 frame/time/source/field/reserved identity differs from current publication")
-    if (expected_observation_timestamp_us is not None and
-            timestamp != _uint64(expected_observation_timestamp_us, "UIP4 expected observation time")):
-        raise ValueError("UIP4 observation timestamp differs from completed source")
-    _validate_adaptive_ui_tail(words, source_width, source_height,
-                              joint_plane_mode=joint_plane_mode, requested_gain=requested_gain)
-    tail = words[policy.plane_adaptive_offset:]
-    return {
-        "schema": words[0], "tag": words[1], "flags": flags,
-        "current_valid": flags == SUBTITLE_PLANE_CURRENT_VALID_FLAG,
-        "protected": protected == 1,
-        "current_slot_mask": protected, "current_count": protected,
-        "matched_frame_id": frame, "analysis_generation": generation,
-        "observation_timestamp_us": timestamp,
-        "source_width": source_width, "source_height": source_height,
-        "field_width": field_width, "field_height": field_height,
-        "tensor_content_rect": content,
-        "target": _float32_bits(tail[3]) if tail[0] else None,
-        "target_bits": tail[3], "joint_plane_mode": joint_plane_mode,
-        "display_budget": _display_budget_for_mode(requested_gain, joint_plane_mode),
-        "adaptive": {
-            "initialized": tail[0] == 1, "flags": tail[1], "current_level": tail[2],
-            "current_entry_requirement_level": tail[2],
-            "presented_active": bool(tail[1] & coordinate_contract.TEXT_MASK.plane_adaptive_presented_flag),
-            "smoothing_time_constant_ms": coordinate_contract.TEXT_MASK.plane_smoothing_time_constant_ms,
-            "slew_per_eye_source_pixels_per_second": coordinate_contract.TEXT_MASK.plane_slew_source_pixels_per_second,
-            "accepted_observation_timestamp_us": _uint64_words(tail[4], tail[5]),
-            "approach_since_us": _uint64_words(tail[6], tail[7]),
-            "retreat_since_us": _uint64_words(tail[8], tail[9]),
-            "approach_level": tail[10], "retreat_level": tail[11],
-            "display_budget": _float32_bits(tail[12]),
-            "covered_count": tail[13], "conflict_count": tail[14], "invalid_count": tail[15],
-        },
-    }
-
-
-def validate_subtitle_condition_words(payload: Any, *, plane_state: Dict[str, Any],
-                                     geometry_ready: bool) -> tuple[int, ...]:
-    """Check the six words the draw reads (tag SCP4) against a validated plane state.
-
-    When text is held at the plane the payload is count one, kinds zero, value two and the
-    state's applied plane; otherwise it is zero.
-    """
-    policy = coordinate_contract.TEXT_MASK
-    words = _uint32_words(payload, SUBTITLE_CONDITION_WORD_COUNT, "SCP4 condition")
-    if words[:2] != (policy.condition_param_schema, policy.condition_param_tag):
-        raise ValueError("SCP4 condition has an invalid schema/tag")
-    held = bool(geometry_ready and plane_state["current_valid"] and plane_state["current_count"] and
-                plane_state["adaptive"]["invalid_count"] == 0)
-    if not held:
-        if any(words[2:]):
-            raise ValueError("SCP4 inactive payload must be canonical positive zero")
-    elif words[2:] != (1, 0, policy.condition_param_fully_active_value, plane_state["target_bits"]):
-        raise ValueError("SCP4 active payload differs from the UIP4 applied plane")
-    return words
-
-
 def validate_subtitle_identity_words(
         payload: Any, *, evidence_frame_id: int, analysis_generation: int,
         source_width: int, source_height: int, field_width: int, field_height: int,
         tensor_content: tuple[int, int, int, int] | None,
         observation_timestamp_us: int,
         given_rows: tuple[int, int] | None = None) -> Dict[str, Any]:
-    """Check the 32 words (tag SCT5) that name the observation a text mask is of.
+    """Check the 32 words (tag SCT6) that name the observation a text mask is of.
 
     Word 2 is one when the observation's mask is current (the mask network ran for it, or the
     host was given its mask); it can be one while nothing is protected. Word 23 repeats it.
-    The other words are the frame, the analysis generation, the source, the rows the mask
-    covers, the field, the content rectangle, the clock the draw compares with the scene's
-    state and the recipe; the rest, words 14..15 among them, are zero. That clock is
-    ``observation_timestamp_us``: the observation's own source time when its depth was
-    inferred, the kept depth's when it was reused. The rows (words 10..11, first row and
-    count) are the whole picture, or ``given_rows`` for a mask the host was given.
+    Words 20..21 identify the depth owner, 24..25 identify the current observation.
+    Word 26 indicates usable geometry. Word 27 reports ink for a given mask.
     """
-    words = _uint32_words(payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT5 identity")
-    frame = _uint64(evidence_frame_id, "SCT5 frame")
-    generation = _uint64(analysis_generation, "SCT5 analysis generation")
-    timestamp = _uint64(observation_timestamp_us, "SCT5 observation time")
+    words = _uint32_words(payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT6 identity")
+    frame = _uint64(evidence_frame_id, "SCT6 frame")
+    generation = _uint64(analysis_generation, "SCT6 analysis generation")
+    timestamp = _uint64(observation_timestamp_us, "SCT6 observation time")
     content = _subtitle_tensor_content(field_width, field_height, tensor_content)
     if not frame or not timestamp or source_width <= 0 or source_height <= 0:
-        raise ValueError("SCT5 identity has no frame, source time or source to name")
+        raise ValueError("SCT6 identity has no frame, source time or source to name")
     band_top, band_height = _subtitle_mask_rows(source_width, source_height, given_rows)
     mask_current = words[2]
     expected = [0] * SUBTITLE_IDENTITY_WORD_COUNT
@@ -581,10 +396,13 @@ def validate_subtitle_identity_words(
     expected[16:20] = content
     expected[20:23] = (timestamp & 0xFFFFFFFF, timestamp >> 32, SUBTITLE_IDENTITY_RECIPE)
     expected[_SUBTITLE_IDENTITY_MASK_COPY_WORD] = mask_current
-    if mask_current > 1 or list(words) != expected:
-        raise ValueError("SCT5 identity differs from the observation it should name")
+    expected[24:28] = words[24:28]
+    if (mask_current > 1 or list(words) != expected or words[26] > 1 or words[27] > 1
+            or (words[27] and (not mask_current or given_rows is None))
+            or not _uint64_words(*words[24:26])):
+        raise ValueError("SCT6 identity differs from the observation it should name")
     if mask_current and max(source_width, source_height) > _SUBTITLE_BAND_MAX_EXTENT:
-        raise ValueError("SCT5 identity claims a current mask for a picture too large to have one")
+        raise ValueError("SCT6 identity claims a current mask for a picture too large to have one")
     return {
         "mask_current": mask_current == 1,
         "band_top": band_top, "band_height": band_height,
@@ -1760,11 +1578,7 @@ def _subtitle_artifact_layouts(
         source_width: int, source_height: int,
         given_rows: tuple[int, int] | None = None
         ) -> Dict[str, tuple[Dict[str, Any] | None, int]]:
-    """The text protection's four own artifacts: manifest dimensions and byte length.
-
-    The plane state has no entry of its own under the manifest's dimensions. The band has the
-    rows the mask covers: the whole picture, or ``given_rows`` for a mask the host was given.
-    """
+    """Dimensions and byte lengths of the native text band and observation identity."""
     if any(type(value) is not int or not 0 < value <= 0xFFFFFFFF
            for value in (source_width, source_height)):
         raise ValueError("text band source extent is unsupported")
@@ -1778,8 +1592,6 @@ def _subtitle_artifact_layouts(
         return {"word_count": count, "format": "uint32-le structured buffer"}
 
     return {
-        "plane_state": (None, SUBTITLE_PLANE_STATE_WORD_COUNT * 4),
-        "condition": (words(SUBTITLE_CONDITION_WORD_COUNT), SUBTITLE_CONDITION_WORD_COUNT * 4),
         "identity": (words(SUBTITLE_IDENTITY_WORD_COUNT), SUBTITLE_IDENTITY_WORD_COUNT * 4),
         "band": ({"width": band_width, "height": band_height,
                   "format": "DXGI_FORMAT_R16G16B16A16_FLOAT", "format_value": 10},
@@ -1901,51 +1713,6 @@ def _subtitle_given_mask_contract() -> Dict[str, Any]:
     }
 
 
-def _subtitle_plane_contract() -> Dict[str, Any]:
-    """The plane the protected pixels are held at: its records, its rule and its passes."""
-    policy = coordinate_contract.TEXT_MASK
-    return {
-        "state": {
-            "schema": SUBTITLE_PLANE_STATE_SCHEMA,
-            "tag": SUBTITLE_PLANE_STATE_TAG,
-            "word_count": SUBTITLE_PLANE_STATE_WORD_COUNT,
-            "tail_offset": SUBTITLE_PLANE_ADAPTIVE_OFFSET,
-            "tail_word_count": SUBTITLE_PLANE_STATE_WORD_COUNT - SUBTITLE_PLANE_ADAPTIVE_OFFSET,
-            "tail_known_flags": policy.plane_adaptive_known_flags,
-            "count_unit": "protected source pixels",
-            "count_area": "source width times source height",
-        },
-        "condition": {
-            "schema": policy.condition_param_schema,
-            "tag": policy.condition_param_tag,
-            "word_count": SUBTITLE_CONDITION_WORD_COUNT,
-            "active_value": policy.condition_param_fully_active_value,
-        },
-        "identity": {
-            "schema": SUBTITLE_IDENTITY_SCHEMA,
-            "tag": SUBTITLE_IDENTITY_TAG,
-            "word_count": SUBTITLE_IDENTITY_WORD_COUNT,
-            "recipe": SUBTITLE_IDENTITY_RECIPE,
-        },
-        "rule": {
-            "units": "one-eye analysis-source U",
-            "clock": "source observation microseconds",
-            "maximum_plane_source_u": _float32(_DEFAULTS.direct_container_limit),
-            "clearance_per_eye_source_pixels": 2,
-            "behind_text_divisor": 5,
-            "behind_picture_divisor": 50,
-            "first_visible": "takes its goal at once",
-            "new_line": ("under seven tenths of its text pixels within a pixel of a text pixel of the "
-                         "observation before, or of that observation's within a pixel of one of its own "
-                         "(a logo's only when neither has text), takes its goal at once"),
-            "smoothing_time_constant_ms": policy.plane_smoothing_time_constant_ms,
-            "slew_per_eye_source_pixels_per_second": policy.plane_slew_source_pixels_per_second,
-            "longest_tick_ms": policy.plane_max_tick_gap_ms,
-        },
-        "shader_contract": _subtitle_shader_contract(_SUBTITLE_PLANE_SHADER_SPECS),
-    }
-
-
 def _validate_subtitle_mask_rows(
         value: Any, source_width: Any, source_height: Any) -> tuple[int, int] | None:
     """Check the manifest's ``mask_rows`` and return a given mask's rows, or None.
@@ -1990,7 +1757,7 @@ def _validate_subtitle_conditioning_manifest(
     if descriptor["stage"] != "subtitle protection descriptor":
         raise ValueError("dump_manifest.json misattributes subtitle_conditioning.json")
     subtitle = document.get("subtitle_conditioning")
-    expected_keys = {"mode", "protection", "mask_rows", "mask", "plane", "artifacts"}
+    expected_keys = {"mode", "protection", "mask_rows", "mask", "artifacts"}
     if not isinstance(subtitle, dict) or set(subtitle) != expected_keys:
         raise ValueError("dump_manifest.json has an invalid subtitle-protection contract")
     own_files = [name for role, name in _SUBTITLE_ARTIFACT_FILES.items() if role != "scene_field"]
@@ -2002,7 +1769,6 @@ def _validate_subtitle_conditioning_manifest(
                 "protection": None,
                 "mask_rows": None,
                 "mask": None,
-                "plane": None,
                 "artifacts": {}}:
             raise ValueError("inactive subtitle protection is not canonical")
         if any(name in artifacts for name in (*own_files, *_SUBTITLE_SIDECAR_STAGES)):
@@ -2029,8 +1795,6 @@ def _validate_subtitle_conditioning_manifest(
                 raise ValueError("active text protection has unknown mask-network provenance")
             if not _subtitle_mask_shape_fits(picture, source_shape["width"], source_shape["height"]):
                 raise ValueError("mask-network shape does not fit analysis_source")
-        if subtitle.get("plane") != _subtitle_plane_contract():
-            raise ValueError("active text protection has unknown plane provenance")
         if subtitle.get("artifacts") != _SUBTITLE_ARTIFACT_FILES:
             raise ValueError("active text protection has unknown artifact roles")
         layouts = _subtitle_artifact_layouts(
@@ -2408,11 +2172,16 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         raise ValueError("active text protection requires selected V2 geometry")
     requested = renderer.get("parallax_v2_render_requested")
     mapping_matches = renderer.get("mapping_artifacts_match_selected_renderer")
-    actual_renderer = shared_ui_pin_dump.validate_attribution(document)
+    actual_renderer = renderer.get("actual_draw_renderer")
+    if (actual_renderer != {"schema": 2, "kind": "ordinary-base-v1", "source_closure_sha256": "",
+                            "mapping_role": "authenticated Base inverse diagnostic",
+                            "evidence_artifact": "actual_draw_evidence.json"}
+            or type(actual_renderer["schema"]) is not int):
+        raise ValueError("actual draw renderer has an unknown source or map attribution")
     if (not isinstance(requested, bool) or
             not isinstance(mapping_matches, bool) or
             (selected and not requested) or
-            mapping_matches != (warp_map["available"] and not actual_renderer["shared_pin_selected"])):
+            mapping_matches != warp_map["available"]):
         raise ValueError("dump_manifest.json has invalid V2 renderer request attribution")
 
     expected_position = ('ordinary Base inverse + depth_input_region embedding' if input_mode == "window-region" else 'ordinary Base inverse') if selected else None
@@ -2442,8 +2211,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         if selected else None
     )
     expected_final_role = (
-        "the scene's field keeps its slope bounds; text is never in a field: the draw's shared "
-        "pin field holds the protected pixels at their plane"
+        "the ordinary inverse samples the slope-limited eye field including any text groups"
         if selected else None)
     expected_collar_defocus = ({
         "enabled": False,
@@ -2599,7 +2367,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
     elif any(value is not None for value in geometry_dimensions):
         raise ValueError("dump_manifest.json exposes inactive V2 geometry dimensions")
     if "shadow_base_final_parallax" in dimensions:
-        raise ValueError("dump_manifest.json describes a second scene field; text is never in a field")
+        raise ValueError("dump_manifest.json describes a second scene field in the producer")
 
     region_summary = document.get("window_region")
     region_descriptor = artifacts.get("window_region.json")
@@ -2660,7 +2428,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         "depth_input_mode": input_mode,
         "position_authority": (
             ["shadow_final_parallax"] +
-            ([_SUBTITLE_ARTIFACT_DIMENSIONS["band"], _SUBTITLE_ARTIFACT_DIMENSIONS["condition"],
+            ([_SUBTITLE_ARTIFACT_DIMENSIONS["band"],
               _SUBTITLE_ARTIFACT_DIMENSIONS["identity"], "render_source"]
              if subtitle_live else []) +
             (["depth_input_region"] if input_mode == "window-region" else [])),
@@ -2744,28 +2512,17 @@ def _gpu_trace_contract_expected_sections() -> Dict[str, Any]:
                     "unless RQST/CBRG/cookies/token/class all authenticate"),
             },
             # The two subtitle validity texts are the live dump writer's own, byte for byte.
-            "subtitle_plane": {
-                "word_offset": 88, "word_count": 40,
-                "validity": (
-                    "the text plane's state after the authenticated subtitle observation of the "
-                    "record's own frame, whether its depth was inferred or kept; "
-                    "subtitle_suppressed bytes are frozen/unused"),
-            },
-            "subtitle_condition": {
-                "word_offset": 128, "word_count": 6,
-                "validity": (
-                    "the condition the draw reads after the authenticated subtitle observation "
-                    "of the record's own frame; an active payload is count one, kinds zero, "
-                    "value two and the state's applied plane, an inactive payload is zero with "
-                    "fresh schema/tag; suppressed words are unused"),
+            "text_identity": {
+                "word_offset": 88, "word_count": SUBTITLE_IDENTITY_WORD_COUNT,
+                "validity": "completed observation and depth owner, unused when suppressed",
             },
             "observation_timestamp": {
-                "word_offset": 134, "word_count": 2,
+                "word_offset": 120, "word_count": 2,
                 "validity": (
                     "nonzero monotonic source-observation microseconds; zero is invalid"),
             },
             "reserved": {
-                "word_offset": 136, "word_count": 0, "validity": "must be zero"},
+                "word_offset": 122, "word_count": 0, "validity": "must be zero"},
         },
         "transaction_word_offsets": {
             "receipt": {"word_offset": 0, "word_count": 8},
@@ -2818,20 +2575,14 @@ def _gpu_trace_contract_expected_sections() -> Dict[str, Any]:
                 "dump_forced_at_enqueue": GPU_TRACE_FLAG_DUMP_FORCED_AT_ENQUEUE,
                 "text_mask_record_submitted": GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED,
                 "subtitle_suppressed": GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED,
-                "condition_executed": GPU_TRACE_FLAG_CONDITION_EXECUTED,
                 "subtitle_branch_gated": GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED,
                 "known_mask": GPU_TRACE_KNOWN_FLAGS,
             },
         },
-        "subtitle_plane": {
-            "schema": SUBTITLE_PLANE_STATE_SCHEMA,
-            "tag": SUBTITLE_PLANE_STATE_TAG,
-            "word_count": GPU_TRACE_PLANE_WORD_COUNT,
-        },
-        "subtitle_condition": {
-            "schema": coordinate_contract.TEXT_MASK.condition_param_schema,
-            "tag": coordinate_contract.TEXT_MASK.condition_param_tag,
-            "word_count": GPU_TRACE_CONDITION_WORD_COUNT,
+        "text_identity": {
+            "schema": SUBTITLE_IDENTITY_SCHEMA,
+            "tag": SUBTITLE_IDENTITY_TAG,
+            "word_count": SUBTITLE_IDENTITY_WORD_COUNT,
         },
         "shader": {
             "source_file": GPU_TRACE_SHADER_SPEC[0],
@@ -2852,7 +2603,7 @@ def validate_gpu_trace_contract_document(document: Any) -> Dict[str, Any]:
         "schema", "role", "byte_order", "decoded_trace_schema", "ring", "header_word_offsets",
         "record_word_offsets", "record_sections", "transaction_word_offsets",
         "trace_constant_word_offsets", "tags", "receipt_abi", "enums",
-        "subtitle_plane", "subtitle_condition", "shader",
+        "text_identity", "shader",
     }
     if (not isinstance(document, dict) or set(document) != expected_keys or
             document.get("schema") != GPU_TRACE_CONTRACT_SCHEMA or
@@ -2915,11 +2666,10 @@ def _gpu_trace_subtitle_disposition(
         return 6
     published = bool(flags & GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED)
     suppressed = bool(flags & GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED)
-    conditioned = bool(flags & GPU_TRACE_FLAG_CONDITION_EXECUTED)
     branch_gated = bool(flags & GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED)
     if branch_gated:
         if (not receipt_valid or expected_work == GPU_TRACE_WORK_NONE or
-                suppressed or published or conditioned):
+                suppressed or published):
             return 6
         if (expected_work not in {GPU_TRACE_WORK_OPTIONAL_TEXT_MASK,
                                   GPU_TRACE_WORK_SUBTITLE_OBSERVATION} or
@@ -2936,15 +2686,15 @@ def _gpu_trace_subtitle_disposition(
     # Keep the existing force-root invalid-receipt diagnostic abstention; it grants no depth
     # authority.
     if expected_work == GPU_TRACE_WORK_NONE:
-        return 0 if host_outcome == 0 and suppressed and not published and not conditioned else 6
+        return 0 if host_outcome == 0 and suppressed and not published else 6
     if receipt_valid and depth == 1:
         return 6
     if expected_work == GPU_TRACE_WORK_OPTIONAL_TEXT_MASK:
-        if host_outcome != 1 or suppressed or not published or not conditioned:
+        if host_outcome != 1 or suppressed or not published:
             return 6
         return 1 if optional_text_mask else 2
     if expected_work == GPU_TRACE_WORK_SUBTITLE_OBSERVATION:
-        return 2 if host_outcome == 1 and not suppressed and published and conditioned else 6
+        return 2 if host_outcome == 1 and not suppressed and published else 6
     return 6
 
 
@@ -3026,8 +2776,6 @@ def validate_gpu_trace_ring(
     records = []
     matched_sequence = 0
     previous_observation_timestamp_us = 0
-    previous_ui_plane = None
-    previous_ui_domain_tag = 0
     for ordinal in range(count):
         slot = (oldest_slot + ordinal) % GPU_TRACE_CAPACITY
         base = GPU_TRACE_HEADER_WORD_COUNT + slot * GPU_TRACE_RECORD_WORD_COUNT
@@ -3044,7 +2792,7 @@ def validate_gpu_trace_ring(
         generation = _uint64_words(record[6], record[7])
         domain_tag = _uint64_words(record[8], record[9])
         token = _uint64_words(record[10], record[11])
-        observation_timestamp_us = _uint64_words(record[134], record[135])
+        observation_timestamp_us = _uint64_words(record[120], record[121])
         if (frame_id == 0 or domain_tag == 0 or token == 0 or
                 record[18] == 0 or record[19] == 0 or
                 record[20] == 0 or record[21] == 0):
@@ -3067,8 +2815,7 @@ def validate_gpu_trace_ring(
                 "a reuse observes its own frame's text")
         if record[15] != subtitle:
             raise ValueError("GPU trace subtitle disposition disagrees with raw proof")
-        plane = tuple(record[88:128])
-        condition = tuple(record[128:134])
+        identity = tuple(record[88:120])
         suppressed = bool(record[16] & GPU_TRACE_FLAG_SUBTITLE_SUPPRESSED)
         matched = frame_id == matched_frame_id
         observation_without_network = record[14] == GPU_TRACE_WORK_SUBTITLE_OBSERVATION
@@ -3078,42 +2825,15 @@ def validate_gpu_trace_ring(
         if matched and matched_text_given and not observation_without_network:
             raise ValueError("GPU trace matched record asked for the mask network on a given mask")
         if not suppressed:
-            # A reuse's plane is this record's own observation, made against the kept depth:
-            # it names this record's frame and source time exactly as an infer's does.
-            plane_frame_id = _uint64_words(plane[4], plane[5])
-            if plane_frame_id != frame_id:
-                raise ValueError("GPU trace has an invalid finalized UIP4 frame")
-            decoded_plane = validate_subtitle_plane_snapshot(
-                struct.pack("<40I", *plane), matched_frame_id=plane_frame_id,
-                analysis_generation=generation, source_width=record[18], source_height=record[19],
-                field_width=record[20], field_height=record[21])
-            if (subtitle == 2 and not text_may_be_given and
-                    (decoded_plane["current_valid"] or decoded_plane["current_slot_mask"])):
-                raise ValueError(
-                    "GPU trace abstention cannot claim a usable UIP4 observation without a given mask")
-            if decoded_plane["observation_timestamp_us"] != observation_timestamp_us:
-                raise ValueError("GPU trace UIP4 source time differs from current publication")
-            validate_subtitle_condition_words(
-                struct.pack("<6I", *condition), plane_state=decoded_plane,
-                geometry_ready=decoded_plane["current_valid"])
-            explicit_reset = bool(record[16] & GPU_TRACE_FLAG_INPUT_DOMAIN_RESET) or (
-                previous_ui_plane is not None and
-                (previous_ui_domain_tag != domain_tag or previous_ui_plane[20] != plane[20]))
-            genuinely_newer = (
-                previous_ui_plane is not None and previous_ui_domain_tag == domain_tag and
-                plane_frame_id != _uint64_words(previous_ui_plane[4], previous_ui_plane[5]) and
-                decoded_plane["observation_timestamp_us"] >
-                _uint64_words(previous_ui_plane[28], previous_ui_plane[29]))
-            if (decoded_plane["current_valid"] and
-                    decoded_plane["current_count"] == 0 and
-                    _uint64_words(plane[28], plane[29]) == decoded_plane["observation_timestamp_us"] and
-                    (explicit_reset or genuinely_newer) and
-                    not _subtitle_ui_empty_has_no_hidden_plane(plane)):
-                raise ValueError("GPU trace genuinely newer empty UI retains hidden plane history")
-            previous_ui_plane, previous_ui_domain_tag = plane, domain_tag
-        else:
-            decoded_plane = None
-            previous_ui_plane = None
+            if (_uint64_words(*identity[24:26]) != observation_timestamp_us or
+                    (subtitle == 2 and not text_may_be_given and identity[2])):
+                raise ValueError("GPU trace has a stale or unauthorized text observation")
+            validate_subtitle_identity_words(
+                struct.pack("<32I", *identity), evidence_frame_id=frame_id, analysis_generation=generation,
+                source_width=record[18], source_height=record[19],
+                field_width=record[20], field_height=record[21],
+                tensor_content=identity[16:20], observation_timestamp_us=_uint64_words(*identity[20:22]),
+                given_rows=identity[10:12] if text_may_be_given else None)
 
         if matched:
             if (generation != analysis_generation or domain_tag != expected_domain_tag or
@@ -3124,40 +2844,8 @@ def validate_gpu_trace_ring(
                 raise ValueError("GPU trace matched record disagrees with the dump domain")
             matched_sequence = sequence
 
-        condition_valid = (
-            not suppressed and
-            condition[0] == coordinate_contract.TEXT_MASK.condition_param_schema and
-            condition[1] == coordinate_contract.TEXT_MASK.condition_param_tag)
-        condition_target = _gpu_trace_json_float(condition[5])
-        host_condition_executed = bool(
-            record[16] & GPU_TRACE_FLAG_CONDITION_EXECUTED)
         branch_gated = bool(
             record[16] & GPU_TRACE_FLAG_SUBTITLE_BRANCH_GATED)
-        condition_executed = bool(
-            host_condition_executed or
-            (branch_gated and subtitle in {1, 2}))
-        condition_active = bool(
-            condition_executed and condition_valid and condition[2] != 0 and
-            condition[4] == 2 and condition_target is not None and
-            0.0 <= condition_target <=
-            coordinate_contract.CALIBRATED_DEFAULTS.direct_container_limit)
-        condition_summary = ({
-            "active": False,
-            "unused": True,
-            "reason": "subtitle-suppressed transaction freezes UIP4 and skips conditioning",
-        } if suppressed else {
-            "active": condition_active,
-            "valid": condition_valid,
-            "executed": condition_executed,
-            "unused": False,
-            "schema": condition[0],
-            "tag": condition[1],
-            "current_count": condition[2],
-            "current_kinds": condition[3],
-            "active_level": condition[4],
-            "target": condition_target,
-            "target_bits": condition[5],
-        })
         records.append({
             "sequence": sequence,
             "ring_slot": slot,
@@ -3186,40 +2874,13 @@ def validate_gpu_trace_ring(
                 "text_mask_record_submitted": bool(
                     record[16] & GPU_TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED),
                 "subtitle_suppressed": suppressed,
-                "condition_executed": condition_executed,
-                "condition_executed_host_proven": host_condition_executed,
                 "subtitle_branch_gated": branch_gated,
             },
             "analysis_source": {"width": record[18], "height": record[19]},
             "field": {"width": record[20], "height": record[21]},
             "matched_dump_frame": matched,
-            "subtitle_plane": {
-                "schema": plane[0], "tag": plane[1],
-                "flags": {"value": plane[2], "current_valid": plane[2] == SUBTITLE_PLANE_CURRENT_VALID_FLAG},
-                "current_slot_mask": plane[3], "current_count": plane[3].bit_count(),
-                "frame_id": _uint64_words(plane[4], plane[5]),
-                "analysis_generation": _uint64_words(plane[6], plane[7]),
-                "observation_timestamp_us": _uint64_words(plane[8], plane[9]),
-                "target": _gpu_trace_json_float(plane[27]),
-                "target_bits": plane[27],
-                "adaptive": {
-                    "initialized": plane[24] == 1, "flags": plane[25], "current_level": plane[26],
-                    "current_entry_requirement_level": plane[26],
-                    "presented_active": bool(plane[25] & coordinate_contract.TEXT_MASK.plane_adaptive_presented_flag),
-                    "smoothing_time_constant_ms": coordinate_contract.TEXT_MASK.plane_smoothing_time_constant_ms,
-                    "slew_per_eye_source_pixels_per_second": coordinate_contract.TEXT_MASK.plane_slew_source_pixels_per_second,
-                    "accepted_observation_timestamp_us": _uint64_words(plane[28], plane[29]),
-                    "approach_since_us": _uint64_words(plane[30], plane[31]),
-                    "retreat_since_us": _uint64_words(plane[32], plane[33]),
-                    "approach_level": plane[34], "retreat_level": plane[35],
-                    "display_budget": _gpu_trace_json_float(plane[36]),
-                    "covered_count": plane[37], "conflict_count": plane[38], "invalid_count": plane[39],
-                },
-            },
-            "subtitle_condition": condition_summary,
             "transaction_words": list(transaction),
-            "subtitle_plane_words": list(plane),
-            "subtitle_condition_words": list(condition),
+            "text_identity_words": list(identity),
         })
     if matched_sequence == 0:
         raise ValueError("GPU trace ring does not contain the dump's matched frame")
@@ -3328,15 +2989,8 @@ def _gpu_trace_depth_owner(
 
 def _summarize_actual_matte(
         dump_dir: Any, artifacts: Dict[str, Any],
-        plane: Dict[str, Any], band_layout: Dict[str, Any]) -> Dict[str, Any]:
-    """Describe the text matte the actual draw read, when the package recorded it.
-
-    The matte belongs to the optional actual-draw evidence. So beyond the recorded file's own
-    hash nothing here rejects a package: the summary says how many pixels the matte marks (1 as
-    text, 2 only as a corner logo) and, when the dumped observation's mask and depth are usable,
-    whether the pixels that chose the plane (the text's, or a logo's when there is no text) are the
-    count the plane state recorded.
-    """
+    band_layout: Dict[str, Any]) -> Dict[str, Any]:
+    """Report actual matte coverage when recorded by the draw."""
     import numpy as np
 
     def available(name: str) -> bool:
@@ -3344,7 +2998,7 @@ def _summarize_actual_matte(
         return isinstance(descriptor, dict) and descriptor.get("available") is True
 
     summary: Dict[str, Any] = {
-        "available": False, "protected_pixels": None, "count_matches_plane_state": None,
+        "available": False, "protected_pixels": None,
     }
     if not available(_SUBTITLE_MATTE_ARTIFACT):
         return summary
@@ -3356,11 +3010,6 @@ def _summarize_actual_matte(
         return summary
     summary["available"] = True
     summary["protected_pixels"] = int(np.count_nonzero(matte))
-    text = int(np.count_nonzero(matte == 1))
-    voters = text if text else int(np.count_nonzero(matte == 2))
-    # A usable plane state implies the identity says the mask is current (checked by the caller).
-    if plane["current_valid"]:
-        summary["count_matches_plane_state"] = voters == plane["adaptive"]["covered_count"]
     return summary
 
 
@@ -3371,16 +3020,7 @@ def _verify_subtitle_conditioning_artifacts(
         tensor_content: tuple[int, int, int, int],
         gpu_trace: Dict[str, Any], shadow_state: Dict[str, Any],
         joint_plane_mode: int = 3, requested_gain: float | None = None) -> Dict[str, Any]:
-    """Verify the text protection's records against the completed observation.
-
-    The plane state must be canonical and be the state of the completed frame, whether its
-    depth was inferred or kept. The identity must name that same observation; its clock is the
-    completed frame's source time or, with a kept depth, the scene state's earlier one, which a
-    GPU trace of the completion must then call a reuse. The condition must agree with the plane
-    state, and the band and the rendered source must have their exact layouts. The identity's
-    rows and the band's height are the whole picture's, or the manifest's given rows for a mask
-    the host was given.
-    """
+    """Verify the current mask, its depth owner, and exact native band."""
     import json
 
     artifacts = manifest["artifacts"]
@@ -3395,7 +3035,6 @@ def _verify_subtitle_conditioning_artifacts(
         return {"mode": _SUBTITLE_MODE_NONE, "subtitle_evidence_verified": False}
     content = _subtitle_tensor_content(field_width, field_height, tensor_content)
     given_rows = _validate_subtitle_mask_rows(metadata.get("mask_rows"), source_width, source_height)
-    plane_payload = _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["plane_state"])
     evidence_frame_id = matched_frame_id
     publication_timestamp = manifest["matched_observation_timestamp_us"]
     matched_trace = gpu_trace.get("matched_record")
@@ -3405,14 +3044,8 @@ def _verify_subtitle_conditioning_artifacts(
     # clock of the earlier frame the depth was inferred for.
     state_timestamp = _uint64_words(shadow_state["gain_last_observation_low"],
                                    shadow_state["gain_last_observation_high"])
-    plane = validate_subtitle_plane_snapshot(
-        plane_payload, matched_frame_id=evidence_frame_id,
-        analysis_generation=analysis_generation, source_width=source_width, source_height=source_height,
-        field_width=field_width, field_height=field_height, tensor_content=content,
-        expected_observation_timestamp_us=publication_timestamp,
-        joint_plane_mode=joint_plane_mode, requested_gain=requested_gain)
     identity_payload = _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["identity"])
-    identity_words = _uint32_words(identity_payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT5 identity")
+    identity_words = _uint32_words(identity_payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT6 identity")
     # Identity words 20..21 are the clock the draw compares with the scene's state: the
     # completed observation's own, or with a kept depth the earlier one the scene's state still
     # carries. The scene's state is in every package, so the earlier clock needs no trace; a
@@ -3423,7 +3056,7 @@ def _verify_subtitle_conditioning_artifacts(
     if identity_clock != publication_timestamp and not (
             kept_clock and (matched_trace is None or traced_reuse)):
         raise ValueError(
-            "SCT5 identity names a clock that is neither the completed observation's nor a "
+            "SCT6 identity names a clock that is neither the completed observation's nor a "
             "reuse's kept scene state's")
     depth_kept = traced_reuse if matched_trace is not None else kept_clock
     identity = validate_subtitle_identity_words(
@@ -3442,24 +3075,11 @@ def _verify_subtitle_conditioning_artifacts(
         identity_clock == state_timestamp and identity_clock != 0 and
         (owner is None or owner["observation_timestamp_us"] == state_timestamp) and
         shadow_state["control_reserved_0"] == 0)
-    # The state says the mask and the depth are both usable exactly when the mask is current
-    # and the scene's state is the one the mask was observed against: published for the same
-    # observation, or on a reuse the kept one of the depth's owner.
-    if plane["current_valid"] != bool(scene_ready and identity["mask_current"]):
-        raise ValueError("UIP4 usable verdict differs from the mask's identity and the scene's state")
-    condition = validate_subtitle_condition_words(
-        _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["condition"]),
-        plane_state=plane, geometry_ready=scene_ready)
-    if matched_trace is not None and tuple(matched_trace["subtitle_condition_words"]) != condition:
-        raise ValueError("SCP4 render artifact differs from matched trace tuple")
-    active = condition[4] == coordinate_contract.TEXT_MASK.condition_param_fully_active_value
-    try:
-        condition_metadata = json.loads(
-            _read_hashed_artifact(dump_dir, artifacts, "subtitle_condition_params.json"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ValueError("text plane condition metadata is invalid JSON") from error
-    if condition_metadata != _subtitle_condition_metadata():
-        raise ValueError("text plane condition metadata has an unknown tuple binding")
+    if (_uint64_words(*identity_words[24:26]) != publication_timestamp or
+            bool(identity_words[26]) != scene_ready):
+        raise ValueError("Text observation differs from the publication or scene")
+    if matched_trace and tuple(matched_trace["text_identity_words"]) != identity_words:
+        raise ValueError("Text identity differs from the matched trace")
     band_layout, band_bytes = _subtitle_artifact_layouts(
         source_width, source_height, given_rows)["band"]
     if len(_read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["band"])) != band_bytes:
@@ -3478,12 +3098,8 @@ def _verify_subtitle_conditioning_artifacts(
         "source_width": source_width, "source_height": source_height,
         "field_width": field_width, "field_height": field_height, "tensor_content_rect": content,
         "band_top": identity["band_top"], "band_height": identity["band_height"],
-        "current_valid": plane["current_valid"], "protected": plane["protected"],
-        "voting_pixels": plane["adaptive"]["covered_count"],
-        "target": plane["target"], "target_bits": plane["target_bits"], "active_level": 2 if active else 0,
-        "joint_plane_mode": joint_plane_mode, "display_budget": plane["display_budget"],
-        "adaptive": plane["adaptive"],
-        "matte": _summarize_actual_matte(dump_dir, artifacts, plane, band_layout),
+        "current_valid": scene_ready and identity["mask_current"],
+        "matte": _summarize_actual_matte(dump_dir, artifacts, band_layout),
         "native_render_source_verified": True,
         "selected_map_contract": dict(coordinate_contract.SELECTED_MAP),
         "render_enabled": manifest["selected_map"]["render_enabled"],
@@ -3798,7 +3414,7 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
       2. every field matches the manifest geometry dimensions and is entirely finite;
       3. the conditioning chain is internally consistent with the contract's serial/Q30 branches:
          ``vertical_majorant``/``vertical_conditioned``/``final_parallax`` are bitwise equal to
-         the recurrences recomputed from ``candidate``; text is never in a field;
+         the recurrences recomputed from ``candidate``; the draw does not modify Base;
       4. when text is protected, the plane state, the condition the draw reads, the mask's
          identity, the band and the exact rendered source agree with the completed observation.
 
@@ -4022,7 +3638,6 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
         "width": width,
         "height": height,
         "texels": width * height,
-        "actual_draw_shared_pin": shared_ui_pin_dump.verify(dump_dir, manifest),
         "chain_fields_verified": list(geometry_chain_fields),
         "depth_input_region_verified": True,
         "depth_input_region": input_region,
@@ -4179,7 +3794,6 @@ __all__ = [
     "DIAGNOSTIC_SOURCE_CLOSURE_SHA256",
     "DUMP_MANIFEST_SCHEMA",
     "GPU_TRACE_CAPACITY",
-    "GPU_TRACE_CONDITION_WORD_COUNT",
     "GPU_TRACE_CONTRACT_SCHEMA",
     "GPU_TRACE_DECODED_SCHEMA",
     "GPU_TRACE_HEADER_OFFSETS",
@@ -4196,8 +3810,6 @@ __all__ = [
     "LIVE_RENDERER_SOURCE_CLOSURE_SHA256",
     "SHADOW_FRAME_STATS_DUMP_SCHEMA",
     "SHADOW_STATE_DUMP_SCHEMA",
-    "SUBTITLE_PLANE_STATE_SCHEMA",
-    "SUBTITLE_PLANE_STATE_TAG",
     "WINDOW_REGION_AUTHORITY_KINDS",
     "WINDOW_REGION_SCHEMA",
     "camera_center_integrity_bits",
@@ -4215,18 +3827,10 @@ __all__ = [
     "validate_composite_runtime_provenance",
     "validate_gpu_trace_contract_document",
     "validate_gpu_trace_ring",
-    "SUBTITLE_PLANE_STATE_SCHEMA",
-    "SUBTITLE_PLANE_STATE_TAG",
-    "SUBTITLE_PLANE_STATE_WORD_COUNT",
-    "SUBTITLE_PLANE_CURRENT_VALID_FLAG",
-    "SUBTITLE_PLANE_ADAPTIVE_OFFSET",
-    "SUBTITLE_CONDITION_WORD_COUNT",
     "SUBTITLE_IDENTITY_RECIPE",
     "SUBTITLE_IDENTITY_SCHEMA",
     "SUBTITLE_IDENTITY_TAG",
     "SUBTITLE_IDENTITY_WORD_COUNT",
-    "validate_subtitle_plane_snapshot",
-    "validate_subtitle_condition_words",
     "validate_subtitle_identity_words",
     "validate_window_region_document",
     "validate_v2_dump_manifest_document",

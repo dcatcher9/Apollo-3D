@@ -34,10 +34,8 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec depth_coordinate_v2_vertical_limit_compact {"depth_coordinate_v2_vertical_limit_cs.hlsl", "compact_main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_limit_compact {"depth_coordinate_v2_limit_cs.hlsl", "compact_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_mask_preprocess {"host_sbs_text_mask_preprocess_cs.hlsl", "main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_text_plane_begin {"host_sbs_text_plane_cs.hlsl", "begin_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_text_identity {"host_sbs_text_identity_cs.hlsl", "begin_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_mask_resolve {"host_sbs_text_mask_cs.hlsl", "main_cs", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_text_plane_count {"host_sbs_text_plane_cs.hlsl", "count_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_text_plane_resolve {"host_sbs_text_plane_cs.hlsl", "resolve_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_fused_preprocess {"rgb_to_nchw_near_identical_cs.hlsl", "fused_domain_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_tiled_preprocess {"rgb_to_nchw_near_identical_cs.hlsl", "fused_tiled_domain_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_resolve {"host_sbs_near_identical_detector_cs.hlsl", "resolve_main", "cs_5_0"};
@@ -50,13 +48,20 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec parallax_v2_live_mask {"sbs_reprojection_v2_diagnostics_ps.hlsl", "mask_ps", "ps_5_0"};
   inline constexpr shader_spec sbs_reprojection_vertex {"sbs_reprojection_vs.hlsl", "main_vs", "vs_5_0"};
   inline constexpr shader_spec sbs_flat_identity {"sbs_flat_identity_ps.hlsl", "main_ps", "ps_5_0"};
-  inline constexpr shader_spec host_sbs_shared_ui_warp_initialize {"host_sbs_shared_ui_warp.hlsl", "initialize_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_shared_ui_warp_pin {"host_sbs_shared_ui_warp.hlsl", "HostBinaryPinCS", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_shared_ui_warp_prepare {"host_sbs_shared_ui_warp.hlsl", "prepare_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_shared_ui_warp_draw {"host_sbs_shared_ui_warp.hlsl", "shared_pin_main_ps", "ps_5_0"};
-  inline constexpr shader_spec host_sbs_shared_ui_warp_mapping {"host_sbs_shared_ui_warp.hlsl", "shared_pin_mapping_ps", "ps_5_0"};
-  inline constexpr shader_spec host_sbs_shared_ui_warp_coverage {"host_sbs_shared_ui_warp.hlsl", "shared_pin_coverage_ps", "ps_5_0"};
-  inline constexpr shader_spec host_sbs_shared_ui_warp_boundary {"host_sbs_shared_ui_warp.hlsl", "shared_pin_boundary_ps", "ps_5_0"};
+  inline constexpr shader_spec host_sbs_group_seed {"host_sbs_text_groups_cs.hlsl", "seed_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_seed_large {"host_sbs_text_groups_cs.hlsl", "seed_large_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_link {"host_sbs_text_groups_cs.hlsl", "link_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_flatten {"host_sbs_text_groups_cs.hlsl", "flatten_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_filter {"host_sbs_text_groups_cs.hlsl", "filter_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_draw_seed {"host_sbs_group_planes_cs.hlsl", "seed_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_draw_seed_large {"host_sbs_group_planes_cs.hlsl", "seed_large_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_draw_flatten {"host_sbs_group_planes_cs.hlsl", "flatten_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_draw_filter {"host_sbs_group_planes_cs.hlsl", "filter_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_rows {"host_sbs_group_planes_cs.hlsl", "rows_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_collect {"host_sbs_group_planes_cs.hlsl", "collect_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_histogram {"host_sbs_group_planes_cs.hlsl", "histogram_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_quantiles {"host_sbs_group_planes_cs.hlsl", "quantiles_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_field {"host_sbs_group_planes_cs.hlsl", "field_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_given_mask_observe {"host_sbs_text_given_mask_cs.hlsl", "given_observe_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_given_mask_judge {"host_sbs_text_given_mask_cs.hlsl", "given_judge_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_given_mask_matte {"host_sbs_text_given_mask_cs.hlsl", "given_matte_main", "cs_5_0"};
@@ -84,13 +89,11 @@ namespace models::host_sbs_shader_cache {
     depth_coordinate_v2_vertical_limit_compact,
     depth_coordinate_v2_limit_compact,
     host_sbs_text_mask_preprocess,
-    host_sbs_text_plane_begin,
+    host_sbs_text_identity,
     host_sbs_text_mask_resolve,
-    host_sbs_text_plane_count,
-    host_sbs_text_plane_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "6c119d1cd8d1f1889a4388dde2951d9b242a464af5b630e0064abd207d23727d";
+    "ea340983298105719bb1b68497399e016887456b4436c38e158b8fc76979bb31";
 
   inline constexpr std::array parallax_v2_replay_resolve_specs {
     depth_coordinate_v2_quantiles,
@@ -116,7 +119,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "13aa907f7a508b1af9bc179af12c7351b4ea848831cf67d85302b64a6ca09352";
+    "9ac8d5970f1ba0d083d0277ac0e3d18fc306c1bef463f557ea19e5f65bd6d737";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,
@@ -132,17 +135,21 @@ namespace models::host_sbs_shader_cache {
     parallax_v2_live_mask,
   };
 
-  inline constexpr std::array shared_ui_warp_completed_specs {
-    host_sbs_shared_ui_warp_initialize,
-    host_sbs_shared_ui_warp_pin,
-    host_sbs_shared_ui_warp_prepare,
-    host_sbs_shared_ui_warp_draw,
-  };
-
-  inline constexpr std::array shared_ui_warp_completed_diagnostic_specs {
-    host_sbs_shared_ui_warp_mapping,
-    host_sbs_shared_ui_warp_coverage,
-    host_sbs_shared_ui_warp_boundary,
+  inline constexpr std::array text_group_planes_specs {
+    host_sbs_group_seed,
+    host_sbs_group_seed_large,
+    host_sbs_group_link,
+    host_sbs_group_flatten,
+    host_sbs_group_filter,
+    host_sbs_group_draw_seed,
+    host_sbs_group_draw_seed_large,
+    host_sbs_group_draw_flatten,
+    host_sbs_group_draw_filter,
+    host_sbs_group_rows,
+    host_sbs_group_collect,
+    host_sbs_group_histogram,
+    host_sbs_group_quantiles,
+    host_sbs_group_field,
   };
 
   inline constexpr std::array text_given_mask_specs {

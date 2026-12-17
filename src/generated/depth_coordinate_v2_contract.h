@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 145u;
-  inline constexpr std::uint32_t contract_tag = 0xADDE4131u;
-  inline constexpr std::string_view contract_canonical_sha256 = "e1b9643a2436973d8af65b4265cf3a2d3591e72f693b4126726a3414ddfe0c30";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "adde41318e7c0a724ef4652c11c259a6a2cfe29f402d529fa55c9625e878d218";
+  inline constexpr std::uint32_t contract_schema = 147u;
+  inline constexpr std::uint32_t contract_tag = 0xAD57F68Bu;
+  inline constexpr std::string_view contract_canonical_sha256 = "19ea0b2aebc53dd82c7bac46469cfb3a0682c4daf811bd8c273e20d8e47fdc67";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "ad57f68b661b9f9b30a761eae6d8dfcb5ad51d28bc5ed53197a31c0e09214b32";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
   inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
@@ -31,16 +31,15 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::string_view final_parallax_invalid_policy = "fail-closed-flat";
   inline constexpr std::string_view final_parallax_current_rgb_policy = "bounded-matched-color-reuse-current-draw-can-only-revoke-matte";
   inline constexpr std::string_view selected_map_contract_json = "{\"schema\":2,\"authority\":\"authenticated-ordinary-base-inverse-v2\",\"base_inverse\":\"at-most-11-step-contractive-fixed-point-on-ordinary-base-with-existing-roi-embedding\",\"sample_policy\":\"one-native-bilinear-color-sample-at-authenticated-base-uv\",\"subtitle_policy\":\"ordinary-renderers-have-no-subtitle-selector\",\"shared_map\":\"separate-authenticated-same-draw-native-shared-pin-field-and-inverse-not-this-base-diagnostic\",\"invalid_subtitle_policy\":\"preserve-authorized-base-with-subtitle-permission-disabled\",\"invalid_depth_policy\":\"independent-flat-identity-renderer\",\"empty_policy\":\"joined-new-empty-matte-zero-scp-inactive-immediate-base-no-added-frame-delay\"}";
-  inline constexpr std::string_view subtitle_geometry_authority = "text-mask-pixels-held-at-one-plane-with-ordinary-base";
-  inline constexpr std::string_view subtitle_ui_plane_policy = "current-clearance-goal-first-visible-and-new-line-immediate-symmetric-source-time-exponential-native-slew-empty-reset-v4";
-  inline constexpr std::uint32_t text_mask_contract_schema = 46u;
-  inline constexpr std::uint32_t text_identity_schema = 5u;
-  inline constexpr std::uint32_t text_identity_recipe = 27u;
-  inline constexpr std::uint32_t text_identity_tag = 894714707u;
+  inline constexpr std::string_view subtitle_geometry_authority = "per-group-p05-p95-on-final-parallax";
+  inline constexpr std::uint32_t text_mask_contract_schema = 47u;
+  inline constexpr std::uint32_t text_identity_schema = 6u;
+  inline constexpr std::uint32_t text_identity_recipe = 28u;
+  inline constexpr std::uint32_t text_identity_tag = 911491923u;
   inline constexpr std::uint32_t text_identity_word_count = 32u;
   inline constexpr std::uint32_t text_identity_matte_valid_word = 23u;
-  inline constexpr std::uint32_t text_identity_reserved_offset = 24u;
-  inline constexpr std::uint32_t text_identity_reserved_word_count = 8u;
+  inline constexpr std::uint32_t text_identity_reserved_offset = 28u;
+  inline constexpr std::uint32_t text_identity_reserved_word_count = 4u;
   inline constexpr std::uint32_t text_band_max_extent = 5120u;
   inline constexpr std::string_view text_mask_model_name = "text_mask_small_modelopt_fp16";
   inline constexpr std::string_view text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx";
@@ -74,51 +73,9 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::array<std::array<std::uint32_t, 2>, 7> text_mask_picture_shapes {{{{544u, 960u}}, {{608u, 832u}}, {{704u, 704u}}, {{832u, 608u}}, {{960u, 544u}}, {{1088u, 448u}}, {{1344u, 384u}}}};
   // The mask network reads the whole picture: its crop is every row, stretched to the input.
   inline constexpr bool text_mask_crop_whole_picture = true;
-  inline constexpr std::uint32_t subtitle_plane_state_schema = 4u;
-  inline constexpr std::uint32_t subtitle_plane_state_word_count = 40u;
-  inline constexpr std::uint32_t subtitle_plane_header_word_count = 24u;
-  inline constexpr std::uint32_t subtitle_plane_flags_word = 2u;
-  inline constexpr std::uint32_t subtitle_plane_current_valid_flag = 1u;
-  inline constexpr std::uint32_t subtitle_plane_current_slot_mask_word = 3u;
-  inline constexpr std::uint32_t subtitle_plane_frame_offset = 4u;
-  inline constexpr std::uint32_t subtitle_plane_analysis_generation_offset = 6u;
-  inline constexpr std::uint32_t subtitle_plane_observation_timestamp_offset = 8u;
-  inline constexpr std::uint32_t subtitle_plane_source_extent_offset = 10u;
-  inline constexpr std::uint32_t subtitle_plane_field_extent_offset = 12u;
-  inline constexpr std::uint32_t subtitle_plane_content_offset = 16u;
-  inline constexpr std::uint32_t subtitle_plane_identity_reserved_word = 20u;
-  // Legacy reset-mask name: current-core probability cues block neighbor fallback only.
-  inline constexpr std::uint32_t subtitle_plane_history_reset_mask_word = 21u;
-  inline constexpr std::uint32_t subtitle_plane_warmup_word = 22u;
-  inline constexpr std::uint32_t subtitle_plane_reserved_offset = 23u;
-  inline constexpr std::uint32_t subtitle_plane_reserved_word_count = 1u;
-  inline constexpr std::uint32_t subtitle_plane_adaptive_offset = 24u;
-  inline constexpr std::uint32_t subtitle_plane_adaptive_word_count = 16u;
-  inline constexpr std::uint32_t subtitle_plane_adaptive_known_flags = 28u;
-  inline constexpr std::uint32_t subtitle_plane_adaptive_presented_flag = 16u;
-  inline constexpr std::uint32_t subtitle_plane_smoothing_time_constant_ms = 100u;
-  inline constexpr std::uint32_t subtitle_plane_slew_source_pixels_per_second = 30u;
-  inline constexpr std::uint32_t subtitle_plane_max_tick_gap_ms = 50u;
-  inline constexpr std::uint32_t subtitle_plane_state_tag = 0x34504955u;
-  inline constexpr std::uint32_t subtitle_condition_param_schema = 4u;
-  inline constexpr std::uint32_t subtitle_condition_param_tag = 0x34504353u;
-  inline constexpr std::uint32_t subtitle_condition_param_word_count = 6u;
-  inline constexpr std::uint32_t subtitle_condition_param_current_count_word = 2u;
-  inline constexpr std::uint32_t subtitle_condition_param_current_kind_mask_word = 3u;
-  inline constexpr std::uint32_t subtitle_condition_param_active_word = 4u;
-  inline constexpr std::uint32_t subtitle_condition_param_fully_active_value = 2u;
-  inline constexpr std::uint32_t subtitle_condition_param_target_word = 5u;
-  static_assert(subtitle_plane_state_schema == 4u && subtitle_plane_state_tag == 0x34504955u);
-  static_assert(subtitle_plane_state_word_count == 40u && subtitle_plane_header_word_count == 24u);
-  static_assert(subtitle_plane_reserved_offset + subtitle_plane_reserved_word_count == subtitle_plane_adaptive_offset);
-  static_assert(subtitle_plane_adaptive_offset == subtitle_plane_header_word_count);
-  static_assert(subtitle_plane_state_word_count == subtitle_plane_adaptive_offset + subtitle_plane_adaptive_word_count);
-  static_assert(subtitle_condition_param_schema == 4u && subtitle_condition_param_word_count == 6u);
-  static_assert(subtitle_condition_param_target_word + 1u == subtitle_condition_param_word_count);
-  static_assert(text_identity_reserved_offset == 24u && text_identity_reserved_word_count == 8u);
+  static_assert(text_identity_reserved_offset == 28u && text_identity_reserved_word_count == 4u);
   static_assert(text_mask_input_n == 1u && text_mask_input_c == 3u);
   static_assert(text_mask_output_n == 1u && text_mask_output_c == 2u);
-  static_assert(subtitle_condition_param_word_count == 6u);
   inline constexpr std::uint32_t shader_source_closure_schema =
     host_sbs_shader_cache::source_closure_schema;
   inline constexpr std::uint32_t shader_source_compile_flags =

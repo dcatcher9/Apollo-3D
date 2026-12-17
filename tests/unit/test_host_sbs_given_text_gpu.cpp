@@ -17,6 +17,7 @@
 #include <src/host_sbs_adaptive_submission.h>
 #include <src/host_sbs_gpu_completion_receipt.h>
 #include <src/model_manager.h>
+#include <src/platform/windows/host_sbs_pipeline.h>
 #include <src/video.h>
 #include <src/video_depth_estimator.h>
 #include <string_view>
@@ -213,6 +214,17 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
     device, context, assets, config::video_t::sbs_t {}, video::host_sbs_v2_depth_model()
   };
   ASSERT_TRUE(estimator.is_valid());
+  namespace host = platf::dxgi::host_sbs_pipeline;
+  host::pass_t pass;
+  models::text_protection_configuration_t config;
+  config.shader_root = (assets / "shaders" / "directx").string();
+  auto programs = host::prepare_subtitle_programs(estimator, device.Get(), config);
+  ASSERT_TRUE(programs.ready) << programs.error;
+  pass.adopt(std::move(programs));
+  const auto sampler_desc = host::sampler_desc();
+  ComPtr<ID3D11SamplerState> sampler;
+  ASSERT_TRUE(SUCCEEDED(device->CreateSamplerState(&sampler_desc, &sampler)));
+  ASSERT_TRUE(SUCCEEDED(pass.upload_geometry(device.Get(), context.Get(), *host::geometry_constants(1.0f, 1.0f))));
   const auto wait_until_reusable = [&]() {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
     do {
@@ -246,7 +258,7 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
   struct seen_t {
     std::array<std::size_t, 2u> on_line {};
     std::size_t elsewhere = 0u;
-    std::vector<std::uint32_t> identity, condition;
+    std::vector<std::uint32_t> identity;
     UINT matte_width = 0u, matte_height = 0u;
     models::depth_step_result_t result;
     std::optional<receipt::receipt_t> receipt;
@@ -289,21 +301,49 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
     owner = seen.receipt;
     UINT unused_width = 0u, unused_height = 0u;
     seen.identity = words_of(seen.result.observation.text_identity.Get(), unused_width, unused_height);
-    seen.condition = words_of(seen.result.observation.subtitle_condition_params.Get(), unused_width, unused_height);
-    const auto matte = words_of(seen.result.observation.text_matte.Get(), seen.matte_width, seen.matte_height);
+    const auto &observation = seen.result.observation;
+    const auto matte = words_of(observation.text_matte.Get(), seen.matte_width, seen.matte_height);
+    // The helper publishes only [192,336). Verify that the ordinary Host pass maps the
+    // very same ink into full-picture depth coordinates, including on depth reuse.
+    const auto constants = host::subtitle_constants(true, models::input_color_space::srgb, observation.input_region);
+    ASSERT_TRUE(SUCCEEDED(pass.upload_subtitle_constants(device.Get(), context.Get(), constants)));
+    const auto inputs = host::subtitle_inputs(observation);
+    auto draw = pass.command({.sampler = sampler.Get()}, {input, observation.final_parallax(), observation.shadow_state.Get()}, &inputs);
+    const auto grid = pass.prepare_group_field(context.Get(), draw, constants, inputs);
+    ASSERT_TRUE(grid.groups && grid.coverage && draw.eye_field);
+    // The borrowed row view names only this crop, even when a populated
+    // frame is immediately followed by a helper with no visible glyphs.
+    const auto rows = models::host_sbs_eye_field::companion(draw.eye_field);
+    ASSERT_TRUE(rows);
+    D3D11_SHADER_RESOURCE_VIEW_DESC row_desc {};
+    rows->GetDesc(&row_desc);
+    ASSERT_EQ(row_desc.Buffer.NumElements, height);
+    const auto scratch = words_of(rows.Get(), unused_width, unused_height);
+    ASSERT_GE(scratch.size(), row_desc.Buffer.FirstElement + height);
+    std::vector<std::uint32_t> expected_rows(height);
+    const auto bits = words_of(grid.coverage, unused_width, unused_height);
+    ASSERT_EQ(bits.size(), grid.columns * grid.rows);
+    std::vector<std::uint32_t> expected(bits.size());
+    const auto content = observation.field_content;
     for (UINT row = 0u; row < seen.matte_height; ++row) {
       const int line = line_of(seen.result.observation.text_rows_top + row);
       for (UINT x = 0u; x < seen.matte_width; ++x) {
         if (matte[static_cast<std::size_t>(row) * seen.matte_width + x] == 1u) {
+          expected_rows[observation.text_rows_top + row] = 1u;
+          const UINT dx = content.left + (2u * x + 1u) * content.width() / (2u * width);
+          const UINT dy = content.top + (2u * (row + rows_top) + 1u) * content.height() / (2u * height);
+          expected[(dy / 4u) * grid.columns + dx / 4u] |= 1u << (4u * (dy % 4u) + dx % 4u);
           ++(line >= 0 && on_bar(x) ? seen.on_line[static_cast<std::size_t>(line)] : seen.elsewhere);
         }
       }
     }
+    EXPECT_EQ(bits, expected);
+    for (UINT y = 0u; y < height; ++y) {
+      EXPECT_EQ(scratch[row_desc.Buffer.FirstElement + y], expected_rows[y]) << "row " << y;
+    }
   };
   const auto held = [](const seen_t &seen) {
-    return seen.condition.size() == v2::subtitle_condition_param_word_count &&
-           seen.condition[v2::subtitle_condition_param_current_count_word] == 1u &&
-           seen.condition[v2::subtitle_condition_param_active_word] == v2::subtitle_condition_param_fully_active_value;
+    return seen.identity.size() == v2::text_identity_word_count && seen.identity[26] && seen.identity[27];
   };
 
   // The first line is on screen. A few fresh observations are allowed for the depth and its

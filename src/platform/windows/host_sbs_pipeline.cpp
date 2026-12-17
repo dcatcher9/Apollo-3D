@@ -4,9 +4,6 @@
  */
 #include "host_sbs_pipeline.h"
 
-#include "src/host_sbs_completed_subtitle_programs.h"
-
-#include <algorithm>
 #include <utility>
 
 namespace platf::dxgi::host_sbs_pipeline {
@@ -42,10 +39,11 @@ namespace platf::dxgi::host_sbs_pipeline {
     const models::text_protection_configuration_t &configuration
   ) {
     subtitle_programs_t result;
-    result.configuration = configuration;
-    result.ready = models::host_sbs_completed_subtitle_programs::prepare(
-      device, estimator, configuration, result.shared_warp, result.error
-    );
+    if (!result.groups.initialize(device, configuration.shader_root)) {
+      result.error = "GPU text group program initialization failed";
+      return result;
+    }
+    result.ready = estimator.configure_text_protection(configuration, result.error);
     return result;
   }
 
@@ -97,15 +95,14 @@ namespace platf::dxgi::host_sbs_pipeline {
     return {
       .text_matte = completed.text_matte.Get(),
       .display_band = completed.text_band.Get(),
-      .condition_params = completed.subtitle_condition_params.Get(),
       .text_identity = completed.text_identity.Get(),
-      .rows_top = completed.text_rows_top,
+      .field = {completed.field_width, completed.field_height},
+      .content = completed.field_content,
     };
   }
 
   void pass_t::adopt(subtitle_programs_t programs) {
-    programs_ = std::move(programs.shared_warp);
-    shader_root_ = std::filesystem::path(programs.configuration.shader_root);
+    groups_ = std::move(programs.groups);
     subtitles_ready_ = programs.ready;
   }
 
@@ -175,69 +172,34 @@ namespace platf::dxgi::host_sbs_pipeline {
         frame.source,
         frame.base,
         frame.state,
-        nullptr,
-        subtitles ? subtitles->display_band : nullptr,
-        subtitles ? subtitles->condition_params : nullptr,
-        subtitles ? subtitles->text_identity : nullptr,
       },
       .geometry_constants = geometry_buffer_.Get(),
       .subtitle_constants = subtitles ? subtitle_buffer_.Get() : nullptr,
     };
   }
 
-  bool pass_t::select_subtitle_pin(
-    ID3D11Device *device,
-    ID3D11DeviceContext *context,
-    host_sbs_v2_draw_command_t &command,
-    ID3D11ShaderResourceView *text_matte,
-    models::host_sbs_subtitle_render_constants_t &constants,
-    const bool materialize_inactive,
-    subtitle_pin_t &pin,
-    std::string &error,
-    const std::uint32_t rows_top
+  models::host_sbs_text_groups::view_t pass_t::prepare_group_field(
+    ID3D11DeviceContext *context, host_sbs_v2_draw_command_t &draw,
+    const models::host_sbs_subtitle_render_constants_t &constants, const subtitle_inputs_t &inputs,
+    bool export_dense
   ) {
-    namespace shared_warp = models::host_sbs_shared_ui_warp;
-    pin = {};
-    error.clear();
-    command.shader_resources[3u] = text_matte;
-    // One fresh pin field uses the current actual draw source. The immutable draw keeps the
-    // identity/current RGB checks and performs no RGB reconstruction. Preparation and
-    // the draw derive the same literal request from the recorder command.
-    if (text_matte && constants.enabled == 1u) {
-      shared_warp::request_t request;
-      std::copy(command.shader_resources.begin(), command.shader_resources.end(), request.draw_srvs.begin());
-      request.geometry_constants = command.geometry_constants;
-      request.subtitle_constants = command.subtitle_constants;
-      request.sampler = command.sampler;
-      request.materialize_inactive = materialize_inactive;
-      const auto program = programs_.program();
-      if (warp_.prepare_subtitle(
-            device, context, program, request,
-            {constants.source_width, constants.source_height, constants.source_top, rows_top},
-            error
-          ) &&
-          warp_.matches(context, request)) {
-        pin.views = warp_.views();
-        pin.selected = true;
-        command.pixel_shader = program.pixel;
-        command.shared_pin = host_sbs_v2_shared_pin_bindings_t {
-          {pin.views.weights.Get(), pin.views.field.Get(), pin.views.rows.Get()},
-          pin.views.geometry.Get(),
-        };
-        return true;
-      }
+    draw.eye_field = nullptr;
+    if (!subtitles_ready_ || !inputs.complete() ||
+        constants.enabled != 1u || !draw.sampler || !draw.geometry_constants || !draw.subtitle_constants ||
+        !draw.shader_resources[0] || !draw.shader_resources[1] || !draw.shader_resources[2]) {
+      return {};
     }
-    // Shared programs being ready does not guarantee THIS frame's preparation. This draw uses
-    // ordinary authenticated Base geometry and current RGB, with no native render mask or
-    // subtitle permission.
-    command.shader_resources[3u] = nullptr;
-    if (constants.enabled != 0u) {
-      constants.enabled = 0u;
-      if (FAILED(upload_subtitle_constants(device, context, constants))) {
-        return false;
-      }
+    const auto &scene = draw.shader_resources;
+    const models::host_sbs_text_groups::draw_t operands {
+      {scene[0], scene[1], scene[2], inputs.text_matte, inputs.display_band, inputs.text_identity},
+      draw.geometry_constants, draw.subtitle_constants, draw.sampler, export_dense
+    };
+    const auto grid = groups_.dispatch(context, inputs.text_matte, constants.source_width, constants.source_height,
+                                       inputs.field, inputs.content, &operands);
+    if (grid.groups) {
+      draw.eye_field = groups_.eyes();
     }
-    return true;
+    return grid;
   }
 
 }  // namespace platf::dxgi::host_sbs_pipeline

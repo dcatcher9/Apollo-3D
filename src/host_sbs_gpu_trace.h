@@ -12,18 +12,17 @@
 #include <cstdint>
 
 namespace models::host_sbs_gpu_trace {
-  inline constexpr std::uint32_t ring_schema = 5u;
-  inline constexpr std::uint32_t dump_contract_schema = 7u;
-  inline constexpr std::uint32_t decoded_trace_schema = 9u;
+  inline constexpr std::uint32_t ring_schema = 6u;
+  inline constexpr std::uint32_t dump_contract_schema = 8u;
+  inline constexpr std::uint32_t decoded_trace_schema = 10u;
   inline constexpr std::uint32_t ring_tag = 0x48525447u;  // GTRH in little-endian memory.
   inline constexpr std::uint32_t record_tag = 0x31525447u;  // GTR1.
   inline constexpr std::uint32_t capacity = 300u;
   inline constexpr std::uint32_t header_word_count = 16u;
-  inline constexpr std::uint32_t record_word_count = 136u;
+  inline constexpr std::uint32_t record_word_count = 122u;
   inline constexpr std::uint32_t constant_word_count = 20u;
   inline constexpr std::uint32_t transaction_word_count = 64u;
-  inline constexpr std::uint32_t subtitle_plane_word_count = depth_coordinate_v2::subtitle_plane_state_word_count;
-  inline constexpr std::uint32_t subtitle_condition_word_count = depth_coordinate_v2::subtitle_condition_param_word_count;
+  inline constexpr std::uint32_t identity_word_count = depth_coordinate_v2::text_identity_word_count;
   inline constexpr std::uint32_t ring_word_count =
     header_word_count + capacity * record_word_count;
   inline constexpr std::uint32_t ring_byte_count =
@@ -67,9 +66,8 @@ namespace models::host_sbs_gpu_trace {
     transaction_words = 22u,
     reserved0 = 23u,
     transaction_begin = 24u,
-    subtitle_plane_begin = transaction_begin + transaction_word_count,
-    subtitle_condition_begin = subtitle_plane_begin + subtitle_plane_word_count,
-    observation_timestamp_low = subtitle_condition_begin + subtitle_condition_word_count,
+    identity_begin = transaction_begin + transaction_word_count,
+    observation_timestamp_low = identity_begin + identity_word_count,
     observation_timestamp_high = observation_timestamp_low + 1u,
     reserved_begin = observation_timestamp_high + 1u,
   };
@@ -105,12 +103,11 @@ namespace models::host_sbs_gpu_trace {
     dump_forced = 1u << 1u,
     text_mask_record_submitted = 1u << 2u,
     subtitle_suppressed = 1u << 3u,
-    condition_executed = 1u << 4u,
     subtitle_branch_gated = 1u << 5u,
   };
   inline constexpr std::uint32_t known_record_flags =
     input_domain_reset | dump_forced | text_mask_record_submitted | subtitle_suppressed |
-    condition_executed | subtitle_branch_gated;
+    subtitle_branch_gated;
 
   struct receipt_authentication_t {
     depth_disposition_e depth = depth_disposition_e::invalid;
@@ -212,13 +209,12 @@ namespace models::host_sbs_gpu_trace {
     }
     const bool record_published = (flags & text_mask_record_submitted) != 0u;
     const bool suppressed = (flags & subtitle_suppressed) != 0u;
-    const bool conditioned = (flags & condition_executed) != 0u;
     const bool branch_gated = (flags & subtitle_branch_gated) != 0u;
     if (branch_gated) {
       // Host flags describe only work the CPU can prove. For an opaque transaction, the same
       // authenticated receipt that gates the indirect dispatches supplies execution authority.
       if (!receipt.receipt_valid || expected_work == work_flags_value(work_flag_e::none) ||
-          suppressed || record_published || conditioned) {
+          suppressed || record_published) {
         return subtitle_disposition_e::invalid;
       }
       const bool observation_asked =
@@ -243,7 +239,7 @@ namespace models::host_sbs_gpu_trace {
     }
     if (expected_work == work_flags_value(work_flag_e::none)) {
       return host_outcome == host_subtitle_outcome_e::suppressed && suppressed &&
-          !record_published && !conditioned ?
+          !record_published ?
         subtitle_disposition_e::suppressed : subtitle_disposition_e::invalid;
     }
     if (receipt.receipt_valid && receipt.depth == depth_disposition_e::reuse) {
@@ -251,7 +247,7 @@ namespace models::host_sbs_gpu_trace {
     }
     if (expected_work == work_flags_value(work_flag_e::optional_text_mask)) {
       if (host_outcome != host_subtitle_outcome_e::ordinary_record || suppressed ||
-          !record_published || !conditioned) {
+          !record_published) {
         return subtitle_disposition_e::invalid;
       }
       return receipt.optional_text_mask_executed ?
@@ -259,7 +255,7 @@ namespace models::host_sbs_gpu_trace {
     }
     if (expected_work == work_flags_value(work_flag_e::subtitle_observation)) {
       return host_outcome == host_subtitle_outcome_e::ordinary_record && !suppressed &&
-          record_published && conditioned ?
+          record_published ?
         subtitle_disposition_e::abstention : subtitle_disposition_e::invalid;
     }
     return subtitle_disposition_e::invalid;
@@ -267,16 +263,13 @@ namespace models::host_sbs_gpu_trace {
 
   static_assert(record_word_count * sizeof(std::uint32_t) <= 1024u);
   static_assert(word_index(record_word_e::transaction_begin) + transaction_word_count ==
-                word_index(record_word_e::subtitle_plane_begin));
-  static_assert(word_index(record_word_e::subtitle_plane_begin) +
-                  subtitle_plane_word_count ==
-                word_index(record_word_e::subtitle_condition_begin));
-  static_assert(word_index(record_word_e::subtitle_condition_begin) +
-                  subtitle_condition_word_count ==
+                word_index(record_word_e::identity_begin));
+  static_assert(word_index(record_word_e::identity_begin) +
+                  identity_word_count ==
                 word_index(record_word_e::observation_timestamp_low));
-  static_assert(word_index(record_word_e::observation_timestamp_low) == 134u);
-  static_assert(word_index(record_word_e::observation_timestamp_high) == 135u);
+  static_assert(word_index(record_word_e::observation_timestamp_low) == 120u);
+  static_assert(word_index(record_word_e::observation_timestamp_high) == 121u);
   static_assert(word_index(record_word_e::reserved_begin) == record_word_count);
-  static_assert(ring_word_count == 40816u);
-  static_assert(ring_byte_count == 163264u);
+  static_assert(ring_word_count == 36616u);
+  static_assert(ring_byte_count == 146464u);
 }  // namespace models::host_sbs_gpu_trace
