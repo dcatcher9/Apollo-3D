@@ -4,12 +4,9 @@
  */
 #pragma once
 
-#ifndef SUNSHINE_NVENC_CONFIG_H
-  #define SUNSHINE_NVENC_CONFIG_H
-
-  #include <cstdint>
-  #include <limits>
-  #include <optional>
+#include <cstdint>
+#include <limits>
+#include <optional>
 
 namespace nvenc {
 
@@ -115,4 +112,3 @@ namespace nvenc {
 
 }  // namespace nvenc
 
-#endif  // SUNSHINE_NVENC_CONFIG_H

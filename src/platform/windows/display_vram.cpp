@@ -3435,7 +3435,7 @@ namespace platf::dxgi {
                 if (pipeline.text_matte.ready) {
                   BOOST_LOG(info) << "Subtitle programs ready; optional text mask prepares independently.";
                 } else {
-                  BOOST_LOG(warning) << "Subtitle glyph initialization unavailable;retaining ordinary authenticated Base: "
+                  BOOST_LOG(warning) << "Subtitle programs unavailable; retaining ordinary authenticated Base: "
                                      << pipeline.text_matte.error;
                 }
                 adopt_text_matte_programs(std::move(pipeline.text_matte));

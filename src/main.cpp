@@ -556,7 +556,7 @@ int main(int argc, char *argv[]) {
     wnd_class.lpfnWndProc = SessionMonitorWindowProc;
     if (!RegisterClassA(&wnd_class)) {
       session_monitor_hwnd_promise.set_value(nullptr);
-      BOOST_LOG(error) << "Failed to register session monitor window class"sv << std::endl;
+      BOOST_LOG(error) << "Failed to register session monitor window class"sv;
       return;
     }
 
@@ -578,7 +578,7 @@ int main(int argc, char *argv[]) {
     session_monitor_hwnd_promise.set_value(wnd);
 
     if (!wnd) {
-      BOOST_LOG(error) << "Failed to create session monitor window"sv << std::endl;
+      BOOST_LOG(error) << "Failed to create session monitor window"sv;
       return;
     }
 

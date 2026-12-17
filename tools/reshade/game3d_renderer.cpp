@@ -1951,7 +1951,16 @@ namespace sunshine_game3d {
     com<ID3DDeviceContextState> previous;
     const bool isolated = d.context11.p && !d.frame_state;
     if (isolated) d.context11->SwapDeviceContextState(d.isolated11.p, previous.put());
-    struct restore { impl &d; ID3DDeviceContextState *previous; bool isolated; ~restore() { if (isolated) d.context11->SwapDeviceContextState(previous, nullptr); } } restore_state{d, previous.p, isolated};
+    // Puts the game's device context state back when this scope ends.
+    struct restore {
+      impl &d;
+      ID3DDeviceContextState *previous;
+      bool isolated;
+
+      ~restore() {
+        if (isolated) d.context11->SwapDeviceContextState(previous, nullptr);
+      }
+    } restore_state{d, previous.p, isolated};
     d.pending = true;
     const auto &t = d.textures;
     if (diagnostics::enabled()) d.collect_profile();

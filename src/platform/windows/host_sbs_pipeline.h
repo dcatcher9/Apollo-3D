@@ -84,7 +84,7 @@ namespace platf::dxgi::host_sbs_pipeline {
   struct subtitle_inputs_t {
     ID3D11ShaderResourceView *text_matte = nullptr;  ///< t3 during compute
     ID3D11ShaderResourceView *display_band = nullptr;  ///< t4: the text band of the completed observation
-    ID3D11ShaderResourceView *text_identity = nullptr;  ///< t5: SCT
+    ID3D11ShaderResourceView *text_identity = nullptr;  ///< t5: text identity words
     models::depth_tensor_shape_t field {};
     models::depth_tensor_content_rect_t content {};
 

@@ -489,7 +489,7 @@ namespace config {
           config::sunshine.flags[config::flag::FRESH_STATE].flip();
           break;
         default:
-          BOOST_LOG(warning) << "config: Unrecognized flag: ["sv << *line << ']' << std::endl;
+          BOOST_LOG(warning) << "config: Unrecognized flag: ["sv << *line << ']';
           ret = -1;
       }
 
@@ -1001,7 +1001,7 @@ namespace config {
         shell_exec_info.nShow = SW_NORMAL;
         if (!ShellExecuteExW(&shell_exec_info)) {
           auto winerr = GetLastError();
-          BOOST_LOG(error) << "Failed executing shell command: " << winerr << std::endl;
+          BOOST_LOG(error) << "Failed executing shell command: " << winerr;
           return 1;
         }
 

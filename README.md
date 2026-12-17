@@ -322,6 +322,8 @@ streaming remains available. See [Building](./docs/building.md) for packaging an
 | Host AI 3D status and limitations | [SBS 3D roadmap](./docs/sbs-3d-roadmap.md) |
 | Offline Host 3D video conversion | [Offline conversion pipeline](./docs/whole-clip-sbs-pipeline.md) |
 | Reproducible quality evaluation | [SBS benchmark tools](./tools/sbsbench/README.md) |
+| Text mask model training and results | [Text mask model](./tools/text_mask/README.md) |
+| Game 3D add-on build and tests | [ReShade add-on](./tools/reshade/README.md) |
 | Host/client boundary tests | [Joint workflow gate](./docs/joint-workflow-tests.md) |
 | Common failures | [Troubleshooting](./docs/troubleshooting.md) |
 | Developer architecture and validation | [CLAUDE.md](./CLAUDE.md) |

@@ -3081,14 +3081,14 @@ namespace sbs_bench {
 
       if (o.text_mask_qualification) {
         if (!est.completed_frame_valid || est.completed_frame_id != global_sequence || est.publication.frame_id != global_sequence || est.publication.observation_timestamp_us != observation_timestamps.at(global_sequence - 1u) || exact_source_sha256.empty()) {
-          BOOST_LOG(error) << "sbs-bench: selected-compositor qualification cannot attribute the current source";
+          BOOST_LOG(error) << "sbs-bench: text mask qualification cannot attribute the current source";
           return 6;
         }
         if (!qualified_sbs_tex) {
           D3D11_TEXTURE2D_DESC desc {};
           sbs_tex->GetDesc(&desc);
           if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || FAILED(dev->CreateTexture2D(&desc, nullptr, &qualified_sbs_tex)) || FAILED(dev->CreateRenderTargetView(qualified_sbs_tex.Get(), nullptr, &qualified_sbs_rtv))) {
-            BOOST_LOG(error) << "sbs-bench: selected-compositor SDR target unavailable";
+            BOOST_LOG(error) << "sbs-bench: text mask qualification SDR target unavailable";
             return 6;
           }
         }
@@ -3099,14 +3099,14 @@ namespace sbs_bench {
         const bool rendered = subtitle_draw.record(dev.Get(), ctx.Get(), production_pass, qualified_draw,
           est, subtitle_render, &evidence, qualification_error);
         if (!rendered) {
-          BOOST_LOG(error) << "sbs-bench: selected-compositor draw qualification failed: " << qualification_error;
+          BOOST_LOG(error) << "sbs-bench: text mask draw qualification failed: " << qualification_error;
           return 6;
         }
         // These synchronous evidence copies are outside ordinary timing and metric artifacts.
         // They describe the actual selected draw, including its legitimate GPU fallback kinds.
         observe_publications();
         if (!device_conditional_publication || !models::host_sbs_gpu_completion_receipt::matches_publication(*device_conditional_publication, est.publication) || !estimator->publication_is_current(est.publication) || device_conditional_publication->depth != models::host_sbs_gpu_completion_receipt::depth_disposition_e::infer || !device_conditional_publication->depth_cache_authorized() || !device_conditional_publication->subtitle_is_current()) {
-          BOOST_LOG(error) << "sbs-bench: selected-compositor evidence lacks its current authenticated completion receipt";
+          BOOST_LOG(error) << "sbs-bench: text mask qualification evidence lacks its current authenticated completion receipt";
           return 6;
         }
         const auto evidence_directory = fs::path("text-mask") / ("frame_" + output_id);
@@ -3137,7 +3137,7 @@ namespace sbs_bench {
         if (mask_desc.Width != frame_width || mask_desc.Height != mask_height || !publish_file_atomically(fs::path(o.out) / relative_mask, [&](const fs::path &temporary) {
               return dump_text_band_texture(dev.Get(), ctx.Get(), est.text_matte.Get(), DXGI_FORMAT_R32_UINT, sizeof(std::uint32_t), temporary, qualified_mask_stage);
             })) {
-          BOOST_LOG(error) << "sbs-bench: selected-compositor literal native mask export failed";
+          BOOST_LOG(error) << "sbs-bench: text mask qualification literal native mask export failed";
           return 6;
         }
         const auto mask_digest = sha256_file_hex(fs::path(o.out) / relative_mask);
@@ -3711,7 +3711,7 @@ namespace sbs_bench {
       const auto copied_timeline = fs::path(o.out) / "text-mask" / "observation.timeline";
       fs::copy_file(o.observation_timeline, copied_timeline, fs::copy_options::none, ec);
       if (ec || executable_digest.empty() || qualified_text_mask_frames.size() != completed_frame_count || sha256_file_hex(copied_timeline) != observation_timeline_sha256 || !est.raw_model_provenance) {
-        BOOST_LOG(error) << "sbs-bench: cannot publish incomplete selected-compositor qualification";
+        BOOST_LOG(error) << "sbs-bench: cannot publish incomplete text mask qualification";
         return 8;
       }
       {

@@ -6,6 +6,7 @@
 // Native pacing test gate only. Default-off, immutable pre-input configuration.
 // Not a producer receipt, renderer authority, CPU mock, or model-performance measurement.
 #include "cuda_driver_api.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -21,14 +22,16 @@ namespace models::joined_completion_test_gate {
     std::uint32_t hold_after_callback_enter_ms = 120;
     std::uint32_t callback_entry_timeout_ms = 30000;
     std::uint32_t callback_safety_timeout_ms = 500;
+
     bool valid() const noexcept {
       // Every hold stays below the independent 500 ms callback fuse.
       return !enabled || (target_frame_id != 0 && hold_after_callback_enter_ms > 0 &&
-        hold_after_callback_enter_ms <= 400 && callback_entry_timeout_ms > 0 &&
-        callback_entry_timeout_ms <= 30000 && callback_safety_timeout_ms > hold_after_callback_enter_ms &&
-        callback_safety_timeout_ms <= 500);
+                          hold_after_callback_enter_ms <= 400 && callback_entry_timeout_ms > 0 &&
+                          callback_entry_timeout_ms <= 30000 && callback_safety_timeout_ms > hold_after_callback_enter_ms &&
+                          callback_safety_timeout_ms <= 500);
     }
   };
+
   struct snapshot_t {
     configuration_t configuration;
     bool attempted = false, queued = false, callback_entered = false, callback_exited = false;
@@ -44,17 +47,29 @@ namespace models::joined_completion_test_gate {
   namespace detail {
     inline std::int64_t now_us() noexcept {
       return std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+               std::chrono::steady_clock::now().time_since_epoch()
+      )
+        .count();
     }
+
     struct event_t {
       HANDLE value = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-      ~event_t() { if (value) CloseHandle(value); }
+
+      ~event_t() {
+        if (value) {
+          CloseHandle(value);
+        }
+      }
+
       event_t() = default;
       event_t(const event_t &) = delete;
       event_t &operator=(const event_t &) = delete;
     };
+
     struct state_t {
-      explicit state_t(configuration_t value): config(value) {}
+      explicit state_t(configuration_t value):
+          config(value) {}
+
       configuration_t config;
       event_t entered, release, exited;
       std::atomic<bool> attempted {false}, queued {false}, entered_flag {false}, exited_flag {false};
@@ -64,14 +79,24 @@ namespace models::joined_completion_test_gate {
       std::atomic<int> capture_query_result {0}, capture_status {-1};
       std::atomic<std::uint32_t> queries {0}, busy_queries {0}, ready_queries {0}, failed_queries {0};
       std::atomic<std::int64_t> entered_at {0}, released_at {0}, exited_at {0};
-      bool valid_events() const noexcept { return entered.value && release.value && exited.value; }
+
+      bool valid_events() const noexcept {
+        return entered.value && release.value && exited.value;
+      }
+
       void signal_release() noexcept {
-        if (!released.exchange(true)) released_at.store(now_us());
-        if (release.value) SetEvent(release.value);
+        if (!released.exchange(true)) {
+          released_at.store(now_us());
+        }
+        if (release.value) {
+          SetEvent(release.value);
+        }
       }
     };
-    using host_function_t = void (__stdcall *)(void *);
-    using launch_t = CUresult (__stdcall *)(CUstream, host_function_t, void *);
+
+    using host_function_t = void(__stdcall *)(void *);
+    using launch_t = CUresult(__stdcall *)(CUstream, host_function_t, void *);
+
     inline launch_t resolve_launch(cuda_driver_api &api) noexcept {
       launch_t fn = nullptr;
       const auto symbol = api.hMod ? GetProcAddress(api.hMod, "cuLaunchHostFunc") : nullptr;
@@ -79,16 +104,23 @@ namespace models::joined_completion_test_gate {
       std::memcpy(&fn, &symbol, sizeof(fn));
       return fn;
     }
+
     // CUstreamCaptureStatus is a four-byte enum; NONE=0. Resolve privately so the
     // production CUDA loader/ABI and ordinary disabled path remain untouched.
-    using is_capturing_t = CUresult (__stdcall *)(CUstream, int *);
+    using is_capturing_t = CUresult(__stdcall *)(CUstream, int *);
+
     inline is_capturing_t resolve_is_capturing(cuda_driver_api &api) noexcept {
       is_capturing_t fn = nullptr;
       const auto symbol = api.hMod ? GetProcAddress(api.hMod, "cuStreamIsCapturing") : nullptr;
       static_assert(sizeof(fn) == sizeof(symbol));
-      std::memcpy(&fn, &symbol, sizeof(fn));return fn;
+      std::memcpy(&fn, &symbol, sizeof(fn));
+      return fn;
     }
-    struct callback_payload_t { std::shared_ptr<state_t> state; };
+
+    struct callback_payload_t {
+      std::shared_ptr<state_t> state;
+    };
+
     inline void __stdcall host_callback(void *opaque) noexcept {
       // The callback owns this payload. If a CUDA context error prevents callback invocation,
       // this ONE private payload is intentionally retained: never free queued userdata
@@ -100,45 +132,63 @@ namespace models::joined_completion_test_gate {
       state->entered_flag.store(true);
       SetEvent(state->entered.value);
       const DWORD waited = WaitForSingleObject(state->release.value, state->config.callback_safety_timeout_ms);
-      if (waited != WAIT_OBJECT_0) { state->callback_timeout.store(true); state->signal_release(); }
+      if (waited != WAIT_OBJECT_0) {
+        state->callback_timeout.store(true);
+        state->signal_release();
+      }
       state->exited_at.store(now_us());
       state->exited_flag.store(true);
       SetEvent(state->exited.value);
       // No CUDA, D3D, logging, model access, or GPU-dependent synchronization in this callback.
     }
-  }
+  }  // namespace detail
 
   class controller_t {
   public:
-    explicit controller_t(configuration_t config): state_(std::make_shared<detail::state_t>(config)) {}
-    ~controller_t() { cancel_and_release(); }
+    explicit controller_t(configuration_t config):
+        state_(std::make_shared<detail::state_t>(config)) {}
+
+    ~controller_t() {
+      cancel_and_release();
+    }
+
     controller_t(const controller_t &) = delete;
     controller_t &operator=(const controller_t &) = delete;
+
     bool available(cuda_driver_api &api) const noexcept {
       return state_->config.valid() && state_->valid_events() && detail::resolve_launch(api) != nullptr &&
-        detail::resolve_is_capturing(api) != nullptr && api.cuEventRecord && api.cuEventQuery;
+             detail::resolve_is_capturing(api) != nullptr && api.cuEventRecord && api.cuEventQuery;
     }
+
     bool targets(std::uint64_t frame) const noexcept {
       return state_->config.enabled && frame == state_->config.target_frame_id && !state_->attempted.load();
     }
+
     // Enqueued after the root's interop-unmap tail and before its joined completion event.
     CUresult enqueue_after_interop_unmaps(cuda_driver_api &api, CUstream stream, std::uint64_t frame) noexcept {
-      if (!targets(frame)) return CUDA_SUCCESS;
+      if (!targets(frame)) {
+        return CUDA_SUCCESS;
+      }
       state_->attempted.store(true);
       const auto launch = detail::resolve_launch(api);
       if (!launch || !stream || !state_->valid_events()) {
-        state_->enqueue_result.store(CUDA_ERROR_NOT_SUPPORTED);state_->signal_release();return CUDA_ERROR_NOT_SUPPORTED;
+        state_->enqueue_result.store(CUDA_ERROR_NOT_SUPPORTED);
+        state_->signal_release();
+        return CUDA_ERROR_NOT_SUPPORTED;
       }
       // Never capture this one-shot owning callback into a replayable graph.
       // A real driver query immediately at the actual enqueue site is mandatory.
       const auto is_capturing = detail::resolve_is_capturing(api);
       int capture_status = -1;
       const auto capture_result = is_capturing ? is_capturing(stream, &capture_status) : CUDA_ERROR_NOT_SUPPORTED;
-      state_->capture_query_result.store(capture_result);state_->capture_status.store(capture_status);
+      state_->capture_query_result.store(capture_result);
+      state_->capture_status.store(capture_status);
       state_->capture_checked.store(true);
       if (capture_result != CUDA_SUCCESS || capture_status != 0) {
         const auto result = capture_result != CUDA_SUCCESS ? capture_result : CUDA_ERROR_NOT_SUPPORTED;
-        state_->enqueue_result.store(result);state_->signal_release();return result;
+        state_->enqueue_result.store(result);
+        state_->signal_release();
+        return result;
       }
       detail::callback_payload_t *payload = nullptr;
       try {
@@ -161,35 +211,69 @@ namespace models::joined_completion_test_gate {
         state_->queued.store(result == CUDA_SUCCESS);
         // A later CUDA call may surface an earlier asynchronous fault. Conservatively retain
         // the one payload on an error return rather than infer that userdata cannot be live.
-        if (result != CUDA_SUCCESS) state_->signal_release();
+        if (result != CUDA_SUCCESS) {
+          state_->signal_release();
+        }
         return result;
       } catch (...) {
-        delete payload;state_->enqueue_result.store(-1);state_->signal_release();return static_cast<CUresult>(-1);
+        delete payload;
+        state_->enqueue_result.store(-1);
+        state_->signal_release();
+        return static_cast<CUresult>(-1);
       }
     }
+
     void note_actual_event_query(std::uint64_t frame, CUresult result) noexcept {
-      if (frame != state_->config.target_frame_id || !state_->queued.load()) return;
-      state_->last_query.store(result);++state_->queries;
-      if (result == CUDA_ERROR_NOT_READY) ++state_->busy_queries;
-      else if (result == CUDA_SUCCESS) ++state_->ready_queries;
-      else ++state_->failed_queries;
+      if (frame != state_->config.target_frame_id || !state_->queued.load()) {
+        return;
+      }
+      state_->last_query.store(result);
+      ++state_->queries;
+      if (result == CUDA_ERROR_NOT_READY) {
+        ++state_->busy_queries;
+      } else if (result == CUDA_SUCCESS) {
+        ++state_->ready_queries;
+      } else {
+        ++state_->failed_queries;
+      }
     }
+
     void cancel_and_release() noexcept {
-      state_->cancelled.store(true);state_->signal_release();
-      if (timer_.joinable()) timer_.join();
+      state_->cancelled.store(true);
+      state_->signal_release();
+      if (timer_.joinable()) {
+        timer_.join();
+      }
     }
+
     snapshot_t snapshot() const noexcept {
-      snapshot_t s;s.configuration=state_->config;s.attempted=state_->attempted.load();s.queued=state_->queued.load();
-      s.callback_entered=state_->entered_flag.load();s.callback_exited=state_->exited_flag.load();s.released=state_->released.load();
-      s.cancelled=state_->cancelled.load();s.callback_timed_out=state_->callback_timeout.load();s.callback_entry_timed_out=state_->entry_timeout.load();
-      s.enqueue_result=state_->enqueue_result.load();s.last_actual_event_query=state_->last_query.load();
-      s.capture_state_checked=state_->capture_checked.load();s.capture_state_query_result=state_->capture_query_result.load();s.capture_state=state_->capture_status.load();
-      s.actual_event_queries=state_->queries.load();s.actual_not_ready_queries=state_->busy_queries.load();
-      s.actual_ready_queries=state_->ready_queries.load();s.actual_failed_queries=state_->failed_queries.load();
-      s.entered_wall_us=state_->entered_at.load();s.released_wall_us=state_->released_at.load();s.exited_wall_us=state_->exited_at.load();return s;
+      snapshot_t s;
+      s.configuration = state_->config;
+      s.attempted = state_->attempted.load();
+      s.queued = state_->queued.load();
+      s.callback_entered = state_->entered_flag.load();
+      s.callback_exited = state_->exited_flag.load();
+      s.released = state_->released.load();
+      s.cancelled = state_->cancelled.load();
+      s.callback_timed_out = state_->callback_timeout.load();
+      s.callback_entry_timed_out = state_->entry_timeout.load();
+      s.enqueue_result = state_->enqueue_result.load();
+      s.last_actual_event_query = state_->last_query.load();
+      s.capture_state_checked = state_->capture_checked.load();
+      s.capture_state_query_result = state_->capture_query_result.load();
+      s.capture_state = state_->capture_status.load();
+      s.actual_event_queries = state_->queries.load();
+      s.actual_not_ready_queries = state_->busy_queries.load();
+      s.actual_ready_queries = state_->ready_queries.load();
+      s.actual_failed_queries = state_->failed_queries.load();
+      s.entered_wall_us = state_->entered_at.load();
+      s.released_wall_us = state_->released_at.load();
+      s.exited_wall_us = state_->exited_at.load();
+      return s;
     }
+
   private:
     std::shared_ptr<detail::state_t> state_;
     std::thread timer_;
   };
-}
+}  // namespace models::joined_completion_test_gate

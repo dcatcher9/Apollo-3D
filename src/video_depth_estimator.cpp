@@ -7077,7 +7077,7 @@ namespace models {
 
 #ifdef SUNSHINE_TESTS
       // Native pacing test gate: actual CUDA ordering after the unmap tail, before the actual
-      // root completion event. Does not change source, observation or Base/SCT clocks.
+      // root completion event. Does not change source, observation, Base or text identity clocks.
       if (enqueued && !is_terminal() && completion_test_gate &&
           completion_test_gate->targets(frame_id)) {
         const auto gate_result = inference_event_poll_available ?
