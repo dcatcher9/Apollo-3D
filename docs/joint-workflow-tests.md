@@ -1,7 +1,8 @@
 # Joint workflow tests
 
 The local gate runs Sunshine 3D native workflow tests, evaluator contract/provenance tests,
-Moonlight 3D native packet/FEC, control, and stream-gamma tests, and JVM tests in sequence. It checks connection ownership, permissions, mode transitions,
+Moonlight 3D native packet/FEC, control, depth pad, and stream-gamma tests, and JVM tests in sequence.
+It checks connection ownership, permissions, mode transitions,
 offline job/transport bounds, and capture/presentation timing without opening the host or using a
 headset. Local AR lifecycle, shared local/remote scheduling ownership, immutable DDup image delivery,
 and client reconnect intent/settings transitions are included.
@@ -32,7 +33,10 @@ implementations with the host's configured C compiler. It checks first, interior
 loss at three packet sizes for HEVC and AV1 through the decoder callback.
 The control test compiles the production control writer, parser and callback queue through
 `ControlTelemetryTest.c`, checking Game provider capability negotiation, exact mode-request bytes,
-provider-status validation and delivery, and telemetry subscription bounds and coalescing. When the
+provider-status validation and delivery, and telemetry subscription bounds and coalescing.
+The required `client-strength` stage runs `HostSbsStrengthControlTest.c` against the native sender.
+It checks capability gating, exact strength and depth pad packets, and every signed adjustment byte
+for both Host and Game. The host stage checks the matching decoder and strength limits. When the
 client's tracked stream-gamma core patch is present, the gate prepares it with the idempotent Gradle
 task before compiling native fixtures. The gamma fixture exercises the production request writer
 and acknowledgement dispatcher, including capability gating, exact bytes, and invalid proof rejection.
