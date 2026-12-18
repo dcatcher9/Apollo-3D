@@ -1303,7 +1303,6 @@ class ReportEvidenceContractTests(unittest.TestCase):
                         "pop_strength": 1.2,
                         "cuda_graph": True,
                         "cuda_graph_captured": True,
-                        "parallax_v2_shadow": False,
                         "parallax_v2_render": True,
                         "parallax_v2_live": {
                             "enabled": True,
@@ -1366,7 +1365,6 @@ class ReportEvidenceContractTests(unittest.TestCase):
                 "depth_compensation": "none",
                 "pop_strength": 1.2,
                 "cuda_graph": True,
-                "parallax_v2_shadow": False,
                 "parallax_v2_render": True,
                 "parallax_v2_live": True,
                 "training_labels": run_eval.training_label_manifest(thresholds),
@@ -1399,7 +1397,6 @@ class ReportEvidenceContractTests(unittest.TestCase):
                     "pop_strength": 1.2,
                     "cuda_graph": True,
                     "cuda_graph_captured": True,
-                    "parallax_v2_shadow": False,
                     "parallax_v2_render": True,
                     "parallax_v2_live": True,
                     "source_frame_count": 1,

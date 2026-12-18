@@ -62,7 +62,7 @@ namespace platf::sbs_debug {
     using detail::gpu_trace_shader_identity_matches_contract;
     using detail::parallax_v2_shader_identity_matches_contract;
     using detail::publish_captured_dump;
-    using detail::shadow_state_is_dumpable;
+    using detail::v2_state_is_dumpable;
     using detail::stage_buffer;
     using detail::stage_band_texture;
     using detail::stage_exact_constants;
@@ -79,8 +79,8 @@ namespace platf::sbs_debug {
     };
 
     enum class collection_stage_e : std::uint8_t {
-      shadow_state,
-      shadow_frame_stats,
+      v2_state,
+      v2_frame_stats,
       text_identity,
       text_band,
       gpu_trace_ring,
@@ -91,11 +91,11 @@ namespace platf::sbs_debug {
       scene_decode,
       model_input,
       raw_depth,
-      shadow_coordinate,
-      shadow_candidate,
-      shadow_vertical,
-      shadow_vertical_conditioned,
-      shadow_final,
+      v2_coordinate,
+      v2_candidate,
+      v2_vertical,
+      v2_vertical_conditioned,
+      v2_final,
       source,
       depth_input_source,
       sbs,
@@ -118,16 +118,16 @@ namespace platf::sbs_debug {
       staged_buffer model_input;
       staged_buffer raw_depth;
       staged_texture sbs;
-      staged_texture shadow_coordinate;
-      staged_texture shadow_candidate;
-      staged_texture shadow_vertical;
-      staged_texture shadow_vertical_conditioned;
-      staged_texture shadow_final;
+      staged_texture v2_coordinate;
+      staged_texture v2_candidate;
+      staged_texture v2_vertical;
+      staged_texture v2_vertical_conditioned;
+      staged_texture v2_final;
       staged_buffer text_identity;
       staged_texture text_band;
       staged_buffer gpu_trace_ring;
-      staged_buffer shadow_state;
-      staged_buffer shadow_frame_stats;
+      staged_buffer v2_state;
+      staged_buffer v2_frame_stats;
       staged_texture warp_map;
       staged_texture warp_mask;
       staged_buffer depth_frame_state;
@@ -137,7 +137,7 @@ namespace platf::sbs_debug {
       std::size_t actual_draw_collection_index = 0u;
 
       std::vector<std::uint8_t> normalization_state_bytes;
-      collection_stage_e collection_stage = collection_stage_e::shadow_state;
+      collection_stage_e collection_stage = collection_stage_e::v2_state;
 
       bool text_active = false;
       bool gpu_trace_requested = false;
@@ -318,7 +318,7 @@ namespace platf::sbs_debug {
         matched_frame_id == 0) {
       return false;
     }
-    // Do not read shadow_state here. The subsequent staging batch captures that buffer and the
+    // Do not read v2_state here. The subsequent staging batch captures that buffer and the
     // packed SBS in one command-stream transaction, then validates the camera from those exact
     // bytes once the terminal event query reports completion.
     prepared_frame_id_ = matched_frame_id;
@@ -521,26 +521,26 @@ namespace platf::sbs_debug {
 
         using stage_e = detail::collection_stage_e;
         switch (pending.collection_stage) {
-          case stage_e::shadow_state:
+          case stage_e::v2_state:
             if (!collect_required(
                   collect_float_buffer(
                     ctx,
-                    pending.shadow_state,
+                    pending.v2_state,
                     models::depth_coordinate_v2::state_float_count,
-                    job.shadow_state,
+                    job.v2_state,
                     budget
                   ),
-                  stage_e::shadow_frame_stats
+                  stage_e::v2_frame_stats
                 )) return;
             break;
 
-          case stage_e::shadow_frame_stats:
+          case stage_e::v2_frame_stats:
             if (!collect_required(
                   collect_float_buffer(
                     ctx,
-                    pending.shadow_frame_stats,
+                    pending.v2_frame_stats,
                     models::depth_coordinate_v2::frame_stats_float_count,
-                    job.shadow_frame_stats,
+                    job.v2_frame_stats,
                     budget
                   ),
                   stage_e::text_identity
@@ -606,8 +606,8 @@ namespace platf::sbs_debug {
             break;
 
           case stage_e::validate_evidence:
-            if (!shadow_state_is_dumpable(
-                  job.shadow_state,
+            if (!v2_state_is_dumpable(
+                  job.v2_state,
                   job.completed.parallax_v2_raw_coordinate_scale
                 )) {
               finish_poll();
@@ -618,7 +618,7 @@ namespace platf::sbs_debug {
             }
             // The current text identity can refer to a retained depth owner.
             if (pending.text_active && !detail::text_identity_matches_completion(
-                  job.text_identity, job.shadow_state, job.completed)) {
+                  job.text_identity, job.v2_state, job.completed)) {
               finish_poll();
               fail_capture("the text mask's identity does not match the completed observation", false);
               return;
@@ -715,52 +715,52 @@ namespace platf::sbs_debug {
                     job.raw_depth,
                     budget
                   ),
-                  stage_e::shadow_coordinate
+                  stage_e::v2_coordinate
                 )) return;
             break;
 
-          case stage_e::shadow_coordinate:
+          case stage_e::v2_coordinate:
             if (!collect_required(
                   collect_texture(
-                    ctx, pending.shadow_coordinate, job.shadow_coordinate, budget
+                    ctx, pending.v2_coordinate, job.v2_coordinate, budget
                   ),
-                  stage_e::shadow_candidate
+                  stage_e::v2_candidate
                 )) return;
             break;
 
-          case stage_e::shadow_candidate:
+          case stage_e::v2_candidate:
             if (!collect_required(
                   collect_texture(
-                    ctx, pending.shadow_candidate, job.shadow_candidate, budget
+                    ctx, pending.v2_candidate, job.v2_candidate, budget
                   ),
-                  stage_e::shadow_vertical
+                  stage_e::v2_vertical
                 )) return;
             break;
 
-          case stage_e::shadow_vertical:
+          case stage_e::v2_vertical:
             if (!collect_required(
                   collect_texture(
-                    ctx, pending.shadow_vertical, job.shadow_vertical, budget
+                    ctx, pending.v2_vertical, job.v2_vertical, budget
                   ),
-                  stage_e::shadow_vertical_conditioned
+                  stage_e::v2_vertical_conditioned
                 )) return;
             break;
 
-          case stage_e::shadow_vertical_conditioned:
+          case stage_e::v2_vertical_conditioned:
             if (!collect_required(
                   collect_texture(
                     ctx,
-                    pending.shadow_vertical_conditioned,
-                    job.shadow_vertical_conditioned,
+                    pending.v2_vertical_conditioned,
+                    job.v2_vertical_conditioned,
                     budget
                   ),
-                  stage_e::shadow_final
+                  stage_e::v2_final
                 )) return;
             break;
 
-          case stage_e::shadow_final:
+          case stage_e::v2_final:
             if (!collect_required(
-                  collect_texture(ctx, pending.shadow_final, job.shadow_final, budget),
+                  collect_texture(ctx, pending.v2_final, job.v2_final, budget),
                   stage_e::source
                 )) return;
             break;
@@ -974,7 +974,7 @@ namespace platf::sbs_debug {
         completed.raw_height != completed.model_height ||
         prepared_frame_id_ != completed.matched_frame_id ||
         completed.matched_observation_timestamp_us == 0u ||
-        completed.warp_depth != completed.shadow_final_parallax
+        completed.warp_depth != completed.v2_final_parallax
       ) {
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
@@ -1008,10 +1008,10 @@ namespace platf::sbs_debug {
       }
       if (!completed.parallax_v2_render_selected ||
           !completed.parallax_v2_producer_active ||
-          !completed.shadow_candidate_parallax ||
-          !completed.shadow_vertical_majorant || !completed.shadow_vertical_conditioned ||
-          !completed.shadow_final_parallax || !completed.shadow_state ||
-          !completed.shadow_frame_stats) {
+          !completed.v2_candidate_parallax ||
+          !completed.v2_vertical_majorant || !completed.v2_vertical_conditioned ||
+          !completed.v2_final_parallax || !completed.v2_state ||
+          !completed.v2_frame_stats) {
         BOOST_LOG(warning)
           << "SBS debug dump: production V2 renderer is not selected or has an incomplete "sv
              "authenticated resource set; dump rejected (legacy live rendering is unsupported)."sv;
@@ -1027,7 +1027,7 @@ namespace platf::sbs_debug {
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
-      if (!completed.shadow_coordinate) {
+      if (!completed.v2_coordinate) {
         BOOST_LOG(warning)
           << "SBS debug dump: the explicit Dump 3D canonical-coordinate snapshot is "sv
              "unavailable; live V2 rendering remains authenticated and unaffected."sv;
@@ -1137,42 +1137,42 @@ namespace platf::sbs_debug {
         ) &&
         stage_texture(device, ctx, completed.sbs, pending->sbs) &&
         stage_texture(
-          device, ctx, completed.shadow_coordinate, pending->shadow_coordinate
+          device, ctx, completed.v2_coordinate, pending->v2_coordinate
         ) &&
         stage_texture(
           device,
           ctx,
-          completed.shadow_candidate_parallax,
-          pending->shadow_candidate
+          completed.v2_candidate_parallax,
+          pending->v2_candidate
         ) &&
         stage_texture(
           device,
           ctx,
-          completed.shadow_vertical_majorant,
-          pending->shadow_vertical
+          completed.v2_vertical_majorant,
+          pending->v2_vertical
         ) &&
         stage_texture(
           device,
           ctx,
-          completed.shadow_vertical_conditioned,
-          pending->shadow_vertical_conditioned
+          completed.v2_vertical_conditioned,
+          pending->v2_vertical_conditioned
         ) &&
         stage_texture(
-          device, ctx, completed.shadow_final_parallax, pending->shadow_final
+          device, ctx, completed.v2_final_parallax, pending->v2_final
         ) &&
         stage_buffer(
           device,
           ctx,
-          completed.shadow_state,
+          completed.v2_state,
           models::depth_coordinate_v2::state_float_count * sizeof(float),
-          pending->shadow_state
+          pending->v2_state
         ) &&
         stage_buffer(
           device,
           ctx,
-          completed.shadow_frame_stats,
+          completed.v2_frame_stats,
           models::depth_coordinate_v2::frame_stats_float_count * sizeof(float),
-          pending->shadow_frame_stats
+          pending->v2_frame_stats
         );
       if (staged && text_active) {
         staged =
@@ -1280,16 +1280,16 @@ namespace platf::sbs_debug {
       job.completed.warp_map = nullptr;
       job.completed.warp_mask = nullptr;
       job.completed.sbs = nullptr;
-      job.completed.shadow_coordinate = nullptr;
-      job.completed.shadow_candidate_parallax = nullptr;
-      job.completed.shadow_vertical_majorant = nullptr;
-      job.completed.shadow_vertical_conditioned = nullptr;
-      job.completed.shadow_final_parallax = nullptr;
+      job.completed.v2_coordinate = nullptr;
+      job.completed.v2_candidate_parallax = nullptr;
+      job.completed.v2_vertical_majorant = nullptr;
+      job.completed.v2_vertical_conditioned = nullptr;
+      job.completed.v2_final_parallax = nullptr;
       job.completed.text_identity = nullptr;
       job.completed.text_band = nullptr;
       job.completed.gpu_trace_ring = nullptr;
-      job.completed.shadow_state = nullptr;
-      job.completed.shadow_frame_stats = nullptr;
+      job.completed.v2_state = nullptr;
+      job.completed.v2_frame_stats = nullptr;
 
       const auto submitted_frame_id = job.completed.matched_frame_id;
       pending_gpu_capture_ = std::move(pending);

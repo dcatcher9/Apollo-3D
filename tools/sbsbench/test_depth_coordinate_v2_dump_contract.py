@@ -22,7 +22,7 @@ import depth_coordinate_v2_dump_contract as dump_contract  # noqa: E402
 import generate_depth_coordinate_v2_contract as generator  # noqa: E402
 from replay_depth_mapping_v2 import (  # noqa: E402
     _authenticate_replay_coordinate_scale,
-    _inspect_optional_shadow_state,
+    _inspect_optional_v2_state,
     _inspect_optional_v2_dump_manifest,
     _require_supported_replay_domain,
 )
@@ -177,9 +177,9 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
     @staticmethod
     def _set_manifest_capture_grid(manifest, width, height):
         for name in (
-                "shadow_coordinate", "shadow_candidate_parallax",
-                "shadow_vertical_majorant",
-                "shadow_vertical_conditioned", "shadow_final_parallax"):
+                "v2_coordinate", "v2_candidate_parallax",
+                "v2_vertical_majorant",
+                "v2_vertical_conditioned", "v2_final_parallax"):
             manifest["dimensions"][name].update({"width": width, "height": height})
         manifest["dimensions"]["model_input"].update({"width": width, "height": height})
         manifest["dimensions"]["raw_depth"].update({"width": width, "height": height})
@@ -260,7 +260,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "joint_plane_mode_bits": 3,
             "mapping_state_reserved_2": 0,
         }
-        for descriptor in manifest["shadow_state"]["fields"][12:]:
+        for descriptor in manifest["v2_state"]["fields"][12:]:
             values[descriptor["name"]] = (0.0 if descriptor["gpu_encoding"] == "float" else 0)
         values.update({
             "gain_last_observation_low": 1000001, "gain_clock_armed": 1,
@@ -274,7 +274,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         values["camera_center_integrity_bits"] = (
             dump_contract.camera_center_integrity_for_state_values(values))
         fields = []
-        for descriptor in manifest["shadow_state"]["fields"]:
+        for descriptor in manifest["v2_state"]["fields"]:
             name = descriptor["name"]
             fields.append({
                 "index": descriptor["index"],
@@ -310,16 +310,15 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "convergence_curve_default": defaults.convergence_curve_default,
         }
         self.state = {
-            "schema": dump_contract.SHADOW_STATE_DUMP_SCHEMA,
+            "schema": dump_contract.V2_STATE_DUMP_SCHEMA,
             "coordinate_contract": {
                 **coordinate_binding,
                 "state_word_count": len(fields),
             },
-            "source": manifest["shadow_state"]["source"],
-            "capture": manifest["shadow_state"]["capture"],
-            "rendered_output_selected": False,
+            "source": manifest["v2_state"]["source"],
+            "capture": manifest["v2_state"]["capture"],
             "wire_contract":
-                "experimental diagnostic shadow; not selected by the renderer or client",
+                "authenticated live Host-SBS renderer input; not a client wire contract",
             "units": {
                 "coordinate": "dimensionless canonical coordinate derived from raw depth",
                 "gain": "one-eye source-U per coordinate unit",
@@ -347,9 +346,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "adaptation_semantics": dump_contract.adaptation_semantics_for_mode(3),
         }
         self.live_state = copy.deepcopy(self.state)
-        self.live_state["rendered_output_selected"] = True
-        self.live_state["wire_contract"] = (
-            "authenticated live Host-SBS renderer input; not a client wire contract")
         self.live_state["units"] = {
             "coordinate": "dimensionless canonical coordinate derived from raw depth",
             "gain": "one-eye full-source-U per coordinate unit",
@@ -370,7 +366,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "percentile_bin_width": 2.0 / 2048.0,
         }
         self.frame_stats = {
-            "schema": dump_contract.SHADOW_FRAME_STATS_DUMP_SCHEMA,
+            "schema": dump_contract.V2_FRAME_STATS_DUMP_SCHEMA,
             "coordinate_contract": {
                 **coordinate_binding,
                 "frame_stats_word_count": len(stats),
@@ -379,15 +375,15 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "named_values": stats,
         }
         vertical_descriptions = {
-            "shadow_coordinate.f32":
+            "v2_coordinate.f32":
                 ("parallax-v2 canonical coordinate diagnostic", True),
-            "shadow_candidate_parallax.f32":
+            "v2_candidate_parallax.f32":
                 ("parallax-v2 pre-limiter candidate displacement", True),
-            "shadow_vertical_majorant.f32":
+            "v2_vertical_majorant.f32":
                 ("parallax-v2 vertical shear-limiter intermediate", False),
-            "shadow_vertical_conditioned.f32":
+            "v2_vertical_conditioned.f32":
                 ("parallax-v2 orientation-selective vertical conditioner", False),
-            "shadow_final_parallax.f32":
+            "v2_final_parallax.f32":
                 ("parallax-v2 final displacement field of the scene", True),
         }
         subtitle_none = {
@@ -421,7 +417,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                                          "evidence_artifact": "actual_draw_evidence.json"},
                 "parallax_v2_position_field": 'ordinary Base inverse',
                 "parallax_v2_coordinate_role":
-                    "shadow_coordinate is diagnostic only; it has no renderer authority",
+                    "v2_coordinate is diagnostic only; it has no renderer authority",
                 "parallax_v2_vertical_majorant_role":
                     "least column-wise upper envelope v+ >= candidate with "
                     "adjacent-row source-U change <= max_vertical_shear/content_width; "
@@ -458,10 +454,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     "mask_entrypoint": "mask_ps",
                 },
             },
-            "parallax_v2_shadow": {
-                "requested": False,
-                "active": True,
-                "rendered_output_selected": True,
+            "parallax_v2_state": {
                 "shader_source": {
                     "source_closure_schema": shader.source_closure_schema,
                     "source_compile_flags": shader.source_compile_flags,
@@ -471,7 +464,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 "state": {
                     **copy.deepcopy(self.live_state["decoded"]),
                     "raw_coordinate_scale": raw_scale,
-                    "rendered_output_selected": True,
                 },
             },
             "dimensions": {
@@ -491,23 +483,23 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     "width": 770, "height": 434,
                     "format": "float32-le structured buffer",
                 },
-                "shadow_coordinate": {
+                "v2_coordinate": {
                     "width": 770, "height": 434,
                     "format": "DXGI_FORMAT_R32_FLOAT", "format_value": 41,
                 },
-                "shadow_candidate_parallax": {
+                "v2_candidate_parallax": {
                     "width": 770, "height": 434,
                     "format": "DXGI_FORMAT_R32_FLOAT", "format_value": 41,
                 },
-                "shadow_vertical_majorant": {
+                "v2_vertical_majorant": {
                     "width": 770, "height": 434,
                     "format": "DXGI_FORMAT_R32_FLOAT", "format_value": 41,
                 },
-                "shadow_vertical_conditioned": {
+                "v2_vertical_conditioned": {
                     "width": 770, "height": 434,
                     "format": "DXGI_FORMAT_R32_FLOAT", "format_value": 41,
                 },
-                "shadow_final_parallax": {
+                "v2_final_parallax": {
                     "width": 770, "height": 434,
                     "format": "DXGI_FORMAT_R32_FLOAT", "format_value": 41,
                 },
@@ -547,8 +539,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             },
             "final_parallax": {
                 "contract_schema": coordinate.FINAL_PARALLAX.schema,
-                "artifact": "shadow_final_parallax.f32",
-                "warp_input_artifact": "shadow_final_parallax.f32",
+                "artifact": "v2_final_parallax.f32",
+                "warp_input_artifact": "v2_final_parallax.f32",
                 "authority": coordinate.FINAL_PARALLAX.authority,
                 "publication_policy": coordinate.FINAL_PARALLAX.publication_policy,
                 "reuse_policy": coordinate.FINAL_PARALLAX.reuse_policy,
@@ -589,14 +581,14 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     "matched texture directly; this transfer-aware PNG is diagnostic only, "
                     "while model_input.f32 is numeric authority."),
             },
-            "shadow_state.json": {
+            "v2_state.json": {
                 "available": True,
                 "required": True,
                 "stage": "parallax-v2 shot calibration and attenuation state",
                 "description": "authenticated test V2 state",
                 "sha256": "0" * 64,
             },
-            "shadow_frame_stats.json": {
+            "v2_frame_stats.json": {
                 "available": True,
                 "required": True,
                 "stage": "parallax-v2 current-frame moments",
@@ -682,20 +674,16 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         }
 
     def test_valid_state_and_frame_stats_are_accepted(self):
-        decoded = dump_contract.validate_shadow_state_document(self.state)
+        decoded = dump_contract.validate_v2_state_document(self.state)
         self.assertEqual(decoded["calibration_revision"], 4)
         self.assertEqual(decoded["convergence_curve"], 0.0)
         self.assertEqual(set(decoded), {
-            descriptor["name"] for descriptor in coordinate.load_contract()["shadow_state"]["fields"]})
-        stats = dump_contract.validate_shadow_frame_stats_document(self.frame_stats)
+            descriptor["name"] for descriptor in coordinate.load_contract()["v2_state"]["fields"]})
+        stats = dump_contract.validate_v2_frame_stats_document(self.frame_stats)
         self.assertEqual(stats["valid"], 1.0)
 
     def test_current_manifest_attributes_vertical_share_and_row_majorant(self):
         decoded = dump_contract.validate_v2_dump_manifest_document(self.manifest)
-        self.assertTrue(decoded["active"])
-        self.assertTrue(decoded["rendered_output_selected"])
-        self.assertTrue(decoded["vertical_majorant_available"])
-        self.assertTrue(decoded["vertical_conditioned_available"])
         self.assertEqual(decoded["position_field"], "ordinary Base inverse")
         self.assertFalse(decoded["mapping_artifacts_match_selected_renderer"])
 
@@ -745,38 +733,35 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete atomic publication"):
             dump_contract.validate_v2_dump_manifest_document(missing)
 
-    def test_manifest_requires_exact_selected_v2_shadow_attribution(self):
+    def test_manifest_requires_exact_selected_v2_attribution(self):
         mutations = {
             "unknown-key": lambda value: value.update({"future": 1}),
-            "requested-shadow": lambda value: value.update({"requested": True}),
-            "inactive-shadow": lambda value: value.update({"active": False}),
-            "unselected-shadow": lambda value: value.update(
-                {"rendered_output_selected": False}),
+            "missing-shader-source": lambda value: value.pop("shader_source"),
             "shader-drift": lambda value: value["shader_source"].update(
                 {"source_closure_sha256": "0" * 64}),
         }
         for name, mutate in mutations.items():
             changed = copy.deepcopy(self.manifest)
-            mutate(changed["parallax_v2_shadow"])
+            mutate(changed["parallax_v2_state"])
             with self.subTest(name=name), self.assertRaisesRegex(
-                    ValueError, "shadow attribution"):
+                    ValueError, "V2 state attribution"):
                 dump_contract.validate_v2_dump_manifest_document(changed)
 
         for name, mutate in {
                 "unknown-key": lambda value: value.update({"future": 1}),
                 "invalid-frame": lambda value: value.update({"frame_valid": False}),
                 "wrong-contract": lambda value: value.update({"contract_tag": 0}),
-                "unselected-state": lambda value: value.update(
-                    {"rendered_output_selected": False}),
+                "retired-selection-key": lambda value: value.update(
+                    {"rendered_output_selected": True}),
         }.items():
             changed = copy.deepcopy(self.manifest)
-            mutate(changed["parallax_v2_shadow"]["state"])
+            mutate(changed["parallax_v2_state"]["state"])
             with self.subTest(name=name), self.assertRaisesRegex(
                     ValueError, "state summary"):
                 dump_contract.validate_v2_dump_manifest_document(changed)
 
     def test_manifest_requires_hashed_v2_state_artifacts_with_exact_roles(self):
-        for artifact in ("shadow_state.json", "shadow_frame_stats.json"):
+        for artifact in ("v2_state.json", "v2_frame_stats.json"):
             for field, replacement in (
                     ("sha256", "not-a-hash"),
                     ("required", False)):
@@ -1008,7 +993,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual(subtitle["artifact_files"], {
             "identity": "text_identity.u32",
             "band": "text_band.rgba16f",
-            "scene_field": "shadow_final_parallax.f32",
+            "scene_field": "v2_final_parallax.f32",
         })
         self.assertEqual(manifest["dimensions"]["text_band"], {
             "width": 1920, "height": 1080,
@@ -1016,7 +1001,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual(manifest["artifacts"]["text_identity.u32"]["byte_count"], 128)
         self.assertEqual(manifest["artifacts"]["text_band.rgba16f"]["byte_count"], 1920 * 1080 * 8)
         self.assertEqual(summary["position_authority"], [
-            "shadow_final_parallax", "text_band",
+            "v2_final_parallax", "text_band",
             "text_identity", "render_source"])
         matte = manifest["subtitle_conditioning"]["mask"]["matte"]
         self.assertEqual(matte["artifact"], "actual_draw_M.u32")
@@ -1131,12 +1116,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 "rendered source dimensions"),
             "second-field": (
                 lambda manifest: manifest["dimensions"].update({
-                    "shadow_base_final_parallax": dict(
-                        manifest["dimensions"]["shadow_final_parallax"])}),
+                    "v2_base_final_parallax": dict(
+                        manifest["dimensions"]["v2_final_parallax"])}),
                 "second scene field"),
             "retired-preview": (
                 lambda manifest: manifest["artifacts"].update({
-                    "shadow_final_parallax.png": {
+                    "v2_final_parallax.png": {
                         "available": True, "required": False,
                         "stage": "retired preview", "description": "retired"}}),
                 "retired schema-38 artifact"),
@@ -1153,7 +1138,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self.assertEqual(summary["subtitle_conditioning"], {
             "mode": "none", "live": False, "artifact_files": {},
             "subtitle_evidence_complete": False})
-        self.assertEqual(summary["position_authority"], ["shadow_final_parallax"])
+        self.assertEqual(summary["position_authority"], ["v2_final_parallax"])
         for key, value in (("protection", "none"), ("mask", {}),
                            ("mask_rows", {"top": 0, "count": 1080, "given": False}),
                            ("artifacts", {"identity": "text_identity.u32"})):
@@ -1470,26 +1455,26 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
     def test_manifest_rejects_missing_or_misattributed_vertical_intermediate(self):
         changed = copy.deepcopy(self.manifest)
-        changed["artifacts"].pop("shadow_vertical_majorant.f32")
+        changed["artifacts"].pop("v2_vertical_majorant.f32")
         with self.assertRaisesRegex(ValueError, "geometry artifact"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
-    def test_manifest_requires_shadow_coordinate_descriptor_and_dimensions(self):
+    def test_manifest_requires_v2_coordinate_descriptor_and_dimensions(self):
         changed = copy.deepcopy(self.manifest)
-        changed["artifacts"].pop("shadow_coordinate.f32")
+        changed["artifacts"].pop("v2_coordinate.f32")
         with self.assertRaisesRegex(ValueError, "geometry artifact"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
         changed = copy.deepcopy(self.manifest)
-        changed["dimensions"].pop("shadow_coordinate")
+        changed["dimensions"].pop("v2_coordinate")
         with self.assertRaisesRegex(ValueError, "geometry dimension"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
     def test_manifest_requires_content_hashes_for_geometry_fields(self):
         for field in (
-                "shadow_coordinate.f32",
-                "shadow_candidate_parallax.f32",
-                "shadow_final_parallax.f32"):
+                "v2_coordinate.f32",
+                "v2_candidate_parallax.f32",
+                "v2_final_parallax.f32"):
             changed = copy.deepcopy(self.manifest)
             del changed["artifacts"][field]["sha256"]
             with self.assertRaisesRegex(ValueError, "geometry artifact"):
@@ -1500,7 +1485,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 dump_contract.validate_v2_dump_manifest_document(changed)
         # The current schema must not advertise packaged scalar previews at all.
         changed = copy.deepcopy(self.manifest)
-        changed["artifacts"]["shadow_vertical_majorant.png"] = {
+        changed["artifacts"]["v2_vertical_majorant.png"] = {
             "available": True, "required": False, "stage": "retired preview",
             "description": "retired", "sha256": "0" * 64}
         with self.assertRaisesRegex(ValueError, "retired schema-38 artifact"):
@@ -1770,10 +1755,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         manifest = copy.deepcopy(self.manifest)
         for name in (
                 "model_input", "raw_depth",
-                "shadow_coordinate",
-                "shadow_candidate_parallax",
-                "shadow_vertical_majorant", "shadow_vertical_conditioned",
-                "shadow_final_parallax"):
+                "v2_coordinate",
+                "v2_candidate_parallax",
+                "v2_vertical_majorant", "v2_vertical_conditioned",
+                "v2_final_parallax"):
             manifest["dimensions"][name] = dict(
                 manifest["dimensions"][name], width=width, height=height)
         input_region = copy.deepcopy(self.depth_input_region)
@@ -1784,13 +1769,13 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "left": 0, "top": 0, "right": width, "bottom": height,
         }
         fields = {
-            "shadow_coordinate": np.broadcast_to(
+            "v2_coordinate": np.broadcast_to(
                 np.linspace(0.0, 1.0, width, dtype=np.float32),
                 (height, width)).copy(),
-            "shadow_candidate_parallax": candidate,
-            "shadow_vertical_majorant": majorant,
-            "shadow_vertical_conditioned": conditioned,
-            "shadow_final_parallax": final,
+            "v2_candidate_parallax": candidate,
+            "v2_vertical_majorant": majorant,
+            "v2_vertical_conditioned": conditioned,
+            "v2_final_parallax": final,
         }
         for name, values in fields.items():
             payload = values.astype("<f4").tobytes()
@@ -1803,15 +1788,15 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             region_payload).hexdigest()
         self._write_subtitle_conditioning_document(root, manifest)
         state_payload = json.dumps(self.live_state).encode("utf-8")
-        (root / "shadow_state.json").write_bytes(state_payload)
-        manifest["artifacts"]["shadow_state.json"]["sha256"] = hashlib.sha256(
+        (root / "v2_state.json").write_bytes(state_payload)
+        manifest["artifacts"]["v2_state.json"]["sha256"] = hashlib.sha256(
             state_payload).hexdigest()
         frame_stats = copy.deepcopy(self.frame_stats)
         frame_stats["named_values"]["valid_count"] = float(width * height)
         frame_stats["named_values"]["texel_count"] = float(width * height)
         stats_payload = json.dumps(frame_stats).encode("utf-8")
-        (root / "shadow_frame_stats.json").write_bytes(stats_payload)
-        manifest["artifacts"]["shadow_frame_stats.json"]["sha256"] = hashlib.sha256(
+        (root / "v2_frame_stats.json").write_bytes(stats_payload)
+        manifest["artifacts"]["v2_frame_stats.json"]["sha256"] = hashlib.sha256(
             stats_payload).hexdigest()
         (root / "dump_manifest.json").write_text(
             json.dumps(manifest), encoding="utf-8")
@@ -1826,7 +1811,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         """
         manifest = self._active_text_mask_manifest(manifest, given_rows=given_rows)
         analysed = manifest["dimensions"]["analysis_source"]
-        field = manifest["dimensions"]["shadow_final_parallax"]
+        field = manifest["dimensions"]["v2_final_parallax"]
         observation = {
             "frame": manifest["matched_frame_id"], "generation": 0,
             "timestamp": manifest["matched_observation_timestamp_us"],
@@ -1914,10 +1899,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         })
         for name in (
                 "model_input", "raw_depth",
-                "shadow_coordinate",
-                "shadow_candidate_parallax",
-                "shadow_vertical_majorant", "shadow_vertical_conditioned",
-                "shadow_final_parallax"):
+                "v2_coordinate",
+                "v2_candidate_parallax",
+                "v2_vertical_majorant", "v2_vertical_conditioned",
+                "v2_final_parallax"):
             manifest["dimensions"][name] = dict(
                 manifest["dimensions"][name],
                 width=tensor_width, height=tensor_height)
@@ -1928,13 +1913,13 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         majorant, conditioned, final = dump_contract._replay_v2_limiter_fields(
             constant, tensor_content[2] - tensor_content[0])
         fields = {
-            "shadow_coordinate": np.broadcast_to(
+            "v2_coordinate": np.broadcast_to(
                 np.linspace(0.0, 1.0, tensor_width, dtype=np.float32),
                 (tensor_height, tensor_width)).copy(),
-            "shadow_candidate_parallax": constant,
-            "shadow_vertical_majorant": majorant,
-            "shadow_vertical_conditioned": conditioned,
-            "shadow_final_parallax": final,
+            "v2_candidate_parallax": constant,
+            "v2_vertical_majorant": majorant,
+            "v2_vertical_conditioned": conditioned,
+            "v2_final_parallax": final,
         }
         for name, values in fields.items():
             payload = values.astype("<f4").tobytes()
@@ -2134,8 +2119,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 "additionally requires depth_input_region embedding"),
         }
         state_payload = json.dumps(roi_state).encode("utf-8")
-        (root / "shadow_state.json").write_bytes(state_payload)
-        manifest["artifacts"]["shadow_state.json"]["sha256"] = hashlib.sha256(
+        (root / "v2_state.json").write_bytes(state_payload)
+        manifest["artifacts"]["v2_state.json"]["sha256"] = hashlib.sha256(
             state_payload).hexdigest()
         frame_stats = copy.deepcopy(self.frame_stats)
         content_texel_count = (
@@ -2144,8 +2129,8 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         frame_stats["named_values"]["valid_count"] = float(content_texel_count)
         frame_stats["named_values"]["texel_count"] = float(content_texel_count)
         stats_payload = json.dumps(frame_stats).encode("utf-8")
-        (root / "shadow_frame_stats.json").write_bytes(stats_payload)
-        manifest["artifacts"]["shadow_frame_stats.json"]["sha256"] = hashlib.sha256(
+        (root / "v2_frame_stats.json").write_bytes(stats_payload)
+        manifest["artifacts"]["v2_frame_stats.json"]["sha256"] = hashlib.sha256(
             stats_payload).hexdigest()
         (root / "dump_manifest.json").write_text(
             json.dumps(manifest), encoding="utf-8")
@@ -2232,18 +2217,18 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self._write_synthetic_geometry_dump(root)
 
             summary = dump_contract.generate_float_artifact_previews(
-                root, "shadow_final_parallax.f32", previews)
+                root, "v2_final_parallax.f32", previews)
 
             self.assertEqual(summary["normalization"], "finite p2-p98")
             self.assertEqual(len(summary["files"]), 2)
-            self.assertFalse((root / "shadow_final_parallax.png").exists())
+            self.assertFalse((root / "v2_final_parallax.png").exists())
             for filename in summary["files"]:
                 with Image.open(filename) as image:
                     self.assertEqual(image.size, (16, 12))
 
             with self.assertRaisesRegex(ValueError, "outside the atomic dump package"):
                 dump_contract.generate_float_artifact_previews(
-                    root, "shadow_final_parallax.f32", root / "previews")
+                    root, "v2_final_parallax.f32", root / "previews")
 
     def test_model_input_preview_authenticates_shape_sidecar_before_normalization(self):
         import numpy as np
@@ -2311,25 +2296,25 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             previews = Path(temporary) / "previews"
             root.mkdir()
             self._write_synthetic_geometry_dump(root)
-            candidate = root / "shadow_candidate_parallax.f32"
+            candidate = root / "v2_candidate_parallax.f32"
             payload = bytearray(candidate.read_bytes())
             payload[0] ^= 1
             candidate.write_bytes(payload)
 
             with self.assertRaisesRegex(
-                    ValueError, "shadow_candidate_parallax.f32 content hash mismatch"):
+                    ValueError, "v2_candidate_parallax.f32 content hash mismatch"):
                 dump_contract.generate_float_artifact_previews(
-                    root, "shadow_final_parallax.f32", previews)
+                    root, "v2_final_parallax.f32", previews)
             self.assertFalse(previews.exists())
 
-    def test_geometry_verifier_requires_exact_shadow_coordinate_file(self):
+    def test_geometry_verifier_requires_exact_v2_coordinate_file(self):
         for mutation, expected in (
-                ("missing", "shadow_coordinate.f32 is missing"),
-                ("corrupt", "shadow_coordinate.f32 content hash mismatch")):
+                ("missing", "v2_coordinate.f32 is missing"),
+                ("corrupt", "v2_coordinate.f32 content hash mismatch")):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 self._write_synthetic_geometry_dump(root)
-                coordinate_path = root / "shadow_coordinate.f32"
+                coordinate_path = root / "v2_coordinate.f32"
                 if mutation == "missing":
                     coordinate_path.unlink()
                 else:
@@ -2340,7 +2325,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     dump_contract.verify_v2_dump_geometry(root)
 
     def test_geometry_verifier_authenticates_v2_state_artifact_bytes(self):
-        for artifact in ("shadow_state.json", "shadow_frame_stats.json"):
+        for artifact in ("v2_state.json", "v2_frame_stats.json"):
             with self.subTest(artifact=artifact), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 self._write_synthetic_geometry_dump(root)
@@ -2351,10 +2336,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
     def test_geometry_verifier_validates_v2_state_artifact_payloads(self):
         mutations = {
-            "shadow_state.json": (
+            "v2_state.json": (
                 lambda value: value.update({"future": 1}),
                 "missing or unknown root fields"),
-            "shadow_frame_stats.json": (
+            "v2_frame_stats.json": (
                 lambda value: value["named_values"].pop("reserved"),
                 "exact stats layout"),
         }
@@ -2378,7 +2363,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root)
-            manifest["parallax_v2_shadow"]["state"]["calibration_revision"] += 1
+            manifest["parallax_v2_state"]["state"]["calibration_revision"] += 1
             (root / "dump_manifest.json").write_text(
                 json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "summary disagrees"):
@@ -2387,12 +2372,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest, _ = self._write_synthetic_geometry_dump(root)
-            path = root / "shadow_frame_stats.json"
+            path = root / "v2_frame_stats.json"
             stats = json.loads(path.read_text(encoding="utf-8"))
             stats["named_values"]["population_std"] = 0.0
             payload = json.dumps(stats).encode("utf-8")
             path.write_bytes(payload)
-            manifest["artifacts"]["shadow_frame_stats.json"]["sha256"] = hashlib.sha256(
+            manifest["artifacts"]["v2_frame_stats.json"]["sha256"] = hashlib.sha256(
                 payload).hexdigest()
             (root / "dump_manifest.json").write_text(
                 json.dumps(manifest), encoding="utf-8")
@@ -2422,7 +2407,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             # The scene's field is the one field, with or without text.
             self.assertEqual(summary["chain_fields_verified"],
                              list(dump_contract._GEOMETRY_CHAIN_FIELDS))
-            self.assertNotIn("shadow_base_final_parallax", summary["chain_fields_verified"])
+            self.assertNotIn("v2_base_final_parallax", summary["chain_fields_verified"])
 
     def test_geometry_verifier_accepts_an_observation_whose_mask_network_did_not_run(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2462,9 +2447,9 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         for name in ("gain_last_observation_low", "gain_seed_first_low", "gain_seed_last_low"):
             self._set_state_word(state, name, clock)
         self._seal_camera_center(state)
-        manifest["parallax_v2_shadow"]["state"].update(copy.deepcopy(state["decoded"]))
+        manifest["parallax_v2_state"]["state"].update(copy.deepcopy(state["decoded"]))
         self._write_hashed_payload(
-            root, manifest, "shadow_state.json", json.dumps(state).encode("utf-8"))
+            root, manifest, "v2_state.json", json.dumps(state).encode("utf-8"))
         (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     def _write_reuse_text_mask_dump(self, root, *, owner_clock=1_000_000):
@@ -2796,10 +2781,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             dump_contract.verify_v2_dump_geometry(root)
             # Text is held at its plane by the draw. A field that moved under the band is not
             # the scene's field.
-            changed = fields["shadow_final_parallax"].copy()
+            changed = fields["v2_final_parallax"].copy()
             changed[400, 300] = np.nextafter(changed[400, 300], np.float32(np.inf), dtype=np.float32)
             self._write_hashed_payload(
-                root, manifest, "shadow_final_parallax.f32", changed.astype("<f4").tobytes())
+                root, manifest, "v2_final_parallax.f32", changed.astype("<f4").tobytes())
             (root / "dump_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "exact recurrence/serial-Q30 limiter replay"):
                 dump_contract.verify_v2_dump_geometry(root)
@@ -3032,7 +3017,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             expected_count = float(
                 (content["right"] - content["left"]) *
                 (content["bottom"] - content["top"]))
-            stats_path = root / "shadow_frame_stats.json"
+            stats_path = root / "v2_frame_stats.json"
             stats = json.loads(stats_path.read_text(encoding="utf-8"))
             self.assertEqual(stats["named_values"]["texel_count"], expected_count)
 
@@ -3043,7 +3028,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             stats["named_values"]["texel_count"] = full_tensor_count
             payload = json.dumps(stats).encode("utf-8")
             stats_path.write_bytes(payload)
-            manifest["artifacts"]["shadow_frame_stats.json"]["sha256"] = hashlib.sha256(
+            manifest["artifacts"]["v2_frame_stats.json"]["sha256"] = hashlib.sha256(
                 payload).hexdigest()
             (root / "dump_manifest.json").write_text(
                 json.dumps(manifest), encoding="utf-8")
@@ -3067,10 +3052,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 candidate, right - left)
 
             fields = {
-                "shadow_candidate_parallax.f32": candidate,
-                "shadow_vertical_majorant.f32": majorant,
-                "shadow_vertical_conditioned.f32": conditioned,
-                "shadow_final_parallax.f32": final,
+                "v2_candidate_parallax.f32": candidate,
+                "v2_vertical_majorant.f32": majorant,
+                "v2_vertical_conditioned.f32": conditioned,
+                "v2_final_parallax.f32": final,
             }
             for name, values in fields.items():
                 self._write_hashed_payload(
@@ -3087,7 +3072,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             _, _, legacy = dump_contract._replay_v2_limiter_fields(candidate, width)
             self.assertFalse(np.array_equal(final, legacy))
             self._write_hashed_payload(
-                root, manifest, "shadow_final_parallax.f32",
+                root, manifest, "v2_final_parallax.f32",
                 legacy.astype("<f4").tobytes())
             (root / "dump_manifest.json").write_text(
                 json.dumps(manifest), encoding="utf-8")
@@ -3194,7 +3179,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             manifest, _, _ = self._write_synthetic_roi_geometry_dump(root)
             decoded = dump_contract.validate_v2_dump_manifest_document(manifest)
             self.assertEqual(decoded["position_authority"], [
-                "shadow_final_parallax", "depth_input_region"])
+                "v2_final_parallax", "depth_input_region"])
             self.assertEqual(
                 manifest["dimensions"]["source"]["format"],
                 "DXGI_FORMAT_R16G16B16A16_FLOAT")
@@ -3333,7 +3318,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             manifest, fields = self._write_synthetic_geometry_dump(root)
 
             # 1) Content byte flip: hash mismatch.
-            final_path = root / "shadow_final_parallax.f32"
+            final_path = root / "v2_final_parallax.f32"
             payload = bytearray(final_path.read_bytes())
             payload[3] ^= 0x40
             final_path.write_bytes(bytes(payload))
@@ -3341,11 +3326,11 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 dump_contract.verify_v2_dump_geometry(root)
 
             # 2) Consistent hash but broken recurrence: chain mismatch.
-            tampered = fields["shadow_final_parallax"].copy()
+            tampered = fields["v2_final_parallax"].copy()
             tampered[5, 5] = np.float32(tampered[5, 5] + 0.001)
             tampered_bytes = tampered.astype("<f4").tobytes()
             final_path.write_bytes(tampered_bytes)
-            manifest["artifacts"]["shadow_final_parallax.f32"]["sha256"] = (
+            manifest["artifacts"]["v2_final_parallax.f32"]["sha256"] = (
                 hashlib.sha256(tampered_bytes).hexdigest())
             (root / "dump_manifest.json").write_text(
                 json.dumps(manifest), encoding="utf-8")
@@ -3731,29 +3716,23 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
 
         changed = copy.deepcopy(self.manifest)
         changed["renderer"]["parallax_v2_position_field"] = (
-            "shadow_vertical_majorant")
+            "v2_vertical_majorant")
         with self.assertRaisesRegex(ValueError, "conditioner attribution"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
         changed = copy.deepcopy(self.manifest)
-        changed["dimensions"]["shadow_vertical_majorant"] = None
+        changed["dimensions"]["v2_vertical_majorant"] = None
         with self.assertRaisesRegex(ValueError, "geometry dimension"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
-    def test_current_manifest_rejects_inactive_shadow_compatibility(self):
-        inactive = copy.deepcopy(self.manifest)
-        inactive["parallax_v2_shadow"]["active"] = False
-        with self.assertRaisesRegex(ValueError, "shadow attribution"):
-            dump_contract.validate_v2_dump_manifest_document(inactive)
-
     def test_manifest_rejects_selection_or_geometry_dimension_disagreement(self):
         changed = copy.deepcopy(self.manifest)
-        changed["parallax_v2_shadow"]["rendered_output_selected"] = False
-        with self.assertRaisesRegex(ValueError, "shadow attribution"):
+        changed["renderer"]["parallax_v2_render_selected"] = False
+        with self.assertRaisesRegex(ValueError, "does not select the V2 renderer"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
         changed = copy.deepcopy(self.manifest)
-        changed["dimensions"]["shadow_final_parallax"]["width"] += 1
+        changed["dimensions"]["v2_final_parallax"]["width"] += 1
         with self.assertRaisesRegex(ValueError, "geometry dimensions disagree"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
@@ -3782,15 +3761,19 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "supported Host SBS V2 bounds"):
                         dump_contract.validate_v2_dump_manifest_document(changed)
 
-    def test_live_rendered_state_is_accepted_with_distinct_wire_semantics(self):
-        live = copy.deepcopy(self.state)
-        live["rendered_output_selected"] = True
-        live["wire_contract"] = (
-            "authenticated live Host-SBS renderer input; not a client wire contract")
-        decoded = dump_contract.validate_shadow_state_document(live)
+    def test_state_has_one_wire_contract_and_no_selection_field(self):
+        decoded = dump_contract.validate_v2_state_document(self.state)
         self.assertEqual(decoded["contract_tag_bits"], self.state["decoded"]["contract_tag"])
+        changed = copy.deepcopy(self.state)
+        changed["wire_contract"] = "client wire contract"
+        with self.assertRaisesRegex(ValueError, "capture semantics"):
+            dump_contract.validate_v2_state_document(changed)
+        changed = copy.deepcopy(self.state)
+        changed["rendered_output_selected"] = True
+        with self.assertRaisesRegex(ValueError, "root fields"):
+            dump_contract.validate_v2_state_document(changed)
 
-    def test_shadow_state_accepts_exact_writer_unit_variants(self):
+    def test_v2_state_accepts_exact_writer_unit_variants(self):
         variants = (
             {
                 "coordinate": "dimensionless canonical coordinate derived from raw depth",
@@ -3809,7 +3792,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             with self.subTest(gain=units["gain"]):
                 writer_state = copy.deepcopy(self.state)
                 writer_state["units"] = units
-                decoded = dump_contract.validate_shadow_state_document(writer_state)
+                decoded = dump_contract.validate_v2_state_document(writer_state)
                 self.assertEqual(decoded["calibration_revision"], 4)
 
     def test_host_linear_state_requires_coordinate_units_and_hard_cap_semantics(self):
@@ -3823,27 +3806,27 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         state["adaptation_semantics"] = dump_contract.adaptation_semantics_for_mode(3)
         state["units"]["gain"] = "one-eye source-U per coordinate unit"
         self._seal_camera_center(state)
-        dump_contract.validate_shadow_state_document(state)
+        dump_contract.validate_v2_state_document(state)
         curve_units = copy.deepcopy(state)
         curve_units["units"]["gain"] = "one-eye source-U per curve unit"
         with self.assertRaisesRegex(ValueError, "unknown units"):
-            dump_contract.validate_shadow_state_document(curve_units)
+            dump_contract.validate_v2_state_document(curve_units)
         for key, previous in (("container_scale", "abi-retained-identity-pointwise-soft-container-is-map-local"),
                               ("near_curve", "fixed-contract-logarithmic-tau-independent-of-content-occupancy")):
             changed = copy.deepcopy(state)
             changed["adaptation_semantics"][key] = previous
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "adaptation semantics"):
-                dump_contract.validate_shadow_state_document(changed)
+                dump_contract.validate_v2_state_document(changed)
 
     def test_single_dump_replay_reads_frame_and_derived_camera_validity(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "shadow_state.json").write_text(
+            (root / "v2_state.json").write_text(
                 json.dumps(self.state), encoding="utf-8")
-            (root / "shadow_frame_stats.json").write_text(
+            (root / "v2_frame_stats.json").write_text(
                 json.dumps(self.frame_stats), encoding="utf-8")
 
-            summary = _inspect_optional_shadow_state(root)
+            summary = _inspect_optional_v2_state(root)
 
             self.assertEqual(summary["status"], "validated")
             self.assertTrue(summary["frame_valid"])
@@ -3861,7 +3844,6 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.assertEqual(summary["status"], "validated")
             self.assertEqual(
                 summary["manifest_schema"], dump_contract.DUMP_MANIFEST_SCHEMA)
-            self.assertTrue(summary["active"])
 
     def test_single_dump_replay_joins_state_and_manifest_scale_to_model_provenance(self):
         state = {
@@ -3870,15 +3852,15 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         }
         manifest = {
             "status": "validated",
-            "shadow_state_summary": {"raw_coordinate_scale": 2.25},
+            "v2_state_summary": {"raw_coordinate_scale": 2.25},
         }
         _authenticate_replay_coordinate_scale(2.25, state, manifest)
 
-        for owner in (state, manifest["shadow_state_summary"]):
+        for owner in (state, manifest["v2_state_summary"]):
             changed_state = copy.deepcopy(state)
             changed_manifest = copy.deepcopy(manifest)
             target = (changed_state if owner is state else
-                      changed_manifest["shadow_state_summary"])
+                      changed_manifest["v2_state_summary"])
             target["raw_coordinate_scale"] = 3.0
             with self.assertRaisesRegex(ValueError, "model provenance"):
                 _authenticate_replay_coordinate_scale(
@@ -3890,16 +3872,16 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             self.state["constants"]["collapse_abs_epsilon"])
         # Each document remains structurally valid in isolation; the pair is impossible under
         # the frame-resolve shader's exact validity predicate and must fail closed.
-        dump_contract.validate_shadow_state_document(self.state)
-        dump_contract.validate_shadow_frame_stats_document(collapsed)
+        dump_contract.validate_v2_state_document(self.state)
+        dump_contract.validate_v2_frame_stats_document(collapsed)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "shadow_state.json").write_text(
+            (root / "v2_state.json").write_text(
                 json.dumps(self.state), encoding="utf-8")
-            (root / "shadow_frame_stats.json").write_text(
+            (root / "v2_frame_stats.json").write_text(
                 json.dumps(collapsed), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "disagrees with its current-frame"):
-                _inspect_optional_shadow_state(root)
+                _inspect_optional_v2_state(root)
 
         # The serialized threshold may contain more binary64 precision than its
         # authenticated native word.  Pair validation must compare float32 words,
@@ -3912,16 +3894,16 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             native_epsilon - 1.0e-15)
         same_word_stats = copy.deepcopy(self.frame_stats)
         same_word_stats["named_values"]["population_std"] = native_epsilon
-        dump_contract.validate_shadow_state_document(same_word_state)
-        dump_contract.validate_shadow_frame_stats_document(same_word_stats)
+        dump_contract.validate_v2_state_document(same_word_state)
+        dump_contract.validate_v2_frame_stats_document(same_word_stats)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "shadow_state.json").write_text(
+            (root / "v2_state.json").write_text(
                 json.dumps(same_word_state), encoding="utf-8")
-            (root / "shadow_frame_stats.json").write_text(
+            (root / "v2_frame_stats.json").write_text(
                 json.dumps(same_word_stats), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "disagrees with its current-frame"):
-                _inspect_optional_shadow_state(root)
+                _inspect_optional_v2_state(root)
 
         flat_state = copy.deepcopy(self.state)
         for name, value in (("frame_valid", 0.0), ("container_scale", 1.0)):
@@ -3932,27 +3914,27 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         flat_state["decoded"]["container_scale"] = 1.0
         flat_state["decoded"]["effective_gain"] = 0.0
         self._seal_camera_center(flat_state)
-        dump_contract.validate_shadow_state_document(flat_state)
+        dump_contract.validate_v2_state_document(flat_state)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "shadow_state.json").write_text(
+            (root / "v2_state.json").write_text(
                 json.dumps(flat_state), encoding="utf-8")
-            (root / "shadow_frame_stats.json").write_text(
+            (root / "v2_frame_stats.json").write_text(
                 json.dumps(self.frame_stats), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "disagrees with its current-frame"):
-                _inspect_optional_shadow_state(root)
+                _inspect_optional_v2_state(root)
 
     def test_serialization_schema_is_independent_and_both_bindings_are_required(self):
         self.assertNotEqual(
-            dump_contract.SHADOW_STATE_DUMP_SCHEMA, coordinate.CONTRACT_SCHEMA)
+            dump_contract.V2_STATE_DUMP_SCHEMA, coordinate.CONTRACT_SCHEMA)
         changed = copy.deepcopy(self.state)
         changed["schema"] = coordinate.CONTRACT_SCHEMA
         with self.assertRaisesRegex(ValueError, "serialization schema"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
         changed = copy.deepcopy(self.state)
         changed["coordinate_contract"]["schema"] += 1
         with self.assertRaisesRegex(ValueError, "contract binding"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
     def test_same_count_reorder_and_tag_change_fail_closed(self):
         changed = copy.deepcopy(self.state)
@@ -3960,23 +3942,23 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["fields"][0]["index"] = 0
         changed["fields"][1]["index"] = 1
         with self.assertRaisesRegex(ValueError, "field 0"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
         changed = copy.deepcopy(self.state)
         changed["coordinate_contract"]["tag"] ^= 1
         with self.assertRaisesRegex(ValueError, "contract binding"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
     def test_reserved_calibration_revision_fails_closed(self):
         changed = copy.deepcopy(self.state)
         self._set_state_word(changed, "calibration_revision", 0xFFFFFFFF)
         changed["decoded"]["calibration_revision"] = 0xFFFFFFFF
         with self.assertRaisesRegex(ValueError, "reserved calibration revision"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         changed["decoded"]["calibration_revision"] = 0xFFFFFFFF
         with self.assertRaisesRegex(ValueError, "reserved calibration revision"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
     def test_shader_source_identity_change_fails_closed(self):
         for key, replacement in (
@@ -3988,20 +3970,20 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             changed["coordinate_contract"][key] = replacement
             with self.subTest(key=key), self.assertRaisesRegex(
                     ValueError, "contract binding"):
-                dump_contract.validate_shadow_state_document(changed)
+                dump_contract.validate_v2_state_document(changed)
 
     def test_derived_gain_and_convergence_must_match_words(self):
         changed = copy.deepcopy(self.state)
         changed["decoded"]["effective_gain"] += 0.001
         with self.assertRaisesRegex(ValueError, "decoded values"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
         changed = copy.deepcopy(self.state)
         changed["named_values"]["convergence_curve"] = 0.1
         changed["fields"][2]["value"] = 0.1
         changed["decoded"]["convergence_curve"] = 0.1
         self._seal_camera_center(changed)
         with self.assertRaises(ValueError):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         changed["named_values"]["container_scale"] = 0.9
@@ -4012,7 +3994,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         # compatibility-state value rather than failing earlier on a stale V1 derivation.
         changed["decoded"]["effective_gain"] = changed["constants"]["requested_gain"]
         with self.assertRaises(ValueError):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
     def test_zero_requested_pop_and_gain_fail_closed_at_both_dump_boundaries(self):
         changed = copy.deepcopy(self.state)
@@ -4022,10 +4004,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["decoded"]["requested_pop_strength"] = 0.0
         changed["decoded"]["effective_gain"] = 0.0
         with self.assertRaisesRegex(ValueError, "invalid runtime constants"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.manifest)
-        summary = changed["parallax_v2_shadow"]["state"]
+        summary = changed["parallax_v2_state"]["state"]
         summary["requested_gain"] = 0.0
         summary["requested_pop_strength"] = 0.0
         summary["effective_gain"] = 0.0
@@ -4043,10 +4025,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["decoded"]["latched_scale"] = 2.250002
         self._seal_camera_center(changed)
         with self.assertRaisesRegex(ValueError, "decoded values|out of range"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.manifest)
-        changed["parallax_v2_shadow"]["state"]["latched_scale"] = (
+        changed["parallax_v2_state"]["state"]["latched_scale"] = (
             2.250002145767212)
         dump_contract.validate_v2_dump_manifest_document(changed)
 
@@ -4058,7 +4040,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["constants"]["requested_gain"] = requested_gain
         changed["decoded"]["requested_gain"] = requested_gain
         changed["decoded"]["effective_gain"] = requested_gain
-        dump_contract.validate_shadow_state_document(changed)
+        dump_contract.validate_v2_state_document(changed)
 
     def test_convergence_curve_is_exact_at_both_dump_boundaries(self):
         changed = copy.deepcopy(self.state)
@@ -4066,10 +4048,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["decoded"]["convergence_curve"] = 1.0e-9
         self._seal_camera_center(changed)
         with self.assertRaises(ValueError):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.manifest)
-        changed["parallax_v2_shadow"]["state"]["convergence_curve"] = 1.0e-9
+        changed["parallax_v2_state"]["state"]["convergence_curve"] = 1.0e-9
         with self.assertRaisesRegex(ValueError, "state summary"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
@@ -4079,13 +4061,13 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             changed["decoded"][name] = value
             with self.subTest(decoded=name), self.assertRaisesRegex(
                     ValueError, "decoded values"):
-                dump_contract.validate_shadow_state_document(changed)
+                dump_contract.validate_v2_state_document(changed)
 
     def test_generated_constants_and_state_mirrors_are_exact_float32_identities(self):
         changed = copy.deepcopy(self.state)
         changed["constants"]["max_horizontal_slope"] *= 1.00001
         with self.assertRaisesRegex(ValueError, "generated contract"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         for location in ("fields", "named_values"):
             changed = copy.deepcopy(self.state)
@@ -4097,12 +4079,12 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 changed["named_values"]["inverse_scale"] += 1.0e-9
             with self.subTest(location=location), self.assertRaisesRegex(
                     ValueError, "disagrees"):
-                dump_contract.validate_shadow_state_document(changed)
+                dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         changed["named_values"]["container_scale"] = True
         with self.assertRaisesRegex(ValueError, "named_values.container_scale"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         field = next(item for item in changed["fields"]
@@ -4119,7 +4101,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         self._set_state_word(changed, "camera_center_integrity_bits", checksum)
         changed["decoded"]["camera_center_integrity_bits"] = checksum
         with self.assertRaisesRegex(ValueError, "disagrees"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         for location in ("constants", "field"):
             changed = copy.deepcopy(self.state)
@@ -4129,7 +4111,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 self._set_state_word(changed, "center", 1.0e300)
             with self.subTest(huge=location), self.assertRaisesRegex(
                     ValueError, "float32"):
-                dump_contract.validate_shadow_state_document(changed)
+                dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         changed["constants"]["requested_pop_strength"] = 1.0e300
@@ -4138,10 +4120,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["decoded"]["requested_gain"] = 3.75e297
         changed["decoded"]["effective_gain"] = 3.75e297
         with self.assertRaisesRegex(ValueError, "float32"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.manifest)
-        summary = changed["parallax_v2_shadow"]["state"]
+        summary = changed["parallax_v2_state"]["state"]
         summary["requested_pop_strength"] = 1.0e300
         summary["requested_gain"] = 3.75e297
         summary["effective_gain"] = 3.75e297
@@ -4155,10 +4137,10 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["decoded"]["requested_gain"] = 3.75e-103
         changed["decoded"]["effective_gain"] = 3.75e-103
         with self.assertRaisesRegex(ValueError, "invalid runtime constants"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.manifest)
-        summary = changed["parallax_v2_shadow"]["state"]
+        summary = changed["parallax_v2_state"]["state"]
         summary["requested_pop_strength"] = 1.0e-100
         summary["requested_gain"] = 3.75e-103
         summary["effective_gain"] = 3.75e-103
@@ -4175,28 +4157,28 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["decoded"]["requested_pop_strength"] = native_pop
         changed["decoded"]["requested_gain"] = native_gain
         changed["decoded"]["effective_gain"] = native_gain
-        dump_contract.validate_shadow_state_document(changed)
+        dump_contract.validate_v2_state_document(changed)
 
     def test_center_integrity_authorization_and_reserved_mapping_state_fail_closed(self):
         changed = copy.deepcopy(self.state)
         self._set_state_word(changed, "center", 2.25)
         with self.assertRaisesRegex(ValueError, "center integrity checksum"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         self._set_state_word(changed, "renderer_authorization_bits", 1)
         with self.assertRaisesRegex(ValueError, "renderer authorization"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         self._set_state_word(changed, "joint_plane_mode_bits", 1)
         with self.assertRaisesRegex(ValueError, "center integrity checksum"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         self._set_state_word(changed, "mapping_state_reserved_2", 1)
         with self.assertRaisesRegex(ValueError, "reserved mapping state"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
         changed = copy.deepcopy(self.state)
         for name, value in (
@@ -4210,11 +4192,11 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "container_scale": 1.0,
             "effective_gain": 0.0,
         })
-        for descriptor in coordinate.load_contract()["shadow_state"]["fields"][12:]:
+        for descriptor in coordinate.load_contract()["v2_state"]["fields"][12:]:
             self._set_state_word(changed, descriptor["name"],
                                  0.0 if descriptor["gpu_encoding"] == "float" else 0)
         self._seal_camera_center(changed)
-        dump_contract.validate_shadow_state_document(changed)
+        dump_contract.validate_v2_state_document(changed)
 
     def test_invalid_state_preserves_requested_gain_but_effective_is_zero(self):
         changed = copy.deepcopy(self.state)
@@ -4238,11 +4220,11 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["decoded"]["camera_center_integrity_bits"] = (
             replacements["camera_center_integrity_bits"])
         changed["decoded"]["renderer_authorization_bits"] = 0
-        for descriptor in coordinate.load_contract()["shadow_state"]["fields"][12:]:
+        for descriptor in coordinate.load_contract()["v2_state"]["fields"][12:]:
             self._set_state_word(changed, descriptor["name"],
                                  0.0 if descriptor["gpu_encoding"] == "float" else 0)
         self._seal_camera_center(changed)
-        dump_contract.validate_shadow_state_document(changed)
+        dump_contract.validate_v2_state_document(changed)
         self.assertEqual(
             changed["decoded"]["requested_gain"], changed["constants"]["requested_gain"])
 
@@ -4256,7 +4238,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         retained["decoded"]["effective_gain"] = 0.0
         self._set_state_word(retained, "renderer_authorization_bits", 0)
         retained["decoded"]["renderer_authorization_bits"] = 0
-        dump_contract.validate_shadow_state_document(retained)
+        dump_contract.validate_v2_state_document(retained)
         self.assertTrue(retained["decoded"]["camera_valid"])
 
     def test_valid_state_requires_a_real_camera_and_consistent_requested_gain(self):
@@ -4267,7 +4249,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed["decoded"]["latched_scale"] = 0.0
         self._seal_camera_center(changed)
         with self.assertRaisesRegex(ValueError, "out of range"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
         changed = copy.deepcopy(self.state)
         changed["constants"]["requested_gain"] += 0.001
         changed["decoded"]["requested_gain"] = changed["constants"]["requested_gain"]
@@ -4275,7 +4257,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             changed["constants"]["requested_gain"] *
             changed["named_values"]["container_scale"])
         with self.assertRaisesRegex(ValueError, "requested gain"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
     def test_removed_state_and_constant_fields_are_rejected(self):
         for removed in (
@@ -4286,25 +4268,25 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         changed = copy.deepcopy(self.state)
         changed["constants"]["source_u_budget"] = 0.01
         with self.assertRaisesRegex(ValueError, "constants object"):
-            dump_contract.validate_shadow_state_document(changed)
+            dump_contract.validate_v2_state_document(changed)
 
     def test_frame_stats_schema_and_exact_layout_fail_closed(self):
         changed = copy.deepcopy(self.frame_stats)
         changed["schema"] += 1
         with self.assertRaisesRegex(ValueError, "serialization schema"):
-            dump_contract.validate_shadow_frame_stats_document(changed)
+            dump_contract.validate_v2_frame_stats_document(changed)
         changed = copy.deepcopy(self.frame_stats)
         changed["named_values"].pop("reserved")
         with self.assertRaisesRegex(ValueError, "exact stats layout"):
-            dump_contract.validate_shadow_frame_stats_document(changed)
+            dump_contract.validate_v2_frame_stats_document(changed)
         changed = copy.deepcopy(self.frame_stats)
         changed["named_values"]["valid_count"] = 15.0
         with self.assertRaisesRegex(ValueError, "inconsistent"):
-            dump_contract.validate_shadow_frame_stats_document(changed)
+            dump_contract.validate_v2_frame_stats_document(changed)
         changed = copy.deepcopy(self.frame_stats)
         changed["named_values"]["population_std"] = -0.1
         with self.assertRaisesRegex(ValueError, "counts or spread"):
-            dump_contract.validate_shadow_frame_stats_document(changed)
+            dump_contract.validate_v2_frame_stats_document(changed)
         changed = copy.deepcopy(self.frame_stats)
         changed["named_values"].update({
             "valid": 0.0,
@@ -4315,7 +4297,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
             "maximum": 0.0,
         })
         with self.assertRaisesRegex(ValueError, "canonical zero"):
-            dump_contract.validate_shadow_frame_stats_document(changed)
+            dump_contract.validate_v2_frame_stats_document(changed)
 
     def test_schema51_rejects_unknown_selected_map_even_with_valid_final_diagnostic(self):
         manifest = copy.deepcopy(self.manifest)
@@ -4341,7 +4323,7 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
                 decoded = dump_contract.validate_v2_dump_manifest_document(manifest)
                 self.assertIs(decoded["subtitle_render_enabled"], enabled)
                 self.assertTrue(decoded["subtitle_conditioning"]["live"])
-                self.assertIn("shadow_final_parallax", decoded["position_authority"])
+                self.assertIn("v2_final_parallax", decoded["position_authority"])
 
     def test_schema51_selected_map_metadata_requires_exported_byte_counts(self):
         names = ("render_source.bin",)

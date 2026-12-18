@@ -319,7 +319,7 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
     const auto constants = host::subtitle_constants(true, models::input_color_space::srgb, observation.input_region);
     ASSERT_TRUE(SUCCEEDED(pass.upload_subtitle_constants(device.Get(), context.Get(), constants)));
     const auto inputs = host::subtitle_inputs(observation);
-    auto draw = pass.command({.sampler = sampler.Get()}, {input, observation.final_parallax(), observation.shadow_state.Get()}, &inputs);
+    auto draw = pass.command({.sampler = sampler.Get()}, {input, observation.final_parallax(), observation.v2_state.Get()}, &inputs);
     const auto grid = pass.prepare_group_field(context.Get(), draw, constants, inputs);
     ASSERT_TRUE(grid.groups && grid.coverage && draw.eye_field);
     // The borrowed row view names only this crop, even when a populated

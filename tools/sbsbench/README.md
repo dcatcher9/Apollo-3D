@@ -262,7 +262,7 @@ captures directly with:
 See [Dump and replay format](DUMP_FORMAT.md) before generating or interpreting preview PNGs. The
 reader accepts only the current dump schema; older experimental captures are
 intentionally unsupported. An active package authenticates
-the identity and the band for the completed frame. `shadow_final_parallax.f32` is the one scene
+the identity and the band for the completed frame. `v2_final_parallax.f32` is the one scene
 field, authenticated once as both the final field and the warp input; text is never written into
 it. An inactive package uses the one canonical `none` descriptor.
 
@@ -281,7 +281,7 @@ verified diagnostic view from any retained authenticated `.f32` artifact outside
 
 ```powershell
 & $SbsbenchPython tools/sbsbench/generate_dump_previews.py `
-  E:/ApolloDev/sbs_dump/dump_2026... shadow_final_parallax.f32 `
+  E:/ApolloDev/sbs_dump/dump_2026... v2_final_parallax.f32 `
   --output-dir E:/ApolloDev/sbs_dump_previews/dump_2026...
 ```
 

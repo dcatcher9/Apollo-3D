@@ -5,7 +5,7 @@ StructuredBuffer<float4> FrameStats : register(t0);
 StructuredBuffer<float4> DepthHealthState : register(t1);
 // Publish the mixed ABI as integer words. A floating typed UAV store may flush small mode
 // tokens even after integer local computation; numeric camera words use explicit bit casts.
-RWStructuredBuffer<uint4> ShadowState : register(u0);
+RWStructuredBuffer<uint4> V2State : register(u0);
 
 #include "include/depth_coordinate_v2_state_resolve_common.hlsl"
 

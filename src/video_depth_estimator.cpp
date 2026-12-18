@@ -177,11 +177,11 @@ namespace models {
     const bool expects_base_diagnostics = !result.base_diagnostics_omitted;
     if (!result.completed_frame_valid || result.completed_frame_id == 0u ||
         !result.parallax_v2_producer_active ||
-        static_cast<bool>(result.shadow_candidate_parallax) != expects_base_diagnostics ||
-        static_cast<bool>(result.shadow_vertical_majorant) != expects_base_diagnostics ||
-        static_cast<bool>(result.shadow_vertical_conditioned) != expects_base_diagnostics ||
-        !result.shadow_base_final_parallax ||
-        !result.shadow_state || !result.shadow_frame_stats ||
+        static_cast<bool>(result.v2_candidate_parallax) != expects_base_diagnostics ||
+        static_cast<bool>(result.v2_vertical_majorant) != expects_base_diagnostics ||
+        static_cast<bool>(result.v2_vertical_conditioned) != expects_base_diagnostics ||
+        !result.v2_base_final_parallax ||
+        !result.v2_state || !result.v2_frame_stats ||
         !result.raw_model_provenance || !result.composite_depth_runtime_provenance ||
         !result.parallax_v2_shader_provenance ||
         result.raw_width <= 0 || result.raw_height <= 0 ||
@@ -228,10 +228,10 @@ namespace models {
 
     std::array<Microsoft::WRL::ComPtr<ID3D11Resource>, 6u> field_resources;
     const std::array<ID3D11ShaderResourceView *, 4u> field_views {
-      result.shadow_candidate_parallax.Get(),
-      result.shadow_vertical_majorant.Get(),
-      result.shadow_vertical_conditioned.Get(),
-      result.shadow_base_final_parallax.Get(),
+      result.v2_candidate_parallax.Get(),
+      result.v2_vertical_majorant.Get(),
+      result.v2_vertical_conditioned.Get(),
+      result.v2_base_final_parallax.Get(),
     };
     for (std::size_t index = 0u; index < field_views.size(); ++index) {
       if (!field_views[index]) {
@@ -254,10 +254,10 @@ namespace models {
         }
       }
     }
-    if (result.shadow_coordinate) {
+    if (result.v2_coordinate) {
       ID3D11Resource *resource = nullptr;
       if (!r32_float_texture_srv_matches(
-            result.shadow_coordinate.Get(),
+            result.v2_coordinate.Get(),
             static_cast<std::uint32_t>(result.field_width),
             static_cast<std::uint32_t>(result.field_height),
             &resource
@@ -5003,17 +5003,17 @@ namespace models {
       }
       if (parallax_v2_producer_active) {
         if (completed.snapshots.coordinate) {
-          r.shadow_coordinate = depth_coordinate_v2_coordinate_srv;
+          r.v2_coordinate = depth_coordinate_v2_coordinate_srv;
         }
         r.base_diagnostics_omitted = !completed.snapshots.base_diagnostics;
         if (!r.base_diagnostics_omitted) {
-          r.shadow_candidate_parallax = depth_coordinate_v2_candidate_srv;
-          r.shadow_vertical_majorant = depth_coordinate_v2_vertical_majorant_srv;
-          r.shadow_vertical_conditioned = depth_coordinate_v2_vertical_conditioned_srv;
+          r.v2_candidate_parallax = depth_coordinate_v2_candidate_srv;
+          r.v2_vertical_majorant = depth_coordinate_v2_vertical_majorant_srv;
+          r.v2_vertical_conditioned = depth_coordinate_v2_vertical_conditioned_srv;
         }
-        r.shadow_base_final_parallax = depth_coordinate_v2_final_srv;
-        r.shadow_state = depth_coordinate_v2_state_srv;
-        r.shadow_frame_stats = depth_coordinate_v2_frame_stats_srv;
+        r.v2_base_final_parallax = depth_coordinate_v2_final_srv;
+        r.v2_state = depth_coordinate_v2_state_srv;
+        r.v2_frame_stats = depth_coordinate_v2_frame_stats_srv;
         const auto calibration_shape = calibrated_dav2_shape();
         if (calibration_shape &&
             host_sbs_v2_depth_shape_is_authenticated(*calibration_shape)) {
@@ -5028,8 +5028,8 @@ namespace models {
             r.subtitle_draw_publication = completed.subtitle_draw_publication;
             if (r.subtitle_draw_publication) {
               const auto &srv = r.subtitle_draw_publication->srv;
-              r.shadow_base_final_parallax = srv[subtitle_publication::base];
-              r.shadow_state = srv[subtitle_publication::state];
+              r.v2_base_final_parallax = srv[subtitle_publication::base];
+              r.v2_state = srv[subtitle_publication::state];
               r.text_matte = srv[subtitle_publication::matte];
               r.text_band = srv[subtitle_publication::display_band];
               r.text_identity = srv[subtitle_publication::identity];

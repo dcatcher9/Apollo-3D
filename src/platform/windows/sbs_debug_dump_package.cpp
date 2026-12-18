@@ -579,7 +579,7 @@ namespace platf::sbs_debug {
       return true;
     }
 
-    bool dump_shadow_float_texture(
+    bool dump_v2_float_texture(
       const texture_snapshot &snapshot,
       const std::filesystem::path &dir,
       const std::string_view stem
@@ -661,15 +661,14 @@ namespace platf::sbs_debug {
         {"joint_plane_mode", joint_plane_mode_value},
       };
       const nlohmann::json state_json {
-        {"schema", shadow_state_dump_schema},
+        {"schema", v2_state_dump_schema},
         {"coordinate_contract", parallax_v2_coordinate_binding(
                                   shader_identity,
                                   "state_word_count",
                                   state_float_count
                                 )},
-        {"source", std::string {shadow_state_source}},
-        {"capture", std::string {shadow_state_capture}},
-        {"rendered_output_selected", true},
+        {"source", std::string {v2_state_source}},
+        {"capture", std::string {v2_state_capture}},
         {"wire_contract", "authenticated live Host-SBS renderer input; not a client wire contract"},
         {"units", {
                     {"coordinate", "dimensionless canonical coordinate derived from raw depth"},
@@ -712,7 +711,7 @@ namespace platf::sbs_debug {
         frame_named[frame_stat_names[index]] = frame_stats[index];
       }
       const nlohmann::json frame_json {
-        {"schema", shadow_frame_stats_dump_schema},
+        {"schema", v2_frame_stats_dump_schema},
         {"coordinate_contract", parallax_v2_coordinate_binding(
                                   shader_identity,
                                   "frame_stats_word_count",
@@ -723,9 +722,8 @@ namespace platf::sbs_debug {
       };
       summary = decoded;
       summary["raw_coordinate_scale"] = completed.parallax_v2_raw_coordinate_scale;
-      summary["rendered_output_selected"] = true;
-      return write_json(dir / "shadow_state.json", state_json) &&
-             write_json(dir / "shadow_frame_stats.json", frame_json);
+      return write_json(dir / "v2_state.json", state_json) &&
+             write_json(dir / "v2_frame_stats.json", frame_json);
     }
 
     const char *encoding_name(const sbs_adaptive_state::gpu_encoding_e encoding) {
@@ -1830,7 +1828,7 @@ namespace platf::sbs_debug {
             {"artifacts", {
               {"identity", "text_identity.u32"},
               {"band", "text_band.rgba16f"},
-              {"scene_field", "shadow_final_parallax.f32"},
+              {"scene_field", "v2_final_parallax.f32"},
             }},
           } :
           nlohmann::json {
@@ -1863,26 +1861,26 @@ namespace platf::sbs_debug {
         const auto tensor_height = static_cast<std::uint32_t>(completed.field_height);
         if (
           !scalar_tensor_snapshot_matches(
-            job.shadow_coordinate,
+            job.v2_coordinate,
             tensor_width,
             tensor_height
           ) ||
           !scalar_tensor_snapshot_matches(
-            job.shadow_candidate,
+            job.v2_candidate,
             tensor_width,
             tensor_height
           ) ||
           !scalar_tensor_snapshot_matches(
-            job.shadow_vertical,
+            job.v2_vertical,
             tensor_width,
             tensor_height
           ) ||
           !scalar_tensor_snapshot_matches(
-            job.shadow_vertical_conditioned,
+            job.v2_vertical_conditioned,
             tensor_width,
             tensor_height
           ) ||
-          !scalar_tensor_snapshot_matches(job.shadow_final, tensor_width, tensor_height)
+          !scalar_tensor_snapshot_matches(job.v2_final, tensor_width, tensor_height)
         ) {
           BOOST_LOG(warning)
             << "SBS debug dump: a completed parallax-v2 tensor texture does not match "sv
@@ -1899,7 +1897,7 @@ namespace platf::sbs_debug {
                 job.text_band.desc.Format, job.text_band.desc.Width, job.text_band.desc.Height,
                 job.text_band.row_bytes, job.text_band.bytes.size(), completed) ||
               !detail::text_identity_matches_completion(
-                job.text_identity, job.shadow_state, completed)) {
+                job.text_identity, job.v2_state, completed)) {
             BOOST_LOG(warning)
               << "SBS debug dump: the text protection's records do not agree with the completed observation."sv;
             break;
@@ -2020,44 +2018,44 @@ namespace platf::sbs_debug {
           break;
         }
 
-        const auto &shadow_coordinate = job.shadow_coordinate;
-        const auto &shadow_candidate = job.shadow_candidate;
-        const auto &shadow_vertical = job.shadow_vertical;
-        const auto &shadow_vertical_conditioned = job.shadow_vertical_conditioned;
-        const auto &shadow_final = job.shadow_final;
-        nlohmann::json shadow_summary = nullptr;
+        const auto &v2_coordinate = job.v2_coordinate;
+        const auto &v2_candidate = job.v2_candidate;
+        const auto &v2_vertical = job.v2_vertical;
+        const auto &v2_vertical_conditioned = job.v2_vertical_conditioned;
+        const auto &v2_final = job.v2_final;
+        nlohmann::json v2_summary = nullptr;
         if (
-           !dump_shadow_float_texture(
-             shadow_coordinate,
+           !dump_v2_float_texture(
+             v2_coordinate,
              paths.temporary,
-             "shadow_coordinate"
+             "v2_coordinate"
            ) ||
-           !dump_shadow_float_texture(
-             shadow_candidate,
+           !dump_v2_float_texture(
+             v2_candidate,
              paths.temporary,
-             "shadow_candidate_parallax"
+             "v2_candidate_parallax"
            ) ||
-           !dump_shadow_float_texture(
-             shadow_vertical,
+           !dump_v2_float_texture(
+             v2_vertical,
              paths.temporary,
-             "shadow_vertical_majorant"
+             "v2_vertical_majorant"
            ) ||
-           !dump_shadow_float_texture(
-             shadow_vertical_conditioned,
+           !dump_v2_float_texture(
+             v2_vertical_conditioned,
              paths.temporary,
-             "shadow_vertical_conditioned"
+             "v2_vertical_conditioned"
            ) ||
-           !dump_shadow_float_texture(
-             shadow_final,
+           !dump_v2_float_texture(
+             v2_final,
              paths.temporary,
-             "shadow_final_parallax"
+             "v2_final_parallax"
            ) ||
            !dump_parallax_v2_state(
              completed,
-             job.shadow_state,
-             job.shadow_frame_stats,
+             job.v2_state,
+             job.v2_frame_stats,
              paths.temporary,
-             shadow_summary
+             v2_summary
            )
         ) {
           break;
@@ -2198,25 +2196,25 @@ namespace platf::sbs_debug {
         // directory. Metadata-only descriptors let a truncated or internally inconsistent
         // geometry dump validate cleanly, which silently poisons every downstream offline
         // investigation that trusts validated dumps.
-        const std::string shadow_coordinate_sha256 =
-          models::file_sha256_hex(paths.temporary / "shadow_coordinate.f32");
-        const std::string shadow_candidate_sha256 =
-          models::file_sha256_hex(paths.temporary / "shadow_candidate_parallax.f32");
-        const std::string shadow_vertical_majorant_sha256 =
-          models::file_sha256_hex(paths.temporary / "shadow_vertical_majorant.f32");
-        const std::string shadow_vertical_conditioned_sha256 =
-          models::file_sha256_hex(paths.temporary / "shadow_vertical_conditioned.f32");
-        const std::string shadow_final_sha256 =
-          models::file_sha256_hex(paths.temporary / "shadow_final_parallax.f32");
-        const std::string shadow_state_sha256 =
-          models::file_sha256_hex(paths.temporary / "shadow_state.json");
-        const std::string shadow_frame_stats_sha256 =
-          models::file_sha256_hex(paths.temporary / "shadow_frame_stats.json");
-        if (shadow_coordinate_sha256.empty() ||
-            shadow_candidate_sha256.empty() ||
-            shadow_vertical_majorant_sha256.empty() ||
-            shadow_vertical_conditioned_sha256.empty() || shadow_final_sha256.empty() ||
-            shadow_state_sha256.empty() || shadow_frame_stats_sha256.empty()) {
+        const std::string v2_coordinate_sha256 =
+          models::file_sha256_hex(paths.temporary / "v2_coordinate.f32");
+        const std::string v2_candidate_sha256 =
+          models::file_sha256_hex(paths.temporary / "v2_candidate_parallax.f32");
+        const std::string v2_vertical_majorant_sha256 =
+          models::file_sha256_hex(paths.temporary / "v2_vertical_majorant.f32");
+        const std::string v2_vertical_conditioned_sha256 =
+          models::file_sha256_hex(paths.temporary / "v2_vertical_conditioned.f32");
+        const std::string v2_final_sha256 =
+          models::file_sha256_hex(paths.temporary / "v2_final_parallax.f32");
+        const std::string v2_state_sha256 =
+          models::file_sha256_hex(paths.temporary / "v2_state.json");
+        const std::string v2_frame_stats_sha256 =
+          models::file_sha256_hex(paths.temporary / "v2_frame_stats.json");
+        if (v2_coordinate_sha256.empty() ||
+            v2_candidate_sha256.empty() ||
+            v2_vertical_majorant_sha256.empty() ||
+            v2_vertical_conditioned_sha256.empty() || v2_final_sha256.empty() ||
+            v2_state_sha256.empty() || v2_frame_stats_sha256.empty()) {
           BOOST_LOG(warning)
             << "SBS debug dump: failed to hash a written V2 geometry field; dump rejected."sv;
           break;
@@ -2360,62 +2358,62 @@ namespace platf::sbs_debug {
             "matched-frame window region provenance",
             "Validated half-open capture rectangle, source extent, authority kind, identity, and freshness; provenance only and never independent renderer authority."
           );
-        artifacts["shadow_coordinate.f32"] = hashed_artifact_description(
+        artifacts["v2_coordinate.f32"] = hashed_artifact_description(
           true,
           true,
           "parallax-v2 canonical coordinate diagnostic",
           "Exact float32-le unbounded canonical coordinate u; diagnostic only and never used by the live renderer.",
-          shadow_coordinate_sha256
+          v2_coordinate_sha256
         );
-        artifacts["shadow_candidate_parallax.f32"] = hashed_artifact_description(
+        artifacts["v2_candidate_parallax.f32"] = hashed_artifact_description(
           true,
           true,
           "parallax-v2 pre-limiter candidate displacement",
           video_region ?
             "Exact immutable signed one-eye ROI-local source-U before the spatial limiter; geometry evidence only and never renderer authority without depth_input_region embedding." :
             "Exact immutable signed one-eye full-source-U before the spatial limiter; geometry evidence only, never live render authority.",
-          shadow_candidate_sha256
+          v2_candidate_sha256
         );
-        artifacts["shadow_vertical_majorant.f32"] = hashed_artifact_description(
+        artifacts["v2_vertical_majorant.f32"] = hashed_artifact_description(
           true,
           false,
           "parallax-v2 vertical shear-limiter intermediate",
           video_region ?
             "Exact signed one-eye ROI-local source-U for the least column-wise upper envelope v+ >= candidate with |dv+/dy| <= max_vertical_shear/content_width; crop-local diagnostic evidence only." :
             "Exact signed one-eye full-source-U for the least column-wise upper envelope v+ >= candidate with |dv+/dy| <= max_vertical_shear/content_width; diagnostic evidence only.",
-          shadow_vertical_majorant_sha256
+          v2_vertical_majorant_sha256
         );
-        artifacts["shadow_vertical_conditioned.f32"] = hashed_artifact_description(
+        artifacts["v2_vertical_conditioned.f32"] = hashed_artifact_description(
           true,
           false,
           "parallax-v2 orientation-selective vertical conditioner",
           video_region ?
             "Exact signed one-eye ROI-local source-U after the fixed 75/25 share of the column upper/lower envelopes; may raise or lower the crop-local candidate while preserving the vertical shear bound." :
             "Exact signed one-eye full-source-U after the fixed 75/25 share of the column upper/lower envelopes; may raise or lower candidate while preserving the vertical shear bound.",
-          shadow_vertical_conditioned_sha256
+          v2_vertical_conditioned_sha256
         );
-        artifacts["shadow_final_parallax.f32"] = hashed_artifact_description(
+        artifacts["v2_final_parallax.f32"] = hashed_artifact_description(
           true,
           true,
           "parallax-v2 final displacement field of the scene",
           video_region ?
             "Exact one-eye ROI-local source-U field after the limiter. Live renderer authority is this field together with depth_input_region embedding. Text is not in it." :
             "Exact one-eye full-source-U field after the limiter; the live V2 render position authority. Text is not in it.",
-          shadow_final_sha256
+          v2_final_sha256
         );
-        artifacts["shadow_state.json"] = hashed_artifact_description(
+        artifacts["v2_state.json"] = hashed_artifact_description(
           true,
           true,
           "parallax-v2 shot calibration and attenuation state",
           "Independent typed state bound to the exact coordinate contract tag.",
-          shadow_state_sha256
+          v2_state_sha256
         );
-        artifacts["shadow_frame_stats.json"] = hashed_artifact_description(
+        artifacts["v2_frame_stats.json"] = hashed_artifact_description(
           true,
           true,
           "parallax-v2 current-frame moments",
           "Independent mean/std/min/max state bound to the exact coordinate contract tag.",
-          shadow_frame_stats_sha256
+          v2_frame_stats_sha256
         );
         artifacts["warp_map.f32"] = warp_map_available ?
           hashed_artifact_description(
@@ -2503,13 +2501,13 @@ namespace platf::sbs_debug {
         } else {
           dimensions["warp_mask"] = nullptr;
         }
-        dimensions["shadow_coordinate"] = texture_description(shadow_coordinate);
-        dimensions["shadow_candidate_parallax"] =
-          texture_description(shadow_candidate);
-        dimensions["shadow_vertical_majorant"] =
-          texture_description(shadow_vertical);
-        dimensions["shadow_vertical_conditioned"] =
-          texture_description(shadow_vertical_conditioned);
+        dimensions["v2_coordinate"] = texture_description(v2_coordinate);
+        dimensions["v2_candidate_parallax"] =
+          texture_description(v2_candidate);
+        dimensions["v2_vertical_majorant"] =
+          texture_description(v2_vertical);
+        dimensions["v2_vertical_conditioned"] =
+          texture_description(v2_vertical_conditioned);
         if (text_active) {
           dimensions["render_source"] = texture_description(source);
           dimensions["text_band"] = texture_description(job.text_band);
@@ -2518,7 +2516,7 @@ namespace platf::sbs_debug {
             {"format", "uint32-le structured buffer"},
           };
         }
-        dimensions["shadow_final_parallax"] = texture_description(shadow_final);
+        dimensions["v2_final_parallax"] = texture_description(v2_final);
 
         const std::string color_mode =
           completed.color_space == models::input_color_space::scrgb_hdr  ? "scrgb_hdr" :
@@ -2533,7 +2531,7 @@ namespace platf::sbs_debug {
         const std::string trigger_source =
           by_button && by_file ? "button+file" : by_button ? "button" :
                                                              "file";
-        const nlohmann::json shadow_shader_source =
+        const nlohmann::json state_shader_source =
           parallax_v2_shader_identity_json(
             *completed.parallax_v2_shader_provenance
           );
@@ -2572,7 +2570,7 @@ namespace platf::sbs_debug {
         auto selected_map = nlohmann::json::parse(models::depth_coordinate_v2::selected_map_contract_json);
         selected_map["render_enabled"] = completed.subtitle_render_enabled;
         nlohmann::json manifest {
-          {"schema", 54},
+          {"schema", 55},
           {"capture", "one matched, completed Host-SBS frame"},
           {"capture_status", "complete"},
           {"published_atomically", true},
@@ -2606,7 +2604,7 @@ namespace platf::sbs_debug {
                            {"evidence_artifact", "actual_draw_evidence.json"},
                          }},
                          {"parallax_v2_position_field", video_region ? "ordinary Base inverse + depth_input_region embedding" : "ordinary Base inverse"},
-                         {"parallax_v2_coordinate_role", "shadow_coordinate is diagnostic only; it has no renderer authority"},
+                         {"parallax_v2_coordinate_role", "v2_coordinate is diagnostic only; it has no renderer authority"},
                          {"parallax_v2_vertical_majorant_role", "least column-wise upper envelope v+ >= candidate with adjacent-row source-U change <= max_vertical_shear/content_width; diagnostic evidence only"},
                          {"parallax_v2_vertical_conditioned_role", "fixed 75/25 share of column upper/lower envelopes; may raise or lower candidate and feeds the row majorant"},
                          {"parallax_v2_conditioner_role", "the ordinary inverse samples the slope-limited eye field including any text groups"},
@@ -2638,8 +2636,8 @@ namespace platf::sbs_debug {
           {"final_parallax", {
             {"contract_schema",
              models::depth_coordinate_v2::final_parallax_contract_schema},
-            {"artifact", "shadow_final_parallax.f32"},
-            {"warp_input_artifact", "shadow_final_parallax.f32"},
+            {"artifact", "v2_final_parallax.f32"},
+            {"warp_input_artifact", "v2_final_parallax.f32"},
             {"authority", std::string {
               models::depth_coordinate_v2::final_parallax_authority
             }},
@@ -2703,13 +2701,10 @@ namespace platf::sbs_debug {
               {"decoded_artifact", nullptr},
               {"contract_artifact", nullptr},
             }},
-          {"parallax_v2_shadow", {
-                                    {"requested", false},
-                                    {"active", true},
-                                    {"rendered_output_selected", true},
-                                    {"shader_source", shadow_shader_source},
-                                    {"state", std::move(shadow_summary)},
-                                  }},
+          {"parallax_v2_state", {
+                                   {"shader_source", state_shader_source},
+                                   {"state", std::move(v2_summary)},
+                                 }},
           {"config", config_json(
                        cfg,
                        completed,
@@ -2781,7 +2776,7 @@ namespace platf::sbs_debug {
              << "normalization_frame_state=" << normalization.frame_state << '\n'
              << "cuda_graph_active="
              << (completed.cuda_graph_active ? "true" : "false") << '\n'
-             << "final_parallax_artifact=shadow_final_parallax.f32\n"
+             << "final_parallax_artifact=v2_final_parallax.f32\n"
              << "warp_map_available=" << (warp_map_available ? "true" : "false")
              << '\n'
              << "warp_mask_available=" << (warp_mask_available ? "true" : "false")
@@ -2792,9 +2787,6 @@ namespace platf::sbs_debug {
              << completed.window_region_observer_status << '\n'
              << "window_region_mapping_status="
              << completed.window_region_mapping_status << '\n'
-             << "parallax_v2_shadow_requested="
-             << "false\n"
-             << "parallax_v2_shadow_active=true\n"
              << "parallax_v2_render_requested=true\n"
              << "parallax_v2_render_selected=true\n"
              << "renderer_authority="

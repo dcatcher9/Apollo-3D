@@ -120,7 +120,7 @@ uint IdentityWord(uint word, bool current, bool kept, uint band_top, uint band_h
 bool SceneReady(bool kept) {
     uint vector_count, stride;
     GeometryState.GetDimensions(vector_count, stride);
-    if (vector_count * 4u != V2_SHADOW_STATE_WORD_COUNT || stride != 16u || !PolicyValid()) return false;
+    if (vector_count * 4u != V2_STATE_WORD_COUNT || stride != 16u || !PolicyValid()) return false;
     float4 active = asfloat(GeometryState[0u]);
     float4 control = asfloat(GeometryState[1u]);
     uint4 mapping = GeometryState[2u];

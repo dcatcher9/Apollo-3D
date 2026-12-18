@@ -41,7 +41,7 @@ LIMITER_Q_SCALE = 1 << LIMITER_Q_FRACTION_BITS
 
 EXPECTED_TOP_LEVEL_KEYS = {
     "schema", "vector_width", "calibrated_defaults", "constant_buffer", "frame_stats",
-    "shadow_state", "model_calibrations", "capture_provenance", "shader_implementation",
+    "v2_state", "model_calibrations", "capture_provenance", "shader_implementation",
     "text_mask", "final_parallax", "selected_map",
 }
 
@@ -203,7 +203,7 @@ EXPECTED_FRAME_STAT_FIELD_NAMES = (
     "reserved",
     "percentile_low", "percentile_high", "percentile_valid", "percentile_bin_width",
 )
-EXPECTED_SHADOW_STATE_FIELD_NAMES = (
+EXPECTED_V2_STATE_FIELD_NAMES = (
     "center",
     "inverse_scale",
     "convergence_curve",
@@ -588,14 +588,14 @@ def validate_contract(
     validate_float_layout(
         "frame_stats", frame_stats.get("fields"), EXPECTED_FRAME_STAT_FIELD_NAMES)
 
-    shadow_state = contract.get("shadow_state")
-    if (not isinstance(shadow_state, dict) or
-            set(shadow_state) != {"source", "capture", "fields"}):
-        raise ValueError("shadow_state must contain exactly source, capture, and fields")
+    v2_state = contract.get("v2_state")
+    if (not isinstance(v2_state, dict) or
+            set(v2_state) != {"source", "capture", "fields"}):
+        raise ValueError("v2_state must contain exactly source, capture, and fields")
     for key in ("source", "capture"):
-        if not isinstance(shadow_state.get(key), str) or not shadow_state[key]:
-            raise ValueError(f"shadow_state {key} must be a non-empty string")
-    fields = shadow_state.get("fields")
+        if not isinstance(v2_state.get(key), str) or not v2_state[key]:
+            raise ValueError(f"v2_state {key} must be a non-empty string")
+    fields = v2_state.get("fields")
     if not isinstance(fields, list) or not fields:
         raise ValueError("manifest fields must be a non-empty list")
     if len(fields) % contract["vector_width"]:
@@ -613,10 +613,10 @@ def validate_contract(
         raise ValueError("field names must be non-empty C/HLSL identifiers")
     if len(set(names)) != len(names):
         raise ValueError("field names must be unique")
-    if tuple(names) != EXPECTED_SHADOW_STATE_FIELD_NAMES:
+    if tuple(names) != EXPECTED_V2_STATE_FIELD_NAMES:
         raise ValueError(
-            "shadow_state physical field order must be exactly " +
-            ", ".join(EXPECTED_SHADOW_STATE_FIELD_NAMES))
+            "v2_state physical field order must be exactly " +
+            ", ".join(EXPECTED_V2_STATE_FIELD_NAMES))
 
     tag_fields = []
     for field in fields:
@@ -641,7 +641,7 @@ def validate_contract(
             raise ValueError(f"unsupported field type for {field['name']}: {field_type!r}")
     if (len(tag_fields) != 1 or tag_fields[0]["name"] != "contract_tag_bits" or
             tag_fields[0]["index"] !=
-            EXPECTED_SHADOW_STATE_FIELD_NAMES.index("contract_tag_bits")):
+            EXPECTED_V2_STATE_FIELD_NAMES.index("contract_tag_bits")):
         raise ValueError(
             "contract_tag_bits must be the sole uint32 contract tag sentinel at its "
             "authenticated physical index")
@@ -677,7 +677,7 @@ def _initial_word_cpp(field: dict[str, Any], tag: int) -> str:
 
 
 def render_cpp(contract: dict[str, Any]) -> str:
-    fields = contract["shadow_state"]["fields"]
+    fields = contract["v2_state"]["fields"]
     defaults = contract["calibrated_defaults"]
     constants = contract["constant_buffer"]["fields"]
     frame_stats = contract["frame_stats"]["fields"]
@@ -718,8 +718,8 @@ def render_cpp(contract: dict[str, Any]) -> str:
         f"  inline constexpr std::uint32_t contract_tag = 0x{tag:08X}u;",
         f'  inline constexpr std::string_view contract_canonical_sha256 = "{digest}";',
         f'  inline constexpr std::string_view contract_tag_semantic_sha256 = "{tag_semantic_digest}";',
-        f'  inline constexpr std::string_view shadow_state_source = "{contract["shadow_state"]["source"]}";',
-        f'  inline constexpr std::string_view shadow_state_capture = "{contract["shadow_state"]["capture"]}";',
+        f'  inline constexpr std::string_view v2_state_source = "{contract["v2_state"]["source"]}";',
+        f'  inline constexpr std::string_view v2_state_capture = "{contract["v2_state"]["capture"]}";',
         f'  inline constexpr std::string_view frame_stats_source = "{contract["frame_stats"]["source"]}";',
         f'  inline constexpr std::string_view constant_buffer_name = "{contract["constant_buffer"]["name"]}";',
         f'  inline constexpr std::string_view constant_buffer_register = "{contract["constant_buffer"]["register"]}";',
@@ -1172,7 +1172,7 @@ def render_cpp(contract: dict[str, Any]) -> str:
 
 
 def render_hlsl(contract: dict[str, Any]) -> str:
-    fields = contract["shadow_state"]["fields"]
+    fields = contract["v2_state"]["fields"]
     constant_buffer = contract["constant_buffer"]
     constants = constant_buffer["fields"]
     frame_stats = contract["frame_stats"]["fields"]
@@ -1239,8 +1239,8 @@ def render_hlsl(contract: dict[str, Any]) -> str:
         "",
         f"#define V2_CONTRACT_SCHEMA {contract['schema']}u",
         f"#define V2_CONTRACT_TAG 0x{tag:08X}u",
-        f"#define V2_SHADOW_STATE_WORD_COUNT {len(fields)}u",
-        f"#define V2_SHADOW_STATE_VECTOR_COUNT {len(fields) // contract['vector_width']}u",
+        f"#define V2_STATE_WORD_COUNT {len(fields)}u",
+        f"#define V2_STATE_VECTOR_COUNT {len(fields) // contract['vector_width']}u",
         f"#define V2_TEXT_IDENTITY_SCHEMA {text_mask['identity_policy']['schema']}u",
         f"#define V2_TEXT_IDENTITY_RECIPE {text_mask['identity_policy']['recipe']}u",
         f"#define V2_TEXT_IDENTITY_TAG 0x{text_mask['identity_policy']['tag']:08X}u",

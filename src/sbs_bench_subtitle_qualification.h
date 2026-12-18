@@ -174,7 +174,7 @@ namespace sbs_bench::subtitle_qualification {
         return false;
       }
       evidence->bindings_observed = observer.matched;
-      if (!read_words(context, result.text_identity.Get(), evidence->identity) || !read_words(context, result.shadow_state.Get(), evidence->state) || !read_words(context, draw.subtitle_constants, evidence->subtitle_constants)) {
+      if (!read_words(context, result.text_identity.Get(), evidence->identity) || !read_words(context, result.v2_state.Get(), evidence->state) || !read_words(context, draw.subtitle_constants, evidence->subtitle_constants)) {
         error = "subtitle qualification cannot read its exact post-draw evidence";
         return false;
       }

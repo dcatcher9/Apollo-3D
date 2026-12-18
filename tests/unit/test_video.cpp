@@ -1728,7 +1728,7 @@ namespace {
     EXPECT_FALSE(observation.depth_frame_state);
     EXPECT_FALSE(observation.depth_health_state);
     EXPECT_FALSE(observation.final_parallax());
-    EXPECT_FALSE(observation.shadow_state);
+    EXPECT_FALSE(observation.v2_state);
     EXPECT_FALSE(observation.text_identity);
     EXPECT_FALSE(observation.text_band);
     EXPECT_FALSE(observation.text_matte);
@@ -2108,8 +2108,8 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   // Before any given mask of this width, the empty one lies over the top 16 rows.
   EXPECT_EQ(identity_words[10u], 0u);
   EXPECT_EQ(identity_words[11u], 16u);
-  ASSERT_NE(baseline_completed.observation.shadow_base_final_parallax.Get(), nullptr);
-  EXPECT_EQ(baseline_completed.observation.final_parallax(), baseline_completed.observation.shadow_base_final_parallax.Get());
+  ASSERT_NE(baseline_completed.observation.v2_base_final_parallax.Get(), nullptr);
+  EXPECT_EQ(baseline_completed.observation.final_parallax(), baseline_completed.observation.v2_base_final_parallax.Get());
   // An idle encode/presentation iteration drains the shared readback without submitting another
   // frame. The next functional caller still receives the exact completed proof from the cache.
   context->Flush();
@@ -2166,7 +2166,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(conditional_completed.observation));
   EXPECT_FALSE(conditional_completed.observation.depth);
   EXPECT_FALSE(conditional_completed.observation.ema_motion_mask);
-  EXPECT_EQ(conditional_completed.observation.final_parallax(), conditional_completed.observation.shadow_base_final_parallax.Get());
+  EXPECT_EQ(conditional_completed.observation.final_parallax(), conditional_completed.observation.v2_base_final_parallax.Get());
   EXPECT_FALSE(estimator.publication_is_current(baseline_completed.observation.publication));
   const auto conditional_receipt = wait_for_publication(conditional_completed.observation);
   ASSERT_TRUE(conditional_receipt);
@@ -2293,7 +2293,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(changed_completed.observation));
   EXPECT_FALSE(changed_completed.observation.depth);
   EXPECT_FALSE(changed_completed.observation.ema_motion_mask);
-  EXPECT_EQ(changed_completed.observation.final_parallax(), changed_completed.observation.shadow_base_final_parallax.Get());
+  EXPECT_EQ(changed_completed.observation.final_parallax(), changed_completed.observation.v2_base_final_parallax.Get());
   const auto changed_receipt = wait_for_publication(changed_completed.observation);
   ASSERT_TRUE(changed_receipt);
   EXPECT_EQ(changed_receipt->depth,
@@ -2679,7 +2679,7 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
   const auto read_snapshots = [&](const models::depth_observation_views_t &result, snapshots_t &out) {
     return read_view(result.raw_model_depth_snapshot.Get(), out[0]) &&
            read_view(result.model_input_snapshot.Get(), out[1]) &&
-           read_view(result.shadow_coordinate.Get(), out[2]);
+           read_view(result.v2_coordinate.Get(), out[2]);
   };
   const auto wait_until_reusable = [](models::video_depth_estimator &estimator) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
@@ -2972,8 +2972,8 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
     if (models::depth_optional_work_suppresses_subtitle(test_case.optional_work)) {
       // A completion without subtitle work publishes the scene's field and hands no matte and
       // no draw input to the renderer.
-      ASSERT_TRUE(completed_follower.observation.shadow_base_final_parallax);
-      EXPECT_EQ(completed_follower.observation.final_parallax(), completed_follower.observation.shadow_base_final_parallax.Get());
+      ASSERT_TRUE(completed_follower.observation.v2_base_final_parallax);
+      EXPECT_EQ(completed_follower.observation.final_parallax(), completed_follower.observation.v2_base_final_parallax.Get());
       EXPECT_FALSE(completed_follower.observation.text_matte);
       EXPECT_FALSE(completed_follower.observation.subtitle_draw_publication);
       EXPECT_FALSE(models::subtitle_evidence_is_exact_frame(completed_follower.observation));
@@ -3160,9 +3160,9 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   const auto read_tuple = [&](const models::depth_observation_views_t &result, tuple_t &out) {
     const std::array<ID3D11ShaderResourceView *, view_count> views {
       result.depth.Get(), result.depth_health_state.Get(), result.depth_frame_state.Get(), result.raw_model_depth.Get(),
-      result.shadow_candidate_parallax.Get(), result.shadow_vertical_majorant.Get(),
-      result.shadow_vertical_conditioned.Get(), result.final_parallax(),
-      result.shadow_state.Get(), result.shadow_frame_stats.Get(),
+      result.v2_candidate_parallax.Get(), result.v2_vertical_majorant.Get(),
+      result.v2_vertical_conditioned.Get(), result.final_parallax(),
+      result.v2_state.Get(), result.v2_frame_stats.Get(),
       result.text_identity.Get(),
       result.text_band.Get(), result.text_matte.Get(),
     };
@@ -3352,7 +3352,7 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     // The CPU learns a device-decided root's outcome only from its receipt, checked below.
     EXPECT_EQ(models::subtitle_evidence_is_exact_frame(baseline.observation), !gpu_decides);
     EXPECT_EQ(baseline.observation.completed_frame_id, frame_id);
-    EXPECT_EQ(baseline.observation.final_parallax(), baseline.observation.shadow_base_final_parallax.Get());
+    EXPECT_EQ(baseline.observation.final_parallax(), baseline.observation.v2_base_final_parallax.Get());
     if (previous_owner) {
       EXPECT_FALSE(estimator.publication_is_current(old_publication));
     }
@@ -3508,8 +3508,8 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
   owner = wait_for_receipt(baseline.observation);
   ASSERT_TRUE(owner);
   EXPECT_EQ(owner->subtitle, receipt::subtitle_disposition_e::suppressed);
-  ASSERT_TRUE(baseline.observation.shadow_base_final_parallax);
-  EXPECT_EQ(baseline.observation.final_parallax(), baseline.observation.shadow_base_final_parallax.Get());
+  ASSERT_TRUE(baseline.observation.v2_base_final_parallax);
+  EXPECT_EQ(baseline.observation.final_parallax(), baseline.observation.v2_base_final_parallax.Get());
   EXPECT_FALSE(baseline.observation.text_matte);
   EXPECT_FALSE(baseline.observation.subtitle_draw_publication);
   payload_t disabled_identity;
@@ -4147,12 +4147,12 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
 
   const auto &calibration = v2::model_calibrations.front();
   models::depth_observation_views_t result;
-  result.shadow_candidate_parallax = coarse_field_views[0];
-  result.shadow_vertical_majorant = coarse_field_views[1];
-  result.shadow_vertical_conditioned = coarse_field_views[2];
-  result.shadow_base_final_parallax = coarse_field_views[3];
-  result.shadow_state = view;
-  result.shadow_frame_stats = view;
+  result.v2_candidate_parallax = coarse_field_views[0];
+  result.v2_vertical_majorant = coarse_field_views[1];
+  result.v2_vertical_conditioned = coarse_field_views[2];
+  result.v2_base_final_parallax = coarse_field_views[3];
+  result.v2_state = view;
+  result.v2_frame_stats = view;
   result.text_identity = view;
   result.raw_model_provenance =
     std::make_shared<const models::raw_model_provenance_t>(
@@ -4194,7 +4194,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     .bottom = 1080u,
     .tensor_content = {0u, 0u, 770u, 434u},
   };
-  EXPECT_FALSE(result.shadow_coordinate);
+  EXPECT_FALSE(result.v2_coordinate);
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(result))
     << "a coarse DAV2 result without the required composite is no longer production authority";
   EXPECT_TRUE(models::subtitle_evidence_is_exact_frame(result));
@@ -4227,10 +4227,10 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   std::array<ComPtr<ID3D11ShaderResourceView>, 4u> refined_field_views;
   ASSERT_TRUE(create_field_views(1540u, 868u, refined_field_views));
   auto refined_result = fused_result;
-  refined_result.shadow_candidate_parallax = refined_field_views[0];
-  refined_result.shadow_vertical_majorant = refined_field_views[1];
-  refined_result.shadow_vertical_conditioned = refined_field_views[2];
-  refined_result.shadow_base_final_parallax = refined_field_views[3];
+  refined_result.v2_candidate_parallax = refined_field_views[0];
+  refined_result.v2_vertical_majorant = refined_field_views[1];
+  refined_result.v2_vertical_conditioned = refined_field_views[2];
+  refined_result.v2_base_final_parallax = refined_field_views[3];
   refined_result.raw_width = 1540;
   refined_result.raw_height = 868;
   refined_result.field_width = 1540;
@@ -4253,7 +4253,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
 
     // A substituted view with the same numeric frame/publication identity is a new selection.
     auto wrong_view = refined_result;
-    wrong_view.shadow_base_final_parallax = refined_result.shadow_vertical_conditioned;
+    wrong_view.v2_base_final_parallax = refined_result.v2_vertical_conditioned;
     EXPECT_FALSE(selection.accept_submission({.observation = std::move(wrong_view)}, true));
     EXPECT_FALSE(selection.has_authenticated_structure());
     EXPECT_FALSE(selection.authenticate_structure());
@@ -4290,10 +4290,10 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   std::array<ComPtr<ID3D11ShaderResourceView>, 4u> video_field_views;
   ASSERT_TRUE(create_field_views(1316u, 868u, video_field_views));
   auto refined_video_region = refined_result;
-  refined_video_region.shadow_candidate_parallax = video_field_views[0];
-  refined_video_region.shadow_vertical_majorant = video_field_views[1];
-  refined_video_region.shadow_vertical_conditioned = video_field_views[2];
-  refined_video_region.shadow_base_final_parallax = video_field_views[3];
+  refined_video_region.v2_candidate_parallax = video_field_views[0];
+  refined_video_region.v2_vertical_majorant = video_field_views[1];
+  refined_video_region.v2_vertical_conditioned = video_field_views[2];
+  refined_video_region.v2_base_final_parallax = video_field_views[3];
   refined_video_region.raw_width = 1316;
   refined_video_region.field_width = 1316;
   refined_video_region.guidance_width = 1316;
@@ -4330,28 +4330,28 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
       auto roi = refined_video_region;
       roi.base_diagnostics_omitted = omitted;
       if ((present & 1u) == 0u) {
-        roi.shadow_candidate_parallax.Reset();
+        roi.v2_candidate_parallax.Reset();
       }
       if ((present & 2u) == 0u) {
-        roi.shadow_vertical_majorant.Reset();
+        roi.v2_vertical_majorant.Reset();
       }
       if ((present & 4u) == 0u) {
-        roi.shadow_vertical_conditioned.Reset();
+        roi.v2_vertical_conditioned.Reset();
       }
       EXPECT_EQ(models::parallax_v2_result_is_authenticated(roi), present == (omitted ? 0u : 7u)) << "omitted=" << omitted << ", present=" << present;
     }
   }
 
   auto invalid_vertical_view = refined_video_region;
-  invalid_vertical_view.shadow_vertical_conditioned = video_field_views[3];
+  invalid_vertical_view.v2_vertical_conditioned = video_field_views[3];
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(invalid_vertical_view));
 
   auto omitted_without_base = refined_video_region;
   omitted_without_base.base_diagnostics_omitted = true;
-  omitted_without_base.shadow_candidate_parallax.Reset();
-  omitted_without_base.shadow_vertical_majorant.Reset();
-  omitted_without_base.shadow_vertical_conditioned.Reset();
-  omitted_without_base.shadow_base_final_parallax.Reset();
+  omitted_without_base.v2_candidate_parallax.Reset();
+  omitted_without_base.v2_vertical_majorant.Reset();
+  omitted_without_base.v2_vertical_conditioned.Reset();
+  omitted_without_base.v2_base_final_parallax.Reset();
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(omitted_without_base));
 
   auto coarse_content_on_high_grid = refined_video_region;
@@ -4363,10 +4363,10 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   std::array<ComPtr<ID3D11ShaderResourceView>, 4u> portrait_field_views;
   ASSERT_TRUE(create_field_views(868u, 1540u, portrait_field_views));
   auto fused_portrait_fallback = fused_result;
-  fused_portrait_fallback.shadow_candidate_parallax = portrait_field_views[0];
-  fused_portrait_fallback.shadow_vertical_majorant = portrait_field_views[1];
-  fused_portrait_fallback.shadow_vertical_conditioned = portrait_field_views[2];
-  fused_portrait_fallback.shadow_base_final_parallax = portrait_field_views[3];
+  fused_portrait_fallback.v2_candidate_parallax = portrait_field_views[0];
+  fused_portrait_fallback.v2_vertical_majorant = portrait_field_views[1];
+  fused_portrait_fallback.v2_vertical_conditioned = portrait_field_views[2];
+  fused_portrait_fallback.v2_base_final_parallax = portrait_field_views[3];
   fused_portrait_fallback.raw_width = 868;
   fused_portrait_fallback.raw_height = 1540;
   fused_portrait_fallback.field_width = 868;
@@ -4452,13 +4452,13 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
 
   // The scene's field is Base, and a result without it is rejected.
   auto missing_base = refined_result;
-  EXPECT_EQ(missing_base.final_parallax(), missing_base.shadow_base_final_parallax.Get());
-  missing_base.shadow_base_final_parallax.Reset();
+  EXPECT_EQ(missing_base.final_parallax(), missing_base.v2_base_final_parallax.Get());
+  missing_base.v2_base_final_parallax.Reset();
   EXPECT_FALSE(missing_base.final_parallax());
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_base));
 
   auto wrong_field_extent = refined_result;
-  wrong_field_extent.shadow_candidate_parallax = view;
+  wrong_field_extent.v2_candidate_parallax = view;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_field_extent));
 
   D3D11_TEXTURE2D_DESC wrong_format_desc {};
@@ -4479,7 +4479,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     wrong_format_texture.Get(), nullptr, &wrong_format_view
   )));
   auto wrong_field_format = refined_result;
-  wrong_field_format.shadow_candidate_parallax = wrong_format_view;
+  wrong_field_format.v2_candidate_parallax = wrong_format_view;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_field_format));
 
   auto wrong_field_shape = refined_result;
@@ -4503,12 +4503,12 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_refined_field_content));
 
   auto refined_field_uses_coarse_texture = refined_result;
-  refined_field_uses_coarse_texture.shadow_candidate_parallax = coarse_field_views[0];
+  refined_field_uses_coarse_texture.v2_candidate_parallax = coarse_field_views[0];
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(refined_field_uses_coarse_texture));
 
   auto refined_field_aliases_stage = refined_result;
-  refined_field_aliases_stage.shadow_base_final_parallax =
-    refined_field_aliases_stage.shadow_vertical_conditioned;
+  refined_field_aliases_stage.v2_base_final_parallax =
+    refined_field_aliases_stage.v2_vertical_conditioned;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(refined_field_aliases_stage));
 
   auto split_grid_portrait = fused_portrait_fallback;
@@ -4523,27 +4523,27 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   auto dump_augmented = refined_result;
   ComPtr<ID3D11ShaderResourceView> coordinate_view;
   ASSERT_TRUE(create_r32_float_view(1540u, 868u, coordinate_view));
-  dump_augmented.shadow_coordinate = coordinate_view;
+  dump_augmented.v2_coordinate = coordinate_view;
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(dump_augmented));
 
   auto coordinate_aliases_field = dump_augmented;
-  coordinate_aliases_field.shadow_coordinate = coordinate_aliases_field.shadow_candidate_parallax;
+  coordinate_aliases_field.v2_coordinate = coordinate_aliases_field.v2_candidate_parallax;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(coordinate_aliases_field));
 
   auto wrong_coordinate_extent = dump_augmented;
-  wrong_coordinate_extent.shadow_coordinate = view;
+  wrong_coordinate_extent.v2_coordinate = view;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_coordinate_extent));
 
   auto missing_resource = refined_result;
-  missing_resource.shadow_state.Reset();
+  missing_resource.v2_state.Reset();
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_resource));
 
   auto missing_vertical_majorant = refined_result;
-  missing_vertical_majorant.shadow_vertical_majorant.Reset();
+  missing_vertical_majorant.v2_vertical_majorant.Reset();
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_vertical_majorant));
 
   auto missing_vertical_conditioned = refined_result;
-  missing_vertical_conditioned.shadow_vertical_conditioned.Reset();
+  missing_vertical_conditioned.v2_vertical_conditioned.Reset();
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_vertical_conditioned));
 
   auto missing_subtitle_state = refined_result;
@@ -4592,10 +4592,10 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
       supported_field_views
     ));
     auto supported_shape = refined_result;
-    supported_shape.shadow_candidate_parallax = supported_field_views[0];
-    supported_shape.shadow_vertical_majorant = supported_field_views[1];
-    supported_shape.shadow_vertical_conditioned = supported_field_views[2];
-    supported_shape.shadow_base_final_parallax = supported_field_views[3];
+    supported_shape.v2_candidate_parallax = supported_field_views[0];
+    supported_shape.v2_vertical_majorant = supported_field_views[1];
+    supported_shape.v2_vertical_conditioned = supported_field_views[2];
+    supported_shape.v2_base_final_parallax = supported_field_views[3];
     supported_shape.raw_width = width;
     supported_shape.raw_height = height;
     supported_shape.field_width = width;
@@ -7572,7 +7572,7 @@ TEST(DirectxShaderSourceTest, HostSbsRejectsRotationAndUsesMatchedV2Frames) {
   EXPECT_NE(display.find("render_handoff->authenticate_structure()"), std::string::npos);
   const auto live_selection = display.find("const bool v2_live_warp_selected =");
   ASSERT_NE(live_selection, std::string::npos);
-  EXPECT_NE(display.find("est.shadow_base_final_parallax && est.shadow_state;", live_selection), std::string::npos);
+  EXPECT_NE(display.find("est.v2_base_final_parallax && est.v2_state;", live_selection), std::string::npos);
   EXPECT_NE(
     live_shader.find("return SourceColor.Sample(LinearSampler, sample_uv);"),
     std::string::npos

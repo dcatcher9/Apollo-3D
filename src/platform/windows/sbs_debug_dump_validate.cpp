@@ -450,7 +450,7 @@ namespace platf::sbs_debug {
       if (!active) {
         return true;
       }
-      if (!completed.shadow_final_parallax ||
+      if (!completed.v2_final_parallax ||
           !completed.text_band || completed.model_width <= 0 || completed.model_height <= 0 ||
           !models::depth_coordinate_v2::text_mask_field_is_calibrated(
             static_cast<std::uint32_t>(completed.model_width),
@@ -511,7 +511,7 @@ namespace platf::sbs_debug {
                depth_dumpability::invalid;
     }
 
-    bool shadow_state_is_dumpable(
+    bool v2_state_is_dumpable(
       const std::vector<float> &state,
       const float raw_coordinate_scale
     ) {

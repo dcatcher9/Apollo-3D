@@ -310,7 +310,6 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                 "sha256": "a" * 64, "raw_width": 2, "raw_height": 2,
             },
             "parallax_v2_live": {"producer": "b" * 64},
-            "parallax_v2_shadow": False,
             "parallax_v2_render": True,
             "warp_mapping": {"schema": 1},
             "observation_timeline": timeline_descriptor,

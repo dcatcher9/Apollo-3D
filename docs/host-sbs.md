@@ -76,8 +76,8 @@ with their callers. ReShade games that export a finished stereo pair bypass this
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 152/tag `0x4F35B97B`, canonical SHA-256
-`fb1d8785d411f1e96d70aa934422de417db88406e2beb2c6edd319816dcb43bd`. It binds the
+schema 152/tag `0xCEB876CA`, canonical SHA-256
+`6eae71998255a821aa929e45e47fbb9664f8e651957322e611b614d7c4c66474`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -96,8 +96,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3` |
-| `parallax_v2_producer` | 17 | `bd72d44e0efe3a2f22a4ff130f7114cfa4ebea0d66b235200dd8bd46fb366670` |
-| `parallax_v2_live_renderer` | 2 | `47dda789afb9d44975956fc2081bd11deb65d8457250fe099305796f354a9d8e` |
+| `parallax_v2_producer` | 17 | `203d6233878707bf254aeaff06af2f0dda1f818da799b6c06f8433c4bc48d268` |
+| `parallax_v2_live_renderer` | 2 | `3c1f9798e4eb1f51f4aff5fce0e0ce15f424fd5b72d1cf3a88b89c11195a7d31` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -591,7 +591,7 @@ content and recipe. Each draw checks current RGB against the retained band. A re
 packed frame has no new draw. Suppressed work uses the scene alone.
 
 No pass writes text into a scene field, and there is no separate conditioned Final field. Dump 3D
-stores the Base field after the limiter as `shadow_final_parallax.f32`.
+stores the Base field after the limiter as `v2_final_parallax.f32`.
 
 Live text protection runs only in Host AI 3D with authenticated video context.
 The Chromium helper must supply current positive semantic video evidence, including its distinct

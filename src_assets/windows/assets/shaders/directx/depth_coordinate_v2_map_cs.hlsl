@@ -6,7 +6,7 @@
 // side effects.
 
 StructuredBuffer<float> InputBuffer : register(t0);
-StructuredBuffer<float4> ShadowState : register(t1);
+StructuredBuffer<float4> V2State : register(t1);
 Texture2D<uint> TensorExclusion : register(t2);
 StructuredBuffer<float4> MinMaxEma : register(t3);
 StructuredBuffer<float> CurrentModelInput : register(t4);
@@ -79,13 +79,13 @@ void PublishNearIdenticalHistoryOwner(bool history_advances) {
 
 bool CanonicalCoordinate(uint index, out float coordinate) {
     coordinate = 0.0f;
-    float4 mapping_state = ShadowState[2];
+    float4 mapping_state = V2State[2];
     if (asuint(V2_STATE_RENDERER_AUTHORIZATION_BITS(mapping_state)) != V2_CONTRACT_TAG ||
         !V2JointPlaneConstantsValid() ||
         asuint(V2_STATE_JOINT_PLANE_MODE_BITS(mapping_state)) != v2_joint_plane_mode) {
         return false;
     }
-    float4 active = ShadowState[0];
+    float4 active = V2State[0];
     // State resolve has already authenticated the current scene camera and made current-frame
     // validity atomic with it. The versioned authorization token above is the only state guard
     // needed in this per-texel pass.
@@ -152,7 +152,7 @@ void MapDepth(uint3 id, bool use_domain, bool compact_requested) {
         Output[position] = 0.0f;
         return;
     }
-    float4 active = ShadowState[0];
+    float4 active = V2State[0];
     float requested = v2_requested_gain *
         (coordinate - V2_STATE_CONVERGENCE_CURVE(active) + V2_ZERO_ADJUSTMENT);
     float candidate = V2BoundDisplayParallax(requested);

@@ -9,7 +9,7 @@ RWStructuredBuffer<uint> NormalizationHistogram : register(u1); // quantile-only
 RWStructuredBuffer<float4> MinMaxEma : register(u2);
 RWByteAddressBuffer MinMaxRaw : register(u3);
 RWStructuredBuffer<float4> DepthHealthState : register(u4);
-RWStructuredBuffer<uint4> ShadowState : register(u5);
+RWStructuredBuffer<uint4> V2State : register(u5);
 
 #include "include/depth_constants.hlsl"
 #include "include/depth_coordinate_v2_contract.generated.hlsl"

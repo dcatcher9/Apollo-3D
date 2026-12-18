@@ -91,17 +91,17 @@ namespace platf::sbs_debug {
       std::vector<float> model_input;
       std::vector<float> raw_depth;
       texture_snapshot sbs;
-      texture_snapshot shadow_coordinate;
-      texture_snapshot shadow_candidate;
-      texture_snapshot shadow_vertical;
-      texture_snapshot shadow_vertical_conditioned;
-      texture_snapshot shadow_final;
+      texture_snapshot v2_coordinate;
+      texture_snapshot v2_candidate;
+      texture_snapshot v2_vertical;
+      texture_snapshot v2_vertical_conditioned;
+      texture_snapshot v2_final;
       // Both records are empty when this frame has no text evidence.
       std::vector<std::uint8_t> text_identity;
       texture_snapshot text_band;
       std::vector<std::uint8_t> gpu_trace_ring;
-      std::vector<float> shadow_state;
-      std::vector<float> shadow_frame_stats;
+      std::vector<float> v2_state;
+      std::vector<float> v2_frame_stats;
       bool warp_map_available = false;
       texture_snapshot warp_map;
       bool warp_mask_available = false;

@@ -603,7 +603,7 @@ namespace {
       completed.depth_input_region.right = test_case.source_width;
       completed.depth_input_region.bottom = test_case.source_height;
       completed.depth_input_region.tensor_content = completed.field_content;
-      completed.shadow_final_parallax = resource;
+      completed.v2_final_parallax = resource;
       completed.text_identity = resource;
       completed.text_band = resource;
       completed.text_mask_width = 544u;
@@ -618,7 +618,7 @@ namespace {
       std::swap(wrong_mask.text_mask_width, wrong_mask.text_mask_height);
       EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(wrong_mask));
       for (auto member : {
-             &platf::sbs_debug::frame::shadow_final_parallax,
+             &platf::sbs_debug::frame::v2_final_parallax,
              &platf::sbs_debug::frame::text_band,
            }) {
         auto partial = completed;
@@ -647,7 +647,7 @@ namespace {
     int sentinel = 0;
     auto *const resource = reinterpret_cast<ID3D11ShaderResourceView *>(&sentinel);
     auto frame = gpu_trace_frame();
-    frame.shadow_final_parallax = resource;
+    frame.v2_final_parallax = resource;
     frame.text_identity = frame.text_band = resource;
     const auto set_crop = [&](const UINT width, const UINT height) {
       const models::depth_source_rect_t rect {10u, 20u, 10u + width, 20u + height};

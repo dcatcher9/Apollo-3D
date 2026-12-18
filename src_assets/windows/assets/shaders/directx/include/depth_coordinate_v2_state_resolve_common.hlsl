@@ -1,5 +1,5 @@
 // Shared persistent camera-state publication. The including entry supplies FrameStats,
-// DepthHealthState and the integer-word ShadowState UAV without changing their contracts.
+// DepthHealthState and the integer-word V2State UAV without changing their contracts.
 #ifndef DEPTH_COORDINATE_V2_STATE_RESOLVE_COMMON_HLSL
 #define DEPTH_COORDINATE_V2_STATE_RESOLVE_COMMON_HLSL
 
@@ -42,13 +42,13 @@ void StoreCameraState(float4 active, float4 control, inout uint4 mapping_state, 
     // packed renderer consume this versioned token instead of repeating the full state checksum.
     V2_STATE_RENDERER_AUTHORIZATION_BITS(mapping_state) =
         V2_STATE_FRAME_VALID(control) > 0.5f ? V2_CONTRACT_TAG : 0u;
-    ShadowState[0] = asuint(active);
-    ShadowState[1] = asuint(control);
-    ShadowState[2] = mapping_state;
-    ShadowState[3] = camera_state.clock;
-    ShadowState[4] = camera_state.target;
-    ShadowState[5] = camera_state.seed_times;
-    ShadowState[6] = camera_state.seed_values;
+    V2State[0] = asuint(active);
+    V2State[1] = asuint(control);
+    V2State[2] = mapping_state;
+    V2State[3] = camera_state.clock;
+    V2State[4] = camera_state.target;
+    V2State[5] = camera_state.seed_times;
+    V2State[6] = camera_state.seed_values;
 }
 
 // Host mean zero and robust amplitude, observed only on authenticated infer publication.
@@ -164,14 +164,14 @@ void PublishUnavailable(
 }
 
 void ResolveDepthCoordinateV2State() {
-    float4 active = asfloat(ShadowState[0]);
-    float4 control = asfloat(ShadowState[1]);
-    uint4 mapping_state = ShadowState[2];
+    float4 active = asfloat(V2State[0]);
+    float4 control = asfloat(V2State[1]);
+    uint4 mapping_state = V2State[2];
     V2AdaptiveCameraState camera_state;
-    camera_state.clock = ShadowState[3];
-    camera_state.target = ShadowState[4];
-    camera_state.seed_times = ShadowState[5];
-    camera_state.seed_values = ShadowState[6];
+    camera_state.clock = V2State[3];
+    camera_state.target = V2State[4];
+    camera_state.seed_times = V2State[5];
+    camera_state.seed_values = V2State[6];
     bool contract_matches = asuint(V2_STATE_CONTRACT_TAG_BITS(control)) == V2_CONTRACT_TAG;
 
     float4 health_header = DepthHealthState[SBS_STATE_VECTOR_CONTRACT_TAG_BITS];

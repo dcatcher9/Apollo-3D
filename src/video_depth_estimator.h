@@ -950,23 +950,22 @@ namespace models {
     // are observed for every submitted frame, against the depth that is kept. In ROI mode
     // both are crop-local producer q; Base and the mask tuple become renderer authority through
     // input_region's authenticated scale/collar embedding. coordinate is an optional
-    // Dump-3D-only snapshot, never a live resource or authentication prerequisite. The legacy
-    // `shadow_*` prefix remains for dump compatibility.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_coordinate;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_candidate_parallax;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_vertical_majorant;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_vertical_conditioned;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_base_final_parallax;
+    // Dump-3D-only snapshot, never a live resource or authentication prerequisite.
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_coordinate;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_candidate_parallax;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_vertical_majorant;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_vertical_conditioned;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_base_final_parallax;
     /// An authenticated live result may omit all three Base intermediate fields.
     bool base_diagnostics_omitted = false;
 
     /// The scene's parallax field. Text groups are placed in the draw's own eye field, never in this one.
     [[nodiscard]] ID3D11ShaderResourceView *final_parallax() const noexcept {
-      return shadow_base_final_parallax.Get();
+      return v2_base_final_parallax.Get();
     }
 
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_state;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadow_frame_stats;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_state;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_frame_stats;
     // The text protection of the same observation: the matte of the band (1 where a pixel is
     // text), the band it was made from, and the observation's identity. They are this
     // frame's also when its depth is a kept one.

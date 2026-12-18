@@ -1,7 +1,7 @@
 # Dump 3D format
 
 Dump 3D is one atomic, matched-frame diagnostic package for the authenticated Host SBS V2 path.
-The canonical geometry/metric reader accepts schema 54 only. Schema 54 records the rows a frame's
+The canonical geometry/metric reader accepts schema 55 only. Schema 55 records the rows a frame's
 text mask covers (`subtitle_conditioning.mask_rows`), which are the text's own rows when the host
 was given the mask, and its GPU trace no longer names a held reuse. Schema 53 and every earlier
 schema are historical artifacts and are rejected by the current reader; schema 52 and earlier
@@ -10,7 +10,7 @@ SLR3--SLR9, GST/OGR/ORS, and offline overlay-detector packages are intentionally
 
 ## Game 3D text layers
 
-For a Game 3D draw with separated text, schema 54 records
+For a Game 3D draw with separated text, schema 55 records
 `subtitle_conditioning.mode = game-text-layers-v2` and protection `ink-p95-overlay`.
 The reader also accepts v1 with its original `screen-plane-overlay` protection.
 The depth source and the
@@ -40,8 +40,8 @@ Depth Coordinate V2 contract and shader closures, renderer selection, dimensions
 availability, and SHA-256 hashes of numeric and state authority files. `capture_status` is
 `complete` and `published_atomically` is `true`; a later frame never impersonates an unavailable
 requested frame. The manifest's V2 state summary is an exact authenticated mirror of the required
-`shadow_state.json`, whose frame-valid bit is cross-checked against the required same-frame
-`shadow_frame_stats.json`, including mandatory P05/P95 histogram authority. The root
+`v2_state.json`, whose frame-valid bit is cross-checked against the required same-frame
+`v2_frame_stats.json`, including mandatory P05/P95 histogram authority. The root
 `matched_observation_timestamp_us` is a positive uint64 source-transaction clock from the completed
 publication; it must match the optional ring's matched record. It is independent of GPU state and
 never inferred from the camera or subtitle accepted clock.
@@ -55,12 +55,12 @@ The core package contains:
 | `depth_input_region.json` | Required half-open analysis-domain and ROI/full-source placement |
 | `model_input.f32`, `model_input_shape.json` | Exact fused public model input and calibrated high-resolution preprocess authority |
 | `raw_depth.f32` | Exact fused `refined_depth` output on the same high grid as `model_input` |
-| `shadow_coordinate.f32` | Required exact unbounded canonical-coordinate diagnostic; never renderer authority |
-| `shadow_candidate_parallax.f32` | Pre-limiter V2 candidate |
-| `shadow_vertical_majorant.f32` | Vertical upper-envelope diagnostic |
-| `shadow_vertical_conditioned.f32` | Fixed vertical-share result |
-| `shadow_final_parallax.f32` | The scene's field after the limiter: the one final field, and the field the ordinary mapping reads. Text is never in it |
-| `shadow_state.json`, `shadow_frame_stats.json` | Typed V2 state and current-frame statistics |
+| `v2_coordinate.f32` | Required exact unbounded canonical-coordinate diagnostic; never renderer authority |
+| `v2_candidate_parallax.f32` | Pre-limiter V2 candidate |
+| `v2_vertical_majorant.f32` | Vertical upper-envelope diagnostic |
+| `v2_vertical_conditioned.f32` | Fixed vertical-share result |
+| `v2_final_parallax.f32` | The scene's field after the limiter: the one final field, and the field the ordinary mapping reads. Text is never in it |
+| `v2_state.json`, `v2_frame_stats.json` | Typed V2 state and current-frame statistics |
 | `warp_map.f32` | Legacy analytic selected pre-saturation source-U diagnostic; dimensions, layout, validity, clamp, and derivation semantics live in manifest `warp_map_contract`; required for ROI packages. Shared-warp packages explicitly deny it actual-render authority. |
 | `warp_mask.png` | Authenticated finite-source boundary evidence; required with `warp_map.f32` for ROI packages |
 | `window_region.json` | Required semantic observation for ROI packages |
@@ -76,7 +76,7 @@ The core package contains:
 | `gpu_trace_contract.json` | Optional exact trace offsets, enums, receipt ABI, and shader provenance |
 
 Scalar `.f32` files are little-endian float32; `.u32` and `.rgba16f` contain raw little-endian
-uint32 and float16 RGBA respectively. Schema 54 accepts the canonical inactive descriptor or the
+uint32 and float16 RGBA respectively. Schema 55 accepts the canonical inactive descriptor or the
 one current `text-groups-v1` package. An active descriptor binds the exact current generated Depth
 Coordinate V2 identity and producer closure, the mask's maker (the text mask network's
 provenance and its passes, or for a mask the host was given the passes that make its matte, with
@@ -88,13 +88,13 @@ is the sole owner of those live identities and numeric policy values, and
 document copies neither. No retired layout is preserved or reinterpreted: a manifest that names
 an artifact of the line-and-rectangle chain is rejected.
 
-The current typed `shadow_frame_stats.json` schema `3` binds twelve words: the existing eight
+The current typed `v2_frame_stats.json` schema `3` binds twelve words: the existing eight
 statistic words and a four-word P05/P95/validity/bin-width tail. The generated geometry contract
 owns their exact names, order and meaning. The tail is the GPU histogram result, not a percentile
 recomputed by the dump writer; unavailable tail authority is canonical zero. This frame-statistics
 schema is separate from the shared `warp_map_contract` schema described below.
 
-Schema 54 authenticates one capture grid across `model_input`, `raw_depth`, and every V2 field. A
+Schema 55 authenticates one capture grid across `model_input`, `raw_depth`, and every V2 field. A
 production package uses one exact supported convex-2x high shape; halving both dimensions must
 recover an exact calibrated embedded DAV2 shape. The capture-time model provenance continues to authenticate that embedded DAV2
 identity and derived coarse calibration, while the public numeric artifacts remain high-resolution.
@@ -108,7 +108,7 @@ The ordinary inverse uses the same t15 eye grid for colour, `warp_map.f32` and
 existing encodings. `render_enabled` records eligibility for text processing. A valid
 matte can have no groups after filtering, and a group can have zero weight.
 
-The producer's immutable `shadow_final_parallax.f32` remains the calibrated Base
+The producer's immutable `v2_final_parallax.f32` remains the calibrated Base
 field verified against the limiter. When present, `actual_eye_field.f32` records the
 draw's stacked per-eye grid, including any group conditioning. It does not replace
 Base in the producer contract.
@@ -160,7 +160,7 @@ A reused depth owner can predate the text publication.
 
 ## Diagnostic GPU completion trace
 
-Schema 54 may carry a diagnostic-only 300-slot GPU completion ring. It records completed accepted
+Schema 55 may carry a diagnostic-only 300-slot GPU completion ring. It records completed accepted
 depth roots, not source frames, presentation frames, busy drops, or every captured desktop update.
 Each 122-word (488-byte) record binds an exact trace ordinal, matched frame, analysis generation,
 analysis-domain tag, transaction token, analysis-source and live-field extents, the immutable
@@ -310,7 +310,7 @@ The maintained reader:
 4. replays the schema-selected limiter from the candidate over the full tensor: serial float32 for
    lines up to 32 elements, otherwise conservative Q30 upper/lower envelopes and horizontal
    majorant with the authenticated 75/25 float32 share, using content width for both steps;
-5. requires `shadow_final_parallax.f32` to be that exact limiter replay, with or without text, and
+5. requires `v2_final_parallax.f32` to be that exact limiter replay, with or without text, and
    binds the selected-map schema and exact boolean draw permission;
 6. validates ROI placement, authority-specific window identity, inverse-map geometry, and the exterior
    zero-plane evidence; and
@@ -327,7 +327,7 @@ The maintained reader:
    matched analysis domain, that an abstention holds text only for a given mask, and bit-for-bit
    decoded JSON. An unavailable trace remains valid optional state.
 
-Use `.f32` artifacts for quantitative work. Schema 54 does not package scalar/heat preview PNGs or
+Use `.f32` artifacts for quantitative work. Schema 55 does not package scalar/heat preview PNGs or
 per-field shape sidecars. The sole retained shape sidecar, `model_input_shape.json`, is calibrated
 preprocess authority rather than a preview description. On a fused capture it describes the sole
 high input; the embedded DAV2 calibration is derived from its exact half shape. Float dimensions live in
@@ -346,7 +346,7 @@ Generate a non-authoritative diagnostic preview outside the atomic package when 
 
 ```powershell
 E:\ApolloDev\modelopt-py312\Scripts\python.exe tools/sbsbench/generate_dump_previews.py `
-  E:/ApolloDev/sbs_dump/dump_2026... shadow_final_parallax.f32 `
+  E:/ApolloDev/sbs_dump/dump_2026... v2_final_parallax.f32 `
   --output-dir E:/ApolloDev/sbs_dump_previews/dump_2026...
 ```
 

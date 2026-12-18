@@ -133,7 +133,7 @@ namespace platf::sbs_debug {
     );
 
     /** True when the captured ParallaxState is a valid, authenticated camera state. */
-    bool shadow_state_is_dumpable(
+    bool v2_state_is_dumpable(
       const std::vector<float> &state,
       float raw_coordinate_scale
     );

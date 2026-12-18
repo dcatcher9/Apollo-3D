@@ -1,8 +1,8 @@
 // Produce conservative Q30 column-wise upper/lower envelopes and the fixed orientation-selective
 // vertical share used by Host SBS V2:
 //
-//   Upper(y) = max_s OwnershipRefined(s) - step * abs(y - s)
-//   Lower(y) = min_s OwnershipRefined(s) + step * abs(y - s)
+//   Upper(y) = max_s CandidateParallax(s) - step * abs(y - s)
+//   Lower(y) = min_s CandidateParallax(s) + step * abs(y - s)
 //   Conditioned(y) = a * Upper(y) + (1 - a) * Lower(y)
 //
 // where step = max_vertical_shear / content_width and a is the authenticated contract constant.
@@ -12,7 +12,7 @@
 // the step rounds downward so neither envelope can exceed the authenticated shear bound because of
 // a chunk-boundary float mismatch. The result is bit-identical to the serial Q30 recurrence.
 
-Texture2D<float> OwnershipRefined : register(t0);
+Texture2D<float> CandidateParallax : register(t0);
 RWTexture2D<float> VerticalMajorant : register(u0);
 RWTexture2D<float> VerticalConditioned : register(u1);
 
@@ -105,14 +105,14 @@ void V2LimitMain(uint3 group_id, uint3 group_thread_id, bool compact) {
     // Preserve the tiny diagnostic/unit-test path exactly and avoid empty chunks.
     if (target_h <= V2_LIMIT_SERIAL_MAX_LINES) {
         if (active && lane == 0u) {
-            float candidate = OwnershipRefined[uint2(x, 0u)];
+            float candidate = CandidateParallax[uint2(x, 0u)];
             float upper = candidate;
             float lower = candidate;
             VerticalMajorant[uint2(x, 0u)] = upper;
             VerticalConditioned[uint2(x, 0u)] = lower;
             [loop]
             for (uint serial_y = 1u; serial_y < target_h; ++serial_y) {
-                candidate = OwnershipRefined[uint2(x, serial_y)];
+                candidate = CandidateParallax[uint2(x, serial_y)];
                 upper = max(candidate, upper - max_step);
                 lower = min(candidate, lower + max_step);
                 VerticalMajorant[uint2(x, serial_y)] = upper;
@@ -155,7 +155,7 @@ void V2LimitMain(uint3 group_id, uint3 group_thread_id, bool compact) {
         // max_s(Candidate(s) - decay(s - chunk_start)). Every Q30 input lies in
         // [-container, container] and the decay saturates at twice that limit, so a saturated
         // term can never exceed Candidate(chunk_start); the serial recurrence gives the same value.
-        float candidate = OwnershipRefined[uint2(x, chunk_start)];
+        float candidate = CandidateParallax[uint2(x, chunk_start)];
         forward_upper_q30 = V2LimitUpperQ30(candidate);
         forward_lower_q30 = V2LimitLowerQ30(candidate);
         backward_upper_q30 = forward_upper_q30;
@@ -166,7 +166,7 @@ void V2LimitMain(uint3 group_id, uint3 group_thread_id, bool compact) {
         for (uint local_forward_y = chunk_start + 1u;
              local_forward_y < chunk_end;
              ++local_forward_y) {
-            candidate = OwnershipRefined[uint2(x, local_forward_y)];
+            candidate = CandidateParallax[uint2(x, local_forward_y)];
             int upper_q30 = V2LimitUpperQ30(candidate);
             int lower_q30 = V2LimitLowerQ30(candidate);
             forward_upper_q30 = max(upper_q30, forward_upper_q30 - max_step_q30);
@@ -253,7 +253,7 @@ void V2LimitMain(uint3 group_id, uint3 group_thread_id, bool compact) {
     [loop]
     for (int scan_y = (int)chunk_end - 1; scan_y >= (int)chunk_start; --scan_y) {
         uint write_y = (uint)scan_y;
-        float candidate = OwnershipRefined[uint2(x, write_y)];
+        float candidate = CandidateParallax[uint2(x, write_y)];
         int upper_q30 = V2LimitUpperQ30(candidate);
         int lower_q30 = V2LimitLowerQ30(candidate);
         if (write_y + 1u == chunk_end) {

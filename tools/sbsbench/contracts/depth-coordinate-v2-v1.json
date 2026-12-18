@@ -294,7 +294,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "bd72d44e0efe3a2f22a4ff130f7114cfa4ebea0d66b235200dd8bd46fb366670"
+    "source_closure_sha256": "203d6233878707bf254aeaff06af2f0dda1f818da799b6c06f8433c4bc48d268"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,
@@ -612,8 +612,8 @@
       }
     ]
   },
-  "shadow_state": {
-    "source": "depth_coordinate_v2_state_resolve_cs.ShadowState",
+  "v2_state": {
+    "source": "depth_coordinate_v2_state_resolve_cs.V2State",
     "capture": "after-every-complete-depth-coordinate-v2-state-update",
     "fields": [
       {

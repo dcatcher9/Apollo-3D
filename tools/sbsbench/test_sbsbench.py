@@ -1351,7 +1351,6 @@ class EvalContractTests(unittest.TestCase):
             "depth_step": "current-once",
             "depth_compensation": "none",
             "cuda_graph": True,
-            "parallax_v2_shadow": False,
             "parallax_v2_render": True,
             "conf_sha256": "config",
             "metric_sha256": "numeric-metrics",
@@ -1367,7 +1366,6 @@ class EvalContractTests(unittest.TestCase):
         self.assertEqual(
             context["parallax_v2_renderer_source_closure_sha256"], "renderer-sha")
         self.assertTrue(context["cuda_graph"])
-        self.assertFalse(context["parallax_v2_shadow"])
         self.assertTrue(context["parallax_v2_render"])
         self.assertNotIn("label_contract_sha256", context)
 

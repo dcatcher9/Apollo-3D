@@ -484,7 +484,7 @@ def common_contract_identity(contract: dict) -> dict:
         key: contract.get(key)
         for key in (
             "model", "pop_strength", "cuda_graph", "cuda_graph_captured",
-            "raw_model_provenance", "parallax_v2_live", "parallax_v2_shadow",
+            "raw_model_provenance", "parallax_v2_live",
             "parallax_v2_render", "warp_mapping",
             "adaptive_conditional", "final_parallax_field",
         )

@@ -105,21 +105,21 @@ namespace platf::sbs_debug {
    *        belong to it.
    *
    * model_input and raw_depth are immutable estimator snapshots. warp_depth is a non-owning alias
-   * used only to prove that production V2 consumed shadow_final_parallax; it is never staged or
+   * used only to prove that production V2 consumed v2_final_parallax; it is never staged or
    * serialized separately. Geometry authority is that field plus the depth_input_region
    * scale/outside-collar embedding for ROI-local source-U. The
    * adaptive_state/depth_frame_state pair is optional comparison-only evidence from the retained
    * depth-health state; it never authorizes a dump or controls live geometry. The immutable V2
-   * candidate feeds shadow_vertical_majorant (the exact upper-envelope diagnostic) and
-   * shadow_vertical_conditioned (the fixed 75/25 vertical share), then the row majorant produces
-   * shadow_final_parallax, the scene's field. Text is never written into a field: the text mask
+   * candidate feeds v2_vertical_majorant (the exact upper-envelope diagnostic) and
+   * v2_vertical_conditioned (the fixed 75/25 vertical share), then the row majorant produces
+   * v2_final_parallax, the scene's field. Text is never written into a field: the text mask
    * marks the band pixels that are text, every marked pixel is protected by the draw, and the
    * plane the draw holds them at comes from the scene under them. The subtitle members below are
    * the records of that protection: the plane's state, the condition the draw reads, the
    * identity of the observation the mask is of, and the band the mask was made from. The matte
    * itself is recorded with the actual draw. In ROI mode the field remains crop-local and is not
    * by itself a full-source position field.
-   * shadow_coordinate is allocated and written only for this explicit
+   * v2_coordinate is allocated and written only for this explicit
    * dump; it is never a live resource. V2 supplies an exact fixed-point inverse warp_map when its
    * matching dump-only
    * shader is available. V2 has no internal owner/fill mask; warp_mask attributes only inverse
@@ -138,12 +138,12 @@ namespace platf::sbs_debug {
     ID3D11ShaderResourceView *warp_map = nullptr;
     ID3D11ShaderResourceView *warp_mask = nullptr;
     ID3D11ShaderResourceView *sbs = nullptr;
-    ID3D11ShaderResourceView *shadow_coordinate = nullptr;
-    ID3D11ShaderResourceView *shadow_candidate_parallax = nullptr;
-    ID3D11ShaderResourceView *shadow_vertical_majorant = nullptr;
-    ID3D11ShaderResourceView *shadow_vertical_conditioned = nullptr;
+    ID3D11ShaderResourceView *v2_coordinate = nullptr;
+    ID3D11ShaderResourceView *v2_candidate_parallax = nullptr;
+    ID3D11ShaderResourceView *v2_vertical_majorant = nullptr;
+    ID3D11ShaderResourceView *v2_vertical_conditioned = nullptr;
     /** The scene's parallax field after the limiter. Text is never written into it. */
-    ID3D11ShaderResourceView *shadow_final_parallax = nullptr;
+    ID3D11ShaderResourceView *v2_final_parallax = nullptr;
     /** The identity of the observation the text mask is of: 32 words. */
     ID3D11ShaderResourceView *text_identity = nullptr;
     /** The band the mask was made from, at native size, as display colour. */
@@ -156,8 +156,8 @@ namespace platf::sbs_debug {
     /** The mask network's picture of the frame, the trained shape it was read at; zero for a given mask. */
     std::uint32_t text_mask_width = 0u, text_mask_height = 0u;
     ID3D11ShaderResourceView *gpu_trace_ring = nullptr;
-    ID3D11ShaderResourceView *shadow_state = nullptr;
-    ID3D11ShaderResourceView *shadow_frame_stats = nullptr;
+    ID3D11ShaderResourceView *v2_state = nullptr;
+    ID3D11ShaderResourceView *v2_frame_stats = nullptr;
     std::shared_ptr<const models::raw_model_provenance_t> raw_model_provenance;
     std::shared_ptr<const models::composite_depth_runtime_provenance_t>
       composite_depth_runtime_provenance;
@@ -257,7 +257,7 @@ namespace platf::sbs_debug {
 
     /** Arm dump-only geometry for the requested matched frame.
      *
-     * Camera validity is checked from the same staged shadow-state bytes as the rest of the
+     * Camera validity is checked from the same staged V2 state bytes as the rest of the
      * package. This preparation step deliberately performs no GPU readback or synchronization.
      */
     bool prepare_requested_v2_frame(std::uint64_t matched_frame_id) noexcept;

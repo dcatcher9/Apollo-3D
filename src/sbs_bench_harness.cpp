@@ -794,8 +794,8 @@ namespace sbs_bench {
     // V2 evaluation structure artifact. Structure-consistency metrics (polarity/plateau) must
     // score the geometry the shipped V2 renderer intends, not raw model ordering: on thin
     // structure the raw model and the V2-limited field legitimately disagree. The canonical
-    // coordinate SRV (est.shadow_coordinate) is Dump-3D-gated and never published in evaluation
-    // mode, so this dumps est.shadow_candidate_parallax instead -- the signed
+    // coordinate SRV (est.v2_coordinate) is Dump-3D-gated and never published in evaluation
+    // mode, so this dumps est.v2_candidate_parallax instead -- the signed
     // candidate parallax, monotone in the canonical coordinate. Container matches
     // dump_raw_model_depth_png exactly: 16-bit grayscale PNG under an explicit per-frame finite
     // min/max normalization; non-finite and degenerate-range values map to 0.
@@ -2985,9 +2985,9 @@ namespace sbs_bench {
       // estimator's tagged depth-health state.
       ID3D11ShaderResourceView *warp_depth =
         direct_parallax_mode ? direct_parallax_srv.Get() :
-                               est.shadow_base_final_parallax.Get();
+                               est.v2_base_final_parallax.Get();
       ID3D11ShaderResourceView *warp_state =
-        direct_parallax_mode ? est.depth_health_state.Get() : est.shadow_state.Get();
+        direct_parallax_mode ? est.depth_health_state.Get() : est.v2_state.Get();
       if (direct_parallax_cb) {
         ctx->PSSetConstantBuffers(4, 1, direct_parallax_cb.GetAddressOf());
       }
@@ -3430,13 +3430,13 @@ namespace sbs_bench {
             // shaped by, in the same per-frame min/max 16-bit container as the raw depth PNG.
             char sname[64];
             snprintf(sname, sizeof(sname), "structure_%s.png", output_id.c_str());
-            if (!est.shadow_candidate_parallax) {
+            if (!est.v2_candidate_parallax) {
               BOOST_LOG(error) << "sbs-bench: v2 evaluation frame " << output_id
                                << " published no candidate-parallax structure field";
               return 6;
             }
             if (!dump_structure_field_png(dev.Get(), ctx.Get(),
-                                          est.shadow_candidate_parallax.Get(),
+                                          est.v2_candidate_parallax.Get(),
                                           fs::path(o.out) / sname, structure_field_stage)) {
               BOOST_LOG(error) << "sbs-bench: failed writing " << sname;
               return 6;
@@ -4155,12 +4155,11 @@ namespace sbs_bench {
             << ", \"contract_schema\": "
             << models::depth_coordinate_v2::contract_schema
             << ", \"legacy_levers_applied\": false, "
-               "\"structure_source\": \"shadow_candidate_parallax\", "
+               "\"structure_source\": \"v2_candidate_parallax\", "
                "\"structure_file_pattern\": \"structure_<frame-id>.png\", "
                "\"structure_normalization\": \"per-frame-finite-minmax-16bit\"},\n";
         }
-        contract << "  \"parallax_v2_shadow\": false,\n"
-                 << "  \"parallax_v2_render\": "
+        contract << "  \"parallax_v2_render\": "
                  << (external_direct_parallax_mode ? "false" : "true")
                  << ",\n"
                  << "  \"cuda_graph\": " << (inference_wrapper_required ? "true" : "false") << ",\n"

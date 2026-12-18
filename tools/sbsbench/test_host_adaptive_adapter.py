@@ -21,7 +21,7 @@ class HostAdaptiveAdapterAdmissionTests(unittest.TestCase):
         self.contract = coordinate.load_contract()
         self.scale = _float32(coordinate.MODEL_CALIBRATIONS[0].raw_coordinate_scale)
         self.values = {field['name']: (0.0 if field['gpu_encoding'] == 'float' else 0)
-                       for field in self.contract['shadow_state']['fields']}
+                       for field in self.contract['v2_state']['fields']}
         self.values.update(center=12.0, inverse_scale=_float32(1.0 / self.scale),
                            convergence_curve=0.0, container_scale=1.0,
                            calibration_revision=1, frame_valid=1.0,
@@ -41,7 +41,7 @@ class HostAdaptiveAdapterAdmissionTests(unittest.TestCase):
         values['camera_center_integrity_bits'] = dump.camera_center_integrity_for_state_values(values)
         return [struct.unpack('<I', struct.pack('<f', values[field['name']]))[0]
                 if field['gpu_encoding'] == 'float' else values[field['name']]
-                for field in self.contract['shadow_state']['fields']]
+                for field in self.contract['v2_state']['fields']]
 
     def admit(self, values=None):
         return dump.validate_parallax_state_words(

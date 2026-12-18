@@ -373,7 +373,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_TEXT_MASK_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="bd72d44e0efe3a2f22a4ff130f7114cfa4ebea0d66b235200dd8bd46fb366670",
+    pinned_source_closure_sha256="203d6233878707bf254aeaff06af2f0dda1f818da799b6c06f8433c4bc48d268",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(
@@ -437,7 +437,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_REPROJECTION_VERTEX,
     ),
     root="",
-    pinned_source_closure_sha256="47dda789afb9d44975956fc2081bd11deb65d8457250fe099305796f354a9d8e",
+    pinned_source_closure_sha256="3c1f9798e4eb1f51f4aff5fce0e0ce15f424fd5b72d1cf3a88b89c11195a7d31",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(

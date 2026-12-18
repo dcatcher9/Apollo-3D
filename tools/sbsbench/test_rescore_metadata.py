@@ -59,7 +59,6 @@ class RescoreMetadataTests(unittest.TestCase):
             "pop_strength": 1.2,
             "cuda_graph": True,
             "cuda_graph_captured": True,
-            "parallax_v2_shadow": False,
             "parallax_v2_render": True,
             "parallax_v2_live": {
                 "enabled": True,
@@ -84,7 +83,7 @@ class RescoreMetadataTests(unittest.TestCase):
                 **{key: contract[key] for key in (
                     "model", "depth_step", "depth_reuse_interval",
                     "pop_strength", "cuda_graph",
-                    "parallax_v2_shadow", "parallax_v2_render")},
+                    "parallax_v2_render")},
             },
             "clips": {"demo": {"meta": {
                 "name": "forged cache",

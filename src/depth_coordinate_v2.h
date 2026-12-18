@@ -21,10 +21,8 @@ namespace models::depth_coordinate_v2 {
 
   // File schemas are intentionally independent of the GPU/algorithm contract schema. A JSON
   // layout change must bump the relevant value without pretending the coordinate math changed.
-  // Dump 3D retains the historical `shadow_*` filenames as a compatibility schema; these values
-  // now describe production V2 evidence, not an alternate renderer.
-  inline constexpr std::uint32_t shadow_state_dump_schema = 19u;
-  inline constexpr std::uint32_t shadow_frame_stats_dump_schema = 3u;
+  inline constexpr std::uint32_t v2_state_dump_schema = 20u;
+  inline constexpr std::uint32_t v2_frame_stats_dump_schema = 3u;
   inline constexpr std::uint32_t reserved_calibration_revision = 0xffffffffu;
 
   constexpr bool calibration_revision_word_is_valid(const std::uint32_t revision) {

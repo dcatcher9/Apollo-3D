@@ -1788,8 +1788,8 @@ namespace platf::dxgi {
               depth_reuse_authorization,
               latest_v2_lineage.attribution.frame_id,
               frame_id,
-              latest_v2_lineage.estimate().shadow_base_final_parallax &&
-                latest_v2_lineage.estimate().shadow_state
+              latest_v2_lineage.estimate().v2_base_final_parallax &&
+                latest_v2_lineage.estimate().v2_state
             );
           if (source_admission.pipeline_active) {
             // The encode loop calls convert() on a retained source when accepted inference is
@@ -2291,8 +2291,8 @@ namespace platf::dxgi {
               post_completion_reuse_authorization,
               latest_v2_lineage.attribution.frame_id,
               frame_id,
-              latest_v2_lineage.estimate().shadow_base_final_parallax &&
-                latest_v2_lineage.estimate().shadow_state
+              latest_v2_lineage.estimate().v2_base_final_parallax &&
+                latest_v2_lineage.estimate().v2_state
             );
           if (
             !render_attribution() && post_completion_cache_render_allowed &&
@@ -2448,7 +2448,7 @@ namespace platf::dxgi {
           const bool v2_result_authenticated = render_attribution() && render_handoff->authenticate_structure();
           const bool v2_live_warp_selected =
             v2_renderer_selected && v2_result_authenticated && sbs_reprojection_v2_live_ps &&
-            est.shadow_base_final_parallax && est.shadow_state;
+            est.v2_base_final_parallax && est.v2_state;
           const auto geometry = select_sbs_draw_geometry(
             matched_render_capture, retained_render_attribution, v2_live_warp_selected ? &est : nullptr
           );
@@ -2485,8 +2485,8 @@ namespace platf::dxgi {
               << "Host SBS lost authenticated live-warp authority after parallax-v2 was active"
               << " (result_authenticated=" << (v2_result_authenticated ? "true" : "false")
               << ", live_shader=" << (sbs_reprojection_v2_live_ps ? "present" : "missing")
-              << ", base_field=" << (est.shadow_base_final_parallax ? "present" : "missing")
-              << ", state=" << (est.shadow_state ? "present" : "missing")
+              << ", base_field=" << (est.v2_base_final_parallax ? "present" : "missing")
+              << ", state=" << (est.v2_state ? "present" : "missing")
               << "); rendering current-frame flat identity. Further warnings are suppressed for "
                  "this stream.";
             v2_live_warp_loss_logged = true;
@@ -2902,8 +2902,8 @@ namespace platf::dxgi {
             const bool complete_dump_snapshot =
               matched_render_capture && dump_warp_inputs[1] && est.model_input_snapshot &&
               est.raw_model_depth_snapshot && est.raw_model_provenance &&
-              est.shadow_candidate_parallax && est.shadow_vertical_majorant &&
-              est.shadow_vertical_conditioned &&
+              est.v2_candidate_parallax && est.v2_vertical_majorant &&
+              est.v2_vertical_conditioned &&
               est.final_parallax() &&
               v2_renderer_selected &&
               v2_result_authenticated;
@@ -3004,14 +3004,14 @@ namespace platf::dxgi {
                 dump_frame.warp_mask =
                   geometry_available ? sbs_debug_mask_srv.Get() : nullptr;
                 dump_frame.sbs = final_sbs_srv;
-                dump_frame.shadow_coordinate = est.shadow_coordinate.Get();
-                dump_frame.shadow_candidate_parallax =
-                  est.shadow_candidate_parallax.Get();
-                dump_frame.shadow_vertical_majorant =
-                  est.shadow_vertical_majorant.Get();
-                dump_frame.shadow_vertical_conditioned =
-                  est.shadow_vertical_conditioned.Get();
-                dump_frame.shadow_final_parallax = est.final_parallax();
+                dump_frame.v2_coordinate = est.v2_coordinate.Get();
+                dump_frame.v2_candidate_parallax =
+                  est.v2_candidate_parallax.Get();
+                dump_frame.v2_vertical_majorant =
+                  est.v2_vertical_majorant.Get();
+                dump_frame.v2_vertical_conditioned =
+                  est.v2_vertical_conditioned.Get();
+                dump_frame.v2_final_parallax = est.final_parallax();
                 dump_frame.subtitle_render_enabled = dump_subtitle_render_enabled;
                 dump_frame.text_identity = est.text_identity.Get();
                 dump_frame.text_band = est.text_band.Get();
@@ -3020,8 +3020,8 @@ namespace platf::dxgi {
                 dump_frame.text_mask_width = est.text_mask_width;
                 dump_frame.text_mask_height = est.text_mask_height;
                 dump_frame.gpu_trace_ring = est.gpu_trace_ring.Get();
-                dump_frame.shadow_state = est.shadow_state.Get();
-                dump_frame.shadow_frame_stats = est.shadow_frame_stats.Get();
+                dump_frame.v2_state = est.v2_state.Get();
+                dump_frame.v2_frame_stats = est.v2_frame_stats.Get();
                 dump_frame.raw_model_provenance = est.raw_model_provenance;
                 dump_frame.composite_depth_runtime_provenance =
                   est.composite_depth_runtime_provenance;
@@ -4169,8 +4169,8 @@ namespace platf::dxgi {
           .pixel_shader = sbs_reprojection_v2_live_ps.get(),
           .region = &completed->input_region,
           .field_content = &completed->field_content,
-          .base = completed->shadow_base_final_parallax.Get(),
-          .state = completed->shadow_state.Get(),
+          .base = completed->v2_base_final_parallax.Get(),
+          .state = completed->v2_state.Get(),
           .subtitles = host_sbs_pipeline::subtitle_inputs(*completed),
           .frame_id = completed->completed_frame_id,
           .field_width = completed->field_width,
@@ -4250,8 +4250,8 @@ namespace platf::dxgi {
       ) const noexcept {
         const auto &estimate = this->estimate();
         return authenticated() && estimate.completed_frame_valid &&
-               estimate.completed_frame_id == attribution.frame_id && estimate.shadow_base_final_parallax &&
-               estimate.shadow_state && estimate.input_region.valid() &&
+               estimate.completed_frame_id == attribution.frame_id && estimate.v2_base_final_parallax &&
+               estimate.v2_state && estimate.input_region.valid() &&
                depth_completion_region_matches_submission(
                  estimate,
                  attribution.depth_input_region

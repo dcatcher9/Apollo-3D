@@ -3,7 +3,7 @@
  * @brief Eye-specific limiter field that accompanies the Base field.
  *
  * The producer attaches the eye field to the Base field's shader resource view as private data,
- * so every holder of the Base view (live, queued, shadow and harness routes) reaches the same
+ * so every holder of the Base view (live, queued and harness routes) reaches the same
  * companion without a second publication path. A Base view without a companion renders exactly
  * as before.
  */

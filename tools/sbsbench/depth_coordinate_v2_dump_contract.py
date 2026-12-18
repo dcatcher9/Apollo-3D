@@ -25,7 +25,7 @@ except ImportError:  # Direct script/module loading from tools/sbsbench.
     import prod_zipdepth_convex2x as convex2x_contract  # type: ignore
 
 
-DUMP_MANIFEST_SCHEMA = 54
+DUMP_MANIFEST_SCHEMA = 55
 GPU_TRACE_RING_SCHEMA = 6
 GPU_TRACE_CONTRACT_SCHEMA = 8
 GPU_TRACE_DECODED_SCHEMA = 10
@@ -94,15 +94,15 @@ _SUBTITLE_BAND_MAX_EXTENT = _SUBTITLE_IDENTITY_LAYOUT["band_max_extent"]
 DEPTH_INPUT_REGION_SCHEMA = 4
 WINDOW_REGION_SCHEMA = 1
 WINDOW_REGION_AUTHORITY_KINDS = frozenset({"chromium-video", "foreground-client"})
-SHADOW_STATE_DUMP_SCHEMA = 19
-SHADOW_FRAME_STATS_DUMP_SCHEMA = 3
+V2_STATE_DUMP_SCHEMA = 20
+V2_FRAME_STATS_DUMP_SCHEMA = 3
 LIVE_RENDERER_SOURCE_CLOSURE_SHA256 = (
     shader_manifest.PARALLAX_V2_LIVE_RENDERER_GROUP.source_closure_sha256)
 DIAGNOSTIC_SOURCE_CLOSURE_SHA256 = (
     shader_manifest.PARALLAX_V2_LIVE_DIAGNOSTIC_GROUP.source_closure_sha256)
 _CONTRACT = coordinate_contract.load_contract()
 _CONTRACT_TAG = generator.contract_tag(_CONTRACT)
-_STATE_FIELDS = tuple(_CONTRACT["shadow_state"]["fields"])
+_STATE_FIELDS = tuple(_CONTRACT["v2_state"]["fields"])
 _FRAME_STATS_FIELDS = tuple(_CONTRACT["frame_stats"]["fields"])
 _DEFAULTS = coordinate_contract.CALIBRATED_DEFAULTS
 _RESERVED_CALIBRATION_REVISION = 0xFFFFFFFF
@@ -163,7 +163,7 @@ _SUBTITLE_MASK_SHADER_SPECS = tuple(
 _SUBTITLE_ARTIFACT_FILES = {
     "identity": "text_identity.u32",
     "band": "text_band.rgba16f",
-    "scene_field": "shadow_final_parallax.f32",
+    "scene_field": "v2_final_parallax.f32",
 }
 _SUBTITLE_ARTIFACT_STAGES = {
     "identity": "text mask identity",
@@ -190,7 +190,7 @@ def _float32(value: float) -> float:
 
 
 _STATE_ROOT_KEYS = {
-    "schema", "coordinate_contract", "source", "capture", "rendered_output_selected",
+    "schema", "coordinate_contract", "source", "capture",
     "wire_contract", "units", "constants", "fields", "named_values", "decoded",
     "adaptation_semantics",
 }
@@ -266,29 +266,29 @@ def _same_serialized_number(left: Any, right: Any) -> bool:
     return True
 
 
-def shadow_state_constant_float32(document: Any, name: str) -> float:
-    """Return one serialized shadow-state constant with native float32 semantics."""
+def v2_state_constant_float32(document: Any, name: str) -> float:
+    """Return one serialized V2 state constant with native float32 semantics."""
 
     constants = document.get("constants") if isinstance(document, dict) else None
     if (name not in _STATE_CONSTANT_KEYS or not isinstance(constants, dict) or
             name not in constants):
-        raise ValueError(f"shadow_state.json has no known constant {name!r}")
+        raise ValueError(f"v2_state.json has no known constant {name!r}")
     return _finite_float32(
-        constants[name], f"shadow_state.json constants.{name}")
+        constants[name], f"v2_state.json constants.{name}")
 
 
-def shadow_frame_valid_from_statistics(
+def v2_frame_valid_from_statistics(
         state_document: Any, statistics: Dict[str, float]) -> bool:
     """Mirror native moments, mandatory quantiles and finite robust-amplitude admission."""
-    collapse = shadow_state_constant_float32(state_document, "collapse_abs_epsilon")
-    raw_scale = shadow_state_constant_float32(state_document, "raw_coordinate_scale")
+    collapse = v2_state_constant_float32(state_document, "collapse_abs_epsilon")
+    raw_scale = v2_state_constant_float32(state_document, "raw_coordinate_scale")
     try:
         minimum, maximum, mean, std = (statistics[name] for name in (
             "minimum", "maximum", "mean", "population_std"))
         low, high, bin_width = (statistics[name] for name in (
             "percentile_low", "percentile_high", "percentile_bin_width"))
         half_span = _float32(_float32(high - low) * _float32(.5))
-        strength = shadow_state_constant_float32(state_document, "requested_pop_strength")
+        strength = v2_state_constant_float32(state_document, "requested_pop_strength")
         reference = _float32(max(half_span, _DEFAULTS.depth_floor(raw_scale, strength)))
         inverse = _float32(1.0 / reference) if reference > 0.0 else 0.0
         return bool(
@@ -1229,31 +1229,25 @@ def _require_coordinate_binding(value: Any, count_key: str, count: int) -> int:
     return _CONTRACT_TAG
 
 
-def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
-    """Validate one parsed ``shadow_state.json`` and return its typed named values."""
+def validate_v2_state_document(document: Any) -> Dict[str, Any]:
+    """Validate one parsed ``v2_state.json`` and return its typed named values."""
 
     if not isinstance(document, dict) or set(document) != _STATE_ROOT_KEYS:
-        raise ValueError("shadow_state.json has missing or unknown root fields")
-    if document.get("schema") != SHADOW_STATE_DUMP_SCHEMA:
-        raise ValueError("shadow_state.json has an unknown serialization schema")
+        raise ValueError("v2_state.json has missing or unknown root fields")
+    if document.get("schema") != V2_STATE_DUMP_SCHEMA:
+        raise ValueError("v2_state.json has an unknown serialization schema")
     coordinate_tag = _require_coordinate_binding(
         document.get("coordinate_contract"), "state_word_count", len(_STATE_FIELDS))
-    rendered = document.get("rendered_output_selected")
-    expected_wire = (
-        "authenticated live Host-SBS renderer input; not a client wire contract"
-        if rendered is True else
-        "experimental diagnostic shadow; not selected by the renderer or client"
-    )
-    if (document.get("source") != _CONTRACT["shadow_state"]["source"] or
-            document.get("capture") != _CONTRACT["shadow_state"]["capture"] or
-            not isinstance(rendered, bool) or
-            document.get("wire_contract") != expected_wire):
-        raise ValueError("shadow_state.json has unknown capture semantics")
+    if (document.get("source") != _CONTRACT["v2_state"]["source"] or
+            document.get("capture") != _CONTRACT["v2_state"]["capture"] or
+            document.get("wire_contract") != (
+                "authenticated live Host-SBS renderer input; not a client wire contract")):
+        raise ValueError("v2_state.json has unknown capture semantics")
     mode_view = document.get("decoded")
     decoded_mode = mode_view.get("joint_plane_mode") if isinstance(mode_view, dict) else None
     if (isinstance(decoded_mode, bool) or not isinstance(decoded_mode, int) or
             decoded_mode != 3):
-        raise ValueError("shadow_state.json has an invalid joint plane mode")
+        raise ValueError("v2_state.json has an invalid joint plane mode")
     gain_unit = "coordinate unit"
     accepted_units = (
         {
@@ -1275,15 +1269,15 @@ def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
         },
     )
     if document.get("units") not in accepted_units:
-        raise ValueError("shadow_state.json has unknown units")
+        raise ValueError("v2_state.json has unknown units")
     if document.get("adaptation_semantics") != adaptation_semantics_for_mode(decoded_mode):
-        raise ValueError("shadow_state.json has unknown adaptation semantics")
+        raise ValueError("v2_state.json has unknown adaptation semantics")
 
     constants = document.get("constants")
     if not isinstance(constants, dict) or set(constants) != _STATE_CONSTANT_KEYS:
-        raise ValueError("shadow_state.json has an invalid constants object")
+        raise ValueError("v2_state.json has an invalid constants object")
     native_constants = {
-        key: shadow_state_constant_float32(document, key)
+        key: v2_state_constant_float32(document, key)
         for key in _STATE_CONSTANT_KEYS
     }
     expected_defaults = {
@@ -1300,11 +1294,11 @@ def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
     }
     if any(_float32(constants.get(key)) != _float32(value)
            for key, value in expected_defaults.items()):
-        raise ValueError("shadow_state.json constants disagree with the generated contract")
+        raise ValueError("v2_state.json constants disagree with the generated contract")
     if (native_constants["raw_coordinate_scale"] <= 0.0 or
             native_constants["requested_gain"] <= 0.0 or
             native_constants["requested_pop_strength"] <= 0.0):
-        raise ValueError("shadow_state.json has invalid runtime constants")
+        raise ValueError("v2_state.json has invalid runtime constants")
     native_requested_gain = _float32(
         native_constants["requested_pop_strength"] *
         _float32(_DEFAULTS.gain_per_pop)
@@ -1313,14 +1307,14 @@ def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
             native_constants["requested_gain"],
             native_requested_gain,
             _REQUESTED_GAIN_AUTHENTICATION_TOLERANCE):
-        raise ValueError("shadow_state.json requested gain disagrees with requested pop")
+        raise ValueError("v2_state.json requested gain disagrees with requested pop")
 
     fields = document.get("fields")
     named = document.get("named_values")
     expected_names = [field["name"] for field in _STATE_FIELDS]
     if (not isinstance(fields, list) or len(fields) != len(_STATE_FIELDS) or
             not isinstance(named, dict) or set(named) != set(expected_names)):
-        raise ValueError("shadow_state.json does not contain the exact state layout")
+        raise ValueError("v2_state.json does not contain the exact state layout")
     typed: Dict[str, Any] = {}
     for index, (serialized, descriptor) in enumerate(zip(fields, _STATE_FIELDS)):
         expected_type = ("float32" if descriptor["gpu_encoding"] == "float" else
@@ -1330,52 +1324,52 @@ def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
                 serialized.get("index") != index or
                 serialized.get("name") != descriptor["name"] or
                 serialized.get("type") != expected_type):
-            raise ValueError(f"shadow_state.json field {index} has unknown semantics")
+            raise ValueError(f"v2_state.json field {index} has unknown semantics")
         value = serialized.get("value")
         if descriptor["gpu_encoding"] == "float":
             serialized_value = _finite_number(
-                value, f"shadow_state.json field {index}")
+                value, f"v2_state.json field {index}")
             value = _finite_float32(
-                serialized_value, f"shadow_state.json field {index}")
+                serialized_value, f"v2_state.json field {index}")
             serialized_named_value = _finite_number(
                 named.get(descriptor["name"]),
-                f"shadow_state.json named_values.{descriptor['name']}",
+                f"v2_state.json named_values.{descriptor['name']}",
             )
             _finite_float32(
                 serialized_named_value,
-                f"shadow_state.json named_values.{descriptor['name']}",
+                f"v2_state.json named_values.{descriptor['name']}",
             )
             # These two JSON fields are redundant serializations of one native word.
             # Compare their serialized values exactly before using the float32 word.
             named_matches = _same_serialized_number(
                 serialized_named_value, serialized_value)
         else:
-            value = _uint32(value, f"shadow_state.json field {index}")
+            value = _uint32(value, f"v2_state.json field {index}")
             named_matches = (
                 _uint32(
                     named.get(descriptor["name"]),
-                    f"shadow_state.json named_values.{descriptor['name']}",
+                    f"v2_state.json named_values.{descriptor['name']}",
                 ) == value
             )
         if not named_matches:
-            raise ValueError(f"shadow_state.json field {index} disagrees with named_values")
+            raise ValueError(f"v2_state.json field {index} disagrees with named_values")
         typed[descriptor["name"]] = value
     _calibration_revision(
         typed["calibration_revision"],
-        "shadow_state.json state calibration_revision",
+        "v2_state.json state calibration_revision",
     )
     if typed["contract_tag_bits"] != coordinate_tag:
-        raise ValueError("shadow_state.json state words have the wrong contract tag")
+        raise ValueError("v2_state.json state words have the wrong contract tag")
     expected_camera_integrity = camera_center_integrity_for_state_values(typed)
     if typed["camera_center_integrity_bits"] != expected_camera_integrity:
-        raise ValueError("shadow_state.json camera center integrity checksum disagrees")
+        raise ValueError("v2_state.json camera center integrity checksum disagrees")
     expected_authorization = coordinate_tag if typed["frame_valid"] > 0.5 else 0
     if typed["renderer_authorization_bits"] != expected_authorization:
-        raise ValueError("shadow_state.json renderer authorization disagrees with frame validity")
+        raise ValueError("v2_state.json renderer authorization disagrees with frame validity")
     if (typed["joint_plane_mode_bits"] != 3 or
             typed["joint_plane_mode_bits"] != decoded_mode or
             typed["mapping_state_reserved_2"] != 0):
-        raise ValueError("shadow_state.json has nonzero reserved mapping state")
+        raise ValueError("v2_state.json has nonzero reserved mapping state")
     _validate_adaptive_controller_tail(typed)
     minimum = _float32(native_constants["raw_coordinate_scale"] * _DEFAULTS.host_floor_min_ratio)
     if decoded_mode == 3 and (
@@ -1385,32 +1379,32 @@ def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
              typed["gain_target_nearest"] < minimum) or
             (typed["gain_seed_mean_nearest"] != 0.0 and
              typed["gain_seed_mean_nearest"] < minimum)):
-        raise ValueError("shadow_state.json Host amplitude reference is below the model prior")
+        raise ValueError("v2_state.json Host amplitude reference is below the model prior")
     budget = _display_budget_for_mode(native_constants["requested_gain"], decoded_mode)
     stored_budget = typed["gain_display_limit"]
     if ((stored_budget != 0.0 or typed["frame_valid"] == 1.0) and
             stored_budget != budget):
-        raise ValueError("shadow_state.json adaptive representation budget disagrees with stream strength")
+        raise ValueError("v2_state.json adaptive representation budget disagrees with stream strength")
 
     decoded = document.get("decoded")
     if not isinstance(decoded, dict) or set(decoded) != _DECODED_KEYS:
-        raise ValueError("shadow_state.json has an invalid decoded object")
+        raise ValueError("v2_state.json has an invalid decoded object")
     if not isinstance(decoded.get("frame_valid"), bool) or not isinstance(
             decoded.get("camera_valid"), bool):
-        raise ValueError("shadow_state.json decoded validity fields must be boolean")
+        raise ValueError("v2_state.json decoded validity fields must be boolean")
     if (typed["frame_valid"] not in (0.0, 1.0) or
             decoded["frame_valid"] != (typed["frame_valid"] > 0.5)):
-        raise ValueError("shadow_state.json has an invalid or inconsistent frame_valid flag")
+        raise ValueError("v2_state.json has an invalid or inconsistent frame_valid flag")
     _calibration_revision(
         decoded.get("calibration_revision"),
-        "shadow_state.json decoded.calibration_revision",
+        "v2_state.json decoded.calibration_revision",
     )
     for key in ("contract_tag", "camera_center_integrity_bits",
                 "renderer_authorization_bits"):
-        _uint32(decoded.get(key), f"shadow_state.json decoded.{key}")
+        _uint32(decoded.get(key), f"v2_state.json decoded.{key}")
     native_decoded = {
         key: _finite_float32(
-            decoded.get(key), f"shadow_state.json decoded.{key}")
+            decoded.get(key), f"v2_state.json decoded.{key}")
         for key in ("requested_gain", "requested_pop_strength", "latched_scale",
                     "convergence_curve", "container_scale", "effective_gain")
     }
@@ -1442,7 +1436,7 @@ def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
          if key in _DECODED_FLOAT_KEYS else decoded.get(key) != value)
         for key, value in expected_decoded.items()
     ):
-        raise ValueError("shadow_state.json decoded values disagree with the state words")
+        raise ValueError("v2_state.json decoded values disagree with the state words")
     convergence_valid = (
         typed["convergence_curve"] == _DEFAULTS.convergence_curve_default)
     if (typed["container_scale"] != 1.0 or
@@ -1459,68 +1453,65 @@ def validate_shadow_state_document(document: Any) -> Dict[str, Any]:
                 typed["center"] != 0.0 or typed["inverse_scale"] != 0.0 or
                 typed["convergence_curve"] !=
                 _DEFAULTS.convergence_curve_default))):
-        raise ValueError("shadow_state.json decoded safety state is out of range")
+        raise ValueError("v2_state.json decoded safety state is out of range")
     return typed
 
 
-def validate_shadow_frame_stats_document(document: Any) -> Dict[str, float]:
-    """Validate one parsed ``shadow_frame_stats.json`` under its independent schema."""
+def validate_v2_frame_stats_document(document: Any) -> Dict[str, float]:
+    """Validate one parsed ``v2_frame_stats.json`` under its independent schema."""
 
     expected_root = {"schema", "coordinate_contract", "source", "named_values"}
     if not isinstance(document, dict) or set(document) != expected_root:
-        raise ValueError("shadow_frame_stats.json has missing or unknown root fields")
-    if document.get("schema") != SHADOW_FRAME_STATS_DUMP_SCHEMA:
-        raise ValueError("shadow_frame_stats.json has an unknown serialization schema")
+        raise ValueError("v2_frame_stats.json has missing or unknown root fields")
+    if document.get("schema") != V2_FRAME_STATS_DUMP_SCHEMA:
+        raise ValueError("v2_frame_stats.json has an unknown serialization schema")
     _require_coordinate_binding(
         document.get("coordinate_contract"),
         "frame_stats_word_count",
         len(_FRAME_STATS_FIELDS),
     )
     if document.get("source") != _CONTRACT["frame_stats"]["source"]:
-        raise ValueError("shadow_frame_stats.json has an unknown source")
+        raise ValueError("v2_frame_stats.json has an unknown source")
     named = document.get("named_values")
     names = [field["name"] for field in _FRAME_STATS_FIELDS]
     if not isinstance(named, dict) or set(named) != set(names):
-        raise ValueError("shadow_frame_stats.json does not contain the exact stats layout")
-    values = {name: _finite_float32(named[name], f"shadow_frame_stats.json {name}")
+        raise ValueError("v2_frame_stats.json does not contain the exact stats layout")
+    values = {name: _finite_float32(named[name], f"v2_frame_stats.json {name}")
               for name in names}
     if values["valid"] not in (0.0, 1.0):
-        raise ValueError("shadow_frame_stats.json valid must be zero or one")
+        raise ValueError("v2_frame_stats.json valid must be zero or one")
     valid_count = values["valid_count"]
     texel_count = values["texel_count"]
     if (valid_count < 0.0 or texel_count <= 0.0 or valid_count > texel_count or
             valid_count != math.floor(valid_count) or
             texel_count != math.floor(texel_count) or
             values["population_std"] < 0.0):
-        raise ValueError("shadow_frame_stats.json has invalid counts or spread")
+        raise ValueError("v2_frame_stats.json has invalid counts or spread")
     if values["valid"] > 0.5:
         if (valid_count != texel_count or values["maximum"] < values["minimum"]):
-            raise ValueError("shadow_frame_stats.json valid statistics are inconsistent")
+            raise ValueError("v2_frame_stats.json valid statistics are inconsistent")
     elif any(values[key] != 0.0 for key in
              ("mean", "population_std", "minimum", "maximum")):
-        raise ValueError("shadow_frame_stats.json invalid statistics must be canonical zero")
+        raise ValueError("v2_frame_stats.json invalid statistics must be canonical zero")
     if values["percentile_valid"] not in (0.0, 1.0):
-        raise ValueError("shadow_frame_stats.json percentile validity must be zero or one")
+        raise ValueError("v2_frame_stats.json percentile validity must be zero or one")
     if values["percentile_valid"] == 1.0:
         if (values["valid"] != 1.0 or values["percentile_bin_width"] < 0.0 or
                 not values["minimum"] <= values["percentile_low"] <=
                 values["percentile_high"] <= values["maximum"]):
-            raise ValueError("shadow_frame_stats.json quantile statistics are inconsistent")
+            raise ValueError("v2_frame_stats.json quantile statistics are inconsistent")
     elif any(values[key] != 0.0 for key in
              ("percentile_low", "percentile_high", "percentile_bin_width")):
-        raise ValueError("shadow_frame_stats.json unavailable quantiles must be canonical zero")
+        raise ValueError("v2_frame_stats.json unavailable quantiles must be canonical zero")
     return values
 
 
-def _validate_shadow_manifest_summary(value: Any) -> Dict[str, Any]:
-    expected_keys = _DECODED_KEYS | {
-        "raw_coordinate_scale", "rendered_output_selected",
-    }
+def _validate_v2_state_manifest_summary(value: Any) -> Dict[str, Any]:
+    expected_keys = _DECODED_KEYS | {"raw_coordinate_scale"}
     if not isinstance(value, dict) or set(value) != expected_keys:
         raise ValueError("dump_manifest.json has an invalid V2 state summary")
     if (value.get("frame_valid") is not True or
-            value.get("camera_valid") is not True or
-            value.get("rendered_output_selected") is not True):
+            value.get("camera_valid") is not True):
         raise ValueError("dump_manifest.json has an invalid V2 state summary")
     _calibration_revision(
         value.get("calibration_revision"),
@@ -1951,8 +1942,8 @@ def _validate_final_parallax_manifest(document: Dict[str, Any]) -> Dict[str, Any
     contract = coordinate_contract.FINAL_PARALLAX
     expected = {
         "contract_schema": contract.schema,
-        "artifact": "shadow_final_parallax.f32",
-        "warp_input_artifact": "shadow_final_parallax.f32",
+        "artifact": "v2_final_parallax.f32",
+        "warp_input_artifact": "v2_final_parallax.f32",
         "authority": contract.authority,
         "publication_policy": contract.publication_policy,
         "reuse_policy": contract.reuse_policy,
@@ -2114,11 +2105,11 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         raise ValueError("dump matched observation timestamp must be nonzero")
     schema = document["schema"]
     renderer = document.get("renderer")
-    shadow = document.get("parallax_v2_shadow")
+    v2_state_entry = document.get("parallax_v2_state")
     artifacts = document.get("artifacts")
     dimensions = document.get("dimensions")
     if not all(isinstance(value, dict) for value in
-               (renderer, shadow, artifacts, dimensions)):
+               (renderer, v2_state_entry, artifacts, dimensions)):
         raise ValueError("dump_manifest.json is missing its V2 geometry objects")
     if "actual_original_legacy_M.u32" in artifacts:
         raise ValueError("dump_manifest.json advertises retired render-only legacy t8 mask")
@@ -2139,25 +2130,21 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
                 f"dump_manifest.json advertises retired schema-38 artifact {name}")
 
     shader = coordinate_contract.SHADER_IMPLEMENTATION
-    expected_shadow_shader = {
+    expected_state_shader = {
         "source_closure_schema": shader.source_closure_schema,
         "source_compile_flags": shader.source_compile_flags,
         "source_macro_count": shader.source_macro_count,
         "source_closure_sha256": shader.source_closure_sha256,
     }
-    if (set(shadow) != {
-            "requested", "active", "rendered_output_selected", "shader_source", "state"} or
-            shadow.get("requested") is not False or
-            shadow.get("active") is not True or
-            shadow.get("rendered_output_selected") is not True or
-            shadow.get("shader_source") != expected_shadow_shader):
-        raise ValueError("dump_manifest.json has an invalid V2 shadow attribution")
-    shadow_state_summary = _validate_shadow_manifest_summary(shadow.get("state"))
+    if (set(v2_state_entry) != {"shader_source", "state"} or
+            v2_state_entry.get("shader_source") != expected_state_shader):
+        raise ValueError("dump_manifest.json has an invalid V2 state attribution")
+    v2_state_summary = _validate_v2_state_manifest_summary(v2_state_entry.get("state"))
 
     state_descriptor = _required_hashed_artifact(
-        artifacts, "shadow_state.json", "V2 shadow-state")
+        artifacts, "v2_state.json", "V2 state")
     stats_descriptor = _required_hashed_artifact(
-        artifacts, "shadow_frame_stats.json", "V2 frame-statistics")
+        artifacts, "v2_frame_stats.json", "V2 frame-statistics")
     if (state_descriptor.get("stage") !=
             "parallax-v2 shot calibration and attenuation state" or
             stats_descriptor.get("stage") != "parallax-v2 current-frame moments"):
@@ -2208,19 +2195,13 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
     final_parallax = _validate_final_parallax_manifest(document)
     warp_map = _validate_warp_map_manifest(
         document, artifacts, dimensions, input_mode,
-        shadow_state_summary["joint_plane_mode"])
+        v2_state_summary["joint_plane_mode"])
 
-    active = shadow.get("active")
     selected = renderer.get("parallax_v2_render_selected")
-    if not isinstance(active, bool) or not isinstance(selected, bool):
+    if not isinstance(selected, bool):
         raise ValueError("dump_manifest.json has invalid V2 availability flags")
-    shadow_selected = shadow.get("rendered_output_selected")
-    if not isinstance(shadow_selected, bool) or shadow_selected != selected:
-        raise ValueError("dump_manifest.json V2 selection flags disagree")
-    if selected and not active:
-        raise ValueError("dump_manifest.json selects V2 without an active producer")
-    if subtitle_live and (not active or not selected):
-        raise ValueError("active text protection requires selected V2 geometry")
+    if not selected:
+        raise ValueError("dump_manifest.json does not select the V2 renderer")
     requested = renderer.get("parallax_v2_render_requested")
     mapping_matches = renderer.get("mapping_artifacts_match_selected_renderer")
     actual_renderer = renderer.get("actual_draw_renderer")
@@ -2231,49 +2212,43 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         raise ValueError("actual draw renderer has an unknown source or map attribution")
     if (not isinstance(requested, bool) or
             not isinstance(mapping_matches, bool) or
-            (selected and not requested) or
+            not requested or
             mapping_matches != warp_map["available"]):
         raise ValueError("dump_manifest.json has invalid V2 renderer request attribution")
 
-    expected_position = ('ordinary Base inverse + depth_input_region embedding' if input_mode == "window-region" else 'ordinary Base inverse') if selected else None
+    expected_position = ('ordinary Base inverse + depth_input_region embedding' if input_mode == "window-region" else 'ordinary Base inverse')
     expected_authority = (
-        ("authenticated ordinary Base inverse with depth-input-region embedding"
-         if input_mode == "window-region" else
-         "authenticated-ordinary-base-inverse")
-        if selected else None
+        "authenticated ordinary Base inverse with depth-input-region embedding"
+        if input_mode == "window-region" else
+        "authenticated-ordinary-base-inverse"
     )
     expected_inverse = (
         "at-most-11-step authenticated Base inverse; no subtitle selector or synthetic fill"
-        if selected else None
     )
     expected_coordinate_role = (
-        "shadow_coordinate is diagnostic only; it has no renderer authority"
-        if selected else None
+        "v2_coordinate is diagnostic only; it has no renderer authority"
     )
     _require_current_live_shader_source(document)
     expected_vertical_role = (
         "least column-wise upper envelope v+ >= candidate with adjacent-row source-U change <= "
         "max_vertical_shear/content_width; diagnostic evidence only"
-        if selected else None
     )
     expected_conditioned_role = (
         "fixed 75/25 share of column upper/lower envelopes; may raise or lower candidate and "
         "feeds the row majorant"
-        if selected else None
     )
     expected_final_role = (
-        "the ordinary inverse samples the slope-limited eye field including any text groups"
-        if selected else None)
-    expected_collar_defocus = ({
+        "the ordinary inverse samples the slope-limited eye field including any text groups")
+    expected_collar_defocus = {
         "enabled": False,
         "role": ("disabled after live hand-boundary halo regression; live color uses one "
                  "linear sample at the inverse-warped coordinate"),
         "kernel": "none",
         "hdr": "native source sample; no clamp, tone map, or gamma conversion",
-    } if selected else None)
+    }
     if (renderer.get("authority") != expected_authority or
             renderer.get("parallax_v2_inverse") != expected_inverse or
-            (renderer.get("live_shader_source") is not None) != selected or
+            renderer.get("live_shader_source") is None or
             renderer.get("parallax_v2_coordinate_role") != expected_coordinate_role or
             renderer.get("parallax_v2_position_field") != expected_position or
             renderer.get("parallax_v2_vertical_majorant_role") != expected_vertical_role or
@@ -2284,15 +2259,15 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         raise ValueError("dump_manifest.json has unknown V2 conditioner attribution")
 
     expected_artifacts = {
-        "shadow_coordinate.f32": (
+        "v2_coordinate.f32": (
             "parallax-v2 canonical coordinate diagnostic", True),
-        "shadow_candidate_parallax.f32": (
+        "v2_candidate_parallax.f32": (
             "parallax-v2 pre-limiter candidate displacement", True),
-        "shadow_vertical_majorant.f32": (
+        "v2_vertical_majorant.f32": (
             "parallax-v2 vertical shear-limiter intermediate", False),
-        "shadow_vertical_conditioned.f32":
+        "v2_vertical_conditioned.f32":
             ("parallax-v2 orientation-selective vertical conditioner", False),
-        "shadow_final_parallax.f32": (
+        "v2_final_parallax.f32": (
             "parallax-v2 final displacement field of the scene", True),
     }
     for name, (stage, required) in expected_artifacts.items():
@@ -2305,7 +2280,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
             expected_keys = expected_keys | {"sha256"}
         if (not isinstance(descriptor, dict) or
                 set(descriptor) != expected_keys or
-                descriptor.get("available") is not active or
+                descriptor.get("available") is not True or
                 descriptor.get("required") is not required or
                 descriptor.get("stage") != stage or
                 not isinstance(descriptor.get("description"), str) or
@@ -2317,107 +2292,104 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
                 "dump_manifest.json geometry artifact lacks a valid content sha256")
     dimension_names = _GEOMETRY_CHAIN_FIELDS
     geometry_dimensions = [dimensions.get(name) for name in dimension_names]
-    if active:
-        if any(not isinstance(value, dict) for value in geometry_dimensions):
-            raise ValueError("dump_manifest.json omits an active V2 geometry dimension")
-        expected_dimensions = geometry_dimensions[0]
-        if (set(expected_dimensions) != {"width", "height", "format", "format_value"} or
-                type(expected_dimensions["width"]) is not int or
-                type(expected_dimensions["height"]) is not int or
-                expected_dimensions["width"] <= 0 or expected_dimensions["height"] <= 0 or
-                expected_dimensions["format"] != "DXGI_FORMAT_R32_FLOAT" or
-                expected_dimensions["format_value"] != 41 or
-                any(value != expected_dimensions for value in geometry_dimensions[1:])):
-            raise ValueError("dump_manifest.json V2 geometry dimensions disagree")
+    if any(not isinstance(value, dict) for value in geometry_dimensions):
+        raise ValueError("dump_manifest.json omits an active V2 geometry dimension")
+    expected_dimensions = geometry_dimensions[0]
+    if (set(expected_dimensions) != {"width", "height", "format", "format_value"} or
+            type(expected_dimensions["width"]) is not int or
+            type(expected_dimensions["height"]) is not int or
+            expected_dimensions["width"] <= 0 or expected_dimensions["height"] <= 0 or
+            expected_dimensions["format"] != "DXGI_FORMAT_R32_FLOAT" or
+            expected_dimensions["format_value"] != 41 or
+            any(value != expected_dimensions for value in geometry_dimensions[1:])):
+        raise ValueError("dump_manifest.json V2 geometry dimensions disagree")
 
-        geometry_width = expected_dimensions["width"]
-        geometry_height = expected_dimensions["height"]
-        capture_grid = _capture_grid_relation(geometry_width, geometry_height)
-        if capture_grid is None:
+    geometry_width = expected_dimensions["width"]
+    geometry_height = expected_dimensions["height"]
+    capture_grid = _capture_grid_relation(geometry_width, geometry_height)
+    if capture_grid is None:
+        raise ValueError(
+            "active V2 geometry is neither calibrated DAV2 nor an exact single-high grid")
+    composite_runtime = document.get("composite_runtime_provenance")
+    if capture_grid[0] == "single-high-convex2x":
+        raw_proof = document.get(coordinate_contract.CAPTURE_PROVENANCE_KEY)
+        expected_dav2 = (
+            raw_proof.get("onnx_sha256") if isinstance(raw_proof, dict) else None)
+        expected_preprocess = (
+            raw_proof.get("preprocess_source_closure_sha256")
+            if isinstance(raw_proof, dict) else None)
+        validate_composite_runtime_provenance(
+            composite_runtime,
+            expected_dav2_onnx_sha256=expected_dav2,
+            expected_preprocess_source_closure_sha256=expected_preprocess,
+            capture_manifest=document)
+    elif composite_runtime is not None:
+        raise ValueError(
+            "legacy DAV2 dump must not claim fused composite runtime provenance")
+    if subtitle_live and not coordinate_contract.text_mask_field_is_calibrated(
+            geometry_width, geometry_height):
+        raise ValueError(
+            "active text protection requires a calibrated live field")
+    model_dimensions = dimensions.get("model_input")
+    raw_dimensions = dimensions.get("raw_depth")
+    source_dimensions = dimensions.get("source")
+    analysis_source_dimensions = dimensions.get("analysis_source")
+    if (not isinstance(model_dimensions, dict) or
+            set(model_dimensions) != {"width", "height", "channels", "layout", "dtype"} or
+            model_dimensions.get("width") != geometry_width or
+            model_dimensions.get("height") != geometry_height or
+            model_dimensions.get("channels") != 3 or
+            model_dimensions.get("layout") != "NCHW" or
+            model_dimensions.get("dtype") != "float32-le" or
+            not isinstance(raw_dimensions, dict) or
+            set(raw_dimensions) != {"width", "height", "format"} or
+            raw_dimensions.get("width") != geometry_width or
+            raw_dimensions.get("height") != geometry_height or
+            raw_dimensions.get("format") != "float32-le structured buffer"):
+        raise ValueError("dump_manifest.json crop-local tensor dimensions disagree")
+    expected_texture_keys = {"width", "height", "format", "format_value"}
+    if (not isinstance(source_dimensions, dict) or
+            set(source_dimensions) != expected_texture_keys or
+            not isinstance(analysis_source_dimensions, dict) or
+            set(analysis_source_dimensions) != expected_texture_keys or
+            type(source_dimensions.get("width")) is not int or
+            type(source_dimensions.get("height")) is not int or
+            source_dimensions["width"] <= 0 or source_dimensions["height"] <= 0 or
+            type(analysis_source_dimensions.get("width")) is not int or
+            type(analysis_source_dimensions.get("height")) is not int or
+            analysis_source_dimensions["width"] <= 0 or
+            analysis_source_dimensions["height"] <= 0 or
+            (source_dimensions["format"], source_dimensions["format_value"]) not in {
+                ("DXGI_FORMAT_B8G8R8A8_UNORM", 87),
+                ("DXGI_FORMAT_B8G8R8X8_UNORM", 88),
+                ("DXGI_FORMAT_R8G8B8A8_UNORM", 28),
+                ("DXGI_FORMAT_R16G16B16A16_FLOAT", 10)} or
+            analysis_source_dimensions["format"] != source_dimensions["format"] or
+            analysis_source_dimensions["format_value"] !=
+            source_dimensions["format_value"]):
+        raise ValueError("dump_manifest.json has invalid analysis-source dimensions")
+    for label, extent in (
+            ("source", source_dimensions),
+            ("analysis-source", analysis_source_dimensions)):
+        extent_width = extent["width"]
+        extent_height = extent["height"]
+        if not source_raster_within_budget(extent_width, extent_height):
             raise ValueError(
-                "active V2 geometry is neither calibrated DAV2 nor an exact single-high grid")
-        composite_runtime = document.get("composite_runtime_provenance")
-        if capture_grid[0] == "single-high-convex2x":
-            raw_proof = document.get(coordinate_contract.CAPTURE_PROVENANCE_KEY)
-            expected_dav2 = (
-                raw_proof.get("onnx_sha256") if isinstance(raw_proof, dict) else None)
-            expected_preprocess = (
-                raw_proof.get("preprocess_source_closure_sha256")
-                if isinstance(raw_proof, dict) else None)
-            validate_composite_runtime_provenance(
-                composite_runtime,
-                expected_dav2_onnx_sha256=expected_dav2,
-                expected_preprocess_source_closure_sha256=expected_preprocess,
-                capture_manifest=document)
-        elif composite_runtime is not None:
-            raise ValueError(
-                "legacy DAV2 dump must not claim fused composite runtime provenance")
-        if subtitle_live and not coordinate_contract.text_mask_field_is_calibrated(
-                geometry_width, geometry_height):
-            raise ValueError(
-                "active text protection requires a calibrated live field")
-        model_dimensions = dimensions.get("model_input")
-        raw_dimensions = dimensions.get("raw_depth")
-        source_dimensions = dimensions.get("source")
-        analysis_source_dimensions = dimensions.get("analysis_source")
-        if (not isinstance(model_dimensions, dict) or
-                set(model_dimensions) != {"width", "height", "channels", "layout", "dtype"} or
-                model_dimensions.get("width") != geometry_width or
-                model_dimensions.get("height") != geometry_height or
-                model_dimensions.get("channels") != 3 or
-                model_dimensions.get("layout") != "NCHW" or
-                model_dimensions.get("dtype") != "float32-le" or
-                not isinstance(raw_dimensions, dict) or
-                set(raw_dimensions) != {"width", "height", "format"} or
-                raw_dimensions.get("width") != geometry_width or
-                raw_dimensions.get("height") != geometry_height or
-                raw_dimensions.get("format") != "float32-le structured buffer"):
-            raise ValueError("dump_manifest.json crop-local tensor dimensions disagree")
-        expected_texture_keys = {"width", "height", "format", "format_value"}
-        if (not isinstance(source_dimensions, dict) or
-                set(source_dimensions) != expected_texture_keys or
-                not isinstance(analysis_source_dimensions, dict) or
-                set(analysis_source_dimensions) != expected_texture_keys or
-                type(source_dimensions.get("width")) is not int or
-                type(source_dimensions.get("height")) is not int or
-                source_dimensions["width"] <= 0 or source_dimensions["height"] <= 0 or
-                type(analysis_source_dimensions.get("width")) is not int or
-                type(analysis_source_dimensions.get("height")) is not int or
-                analysis_source_dimensions["width"] <= 0 or
-                analysis_source_dimensions["height"] <= 0 or
-                (source_dimensions["format"], source_dimensions["format_value"]) not in {
-                    ("DXGI_FORMAT_B8G8R8A8_UNORM", 87),
-                    ("DXGI_FORMAT_B8G8R8X8_UNORM", 88),
-                    ("DXGI_FORMAT_R8G8B8A8_UNORM", 28),
-                    ("DXGI_FORMAT_R16G16B16A16_FLOAT", 10)} or
-                analysis_source_dimensions["format"] != source_dimensions["format"] or
-                analysis_source_dimensions["format_value"] !=
-                source_dimensions["format_value"]):
-            raise ValueError("dump_manifest.json has invalid analysis-source dimensions")
-        for label, extent in (
-                ("source", source_dimensions),
-                ("analysis-source", analysis_source_dimensions)):
-            extent_width = extent["width"]
-            extent_height = extent["height"]
-            if not source_raster_within_budget(extent_width, extent_height):
-                raise ValueError(
-                    f"dump_manifest.json {label} dimensions exceed supported Host SBS V2 bounds")
-        if input_mode == "window-region":
-            source_capture_grid = _window_grid_relation(
-                source_dimensions["width"], source_dimensions["height"],
-                analysis_source_dimensions["width"], analysis_source_dimensions["height"],
-                geometry_width, geometry_height)
-        else:
-            source_capture_grid = capture_grid_relation_for_source(
-                source_dimensions["width"], source_dimensions["height"],
-                geometry_width, geometry_height)
-        if source_capture_grid is None:
-            raise ValueError(
-                "active V2 geometry does not match the exact source-derived production profile")
-        capture_grid = source_capture_grid
-    elif any(value is not None for value in geometry_dimensions):
-        raise ValueError("dump_manifest.json exposes inactive V2 geometry dimensions")
-    if "shadow_base_final_parallax" in dimensions:
+                f"dump_manifest.json {label} dimensions exceed supported Host SBS V2 bounds")
+    if input_mode == "window-region":
+        source_capture_grid = _window_grid_relation(
+            source_dimensions["width"], source_dimensions["height"],
+            analysis_source_dimensions["width"], analysis_source_dimensions["height"],
+            geometry_width, geometry_height)
+    else:
+        source_capture_grid = capture_grid_relation_for_source(
+            source_dimensions["width"], source_dimensions["height"],
+            geometry_width, geometry_height)
+    if source_capture_grid is None:
+        raise ValueError(
+            "active V2 geometry does not match the exact source-derived production profile")
+    capture_grid = source_capture_grid
+    if "v2_base_final_parallax" in dimensions:
         raise ValueError("dump_manifest.json describes a second scene field in the producer")
 
     region_summary = document.get("window_region")
@@ -2462,23 +2434,18 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
     return {
         "manifest_schema": schema,
         "matched_observation_timestamp_us": timestamp,
-        "active": active,
-        "rendered_output_selected": selected,
         "mapping_artifacts_match_selected_renderer": mapping_matches,
         "actual_draw_renderer": actual_renderer,
         "position_field": expected_position,
         "subtitle_render_enabled": selected_map["render_enabled"],
-        "vertical_majorant_available": active,
-        "vertical_conditioned_available": active,
         "capture_grid_kind": capture_grid[0],
         "capture_grid_scale": capture_grid[1],
         "embedded_dav2_width": capture_grid[2],
         "embedded_dav2_height": capture_grid[3],
         "composite_runtime_authenticated": composite_runtime is not None,
-        "depth_input_region_available": True,
         "depth_input_mode": input_mode,
         "position_authority": (
-            ["shadow_final_parallax"] +
+            ["v2_final_parallax"] +
             ([_SUBTITLE_ARTIFACT_DIMENSIONS["band"],
               _SUBTITLE_ARTIFACT_DIMENSIONS["identity"], "render_source"]
              if subtitle_live else []) +
@@ -2490,7 +2457,7 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         "gpu_trace": gpu_trace,
         "final_parallax": final_parallax,
         "warp_map": warp_map,
-        "shadow_state_summary": shadow_state_summary,
+        "v2_state_summary": v2_state_summary,
     }
 
 
@@ -2500,11 +2467,11 @@ def _is_sha256_hex(value: Any) -> bool:
 
 
 _GEOMETRY_CHAIN_FIELDS = (
-    "shadow_coordinate",
-    "shadow_candidate_parallax",
-    "shadow_vertical_majorant",
-    "shadow_vertical_conditioned",
-    "shadow_final_parallax",
+    "v2_coordinate",
+    "v2_candidate_parallax",
+    "v2_vertical_majorant",
+    "v2_vertical_conditioned",
+    "v2_final_parallax",
 )
 
 
@@ -3069,7 +3036,7 @@ def _verify_subtitle_conditioning_artifacts(
         analysis_generation: int, source_width: int, source_height: int,
         field_width: int, field_height: int,
         tensor_content: tuple[int, int, int, int],
-        gpu_trace: Dict[str, Any], shadow_state: Dict[str, Any],
+        gpu_trace: Dict[str, Any], v2_state: Dict[str, Any],
         joint_plane_mode: int = 3, requested_gain: float | None = None) -> Dict[str, Any]:
     """Verify the current mask, its depth owner, and exact native band."""
     import json
@@ -3093,8 +3060,8 @@ def _verify_subtitle_conditioning_artifacts(
     # is an observation of the completed frame's text made against the kept depth: the plane
     # state names the completed frame and its source time, while the scene's state keeps the
     # clock of the earlier frame the depth was inferred for.
-    state_timestamp = _uint64_words(shadow_state["gain_last_observation_low"],
-                                    shadow_state["gain_last_observation_high"])
+    state_timestamp = _uint64_words(v2_state["gain_last_observation_low"],
+                                    v2_state["gain_last_observation_high"])
     identity_payload = _read_hashed_artifact(dump_dir, artifacts, _SUBTITLE_ARTIFACT_FILES["identity"])
     identity_words = _uint32_words(identity_payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT6 identity")
     # Identity words 20..21 are the clock the draw compares with the scene's state: the
@@ -3120,12 +3087,12 @@ def _verify_subtitle_conditioning_artifacts(
     # completion, its source time is the kept clock.
     owner = _gpu_trace_depth_owner(gpu_trace["records"], matched_trace) if traced_reuse else None
     scene_ready = bool(
-        shadow_state["frame_valid"] == 1.0 and
-        shadow_state["renderer_authorization_bits"] == _CONTRACT_TAG and
-        shadow_state["joint_plane_mode_bits"] == 3 and
+        v2_state["frame_valid"] == 1.0 and
+        v2_state["renderer_authorization_bits"] == _CONTRACT_TAG and
+        v2_state["joint_plane_mode_bits"] == 3 and
         identity_clock == state_timestamp and identity_clock != 0 and
         (owner is None or owner["observation_timestamp_us"] == state_timestamp) and
-        shadow_state["control_reserved_0"] == 0)
+        v2_state["control_reserved_0"] == 0)
     if (_uint64_words(*identity_words[24:26]) != publication_timestamp or
             bool(identity_words[26]) != scene_ready):
         raise ValueError("Text observation differs from the publication or scene")
@@ -3494,10 +3461,8 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
     with open(manifest_path, encoding="utf-8") as handle:
         manifest = json.load(handle)
     fragment = validate_v2_dump_manifest_document(manifest)
-    if not fragment["active"]:
-        raise ValueError("dump has no active V2 geometry to verify")
 
-    dimensions = manifest["dimensions"]["shadow_final_parallax"]
+    dimensions = manifest["dimensions"]["v2_final_parallax"]
     height, width = int(dimensions["height"]), int(dimensions["width"])
     artifacts = manifest["artifacts"]
 
@@ -3526,28 +3491,25 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
             raise ValueError(f"{name} content hash mismatch")
         return payload, document
 
-    _, shadow_state_document = read_hashed_json_artifact("shadow_state.json")
-    shadow_state = validate_shadow_state_document(shadow_state_document)
-    _, shadow_stats_document = read_hashed_json_artifact("shadow_frame_stats.json")
-    shadow_stats = validate_shadow_frame_stats_document(shadow_stats_document)
-    if shadow_state_document.get("rendered_output_selected") is not True:
-        raise ValueError("shadow_state.json is not selected renderer state")
-    expected_frame_valid = shadow_frame_valid_from_statistics(
-        shadow_state_document, shadow_stats)
-    if (shadow_state["frame_valid"] > 0.5) != expected_frame_valid:
-        raise ValueError("V2 shadow state disagrees with its exact-frame statistics")
-    expected_shadow_summary = dict(shadow_state_document["decoded"])
-    expected_shadow_summary["raw_coordinate_scale"] = (
-        shadow_state_document["constants"]["raw_coordinate_scale"])
-    expected_shadow_summary["rendered_output_selected"] = True
-    summary = fragment["shadow_state_summary"]
+    _, v2_state_document = read_hashed_json_artifact("v2_state.json")
+    v2_state = validate_v2_state_document(v2_state_document)
+    _, v2_stats_document = read_hashed_json_artifact("v2_frame_stats.json")
+    v2_stats = validate_v2_frame_stats_document(v2_stats_document)
+    expected_frame_valid = v2_frame_valid_from_statistics(
+        v2_state_document, v2_stats)
+    if (v2_state["frame_valid"] > 0.5) != expected_frame_valid:
+        raise ValueError("V2 state disagrees with its exact-frame statistics")
+    expected_v2_summary = dict(v2_state_document["decoded"])
+    expected_v2_summary["raw_coordinate_scale"] = (
+        v2_state_document["constants"]["raw_coordinate_scale"])
+    summary = fragment["v2_state_summary"]
     if any(
         (not _same_serialized_number(summary.get(key), value)
          if key in _DECODED_FLOAT_KEYS or key == "raw_coordinate_scale"
          else summary.get(key) != value)
-        for key, value in expected_shadow_summary.items()
+        for key, value in expected_v2_summary.items()
     ):
-        raise ValueError("dump manifest V2 state summary disagrees with shadow_state.json")
+        raise ValueError("dump manifest V2 state summary disagrees with v2_state.json")
 
     input_region_path = os.path.join(os.fspath(dump_dir), "depth_input_region.json")
     try:
@@ -3576,8 +3538,8 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
         input_region["tensor_content_rect"])
     expected_stats_texel_count = float(
         (content_right - content_left) * (content_bottom - content_top))
-    if shadow_stats["texel_count"] != expected_stats_texel_count:
-        raise ValueError("V2 shadow statistics disagree with the exact analysis content")
+    if v2_stats["texel_count"] != expected_stats_texel_count:
+        raise ValueError("V2 statistics disagree with the exact analysis content")
     gpu_trace = _verify_gpu_trace_artifacts(
         dump_dir,
         manifest,
@@ -3648,9 +3610,9 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
         field_height=height,
         tensor_content=input_region["tensor_content_rect"],
         gpu_trace=gpu_trace,
-        joint_plane_mode=shadow_state["joint_plane_mode_bits"],
-        requested_gain=shadow_state_constant_float32(shadow_state_document, "requested_gain"),
-        shadow_state=shadow_state,
+        joint_plane_mode=v2_state["joint_plane_mode_bits"],
+        requested_gain=v2_state_constant_float32(v2_state_document, "requested_gain"),
+        v2_state=v2_state,
     )
     geometry_chain_fields = _GEOMETRY_CHAIN_FIELDS
     fields: Dict[str, Any] = {}
@@ -3663,9 +3625,9 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
         if not np.isfinite(values).all():
             raise ValueError(f"{name}.f32 contains non-finite values")
         fields[name] = values.reshape(height, width)
-    candidate = fields["shadow_candidate_parallax"]
-    if shadow_state["frame_valid"] == 0.0 and (
-            np.any(fields["shadow_coordinate"] != np.float32(0.0)) or
+    candidate = fields["v2_candidate_parallax"]
+    if v2_state["frame_valid"] == 0.0 and (
+            np.any(fields["v2_coordinate"] != np.float32(0.0)) or
             np.any(candidate != np.float32(0.0))):
         raise ValueError("unavailable geometry must publish exact zero coordinate and candidate")
 
@@ -3677,10 +3639,10 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
     majorant, conditioned, final = _replay_v2_limiter_fields(candidate, content_width)
 
     recurrence_fields = [
-        ("shadow_vertical_majorant", majorant),
-        ("shadow_vertical_conditioned", conditioned),
+        ("v2_vertical_majorant", majorant),
+        ("v2_vertical_conditioned", conditioned),
     ]
-    recurrence_fields.append(("shadow_final_parallax", final))
+    recurrence_fields.append(("v2_final_parallax", final))
     for name, recomputed in recurrence_fields:
         if not np.array_equal(fields[name], recomputed):
             mismatch = float(np.max(np.abs(fields[name] - recomputed)))
@@ -3694,7 +3656,7 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
             dump_dir,
             manifest,
             input_region,
-            fields["shadow_final_parallax"],
+            fields["v2_final_parallax"],
         )
 
     return {
@@ -3871,8 +3833,8 @@ __all__ = [
     "GPU_TRACE_SOURCE_CLOSURE_SHA256",
     "GPU_TRACE_TRANSACTION_WORD_COUNT",
     "LIVE_RENDERER_SOURCE_CLOSURE_SHA256",
-    "SHADOW_FRAME_STATS_DUMP_SCHEMA",
-    "SHADOW_STATE_DUMP_SCHEMA",
+    "V2_FRAME_STATS_DUMP_SCHEMA",
+    "V2_STATE_DUMP_SCHEMA",
     "WINDOW_REGION_AUTHORITY_KINDS",
     "WINDOW_REGION_SCHEMA",
     "camera_center_integrity_bits",
@@ -3880,8 +3842,8 @@ __all__ = [
     "adaptation_semantics_for_mode",
     "display_budget_for_mode",
     "generate_float_artifact_previews",
-    "shadow_frame_valid_from_statistics",
-    "shadow_state_constant_float32",
+    "v2_frame_valid_from_statistics",
+    "v2_state_constant_float32",
     "fit_host_sbs_v2_depth_tensor_shape",
     "source_raster_within_budget",
     "expected_capture_grid_for_source",
@@ -3897,8 +3859,8 @@ __all__ = [
     "validate_subtitle_identity_words",
     "validate_window_region_document",
     "validate_v2_dump_manifest_document",
-    "validate_shadow_frame_stats_document",
-    "validate_shadow_state_document",
+    "validate_v2_frame_stats_document",
+    "validate_v2_state_document",
     "validate_parallax_state_words",
     "verify_v2_dump_geometry",
 ]

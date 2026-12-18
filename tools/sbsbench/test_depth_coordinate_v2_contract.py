@@ -245,7 +245,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # Keep a pending floor through invalid observations in camera word 26.
             151: "893a9f35a3428a4bbff2329d93066f377d97913445ee3839d24d72b6039a5328",
             # Extend vertical placement toward the viewer to +0.80.
-            152: "fb1d8785d411f1e96d70aa934422de417db88406e2beb2c6edd319816dcb43bd",
+            152: "6eae71998255a821aa929e45e47fbb9664f8e651957322e611b614d7c4c66474",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -253,14 +253,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0x4F35B97B)
+        self.assertEqual(generator.contract_tag(contract), 0xCEB876CA)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "4f35b97bcd4c6f193495397594cdae3d1fc5d0cacd47c9881476e556bd286a1b",
+            "ceb876ca17fb824c3445af803306e2cfa9a2209ddf1417130ec13785d3868c83",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "bd72d44e0efe3a2f22a4ff130f7114cfa4ebea0d66b235200dd8bd46fb366670",
+            "203d6233878707bf254aeaff06af2f0dda1f818da799b6c06f8433c4bc48d268",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -311,7 +311,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 "percentile_low", "percentile_high", "percentile_valid", "percentile_bin_width",
             ],
         )
-        fields = contract["shadow_state"]["fields"]
+        fields = contract["v2_state"]["fields"]
         self.assertEqual(
             [field["name"] for field in fields],
             [
@@ -334,7 +334,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 ("calibration_revision", 0),
                 ("control_reserved_0", 0),
                 ("contract_tag_bits", generator.CONTRACT_TAG_SENTINEL),
-                ("camera_center_integrity_bits", generator.load_contract()["shadow_state"]["fields"][8]["initial"]),
+                ("camera_center_integrity_bits", generator.load_contract()["v2_state"]["fields"][8]["initial"]),
                 ("renderer_authorization_bits", 0),
                 ("joint_plane_mode_bits", 3),
                 ("mapping_state_reserved_2", 0),
@@ -816,13 +816,13 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         for position, expected_error in enumerate((
                 "constant_buffer physical field order",
                 "frame_stats physical field order",
-                "shadow_state physical field order")):
+                "v2_state physical field order")):
             with self.subTest(layout=position):
                 reordered = copy.deepcopy(original)
                 target = (
                     reordered["constant_buffer"]["fields"],
                     reordered["frame_stats"]["fields"],
-                    reordered["shadow_state"]["fields"],
+                    reordered["v2_state"]["fields"],
                 )[position]
                 left, right = dict(target[0]), dict(target[1])
                 target[0] = {**right, "index": 0}
@@ -916,7 +916,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         locations = (
             ("constant_buffer", "constant_buffer fields"),
             ("frame_stats", "frame_stats fields"),
-            ("shadow_state", "manifest fields"),
+            ("v2_state", "manifest fields"),
         )
         for location, message in locations:
             for mutation in ("swap", "duplicate"):
@@ -943,7 +943,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertIn("V2_STATE_CONTRACT_TAG_BITS(value)", hlsl)
         self.assertIn("V2_CONSTANT_WORD_COUNT 16u", hlsl)
         self.assertIn("V2_FRAME_STATS_WORD_COUNT 12u", hlsl)
-        self.assertIn("V2_SHADOW_STATE_WORD_COUNT 28u", hlsl)
+        self.assertIn("V2_STATE_WORD_COUNT 28u", hlsl)
         self.assertIn("#define V2_MAX_VERTICAL_SHEAR 2.0f", hlsl)
         self.assertIn(
             "static const float v2_max_vertical_shear = V2_MAX_VERTICAL_SHEAR;", hlsl)

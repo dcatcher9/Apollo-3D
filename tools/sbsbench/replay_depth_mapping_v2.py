@@ -9,7 +9,7 @@ the recomputed geometry is deterministic for those bytes, while their originatin
 authoritative only when the capture manifest binds both hashes.  This is **not** an exact
 captured-state replay: shot-latched center and temporal state can differ from the values used by
 the live frame. For an exact captured-state check, use the dump's authenticated
-``shadow_final_parallax`` field as direct-final input; candidate and canonical fields are
+``v2_final_parallax`` field as direct-final input; candidate and canonical fields are
 diagnostic evidence only. HDR color fidelity is not claimed.
 
 The calibrated spatial projection is composed in a fixed order: compute the column-wise upper and
@@ -92,30 +92,30 @@ def _read_json(path: Path) -> Dict[str, Any]:
     return value
 
 
-def _inspect_optional_shadow_state(dump: Path) -> Dict[str, Any]:
-    state_path = dump / "shadow_state.json"
-    stats_path = dump / "shadow_frame_stats.json"
+def _inspect_optional_v2_state(dump: Path) -> Dict[str, Any]:
+    state_path = dump / "v2_state.json"
+    stats_path = dump / "v2_frame_stats.json"
     if not state_path.exists() and not stats_path.exists():
         return {"status": "not-captured"}
     if not state_path.is_file() or not stats_path.is_file():
-        raise ValueError("dump has an incomplete depth-coordinate-v2 shadow-state pair")
+        raise ValueError("dump has an incomplete depth-coordinate-v2 state pair")
     state_document = _read_json(state_path)
-    state = v2_dump_contract.validate_shadow_state_document(state_document)
-    stats = v2_dump_contract.validate_shadow_frame_stats_document(_read_json(stats_path))
-    expected_frame_valid = v2_dump_contract.shadow_frame_valid_from_statistics(
+    state = v2_dump_contract.validate_v2_state_document(state_document)
+    stats = v2_dump_contract.validate_v2_frame_stats_document(_read_json(stats_path))
+    expected_frame_valid = v2_dump_contract.v2_frame_valid_from_statistics(
         state_document, stats)
     if bool(state["frame_valid"] > 0.5) != expected_frame_valid:
-        raise ValueError("dump shadow state disagrees with its current-frame statistics")
+        raise ValueError("dump V2 state disagrees with its current-frame statistics")
     return {
         "status": "validated",
-        "state_schema": v2_dump_contract.SHADOW_STATE_DUMP_SCHEMA,
-        "frame_stats_schema": v2_dump_contract.SHADOW_FRAME_STATS_DUMP_SCHEMA,
+        "state_schema": v2_dump_contract.V2_STATE_DUMP_SCHEMA,
+        "frame_stats_schema": v2_dump_contract.V2_FRAME_STATS_DUMP_SCHEMA,
         "frame_valid": bool(state["frame_valid"] > 0.5),
         "camera_valid": bool(
             state["inverse_scale"] > 0.0 and state["calibration_revision"] > 0),
         "calibration_revision": state["calibration_revision"],
         "frame_stats_valid": bool(stats["valid"] > 0.5),
-        "raw_coordinate_scale": v2_dump_contract.shadow_state_constant_float32(
+        "raw_coordinate_scale": v2_dump_contract.v2_state_constant_float32(
             state_document, "raw_coordinate_scale"),
     }
 
@@ -136,7 +136,7 @@ def _inspect_optional_v2_dump_manifest(dump: Path) -> Dict[str, Any]:
 
 
 def _require_supported_replay_domain(capture: Dict[str, Any]) -> None:
-    if (capture.get("status") == "validated" and capture.get("active") and
+    if (capture.get("status") == "validated" and
             capture.get("depth_input_mode") == "window-region"):
         raise ValueError(
             "ROI-active Dump 3D replay is not implemented: crop-local raw/parallax must "
@@ -151,9 +151,9 @@ def _authenticate_replay_coordinate_scale(
     """Join independently authenticated model, state, and manifest scale claims."""
 
     state_scale = state_capture.get("raw_coordinate_scale")
-    summary = manifest_capture.get("shadow_state_summary")
+    summary = manifest_capture.get("v2_state_summary")
     manifest_scale = summary.get("raw_coordinate_scale") if isinstance(summary, dict) else None
-    for label, value in (("shadow state", state_scale), ("dump manifest", manifest_scale)):
+    for label, value in (("V2 state", state_scale), ("dump manifest", manifest_scale)):
         if (not isinstance(value, (int, float)) or isinstance(value, bool) or
                 not math.isfinite(float(value)) or
                 abs(float(value) - provenance_scale) >
@@ -374,33 +374,27 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("build-dir must contain sunshine.exe and --conf must be readable")
     try:
         model_provenance = raw_model_provenance.inspect_dump(dump)
-        shadow_state_capture = _inspect_optional_shadow_state(dump)
+        v2_state_capture = _inspect_optional_v2_state(dump)
         dump_manifest_capture = _inspect_optional_v2_dump_manifest(dump)
         if dump_manifest_capture.get("status") != "validated":
             raise ValueError("replay requires the current Dump 3D manifest")
-        manifest_active = bool(
-            dump_manifest_capture.get("status") == "validated" and
-            dump_manifest_capture.get("active"))
-        if manifest_active:
-            # Join the manifest to the hashed state, region, geometry-chain, and
-            # selected final field before making any replay-domain decision.
-            verified_geometry = v2_dump_contract.verify_v2_dump_geometry(dump)
-            verified_region = verified_geometry.get("depth_input_region")
-            if (not isinstance(verified_region, dict) or
-                    verified_region.get("mode") !=
-                    dump_manifest_capture.get("depth_input_mode")):
-                raise ValueError(
-                    "verified depth-input region disagrees with the dump manifest")
-        _require_supported_replay_domain(dump_manifest_capture)
-        state_captured = shadow_state_capture.get("status") == "validated"
-        if manifest_active != state_captured:
+        # Join the manifest to the hashed state, region, geometry-chain, and
+        # selected final field before making any replay-domain decision.
+        verified_geometry = v2_dump_contract.verify_v2_dump_geometry(dump)
+        verified_region = verified_geometry.get("depth_input_region")
+        if (not isinstance(verified_region, dict) or
+                verified_region.get("mode") !=
+                dump_manifest_capture.get("depth_input_mode")):
             raise ValueError(
-                "dump V2 manifest availability disagrees with its shadow-state artifacts")
+                "verified depth-input region disagrees with the dump manifest")
+        _require_supported_replay_domain(dump_manifest_capture)
+        if v2_state_capture.get("status") != "validated":
+            raise ValueError(
+                "dump V2 manifest availability disagrees with its V2 state artifacts")
         raw_coordinate_scale, mapping_calibration = _resolve_mapping_calibration(
             model_provenance)
-        if manifest_active:
-            _authenticate_replay_coordinate_scale(
-                raw_coordinate_scale, shadow_state_capture, dump_manifest_capture)
+        _authenticate_replay_coordinate_scale(
+            raw_coordinate_scale, v2_state_capture, dump_manifest_capture)
         _new_output_directory(output)
         raw, raw_shape = _load_raw_depth(dump)
         if raw_model_provenance.file_sha256(dump / "raw_depth.f32") != \
@@ -450,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
             "captured_state_replay": False,
             "captured_state_limitation": (
                 "shot-latched center and temporal state are recomputed, not replayed; exact "
-                "capture replay must use the authenticated shadow_final_parallax field"),
+                "capture replay must use the authenticated v2_final_parallax field"),
             "dump": str(dump),
             "raw_shape": raw_shape,
             "source_geometry": {
@@ -463,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
                 "model_provenance_status": model_provenance.status,
             },
             "raw_model_provenance": model_provenance.to_dict(),
-            "shadow_state_capture": shadow_state_capture,
+            "v2_state_capture": v2_state_capture,
             "dump_manifest_capture": dump_manifest_capture,
             "mapping_calibration": mapping_calibration,
             "color_replay": (

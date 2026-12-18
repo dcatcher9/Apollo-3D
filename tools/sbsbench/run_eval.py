@@ -477,7 +477,7 @@ def label_context_sha(meta):
         "depth_coordinate_v2_calibration_id", "depth_coordinate_v2_raw_shape",
         "extra_args", "depth_step",
         "depth_compensation", "warp_input",
-        "parallax_v2_shadow", "parallax_v2_render", "parallax_v2_live",
+        "parallax_v2_render", "parallax_v2_live",
         "training_labels", "training_label_gate", "metric_runtime",
         "scored_artifact_sha256", "baseline_snapshot_sha256",
         "observation_timeline_artifacts",
@@ -1368,7 +1368,6 @@ def baseline_required_context(candidate_meta):
         # Inference-producing runs require the joined CUDA wrapper. Reference replays that run no
         # TensorRT inference record false; those two provenance classes are not interchangeable.
         "cuda_graph": candidate_meta.get("cuda_graph"),
-        "parallax_v2_shadow": candidate_meta.get("parallax_v2_shadow"),
         "parallax_v2_render": candidate_meta.get("parallax_v2_render"),
         "parallax_v2_live": candidate_meta.get("parallax_v2_live"),
         "conf_sha256": candidate_meta.get("conf_sha256"),
@@ -2109,7 +2108,7 @@ def authoritative_remeasurement_clip_meta(
         contract.get("cuda_graph"), contract.get("cuda_graph_captured"))
     contract_keys = (
         "model", "pop_strength", "cuda_graph", "cuda_graph_captured",
-        "parallax_v2_shadow", "parallax_v2_render",
+        "parallax_v2_render",
     )
     if direct_parallax_run:
         contract_keys += ("warp_input",)
@@ -2162,8 +2161,7 @@ def authoritative_remeasurement_clip_meta(
         raise ValueError(
             f"clips.{clip}: depth_coordinate_v2_gpu must be an enabled object when present")
     for key in ("model", "warp_input", "cuda_graph", "pop_strength",
-                "parallax_v2_shadow", "parallax_v2_render", "depth_step",
-                "depth_reuse_interval"):
+                "parallax_v2_render", "depth_step", "depth_reuse_interval"):
         if key in run_meta:
             if key not in contract:
                 raise ValueError(f"clips.{clip}: harness contract is missing {key}")
@@ -3077,7 +3075,6 @@ def main():
     # The default clip gate runs the production Depth Coordinate V2 renderer
     # renderer. Authenticated direct-geometry replay keeps its own schema-25
     # comparison-only contract and stays off the live flag.
-    expected_v2_shadow = False
     expected_v2_live = not direct_parallax_root
     expected_v2_render = expected_v2_live
     expected_v2_live_contract = {
@@ -3090,7 +3087,7 @@ def main():
         "legacy_levers_applied": False,
         # Structure-consistency metrics score the production candidate-parallax field, not raw
         # model ordering; the harness must declare exactly this artifact contract.
-        "structure_source": "shadow_candidate_parallax",
+        "structure_source": "v2_candidate_parallax",
         "structure_file_pattern": "structure_<frame-id>.png",
         "structure_normalization": "per-frame-finite-minmax-16bit",
     }
@@ -3162,7 +3159,6 @@ def main():
             "depth_step": depth_step,
             "depth_compensation": depth_compensation,
             "cuda_graph": expected_cuda_graph,
-            "parallax_v2_shadow": expected_v2_shadow,
             "parallax_v2_render": expected_v2_render,
             "parallax_v2_live": expected_v2_live,
             "conf_sha256": conf_sha,
@@ -3254,7 +3250,6 @@ def main():
         "pop_strength": expected_pop,
         "joint_plane_mode": expected_joint_mode,
         "cuda_graph": expected_cuda_graph,
-        "parallax_v2_shadow": expected_v2_shadow,
         "parallax_v2_render": expected_v2_render,
         "parallax_v2_live": expected_v2_live,
         "depth_compensation": depth_compensation,
@@ -3336,7 +3331,6 @@ def main():
             "pop_strength": expected_pop,
             "joint_plane_mode": expected_joint_mode,
             "cuda_graph": expected_cuda_graph,
-            "parallax_v2_shadow": expected_v2_shadow,
             "parallax_v2_render": expected_v2_render,
             "cuda_graph_captured": expected_cuda_graph,
         }
@@ -3374,7 +3368,6 @@ def main():
             fail(f"{clip}: {exc}")
         clip_meta = {"model": contract["model"],
                      "cuda_graph": contract["cuda_graph"],
-                     "parallax_v2_shadow": contract["parallax_v2_shadow"],
                      "parallax_v2_render": contract["parallax_v2_render"],
                      "pop_strength": contract["pop_strength"],
                      "joint_plane_mode": contract["joint_plane_mode"],

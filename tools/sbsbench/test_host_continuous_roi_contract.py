@@ -21,8 +21,8 @@ class HostContinuousRoiContractTests(unittest.TestCase):
         legacy.setUp()
         manifest, region_document, mapping = legacy._write_synthetic_roi_geometry_dump(root)
         region = contract.validate_depth_input_region_document(region_document)
-        dimensions = manifest["dimensions"]["shadow_final_parallax"]
-        final = np.fromfile(root / "shadow_final_parallax.f32", dtype="<f4").reshape(
+        dimensions = manifest["dimensions"]["v2_final_parallax"]
+        final = np.fromfile(root / "v2_final_parallax.f32", dtype="<f4").reshape(
             dimensions["height"], dimensions["width"])
         mask = np.asarray(Image.open(root / "warp_mask.png").convert("RGB")).copy()
         return manifest, region, mapping, final, mask

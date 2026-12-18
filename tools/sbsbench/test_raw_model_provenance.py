@@ -425,14 +425,21 @@ class RawModelProvenanceTests(unittest.TestCase):
             conf = root / "bench.conf"
             conf.write_text("", encoding="utf-8")
             output = root / "output"
+            scale = self.CALIBRATION.raw_coordinate_scale
             current_manifest = {
                 "status": "validated",
-                "active": False,
                 "depth_input_mode": "full-source",
+                "v2_state_summary": {"raw_coordinate_scale": scale},
             }
+            current_state = {"status": "validated", "raw_coordinate_scale": scale}
             with mock.patch.object(
                     replay, "_inspect_optional_v2_dump_manifest",
                     return_value=current_manifest), mock.patch.object(
+                        replay, "_inspect_optional_v2_state",
+                        return_value=current_state), mock.patch.object(
+                            replay.v2_dump_contract, "verify_v2_dump_geometry",
+                            return_value={"depth_input_region": {"mode": "full-source"}}
+                        ), mock.patch.object(
                         replay, "_run_checked",
                         side_effect=RuntimeError("stop")) as run_checked:
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

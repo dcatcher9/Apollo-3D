@@ -233,10 +233,10 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
   // Every completion of this estimator publishes the scene's field with its intermediate fields.
   const auto expect_scene = [](const models::depth_observation_views_t &observation) {
     EXPECT_FALSE(observation.base_diagnostics_omitted);
-    EXPECT_TRUE(observation.shadow_vertical_majorant);
-    EXPECT_TRUE(observation.shadow_vertical_conditioned);
-    ASSERT_TRUE(observation.shadow_base_final_parallax);
-    EXPECT_EQ(observation.final_parallax(), observation.shadow_base_final_parallax.Get());
+    EXPECT_TRUE(observation.v2_vertical_majorant);
+    EXPECT_TRUE(observation.v2_vertical_conditioned);
+    ASSERT_TRUE(observation.v2_base_final_parallax);
+    EXPECT_EQ(observation.final_parallax(), observation.v2_base_final_parallax.Get());
   };
   const auto expect_text_state_untouched = [&](const models::depth_observation_views_t &observation, std::uint64_t frame) {
     EXPECT_TRUE(observation.subtitle_work_suppressed);
@@ -326,7 +326,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
 
     ASSERT_NO_FATAL_FAILURE(expect_scene(completed.observation));
     std::vector<std::uint32_t> base;
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.shadow_base_final_parallax.Get(), base));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), completed.observation.v2_base_final_parallax.Get(), base));
     EXPECT_EQ(base.size(), static_cast<std::size_t>(completed.observation.field_width) * completed.observation.field_height);
     if (dump_snapshot) {
       ASSERT_TRUE(completed.observation.raw_model_depth_snapshot);
@@ -538,15 +538,15 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
     EXPECT_FLOAT_EQ(obs.parallax_v2_requested_gain, 2.f * v2::gain_per_pop);
     // At strength 2 the floor is the calibrated raw scale even when mapping is boosted.
     std::vector<std::uint32_t> state, stats;
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.shadow_state.Get(), state));
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.shadow_frame_stats.Get(), stats));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_state.Get(), state));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_frame_stats.Get(), stats));
     const float span = std::bit_cast<float>(stats.at(v2::frame_stat_percentile_high)) -
                        std::bit_cast<float>(stats.at(v2::frame_stat_percentile_low));
     EXPECT_FLOAT_EQ(std::bit_cast<float>(state.at(v2::gain_target_nearest)),
                     std::max(.5f * span, obs.parallax_v2_raw_coordinate_scale));
     std::vector<std::uint32_t> coordinates, candidates;
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.shadow_coordinate.Get(), coordinates));
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.shadow_candidate_parallax.Get(), candidates));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_coordinate.Get(), coordinates));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_candidate_parallax.Get(), candidates));
     ASSERT_EQ(coordinates.size(), candidates.size());
     ASSERT_FALSE(coordinates.empty());
     for (std::size_t i = 0; i < coordinates.size(); i += 997u) {
@@ -680,7 +680,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
       models::depth_step_result_t reference;
       ASSERT_NO_FATAL_FAILURE(complete(*full_grid, frame, true, reference));
       std::vector<std::uint32_t> words;
-      ASSERT_TRUE(read_words(device.Get(), context.Get(), reference.observation.shadow_candidate_parallax.Get(), words));
+      ASSERT_TRUE(read_words(device.Get(), context.Get(), reference.observation.v2_candidate_parallax.Get(), words));
       auto &candidate = reference_candidates[frame - 1u];
       candidate.resize(words.size());
       std::transform(words.begin(), words.end(), candidate.begin(), std::bit_cast<float, std::uint32_t>);
@@ -700,9 +700,9 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
     ASSERT_EQ(observation.field_width, high->width);
     ASSERT_EQ(observation.field_height, high->height);
     ASSERT_EQ(observation.base_diagnostics_omitted, !snapshot);
-    ASSERT_EQ(static_cast<bool>(observation.shadow_candidate_parallax), snapshot);
-    ASSERT_EQ(static_cast<bool>(observation.shadow_vertical_majorant), snapshot);
-    ASSERT_EQ(static_cast<bool>(observation.shadow_vertical_conditioned), snapshot);
+    ASSERT_EQ(static_cast<bool>(observation.v2_candidate_parallax), snapshot);
+    ASSERT_EQ(static_cast<bool>(observation.v2_vertical_majorant), snapshot);
+    ASSERT_EQ(static_cast<bool>(observation.v2_vertical_conditioned), snapshot);
     ASSERT_EQ(static_cast<bool>(observation.raw_model_depth_snapshot), snapshot);
     ASSERT_EQ(static_cast<bool>(observation.model_input_snapshot), snapshot);
 
@@ -711,11 +711,11 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
     ASSERT_EQ(vertical.majorant.size(), candidate.size());
     ASSERT_EQ(vertical.conditioned.size(), candidate.size());
     const auto base = host_sbs_test::exact_q30_horizontal_oracle(vertical.conditioned, high->width, high->height, content->width());
-    ASSERT_NO_FATAL_FAILURE(expect_field(observation.shadow_base_final_parallax.Get(), base, "Base"));
+    ASSERT_NO_FATAL_FAILURE(expect_field(observation.v2_base_final_parallax.Get(), base, "Base"));
     if (snapshot) {
-      ASSERT_NO_FATAL_FAILURE(expect_field(observation.shadow_candidate_parallax.Get(), candidate, "candidate"));
-      ASSERT_NO_FATAL_FAILURE(expect_field(observation.shadow_vertical_majorant.Get(), vertical.majorant, "vertical majorant"));
-      ASSERT_NO_FATAL_FAILURE(expect_field(observation.shadow_vertical_conditioned.Get(), vertical.conditioned, "vertical conditioned"));
+      ASSERT_NO_FATAL_FAILURE(expect_field(observation.v2_candidate_parallax.Get(), candidate, "candidate"));
+      ASSERT_NO_FATAL_FAILURE(expect_field(observation.v2_vertical_majorant.Get(), vertical.majorant, "vertical majorant"));
+      ASSERT_NO_FATAL_FAILURE(expect_field(observation.v2_vertical_conditioned.Get(), vertical.conditioned, "vertical conditioned"));
     }
   }
 }
