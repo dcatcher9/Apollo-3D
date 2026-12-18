@@ -84,7 +84,7 @@ namespace ar_glasses {
         if (retired_local_virtual_display->generation() == session.generation()) {
           return true;
         }
-        BOOST_LOG(error) << "Refusing to overwrite a different "sv << config::local_session_noun(config::video.local_surface == config::video_t::local_surface_e::shutter_monitor) << " virtual-display retirement record."sv;
+        BOOST_LOG(error) << "Refusing to overwrite a different "sv << config::local_session_noun(session.spec().monitor_replacement) << " virtual-display retirement record."sv;
         return false;
       }
       session.begin_retirement(std::move(callbacks), {

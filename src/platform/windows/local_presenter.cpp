@@ -1087,7 +1087,7 @@ namespace platf::dxgi {
         return;
       }
       const double elapsed_seconds = std::chrono::duration<double>(elapsed).count();
-      BOOST_LOG(info) << "Local AR presenter stats: captured="sv << captured_frames
+      BOOST_LOG(info) << session_label << " presenter stats: captured="sv << captured_frames
                       << " presented="sv << presented_frames
                       << " busy_retries="sv << busy_present_retries
                       << " latency_wait_retries="sv << latency_wait_retries
@@ -1229,7 +1229,7 @@ namespace platf::dxgi {
       if (presenter_retry.needs_presentation_slot()) {
         const auto frame_latency_status = WaitForSingleObject(frame_latency_waitable, 0);
         if (frame_latency_status == WAIT_FAILED) {
-          BOOST_LOG(error) << "Local AR presenter frame-latency wait failed: "sv << GetLastError();
+          BOOST_LOG(error) << session_label << " presenter frame-latency wait failed: "sv << GetLastError();
           return false;
         }
         if (frame_latency_status != WAIT_OBJECT_0) {
@@ -1265,7 +1265,7 @@ namespace platf::dxgi {
         }
         if (converter.convert_rgb(*retained_presenter_source, backbuffer.Get(), backbuffer_rtv.Get(), config.hdr, presentation_target) !=
             local_rgb_converter_t::conversion_e::converted) {
-          BOOST_LOG(error) << "Local AR presenter failed to convert a captured frame."sv;
+          BOOST_LOG(error) << session_label << " presenter failed to convert a captured frame."sv;
           return false;
         }
         // A ready/poll-triggered conversion may update a source whose earlier flat output was
@@ -1288,12 +1288,12 @@ namespace platf::dxgi {
         return true;
       }
       if (status == DXGI_ERROR_RESTRICT_TO_OUTPUT_STALE) {
-        BOOST_LOG(info) << "Local AR restricted output changed; reinitializing presentation resources."sv;
+        BOOST_LOG(info) << session_label << " restricted output changed; reinitializing presentation resources."sv;
         presentation_reinit_requested = true;
         return false;
       }
       if (FAILED(status)) {
-        BOOST_LOG(error) << "Local AR presenter Present() failed: "sv << util::log_hex(status);
+        BOOST_LOG(error) << session_label << " presenter Present() failed: "sv << util::log_hex(status);
         return false;
       }
       if (diagnostics_enabled) {

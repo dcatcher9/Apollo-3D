@@ -187,7 +187,7 @@ namespace ar_glasses {
                         << " Hz; the session keeps that rate through its display changes."sv;
       }
       if (proc::vDisplayDriverStatus != VDISPLAY::DRIVER_STATUS::OK) {
-        BOOST_LOG(error) << "AR glasses detected, but the SudoVDA driver is unavailable."sv;
+        BOOST_LOG(error) << config::local_session_label(monitor_surface_) << " cannot start because the SudoVDA driver is unavailable."sv;
         return;
       }
       if (cancelled()) {
@@ -211,17 +211,16 @@ namespace ar_glasses {
       }
 
       if (target.hdr.known) {
-        BOOST_LOG(info) << "AR display HDR: supported="sv << target.hdr.supported
+        BOOST_LOG(info) << config::local_session_label(monitor_surface_) << " display HDR: supported="sv << target.hdr.supported
                         << " enabled="sv << target.hdr.user_enabled
                         << " active="sv << target.hdr.active
                         << " bits_per_color="sv << target.hdr.bits_per_color << '.';
       } else {
-        BOOST_LOG(warning) << "Could not query the AR display's HDR capability; keeping SDR."sv;
+        BOOST_LOG(warning) << "Could not query the "sv << config::local_session_noun(monitor_surface_) << " display's HDR capability; keeping SDR."sv;
       }
       if (target.hdr.known && !target.hdr.supported) {
-        BOOST_LOG(info) << "The AR display currently advertises SDR only. If the glasses have an "sv
-                        << "internal HDR10 mode, enable it in the glasses menu; Sunshine 3D will detect "sv
-                        << "the updated capability."sv;
+        BOOST_LOG(info) << "The "sv << config::local_session_noun(monitor_surface_) << " display currently advertises SDR only."sv
+                        << (monitor_surface_ ? ""sv : " If the glasses have an internal HDR10 mode, enable it in the glasses menu; Sunshine 3D will detect the updated capability."sv);
       }
 
       std::string uuid_string = virtual_display_uuid;
@@ -362,13 +361,13 @@ namespace ar_glasses {
         }
         const auto physical_hdr = active_target.hdr;
         if (physical_hdr.supported && physical_hdr.limited_by_policy) {
-          BOOST_LOG(warning) << "HDR on the AR display is disabled by Windows policy."sv;
+          BOOST_LOG(warning) << "HDR on the "sv << config::local_session_noun(monitor_surface_) << " display is disabled by Windows policy."sv;
         }
         const bool requested_target_hdr = physical_hdr.active;
         if (physical_hdr.supported && !requested_target_hdr) {
-          BOOST_LOG(warning) << "The AR display supports HDR, but HDR is not active in its current mode."sv;
+          BOOST_LOG(warning) << "The "sv << config::local_session_noun(monitor_surface_) << " display supports HDR, but HDR is not active in its current mode."sv;
         } else if (requested_target_hdr) {
-          BOOST_LOG(info) << "AR display HDR is active at "sv << physical_hdr.bits_per_color
+          BOOST_LOG(info) << config::local_session_label(monitor_surface_) << " display HDR is active at "sv << physical_hdr.bits_per_color
                           << " bits per color."sv;
         }
 
@@ -1163,7 +1162,7 @@ namespace ar_glasses {
         },
         cancelled
       );
-      log_color_settle("AR display"sv, request, result);
+      log_color_settle(monitor_surface_ ? "Local monitor display"sv : "Local AR display"sv, request, result);
       if (seen) {
         target = *seen;
       }
@@ -1171,19 +1170,19 @@ namespace ar_glasses {
         case color_settle_e::settled:
           return true;
         case color_settle_e::disconnected:
-          BOOST_LOG(info) << (ended == ended_e::mode_changed ? "AR output mode changed while enabling HDR; waiting for the topology controller to rebuild the session."sv : "AR display disconnected while enabling HDR."sv);
+          BOOST_LOG(info) << config::local_session_label(monitor_surface_) << (ended == ended_e::mode_changed ? " output mode changed while enabling HDR; waiting for the topology controller to rebuild the session."sv : " display disconnected while enabling HDR."sv);
           return false;
         case color_settle_e::cancelled:
           return false;
         case color_settle_e::rejected:
-          BOOST_LOG(warning) << "The AR display reports HDR support, but Windows rejected HDR activation."sv;
+          BOOST_LOG(warning) << "The "sv << config::local_session_noun(monitor_surface_) << " display reports HDR support, but Windows rejected HDR activation."sv;
           return true;
         case color_settle_e::timed_out:
           if (!target.hdr.active) {
             // Some glasses advertise HDR before their on-device HDR10 mode is active. Treat
             // that as a stable SDR presentation state rather than tearing down and recreating
             // the virtual desktop every retry interval.
-            BOOST_LOG(warning) << "AR display did not enter HDR after Windows accepted the request; continuing in SDR."sv;
+            BOOST_LOG(warning) << config::local_session_label(monitor_surface_) << " display did not enter HDR after Windows accepted the request; continuing in SDR."sv;
           }
           return true;
       }

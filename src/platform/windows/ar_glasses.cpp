@@ -540,13 +540,15 @@ namespace ar_glasses {
       }
 
       void apply(const std::optional<target_state_t> &target, std::stop_token stop_token) {
+        // The kind of the display that is going away, read before its session and selection are dropped.
+        const auto previous_label = session_label();
         stop_session();
         reset_failure_backoff();
         applied_ = target;
         monitor_target(target);
         if (!target) {
           deferred_for_remote_ = false;
-          BOOST_LOG(info) << "Approved AR display disconnected; local presentation is off."sv;
+          BOOST_LOG(info) << previous_label << " display is no longer available; local presentation is off."sv;
           return;
         }
 
@@ -558,13 +560,13 @@ namespace ar_glasses {
           return;
         }
         if ((!target_exclusive(*target) && target->is_primary) || target->is_cloned) {
-          BOOST_LOG(warning) << "AR display cannot start local presentation while it is "sv
+          BOOST_LOG(warning) << config::local_session_label(is_monitor_mode(target->mode)) << " display cannot start local presentation while it is "sv
                              << (target->is_primary ? "the Windows primary display"sv : "part of a cloned display source"sv)
                              << "; waiting for a unique extended-desktop topology."sv;
           return;
         }
 
-        BOOST_LOG(info) << "Approved AR display ["sv << target->friendly_name << "] detected at "sv
+        BOOST_LOG(info) << config::local_session_label(is_monitor_mode(target->mode)) << " display ["sv << target->friendly_name << "] detected at "sv
                         << width << 'x' << height << '@'
                         << (target->refresh_millihz / 1000.0) << "; "sv
                         << mode_name(target->mode) << " local presentation is available."sv;
@@ -765,7 +767,7 @@ namespace ar_glasses {
                     BOOST_LOG(warning) << "The "sv << session_noun() << " virtual desktop is authoritatively absent; rebuilding the session."sv;
                     apply(pending, stop_token);
                   } else {
-                    BOOST_LOG(warning) << "AR display position drifted and could not yet be re-isolated; preserving its virtual desktop for retry."sv;
+                    BOOST_LOG(warning) << session_label() << " display position drifted and could not yet be re-isolated; preserving its virtual desktop for retry."sv;
                     schedule_failure_retry();
                     pending_since = now;
                   }
@@ -773,7 +775,7 @@ namespace ar_glasses {
                   pending = isolated;
                   pending_since = now;
                   applied_ = pending;
-                  BOOST_LOG(info) << "AR display position changed; restored physical-output isolation without recreating its virtual desktop."sv;
+                  BOOST_LOG(info) << session_label() << " display position changed; restored physical-output isolation without recreating its virtual desktop."sv;
                 }
               } else {
                 applied_ = pending;
@@ -792,7 +794,7 @@ namespace ar_glasses {
                   BOOST_LOG(warning) << "The "sv << session_noun() << " virtual desktop disappeared during its mode switch; rebuilding the session."sv;
                   apply(pending, stop_token);
                 } else {
-                  BOOST_LOG(warning) << "AR presentation mode change is waiting for a stable in-place reconfiguration; the virtual desktop remains attached."sv;
+                  BOOST_LOG(warning) << session_label() << " presentation mode change is waiting for a stable in-place reconfiguration; the virtual desktop remains attached."sv;
                   schedule_failure_retry();
                   pending_since = now;
                 }
