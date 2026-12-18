@@ -359,7 +359,14 @@
 
   void format_selected(char *text, std::size_t size, const selected_line &line, const depth_capture::packet &frame,
       const depth_capture::consumer_diagnostic &consumer, const depth_capture::capture_diagnostic &capture) {
-    std::snprintf(text, size, "Sunshine %s depth: %s; source_selected=1 snapshot_ready=%u final_ready=%u display=%s consumer=%s loss=%s; allocation=%ux%u active=%u,%u,%u,%u source=%u viewport=%u; metadata_projection=%u output_projection=%u; state=0x%x proof=%u; capture=%llu sequence=%llu present=%llu command=0x%llx cookie=%llu device=%llu expected_device=%llu slot_invalid=%u tracked_commands=%u; producer_queue=0x%llx consumer_queue=0x%llx producer_fence=%llu producer_completed=%llu completion_valid=%u producer_retired=%u; resource_id=%llu",
+    std::snprintf(text, size,
+      "Sunshine %s depth: %s; source_selected=1 snapshot_ready=%u final_ready=%u display=%s consumer=%s "
+      "loss=%s; allocation=%ux%u active=%u,%u,%u,%u source=%u viewport=%u; "
+      "metadata_projection=%u output_projection=%u; state=0x%x proof=%u; "
+      "capture=%llu sequence=%llu present=%llu command=0x%llx cookie=%llu device=%llu expected_device=%llu "
+      "slot_invalid=%u tracked_commands=%u; producer_queue=0x%llx consumer_queue=0x%llx "
+      "producer_fence=%llu producer_completed=%llu completion_valid=%u producer_retired=%u; "
+      "resource_id=%llu",
       line.path, depth_capture::name(line.status), unsigned(frame.pixel_ready), unsigned(line.output_ready), name(line.display), depth_capture::name(consumer.result),
       depth_capture::name(consumer.invalidation),
       frame.width, frame.height, frame.area.left, frame.area.top, frame.area.width, frame.area.height,
@@ -378,7 +385,13 @@
 
   void format_held(char *text, std::size_t size, const char *path, depth_capture::status status, bool output_ready,
       display_status display, const depth_capture::capture_diagnostic &capture, const native_observer::counters &observer) {
-    std::snprintf(text, size, "Sunshine %s depth: %s; source_selected=0 provider_held=1 final_ready=%u display=%s cause=%s; capture=%llu sequence=%llu epoch=%llu producer_recording=%llu queue=0x%llx consumer_queue=0x%llx producer_fence=%llu producer_completed=%llu completion_valid=%u producer_retired=%u retire_fence=%llu finished=%u success=%u submitted=%u invalid=%u; observer_dropped=%llu unreadable=%llu rejected=%llu barrier_overflow=%llu submission_overflow=%llu discovery_contention=%llu",
+    std::snprintf(text, size,
+      "Sunshine %s depth: %s; source_selected=0 provider_held=1 final_ready=%u display=%s cause=%s; "
+      "capture=%llu sequence=%llu epoch=%llu producer_recording=%llu queue=0x%llx consumer_queue=0x%llx "
+      "producer_fence=%llu producer_completed=%llu completion_valid=%u producer_retired=%u "
+      "retire_fence=%llu finished=%u success=%u submitted=%u invalid=%u; "
+      "observer_dropped=%llu unreadable=%llu rejected=%llu barrier_overflow=%llu submission_overflow=%llu "
+      "discovery_contention=%llu",
       path, depth_capture::name(status), unsigned(output_ready), name(display), depth_capture::name(capture.failure),
       static_cast<unsigned long long>(capture.capture_id), static_cast<unsigned long long>(capture.sequence),
       static_cast<unsigned long long>(capture.epoch), static_cast<unsigned long long>(capture.command),

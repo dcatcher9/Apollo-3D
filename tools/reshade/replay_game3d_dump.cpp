@@ -310,7 +310,16 @@ namespace {
       }
     }
     const bool source = a.kind == "source_color" || a.kind == "ui_source_color";
-    return {{"byte_exact", different == 0}, {"different_bytes", different}, {"sample_count", count}, {"nonfinite_samples", nonfinite}, {"max_absolute_error", max_abs}, {"max_relative_error", max_relative}, {"rms_error", std::sqrt(double(squared / std::max<std::size_t>(1, count - nonfinite)))}, {"samples_above_tolerance", above}, {"within_tolerance", above == 0 && (!source || different == 0)}, {"verification_contract", source ? "Native source copy must be byte exact" : "Native output quantization tolerance"}};
+    return {{"byte_exact", different == 0},
+      {"different_bytes", different},
+      {"sample_count", count},
+      {"nonfinite_samples", nonfinite},
+      {"max_absolute_error", max_abs},
+      {"max_relative_error", max_relative},
+      {"rms_error", std::sqrt(double(squared / std::max<std::size_t>(1, count - nonfinite)))},
+      {"samples_above_tolerance", above},
+      {"within_tolerance", above == 0 && (!source || different == 0)},
+      {"verification_contract", source ? "Native source copy must be byte exact" : "Native output quantization tolerance"}};
   }
 
   api::resource diagnostic(const sunshine_game3d::diagnostic_resources &d, const std::string &kind) {
@@ -462,7 +471,26 @@ int main(int argc, char **argv) {
     created = true;
     write_file(output / "shader_used.hlsl", shader.data(), shader.size());
     const auto recorded_parameters = replay::hex(&parameters, sizeof(parameters));
-    json report {{"schema", "sunshine.game3d.replay-result.v1"}, {"scope", "Frozen single-frame production Game 3D renderer, before host scaling, overlay, Windows cursor composition and encoder; saved constants freeze temporal scene policy."}, {"input_directory", directory.string()}, {"baseline", !experiment}, {"experiment", experiment}, {"runtime_dll", dll.string()}, {"renderer_api", "D3D11 via official ReShade"}, {"shader_source", shader_override.empty() ? "captured embedded HLSL" : shader_override.string()}, {"render_parameter_hex", recorded_parameters}, {"captured_parameter_hex", replay::hex(package.parameters.data(), package.parameters.size())}, {"capture_id", manifest.value("capture_id", std::uint64_t(0))}, {"source_width", package.width}, {"source_height", package.height}, {"source_color_space", package.color}, {"tolerance", "float32 fields: abs <= 1e-7 + 1e-5*max(abs(a),abs(b)); FP16/color: one native quantization step. Byte exactness is separately reported; nonfinite samples fail verification."}, {"artifacts", json::array()}};
+    json report {{"schema", "sunshine.game3d.replay-result.v1"},
+      {"scope",
+        "Frozen single-frame production Game 3D renderer, before host scaling, overlay, "
+        "Windows cursor composition and encoder; saved constants freeze temporal scene policy."},
+      {"input_directory", directory.string()},
+      {"baseline", !experiment},
+      {"experiment", experiment},
+      {"runtime_dll", dll.string()},
+      {"renderer_api", "D3D11 via official ReShade"},
+      {"shader_source", shader_override.empty() ? "captured embedded HLSL" : shader_override.string()},
+      {"render_parameter_hex", recorded_parameters},
+      {"captured_parameter_hex", replay::hex(package.parameters.data(), package.parameters.size())},
+      {"capture_id", manifest.value("capture_id", std::uint64_t(0))},
+      {"source_width", package.width},
+      {"source_height", package.height},
+      {"source_color_space", package.color},
+      {"tolerance",
+        "float32 fields: abs <= 1e-7 + 1e-5*max(abs(a),abs(b)); FP16/color: one native quantization step. "
+        "Byte exactness is separately reported; nonfinite samples fail verification."},
+      {"artifacts", json::array()}};
     if (zero_inverse_depth) {
       report["zero_inverse_depth_override"] = {{"scope", "offline experiment only"}, {"requested_argument", zero_inverse_depth_argument},
         {"convergence_1", parameters.convergence[1]}, {"depth_scale", parameters.depth_scale},

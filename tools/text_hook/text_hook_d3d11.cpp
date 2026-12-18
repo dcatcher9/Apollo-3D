@@ -523,7 +523,26 @@ namespace sunshine_text_hook::helper::d3d11 {
         ++logged_images;
         logged_texture = texture;
         logged_verdict = static_cast<int>(measure.verdict);
-        log_line("Direct3D 11: frame %u %s %ux%u%s into texture %p %ux%u format %u usage %u bind %x: %s%s%s%s (covered %u%%, solid %u%% of that, narrow %u%% of the solid)", frame, how, width, height, whole ? "" : " (part)", static_cast<void *>(texture), desc.Width, desc.Height, static_cast<unsigned>(desc.Format), static_cast<unsigned>(desc.Usage), static_cast<unsigned>(desc.BindFlags), verdict, recent ? ", glyphs just taken" : "", was_text ? ", was text" : "", reason && text ? ", taken for text" : "", measure.covered_percent, measure.solid_percent, measure.narrow_percent);
+        log_line("Direct3D 11: frame %u %s %ux%u%s into texture %p %ux%u format %u usage %u bind %x: "
+          "%s%s%s%s (covered %u%%, solid %u%% of that, narrow %u%% of the solid)",
+          frame,
+          how,
+          width,
+          height,
+          whole ? "" : " (part)",
+          static_cast<void *>(texture),
+          desc.Width,
+          desc.Height,
+          static_cast<unsigned>(desc.Format),
+          static_cast<unsigned>(desc.Usage),
+          static_cast<unsigned>(desc.BindFlags),
+          verdict,
+          recent ? ", glyphs just taken" : "",
+          was_text ? ", was text" : "",
+          reason && text ? ", taken for text" : "",
+          measure.covered_percent,
+          measure.solid_percent,
+          measure.narrow_percent);
       }
       if (!reason) {
         return;

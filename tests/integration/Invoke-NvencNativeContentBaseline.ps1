@@ -345,7 +345,19 @@ foreach ($caseSpec in $caseSpecs) {
         $owners.Add($ownerFacts)
     }
     Assert-Hash $manifestPath $nativeHash
-    $cases.Add([ordered]@{name=$caseSpec.name;codec=$caseSpec.codec;pixel_format=$pixelFormat;requested_depth=$caseSpec.depth;adapter=$native.adapter;settings=$native.settings;nvenc_api=$native.nvenc_api;native_schema=$native.schema;native_manifest=[IO.Path]::GetRelativePath($OutputRoot,$manifestPath);native_manifest_sha256=$nativeHash;owners=$owners.ToArray()})
+    $cases.Add([ordered]@{
+        name=$caseSpec.name;
+        codec=$caseSpec.codec;
+        pixel_format=$pixelFormat;
+        requested_depth=$caseSpec.depth;
+        adapter=$native.adapter;
+        settings=$native.settings;
+        nvenc_api=$native.nvenc_api;
+        native_schema=$native.schema;
+        native_manifest=[IO.Path]::GetRelativePath($OutputRoot,$manifestPath);
+        native_manifest_sha256=$nativeHash;
+        owners=$owners.ToArray()
+    })
 }
 Assert-Pins $SourcePins
 Assert-Hash $TestBinary $ExpectedTestBinarySha256

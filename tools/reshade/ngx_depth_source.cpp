@@ -808,7 +808,14 @@ namespace sunshine_ngx {
     const auto fg_fields = frame_generation_fields();
     char message[1600]{};
     std::snprintf(message, sizeof(message),
-      "Sunshine NGX depth: confirmed_features=%u capture_eligible=%u recovered_features=%llu evaluations=%llu nominations=%llu copy_recorded=%llu metadata_only=%llu fg_owned=%llu unknown_feature=%llu missing_parameters=%llu missing_by_feature=%s fg_feature=%llu %s failed=%llu feature_capacity_loss=%llu; D3D12 NGX, named parameter exports, shared copy owner; fg_owned evaluations copied nothing while Streamline FG owned depth; fg_feature counts DLSS-G (feature 11) evaluations, whose DLSSG.Depth supplies the Streamline FG scope only through copies made on the evaluation's own command list in a state observed there; recorded work is not completed pixels",
+      "Sunshine NGX depth: confirmed_features=%u capture_eligible=%u recovered_features=%llu "
+      "evaluations=%llu nominations=%llu copy_recorded=%llu metadata_only=%llu fg_owned=%llu "
+      "unknown_feature=%llu missing_parameters=%llu missing_by_feature=%s fg_feature=%llu %s failed=%llu "
+      "feature_capacity_loss=%llu; D3D12 NGX, named parameter exports, shared copy owner; "
+      "fg_owned evaluations copied nothing while Streamline FG owned depth; "
+      "fg_feature counts DLSS-G (feature 11) evaluations, whose DLSSG.Depth supplies the Streamline FG "
+      "scope only through copies made on the evaluation's own command list in a state observed there; "
+      "recorded work is not completed pixels",
       count, capture_eligible, static_cast<unsigned long long>(recovered.load()),
       static_cast<unsigned long long>(evaluations.load()), static_cast<unsigned long long>(nominations.load()),
       static_cast<unsigned long long>(copy_recorded.load()), static_cast<unsigned long long>(metadata_only.load()),
@@ -828,7 +835,15 @@ namespace sunshine_ngx {
         const auto observer = sunshine_streamline::native_observer::counts();
         char rejected[1900]{};
         std::snprintf(rejected, sizeof(rejected),
-          "Sunshine NGX capture rejection: count=%llu operation=%s result=%s stage=%s loss=%s source=%llu sequence=%llu nomination_ticket=%llu command=0x%llx cookie=%llu type=%u resource=0x%llx dimensions=%ux%u format=%u flags=0x%x dimension=%u mips=%u layers=%u samples=%u area=%u,%u,%u,%u state=0x%x observed_state=0x%x observed=%u blocked=%u split=%u enhanced=%u layout=%u access=0x%x closed=%u invalid=%u render_pass=%u generation=%llu/%llu device=%llu/%llu; recording barriers=%llu transitions=%llu tracked_sources=%llu last_barrier_command=0x%llx source_cookie=%llu; observer calls=%llu observed=%llu unreadable=%llu dropped=%llu installed=%llu/%llu rejected=%llu barrier_overflow=%llu submission_overflow=%llu discovery_contention=%llu",
+          "Sunshine NGX capture rejection: count=%llu operation=%s result=%s stage=%s loss=%s source=%llu "
+          "sequence=%llu nomination_ticket=%llu command=0x%llx cookie=%llu type=%u resource=0x%llx "
+          "dimensions=%ux%u format=%u flags=0x%x dimension=%u mips=%u layers=%u samples=%u area=%u,%u,%u,%u "
+          "state=0x%x observed_state=0x%x observed=%u blocked=%u split=%u enhanced=%u layout=%u access=0x%x "
+          "closed=%u invalid=%u render_pass=%u generation=%llu/%llu device=%llu/%llu; "
+          "recording barriers=%llu transitions=%llu tracked_sources=%llu last_barrier_command=0x%llx "
+          "source_cookie=%llu; observer calls=%llu observed=%llu unreadable=%llu dropped=%llu "
+          "installed=%llu/%llu rejected=%llu barrier_overflow=%llu submission_overflow=%llu "
+          "discovery_contention=%llu",
           static_cast<unsigned long long>(rejected_count), snapshot.retaining ? "retain_source" : "nominate",
           sunshine_streamline::depth_capture::name(d.result), sunshine_streamline::depth_capture::name(d.stage),
           sunshine_streamline::depth_capture::name(d.loss), static_cast<unsigned long long>(snapshot.source_id),

@@ -153,7 +153,58 @@ namespace sunshine_game3d {
       const unsigned color = f.color == api::color_space::srgb ? 1 : f.color == api::color_space::scrgb ? 2 :
                                                                                                           3;
       const bool conditioning = source.texture.width <= 3840 && source.texture.height <= 3840;
-      json result {{"schema", "sunshine.game3d.replay.v1"}, {"parameter_abi", "sunshine_game3d.render_parameters.v2"}, {"parameter_bytes", sizeof(render_parameters)}, {"parameter_hex", parameter_hex(f.parameters)}, {"parameter_encoding", "little-endian; IEEE754 float32 and 32-bit integers; exact b0 bytes"}, {"parameter_layout", json::array({layout("strength", offsetof(render_parameters, strength), 1, "float32"), layout("depth_view", offsetof(render_parameters, depth_view), 1, "int32"), layout("depth_ready", offsetof(render_parameters, depth_ready), 1, "uint32"), layout("camera_ready", offsetof(render_parameters, camera_ready), 1, "uint32"), layout("coordinate_basis", offsetof(render_parameters, coordinate_basis), 1, "int32"), layout("depth_scale", offsetof(render_parameters, depth_scale), 1, "float32"), layout("strength_blend", offsetof(render_parameters, strength_blend), 1, "float32"), layout("disparity_limit_uv", offsetof(render_parameters, disparity_limit_uv), 1, "float32"), layout("projection", offsetof(render_parameters, projection), 2, "float32"), layout("raw_depth_range", offsetof(render_parameters, raw_depth_range), 2, "float32"), layout("convergence", offsetof(render_parameters, convergence), 2, "float32"), layout("jitter", offsetof(render_parameters, jitter), 2, "float32"), layout("depth_rect", offsetof(render_parameters, depth_rect), 4, "float32")})}, {"shader_source", std::string(f.shader_source.empty() ? renderer::shader_source() : f.shader_source)}, {"compiler", "D3DCompile"}, {"compile_flags", D3DCOMPILE_OPTIMIZATION_LEVEL3}, {"compile_flags2", 0}, {"defines", {{"BUFFER_WIDTH", source.texture.width}, {"BUFFER_HEIGHT", source.texture.height}, {"BUFFER_COLOR_SPACE", color}}}, {"constant_binding", "b0; 80 exact bytes shared by all passes; v2 assigns byte28 to disparity_limit_uv"}, {"samplers", json::array({{{"register", "s0"}, {"filter", "min_mag_mip_point"}, {"address_uvw", "clamp"}}, {{"register", "s1"}, {"filter", "min_mag_linear_mip_point"}, {"address_uvw", "clamp"}}, {{"register", "s2"}, {"filter", "min_mag_mip_point"}, {"address_uvw", "border"}, {"border_rgba", {0, 0, 0, 0}}}})}, {"vertex_shader", {{"entry", "PostProcessVS"}, {"target", "vs_5_0"}, {"draw", "triangle list, 3 vertices, no vertex buffer"}}}, {"passes", json::array({{{"entry", "SunshineHostCandidateCS"}, {"target", "cs_5_0"}, {"enabled", conditioning}, {"srvs", {{"t1", "raw_depth"}}}, {"uavs", {{"u0", "candidate:R32_FLOAT"}}}}, {{"entry", "SunshineHostVerticalCS"}, {"target", "cs_5_0"}, {"enabled", conditioning}, {"srvs", {{"t3", "candidate"}}}, {"uavs", {{"u1", "vertical_majorant:R32_FLOAT"}, {"u2", "vertical_field:R32_FLOAT"}}}}, {{"entry", "SunshineHostHorizontalCS"}, {"target", "cs_5_0"}, {"enabled", conditioning}, {"srvs", {{"t4", "vertical_field"}}}, {"uavs", {{"u3", "final_field:R32_FLOAT"}}}}})}, {"binding_notes", "Absent textures bind null; missing depth uses a 1x1 placeholder with depth_ready=camera_ready=0. Raw depth artifact is the full consumed Texture2D SRV at mip0, layer0. Replay uploads it unchanged and retains depth_rect/jitter constants."}};
+      json result {{"schema", "sunshine.game3d.replay.v1"},
+        {"parameter_abi", "sunshine_game3d.render_parameters.v2"},
+        {"parameter_bytes", sizeof(render_parameters)},
+        {"parameter_hex", parameter_hex(f.parameters)},
+        {"parameter_encoding", "little-endian; IEEE754 float32 and 32-bit integers; exact b0 bytes"},
+        {"parameter_layout",
+          json::array({layout("strength", offsetof(render_parameters, strength), 1, "float32"),
+            layout("depth_view", offsetof(render_parameters, depth_view), 1, "int32"),
+            layout("depth_ready", offsetof(render_parameters, depth_ready), 1, "uint32"),
+            layout("camera_ready", offsetof(render_parameters, camera_ready), 1, "uint32"),
+            layout("coordinate_basis", offsetof(render_parameters, coordinate_basis), 1, "int32"),
+            layout("depth_scale", offsetof(render_parameters, depth_scale), 1, "float32"),
+            layout("strength_blend", offsetof(render_parameters, strength_blend), 1, "float32"),
+            layout("disparity_limit_uv", offsetof(render_parameters, disparity_limit_uv), 1, "float32"),
+            layout("projection", offsetof(render_parameters, projection), 2, "float32"),
+            layout("raw_depth_range", offsetof(render_parameters, raw_depth_range), 2, "float32"),
+            layout("convergence", offsetof(render_parameters, convergence), 2, "float32"),
+            layout("jitter", offsetof(render_parameters, jitter), 2, "float32"),
+            layout("depth_rect", offsetof(render_parameters, depth_rect), 4, "float32")})},
+        {"shader_source", std::string(f.shader_source.empty() ? renderer::shader_source() : f.shader_source)},
+        {"compiler", "D3DCompile"},
+        {"compile_flags", D3DCOMPILE_OPTIMIZATION_LEVEL3},
+        {"compile_flags2", 0},
+        {"defines",
+          {{"BUFFER_WIDTH", source.texture.width}, {"BUFFER_HEIGHT", source.texture.height}, {"BUFFER_COLOR_SPACE", color}}},
+        {"constant_binding", "b0; 80 exact bytes shared by all passes; v2 assigns byte28 to disparity_limit_uv"},
+        {"samplers",
+          json::array({{{"register", "s0"}, {"filter", "min_mag_mip_point"}, {"address_uvw", "clamp"}},
+            {{"register", "s1"}, {"filter", "min_mag_linear_mip_point"}, {"address_uvw", "clamp"}},
+            {{"register", "s2"}, {"filter", "min_mag_mip_point"}, {"address_uvw", "border"}, {"border_rgba", {0, 0, 0, 0}}}})},
+        {"vertex_shader",
+          {{"entry", "PostProcessVS"}, {"target", "vs_5_0"}, {"draw", "triangle list, 3 vertices, no vertex buffer"}}},
+        {"passes",
+          json::array({{{"entry", "SunshineHostCandidateCS"},
+              {"target", "cs_5_0"},
+              {"enabled", conditioning},
+              {"srvs", {{"t1", "raw_depth"}}},
+              {"uavs", {{"u0", "candidate:R32_FLOAT"}}}},
+            {{"entry", "SunshineHostVerticalCS"},
+              {"target", "cs_5_0"},
+              {"enabled", conditioning},
+              {"srvs", {{"t3", "candidate"}}},
+              {"uavs", {{"u1", "vertical_majorant:R32_FLOAT"}, {"u2", "vertical_field:R32_FLOAT"}}}},
+            {{"entry", "SunshineHostHorizontalCS"},
+              {"target", "cs_5_0"},
+              {"enabled", conditioning},
+              {"srvs", {{"t4", "vertical_field"}}},
+              {"uavs", {{"u3", "final_field:R32_FLOAT"}}}}})},
+        {"binding_notes",
+          "Absent textures bind null; missing depth uses a 1x1 placeholder with depth_ready=camera_ready=0. "
+          "Raw depth artifact is the full consumed Texture2D SRV at mip0, layer0. "
+          "Replay uploads it unchanged and retains depth_rect/jitter constants."}};
       result["source_alpha_ui"] = f.source_alpha_ui;
       const bool external_ui = f.source_alpha_ui && f.resources.ui_source.handle;
       result["ui_alpha_source"] = !f.source_alpha_ui ? "none" : external_ui ? "ui_source_color" : "source_color";
@@ -195,11 +246,66 @@ namespace sunshine_game3d {
         {"threshold_bits", detection.threshold_bits}, {"accepted", detection.accepted}, {"flags", detection.flags},
         {"pre_ui_threshold_bits", detection.pre_ui_threshold_bits},
         {"held_presents", detection.held_presents}, {"candidate_layout", ui_detection::candidate_layout},
-        {"meaning", "b2 constants of the automatic UI detection run whose mask this render consumed: it ran in this render from this real frame's own offered candidates, was held (a generated Present showing the decision of the real frame it shows, held_presents generated Presents in a row; UI framework T1), or was inactive (all zero). candidates and accepted are candidate bits of candidate_layout 2 (0x1 UIAlpha, 0x2 UI color tag, 0x4 Backbuffer, 0x8 current, 0x10 HUD-less, 0x20 exact pair, 0x40 offscreen UI layer); accepted is the session's accepted candidates pushed in b2 word 2. flags is the full pushed Sunshine_UIDetectionFlags word: its stored bits describe input encodings (0x1 and 0x2 the offscreen UI layer's premultiplied and HDR-headroom bits; 0x10, since 786fefdc, an A8_UNORM UIAlpha read through alpha; game3d_ui_detection_contract.h), and per-frame bits are included (since selection revision 10, which moved the boundary down to 0x4000: 0x4000, a status sample, the only frames that count the one-way judgment and the pre-UI pixels; 0x8000, the offered HUD-less snapshot is the previous render's, re-offered without a tag, so T1 keeps the held decision; 0x40000: the depth was not this frame's; 0x100000: an accepted candidate the previous adopting real frame offered is missing; 0x200000: no previous real decision exists in this chain, so the T1 grace cannot reuse one; 0x400000: the hidden-scene guard holds a hidden verdict of D on the presented frame; 0x800000: its samples read the pre-UI scene image visible; bits 24-30: the candidate bits shifted left by 24 whose source signature a visible verdict refuted, so their full claims do not act (H1); 0x80000000: the offered layer's signature is proven the pre-UI scene image (the session ledger's key pre_ui:<format>:<space>), so its claim (d) may act (H1 d); 0x10000 and 0x80000, the layer and HUD-less route holds before S2b, and 0x20000000, the layer measured beside a HUD-less image for its D proof before fix 1, are retired and never reused); threshold_bits is the float32 difference threshold (b2 word 1) and pre_ui_threshold_bits the float32 pair threshold of the offscreen UI layer and the presented color (b2 word 4, zero without a layer, when they are not comparable or on a frame that is not a detection sample, since the CPU reads texel 11 from samples only), at 8 times which the tiles pass counts the layer's matching pre-UI pixels (since 10-23 its lit pixels use the layer's own step, .005 with stored bit 0x2, else 2/255, comparable or not) (docs/reshade-sbs.md, Dump 3D diagnostics, names the fields of older dumps). ui_detection_replay reruns detection from the package's candidates as a single frame without a previous decision: a render whose mask the T1 grace reused replays as its own decision (no mask, with its reason)."}};
+        {"meaning",
+          "b2 constants of the automatic UI detection run whose mask this render consumed: "
+          "it ran in this render from this real frame's own offered candidates, "
+          "was held (a generated Present showing the decision of the real frame it shows, "
+          "held_presents generated Presents in a row; UI framework T1), or was inactive (all zero). "
+          "candidates and accepted are candidate bits of candidate_layout 2 (0x1 UIAlpha, 0x2 UI color tag, "
+          "0x4 Backbuffer, 0x8 current, 0x10 HUD-less, 0x20 exact pair, 0x40 offscreen UI layer); "
+          "accepted is the session's accepted candidates pushed in b2 word 2. "
+          "flags is the full pushed Sunshine_UIDetectionFlags word: "
+          "its stored bits describe input encodings (0x1 and 0x2 the offscreen UI layer's premultiplied and "
+          "HDR-headroom bits; 0x10, since 786fefdc, an A8_UNORM UIAlpha read through alpha; "
+          "game3d_ui_detection_contract.h), and per-frame bits are included (since selection revision 10, "
+          "which moved the boundary down to 0x4000: 0x4000, a status sample, "
+          "the only frames that count the one-way judgment and the pre-UI pixels; "
+          "0x8000, the offered HUD-less snapshot is the previous render's, re-offered without a tag, "
+          "so T1 keeps the held decision; 0x40000: the depth was not this frame's; "
+          "0x100000: an accepted candidate the previous adopting real frame offered is missing; "
+          "0x200000: no previous real decision exists in this chain, so the T1 grace cannot reuse one; "
+          "0x400000: the hidden-scene guard holds a hidden verdict of D on the presented frame; "
+          "0x800000: its samples read the pre-UI scene image visible; "
+          "bits 24-30: the candidate bits shifted left by 24 whose source signature a visible verdict refuted, "
+          "so their full claims do not act (H1); 0x80000000: the offered layer's signature is proven the "
+          "pre-UI scene image (the session ledger's key pre_ui:<format>:<space>), so its claim (d) "
+          "may act (H1 d); 0x10000 and 0x80000, the layer and HUD-less route holds before S2b, and 0x20000000, "
+          "the layer measured beside a HUD-less image for its D proof before fix 1, "
+          "are retired and never reused); threshold_bits is the float32 difference threshold (b2 word 1) "
+          "and pre_ui_threshold_bits the float32 pair threshold of the offscreen UI layer and the presented "
+          "color (b2 word 4, zero without a layer, when they are not comparable or on a frame that is not a "
+          "detection sample, since the CPU reads texel 11 from samples only), "
+          "at 8 times which the tiles pass counts the layer's matching pre-UI pixels (since 10-23 its lit "
+          "pixels use the layer's own step, .005 with stored bit 0x2, else 2/255, comparable or not) "
+          "(docs/reshade-sbs.md, Dump 3D diagnostics, names the fields of older dumps). "
+          "ui_detection_replay reruns detection from the package's candidates as a single frame without a "
+          "previous decision: a render whose mask the T1 grace reused replays as its own decision (no mask, "
+          "with its reason)."}};
       result["ui_pin"] = {{"soft_pin_gain", shader_marker(captured_shader, "SUNSHINE_UI_SOFT_PIN_GAIN")},
         {"decision_texels", shader_marker(captured_shader, ui_detection::decision_texels_marker)},
         {"evidence_images", shader_marker(captured_shader, ui_detection::scene_evidence_images_marker)},
-        {"meaning", "Markers of the captured shader; 0 means absent: binary pinning and the 5-texel detection decision without scene-evidence images. A shader with 7 decision texels and 2 evidence images writes the presented and pre-UI scene image's hidden-scene evidence in texels 5 and 6 (before selection revision 3 the HUD-less image's); with 8 (candidate layout 2) texel 7 holds the offscreen UI layer's counts and the valid candidates; with 10 (selection revision 2) texel 8 holds the one-way strong counts and the refused candidate and texel 9 the one-way contradicted counts and the frame reason; with 11 (selection revision 3) texel 10 holds the opaque Backbuffer and current pixel counts, the informative full claims and the h1 word (H1); with 12 (selection revision 4) texel 11 holds the offscreen UI layer against the presented frame (matching and lit layer pixels, H1 d); with 13 (selection revisions 5 to 8) texel 12 held rule H2's still and compared cells and S3's identity words, both removed, and selection revision 9 has 12 texels again; with 17 (selection revision 10) texel 16 held the one-way counts of UIAlpha and the UI color tag beside zero texels 12-15; selection revision 11 has 12 texels again, every word a count or a decision word: texels 8 and 9 .x hold UIAlpha's one-way counts (the layer's in selection revisions 2 to 9, zero in 10) and texel 11 .z and .w the UI color tag's (shadow statistics in selection revisions 4 to 8, zero in 9 and 10), and the captured shader's SUNSHINE_UI_SELECTION_REVISION tells the 12-texel layouts apart; and texel 0 is the applied decision, which the T1 grace may have reused from the previous real frame (docs/reshade-sbs.md)."}};
+        {"meaning",
+          "Markers of the captured shader; 0 means absent: binary pinning and the 5-texel detection decision "
+          "without scene-evidence images. A shader with 7 decision texels and 2 evidence images writes the "
+          "presented and pre-UI scene image's hidden-scene evidence in texels 5 and 6 (before selection "
+          "revision 3 the HUD-less image's); with 8 (candidate layout 2) "
+          "texel 7 holds the offscreen UI layer's counts and the valid candidates; "
+          "with 10 (selection revision 2) texel 8 holds the one-way strong counts and the refused candidate "
+          "and texel 9 the one-way contradicted counts and the frame reason; "
+          "with 11 (selection revision 3) texel 10 holds the opaque Backbuffer and current pixel counts, "
+          "the informative full claims and the h1 word (H1); "
+          "with 12 (selection revision 4) texel 11 holds the offscreen UI layer against the presented frame "
+          "(matching and lit layer pixels, H1 d); with 13 (selection revisions 5 to 8) "
+          "texel 12 held rule H2's still and compared cells and S3's identity words, both removed, "
+          "and selection revision 9 has 12 texels again; "
+          "with 17 (selection revision 10) texel 16 held the one-way counts of UIAlpha and the UI color tag "
+          "beside zero texels 12-15; selection revision 11 has 12 texels again, "
+          "every word a count or a decision word: texels 8 and 9 .x hold UIAlpha's one-way counts (the layer's "
+          "in selection revisions 2 to 9, zero in 10) and texel 11 .z and .w the UI color tag's (shadow "
+          "statistics in selection revisions 4 to 8, zero in 9 and 10), "
+          "and the captured shader's SUNSHINE_UI_SELECTION_REVISION tells the 12-texel layouts apart; "
+          "and texel 0 is the applied decision, which the T1 grace may have reused from the previous real "
+          "frame (docs/reshade-sbs.md)."}};
       result["source_alpha_ui_requested"] = f.source_alpha_decision.requested;
       result["source_alpha_input_state"] = name(f.source_alpha_decision.input_state);
       const auto &review = f.source_alpha_decision.qualification;
@@ -250,7 +356,52 @@ namespace sunshine_game3d {
             {"reused", coverage.evidence.reused}}},
           {"scene_guard", {{"hidden", coverage.scene_guard.hidden}, {"pre_ui", coverage.scene_guard.pre_ui},
             {"refuted", coverage.scene_guard.refuted}, {"proven", coverage.scene_guard.proven}}},
-          {"meaning", "Auto selects and validates current-frame candidates on the GPU without review. These bounded asynchronous statistics describe a completed earlier detection sample and never authorize current pixels. ui_source_color contains the actual resolved red-channel mask for this frame, possibly empty. Replay uses that frozen mask without rerunning detection. sampled_source 2 is the UI color tag, 10 the offscreen UI layer, and 8 a full-frame UI over a hidden scene (H1: an informative full claim while the hidden-scene guard holds a hidden verdict); 7 and 9 (the HUD-less route before S2b) and 11 (rule H2's still screen, removed) are retired. sampled_evidence.alpha_covered and alpha_invalid hold UIAlpha, the UI color tag, Backbuffer and current; layer holds the offscreen UI layer's covered, invalid (out of range, plus since selection revision 10 its pixels beyond the premultiplied bound when these lie on more than 1% of the frame and on more than 5% of it or more than its opaque ones; before it every pixel beyond the bound) and opaque pixels (covered and opaque exclude pixels beyond the bound since revision 10); accepted is the accepted candidates pushed with that detection and valid_bits the offered candidates that passed V1/V2, both in candidate bits; sampled_evidence.alpha_opaque counts alpha of at least 254/255 in UIAlpha and the UI color tag and inferred_opaque in Backbuffer and current alpha; claims are the raw informative full claims before refutation (candidate bits, 0x80 the pre-UI scene image: a HUD-less image changed on 90% of pixels, or an offered layer without coverage whose signature is proven) and h1 the S1 winner's source and whether H1 overrode it with 8; scene and pre_ui_scene are that sample's hidden-scene evidence of the presented frame and of the pre-UI scene image (image none, hudless or layer) (n edge cells, D, valid, ran, the presented verdict with its decided, untied comparisons, and the pre-UI image's verdict read from D). pre_ui_pixels holds the offscreen UI layer against the presented frame at 8 times their pair threshold (decision texel 11; all zero without a layer or a comparable pair): match, the pixels whose colours match, and image_lit, the lit layer pixels, from which the session ledger proves the layer's signature the pre-UI scene image (3 samples over 2 s with match on at least 90% and image_lit on at least half of the pixels while the layer has no coverage). one_way holds the A2 one-way judgment counts of every alpha kind but the never-judged one-frame-late layer copy (UIAlpha, the UI color tag, Backbuffer and current alpha since selection revision 10; dumps before it hold the layer, Backbuffer and current and late_layer): strong pixels (finite alpha of at least 1/2) and those of them where an offered exact HUD-less pair is lit and unchanged against both the pair's colour and the presented frame (contradicted; current alpha is the presented frame's own), counted on status sample frames with an exact pair only. sampled_source and covered are the applied decision; reason names the sample's own decision (decided, or the ui_no_mask reason without a mask), refused the highest-ranked candidate that reason refused (none when it decided), and reused whether the T1 grace applied the previous real frame's decision and mask instead. scene_guard describes this render: the hidden-scene guard's pushed verdicts (hidden: a held hidden verdict; pre_ui: its samples read the pre-UI image visible) and how many source signatures it holds refuted, proven whether the offered layer's signature is proven the pre-UI scene image (the session ledger's key pre_ui:<format>:<space>, so that its image may act as H1 (d)) (docs/reshade-sbs.md, hidden-scene evidence)."}};
+          {"meaning",
+            "Auto selects and validates current-frame candidates on the GPU without review. "
+            "These bounded asynchronous statistics describe a completed earlier detection sample and never "
+            "authorize current pixels. ui_source_color contains the actual resolved red-channel mask for this "
+            "frame, possibly empty. Replay uses that frozen mask without rerunning detection. "
+            "sampled_source 2 is the UI color tag, 10 the offscreen UI layer, "
+            "and 8 a full-frame UI over a hidden scene (H1: an informative full claim while the hidden-scene "
+            "guard holds a hidden verdict); 7 and 9 (the HUD-less route before S2b) "
+            "and 11 (rule H2's still screen, removed) are retired. "
+            "sampled_evidence.alpha_covered and alpha_invalid hold UIAlpha, the UI color tag, "
+            "Backbuffer and current; layer holds the offscreen UI layer's covered, invalid (out of range, "
+            "plus since selection revision 10 its pixels beyond the premultiplied bound when these lie on more "
+            "than 1% of the frame and on more than 5% of it or more than its opaque ones; "
+            "before it every pixel beyond the bound) and opaque pixels (covered and opaque exclude pixels beyond "
+            "the bound since revision 10); accepted is the accepted candidates pushed with that detection and "
+            "valid_bits the offered candidates that passed V1/V2, both in candidate bits; "
+            "sampled_evidence.alpha_opaque counts alpha of at least 254/255 in UIAlpha and the UI color tag and "
+            "inferred_opaque in Backbuffer and current alpha; "
+            "claims are the raw informative full claims before refutation (candidate bits, "
+            "0x80 the pre-UI scene image: a HUD-less image changed on 90% of pixels, "
+            "or an offered layer without coverage whose signature is proven) "
+            "and h1 the S1 winner's source and whether H1 overrode it with 8; "
+            "scene and pre_ui_scene are that sample's hidden-scene evidence of the presented frame and of the "
+            "pre-UI scene image (image none, hudless or layer) (n edge cells, D, valid, ran, "
+            "the presented verdict with its decided, untied comparisons, "
+            "and the pre-UI image's verdict read from D). "
+            "pre_ui_pixels holds the offscreen UI layer against the presented frame at 8 times their pair "
+            "threshold (decision texel 11; all zero without a layer or a comparable pair): match, "
+            "the pixels whose colours match, and image_lit, the lit layer pixels, "
+            "from which the session ledger proves the layer's signature the pre-UI scene image (3 samples over 2 "
+            "s with match on at least 90% and image_lit on at least half of the pixels while the layer has no "
+            "coverage). one_way holds the A2 one-way judgment counts of every alpha kind but the never-judged "
+            "one-frame-late layer copy (UIAlpha, the UI color tag, Backbuffer and current alpha since selection "
+            "revision 10; dumps before it hold the layer, Backbuffer and current and late_layer): "
+            "strong pixels (finite alpha of at least 1/2) and those of them where an offered exact HUD-less pair "
+            "is lit and unchanged against both the pair's colour and the presented frame (contradicted; "
+            "current alpha is the presented frame's own), counted on status sample frames with an exact pair "
+            "only. sampled_source and covered are the applied decision; "
+            "reason names the sample's own decision (decided, or the ui_no_mask reason without a mask), "
+            "refused the highest-ranked candidate that reason refused (none when it decided), "
+            "and reused whether the T1 grace applied the previous real frame's decision and mask instead. "
+            "scene_guard describes this render: the hidden-scene guard's pushed verdicts (hidden: "
+            "a held hidden verdict; pre_ui: its samples read the pre-UI image visible) "
+            "and how many source signatures it holds refuted, proven whether the offered layer's signature is "
+            "proven the pre-UI scene image (the session ledger's key pre_ui:<format>:<space>, "
+            "so that its image may act as H1 (d)) (docs/reshade-sbs.md, hidden-scene evidence)."}};
       }
       const auto &fg = f.source_alpha_decision.fg;
       result["source_alpha_ui_fg_mode"] = {{"known", fg.known}, {"enabled", fg.enabled},
@@ -271,7 +422,15 @@ namespace sunshine_game3d {
         {"inverse_depth_bits", ui[2]},
         {"word2_role", fraction_mode ? "front_limit_fraction" : "inverse_depth"},
         {"front_limit_fraction", fraction},
-        {"meaning", "When source_alpha_ui is enabled, alpha from ui_alpha_source supplies UI coverage. The UI pinning pass (SunshineApplyUICS) reads that input at t0; eye RGB remains current source_color. Screen mode pins at zero disparity, and so does any mode word other than 5; its inverse-depth word is unused. Pinning is a band around the UI plane: mask alpha at or above 1/replay.ui_pin.soft_pin_gain pins exactly, fainter alpha in proportion, with a one-texel collar for the bilinear color footprint and a 0.5/source_width ramp beyond it. With protection enabled all-white masks are entirely UI; all-black masks have no UI constraints."}};
+        {"meaning",
+          "When source_alpha_ui is enabled, alpha from ui_alpha_source supplies UI coverage. "
+          "The UI pinning pass (SunshineApplyUICS) reads that input at t0; "
+          "eye RGB remains current source_color. Screen mode pins at zero disparity, "
+          "and so does any mode word other than 5; its inverse-depth word is unused. "
+          "Pinning is a band around the UI plane: mask alpha at or above 1/replay.ui_pin.soft_pin_gain pins "
+          "exactly, fainter alpha in proportion, with a one-texel collar for the bilinear color footprint and "
+          "a 0.5/source_width ramp beyond it. With protection enabled all-white masks are entirely UI; "
+          "all-black masks have no UI constraints."}};
       if (fraction_mode) {
         auto &binding = result["ui_constant_binding"];
         binding.erase("inverse_depth");
@@ -297,7 +456,14 @@ namespace sunshine_game3d {
           {"accepted_mask_sequence", a.accepted_mask_sequence}, {"covered_pixels", a.covered_pixels},
           {"conflict_pixels", a.conflict_pixels}, {"invalid_pixels", a.invalid_pixels},
           {"conflict_counts", a.conflict_counts}, {"status", a.status ? a.status : "unknown"},
-          {"meaning", "Optional snapshot of live absolute-disparity placement. Counts aggregate central 75% width and height. Entry occurs above 20% of covered UI OR 2% of central image pixels; retreat requires below 15% of covered UI AND 1.5% of central image pixels. Each absolute level is clipped to half observed_front_cap_uv. Counts belong to the accepted sample, not necessarily this render. Exact consumed mode5 fraction is frozen in b1; policy history is not a replay input."}};
+          {"meaning",
+            "Optional snapshot of live absolute-disparity placement. "
+            "Counts aggregate central 75% width and height. "
+            "Entry occurs above 20% of covered UI OR 2% of central image pixels; "
+            "retreat requires below 15% of covered UI AND 1.5% of central image pixels. "
+            "Each absolute level is clipped to half observed_front_cap_uv. "
+            "Counts belong to the accepted sample, not necessarily this render. "
+            "Exact consumed mode5 fraction is frozen in b1; policy history is not a replay input."}};
       }
       return result;
     }
@@ -317,39 +483,123 @@ namespace sunshine_game3d {
                    {"runtime_version", "see latest_observations.modules entry for the loaded ReShade file/product version; SDK version alone is not runtime identity"}}},
         {"pairing", "exact color and depth inputs consumed by this stereo render; reused depth may belong to an earlier real frame"},
         {"pairing_evidence", {{"exact_consumed_inputs", true}, {"same_game_frame", "unverified"}, {"reused_depth", d.reused_depth}, {"reason", "No common identity proves that presented color and the consumed depth originated in the same game-rendered frame. Export sequence and presentation ordinal are transport/presentation identities, not game frame IDs."}}},
-        {"render_identity", {{"native_swapchain", runtime->get_native()}, {"native_queue", runtime->get_command_queue()->get_native()}, {"backbuffer_index", f.backbuffer_index == UINT32_MAX ? nlohmann::json(nullptr) : nlohmann::json(f.backbuffer_index)}, {"presentation_ordinal", f.presentation_ordinal ? nlohmann::json(f.presentation_ordinal) : nlohmann::json(nullptr)}, {"capture_qpc", f.qpc}, {"export_generation", f.export_generation}, {"export_sequence", f.export_sequence}}},
+        {"render_identity",
+          {{"native_swapchain", runtime->get_native()},
+            {"native_queue", runtime->get_command_queue()->get_native()},
+            {"backbuffer_index", f.backbuffer_index == UINT32_MAX ? nlohmann::json(nullptr) : nlohmann::json(f.backbuffer_index)},
+            {"presentation_ordinal", f.presentation_ordinal ? nlohmann::json(f.presentation_ordinal) : nlohmann::json(nullptr)},
+            {"capture_qpc", f.qpc},
+            {"export_generation", f.export_generation},
+            {"export_sequence", f.export_sequence}}},
         {"overlay_included", false},
         {"color_space", static_cast<unsigned>(f.color)},
         // The internal SBS image's own encoding (docs/reshade-sbs.md, PQ wire
         // transfer): 1 sRGB, 2 linear scRGB FP16, 3 10-bit PQ (Rec.2020, ST 2084).
         {"sbs_transfer", f.resources.sbs_pq ? 3u : f.color == api::color_space::srgb ? 1u : 2u},
-        {"artifact_semantics", {{"source_color", f.color == api::color_space::hdr10_pq ? "Unmodified game color: ST.2084 PQ, Rec.2020 primaries, encoded absolute luminance." : f.color == api::color_space::scrgb ? "Unmodified game color: linear scRGB, Rec.709 primaries, 1.0 = 80 nits; negative and greater-than-one values preserved." :
-                                                                                                                                                                                                                     "Unmodified game color: encoded sRGB SDR, Rec.709 primaries."},
-                                {"raw_depth", "Full allocation of unfiltered float32 depth samples. Device or linear-distance encoding and active rectangle belong to consumed_depth; no normalization or clamp applied."},
-                                {"candidate", "Signed full-source-U parallax before spatial conditioning."},
-                                {"vertical_majorant", "Signed full-source-U vertical upper envelope of candidate parallax."},
-                                {"vertical_field", "Signed full-source-U field after fixed vertical envelope blending."},
-                                {"final_field", "Signed full-source-U final horizontal envelope consumed by inverse stereo warping."},
-                                {"sbs", f.color == api::color_space::srgb ? "Full SBS, left eye first, encoded sRGB SDR; before overlay and Windows cursor composition." : f.resources.sbs_pq ? "Full SBS, left eye first, 10-bit PQ code values (R10G10B10A2_UNORM): Rec.2020 primaries, SMPTE ST 2084, 1.0 = 10000 nits, encoded as the host encodes scRGB (sbs_transfer 3); before overlay and Windows cursor composition." : "Full SBS, left eye first, linear scRGB, Rec.709 primaries, 1.0 = 80 nits; before overlay and Windows cursor composition."}}},
-        {"render_parameters", {{"strength", p.strength}, {"depth_view", p.depth_view}, {"depth_ready", p.depth_ready}, {"camera_ready", p.camera_ready}, {"coordinate_basis", p.coordinate_basis}, {"depth_scale", p.depth_scale}, {"strength_blend", p.strength_blend}, {"disparity_limit_uv", p.disparity_limit_uv}, {"projection", p.projection}, {"raw_depth_range", p.raw_depth_range}, {"convergence", p.convergence}, {"jitter_uv", p.jitter}, {"depth_rect", p.depth_rect}}},
-        {"consumed_depth", {{"ready", d.ready}, {"reused_depth", d.reused_depth}, {"frame_generation_active", d.frame_generation_active}, {"source_resource", d.source_resource.handle}, {"captured_resource", d.resource.handle}, {"source_id", d.source_id}, {"layout_epoch", d.layout_epoch}, {"runtime_epoch", d.runtime_epoch}, {"frame_index", d.frame_index}, {"backup_id", d.backup_id}, {"command_queue", d.command_queue}, {"orientation", static_cast<unsigned>(d.orientation)}, {"detected_orientation", static_cast<unsigned>(d.detected_orientation)}, {"aligned_viewport_assumed", d.aligned_viewport_assumed}, {"capture_recording", {{"command", std::uint64_t{}}, {"object_generation", std::uint64_t{}}, {"recording_generation", std::uint64_t{}}, {"event", std::uint64_t{}}, {"epoch", std::uint64_t{}}, {"loss", std::uint64_t{}}}}, {"preserved_copy", {{"id", std::uint64_t{}}, {"state", 0u}, {"source_content_version", std::uint64_t{}}, {"source_lifetime", std::uint64_t{}}, {"backup_lifetime", std::uint64_t{}}}}, {"width", d.width}, {"height", d.height}, {"active_rect", {d.x, d.y, d.active_width, d.active_height}}, {"provider", !d.ready ? "none" : !provided.resource.native                                   ? "generic" :
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           provided.provider == sunshine_scene_depth::provider_kind::ngx ? "ngx" :
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           "streamline"},
-                            {"nominated_provider", !provided.resource.native ? "unavailable" : provided.provider == sunshine_scene_depth::provider_kind::ngx ? "ngx" :
-                                                                                                                                                               "streamline"},
-                            {"provider_epoch", provided.epoch},
-                            {"provider_sequence", provided.sequence},
-                            {"provider_tick", provided.tick},
-                            {"provider_viewport", provided.viewport},
-                            {"provider_source_id", provided.source_id},
-                            {"source_frame_generation", provided.source_frame_generation},
-                            {"source_frame_token", provided.source_frame_token},
-                            {"source_frame_numeric", provided.source_frame_numeric},
-                            {"source_frame_has_numeric", provided.source_frame_has_numeric},
-                            {"source_frame_explicit", provided.source_frame_explicit},
-                            {"projection", {{"supplied", d.projection.supplied}, {"encoding", d.projection.encoding == sunshine_scene_depth::depth_encoding::linear_distance ? "linear_distance" : "device"}, {"epoch", d.projection.epoch}, {"viewport", d.projection.viewport}, {"A", d.projection.A}, {"B", d.projection.B}, {"raw_scale", d.projection.raw_scale}, {"raw_bias", d.projection.raw_bias}}},
-                            {"jitter", {{"supplied", provided.jitter.supplied}, {"x", provided.jitter.x}, {"y", provided.jitter.y}, {"width", provided.jitter.width}, {"height", provided.jitter.height}}},
-                            {"raw_depth_encoding", "unfiltered Texture2D.Load of the consumed depth SRV, float32; no calibration, crop, jitter compensation or clamp"}}}
+        {"artifact_semantics",
+          {{"source_color",
+              f.color == api::color_space::hdr10_pq ? "Unmodified game color: ST.2084 PQ, Rec.2020 primaries, encoded absolute luminance." :
+              f.color == api::color_space::scrgb ? "Unmodified game color: linear scRGB, Rec.709 primaries, 1.0 = 80 nits; "
+                "negative and greater-than-one values preserved." :
+              "Unmodified game color: encoded sRGB SDR, Rec.709 primaries."},
+            {"raw_depth",
+              "Full allocation of unfiltered float32 depth samples. "
+              "Device or linear-distance encoding and active rectangle belong to consumed_depth; "
+              "no normalization or clamp applied."},
+            {"candidate", "Signed full-source-U parallax before spatial conditioning."},
+            {"vertical_majorant", "Signed full-source-U vertical upper envelope of candidate parallax."},
+            {"vertical_field", "Signed full-source-U field after fixed vertical envelope blending."},
+            {"final_field", "Signed full-source-U final horizontal envelope consumed by inverse stereo warping."},
+            {"sbs",
+              f.color == api::color_space::srgb ? "Full SBS, left eye first, encoded sRGB SDR; before overlay and Windows cursor composition." :
+              f.resources.sbs_pq ? "Full SBS, left eye first, 10-bit PQ code values (R10G10B10A2_UNORM): Rec.2020 primaries, "
+                "SMPTE ST 2084, 1.0 = 10000 nits, encoded as the host encodes scRGB (sbs_transfer 3); "
+                "before overlay and Windows cursor composition." :
+              "Full SBS, left eye first, linear scRGB, Rec.709 primaries, 1.0 = 80 nits; "
+                "before overlay and Windows cursor composition."}}},
+        {"render_parameters",
+          {{"strength", p.strength},
+            {"depth_view", p.depth_view},
+            {"depth_ready", p.depth_ready},
+            {"camera_ready", p.camera_ready},
+            {"coordinate_basis", p.coordinate_basis},
+            {"depth_scale", p.depth_scale},
+            {"strength_blend", p.strength_blend},
+            {"disparity_limit_uv", p.disparity_limit_uv},
+            {"projection", p.projection},
+            {"raw_depth_range", p.raw_depth_range},
+            {"convergence", p.convergence},
+            {"jitter_uv", p.jitter},
+            {"depth_rect", p.depth_rect}}},
+        {"consumed_depth",
+          {{"ready", d.ready},
+            {"reused_depth", d.reused_depth},
+            {"frame_generation_active", d.frame_generation_active},
+            {"source_resource", d.source_resource.handle},
+            {"captured_resource", d.resource.handle},
+            {"source_id", d.source_id},
+            {"layout_epoch", d.layout_epoch},
+            {"runtime_epoch", d.runtime_epoch},
+            {"frame_index", d.frame_index},
+            {"backup_id", d.backup_id},
+            {"command_queue", d.command_queue},
+            {"orientation", static_cast<unsigned>(d.orientation)},
+            {"detected_orientation", static_cast<unsigned>(d.detected_orientation)},
+            {"aligned_viewport_assumed", d.aligned_viewport_assumed},
+            {"capture_recording",
+              {{"command", std::uint64_t{}},
+                {"object_generation", std::uint64_t{}},
+                {"recording_generation", std::uint64_t{}},
+                {"event", std::uint64_t{}},
+                {"epoch", std::uint64_t{}},
+                {"loss", std::uint64_t{}}}},
+            {"preserved_copy",
+              {{"id", std::uint64_t{}},
+                {"state", 0u},
+                {"source_content_version", std::uint64_t{}},
+                {"source_lifetime", std::uint64_t{}},
+                {"backup_lifetime", std::uint64_t{}}}},
+            {"width", d.width},
+            {"height", d.height},
+            {"active_rect", {d.x, d.y, d.active_width, d.active_height}},
+            {"provider",
+              !d.ready ? "none" :
+              !provided.resource.native ? "generic" :
+              provided.provider == sunshine_scene_depth::provider_kind::ngx ? "ngx" :
+              "streamline"},
+            {"nominated_provider",
+              !provided.resource.native ? "unavailable" :
+              provided.provider == sunshine_scene_depth::provider_kind::ngx ? "ngx" :
+              "streamline"},
+            {"provider_epoch", provided.epoch},
+            {"provider_sequence", provided.sequence},
+            {"provider_tick", provided.tick},
+            {"provider_viewport", provided.viewport},
+            {"provider_source_id", provided.source_id},
+            {"source_frame_generation", provided.source_frame_generation},
+            {"source_frame_token", provided.source_frame_token},
+            {"source_frame_numeric", provided.source_frame_numeric},
+            {"source_frame_has_numeric", provided.source_frame_has_numeric},
+            {"source_frame_explicit", provided.source_frame_explicit},
+            {"projection",
+              {{"supplied", d.projection.supplied},
+                {"encoding",
+                  d.projection.encoding == sunshine_scene_depth::depth_encoding::linear_distance ? "linear_distance" : "device"},
+                {"epoch", d.projection.epoch},
+                {"viewport", d.projection.viewport},
+                {"A", d.projection.A},
+                {"B", d.projection.B},
+                {"raw_scale", d.projection.raw_scale},
+                {"raw_bias", d.projection.raw_bias}}},
+            {"jitter",
+              {{"supplied", provided.jitter.supplied},
+                {"x", provided.jitter.x},
+                {"y", provided.jitter.y},
+                {"width", provided.jitter.width},
+                {"height", provided.jitter.height}}},
+            {"raw_depth_encoding",
+              "unfiltered Texture2D.Load of the consumed depth SRV, float32; "
+              "no calibration, crop, jitter compensation or clamp"}}}
       };
       auto *device = runtime->get_device();
       const auto source_desc = device->get_resource_desc(f.resources.source);
@@ -358,7 +608,13 @@ namespace sunshine_game3d {
       if (f.source_alpha_ui && f.resources.ui_source.handle) {
         result["ui_source_allocation"] = allocation_json(device->get_resource_desc(f.resources.ui_source));
         result["ui_source"] = f.ui_source_metadata.empty() ? nlohmann::json::object() : nlohmann::json::parse(f.ui_source_metadata);
-        result["artifact_semantics"]["ui_source_color"] = "Exact typed texture consumed for UI coverage. b1 word3 selects alpha (RGBA) or red (single-channel mask). An automatic mask is the selected source's raw alpha, the one-frame-late offscreen UI layer's included (docs/reshade-sbs.md, offscreen UI layer). A full-frame decision (sources 6 and 8) is all 1.0; 7, 9 and 11 are retired. Other channels never replace current source_color for eye rendering. This does not prove same-game-frame pairing.";
+        result["artifact_semantics"]["ui_source_color"] = "Exact typed texture consumed for UI coverage. "
+          "b1 word3 selects alpha (RGBA) or red (single-channel mask). "
+          "An automatic mask is the selected source's raw alpha, the one-frame-late offscreen UI layer's "
+          "included (docs/reshade-sbs.md, offscreen UI layer). "
+          "A full-frame decision (sources 6 and 8) is all 1.0; 7, 9 and 11 are retired. "
+          "Other channels never replace current source_color for eye rendering. "
+          "This does not prove same-game-frame pairing.";
       }
       if (d.ready && d.shader_resource.handle) {
         const auto resource = device->get_resource_from_view(d.shader_resource);
@@ -409,7 +665,13 @@ namespace sunshine_game3d {
         {"tiles", {scale.depth_tiles_x, scale.depth_tiles_y}},
         {"sampling", scale.depth_pixel_count ? "all_active_pixels" : "legacy_point_fixture"},
         {"units", distance ? "inverse game units" : "relative inverse depth"},
-        {"note", "Accepted scene-policy measurement for this captured rendering decision, not a new measurement of its pixels. Live Q, mean, second moment and bounds include every active-depth pixel. Larger q is nearer; these are not camera clipping planes. The uncentered mean_square_q is diagnostic and does not set gain. Centered moments determine the trial zero target. The UI may retain older values during a missing-depth hold when this decision has no statistics."}
+        {"note",
+          "Accepted scene-policy measurement for this captured rendering decision, "
+          "not a new measurement of its pixels. Live Q, mean, second moment and bounds include every "
+          "active-depth pixel. Larger q is nearer; these are not camera clipping planes. "
+          "The uncentered mean_square_q is diagnostic and does not set gain. "
+          "Centered moments determine the trial zero target. "
+          "The UI may retain older values during a missing-depth hold when this decision has no statistics."}
       } : nlohmann::json(nullptr);
       state["zero_plane_policy"] = "trial contrast midpoint: b=qmin, d=q-b, q0 target=b+0.5*sum(d*d)/sum(d); stable centered full-pixel moments, fixtures without centered moments retain midpoint; exponential tracking bounded by abs(Knew*delta_q0/L)<=zero_budget_per_second*elapsed_seconds; no immediate applied-zero range clamp; positive flat depth targets b while holding gain, all-zero depth holds both";
       state["zero_tracking"] = {{"time_constant_seconds", sunshine_camera_scene::time_constant_seconds},
@@ -418,7 +680,13 @@ namespace sunshine_game3d {
       state["zero_inverse"] = scale.has_zero ? nlohmann::json(scale.zero_inverse) : nlohmann::json(nullptr);
       state["ui_midpoint_inverse"] = scale.has_ui_midpoint ? nlohmann::json(scale.ui_midpoint_inverse) : nlohmann::json(nullptr);
       state["target_ui_midpoint_inverse"] = scale.has_ui_midpoint_target() ? nlohmann::json(scale.target_ui_midpoint_inverse) : nlohmann::json(nullptr);
-      state["ui_midpoint_policy"] = "Live mode 5 consumes an independently resolved display fraction; midpoint, gain and zero do not directly place it. The independently smoothed inverse-depth midpoint target=(qmin+qmax)/2 remains diagnostic state. Historical mode 1 maps the submitted midpoint through current geometry; mode 2 uses it as a covered-depth floor; mode 3 uses the full positive display bound; mode 4 uses one quarter. Exact consumed mode and words are in replay b1; replay does not rerun adaptive history.";
+      state["ui_midpoint_policy"] = "Live mode 5 consumes an independently resolved display fraction; "
+        "midpoint, gain and zero do not directly place it. "
+        "The independently smoothed inverse-depth midpoint target=(qmin+qmax)/2 remains diagnostic state. "
+        "Historical mode 1 maps the submitted midpoint through current geometry; "
+        "mode 2 uses it as a covered-depth floor; mode 3 uses the full positive display bound; "
+        "mode 4 uses one quarter. Exact consumed mode and words are in replay b1; "
+        "replay does not rerun adaptive history.";
       state["zero_plane_at_infinity"] = scale.has_zero && distance && scale.zero_inverse == 0.f;
       state["current_zero_plane"] = scale.has_zero && (!distance || scale.zero_inverse > 0.f) ?
         nlohmann::json(distance ? 1.0 / scale.zero_inverse : double(scale.zero_inverse)) : nlohmann::json(nullptr);

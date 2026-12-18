@@ -501,7 +501,19 @@ namespace sunshine_exporter {
         metadata.ready_fence_handle = reinterpret_cast<std::uint64_t>(generation_->fence_handle.get());
         publish(metadata, true, runtime);
         char message[256];
-        std::snprintf(message, sizeof(message), "Sunshine SBS: generation %llu, %ux%u full SBS, DXGI %u, D3D%u, %s, protocol %u (source color %u)%s", static_cast<unsigned long long>(metadata.generation), metadata.packed_width, metadata.packed_height, metadata.dxgi_format, backend == api::device_api::d3d11 ? 11u : 12u, metadata.color_transfer == wire::transfer::scrgb ? "scRGB" : metadata.color_transfer == wire::transfer::pq ? "PQ HDR10" : "sRGB", metadata.protocol_version, static_cast<unsigned>(source.color.input), reuse ? ", reusing the idle export ring" : cached ? ", reusing the cached export ring of this transfer" : "");
+        std::snprintf(message, sizeof(message),
+          "Sunshine SBS: generation %llu, %ux%u full SBS, DXGI %u, D3D%u, %s, protocol %u (source color %u)%s",
+          static_cast<unsigned long long>(metadata.generation),
+          metadata.packed_width,
+          metadata.packed_height,
+          metadata.dxgi_format,
+          backend == api::device_api::d3d11 ? 11u : 12u,
+          metadata.color_transfer == wire::transfer::scrgb ? "scRGB" :
+          metadata.color_transfer == wire::transfer::pq ? "PQ HDR10" :
+          "sRGB",
+          metadata.protocol_version,
+          static_cast<unsigned>(source.color.input),
+          reuse ? ", reusing the idle export ring" : cached ? ", reusing the cached export ring of this transfer" : "");
         log(reshade::log::level::info, message);
       }
       return true;

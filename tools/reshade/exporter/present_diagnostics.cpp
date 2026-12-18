@@ -168,7 +168,15 @@ namespace sunshine_exporter {
       return static_cast<unsigned long long>(layer.refused_by[unsigned(value) - 1u]);
     };
     std::snprintf(message, sizeof(message),
-      "Sunshine Game 3D timing: presents=%llu cpu_ms={mean=%.3f max=%.3f} cpu_worst_ms={setup=%.3f depth=%.3f ui=%.3f render=%.3f export=%.3f} gpu_frames=%u gpu_ms mean/max={total=%.3f/%.3f inputs=%.3f/%.3f source=%.3f/%.3f detection=%.3f/%.3f linearize=%.3f/%.3f candidate=%.3f/%.3f vertical=%.3f/%.3f horizontal=%.3f/%.3f eyes=%.3f/%.3f pack=%.3f/%.3f} gpu_profile=%s dropped_fence_pending=%u dropped_unresolved=%u incomplete=%u ui_layer={copies=%llu skipped=%llu offers=%llu presents_since_copy={mean=%.2f max=%u} skip_gap_ms=%.1f targets_dropped=%llu refused=%llu refused_by={simultaneous=%llu enhanced=%llu not_render_target=%llu no_state=%llu unobserved=%llu discarded=%llu latched=%llu interop=%llu unproven=%llu other=%llu} copies_enhanced=%llu copies_promoted=%llu} window_ms=%llu",
+      "Sunshine Game 3D timing: presents=%llu cpu_ms={mean=%.3f max=%.3f} "
+      "cpu_worst_ms={setup=%.3f depth=%.3f ui=%.3f render=%.3f export=%.3f} "
+      "gpu_frames=%u gpu_ms mean/max={total=%.3f/%.3f inputs=%.3f/%.3f source=%.3f/%.3f "
+      "detection=%.3f/%.3f linearize=%.3f/%.3f candidate=%.3f/%.3f vertical=%.3f/%.3f horizontal=%.3f/%.3f "
+      "eyes=%.3f/%.3f pack=%.3f/%.3f} gpu_profile=%s dropped_fence_pending=%u dropped_unresolved=%u "
+      "incomplete=%u ui_layer={copies=%llu skipped=%llu offers=%llu presents_since_copy={mean=%.2f max=%u} "
+      "skip_gap_ms=%.1f targets_dropped=%llu refused=%llu refused_by={simultaneous=%llu enhanced=%llu "
+      "not_render_target=%llu no_state=%llu unobserved=%llu discarded=%llu latched=%llu interop=%llu "
+      "unproven=%llu other=%llu} copies_enhanced=%llu copies_promoted=%llu} window_ms=%llu",
       static_cast<unsigned long long>(timing.presents),
       timing.presents ? timing.cpu_sum_ms / double(timing.presents) : 0.0, timing.cpu_max_ms,
       timing.worst[0], timing.worst[1], timing.worst[2], timing.worst[3], timing.worst[4], gpu.frames,
@@ -198,7 +206,16 @@ namespace sunshine_exporter {
     auto &counts = proof.output;
     if (!sunshine_diagnostics::claim_line(counts.next_log, now, 5000)) return;
     char text[896]{};
-    std::snprintf(text, sizeof(text), "Sunshine SBS output: published=%llu fg=%llu scene_flat=%llu scene_fading=%llu published_fresh_depth=%llu published_reused_depth=%llu published_depth_missing=%llu (unavailable=%llu reuse_after_gap=%llu reuse_other_source=%llu) runtime=0x%llx generation=%llu dropped=%llu overwritten_unconsumed=%llu; cumulative Game 3D publications; scene_flat had depth but showed the colour frame; reused depth is bounded and does not advance calibration; unavailable reasons are in Sunshine depth readiness; dropped found no reusable export slot, overwritten_unconsumed replaced a ready slot the consumer never claimed",
+    std::snprintf(text, sizeof(text),
+      "Sunshine SBS output: published=%llu fg=%llu scene_flat=%llu scene_fading=%llu "
+      "published_fresh_depth=%llu published_reused_depth=%llu published_depth_missing=%llu "
+      "(unavailable=%llu reuse_after_gap=%llu reuse_other_source=%llu) "
+      "runtime=0x%llx generation=%llu dropped=%llu overwritten_unconsumed=%llu; "
+      "cumulative Game 3D publications; scene_flat had depth but showed the colour frame; "
+      "reused depth is bounded and does not advance calibration; "
+      "unavailable reasons are in Sunshine depth readiness; "
+      "dropped found no reusable export slot, overwritten_unconsumed replaced a ready slot the consumer "
+      "never claimed",
       static_cast<unsigned long long>(counts.published), static_cast<unsigned long long>(counts.fg),
       static_cast<unsigned long long>(counts.scene_flat), static_cast<unsigned long long>(counts.scene_fading),
       static_cast<unsigned long long>(counts.published_fresh_depth), static_cast<unsigned long long>(counts.published_reused_depth),

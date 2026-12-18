@@ -282,7 +282,23 @@ namespace sunshine_game3d {
       if (!value.readable) {
         return result;
       }
-      result["common"] = {{"camera_view_to_clip", matrix(c.camera_view_to_clip)}, {"clip_to_camera_view", matrix(c.clip_to_camera_view)}, {"clip_to_lens_clip", matrix(c.clip_to_lens_clip)}, {"clip_to_prev_clip", matrix(c.clip_to_prev_clip)}, {"prev_clip_to_clip", matrix(c.prev_clip_to_clip)}, {"jitter_offset", c.jitter_offset}, {"motion_vector_scale", c.motion_vector_scale}, {"camera_pinhole_offset", c.camera_pinhole_offset}, {"camera_position", c.camera_position}, {"camera_up", c.camera_up}, {"camera_right", c.camera_right}, {"camera_forward", c.camera_forward}, {"camera_near", c.camera_near}, {"camera_far", c.camera_far}, {"camera_fov", c.camera_fov}, {"camera_aspect", c.camera_aspect}, {"invalid_motion_vector", c.invalid_motion_vector}};
+      result["common"] = {{"camera_view_to_clip", matrix(c.camera_view_to_clip)},
+        {"clip_to_camera_view", matrix(c.clip_to_camera_view)},
+        {"clip_to_lens_clip", matrix(c.clip_to_lens_clip)},
+        {"clip_to_prev_clip", matrix(c.clip_to_prev_clip)},
+        {"prev_clip_to_clip", matrix(c.prev_clip_to_clip)},
+        {"jitter_offset", c.jitter_offset},
+        {"motion_vector_scale", c.motion_vector_scale},
+        {"camera_pinhole_offset", c.camera_pinhole_offset},
+        {"camera_position", c.camera_position},
+        {"camera_up", c.camera_up},
+        {"camera_right", c.camera_right},
+        {"camera_forward", c.camera_forward},
+        {"camera_near", c.camera_near},
+        {"camera_far", c.camera_far},
+        {"camera_fov", c.camera_fov},
+        {"camera_aspect", c.camera_aspect},
+        {"invalid_motion_vector", c.invalid_motion_vector}};
       result["flags"] = {{"depth_inverted", value.flags[0]}, {"camera_motion_included", value.flags[1]}, {"motion_vectors_3d", value.flags[2]}, {"reset", value.flags[3]}, {"orthographic_projection", value.flags[4]}, {"motion_vectors_dilated", value.flags[5]}, {"motion_vectors_jittered", value.flags[6]}, {"not_rendering_game_frames", value.version_one ? json(value.flags[7]) : json(nullptr)}};
       result["min_relative_linear_depth_object_separation"] = value.minimum_separation_available ? json(value.minimum_separation) : json(nullptr);
       return result;
@@ -290,7 +306,38 @@ namespace sunshine_game3d {
 
     json tag_json(const tag_value &value) {
       const auto &r = value.descriptor;
-      return {{"observation", to_json(value.observation)}, {"scope", unsigned(value.scope)}, {"type", value.type}, {"canonical_type", value.canonical_type == UINT32_MAX ? json(nullptr) : json(value.canonical_type)}, {"lifecycle", value.version_one ? json(nullptr) : json(value.lifecycle)}, {"extent", {{"left", value.area.left}, {"top", value.area.top}, {"width", value.area.width}, {"height", value.area.height}}}, {"tag_readable", value.tag_read}, {"tag_struct_version", value.tag_version}, {"tag_structure_guid", guid_string(value.tag_type)}, {"tag_extension_identity", address(value.tag_extension)}, {"resource_argument_identity", address(value.resource_pointer)}, {"resource_readable", value.resource_read}, {"resource_type", r.type}, {"native_identity", address(reinterpret_cast<std::uint64_t>(r.native))}, {"memory_identity", address(reinterpret_cast<std::uint64_t>(r.memory))}, {"view_identity", address(reinterpret_cast<std::uint64_t>(r.view))}, {"state", r.state}, {"width", value.version_one ? json(nullptr) : json(r.width)}, {"height", value.version_one ? json(nullptr) : json(r.height)}, {"resource_struct_version", r.base.version}, {"resource_structure_guid", guid_string(r.base.type)}, {"resource_extension_identity", address(reinterpret_cast<std::uint64_t>(r.base.next))}, {"full_descriptor_readable", value.full_descriptor}, {"format", value.full_descriptor ? json(r.native_format) : json(nullptr)}, {"mip_levels", value.full_descriptor ? json(r.mip_levels) : json(nullptr)}, {"array_layers", value.full_descriptor ? json(r.array_layers) : json(nullptr)}, {"flags", value.full_descriptor ? json(r.flags) : json(nullptr)}, {"usage", value.full_descriptor ? json(r.usage) : json(nullptr)}, {"gpu_virtual_address_identity", value.full_descriptor ? json(address(r.gpu_virtual_address)) : json(nullptr)}, {"result_known", value.result_known}, {"successful", value.result_known ? json(value.successful) : json(nullptr)}};
+      return {{"observation", to_json(value.observation)},
+        {"scope", unsigned(value.scope)},
+        {"type", value.type},
+        {"canonical_type", value.canonical_type == UINT32_MAX ? json(nullptr) : json(value.canonical_type)},
+        {"lifecycle", value.version_one ? json(nullptr) : json(value.lifecycle)},
+        {"extent",
+          {{"left", value.area.left}, {"top", value.area.top}, {"width", value.area.width}, {"height", value.area.height}}},
+        {"tag_readable", value.tag_read},
+        {"tag_struct_version", value.tag_version},
+        {"tag_structure_guid", guid_string(value.tag_type)},
+        {"tag_extension_identity", address(value.tag_extension)},
+        {"resource_argument_identity", address(value.resource_pointer)},
+        {"resource_readable", value.resource_read},
+        {"resource_type", r.type},
+        {"native_identity", address(reinterpret_cast<std::uint64_t>(r.native))},
+        {"memory_identity", address(reinterpret_cast<std::uint64_t>(r.memory))},
+        {"view_identity", address(reinterpret_cast<std::uint64_t>(r.view))},
+        {"state", r.state},
+        {"width", value.version_one ? json(nullptr) : json(r.width)},
+        {"height", value.version_one ? json(nullptr) : json(r.height)},
+        {"resource_struct_version", r.base.version},
+        {"resource_structure_guid", guid_string(r.base.type)},
+        {"resource_extension_identity", address(reinterpret_cast<std::uint64_t>(r.base.next))},
+        {"full_descriptor_readable", value.full_descriptor},
+        {"format", value.full_descriptor ? json(r.native_format) : json(nullptr)},
+        {"mip_levels", value.full_descriptor ? json(r.mip_levels) : json(nullptr)},
+        {"array_layers", value.full_descriptor ? json(r.array_layers) : json(nullptr)},
+        {"flags", value.full_descriptor ? json(r.flags) : json(nullptr)},
+        {"usage", value.full_descriptor ? json(r.usage) : json(nullptr)},
+        {"gpu_virtual_address_identity", value.full_descriptor ? json(address(r.gpu_virtual_address)) : json(nullptr)},
+        {"result_known", value.result_known},
+        {"successful", value.result_known ? json(value.successful) : json(nullptr)}};
     }
 
     const char *tag_availability(const tag_value &value) noexcept {
@@ -788,7 +835,28 @@ namespace sunshine_game3d {
     }
     snapshot = values;
     ReleaseSRWLockShared(&lock);
-    json result {{"schema", "sunshine-game3d-metadata-1"}, {"status", snapshot.session ? "observed-window" : "not-armed"}, {"diagnostic_session", snapshot.session}, {"armed_tick_ms", snapshot.armed_tick}, {"snapshot_tick_ms", GetTickCount64()}, {"armed", diagnostic_metadata_generation() != 0}, {"dropped_updates", dropped.load()}, {"truncated", snapshot.truncated}, {"pairing", "Independent latest API observations; not necessarily the selected depth or rendered color frame."}, {"success_semantics", "SDK call/getter success only; not capture eligibility, selected source, GPU completion or render readiness."}, {"epoch_semantics", "Adapter observation generation, not an SDK frame number or the consumed frame's provider epoch."}, {"numeric_encoding", "Non-finite floating-point values serialize as null; addresses are identity-only hex strings."}, {"limits", {{"viewports", maximum_viewports}, {"tag_types_per_viewport", maximum_tags}, {"ngx_features", maximum_features}, {"ngx_parameters", maximum_parameters}}}, {"modules", json::array()}, {"streamline", json::array()}, {"frame_generation", json::array()}, {"ngx", json::array()}};
+    json result {{"schema", "sunshine-game3d-metadata-1"},
+      {"status", snapshot.session ? "observed-window" : "not-armed"},
+      {"diagnostic_session", snapshot.session},
+      {"armed_tick_ms", snapshot.armed_tick},
+      {"snapshot_tick_ms", GetTickCount64()},
+      {"armed", diagnostic_metadata_generation() != 0},
+      {"dropped_updates", dropped.load()},
+      {"truncated", snapshot.truncated},
+      {"pairing", "Independent latest API observations; not necessarily the selected depth or rendered color frame."},
+      {"success_semantics",
+        "SDK call/getter success only; not capture eligibility, selected source, GPU completion or render readiness."},
+      {"epoch_semantics", "Adapter observation generation, not an SDK frame number or the consumed frame's provider epoch."},
+      {"numeric_encoding", "Non-finite floating-point values serialize as null; addresses are identity-only hex strings."},
+      {"limits",
+        {{"viewports", maximum_viewports},
+          {"tag_types_per_viewport", maximum_tags},
+          {"ngx_features", maximum_features},
+          {"ngx_parameters", maximum_parameters}}},
+      {"modules", json::array()},
+      {"streamline", json::array()},
+      {"frame_generation", json::array()},
+      {"ngx", json::array()}};
     result["frame_observation_in_window"] = snapshot.frame_observed;
     result["ui_resources"] = ui_inventory(snapshot);
     result["ui_resource_semantics"] = "Fixed verified SDK catalog; unobserved does not mean unsupported. Presence/getter success is not proof of a UI mask, color/depth correspondence or GPU capture. Capture results are supplied separately by the dump owner.";
