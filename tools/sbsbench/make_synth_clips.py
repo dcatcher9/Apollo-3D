@@ -176,6 +176,21 @@ LATIN_5X7 = {
 
 # name + description written to each clip's meta.json (self-describing; the report labels by name).
 DESC = {
+    "nested_occlusion": (
+        "Rendered far and near spheres crossing in front of a pole on a checkered floor: "
+        "each hides and uncovers what is behind it."),
+    "hide_and_reveal": (
+        "Rendered near sphere that walks, pauses, walks on and walks back in front of far "
+        "objects: uncovered background that was seen before versus never."),
+    "static_grain_flicker": (
+        "Rendered static scene with new film grain on every frame: depth and both eyes "
+        "should not flicker."),
+    "thin_and_group_motion": (
+        "Rendered isolated six-pixel pole, three spheres moving as one and three moving "
+        "apart on a checkered floor."),
+    "motion_frame_drop": (
+        "Rendered sphere in steady motion with six source frames missing once and one "
+        "picture shown four times: history after a drop and during a stall."),
     "flat_page": "Synthetic static document/desktop page: flat-content depth hallucination (A3).",
     "fast_motion": "Synthetic textured block crossing a textured background at 30 px/frame: async-depth ghost.",
     "scene_cut": (
@@ -817,7 +832,247 @@ def structureless_white_history_bridge():
         BRIDGE_UNIFORM_RGB_BY_CLIP["structureless_white_history_bridge"])
 
 
+# Rendered stress probes. A pinhole camera looks along a checkered floor under a sky; shaded
+# spheres and poles stand on the floor and slide sideways. Perspective, shading, contact shadows
+# and occlusion give a monocular estimator real evidence, and the renderer knows the disparity
+# and the previous-to-current flow of every pixel exactly.
+STRESS_FOCAL_PX = 600.0
+STRESS_CAMERA_HEIGHT = 1.5
+STRESS_HORIZON_Y = 200.0
+STRESS_NEAR_Z = 3.0  # disparity 1.0; the sky is disparity 0
+STRESS_HIDE_REVEAL_FRAME_COUNT = 36
+STRESS_HIDE_REVEAL_STEP_PX = 12
+STRESS_HIDE_REVEAL_PAUSE_FRAMES = (13, 20)  # first and last one-based frame of the pause
+STRESS_HIDE_REVEAL_RETURN_FRAME = 29  # first one-based frame of the walk back
+STRESS_DROP_FRAME = 10  # one-based: six source frames are missing before it
+STRESS_DROP_SKIPPED = 6
+STRESS_STALL_FRAMES = (17, 19)  # one-based: these repeat frame 16
+STRESS_GRAIN_SIGMA = 6.0
+STRESS_LIGHT = np.array((-0.45, 0.75, -0.48)) / np.linalg.norm((-0.45, 0.75, -0.48))
+
+
+def _stress_sphere(z, radius, color, path):
+    """A sphere resting on the floor at depth z; `path(i)` is its centre column on frame i."""
+    return {"kind": "sphere", "z": float(z), "radius": float(radius),
+            "color": np.asarray(color, np.float32), "path": path}
+
+
+def _stress_pole(z, width_px, height, color, path):
+    """A pole of a fixed pixel width standing on the floor at depth z."""
+    return {"kind": "pole", "z": float(z), "width_px": int(width_px), "height": float(height),
+            "color": np.asarray(color, np.float32), "path": path}
+
+
+def _stress_floor_and_sky():
+    yy, xx = np.mgrid[:H, :W].astype(np.float32)
+    below = yy > STRESS_HORIZON_Y + 0.5
+    floor_z = np.where(
+        below, STRESS_FOCAL_PX * STRESS_CAMERA_HEIGHT / np.maximum(yy - STRESS_HORIZON_Y, 0.5),
+        np.inf)
+    finite_z = np.where(below, floor_z, 0.0)
+    floor_x = (xx - W / 2.0) * finite_z / STRESS_FOCAL_PX
+    checker = (np.floor(floor_x) + np.floor(finite_z)) % 2.0
+    tile = np.where(checker[..., None] > 0.5, (176.0, 164.0, 148.0), (104.0, 96.0, 90.0))
+    haze = np.clip(1.0 - floor_z / 60.0, 0.35, 1.0)[..., None]
+    sky_mix = np.clip(yy / STRESS_HORIZON_Y, 0.0, 1.0)[..., None]
+    sky = (1.0 - sky_mix) * np.array((92.0, 132.0, 196.0)) + sky_mix * np.array((196.0, 212.0, 228.0))
+    image = np.where(below[..., None], tile * haze + (1.0 - haze) * 196.0, sky)
+    return image.astype(np.float32), floor_z.astype(np.float32)
+
+
+def _stress_render(scene, objects, i):
+    """Frame i, its disparity, and the index of the visible object at each pixel (-1: none)."""
+    floor_image, floor_z = scene
+    image = floor_image.copy()
+    depth = floor_z.copy()
+    owner = np.full((H, W), -1, np.int16)
+    yy, xx = np.mgrid[:H, :W].astype(np.float32)
+    for obj in objects:  # contact shadows first: they belong to the floor
+        cx = float(obj["path"](i))
+        foot_y = STRESS_HORIZON_Y + STRESS_FOCAL_PX * STRESS_CAMERA_HEIGHT / obj["z"]
+        half_w = (STRESS_FOCAL_PX * obj["radius"] / obj["z"] if obj["kind"] == "sphere"
+                  else obj["width_px"] * 1.5)
+        shadow = ((xx - cx - 0.35 * half_w) / (1.15 * half_w)) ** 2 + \
+                 ((yy - foot_y) / max(2.0, 0.22 * half_w)) ** 2
+        image *= (1.0 - 0.45 * np.clip(1.0 - shadow, 0.0, 1.0))[..., None]
+    for index, obj in enumerate(objects):
+        cx = float(obj["path"](i))
+        z = obj["z"]
+        foot_y = STRESS_HORIZON_Y + STRESS_FOCAL_PX * STRESS_CAMERA_HEIGHT / z
+        if obj["kind"] == "sphere":
+            radius_px = STRESS_FOCAL_PX * obj["radius"] / z
+            cy = foot_y - radius_px
+            nx = (xx - cx) / radius_px
+            ny = -(yy - cy) / radius_px
+            inside = nx * nx + ny * ny < 1.0
+            nz = -np.sqrt(np.clip(1.0 - nx * nx - ny * ny, 0.0, 1.0))
+            surface_z = z + nz * obj["radius"]
+            lambert = np.clip(nx * STRESS_LIGHT[0] + ny * STRESS_LIGHT[1] + nz * STRESS_LIGHT[2], 0.0, 1.0)
+            # Bands fixed to the surface, so sideways motion carries them rigidly.
+            bands = 0.82 + 0.18 * np.sign(np.sin(9.0 * ny) * np.sin(9.0 * nx))
+            shade = (0.28 + 0.72 * lambert) * bands
+        else:
+            half = obj["width_px"] / 2.0
+            top_y = foot_y - STRESS_FOCAL_PX * obj["height"] / z
+            inside = (np.abs(xx - cx) < half) & (yy >= top_y) & (yy < foot_y)
+            surface_z = np.full((H, W), z, np.float32)
+            shade = 0.55 + 0.45 * np.clip((cx + half - xx) / (2.0 * half), 0.0, 1.0)
+        visible = inside & (surface_z < depth)
+        image[visible] = (obj["color"] * shade[..., None])[visible]
+        depth[visible] = surface_z[visible]
+        owner[visible] = index
+    disparity = np.clip(STRESS_NEAR_Z / depth, 0.0, 1.0).astype(np.float32)
+    return np.clip(np.rint(image), 0, 255).astype(np.uint8), disparity, owner
+
+
+def _stress_flow(objects, before, now, i):
+    """Flow from frame i-1 to frame i at the pixels of frame i-1, and where it is observable."""
+    flow = np.zeros((H, W, 2), np.float32)
+    for index, obj in enumerate(objects):
+        flow[before == index, 0] = obj["path"](i) - obj["path"](i - 1)
+    yy, xx = np.mgrid[:H, :W]
+    tx = xx + flow[..., 0].astype(np.int32)
+    inside = (tx >= 0) & (tx < W)
+    # Observable only when the same surface is still on top where the pixel lands. The floor
+    # under a moving contact shadow changes brightness; the evaluator's own photometric check
+    # removes it.
+    valid = inside & (now[yy, np.clip(tx, 0, W - 1)] == before)
+    return flow, valid
+
+
+def _stress_clip(clip, objects, frame_count=N, grain_seed=None):
+    out = os.path.join(CLIPS, clip)
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    os.makedirs(os.path.join(out, "gt_flow"))
+    scene = _stress_floor_and_sky()
+    grain = np.random.default_rng(grain_seed) if grain_seed is not None else None
+    before = None
+    for i in range(frame_count):
+        frame, disparity, owner = _stress_render(scene, objects, i)
+        if grain is not None:
+            noisy = frame.astype(np.float32) + grain.normal(0.0, STRESS_GRAIN_SIGMA, frame.shape)
+            frame = np.clip(np.rint(noisy), 0, 255).astype(np.uint8)
+        save(clip, i, frame)
+        save_gt_depth(clip, i, disparity)
+        if before is not None:
+            flow, valid = _stress_flow(objects, before, owner, i)
+            np.savez_compressed(
+                os.path.join(out, "gt_flow", f"frame_{i + 1:05d}.npz"), flow=flow, valid=valid)
+        before = owner
+
+
+STRESS_RED = (206, 74, 62)
+STRESS_BLUE = (62, 104, 206)
+STRESS_GREEN = (70, 168, 96)
+STRESS_YELLOW = (222, 188, 70)
+
+
+def nested_occlusion():
+    """A far and a near sphere cross in front of a pole: each hides and uncovers what is behind."""
+    _stress_clip("nested_occlusion", [
+        _stress_pole(11.0, 14, 3.2, STRESS_YELLOW, lambda i: 430),
+        _stress_sphere(7.0, 0.95, STRESS_BLUE, lambda i: 250 + 8 * i),
+        _stress_sphere(4.0, 0.6, STRESS_RED, lambda i: 660 - 10 * i),
+    ])
+
+
+def _hide_reveal_x(i):
+    pause_first, pause_last = (frame - 1 for frame in STRESS_HIDE_REVEAL_PAUSE_FRAMES)
+    back_first = STRESS_HIDE_REVEAL_RETURN_FRAME - 1
+    step = STRESS_HIDE_REVEAL_STEP_PX
+    start = 200
+    if i < pause_first:
+        return start + step * i
+    if i <= pause_last:
+        return start + step * (pause_first - 1)
+    if i < back_first:
+        return start + step * (pause_first - 1 + i - pause_last)
+    furthest = start + step * (pause_first - 1 + back_first - 1 - pause_last)
+    return furthest - step * (i - back_first + 1)
+
+
+def hide_and_reveal():
+    """A near sphere walks, pauses, walks on and walks back in front of static far objects."""
+    _stress_clip("hide_and_reveal", [
+        _stress_pole(10.0, 14, 3.0, STRESS_YELLOW, lambda i: 300),
+        _stress_sphere(9.0, 0.9, STRESS_GREEN, lambda i: 420),
+        _stress_sphere(4.0, 0.7, STRESS_RED, lambda i: _hide_reveal_x(i)),
+    ], frame_count=STRESS_HIDE_REVEAL_FRAME_COUNT)
+
+
+def static_grain_flicker():
+    """Nothing moves; every frame carries new film grain. Depth and both eyes should hold still."""
+    _stress_clip("static_grain_flicker", [
+        _stress_pole(11.0, 14, 3.2, STRESS_YELLOW, lambda i: 430),
+        _stress_sphere(7.0, 0.95, STRESS_BLUE, lambda i: 330),
+        _stress_sphere(4.0, 0.6, STRESS_RED, lambda i: 560),
+    ], grain_seed=41)
+
+
+def thin_and_group_motion():
+    """An isolated thin pole, three spheres moving as one, and three moving apart."""
+    objects = [_stress_pole(4.0, 6, 1.9, STRESS_YELLOW, lambda i: 90 + 6 * i)]
+    for offset in (0, 70, 140):
+        objects.append(_stress_sphere(
+            8.0, 0.4, STRESS_BLUE, lambda i, offset=offset: 300 + offset + 5 * i))
+    for z, x0, dx, color in ((5.0, 760, -7, STRESS_RED), (6.5, 560, 4, STRESS_GREEN),
+                             (9.0, 700, -2, STRESS_RED)):
+        objects.append(_stress_sphere(z, 0.4, color, lambda i, x0=x0, dx=dx: x0 + dx * i))
+    _stress_clip("thin_and_group_motion", objects)
+
+
+def _frame_drop_x(i):
+    frame = i + 1
+    if frame < STRESS_DROP_FRAME:
+        steps = i
+    elif frame < STRESS_STALL_FRAMES[0]:
+        steps = i + STRESS_DROP_SKIPPED
+    elif frame <= STRESS_STALL_FRAMES[1]:
+        steps = STRESS_STALL_FRAMES[0] - 2 + STRESS_DROP_SKIPPED
+    else:
+        steps = i + STRESS_DROP_SKIPPED - (STRESS_STALL_FRAMES[1] - STRESS_STALL_FRAMES[0] + 1)
+    return 150 + 10 * steps
+
+
+def motion_frame_drop():
+    """Steady motion with six source frames missing once, then the same picture three more times."""
+    _stress_clip("motion_frame_drop", [
+        _stress_pole(10.0, 14, 3.0, STRESS_YELLOW, lambda i: 520),
+        _stress_sphere(4.0, 0.7, STRESS_RED, lambda i: _frame_drop_x(i)),
+    ])
+
+
+STRESS_CLIP_METADATA = {
+    "nested_occlusion": {},
+    "hide_and_reveal": {
+        "hide_and_reveal_contract": {
+            "pause_frames": list(STRESS_HIDE_REVEAL_PAUSE_FRAMES),
+            "return_first_frame": STRESS_HIDE_REVEAL_RETURN_FRAME,
+            "never_observed_background": (
+                "What is behind the sphere on frame 1 has not been seen before the sphere "
+                "leaves it; every later uncovered pixel was visible on an earlier frame."),
+        },
+    },
+    "static_grain_flicker": {"grain_sigma_8bit": STRESS_GRAIN_SIGMA},
+    "thin_and_group_motion": {"thin_pole_width_px": 6},
+    "motion_frame_drop": {
+        "frame_drop_contract": {
+            "drop_before_frame": STRESS_DROP_FRAME,
+            "skipped_source_frames": STRESS_DROP_SKIPPED,
+            "repeated_frames": list(STRESS_STALL_FRAMES),
+        },
+    },
+}
+
+
 def clip_metadata(clip):
+    if clip in STRESS_CLIP_METADATA:
+        return {
+            "gt_depth_kind": "disparity",
+            "required_gt_flow": True,
+            **STRESS_CLIP_METADATA[clip],
+        }
     if clip == "flat_page":
         return {"expected_flat": True, "gt_depth_kind": "disparity"}
     if clip == "fast_motion":
@@ -884,6 +1139,11 @@ GENERATORS = {
     "subtitle_bilingual_tall_stack": subtitle_bilingual_tall_stack,
     "subtitle_top_bottom_disjoint": subtitle_top_bottom_disjoint,
     "subtitle_cjk_highres_transitions": subtitle_cjk_highres_transitions,
+    "nested_occlusion": nested_occlusion,
+    "hide_and_reveal": hide_and_reveal,
+    "static_grain_flicker": static_grain_flicker,
+    "thin_and_group_motion": thin_and_group_motion,
+    "motion_frame_drop": motion_frame_drop,
 }
 
 

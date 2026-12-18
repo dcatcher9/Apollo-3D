@@ -26,6 +26,11 @@ iteration and contains real/curated content plus deterministic failure-mode prob
 | `subtitle_bilingual_tall_stack` | Unusually tall four-line CJK/English subtitle stacks |
 | `subtitle_top_bottom_disjoint` | Simultaneous disjoint top-note and bottom-dialogue regions for authority-separation tests |
 | `subtitle_cjk_highres_transitions` | 1440p thin CJK strokes plus subtitle transitions and a true scene cut |
+| `nested_occlusion` | A far and a near sphere crossing in front of a pole: nested hiding and uncovering |
+| `hide_and_reveal` | A near sphere that walks, pauses, walks on and walks back: uncovered background seen before versus never |
+| `static_grain_flicker` | A static scene with new film grain on every frame: depth and both eyes must hold still |
+| `thin_and_group_motion` | An isolated six-pixel pole, three spheres moving as one, and three moving apart |
+| `motion_frame_drop` | Steady motion with six source frames missing once and one picture shown four times |
 
 Generate the deterministic fixtures with:
 
@@ -121,6 +126,18 @@ Bonn derivatives remain local because its official page requests citation withou
 redistribution. TartanAir V2 and Spring are CC BY 4.0. Large Spring and Sintel archives use pinned
 HTTP byte ranges and decoded-evidence hashes so changed remote content fails before a prepared
 directory is published.
+
+The five rendered stress clips (`nested_occlusion`, `hide_and_reveal`, `static_grain_flicker`,
+`thin_and_group_motion`, `motion_frame_drop`) show shaded spheres and poles on a checkered floor
+under a sky, so a monocular estimator has perspective, shading, contact shadows and occlusion to
+read. Their renderer writes exact disparity (`gt_depth`) and exact previous-to-current flow
+(`gt_flow`, valid where the same surface is still on top); they are the core suite's only clips
+with flow truth. Regenerate them with:
+
+```powershell
+& $SbsbenchPython tools/sbsbench/make_synth_clips.py nested_occlusion hide_and_reveal `
+  static_grain_flicker thin_and_group_motion motion_frame_drop
+```
 
 ## Clip layout and identity
 
