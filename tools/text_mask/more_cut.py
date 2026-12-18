@@ -18,21 +18,26 @@ sys.path.insert(0, str(Path(__file__).parent))
 from review_files import save_json  # noqa: E402
 from film_cuts import cut, review_sheets  # noqa: E402
 
-if len(sys.argv) != 3:
-    raise SystemExit(__doc__)
-src, dst = Path(sys.argv[1]), Path(sys.argv[2])
-
 
 def key(video):
     return re.sub(r'[^A-Za-z0-9]+', '', unquote(video.stem))[:14].lower()
 
 
-every = int(os.environ.get('MORE_EVERY', '3'))
-per = int(os.environ.get('MORE_PER', '12'))
-if per <= 0:
-    raise SystemExit('MORE_PER must be positive')
-frames = dst / 'frames'
-names = cut(src, frames, key, every)
-review_sheets(frames, dst, names, per, quality=80)
-save_json(frames / 'index.json', names)
-print(len(names), 'frames')
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+
+    every = int(os.environ.get('MORE_EVERY', '3'))
+    per = int(os.environ.get('MORE_PER', '12'))
+    if per <= 0:
+        raise SystemExit('MORE_PER must be positive')
+    frames = dst / 'frames'
+    names = cut(src, frames, key, every)
+    review_sheets(frames, dst, names, per, quality=80)
+    save_json(frames / 'index.json', names)
+    print(len(names), 'frames')
+
+
+if __name__ == '__main__':
+    main()

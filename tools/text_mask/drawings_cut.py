@@ -14,16 +14,21 @@ sys.path.insert(0, str(Path(__file__).parent))
 from review_files import save_json  # noqa: E402
 from film_cuts import cut, review_sheets  # noqa: E402
 
-if len(sys.argv) != 3:
-    raise SystemExit(__doc__)
-src, dst = Path(sys.argv[1]), Path(sys.argv[2])
-
 
 def key(video):
     return video.stem.replace('Simpleshow-foundation_', 'ss_').replace('Simpleshow_foundation_', 'ss_')[:28]
 
 
-names = cut(src, dst, key, 4, scale=True)
-review_sheets(dst, dst, names, quality=80, band=True)
-save_json(dst / 'index.json', names, indent=1)
-print(len(names), 'frames')
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+
+    names = cut(src, dst, key, 4, scale=True)
+    review_sheets(dst, dst, names, quality=80, band=True)
+    save_json(dst / 'index.json', names, indent=1)
+    print(len(names), 'frames')
+
+
+if __name__ == '__main__':
+    main()

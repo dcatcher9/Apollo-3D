@@ -18,11 +18,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from review_files import save_json  # noqa: E402
 from film_cuts import review_sheets  # noqa: E402
 
-src, dst = Path(sys.argv[1]), Path(sys.argv[2])
-plates = dst / 'plates'
-plates.mkdir(parents=True, exist_ok=True)
-Image.MAX_IMAGE_PIXELS = 4096 * 4096
-
 
 def content_box(a):
     """Rows and columns that are not part of a dark, flat bar at the edge."""
@@ -36,42 +31,52 @@ def content_box(a):
     return ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
 
 
-kept, skipped = [], []
-prev = {}
-for f in sorted(src.glob('*.png')):
-    try:
-        with Image.open(f) as im:
-            if im.format != 'PNG':
-                raise ValueError(im.format)
-            a = np.asarray(im.convert('RGB'))
-    except Exception as e:  # noqa: BLE001 - untrusted input: skip anything that does not decode
-        skipped.append((f.name, f'decode {e}'))
-        continue
-    box = content_box(a)
-    if box is None:
-        skipped.append((f.name, 'blank'))
-        continue
-    y0, y1, x0, x1 = box
-    a = a[y0:y1, x0:x1]
-    small = np.asarray(Image.fromarray(a).resize((64, 36))).astype(np.float32)
-    key = f.name.rsplit('_', 1)[0]
-    if small.std() < 6:
-        skipped.append((f.name, 'flat'))
-        continue
-    if key in prev and np.abs(small - prev[key]).mean() < 2.5:
-        skipped.append((f.name, 'same shot'))
-        continue
-    prev[key] = small
-    h, w = a.shape[:2]
-    out = Image.fromarray(a).resize((1920, max(1, round(h * 1920 / w))), Image.BICUBIC if w < 1920 else Image.LANCZOS)
-    name = f'drawn_{f.stem}.jpg'
-    out.save(plates / name, quality=95)
-    kept.append((name, f'{w}x{h}'))
+def main():
+    src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+    plates = dst / 'plates'
+    plates.mkdir(parents=True, exist_ok=True)
+    Image.MAX_IMAGE_PIXELS = 4096 * 4096
 
-save_json(dst / 'prepare.json', {'kept': kept, 'skipped': skipped}, indent=1)
-print(len(kept), 'kept;', len(skipped), 'skipped')
-for s in skipped:
-    print('  skipped', *s)
+    kept, skipped = [], []
+    prev = {}
+    for f in sorted(src.glob('*.png')):
+        try:
+            with Image.open(f) as im:
+                if im.format != 'PNG':
+                    raise ValueError(im.format)
+                a = np.asarray(im.convert('RGB'))
+        except Exception as e:  # noqa: BLE001 - untrusted input: skip anything that does not decode
+            skipped.append((f.name, f'decode {e}'))
+            continue
+        box = content_box(a)
+        if box is None:
+            skipped.append((f.name, 'blank'))
+            continue
+        y0, y1, x0, x1 = box
+        a = a[y0:y1, x0:x1]
+        small = np.asarray(Image.fromarray(a).resize((64, 36))).astype(np.float32)
+        key = f.name.rsplit('_', 1)[0]
+        if small.std() < 6:
+            skipped.append((f.name, 'flat'))
+            continue
+        if key in prev and np.abs(small - prev[key]).mean() < 2.5:
+            skipped.append((f.name, 'same shot'))
+            continue
+        prev[key] = small
+        h, w = a.shape[:2]
+        out = Image.fromarray(a).resize((1920, max(1, round(h * 1920 / w))), Image.BICUBIC if w < 1920 else Image.LANCZOS)
+        name = f'drawn_{f.stem}.jpg'
+        out.save(plates / name, quality=95)
+        kept.append((name, f'{w}x{h}'))
 
-# Contact sheets: 3 x 4 whole frames a sheet, so text anywhere in a frame can be seen.
-review_sheets(plates, dst, [k for k, _ in kept])
+    save_json(dst / 'prepare.json', {'kept': kept, 'skipped': skipped}, indent=1)
+    print(len(kept), 'kept;', len(skipped), 'skipped')
+    for s in skipped:
+        print('  skipped', *s)
+
+    # Contact sheets: 3 x 4 whole frames a sheet, so text anywhere in a frame can be seen.
+    review_sheets(plates, dst, [k for k, _ in kept])
+
+
+if __name__ == '__main__':
+    main()
