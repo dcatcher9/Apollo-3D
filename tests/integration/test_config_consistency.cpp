@@ -9,6 +9,7 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <map>
@@ -25,6 +26,14 @@
 
 class ConfigConsistencyTest: public ::testing::Test {
 protected:
+  // Read from the source tree, so the checks do not depend on the working directory. A missing
+  // file would otherwise read as empty and let the comparisons pass with nothing to compare.
+  static std::string readRepositoryFile(std::string_view path) {
+    const auto file = std::filesystem::path(SUNSHINE_SOURCE_DIR) / path;
+    EXPECT_TRUE(std::filesystem::is_regular_file(file)) << file.string();
+    return file_handler::read_file(file.string().c_str());
+  }
+
   static constexpr std::array<std::string_view, 2> localStrengthOptions {
     "local_ar_pop_strength", "local_monitor_pop_strength"
   };
@@ -47,7 +56,7 @@ protected:
   // Extract config options from config.cpp - the authoritative source
   static std::set<std::string, std::less<>> extractConfigCppOptions() {
     std::set<std::string, std::less<>> options;
-    std::string content = file_handler::read_file("src/config.cpp");
+    std::string content = readRepositoryFile("src/config.cpp");
 
     // Regex patterns to match different config option types in config.cpp
     const std::vector patterns = {
@@ -202,7 +211,7 @@ protected:
   // Extract config options from ConfigPage.vue
   static std::map<std::string, std::string, std::less<>> extractConfigHtmlOptions() {
     std::map<std::string, std::string, std::less<>> options;
-    const std::string content = file_handler::read_file("src_assets/common/assets/web/ConfigPage.vue");
+    const std::string content = readRepositoryFile("src_assets/common/assets/web/ConfigPage.vue");
 
     const std::string tabsContent = extractTabsContent(content);
     if (tabsContent.empty()) {
@@ -221,7 +230,7 @@ protected:
   // Extract config options from ConfigPage.vue with order preserved
   static std::map<std::string, std::vector<std::string>, std::less<>> extractConfigHtmlOptionsWithOrder() {
     std::map<std::string, std::vector<std::string>, std::less<>> optionsByTab;
-    const std::string content = file_handler::read_file("src_assets/common/assets/web/ConfigPage.vue");
+    const std::string content = readRepositoryFile("src_assets/common/assets/web/ConfigPage.vue");
 
     const std::string tabsContent = extractTabsContent(content);
     if (tabsContent.empty()) {
@@ -262,7 +271,7 @@ protected:
   // Extract config options from configuration.md
   static std::map<std::string, std::string, std::less<>> extractConfigMdOptions() {
     std::map<std::string, std::string, std::less<>> options;
-    const std::string content = file_handler::read_file("docs/configuration.md");
+    const std::string content = readRepositoryFile("docs/configuration.md");
 
     std::istringstream stream(content);
     std::string line;
@@ -293,7 +302,7 @@ protected:
   // Extract config options from configuration.md with order preserved
   static std::map<std::string, std::vector<std::string>, std::less<>> extractConfigMdOptionsWithOrder() {
     std::map<std::string, std::vector<std::string>, std::less<>> optionsBySection;
-    const std::string content = file_handler::read_file("docs/configuration.md");
+    const std::string content = readRepositoryFile("docs/configuration.md");
 
     std::istringstream stream(content);
     std::string line;
@@ -342,7 +351,7 @@ protected:
   // Extract config options from en.json
   static std::set<std::string, std::less<>> extractEnJsonConfigOptions() {
     std::set<std::string, std::less<>> options;
-    const std::string content = file_handler::read_file("src_assets/common/assets/web/public/assets/locale/en.json");
+    const std::string content = readRepositoryFile("src_assets/common/assets/web/public/assets/locale/en.json");
 
     // Look for the config section
     const std::regex configSectionPattern(R"DELIM("config":\s*\{)DELIM");
@@ -467,11 +476,11 @@ TEST_F(ConfigConsistencyTest, LocalStrengthsUseTheSharedSessionSlider) {
     EXPECT_FALSE(settings.contains(option)) << option << " must be saved by the live slider";
   }
 
-  const auto session = file_handler::read_file("src_assets/common/assets/web/LocalMonitorSession.vue");
+  const auto session = readRepositoryFile("src_assets/common/assets/web/LocalMonitorSession.vue");
   EXPECT_TRUE(session.contains("local_monitor_session.strength_label"));
   EXPECT_TRUE(session.contains(R"(id="monitor-session-strength")"));
   EXPECT_TRUE(session.contains("action: 'strength'"));
-  const auto english = nlohmann::json::parse(file_handler::read_file("src_assets/common/assets/web/public/assets/locale/en.json"));
+  const auto english = nlohmann::json::parse(readRepositoryFile("src_assets/common/assets/web/public/assets/locale/en.json"));
   EXPECT_FALSE(english.at("local_monitor_session").at("strength_label").get<std::string>().empty());
 }
 
