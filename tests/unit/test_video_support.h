@@ -6,6 +6,7 @@
 #pragma once
 
 #include "../tests_common.h"
+#include "test_estimator_sources.h"
 
 #include <algorithm>
 #include <array>

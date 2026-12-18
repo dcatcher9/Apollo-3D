@@ -4,6 +4,8 @@
  */
 #include <gtest/gtest.h>
 
+#include "test_estimator_sources.h"
+
 #include <src/cuda_conditional_graph.h>
 #include <src/host_sbs/shader_cache.h>
 #include <src/prod_zipdepth_convex2x.h>
@@ -56,9 +58,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SoleFusedPreprocessIsMandatoryAndNoComparat
       std::istreambuf_iterator<char> {}
     };
   };
-  auto estimator = read(
-    std::string {SUNSHINE_SOURCE_DIR} + "/src/video_depth_estimator.cpp"
-  );
+  auto estimator = read_video_depth_estimator_sources();
   const auto cache = read(
     std::string {SUNSHINE_SOURCE_DIR} + "/src/host_sbs/shader_cache.cpp"
   );
@@ -161,14 +161,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SoleFusedPreprocessIsMandatoryAndNoComparat
 }
 
 TEST(HostSbsNearIdenticalPolicyTest, D3dResourcesUseTypedBundlesWithoutChangingCudaRetention) {
-  std::ifstream stream(
-    std::string {SUNSHINE_SOURCE_DIR} + "/src/video_depth_estimator.cpp",
-    std::ios::binary
-  );
-  std::string estimator {
-    std::istreambuf_iterator<char> {stream},
-    std::istreambuf_iterator<char> {}
-  };
+  std::string estimator = read_video_depth_estimator_sources();
   ASSERT_FALSE(estimator.empty());
   estimator.erase(
     std::remove(estimator.begin(), estimator.end(), '\r'),
@@ -207,14 +200,7 @@ TEST(HostSbsNearIdenticalPolicyTest, D3dResourcesUseTypedBundlesWithoutChangingC
 }
 
 TEST(HostSbsNearIdenticalPolicyTest, CompositeRuntimeUsesSingleHighTensorBoundary) {
-  std::ifstream stream(
-    std::string {SUNSHINE_SOURCE_DIR} + "/src/video_depth_estimator.cpp",
-    std::ios::binary
-  );
-  std::string estimator {
-    std::istreambuf_iterator<char> {stream},
-    std::istreambuf_iterator<char> {}
-  };
+  std::string estimator = read_video_depth_estimator_sources();
   std::ifstream detector_stream(
     std::string {SUNSHINE_SHADERS_DIR} +
       "/host_sbs_near_identical_detector_cs.hlsl",
@@ -342,9 +328,7 @@ TEST(HostSbsNearIdenticalPolicyTest, FailurePathsLogExactReasonsWithoutPerFrameS
       std::istreambuf_iterator<char> {}
     };
   };
-  const auto estimator = read(
-    std::string {SUNSHINE_SOURCE_DIR} + "/src/video_depth_estimator.cpp"
-  );
+  const auto estimator = read_video_depth_estimator_sources();
   const auto display = read(
     std::string {SUNSHINE_SOURCE_DIR} + "/src/platform/windows/display_vram.cpp"
   );
@@ -386,9 +370,7 @@ TEST(HostSbsNearIdenticalPolicyTest, ProducerOutputsMatchCanonicalShaderOrder) {
   auto cache_header = read(
     std::string {SUNSHINE_SOURCE_DIR} + "/src/generated/host_sbs_shader_manifest.h"
   );
-  auto estimator = read(
-    std::string {SUNSHINE_SOURCE_DIR} + "/src/video_depth_estimator.cpp"
-  );
+  auto estimator = read_video_depth_estimator_sources();
   ASSERT_FALSE(cache_header.empty());
   ASSERT_FALSE(estimator.empty());
   cache_header.erase(
@@ -497,9 +479,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     source.erase(std::remove(source.begin(), source.end(), '\r'), source.end());
     return source;
   };
-  auto estimator = read(
-    std::string {SUNSHINE_SOURCE_DIR} + "/src/video_depth_estimator.cpp"
-  );
+  auto estimator = read_video_depth_estimator_sources();
   const auto executor = read(
     std::string {SUNSHINE_SOURCE_DIR} + "/src/host_sbs/v2_gpu_executor.cpp"
   );

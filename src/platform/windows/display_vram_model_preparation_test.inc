@@ -377,9 +377,9 @@
         result.latest_lineage_receipt_matches_publication = lineage.receipt && models::host_sbs_gpu_completion_receipt::matches_publication(*lineage.receipt, publication);
         result.latest_lineage_publication_frame_id = publication.frame_id;
         result.sbs_frame_sequence = converter_->sbs_frame_sequence;
-        result.flat_outputs = converter_->matched_stats_output_flat;
-        result.warped_outputs = converter_->matched_stats_output_warped_new;
-        result.repeat_outputs = converter_->matched_stats_output_packed_repeat;
+        result.flat_outputs = converter_->matched_stats.output_flat();
+        result.warped_outputs = converter_->matched_stats.output_warped_new();
+        result.repeat_outputs = converter_->matched_stats.output_packed_repeat();
         result.setup_watch_factory_calls = watch_probe_.calls;
         result.setup_watch_tokens_alive = watch_probe_.token.use_count();
         result.setup_watch_rect = watch_probe_.last_rect;

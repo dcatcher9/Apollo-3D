@@ -283,10 +283,8 @@ namespace {
     ASSERT_NE(receipt_loop, std::string::npos);
     const auto receipt_diagnostics = display.substr(receipt_poll, receipt_loop - receipt_poll);
     EXPECT_NE(receipt_diagnostics.find("diagnostics_enabled && publications.failed"), std::string::npos);
-    EXPECT_NE(receipt_diagnostics.find("++matched_stats_publication_failure_polls"), std::string::npos);
+    EXPECT_NE(receipt_diagnostics.find("matched_stats.note_publication_failure_poll();"), std::string::npos);
     EXPECT_EQ(receipt_diagnostics.find("latest_v2_lineage"), std::string::npos);
-    EXPECT_NE(display.find("publication_late_ready/force_missing_proof/failure_polls="), std::string::npos);
-    EXPECT_NE(display.find("matched_stats_publication_failure_polls = 0;"), std::string::npos);
   }
 
 }  // namespace

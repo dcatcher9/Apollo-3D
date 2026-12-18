@@ -3,6 +3,7 @@
  * @brief CPU tests of the depth estimator's CUDA event ring and its failure results.
  */
 #include "../tests_common.h"
+#include "host_sbs_fake_cuda_events.h"
 
 #include <src/host_sbs/depth_gpu_timing.h>
 
@@ -15,44 +16,8 @@ namespace {
   constexpr auto invalid_value = static_cast<CUresult>(1);
   constexpr auto launch_failed = static_cast<CUresult>(719);
 
-  struct fake_events_t {
-    int created = 0;
-    int records = 0;
-    int destroyed = 0;
-    CUresult create_result = CUDA_SUCCESS;
-    CUresult record_result = CUDA_SUCCESS;
-    CUresult query_result = CUDA_SUCCESS;
-    CUresult elapsed_result = CUDA_SUCCESS;
-    CUresult destroy_result = CUDA_SUCCESS;
-  };
-  thread_local fake_events_t fake_events;
-
-  cuda_driver_api fake_event_api() {
-    cuda_driver_api api;
-    api.cuEventCreate = [](CUevent *event, unsigned int) -> CUresult {
-      if (fake_events.create_result != CUDA_SUCCESS) {
-        return fake_events.create_result;
-      }
-      *event = reinterpret_cast<CUevent>(static_cast<std::uintptr_t>(0x1000 + ++fake_events.created));
-      return CUDA_SUCCESS;
-    };
-    api.cuEventRecord = [](CUevent, CUstream) -> CUresult {
-      ++fake_events.records;
-      return fake_events.record_result;
-    };
-    api.cuEventQuery = [](CUevent) -> CUresult {
-      return fake_events.query_result;
-    };
-    api.cuEventElapsedTime = [](float *ms, CUevent, CUevent) -> CUresult {
-      *ms = 2.5f;
-      return fake_events.elapsed_result;
-    };
-    api.cuEventDestroy = [](CUevent) -> CUresult {
-      ++fake_events.destroyed;
-      return fake_events.destroy_result;
-    };
-    return api;
-  }
+  using host_sbs_fake_cuda::fake_event_api;
+  using host_sbs_fake_cuda::fake_events;
 }  // namespace
 
 TEST(HostSbsDepthCudaEventRingTest, ReadsBackEachSampleOnceAfterItsStopCompletes) {

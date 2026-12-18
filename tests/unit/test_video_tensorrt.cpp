@@ -103,9 +103,7 @@ TEST(TensorRtContextLifecycleTest, PoisonedBridgeFailureInheritsHistoricalAndCur
 }
 
 TEST(TensorRtContextLifecycleTest, ConditionalLaunchFailurePublishesLifetimeBeforeCudaCall) {
-  const auto source = read_source_file(
-    SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp"
-  );
+  const auto source = read_video_depth_estimator_sources();
   ASSERT_FALSE(source.empty());
 
   const auto helper_begin = source.find("void fail_gpu_conditional_bridge_once(");
@@ -147,9 +145,7 @@ TEST(TensorRtContextLifecycleTest, ConditionalLaunchFailurePublishesLifetimeBefo
 }
 
 TEST(TensorRtContextLifecycleTest, ConditionalGraphAdoptionPrecedesPointerPublication) {
-  const auto source = read_source_file(
-    SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp"
-  );
+  const auto source = read_video_depth_estimator_sources();
   ASSERT_FALSE(source.empty());
 
   const auto helper_begin = source.find(
@@ -207,9 +203,7 @@ TEST(TensorRtContextLifecycleTest, ConditionalGraphAdoptionPrecedesPointerPublic
 }
 
 TEST(TensorRtContextLifecycleTest, EstimatorDestructorUsesOnlyBoundedNonblockingQuiescence) {
-  const auto source = read_source_file(
-    SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp"
-  );
+  const auto source = read_video_depth_estimator_sources();
   ASSERT_FALSE(source.empty());
   const auto begin = source.find("~impl() {");
   const auto end = source.find("void mark_d3d_parallax_start(", begin);
@@ -426,9 +420,7 @@ TEST(TensorRtContextLifecycleTest, EstimatorDestructorUsesOnlyBoundedNonblocking
 }
 
 TEST(TensorRtContextLifecycleTest, PrivateBootstrapSubmissionOwnsLateCudaFailureLineage) {
-  const auto source = read_source_file(
-    SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp"
-  );
+  const auto source = read_video_depth_estimator_sources();
   ASSERT_FALSE(source.empty());
 
   const auto depth_begin = source.find("bool prepare_depth_inference_graph(");

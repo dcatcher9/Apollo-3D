@@ -1011,9 +1011,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
 }
 
 TEST(HostSbsGpuTraceContractTest, ProductionTraceWorkIsDiagnosticsOnly) {
-  const auto source = read_source_file(
-    SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp"
-  );
+  const auto source = read_video_depth_estimator_sources();
   ASSERT_FALSE(source.empty());
   EXPECT_NE(
     source.find("if (diagnostics_enabled) {\n        initialize_gpu_trace();\n      }"),

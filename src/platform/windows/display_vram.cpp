@@ -59,6 +59,7 @@
 #include "src/config.h"
 #include "src/depth_coordinate_v2.h"
 #include "src/generated/sbs_adaptive_state_contract.h"
+#include "src/host_sbs/cadence_stats.h"
 #include "src/host_sbs/drawn_source_order.h"
 #include "src/host_sbs/observation_handoff.h"
 #include "src/host_sbs/packed_presentation_clock.h"
@@ -1262,9 +1263,7 @@ namespace platf::dxgi {
             if (diagnostics_enabled) {
               const auto sampled_at = age_sample_at ? *age_sample_at : std::chrono::steady_clock::now();
               const double age_ms = std::chrono::duration<double, std::milli>(sampled_at - slot.attribution.captured_at).count();
-              matched_stats_age_sum_ms += age_ms;
-              matched_stats_age_max_ms = std::max(matched_stats_age_max_ms, age_ms);
-              ++matched_stats_completions;
+              matched_stats.note_completion(age_ms);
               if (perf) {
                 sbs_perf::add_sample_ms("matched_frame_age", age_ms);
               }
@@ -1317,21 +1316,16 @@ namespace platf::dxgi {
             if (completed_slot && completed_slot->attribution.frame_id == completed_frame_id) {
               return completed_slot;
             }
-            const auto error_now = std::chrono::steady_clock::now();
-            if (matched_unknown_frame_error_last.time_since_epoch().count() == 0 || error_now - matched_unknown_frame_error_last >= std::chrono::seconds(30)) {
-              if (matched_unknown_frame_errors_suppressed) {
+            if (const auto suppressed = matched_unknown_frame_errors.note(std::chrono::steady_clock::now())) {
+              if (*suppressed) {
                 BOOST_LOG(error) << "Matched depth completed unknown frame "sv
                                  << completed_frame_id << "; repeating the last output ("sv
-                                 << matched_unknown_frame_errors_suppressed
+                                 << *suppressed
                                  << " similar occurrence(s) suppressed)."sv;
               } else {
                 BOOST_LOG(error) << "Matched depth completed unknown frame "sv
                                  << completed_frame_id << "; repeating the last output."sv;
               }
-              matched_unknown_frame_error_last = error_now;
-              matched_unknown_frame_errors_suppressed = 0;
-            } else {
-              ++matched_unknown_frame_errors_suppressed;
             }
             return nullptr;
           };
@@ -1480,13 +1474,13 @@ namespace platf::dxgi {
             }
             const auto publications = depth_estimator->poll_publication_receipts();
             if (diagnostics_enabled && publications.failed) {
-              ++matched_stats_publication_failure_polls;
+              matched_stats.note_publication_failure_poll();
             }
             if (publications.current_publication) {
               const auto &receipt = *publications.current_publication;
               if (depth_estimator->publication_is_current(receipt.expected) && models::host_sbs_gpu_completion_receipt::matches_publication(receipt, latest_v2_lineage.estimate().publication)) {
                 if (late && diagnostics_enabled && !latest_v2_lineage.receipt) {
-                  ++matched_stats_publication_late_ready;
+                  matched_stats.note_publication_late_ready();
                 }
                 if (text_game_text.uses_host_depth() && !latest_v2_lineage.receipt) {
                   // What the GPU found for a text game's frame, for the setup card and the log.
@@ -1901,7 +1895,7 @@ namespace platf::dxgi {
                   (submitted.submission.inference_enqueued ||
                    submitted.submission.gpu_undecided_transaction_enqueued)
                 ) {
-                  ++matched_stats_roi_direct_inputs;
+                  matched_stats.note_roi_direct_input();
                 }
                 completion_finalized_before_admission = handoff.accept_submission(
                   std::move(submitted),
@@ -1942,7 +1936,7 @@ namespace platf::dxgi {
                 }
                 if (force_infer_transaction_enqueued) {
                   if (diagnostics_enabled && !snapshot_debug_inputs && !known_publication_at_admission) {
-                    ++matched_stats_force_missing_publication;
+                    matched_stats.note_force_missing_publication();
                   }
                   if (
                     !matched_candidate_slot->attribution.inference_content_timestamp ||
@@ -1983,7 +1977,7 @@ namespace platf::dxgi {
                 ) {
                   const auto poll_started = std::chrono::steady_clock::now();
                   if (diagnostics_enabled) {
-                    ++matched_stats_same_frame_poll_submissions;
+                    matched_stats.note_same_frame_submission();
                   }
                   // A frame this conversion has just retired, and can still draw, has not been
                   // shown. It is delivered first, and the frame admitted after it gets its one
@@ -2016,24 +2010,14 @@ namespace platf::dxgi {
                   )
                                              .count();
                   if (diagnostics_enabled) {
-                    matched_stats_same_frame_poll_queries += polled.query_count;
+                    matched_stats.note_same_frame_queries(polled.query_count);
                     if (poll_plan.eligible) {
                       const double planned_budget_ms =
                         std::chrono::duration<double, std::milli>(poll_plan.budget).count();
-                      ++matched_stats_same_frame_poll_plans;
-                      matched_stats_same_frame_poll_budget_sum_ms += planned_budget_ms;
-                      matched_stats_same_frame_poll_budget_max_ms = std::max(
-                        matched_stats_same_frame_poll_budget_max_ms,
-                        planned_budget_ms
-                      );
+                      matched_stats.note_same_frame_plan(planned_budget_ms);
                     }
                     if (polled.wait_attempted) {
-                      ++matched_stats_same_frame_poll_attempts;
-                      matched_stats_same_frame_poll_wait_sum_ms += waited_ms;
-                      matched_stats_same_frame_poll_wait_max_ms = std::max(
-                        matched_stats_same_frame_poll_wait_max_ms,
-                        waited_ms
-                      );
+                      matched_stats.note_same_frame_wait(waited_ms);
                       if (perf) {
                         sbs_perf::add_sample_ms("same_frame_poll_wait", waited_ms);
                       }
@@ -2057,24 +2041,24 @@ namespace platf::dxgi {
                   if (diagnostics_enabled) {
                     switch (poll_outcome) {
                       case detail::host_sbs_same_frame_poll_outcome_e::immediate_hit:
-                        ++matched_stats_same_frame_immediate_hits;
+                        matched_stats.note_same_frame_immediate_hit();
                         break;
                       case detail::host_sbs_same_frame_poll_outcome_e::wait_hit:
-                        ++matched_stats_same_frame_poll_hits;
+                        matched_stats.note_same_frame_wait_hit();
                         switch (detail::host_sbs_same_frame_poll_hit_bucket(
                           polled.wait_duration
                         )) {
                           case detail::host_sbs_same_frame_poll_hit_bucket_e::within_2_ms:
-                            ++matched_stats_same_frame_poll_hits_le_2_ms;
+                            matched_stats.note_same_frame_wait_hit_within_2_ms();
                             break;
                           case detail::host_sbs_same_frame_poll_hit_bucket_e::between_2_and_2_5_ms:
-                            ++matched_stats_same_frame_poll_hits_2_to_2_5_ms;
+                            matched_stats.note_same_frame_wait_hit_between_2_and_2_5_ms();
                             break;
                           case detail::host_sbs_same_frame_poll_hit_bucket_e::between_2_5_and_3_ms:
-                            ++matched_stats_same_frame_poll_hits_2_5_to_3_ms;
+                            matched_stats.note_same_frame_wait_hit_between_2_5_and_3_ms();
                             break;
                           case detail::host_sbs_same_frame_poll_hit_bucket_e::over_3_ms:
-                            ++matched_stats_same_frame_poll_hits_over_3_ms;
+                            matched_stats.note_same_frame_wait_hit_over_3_ms();
                             break;
                         }
                         if (perf) {
@@ -2085,15 +2069,10 @@ namespace platf::dxgi {
                         }
                         break;
                       case detail::host_sbs_same_frame_poll_outcome_e::cadence_ineligible_busy:
-                        ++matched_stats_same_frame_poll_cadence_ineligible_busy;
+                        matched_stats.note_same_frame_cadence_ineligible_busy();
                         break;
                       case detail::host_sbs_same_frame_poll_outcome_e::eligible_timeout:
-                        ++matched_stats_same_frame_poll_timeouts;
-                        if (poll_plan.limited_by_hard_cap) {
-                          ++matched_stats_same_frame_poll_hard_cap_timeouts;
-                        } else {
-                          ++matched_stats_same_frame_poll_cadence_timeouts;
-                        }
+                        matched_stats.note_same_frame_timeout(poll_plan.limited_by_hard_cap);
                         if (perf) {
                           sbs_perf::add_sample_ms(
                             "same_frame_poll_timeout_wait",
@@ -2102,12 +2081,12 @@ namespace platf::dxgi {
                         }
                         break;
                       case detail::host_sbs_same_frame_poll_outcome_e::ready_failure:
-                        ++matched_stats_same_frame_poll_failures;
+                        matched_stats.note_same_frame_ready_failure();
                         break;
                       case detail::host_sbs_same_frame_poll_outcome_e::wait_unavailable_busy:
                         // Event-unavailable fallback made its required immediate query but could
                         // not spend the otherwise valid repeated-wait plan.
-                        ++matched_stats_same_frame_poll_wait_unavailable_busy;
+                        matched_stats.note_same_frame_wait_unavailable_busy();
                         break;
                     }
                   }
@@ -2133,10 +2112,7 @@ namespace platf::dxgi {
           }
 
           if (unchanged_content_submission_suppressed && depth_reuse_authorization.valid() && diagnostics_enabled) {
-            ++matched_stats_content_skips;
-            if (damage_guided_submission_suppressed) {
-              ++matched_stats_damage_skips;
-            }
+            matched_stats.note_content_skip(damage_guided_submission_suppressed);
           }
 
           // Cached fields alias the estimator's singleton V2 textures, so recompute eligibility
@@ -2369,11 +2345,10 @@ namespace platf::dxgi {
           if (cached_current_color_warp && v2_live_warp_selected && diagnostics_enabled) {
             switch (depth_reuse_authorization.kind) {
               case detail::host_sbs_depth_reuse_kind_e::exact_content:
-                ++matched_stats_content_reuses;
+                matched_stats.note_content_reuse(false);
                 break;
               case detail::host_sbs_depth_reuse_kind_e::exact_roi_damage:
-                ++matched_stats_content_reuses;
-                ++matched_stats_damage_reuses;
+                matched_stats.note_content_reuse(true);
                 break;
               case detail::host_sbs_depth_reuse_kind_e::none:
                 break;
@@ -2400,11 +2375,11 @@ namespace platf::dxgi {
           }
           if (diagnostics_enabled) {
             if (repeat_matched_output) {
-              ++matched_stats_output_packed_repeat;
+              matched_stats.note_output_packed_repeat();
             } else if (geometry.region) {
-              ++matched_stats_output_warped_new;
+              matched_stats.note_output_warped_new();
             } else {
-              ++matched_stats_output_flat;
+              matched_stats.note_output_flat();
               if (
                 same_frame_poll_missed_for_current_draw &&
                 pending_matched_frame
@@ -2412,7 +2387,7 @@ namespace platf::dxgi {
                 // This should remain zero once a valid packed presentation exists. Keep the
                 // counter explicit so a route/reset invalidation can be distinguished from the
                 // former adaptive timeout flash in live logs.
-                ++matched_stats_output_flat_pending_miss;
+                matched_stats.note_output_flat_pending_miss();
               }
             }
           }
@@ -2422,7 +2397,7 @@ namespace platf::dxgi {
               final_sbs_texture = sbs_intermediate_texture.get();
             }
             if (diagnostics_enabled) {
-              ++matched_stats_repeats;
+              matched_stats.note_repeat();
             }
           } else {
             // Before the first matched completion, provide a flat current-frame SBS image. An
@@ -2518,7 +2493,7 @@ namespace platf::dxgi {
             const bool p010_y_mrt_selected =
               !layers && p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
             if (p010_y_mrt_selected && diagnostics_enabled) {
-              ++matched_stats_output_p010_y_mrt;
+              matched_stats.note_output_p010_y_mrt();
             }
             if (p010_y_mrt_selected) {
               ID3D11Buffer *matrix = color_matrix.get();
@@ -2796,7 +2771,7 @@ namespace platf::dxgi {
                 est.input_region
               );
               if (dump_depth_input_source && diagnostics_enabled) {
-                ++matched_stats_roi_dump_copies;
+                matched_stats.note_roi_dump_copy();
               }
             }
             const bool dump_roi_source_ready =
@@ -2959,118 +2934,19 @@ namespace platf::dxgi {
           }
 
           if (diagnostics_enabled) {
-            ++matched_stats_calls;
+            matched_stats.note_conversion();
             const bool video_roi_output =
               repeat_matched_output ?
                 matched_presentation_cache.is_video_region() :
                 render_attribution() && geometry.base &&
                   est.input_region.is_video_region();
             if (video_roi_output) {
-              ++matched_stats_video_roi_route_outputs;
+              matched_stats.note_video_roi_route_output();
             }
             const auto now = std::chrono::steady_clock::now();
-            if (now - matched_stats_started >= std::chrono::seconds(5)) {
-              const double avg_age_ms = matched_stats_completions ?
-                                          matched_stats_age_sum_ms / matched_stats_completions :
-                                          0.0;
-              const double repeat_pct = matched_stats_calls ?
-                                          100.0 * matched_stats_repeats / matched_stats_calls :
-                                          0.0;
-              const double content_skip_pct = matched_stats_calls ?
-                                                100.0 * matched_stats_content_skips /
-                                                  matched_stats_calls :
-                                                0.0;
-              const double content_reuse_pct = matched_stats_calls ?
-                                                 100.0 * matched_stats_content_reuses /
-                                                   matched_stats_calls :
-                                                 0.0;
-              const double damage_skip_pct = matched_stats_calls ?
-                                               100.0 * matched_stats_damage_skips /
-                                                 matched_stats_calls :
-                                               0.0;
-              const double damage_reuse_pct = matched_stats_calls ?
-                                                100.0 * matched_stats_damage_reuses /
-                                                  matched_stats_calls :
-                                                0.0;
-              const double video_roi_pct = matched_stats_calls ?
-                                             100.0 * matched_stats_video_roi_route_outputs /
-                                               matched_stats_calls :
-                                             0.0;
-              const double same_frame_poll_wait_avg_ms =
-                matched_stats_same_frame_poll_attempts ?
-                  matched_stats_same_frame_poll_wait_sum_ms /
-                    matched_stats_same_frame_poll_attempts :
-                  0.0;
-              const double same_frame_poll_budget_avg_ms =
-                matched_stats_same_frame_poll_plans ?
-                  matched_stats_same_frame_poll_budget_sum_ms /
-                    matched_stats_same_frame_poll_plans :
-                  0.0;
-              BOOST_LOG(info) << "SBS cadence: conversions="sv << matched_stats_calls
-                              << " completed="sv << matched_stats_completions
-                              << " repeats="sv << matched_stats_repeats
-                              << " ("sv << repeat_pct << "%) content_skips="sv
-                              << matched_stats_content_skips << " ("sv
-                              << content_skip_pct << "%) current_color_reuses="sv
-                              << matched_stats_content_reuses << " ("sv
-                              << content_reuse_pct << "%) damage_skips="sv
-                              << matched_stats_damage_skips << " ("sv
-                              << damage_skip_pct << "%) damage_reuses="sv
-                              << matched_stats_damage_reuses << " ("sv
-                              << damage_reuse_pct << "%) video_roi_route_outputs="sv
-                              << matched_stats_video_roi_route_outputs << " ("sv
-                              << video_roi_pct << "%) age_ms_avg/max="sv
-                              << avg_age_ms << '/' << matched_stats_age_max_ms
-                              << " roi_direct_inputs/dump_copies="sv
-                              << matched_stats_roi_direct_inputs << '/'
-                              << matched_stats_roi_dump_copies
-                              << " output_warped_new/packed_repeat/flat="sv
-                              << matched_stats_output_warped_new << '/'
-                              << matched_stats_output_packed_repeat << '/'
-                              << matched_stats_output_flat
-                              << " p010_y_mrt="sv
-                              << matched_stats_output_p010_y_mrt
-                              << " flat_pending_miss="sv
-                              << matched_stats_output_flat_pending_miss
-                              << " same_frame_repeated_wait_attempt/hit="sv
-                              << matched_stats_same_frame_poll_attempts << '/'
-                              << matched_stats_same_frame_poll_hits
-                              << " timeout/failure="sv
-                              << matched_stats_same_frame_poll_timeouts << '/'
-                              << matched_stats_same_frame_poll_failures
-                              << " immediate_hits="sv
-                              << matched_stats_same_frame_immediate_hits
-                              << " poll_queries="sv
-                              << matched_stats_same_frame_poll_queries
-                              << " same_frame_wait_hit_buckets_le2/2to2_5/2_5to3/over3="sv
-                              << matched_stats_same_frame_poll_hits_le_2_ms << '/'
-                              << matched_stats_same_frame_poll_hits_2_to_2_5_ms << '/'
-                              << matched_stats_same_frame_poll_hits_2_5_to_3_ms << '/'
-                              << matched_stats_same_frame_poll_hits_over_3_ms
-                              << " repeated_wait_ms_avg/max="sv
-                              << same_frame_poll_wait_avg_ms << '/'
-                              << matched_stats_same_frame_poll_wait_max_ms
-                              << " planned_budget_ms_avg/max="sv
-                              << same_frame_poll_budget_avg_ms << '/'
-                              << matched_stats_same_frame_poll_budget_max_ms
-                              << " hard_cap/cadence_timeouts="sv
-                              << matched_stats_same_frame_poll_hard_cap_timeouts << '/'
-                              << matched_stats_same_frame_poll_cadence_timeouts
-                              << " same_frame_outcomes="sv
-                              << "submissions/immediate_hit/wait_hit/cadence_ineligible_busy/"sv
-                              << "eligible_timeout/ready_failure/wait_unavailable_busy="sv
-                              << matched_stats_same_frame_poll_submissions << '/'
-                              << matched_stats_same_frame_immediate_hits << '/'
-                              << matched_stats_same_frame_poll_hits << '/'
-                              << matched_stats_same_frame_poll_cadence_ineligible_busy << '/'
-                              << matched_stats_same_frame_poll_timeouts << '/'
-                              << matched_stats_same_frame_poll_failures << '/'
-                              << matched_stats_same_frame_poll_wait_unavailable_busy
-                              << " publication_late_ready/force_missing_proof/failure_polls="sv
-                              << matched_stats_publication_late_ready << '/'
-                              << matched_stats_force_missing_publication << '/'
-                              << matched_stats_publication_failure_polls;
-              reset_matched_stats(now);
+            if (matched_stats.interval_elapsed(now)) {
+              BOOST_LOG(info) << matched_stats;
+              matched_stats.reset(now);
             }
             if (sbs_telemetry_performance) {
               sbs_telemetry_performance->record_output(repeat_matched_output, geometry.region != nullptr, now);
@@ -5008,50 +4884,6 @@ namespace platf::dxgi {
       return record_host_sbs_v2_draw(device_ctx.get(), command);
     }
 
-    void reset_matched_stats(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
-      matched_stats_started = now;
-      matched_stats_calls = 0;
-      matched_stats_completions = 0;
-      matched_stats_repeats = 0;
-      matched_stats_content_skips = 0;
-      matched_stats_content_reuses = 0;
-      matched_stats_damage_skips = 0;
-      matched_stats_damage_reuses = 0;
-      matched_stats_video_roi_route_outputs = 0;
-      matched_stats_roi_direct_inputs = 0;
-      matched_stats_roi_dump_copies = 0;
-      matched_stats_output_warped_new = 0;
-      matched_stats_output_packed_repeat = 0;
-      matched_stats_output_flat = 0;
-      matched_stats_output_p010_y_mrt = 0;
-      matched_stats_output_flat_pending_miss = 0;
-      matched_stats_same_frame_poll_attempts = 0;
-      matched_stats_same_frame_poll_hits = 0;
-      matched_stats_same_frame_poll_timeouts = 0;
-      matched_stats_same_frame_poll_submissions = 0;
-      matched_stats_same_frame_poll_cadence_ineligible_busy = 0;
-      matched_stats_same_frame_poll_wait_unavailable_busy = 0;
-      matched_stats_publication_late_ready = 0;
-      matched_stats_force_missing_publication = 0;
-      matched_stats_publication_failure_polls = 0;
-      matched_stats_same_frame_poll_plans = 0;
-      matched_stats_same_frame_poll_hard_cap_timeouts = 0;
-      matched_stats_same_frame_poll_cadence_timeouts = 0;
-      matched_stats_same_frame_poll_failures = 0;
-      matched_stats_same_frame_immediate_hits = 0;
-      matched_stats_same_frame_poll_hits_le_2_ms = 0;
-      matched_stats_same_frame_poll_hits_2_to_2_5_ms = 0;
-      matched_stats_same_frame_poll_hits_2_5_to_3_ms = 0;
-      matched_stats_same_frame_poll_hits_over_3_ms = 0;
-      matched_stats_same_frame_poll_queries = 0;
-      matched_stats_same_frame_poll_wait_sum_ms = 0.0;
-      matched_stats_same_frame_poll_wait_max_ms = 0.0;
-      matched_stats_same_frame_poll_budget_sum_ms = 0.0;
-      matched_stats_same_frame_poll_budget_max_ms = 0.0;
-      matched_stats_age_sum_ms = 0.0;
-      matched_stats_age_max_ms = 0.0;
-    }
-
     // What init_output() sets a converter up for. Named fields: several neighbours share a type,
     // and a local presenter leaves most of them at their defaults.
     struct output_setup_t {
@@ -5199,10 +5031,9 @@ namespace platf::dxgi {
       sbs_intermediate_is_linear = false;
       packed_output_in_shutter_pair = false;
       host_sbs_encoder_input_state.reset();
-      matched_unknown_frame_error_last = {};
-      matched_unknown_frame_errors_suppressed = 0;
+      matched_unknown_frame_errors.reset();
       if (diagnostics_enabled) {
-        reset_matched_stats();
+        matched_stats.reset(std::chrono::steady_clock::now());
       }
       // DDup discovers its capture format on the first frame, after these resources are created.
       // Preserve FP16 storage while HDR/10-bit discovery is pending; WGC's already-known BGRA
@@ -6061,49 +5892,8 @@ namespace platf::dxgi {
     latest_v2_lineage_t latest_v2_lineage;
     matched_presentation_cache_t matched_presentation_cache;
     bool depth_authority_reprocess_pending = false;
-    std::chrono::steady_clock::time_point matched_stats_started {};
-    unsigned matched_stats_calls = 0;
-    unsigned matched_stats_completions = 0;
-    unsigned matched_stats_repeats = 0;
-    unsigned matched_stats_content_skips = 0;
-    unsigned matched_stats_content_reuses = 0;
-    unsigned matched_stats_damage_skips = 0;
-    unsigned matched_stats_damage_reuses = 0;
-    unsigned matched_stats_video_roi_route_outputs = 0;
-    unsigned matched_stats_roi_direct_inputs = 0;
-    unsigned matched_stats_roi_dump_copies = 0;
-    unsigned matched_stats_output_warped_new = 0;
-    unsigned matched_stats_output_packed_repeat = 0;
-    unsigned matched_stats_output_flat = 0;
-    unsigned matched_stats_output_p010_y_mrt = 0;
-    unsigned matched_stats_output_flat_pending_miss = 0;
-    unsigned matched_stats_same_frame_poll_attempts = 0;
-    unsigned matched_stats_same_frame_poll_hits = 0;
-    unsigned matched_stats_same_frame_poll_timeouts = 0;
-    unsigned matched_stats_same_frame_poll_submissions = 0;
-    unsigned matched_stats_same_frame_poll_cadence_ineligible_busy = 0;
-    unsigned matched_stats_same_frame_poll_wait_unavailable_busy = 0;
-    unsigned matched_stats_publication_late_ready = 0;
-    unsigned matched_stats_force_missing_publication = 0;
-    unsigned matched_stats_publication_failure_polls = 0;
-    unsigned matched_stats_same_frame_poll_plans = 0;
-    unsigned matched_stats_same_frame_poll_hard_cap_timeouts = 0;
-    unsigned matched_stats_same_frame_poll_cadence_timeouts = 0;
-    unsigned matched_stats_same_frame_poll_failures = 0;
-    unsigned matched_stats_same_frame_immediate_hits = 0;
-    unsigned matched_stats_same_frame_poll_hits_le_2_ms = 0;
-    unsigned matched_stats_same_frame_poll_hits_2_to_2_5_ms = 0;
-    unsigned matched_stats_same_frame_poll_hits_2_5_to_3_ms = 0;
-    unsigned matched_stats_same_frame_poll_hits_over_3_ms = 0;
-    std::uint64_t matched_stats_same_frame_poll_queries = 0;
-    double matched_stats_same_frame_poll_wait_sum_ms = 0.0;
-    double matched_stats_same_frame_poll_wait_max_ms = 0.0;
-    double matched_stats_same_frame_poll_budget_sum_ms = 0.0;
-    double matched_stats_same_frame_poll_budget_max_ms = 0.0;
-    double matched_stats_age_sum_ms = 0.0;
-    double matched_stats_age_max_ms = 0.0;
-    std::chrono::steady_clock::time_point matched_unknown_frame_error_last {};
-    unsigned matched_unknown_frame_errors_suppressed = 0;
+    models::host_sbs_cadence_stats_t matched_stats;
+    models::host_sbs_unknown_frame_error_throttle_t matched_unknown_frame_errors;
     static constexpr std::size_t sbs_gpu_timer_ring_size = 16;
     std::array<sbs_gpu_timer_slot_t, sbs_gpu_timer_ring_size> sbs_gpu_timers;
     std::size_t sbs_gpu_timer_next = 0;

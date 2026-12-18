@@ -23,6 +23,7 @@
 #include "host_sbs/depth_gpu_timing.h"
 #include "host_sbs/text_protection.h"
 #include "host_sbs/publication_readback.h"
+#include "host_sbs/root_completion.h"
 #include "host_sbs/subtitle_publication.h"
 #include "host_sbs/v2_gpu_executor.h"
 #include "logging.h"
@@ -62,10 +63,6 @@
 using namespace std::literals;
 
 static std::atomic<std::uint64_t> g_publication_generation {1u};
-
-// CUDA's CU_EVENT_DISABLE_TIMING flag. The local driver shim intentionally exposes only the
-// small ABI surface this translation unit needs, so keep the readiness-only flag local too.
-static constexpr unsigned int cuda_event_disable_timing = 0x2u;
 
 namespace models {
   using namespace tensorrt_engine_pool;
@@ -141,7 +138,6 @@ namespace models {
 
   namespace {
     namespace publication_receipt = host_sbs_gpu_completion_receipt;
-    using host_sbs_publication_readback::inference_completion_notification_t;
     using host_sbs_publication_readback::publication_readback_t;
   }  // namespace
 
@@ -947,11 +943,8 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> text_mask_input_uav;
     Microsoft::WRL::ComPtr<ID3D11Buffer> text_mask_output_buf;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_mask_output_srv;
-    // The joined completion event is recorded after the single root stream has issued both child
-    // branches and every interop-unmap tail. A ready event therefore proves the same resource
-    // release boundary as the conservative full-stream query without exposing either branch.
-    CUevent depth_inference_done_event = nullptr;
-    inference_completion_notification_t root_completion_notification;
+    // The joined root's completion event, whether the pending root recorded it, and its wake.
+    host_sbs_root_completion::root_completion_t root_completion;
     bool completion_notification_disabled = false;
 #ifdef SUNSHINE_TESTS
     std::unique_ptr<host_sbs_joined_completion_test_gate::controller_t> completion_test_gate;
@@ -961,9 +954,6 @@ namespace models {
 #endif
     bool near_identical_detector_available = false;
     bool near_identical_detector_error_logged = false;
-    bool pending_depth_inference_event_recorded = false;
-    bool inference_event_poll_available = false;
-    bool inference_event_ever_recorded = false;
     // CUDA may report an earlier asynchronous bootstrap/root error through a later map, pointer,
     // or timing-event call even after nominal completion. Retain stream-lifetime participation so
     // those late failures quarantine every TensorRT context that could have executed.
@@ -1125,7 +1115,7 @@ namespace models {
         return true;
       }
       // Event-query fallback cannot prove a literal held root.
-      if (!inference_event_poll_available) {
+      if (!root_completion.poll_available()) {
         return false;
       }
       auto gate = std::make_unique<host_sbs_joined_completion_test_gate::controller_t>(configuration);
@@ -1138,7 +1128,7 @@ namespace models {
 #endif
 
     void clear_pending_inference_event_state() noexcept {
-      pending_depth_inference_event_recorded = false;
+      root_completion.clear_pending();
     }
 
     void invalidate_publication() noexcept {
@@ -1449,70 +1439,47 @@ namespace models {
       }
     }
 
+    // root_completion owns the event and reports each CUDA result; these wrappers log it and
+    // latch the estimator's failure.
     void initialize_inference_done_events(cuda_driver_api &cuda) {
-      clear_pending_inference_event_state();
-      inference_event_poll_available = false;
-      if (
-        !cuda.cuEventCreate || !cuda.cuEventRecord || !cuda.cuEventQuery ||
-        !cuda.cuEventDestroy
-      ) {
-        BOOST_LOG(warning)
-          << "CUDA inference-event API is incomplete; same-frame completion uses one full-stream "
-             "query without bounded waiting.";
-        return;
+      const auto creation = root_completion.create_event(cuda);
+      switch (creation.outcome) {
+        case host_sbs_root_completion::creation_e::created:
+          return;
+        case host_sbs_root_completion::creation_e::api_incomplete:
+          BOOST_LOG(warning)
+            << "CUDA inference-event API is incomplete; same-frame completion uses one full-stream "
+               "query without bounded waiting.";
+          return;
+        case host_sbs_root_completion::creation_e::failed:
+          BOOST_LOG(warning)
+            << "Depth inference-event creation failed (" << creation.result
+            << "); same-frame completion uses one full-stream query without bounded waiting.";
+          (void) destroy_inference_done_events(cuda);
+          return;
       }
-
-      const CUresult depth_create = cuda.cuEventCreate(
-        &depth_inference_done_event,
-        cuda_event_disable_timing
-      );
-      if (depth_create != CUDA_SUCCESS || !depth_inference_done_event) {
-        BOOST_LOG(warning)
-          << "Depth inference-event creation failed (" << depth_create
-          << "); same-frame completion uses one full-stream query without bounded waiting.";
-        (void) destroy_inference_done_events(cuda);
-        return;
-      }
-
-      inference_event_poll_available = true;
     }
 
     bool destroy_inference_done_events(cuda_driver_api &cuda) noexcept {
-      clear_pending_inference_event_state();
-      inference_event_poll_available = false;
-      if (!depth_inference_done_event) {
-        return true;
-      }
-      const CUresult result = cuda.cuEventDestroy ?
-                                cuda.cuEventDestroy(depth_inference_done_event) :
-                                static_cast<CUresult>(-1);
+      const CUresult result = root_completion.release_event(cuda);
       if (result != CUDA_SUCCESS) {
         BOOST_LOG(warning) << "CUDA root inference-event destruction failed: " << result;
         return false;
       }
-      depth_inference_done_event = nullptr;
       return true;
     }
 
     bool record_inference_done_event(
       cuda_driver_api &cuda,
-      CUevent event,
-      CUstream stream,
-      bool &recorded,
       const char *member,
       const bool text_mask_was_submitted
     ) {
-      recorded = false;
-      const CUresult result = event && stream && cuda.cuEventRecord ?
-                                cuda.cuEventRecord(event, stream) :
-                                static_cast<CUresult>(-1);
+      const CUresult result = root_completion.record(cuda, cu_stream);
       if (result != CUDA_SUCCESS) {
         BOOST_LOG(error) << member << " inference-event record failed: " << result;
         mark_shared_execution_failure(text_mask_was_submitted);
         return false;
       }
-      recorded = true;
-      inference_event_ever_recorded = true;
       return true;
     }
 
@@ -1540,13 +1507,7 @@ namespace models {
     static detail::async_stream_readiness_e normalized_cuda_readiness(
       const CUresult result
     ) noexcept {
-      if (result == CUDA_SUCCESS) {
-        return detail::async_stream_readiness_e::ready;
-      }
-      if (result == CUDA_ERROR_NOT_READY) {
-        return detail::async_stream_readiness_e::busy;
-      }
-      return detail::async_stream_readiness_e::failed;
+      return host_sbs_root_completion::readiness_of(result);
     }
 
     enum class pending_execution_readiness_e : std::uint8_t {
@@ -1560,7 +1521,8 @@ namespace models {
       const char *phase
     ) {
       const bool text_mask_context_participated = pending_root && pending_root->text_mask_armed;
-      if (!cu_stream || !cuda.cuStreamQuery) {
+      const auto root = host_sbs_root_completion::root_completion_t::query_stream(cuda, cu_stream);
+      if (!root.attempted) {
         if (!stream_error_logged) {
           BOOST_LOG(error) << "DAV2/text mask joined CUDA root query is unavailable during " << phase
                            << " (stream=" << (cu_stream ? "present" : "missing")
@@ -1572,8 +1534,8 @@ namespace models {
         return pending_execution_readiness_e::failed;
       }
 
-      const CUresult root_query = cuda.cuStreamQuery(cu_stream);
-      switch (normalized_cuda_readiness(root_query)) {
+      const CUresult root_query = root.result;
+      switch (root.readiness) {
         case detail::async_stream_readiness_e::ready:
           return pending_execution_readiness_e::ready;
         case detail::async_stream_readiness_e::busy:
@@ -1594,9 +1556,8 @@ namespace models {
       cuda_driver_api &cuda,
       const char *phase
     ) {
-      const bool event_state_valid = cuda.cuEventQuery && depth_inference_done_event &&
-                                     pending_depth_inference_event_recorded;
-      if (!event_state_valid) {
+      const auto root = root_completion.query_event(cuda);
+      if (!root.attempted) {
         if (!stream_error_logged) {
           BOOST_LOG(error)
             << "DAV2/text mask root inference-event state was incomplete during " << phase << '.';
@@ -1606,13 +1567,13 @@ namespace models {
         return pending_execution_readiness_e::failed;
       }
 
-      const CUresult root_query = cuda.cuEventQuery(depth_inference_done_event);
+      const CUresult root_query = root.result;
 #ifdef SUNSHINE_TESTS
       if (completion_test_gate) {
         completion_test_gate->note_actual_event_query(pending_root->frame_id, root_query);
       }
 #endif
-      switch (normalized_cuda_readiness(root_query)) {
+      switch (root.readiness) {
         case detail::async_stream_readiness_e::ready:
           return pending_execution_readiness_e::ready;
         case detail::async_stream_readiness_e::busy:
@@ -3359,14 +3320,14 @@ namespace models {
             }
             if (cuda_teardown_may_continue) {
               observe_teardown(
-                root_completion_notification.destroy_stream(cuda),
+                root_completion.release_notification_stream(cuda),
                 "inference notification stream destruction"
               );
             }
             if (cuda_teardown_may_continue) {
               observe_teardown(
                 destroy_inference_done_events(cuda),
-                inference_event_ever_recorded ?
+                root_completion.ever_recorded() ?
                   "recorded inference event destruction" :
                   "unrecorded inference event destruction"
               );
@@ -5091,11 +5052,11 @@ namespace models {
       readiness_preflighted = false;
       auto &cuda = cuda_driver_api::get();
       const auto started = std::chrono::steady_clock::now();
-      const bool use_inference_events = inference_event_poll_available;
+      const bool use_inference_events = root_completion.poll_available();
       const bool repeated_wait_allowed = allow_wait && use_inference_events;
       pending_depth_poll_result polled;
 #ifdef SUNSHINE_TESTS
-      polled.notification_callback_pending = root_completion_notification.callback_pending();
+      polled.notification_callback_pending = root_completion.notification_callback_pending();
 #endif
       if (!pending_root) {
         polled.result = make_result();
@@ -5158,9 +5119,9 @@ namespace models {
               polled.query_count == 1u && next_query_at < notification_cutoff &&
               platf::host_sbs_completion_wait_available()
             ) {
-              const auto armed = root_completion_notification.arm(cuda, depth_inference_done_event);
+              const auto armed = root_completion.arm_notification(cuda);
 #ifdef SUNSHINE_TESTS
-              polled.notification_callback_pending |= root_completion_notification.callback_pending();
+              polled.notification_callback_pending |= root_completion.notification_callback_pending();
               polled.notification_armed = armed == CUDA_SUCCESS;
 #endif
               if (armed && *armed != CUDA_SUCCESS) {
@@ -5174,7 +5135,7 @@ namespace models {
 #ifdef SUNSHINE_TESTS
                 polled.notification_waited = true;
 #endif
-                const bool waited = root_completion_notification.wait_until(notification_cutoff);
+                const bool waited = root_completion.wait_for_notification(notification_cutoff);
                 completion_notification_disabled = !waited || std::chrono::steady_clock::now() >= deadline;
               }
             }
@@ -6884,7 +6845,7 @@ namespace models {
       // root completion event. Does not change source, observation, Base or text identity clocks.
       if (enqueued && !is_terminal() && completion_test_gate &&
           completion_test_gate->targets(frame_id)) {
-        const auto gate_result = inference_event_poll_available ?
+        const auto gate_result = root_completion.poll_available() ?
           completion_test_gate->enqueue_after_interop_unmaps(cuda, cu_stream, frame_id) :
           CUDA_ERROR_NOT_SUPPORTED;
         if (gate_result != CUDA_SUCCESS) {
@@ -6899,12 +6860,9 @@ namespace models {
       // Record completion after every interop unmap tail. Event polling and the stream-query
       // fallback now prove the same joined depth/text mask transaction and all of its resource release.
       if (
-        enqueued && !is_terminal() && inference_event_poll_available &&
+        enqueued && !is_terminal() && root_completion.poll_available() &&
         !record_inference_done_event(
           cuda,
-          depth_inference_done_event,
-          cu_stream,
-          pending_depth_inference_event_recorded,
           "DAV2/text mask root",
           text_mask_armed
         )
@@ -7013,7 +6971,7 @@ namespace models {
       return false;
     }
     try {
-      const bool busy = pimpl->pending_root.has_value() || pimpl->pending_depth_inference_event_recorded;
+      const bool busy = pimpl->pending_root.has_value() || pimpl->root_completion.pending_recorded();
       auto prepared = pimpl->live_text_mask.take_if_idle(busy);
       if (busy) {
         return false;
@@ -7062,7 +7020,7 @@ namespace models {
   bool video_depth_estimator::configure_joined_completion_gate_for_native_pacing_test(
     const host_sbs_joined_completion_test_gate::configuration_t &configuration
   ) {
-    return pimpl && !pimpl->pending_root && !pimpl->pending_depth_inference_event_recorded &&
+    return pimpl && !pimpl->pending_root && !pimpl->root_completion.pending_recorded() &&
            pimpl->install_joined_completion_test_gate(configuration);
   }
 

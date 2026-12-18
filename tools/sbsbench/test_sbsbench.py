@@ -31,6 +31,24 @@ import sbsbench  # noqa: E402
 import eval_parallel  # noqa: E402
 
 
+# The depth estimator's translation units, main file first. The C++ tests read the same list
+# through tests/unit/test_estimator_sources.h.
+ESTIMATOR_SOURCES = (
+    ("src", "video_depth_estimator.cpp"),
+    ("src", "video_depth_estimator_authentication.cpp"),
+    ("src", "host_sbs", "root_completion.h"),
+)
+
+
+def read_estimator_sources(repo):
+    """The depth estimator's source text as one string, for the source-text contracts."""
+    parts = []
+    for relative in ESTIMATOR_SOURCES:
+        with open(os.path.join(repo, *relative), encoding="utf-8") as fh:
+            parts.append(fh.read())
+    return "".join(parts)
+
+
 def write_composite_engine_build(build, manifest_delay=2, composite_onnx_sha256=None):
     """A build directory holding the fused ONNX, its exact engine and its manifest."""
     assets = os.path.join(build, "assets")
@@ -1646,9 +1664,7 @@ class EvalContractTests(unittest.TestCase):
         self.assertNotIn("adaptive_pop_max", coordinate)
         self.assertNotIn("zero_plane", coordinate)
 
-        with open(os.path.join(repo, "src", "video_depth_estimator.cpp"),
-                  encoding="utf-8") as fh:
-            estimator = fh.read()
+        estimator = read_estimator_sources(repo)
         self.assertIn("static_cast<float>(cfg.pop_strength)", estimator)
         # The gain is the live strength's, and a result reports the strength its own field
         # was mapped with, not the one a later root may have taken.
@@ -1672,9 +1688,7 @@ class EvalContractTests(unittest.TestCase):
 
     def test_depth_runtime_seeds_history_and_sanitizes_nonfinite_model_output(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(repo, "src", "video_depth_estimator.cpp"),
-                  encoding="utf-8") as fh:
-            estimator = fh.read()
+        estimator = read_estimator_sources(repo)
         self.assertNotIn("cbuffer_first_frame", estimator)
         self.assertIn("host_sbs_v2_gpu::record_base_geometry(", estimator)
         self.assertIn(".previous_model_input_output = tensor_previous_input_uav.Get()", estimator)
@@ -1917,9 +1931,7 @@ class EvalContractTests(unittest.TestCase):
         self.assertIn("ema_edge_change", fused_shader)
         self.assertIn("RWTexture2D<uint>         MotionMask : register(u1)", fused_shader)
         self.assertIn("OutputTexture[DTid.xy] = moving ?", fused_shader)
-        with open(os.path.join(repo, "src", "video_depth_estimator.cpp"),
-                  encoding="utf-8") as fh:
-            estimator = fh.read()
+        estimator = read_estimator_sources(repo)
         self.assertIn("std::swap(normalized_depth, previous_normalized_depth);", estimator)
         self.assertIn("previous_normalized_depth.srv.Get()", estimator)
         self.assertIn("normalized_depth.uav.Get()", estimator)

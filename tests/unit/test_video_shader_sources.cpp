@@ -169,8 +169,7 @@ TEST(DirectxShaderSourceTest, VideoRoiSamplesRetainedSourceAndCopiesOnlyForDump)
   const auto dump = read_source_file(
     SUNSHINE_SOURCE_DIR "/src/platform/windows/sbs_debug_dump.cpp"
   );
-  const auto estimator =
-    read_source_file(SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp");
+  const auto estimator = read_video_depth_estimator_sources();
   const auto preprocess = read_source_file(
     SUNSHINE_SOURCE_DIR
     "/src_assets/windows/assets/shaders/directx/rgb_to_nchw_common.hlsl"
@@ -343,8 +342,7 @@ TEST(DirectxShaderSourceTest, Convex2xRoiRendererUsesTheAuthenticatedFieldConten
 }
 
 TEST(DirectxShaderSourceTest, PendingCompletionReusesThePreparedConstantBuffer) {
-  const auto estimator =
-    read_source_file(SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp");
+  const auto estimator = read_video_depth_estimator_sources();
   ASSERT_FALSE(estimator.empty());
 
   const auto helper_begin = estimator.find("completed_depth_metadata_t complete_ready_pending(");
@@ -403,8 +401,7 @@ TEST(DirectxShaderSourceTest, PendingCompletionReusesThePreparedConstantBuffer) 
 }
 
 TEST(DirectxShaderSourceTest, V2ProducerFailureUsesTheCanonicalTerminalLatch) {
-  const auto estimator =
-    read_source_file(SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp");
+  const auto estimator = read_video_depth_estimator_sources();
   ASSERT_FALSE(estimator.empty());
 
   const auto failure = estimator.find("void fail_parallax_v2_producer(");
@@ -679,43 +676,9 @@ TEST(DirectxShaderSourceTest, PackedPresentationCannotSeedSemanticLineage) {
     std::string::npos
   );
   EXPECT_NE(body.find("matched_presentation_cache.publish("), std::string::npos);
-  EXPECT_NE(
-    display.find(
-      "output_warped_new/packed_repeat/flat=",
-      selection
-    ),
-    std::string::npos
-  );
-  EXPECT_NE(display.find("SBS cadence: conversions=", selection), std::string::npos);
-  EXPECT_NE(display.find("flat_pending_miss=", selection), std::string::npos);
-  EXPECT_NE(
-    display.find(
-      "planned_budget_ms_avg/max=",
-      selection
-    ),
-    std::string::npos
-  );
-  EXPECT_NE(
-    display.find(
-      "hard_cap/cadence_timeouts=",
-      selection
-    ),
-    std::string::npos
-  );
-  EXPECT_NE(
-    display.find(
-      "submissions/immediate_hit/wait_hit/cadence_ineligible_busy/",
-      selection
-    ),
-    std::string::npos
-  );
-  EXPECT_NE(
-    display.find(
-      "eligible_timeout/ready_failure/wait_unavailable_busy=",
-      selection
-    ),
-    std::string::npos
-  );
+  // The cadence line's text is tested as behaviour in test_host_sbs_cadence_stats.cpp. Here:
+  // the converter still writes it after the repeat selection.
+  EXPECT_NE(display.find("BOOST_LOG(info) << matched_stats;", selection), std::string::npos);
   const auto continuity_exhausted = display.find(
     "Host SBS packed presentation continuity exhausted after ",
     selection
@@ -911,8 +874,7 @@ TEST(DirectxShaderSourceTest, LocalRgbPresentationPreservesTheTransferContract) 
 }
 
 TEST(DirectxShaderSourceTest, TextMaskResolveConstantsNameOnlyTheFieldTheFinalizerCompares) {
-  const auto estimator =
-    read_source_file(SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp");
+  const auto estimator = read_video_depth_estimator_sources();
   ASSERT_FALSE(estimator.empty());
   EXPECT_NE(
     estimator.find("using text_mask_resolve_constants_t = std::array<std::uint32_t, 8u>"),
@@ -1040,8 +1002,7 @@ TEST(DirectxShaderSourceTest, HostTelemetrySharesPublicationReadbackWithTheDepth
   const std::string shader_dir =
     SUNSHINE_SOURCE_DIR "/src_assets/windows/assets/shaders/directx/";
   const auto minmax = read_source_file(shader_dir + "include/depth_minmax_ema_common.hlsl");
-  const auto estimator =
-    read_source_file(SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp");
+  const auto estimator = read_video_depth_estimator_sources();
   const auto receipt_decoder =
     read_source_file(SUNSHINE_SOURCE_DIR "/src/host_sbs/gpu_completion_receipt.h");
   const auto display =
