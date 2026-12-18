@@ -914,7 +914,8 @@ def _stress_render(scene, objects, i):
         else:
             half = obj["width_px"] / 2.0
             top_y = foot_y - STRESS_FOCAL_PX * obj["height"] / z
-            inside = (np.abs(xx - cx) < half) & (yy >= top_y) & (yy < foot_y)
+            # A half-open span includes exactly width_px columns for even and odd widths.
+            inside = (xx >= cx - half) & (xx < cx + half) & (yy >= top_y) & (yy < foot_y)
             surface_z = np.full((H, W), z, np.float32)
             shade = 0.55 + 0.45 * np.clip((cx + half - xx) / (2.0 * half), 0.0, 1.0)
         visible = inside & (surface_z < depth)

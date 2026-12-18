@@ -13,6 +13,28 @@ from png_test_support import assert_fixture_equal  # noqa: E402
 import make_synth_clips  # noqa: E402
 
 
+class StressPoleTests(unittest.TestCase):
+    def test_rendered_width_matches_requested_pixels(self):
+        scene = make_synth_clips._stress_floor_and_sky()
+        for width in (5, 6, 14):
+            with self.subTest(width=width):
+                pole = make_synth_clips._stress_pole(
+                    4.0, width, 1.9, make_synth_clips.STRESS_YELLOW, lambda i: 90)
+                _, _, owner = make_synth_clips._stress_render(scene, [pole], 0)
+                self.assertEqual(np.count_nonzero(owner == 0, axis=1).max(), width)
+
+    def test_committed_thin_pole_matches_metadata(self):
+        root = os.path.join(make_synth_clips.CLIPS, "thin_and_group_motion")
+        with open(os.path.join(root, "meta.json"), encoding="utf-8") as source:
+            width = json.load(source)["thin_pole_width_px"]
+        for frame in range(1, make_synth_clips.N + 1):
+            with self.subTest(frame=frame), Image.open(os.path.join(
+                    root, "gt_depth", f"frame_{frame:05d}.png")) as depth:
+                # Above the horizon only the pole has nonzero disparity.
+                sky = np.asarray(depth)[:int(make_synth_clips.STRESS_HORIZON_Y)]
+                self.assertEqual(np.count_nonzero(sky, axis=1).max(), width)
+
+
 class SubtitleSyntheticClipTests(unittest.TestCase):
     @staticmethod
     def _generate(root):
