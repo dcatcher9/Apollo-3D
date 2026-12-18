@@ -66,7 +66,9 @@ namespace offline_sbs::safe_filesystem {
     explicit file_info_t(HANDLE file) {
       if (!GetFileInformationByHandle(file, &info)) {
         error = GetLastError();
-        if (error == ERROR_SUCCESS) error = ERROR_INVALID_DATA;
+        if (error == ERROR_SUCCESS) {
+          error = ERROR_INVALID_DATA;
+        }
       }
     }
 

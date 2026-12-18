@@ -11,13 +11,16 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <format>
+#include <fstream>
 #include <future>
 #include <filesystem>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 #include <thread>
 
@@ -29,6 +32,7 @@
 
 // lib includes
 #include <boost/algorithm/string/predicate.hpp>
+#include <nlohmann/json.hpp>
 
 // local includes
 #include "display.h"
@@ -59,10 +63,6 @@
 #include "src/host_sbs_observation_handoff.h"
 #include "src/host_sbs_packed_presentation_clock.h"
 #include "host_sbs_converter_test_observer.h"
-#include <fstream>
-#include <nlohmann/json.hpp>
-#include <cstring>
-#include <stdexcept>
 #include "src/host_sbs_provider.h"
 #include "src/host_sbs_resolution.h"
 #include "src/host_sbs_shader_cache.h"

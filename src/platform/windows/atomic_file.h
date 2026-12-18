@@ -25,8 +25,12 @@ namespace file_handler {
     staged_file(const staged_file &) = delete;
     staged_file &operator=(const staged_file &) = delete;
     ~staged_file() {
-      if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
-      if (owned_) DeleteFileW(temporary_.c_str());
+      if (file_ != INVALID_HANDLE_VALUE) {
+        CloseHandle(file_);
+      }
+      if (owned_) {
+        DeleteFileW(temporary_.c_str());
+      }
     }
     bool append(std::string_view bytes) noexcept {
       DWORD written = 0;
@@ -35,7 +39,9 @@ namespace file_handler {
                                 written == bytes.size()));
     }
     bool commit() noexcept {
-      if (file_ == INVALID_HANDLE_VALUE || !FlushFileBuffers(file_)) return false;
+      if (file_ == INVALID_HANDLE_VALUE || !FlushFileBuffers(file_)) {
+        return false;
+      }
       const bool closed = CloseHandle(file_);
       file_ = INVALID_HANDLE_VALUE;
       if (!closed || !MoveFileExW(temporary_.c_str(), target_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
@@ -67,7 +73,9 @@ namespace file_handler {
       OVERLAPPED offset {};
       if (handle_ == INVALID_HANDLE_VALUE || !LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset)) {
         const auto error = GetLastError();
-        if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
+        if (handle_ != INVALID_HANDLE_VALUE) {
+          CloseHandle(handle_);
+        }
         throw std::system_error(static_cast<int>(error), std::system_category(), "Cannot lock state file");
       }
     }

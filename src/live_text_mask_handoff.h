@@ -23,10 +23,14 @@ namespace models::detail {
       return std::packaged_task<void()>(
         [prepare = std::move(prepare), wake = std::move(wake), owner = std::weak_ptr(lifetime_)]() mutable {
           // A user may have switched modes many times during one cold engine build.
-          if (owner.expired()) return;
+          if (owner.expired()) {
+            return;
+          }
           prepare();
           // Exceptions are also published before notifying the retained-frame owner.
-          if (!owner.expired()) wake();
+          if (!owner.expired()) {
+            wake();
+          }
         }
       );
     }

@@ -397,7 +397,7 @@ LRESULT CALLBACK SessionMonitorWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, L
     case WM_ENDSESSION:
       {
         // Terminate ourselves with a blocking exit call
-        std::cout << "Received WM_ENDSESSION"sv << std::endl;
+        BOOST_LOG(info) << "Received WM_ENDSESSION"sv;
         lifetime::exit_sunshine(0, false);
         return 0;
       }

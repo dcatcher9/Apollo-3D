@@ -59,7 +59,9 @@ namespace platf::audio {
     com_apartment_t &operator=(const com_apartment_t &) = delete;
 
     ~com_apartment_t() {
-      if (SUCCEEDED(status)) CoUninitialize();
+      if (SUCCEEDED(status)) {
+        CoUninitialize();
+      }
     }
 
     // An existing STA is usable, but the caller owns its initialization.
