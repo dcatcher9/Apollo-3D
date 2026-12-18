@@ -1877,9 +1877,17 @@ float SunshineUIPinSlackOf(float value, float weight, float plane) {
 void SunshineUIPinOffer(uint first, uint last, float r, uint start, uint end,
         inout int2 anchors, inout float2 slack, inout float2 reach) {
     float right = SunshineUIPinBound(r, end - 1u - last);
-    if (slack.x < 0.0 || right <= reach.x) { anchors.x = (int)last + 1; slack.x = r; reach.x = right; }
+    if (slack.x < 0.0 || right <= reach.x) {
+        anchors.x = (int)last + 1;
+        slack.x = r;
+        reach.x = right;
+    }
     float left = SunshineUIPinBound(r, first - start);
-    if (slack.y < 0.0 || left < reach.y) { anchors.y = (int)first - 1; slack.y = r; reach.y = left; }
+    if (slack.y < 0.0 || left < reach.y) {
+        anchors.y = (int)first - 1;
+        slack.y = r;
+        reach.y = left;
+    }
 }
 
 // All anchors on this row have zero slack. The nearest covered texel sets
@@ -2007,13 +2015,15 @@ void SunshineApplyUICS(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupTh
             float offered = SunshineUIPinSlack[chunk][row].x;
             if (offered >= 0.0 && (best < 0.0 ||
                     SunshineUIPinBound(offered, (uint)(next - offered_anchor)) <= SunshineUIPinBound(best, (uint)(next - anchor)))) {
-                anchor = offered_anchor; best = offered;
+                anchor = offered_anchor;
+                best = offered;
             }
         }
         if (hard_words_fit) SunshineUIPinSoftRows[row] = soft_row;
         // The right carry: the best leftward anchor of the chunks after it,
         // compared at its last texel.
-        anchor = 0; best = -1.0;
+        anchor = 0;
+        best = -1.0;
         [unroll]
         for (int reverse_chunk = 7; reverse_chunk >= 0; --reverse_chunk) {
             SunshineUIPinCarryAnchors[(uint)reverse_chunk][row].y = anchor;
@@ -2023,7 +2033,8 @@ void SunshineApplyUICS(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupTh
             float offered = SunshineUIPinSlack[(uint)reverse_chunk][row].y;
             if (offered >= 0.0 && (best < 0.0 ||
                     SunshineUIPinBound(offered, (uint)(offered_anchor - previous)) <= SunshineUIPinBound(best, (uint)(anchor - previous)))) {
-                anchor = offered_anchor; best = offered;
+                anchor = offered_anchor;
+                best = offered;
             }
         }
     }
@@ -2079,14 +2090,17 @@ void SunshineApplyUICS(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupTh
             }
             float collar = SunshineUIPinMinSlack(SunshineUIPinMinSlack(r_previous, r_here), r_next);
             if (collar >= 0.0 && (best < 0.0 || collar <= SunshineUIPinBound(best, (uint)(anchor - scan_x)))) {
-                anchor = scan_x; best = collar;
+                anchor = scan_x;
+                best = collar;
             }
             flat = flat && best == 0.0 && anchor == scan_x;
             if (best >= 0.0) {
                 float pinned = SunshineUIPinClamp(value, plane, best, (uint)(anchor - scan_x));
                 if (asuint(pinned) != asuint(value)) SunshineHostFinalStore[int2(uint2(x, y))] = pinned;
             }
-            r_next = r_here; r_here = r_previous; value = previous;
+            r_next = r_here;
+            r_here = r_previous;
+            value = previous;
         }
     }
     // A chunk that is the plane throughout has nothing left to bound.
@@ -2116,17 +2130,22 @@ void SunshineApplyUICS(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupTh
             bool collar = w_previous > 0.0 || w_here > 0.0 || w_next > 0.0;
             // Next to fully weighted UI the backward pass left the plane itself.
             if (max(max(w_previous, w_here), w_next) >= 1.0) {
-                anchor = (int)x; best = 0.0;
+                anchor = (int)x;
+                best = 0.0;
             } else if (collar || best >= 0.0) {
                 float current = currents[j];
                 if (collar) {
                     float offered = abs(current - plane);
-                    if (best < 0.0 || offered <= SunshineUIPinBound(best, (uint)((int)x - anchor))) { anchor = (int)x; best = offered; }
+                    if (best < 0.0 || offered <= SunshineUIPinBound(best, (uint)((int)x - anchor))) {
+                        anchor = (int)x;
+                        best = offered;
+                    }
                 }
                 float pinned = SunshineUIPinClamp(current, plane, best, (uint)((int)x - anchor));
                 if (asuint(pinned) != asuint(current)) SunshineHostFinalStore[int2(uint2(x, y))] = pinned;
             }
-            w_previous = w_here; w_here = w_next;
+            w_previous = w_here;
+            w_here = w_next;
         }
     }
 }
