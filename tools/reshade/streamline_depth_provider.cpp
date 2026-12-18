@@ -399,6 +399,8 @@ namespace sunshine_streamline::provider {
     data->pending_grid = {};
     return true;
   }
+#include "depth_display_copy.inl"
+#include "provider_report_present.inl"
   bool begin(api::effect_runtime *runtime, api::command_list *commands, std::uint64_t present, bool allowed) {
     auto *data = runtime->get_private_data<state>();
     if (!data) return false;
@@ -687,7 +689,7 @@ namespace sunshine_streamline::provider {
     evidence.action = update.action;
     evidence.source_reason = update.reason;
     if (available) display = display_status::waiting_capture;
-#include "depth_display_copy.inl"
+    copied = copy_fresh_display(runtime, commands, data, present, update, display, consumer, captured);
     if (update.action == sunshine_game3d::depth_output::display_action::copy_fresh && !copied) {
       // A failed fresh copy recorded nothing into the display storage (an
       // observation loss refuses the consumer's recording, for one): its
@@ -762,7 +764,8 @@ namespace sunshine_streamline::provider {
       data->output.reused_depth ? sunshine_depth_stats::presentation_kind::reused : sunshine_depth_stats::presentation_kind::fresh);
     // Fresh and deliberately reused depth share the existing stable descriptor.
     bind_api(runtime, *data, data->display_view, data->output.ready);
-#include "provider_report_present.inl"
+    report_present(data, {commands, present, status, capture_info, consumer, display, update, prior_depth_age,
+      path_name, previously_owned, available});
     return true;
   }
   bool finish(api::effect_runtime *runtime, api::command_list *commands) {
