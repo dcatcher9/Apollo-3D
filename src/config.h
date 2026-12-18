@@ -141,6 +141,10 @@ namespace config {
   constexpr std::string_view local_session_label(bool shutter_monitor) {
     return shutter_monitor ? "Local monitor" : "Local AR";
   }
+  /** The same name inside a sentence. */
+  constexpr std::string_view local_session_noun(bool shutter_monitor) {
+    return shutter_monitor ? "local monitor" : "local AR";
+  }
 
   struct audio_t {
     std::string sink;

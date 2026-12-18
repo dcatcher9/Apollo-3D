@@ -84,7 +84,7 @@ namespace ar_glasses {
         if (retired_local_virtual_display->generation() == session.generation()) {
           return true;
         }
-        BOOST_LOG(error) << "Refusing to overwrite a different local AR virtual-display retirement record."sv;
+        BOOST_LOG(error) << "Refusing to overwrite a different "sv << config::local_session_noun(config::video.local_surface == config::video_t::local_surface_e::shutter_monitor) << " virtual-display retirement record."sv;
         return false;
       }
       session.begin_retirement(std::move(callbacks), {
@@ -212,7 +212,7 @@ namespace ar_glasses {
       if (!topology_recovery_complete) {
         clear_remote_lease_locked(lease);
         ownership_changed.notify_all();
-        BOOST_LOG(error) << (retirement_complete ? "The retired local AR display topology could not be recovered; refusing remote virtual-display creation."sv : "The retired local AR virtual display remained in Windows topology; refusing overlapping remote display creation."sv);
+        BOOST_LOG(error) << "The retired "sv << config::local_session_noun(config::video.local_surface == config::video_t::local_surface_e::shutter_monitor) << (retirement_complete ? " display topology could not be recovered; refusing remote virtual-display creation."sv : " virtual display remained in Windows topology; refusing overlapping remote display creation."sv);
         return false;
       }
       // Teardown time must not consume the connection reservation. Give the remote path its full

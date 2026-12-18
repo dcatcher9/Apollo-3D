@@ -731,7 +731,7 @@ namespace platf::dxgi {
                       << target_desc1.MaxLuminance << " nits full_frame="sv
                       << target_desc1.MaxFullFrameLuminance << " nits."sv;
     } else {
-      BOOST_LOG(warning) << "Could not query the local AR physical output color volume."sv;
+      BOOST_LOG(warning) << "Could not query the "sv << ::config::local_session_noun(config.frame_sequential) << " physical output color volume."sv;
     }
     if (config.hdr && (!target_color_volume_available || target_desc1.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)) {
       BOOST_LOG(info) << session_label << " physical output has not settled to HDR10/PQ; reinitializing."sv;

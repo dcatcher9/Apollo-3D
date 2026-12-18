@@ -282,7 +282,7 @@ namespace ar_glasses {
         if (cancelled()) {
           return;
         }
-        BOOST_LOG(error) << (virtual_display_.owns_display() ? "The local AR virtual desktop was added, but its published identity could not be bound."sv : "Failed to prepare or create the local AR virtual desktop."sv);
+        BOOST_LOG(error) << (virtual_display_.owns_display() ? "The "sv : "Failed to prepare or create the "sv) << config::local_session_noun(monitor_surface_) << (virtual_display_.owns_display() ? " virtual desktop was added, but its published identity could not be bound."sv : " virtual desktop."sv);
         return;
       }
 
@@ -325,7 +325,7 @@ namespace ar_glasses {
         // Promotion can renumber GDI sources. Resolve the retained driver identity inside the
         // serialized transaction before the first mode setter, not only after color setup.
         if (!refresh_virtual_display_reference()) {
-          BOOST_LOG(warning) << "Could not resolve the local AR source after initial display promotion."sv;
+          BOOST_LOG(warning) << "Could not resolve the "sv << config::local_session_noun(monitor_surface_) << " source after initial display promotion."sv;
           return false;
         }
         if (!configure_source_refresh(active_target.refresh_millihz, cancelled)) {
@@ -335,7 +335,7 @@ namespace ar_glasses {
           presentation_target = *isolated_target;
           active_target = *isolated_target;
         } else {
-          BOOST_LOG(warning) << "Could not establish the local AR source/sink topology; "sv
+          BOOST_LOG(warning) << "Could not establish the "sv << config::local_session_noun(monitor_surface_) << " source/sink topology; "sv
                                 "stopping before any unowned presentation can begin."sv;
           return false;
         }
@@ -348,7 +348,7 @@ namespace ar_glasses {
           return false;
         }
         if (!refresh_virtual_display_reference()) {
-          BOOST_LOG(error) << "Could not resolve the newly created local AR virtual display by its driver identity."sv;
+          BOOST_LOG(error) << "Could not resolve the newly created "sv << config::local_session_noun(monitor_surface_) << " virtual display by its driver identity."sv;
           return false;
         }
 
@@ -984,7 +984,7 @@ namespace ar_glasses {
             3s
           );
           if (!virtual_display_retired) {
-            BOOST_LOG(warning) << "The local AR virtual desktop is still retiring; subsequent local or remote display creation will wait for its stable identity to disappear."sv;
+            BOOST_LOG(warning) << "The "sv << config::local_session_noun(monitor_surface_) << " virtual desktop is still retiring; subsequent local or remote display creation will wait for its stable identity to disappear."sv;
           }
         }
       } else {
@@ -1406,7 +1406,7 @@ namespace ar_glasses {
         return false;
       }
       if (!verified_millihz) {
-        BOOST_LOG(warning) << "The local AR source mode could not be verified; retaining the desktop for a later topology retry."sv;
+        BOOST_LOG(warning) << "The "sv << config::local_session_noun(monitor_surface_) << " source mode could not be verified; retaining the desktop for a later topology retry."sv;
         return false;
       }
       virtual_display_.update_mode(source_width_, source_height_, static_cast<std::uint32_t>(*verified_millihz));
@@ -1434,7 +1434,7 @@ namespace ar_glasses {
         return false;
       }
       BOOST_LOG(info) << config::local_session_label(monitor_surface_) << " verified refresh: source="sv << (source->refresh_millihz / 1000.0)
-                      << " Hz, glasses="sv << (actual.refresh_millihz / 1000.0) << " Hz."sv;
+                      << " Hz, "sv << (monitor_surface_ ? "display="sv : "glasses="sv) << (actual.refresh_millihz / 1000.0) << " Hz."sv;
       const auto source_hdr = VDISPLAY::queryDisplayHDRByName(source->gdi_name.c_str());
       return source_hdr && *source_hdr == virtual_hdr_active_ && (!virtual_hdr_active_ || actual.hdr.active);
     }

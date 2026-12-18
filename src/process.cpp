@@ -763,7 +763,7 @@ namespace proc {
             true
           )) {
 #endif
-        BOOST_LOG(error) << "Timed out waiting for local AR to release virtual-display ownership."sv;
+        BOOST_LOG(error) << "Timed out waiting for "sv << config::local_session_noun(config::video.local_surface == config::video_t::local_surface_e::shutter_monitor) << " to release virtual-display ownership."sv;
         display_context->virtual_display = false;
         return 503;
       }
@@ -1997,7 +1997,7 @@ namespace proc {
       return local_ar_handoff_e::remote_busy;
     }
     if (!ar_glasses::wait_for_local_virtual_display_retirement(3s)) {
-      BOOST_LOG(warning) << "Timed out waiting for the retired local AR virtual display to leave the Windows topology."sv;
+      BOOST_LOG(warning) << "Timed out waiting for the retired "sv << config::local_session_noun(monitor_session) << " virtual display to leave the Windows topology."sv;
       return local_ar_handoff_e::cleanup_timeout;
     }
     if (!wait_for_retired_virtual_display(3s)) {

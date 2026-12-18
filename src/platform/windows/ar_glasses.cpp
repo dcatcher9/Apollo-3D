@@ -169,6 +169,11 @@ namespace ar_glasses {
         return config::local_session_label(session_ ? session_->monitor_surface() : monitor_surface_selected_);
       }
 
+      /** The same name inside a sentence. */
+      std::string_view session_noun() const {
+        return config::local_session_noun(session_ ? session_->monitor_surface() : monitor_surface_selected_);
+      }
+
       void schedule_failure_retry() {
         BOOST_LOG(warning) << session_label() << " session retry deferred for "sv
                            << std::chrono::duration_cast<std::chrono::seconds>(failure_retry_delay_).count()
@@ -219,7 +224,7 @@ namespace ar_glasses {
         }
 
         if (should_stop) {
-          BOOST_LOG(info) << "Remote virtual-display session requested ownership; stopping local AR presentation."sv;
+          BOOST_LOG(info) << "Remote virtual-display session requested ownership; stopping "sv << session_noun() << " presentation."sv;
           session_request_.consume();
           stop_session();
         }
@@ -243,7 +248,7 @@ namespace ar_glasses {
         const bool completed = wait_for_local_virtual_display_retirement_impl(500ms);
         retirement_retry_after_ = std::chrono::steady_clock::now() + failed_session_retry;
         if (completed) {
-          BOOST_LOG(info) << "Completed pending local AR display cleanup while presentation is inactive."sv;
+          BOOST_LOG(info) << "Completed pending "sv << session_noun() << " display cleanup while presentation is inactive."sv;
         }
       }
 
@@ -375,7 +380,7 @@ namespace ar_glasses {
           if (!replacement_requests_session(*observed)) {
             return true;
           }
-          BOOST_LOG(info) << "A different local AR display requested presentation; retiring the previous retained session."sv;
+          BOOST_LOG(info) << "A different "sv << config::local_session_noun(is_monitor_mode(observed->mode)) << " display requested presentation; retiring the previous retained session."sv;
           stop_session();
           applied_.reset();
           monitor_target(observed);
@@ -428,7 +433,7 @@ namespace ar_glasses {
         incompatible_transition_started_.reset();
         reset_failure_backoff();
         arm_presenter_retry();
-        BOOST_LOG(info) << "Resumed the retained local AR virtual desktop and reapplied its display settings."sv;
+        BOOST_LOG(info) << "Resumed the retained "sv << session_noun() << " virtual desktop and reapplied its display settings."sv;
         return true;
       }
 
@@ -482,7 +487,7 @@ namespace ar_glasses {
           return;
         }
         if (!recover_saved_topology(target.device_path) || construction_stop.stop_requested()) {
-          BOOST_LOG(warning) << "Deferring local AR startup until this display's previous desktop topology can be restored."sv;
+          BOOST_LOG(warning) << "Deferring "sv << config::local_session_noun(is_monitor_mode(target.mode)) << " startup until this display's previous desktop topology can be restored."sv;
           schedule_failure_retry();
           return;
         }
@@ -506,7 +511,7 @@ namespace ar_glasses {
             local_session_present = true;
             ownership_changed.notify_all();
             if (deferred_for_remote_) {
-              BOOST_LOG(info) << "Remote virtual-display ownership ended; starting deferred local AR presentation."sv;
+              BOOST_LOG(info) << "Remote virtual-display ownership ended; starting deferred "sv << config::local_session_noun(is_monitor_mode(target.mode)) << " presentation."sv;
             }
             deferred_for_remote_ = false;
             incompatible_transition_started_.reset();
@@ -757,7 +762,7 @@ namespace ar_glasses {
                   session_->pause_presenter(pending);
                   lifecycle_.pause();
                   if (session_->virtual_display_authoritatively_absent()) {
-                    BOOST_LOG(warning) << "The local AR virtual desktop is authoritatively absent; rebuilding the session."sv;
+                    BOOST_LOG(warning) << "The "sv << session_noun() << " virtual desktop is authoritatively absent; rebuilding the session."sv;
                     apply(pending, stop_token);
                   } else {
                     BOOST_LOG(warning) << "AR display position drifted and could not yet be re-isolated; preserving its virtual desktop for retry."sv;
@@ -784,7 +789,7 @@ namespace ar_glasses {
               );
               if (!reconfigured) {
                 if (session_->virtual_display_authoritatively_absent()) {
-                  BOOST_LOG(warning) << "The local AR virtual desktop disappeared during its mode switch; rebuilding the session."sv;
+                  BOOST_LOG(warning) << "The "sv << session_noun() << " virtual desktop disappeared during its mode switch; rebuilding the session."sv;
                   apply(pending, stop_token);
                 } else {
                   BOOST_LOG(warning) << "AR presentation mode change is waiting for a stable in-place reconfiguration; the virtual desktop remains attached."sv;
