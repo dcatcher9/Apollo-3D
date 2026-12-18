@@ -3,6 +3,12 @@
 The host has shipped [Simple Aster45](README.md#packaging-the-simple-model) with Q1920
 since 16 December 2026. The measurements below cover base2 and its earlier challengers.
 
+**Current state.** The current model is the simple model, shipped as the Simple Aster45 checkpoint. This
+document was written on 11 December 2026 for base2, the simple model's checkpoint packaged before Aster45;
+neither it nor [RESULTS.md](RESULTS.md) holds measurements of Aster45. The sections marked "(history)"
+describe base2 and the models and data rounds before it. The open problems, the judging rule and the next
+options were written for base2 and have not been checked again for Aster45.
+
 Status on 11 December 2026: the current model, the problems still open, what has been tried, and what each
 attempt gave. The numbers behind each statement are in [RESULTS.md](RESULTS.md); how to train, score and package
 is in [README.md](README.md); the host's side is in [Host SBS pipeline](../../docs/host-sbs.md#text-mask).
@@ -19,7 +25,7 @@ too), their decoration (brackets, bars, underlines), and corner logos. Text that
 screens, text printed on objects), slide, code and chart text, signatures, watermarks and scrolling comments
 (danmaku) are out of scope: the mask should leave them, and tests score them as "ignore" or "no".
 
-## The base2 reference model
+## The base2 reference model (history)
 
 - **Name:** base2 (`weights/text_mask_simple_base2s27.pt`), packaged on 10 December 2026.
 - **Structure** (`simple.py`, fixed by the owner on 9 December 2026: gaps are closed with data, not with new outputs
@@ -76,7 +82,7 @@ In order of what a viewer would notice first:
 
 ## What has been tried
 
-### Earlier models (to 1 December 2026)
+### Earlier models (to 1 December 2026) (history)
 
 - **Line-based chain (H52):** the released mask before the own models: found text lines, then masked inside them.
   The band model replaced it and was scored against it on the same frames.
@@ -101,7 +107,7 @@ The owner fixed one simple structure and moved all further work into the data. S
   "ignore", text backgrounds are not protected, lone logos are text, and others; README.md and the rulings in the
   drawing code hold them).
 
-### Data rounds of 10 December 2026 (reverted)
+### Data rounds of 10 December 2026 (reverted) (history)
 
 Aimed at the chapter-strip bars (problem 4):
 

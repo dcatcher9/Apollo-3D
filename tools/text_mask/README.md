@@ -6,6 +6,12 @@ This folder holds its checkpoint, backbone, model code and training and scoring 
 [Host SBS pipeline](../../docs/host-sbs.md#text-mask) describes how the host uses the network.
 [RESULTS.md](RESULTS.md) and [STATUS.md](STATUS.md) record earlier training comparisons.
 
+**Current state.** The current model is the simple model (`simple.py`), packaged as the Simple Aster45
+checkpoint: [Simple model](#simple-model) and [Packaging the simple model](#packaging-the-simple-model)
+describe it. The sections marked "(history)" describe the two earlier models, the band model and the
+whole-picture model (`model.py`), which are no longer packaged; every subsection of a section marked
+"(history)" belongs to that earlier model.
+
 ## What can be reproduced from the repository alone
 
 | Step | Needs | Result |
@@ -128,7 +134,9 @@ Foundation's `What_is_Obesity`, `Why_smoking_is_bad_for_you`, `Road_to_Burnout`,
 `Maternal_Mortality` and `The_Political_Spectrum` (CC BY-SA), and `Caminandes_3_-_Llamigos` and
 `Caminandes-_Llama_Drama` (CC BY). No training picture comes from them.
 
-## Training
+<a id="training"></a>
+
+## Training (history)
 
 The bottom-band model's training (`synth.Bands` as a sampler and its switches) was removed when the
 whole-picture recipe was fixed (see [Whole-picture model](#whole-picture-model)); its commands and
@@ -152,7 +160,9 @@ of that time):
 One round of 16000 steps took about half an hour on the RTX 5080. The side rounds that were not
 kept are in RESULTS.md.
 
-## Scoring (band model)
+<a id="scoring-band-model"></a>
+
+## Scoring (band model) (history)
 
 ```
 python -I evaluate.py <checkpoint> <out-dir> [--save]     # writes result.json, prints the tables
@@ -181,7 +191,9 @@ of 255:
 - **flips**: on sixty frames of moving shots with a held caption, how often a true ink pixel changes
   its decision from one frame to the next.
 
-## Whole-picture model
+<a id="whole-picture-model"></a>
+
+## Whole-picture model (history)
 
 A second network of the same design reads the whole analysed picture instead of its bottom band. The
 candidate was round `rcF27` at step 1000, chosen by the owner on 1 December 2026. The host previously shipped

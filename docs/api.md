@@ -11,10 +11,6 @@ and do not require a sign-in. If WAN Web UI access is explicitly enabled, authen
 The API is consumed by the bundled Web UI and may evolve with it. Integrations should tolerate new
 response fields and should never write configuration files behind Sunshine 3D's back.
 
-@htmlonly
-<script src="api.js"></script>
-@endhtmlonly
-
 ## Pairing and authentication
 
 | Method | Route | Purpose |
@@ -34,6 +30,7 @@ response fields and should never write configuration files behind Sunshine 3D's 
 | `POST` | `/api/apps/reorder` | Reorder applications |
 | `POST` | `/api/covers/upload` | Upload or fetch an application cover |
 | `GET` | `/api/logs` | Read the current host log |
+| `GET` | `/api/runtime-status` | Read encoder readiness, the depth model state and the latest fatal message |
 | `POST` | `/api/restart` | Restart Sunshine 3D |
 | `POST` | `/api/quit` | Stop Sunshine 3D |
 
@@ -100,21 +97,87 @@ processes and accounts as host-control callers. Loopback is not per-Windows-user
 Do not expose the no-credential local Web UI on a Windows host where local accounts are mutually
 untrusted.
 
-## Generated examples
+## Examples
 
-The following endpoint sections are connected to the source-level Doxygen examples.
+Each example shows the method, the path and, for a `POST`, a JSON request body. Responses are JSON
+and carry a boolean `status`, except `GET /api/apps`, which returns the application library.
 
 ### GET /api/apps
-@copydoc confighttp::getApps()
+
+Get the list of available applications.
+
+```http
+GET /api/apps
+```
 
 ### POST /api/apps
-@copydoc confighttp::saveApp()
+
+Save an application. To save a new application the UUID must be empty. To update an existing
+application, provide its current UUID.
+
+```http
+POST /api/apps
+Content-Type: application/json
+
+{"name": "Hello, World!", "uuid": "aaaa-bbbb"}
+```
+
+The body accepts these fields:
+
+```json
+{
+  "name": "Application Name",
+  "output": "Log Output Path",
+  "cmd": "Command to run the application",
+  "exclude-global-prep-cmd": false,
+  "elevated": false,
+  "auto-detach": true,
+  "wait-all": true,
+  "exit-timeout": 5,
+  "prep-cmd": [
+    {
+      "do": "Command to prepare",
+      "undo": "Command to undo preparation",
+      "elevated": false
+    }
+  ],
+  "detached": [
+    "Detached command"
+  ],
+  "image-path": "Full path to the application image. Must be a png file.",
+  "uuid": "aaaa-bbbb"
+}
+```
 
 ### GET /api/clients/list
-@copydoc confighttp::getClients()
+
+Get the list of paired clients.
+
+```http
+GET /api/clients/list
+```
 
 ### POST /api/config
-@copydoc confighttp::saveConfig()
+
+Save the configuration settings.
+
+```http
+POST /api/config
+Content-Type: application/json
+
+{"key": "value"}
+```
+
+> [!IMPORTANT]
+> It is recommended to save only the settings that differ from the default behavior.
 
 ### POST /api/pin
-@copydoc confighttp::savePin()
+
+Complete PIN pairing with the PIN the client shows and a friendly client name.
+
+```http
+POST /api/pin
+Content-Type: application/json
+
+{"pin": "1234", "name": "My PC"}
+```

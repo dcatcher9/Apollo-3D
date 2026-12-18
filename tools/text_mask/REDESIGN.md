@@ -4,7 +4,14 @@ Goal (owner, 12-03): a stable training system to iterate quickly on, and a model
 learned the same way every time. Every boundary the network must draw is one it can see: a "yes" and a "no" never
 look alike in the picture, and what is unclear is "ignore" (owner 12-03, after two outside reviews).
 
-## 1. The new job
+**Current state.** This is the dated proposal for the redesign's model (`model2`: strokes, units and per-unit
+planes). That model is not the packaged one: the owner fixed the simple model on 9 December 2026
+([README.md](README.md#simple-model)), and `model2` is now the teacher that labels the real frames
+([STATUS.md](STATUS.md)). The sections marked "(history)" describe `model2`'s job, network, losses, host
+contract and plan. The unmarked sections (2, 4, 6, 7 and 9) cover lessons, labels, evaluation and workflow whose
+tools the simple model still uses; where they disagree with README.md or STATUS.md, those two are current.
+
+## 1. The new job (history)
 
 The network finds text and groups it into units of text that sit together; the host gives every unit its own depth
 plane.
@@ -44,7 +51,7 @@ error costs less.
 | L9 | 75 minutes before an answer; env switches; 60+ scripts; name collisions; leftovers. | No experiment driver. | One config, one command, one table, tracked every 500 steps. |
 | L10 | Recall fell late in training while false pixels fell. | Plain BCE, fixed cut, no balance; look-alike classes the rarer of which erodes. | Losses with a margin at the cut on both sides; recall and false strokes both gate a change. |
 
-## 3. Model (new contract)
+## 3. Model (new contract) (history)
 
 ```
 band 3x544x960 (area mean, as the host; no coordinate planes) and the picture's squeeze (one number)
@@ -737,7 +744,7 @@ Open after the review of 12-07:
   text; the tier must be packed again before its figures are compared with older ones.
 - Everything of 12-07 was measured at 500 steps on 8,000-item banks with one seed.
 
-## 5. Losses (they are the metrics)
+## 5. Losses (they are the metrics) (history)
 
 | Loss | What it asks | Its metric (section 6) |
 |---|---|---|
@@ -866,7 +873,7 @@ It is adopted when it is better on its target and worse on no other metric (`exp
   failure; each finding of a later audit becomes a check there, so an audit only needs to look for new kinds.
 - No `MASK_*` switches; paths to outside data stay `TEXT_MASK_*`.
 
-## 8. Host (new contract)
+## 8. Host (new contract) (history)
 
 - Network input: the band and the frame's squeeze, (544 / H) / (960 / W) (section 3).
 - Network output: stroke bounds and features (one set), the unit cells and links, the wordless plane and the
@@ -937,7 +944,7 @@ It is adopted when it is better on its target and worse on no other metric (`exp
    an ignore band), shadow and glow are part of the glyph, the target is a glyph's shape not its opacity, rows of
    repeated icons or shapes are "ignore", icon fonts keep no letters, wordmarks are text.
 
-## 10. Plan
+## 10. Plan (history)
 
 | Phase | Work | Done when |
 |---|---|---|

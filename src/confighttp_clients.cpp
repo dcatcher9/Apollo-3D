@@ -120,7 +120,7 @@ namespace confighttp {
    * @param response The HTTP response object.
    * @param request The HTTP request object.
    *
-   * @api_examples{/api/otp| GET| null}
+   * @api_examples{/api/otp| POST| null}
    */
   void getOTP(resp_https_t response, req_https_t request) {
     nlohmann::json output_tree;

@@ -421,9 +421,9 @@ TEST(WebUiDesign, TaskbarRepairUiMatchesItsOptInNativeDefault) {
   ASSERT_NE(next_setting, std::string::npos);
   const auto section = documentation.substr(setting, next_setting - setting);
   const auto default_label = section.find("<td>Default</td>");
-  const auto default_code = section.find("@code{}", default_label);
+  const auto default_code = section.find("<code>", default_label);
   const auto default_off = section.find("off", default_code);
-  const auto default_end = section.find("@endcode", default_off);
+  const auto default_end = section.find("</code>", default_off);
   ASSERT_NE(default_label, std::string::npos);
   ASSERT_NE(default_code, std::string::npos);
   ASSERT_NE(default_off, std::string::npos);
@@ -456,9 +456,9 @@ TEST(WebUiDesign, LocalArExclusiveDesktopUiMatchesItsDefaultOnNativePolicy) {
   ASSERT_NE(next_section, std::string::npos);
   const auto section = documentation.substr(setting, next_section - setting);
   const auto default_label = section.find("<td>Default</td>");
-  const auto default_code = section.find("@code{}", default_label);
+  const auto default_code = section.find("<code>", default_label);
   const auto default_enabled = section.find("enabled", default_code);
-  const auto default_end = section.find("@endcode", default_enabled);
+  const auto default_end = section.find("</code>", default_enabled);
   ASSERT_NE(default_label, std::string::npos);
   ASSERT_NE(default_code, std::string::npos);
   ASSERT_NE(default_enabled, std::string::npos);

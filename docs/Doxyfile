@@ -50,6 +50,17 @@ INPUT = ../README.md \
         troubleshooting.md \
         building.md \
         contributing.md \
+        host-client-features.md \
+        reshade-sbs.md \
+        sbs-local-monitor.md \
+        virtual-desktop.md \
+        stream-gamma.md \
+        joint-workflow-tests.md \
+        game3d-pipeline-comparison.md \
+        host-sbs-prod-zipdepth-convex2x.md \
+        host-sbs-review-followups.md \
+        performance-review-2026-09-06.md \
+        windows-api-opportunities.md \
         ../tools/sbsbench/README.md \
         ../tools/sbsbench/DUMP_FORMAT.md \
         ../tools/sbsbench/DATASETS.md \
