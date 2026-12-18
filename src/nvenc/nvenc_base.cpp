@@ -160,7 +160,7 @@ namespace nvenc {
     int video_format
   ) {
     nvenc_hdr_metadata_t result;
-    if (!metadata || (video_format != 1 && video_format != 2)) {
+    if (!metadata || (video_format != video::video_format_hevc && video_format != video::video_format_av1)) {
       return result;
     }
 
@@ -170,7 +170,7 @@ namespace nvenc {
       );
     };
 
-    const std::uint32_t chroma_denominator = video_format == 2 ? 65536u : 50000u;
+    const std::uint32_t chroma_denominator = video_format == video::video_format_av1 ? 65536u : 50000u;
     const auto chroma = [&](const auto &point) {
       return CHROMA_POINTS {
         static_cast<std::uint16_t>(std::min(rescale(point.x, chroma_denominator, 50000u), 65535u)),
@@ -184,7 +184,7 @@ namespace nvenc {
     mastering_display.g = chroma(metadata->displayPrimaries[1]);
     mastering_display.b = chroma(metadata->displayPrimaries[2]);
     mastering_display.whitePoint = chroma(metadata->whitePoint);
-    if (video_format == 2) {
+    if (video_format == video::video_format_av1) {
       // AV1 mastering-display metadata uses 1/256 nit maximum and 1/16384 nit minimum.
       mastering_display.maxLuma =
         static_cast<std::uint32_t>(metadata->maxDisplayLuminance) * 256u;
@@ -288,17 +288,17 @@ namespace nvenc {
     NV_ENC_INITIALIZE_PARAMS init_params = {NV_ENC_INITIALIZE_PARAMS_VER};
 
     switch (client_config.videoFormat) {
-      case 0:
+      case video::video_format_h264:
         // H.264
         init_params.encodeGUID = NV_ENC_CODEC_H264_GUID;
         break;
 
-      case 1:
+      case video::video_format_hevc:
         // HEVC
         init_params.encodeGUID = NV_ENC_CODEC_HEVC_GUID;
         break;
 
-      case 2:
+      case video::video_format_av1:
         // AV1
         init_params.encodeGUID = NV_ENC_CODEC_AV1_GUID;
         break;
@@ -374,10 +374,10 @@ namespace nvenc {
     init_params.enablePTD = 1;
     init_params.enableEncodeAsync = async_event_handle ? 1 : 0;
     const bool hevc_unidirectional_b_supported =
-      client_config.videoFormat == 1 && get_encoder_cap(NV_ENC_CAPS_SUPPORT_UNIDIRECTIONAL_B);
+      client_config.videoFormat == video::video_format_hevc && get_encoder_cap(NV_ENC_CAPS_SUPPORT_UNIDIRECTIONAL_B);
     if (should_enable_hevc_unidirectional_b(config, client_config.videoFormat, hevc_unidirectional_b_supported)) {
       init_params.enableUniDirectionalB = 1;
-    } else if (config.hevc_unidirectional_b && client_config.videoFormat == 1) {
+    } else if (config.hevc_unidirectional_b && client_config.videoFormat == video::video_format_hevc) {
       if (!hevc_unidirectional_b_supported) {
         BOOST_LOG(warning) << "NvEnc: HEVC unidirectional B-frames requested but not supported by the GPU";
       }
@@ -492,7 +492,7 @@ namespace nvenc {
     };
 
     switch (client_config.videoFormat) {
-      case 0:
+      case video::video_format_h264:
         {
           // H.264
           enc_config.profileGUID = NV_ENC_H264_PROFILE_HIGH_GUID;
@@ -508,7 +508,7 @@ namespace nvenc {
           break;
         }
 
-      case 1:
+      case video::video_format_hevc:
         {
           // HEVC
           auto &format_config = enc_config.encodeCodecConfig.hevcConfig;
@@ -527,7 +527,7 @@ namespace nvenc {
           break;
         }
 
-      case 2:
+      case video::video_format_av1:
         {
           // AV1
           auto &format_config = enc_config.encodeCodecConfig.av1Config;
@@ -627,9 +627,9 @@ namespace nvenc {
     BOOST_LOG(debug) << "NvEnc: requested encoded frame size " << stat_trackers::two_digits_after_decimal() % (client_config.bitrate / 8. / client_config.framerate) << " kB";
 
     {
-      auto video_format_string = client_config.videoFormat == 0 ? "H.264 " :
-                                 client_config.videoFormat == 1 ? "HEVC " :
-                                 client_config.videoFormat == 2 ? "AV1 " :
+      auto video_format_string = client_config.videoFormat == video::video_format_h264 ? "H.264 " :
+                                 client_config.videoFormat == video::video_format_hevc ? "HEVC " :
+                                 client_config.videoFormat == video::video_format_av1 ? "AV1 " :
                                                                   " ";
       std::string extra;
       if (init_params.enableEncodeAsync) {
@@ -1103,12 +1103,12 @@ namespace nvenc {
     pic_params.outputBitstream = slot.output_bitstream;
     pic_params.completionEvent = slot.completion_event;
 
-    if (encoder_params.video_format == 1) {
+    if (encoder_params.video_format == video::video_format_hevc) {
       pic_params.codecPicParams.hevcPicParams.pMasteringDisplay =
         hdr_metadata.mastering_display ? &*hdr_metadata.mastering_display : nullptr;
       pic_params.codecPicParams.hevcPicParams.pMaxCll =
         hdr_metadata.content_light_level ? &*hdr_metadata.content_light_level : nullptr;
-    } else if (encoder_params.video_format == 2) {
+    } else if (encoder_params.video_format == video::video_format_av1) {
       pic_params.codecPicParams.av1PicParams.pMasteringDisplay =
         hdr_metadata.mastering_display ? &*hdr_metadata.mastering_display : nullptr;
       pic_params.codecPicParams.av1PicParams.pMaxCll =

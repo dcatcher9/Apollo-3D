@@ -198,11 +198,11 @@ namespace rtsp_stream {
       bool av1_hdr
     ) {
       switch (video_format) {
-        case 0:
+        case video::video_format_h264:
           return dynamic_range == 0;
-        case 1:
+        case video::video_format_hevc:
           return dynamic_range == 0 ? hevc_sdr : dynamic_range == 1 && hevc_hdr;
-        case 2:
+        case video::video_format_av1:
           return dynamic_range == 0 ? av1_sdr : dynamic_range == 1 && av1_hdr;
         default:
           return false;

@@ -8,6 +8,9 @@
 #include <limits>
 #include <optional>
 
+// local includes
+#include "src/video_format.h"
+
 namespace nvenc {
 
   struct nvenc_rate_control_values_t {
@@ -89,9 +92,8 @@ namespace nvenc {
     int video_format,
     bool supported
   ) {
-    constexpr int hevc_video_format = 1;
     return config.hevc_unidirectional_b &&
-           video_format == hevc_video_format &&
+           video_format == video::video_format_hevc &&
            supported;
   }
 
@@ -102,7 +104,7 @@ namespace nvenc {
     int encode_width,
     int encoder_engine_count
   ) {
-    const bool split_capable_codec = video_format == 1 || video_format == 2;
+    const bool split_capable_codec = video_format == video::video_format_hevc || video_format == video::video_format_av1;
     return config.split_encode &&
            packed_host_sbs &&
            split_capable_codec &&

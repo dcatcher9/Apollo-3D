@@ -197,7 +197,7 @@ namespace video {
     ) {
       // Conservative per-axis defaults observed on the production RTX 5080. Runtime capability
       // queries remain authoritative when they report a lower value.
-      const int codec_limit = video_format == 1 || video_format == 2 ? 8192 : 4096;
+      const int codec_limit = video_format == video_format_hevc || video_format == video_format_av1 ? 8192 : 4096;
       int width = configured_max_width ?
                     std::min(*configured_max_width, codec_limit) :
                     codec_limit;
@@ -761,12 +761,12 @@ namespace video {
 
     std::string_view nvenc_codec_name(int video_format) {
       switch (video_format) {
-        case 1:
+        case video_format_hevc:
           return hevc_encoder_name;
-        case 2:
+        case video_format_av1:
           return av1_encoder_name;
         default:
-          if (video_format != 0) {
+          if (video_format != video_format_h264) {
             BOOST_LOG(error) << "Unknown video format " << video_format << ", falling back to H.264";
           }
           return h264_encoder_name;
@@ -3011,8 +3011,8 @@ namespace video {
         return std::nullopt;
       }
 
-      config_max_ref_frames.videoFormat = 1;
-      config_autoselect.videoFormat = 1;
+      config_max_ref_frames.videoFormat = video_format_hevc;
+      config_autoselect.videoFormat = video_format_hevc;
 
       bool hevc_available = false;
       if (disp->is_codec_supported(hevc_encoder_name, config_autoselect)) {
@@ -3024,8 +3024,8 @@ namespace video {
         BOOST_LOG(info) << "Encoder ["sv << hevc_encoder_name << "] is not supported on this GPU"sv;
       }
 
-      config_max_ref_frames.videoFormat = 2;
-      config_autoselect.videoFormat = 2;
+      config_max_ref_frames.videoFormat = video_format_av1;
+      config_autoselect.videoFormat = video_format_av1;
 
       bool av1_available = false;
       if (disp->is_codec_supported(av1_encoder_name, config_autoselect)) {
