@@ -486,22 +486,22 @@ void SunshineUIDetectionTilesCS(uint3 group : SV_GroupID, uint3 thread : SV_Grou
     GroupMemoryBarrierWithGroupSync();
     [unroll] for (uint step = 128u; step; step >>= 1u) {
         if (lane < step) {
-            SunshineUIDetectionCoverage[lane] += SunshineUIDetectionCoverage[lane+step];
-            SunshineUIDetectionInvalid[lane] += SunshineUIDetectionInvalid[lane+step];
-            SunshineUIDetectionDifference[lane] += SunshineUIDetectionDifference[lane+step];
-            SunshineUIDetectionLit[lane] += SunshineUIDetectionLit[lane+step];
-            SunshineUIDetectionLayer[lane] += SunshineUIDetectionLayer[lane+step];
-            SunshineUIDetectionBound[lane] += SunshineUIDetectionBound[lane+step];
+            SunshineUIDetectionCoverage[lane] += SunshineUIDetectionCoverage[lane + step];
+            SunshineUIDetectionInvalid[lane] += SunshineUIDetectionInvalid[lane + step];
+            SunshineUIDetectionDifference[lane] += SunshineUIDetectionDifference[lane + step];
+            SunshineUIDetectionLit[lane] += SunshineUIDetectionLit[lane + step];
+            SunshineUIDetectionLayer[lane] += SunshineUIDetectionLayer[lane + step];
+            SunshineUIDetectionBound[lane] += SunshineUIDetectionBound[lane + step];
         }
         GroupMemoryBarrierWithGroupSync();
     }
     if (!lane) {
         SunshineAlphaCoverageStore[column] = SunshineUIDetectionCoverage[0];
-        SunshineAlphaCoverageStore[column + uint2(0,16)] = SunshineUIDetectionInvalid[0];
-        SunshineAlphaCoverageStore[column + uint2(0,32)] = SunshineUIDetectionDifference[0];
-        SunshineAlphaCoverageStore[column + uint2(0,48)] = SunshineUIDetectionLit[0];
-        SunshineAlphaCoverageStore[column + uint2(0,64)] = SunshineUIDetectionLayer[0];
-        SunshineAlphaCoverageStore[column + uint2(0,SUNSHINE_UI_LAYER_BOUND_ROW)] = uint4(SunshineUIDetectionBound[0], 0u, 0u, 0u);
+        SunshineAlphaCoverageStore[column + uint2(0, 16)] = SunshineUIDetectionInvalid[0];
+        SunshineAlphaCoverageStore[column + uint2(0, 32)] = SunshineUIDetectionDifference[0];
+        SunshineAlphaCoverageStore[column + uint2(0, 48)] = SunshineUIDetectionLit[0];
+        SunshineAlphaCoverageStore[column + uint2(0, 64)] = SunshineUIDetectionLayer[0];
+        SunshineAlphaCoverageStore[column + uint2(0, SUNSHINE_UI_LAYER_BOUND_ROW)] = uint4(SunshineUIDetectionBound[0], 0u, 0u, 0u);
     }
     // The sample phase: on a status sample a second pass sums the one-way
     // judgment and the pre-UI pixel counts in the coverage, invalid and
@@ -516,21 +516,21 @@ void SunshineUIDetectionTilesCS(uint3 group : SV_GroupID, uint3 thread : SV_Grou
         GroupMemoryBarrierWithGroupSync();
         [unroll] for (uint half_step = 128u; half_step; half_step >>= 1u) {
             if (lane < half_step) {
-                SunshineUIDetectionCoverage[lane] += SunshineUIDetectionCoverage[lane+half_step];
-                SunshineUIDetectionInvalid[lane] += SunshineUIDetectionInvalid[lane+half_step];
-                SunshineUIDetectionDifference[lane] += SunshineUIDetectionDifference[lane+half_step];
+                SunshineUIDetectionCoverage[lane] += SunshineUIDetectionCoverage[lane + half_step];
+                SunshineUIDetectionInvalid[lane] += SunshineUIDetectionInvalid[lane + half_step];
+                SunshineUIDetectionDifference[lane] += SunshineUIDetectionDifference[lane + half_step];
             }
             GroupMemoryBarrierWithGroupSync();
         }
         if (!lane) {
-            SunshineAlphaCoverageStore[column + uint2(0,SUNSHINE_UI_JUDGMENT_ROW)] = SunshineUIDetectionCoverage[0];
-            SunshineAlphaCoverageStore[column + uint2(0,SUNSHINE_UI_JUDGMENT_ROW + 16u)] = SunshineUIDetectionInvalid[0];
-            SunshineAlphaCoverageStore[column + uint2(0,SUNSHINE_UI_PRE_UI_ROW)] = SunshineUIDetectionDifference[0];
+            SunshineAlphaCoverageStore[column + uint2(0, SUNSHINE_UI_JUDGMENT_ROW)] = SunshineUIDetectionCoverage[0];
+            SunshineAlphaCoverageStore[column + uint2(0, SUNSHINE_UI_JUDGMENT_ROW + 16u)] = SunshineUIDetectionInvalid[0];
+            SunshineAlphaCoverageStore[column + uint2(0, SUNSHINE_UI_PRE_UI_ROW)] = SunshineUIDetectionDifference[0];
         }
     } else if (!lane) {
-        SunshineAlphaCoverageStore[column + uint2(0,SUNSHINE_UI_JUDGMENT_ROW)] = 0u;
-        SunshineAlphaCoverageStore[column + uint2(0,SUNSHINE_UI_JUDGMENT_ROW + 16u)] = 0u;
-        SunshineAlphaCoverageStore[column + uint2(0,SUNSHINE_UI_PRE_UI_ROW)] = 0u;
+        SunshineAlphaCoverageStore[column + uint2(0, SUNSHINE_UI_JUDGMENT_ROW)] = 0u;
+        SunshineAlphaCoverageStore[column + uint2(0, SUNSHINE_UI_JUDGMENT_ROW + 16u)] = 0u;
+        SunshineAlphaCoverageStore[column + uint2(0, SUNSHINE_UI_PRE_UI_ROW)] = 0u;
     }
 }
 #if BUFFER_WIDTH <= 3840 && BUFFER_HEIGHT <= 3840
@@ -581,14 +581,14 @@ void SunshineUIDetectionCompactExactPairTilesCS(uint3 group : SV_GroupID, uint3 
         const uint4 tally = SunshineUIExactTileCounts[0];
         const uint4 low = tally & 0xffffu, high = tally >> 16u;
         SunshineAlphaCoverageStore[column] = uint4(0u, 0u, low.x, 0u);
-        SunshineAlphaCoverageStore[column + uint2(0u,16u)] = uint4(0u, 0u, high.x, 0u);
-        SunshineAlphaCoverageStore[column + uint2(0u,32u)] = uint4(low.y, high.y, low.z, high.w);
-        SunshineAlphaCoverageStore[column + uint2(0u,48u)] = uint4(high.z, 0u, 0u, low.w);
-        SunshineAlphaCoverageStore[column + uint2(0u,64u)] = 0u;
-        SunshineAlphaCoverageStore[column + uint2(0u,SUNSHINE_UI_LAYER_BOUND_ROW)] = 0u;
-        SunshineAlphaCoverageStore[column + uint2(0u,SUNSHINE_UI_JUDGMENT_ROW)] = 0u;
-        SunshineAlphaCoverageStore[column + uint2(0u,SUNSHINE_UI_JUDGMENT_ROW + 16u)] = 0u;
-        SunshineAlphaCoverageStore[column + uint2(0u,SUNSHINE_UI_PRE_UI_ROW)] = 0u;
+        SunshineAlphaCoverageStore[column + uint2(0u, 16u)] = uint4(0u, 0u, high.x, 0u);
+        SunshineAlphaCoverageStore[column + uint2(0u, 32u)] = uint4(low.y, high.y, low.z, high.w);
+        SunshineAlphaCoverageStore[column + uint2(0u, 48u)] = uint4(high.z, 0u, 0u, low.w);
+        SunshineAlphaCoverageStore[column + uint2(0u, 64u)] = 0u;
+        SunshineAlphaCoverageStore[column + uint2(0u, SUNSHINE_UI_LAYER_BOUND_ROW)] = 0u;
+        SunshineAlphaCoverageStore[column + uint2(0u, SUNSHINE_UI_JUDGMENT_ROW)] = 0u;
+        SunshineAlphaCoverageStore[column + uint2(0u, SUNSHINE_UI_JUDGMENT_ROW + 16u)] = 0u;
+        SunshineAlphaCoverageStore[column + uint2(0u, SUNSHINE_UI_PRE_UI_ROW)] = 0u;
     }
 }
 #endif
@@ -634,13 +634,13 @@ void SunshineUIDetectionReduceCS(uint3 thread : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
     [unroll] for (uint step = 128u; step; step >>= 1u) {
         if (lane < step) {
-            SunshineUIDetectionCoverage[lane] += SunshineUIDetectionCoverage[lane+step];
-            SunshineUIDetectionInvalid[lane] += SunshineUIDetectionInvalid[lane+step];
-            SunshineUIDetectionDifference[lane] += SunshineUIDetectionDifference[lane+step];
-            SunshineUIDetectionLit[lane] += SunshineUIDetectionLit[lane+step];
-            SunshineUIDetectionLayer[lane] += SunshineUIDetectionLayer[lane+step];
-            SunshineUIDetectionBound[lane] += SunshineUIDetectionBound[lane+step];
-            SunshineUIDetectionMatching[lane] += SunshineUIDetectionMatching[lane+step];
+            SunshineUIDetectionCoverage[lane] += SunshineUIDetectionCoverage[lane + step];
+            SunshineUIDetectionInvalid[lane] += SunshineUIDetectionInvalid[lane + step];
+            SunshineUIDetectionDifference[lane] += SunshineUIDetectionDifference[lane + step];
+            SunshineUIDetectionLit[lane] += SunshineUIDetectionLit[lane + step];
+            SunshineUIDetectionLayer[lane] += SunshineUIDetectionLayer[lane + step];
+            SunshineUIDetectionBound[lane] += SunshineUIDetectionBound[lane + step];
+            SunshineUIDetectionMatching[lane] += SunshineUIDetectionMatching[lane + step];
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -659,9 +659,9 @@ void SunshineUIDetectionReduceCS(uint3 thread : SV_GroupThreadID)
         GroupMemoryBarrierWithGroupSync();
         [unroll] for (uint half_step = 128u; half_step; half_step >>= 1u) {
             if (lane < half_step) {
-                SunshineUIDetectionCoverage[lane] += SunshineUIDetectionCoverage[lane+half_step];
-                SunshineUIDetectionInvalid[lane] += SunshineUIDetectionInvalid[lane+half_step];
-                SunshineUIDetectionDifference[lane] += SunshineUIDetectionDifference[lane+half_step];
+                SunshineUIDetectionCoverage[lane] += SunshineUIDetectionCoverage[lane + half_step];
+                SunshineUIDetectionInvalid[lane] += SunshineUIDetectionInvalid[lane + half_step];
+                SunshineUIDetectionDifference[lane] += SunshineUIDetectionDifference[lane + half_step];
             }
             GroupMemoryBarrierWithGroupSync();
         }
@@ -740,16 +740,40 @@ void SunshineUIDetectionReduceCS(uint3 thread : SV_GroupThreadID)
     const bool block = (offered & accepted & declared_alpha_bits) != 0u;
     const uint eligible = offered & accepted & valid & (block ? ~inferred_alpha_bits : 0xffffffffu);
     uint source = 0u, covered = 0u, winner = 0u;
-    if (eligible & SUNSHINE_UI_CANDIDATE_UI_ALPHA) { source = 1u; covered = coverage.x; winner = SUNSHINE_UI_CANDIDATE_UI_ALPHA; }
-    else if (eligible & SUNSHINE_UI_CANDIDATE_UI_COLOR) { source = 2u; covered = coverage.y; winner = SUNSHINE_UI_CANDIDATE_UI_COLOR; }
-    else if (eligible & SUNSHINE_UI_CANDIDATE_LAYER) {
-        source = SUNSHINE_UI_SOURCE_LAYER; covered = layer.x; winner = SUNSHINE_UI_CANDIDATE_LAYER;
+    if (eligible & SUNSHINE_UI_CANDIDATE_UI_ALPHA) {
+        source = 1u;
+        covered = coverage.x;
+        winner = SUNSHINE_UI_CANDIDATE_UI_ALPHA;
     }
-    else if (eligible & SUNSHINE_UI_CANDIDATE_BACKBUFFER) { source = 3u; covered = coverage.z; winner = SUNSHINE_UI_CANDIDATE_BACKBUFFER; }
-    else if (eligible & SUNSHINE_UI_CANDIDATE_CURRENT) { source = 4u; covered = coverage.w; winner = SUNSHINE_UI_CANDIDATE_CURRENT; }
+    else if (eligible & SUNSHINE_UI_CANDIDATE_UI_COLOR) {
+        source = 2u;
+        covered = coverage.y;
+        winner = SUNSHINE_UI_CANDIDATE_UI_COLOR;
+    }
+    else if (eligible & SUNSHINE_UI_CANDIDATE_LAYER) {
+        source = SUNSHINE_UI_SOURCE_LAYER;
+        covered = layer.x;
+        winner = SUNSHINE_UI_CANDIDATE_LAYER;
+    }
+    else if (eligible & SUNSHINE_UI_CANDIDATE_BACKBUFFER) {
+        source = 3u;
+        covered = coverage.z;
+        winner = SUNSHINE_UI_CANDIDATE_BACKBUFFER;
+    }
+    else if (eligible & SUNSHINE_UI_CANDIDATE_CURRENT) {
+        source = 4u;
+        covered = coverage.w;
+        winner = SUNSHINE_UI_CANDIDATE_CURRENT;
+    }
     else if (eligible & SUNSHINE_UI_CANDIDATE_HUDLESS) {
-        if (full_set) { source = 6u; covered = pixels; }
-        else { source = 5u; covered = difference.x; }
+        if (full_set) {
+            source = 6u;
+            covered = pixels;
+        }
+        else {
+            source = 5u;
+            covered = difference.x;
+        }
     }
     // H1, a hidden scene (docs/reshade-sbs.md, hidden-scene evidence): the
     // informative full claims of this frame are (a) an alpha S1 may select
@@ -797,7 +821,10 @@ void SunshineUIDetectionReduceCS(uint3 thread : SV_GroupThreadID)
     // The held verdict is measured only on samples with current depth, so
     // reused depth (a generated Present, a late capture) keeps it.
     const bool h1 = acting && (Sunshine_UIDetectionFlags & SUNSHINE_UI_PER_FRAME_SCENE_HIDDEN);
-    if (h1) { source = 8u; covered = pixels; }
+    if (h1) {
+        source = 8u;
+        covered = pixels;
+    }
     const uint unaccepted = offered & ~accepted;
     // F1: without a source, the first reason that applies and the candidate
     // it refused, the first in draw order that matches it. An acting claim
@@ -896,30 +923,30 @@ void SunshineUIDetectionReduceCS(uint3 thread : SV_GroupThreadID)
     if (reused)
         InterlockedAdd(SunshineUICountersStore[uint2(SUNSHINE_UI_COUNTER_REUSED, 0u)], 1u);
     // Texel 0 is the applied decision the mask pass resolves.
-    SunshineAlphaCoverageStore[uint2(0,0)] = uint4(applied, applied_covered, pixels, matching_tiles);
+    SunshineAlphaCoverageStore[uint2(0, 0)] = uint4(applied, applied_covered, pixels, matching_tiles);
     // Diagnostic evidence for the CPU readback; nothing reads it on the GPU.
-    SunshineAlphaCoverageStore[uint2(1,0)] = uint4(offered, difference.x, difference.z, difference.y);
-    SunshineAlphaCoverageStore[uint2(2,0)] = coverage;
-    SunshineAlphaCoverageStore[uint2(3,0)] = invalid;
-    SunshineAlphaCoverageStore[uint2(4,0)] = uint4(lit, accepted, opaque);
+    SunshineAlphaCoverageStore[uint2(1, 0)] = uint4(offered, difference.x, difference.z, difference.y);
+    SunshineAlphaCoverageStore[uint2(2, 0)] = coverage;
+    SunshineAlphaCoverageStore[uint2(3, 0)] = invalid;
+    SunshineAlphaCoverageStore[uint2(4, 0)] = uint4(lit, accepted, opaque);
     // No scene evidence unless the evidence passes run after this one.
-    SunshineAlphaCoverageStore[uint2(5,0)] = 0u;
-    SunshineAlphaCoverageStore[uint2(6,0)] = 0u;
-    SunshineAlphaCoverageStore[uint2(7,0)] = uint4(layer, valid);
+    SunshineAlphaCoverageStore[uint2(5, 0)] = 0u;
+    SunshineAlphaCoverageStore[uint2(6, 0)] = 0u;
+    SunshineAlphaCoverageStore[uint2(7, 0)] = uint4(layer, valid);
     // The one-way counts (A2) of UIAlpha, Backbuffer and current alpha: strong
     // pixels with the refused candidate, then contradicted pixels with the
     // frame reason; the UI color tag's are texel 11 .z and .w.
-    SunshineAlphaCoverageStore[uint2(8,0)] = uint4(strong.xzw, refused);
+    SunshineAlphaCoverageStore[uint2(8, 0)] = uint4(strong.xzw, refused);
     // The mask pass keeps the previous real frame's mask when reused.
-    SunshineAlphaCoverageStore[uint2(9,0)] = uint4(contradicted.xzw, frame_reason | (reused ? SUNSHINE_UI_FRAME_REASON_REUSED : 0u));
+    SunshineAlphaCoverageStore[uint2(9, 0)] = uint4(contradicted.xzw, frame_reason | (reused ? SUNSHINE_UI_FRAME_REASON_REUSED : 0u));
     // H1: the opaque Backbuffer and current counts, the raw claims before
     // refutation, and the S1 winner with the applied bit.
-    SunshineAlphaCoverageStore[uint2(10,0)] = uint4(opaque_backbuffer, opaque_current, claims,
+    SunshineAlphaCoverageStore[uint2(10, 0)] = uint4(opaque_backbuffer, opaque_current, claims,
         s1_source | (h1 ? SUNSHINE_UI_H1_APPLIED : 0u));
     // H1 (d): the pre-UI pixel counts the CPU's acceptance ledger proves the
     // layer from, then the UI color tag's strong and contradicted pixels;
     // nothing on the GPU reads them.
-    SunshineAlphaCoverageStore[uint2(11,0)] = uint4(pre_ui_pixels, strong.y, contradicted.y);
+    SunshineAlphaCoverageStore[uint2(11, 0)] = uint4(pre_ui_pixels, strong.y, contradicted.y);
 }
 [numthreads(8, 8, 1)]
 void SunshineUIDetectionMaskCS(uint3 id : SV_DispatchThreadID)
@@ -927,8 +954,8 @@ void SunshineUIDetectionMaskCS(uint3 id : SV_DispatchThreadID)
     if (id.x >= BUFFER_WIDTH || id.y >= BUFFER_HEIGHT) return;
     // T1: a frame that reused the previous real frame's decision keeps the
     // mask that decision resolved, which no later pass overwrites.
-    if (SunshineUIDetectionSampler.Load(int3(9,0,0)).w & SUNSHINE_UI_FRAME_REASON_REUSED) return;
-    uint source = SunshineUIDetectionSampler.Load(int3(0,0,0)).x;
+    if (SunshineUIDetectionSampler.Load(int3(9, 0, 0)).w & SUNSHINE_UI_FRAME_REASON_REUSED) return;
+    uint source = SunshineUIDetectionSampler.Load(int3(0, 0, 0)).x;
     float mask = 0.0;
     int3 at = int3(id.xy, 0);
     // Full-frame UI (a full change set or H1): the whole frame pins.
@@ -1191,7 +1218,8 @@ void SunshineSceneSteps(uint2 cell, out uint2 activity, out uint depthStep)
     uint2 luma, next;
     int parallax, nextParallax;
     SunshineSceneCellMeans(cell, luma, parallax);
-    activity = 0u; depthStep = 0u;
+    activity = 0u;
+    depthStep = 0u;
     if (cell.x + 1u < SUNSHINE_UI_SCENE_CELLS_X) {
         SunshineSceneCellMeans(cell + uint2(1, 0), next, nextParallax);
         activity = max(activity, max(luma, next) - min(luma, next));
@@ -2428,7 +2456,10 @@ void SunshineUIConflictCS(uint3 group_id : SV_GroupID, uint3 thread_id : SV_Grou
             if (SunshineUIPinWeight(x, y) < 1.0) continue;
             a.x += 1u;
             float p = SunshineHostFinalSampler.Load(int3(int2(x, y), 0));
-            if (!active || !SunshineCameraFinite(p) || cap <= 0.0) { a.y += 1u; continue; }
+            if (!active || !SunshineCameraFinite(p) || cap <= 0.0) {
+                a.y += 1u;
+                continue;
+            }
             float required = p + 0.05 * cap;
             a.z += required > 0.0 ? 1u : 0u;
             a.w += required > min(0.001, uiLimit) ? 1u : 0u;
