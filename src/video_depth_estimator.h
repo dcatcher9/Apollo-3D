@@ -31,7 +31,7 @@
 #include <wrl/client.h>
 
 namespace models {
-  namespace subtitle_publication {
+  namespace host_sbs_subtitle_publication {
     struct views_t;
   }
 
@@ -978,7 +978,7 @@ namespace models {
     // The mask network's picture of the frame (the trained shape it was read at); zero for a given mask.
     std::uint32_t text_mask_width = 0u, text_mask_height = 0u;
     // Retained draws hold this lease while sampling a completed publication.
-    std::shared_ptr<const subtitle_publication::views_t> subtitle_draw_publication;
+    std::shared_ptr<const host_sbs_subtitle_publication::views_t> subtitle_draw_publication;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_identity;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> text_band;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> gpu_trace_ring;  ///< Optional diagnostic-only rolling completion trace; never rendering authority.
@@ -1298,7 +1298,7 @@ namespace models {
     [[nodiscard]] bool live_text_mask_ready_to_adopt() const;
     [[nodiscard]] bool try_adopt_live_text_mask();
     // Called on the owning render thread before the first submission. Null outside diagnostics.
-    void set_telemetry_performance(std::shared_ptr<host_sbs_telemetry::collector> performance);
+    void set_telemetry_performance(std::shared_ptr<models::host_sbs_telemetry::collector> performance);
 
     bool configure_text_protection(const text_protection_configuration_t &, std::string &error);
     std::optional<text_protection_diagnostic_views_t> text_protection_diagnostic_views_for_evaluation(std::uint64_t frame, std::uint64_t observation) const noexcept;
@@ -1308,10 +1308,10 @@ namespace models {
      * No renderer/depth/text mask authority is granted. Unsupported setup rejects the hold.
      */
     bool configure_joined_completion_gate_for_native_pacing_test(
-      const joined_completion_test_gate::configuration_t &configuration
+      const host_sbs_joined_completion_test_gate::configuration_t &configuration
     );
     /** Pure CPU gate/query diagnostics for the converter test observer, never a source clock. */
-    [[nodiscard]] std::optional<joined_completion_test_gate::snapshot_t>
+    [[nodiscard]] std::optional<host_sbs_joined_completion_test_gate::snapshot_t>
       joined_completion_gate_status_for_benchmark() const noexcept;
     /** How often this estimator captured the mask network's source graph. A count, no authority. */
     [[nodiscard]] std::uint32_t text_mask_graph_capture_count_for_test() const noexcept;

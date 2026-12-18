@@ -92,7 +92,7 @@ namespace video {
     };
 
     struct encode_stage_diagnostics_t {
-      std::shared_ptr<host_sbs_telemetry::collector> performance;
+      std::shared_ptr<models::host_sbs_telemetry::collector> performance;
       detail::diagnostic_content_tracker_t input_content;
       detail::diagnostic_content_tracker_t input_capture;
       detail::diagnostic_content_tracker_t output_content;
@@ -1242,7 +1242,7 @@ namespace video {
     if (diagnostics && diagnostics->performance) {
       const auto measured_at = detail::diagnostic_clock_t::now();
       if (const auto elapsed = detail::diagnostic_elapsed_ms(frame.encode_started, measured_at)) {
-        diagnostics->performance->record(host_sbs_telemetry::stage::encode, *elapsed, measured_at);
+        diagnostics->performance->record(models::host_sbs_telemetry::stage::encode, *elapsed, measured_at);
       }
     }
     if (encoded_frame.data.empty()) {
@@ -1886,7 +1886,7 @@ namespace video {
       if (encode_diagnostics && encode_diagnostics->performance) {
         const auto measured_at = detail::diagnostic_clock_t::now();
         if (const auto elapsed = detail::diagnostic_elapsed_ms(started, measured_at)) {
-          encode_diagnostics->performance->record(host_sbs_telemetry::stage::conversion, *elapsed, measured_at);
+          encode_diagnostics->performance->record(models::host_sbs_telemetry::stage::conversion, *elapsed, measured_at);
         }
       }
       return result;
@@ -2743,7 +2743,7 @@ namespace video {
       session_config.sbs_telemetry_event = sbs_telemetry_event;
       session_config.sbs_telemetry_generation = next_sbs_telemetry_generation();
       session_config.sbs_telemetry_performance = config::sunshine.diagnostics_enabled && current_sbs_mode == SBS_AI ?
-                                                   std::make_shared<host_sbs_telemetry::collector>() :
+                                                   std::make_shared<models::host_sbs_telemetry::collector>() :
                                                    nullptr;
       // Invalidate the previous renderer's state before any encoder/GPU initialization work. This
       // is CPU-only and does not activate telemetry sampling; the render path remains completely

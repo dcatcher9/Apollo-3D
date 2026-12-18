@@ -258,7 +258,7 @@ namespace video {
     std::uint32_t empty_raw_count = 0;
     std::uint32_t collapsed_raw_count = 0;
     std::uint32_t sampled_frame_id = 0;
-    std::shared_ptr<host_sbs_telemetry::collector> performance;
+    std::shared_ptr<models::host_sbs_telemetry::collector> performance;
   };
 
   /** Apply the configured fields shared by unavailable, ready, and failed telemetry snapshots. V2
@@ -545,7 +545,7 @@ namespace video {
     // APPEND-ONLY. Session-shared Host SBS mode used by control-side diagnostics while the encode
     // loop owns authoritative application and rollback of atomic-presentation v2 transactions.
     std::shared_ptr<std::atomic<int>> requested_sbs_mode;
-    std::shared_ptr<host_sbs_telemetry::collector> sbs_telemetry_performance;
+    std::shared_ptr<models::host_sbs_telemetry::collector> sbs_telemetry_performance;
 
     // APPEND-ONLY. Game provider status belongs to this source/encoder owner. The converter
     // reads effective_mode to bind notifications to the actual applied presentation generation.
@@ -752,7 +752,7 @@ namespace video {
     // Filled only by diagnostic runs; the broadcast worker must preserve the encoder's output
     // classification instead of inferring freshness from packet delivery order or cadence.
     detail::diagnostic_content_e diagnostic_content = detail::diagnostic_content_e::unknown;
-    std::shared_ptr<host_sbs_telemetry::collector> sbs_telemetry_performance;
+    std::shared_ptr<models::host_sbs_telemetry::collector> sbs_telemetry_performance;
     // Timestamp after encoding, used independently from the capture timestamp to bound only
     // host-side encoded-packet backlog.
     std::chrono::steady_clock::time_point encoded_timestamp = std::chrono::steady_clock::now();

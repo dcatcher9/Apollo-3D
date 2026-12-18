@@ -458,7 +458,7 @@ TEST(DepthCoordinateV2EyeLimitGpuTest, CompanionTravelsWithTheBaseViewAndCanBeDe
 
   // A completed subtitle draw must retain the same pair of eye fields as its Base,
   // even when the depth producer rewrites the live texture for the next frame.
-  namespace publication = models::subtitle_publication;
+  namespace publication = models::host_sbs_subtitle_publication;
   publication::pool_t pool;
   publication::inputs_t inputs;
   inputs.fill(base.Get());

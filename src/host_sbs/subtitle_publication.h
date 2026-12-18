@@ -12,7 +12,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
-namespace models::subtitle_publication {
+namespace models::host_sbs_subtitle_publication {
   using Microsoft::WRL::ComPtr;
 
   // These are the six GPU operands of one completed subtitle draw. Current source RGB

@@ -44,7 +44,7 @@ namespace models::host_sbs_depth_gpu_timing {
 
   void d3d_ring_t::resolve(
     ID3D11DeviceContext *context,
-    const std::shared_ptr<host_sbs_telemetry::collector> &telemetry_performance
+    const std::shared_ptr<models::host_sbs_telemetry::collector> &telemetry_performance
   ) {
     if (!d3d_perf_ready) {
       return;
@@ -197,7 +197,7 @@ namespace models::host_sbs_depth_gpu_timing {
         const double to_ms = 1000.0 / static_cast<double>(timing.Frequency);
         if (slot.has_post) {
           if (telemetry_performance) {
-            telemetry_performance->record(host_sbs_telemetry::stage::postprocess, static_cast<double>(post_end - post_start) * to_ms, std::chrono::steady_clock::now());
+            telemetry_performance->record(models::host_sbs_telemetry::stage::postprocess, static_cast<double>(post_end - post_start) * to_ms, std::chrono::steady_clock::now());
           }
           sbs_perf::add_sample_ms_if_current(
             "depth_postprocess_gpu",
@@ -254,7 +254,7 @@ namespace models::host_sbs_depth_gpu_timing {
         }
         if (slot.has_pre) {
           if (telemetry_performance) {
-            telemetry_performance->record(host_sbs_telemetry::stage::preprocess, static_cast<double>(pre_end - pre_start) * to_ms, std::chrono::steady_clock::now());
+            telemetry_performance->record(models::host_sbs_telemetry::stage::preprocess, static_cast<double>(pre_end - pre_start) * to_ms, std::chrono::steady_clock::now());
           }
           sbs_perf::add_sample_ms_if_current(
             "depth_preprocess_gpu",
@@ -269,7 +269,7 @@ namespace models::host_sbs_depth_gpu_timing {
 
   d3d_slot_t *d3d_ring_t::begin(
     ID3D11DeviceContext *context,
-    const std::shared_ptr<host_sbs_telemetry::collector> &telemetry_performance,
+    const std::shared_ptr<models::host_sbs_telemetry::collector> &telemetry_performance,
     bool has_post,
     bool has_pre
   ) {

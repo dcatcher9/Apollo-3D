@@ -468,7 +468,7 @@ namespace models {
     // observe_timing_event_failure. No-ops entirely when diagnostics are off.
     host_sbs_depth_gpu_timing::cuda_event_ring_t perf_depth_conditional;  // GPU arbitration plus either infer or reuse
     cuda_conditional_graph::branch_timing_pending_t pending_branch_timing;
-    std::shared_ptr<host_sbs_telemetry::collector> telemetry_performance;
+    std::shared_ptr<models::host_sbs_telemetry::collector> telemetry_performance;
 
     // D3D11 timing for the work around TensorRT. CUDA events above deliberately measure only
     // the inference enqueue; these timestamp queries expose the resize/normalization input pass
@@ -565,7 +565,7 @@ namespace models {
       const float ms = *resolved.elapsed_ms;
       sbs_perf::add_sample_ms("depth_conditional_transaction", ms);
       if (telemetry_performance) {
-        telemetry_performance->record(host_sbs_telemetry::stage::conditional_transaction, ms, std::chrono::steady_clock::now());
+        telemetry_performance->record(models::host_sbs_telemetry::stage::conditional_transaction, ms, std::chrono::steady_clock::now());
       }
     }
 
@@ -1004,8 +1004,8 @@ namespace models {
     // The passes of a mask the host is given are loaded when one is first given.
     Microsoft::WRL::ComPtr<ID3D11SamplerState> given_text_sampler;
     bool given_text_passes_failed = false;
-    subtitle_publication::pool_t subtitle_draw_pool;
-    std::weak_ptr<const subtitle_publication::views_t> completed_subtitle_draw;
+    host_sbs_subtitle_publication::pool_t subtitle_draw_pool;
+    std::weak_ptr<const host_sbs_subtitle_publication::views_t> completed_subtitle_draw;
     bool subtitle_draw_copy_failure_logged = false;
 
     bool text_matte_commands = false;
@@ -1150,7 +1150,7 @@ namespace models {
     inference_completion_notification_t root_completion_notification;
     bool completion_notification_disabled = false;
 #ifdef SUNSHINE_TESTS
-    std::unique_ptr<joined_completion_test_gate::controller_t> completion_test_gate;
+    std::unique_ptr<host_sbs_joined_completion_test_gate::controller_t> completion_test_gate;
     bool benchmark_joined_completion_gate_configuration_seen = false;
     // How often this estimator captured the mask network's source graph.
     std::uint32_t text_mask_graph_capture_count = 0u;
@@ -1310,7 +1310,7 @@ namespace models {
 
 #ifdef SUNSHINE_TESTS
     bool install_joined_completion_test_gate(
-      const joined_completion_test_gate::configuration_t &configuration
+      const host_sbs_joined_completion_test_gate::configuration_t &configuration
     ) {
       if (!is_operational() || benchmark_joined_completion_gate_configuration_seen ||
           !configuration.valid()) {
@@ -1324,7 +1324,7 @@ namespace models {
       if (!inference_event_poll_available) {
         return false;
       }
-      auto gate = std::make_unique<joined_completion_test_gate::controller_t>(configuration);
+      auto gate = std::make_unique<host_sbs_joined_completion_test_gate::controller_t>(configuration);
       if (!gate->available(cuda_driver_api::get())) {
         return false;
       }
@@ -4905,7 +4905,7 @@ namespace models {
       bool subtitle_work_suppressed = false;
       bool gpu_undecided = false;
       completion_snapshot_validity_t snapshots;
-      std::shared_ptr<const subtitle_publication::views_t> subtitle_draw_publication;
+      std::shared_ptr<const host_sbs_subtitle_publication::views_t> subtitle_draw_publication;
       // What the observation's field was mapped with. The estimator's own strength may already
       // be the next root's by the time the observation is handed on.
       float requested_pop_strength = 0.0f;
@@ -5028,11 +5028,11 @@ namespace models {
             r.subtitle_draw_publication = completed.subtitle_draw_publication;
             if (r.subtitle_draw_publication) {
               const auto &srv = r.subtitle_draw_publication->srv;
-              r.v2_base_final_parallax = srv[subtitle_publication::base];
-              r.v2_state = srv[subtitle_publication::state];
-              r.text_matte = srv[subtitle_publication::matte];
-              r.text_band = srv[subtitle_publication::display_band];
-              r.text_identity = srv[subtitle_publication::identity];
+              r.v2_base_final_parallax = srv[host_sbs_subtitle_publication::base];
+              r.v2_state = srv[host_sbs_subtitle_publication::state];
+              r.text_matte = srv[host_sbs_subtitle_publication::matte];
+              r.text_band = srv[host_sbs_subtitle_publication::display_band];
+              r.text_identity = srv[host_sbs_subtitle_publication::identity];
             } else {
               r.text_matte.Reset();
             }
@@ -7235,7 +7235,7 @@ namespace models {
     return false;
   }
 
-  void video_depth_estimator::set_telemetry_performance(std::shared_ptr<host_sbs_telemetry::collector> performance) {
+  void video_depth_estimator::set_telemetry_performance(std::shared_ptr<models::host_sbs_telemetry::collector> performance) {
     if (pimpl && pimpl->diagnostics_enabled) {
       pimpl->telemetry_performance = std::move(performance);
     }
@@ -7256,13 +7256,13 @@ namespace models {
 
 #ifdef SUNSHINE_TESTS
   bool video_depth_estimator::configure_joined_completion_gate_for_native_pacing_test(
-    const joined_completion_test_gate::configuration_t &configuration
+    const host_sbs_joined_completion_test_gate::configuration_t &configuration
   ) {
     return pimpl && !pimpl->pending_root && !pimpl->pending_depth_inference_event_recorded &&
            pimpl->install_joined_completion_test_gate(configuration);
   }
 
-  std::optional<joined_completion_test_gate::snapshot_t>
+  std::optional<host_sbs_joined_completion_test_gate::snapshot_t>
   video_depth_estimator::joined_completion_gate_status_for_benchmark() const noexcept {
     if (!pimpl || !pimpl->completion_test_gate) return std::nullopt;
     return pimpl->completion_test_gate->snapshot();
@@ -7403,7 +7403,7 @@ namespace models {
     text_protection_diagnostic_views_t result;
     result.model_frame = frame;
     result.model_observation_us = observation;
-    result.text_matte = draw->srv[subtitle_publication::matte];
+    result.text_matte = draw->srv[host_sbs_subtitle_publication::matte];
     {
       const auto views = pimpl->text_protection.views();
       result.alpha8 = views.alpha8;

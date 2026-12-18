@@ -1354,10 +1354,10 @@ namespace platf::dxgi {
           };
           matched_frame_slot_t *matched_candidate_slot = nullptr;
           bool cached_current_color_warp = false;
-          host_sbs::observation_handoff_t handoff;
+          models::host_sbs_observation_handoff::observation_handoff_t handoff;
           const auto &depth_step = handoff.step();
           const auto &step_observation = depth_step.observation;
-          const host_sbs::observation_handoff_t *render_handoff = &handoff;
+          const models::host_sbs_observation_handoff::observation_handoff_t *render_handoff = &handoff;
           const auto clear_matched_selection = [&]() {
             retained_render_attribution = nullptr;
             matched_render_capture = nullptr;
@@ -1947,7 +1947,7 @@ namespace platf::dxgi {
                     current_source_timestamp &&
                     current_source_timestamp->time_since_epoch().count() ==
                       test_native_pacing.held_source_stamp_ticks->load(std::memory_order_acquire)) {
-                  models::joined_completion_test_gate::configuration_t gate {
+                  models::host_sbs_joined_completion_test_gate::configuration_t gate {
                     .enabled = true,
                     .target_frame_id = frame_id,
                     .hold_after_callback_enter_ms = test_native_pacing.hold_ms,
@@ -3793,7 +3793,7 @@ namespace platf::dxgi {
               slot.perf_generation
             );
             if (sbs_telemetry_performance) {
-              sbs_telemetry_performance->record(host_sbs_telemetry::stage::warp, static_cast<double>(warp_end - warp_start) * to_ms, std::chrono::steady_clock::now());
+              sbs_telemetry_performance->record(models::host_sbs_telemetry::stage::warp, static_cast<double>(warp_end - warp_start) * to_ms, std::chrono::steady_clock::now());
             }
           }
           sbs_perf::add_sample_ms_if_current(
@@ -3802,7 +3802,7 @@ namespace platf::dxgi {
             slot.perf_generation
           );
           if (sbs_telemetry_performance) {
-            sbs_telemetry_performance->record(host_sbs_telemetry::stage::output, static_cast<double>(convert_end - warp_end) * to_ms, std::chrono::steady_clock::now());
+            sbs_telemetry_performance->record(models::host_sbs_telemetry::stage::output, static_cast<double>(convert_end - warp_end) * to_ms, std::chrono::steady_clock::now());
           }
         }
         slot.pending = false;
@@ -4221,7 +4221,7 @@ namespace platf::dxgi {
     }
 
     struct latest_v2_lineage_t {
-      host_sbs::observation_handoff_t completion;
+      models::host_sbs_observation_handoff::observation_handoff_t completion;
       matched_frame_attribution_t attribution;
       std::optional<models::host_sbs_gpu_completion_receipt::receipt_t> receipt;
 
@@ -4410,7 +4410,7 @@ namespace platf::dxgi {
     }
 
     [[nodiscard]] bool retain_latest_v2_lineage(
-      const host_sbs::observation_handoff_t &observation,
+      const models::host_sbs_observation_handoff::observation_handoff_t &observation,
       const matched_frame_attribution_t &attribution,
       const D3D11_TEXTURE2D_DESC &completed_source_desc,
       const D3D11_TEXTURE2D_DESC &current_source_desc,
@@ -5193,7 +5193,7 @@ namespace platf::dxgi {
       std::uint32_t telemetry_generation = 0;
       std::shared_ptr<std::atomic<bool>> sbs_debug_dump_request {};
       bool rgb_only = false;
-      std::shared_ptr<host_sbs_telemetry::collector> telemetry_performance {};
+      std::shared_ptr<models::host_sbs_telemetry::collector> telemetry_performance {};
       safe::mail_raw_t::event_t<::video::game_source_state_t> game_status_event {};
       std::shared_ptr<::video::effective_video_mode_publisher_t> effective_mode {};
       bool game_transport_supported = false;
@@ -6116,7 +6116,7 @@ namespace platf::dxgi {
     std::weak_ptr<::video::encode_wake_t> sbs_encode_wake;
     safe::mail_raw_t::event_t<::video::sbs_telemetry_snapshot_t> sbs_telemetry_event;
     std::shared_ptr<::video::sbs_telemetry_subscription_t> sbs_telemetry_subscription;
-    std::shared_ptr<host_sbs_telemetry::collector> sbs_telemetry_performance;
+    std::shared_ptr<models::host_sbs_telemetry::collector> sbs_telemetry_performance;
     std::uint32_t sbs_telemetry_generation = 0;
     std::uint32_t sbs_telemetry_sequence = 0;
     detail::host_sbs_telemetry_sample_gate_t sbs_telemetry_sample_gate;

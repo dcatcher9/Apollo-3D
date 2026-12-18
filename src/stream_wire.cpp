@@ -340,7 +340,7 @@ namespace stream {
     }
 
     const auto &snapshot = state.snapshot;
-    const auto performance = snapshot.performance ? snapshot.performance->snapshot() : host_sbs_telemetry::sample {};
+    const auto performance = snapshot.performance ? snapshot.performance->snapshot() : models::host_sbs_telemetry::sample {};
     const std::array<float, 8> float_fields {
       snapshot.pop_floor,
       snapshot.pop_ceiling,

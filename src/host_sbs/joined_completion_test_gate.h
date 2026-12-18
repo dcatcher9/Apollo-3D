@@ -15,7 +15,7 @@
 #include <thread>
 #include <windows.h>
 
-namespace models::joined_completion_test_gate {
+namespace models::host_sbs_joined_completion_test_gate {
   struct configuration_t {
     bool enabled = false;
     std::uint64_t target_frame_id = 0;
@@ -276,4 +276,4 @@ namespace models::joined_completion_test_gate {
     std::shared_ptr<detail::state_t> state_;
     std::thread timer_;
   };
-}  // namespace models::joined_completion_test_gate
+}  // namespace models::host_sbs_joined_completion_test_gate

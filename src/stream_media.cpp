@@ -628,7 +628,7 @@ namespace stream {
                              stage_diagnostics->repeated_content_age;
             logger.collect_and_log(*elapsed);
             if (packet->sbs_telemetry_performance && packet->diagnostic_content == video::detail::diagnostic_content_e::new_content) {
-              packet->sbs_telemetry_performance->record(host_sbs_telemetry::stage::new_content_age, *elapsed, measured_at);
+              packet->sbs_telemetry_performance->record(models::host_sbs_telemetry::stage::new_content_age, *elapsed, measured_at);
             }
           }
         }

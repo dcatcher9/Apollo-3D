@@ -1729,11 +1729,11 @@ TEST(SbsTelemetryWireTests, FailedEncodeLeavesTheCallerBufferUntouched) {
 }
 
 TEST(SbsTelemetryWireTests, V2PerformanceOffsetsIncludeActualCountsAndIndependentStageSamples) {
-  using namespace host_sbs_telemetry;
+  using namespace models::host_sbs_telemetry;
   stream::sbs_telemetry_state_t state;
   state.status = stream::sbs_telemetry_status_e::ok;
   state.snapshot.performance = std::make_shared<collector>();
-  const auto now = host_sbs_telemetry::clock_t::time_point {std::chrono::milliseconds(0x12345678)};
+  const auto now = models::host_sbs_telemetry::clock_t::time_point {std::chrono::milliseconds(0x12345678)};
   state.snapshot.performance->record_outcomes({0x0102030405060708ull, 80, 3}, now);
   state.snapshot.performance->record_output(false, true, now);
   state.snapshot.performance->record_output(true, false, now);
@@ -1780,8 +1780,8 @@ TEST(SbsTelemetryWireTests, HealthHeartbeatKeepsIdentityWhilePerformanceAdvances
   state.snapshot.generation = 7u;
   state.snapshot.sequence = 11u;
   state.snapshot.sampled_frame_id = 42u;
-  state.snapshot.performance = std::make_shared<host_sbs_telemetry::collector>();
-  const auto copied_at = host_sbs_telemetry::clock_t::time_point {1s};
+  state.snapshot.performance = std::make_shared<models::host_sbs_telemetry::collector>();
+  const auto copied_at = models::host_sbs_telemetry::clock_t::time_point {1s};
   auto &performance = *state.snapshot.performance;
   performance.record_outcomes({10u, 20u, 0u}, copied_at);
   performance.record_output(false, true, copied_at);

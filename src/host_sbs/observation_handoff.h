@@ -9,7 +9,7 @@
 #include <optional>
 #include <utility>
 
-namespace host_sbs {
+namespace models::host_sbs_observation_handoff {
   class observation_handoff_t {
   public:
     observation_handoff_t() = default;
@@ -84,4 +84,4 @@ namespace host_sbs {
     models::depth_step_result_t selected_;
     mutable std::optional<bool> structural_authentication_;
   };
-}  // namespace host_sbs
+}  // namespace models::host_sbs_observation_handoff

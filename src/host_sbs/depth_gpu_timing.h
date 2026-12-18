@@ -52,14 +52,14 @@ namespace models::host_sbs_depth_gpu_timing {
     // Publishes every completed slot's samples and frees it.
     void resolve(
       ID3D11DeviceContext *context,
-      const std::shared_ptr<host_sbs_telemetry::collector> &telemetry_performance
+      const std::shared_ptr<models::host_sbs_telemetry::collector> &telemetry_performance
     );
 
     // Resolves completed slots, then starts the disjoint and first timestamp of a free slot.
     // Returns nullptr when timing is off or every slot is still in flight.
     d3d_slot_t *begin(
       ID3D11DeviceContext *context,
-      const std::shared_ptr<host_sbs_telemetry::collector> &telemetry_performance,
+      const std::shared_ptr<models::host_sbs_telemetry::collector> &telemetry_performance,
       bool has_post,
       bool has_pre
     );

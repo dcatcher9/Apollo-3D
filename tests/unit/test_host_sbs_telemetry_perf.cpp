@@ -3,10 +3,10 @@
 #include <thread>
 
 namespace {
-  using namespace host_sbs_telemetry;
+  using namespace models::host_sbs_telemetry;
 
-  host_sbs_telemetry::clock_t::time_point at(std::uint64_t ms) {
-    return host_sbs_telemetry::clock_t::time_point {std::chrono::milliseconds(ms)};
+  models::host_sbs_telemetry::clock_t::time_point at(std::uint64_t ms) {
+    return models::host_sbs_telemetry::clock_t::time_point {std::chrono::milliseconds(ms)};
   }
 }  // namespace
 

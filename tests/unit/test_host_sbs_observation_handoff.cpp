@@ -11,7 +11,7 @@
 #include <utility>
 
 namespace {
-  using handoff_t = host_sbs::observation_handoff_t;
+  using handoff_t = models::host_sbs_observation_handoff::observation_handoff_t;
   static_assert(std::is_same_v<decltype(std::declval<handoff_t &>().step()), const models::depth_step_result_t &>);
 
   models::depth_step_result_t step_for(const std::uint64_t frame, const std::uint64_t domain, const bool completed) {

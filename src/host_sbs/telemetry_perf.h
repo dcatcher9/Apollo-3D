@@ -15,7 +15,7 @@
 
 // Diagnostic data has no rendering or scheduling authority. Each collector belongs to one
 // encoder generation; queued old packets retain only their old collector during a rebuild.
-namespace host_sbs_telemetry {
+namespace models::host_sbs_telemetry {
   using clock_t = std::chrono::steady_clock;
 
   inline std::uint32_t host_ms(clock_t::time_point now) noexcept {
@@ -119,4 +119,4 @@ namespace host_sbs_telemetry {
     bool outcome_restart_pending = true;
     std::array<double, static_cast<std::size_t>(stage::count)> sums {};
   };
-}  // namespace host_sbs_telemetry
+}  // namespace models::host_sbs_telemetry
