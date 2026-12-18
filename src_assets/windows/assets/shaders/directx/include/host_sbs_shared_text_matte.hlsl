@@ -7,6 +7,9 @@
 
 Texture2D<uint> TextMatte : register(t3);
 Texture2D<float4> TextBand : register(t4);
+// The words of TextIdentity are named in host_sbs_text_protection_layout.hlsl
+// (TEXT_IDENTITY_*_WORD). That file is not included here: its constants change the
+// register allocation of shaders that include this one, so the numbers stay raw.
 StructuredBuffer<uint> TextIdentity : register(t5);
 
 cbuffer HostSbsSubtitleRender : register(b3) {
@@ -31,7 +34,7 @@ bool SubtitleRenderAuthorized(out uint2 source_size) {
         any(analysis_size > source_size - subtitle_render_source.xy))
         return false;
     uint2 matte_size, snapshot_size, field_size;
-    TextMatte.GetDimensions(matte_size.x,matte_size.y);
+    TextMatte.GetDimensions(matte_size.x, matte_size.y);
     TextBand.GetDimensions(snapshot_size.x, snapshot_size.y);
     BaseParallax.GetDimensions(field_size.x, field_size.y);
     uint4 crop = uint4(TextIdentity[8u], TextIdentity[9u],
@@ -86,9 +89,9 @@ bool TextMatteContributor(int2 full_pixel) {
     int2 local = full_pixel - int2(subtitle_render_source.xy) -
         int2(0, (int)TextIdentity[10u]);
     int2 size = int2(TextIdentity[8u], TextIdentity[11u]);
-    if(any(local<0)||any(local>=size))return false;
-    uint matte=TextMatte.Load(int3(local,0));
-    if(matte==0u)return false;  // text (1) and a corner logo (2) are held alike
+    if (any(local < 0) || any(local >= size)) return false;
+    uint matte = TextMatte.Load(int3(local, 0));
+    if (matte == 0u) return false;  // text (1) and a corner logo (2) are held alike
     float4 reference = TextBand.Load(int3(local, 0));
     float3 current = SourceColor.Load(int3(full_pixel, 0)).rgb;
     if (reference.a != 1.0f || any(!isfinite(reference.rgb)) ||

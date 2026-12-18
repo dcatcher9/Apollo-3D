@@ -195,9 +195,9 @@ void given_observe_main(uint3 id : SV_DispatchThreadID) {
     // more than one and a half times its own part.
     uint there = GivenThereWord(clamp(dot(change, predicted), -1.5f * square, 1.5f * square));
     uint would = GivenWouldWord(square);
-    InterlockedAdd(GivenVerdict[0u], 1u);
-    InterlockedAdd(GivenVerdict[1u], there);
-    InterlockedAdd(GivenVerdict[2u], would);
+    InterlockedAdd(GivenVerdict[TEXT_GIVEN_VERDICT_JUDGED], 1u);
+    InterlockedAdd(GivenVerdict[TEXT_GIVEN_VERDICT_THERE], there);
+    InterlockedAdd(GivenVerdict[TEXT_GIVEN_VERDICT_WOULD], would);
     if (counted) {
         InterlockedAdd(GivenCells[cell], interior ? 0x100u : 0x10000u);
         InterlockedAdd(GivenCells[cell + (interior ? 1u : 2u)], (there << 16u) | would);
@@ -231,8 +231,9 @@ void given_judge_main(uint3 group : SV_GroupID) {
         GivenLineBits[word] = 0u;
         GivenGlyphBits[word] = 0u;
     }
-    bool whole = GivenJudged(GivenVerdict[0u], GivenVerdict[2u]) &&
-        GivenQuarterThere(GivenVerdict[0u], GivenVerdict[1u], GivenVerdict[2u]);
+    bool whole = GivenJudged(GivenVerdict[TEXT_GIVEN_VERDICT_JUDGED], GivenVerdict[TEXT_GIVEN_VERDICT_WOULD]) &&
+        GivenQuarterThere(GivenVerdict[TEXT_GIVEN_VERDICT_JUDGED], GivenVerdict[TEXT_GIVEN_VERDICT_THERE],
+                          GivenVerdict[TEXT_GIVEN_VERDICT_WOULD]);
     // Rows and columns past the record are left to the whole text.
     if (block == 0u && whole) InterlockedOr(GivenCells[GivenWholeShown], 1u);
     uint first = block > 0u ? block - 1u : 0u;
@@ -263,7 +264,8 @@ void given_judge_main(uint3 group : SV_GroupID) {
             bool shown = GivenJudged(interior.x, interior.z) ? GivenQuarterThere(interior.x, interior.y, interior.z) :
                          GivenJudged(every.x, every.z) ? GivenQuarterThere(every.x, every.y, every.z) : whole;
             if (shown) GivenLineBits[answer_row >> 5u] |= 1u << (answer_row & 31u);
-            interior = uint3(0u, 0u, 0u); every = uint3(0u, 0u, 0u);
+            interior = uint3(0u, 0u, 0u);
+            every = uint3(0u, 0u, 0u);
             in_run = false;
         }
     }
@@ -316,5 +318,5 @@ void given_matte_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         TextBand[id.xy] = band;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (!lane && tileInk) InterlockedOr(GivenVerdict[3u], 1u);
+    if (!lane && tileInk) InterlockedOr(GivenVerdict[TEXT_GIVEN_VERDICT_INK], 1u);
 }

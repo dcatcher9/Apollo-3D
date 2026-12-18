@@ -77,7 +77,7 @@ with their callers. ReShade games that export a finished stereo pair bypass this
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
 schema 152/tag `0xDF5A3CC7`, canonical SHA-256
-`060b283327b7ea2e4889398709f5536fd33236a17480698d8e8d3a3828b27dc6`. It binds the
+`dc7e848e3921230a98adb2ae5cf2fa58f813e154fb65994f6091195cde3f394a`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -96,7 +96,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672` |
-| `parallax_v2_producer` | 17 | `417094b6ab789264c30d6c353feb19000515fb7b1eb202f330fa8ddc767f7b1b` |
+| `parallax_v2_producer` | 17 | `bf8a65c16bfcf5dff08d2b3bee06e35dd87fd98c548596e44abc9d93f2ecab0a` |
 | `parallax_v2_live_renderer` | 2 | `1343604e909be8afbdcdc34265b247b7496276ef20d66f2af54fcc31ccf242d4` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 

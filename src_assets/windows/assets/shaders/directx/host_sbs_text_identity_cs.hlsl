@@ -88,24 +88,26 @@ uint2 SceneClock() {
 }
 
 uint IdentityWord(uint word, bool current, bool kept, uint band_top, uint band_height) {
-    if (word == 0u) return V2_TEXT_IDENTITY_SCHEMA;
-    if (word == 1u) return V2_TEXT_IDENTITY_TAG;
-    if (word == 2u) return current ? 1u : 0u;
-    if (word >= 4u && word < 8u) return text_frame[word - 4u];
-    if (word == 8u) return text_source.x;
-    if (word == 9u) return text_source.y;
-    if (word == 10u) return band_top;
-    if (word == 11u) return band_height;
-    if (word == 12u) return text_field.x;
-    if (word == 13u) return text_field.y;
-    if (word >= 16u && word < 20u) return text_content[word - 16u];
+    if (word == TEXT_IDENTITY_SCHEMA_WORD) return V2_TEXT_IDENTITY_SCHEMA;
+    if (word == TEXT_IDENTITY_TAG_WORD) return V2_TEXT_IDENTITY_TAG;
+    if (word == TEXT_IDENTITY_CURRENT_WORD) return current ? 1u : 0u;
+    if (word >= TEXT_IDENTITY_FRAME_LOW_WORD && word < TEXT_IDENTITY_FRAME_END_WORD)
+        return text_frame[word - TEXT_IDENTITY_FRAME_LOW_WORD];
+    if (word == TEXT_IDENTITY_SOURCE_WIDTH_WORD) return text_source.x;
+    if (word == TEXT_IDENTITY_SOURCE_HEIGHT_WORD) return text_source.y;
+    if (word == TEXT_IDENTITY_BAND_TOP_WORD) return band_top;
+    if (word == TEXT_IDENTITY_BAND_HEIGHT_WORD) return band_height;
+    if (word == TEXT_IDENTITY_FIELD_WIDTH_WORD) return text_field.x;
+    if (word == TEXT_IDENTITY_FIELD_HEIGHT_WORD) return text_field.y;
+    if (word >= TEXT_IDENTITY_CONTENT_LEFT_WORD && word < TEXT_IDENTITY_CONTENT_END_WORD)
+        return text_content[word - TEXT_IDENTITY_CONTENT_LEFT_WORD];
     // The draw binds the mask to the scene by this clock. A kept depth has its own.
-    if (word == 20u) return kept ? SceneClock().x : text_observation.x;
-    if (word == 21u) return kept ? SceneClock().y : text_observation.y;
-    if (word == 22u) return V2_TEXT_IDENTITY_RECIPE;
+    if (word == TEXT_IDENTITY_SCENE_CLOCK_LOW_WORD) return kept ? SceneClock().x : text_observation.x;
+    if (word == TEXT_IDENTITY_SCENE_CLOCK_HIGH_WORD) return kept ? SceneClock().y : text_observation.y;
+    if (word == TEXT_IDENTITY_RECIPE_WORD) return V2_TEXT_IDENTITY_RECIPE;
     if (word == V2_TEXT_IDENTITY_MATTE_VALID_WORD) return current ? 1u : 0u;
-    if (word == 24u) return text_observation.x;
-    if (word == 25u) return text_observation.y;
+    if (word == TEXT_IDENTITY_OBSERVATION_LOW_WORD) return text_observation.x;
+    if (word == TEXT_IDENTITY_OBSERVATION_HIGH_WORD) return text_observation.y;
     return 0u;
 }
 
@@ -155,10 +157,10 @@ void begin_main() {
     [loop]
     for (uint identity = 0u; identity < V2_TEXT_IDENTITY_WORD_COUNT; ++identity)
         Identity[identity] = IdentityWord(identity, current, kept, band_top, band_height);
-    Identity[26u] = root && SceneReady(kept) ? 1u : 0u;
+    Identity[TEXT_IDENTITY_SCENE_READY_WORD] = root && SceneReady(kept) ? 1u : 0u;
     if (!current) return;
     if (!given)
         Step.Store4(TEXT_STEP_MASK_ARGUMENTS, uint4((text_source.x + TEXT_MASK_TILE - 1u) / TEXT_MASK_TILE,
                                                     (band_height + TEXT_MASK_TILE - 1u) / TEXT_MASK_TILE, 1u, 0u));
-    Identity[27u] = given ? GivenVerdict[3u] : 0u;
+    Identity[TEXT_IDENTITY_GIVEN_INK_WORD] = given ? GivenVerdict[TEXT_GIVEN_VERDICT_INK] : 0u;
 }

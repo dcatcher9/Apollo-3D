@@ -245,7 +245,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # Keep a pending floor through invalid observations in camera word 26.
             151: "893a9f35a3428a4bbff2329d93066f377d97913445ee3839d24d72b6039a5328",
             # Extend vertical placement toward the viewer to +0.80.
-            152: "060b283327b7ea2e4889398709f5536fd33236a17480698d8e8d3a3828b27dc6",
+            152: "dc7e848e3921230a98adb2ae5cf2fa58f813e154fb65994f6091195cde3f394a",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -260,7 +260,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "417094b6ab789264c30d6c353feb19000515fb7b1eb202f330fa8ddc767f7b1b",
+            "bf8a65c16bfcf5dff08d2b3bee06e35dd87fd98c548596e44abc9d93f2ecab0a",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(

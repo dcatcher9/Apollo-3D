@@ -14,7 +14,7 @@
 namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t contract_schema = 152u;
   inline constexpr std::uint32_t contract_tag = 0xDF5A3CC7u;
-  inline constexpr std::string_view contract_canonical_sha256 = "060b283327b7ea2e4889398709f5536fd33236a17480698d8e8d3a3828b27dc6";
+  inline constexpr std::string_view contract_canonical_sha256 = "dc7e848e3921230a98adb2ae5cf2fa58f813e154fb65994f6091195cde3f394a";
   inline constexpr std::string_view contract_tag_semantic_sha256 = "df5a3cc7b2731f9b3555024c0ce34ede909313d23c8e92deb4f7926da5fa6ec3";
   inline constexpr std::string_view shadow_state_source = "depth_coordinate_v2_state_resolve_cs.ShadowState";
   inline constexpr std::string_view shadow_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
