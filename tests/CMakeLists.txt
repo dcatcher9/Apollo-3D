@@ -69,6 +69,7 @@ add_executable(${PROJECT_NAME}
 set(INTEGRATION_TEST_FILES
     "src/config.cpp"
     "src_assets/common/assets/web/ConfigPage.vue"
+    "src_assets/common/assets/web/LocalMonitorSession.vue"
     "docs/configuration.md"
     "src_assets/common/assets/web/public/assets/locale/en.json"
     "src_assets/common/assets/web/configs/tabs/General.vue"

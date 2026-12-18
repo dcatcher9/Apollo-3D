@@ -4,8 +4,11 @@
  */
 #include "../tests_common.h"
 
+#include <nlohmann/json.hpp>
+
 // standard includes
 #include <algorithm>
+#include <array>
 #include <format>
 #include <fstream>
 #include <map>
@@ -22,6 +25,10 @@
 
 class ConfigConsistencyTest: public ::testing::Test {
 protected:
+  static constexpr std::array<std::string_view, 2> localStrengthOptions {
+    "local_ar_pop_strength", "local_monitor_pop_strength"
+  };
+
   void SetUp() override {
     // Define the expected mapping between documentation sections and UI tabs
     expectedDocToTabMapping = {
@@ -369,12 +376,17 @@ protected:
 
   // Helper function to validate option existence across files
   static void validateOptionExistence(const std::string &option, const std::map<std::string, std::string, std::less<>> &htmlOptions, const std::map<std::string, std::string, std::less<>> &mdOptions, const std::set<std::string, std::less<>> &jsonOptions, std::vector<std::string> &missingFromFiles) {
-    if (!isOptionInHtml(option, htmlOptions)) {
-      missingFromFiles.push_back(std::format("config.html missing: {}", option));
-    }
-
     if (!isOptionInMd(option, mdOptions)) {
       missingFromFiles.push_back(std::format("configuration.md missing: {}", option));
+    }
+
+    // Both persisted strengths use one live slider and translation, checked separately below.
+    if (std::ranges::find(localStrengthOptions, option) != localStrengthOptions.end()) {
+      return;
+    }
+
+    if (!isOptionInHtml(option, htmlOptions)) {
+      missingFromFiles.push_back(std::format("ConfigPage.vue missing: {}", option));
     }
 
     if (!jsonOptions.contains(option)) {
@@ -400,25 +412,6 @@ protected:
 
     if (!found) {
       inconsistencies.push_back(std::format("Tab '{}' has no corresponding documentation section", tab));
-    }
-  }
-
-  // Helper function to check if a test fake option is found in missing files
-  static void checkTestDummyDetection(const std::vector<std::string> &missingFromFiles, const std::string &testDummyOption, bool &foundMissingDummyInHtml, bool &foundMissingDummyInMd, bool &foundMissingDummyInJson) {
-    for (const auto &missing : missingFromFiles) {
-      if (!missing.contains(testDummyOption)) {
-        continue;
-      }
-
-      if (missing.contains("config.html")) {
-        foundMissingDummyInHtml = true;
-      }
-      if (missing.contains("configuration.md")) {
-        foundMissingDummyInMd = true;
-      }
-      if (missing.contains("en.json")) {
-        foundMissingDummyInJson = true;
-      }
     }
   }
 
@@ -464,6 +457,22 @@ TEST_F(ConfigConsistencyTest, AllConfigOptionsExistInAllFiles) {
     }
     FAIL() << errorMsg;
   }
+}
+
+TEST_F(ConfigConsistencyTest, LocalStrengthsUseTheSharedSessionSlider) {
+  const auto cppOptions = extractConfigCppOptions();
+  const auto settings = extractConfigHtmlOptions();
+  for (const auto option : localStrengthOptions) {
+    EXPECT_TRUE(cppOptions.contains(option)) << option;
+    EXPECT_FALSE(settings.contains(option)) << option << " must be saved by the live slider";
+  }
+
+  const auto session = file_handler::read_file("src_assets/common/assets/web/LocalMonitorSession.vue");
+  EXPECT_TRUE(session.contains("local_monitor_session.strength_label"));
+  EXPECT_TRUE(session.contains(R"(id="monitor-session-strength")"));
+  EXPECT_TRUE(session.contains("action: 'strength'"));
+  const auto english = nlohmann::json::parse(file_handler::read_file("src_assets/common/assets/web/public/assets/locale/en.json"));
+  EXPECT_FALSE(english.at("local_monitor_session").at("strength_label").get<std::string>().empty());
 }
 
 TEST_F(ConfigConsistencyTest, ConfigTabsMatchDocumentationSections) {
@@ -589,7 +598,7 @@ TEST_F(ConfigConsistencyTest, DummyConfigOptionsDoNotExist) {
     }
 
     if (htmlOptions.contains(dummyOption)) {
-      unexpectedlyFound.push_back(std::format("config.html contains dummy option: {}", dummyOption));
+      unexpectedlyFound.push_back(std::format("ConfigPage.vue contains dummy option: {}", dummyOption));
     }
 
     if (mdOptions.contains(dummyOption)) {
@@ -613,54 +622,25 @@ TEST_F(ConfigConsistencyTest, DummyConfigOptionsDoNotExist) {
 }
 
 TEST_F(ConfigConsistencyTest, TestFrameworkDetectsMissingOptions) {
-  const auto cppOptions = extractConfigCppOptions();
   const auto htmlOptions = extractConfigHtmlOptions();
   const auto mdOptions = extractConfigMdOptions();
   const auto jsonOptions = extractEnJsonConfigOptions();
 
-  // Add a fake option to the cpp options to simulate a missing option scenario
-  std::set<std::string, std::less<>> modifiedCppOptions = cppOptions;
-  const std::string testDummyOption = "test_framework_validation_option";
-  modifiedCppOptions.insert(testDummyOption);
-
-  // Options that are internal/special and shouldn't be in UI/docs
-  std::set<std::string, std::less<>> internalOptions = {
-    "flags"  // Internal config flags, not user-configurable
-  };
-
+  // A similarly named setting must still be checked against all three files.
+  const std::string testDummyOption = "local_test_pop_strength";
   std::vector<std::string> missingFromFiles;
+  validateOptionExistence(testDummyOption, htmlOptions, mdOptions, jsonOptions, missingFromFiles);
 
-  // Check that the fake option is detected as missing from other files
-  for (const auto &option : modifiedCppOptions) {
-    if (internalOptions.contains(option)) {
-      continue;  // Skip internal options
-    }
-
-    if (!htmlOptions.contains(option)) {
-      missingFromFiles.push_back(std::format("config.html missing: {}", option));
-    }
-
-    if (!mdOptions.contains(option)) {
-      missingFromFiles.push_back(std::format("configuration.md missing: {}", option));
-    }
-
-    if (!jsonOptions.contains(option)) {
-      missingFromFiles.push_back(std::format("en.json missing: {}", option));
-    }
+  EXPECT_EQ(missingFromFiles.size(), 3u);
+  for (const auto *file : {"ConfigPage.vue", "configuration.md", "en.json"}) {
+    const auto expected = std::format("{} missing: {}", file, testDummyOption);
+    EXPECT_NE(std::ranges::find(missingFromFiles, expected), missingFromFiles.end()) << expected;
   }
 
-  // Verify that the test framework detected the missing fake option
-  bool foundMissingDummyInHtml = false;
-  bool foundMissingDummyInMd = false;
-  bool foundMissingDummyInJson = false;
-
-  checkTestDummyDetection(missingFromFiles, testDummyOption, foundMissingDummyInHtml, foundMissingDummyInMd, foundMissingDummyInJson);
-
-  // The test framework should have detected the fake option as missing from all files
-  EXPECT_TRUE(foundMissingDummyInHtml) << "Test framework failed to detect missing option in config.html";
-  EXPECT_TRUE(foundMissingDummyInMd) << "Test framework failed to detect missing option in configuration.md";
-  EXPECT_TRUE(foundMissingDummyInJson) << "Test framework failed to detect missing option in en.json";
-
-  // Verify we have at least 3 missing entries (one for each file type)
-  EXPECT_GE(missingFromFiles.size(), 3) << "Test framework should detect missing dummy option in all three file types";
+  for (const auto option : localStrengthOptions) {
+    missingFromFiles.clear();
+    validateOptionExistence(std::string(option), {}, {}, {}, missingFromFiles);
+    ASSERT_EQ(missingFromFiles.size(), 1u);
+    EXPECT_EQ(missingFromFiles.front(), std::format("configuration.md missing: {}", option));
+  }
 }
