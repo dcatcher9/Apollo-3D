@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Collection, Iterable
+
 import numpy as np
 
 import sbs_subtitle_metrics
@@ -76,7 +78,7 @@ SUM_AGG = {
 }
 
 
-def metric_delta_class(base, new, spec) -> str:
+def metric_delta_class(base: float, new: float, spec: dict[str, Any]) -> str:
     """Classify an A/B movement using the same tolerance contract as the baseline gate."""
     tolerance = max(spec.get("abs_floor", 0.0), abs(base) * spec.get("rel_tol", 0.0))
     improvement = new - base if spec.get("better") == "higher" else base - new
@@ -87,7 +89,7 @@ def metric_delta_class(base, new, spec) -> str:
     return "noise"
 
 
-def metric_gate_failed(base, new, spec) -> bool:
+def metric_gate_failed(base: float, new: float, spec: dict[str, Any]) -> bool:
     """Whether a committed-baseline gate should fail for this metric role."""
     role = spec.get("role", "diagnostic")
     if role == "diagnostic":
@@ -101,7 +103,11 @@ def metric_gate_failed(base, new, spec) -> bool:
     return metric_delta_class(base, new, spec) == "regressed"
 
 
-def metric_evidence_state(metric, spec, observed, clip_meta=None):
+def metric_evidence_state(
+        metric: str,
+        spec: dict[str, Any],
+        observed: dict[str, Any],
+        clip_meta: dict[str, Any] | None = None) -> str:
     """Resolve a metric's independent evidence contract.
 
     Returns ``applicable``, ``unsupported``, or ``missing``.  Crucially, the metric's own numeric
@@ -187,12 +193,16 @@ def metric_evidence_state(metric, spec, observed, clip_meta=None):
     raise ValueError(f"unknown metric evidence requirement {requirement!r} for {metric}")
 
 
-def metric_evidence_applicable(metric, spec, observed, clip_meta=None) -> bool:
+def metric_evidence_applicable(
+        metric: str,
+        spec: dict[str, Any],
+        observed: dict[str, Any],
+        clip_meta: dict[str, Any] | None = None) -> bool:
     """Whether a metric must be present; missing evidence deliberately fails closed."""
     return metric_evidence_state(metric, spec, observed, clip_meta) != "unsupported"
 
 
-def metric_value_valid(metrics, metric) -> bool:
+def metric_value_valid(metrics: dict[str, Any], metric: str) -> bool:
     """True only for finite numeric evidence (booleans are not metric samples)."""
     value = metrics.get(metric)
     return (not isinstance(value, (bool, np.bool_)) and np.isscalar(value)
@@ -200,7 +210,10 @@ def metric_value_valid(metrics, metric) -> bool:
             and bool(np.isfinite(value)))
 
 
-def frame_label_evidence(row, metric_specs, clip_meta=None):
+def frame_label_evidence(
+        row: dict[str, Any],
+        metric_specs: dict[str, dict[str, Any]],
+        clip_meta: dict[str, Any] | None = None) -> dict[str, Any]:
     """Return a per-frame label vector with explicit validity/support and abstention.
 
     A model must never learn an invented zero from a detector that had no evidence. Only metrics
@@ -240,7 +253,11 @@ def frame_label_evidence(row, metric_specs, clip_meta=None):
             "metrics": evidence}
 
 
-def worst_hard_metric(aggregates, metric, spec, clip_ids):
+def worst_hard_metric(
+        aggregates: dict[str, dict[str, Any]],
+        metric: str,
+        spec: dict[str, Any],
+        clip_ids: Iterable[str]) -> tuple[float, str] | tuple[None, None]:
     """Return the safety-worst finite value and clip; hard constraints are never averaged."""
     values = [(float(aggregates[clip][metric]), clip) for clip in clip_ids
               if clip in aggregates and metric_value_valid(aggregates[clip], metric)]
@@ -250,7 +267,7 @@ def worst_hard_metric(aggregates, metric, spec, clip_ids):
     return choose(values, key=lambda item: item[0])
 
 
-def canonical_run_gate(results):
+def canonical_run_gate(results: dict[str, Any]) -> dict[str, Any]:
     """Return the authoritative run gate represented by ``results.json``.
 
     Reports are secondary views over a completed evaluator run.  They must not turn an A/B metric
@@ -285,7 +302,10 @@ def canonical_run_gate(results):
             "blockers": blockers}
 
 
-def gate_ab_decision(decision, control_results, treatment_results):
+def gate_ab_decision(
+        decision: dict[str, Any],
+        control_results: dict[str, Any],
+        treatment_results: dict[str, Any]) -> dict[str, Any]:
     """Bind an A/B decision to both inputs' canonical evaluator gates."""
     control_gate = canonical_run_gate(control_results)
     treatment_gate = canonical_run_gate(treatment_results)
@@ -304,7 +324,14 @@ def gate_ab_decision(decision, control_results, treatment_results):
     return result
 
 
-def _comparison_values(metric, spec, clip, control, treatment, clip_meta, missing_evidence):
+def _comparison_values(
+        metric: str,
+        spec: dict[str, Any],
+        clip: str,
+        control: dict[str, dict[str, Any]],
+        treatment: dict[str, dict[str, Any]],
+        clip_meta: dict[str, dict[str, Any]] | None,
+        missing_evidence: list[dict[str, Any]]) -> tuple[float, float] | None:
     """Return the two comparable measurements, recording incomplete evidence once."""
     ca, ta = control.get(clip, {}), treatment.get(clip, {})
     metadata = (clip_meta or {}).get(clip, {})
@@ -326,8 +353,13 @@ def _comparison_values(metric, spec, clip, control, treatment, clip_meta, missin
     return ca.get(metric), ta.get(metric)
 
 
-def evaluate_ab_decision(control, treatment, clip_ids, metric_specs, hard_clip_ids=None,
-                         clip_meta=None):
+def evaluate_ab_decision(
+        control: dict[str, dict[str, Any]],
+        treatment: dict[str, dict[str, Any]],
+        clip_ids: Collection[str],
+        metric_specs: dict[str, dict[str, Any]],
+        hard_clip_ids: Iterable[str] | None = None,
+        clip_meta: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Evaluate a feature A/B without collapsing perceptual axes into one score.
 
     `control` and `treatment` map clip id -> aggregate metrics. Metric specs declare one of:
@@ -414,7 +446,7 @@ def evaluate_ab_decision(control, treatment, clip_ids, metric_specs, hard_clip_i
             "experimental_perceptual_metrics": experimental_perceptual}
 
 
-def aggregate(rows):
+def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
     # Union of keys across ALL rows: a metric missing from frame 0 (e.g. its depth file failed)
     # must not silently vanish from every aggregate.
     keys = sorted({k for r in rows for k in r if not k.startswith("_")})

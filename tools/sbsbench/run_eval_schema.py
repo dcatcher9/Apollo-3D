@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Any
 
 import whole_clip_raw_contract
 import prod_zipdepth_convex2x as prod_convex2x
@@ -35,6 +36,6 @@ CONTENT_TYPES = {
 }
 
 
-def sha256_json(value) -> str:
+def sha256_json(value: Any) -> str:
     return hashlib.sha256(json.dumps(
         value, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:16]

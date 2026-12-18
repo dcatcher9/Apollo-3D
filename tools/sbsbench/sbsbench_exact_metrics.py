@@ -4,6 +4,8 @@ the source-relative residual.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
 
 import sbs_interocular_metrics
@@ -12,9 +14,16 @@ from sbsbench_image_ops import (
     _largest_component_pct, _local_mean, _sample_rgb_uv, _sample_scalar_uv, weighted_pct, weighted_pcts,
 )
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
-def _exact_expected_source_luma(eye_shape, src_gray, sampled_source_u, shape,
-                                src_rgb=None):
+
+def _exact_expected_source_luma(
+        eye_shape: tuple[int, int],
+        src_gray: ArrayLike,
+        sampled_source_u: ArrayLike,
+        shape: dict[str, Any],
+        src_rgb: ArrayLike | None = None) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
     """Reconstruct the luma sampled by one production eye and its content mask.
 
     The warp-map sidecar records the horizontal source coordinate consumed by the shader.  The
@@ -57,7 +66,7 @@ def _exact_expected_source_luma(eye_shape, src_gray, sampled_source_u, shape,
 REFERENCE_STREAM_ASPECT = sbs_interocular_metrics.REFERENCE_STREAM_ASPECT
 
 
-def perceived_disparity_pct(disparity_px, eye_width, eye_height):
+def perceived_disparity_pct(disparity_px: ArrayLike, eye_width: float, eye_height: float) -> float | np.ndarray:
     """Disparity as a reference-aspect-equivalent percentage of image geometry.
 
     Raw percent-of-width changes meaning when the requested image shape changes. Convert through
@@ -68,7 +77,7 @@ def perceived_disparity_pct(disparity_px, eye_width, eye_height):
         disparity_px, eye_width, eye_height)
 
 
-def _inverse_position_jacobian(position, valid, nominal_step):
+def _inverse_position_jacobian(position: ArrayLike, valid: ArrayLike, nominal_step: float) -> np.ndarray:
     """Output-pixel area represented by each sample of an inverted source-U row.
 
     ``_invert_row`` has already rejected folds, clamps, non-monotonic runs, and ambiguous
@@ -96,7 +105,10 @@ def _inverse_position_jacobian(position, valid, nominal_step):
     return weights
 
 
-def _exact_binocular_geometry(mapping, shape, coverage_map=None):
+def _exact_binocular_geometry(
+        mapping: ArrayLike,
+        shape: dict[str, Any],
+        coverage_map: ArrayLike | None = None) -> dict[str, Any]:
     """Invert both exact eye maps onto common source-U samples.
 
     The old evaluator doubled each eye's monocular inverse displacement and implicitly assumed a
@@ -205,7 +217,9 @@ NO_STRUCTURE_METRIC_SEMANTICS = "unavailable-no-depth"
 V2_STRUCTURE_METRIC_SEMANTICS = "v2-candidate-parallax-minmax-png-v1"
 
 
-def _structure_metric_depth(depth, depth_semantics=None):
+def _structure_metric_depth(
+        depth: ArrayLike | None,
+        depth_semantics: str | None = None) -> tuple[np.ndarray | None, str]:
     """Return the coordinate used only by scale-relative structural diagnostics.
 
     Production depth PNGs already have a normalized [0, 1] contract.  Direct replay instead
@@ -229,10 +243,16 @@ def _structure_metric_depth(depth, depth_semantics=None):
     return normalized, DIRECT_STRUCTURE_METRIC_SEMANTICS
 
 
-def exact_warp_mapping_metrics(mapping, shape, depth=None, warp_mask=None, tail=0.999,
-                               binocular_geometry=None, depth_semantics=None,
-                               prepared_structure_depth=None,
-                               prepared_structure_semantics=None):
+def exact_warp_mapping_metrics(
+        mapping: ArrayLike,
+        shape: dict[str, Any],
+        depth: ArrayLike | None = None,
+        warp_mask: ArrayLike | None = None,
+        tail: float = 0.999,
+        binocular_geometry: dict[str, Any] | None = None,
+        depth_semantics: str | None = None,
+        prepared_structure_depth: ArrayLike | None = None,
+        prepared_structure_semantics: str | None = None) -> dict[str, Any]:
     """Geometry metrics from the production shader's exact inverse map.
 
     Unlike tile phase correlation, this sees smooth/thin/local subjects and does not depend on
@@ -448,7 +468,7 @@ def exact_warp_mapping_metrics(mapping, shape, depth=None, warp_mask=None, tail=
     return out
 
 
-def _horizontal_structure_map(gray, reference_width=3066.0):
+def _horizontal_structure_map(gray: ArrayLike, reference_width: float = 3066.0) -> np.ndarray:
     """Horizontal correspondence evidence at several deployment-normalized scales.
 
     Stereo disparity is horizontal. A horizontal line can have a strong 2-D gradient while
@@ -474,8 +494,13 @@ def _horizontal_structure_map(gray, reference_width=3066.0):
     return structure
 
 
-def exact_visible_disparity_metrics(mapping, shape, src_gray, tail=0.995, warp_mask=None,
-                                    binocular_geometry=None):
+def exact_visible_disparity_metrics(
+        mapping: ArrayLike,
+        shape: dict[str, Any],
+        src_gray: ArrayLike,
+        tail: float = 0.995,
+        warp_mask: ArrayLike | None = None,
+        binocular_geometry: dict[str, Any] | None = None) -> dict[str, float]:
     """Measure disparity that has independent horizontal image evidence.
 
     The exact inverse map is authoritative for requested geometry, but geometry in a completely
@@ -545,7 +570,11 @@ def exact_visible_disparity_metrics(mapping, shape, src_gray, tail=0.995, warp_m
     return out
 
 
-def exact_image_integrity_maps(eye, expected, valid, radius=2):
+def exact_image_integrity_maps(
+        eye: ArrayLike,
+        expected: ArrayLike,
+        valid: ArrayLike,
+        radius: int = 2) -> tuple[np.ndarray, np.ndarray]:
     """Return localized source-texture support and corruption maps.
 
     A point-gradient ratio is unstable at anti-aliased edges and sees blur only at the few pixels
@@ -605,7 +634,11 @@ def exact_image_integrity_maps(eye, expected, valid, radius=2):
     return bad, textured
 
 
-def worst_local_bad_fraction(bad, support, radius=None, min_support_fraction=0.20):
+def worst_local_bad_fraction(
+        bad: ArrayLike,
+        support: ArrayLike,
+        radius: int | None = None,
+        min_support_fraction: float = 0.20) -> float | None:
     """Worst supported local defect fraction on a resolution-scaled visual patch."""
     bad = np.asarray(bad, dtype=bool)
     support = np.asarray(support, dtype=bool)
@@ -624,9 +657,16 @@ def worst_local_bad_fraction(bad, support, radius=None, min_support_fraction=0.2
     return float(np.max(local_fraction[eligible]) * 100.0)
 
 
-def exact_source_relative_metrics(eye, src_gray, sampled_source_u, shape,
-                                  coverage_error=4.0 / 255.0, eye_rgb=None, src_rgb=None,
-                                  expected_evidence=None, compact=False):
+def exact_source_relative_metrics(
+        eye: ArrayLike,
+        src_gray: ArrayLike,
+        sampled_source_u: ArrayLike,
+        shape: dict[str, Any],
+        coverage_error: float = 4.0 / 255.0,
+        eye_rgb: ArrayLike | None = None,
+        src_rgb: ArrayLike | None = None,
+        expected_evidence: tuple[np.ndarray, np.ndarray | None, np.ndarray] | None = None,
+        compact: bool = False) -> dict[str, float]:
     """Source fidelity using the exact source coordinate consumed by the production shader.
 
     The former matcher selected whichever nearby source patch best explained each candidate

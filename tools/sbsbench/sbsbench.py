@@ -33,6 +33,8 @@ Usage:
 
 Dependencies: numpy + Pillow only.
 """
+from __future__ import annotations
+
 import argparse
 import atexit
 import concurrent.futures
@@ -40,6 +42,7 @@ import glob
 import json
 import os
 import sys
+from typing import TYPE_CHECKING, Any, Sequence
 
 # Scoring is parallel across frames. A BLAS team inside every worker oversubscribes the CPU, so
 # spawned workers inherit a single-threaded numeric runtime and the process pool owns parallelism.
@@ -49,6 +52,9 @@ for _thread_env in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"
 
 import numpy as np  # noqa: E402  (thread limits must precede numeric-runtime import)
 from PIL import Image  # noqa: E402
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 import sbs_interocular_metrics  # noqa: E402,F401
 import sbs_interocular_phase_chroma  # noqa: E402
@@ -91,7 +97,7 @@ VERTICAL_MISALIGNMENT_QUANTILE = 0.99
 
 # ------------------------------------------------ image registration / exact stereo geometry
 
-def phase_shift(a, b):
+def phase_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
     """Sub-tile (dy, dx) that best aligns b onto a, via phase correlation with sub-pixel
     parabolic refinement around the peak (wraparound-safe). Signed, in pixels. Without the
     refinement pop quantizes to integers, which is coarse on small-resolution clips."""
@@ -117,7 +123,12 @@ def phase_shift(a, b):
     return float(dy), float(dx)
 
 
-def disparity_field(left, right, tile=192, stride=128, min_var=1e-3):
+def disparity_field(
+        left: np.ndarray,
+        right: np.ndarray,
+        tile: int = 192,
+        stride: int = 128,
+        min_var: float = 1e-3) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """Per-tile horizontal/vertical disparity between the eyes, weighted by tile texture.
     Only textured tiles (variance > min_var) vote, so flat sky/UI doesn't wash out the stats."""
     h, w = left.shape
@@ -280,8 +291,18 @@ def _local_vertical_offsets(eye, expected, valid, max_height=540,
     return offsets, attempted
 
 
-def exact_vertical_misalignment(left, right, src_gray, map_left, map_right, shape,
-                                src_rgb=None, expected_evidence=None):
+def exact_vertical_misalignment(
+        left: ArrayLike,
+        right: ArrayLike,
+        src_gray: ArrayLike,
+        map_left: ArrayLike,
+        map_right: ArrayLike,
+        shape: dict[str, Any],
+        src_rgb: ArrayLike | None = None,
+        expected_evidence: tuple[
+            tuple[np.ndarray, np.ndarray | None, np.ndarray],
+            tuple[np.ndarray, np.ndarray | None, np.ndarray]] | None = None,
+) -> tuple[float | None, float | None, float]:
     """Localized vertical disparity using exact production source correspondences.
 
     Returns ``(native_p99_px, normalized_p99_pct, support_pct)``.  The first two values are
@@ -336,7 +357,7 @@ def exact_vertical_misalignment(left, right, src_gray, map_left, map_right, shap
 # --------------------------------------------------------- source-relative metrics
 
 
-def resize_to(gray, w, h):
+def resize_to(gray: ArrayLike, w: int, h: int) -> np.ndarray:
     """Resize a normalized scalar image without silently quantizing it to eight bits."""
     gray = np.asarray(gray, dtype=np.float32)
     if gray.shape == (h, w):
@@ -345,7 +366,12 @@ def resize_to(gray, w, h):
     return np.asarray(image.resize((w, h), Image.BILINEAR), dtype=np.float32)
 
 
-def source_align_map(eye, src_gray, max_shift=None, return_shift=False):
+def source_align_map(
+        eye: np.ndarray,
+        src_gray: ArrayLike,
+        max_shift: int | None = None,
+        return_shift: bool = False,
+) -> tuple[np.ndarray, np.ndarray, int] | tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     """Regularized source patch error and selected source sample for every output pixel.
 
     A completely independent winner at every pixel can assemble an impossible output from
@@ -378,8 +404,11 @@ def source_align_map(eye, src_gray, max_shift=None, return_shift=False):
     return best, aligned, radius
 
 
-def source_relative_metrics(eye, src_gray, max_shift=None,
-                            coverage_error=4.0 / 255.0):
+def source_relative_metrics(
+        eye: np.ndarray,
+        src_gray: ArrayLike,
+        max_shift: int | None = None,
+        coverage_error: float = 4.0 / 255.0) -> dict[str, float]:
     """Fallback source-relative renderer integrity for a dump without an exact map.
 
     Horizontal source search makes intended stereo displacement free. Coverage measures how much
@@ -427,7 +456,11 @@ def source_relative_metrics(eye, src_gray, max_shift=None,
     return out
 
 
-def depth_ground_truth_metrics(prediction, ground_truth, kind="disparity", validity=None):
+def depth_ground_truth_metrics(
+        prediction: ArrayLike,
+        ground_truth: ArrayLike,
+        kind: str = "disparity",
+        validity: ArrayLike | None = None) -> dict[str, float] | None:
     """Positive-affine-aligned relative-depth accuracy plus boundary accuracy.
 
     Monocular models predict relative disparity, so comparing raw values to metric depth is not
@@ -470,9 +503,14 @@ def depth_ground_truth_metrics(prediction, ground_truth, kind="disparity", valid
     }
 
 
-def depth_ground_truth_lag(prediction, ground_truth, previous_ground_truth,
-                           kind="disparity", validity=None,
-                           previous_validity=None, current_edge_f1=None):
+def depth_ground_truth_lag(
+        prediction: ArrayLike,
+        ground_truth: ArrayLike,
+        previous_ground_truth: ArrayLike,
+        kind: str = "disparity",
+        validity: ArrayLike | None = None,
+        previous_validity: ArrayLike | None = None,
+        current_edge_f1: float | None = None) -> float | None:
     """Positive boundary-F1 advantage for the previous GT frame over the current GT frame.
 
     Current depth should match current-frame geometry at least as well as the previous frame.
@@ -497,14 +535,21 @@ def _static_region_mask_resized(now, before, ew, motion_threshold):
     return ~hdilate(moving, radius)
 
 
-def static_region_mask(src, prev_src, ew, eh, motion_threshold=3.0 / 255.0):
+def static_region_mask(
+        src: ArrayLike,
+        prev_src: ArrayLike,
+        ew: int,
+        eh: int,
+        motion_threshold: float = 3.0 / 255.0) -> np.ndarray:
     """Source-static eye-resolution mask with disparity-radius exclusion around motion."""
     now = resize_to(src, ew, eh)
     before = resize_to(prev_src, ew, eh)
     return _static_region_mask_resized(now, before, ew, motion_threshold)
 
 
-def prepared_content_rect(geometry, source_shape=None):
+def prepared_content_rect(
+        geometry: dict[str, Any],
+        source_shape: tuple[int, int] | None = None) -> tuple[int, int, int, int]:
     """Return a verified half-open source rectangle before presentation scaling."""
     try:
         canvas = geometry["canvas_shape"]
@@ -528,9 +573,19 @@ def prepared_content_rect(geometry, source_shape=None):
     return x, y, x + w, y + h
 
 
-def static_jitter_maps(left, right, prev_left, prev_right, src, prev_src,
-                       motion_threshold=3.0 / 255.0, *, geometry=None,
-                       prev_mapping=None, mapping=None, mapping_shape=None):
+def static_jitter_maps(
+        left: np.ndarray,
+        right: np.ndarray,
+        prev_left: np.ndarray,
+        prev_right: np.ndarray,
+        src: np.ndarray,
+        prev_src: np.ndarray,
+        motion_threshold: float = 3.0 / 255.0,
+        *,
+        geometry: dict[str, Any] | None = None,
+        prev_mapping: np.ndarray | None = None,
+        mapping: np.ndarray | None = None,
+        mapping_shape: dict[str, Any] | None = None) -> tuple[list[np.ndarray], np.ndarray, float]:
     """Return signed-source-conditioned magnitudes, common support and eligible fraction.
 
     Hold the previous source coordinates fixed while measuring source change. Sampling each
@@ -593,9 +648,20 @@ def static_jitter_maps(left, right, prev_left, prev_right, src, prev_src,
     return residuals, stable, support
 
 
-def static_region_jitter(left, right, prev_left, prev_right, src, prev_src,
-                         motion_threshold=3.0 / 255.0, min_support=TEMPORAL_MIN_SUPPORT,
-                         *, geometry=None, prev_mapping=None, mapping=None, mapping_shape=None):
+def static_region_jitter(
+        left: np.ndarray,
+        right: np.ndarray,
+        prev_left: np.ndarray,
+        prev_right: np.ndarray,
+        src: np.ndarray,
+        prev_src: np.ndarray,
+        motion_threshold: float = 3.0 / 255.0,
+        min_support: float = TEMPORAL_MIN_SUPPORT,
+        *,
+        geometry: dict[str, Any] | None = None,
+        prev_mapping: np.ndarray | None = None,
+        mapping: np.ndarray | None = None,
+        mapping_shape: dict[str, Any] | None = None) -> tuple[float | None, float]:
     """Worst-eye temporal change over source regions that did not move.
 
     Source-motion pixels are horizontally dilated by the normal disparity radius before exclusion.
@@ -619,7 +685,14 @@ def _tile_positions(length, tile, stride):
     return sorted(set(range(0, length - tile + 1, stride)) | {length - tile})
 
 
-def dense_source_flow(prev_src, src, ew, eh, tile=64, stride=32, min_var=2e-4):
+def dense_source_flow(
+        prev_src: ArrayLike,
+        src: ArrayLike,
+        ew: int,
+        eh: int,
+        tile: int = 64,
+        stride: int = 32,
+        min_var: float = 2e-4) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Classical dense optical flow from overlapping phase-correlated source tiles.
 
     The returned vector maps previous -> current coordinates. Overlap/Hann accumulation produces
@@ -655,7 +728,7 @@ def dense_source_flow(prev_src, src, ew, eh, tile=64, stride=32, min_var=2e-4):
     return u, v, valid
 
 
-def warp_previous_with_flow(previous, u, v):
+def warp_previous_with_flow(previous: np.ndarray, u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Bilinearly sample a previous frame into current coordinates using prev->current flow."""
     h, w = previous.shape
     yy, xx = np.mgrid[:h, :w].astype(np.float32)
@@ -673,7 +746,10 @@ def warp_previous_with_flow(previous, u, v):
     return sampled.astype(np.float32), valid
 
 
-def warp_previous_nearest_with_flow(previous, u, v):
+def warp_previous_nearest_with_flow(
+        previous: np.ndarray,
+        u: np.ndarray,
+        v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Edge-preserving nearest sample of a previous scalar field into current coordinates.
 
     Color/photometric validation benefits from bilinear filtering, but applying it to depth
@@ -689,7 +765,11 @@ def warp_previous_nearest_with_flow(previous, u, v):
     return previous[yi, xi].astype(np.float32), valid
 
 
-def resize_forward_flow_to_current(flow, valid, width, height):
+def resize_forward_flow_to_current(
+        flow: ArrayLike,
+        valid: ArrayLike | None,
+        width: int,
+        height: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Resize source-grid prev->current flow and splat it onto the current-frame grid.
 
     Public optical-flow ground truth is conventionally indexed at previous-frame pixels, while
@@ -729,9 +809,18 @@ def resize_forward_flow_to_current(flow, valid, width, height):
     return u, v, occupied.reshape(height, width)
 
 
-def flow_temporal_metrics(left, right, prev_left, prev_right, src, prev_src,
-                          depth=None, prev_depth=None, min_support=TEMPORAL_MIN_SUPPORT,
-                          reference_flow=None, reference_valid=None):
+def flow_temporal_metrics(
+        left: np.ndarray,
+        right: np.ndarray,
+        prev_left: np.ndarray,
+        prev_right: np.ndarray,
+        src: np.ndarray,
+        prev_src: np.ndarray,
+        depth: np.ndarray | None = None,
+        prev_depth: np.ndarray | None = None,
+        min_support: float = TEMPORAL_MIN_SUPPORT,
+        reference_flow: ArrayLike | None = None,
+        reference_valid: ArrayLike | None = None) -> tuple[float | None, float | None, float]:
     """Motion-compensated output/depth temporal error.
 
     Exact public-dataset flow is used when supplied; otherwise the deterministic classical
@@ -784,7 +873,7 @@ def flow_temporal_metrics(left, right, prev_left, prev_right, src, prev_src,
 
 # ----------------------------------------------------------------------- per-frame
 
-def measure(dump_dir):
+def measure(dump_dir: str | os.PathLike[str]) -> dict[str, Any] | None:
     sbs_p = os.path.join(dump_dir, "sbs.png")
     source_p = os.path.join(dump_dir, "source.png")
     if not os.path.exists(sbs_p):
@@ -818,12 +907,22 @@ def measure(dump_dir):
     return out
 
 
-def measure_seq_frame(path, depth=None, src_gray=None, gt_depth=None, gt_depth_kind="disparity",
-                      gt_depth_valid=None,
-                      warp_mask=None, warp_mapping=None, warp_mapping_shape=None,
-                      src_rgb=None, compact=False, depth_semantics=None,
-                      structure_field=None, subtitle_region=None,
-                      subtitle_overlay_mask=None):
+def measure_seq_frame(
+        path: str | os.PathLike[str],
+        depth: np.ndarray | None = None,
+        src_gray: np.ndarray | None = None,
+        gt_depth: np.ndarray | None = None,
+        gt_depth_kind: str = "disparity",
+        gt_depth_valid: np.ndarray | None = None,
+        warp_mask: np.ndarray | None = None,
+        warp_mapping: np.ndarray | None = None,
+        warp_mapping_shape: dict[str, Any] | None = None,
+        src_rgb: np.ndarray | None = None,
+        compact: bool = False,
+        depth_semantics: str | None = None,
+        structure_field: np.ndarray | None = None,
+        subtitle_region: np.ndarray | None = None,
+        subtitle_overlay_mask: np.ndarray | None = None) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
     """Spatial metrics for one harness SBS frame and its authenticated sidecars."""
     sbs_rgb = load_rgb(path)
     sbs = rgb_luma(sbs_rgb)
@@ -1083,7 +1182,7 @@ def _measure_sequence_spatial_job(job):
             f"spatial metric worker failed for frame {frame_id}: {exc}") from exc
 
 
-def enable_reusable_spatial_executor():
+def enable_reusable_spatial_executor() -> None:
     """Keep one ordered worker pool alive across clips in a CLI evaluation process."""
     global _SEQUENCE_SPATIAL_EXECUTOR, _SEQUENCE_SPATIAL_EXECUTOR_BACKEND
     if _SEQUENCE_SPATIAL_EXECUTOR is not None:
@@ -1101,7 +1200,7 @@ def enable_reusable_spatial_executor():
     _SEQUENCE_SPATIAL_EXECUTOR_BACKEND = backend
 
 
-def disable_reusable_spatial_executor():
+def disable_reusable_spatial_executor() -> None:
     """Release the optional run-level pool; safe to call repeatedly and from ``atexit``."""
     global _SEQUENCE_SPATIAL_EXECUTOR, _SEQUENCE_SPATIAL_EXECUTOR_BACKEND
     executor, _SEQUENCE_SPATIAL_EXECUTOR = _SEQUENCE_SPATIAL_EXECUTOR, None
@@ -1150,7 +1249,10 @@ def _measure_sequence_spatial_rows(jobs):
         return list(executor.map(_measure_sequence_spatial_job, jobs))
 
 
-def measure_sequence(seq_dir, frames_dir=None, compact=False):
+def measure_sequence(
+        seq_dir: str | os.PathLike[str],
+        frames_dir: str | os.PathLike[str] | None = None,
+        compact: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     """Measure one authenticated harness clip under spatial and motion-aware contracts.
 
     Temporal image changes are never measured as raw frame differences: ordinary source motion
@@ -1491,7 +1593,11 @@ def measure_sequence(seq_dir, frames_dir=None, compact=False):
     return rows, agg
 
 
-def filter_aggregate_by_evidence(rows, aggregate_metrics, metric_specs, clip_meta=None):
+def filter_aggregate_by_evidence(
+        rows: list[dict[str, Any]],
+        aggregate_metrics: dict[str, Any],
+        metric_specs: dict[str, dict[str, Any]],
+        clip_meta: dict[str, Any] | None = None) -> dict[str, Any]:
     """Keep the compact policy/evidence vector and exclude unsupported detector outputs.
 
     Standalone validators may expose sub-components, raw residuals, or retired aliases for visual
@@ -1554,7 +1660,7 @@ TEMPORAL_KEYS = [
 ]
 
 
-def print_table(rows, agg, fmt=FMT):
+def print_table(rows: list[dict[str, Any]], agg: dict[str, Any], fmt: Sequence[str] = FMT) -> None:
     hdr = f"{'dump':<26}{'model':<22}" + "".join(f"{k.replace('pop_', '').replace('_px', ''):>13}" for k in fmt)
     print(hdr)
     print("-" * len(hdr))
@@ -1568,7 +1674,7 @@ def print_table(rows, agg, fmt=FMT):
     print(line)
 
 
-def print_diff(agg, base, fmt=FMT):
+def print_diff(agg: dict[str, Any], base: dict[str, Any], fmt: Sequence[str] = FMT) -> None:
     print("\nvs baseline:")
     for k in dict.fromkeys((*fmt, *TEMPORAL_KEYS)):
         if k in agg and k in base:
@@ -1578,7 +1684,7 @@ def print_diff(agg, base, fmt=FMT):
             print(f"  {k:<16} {base[k]:>10.3f} -> {agg[k]:>10.3f}   {arrow}{d:>8.3f} ({arrow}{pct:.1f}%)")
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description="Validated visual metrics for host SBS output.")
     ap.add_argument("dumps", nargs="*", help="dump_* folders, or a harness output dir with --seq")
     ap.add_argument("--glob", help="glob pattern for dump folders (quote it)")

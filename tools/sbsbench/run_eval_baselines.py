@@ -5,11 +5,17 @@ from __future__ import annotations
 import json
 import os
 import re
+from typing import Any, Collection, Iterable, Mapping
 
 from run_eval_schema import BASELINE_SNAPSHOT_SCHEMA, RETIRED_BASELINE_META_KEYS, sha256_json
 
 
-def _validate_baseline_manifest(baseline, clip, source, required_common, clip_hashes):
+def _validate_baseline_manifest(
+        baseline: Any,
+        clip: str,
+        source: str,
+        required_common: dict[str, Any],
+        clip_hashes: dict[str, str]) -> None:
     """Validate one baseline manifest against the exact candidate evaluation contract."""
     if not isinstance(baseline, dict):
         raise ValueError(f"committed baseline {source} must be an object")
@@ -49,7 +55,11 @@ def _validate_baseline_manifest(baseline, clip, source, required_common, clip_ha
             "Re-run with --update-baselines only after verifying the new eval contract.")
 
 
-def preflight_baselines(base_dir, clips, required_common, clip_hashes):
+def preflight_baselines(
+        base_dir: str | os.PathLike[str],
+        clips: Iterable[str],
+        required_common: dict[str, Any],
+        clip_hashes: dict[str, str]) -> dict[str, Any]:
     """Validate every committed baseline before starting a harness subprocess."""
     baselines = {}
     for clip in clips:
@@ -65,7 +75,7 @@ def preflight_baselines(base_dir, clips, required_common, clip_hashes):
     return baselines
 
 
-def clips_requiring_committed_baselines(clips, clip_metadata):
+def clips_requiring_committed_baselines(clips: Collection[str], clip_metadata: Mapping[str, Any]) -> list[str]:
     """Return the scored clips whose decision authority includes a numeric baseline.
 
     Every scored clip requires one, and every scored clip must carry source metadata: no
@@ -78,7 +88,11 @@ def clips_requiring_committed_baselines(clips, clip_metadata):
     return list(clips)
 
 
-def validate_baseline_snapshot(snapshot, clips, required_common, clip_hashes):
+def validate_baseline_snapshot(
+        snapshot: Any,
+        clips: Collection[str],
+        required_common: dict[str, Any],
+        clip_hashes: dict[str, str]) -> dict[str, Any]:
     """Authenticate and validate a frozen baseline snapshot, returning its manifests."""
     if not isinstance(snapshot, dict) or snapshot.get("schema") != BASELINE_SNAPSHOT_SCHEMA:
         raise ValueError(
@@ -107,7 +121,7 @@ def validate_baseline_snapshot(snapshot, clips, required_common, clip_hashes):
     return baselines
 
 
-def baseline_required_context(candidate_meta):
+def baseline_required_context(candidate_meta: dict[str, Any]) -> dict[str, Any]:
     """Project candidate metadata onto the contract required of its canonical baseline."""
     return {
         "mode": "canonical-v2",
@@ -140,7 +154,9 @@ _NO_CUDA_GRAPH_BASELINE = object()
 
 
 def validate_cuda_graph_execution_mode(
-        requested, captured, baseline_captured=_NO_CUDA_GRAPH_BASELINE):
+        requested: Any,
+        captured: Any,
+        baseline_captured: Any = _NO_CUDA_GRAPH_BASELINE) -> bool:
     """Fail closed when requested, observed, or baseline TensorRT launch modes differ."""
     if not isinstance(requested, bool):
         raise ValueError("cuda_graph request must be boolean")

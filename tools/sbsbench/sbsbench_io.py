@@ -5,9 +5,13 @@ from __future__ import annotations
 import glob
 import os
 import re
+from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
 import numpy as np
 from PIL import Image
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 CURRENT_REQUIRED_GT_KEYS = frozenset({
     "required_gt_depth",
@@ -20,21 +24,21 @@ CURRENT_REQUIRED_GT_KEYS = frozenset({
 
 # ---------------------------------------------------------------------------- io
 
-def load_rgb(path) -> np.ndarray:
+def load_rgb(path: str | os.PathLike[str]) -> np.ndarray:
     return np.asarray(Image.open(path).convert("RGB"), dtype=np.float32) / 255.0
 
 
-def rgb_luma(rgb) -> np.ndarray:
+def rgb_luma(rgb: ArrayLike) -> np.ndarray:
     rgb = np.asarray(rgb, dtype=np.float32)
     return rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
 
 
-def load_gray(path) -> np.ndarray:
+def load_gray(path: str | os.PathLike[str]) -> np.ndarray:
     # Rec.709 luma; the depth PNG is grayscale so any channel would do, but this is general.
     return rgb_luma(load_rgb(path))
 
 
-def load_depth(path, shape=None):
+def load_depth(path: str, shape: tuple[int, int] | None = None) -> np.ndarray:
     """Depth map -> float array. NPY preserves public-dataset metric depth; image sidecars and
     harness depth retain their existing normalized representation."""
     if path.lower().endswith(".f32"):
@@ -62,7 +66,7 @@ def load_depth(path, shape=None):
     return load_gray(path)
 
 
-def load_binary_source_mask(path, shape):
+def load_binary_source_mask(path: str | os.PathLike[str], shape: Sequence[int]) -> np.ndarray:
     """Load an authored 0/255 mask under an exact source-geometry contract."""
     with Image.open(path) as mask_image:
         if mask_image.format != "PNG" or mask_image.mode != "L":
@@ -78,7 +82,7 @@ def load_binary_source_mask(path, shape):
     return values == 255
 
 
-def load_warp_mapping(path, shape):
+def load_warp_mapping(path: str | os.PathLike[str], shape: dict[str, Any]) -> np.ndarray:
     """Load the harness-only exact inverse-warp map under its fail-closed shape contract."""
     required = {
         "schema": 1,
@@ -114,7 +118,7 @@ def load_warp_mapping(path, shape):
     return mapping
 
 
-def split_eyes(sbs_gray):
+def split_eyes(sbs_gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """SBS is [left | right], each half the width."""
     if sbs_gray.ndim < 2 or sbs_gray.shape[1] % 2:
         raise ValueError(f"packed SBS width must be even, got shape {sbs_gray.shape}")
@@ -122,7 +126,7 @@ def split_eyes(sbs_gray):
     return sbs_gray[:, :w], sbs_gray[:, w:2 * w]
 
 
-def indexed_files(pattern, prefix):
+def indexed_files(pattern: str, prefix: str) -> dict[int, str]:
     """Return {numeric_frame_id: path}, rejecting ambiguous names/duplicates.
 
     Eval assets are joined by identity, never list position. Positional zipping silently compared
@@ -141,7 +145,7 @@ def indexed_files(pattern, prefix):
     return out
 
 
-def depth_flow_evidence_requirements(clip_meta):
+def depth_flow_evidence_requirements(clip_meta: Any) -> tuple[bool, bool]:
     """Return current depth/flow declarations without inferring them from dataset names."""
 
     if not isinstance(clip_meta, dict):
@@ -171,6 +175,6 @@ def depth_flow_evidence_requirements(clip_meta):
     )
 
 
-def predecessor_frame_id(indexed, frame_id):
+def predecessor_frame_id(indexed: Iterable[int], frame_id: int) -> int | None:
     """Previous available numeric identity, independent of padding or contiguity."""
     return max((candidate for candidate in indexed if candidate < frame_id), default=None)

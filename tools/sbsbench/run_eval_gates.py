@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import json
 import os
+from typing import Any, Iterable
 
 import sbsbench
 import direct_geometry_contract as direct_geometry
 from run_eval_schema import TRAINING_LABEL_ROLES, TRAINING_LABEL_STATUS
 
 
-def metric_exempt_for_clip(spec, clip_meta) -> bool:
+def metric_exempt_for_clip(spec: dict[str, Any], clip_meta: dict[str, Any]) -> bool:
     """Expected-flat clips diagnose false stereo instead of gating the stereo-volume axis."""
     return bool(clip_meta.get("expected_flat")) and spec.get("axis") == "stereo"
 
 
-def score_clip_gates(rows, agg, thresholds, clip_meta):
+def score_clip_gates(
+        rows: list[dict[str, Any]],
+        agg: dict[str, Any],
+        thresholds: dict[str, Any],
+        clip_meta: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Return worst-frame evidence, absolute issues, and hard failures for one clip."""
     worst, issues, hard_failures = {}, [], []
     for metric, spec in thresholds["metrics"].items():
@@ -67,7 +72,7 @@ def score_clip_gates(rows, agg, thresholds, clip_meta):
     return worst, issues, hard_failures
 
 
-def training_label_manifest(thresholds):
+def training_label_manifest(thresholds: dict[str, Any]) -> dict[str, Any]:
     """Describe label candidates without allowing an omitted/typoed status to opt in.
 
     Evaluation roles are intentionally independent from model-label qualification. A metric may
@@ -106,7 +111,10 @@ def training_label_manifest(thresholds):
     }
 
 
-def build_frame_records(rows, thresholds, clip_meta):
+def build_frame_records(
+        rows: list[dict[str, Any]],
+        thresholds: dict[str, Any],
+        clip_meta: dict[str, Any]) -> list[dict[str, Any]]:
     """Serialize only policy metrics/evidence; export only explicitly qualified labels.
 
     Detector debug scalars (sub-components, legacy aliases, raw residuals) remain available to
@@ -133,7 +141,10 @@ def build_frame_records(rows, thresholds, clip_meta):
     return records
 
 
-def canonical_frame_labels(numeric, thresholds, clip_meta):
+def canonical_frame_labels(
+        numeric: dict[str, float],
+        thresholds: dict[str, Any],
+        clip_meta: dict[str, Any]) -> dict[str, Any]:
     """Rebuild the only reusable label object from serialized metric evidence.
 
     Keeping this derivation shared by the writer and the verifier prevents an edited/stale
@@ -160,7 +171,7 @@ def canonical_frame_labels(numeric, thresholds, clip_meta):
     return labels
 
 
-def summarize_frame_labels(frame_records, thresholds):
+def summarize_frame_labels(frame_records: list[dict[str, Any]], thresholds: dict[str, Any]) -> dict[str, Any]:
     """Return backward-compatible counts plus the run's qualification manifest."""
     manifest = training_label_manifest(thresholds)
     return {
@@ -179,8 +190,14 @@ _TEMPORAL_AGGREGATE_FRAME_METRICS = {
 }
 
 
-def primary_evidence_failures(current, thresholds, clip, clip_meta, baseline=None, worst=None,
-                              rows=None):
+def primary_evidence_failures(
+        current: dict[str, Any],
+        thresholds: dict[str, Any],
+        clip: str,
+        clip_meta: dict[str, Any],
+        baseline: dict[str, Any] | None = None,
+        worst: dict[str, dict[str, Any]] | None = None,
+        rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Fail closed when an applicable primary metric is unavailable for a decision.
 
     `requires` in thresholds.json makes conditional evidence explicit.  A baseline comparison
@@ -237,7 +254,11 @@ def primary_evidence_failures(current, thresholds, clip, clip_meta, baseline=Non
     return failures
 
 
-def perf_evidence_failures(base, current, thresholds, clip):
+def perf_evidence_failures(
+        base: dict[str, Any] | None,
+        current: dict[str, Any],
+        thresholds: dict[str, Any],
+        clip: str) -> list[dict[str, Any]]:
     """Return missing/invalid performance evidence before comparing numeric regressions."""
     failures = []
     for metric in thresholds["perf_ms"]:
@@ -256,7 +277,7 @@ def perf_evidence_failures(base, current, thresholds, clip):
     return failures
 
 
-def load_perf_metrics(path):
+def load_perf_metrics(path: str | os.PathLike[str]) -> dict[str, Any]:
     """Load harness medians without inventing zero-cost samples for missing evidence."""
     if not os.path.exists(path):
         return {}
@@ -271,7 +292,7 @@ def load_perf_metrics(path):
             for name, stage in payload["stages"].items()}
 
 
-def _first_result_mismatch(observed, expected, path="results"):
+def _first_result_mismatch(observed: Any, expected: Any, path: str = "results") -> str | None:
     """Return the first deterministic structural mismatch between JSON-compatible values."""
     if isinstance(observed, dict) and isinstance(expected, dict):
         observed_keys = set(observed)
@@ -300,7 +321,7 @@ def _first_result_mismatch(observed, expected, path="results"):
     return None
 
 
-def _require_matching_result(observed, expected, path):
+def _require_matching_result(observed: Any, expected: Any, path: str) -> None:
     mismatch = _first_result_mismatch(observed, expected, path)
     if mismatch:
         raise ValueError(mismatch)
@@ -310,7 +331,11 @@ _DIRECT_GEOMETRY_DESCRIPTOR_V6 = direct_geometry.GEOMETRY_DESCRIPTOR
 _DIRECT_GEOMETRY_MANIFEST_V6 = direct_geometry.MANIFEST_HEADER
 
 
-def validate_direct_parallax_manifest(artifact_dir, contract, source_ids, depth_files=None):
+def validate_direct_parallax_manifest(
+        artifact_dir: str,
+        contract: dict[str, Any],
+        source_ids: Iterable[int],
+        depth_files: dict[int, str] | None = None) -> dict[str, Any]:
     """Authenticate schema-25 displacement plus diagnostic canonical-depth artifacts."""
 
     validated = direct_geometry.validate_artifacts(artifact_dir, contract, source_ids)

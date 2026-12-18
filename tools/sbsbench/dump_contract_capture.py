@@ -103,7 +103,7 @@ def expected_capture_grid_for_source(
 _fit_host_sbs_v2_depth_tensor_shape = fit_host_sbs_v2_depth_tensor_shape
 
 
-def composite_engine_filename_matches(engine_name, model, recipe, onnx_sha256):
+def composite_engine_filename_matches(engine_name: Any, model: str, recipe: str, onnx_sha256: str) -> bool:
     """Strict current cache tokens or historical explicit device/ONNX names; never paths."""
     if not isinstance(engine_name, str):
         return False

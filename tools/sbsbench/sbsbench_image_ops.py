@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Sequence
+
 import numpy as np
 from PIL import Image
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
-def translation_residual(a, b, dy, dx):
+
+def translation_residual(a: np.ndarray, b: np.ndarray, dy: float, dx: float) -> float:
     """Mean absolute error after an integer non-wrapping translation of b onto a."""
     iy, ix = int(round(dy)), int(round(dx))
     h, w = a.shape
@@ -19,7 +24,7 @@ def translation_residual(a, b, dy, dx):
     return float(np.mean(np.abs(a[ay0:ay1, ax0:ax1] - b[by0:by1, bx0:bx1])))
 
 
-def weighted_pct(vals, wts, q) -> float:
+def weighted_pct(vals: np.ndarray, wts: np.ndarray, q: float) -> float:
     order = np.argsort(vals)
     vals = vals[order]
     wts = wts[order]
@@ -28,7 +33,7 @@ def weighted_pct(vals, wts, q) -> float:
     return float(np.interp(q, c, vals))
 
 
-def weighted_pcts(vals, wts, quantiles):
+def weighted_pcts(vals: np.ndarray, wts: np.ndarray, quantiles: Sequence[float]) -> tuple[float, ...]:
     """Evaluate several weighted quantiles with one identical sort/cumulative-weight pass."""
     order = np.argsort(vals)
     vals = vals[order]
@@ -38,7 +43,7 @@ def weighted_pcts(vals, wts, quantiles):
     return tuple(float(value) for value in np.interp(quantiles, c, vals))
 
 
-def _sample_scalar_uv(image, u, v):
+def _sample_scalar_uv(image: ArrayLike, u: ArrayLike, v: ArrayLike) -> np.ndarray:
     """D3D-style bilinear/clamped normalized sampling for metric-side depth association."""
     image = np.asarray(image, dtype=np.float32)
     h, w = image.shape
@@ -53,7 +58,7 @@ def _sample_scalar_uv(image, u, v):
             + wx * wy * image[y1, x1]).astype(np.float32)
 
 
-def _sample_rgb_uv(image, u, v):
+def _sample_rgb_uv(image: ArrayLike, u: ArrayLike, v: ArrayLike) -> np.ndarray:
     """D3D-style bilinear/clamped normalized sampling for an RGB texture."""
     image = np.asarray(image, dtype=np.float32)
     if image.ndim != 3 or image.shape[2] != 3:
@@ -72,19 +77,19 @@ def _sample_rgb_uv(image, u, v):
             + (wx * wy)[..., None] * image[y1, x1]).astype(np.float32)
 
 
-def _srgb_to_linear(rgb):
+def _srgb_to_linear(rgb: ArrayLike) -> np.ndarray:
     rgb = np.asarray(rgb, dtype=np.float32)
     return np.where(rgb <= 0.04045, rgb / 12.92,
                     np.power((rgb + 0.055) / 1.055, 2.4)).astype(np.float32)
 
 
-def _linear_to_srgb(rgb):
+def _linear_to_srgb(rgb: ArrayLike) -> np.ndarray:
     rgb = np.clip(np.asarray(rgb, dtype=np.float32), 0.0, 1.0)
     return np.where(rgb <= 0.0031308, 12.92 * rgb,
                     1.055 * np.power(rgb, 1.0 / 2.4) - 0.055).astype(np.float32)
 
 
-def _hdr_preview_rgb(linear_rgb):
+def _hdr_preview_rgb(linear_rgb: ArrayLike) -> np.ndarray:
     """Tone-map linear scRGB to an sRGB preview (used by the HDR stereo-window validator)."""
     rgb = np.maximum(np.asarray(linear_rgb, dtype=np.float32), 0.0)
     luminance = (rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152
@@ -94,7 +99,7 @@ def _hdr_preview_rgb(linear_rgb):
     return _linear_to_srgb(rgb / peak[..., None])
 
 
-def _largest_component_pct(mask, denominator=None, max_width=256):
+def _largest_component_pct(mask: ArrayLike, denominator: ArrayLike | None = None, max_width: int = 256) -> float:
     """Largest 4-connected region as a percentage, bounded for offline metric cost.
 
     Exact per-pixel area is reported separately.  Component size is evaluated on a conservative
@@ -140,7 +145,7 @@ def _largest_component_pct(mask, denominator=None, max_width=256):
     return float(largest / max(np.count_nonzero(denominator), 1) * 100.0)
 
 
-def hdilate(mask, px):
+def hdilate(mask: np.ndarray, px: int) -> np.ndarray:
     """Dilate a boolean mask horizontally by +/- px columns."""
     out = mask.copy()
     for s in range(1, px + 1):
@@ -149,7 +154,7 @@ def hdilate(mask, px):
     return out
 
 
-def dilate2d(mask, px):
+def dilate2d(mask: np.ndarray, px: int) -> np.ndarray:
     """Dilate a boolean mask in both image axes without wraparound."""
     padded = np.pad(mask, px, mode="constant")
     h, w = mask.shape
@@ -159,7 +164,7 @@ def dilate2d(mask, px):
     ])
 
 
-def resize_mask_conservative(mask, w, h):
+def resize_mask_conservative(mask: ArrayLike, w: int, h: int) -> np.ndarray:
     """Resize boolean evidence without dropping thin support during downscaling.
 
     Nearest-neighbour downscaling can sample around a one-pixel silhouette and turn a real edge
@@ -185,11 +190,11 @@ REF_EW = 3066.0
 MIN_DEPTH_STEP = 0.04
 
 
-def eye_scale(ew):
+def eye_scale(ew: int) -> float:
     return ew / REF_EW
 
 
-def silhouette_edges(depth, ew, eh, edge_pct=99.3):
+def silhouette_edges(depth: np.ndarray, ew: int, eh: int, edge_pct: float = 99.3) -> np.ndarray:
     """Depth-silhouette mask at eye resolution, resolution-independently: the gradient test runs at
     the NATIVE depth resolution (constant ~602x336 regardless of clip size), with an absolute
     depth-step floor AND'd with the percentile, then the boolean mask is nearest-upsampled."""
@@ -201,7 +206,7 @@ def silhouette_edges(depth, ew, eh, edge_pct=99.3):
     return resize_mask_conservative(edge_d, ew, eh)
 
 
-def _hopen(a, r):
+def _hopen(a: ArrayLike, r: int) -> np.ndarray:
     """Horizontal grayscale opening (erode then dilate) with radius r -- removes bright features
     narrower than 2r+1 px, leaving the broad fg/bg. eye - open = a horizontal white top-hat."""
     a = np.asarray(a)
@@ -216,7 +221,7 @@ def _hopen(a, r):
     return window(window(a, np.minimum.reduce), np.maximum.reduce)
 
 
-def _shift_x_edge(a, shift):
+def _shift_x_edge(a: np.ndarray, shift: int) -> np.ndarray:
     """Shift an image horizontally without wraparound; repeat the nearest border value."""
     if shift == 0:
         return a
@@ -231,7 +236,7 @@ def _shift_x_edge(a, shift):
     return out
 
 
-def _box3(a):
+def _box3(a: np.ndarray) -> np.ndarray:
     """3x3 edge-padded mean used to make source matching respond to patches, not lone pixels."""
     p = np.pad(a, ((1, 1), (1, 1)), mode="edge")
     integral = np.pad(p, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
@@ -240,7 +245,7 @@ def _box3(a):
     return total / 9.0
 
 
-def hdist_x(source, max_distance):
+def hdist_x(source: ArrayLike, max_distance: int) -> np.ndarray:
     """Horizontal distance to the nearest true sample, capped at ``max_distance``."""
     source = np.asarray(source, dtype=bool)
     distance = np.full(source.shape, max_distance, np.float32)
@@ -252,7 +257,7 @@ def hdist_x(source, max_distance):
     return distance
 
 
-def _local_mean(values, radius):
+def _local_mean(values: ArrayLike, radius: int) -> np.ndarray:
     """Edge-padded local mean without an optional image-processing dependency."""
     values = np.asarray(values, dtype=np.float32)
     if radius <= 0:

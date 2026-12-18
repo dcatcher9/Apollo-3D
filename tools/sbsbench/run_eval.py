@@ -22,6 +22,8 @@ concurrently across clips (up to eight jobs by default). Results land in
 Thresholds and configuration are committed next to this script. A baseline-gated invocation fails
 closed until every required clip has a reviewed V2 baseline.
 """
+from __future__ import annotations
+
 import argparse
 import copy
 import datetime
@@ -39,6 +41,7 @@ import sys
 import tempfile
 import weakref
 from pathlib import Path
+from typing import Any, Iterable, NoReturn, Sequence
 
 # Pin numeric kernels before NumPy initializes. Frame-level process workers own parallelism. Keep
 # the caller's values so the production harness does not inherit evaluator-only thread limits.
@@ -104,7 +107,7 @@ from run_eval_gates import (  # noqa: E402,F401
 )
 
 
-def production_subprocess_env():
+def production_subprocess_env() -> dict[str, str]:
     """Environment for Sunshine/build children without evaluator-only numeric thread limits."""
     environment = os.environ.copy()
     for key, original in _ORIGINAL_NUMERIC_THREAD_ENV.items():
@@ -115,7 +118,7 @@ def production_subprocess_env():
     return environment
 
 
-def suite_defaults(name):
+def suite_defaults(name: str) -> tuple[str, str]:
     if name == "core":
         return os.path.join(SCRIPT_DIR, "clips"), os.path.join(SCRIPT_DIR, "baselines")
     manifest_path = os.path.join(SCRIPT_DIR, "datasets", "manifest.json")
@@ -129,7 +132,7 @@ def suite_defaults(name):
     return clips, os.path.join(SCRIPT_DIR, "baselines_extended")
 
 
-def fail(message):
+def fail(message: str) -> NoReturn:
     print("run_eval: " + message, file=sys.stderr)
     raise SystemExit(2)
 
@@ -147,7 +150,11 @@ AB_VERDICT_EXIT_CODES = {
 }
 
 
-def process_exit_code(regressions, hard_failures, evidence_failures, ab_verdict=None):
+def process_exit_code(
+        regressions: list[dict[str, Any]],
+        hard_failures: list[dict[str, Any]],
+        evidence_failures: list[dict[str, Any]],
+        ab_verdict: str | None = None) -> int:
     """The documented verdict: 0 pass, 1 named regression, 2 invalid or incomplete evidence.
 
     `ab_verdict` is the decision of the bound comparison, or None when the run has no control.
@@ -162,7 +169,7 @@ def process_exit_code(regressions, hard_failures, evidence_failures, ab_verdict=
     return AB_VERDICT_EXIT_CODES.get(ab_verdict, 2)
 
 
-def read_ab_verdict(report_path):
+def read_ab_verdict(report_path: str | os.PathLike[str]) -> str:
     """The verdict the report generator wrote beside the report it just built."""
     decision_path = os.path.join(os.path.dirname(os.path.abspath(report_path)), "decision.json")
     with open(decision_path, encoding="utf-8") as f:
@@ -184,7 +191,7 @@ def _checked_git_output(args, purpose):
     return result.stdout.strip()
 
 
-def require_clean_baseline_update(update_baselines, expected_head=None):
+def require_clean_baseline_update(update_baselines: bool, expected_head: str | None = None) -> str | None:
     """Refuse to publish baselines whose producer source cannot name a clean commit."""
 
     if not update_baselines:
@@ -202,7 +209,7 @@ def require_clean_baseline_update(update_baselines, expected_head=None):
     return head
 
 
-def configured_scoring_pixel_budget():
+def configured_scoring_pixel_budget() -> float:
     """Return the validated per-clip image budget used by CPU scoring."""
     configured = os.environ.get(
         sbsbench.SEQUENCE_SPATIAL_PIXEL_BUDGET_ENV,
@@ -218,7 +225,7 @@ def configured_scoring_pixel_budget():
     return budget
 
 
-def image_size_set(paths):
+def image_size_set(paths: Iterable[str | os.PathLike[str]]) -> set[tuple[int, int]]:
     """Return decoded (width, height) values while closing every image handle."""
     sizes = set()
     for path in paths:
@@ -227,7 +234,7 @@ def image_size_set(paths):
     return sizes
 
 
-def sha256_files(paths):
+def sha256_files(paths: Iterable[str]) -> str:
     h = hashlib.sha256()
     for path in paths:
         h.update(os.path.basename(path).encode())
@@ -242,7 +249,7 @@ def sha256_files(paths):
     return h.hexdigest()[:16]
 
 
-def scored_artifact_digests(directory):
+def scored_artifact_digests(directory: str | os.PathLike[str]) -> tuple[str, str | None]:
     """Hash authenticated and numeric-only artifact sets in one file traversal."""
     scored_fixed = {
         "contract.json", "sbs_perf.json", "warp_map_shape.json",
@@ -288,7 +295,7 @@ def scored_artifact_digests(directory):
     return scored_digest.hexdigest(), (numeric_digest.hexdigest() if numeric_count else None)
 
 
-def scored_artifact_sha256(directory):
+def scored_artifact_sha256(directory: str | os.PathLike[str]) -> str:
     """Hash canonical metric inputs, excluding later reports and optional-oracle debris."""
     return scored_artifact_digests(directory)[0]
 
@@ -309,7 +316,7 @@ class _RemeasurementSession:
         self._token = token
 
 
-def new_remeasurement_session():
+def new_remeasurement_session() -> _RemeasurementSession:
     """Return an empty process-local cache that callers cannot pre-populate."""
     session = _RemeasurementSession(_REMEASUREMENT_SESSION_TOKEN)
     _REMEASUREMENT_SESSION_ENTRIES[session] = {}
@@ -394,7 +401,7 @@ def _take_report_remeasurement_session():
     return session
 
 
-def metric_contract_files():
+def metric_contract_files() -> list[str]:
     """Return every local source file that defines an emitted automatic metric.
 
     Keep this list explicit. ``sbsbench.py`` delegates exact-map registration and artifact
@@ -422,7 +429,7 @@ def metric_contract_files():
     ]
 
 
-def metric_contract_sha():
+def metric_contract_sha() -> str:
     """Hash automatic metric implementation and thresholds.
 
     Runner/gating semantics are versioned separately by EVAL_SCHEMA. Hashing this entire file made
@@ -431,7 +438,7 @@ def metric_contract_sha():
     return sha256_files(metric_contract_files())
 
 
-def metric_runtime_provenance():
+def metric_runtime_provenance() -> dict[str, str]:
     """Versions whose numeric/image kernels can change emitted metric values."""
     return {
         "python": platform.python_version(),
@@ -440,7 +447,7 @@ def metric_runtime_provenance():
     }
 
 
-def label_contract_files():
+def label_contract_files() -> list[str]:
     """Return every local source file that can alter reusable-label association or semantics."""
     return metric_contract_files() + [
         os.path.join(SCRIPT_DIR, "run_eval.py"),
@@ -455,7 +462,7 @@ def label_contract_files():
     ]
 
 
-def label_contract_sha():
+def label_contract_sha() -> str:
     """Hash every local semantic component that can change reusable frame labels.
 
     `metric_sha256` intentionally stays narrow for ordinary report/baseline ergonomics. Training
@@ -466,7 +473,7 @@ def label_contract_sha():
     return sha256_files(label_contract_files())
 
 
-def label_context_sha(meta):
+def label_context_sha(meta: dict[str, Any]) -> str:
     """Bind label semantics to the exact renderer/model/config/source/candidate context."""
     keys = (
         "eval_schema", "run_kind", "metric_sha256", "label_contract_sha256",
@@ -485,7 +492,7 @@ def label_context_sha(meta):
     return sha256_json({key: meta.get(key) for key in keys})
 
 
-def source_evidence_digests(path):
+def source_evidence_digests(path: str | os.PathLike[str]) -> tuple[str, str]:
     """Return legacy source SHA-1 and full cache-only SHA-256 in one traversal."""
     # Hash source pixels plus validation references. Human-readable names/descriptions remain
     # excluded, while semantic metadata that changes scoring is part of the contract.
@@ -523,12 +530,12 @@ def source_evidence_digests(path):
     return legacy.hexdigest()[:12], full.hexdigest()
 
 
-def sha1_dir(path):
+def sha1_dir(path: str | os.PathLike[str]) -> str:
     """Legacy committed-baseline source identity."""
     return source_evidence_digests(path)[0]
 
 
-def build_baseline_snapshot(base_dir, baselines):
+def build_baseline_snapshot(base_dir: str | os.PathLike[str], baselines: dict[str, Any]) -> dict[str, Any]:
     """Freeze the exact preflighted baseline evidence used by a gated run."""
     entries = {}
     for clip in sorted(baselines):
@@ -553,7 +560,7 @@ def build_baseline_snapshot(base_dir, baselines):
     }
 
 
-def extra_value(args, name, default=None):
+def extra_value(args: Sequence[str], name: str, default=None):
     """Return the last explicit value for a two-token harness override."""
     value = default
     for i, token in enumerate(args[:-1]):
@@ -562,7 +569,7 @@ def extra_value(args, name, default=None):
     return value
 
 
-def conf_value(path, name, default=None):
+def conf_value(path: str | os.PathLike[str], name: str, default=None):
     """Read a simple Sunshine `name = value` setting without interpreting unrelated config."""
     try:
         with open(path, encoding="utf-8") as fh:
@@ -578,7 +585,11 @@ def conf_value(path, name, default=None):
     return default
 
 
-def training_label_evidence_gate(results, thresholds=None, *, require_context=True):
+def training_label_evidence_gate(
+        results: dict[str, Any],
+        thresholds: dict[str, Any] | None = None,
+        *,
+        require_context: bool = True) -> dict[str, Any]:
     """Validate reusable labels against current contracts and their numeric evidence.
 
     Perceptual-risk failures can be useful negative examples, but capture/renderer/GT failures
@@ -775,7 +786,7 @@ def training_label_evidence_gate(results, thresholds=None, *, require_context=Tr
             "run_kind": meta.get("run_kind"), "verdict": results.get("verdict")}
 
 
-def bind_training_labels_to_evidence_gate(results, thresholds):
+def bind_training_labels_to_evidence_gate(results: dict[str, Any], thresholds: dict[str, Any]) -> dict[str, Any]:
     """Bind label eligibility to evidence/provenance, not candidate quality acceptance."""
     meta = results.setdefault("meta", {})
     meta.pop("label_context_sha256", None)
@@ -811,8 +822,17 @@ def bind_training_labels_to_evidence_gate(results, thresholds):
     return compact_gate
 
 
-def score_baseline_comparison(current, perf, rows, worst, clip_meta, baseline, thresholds,
-                              clip, *, skip_perf_regressions=False):
+def score_baseline_comparison(
+        current: dict[str, Any],
+        perf: dict[str, Any],
+        rows: list[dict[str, Any]],
+        worst: dict[str, dict[str, Any]],
+        clip_meta: dict[str, Any],
+        baseline: dict[str, Any],
+        thresholds: dict[str, Any],
+        clip: str,
+        *,
+        skip_perf_regressions: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Deterministically reconstruct one candidate-vs-baseline decision.
 
     The live runner and later artifact verifier must share this implementation.  Duplicating the
@@ -863,8 +883,13 @@ def score_baseline_comparison(current, perf, rows, worst, clip_meta, baseline, t
 
 
 def authoritative_remeasurement_clip_meta(
-        results, clip, clips_root, run_dir, source_sha1=None, artifact_sha256=None,
-        validate_images=True):
+        results: dict[str, Any],
+        clip: str,
+        clips_root: str | os.PathLike[str],
+        run_dir: str | os.PathLike[str],
+        source_sha1: str | None = None,
+        artifact_sha256: str | None = None,
+        validate_images: bool = True) -> dict[str, Any]:
     """Rebuild scoring metadata from source, frame identities, and harness output.
 
     ``results.json`` is only a cache.  In particular, an edited ``expected_flat`` flag or a
@@ -1043,8 +1068,13 @@ def _authenticated_remeasurement_clip_meta(
     return authoritative
 
 
-def verify_results_against_artifacts(results, run_dir, clips_root, thresholds,
-                                     remeasurement_session=None, scoring_jobs=1):
+def verify_results_against_artifacts(
+        results: Any,
+        run_dir: str | os.PathLike[str],
+        clips_root: str | os.PathLike[str],
+        thresholds: Any,
+        remeasurement_session: _RemeasurementSession | None = None,
+        scoring_jobs: int = 1) -> dict[str, Any]:
     """Remeasure a completed run and reject any stale or forged JSON evidence.
 
     ``results.json`` is a cache and presentation index, never an authority. This verifier binds it
@@ -1292,7 +1322,7 @@ def verify_results_against_artifacts(results, run_dir, clips_root, thresholds,
     }
 
 
-def normalize_cli_paths(args):
+def normalize_cli_paths(args: argparse.Namespace) -> argparse.Namespace:
     """Resolve path arguments before constructing outputs or selecting a subprocess cwd."""
     args.build_dir = os.path.abspath(args.build_dir)
     args.conf = os.path.abspath(args.conf)
@@ -1307,11 +1337,11 @@ def normalize_cli_paths(args):
     return args
 
 
-def confined_child(root, component, description):
+def confined_child(root: str | os.PathLike[str], component: str, description: str) -> str:
     return _confined_child(root, component, description, "evaluator output")
 
 
-def require_current_build(build_dir):
+def require_current_build(build_dir: str | os.PathLike[str]) -> None:
     """Build the production target so evaluation cannot accidentally run a stale executable."""
     ninja = shutil.which("ninja")
     cache_path = os.path.join(build_dir, "CMakeCache.txt")
@@ -1350,7 +1380,7 @@ def require_current_build(build_dir):
         fail("cannot build the current Sunshine executable: " + output[-2000:])
 
 
-def expected_pop_strength(extra, default=1.75):
+def expected_pop_strength(extra: Sequence[str], default: float = 1.75) -> float:
     """The strength the harness maps with: its own, unless the caller passes the lever.
 
     No configuration option sets it. A live conversion's strength belongs to whoever presents
@@ -1363,7 +1393,7 @@ def expected_pop_strength(extra, default=1.75):
         fail(f"invalid numeric value for pop_strength: {value!r}")
 
 
-def observation_timeline_override(extra):
+def observation_timeline_override(extra: Sequence[str]) -> tuple[Path | None, list[str]]:
     """Take a single caller timeline out of harness extras for per-clip authentication."""
     indices = [index for index, token in enumerate(extra) if token == "--observation-timeline"]
     if len(indices) > 1:
@@ -1381,7 +1411,7 @@ def observation_timeline_override(extra):
     return path, list(extra[:index]) + list(extra[index + 2:])
 
 
-def prepared_source_cadence(clip_meta):
+def prepared_source_cadence(clip_meta: dict[str, Any]) -> str:
     """Normalize the authenticated prepared clip's cadence declaration."""
     declared = clip_meta.get("fps", "30/1")
     if isinstance(declared, bool):
@@ -1395,7 +1425,10 @@ def prepared_source_cadence(clip_meta):
     return f"{cadence.numerator}/{cadence.denominator}"
 
 
-def clip_observation_timeline_payload(frame_count, clip_meta, override=None):
+def clip_observation_timeline_payload(
+        frame_count: int,
+        clip_meta: dict[str, Any],
+        override: Path | None = None) -> tuple[bytes, dict[str, Any]]:
     """Declare authored prepared-source cadence; never use wall time or harness speed."""
     if override is not None:
         payload = override.read_bytes()
@@ -1416,14 +1449,23 @@ def clip_observation_timeline_payload(frame_count, clip_meta, override=None):
                      "sha256": hashlib.sha256(payload).hexdigest(), "time_provenance": provenance}
 
 
-def prepare_clip_observation_timeline(out_dir, frame_count, clip_meta, override=None):
+def prepare_clip_observation_timeline(
+        out_dir: Path,
+        frame_count: int,
+        clip_meta: dict[str, Any],
+        override: Path | None = None) -> dict[str, Any]:
     payload, record = clip_observation_timeline_payload(frame_count, clip_meta, override)
     (out_dir / record["file"]).write_bytes(payload)
     return record
 
 
-def validate_run_observation_timeline(artifact_dir, run_meta, clip, contract, frame_count,
-                                      clip_meta):
+def validate_run_observation_timeline(
+        artifact_dir: str | os.PathLike[str],
+        run_meta: dict[str, Any],
+        clip: str,
+        contract: dict[str, Any],
+        frame_count: int,
+        clip_meta: dict[str, Any]) -> None:
     records = run_meta.get("observation_timeline_artifacts")
     record = records.get(clip) if isinstance(records, dict) else None
     if (not isinstance(record, dict) or set(record) != {
@@ -1460,21 +1502,21 @@ def validate_run_observation_timeline(artifact_dir, run_meta, clip, contract, fr
         raise ValueError("unknown source-time provenance")
 
 
-def expected_depth_model():
+def expected_depth_model() -> str:
     """Return the sole authenticated production model from the generated V2 contract."""
     if len(MODEL_CALIBRATIONS) != 1:
         fail("Depth Coordinate V2 must define exactly one production model calibration")
     return MODEL_CALIBRATIONS[0].depth_model
 
 
-def expected_depth_model_url():
+def expected_depth_model_url() -> str:
     """Return the URL bound to the sole authenticated production model."""
     if len(MODEL_CALIBRATIONS) != 1:
         fail("Depth Coordinate V2 must define exactly one production model calibration")
     return MODEL_CALIBRATIONS[0].depth_model_url
 
 
-def git(args):
+def git(args: list[str]) -> str:
     try:
         return subprocess.run(["git", "-C", REPO] + args, capture_output=True, text=True,
                               timeout=15).stdout.strip()
@@ -1482,7 +1524,7 @@ def git(args):
         return ""
 
 
-def sunshine_running():
+def sunshine_running() -> bool:
     try:
         out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq sunshine.exe", "/NH"],
                              capture_output=True, text=True, timeout=15).stdout
@@ -1495,7 +1537,7 @@ def sunshine_running():
         return True
 
 
-def file_sha256(path):
+def file_sha256(path: str | os.PathLike[str]) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1024 * 1024), b""):
@@ -1503,7 +1545,7 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def runtime_shader_sha256(build_dir):
+def runtime_shader_sha256(build_dir: str | os.PathLike[str]) -> str:
     """Hash every runtime-compiled DirectX shader with stable relative paths and EOLs.
 
     Windows development builds expose the source shader tree through an assets junction. Those
@@ -1665,7 +1707,7 @@ def _inspect_depth_engine(build_dir, model):
     return selected, issues
 
 
-def engine_provenance(build_dir, model):
+def engine_provenance(build_dir: str | os.PathLike[str], model: str) -> dict[str, Any]:
     """Return hashes for the exact model artifacts validated by :func:`check_engines`."""
     selected, issues = _inspect_depth_engine(build_dir, model)
     if issues:
@@ -1697,7 +1739,7 @@ def engine_provenance(build_dir, model):
     }
 
 
-def model_artifacts_from_runtime_identity(identity):
+def model_artifacts_from_runtime_identity(identity: dict[str, Any]) -> dict[str, Any]:
     """Keep legacy metadata stable and publish optional composite provenance as one record."""
 
     artifacts = {
@@ -1709,7 +1751,10 @@ def model_artifacts_from_runtime_identity(identity):
     return artifacts
 
 
-def runtime_identity_snapshot(exe, build_dir, model):
+def runtime_identity_snapshot(
+        exe: str | os.PathLike[str],
+        build_dir: str | os.PathLike[str],
+        model: str) -> dict[str, Any]:
     """Hash every mutable runtime input whose drift would invalidate an evaluation."""
 
     identity = {
@@ -1722,7 +1767,11 @@ def runtime_identity_snapshot(exe, build_dir, model):
     return identity
 
 
-def require_runtime_identity_unchanged(expected, exe, build_dir, model):
+def require_runtime_identity_unchanged(
+        expected: dict[str, Any],
+        exe: str | os.PathLike[str],
+        build_dir: str | os.PathLike[str],
+        model: str) -> dict[str, Any]:
     observed = runtime_identity_snapshot(exe, build_dir, model)
     if observed != expected:
         changed = sorted(
@@ -1732,7 +1781,11 @@ def require_runtime_identity_unchanged(expected, exe, build_dir, model):
     return observed
 
 
-def evaluation_identity_snapshot(exe, build_dir, model, conf):
+def evaluation_identity_snapshot(
+        exe: str | os.PathLike[str],
+        build_dir: str | os.PathLike[str],
+        model: str,
+        conf: str | os.PathLike[str]) -> dict[str, Any]:
     # Own the returned mapping.  Apart from making snapshots immutable by convention, this
     # prevents a cached or mocked runtime snapshot from being mutated in place and silently
     # changing an earlier evaluation identity.
@@ -1745,7 +1798,12 @@ def evaluation_identity_snapshot(exe, build_dir, model, conf):
     return identity
 
 
-def require_evaluation_identity_unchanged(expected, exe, build_dir, model, conf):
+def require_evaluation_identity_unchanged(
+        expected: dict[str, Any],
+        exe: str | os.PathLike[str],
+        build_dir: str | os.PathLike[str],
+        model: str,
+        conf: str | os.PathLike[str]) -> dict[str, Any]:
     observed = evaluation_identity_snapshot(exe, build_dir, model, conf)
     if observed != expected:
         changed = sorted(
@@ -1755,7 +1813,7 @@ def require_evaluation_identity_unchanged(expected, exe, build_dir, model, conf)
     return observed
 
 
-def check_engines(build_dir, model):
+def check_engines(build_dir: str | os.PathLike[str], model: str) -> list[str]:
     """Validate the runtime-published identity of the exact compatible TensorRT artifact.
 
     TensorRT plans are specific to the builder recipe, runtime ABI, CUDA device and ONNX bytes.
@@ -1766,7 +1824,13 @@ def check_engines(build_dir, model):
     return issues
 
 
-def run_engine_preflight(exe, conf, build_dir, frames_dir, model, first_observation_us=1):
+def run_engine_preflight(
+        exe: str,
+        conf: str,
+        build_dir: str,
+        frames_dir: str,
+        model: str,
+        first_observation_us: int = 1) -> None:
     """Build/resolve an engine outside measured clips, then require a fresh exact manifest."""
     with tempfile.TemporaryDirectory(prefix="sbs-engine-preflight-", dir=build_dir) as out_dir:
         timeline = Path(out_dir) / "observation.timeline"
@@ -1788,7 +1852,7 @@ def run_engine_preflight(exe, conf, build_dir, frames_dir, model, first_observat
              "; ".join(issues))
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description="Run the offline SBS benchmark over a reproducible clip suite.")
     ap.add_argument("--build-dir", default=os.path.join(REPO, "cmake-build-relwithdebinfo"))
     ap.add_argument("--conf", default=os.path.join(SCRIPT_DIR, "bench.conf"))

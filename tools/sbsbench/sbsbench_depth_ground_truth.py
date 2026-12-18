@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 from PIL import Image
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 from sbsbench_image_ops import dilate2d
 
 
-def resize_depth(depth, w, h):
+def resize_depth(depth: ArrayLike, w: int, h: int) -> np.ndarray:
     """Float depth resize without the 8-bit quantization used by resize_to()."""
     depth = np.asarray(depth, dtype=np.float32)
     if depth.shape == (h, w):
@@ -17,7 +22,13 @@ def resize_depth(depth, w, h):
     return np.asarray(im.resize((w, h), Image.BILINEAR), dtype=np.float32)
 
 
-def _resize_valid_ground_truth(raster, valid, w, h, validity, name):
+def _resize_valid_ground_truth(
+        raster: np.ndarray,
+        valid: np.ndarray,
+        w: int,
+        h: int,
+        validity: ArrayLike | None,
+        name: str) -> tuple[np.ndarray, np.ndarray]:
     if validity is not None:
         validity = np.asarray(validity, dtype=bool)
         if validity.shape != raster.shape:
@@ -30,7 +41,11 @@ def _resize_valid_ground_truth(raster, valid, w, h, validity, name):
     return resized, weights >= 0.999
 
 
-def resize_metric_depth(depth, w, h, validity=None):
+def resize_metric_depth(
+        depth: ArrayLike,
+        w: int,
+        h: int,
+        validity: ArrayLike | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Resize metric depth without bleeding invalid zero/NaN pixels into valid inverse depth.
 
     Bilinear interpolation of a valid depth beside zero creates a tiny positive value. Inverting
@@ -43,14 +58,18 @@ def resize_metric_depth(depth, w, h, validity=None):
     return _resize_valid_ground_truth(depth, valid, w, h, validity, "depth")
 
 
-def resize_disparity_ground_truth(disparity, w, h, validity=None):
+def resize_disparity_ground_truth(
+        disparity: ArrayLike,
+        w: int,
+        h: int,
+        validity: ArrayLike | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Resize disparity while keeping invalid/occluded samples out of interpolation."""
     disparity = np.asarray(disparity, dtype=np.float32)
     valid = np.isfinite(disparity) & (disparity >= 0.0)
     return _resize_valid_ground_truth(disparity, valid, w, h, validity, "disparity")
 
 
-def align_relative_depth(prediction, target, valid):
+def align_relative_depth(prediction: ArrayLike, target: np.ndarray, valid: np.ndarray) -> tuple[np.ndarray, float]:
     """Affine-align relative disparity without allowing a polarity inversion.
 
     A negative scale is not a monocular scale ambiguity: it swaps near and far. Collapse such a
@@ -96,7 +115,11 @@ def align_relative_depth(prediction, target, valid):
     return pred * float(scale) + float(shift), float(scale)
 
 
-def prepare_depth_ground_truth(prediction, ground_truth, kind="disparity", validity=None):
+def prepare_depth_ground_truth(
+        prediction: ArrayLike,
+        ground_truth: ArrayLike,
+        kind: str = "disparity",
+        validity: ArrayLike | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float, float] | None:
     """Return polarity-preserving alignment, validity, range, normalization, and fitted scale."""
     pred = np.asarray(prediction, np.float32)
     if kind in ("metric", "depth"):
@@ -126,7 +149,12 @@ def prepare_depth_ground_truth(prediction, ground_truth, kind="disparity", valid
     return aligned, target, valid, trange, norm, scale
 
 
-def depth_ground_truth_edges(aligned, target, valid, trange, threshold_factor=0.08):
+def depth_ground_truth_edges(
+        aligned: np.ndarray,
+        target: np.ndarray,
+        valid: np.ndarray,
+        trange: float,
+        threshold_factor: float = 0.08) -> tuple[np.ndarray, np.ndarray]:
     """Return range-normalized prediction and GT boundaries.
 
     Metric-depth inputs are converted to inverse metres, whose absolute scale varies drastically
@@ -152,7 +180,7 @@ def depth_ground_truth_edges(aligned, target, valid, trange, threshold_factor=0.
     return pred_edge, gt_edge
 
 
-def _boundary_f1(pred_edge, gt_edge, tolerance):
+def _boundary_f1(pred_edge: np.ndarray, gt_edge: np.ndarray, tolerance: int) -> float:
     if not gt_edge.any():
         return 100.0 if not pred_edge.any() else 0.0
     if not pred_edge.any():

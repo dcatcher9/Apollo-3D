@@ -326,7 +326,7 @@ def _manifest_given_text_rows(manifest: Dict[str, Any]) -> tuple[int, int] | Non
     return rows["top"], rows["count"]
 
 
-def _validate_layer_inputs(subtitle, artifacts, native):
+def _validate_layer_inputs(subtitle: Dict[str, Any], artifacts: Dict[str, Any], native: Dict[str, Any]) -> None:
     """The GPU classifies each recovery. The helper merely offers an input."""
     counts = subtitle["background_pixels"]
     area = native["width"] * native["height"]

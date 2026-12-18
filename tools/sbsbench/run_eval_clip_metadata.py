@@ -9,6 +9,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -21,7 +22,7 @@ from depth_coordinate_v2_contract import MODEL_CALIBRATIONS
 from run_eval_schema import CONTENT_TYPES, EVAL_SCHEMA
 
 
-def validate_preprocess_identity_meta(meta):
+def validate_preprocess_identity_meta(meta: Any) -> None:
     """Fail closed on preprocessing identity, including valid abstention.
 
     Every run records the source closure actually consumed by the runtime shader compiler.  A
@@ -63,7 +64,7 @@ def validate_preprocess_identity_meta(meta):
             "preprocessing identity does not resolve to one generated V2 calibration")
 
 
-def finalize_whole_clip_raw_identity(meta, manifests):
+def finalize_whole_clip_raw_identity(meta: dict[str, Any], manifests: Any) -> dict[str, dict[str, Any]]:
     """Publish a run-level calibration only when every clip has one identical identity/shape."""
 
     if not isinstance(manifests, dict) or not manifests:
@@ -123,7 +124,10 @@ def finalize_whole_clip_raw_identity(meta, manifests):
     return summaries
 
 
-def authenticate_whole_clip_model_artifacts(meta, clip_frame_ids, run_dir):
+def authenticate_whole_clip_model_artifacts(
+        meta: Any,
+        clip_frame_ids: Any,
+        run_dir: str | os.PathLike[str]) -> dict[str, Any]:
     """Authenticate raw fields first, then require fused evidence from their actual grid.
 
     Top-level composite metadata is not allowed to decide whether diagnostics are required: it is
@@ -226,7 +230,7 @@ def authenticate_whole_clip_model_artifacts(meta, clip_frame_ids, run_dir):
     return capture_grids
 
 
-def validate_subtitle_transition_contract(path, contract):
+def validate_subtitle_transition_contract(path: str | os.PathLike[str], contract: Any) -> dict[str, Any]:
     """Validate the authored high-resolution subtitle transition schedule exactly."""
     expected_keys = {
         "kind", "source_size_px", "detector_target_size_px",
@@ -380,7 +384,7 @@ def validate_subtitle_transition_contract(path, contract):
     return contract
 
 
-def validate_subtitle_tight_mask(path, meta):
+def validate_subtitle_tight_mask(path: str | os.PathLike[str], meta: dict[str, Any]) -> None:
     """Validate exact authored glyph-plus-outline support without requiring an RGB oracle."""
     if meta.get("required_gt_subtitle_region") is not True:
         raise ValueError(
@@ -420,7 +424,7 @@ def validate_subtitle_tight_mask(path, meta):
                 f"empty/non-empty state at frame {frame_id}")
 
 
-def validate_subtitle_sanitizer_oracle(path, meta):
+def validate_subtitle_sanitizer_oracle(path: str | os.PathLike[str], meta: dict[str, Any]) -> bool:
     """Validate exact tight-overlay support and the authored subtitle-free RGB plate."""
     if meta.get("required_gt_subtitle_region") is not True:
         raise ValueError(
@@ -533,7 +537,7 @@ def validate_subtitle_sanitizer_oracle(path, meta):
     return True
 
 
-def load_clip_metadata(path, suite=None, required=True):
+def load_clip_metadata(path: str | os.PathLike[str], suite: str | None = None, required: bool = True) -> dict[str, Any]:
     """Load and validate clip metadata before any GPU work starts.
 
     Extended-suite clips are authenticated public-data evidence, so they must declare their
@@ -701,7 +705,7 @@ def load_clip_metadata(path, suite=None, required=True):
     return meta
 
 
-def published_clip_metadata(source_meta):
+def published_clip_metadata(source_meta: dict[str, Any]) -> dict[str, Any]:
     """Select reportable source metadata without colliding with evaluator provenance."""
     keys = (
         "name", "description", "expected_flat", "gt_depth_kind", "required_gt_depth",
