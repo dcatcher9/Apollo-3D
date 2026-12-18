@@ -48,6 +48,18 @@ namespace config {
     }
   }  // namespace host_sbs_pop_strength
 
+  /// Range and initial value of the Closer/Farther adjustment of a live conversion. Positive
+  /// moves the picture toward the viewer.
+  namespace host_sbs_zero_adjustment {
+    inline constexpr double minimum = -0.20;
+    inline constexpr double maximum = 0.80;
+    inline constexpr double initial = 0.0;
+
+    [[nodiscard]] constexpr bool valid(const double adjustment) noexcept {
+      return adjustment >= minimum && adjustment <= maximum;
+    }
+  }  // namespace host_sbs_zero_adjustment
+
   // Commit both coordinates in one atomic operation, including diagonal gestures.
   struct stereo_position_t {
     float strength = static_cast<float>(host_sbs_pop_strength::initial);
@@ -110,7 +122,7 @@ namespace config {
     // Sunshine-generated live/offline geometry uses the Depth Coordinate V2 pipeline with its
     // fixed calibration. A session's Game 3D route is its sbs_mode, not a setting here.
     struct sbs_t {
-      double pop_strength = 1.75;  ///< Literal V2 stereo strength a conversion starts with. No setting changes it: the evaluator and the offline pass keep it, a live conversion follows live_pop_strength.
+      double pop_strength = 1.75;  ///< Literal V2 stereo strength a conversion starts with. No setting changes it: the evaluator keeps it, a Web UI conversion uses host_sbs_pop_strength::initial, a live conversion follows live_pop_strength.
       float zero_adjustment = 0.f;
       /// Whoever presents a live Host 3D conversion owns its strength and may change it while
       /// the conversion runs: the client of a remote stream, or the web UI's slider of a local
@@ -128,6 +140,9 @@ namespace config {
     // while 3D runs, so it is read from here only at start-up.
     double local_ar_pop_strength = host_sbs_pop_strength::initial;
     double local_monitor_pop_strength = host_sbs_pop_strength::initial;
+    // Each local surface also keeps its own Closer/Farther adjustment, changed the same way.
+    double local_ar_zero_adjustment = host_sbs_zero_adjustment::initial;
+    double local_monitor_zero_adjustment = host_sbs_zero_adjustment::initial;
   };
 
   // Consume this surface's keys together so invalid timing or mode cannot accidentally activate it.

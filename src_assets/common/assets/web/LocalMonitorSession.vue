@@ -70,8 +70,11 @@ const refresh = async (force = false) => {
   const strengthSetBefore = strengthSets
   try {
     const body = await getJson(withInventory ? './api/local-monitor?inventory=1' : './api/local-monitor')
-    // A read that was under way while the slider set the strength may carry the earlier one.
-    if (strengthSets !== strengthSetBefore && status.value) body.strength = status.value.strength
+    // A read that was under way while a slider set its value may carry the earlier one.
+    if (strengthSets !== strengthSetBefore && status.value) {
+      body.strength = status.value.strength
+      body.zero_adjustment = status.value.zero_adjustment
+    }
     // A state-only reply keeps the monitors and ports from the last inventory read.
     status.value =
       body.devices === undefined && status.value
@@ -150,6 +153,32 @@ const moveStrength = async strength => {
   } finally {
     // Nothing is left to send, so the host's value is the one to show.
     strengthMoved.value = null
+  }
+}
+// Each local display also keeps its own Closer/Farther placement, sent the same way.
+const placementMoved = ref(null)
+const defaultPlacement = computed(() => status.value?.zero_adjustment_default ?? 0)
+const placementShown = computed(() =>
+  Number(placementMoved.value ?? status.value?.zero_adjustment ?? defaultPlacement.value),
+)
+const sendPlacement = latestValueSender(async zero_adjustment => {
+  const reply = await postJson('./api/local-monitor', {
+    action: 'zero_adjustment',
+    zero_adjustment,
+  })
+  strengthSets += 1
+  status.value = { ...status.value, zero_adjustment: reply.zero_adjustment }
+})
+const movePlacement = async placement => {
+  placementMoved.value = Number(placement)
+  try {
+    await sendPlacement(placementMoved.value)
+  } catch (reason) {
+    actionError.value = $t('local_monitor_session.placement_failed', {
+      error: String(reason),
+    })
+  } finally {
+    placementMoved.value = null
   }
 }
 const control = async action => {
@@ -277,6 +306,30 @@ defineExpose({ refresh })
           : $t('local_monitor_session.strength_desc')
       }}</small>
     </div>
+    <div v-if="status?.enabled" class="monitor-session-strength">
+      <label for="monitor-session-placement">{{ $t('local_monitor_session.placement_label') }}</label>
+      <input
+        id="monitor-session-placement"
+        type="range"
+        class="form-range"
+        :min="status?.zero_adjustment_min ?? -0.2"
+        :max="status?.zero_adjustment_max ?? 0.8"
+        step="0.01"
+        :value="placementShown"
+        :disabled="Boolean(error)"
+        @input="movePlacement($event.target.value)"
+      />
+      <output for="monitor-session-placement">{{ (placementShown > 0 ? '+' : '') + placementShown.toFixed(2) }}</output>
+      <button
+        type="button"
+        class="btn btn-outline-secondary"
+        :disabled="Boolean(error) || placementShown === defaultPlacement"
+        @click="movePlacement(defaultPlacement)"
+      >
+        {{ $t('local_monitor_session.strength_default') }}
+      </button>
+      <small>{{ $t('local_monitor_session.placement_desc') }}</small>
+    </div>
     <div class="monitor-session-actions">
       <button
         type="button"
@@ -360,7 +413,7 @@ defineExpose({ refresh })
 }
 .monitor-session-strength output {
   font-variant-numeric: tabular-nums;
-  min-width: 2.5rem;
+  min-width: 3rem;
 }
 .monitor-session-strength small {
   color: var(--bs-secondary-color);

@@ -681,6 +681,9 @@ namespace config {
     video.local_ar_pop_strength = video.local_monitor_pop_strength = host_sbs_pop_strength::initial;
     double_between_f(vars, "local_ar_pop_strength", video.local_ar_pop_strength, {host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});
     double_between_f(vars, "local_monitor_pop_strength", video.local_monitor_pop_strength, {host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});
+    video.local_ar_zero_adjustment = video.local_monitor_zero_adjustment = host_sbs_zero_adjustment::initial;
+    double_between_f(vars, "local_ar_zero_adjustment", video.local_ar_zero_adjustment, {host_sbs_zero_adjustment::minimum, host_sbs_zero_adjustment::maximum});
+    double_between_f(vars, "local_monitor_zero_adjustment", video.local_monitor_zero_adjustment, {host_sbs_zero_adjustment::minimum, host_sbs_zero_adjustment::maximum});
     {
       // Per-application Host 3D subtitle protection. Off for every application by default.
       std::string subtitle_apps;

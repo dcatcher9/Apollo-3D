@@ -1774,6 +1774,10 @@ namespace sbs_bench {
     constexpr auto estimator_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;
     if (o.pop_strength >= 0.0) {
       sbs_cfg.pop_strength = o.pop_strength;
+    } else if (transport) {
+      // A Web UI conversion is watched like a live one, so it starts where a live one does.
+      // The evaluator keeps the configured strength its baselines were scored with.
+      sbs_cfg.pop_strength = config::host_sbs_pop_strength::initial;
     }
     if (!transport) {
       // Benchmark processes always measure. A Web UI conversion (raw transport) keeps the

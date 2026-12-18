@@ -71,7 +71,7 @@ codec requirements. Adjust stereo strength in **ReShade → Add-ons → Sunshine
             applies and saves changes immediately. <strong>Default</strong> restores this
             surface to <code>2.00</code>. The shutter monitor has its own
             <a href="#local_monitor_pop_strength">local_monitor_pop_strength</a>. Remote streams
-            use the client's setting. Offline conversion uses <code>1.75</code>.
+            use the client's setting. Offline conversion uses <code>2.00</code>.
         </td>
     </tr>
     <tr><td>Default</td><td><code>2.00</code></td></tr>
@@ -1082,6 +1082,48 @@ scanout; other monitors stay usable. See
     <tr>
         <td>Default</td>
         <td colspan="2"><code>host</code></td>
+    </tr>
+</table>
+
+### local_ar_zero_adjustment
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Moves the whole 3D picture on <strong>locally connected AR glasses</strong> toward
+            the viewer (positive) or away from the viewer (negative), for Host 3D and Game 3D
+            alike. The <strong>Closer / farther</strong> slider beside
+            <strong>Start 3D</strong> applies and saves changes immediately.
+            <strong>Default</strong> restores <code>0.00</code>. The shutter monitor has its own
+            <a href="#local_monitor_zero_adjustment">local_monitor_zero_adjustment</a>. Remote
+            streams use the client's setting. Offline conversion uses <code>0.00</code>.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2"><code>0.00</code></td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>-0.20</code>-<code>0.80</code></td>
+    </tr>
+</table>
+
+### local_monitor_zero_adjustment
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            The same adjustment for the shutter monitor, from <code>-0.20</code> to
+            <code>0.80</code>. The glasses keep their own
+            <a href="#local_ar_zero_adjustment">local_ar_zero_adjustment</a>.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2"><code>0.00</code></td>
     </tr>
 </table>
 

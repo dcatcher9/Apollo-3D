@@ -10,6 +10,7 @@
 
 // Keep Boost.Asio/Winsock2 ahead of the Windows headers stream.h brings in.
 // clang-format off
+#include <src/depth_coordinate_v2.h>
 #include <src/stream.h>
 // clang-format on
 
@@ -93,4 +94,22 @@ TEST(HostSbsStrengthRange, LiveRangeAndDefaultAreIndependentOfOfflineConversion)
   EXPECT_EQ(config::video_t {}.local_ar_pop_strength, 2.0);
   EXPECT_EQ(config::video_t {}.local_monitor_pop_strength, 2.0);
   EXPECT_EQ(config::video_t {}.sbs.pop_strength, 1.75);
+}
+
+TEST(HostSbsStrengthRange, LocalAdjustmentSharesTheStreamRange) {
+  EXPECT_EQ(config::host_sbs_zero_adjustment::initial, 0.0);
+  EXPECT_TRUE(config::host_sbs_zero_adjustment::valid(-0.20));
+  EXPECT_TRUE(config::host_sbs_zero_adjustment::valid(0.80));
+  EXPECT_FALSE(config::host_sbs_zero_adjustment::valid(-0.21));
+  EXPECT_FALSE(config::host_sbs_zero_adjustment::valid(0.81));
+  EXPECT_FALSE(config::host_sbs_zero_adjustment::valid(std::numeric_limits<double>::quiet_NaN()));
+  EXPECT_EQ(config::video_t {}.local_ar_zero_adjustment, 0.0);
+  EXPECT_EQ(config::video_t {}.local_monitor_zero_adjustment, 0.0);
+  // Every value the range admits is one the estimator takes, and its ends are the wire's.
+  for (const float adjustment : {-0.20f, 0.0f, 0.80f}) {
+    models::depth_coordinate_v2::live_pop_t pop {2.0f};
+    pop.request(2.0f, adjustment);
+    EXPECT_EQ(pop.admit_root(), adjustment != 0.0f) << adjustment;
+    EXPECT_FLOAT_EQ(pop.adjustment(), adjustment);
+  }
 }

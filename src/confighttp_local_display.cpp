@@ -52,6 +52,10 @@ namespace confighttp {
       {"strength_min", config::host_sbs_pop_strength::minimum},
       {"strength_max", config::host_sbs_pop_strength::maximum},
       {"strength_default", config::host_sbs_pop_strength::initial},
+      {"zero_adjustment", ar_glasses::local_zero_adjustment()},
+      {"zero_adjustment_min", config::host_sbs_zero_adjustment::minimum},
+      {"zero_adjustment_max", config::host_sbs_zero_adjustment::maximum},
+      {"zero_adjustment_default", config::host_sbs_zero_adjustment::initial},
       {"requested", ar_glasses::local_session_requested()}, {"active", ar_glasses::local_session_active()},
       {"error", ar_glasses::monitor_error()},
       {"timing_limits", nlohmann::json::array()},
@@ -132,6 +136,15 @@ namespace confighttp {
           return;
         }
         send_response(response, nlohmann::json {{"status", true}, {"strength", ar_glasses::local_strength()}});
+        return;
+      }
+      if (action == "zero_adjustment") {
+        const auto &adjustment = input.at("zero_adjustment");
+        if (!adjustment.is_number() || !ar_glasses::set_local_zero_adjustment(adjustment.get<double>())) {
+          bad_request(response, request, "Choose a 3D placement in range for a local display that is turned on.");
+          return;
+        }
+        send_response(response, nlohmann::json {{"status", true}, {"zero_adjustment", ar_glasses::local_zero_adjustment()}});
         return;
       }
       if (action != "start" && action != "stop") {

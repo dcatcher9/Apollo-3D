@@ -672,7 +672,8 @@ spatial limiters. Full-width content and packed Game 3D exports are unchanged.
 The effective zero is `zero - D * zero_adjustment`. The vertical axis ranges from
 `-0.20` to `+0.80` in steps of `0.01`, starting at zero. Positive moves the image
 toward the viewer. The adjustment occupies the first spare coordinate constant in the live
-GPU mapping and leaves camera observations and adaptation intact. Local and offline paths keep zero adjustment.
+GPU mapping and leaves camera observations and adaptation intact. A local surface has its own
+adjustment in the same range. Offline conversion and the evaluator keep zero adjustment.
 
 Whoever presents a live conversion owns its strength and may change it while the conversion
 runs. The live range is `1.5` to `3.5` in steps of `0.05`. The default is `2.0`.
@@ -687,9 +688,10 @@ runs. The live range is `1.5` to `3.5` in steps of `0.05`. The default is `2.0`.
   are published atomically per source. Version 1 selects zero adjustment. A body of
   another shape or a strength outside the range is dropped. The host keeps one strength per
   source for the stream, across mode changes.
-- Each local surface has its own saved strength and a slider beside **Start 3D**, for
-  whichever 3D source it shows; the [configuration](configuration.md#local_ar_pop_strength)
-  owns their options.
+- Each local surface has its own saved strength and Closer/Farther adjustment, each with a
+  slider beside **Start 3D**, for whichever 3D source it shows; the
+  [configuration](configuration.md#local_ar_pop_strength) owns their options. Both sliders
+  write one position, so a conversion takes the pair together.
 
 For a Game 3D export the add-on scales the game's own strength, with `1.75` leaving it
 unchanged and the default `2.0` adding about 14% before clamping ([consumer strength](reshade-sbs.md)). A text game converted by the Host depth
@@ -705,8 +707,9 @@ If the two settings give different target divisors for this observation, the cam
 the new target immediately, even on the first valid observation after a pause. Vertical-only
 edits and wide scenes retain normal scale smoothing. Each completed
 observation and telemetry sample reports the strength used for its own field.
-The offline pass and the evaluator keep the
-strength they start with: `1.75`, or the harness's `--pop-strength`.
+The offline pass and the evaluator keep the strength they start with. A Web UI conversion
+starts at the live default `2.0`. The evaluator starts at `1.75`, or the harness's
+`--pop-strength`.
 The signed bound is a pointwise representation guard. No nonlinear curve, soft container,
 endpoint normalization or adaptive gain controller participates in this map. The historical state slots `convergence_curve=0` and
 `container_scale=1` remain checked inert ABI values and cannot select another mapping.

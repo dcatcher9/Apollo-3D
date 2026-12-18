@@ -215,6 +215,8 @@ namespace confighttp {
       // So is each local surface's 3D strength, by its slider.
       input_tree["local_monitor_pop_strength"] = ar_glasses::monitor_strength();
       input_tree["local_ar_pop_strength"] = ar_glasses::ar_strength();
+      input_tree["local_monitor_zero_adjustment"] = ar_glasses::monitor_zero_adjustment();
+      input_tree["local_ar_zero_adjustment"] = ar_glasses::ar_zero_adjustment();
       // The older name of the glasses' choice; local_ar_mode replaces it.
       input_tree.erase("sbs_reshade");
       input_tree.erase(std::string {platf::host3d_subtitle_apps::config_key});

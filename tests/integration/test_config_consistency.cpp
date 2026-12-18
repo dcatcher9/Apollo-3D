@@ -34,8 +34,9 @@ protected:
     return file_handler::read_file(file.string().c_str());
   }
 
-  static constexpr std::array<std::string_view, 2> localStrengthOptions {
-    "local_ar_pop_strength", "local_monitor_pop_strength"
+  static constexpr std::array<std::string_view, 4> localStrengthOptions {
+    "local_ar_pop_strength", "local_monitor_pop_strength",
+    "local_ar_zero_adjustment", "local_monitor_zero_adjustment"
   };
 
   void SetUp() override {
@@ -480,8 +481,12 @@ TEST_F(ConfigConsistencyTest, LocalStrengthsUseTheSharedSessionSlider) {
   EXPECT_TRUE(session.contains("local_monitor_session.strength_label"));
   EXPECT_TRUE(session.contains(R"(id="monitor-session-strength")"));
   EXPECT_TRUE(session.contains("action: 'strength'"));
+  EXPECT_TRUE(session.contains("local_monitor_session.placement_label"));
+  EXPECT_TRUE(session.contains(R"(id="monitor-session-placement")"));
+  EXPECT_TRUE(session.contains("action: 'zero_adjustment'"));
   const auto english = nlohmann::json::parse(readRepositoryFile("src_assets/common/assets/web/public/assets/locale/en.json"));
   EXPECT_FALSE(english.at("local_monitor_session").at("strength_label").get<std::string>().empty());
+  EXPECT_FALSE(english.at("local_monitor_session").at("placement_label").get<std::string>().empty());
 }
 
 TEST_F(ConfigConsistencyTest, ConfigTabsMatchDocumentationSections) {

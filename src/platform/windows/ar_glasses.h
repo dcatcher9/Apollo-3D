@@ -603,6 +603,14 @@ namespace ar_glasses {
   /** Change the chosen surface's strength now and remember it. False for a surface that is off
    * and for a value outside config::host_sbs_pop_strength's range. */
   bool set_local_strength(double strength);
+  /** The Closer/Farther adjustment of the chosen surface, and of each one, to two decimals.
+   * It shares the surface's position with the strength, so a conversion takes both together. */
+  double local_zero_adjustment();
+  double monitor_zero_adjustment();
+  double ar_zero_adjustment();
+  /** Change the chosen surface's adjustment now and remember it. False for a surface that is
+   * off and for a value outside config::host_sbs_zero_adjustment's range. */
+  bool set_local_zero_adjustment(double adjustment);
 
   /** Approve or reject a discovered monitor model. Pending is not accepted from the UI. */
   bool set_device_decision(std::string_view id, device_decision_e decision);

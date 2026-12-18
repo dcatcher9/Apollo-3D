@@ -1077,17 +1077,61 @@ namespace ar_glasses {
   }
 
   namespace {
-    // A surface's strength starts from its saved setting and is changed from the web UI while
-    // 3D runs, so it is not read from the configuration after start-up.
+    // A surface's strength and Closer/Farther adjustment start from their saved settings and
+    // are changed from the web UI while 3D runs, so they are not read from the configuration
+    // after start-up.
     const std::shared_ptr<config::live_stereo_t> &strength_of(const bool monitor) {
-      static const auto ar = std::make_shared<config::live_stereo_t>(config::stereo_position_t {static_cast<float>(config::video.local_ar_pop_strength)});
-      static const auto shutter = std::make_shared<config::live_stereo_t>(config::stereo_position_t {static_cast<float>(config::video.local_monitor_pop_strength)});
+      static const auto ar = std::make_shared<config::live_stereo_t>(config::stereo_position_t {
+        static_cast<float>(config::video.local_ar_pop_strength),
+        static_cast<float>(config::video.local_ar_zero_adjustment),
+      });
+      static const auto shutter = std::make_shared<config::live_stereo_t>(config::stereo_position_t {
+        static_cast<float>(config::video.local_monitor_pop_strength),
+        static_cast<float>(config::video.local_monitor_zero_adjustment),
+      });
       return monitor ? shutter : ar;
     }
 
-    // The float nearest a two-decimal strength reads back with more digits.
-    double two_decimals(const float strength) {
-      return std::round(static_cast<double>(strength) * 100.0) / 100.0;
+    // The float nearest a two-decimal value reads back with more digits.
+    double two_decimals(const float value) {
+      return std::round(static_cast<double>(value) * 100.0) / 100.0;
+    }
+
+    // Change one coordinate of the chosen surface's position, keep the other, and remember the
+    // new value under the surface's own setting. False for a surface that is off.
+    bool set_local_coordinate(
+      float config::stereo_position_t::*coordinate,
+      const double value,
+      const std::string_view ar_key,
+      const std::string_view monitor_key,
+      const std::string_view name
+    ) {
+      const auto surface = config::video.local_surface;
+      if (surface == config::video_t::local_surface_e::off) {
+        return false;
+      }
+      const bool monitor = surface == config::video_t::local_surface_e::shutter_monitor;
+      // A running conversion takes it with its next depth root. Two sliders may move at once,
+      // so neither write may undo the other's coordinate.
+      const auto &position = strength_of(monitor);
+      auto next = position->load(std::memory_order_relaxed);
+      auto previous = next;
+      do {
+        next = previous;
+        next.*coordinate = static_cast<float>(value);
+      } while (!position->compare_exchange_weak(previous, next, std::memory_order_relaxed));
+      // Remember it for the next start. The surface keeps its own saved setting.
+      std::lock_guard lock(device_mutex);
+      auto contents = read_config_file_strict();
+      if (!contents) {
+        BOOST_LOG(warning) << "Could not read the configuration file; the "sv << name << " is changed but not saved."sv;
+        return true;
+      }
+      const auto saved = std::format("{:.2f}", two_decimals(next.*coordinate));
+      if (!write_config_atomically(replace_config_value(std::move(*contents), monitor ? monitor_key : ar_key, saved))) {
+        BOOST_LOG(warning) << "Could not save the "sv << name << " to the configuration file."sv;
+      }
+      return true;
     }
   }  // namespace
 
@@ -1108,25 +1152,25 @@ namespace ar_glasses {
   }
 
   bool set_local_strength(const double strength) {
-    const auto surface = config::video.local_surface;
-    if (surface == config::video_t::local_surface_e::off || !config::host_sbs_pop_strength::valid(strength)) {
-      return false;
-    }
-    const bool monitor = surface == config::video_t::local_surface_e::shutter_monitor;
-    // A running Host 3D conversion takes it with its next depth root.
-    strength_of(monitor)->store({static_cast<float>(strength)}, std::memory_order_relaxed);
-    // Remember it for the next start. The surface keeps its own saved setting.
-    std::lock_guard lock(device_mutex);
-    auto contents = read_config_file_strict();
-    if (!contents) {
-      BOOST_LOG(warning) << "Could not read the configuration file; the 3D strength is changed but not saved."sv;
-      return true;
-    }
-    const auto value = std::format("{:.2f}", monitor ? monitor_strength() : ar_strength());
-    if (!write_config_atomically(replace_config_value(std::move(*contents), monitor ? "local_monitor_pop_strength" : "local_ar_pop_strength", value))) {
-      BOOST_LOG(warning) << "Could not save the 3D strength to the configuration file."sv;
-    }
-    return true;
+    return config::host_sbs_pop_strength::valid(strength) &&
+           set_local_coordinate(&config::stereo_position_t::strength, strength, "local_ar_pop_strength"sv, "local_monitor_pop_strength"sv, "3D strength"sv);
+  }
+
+  double monitor_zero_adjustment() {
+    return two_decimals(strength_of(true)->load(std::memory_order_relaxed).zero_adjustment);
+  }
+
+  double ar_zero_adjustment() {
+    return two_decimals(strength_of(false)->load(std::memory_order_relaxed).zero_adjustment);
+  }
+
+  double local_zero_adjustment() {
+    return config::video.local_surface == config::video_t::local_surface_e::shutter_monitor ? monitor_zero_adjustment() : ar_zero_adjustment();
+  }
+
+  bool set_local_zero_adjustment(const double adjustment) {
+    return config::host_sbs_zero_adjustment::valid(adjustment) &&
+           set_local_coordinate(&config::stereo_position_t::zero_adjustment, adjustment, "local_ar_zero_adjustment"sv, "local_monitor_zero_adjustment"sv, "3D placement"sv);
   }
 
   bool local_surface_available() {
