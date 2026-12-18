@@ -192,10 +192,10 @@ protected:
     return "";
   }
 
-  // Extract config options from config.html
+  // Extract config options from ConfigPage.vue
   static std::map<std::string, std::string, std::less<>> extractConfigHtmlOptions() {
     std::map<std::string, std::string, std::less<>> options;
-    const std::string content = file_handler::read_file("src_assets/common/assets/web/config.html");
+    const std::string content = file_handler::read_file("src_assets/common/assets/web/ConfigPage.vue");
 
     const std::string tabsContent = extractTabsContent(content);
     if (tabsContent.empty()) {
@@ -211,10 +211,10 @@ protected:
     extractOptionsFromTabGeneric(tabObject, optionsByTab);
   }
 
-  // Extract config options from config.html with order preserved
+  // Extract config options from ConfigPage.vue with order preserved
   static std::map<std::string, std::vector<std::string>, std::less<>> extractConfigHtmlOptionsWithOrder() {
     std::map<std::string, std::vector<std::string>, std::less<>> optionsByTab;
-    const std::string content = file_handler::read_file("src_assets/common/assets/web/config.html");
+    const std::string content = file_handler::read_file("src_assets/common/assets/web/ConfigPage.vue");
 
     const std::string tabsContent = extractTabsContent(content);
     if (tabsContent.empty()) {

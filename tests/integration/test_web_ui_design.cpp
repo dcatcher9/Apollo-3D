@@ -272,8 +272,8 @@ TEST(WebUiDesign, PairingKeepsPinPrimaryAndQrSecondary) {
 }
 
 TEST(WebUiDesign, AuthenticationEntriesUseSharedLayouts) {
-  const auto login = read_source(web_root / "login.html");
-  const auto welcome = read_source(web_root / "welcome.html");
+  const auto login = read_source(web_root / "LoginPage.vue");
+  const auto welcome = read_source(web_root / "WelcomePage.vue");
 
   EXPECT_NE(login.find("apollo-auth-shell is-compact"), std::string::npos);
   EXPECT_NE(welcome.find("apollo-auth-shell"), std::string::npos);
@@ -307,7 +307,7 @@ TEST(WebUiDesign, NavbarReadsOnlyTheSignedInHostVersion) {
 }
 
 TEST(WebUiDesign, UsesDeviceNeutralAndThreeDimensionalStatusLanguage) {
-  const auto overview = read_source(web_root / "index.html");
+  const auto overview = read_source(web_root / "HomePage.vue");
   const auto pairing = read_source(web_root / "PinPage.vue");
   const auto essentials =
     read_source(web_root / "configs/tabs/Essentials.vue");
@@ -404,7 +404,7 @@ TEST(WebUiDesign, KeepsTaskbarRepairDirectlyUnderTheTraySetting) {
 }
 
 TEST(WebUiDesign, TaskbarRepairUiMatchesItsOptInNativeDefault) {
-  const auto schema = read_source(web_root / "config.html");
+  const auto schema = read_source(web_root / "ConfigPage.vue");
   const auto locale =
     read_source(web_root / "public/assets/locale/en.json");
   const auto documentation =
@@ -434,7 +434,7 @@ TEST(WebUiDesign, TaskbarRepairUiMatchesItsOptInNativeDefault) {
 }
 
 TEST(WebUiDesign, LocalArExclusiveDesktopUiMatchesItsDefaultOnNativePolicy) {
-  const auto schema = read_source(web_root / "config.html");
+  const auto schema = read_source(web_root / "ConfigPage.vue");
   const auto glasses = read_source(web_root / "configs/tabs/ArGlasses.vue");
   const auto locale = read_source(web_root / "public/assets/locale/en.json");
   const auto documentation =

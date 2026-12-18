@@ -7,8 +7,8 @@ import { english } from './english_messages.mjs'
 import { preparationCommands, validPacketSize } from '../../src_assets/common/assets/web/configs/settingsValues.js'
 
 const web = new URL('../../src_assets/common/assets/web/', import.meta.url)
-const source = readFileSync(new URL('config.html', web), 'utf8')
-const methods = source.slice(source.indexOf('    methods: {'), source.indexOf('    mounted() {'))
+const source = readFileSync(new URL('ConfigPage.vue', web), 'utf8')
+const methods = source.slice(source.indexOf('\n  methods: {'), source.indexOf('\n  mounted() {'))
 
 function settings(overrides = {}) {
   const page = vm.runInNewContext('({' + methods + '})', {

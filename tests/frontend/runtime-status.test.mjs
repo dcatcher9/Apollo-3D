@@ -7,14 +7,15 @@ import { ref } from 'vue'
 const assets = new URL('../../src_assets/common/assets/web/', import.meta.url)
 
 test('home polls current runtime state without reading the log or retaining a recovered error', async () => {
-  const source = readFileSync(new URL('index.html', assets), 'utf8')
+  const source = readFileSync(new URL('HomePage.vue', assets), 'utf8')
   const calls = []
   let runtime = { depth_model: 'unknown', stream_depth: 'inactive' }
   let poll
   const page = vm.runInNewContext(
-    source.slice(source.indexOf('  const app = createApp('), source.indexOf('  initApp(app)')) + '\napp',
+    source
+      .slice(source.indexOf('export default {'), source.indexOf('</script>'))
+      .replace('export default', 'globalThis.page =') + '\npage',
     {
-      createApp: options => options,
       Navbar: {},
       Game3dSetup: {},
       LocalMonitorSession: {},
