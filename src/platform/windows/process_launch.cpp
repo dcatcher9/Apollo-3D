@@ -42,6 +42,7 @@
 #include "misc.h"
 #include "process_attributes.h"
 #include "process_environment.h"
+#include "process_launch.h"
 #include "src/entry_handler.h"
 #include "src/logging.h"
 #include "src/platform/common.h"

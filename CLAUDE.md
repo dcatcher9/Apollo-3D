@@ -174,7 +174,8 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
   `configs/` (`configs/tabs/SettingSwitchRow.vue`, `configs/settingsValues.js`).
 - Windows capture, input, audio, local AR, and virtual display: `src/platform/windows/`; process
   launch, user tokens and scheduling in `process_launch.cpp`, `user_token.cpp`,
-  `explorer_restart.cpp`, `network_win32.cpp` and `scheduling_win32.cpp` (shared `misc.h`); Local
+  `explorer_restart.cpp`, `network_win32.cpp` and `scheduling_win32.cpp` (each with its own
+  header where it has declarations; `misc.h` is the umbrella plus desktop sync and UTF-8); Local
   AR in `ar_glasses*.cpp`; the local presenter in `local_presenter.cpp` with its shutter thread in
   `local_shutter_session.cpp`, shutter timing in `shutter_presentation_clock.h` and
   `shutter_slot_timing.h`, and the IR emitter in `open3d_emitter.*`; Dump 3D in

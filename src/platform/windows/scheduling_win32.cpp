@@ -22,6 +22,7 @@
 #include "misc.h"
 #include "nvprefs/nvprefs_interface.h"
 #include "presentation_scheduling.h"
+#include "scheduling_win32.h"
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"

@@ -21,6 +21,7 @@
 // clang-format on
 
 // local includes
+#include "explorer_restart.h"
 #include "misc.h"
 #include "src/logging.h"
 #include "src/utility.h"
