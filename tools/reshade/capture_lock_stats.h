@@ -28,9 +28,9 @@ namespace sunshine_streamline::depth_capture {
     // The holder sites a waiter found holding the lock (the holder's lock()
     // return address): the first holder_slots - 1 sites each claim a slot;
     // the last slot names no site (site 0, printed as other) and takes the
-    // waits on every later one. About 60 lock calls take the capture lock,
-    // some on both thread roles. Until 11-01 the 16th site also claimed the
-    // last slot, and every later site's waits were printed under it (F56).
+    // waits on every later one, so no site's waits are printed under another
+    // site's address. About 60 lock calls take the capture lock, some on both
+    // thread roles.
     inline constexpr std::size_t holder_slots = 64;
     // A wait of this length counts toward waits of a millisecond or more.
     inline constexpr std::uint64_t long_wait_ns = 1000000;

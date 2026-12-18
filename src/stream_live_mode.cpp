@@ -57,6 +57,26 @@ namespace stream {
       request.mail->queue<video::video_mode_change_t>(mail::video_mode)->raise(request.change);
       request.video->wake_encoder();
     }
+
+    // The worker's two calls into the process. A test's hooks stand in for it; production
+    // has no hooks to consult.
+    bool needs_display_change([[maybe_unused]] const live_video_mode_worker_t &state, int width, int height, int fps_millihz) {
+#ifdef SUNSHINE_TESTS
+      if (state.process_hooks) {
+        return state.process_hooks->needs_display_change(width, height, fps_millihz);
+      }
+#endif
+      return proc::proc.live_video_mode_needs_display_change(width, height, fps_millihz);
+    }
+
+    proc::live_video_mode_result_e apply_live_video_mode([[maybe_unused]] const live_video_mode_worker_t &state, int width, int height, int fps_millihz, std::uint32_t launch_session_id) {
+#ifdef SUNSHINE_TESTS
+      if (state.process_hooks) {
+        return state.process_hooks->apply(width, height, fps_millihz, launch_session_id);
+      }
+#endif
+      return proc::proc.apply_live_video_mode(width, height, fps_millihz, launch_session_id);
+    }
   }  // namespace
 
   /**
@@ -165,27 +185,14 @@ namespace stream {
         }
 
         auto result = proc::live_video_mode_result_e::unchanged;
-        if (
-#ifdef SUNSHINE_TESTS
-          state.process_hooks ? state.process_hooks->needs_display_change(job->change.width, job->change.height, job->change.encodingFramerate) :
-#endif
-                                proc::proc.live_video_mode_needs_display_change(job->change.width, job->change.height, job->change.encodingFramerate)
-        ) {
-          result =
-#ifdef SUNSHINE_TESTS
-            state.process_hooks ? state.process_hooks->apply(
-                                    job->change.width,
-                                    job->change.height,
-                                    job->change.encodingFramerate,
-                                    job->launch_session_id
-                                  ) :
-#endif
-                                  proc::proc.apply_live_video_mode(
-                                    job->change.width,
-                                    job->change.height,
-                                    job->change.encodingFramerate,
-                                    job->launch_session_id
-                                  );
+        if (needs_display_change(state, job->change.width, job->change.height, job->change.encodingFramerate)) {
+          result = apply_live_video_mode(
+            state,
+            job->change.width,
+            job->change.height,
+            job->change.encodingFramerate,
+            job->launch_session_id
+          );
         }
         const bool display_changed =
           result == proc::live_video_mode_result_e::applied;
@@ -259,28 +266,13 @@ namespace stream {
                              << completion->desktop_mode.width << 'x'
                              << completion->desktop_mode.height << " after the encoder rejected "
                              << job->change.width << 'x' << job->change.height << '.';
-#ifdef SUNSHINE_TESTS
-          const auto rollback_result = state.process_hooks ?
-                                         state.process_hooks->apply(
-                                           completion->desktop_mode.width,
-                                           completion->desktop_mode.height,
-                                           completion->desktop_mode.framerate_millihz,
-                                           job->launch_session_id
-                                         ) :
-                                         proc::proc.apply_live_video_mode(
-                                           completion->desktop_mode.width,
-                                           completion->desktop_mode.height,
-                                           completion->desktop_mode.framerate_millihz,
-                                           job->launch_session_id
-                                         );
-#else
-          const auto rollback_result = proc::proc.apply_live_video_mode(
+          const auto rollback_result = apply_live_video_mode(
+            state,
             completion->desktop_mode.width,
             completion->desktop_mode.height,
             completion->desktop_mode.framerate_millihz,
             job->launch_session_id
           );
-#endif
           if (rollback_result != proc::live_video_mode_result_e::applied && rollback_result != proc::live_video_mode_result_e::unchanged) {
             rollback_restored_desktop = false;
             BOOST_LOG(error) << "The virtual desktop could not be restored after a live encoder "

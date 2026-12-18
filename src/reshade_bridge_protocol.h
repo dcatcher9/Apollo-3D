@@ -177,11 +177,17 @@ namespace reshade_bridge {
     return shared_bytes == sizeof(shared_state_t) && signature == magic && protocol == version && metadata_bytes == sizeof(metadata_t);
   }
 
+  // DXGI_FORMAT values, repeated here because this header includes no Windows header.
+  inline constexpr std::uint32_t dxgi_format_r16g16b16a16_float = 10;
+  inline constexpr std::uint32_t dxgi_format_r10g10b10a2_unorm = 24;
+  inline constexpr std::uint32_t dxgi_format_r8g8b8a8_unorm = 28;
+  inline constexpr std::uint32_t dxgi_format_b8g8r8a8_unorm = 87;
+
   [[nodiscard]] constexpr bool supported_format(std::uint32_t format, transfer color) {
-    // DXGI_FORMAT_R8G8B8A8_UNORM, B8G8R8A8_UNORM, R10G10B10A2_UNORM, R16G16B16A16_FLOAT.
-    return color == transfer::srgb  ? (format == 28 || format == 87 || format == 24 || format == 10) :
-           color == transfer::scrgb ? format == 10 :
-                                      color == transfer::pq && format == 24;
+    const bool eight_bit = format == dxgi_format_r8g8b8a8_unorm || format == dxgi_format_b8g8r8a8_unorm;
+    return color == transfer::srgb  ? (eight_bit || format == dxgi_format_r10g10b10a2_unorm || format == dxgi_format_r16g16b16a16_float) :
+           color == transfer::scrgb ? format == dxgi_format_r16g16b16a16_float :
+                                      color == transfer::pq && format == dxgi_format_r10g10b10a2_unorm;
   }
 
   // The source a producer describes whether or not a consumer is attached: its identity, eye

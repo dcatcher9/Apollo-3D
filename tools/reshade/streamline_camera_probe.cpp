@@ -262,10 +262,10 @@ namespace sunshine_streamline {
     bool read_bytes(const void *source, void *destination, std::size_t size);
     template<class T> bool read(const T *source, T &destination);
     void message(const char *text);
-    std::uint64_t lose(loss_diagnostics::reason cause, const char *site, std::uint32_t line,
+    std::uint64_t lose(loss_diagnostics::reason cause, const char *site, std::uint32_t frozen_site_id,
         loss_diagnostics::context details = loss_context);
-    void invalid_observation(loss_diagnostics::reason cause, const char *site, std::uint32_t line);
-    void dropped_observation(loss_diagnostics::reason cause, const char *site, std::uint32_t line,
+    void invalid_observation(loss_diagnostics::reason cause, const char *site, std::uint32_t frozen_site_id);
+    void dropped_observation(loss_diagnostics::reason cause, const char *site, std::uint32_t frozen_site_id,
         loss_diagnostics::context details = loss_context);
     bool middleware_requested() {
       return !sunshine_addon_lifetime::stopping() && source_requested.load(std::memory_order_acquire);
@@ -282,7 +282,7 @@ namespace sunshine_streamline {
     metadata_owner::read_pin read_metadata(bool briefly = false);
     metadata_owner::transaction write_metadata(std::uint64_t ticket, bool briefly = false);
     void metadata_write_lost(const metadata_owner::transaction &update, const char *site,
-        std::uint32_t line, loss_diagnostics::context details = loss_context);
+        std::uint32_t frozen_site_id, loss_diagnostics::context details = loss_context);
     viewport_record &slot(metadata_state &state, std::uint32_t viewport);
     bool same_frame(const frame_identity &a, const frame_identity &b);
     frame_identity numeric_frame(std::uint32_t frame);

@@ -934,7 +934,7 @@ TEST(ParallaxV2ContractTest, VerticalMotionRefreshesOnceWithoutChangingGain) {
     EXPECT_EQ(pad.gain(), gain);
     EXPECT_FALSE(pad.admit_root());
   }
-  pad.request(3.f, .41f);
+  pad.request(3.f, .81f);
   EXPECT_FALSE(pad.admit_root());
   pad.request(3.f, -.21f);
   EXPECT_FALSE(pad.admit_root());
@@ -7881,8 +7881,13 @@ TEST(AtomicPresentationOrderingTests, AppliesImmutableModeBeforeEncoderAndAcksAf
   EXPECT_LT(state_publish, completion);
 
   const auto rollback_state = stream_source.find("bool rollback_restored_desktop = true;");
+  // The worker's helper of that name is the one place that reaches the process.
+  ASSERT_NE(
+    stream_source.find("return proc::proc.apply_live_video_mode(width, height, fps_millihz, launch_session_id);"),
+    std::string::npos
+  );
   const auto rollback_call = stream_source.find(
-    "const auto rollback_result = proc::proc.apply_live_video_mode(",
+    "const auto rollback_result = apply_live_video_mode(",
     rollback_state
   );
   const auto rollback_failure = stream_source.find(

@@ -46,30 +46,30 @@ namespace sunshine_streamline {
     }
     template<class T> bool read(const T *source, T &destination) { return read_bytes(source, &destination, sizeof(T)); }
     void message(const char *text) { sunshine_log::message(reshade::log::level::info, text); }
-    // `line` is a frozen site id, not a live line number: each loss site below
-    // passes the literal that its source line number had at ff50be30 (where it
-    // was __LINE__). Never renumber them; they drift from the source on purpose.
-    std::uint64_t lose(loss_diagnostics::reason cause, const char *site, std::uint32_t line,
+    // `frozen_site_id` is not a live line number: each loss site below passes
+    // the literal that its source line number had at ff50be30 (where it was
+    // __LINE__). Never renumber them; they drift from the source on purpose.
+    std::uint64_t lose(loss_diagnostics::reason cause, const char *site, std::uint32_t frozen_site_id,
         loss_diagnostics::context details) {
       const auto previous = loss_revision.fetch_add(1, std::memory_order_acq_rel);
       const sunshine_addon_win32::last_error_guard error;
       // A contended or overwritten diagnostic slot is simply unavailable. It
       // must never itself lose source observations or alter the revision count.
-      loss_journal.publish({previous + 1, sunshine_game3d::clock::game_now(), GetCurrentThreadId(), line, cause, site, details});
+      loss_journal.publish({previous + 1, sunshine_game3d::clock::game_now(), GetCurrentThreadId(), frozen_site_id, cause, site, details});
       return previous;
     }
-    void invalid_observation(loss_diagnostics::reason cause, const char *site, std::uint32_t line) {
+    void invalid_observation(loss_diagnostics::reason cause, const char *site, std::uint32_t frozen_site_id) {
 #ifdef SUNSHINE_STREAMLINE_PROBE_TEST
       ++invalid;
 #endif
-      lose(cause, site, line);
+      lose(cause, site, frozen_site_id);
     }
-    void dropped_observation(loss_diagnostics::reason cause, const char *site, std::uint32_t line,
+    void dropped_observation(loss_diagnostics::reason cause, const char *site, std::uint32_t frozen_site_id,
         loss_diagnostics::context details) {
 #ifdef SUNSHINE_STREAMLINE_PROBE_TEST
       ++dropped;
 #endif
-      lose(cause, site, line, details);
+      lose(cause, site, frozen_site_id, details);
     }
     std::uint64_t observation_ticket() {
       const auto ticket = observation_generation.load(std::memory_order_acquire);
@@ -126,9 +126,9 @@ namespace sunshine_streamline {
       return update;
     }
     void metadata_write_lost(const metadata_owner::transaction &update, const char *site,
-        std::uint32_t line, loss_diagnostics::context details) {
+        std::uint32_t frozen_site_id, loss_diagnostics::context details) {
       dropped_observation(update.failure() == observation::write_failure::storage_busy ?
-        loss_diagnostics::reason::metadata_storage_busy : loss_diagnostics::reason::records_busy, site, line, details);
+        loss_diagnostics::reason::metadata_storage_busy : loss_diagnostics::reason::records_busy, site, frozen_site_id, details);
     }
     viewport_record &slot(metadata_state &state, std::uint32_t viewport) {
       for (auto &record : state.records) if (record.used && record.viewport == viewport) return record;
