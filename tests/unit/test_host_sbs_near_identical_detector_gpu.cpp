@@ -678,16 +678,14 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   EXPECT_NE(estimator.find(".subtitle_work = subtitle_work"), std::string::npos);
   EXPECT_NE(unified_submit.find("depth_conditional_graph.get()"), std::string::npos);
   EXPECT_EQ(unified_submit.find("enqueueV3("), std::string::npos);
-  const auto signature_refresh_assignment =
-    estimator.find("gpu_undecided_requires_force_infer_refresh = true;");
-  ASSERT_NE(signature_refresh_assignment, std::string::npos);
-  EXPECT_EQ(
-    estimator.find(
-      "gpu_undecided_requires_force_infer_refresh = true;",
-      signature_refresh_assignment + 1u
-    ),
-    std::string::npos
-  ) << "Only a CUDA signature change requires the separate force-infer repair path";
+  const std::string_view refresh_assignment = "gpu_undecided_requires_force_infer_refresh = true;";
+  std::size_t refresh_assignments = 0u;
+  for (auto at = estimator.find(refresh_assignment); at != std::string::npos; at = estimator.find(refresh_assignment, at + 1u)) {
+    ++refresh_assignments;
+  }
+  EXPECT_EQ(refresh_assignments, 3u)
+    << "Only a changed window multiplier, a changed strength or zero adjustment, and a CUDA "
+       "signature change require the separate force-infer repair path";
   const auto switching = estimator.find("if (switching_profile)");
   const auto select_shape = estimator.find("target_w = requested_shape.width;", switching);
   ASSERT_NE(switching, std::string::npos);
@@ -788,7 +786,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   EXPECT_EQ(trace_body.find("CopyResource("), std::string::npos);
   const auto trace_dispatch = trace_body.find("context->Dispatch(1u, 1u, 1u);");
   ASSERT_NE(trace_dispatch, std::string::npos);
-  EXPECT_NE(trace_body.find("context->CSSetShaderResources(0u, 3u, null_inputs);", trace_dispatch),
+  EXPECT_NE(trace_body.find("context->CSSetShaderResources(0u, 2u, null_inputs);", trace_dispatch),
             std::string::npos)
     << "Release the producer SRV binding before the next transaction upload or CUDA map";
   EXPECT_NE(

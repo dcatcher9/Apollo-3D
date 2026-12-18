@@ -1614,7 +1614,7 @@ class EvalContractTests(unittest.TestCase):
         with open(os.path.join(repo, "src", "config.h"), encoding="utf-8") as fh:
             config_header = fh.read()
         self.assertIn("double pop_strength = 1.75;", config_header)
-        self.assertIn("inline constexpr double initial = 1.75;", config_header)
+        self.assertIn("inline constexpr double initial = 2.0;", config_header)
         with open(os.path.join(repo, "src_assets", "common", "assets", "web",
                                "config.html"), encoding="utf-8") as fh:
             web_config = fh.read()
@@ -1624,7 +1624,7 @@ class EvalContractTests(unittest.TestCase):
             configuration_doc = fh.read()
         self.assertNotIn("sbs_3d_pop_strength", configuration_doc)
         pop_doc = configuration_doc[configuration_doc.index("### local_ar_pop_strength"):]
-        self.assertIn("<td><code>1.75</code></td>", pop_doc.split("\n## ", 1)[0])
+        self.assertIn("<td>Default</td><td><code>2.00</code></td>", pop_doc.split("\n## ", 1)[0])
         with open(os.path.join(repo, "tools", "sbsbench", "run_eval.py"),
                   encoding="utf-8") as fh:
             run_eval_source = fh.read()
