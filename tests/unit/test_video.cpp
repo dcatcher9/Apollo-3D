@@ -229,19 +229,30 @@ namespace {
   }
 
   TEST(VideoFrameDiagnosticsTest, CaptureAndConversionAgeOnlyImagesWithCapturedPixels) {
+    // The capture stage's diagnostics are with the capture worker, the encode stage's with its loop.
     const auto video_source = read_source_file(SUNSHINE_SOURCE_DIR "/src/video.cpp");
+    const auto capture_source = read_source_file(SUNSHINE_SOURCE_DIR "/src/video_capture_session.cpp");
     ASSERT_FALSE(video_source.empty());
-    const auto record = video_source.find("void record(platf::img_t &img) {");
+    ASSERT_FALSE(capture_source.empty());
+    const auto record = capture_source.find("void record(platf::img_t &img) {");
     const auto begin = video_source.find("void begin_conversion(const platf::img_t &img) {");
     ASSERT_NE(record, std::string::npos);
     ASSERT_NE(begin, std::string::npos);
-    const auto record_body = video_source.substr(record, video_source.find("\n      }\n", record) - record);
+    const auto record_body = capture_source.substr(record, capture_source.find("\n      }\n", record) - record);
     const auto begin_body = video_source.substr(begin, video_source.find("\n      }\n", begin) - begin);
     // A skipped image's capture timestamps age neither stage, and its handoff starts no conversion delay.
     EXPECT_NE(record_body.find("detail::diagnostic_captured_content_timestamp(img)"), std::string::npos);
     EXPECT_NE(record_body.find("img.diagnostic_capture_ready_timestamp = img.pixels_skipped ? detail::diagnostic_timestamp_t {} : ready;"), std::string::npos);
     EXPECT_NE(begin_body.find("detail::diagnostic_captured_content_timestamp(img)"), std::string::npos);
-    EXPECT_EQ(video_source.find("select_content_timestamp(img.content_timestamp, img.frame_timestamp)"), std::string::npos);
+    for (const auto &source : {
+           video_source,
+           capture_source,
+           read_source_file(SUNSHINE_SOURCE_DIR "/src/video_internal.h"),
+           read_source_file(SUNSHINE_SOURCE_DIR "/src/video_encode_session.cpp"),
+         }) {
+      ASSERT_FALSE(source.empty());
+      EXPECT_EQ(source.find("select_content_timestamp(img.content_timestamp, img.frame_timestamp)"), std::string::npos);
+    }
   }
 
   TEST(HostSbsTelemetryTest, CompletedHealthCannotBecomePublicationAuthority) {
@@ -780,7 +791,7 @@ TEST(CaptureBackendFailoverTest, HostAppliedHdrChangeExplainsTheRestart) {
 TEST(CaptureBackendFailoverTest, CaptureLoopsBracketEachAttemptWithDisplayChangeEvidence) {
   // Both capture owners sample before opening the display and after capture returns; host mode
   // changes and Windows notifications advance the same process-wide epoch.
-  const auto video_source = read_source_file(SUNSHINE_SOURCE_DIR "/src/video.cpp");
+  const auto video_source = read_source_file(SUNSHINE_SOURCE_DIR "/src/video_capture_session.cpp");
   const auto capture_thread = video_source.find("void capture_session_t::run()");
   ASSERT_NE(capture_thread, std::string::npos);
   const auto initial_epoch_assignment = video_source.find("display_epoch_at_open =", capture_thread);

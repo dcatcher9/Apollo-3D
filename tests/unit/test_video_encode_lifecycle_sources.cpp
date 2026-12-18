@@ -367,17 +367,20 @@ TEST(AsyncTeardownLifecycleSourceTests, DrainsTrackedOwnersBeforeProcessGlobals)
   );
   const auto main_source = read_source_file(SUNSHINE_SOURCE_DIR "/src/main.cpp");
   const auto config_http = read_source_file(SUNSHINE_SOURCE_DIR "/src/confighttp_config.cpp");
+  // The capture worker's wait for its previous display is in its own source.
+  const auto capture_source = read_source_file(SUNSHINE_SOURCE_DIR "/src/video_capture_session.cpp");
   ASSERT_FALSE(video_source.empty());
+  ASSERT_FALSE(capture_source.empty());
   ASSERT_FALSE(display.empty());
   ASSERT_FALSE(main_source.empty());
   ASSERT_FALSE(config_http.empty());
 
-  const auto reinit_wait = video_source.find("while (!(returned_display = generation->retirement()->wait_for(0ms)))");
-  const auto cancellation = video_source.find(
+  const auto reinit_wait = capture_source.find("while (!(returned_display = generation->retirement()->wait_for(0ms)))");
+  const auto cancellation = capture_source.find(
     "detail::capture_display_release_wait_cancelled(",
     reinit_wait
   );
-  const auto reinit_wait_for = video_source.find("generation->retirement()->wait_for(20ms)", cancellation);
+  const auto reinit_wait_for = capture_source.find("generation->retirement()->wait_for(20ms)", cancellation);
   ASSERT_NE(reinit_wait, std::string::npos);
   ASSERT_NE(cancellation, std::string::npos);
   ASSERT_NE(reinit_wait_for, std::string::npos);

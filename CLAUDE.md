@@ -153,7 +153,9 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
 - Streaming data planes: `src/stream.cpp` (sessions and capture threads) with
   `src/stream_wire.cpp`, `src/stream_control.cpp` (ENet control), `src/stream_live_mode.cpp`,
   `src/stream_media.cpp` (FEC and UDP senders) and `src/stream_platform_lifecycle.cpp`;
-  `src/rtsp.cpp`, `src/video.cpp`, `src/audio.cpp`, and `src/input.cpp`.
+  `src/rtsp.cpp`, `src/video.cpp` (encode loop and encoder probing) with
+  `src/video_capture_session.cpp` (capture worker), `src/video_encode_session.cpp` and the
+  shared `src/video_internal.h`; `src/audio.cpp`, and `src/input.cpp`.
 - HTTP, pairing, and configuration: `src/confighttp.cpp` (Web UI route table) with one
   `src/confighttp_*.cpp` per route domain and shared helpers in `src/confighttp_common.*`;
   `src/nvhttp.cpp` (GameStream endpoints) with `src/nvhttp_pairing.cpp` and
@@ -165,8 +167,9 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
   refresh rates; detach planning) with `sudovda_driver.cpp`, and the primary-display
   transaction in `src/platform/windows/primary_display*.cpp` (entry points, topology solver,
   policy manager, Win32 adapter, and recovery journal).
-- Convert Video: `src/offline_sbs_job*.cpp` (job manager, its filesystem access, and worker
-  supervision), `src/offline_sbs_worker*.cpp` (worker entry, I/O, FFprobe, and FFmpeg) and the
+- Convert Video: `src/offline_sbs_job*.cpp` (job manager, its filesystem access, request checks,
+  and worker supervision), `src/offline_sbs_service_owner.cpp` (the process's one service and
+  its request facade), `src/offline_sbs_worker*.cpp` (worker entry, I/O, FFprobe, and FFmpeg) and the
   native pass's entry in `src/offline_sbs_pipeline.cpp` (declared in `src/offline_sbs_runner.h`);
   its frame loop is the harness's `run_core`, shared through `src/sbs_bench_harness_internal.h`.
 - Web UI pages: `src_assets/common/assets/web/*.html` are thin entries that each mount one page
@@ -203,7 +206,8 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
   `game_export_pipeline.h` and `text_game_text.*`.
 - DualSense: the host client in `src/platform/windows/ds5/` and the sidecar in
   `tools/sunshine-ds5-sidecar/`.
-- Evaluator: `tools/sbsbench/`.
+- Evaluator: `tools/sbsbench/` (`run_eval.py` with `run_eval_*.py`, metrics in `sbsbench.py` with
+  `sbsbench_*.py`, dump readers in `depth_coordinate_v2_dump_contract.py` with `dump_contract_*.py`).
 
 Product names and where each lives:
 
