@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { settingFlag } from './configs/settingEnabled'
+import { settingFlag } from './configs/setting-enabled'
 
 const model = defineModel({ required: true })
 const slots = defineSlots()

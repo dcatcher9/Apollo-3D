@@ -1,5 +1,5 @@
 <script setup>
-import { settingFlag } from '../settingEnabled'
+import { settingFlag } from '../setting-enabled'
 
 const props = defineProps({
   modelValue: [String, Number, Boolean],

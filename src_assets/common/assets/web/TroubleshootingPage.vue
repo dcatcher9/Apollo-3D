@@ -167,7 +167,7 @@ export default {
   },
   methods: {
     refreshHostState() {
-      return Promise.all([getJson('/api/config'), getJson('./api/apps')])
+      return Promise.all([getJson('./api/config'), getJson('./api/apps')])
         .then(([config, apps]) => {
           this.vdisplayStatus = config.vdisplayStatus
           this.currentApp = apps.current_app || ''

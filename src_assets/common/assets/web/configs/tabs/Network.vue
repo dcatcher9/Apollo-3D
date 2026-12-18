@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { validPacketSize } from '../settingsValues'
+import { validPacketSize } from '../settings-values'
 
 const props = defineProps(['config'])
 

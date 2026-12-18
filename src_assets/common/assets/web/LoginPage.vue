@@ -5,7 +5,7 @@
         <header class="apollo-auth-brand">
           <span class="apollo-auth-mark">
             <!-- Bound, so the build leaves the address of this served file as written. -->
-            <img :src="'/images/logo-sunshine3d-45.png'" alt="" />
+            <img :src="'./images/logo-sunshine3d-45.png'" alt="" />
           </span>
           <div>
             <p class="apollo-eyebrow">{{ $t('welcome.eyebrow') }}</p>

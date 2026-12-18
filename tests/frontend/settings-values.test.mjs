@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import vm from 'node:vm'
 import { ref } from 'vue'
 import { english } from './english_messages.mjs'
-import { preparationCommands, validPacketSize } from '../../src_assets/common/assets/web/configs/settingsValues.js'
+import { preparationCommands, validPacketSize } from '../../src_assets/common/assets/web/configs/settings-values.js'
 
 const web = new URL('../../src_assets/common/assets/web/', import.meta.url)
 const source = readFileSync(new URL('ConfigPage.vue', web), 'utf8')

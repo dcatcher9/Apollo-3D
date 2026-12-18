@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { latestValueSender } from '../../src_assets/common/assets/web/latestValue.js'
+import { latestValueSender } from '../../src_assets/common/assets/web/latest-value.js'
 
 const gate = () => {
   let open

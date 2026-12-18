@@ -587,9 +587,9 @@ TEST(WebUiDesign, OfflineConversionKeepsNativeJobApiIsolated) {
 
   // HTTP details belong to one browser boundary, not the page component.
   EXPECT_EQ(page.find("fetch("), std::string::npos);
-  EXPECT_NE(api.find("OFFLINE_SBS_JOBS_URL = '/api/offline-sbs/jobs'"), std::string::npos);
+  EXPECT_NE(api.find("OFFLINE_SBS_JOBS_URL = './api/offline-sbs/jobs'"), std::string::npos);
   EXPECT_NE(
-    api.find("OFFLINE_SBS_BROWSE_URL = '/api/offline-sbs/browse'"),
+    api.find("OFFLINE_SBS_BROWSE_URL = './api/offline-sbs/browse'"),
     std::string::npos
   );
   EXPECT_NE(api.find("from './api.js'"), std::string::npos);

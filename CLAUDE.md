@@ -178,7 +178,7 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
   `config.html` and `troubleshooting.html` keep their page styles. Shared components are
   beside them (`PrimaryNavigation.vue`, `PrepCommands.vue`, `AuthSubmit.vue`, `OfflineNotice.vue`,
   `Game3dSetup.vue`, `LocalMonitorSession.vue`); settings tabs and their helpers are in
-  `configs/` (`configs/tabs/SettingSwitchRow.vue`, `configs/settingsValues.js`).
+  `configs/` (`configs/tabs/SettingSwitchRow.vue`, `configs/settings-values.js`).
 - Windows capture, input, audio, local AR, and virtual display: `src/platform/windows/`; process
   launch, user tokens and scheduling in `process_launch.cpp`, `user_token.cpp`,
   `explorer_restart.cpp`, `network_win32.cpp` and `scheduling_win32.cpp` (each with its own

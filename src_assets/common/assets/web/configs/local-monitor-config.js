@@ -1,4 +1,4 @@
-import { settingEnabled } from './settingEnabled.js'
+import { settingEnabled } from './setting-enabled.js'
 
 // The local surface choice and the monitor's settings, compared by meaning. The retired
 // local_monitor_enabled switch is not part of it; local_display_surface replaced it. Neither

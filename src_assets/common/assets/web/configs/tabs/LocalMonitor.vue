@@ -1,7 +1,7 @@
 <script setup>
 import { computed, inject } from 'vue'
-import { settingEnabled } from '../settingEnabled'
-import { validLocalMonitorTimingLimits, validateLocalMonitorConfig } from '../localMonitorConfig'
+import { settingEnabled } from '../setting-enabled'
+import { validLocalMonitorTimingLimits, validateLocalMonitorConfig } from '../local-monitor-config'
 
 // status is the host's latest /api/local-monitor reply, read by the Local display page.
 const props = defineProps({

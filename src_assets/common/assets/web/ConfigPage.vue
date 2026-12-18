@@ -125,8 +125,8 @@ import {
   rememberLocalMonitorTimingLimits,
   shutterMonitorSelected,
   validateLocalMonitorConfig,
-} from './configs/localMonitorConfig'
-import { preparationCommands, validPacketSize } from './configs/settingsValues'
+} from './configs/local-monitor-config'
+import { preparationCommands, validPacketSize } from './configs/settings-values'
 import ContainerEncoders from './configs/tabs/ContainerEncoders.vue'
 import { ApiError, getJson, postJson } from './api'
 

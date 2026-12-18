@@ -71,7 +71,7 @@ test('postJson declares a JSON body, also when it sends none', async t => {
 
 test('a DELETE also declares JSON and an empty 2xx reply reads as an empty object', async t => {
   const calls = capture(t, reply(200, ''))
-  assert.deepEqual(await requestJson('/api/offline-sbs/jobs/1', { method: 'DELETE' }), {})
+  assert.deepEqual(await requestJson('./api/offline-sbs/jobs/1', { method: 'DELETE' }), {})
   assert.equal(calls[0].options.method, 'DELETE')
   assert.equal(calls[0].options.headers['Content-Type'], 'application/json')
 })

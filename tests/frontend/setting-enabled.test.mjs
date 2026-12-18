@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { computed, reactive, ref } from 'vue'
-import { settingEnabled, settingFlag } from '../../src_assets/common/assets/web/configs/settingEnabled.js'
+import { settingEnabled, settingFlag } from '../../src_assets/common/assets/web/configs/setting-enabled.js'
 
 test('switches accept complete host tokens and keep the original wire type', () => {
   for (const [on, off] of [

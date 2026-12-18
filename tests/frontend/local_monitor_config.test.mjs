@@ -6,7 +6,7 @@ import {
   rememberLocalMonitorDevices,
   rememberLocalMonitorTimingLimits,
   validateLocalMonitorConfig,
-} from '../../src_assets/common/assets/web/configs/localMonitorConfig.js'
+} from '../../src_assets/common/assets/web/configs/local-monitor-config.js'
 import { english } from './english_messages.mjs'
 
 // Representative /api/local-monitor profile; product validation must consume this metadata.

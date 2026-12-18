@@ -8,8 +8,8 @@
  */
 import { ApiError, apiText, requestJson } from './api.js'
 
-export const OFFLINE_SBS_JOBS_URL = '/api/offline-sbs/jobs'
-export const OFFLINE_SBS_BROWSE_URL = '/api/offline-sbs/browse'
+export const OFFLINE_SBS_JOBS_URL = './api/offline-sbs/jobs'
+export const OFFLINE_SBS_BROWSE_URL = './api/offline-sbs/browse'
 
 function requireJobId(jobId) {
   const normalized = String(jobId ?? '').trim()

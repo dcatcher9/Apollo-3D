@@ -1,7 +1,7 @@
 <script setup>
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import { getJson, postJson } from './api'
-import { latestValueSender } from './latestValue'
+import { latestValueSender } from './latest-value'
 
 const $t = inject('i18n').t
 

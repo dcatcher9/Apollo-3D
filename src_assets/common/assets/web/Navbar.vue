@@ -56,7 +56,7 @@ onMounted(async () => {
   <aside class="apollo-sidebar" :aria-label="$t('navbar.sidebar_label')">
     <a class="apollo-brand" href="./" :aria-label="$t('navbar.brand_label')">
       <span class="apollo-brand-mark">
-        <img src="/images/logo-sunshine3d-45.png" alt="" />
+        <img :src="'./images/logo-sunshine3d-45.png'" alt="" />
       </span>
       <span class="apollo-brand-copy">
         <strong>Sunshine 3D</strong>
@@ -83,7 +83,7 @@ onMounted(async () => {
 
   <header class="apollo-mobile-header">
     <a class="apollo-mobile-brand" href="./" :aria-label="$t('navbar.brand_label')">
-      <img src="/images/logo-sunshine3d-45.png" alt="" />
+      <img :src="'./images/logo-sunshine3d-45.png'" alt="" />
       <strong>Sunshine 3D</strong>
     </a>
     <div class="apollo-mobile-actions">

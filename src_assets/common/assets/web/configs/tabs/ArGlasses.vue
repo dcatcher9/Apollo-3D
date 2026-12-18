@@ -2,7 +2,7 @@
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import { getJson, postJson } from '../../api'
 import { startVisibilityPolling } from '../../visibility-polling'
-import { settingEnabled } from '../settingEnabled'
+import { settingEnabled } from '../setting-enabled'
 
 const $t = inject('i18n').t
 

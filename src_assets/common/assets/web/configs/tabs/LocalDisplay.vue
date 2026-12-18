@@ -5,7 +5,7 @@ import {
   rememberLocalMonitorDevices,
   rememberLocalMonitorTimingLimits,
   validateLocalMonitorConfig,
-} from '../localMonitorConfig'
+} from '../local-monitor-config'
 import LocalMonitorSession from '../../LocalMonitorSession.vue'
 import ArGlasses from './ArGlasses.vue'
 import LocalMonitor from './LocalMonitor.vue'
