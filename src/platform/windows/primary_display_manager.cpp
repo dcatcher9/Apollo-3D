@@ -1143,8 +1143,20 @@ namespace platf::primary_display::detail {
       return false;
     }
     const auto loaded = io_.load();
-    if (!loaded.success || (loaded.journal && (!valid_journal(*loaded.journal) || (!loaded.journal->prepared && !same_device_path(loaded.journal->promoted_primary, device_path)) || (!local_sink.empty() && !loaded.journal->local_sink.empty() && !same_device_path(local_sink, loaded.journal->local_sink)) || (retained && !loaded.journal->local_sink.empty() && !same_device_path(retained->local_sink, loaded.journal->local_sink))))) {
+    if (!loaded.success) {
       return false;
+    }
+    if (loaded.journal) {
+      const auto &journal = *loaded.journal;
+      if (!valid_journal(journal)) {
+        return false;
+      }
+      const bool promoted_another_display = !journal.prepared && !same_device_path(journal.promoted_primary, device_path);
+      const bool requested_sink_differs = !local_sink.empty() && !journal.local_sink.empty() && !same_device_path(local_sink, journal.local_sink);
+      const bool retained_sink_differs = retained && !journal.local_sink.empty() && !same_device_path(retained->local_sink, journal.local_sink);
+      if (promoted_another_display || requested_sink_differs || retained_sink_differs) {
+        return false;
+      }
     }
     const auto current = io_.query();
     if (!current || (!current->paths.empty() && !inspect(*current))) {

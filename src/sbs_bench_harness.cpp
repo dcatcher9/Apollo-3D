@@ -4333,7 +4333,12 @@ namespace sbs_bench {
     try {
       const bool converting = settings.operation == offline_sbs::native_pass_operation::convert;
       const bool analyzing = settings.operation == offline_sbs::native_pass_operation::analyze;
-      if ((!converting && !analyzing) || (settings.source_format != offline_sbs::raw_pixel_format::bgra8 && settings.source_format != offline_sbs::raw_pixel_format::gbrpf32le) || settings.source_identity_directory.empty() || settings.transient_output_directory.empty() || settings.observation_timeline.empty() || settings.frame_count == 0 || settings.frame_count > follow_max_sequence || settings.frame_count > std::numeric_limits<std::size_t>::max() || settings.transient_raster_hard_cap_bytes == 0 || settings.transient_raster_hard_cap_bytes != transport.byte_limit) {
+      const bool operation_unsupported = !converting && !analyzing;
+      const bool source_format_unsupported = settings.source_format != offline_sbs::raw_pixel_format::bgra8 && settings.source_format != offline_sbs::raw_pixel_format::gbrpf32le;
+      const bool path_missing = settings.source_identity_directory.empty() || settings.transient_output_directory.empty() || settings.observation_timeline.empty();
+      const bool frame_count_out_of_range = settings.frame_count == 0 || settings.frame_count > follow_max_sequence || settings.frame_count > std::numeric_limits<std::size_t>::max();
+      const bool raster_cap_mismatch = settings.transient_raster_hard_cap_bytes == 0 || settings.transient_raster_hard_cap_bytes != transport.byte_limit;
+      if (operation_unsupported || source_format_unsupported || path_missing || frame_count_out_of_range || raster_cap_mismatch) {
         terminal.error = "invalid native pass settings";
       } else {
         opts o;

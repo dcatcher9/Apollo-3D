@@ -594,7 +594,23 @@ namespace platf::game3d_debug::preview {
     }
     std::ofstream html(directory / "index.html", std::ios::binary);
     html.exceptions(std::ios::failbit | std::ios::badbit);
-    html << "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Game 3D dump</title><style>body{margin:32px auto;padding:0 20px;max-width:1400px;background:#111820;color:#e8edf3;font:16px/1.5 system-ui}a{color:#80caff}figure{margin:32px 0;padding:20px;background:#1d2835;border-radius:12px}img{width:100%;height:auto;background:#000}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#b7c5d5}h2{margin-top:0}.legend{padding:16px;border-left:4px solid #80caff}</style><h1>Game 3D dump</h1><p class=\"legend\">Full-size PNGs for inspection. Click an image for its native resolution. Raw .bin files and <a href=\"manifest.json\">manifest.json</a> remain the replay source. Magenta marks NaN/Infinity. Blue = negative, orange = positive, gray = zero in signed maps. No percentile clipping is applied.</p>";
+    html << R"html(<!doctype html><html lang="en">)html"
+            R"html(<meta charset="utf-8">)html"
+            R"html(<meta name="viewport" content="width=device-width,initial-scale=1">)html"
+            R"html(<title>Game 3D dump</title>)html"
+            R"html(<style>body{margin:32px auto;padding:0 20px;max-width:1400px;background:#111820;color:#e8edf3;font:16px/1.5 system-ui})html"
+            R"html(a{color:#80caff})html"
+            R"html(figure{margin:32px 0;padding:20px;background:#1d2835;border-radius:12px})html"
+            R"html(img{width:100%;height:auto;background:#000})html"
+            R"html(pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#b7c5d5})html"
+            R"html(h2{margin-top:0})html"
+            R"html(.legend{padding:16px;border-left:4px solid #80caff})html"
+            R"html(</style>)html"
+            R"html(<h1>Game 3D dump</h1>)html"
+            R"html(<p class="legend">Full-size PNGs for inspection. Click an image for its native resolution. )html"
+            R"html(Raw .bin files and <a href="manifest.json">manifest.json</a> remain the replay source. )html"
+            R"html(Magenta marks NaN/Infinity. Blue = negative, orange = positive, gray = zero in signed maps. )html"
+            R"html(No percentile clipping is applied.</p>)html";
     json summary = {{"dump_status", manifest.value("status", json(nullptr))}, {"reason", manifest.value("reason", json(nullptr))}, {"missing_previews", report["missing"]}};
     for (const auto *key : {"consumed_depth", "render_parameters", "render_scene_policy", "pairing_evidence", "ui_resources", "optional_captures"}) {
       if (metadata.contains(key)) {
@@ -604,7 +620,12 @@ namespace platf::game3d_debug::preview {
     summary["optional_capture_errors"] = manifest.value("optional_capture_errors", json::array());
     summary["optional_preview_errors"] = report["optional_errors"];
     const auto source = metadata.value("consumed_depth", json::object());
-    html << "<p><strong>Source:</strong> " << escape(source.value("provider", "unknown")) << " &nbsp; <strong>FG:</strong> " << (source.value("frame_generation_active", false) ? "on" : "off") << " &nbsp; <strong>Reused depth:</strong> " << (source.value("reused_depth", false) ? "yes" : "no") << " &nbsp; <strong>Strength:</strong> " << escape(parameters.value("strength", json(nullptr)).dump()) << "% &nbsp; <strong>Scale:</strong> " << escape(parameters.value("depth_scale", json(nullptr)).dump()) << "</p>";
+    html << "<p><strong>Source:</strong> " << escape(source.value("provider", "unknown"))
+         << " &nbsp; <strong>FG:</strong> " << (source.value("frame_generation_active", false) ? "on" : "off")
+         << " &nbsp; <strong>Reused depth:</strong> " << (source.value("reused_depth", false) ? "yes" : "no")
+         << " &nbsp; <strong>Strength:</strong> " << escape(parameters.value("strength", json(nullptr)).dump())
+         << "% &nbsp; <strong>Scale:</strong> " << escape(parameters.value("depth_scale", json(nullptr)).dump())
+         << "</p>";
     html << "<p><strong>Capture status:</strong> " << escape(manifest.value("status", "unknown")) << " &nbsp; <strong>Color:</strong> " << (color_space == 1 ? "SDR sRGB" : color_space == 2 ? "HDR scRGB" :
                                                                                                                                                                           color_space == 3   ? "HDR PQ / Rec.2020" :
                                                                                                                                                                                                "unknown transfer")

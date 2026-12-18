@@ -186,7 +186,17 @@ namespace sunshine::overlay {
       }
 
       com_ptr<ID3DBlob> capture, vs, ps;
-      if (!compile(gui_shader, "gui_ps", "ps_5_0", mode, capture) || !compile(composite_shader, "fullscreen_vs", "vs_5_0", mode, vs) || !compile(composite_shader, "composite_ps", "ps_5_0", mode, ps) || FAILED(device11->CreatePixelShader(capture->GetBufferPointer(), capture->GetBufferSize(), nullptr, capture_ps11.put())) || FAILED(device11->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, composite_vs11.put())) || FAILED(device11->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, composite_ps11.put()))) {
+      const bool compiled = compile(gui_shader, "gui_ps", "ps_5_0", mode, capture) && compile(composite_shader, "fullscreen_vs", "vs_5_0", mode, vs) && compile(composite_shader, "composite_ps", "ps_5_0", mode, ps);
+      if (!compiled) {
+        return false;
+      }
+      if (FAILED(device11->CreatePixelShader(capture->GetBufferPointer(), capture->GetBufferSize(), nullptr, capture_ps11.put()))) {
+        return false;
+      }
+      if (FAILED(device11->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, composite_vs11.put()))) {
+        return false;
+      }
+      if (FAILED(device11->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, composite_ps11.put()))) {
         return false;
       }
 
@@ -500,7 +510,12 @@ namespace sunshine::overlay {
     // is the same.
     const bool pq_export = export_color == api::color_space::hdr10_pq &&
       (source_color == api::color_space::hdr10_pq || source_color == api::color_space::scrgb);
-    if (!runtime || !native_rtv.handle || !source.handle || !destination.handle || source.handle == destination.handle || !width || width > 8192 || !height || height > 16384 || (export_color != api::color_space::srgb && export_color != api::color_space::scrgb && !pq_export) || (source_color != api::color_space::srgb && source_color != api::color_space::scrgb && source_color != api::color_space::hdr10_pq) || ((source_color == api::color_space::srgb) != (export_color == api::color_space::srgb))) {
+    const bool handle_invalid = !runtime || !native_rtv.handle || !source.handle || !destination.handle || source.handle == destination.handle;
+    const bool size_out_of_range = !width || width > 8192 || !height || height > 16384;
+    const bool export_color_unsupported = export_color != api::color_space::srgb && export_color != api::color_space::scrgb && !pq_export;
+    const bool source_color_unsupported = source_color != api::color_space::srgb && source_color != api::color_space::scrgb && source_color != api::color_space::hdr10_pq;
+    const bool sdr_hdr_mismatch = (source_color == api::color_space::srgb) != (export_color == api::color_space::srgb);
+    if (handle_invalid || size_out_of_range || export_color_unsupported || source_color_unsupported || sdr_hdr_mismatch) {
       return false;
     }
     auto *device = runtime->get_device();
@@ -519,7 +534,11 @@ namespace sunshine::overlay {
       reinterpret_cast<ID3D11Texture2D *>(native_resource.handle)->GetDesc(&native);
       reinterpret_cast<ID3D11Texture2D *>(source.handle)->GetDesc(&input);
       reinterpret_cast<ID3D11Texture2D *>(destination.handle)->GetDesc(&output);
-      if (native.Width != width || native.Height != height || native.SampleDesc.Count != 1 || input.Width != width * 2 || input.Height != height || input.SampleDesc.Count != 1 || input.ArraySize != 1 || output.Width != width * 2 || output.Height != height || output.SampleDesc.Count != 1 || output.ArraySize != 1 || typed(input.Format) != typed(output.Format)) {
+      const bool native_mismatch = native.Width != width || native.Height != height || native.SampleDesc.Count != 1;
+      const bool input_mismatch = input.Width != width * 2 || input.Height != height || input.SampleDesc.Count != 1 || input.ArraySize != 1;
+      const bool output_mismatch = output.Width != width * 2 || output.Height != height || output.SampleDesc.Count != 1 || output.ArraySize != 1;
+      const bool format_mismatch = typed(input.Format) != typed(output.Format);
+      if (native_mismatch || input_mismatch || output_mismatch || format_mismatch) {
         return false;
       }
       native_format = typed(native.Format);
@@ -528,7 +547,11 @@ namespace sunshine::overlay {
       const auto native = reinterpret_cast<ID3D12Resource *>(native_resource.handle)->GetDesc();
       const auto input = reinterpret_cast<ID3D12Resource *>(source.handle)->GetDesc();
       const auto output = reinterpret_cast<ID3D12Resource *>(destination.handle)->GetDesc();
-      if (native.Width != width || native.Height != height || native.SampleDesc.Count != 1 || input.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || input.Width != width * 2 || input.Height != height || input.SampleDesc.Count != 1 || input.DepthOrArraySize != 1 || output.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || output.Width != width * 2 || output.Height != height || output.SampleDesc.Count != 1 || output.DepthOrArraySize != 1 || typed(input.Format) != typed(output.Format)) {
+      const bool native_mismatch = native.Width != width || native.Height != height || native.SampleDesc.Count != 1;
+      const bool input_mismatch = input.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || input.Width != width * 2 || input.Height != height || input.SampleDesc.Count != 1 || input.DepthOrArraySize != 1;
+      const bool output_mismatch = output.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || output.Width != width * 2 || output.Height != height || output.SampleDesc.Count != 1 || output.DepthOrArraySize != 1;
+      const bool format_mismatch = typed(input.Format) != typed(output.Format);
+      if (native_mismatch || input_mismatch || output_mismatch || format_mismatch) {
         return false;
       }
       native_format = typed(native.Format);

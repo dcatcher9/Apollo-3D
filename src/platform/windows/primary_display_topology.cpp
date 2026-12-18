@@ -85,6 +85,10 @@ namespace platf::primary_display::detail {
     return path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE ? path.sourceInfo.sourceModeInfoIdx : path.sourceInfo.modeInfoIdx;
   }
 
+  bool same_rational(const DISPLAYCONFIG_RATIONAL &left, const DISPLAYCONFIG_RATIONAL &right) {
+    return static_cast<uint64_t>(left.Numerator) * right.Denominator == static_cast<uint64_t>(right.Numerator) * left.Denominator;
+  }
+
   bool same_modes(const detail::snapshot_t &left, const detail::snapshot_t &right) {
     if (left.paths.size() != right.paths.size()) {
       return false;
@@ -96,33 +100,38 @@ namespace platf::primary_display::detail {
       if (match == right.device_paths.end()) {
         return false;
       }
-      const auto j = static_cast<size_t>(match - right.device_paths.begin());
-      const auto &a = left.paths[i];
-      const auto &b = right.paths[j];
-      const auto &am = left.modes[source_index(a)].sourceMode;
-      const auto &bm = right.modes[source_index(b)].sourceMode;
-      const auto &at = a.targetInfo;
-      const auto &bt = b.targetInfo;
-      if (am.width != bm.width || am.height != bm.height || am.pixelFormat != bm.pixelFormat || at.rotation != bt.rotation || at.scaling != bt.scaling || at.outputTechnology != bt.outputTechnology || at.scanLineOrdering != bt.scanLineOrdering || static_cast<uint64_t>(at.refreshRate.Numerator) * bt.refreshRate.Denominator != static_cast<uint64_t>(bt.refreshRate.Numerator) * at.refreshRate.Denominator) {
+      const auto right_index = static_cast<size_t>(match - right.device_paths.begin());
+      const auto &left_path = left.paths[i];
+      const auto &right_path = right.paths[right_index];
+      const auto &left_source = left.modes[source_index(left_path)].sourceMode;
+      const auto &right_source = right.modes[source_index(right_path)].sourceMode;
+      const auto &left_target = left_path.targetInfo;
+      const auto &right_target = right_path.targetInfo;
+      const bool same_source_mode = left_source.width == right_source.width && left_source.height == right_source.height && left_source.pixelFormat == right_source.pixelFormat;
+      const bool same_target_presentation = left_target.rotation == right_target.rotation && left_target.scaling == right_target.scaling && left_target.outputTechnology == right_target.outputTechnology && left_target.scanLineOrdering == right_target.scanLineOrdering;
+      if (!same_source_mode || !same_target_presentation || !same_rational(left_target.refreshRate, right_target.refreshRate)) {
         return false;
       }
-      const auto &as = left.modes[target_index(a)].targetMode.targetVideoSignalInfo;
-      const auto &bs = right.modes[target_index(b)].targetMode.targetVideoSignalInfo;
-      if (as.pixelRate != bs.pixelRate || as.videoStandard != bs.videoStandard || as.activeSize.cx != bs.activeSize.cx || as.activeSize.cy != bs.activeSize.cy || as.totalSize.cx != bs.totalSize.cx || as.totalSize.cy != bs.totalSize.cy || as.scanLineOrdering != bs.scanLineOrdering || static_cast<uint64_t>(as.hSyncFreq.Numerator) * bs.hSyncFreq.Denominator != static_cast<uint64_t>(bs.hSyncFreq.Numerator) * as.hSyncFreq.Denominator || static_cast<uint64_t>(as.vSyncFreq.Numerator) * bs.vSyncFreq.Denominator != static_cast<uint64_t>(bs.vSyncFreq.Numerator) * as.vSyncFreq.Denominator) {
+      const auto &left_signal = left.modes[target_index(left_path)].targetMode.targetVideoSignalInfo;
+      const auto &right_signal = right.modes[target_index(right_path)].targetMode.targetVideoSignalInfo;
+      const bool same_signal_standard = left_signal.pixelRate == right_signal.pixelRate && left_signal.videoStandard == right_signal.videoStandard && left_signal.scanLineOrdering == right_signal.scanLineOrdering;
+      const bool same_signal_size = left_signal.activeSize.cx == right_signal.activeSize.cx && left_signal.activeSize.cy == right_signal.activeSize.cy && left_signal.totalSize.cx == right_signal.totalSize.cx && left_signal.totalSize.cy == right_signal.totalSize.cy;
+      const bool same_sync_rates = same_rational(left_signal.hSyncFreq, right_signal.hSyncFreq) && same_rational(left_signal.vSyncFreq, right_signal.vSyncFreq);
+      if (!same_signal_standard || !same_signal_size || !same_sync_rates) {
         return false;
       }
-      const auto desktop_a = a.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE ? a.targetInfo.desktopModeInfoIdx : DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
-      const auto desktop_b = b.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE ? b.targetInfo.desktopModeInfoIdx : DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
-      if ((desktop_a == DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID) != (desktop_b == DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID)) {
+      const auto left_desktop = left_path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE ? left_path.targetInfo.desktopModeInfoIdx : DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
+      const auto right_desktop = right_path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE ? right_path.targetInfo.desktopModeInfoIdx : DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
+      if ((left_desktop == DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID) != (right_desktop == DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID)) {
         return false;
       }
-      if (desktop_a != DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID) {
+      if (left_desktop != DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID) {
         // DISPLAYCONFIG_DESKTOP_IMAGE_INFO consists of ten 32-bit signed coordinate
         // fields; compare those fields without including unused union bytes/padding.
-        std::array<LONG, 10> image_a {}, image_b {};
-        std::memcpy(image_a.data(), &left.modes[desktop_a].targetMode, sizeof(image_a));
-        std::memcpy(image_b.data(), &right.modes[desktop_b].targetMode, sizeof(image_b));
-        if (image_a != image_b) {
+        std::array<LONG, 10> left_image {}, right_image {};
+        std::memcpy(left_image.data(), &left.modes[left_desktop].targetMode, sizeof(left_image));
+        std::memcpy(right_image.data(), &right.modes[right_desktop].targetMode, sizeof(right_image));
+        if (left_image != right_image) {
           return false;
         }
       }

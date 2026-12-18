@@ -465,7 +465,11 @@ namespace ar_glasses {
           const int final_height = final_target->rect.bottom - final_target->rect.top;
           const int expected_width = active_target.rect.right - active_target.rect.left;
           const int expected_height = active_target.rect.bottom - active_target.rect.top;
-          if (!physical_adapter_contract_valid(active_target.adapter_id, final_target->adapter_id) || final_width != expected_width || final_height != expected_height || final_target->refresh_millihz != active_target.refresh_millihz || final_target->mode != active_target.mode || final_target->hdr.active != active_target.hdr.active || (virtual_hdr_active && !final_target->hdr.active)) {
+          const bool adapter_changed = !physical_adapter_contract_valid(active_target.adapter_id, final_target->adapter_id);
+          const bool size_changed = final_width != expected_width || final_height != expected_height;
+          const bool mode_changed = final_target->refresh_millihz != active_target.refresh_millihz || final_target->mode != active_target.mode;
+          const bool hdr_changed = final_target->hdr.active != active_target.hdr.active || (virtual_hdr_active && !final_target->hdr.active);
+          if (adapter_changed || size_changed || mode_changed || hdr_changed) {
             BOOST_LOG(info) << "AR output contract changed during final placement; waiting for the topology controller to rebuild from the stable state."sv;
             return false;
           }

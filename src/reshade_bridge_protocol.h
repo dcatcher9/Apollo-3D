@@ -188,7 +188,13 @@ namespace reshade_bridge {
   // raster, format and transfer. Without a consumer the producer publishes exactly this, with
   // generation, nonce and handles zero, and allocates no ring (a status-only observer).
   [[nodiscard]] constexpr bool valid_source_metadata(const metadata_t &m) {
-    return m.signature == magic && m.protocol_version == version && m.metadata_bytes == sizeof(metadata_t) && m.producer_pid != 0 && m.producer_creation_time != 0 && m.window != 0 && m.generation <= max_generation && m.source_width != 0 && m.source_width <= max_source_width && m.source_height != 0 && m.source_height <= max_source_height && m.packed_width == m.source_width * 2 && m.packed_width <= max_packed_width && m.packed_height == m.source_height && m.packed_width % 4 == 0 && m.packed_height % 2 == 0 && m.image_layout == layout::full_sbs_left_first && supported_format(m.dxgi_format, m.color_transfer);
+    const bool header_valid = m.signature == magic && m.protocol_version == version && m.metadata_bytes == sizeof(metadata_t);
+    const bool producer_identified = m.producer_pid != 0 && m.producer_creation_time != 0 && m.window != 0;
+    const bool generation_in_range = m.generation <= max_generation;
+    const bool source_size_valid = m.source_width != 0 && m.source_width <= max_source_width && m.source_height != 0 && m.source_height <= max_source_height;
+    const bool packed_size_valid = m.packed_width == m.source_width * 2 && m.packed_width <= max_packed_width && m.packed_height == m.source_height && m.packed_width % 4 == 0 && m.packed_height % 2 == 0;
+    const bool image_valid = m.image_layout == layout::full_sbs_left_first && supported_format(m.dxgi_format, m.color_transfer);
+    return header_valid && producer_identified && generation_in_range && source_size_valid && packed_size_valid && image_valid;
   }
 
   [[nodiscard]] constexpr bool valid_metadata(const metadata_t &m) {

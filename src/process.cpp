@@ -410,7 +410,11 @@ namespace proc {
   void process_display_context_test_access::configure(proc_t &process, const testing::native_edges_t &edges) {
     std::lock_guard lock(process_state_mutex);
     const auto &io = edges.display_io;
-    if (!edges.encoder_probing_allowed || !edges.recover_primary || !edges.remote_starting || !edges.remote_awaiting || !edges.remote_ended || !edges.map_display_name || !edges.capture_display_names || !edges.start_hdr_worker || !edges.topology || !edges.query_mode || !edges.change_mode || !edges.record_mode || !edges.baseline_active || !edges.settings_unavailable || !io.prepare || !io.create || !io.bind || !io.promote || !io.restore || !io.pause || !io.reactivate || !io.query || !io.query_retirement || !io.remove || !io.now || !io.sleep || !io.restore_cursor) {
+    const bool session_edge_missing = !edges.encoder_probing_allowed || !edges.recover_primary || !edges.remote_starting || !edges.remote_awaiting || !edges.remote_ended;
+    const bool display_edge_missing = !edges.map_display_name || !edges.capture_display_names || !edges.start_hdr_worker || !edges.topology || !edges.query_mode || !edges.change_mode || !edges.record_mode || !edges.baseline_active || !edges.settings_unavailable;
+    const bool display_lifecycle_edge_missing = !io.prepare || !io.create || !io.bind || !io.promote || !io.restore || !io.pause || !io.reactivate || !io.query || !io.query_retirement || !io.remove;
+    const bool display_utility_edge_missing = !io.now || !io.sleep || !io.restore_cursor;
+    if (session_edge_missing || display_edge_missing || display_lifecycle_edge_missing || display_utility_edge_missing) {
       throw std::invalid_argument("A process display fixture must replace every native edge");
     }
     process._test_edges = edges;

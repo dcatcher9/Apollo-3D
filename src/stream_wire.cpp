@@ -188,7 +188,14 @@ namespace stream {
   ) {
     constexpr std::int64_t u16_max = std::numeric_limits<std::uint16_t>::max();
     constexpr std::int64_t u32_max = std::numeric_limits<std::uint32_t>::max();
-    if (ack.status < live_video_mode_ack_e::applied || ack.status > live_video_mode_ack_e::failed || ack.request_id < 0 || ack.request_id > u32_max || (ack.applied_sbs_mode < video::SBS_OFF || ack.applied_sbs_mode > video::SBS_GAME_SBS) || ack.applied_source_width < 0 || ack.applied_source_width > u16_max || ack.applied_source_height < 0 || ack.applied_source_height > u16_max || ack.applied_encoded_width < 0 || ack.applied_encoded_width > u16_max || ack.applied_encoded_height < 0 || ack.applied_encoded_height > u16_max || ack.applied_framerate_x100 < 0 || ack.applied_framerate_x100 > u32_max || ack.applied_bitrate_kbps < 0 || ack.applied_bitrate_kbps > u32_max || ack.applied_generation == 0) {
+    const bool status_out_of_range = ack.status < live_video_mode_ack_e::applied || ack.status > live_video_mode_ack_e::failed;
+    const bool request_id_out_of_range = ack.request_id < 0 || ack.request_id > u32_max;
+    const bool sbs_mode_out_of_range = ack.applied_sbs_mode < video::SBS_OFF || ack.applied_sbs_mode > video::SBS_GAME_SBS;
+    const bool source_size_out_of_range = ack.applied_source_width < 0 || ack.applied_source_width > u16_max || ack.applied_source_height < 0 || ack.applied_source_height > u16_max;
+    const bool encoded_size_out_of_range = ack.applied_encoded_width < 0 || ack.applied_encoded_width > u16_max || ack.applied_encoded_height < 0 || ack.applied_encoded_height > u16_max;
+    const bool rate_out_of_range = ack.applied_framerate_x100 < 0 || ack.applied_framerate_x100 > u32_max || ack.applied_bitrate_kbps < 0 || ack.applied_bitrate_kbps > u32_max;
+    const bool generation_missing = ack.applied_generation == 0;
+    if (status_out_of_range || request_id_out_of_range || sbs_mode_out_of_range || source_size_out_of_range || encoded_size_out_of_range || rate_out_of_range || generation_missing) {
       return false;
     }
 
