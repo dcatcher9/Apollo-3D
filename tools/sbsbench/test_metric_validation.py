@@ -10,6 +10,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1627,12 +1628,27 @@ class ReportEvidenceContractTests(unittest.TestCase):
                       encoding="utf-8") as stream:
                 json.dump(snapshot, stream)
 
-            for run_dir, payload in (
-                    (control_dir, control_payload),
-                    (treatment_dir, treatment_payload)):
-                with open(os.path.join(run_dir, "results.json"), "w",
-                          encoding="utf-8") as stream:
-                    json.dump(payload, stream)
+            def write_fixture_results(root):
+                for run_dir, payload in (
+                        (control_dir, control_payload),
+                        (treatment_dir, treatment_payload)):
+                    meta = dict(payload["meta"], clips_root=root)
+                    with open(os.path.join(run_dir, "results.json"), "w",
+                              encoding="utf-8") as stream:
+                        json.dump(dict(payload, meta=meta), stream)
+
+            # Both reports index "demo" frame 0. Retire the first root so any stale
+            # source path fails while rendering the second report's original-source audit.
+            import build_report
+            with mock.patch.dict(os.environ):
+                with tempfile.TemporaryDirectory() as first_root:
+                    shutil.copytree(clip_dir, os.path.join(first_root, "demo"))
+                    write_fixture_results(first_root)
+                    build_report.main([control_dir, treatment_dir, os.path.join(directory, "first.html")])
+                write_fixture_results(clips_root)
+                build_report.main([control_dir, treatment_dir, os.path.join(directory, "second.html")])
+                self.assertEqual(build_report.source_path("demo", 0),
+                                 os.path.join(clip_dir, "frame_00000.png"))
 
             report_path = os.path.join(directory, "report.html")
             completed = subprocess.run(

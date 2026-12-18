@@ -56,6 +56,11 @@ import oracle_common  # noqa: E402
 import offline_oracle_report  # noqa: E402  (optional diagnostic appendix only)
 
 
+def _read_json(path):
+    with open(path, encoding="utf-8") as stream:
+        return json.load(stream)
+
+
 def _validate_metric_runtime(run, side, expected):
     """Require report inputs to use the numeric runtime active for this report."""
     observed = run.get("meta", {}).get("metric_runtime")
@@ -109,7 +114,7 @@ def _clip_name(clip):
     mp = os.path.join(CLIPS_ROOT, clip, "meta.json")
     if os.path.exists(mp):
         try:
-            return json.load(open(mp)).get("name", clip)
+            return _read_json(mp).get("name", clip)
         except Exception:
             pass
     return clip
@@ -352,7 +357,7 @@ def _shear_evidence_for_run(run, clip, idx):
     shape_path = os.path.join(run, clip, "warp_map_shape.json")
     if not exact or not source or not mapping_path or not os.path.exists(shape_path):
         return None
-    shape = json.load(open(shape_path, encoding="utf-8"))
+    shape = _read_json(shape_path)
     mapping = sbsbench.load_warp_mapping(mapping_path, shape)
     source_rgb = sbsbench.load_rgb(source)
     measured = []
@@ -439,7 +444,7 @@ def _exact_source_evidence_for_run(run, clip, idx):
     shape_path = os.path.join(run, clip, "warp_map_shape.json")
     if not output_path or not mapping_path or not source or not os.path.exists(shape_path):
         return None
-    shape = json.load(open(shape_path, encoding="utf-8"))
+    shape = _read_json(shape_path)
     mapping = sbsbench.load_warp_mapping(mapping_path, shape)
     output = sbsbench.load_rgb(output_path)
     if output.shape[:2] != mapping.shape:
@@ -481,7 +486,7 @@ def _detector_inputs_for_run(run, clip, idx):
         return None
     if not os.path.exists(shape_path):
         return None
-    shape = json.load(open(shape_path, encoding="utf-8"))
+    shape = _read_json(shape_path)
     mapping = sbsbench.load_warp_mapping(mapping_path, shape)
     output = sbsbench.load_rgb(output_path)
     source = sbsbench.load_rgb(input_path)
@@ -1063,7 +1068,7 @@ def expected_flat(run, clip):
         return bool(value)
     mp = os.path.join(CLIPS_ROOT, clip, "meta.json")
     try:
-        return bool(json.load(open(mp)).get("expected_flat"))
+        return bool(_read_json(mp).get("expected_flat"))
     except Exception:
         return False
 
@@ -2218,6 +2223,15 @@ def main(argv=None):
     global TREAT_TAG, colmax, ctrl_agg, ctrl_dir, treat_agg, treat_dir
     # Threshold-ordered tables derived from the declarations above.
     global COLS, DEF_BY_KEY, METRIC_DEFS, SHORT, THR, THRESHOLD_CFG
+
+    # Clip IDs and even run directories can be reused between reports in one process.
+    source_files.cache_clear()
+    gt_depth_files.cache_clear()
+    gt_flow_files.cache_clear()
+    run_files.cache_clear()
+    _NAME_CACHE.clear()
+    EVIDENCE_METADATA.clear()
+
     argv = sys.argv[1:] if argv is None else list(argv)
     ctrl_dir, treat_dir, out_html = argv[0], argv[1], argv[2]
     try:
@@ -2237,9 +2251,9 @@ def main(argv=None):
     else:
         os.environ.setdefault(sbsbench.SEQUENCE_SPATIAL_BACKEND_ENV, "thread")
 
-    CTRL = json.load(open(os.path.join(ctrl_dir, "results.json")))
-    TREAT = json.load(open(os.path.join(treat_dir, "results.json")))
-    THRESHOLD_CFG = json.load(open(os.path.join(SCRIPT_DIR, "thresholds.json")))
+    CTRL = _read_json(os.path.join(ctrl_dir, "results.json"))
+    TREAT = _read_json(os.path.join(treat_dir, "results.json"))
+    THRESHOLD_CFG = _read_json(os.path.join(SCRIPT_DIR, "thresholds.json"))
     THR = THRESHOLD_CFG["metrics"]
     CURRENT_METRIC_SHA = run_eval.metric_contract_sha()
     CURRENT_LABEL_SHA = run_eval.label_contract_sha()
