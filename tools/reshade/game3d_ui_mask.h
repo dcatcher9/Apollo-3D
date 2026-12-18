@@ -215,10 +215,20 @@ namespace sunshine_game3d::ui_mask {
   // tags of one Present interval (same_tag_interval), or DLSS-G inputs of one
   // NGX evaluation (its single sequence and epoch, captured at one call). An
   // input of DLSS-G's evaluation never pairs exactly with a Streamline tag.
+  // The Present interval alone cannot tell two frames tagged between the same
+  // two Presents apart (a game that tags from a thread its Present does not
+  // wait for). Two tags that both name their frame (slSetTagForFrame) and
+  // name different ones are therefore not a batch; a tag without a frame
+  // identity, which is optional, keeps the interval rule.
   inline bool same_batch(const boundary &a, std::uint64_t current_a, const boundary &b, std::uint64_t current_b) {
     if (a.frame_generation_evaluation != b.frame_generation_evaluation) return false;
     if (a.frame_generation_evaluation &&
         (!a.source.sequence || a.source.sequence != b.source.sequence || a.source.epoch != b.source.epoch))
+      return false;
+    if (!a.frame_generation_evaluation && a.source.source_frame_explicit && b.source.source_frame_explicit &&
+        (a.source.source_frame_has_numeric && b.source.source_frame_has_numeric ?
+          a.source.source_frame_numeric != b.source.source_frame_numeric :
+          a.source.source_frame_token != b.source.source_frame_token))
       return false;
     return same_tag_interval(a.source_present_generation, current_a, b.source_present_generation, current_b);
   }

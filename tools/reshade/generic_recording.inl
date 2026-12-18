@@ -431,6 +431,15 @@ static void on_execute_secondary(command_list *cmd_list, command_list *secondary
     if (target_state.is_queue)
       lock.lock();
 
+    // merge() takes the executed list's depth binding, which is what a D3D12
+    // bundle's caller inherits. A D3D11 ExecuteCommandList never leaves the
+    // deferred context's binding on the executing context: it restores that
+    // context's own state or clears it (and a cleared context binds targets
+    // again before it draws). Keeping the executor's binding stops its later
+    // draws being counted for the deferred context's last depth buffer.
+    const auto own_depth_stencil = target_state.current_depth_stencil;
     target_state.merge(source_state, tracking_demand(cmd_list->get_device()));
+    if (cmd_list->get_device()->get_api() == device_api::d3d11)
+      target_state.current_depth_stencil = own_depth_stencil;
   }
 }

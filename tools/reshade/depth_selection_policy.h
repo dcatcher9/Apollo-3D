@@ -187,6 +187,21 @@ namespace sunshine_depth {
     return result;
   }
 
+  // How far a depth buffer's width/height may differ from the output's and
+  // still count as the same shape. The original 0.1 is kept from 16:9 up
+  // (5.6% of 16:9, less of a wider output); below 16:9 the same 5.6% of the
+  // output's own aspect applies, because a fixed 0.1 is 7.5% of 4:3 and 18%
+  // of a 9:16 portrait output, where a 2:3 buffer would pass as aligned and
+  // be stretched over the picture.
+  constexpr double aspect_tolerance(double output_aspect) {
+    constexpr double reference = 16.0 / 9.0;
+    return output_aspect >= reference ? .1 : .1 * output_aspect / reference;
+  }
+  // 16:9 and wider keep 0.1 exactly; 4:3 no longer admits 5:4 (0.083 apart),
+  // and a 9:16 output no longer admits a 2:3 buffer (0.104 apart).
+  static_assert(aspect_tolerance(1920.0 / 1080) == .1 && aspect_tolerance(3440.0 / 1440) == .1 &&
+    aspect_tolerance(4.0 / 3) < 4.0 / 3 - 5.0 / 4 && aspect_tolerance(9.0 / 16) < 2.0 / 3 - 9.0 / 16);
+
   // Default geometry eligibility; the caller adds only the original similar-aspect
   // term. Quarter resolution includes common upscaling modes; aspect agreement
   // excludes square and skinny shadow targets.
@@ -195,7 +210,8 @@ namespace sunshine_depth {
       return false;
     const double x = double(width) / output_width, y = double(height) / output_height;
     return x >= .25 && x <= 2 && y >= .25 && y <= 2 &&
-           std::abs(double(width) / height - double(output_width) / output_height) <= .1;
+           std::abs(double(width) / height - double(output_width) / output_height) <=
+             aspect_tolerance(double(output_width) / output_height);
   }
 
   struct candidate_info {
@@ -221,7 +237,19 @@ namespace sunshine_depth {
     unsigned good_samples = 0, bad_samples = 0;
     bool confirmed_good = false;
     std::uint64_t sampled_frame = 0;
+    // Whether the source may be shown: confirmed, and its latest sample did
+    // not contradict that. A flat sample (a view with almost nothing between
+    // the planes: a sky at the far plane) is missing evidence, not a
+    // contradiction: sample() counts it, and bad_samples_required of them in
+    // a row end the confirmation. Until then the source keeps showing its own
+    // depth instead of dropping to mono for one empty view.
+    constexpr bool qualified() const {
+      return confirmed_good && (quality.kind == content_kind::useful || quality.kind == content_kind::flat);
+    }
   };
+  static_assert(candidate_evidence{{content_kind::flat}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, true}.qualified() &&
+    !candidate_evidence{{content_kind::unreliable}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, true}.qualified() &&
+    !candidate_evidence{{content_kind::flat}}.qualified());
 
   struct selection_result {
     std::uint64_t id = 0;
@@ -716,7 +744,8 @@ namespace sunshine_depth {
         height = info.viewport_height;
       }
       const double x = width / info.output_width, y = height / info.output_height;
-      if (x > 1 || y > 1 || std::abs(width / height - double(info.output_width) / info.output_height) > .1)
+      if (x > 1 || y > 1 || std::abs(width / height - double(info.output_width) / info.output_height) >
+            aspect_tolerance(double(info.output_width) / info.output_height))
         return 0;
       return float(std::min(x, y));
     }

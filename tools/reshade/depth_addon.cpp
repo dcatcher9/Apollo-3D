@@ -385,6 +385,9 @@ static void on_init_command_queue(command_queue *cmd_queue)
     return;
 
   generic_depth_device_data *const device_data = cmd_queue->get_device()->get_private_data<generic_depth_device_data>();
+  // on_present walks this list under s_mutex; a queue can be created on
+  // another thread during a Present (a swapchain or Frame Generation change).
+  const std::unique_lock<std::shared_mutex> lock(s_mutex);
   device_data->queues.push_back(cmd_queue);
 }
 static void on_destroy_command_queue(command_queue *cmd_queue)
@@ -392,11 +395,15 @@ static void on_destroy_command_queue(command_queue *cmd_queue)
   if (cmd_queue->get_private_data<state_tracking>() == nullptr)
     return;
   capture_inputs::retire_queue(cmd_queue);
-  cmd_queue->destroy_private_data<state_tracking>();
 
   device *const device = cmd_queue->get_device();
   generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
-  device_data->queues.erase(std::remove(device_data->queues.begin(), device_data->queues.end(), cmd_queue), device_data->queues.end());
+  {
+    // Out of the list on_present walks (under s_mutex) before its state goes.
+    const std::unique_lock<std::shared_mutex> lock(s_mutex);
+    device_data->queues.erase(std::remove(device_data->queues.begin(), device_data->queues.end(), cmd_queue), device_data->queues.end());
+  }
+  cmd_queue->destroy_private_data<state_tracking>();
 }
 
 static void on_init_effect_runtime(effect_runtime *runtime)

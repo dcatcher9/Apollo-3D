@@ -214,7 +214,7 @@ static std::vector<sunshine_depth_capture::source_observation> capture_observati
     observations.push_back({info.identity, info.layout_epoch, info.last_used_in_frame,
       {info.desc.texture.width, info.desc.texture.height, static_cast<uint32_t>(info.desc.texture.format),
        region.x, region.y, region.width, region.height},
-      e && e->confirmed_good && e->quality.kind == sunshine_depth::content_kind::useful, idle});
+      e && e->qualified(), idle});
   }
   return observations;
 }
@@ -616,7 +616,7 @@ static generic_depth_data::member_view *select_captured_depth(effect_runtime *ru
         const auto region = effective_capture_region(info);
         const sunshine_depth_capture::geometry shape {info.desc.texture.width, info.desc.texture.height,
           static_cast<uint32_t>(info.desc.texture.format), region.x, region.y, region.width, region.height};
-        if (!evidence || (evidence->confirmed_good && evidence->quality.kind == sunshine_depth::content_kind::useful) ||
+        if (!evidence || evidence->qualified() ||
           !(shape == primary->shape) || info.last_used_in_frame != device_data.frame_index ||
           info.last_frame_stats.total.drawcalls == 0 ||
           std::find(group.members.begin(), group.members.begin() + group.count, info.identity) != group.members.begin() + group.count)

@@ -35,7 +35,7 @@ static bool check_aspect_ratio(float width_to_check, float height_to_check, floa
     return true;
 
   // Accept if dimensions are similar in value
-  return std::abs(aspect_ratio_delta) <= 0.1f && w_ratio <= 1.85f && w_ratio >= 0.5f && h_ratio <= 1.85f && h_ratio >= 0.5f;
+  return std::abs(aspect_ratio_delta) <= static_cast<float>(sunshine_depth::aspect_tolerance(static_cast<double>(width) / height)) && w_ratio <= 1.85f && w_ratio >= 0.5f && h_ratio <= 1.85f && h_ratio >= 0.5f;
 }
 
 static bool valid_depth_viewport(const viewport &view, const resource_desc &desc)
@@ -67,7 +67,8 @@ static bool raw_alignment_assumed(const capture_region &region, uint32_t source_
 {
   return source_width && source_height && color_width && color_height && region.x == 0 && region.y == 0 &&
     region.width == source_width && region.height == source_height &&
-    std::abs(static_cast<float>(source_width) / source_height - static_cast<float>(color_width) / color_height) <= 0.1f &&
+    std::abs(static_cast<float>(source_width) / source_height - static_cast<float>(color_width) / color_height) <=
+      static_cast<float>(sunshine_depth::aspect_tolerance(static_cast<double>(color_width) / color_height)) &&
     check_aspect_ratio(static_cast<float>(region.width), static_cast<float>(region.height),
       static_cast<float>(color_width), static_cast<float>(color_height));
 }

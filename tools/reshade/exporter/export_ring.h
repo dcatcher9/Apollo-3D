@@ -593,6 +593,33 @@ namespace sunshine_exporter {
       return wire::slot_count;
     }
 
+    // Whether the consumer of the active generation has taken nothing for
+    // consumer_silence_ms (game clock). claimed: this Present found a free slot, which only a
+    // consumer's finished read (or a new ring) provides. A consumer that reads
+    // returns one slot per claim, so a run of Presents that only overwrite
+    // unclaimed slots, or find none, means no reads at all: the host process
+    // ended without withdrawing its request (it clears its nonce only itself),
+    // or stopped polling. The caller then withdraws that request; a host that
+    // is alive asks again under a new nonce on its next poll.
+    bool consumer_silent(bool claimed) {
+      const auto now = sunshine_game3d::clock::game_now();
+      // A pause in the game's own Presents is not the consumer's silence.
+      const bool paused = now < silent_seen_ || now - silent_seen_ > 1000;
+      silent_seen_ = now;
+      if (claimed || paused || !generation_ || generation_->id != silent_generation_) {
+        silent_generation_ = generation_ ? generation_->id : 0;
+        silent_since_ = now;
+        return false;
+      }
+      return now - silent_since_ >= consumer_silence_ms;
+    }
+
+    // Clears the active generation's request when it is still the current one.
+    void withdraw_request() {
+      if (generation_)
+        InterlockedCompareExchange64(reinterpret_cast<volatile LONG64 *>(&shared_->consumer_nonce), 0, static_cast<LONG64>(generation_->nonce));
+    }
+
     template<class Views>
     void retire_destroyed_generation(const Views &release_views) {
       if (retired_ && retired_->finished()) {
@@ -643,7 +670,8 @@ namespace sunshine_exporter {
     // fence reached its sequence, so a ready slot is never read early and
     // every fence wake finds its slot ready. A recording retired by reload,
     // focus or nonce changes, or whose overlay composite was never recorded,
-    // is still fenced but never published. A failed signal withdraws the slot
+    // is still fenced but never published; its slot is freed for a later
+    // Present, behind that fence. A failed signal withdraws the slot
     // and deactivates the export (runtime: the reshade_present caller, null
     // from finish_present).
     template<class Counts>
@@ -654,6 +682,15 @@ namespace sunshine_exporter {
       if (!composed && g.overlays[index]) g.overlays[index]->cancel();
       const bool publish = composed && g.runtime && published_runtime_ == g.runtime && read_nonce(*shared_) == g.nonce;
       if (publish) complete_slot(index, g.pending_qpc, count_output);
+      else if (g.runtime) {
+        // An unpublished slot of an active ring returns to it (a deactivated
+        // ring's slots are reset when it is renewed): left `writing`, no later
+        // Present could take it (acquire_slot takes free and ready slots), and
+        // four such Presents would stop the generation's exports. Its sequence
+        // makes the next writer wait for the work already recorded into it.
+        shared_->slots[index].sequence = g.last_submitted;
+        exchange_state(shared_->slots[index], g.id, wire::slot_state::free, wire::slot_state::writing);
+      }
       HRESULT hr = E_FAIL;
       if (g.backend == api::device_api::d3d11) {
         hr = g.context11->Signal(g.fence11.get(), g.last_submitted);
@@ -777,6 +814,12 @@ namespace sunshine_exporter {
     bool retirement_limit_logged_ = false;
     std::uint64_t next_generation_ = 0;
     std::uint32_t next_slot_ = 0;
+    // consumer_silent: the generation watched and when its consumer last
+    // returned a slot. Well above a host's longest pause between conversions
+    // of a presenting game.
+    std::uint64_t silent_generation_ = 0;
+    std::uint64_t silent_since_ = 0, silent_seen_ = 0;
+    static constexpr std::uint64_t consumer_silence_ms = 5000;
     // The last request refused for another export protocol, named once.
     std::uint64_t refused_nonce_ = 0;
     std::chrono::steady_clock::time_point retry_at_ {};

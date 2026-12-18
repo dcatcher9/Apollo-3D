@@ -335,7 +335,20 @@ namespace platf::reshade_bridge {
       // requested: no nonce is written for it, and a live connection that stops fitting is
       // withdrawn, so the producer neither allocates a ring nor packs stereo for a stream that
       // stays in 2D.
-      if (wire::valid_source_metadata(metadata) && metadata.adapter_luid == adapter_luid_) {
+      // A game on another adapter can never be read here (the slots are opened on this device),
+      // so no ring is requested for it either; it is named once per producer.
+      if (wire::valid_source_metadata(metadata) && metadata.adapter_luid != adapter_luid_) {
+        if (mismatched_pid_ != pid_ || mismatched_creation_ != process_creation_) {
+          mismatched_pid_ = pid_;
+          mismatched_creation_ = process_creation_;
+          BOOST_LOG(warning) << "ReShade SBS: the game in process " << pid_
+                             << " renders on a different graphics adapter than this stream's encoder; its Game 3D export cannot be shared, staying in 2D."
+                                " Run the game on the adapter that drives the streamed display.";
+        }
+        withdraw();
+        return std::nullopt;
+      }
+      if (wire::valid_source_metadata(metadata)) {
         const auto placement = wire::place_output(metadata.packed_width, metadata.packed_height, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
         report_fit(metadata, placement, width, height);
         if (placement.fit == wire::output_fit::refused) {
@@ -359,6 +372,11 @@ namespace platf::reshade_bridge {
         if (nonce_) {
           reset_resources();
         }
+        if (std::chrono::steady_clock::now() < next_request_) {
+          // The last ring could not be opened (open_resources): ask again later, not per poll.
+          nonce_ = 0;
+          return std::nullopt;
+        }
         nonce_ = game3d::win32::unique_id();
         // Capabilities and protocol first, then their nonce, then the request itself (full
         // barriers). A producer trusts them only for the nonce they name, so it never applies
@@ -377,6 +395,13 @@ namespace platf::reshade_bridge {
       if (metadata.generation != metadata_.generation) {
         reset_resources();
         if (!open_resources(metadata)) {
+          // The request is withdrawn so the producer stops packing for a ring this device
+          // cannot open, and repeated after a pause instead of on every poll.
+          BOOST_LOG(warning) << "ReShade SBS: cannot open the Game 3D export of process " << pid_ << " (generation "
+                             << metadata.generation << ", " << metadata.packed_width << 'x' << metadata.packed_height
+                             << ", format " << metadata.dxgi_format << "); staying in 2D and retrying in 2 s.";
+          withdraw();
+          next_request_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
           return std::nullopt;
         }
         metadata_ = metadata;
@@ -911,6 +936,7 @@ namespace platf::reshade_bridge {
       pid_ = 0;
       window_ = nonce_ = process_creation_ = 0;
       next_attach_ = {};
+      next_request_ = {};
     }
 
     ComPtr<ID3D11Device> device_;
@@ -966,6 +992,11 @@ namespace platf::reshade_bridge {
     // The last producer refused for another export protocol (attach), named once.
     DWORD refused_pid_ = 0;
     std::uint64_t refused_creation_ = 0;
+    // The last producer named for rendering on another adapter (poll_frame).
+    DWORD mismatched_pid_ = 0;
+    std::uint64_t mismatched_creation_ = 0;
+    // Earliest next request after a ring that could not be opened (poll_frame).
+    std::chrono::steady_clock::time_point next_request_ {};
     std::uint64_t reported_generation_ = 0;
     int reported_width_ = 0, reported_height_ = 0;
     // Metadata sequence of the last poll that read the metadata; a change means it was replaced.

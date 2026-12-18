@@ -9,7 +9,12 @@
 namespace sunshine_streamline {
   SUNSHINE_PROBE_INTERNAL {
     unsigned retain_fg_target(void *entry, std::uint64_t ticket) {
-      if (!entry || !TryAcquireSRWLockExclusive(&fg_lock)) { fg_available = false; return UINT32_MAX; }
+      if (!entry) { fg_available = false; return UINT32_MAX; }
+      // Waits for the lock: a game may set Frame Generation On once, through
+      // the pointer this call returns, so a wrapper refused for a busy lock
+      // would lose that call for the session. Every holder only reads or
+      // fills the target table and calls nothing that can take this lock.
+      AcquireSRWLockExclusive(&fg_lock);
       if (!current(ticket)) { ReleaseSRWLockExclusive(&fg_lock); return UINT32_MAX; }
       if (current_fg_target.exchange(entry, std::memory_order_acq_rel) != entry) {
         fg_available = false;

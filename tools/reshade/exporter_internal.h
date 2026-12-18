@@ -175,7 +175,12 @@ namespace sunshine_exporter {
       ring_.identity_.producer_creation_time = (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
       const auto name = std::wstring(wire::mapping_prefix) + std::to_wstring(ring_.identity_.producer_pid);
       *mapping_.put() = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(wire::shared_state_t), name.c_str());
-      if (!mapping_.get() || GetLastError() == ERROR_ALREADY_EXISTS) {
+      // An existing mapping is this module's own only when an earlier publisher of it created
+      // one: the module stays pinned across ReShade's unload at a device loss, and a host that
+      // was attached then still holds the mapping open, so the name outlives that publisher.
+      // Any other existing mapping belongs to a second add-on in this process and is refused.
+      const bool exists = GetLastError() == ERROR_ALREADY_EXISTS;
+      if (!mapping_.get() || (exists && !mapping_created_.load(std::memory_order_acquire))) {
         log(reshade::log::level::error, "Sunshine SBS: cannot create a unique per-process mapping");
         return false;
       }
@@ -183,9 +188,20 @@ namespace sunshine_exporter {
       if (!ring_.shared_) {
         return false;
       }
-      // New paging-file mappings are zeroed; publish the versioned layout before callbacks start.
-      new (ring_.shared_) wire::shared_state_t {};
-      ring_.publish(ring_.identity_);
+      if (exists) {
+        // The attached host reads this state now, so it is not cleared under it. The earlier
+        // publisher left its identity published (unload); generation numbers start again here,
+        // so the host's request is cleared first: it asks again under a new nonce and drops the
+        // resources of the earlier generations (reset_resources) before it can match a number.
+        InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&ring_.shared_->consumer_nonce), 0);
+        ring_.publish(ring_.identity_, true);
+        log(reshade::log::level::info, "Sunshine SBS: exporter mapping kept by an attached host; reusing it");
+      } else {
+        // New paging-file mappings are zeroed; publish the versioned layout before callbacks start.
+        new (ring_.shared_) wire::shared_state_t {};
+        ring_.publish(ring_.identity_);
+      }
+      mapping_created_.store(true, std::memory_order_release);
       if (!debug_dump_.initialize(ring_.identity_.producer_pid, ring_.identity_.producer_creation_time))
         log(reshade::log::level::warning, "Sunshine Game 3D: optional diagnostic mailbox unavailable");
       // The protocol is named so a pairing with an older host, which ignores this mapping
@@ -898,6 +914,13 @@ namespace sunshine_exporter {
         ++proof.output.dropped;
         log_output(runtime, proof, sunshine_game3d::clock::game_now());
       } else if (overwrote) ++proof.output.overwritten_unconsumed;
+      if (ring_.consumer_silent(index != wire::slot_count && !overwrote)) {
+        // Nothing reads this ring: stop rendering and packing stereo for it.
+        if (index != wire::slot_count) store_state(ring_.shared_->slots[index], ring_.generation_->id, wire::slot_state::free);
+        ring_.withdraw_request();
+        ring_.deactivate(runtime, "consumer_silent");
+        return;
+      }
       if (index != wire::slot_count) {
         auto &slot = ring_.shared_->slots[index];
         // A nonce replacement races only on metadata. Do not issue new old-generation work.
@@ -1079,6 +1102,8 @@ namespace sunshine_exporter {
     static bool describe(api::effect_runtime *runtime, runtime_t &proof, source_t &source);
 
     handle_t mapping_;
+    // This module created the process's export mapping before (init).
+    static inline std::atomic<bool> mapping_created_ {false};
     sunshine_game3d::debug_dump debug_dump_;
     std::mutex mutex_;
     std::unordered_map<api::effect_runtime *, runtime_t> runtimes_;

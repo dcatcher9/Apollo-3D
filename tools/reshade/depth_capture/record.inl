@@ -35,8 +35,10 @@ namespace sunshine_streamline::depth_capture {
     void end_nomination(const input &value) { end_nomination(value.provider, nomination_of(value)); }
 
     // A metadata-only nomination: source authority without GPU storage.
+    // discard takes a reused pixel slot's cached storage, for release after
+    // the capture lock (release_storage's rule).
     std::uint64_t record_nomination(const input &value, std::uint64_t normalized_source,
-        std::uint64_t cookie, const recording_ref &recording) {
+        std::uint64_t cookie, const recording_ref &recording, storage_list *discard) {
       // Keep the GPU-capable pool available while trying alternate tags in one
       // evaluation. A metadata-only high-resolution nomination must not occupy
       // the last slot that could capture the ordinary depth tag.
@@ -45,6 +47,10 @@ namespace sunshine_streamline::depth_capture {
       if (found == capture_pool.slots.end()) {
         found = std::find_if(capture_pool.slots.begin(), pixel_end, reclaimable);
         if (found == pixel_end) return 0;
+      }
+      if (discard) {
+        retire_storage(*discard, found->texture);
+        retire_storage(*discard, found->published);
       }
       *found = {};
       found->nomination_only = true;
@@ -397,6 +403,11 @@ namespace sunshine_streamline::depth_capture {
         diagnostic->array_size = value.source->desc.DepthOrArraySize; diagnostic->samples = value.source->desc.SampleDesc.Count;
       }
     }
+    // Storage replaced under the lock is released after it, on a pool thread
+    // (Release of a large committed resource can take milliseconds on the
+    // game's recording thread), except what is released before an allocation
+    // to bound its peak (discarded.clear() below).
+    pooled_storage discarded;
     const auto reject = [&](status result, record_stage stage) -> std::uint64_t {
       if (diagnostic) { diagnostic->result = result; diagnostic->stage = stage; }
       if (!preservation_only && !value.pixels_required) set_attempt(value.provider, result);
@@ -404,7 +415,7 @@ namespace sunshine_streamline::depth_capture {
         // Pixel capability must not determine source authority. This carries
         // the validated source through original evaluation completion and real
         // submission without fabricating an owned copy or another source.
-        const auto ticket = record_nomination(value, nomination_source, nomination_command, nomination_recording);
+        const auto ticket = record_nomination(value, nomination_source, nomination_command, nomination_recording, &discarded);
         if (ticket) {
           for (auto &entry : capture_pool.slots) if (entry.id == ticket) {
             entry.nomination_only = entry.source_nominated = true;
@@ -488,11 +499,6 @@ namespace sunshine_streamline::depth_capture {
     // Copy-out storage this call failed to allocate or register.
     bool copy_out_refused = false;
     std::uint64_t reservation{};
-    // Storage replaced under the lock is released after it, on a pool thread
-    // (Release of a large committed resource can take milliseconds on the
-    // game's recording thread), except what is released before an allocation
-    // to bound its peak (discarded.clear() below).
-    pooled_storage discarded;
     for (unsigned attempt = 0;; ++attempt) {
       std::unique_lock lock(mutex);
       valid_nomination = false;

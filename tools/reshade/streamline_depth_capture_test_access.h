@@ -758,7 +758,8 @@ namespace sunshine_streamline::depth_capture {
       const slot *replacement, std::uint64_t bytes, bool live, std::uint64_t own,
       std::vector<std::shared_ptr<texture_reference>> *discard);
     std::uint64_t record_nomination(const input &value, std::uint64_t normalized_source,
-      std::uint64_t cookie, const recording_ref &recording);
+      std::uint64_t cookie, const recording_ref &recording,
+      std::vector<std::shared_ptr<texture_reference>> *discard = nullptr);
     bool reusable_preserved(const slot &entry, const input &value, std::uint64_t recording);
     void describe_packet(const slot &value, std::uint64_t consumer, packet &out);
     void expire_association(queue_state &owner, std::uint64_t now);

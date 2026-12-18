@@ -24,6 +24,12 @@ namespace sunshine_game3d::ui_mask {
       // The last set_request (refresh) and acquire_all (reader) ticks.
       std::uint64_t refreshed{}, acquired{};
       unsigned latest_kinds{};
+      // The newest tag call accepted for each kind (index: priority()). Kinds
+      // are ordered one by one: a game that tags two kinds from two threads
+      // can deliver the earlier call second, and it is still that kind's
+      // newest. latest_sequence stays the newest call of any kind (the one
+      // the diagnostic describes).
+      std::array<std::uint64_t, source_count + 1> kind_sequence{};
       std::array<slot, snapshot_capacity> snapshots;
       diagnostic_snapshot diagnostic;
       std::uint64_t diagnostic_reservation{};
@@ -57,6 +63,7 @@ namespace sunshine_game3d::ui_mask {
       for (auto &item : value.snapshots) retire(item, values, count);
       value.latest_sequence = 0;
       value.latest_kinds = 0;
+      value.kind_sequence = {};
       value.generation = ++owner().serial;
       value.diagnostic = {};
       value.diagnostic_reservation = 0;
@@ -304,10 +311,7 @@ namespace sunshine_game3d::ui_mask {
     const auto rank = priority(where.kind);
     if (!rank) return refuse(begin_stage::kind_filtered);
     const auto kind_bit = 1u << rank;
-    const auto newer = [&](const entry &item) {
-      return source.sequence > item.latest_sequence ||
-        (source.sequence == item.latest_sequence && !(item.latest_kinds & kind_bit));
-    };
+    const auto newer = [&](const entry &item) { return source.sequence > item.kind_sequence[rank]; };
     const auto first = (rank - 1) * snapshots_per_source;
     std::uint64_t runtime{}, filtered_runtime{}, stale_runtime{};
     unsigned matches_count = 0;
@@ -337,13 +341,19 @@ namespace sunshine_game3d::ui_mask {
     for (auto &item : state.entries) if (item.wanted.runtime == runtime &&
         matches(item, source.epoch, source.observation_revision, source.viewport, source.tick) && newer(item)) {
       if (!(item.wanted.allowed_kinds & source_mask(where.kind))) { stage = begin_stage::kind_filtered; break; }
-      if (source.sequence != item.latest_sequence) item.latest_kinds = 0;
-      item.latest_sequence = source.sequence;
-      item.latest_kinds |= kind_bit;
-      item.diagnostic = {};
-      item.diagnostic.wanted = item.wanted;
-      item.diagnostic.latest_boundary = where;
-      item.diagnostic_reservation = 0;
+      item.kind_sequence[rank] = source.sequence;
+      // A kind's call that arrives after a later call of another kind is
+      // taken, but the diagnostic keeps describing the latest call.
+      const bool latest = source.sequence >= item.latest_sequence;
+      if (source.sequence > item.latest_sequence) item.latest_kinds = 0;
+      if (latest) {
+        item.latest_sequence = source.sequence;
+        item.latest_kinds |= kind_bit;
+        item.diagnostic = {};
+        item.diagnostic.wanted = item.wanted;
+        item.diagnostic.latest_boundary = where;
+        item.diagnostic_reservation = 0;
+      }
 #ifdef SUNSHINE_STREAMLINE_PROBE_TEST
       item.last_attempt = where;
 #endif
@@ -394,13 +404,15 @@ namespace sunshine_game3d::ui_mask {
           snapshot.reservation = result.reservation; snapshot.origin = where;
           snapshot.origin.source_present_generation = input.source_present_generation;
           snapshot.source = input.source;
-          item.diagnostic_reservation = result.reservation;
-          item.diagnostic.record_attempted = true;
+          if (latest) {
+            item.diagnostic_reservation = result.reservation;
+            item.diagnostic.record_attempted = true;
+          }
           stage = begin_stage::none;
           break;
         }
       }
-      if (stage != begin_stage::none) item.diagnostic.begin_refusal = stage;
+      if (stage != begin_stage::none && latest) item.diagnostic.begin_refusal = stage;
       break;
     }
     if (stage != begin_stage::none) ++state.begin_refusals[std::size_t(stage)];

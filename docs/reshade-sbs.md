@@ -612,7 +612,9 @@ copies outside it, so a slow D3D12 allocation never stalls the Present thread or
 thread. A retired copy of another device (the ring of a replaced device) is destroyed under the
 lock that device's `destroy_device` takes, so the device cannot go first. A retired copy is due
 2 s after it was retired, never earlier, even when another thread retired it after the Present
-read its clock. The depth owner observes the effects
+read its clock; one that a game list still carries, or whose write may still be pending, when its
+ring is retired (a new copy shape, a scope change) is due after 10 s like a census copy, because
+that list may still run and write it. The depth owner observes the effects
 list, the immediate list and the queue once per Present (`observe_present`), and later copies on
 the registered immediate list skip their repeated interface checks.
 
@@ -1601,7 +1603,15 @@ frame generation or on queue timing; the mask then protects the current frame. H
 needed it: with DLSS-G on, differencing HUD-less with the presented color changed nearly every
 pixel, while its same-batch HUD-less and Backbuffer differed only in the UI (5.7-12.8% of pixels,
 over 200 of 256 tiles unchanged). A manual HUD-less choice captures the Backbuffer only for this
-pairing.
+pairing. Two tags that both name their frame (`slSetTagForFrame`) and name different frames are
+never a batch, whatever the Present interval: a game that tags from a thread its Present does not
+wait for can tag two frames between the same two Presents. Tags without a frame identity, which is
+optional, keep the interval rule.
+
+Each kind's tags are ordered by their own call serial. A game that tags two kinds from two threads
+can deliver the earlier call second; it is still that kind's newest and is captured (before, it
+was refused as not newer than the other kind's call, and that kind's previous snapshot stayed
+offered for up to 250 ms). The capture diagnostic keeps describing the latest call of any kind.
 
 Without a same-batch Backbuffer, counting proposes the presented color of the Present
 after the tag for a snapshot's first offer (`ui_mask::pair_hudless_present`): a current source
@@ -7079,7 +7089,16 @@ The unified `SunshineSBS.addon64` includes the scene-depth selector and replaces
 this game. On D3D11 and D3D12 its selection is always content-based: it allows native and
 reduced-resolution candidates, then samples raw depth contents asynchronously. Repeated useful
 samples can promote a scene buffer above a busier flat buffer; repeated bad samples allow recovery without switching on
-one menu or transition frame. A currently accepted source no longer blocks all other accepted
+one menu or transition frame. A confirmed source stays shown through those bad samples when they
+are only flat (a view with almost nothing between the depth planes, such as a sky at the far
+plane): a flat sample is missing evidence, and the same count of consecutive bad samples that ends
+the confirmation ends the showing. An unreliable sample (non-finite or out-of-range values) still
+withdraws the source at once. Before, one flat sample showed mono for the rest of that view.
+A depth buffer's aspect may differ from the output's by 0.1 from 16:9 up and by the same 5.6% of
+the output's own aspect below it (`aspect_tolerance`), so that a 4:3 or portrait output does not
+admit a buffer of another shape as aligned. A D3D11 `ExecuteCommandList` leaves the executing
+context's tracked depth binding as it was, since D3D11 restores or clears that context's state and
+never hands it the deferred context's binding. A currently accepted source no longer blocks all other accepted
 candidates. Among coherent candidates, sustained broader scene coverage can replace a
 foreground-only buffer, including when their dimensions match or the fuller scene has a lower
 resolution. The estimate combines the fraction of raw samples strictly between depth endpoints
@@ -7845,6 +7864,27 @@ and leaves the producer three.
 There is no cross-process GPU
 wait and no texture overwrite while either side uses the slot. A new consumer requests fresh
 resources rather than reusing the abandoned generation.
+
+A recorded export that is fenced but not published (its overlay composite was never recorded, or
+its request changed) returns its slot to free behind that fence; left `writing` it could not be
+taken again, and four such Presents stopped a generation's exports.
+
+A request nobody reads is withdrawn by either side. The producer has no handle on the host, so it
+watches the ring: a consumer that reads returns one slot per claim, and when every Present for 5 s
+only overwrote an unclaimed slot or found none (pauses of the game's own Presents excluded), the
+producer clears that request and stops rendering and packing stereo (`consumer_silent`). This is
+what remains of a host that was terminated while attached; a host that is alive asks again under a
+new nonce on its next poll. The host does not request a ring it cannot read: a game that renders
+on another graphics adapter than the stream's encoder is named once per process and its request
+withdrawn, and a ring whose handles cannot be opened is named, withdrawn and requested again after
+2 s instead of on every poll.
+
+The export mapping outlives a publisher while a host holds it open. ReShade unloads add-ons when a
+game destroys its last device, and the pinned module's next publisher then finds its own mapping
+still present: it reuses that mapping instead of refusing it as another add-on's, clears the
+host's request (generation numbers start again, so the host must ask anew and drop the earlier
+generations' resources) and publishes its identity. A mapping this module never created is still
+refused.
 
 ### Fence-driven conversion and encode pacing
 

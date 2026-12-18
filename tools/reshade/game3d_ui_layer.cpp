@@ -567,9 +567,14 @@ namespace sunshine_game3d::ui_layer {
       return false;
     }
 
-    // Requires the state lock. Retires one ring entry's objects.
+    // Requires the state lock. Retires one ring entry's objects. A copy a game
+    // list still carries, or whose write may still be pending, is kept for
+    // live_release_ms like a census copy (retire_census): that list may run
+    // after retire_delay_ms and would write a destroyed resource.
     void retire_entry(state_t &s, api::device *device, ring_entry &entry, std::uint64_t now) {
-      if (entry.copy.handle) s.graveyard.push_back({device, entry.copy, now, entry.view});
+      if (entry.copy.handle)
+        s.graveyard.push_back({device, entry.copy, now, entry.view,
+          entry.order.pending() || entry.order.carried() ? live_release_ms : 0});
       for (auto &r : entry.readers) r.release();
       entry = {};
     }
