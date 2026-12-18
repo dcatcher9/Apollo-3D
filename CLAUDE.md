@@ -166,7 +166,9 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
   transaction in `src/platform/windows/primary_display*.cpp` (entry points, topology solver,
   policy manager, Win32 adapter, and recovery journal).
 - Convert Video: `src/offline_sbs_job*.cpp` (job manager, its filesystem access, and worker
-  supervision) and `src/offline_sbs_worker*.cpp` (worker entry, I/O, FFprobe, and FFmpeg).
+  supervision), `src/offline_sbs_worker*.cpp` (worker entry, I/O, FFprobe, and FFmpeg) and the
+  native pass's entry in `src/offline_sbs_pipeline.cpp` (declared in `src/offline_sbs_runner.h`);
+  its frame loop is the harness's `run_core`, shared through `src/sbs_bench_harness_internal.h`.
 - Web UI pages: `src_assets/common/assets/web/*.html` entries; Library, Devices, and Convert Video
   mount `AppsPage.vue`, `PinPage.vue`, and `OfflineConversionPage.vue`. Shared components are
   beside them (`PrimaryNavigation.vue`, `PrepCommands.vue`, `AuthSubmit.vue`, `OfflineNotice.vue`,

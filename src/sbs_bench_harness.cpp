@@ -8,8 +8,8 @@
  * are D3D11/TensorRT).
  */
 #include "offline_frame_transport.h"
-#include "offline_sbs_runner.h"
 #include "sbs_bench_harness.h"
+#include "sbs_bench_harness_internal.h"
 #include "model_manager.h"
 
 // standard includes
@@ -247,8 +247,6 @@ namespace sbs_bench {
                                  const nlohmann::ordered_json &value) {
       return publish_bytes_atomically(path, value.dump(2) + "\n");
     }
-
-    constexpr std::uint64_t follow_max_sequence = 9999999999ull;
 
     std::string follow_frame_id(std::size_t sequence) {
       char id[16];
@@ -1472,12 +1470,6 @@ namespace sbs_bench {
 
     // ---- argument parsing ----
 
-    enum class artifact_mode_e {
-      evaluation,
-      adaptive,
-      conversion,
-    };
-
     const char *artifact_mode_name(artifact_mode_e mode) {
       switch (mode) {
         case artifact_mode_e::evaluation:
@@ -1490,39 +1482,7 @@ namespace sbs_bench {
       return "evaluation";
     }
 
-    struct opts {
-      std::string frames, out, direct_parallax_root;
-      std::string depth_coordinate_v2_manifest;
-      std::string observation_timeline;
-      // The CLI always evaluates; the native pass selects adaptive or conversion artifacts.
-      artifact_mode_e artifacts = artifact_mode_e::evaluation;
-      // Set only by the native pass: its frames arrive through the worker's raw memory transport.
-      bool follow = false;
-      // Maintained replay of the live estimator's device-owned infer/reuse branch. The shared
-      // transaction policy is production code; only unavailable DDup/window/cadence admission is
-      // replaced by the ordered offline corpus. run_adaptive_replay.py owns its A/B gate.
-      bool device_conditional_replay = false;
-      // Force-infer oracle for the same private replay evidence contract. This is intentionally
-      // separate from ordinary schema-22 run_eval output so adaptive diagnostics cannot silently
-      // expand the formal evaluator contract.
-      bool device_conditional_replay_control = false;
-      // Separate actual text mask sidecars; ordinary metric images retain the Base renderer and
-      // its attestation.
-      bool text_mask_qualification = false;
-      bool text_groups = false;
-      bool text_group_planes = false;
-      std::string follow_format;  // bgra8 or gbrpf32le, the raw transport's source format
-      std::size_t follow_count = 0;  // the raw transport's exact source frame count
-      double pop_strength = -1.0;  // final shared stereo-parallax multiplier; <0 = conf
-      int max_width = 0;  // 0 -> use config max_encode_width
-      int limit = 0;  // 0 -> all
-      int output_every = 1;  // process every input for temporal state; dump only every Nth
-      // Worker-owned safety cap for Convert Video. Zero for every other run.
-      std::uint64_t transient_raster_hard_cap_bytes = 0;
-    };
-
     bool parse_opts_unchecked(int argc, char **argv, opts &o);
-    bool validate_opts(const opts &o);
 
     bool parse_opts(int argc, char **argv, opts &o) {
       // std::stoi/stod/stoull throw on a missing or non-numeric value. Report that as an
@@ -1584,110 +1544,101 @@ namespace sbs_bench {
       return validate_opts(o);
     }
 
-    bool validate_opts(const opts &o) {
-      if (o.frames.empty() || o.out.empty()) {
-        BOOST_LOG(error) << "sbs-bench: --frames DIR and --out DIR are required";
-        return false;
-      }
-      const unsigned direct_geometry_input_count =
-        (!o.direct_parallax_root.empty() ? 1u : 0u) +
-        (!o.depth_coordinate_v2_manifest.empty() ? 1u : 0u);
-      if (o.text_group_planes && !o.text_groups) {
-        BOOST_LOG(error) << "sbs-bench: --text-group-planes requires --text-groups";
-        return false;
-      }
-      if (o.text_groups && !o.text_mask_qualification) {
-        BOOST_LOG(error) << "sbs-bench: --text-groups requires --text-mask-qualification";
-        return false;
-      }
-      if (o.text_mask_qualification && (o.observation_timeline.empty() || o.follow || direct_geometry_input_count != 0u || o.device_conditional_replay || o.device_conditional_replay_control || o.artifacts != artifact_mode_e::evaluation || o.output_every != 1)) {
-        BOOST_LOG(error) << "sbs-bench: --text-mask-qualification requires ordinary SDR evaluation, "
-                            "an explicit timeline, cadence1, and no replay/follow protocol";
-        return false;
-      }
-      if (direct_geometry_input_count > 0u) {
-        if (o.artifacts != artifact_mode_e::evaluation || o.follow || o.output_every != 1) {
-          BOOST_LOG(error)
-            << "sbs-bench: direct/v2 GPU replay requires evaluation artifacts and output "
-               "cadence 1, and forbids follow";
-          return false;
-        }
-        if (direct_geometry_input_count > 1u) {
-          BOOST_LOG(error)
-            << "sbs-bench: --direct-parallax-root and --depth-coordinate-v2-manifest "
-               "are mutually exclusive";
-          return false;
-        }
-      }
-      if (o.device_conditional_replay && o.device_conditional_replay_control) {
-        BOOST_LOG(error)
-          << "sbs-bench: --device-conditional-replay and "
-             "--device-conditional-replay-control are mutually exclusive";
-        return false;
-      }
-      if ((o.device_conditional_replay || o.device_conditional_replay_control) &&
-          o.observation_timeline.empty()) {
-        BOOST_LOG(error)
-          << "sbs-bench: device-conditional replay/control requires --observation-timeline";
-        return false;
-      }
-      if (
-        (o.device_conditional_replay || o.device_conditional_replay_control) &&
-        (
-          o.artifacts != artifact_mode_e::evaluation || o.follow ||
-          direct_geometry_input_count != 0u || o.output_every != 1
-        )
-      ) {
-        BOOST_LOG(error)
-          << "sbs-bench: device-conditional replay evidence requires evaluation artifacts, "
-             "output cadence 1, and forbids follow and direct replay";
-        return false;
-      }
-      if (o.follow != (o.artifacts != artifact_mode_e::evaluation)) {
-        BOOST_LOG(error) << "sbs-bench: whole-clip artifacts require the raw memory transport";
-        return false;
-      }
-      if (o.follow &&
-          ((o.follow_format != "bgra8" && o.follow_format != "gbrpf32le") ||
-           o.follow_count == 0u || o.limit != 0 || o.output_every != 1)) {
-        BOOST_LOG(error) << "sbs-bench: invalid raw transport whole-clip settings";
-        return false;
-      }
-      if (o.transient_raster_hard_cap_bytes != 0 &&
-          (!o.follow || o.artifacts != artifact_mode_e::conversion)) {
-        BOOST_LOG(error) << "sbs-bench: the transient-raster hard cap requires raw transport conversion";
-        return false;
-      }
-      if (o.pop_strength >= 0.0 && !(o.pop_strength >= 0.25 && o.pop_strength <= 3.5)) {
-        BOOST_LOG(error) << "sbs-bench: --pop-strength must be between 0.25 and 3.5";
-        return false;
-      }
-      if (o.artifacts == artifact_mode_e::conversion && o.output_every != 1) {
-        BOOST_LOG(error) << "sbs-bench: conversion artifacts require --output-every 1";
-        return false;
-      }
-      if (!o.direct_parallax_root.empty() && !fs::is_directory(o.direct_parallax_root)) {
-        BOOST_LOG(error) << "sbs-bench: --direct-parallax-root is not a directory";
-        return false;
-      }
-      if (!o.depth_coordinate_v2_manifest.empty() &&
-          !fs::is_regular_file(o.depth_coordinate_v2_manifest)) {
-        BOOST_LOG(error) << "sbs-bench: --depth-coordinate-v2-manifest is not a file";
-        return false;
-      }
-      return true;
-    }
-
-    // What the in-process pass hands its worker: the frames it consumed and, on success, its
-    // validated whole-clip contract.
-    struct native_pass_output_t {
-      std::uint64_t source = 0;
-      std::uint64_t adaptive = 0;
-      std::uint64_t sbs = 0;
-      std::optional<offline_sbs::wire::whole_clip_contract_t> contract;
-    };
-
   }  // namespace
+
+  bool validate_opts(const opts &o) {
+    if (o.frames.empty() || o.out.empty()) {
+      BOOST_LOG(error) << "sbs-bench: --frames DIR and --out DIR are required";
+      return false;
+    }
+    const unsigned direct_geometry_input_count =
+      (!o.direct_parallax_root.empty() ? 1u : 0u) +
+      (!o.depth_coordinate_v2_manifest.empty() ? 1u : 0u);
+    if (o.text_group_planes && !o.text_groups) {
+      BOOST_LOG(error) << "sbs-bench: --text-group-planes requires --text-groups";
+      return false;
+    }
+    if (o.text_groups && !o.text_mask_qualification) {
+      BOOST_LOG(error) << "sbs-bench: --text-groups requires --text-mask-qualification";
+      return false;
+    }
+    if (o.text_mask_qualification && (o.observation_timeline.empty() || o.follow || direct_geometry_input_count != 0u || o.device_conditional_replay || o.device_conditional_replay_control || o.artifacts != artifact_mode_e::evaluation || o.output_every != 1)) {
+      BOOST_LOG(error) << "sbs-bench: --text-mask-qualification requires ordinary SDR evaluation, "
+                          "an explicit timeline, cadence1, and no replay/follow protocol";
+      return false;
+    }
+    if (direct_geometry_input_count > 0u) {
+      if (o.artifacts != artifact_mode_e::evaluation || o.follow || o.output_every != 1) {
+        BOOST_LOG(error)
+          << "sbs-bench: direct/v2 GPU replay requires evaluation artifacts and output "
+             "cadence 1, and forbids follow";
+        return false;
+      }
+      if (direct_geometry_input_count > 1u) {
+        BOOST_LOG(error)
+          << "sbs-bench: --direct-parallax-root and --depth-coordinate-v2-manifest "
+             "are mutually exclusive";
+        return false;
+      }
+    }
+    if (o.device_conditional_replay && o.device_conditional_replay_control) {
+      BOOST_LOG(error)
+        << "sbs-bench: --device-conditional-replay and "
+           "--device-conditional-replay-control are mutually exclusive";
+      return false;
+    }
+    if ((o.device_conditional_replay || o.device_conditional_replay_control) &&
+        o.observation_timeline.empty()) {
+      BOOST_LOG(error)
+        << "sbs-bench: device-conditional replay/control requires --observation-timeline";
+      return false;
+    }
+    if (
+      (o.device_conditional_replay || o.device_conditional_replay_control) &&
+      (
+        o.artifacts != artifact_mode_e::evaluation || o.follow ||
+        direct_geometry_input_count != 0u || o.output_every != 1
+      )
+    ) {
+      BOOST_LOG(error)
+        << "sbs-bench: device-conditional replay evidence requires evaluation artifacts, "
+           "output cadence 1, and forbids follow and direct replay";
+      return false;
+    }
+    if (o.follow != (o.artifacts != artifact_mode_e::evaluation)) {
+      BOOST_LOG(error) << "sbs-bench: whole-clip artifacts require the raw memory transport";
+      return false;
+    }
+    if (o.follow &&
+        ((o.follow_format != "bgra8" && o.follow_format != "gbrpf32le") ||
+         o.follow_count == 0u || o.limit != 0 || o.output_every != 1)) {
+      BOOST_LOG(error) << "sbs-bench: invalid raw transport whole-clip settings";
+      return false;
+    }
+    if (o.transient_raster_hard_cap_bytes != 0 &&
+        (!o.follow || o.artifacts != artifact_mode_e::conversion)) {
+      BOOST_LOG(error) << "sbs-bench: the transient-raster hard cap requires raw transport conversion";
+      return false;
+    }
+    if (o.pop_strength >= 0.0 && !(o.pop_strength >= 0.25 && o.pop_strength <= 3.5)) {
+      BOOST_LOG(error) << "sbs-bench: --pop-strength must be between 0.25 and 3.5";
+      return false;
+    }
+    if (o.artifacts == artifact_mode_e::conversion && o.output_every != 1) {
+      BOOST_LOG(error) << "sbs-bench: conversion artifacts require --output-every 1";
+      return false;
+    }
+    if (!o.direct_parallax_root.empty() && !fs::is_directory(o.direct_parallax_root)) {
+      BOOST_LOG(error) << "sbs-bench: --direct-parallax-root is not a directory";
+      return false;
+    }
+    if (!o.depth_coordinate_v2_manifest.empty() &&
+        !fs::is_regular_file(o.depth_coordinate_v2_manifest)) {
+      BOOST_LOG(error) << "sbs-bench: --depth-coordinate-v2-manifest is not a file";
+      return false;
+    }
+    return true;
+  }
 
   bool detail::validate_text_mask_sources(const std::vector<fs::path> &frames, std::string &error) {
     error.clear();
@@ -1712,7 +1663,7 @@ namespace sbs_bench {
     return true;
   }
 
-  static int run_core(
+  int run_core(
     opts o,
     offline_sbs::raw_frame_transport *transport,
     native_pass_output_t *native_output = nullptr
@@ -4321,99 +4272,4 @@ namespace sbs_bench {
     return run_core(std::move(o), nullptr);
   }
 
-  static int run_native_pass_impl(
-    const offline_sbs::native_pass_settings &settings,
-    offline_sbs::raw_frame_transport &transport,
-    offline_sbs::wire::whole_clip_contract_t &contract
-  ) {
-    native_pass_output_t output;
-    offline_sbs::completion_terminal_t terminal;
-    int code = 2;
-    try {
-      const bool converting = settings.operation == offline_sbs::native_pass_operation::convert;
-      const bool analyzing = settings.operation == offline_sbs::native_pass_operation::analyze;
-      const bool operation_unsupported = !converting && !analyzing;
-      const bool source_format_unsupported = settings.source_format != offline_sbs::raw_pixel_format::bgra8 && settings.source_format != offline_sbs::raw_pixel_format::gbrpf32le;
-      const bool path_missing = settings.source_identity_directory.empty() || settings.transient_output_directory.empty() || settings.observation_timeline.empty();
-      const bool frame_count_out_of_range = settings.frame_count == 0 || settings.frame_count > follow_max_sequence || settings.frame_count > std::numeric_limits<std::size_t>::max();
-      const bool raster_cap_mismatch = settings.transient_raster_hard_cap_bytes == 0 || settings.transient_raster_hard_cap_bytes != transport.byte_limit;
-      if (operation_unsupported || source_format_unsupported || path_missing || frame_count_out_of_range || raster_cap_mismatch) {
-        terminal.error = "invalid native pass settings";
-      } else {
-        opts o;
-        o.frames = settings.source_identity_directory;
-        o.out = settings.transient_output_directory;
-        o.observation_timeline = settings.observation_timeline;
-        o.follow = true;
-        o.follow_count = static_cast<std::size_t>(settings.frame_count);
-        o.follow_format = settings.source_format == offline_sbs::raw_pixel_format::bgra8 ?
-                            "bgra8" :
-                            "gbrpf32le";
-        o.artifacts = converting ? artifact_mode_e::conversion : artifact_mode_e::adaptive;
-        // Analyze Only keeps the historical zero option; its raw source transport and worker
-        // retain the mandatory source raster cap. Conversion also preflights packed readback.
-        o.transient_raster_hard_cap_bytes =
-          converting ? settings.transient_raster_hard_cap_bytes : 0;
-        // All replay, diagnostic and research selectors remain inaccessible to this entry.
-        if (validate_opts(o)) {
-          code = run_core(std::move(o), &transport, &output);
-        }
-        if (code == 0 && !output.contract) {
-          terminal.error = "native pass completed without its whole-clip contract";
-          code = 8;
-        }
-      }
-    } catch (const std::exception &exception) {
-      terminal.error = exception.what();
-      code = 10;
-    } catch (...) {
-      terminal.error = "unknown native pass failure";
-      code = 10;
-    }
-    terminal.exit_code = code;
-    terminal.source_frame_count = output.source;
-    terminal.adaptive_frame_count = output.adaptive;
-    terminal.sbs_frame_count = output.sbs;
-    if (code != 0 && terminal.error.empty()) {
-      terminal.error = "native pass failed with exit code " + std::to_string(code);
-    }
-    if (terminal.error.size() > 1024) {
-      terminal.error.resize(1024);
-    }
-    try {
-      transport.completion.finish(std::move(terminal));
-    } catch (...) {
-      code = 10;
-      try {
-        offline_sbs::completion_terminal_t failure;
-        failure.exit_code = code;
-        failure.source_frame_count = output.source;
-        failure.adaptive_frame_count = output.adaptive;
-        failure.sbs_frame_count = output.sbs;
-        failure.error = "native completion publication failed";
-        transport.completion.finish(std::move(failure));
-      } catch (...) {
-        transport.cancel();
-      }
-    }
-    if (code != 0) {
-      // Keep the sticky failure terminal readable while releasing blocked pixel transfers.
-      transport.source.cancel();
-      transport.sbs.cancel();
-    } else {
-      contract = std::move(*output.contract);
-    }
-    return code;
-  }
-
 }  // namespace sbs_bench
-
-namespace offline_sbs {
-  int run_native_pass(
-    const native_pass_settings &settings,
-    raw_frame_transport &transport,
-    wire::whole_clip_contract_t &contract
-  ) {
-    return sbs_bench::run_native_pass_impl(settings, transport, contract);
-  }
-}  // namespace offline_sbs

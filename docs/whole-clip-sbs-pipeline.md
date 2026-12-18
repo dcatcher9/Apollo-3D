@@ -24,7 +24,9 @@ selected video
 ```
 
 The manager launches an authenticated isolated worker process. That worker calls the typed native
-production entry once on its GPU thread, selecting Convert Video or Analyze Only. The evaluator
+production entry once on its GPU thread, selecting Convert Video or Analyze Only. That entry is
+`offline_sbs::run_native_pass` in `src/offline_sbs_pipeline.cpp`; the frame loop it drives is
+`run_core` in `src/sbs_bench_harness.cpp`. The evaluator
 CLI runs the same causal estimator and rendering engine on a directory of PNG or JPEG frames.
 Production does not construct or parse evaluator arguments and cannot select its replay,
 research, or diagnostic modes. Every
