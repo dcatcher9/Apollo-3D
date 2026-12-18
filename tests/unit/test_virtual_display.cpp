@@ -1,5 +1,6 @@
 
 #include "src/platform/windows/virtual_display.h"
+#include "src/platform/windows/virtual_display_test.h"
 
 #include <algorithm>
 #include <cstring>

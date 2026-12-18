@@ -5,6 +5,7 @@
  */
 
 #include "offline_sbs_worker_probe.h"
+#include "offline_sbs_worker_test.h"
 
 #include "offline_sbs_wire_contract.h"
 #include "offline_sbs_worker_io.h"

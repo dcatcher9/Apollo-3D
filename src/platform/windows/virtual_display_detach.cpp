@@ -3,6 +3,7 @@
  * @brief Virtual display desktop detach planning, survivor color restoration, and retirement state.
  */
 #include "virtual_display.h"
+#include "virtual_display_test.h"
 
 #include "display_config.h"
 #include "src/logging.h"

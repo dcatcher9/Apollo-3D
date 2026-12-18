@@ -3,6 +3,7 @@
  * @brief SudoVDA driver handle, watchdog heartbeat, and virtual display add/remove IOCTLs.
  */
 #include "virtual_display.h"
+#include "virtual_display_test.h"
 
 #include "display_config.h"
 #include "misc.h"

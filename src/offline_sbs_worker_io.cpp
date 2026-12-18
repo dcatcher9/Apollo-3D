@@ -8,6 +8,7 @@
 #include "offline_sbs_digest.h"
 #include "offline_sbs_wire_contract.h"
 #include "offline_sbs_worker.h"
+#include "offline_sbs_worker_test.h"
 
 #include <algorithm>
 #include <array>

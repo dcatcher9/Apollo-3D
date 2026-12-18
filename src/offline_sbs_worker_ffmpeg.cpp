@@ -5,6 +5,7 @@
  */
 
 #include "offline_sbs_worker_ffmpeg.h"
+#include "offline_sbs_worker_test.h"
 
 #include "sbs_perf.h"
 

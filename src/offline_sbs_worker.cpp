@@ -8,6 +8,7 @@
  */
 
 #include "offline_sbs_worker.h"
+#include "offline_sbs_worker_test.h"
 
 #include "config.h"
 #include "generated/sbs_adaptive_state_contract.h"

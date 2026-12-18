@@ -4,6 +4,7 @@
  */
 
 #include "src/offline_sbs_worker.h"
+#include "src/offline_sbs_worker_test.h"
 #include "src/offline_sbs_worker_ffmpeg.h"
 #include "src/offline_sbs_worker_io.h"
 #include "src/offline_sbs_worker_probe.h"
