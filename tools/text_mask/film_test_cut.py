@@ -18,22 +18,28 @@ sys.path.insert(0, str(Path(__file__).parent))
 from review_files import save_json  # noqa: E402
 from film_cuts import HEAD, TEST_FILMS, TRAIN_EVERY, cut, film_key, review_sheets  # noqa: E402
 
-if len(sys.argv) != 3:
-    raise SystemExit(__doc__)
-src, dst = Path(sys.argv[1]), Path(sys.argv[2])
 
-frames = dst / 'frames'
-names = cut(src, frames, lambda video: film_key(video, TEST_FILMS), 3)
-review_sheets(frames, dst, names)
-save_json(frames / 'index.json', names)
-print(len(names), 'frames')
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    src, dst = Path(sys.argv[1]), Path(sys.argv[2])
 
-# The eye check's result.
-drop = {f'elnino_{t:04d}.png' for t in (8, 11, 44, 47, 50, 68, 74, 77, 80, 83, 86, 89, 119)}
-drop |= {f'pc3_{t:04d}.png' for t in (8, 11, 17, 59, 68, 71, 74, 77, 128)}
-drop |= {f'pc3_{t:04d}.png' for t in range(152, 200)}
-white = {f'whiteboard_{t:04d}.png' for t in (44, 47, 50, 53, 56, 59)}
-keep = [n for n in names if (int(Path(n).stem.rsplit('_', 1)[1]) - HEAD) % TRAIN_EVERY
-        and n not in drop and (not n.startswith('whiteboard') or n in white)]
-save_json(dst / 'keep.json', keep)
-print(len(keep), 'kept of', len(names), {k: sum(n.startswith(k) for n in keep) for k in ('elnino', 'pc3', 'whiteboard')})
+    frames = dst / 'frames'
+    names = cut(src, frames, lambda video: film_key(video, TEST_FILMS), 3)
+    review_sheets(frames, dst, names)
+    save_json(frames / 'index.json', names)
+    print(len(names), 'frames')
+
+    # The eye check's result.
+    drop = {f'elnino_{t:04d}.png' for t in (8, 11, 44, 47, 50, 68, 74, 77, 80, 83, 86, 89, 119)}
+    drop |= {f'pc3_{t:04d}.png' for t in (8, 11, 17, 59, 68, 71, 74, 77, 128)}
+    drop |= {f'pc3_{t:04d}.png' for t in range(152, 200)}
+    white = {f'whiteboard_{t:04d}.png' for t in (44, 47, 50, 53, 56, 59)}
+    keep = [n for n in names if (int(Path(n).stem.rsplit('_', 1)[1]) - HEAD) % TRAIN_EVERY
+            and n not in drop and (not n.startswith('whiteboard') or n in white)]
+    save_json(dst / 'keep.json', keep)
+    print(len(keep), 'kept of', len(names), {k: sum(n.startswith(k) for n in keep) for k in ('elnino', 'pc3', 'whiteboard')})
+
+
+if __name__ == '__main__':
+    main()

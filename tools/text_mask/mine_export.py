@@ -12,14 +12,20 @@ sys.path.insert(0, str(Path(__file__).parent))
 from review_files import save_json  # noqa: E402
 from mining import PER_SHEET, Pictures, checked_sheets, read_index  # noqa: E402
 
-if len(sys.argv) < 5:
-    raise SystemExit(__doc__)
-out, src, dst = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
-pics = read_index(out)
-sheets, text = checked_sheets(sys.argv[4:], len(pics))
-checked = [p for p in pics if f"p{p['n'] // PER_SHEET:03d}" in sheets]
-keep = [p for p in checked if p['n'] not in text]
-print(f'{len(pics)} pictures, {len(checked)} on checked sheets, {len(text)} with text, {len(keep)} kept')
-Pictures(src).export(out, {dst: keep})
-save_json(dst / 'kept.json', keep)
-print('wrote', len(keep), 'to', dst)
+
+def main():
+    if len(sys.argv) < 5:
+        raise SystemExit(__doc__)
+    out, src, dst = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+    pics = read_index(out)
+    sheets, text = checked_sheets(sys.argv[4:], len(pics))
+    checked = [p for p in pics if f"p{p['n'] // PER_SHEET:03d}" in sheets]
+    keep = [p for p in checked if p['n'] not in text]
+    print(f'{len(pics)} pictures, {len(checked)} on checked sheets, {len(text)} with text, {len(keep)} kept')
+    Pictures(src).export(out, {dst: keep})
+    save_json(dst / 'kept.json', keep)
+    print('wrote', len(keep), 'to', dst)
+
+
+if __name__ == '__main__':
+    main()

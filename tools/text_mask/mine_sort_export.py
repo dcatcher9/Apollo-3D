@@ -17,22 +17,28 @@ sys.path.insert(0, str(Path(__file__).parent))
 from review_files import save_json  # noqa: E402
 from mining import Pictures, classifications, read_index  # noqa: E402
 
-if len(sys.argv) < 6 or sys.argv[4] not in ('0', '1'):
-    raise SystemExit(__doc__)
-out, src, dst, hold = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), sys.argv[4] == '1'
-pics = read_index(out)
-rows = classifications(sys.argv[5:], len(pics), {'scene', 'none', 'overlay', 'both', 'unclear'})
-scene = sorted(n for n, r in rows.items() if r['kind'] == 'scene')
-random.Random(3).shuffle(scene)
-test_scene = set(scene[::2]) if hold else set()
-groups = {'train': [], 'test-scene': [], 'test-overlay': []}
-for n, r in sorted(rows.items()):
-    if r['kind'] in ('scene', 'none'):
-        groups['test-scene' if n in test_scene else 'train'].append(n)
-    elif r['kind'] == 'overlay' and not r.get('tilted'):
-        groups['test-overlay'].append(n)
-Pictures(src).export(out, {dst / g: [pics[n] for n in ns] for g, ns in groups.items()})
-for g, ns in groups.items():
-    print(g, len(ns))
-save_json(dst / 'sort.json', {g: [dict(rows[n], picture=pics[n]['picture']) for n in ns]
-                              for g, ns in groups.items()})
+
+def main():
+    if len(sys.argv) < 6 or sys.argv[4] not in ('0', '1'):
+        raise SystemExit(__doc__)
+    out, src, dst, hold = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), sys.argv[4] == '1'
+    pics = read_index(out)
+    rows = classifications(sys.argv[5:], len(pics), {'scene', 'none', 'overlay', 'both', 'unclear'})
+    scene = sorted(n for n, r in rows.items() if r['kind'] == 'scene')
+    random.Random(3).shuffle(scene)
+    test_scene = set(scene[::2]) if hold else set()
+    groups = {'train': [], 'test-scene': [], 'test-overlay': []}
+    for n, r in sorted(rows.items()):
+        if r['kind'] in ('scene', 'none'):
+            groups['test-scene' if n in test_scene else 'train'].append(n)
+        elif r['kind'] == 'overlay' and not r.get('tilted'):
+            groups['test-overlay'].append(n)
+    Pictures(src).export(out, {dst / g: [pics[n] for n in ns] for g, ns in groups.items()})
+    for g, ns in groups.items():
+        print(g, len(ns))
+    save_json(dst / 'sort.json', {g: [dict(rows[n], picture=pics[n]['picture']) for n in ns]
+                                  for g, ns in groups.items()})
+
+
+if __name__ == '__main__':
+    main()

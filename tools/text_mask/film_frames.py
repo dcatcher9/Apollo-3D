@@ -11,9 +11,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from film_cuts import cut, film_key, TRAIN_EVERY  # noqa: E402
 
-if len(sys.argv) != 3:
-    raise SystemExit(__doc__)
-src, dst = Path(sys.argv[1]), Path(sys.argv[2])
 
-names = cut(src, dst, film_key, TRAIN_EVERY)
-print(len(names), 'frames')
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+
+    names = cut(src, dst, film_key, TRAIN_EVERY)
+    print(len(names), 'frames')
+
+
+if __name__ == '__main__':
+    main()

@@ -56,8 +56,9 @@ class ReportParallelIntegrationTests(unittest.TestCase):
                 observed["backend"] = os.environ.get("SBSBENCH_SPATIAL_BACKEND")
                 observed["jobs"] = os.environ.get(
                     generate_report.REPORT_SCORING_JOBS_ENV)
-                observed["argv"] = list(sys.argv)
-                return types.ModuleType("build_report")
+                report = types.ModuleType("build_report")
+                report.main = lambda argv: observed.update(argv=list(argv))
+                return report
             return real_import(name, globals, locals, fromlist, level)
 
         with mock.patch.object(
@@ -70,7 +71,7 @@ class ReportParallelIntegrationTests(unittest.TestCase):
         self.assertEqual(observed, {
             "backend": "process",
             "jobs": "4",
-            "argv": ["generate_report.py", "control", "treatment", "report.html"],
+            "argv": ["control", "treatment", "report.html"],
         })
 
     def test_builder_resolves_cli_then_launcher_environment(self):

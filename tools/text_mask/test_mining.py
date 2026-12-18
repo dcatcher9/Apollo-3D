@@ -28,7 +28,7 @@ class Mining(unittest.TestCase):
 
     def script(self, script, *args):
         with patch.object(sys, 'argv', [script, *map(str, args)]):
-            runpy.run_path(str(Path(__file__).with_name(script)))
+            runpy.run_path(str(Path(__file__).with_name(script)), run_name='__main__')
 
     def checks(self, *rows):
         path = self.root / 'check.jsonl'

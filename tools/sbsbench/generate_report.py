@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Windows-safe parallel entry point for the authenticated SBS HTML report.
 
-``build_report.py`` intentionally contains the report implementation at module scope so its pure
-helpers can be inspected by focused tests. Import it only below this guarded entry point: Windows
-process-pool children re-run this file as ``__mp_main__``, skip the guard, and can then execute
-sbsbench workers without recursively constructing the report.
+``build_report.py`` keeps its helpers at module scope, where focused tests inspect them, and builds
+the report in ``build_report.main``. Import it only below this guarded entry point, after the
+process backend has been selected: Windows process-pool children re-run this file as
+``__mp_main__``, skip the guard, and can then execute sbsbench workers without constructing the
+report.
 """
 import argparse
 import os
@@ -32,14 +33,13 @@ def report_scoring_jobs(argv):
 
 def main():
     scoring_jobs, report_arguments = report_scoring_options(sys.argv[1:])
-    # build_report executes when imported below. Use a report-only environment handoff so the
-    # guarded Windows launcher resolves and removes the option before the top-level report module
-    # binds its three positional paths.
+    # Use a report-only environment handoff so the guarded Windows launcher resolves and removes
+    # the option before the report binds its three positional paths.
     os.environ[REPORT_SCORING_JOBS_ENV] = str(scoring_jobs)
     os.environ["SBSBENCH_SPATIAL_BACKEND"] = "process"
-    sys.argv = [sys.argv[0], *report_arguments]
-    # Import executes the implementation after argv has already been supplied to this launcher.
-    import build_report  # noqa: F401,E402
+    # Import only after the environment above is set: the report's modules read it.
+    import build_report  # noqa: E402
+    build_report.main(report_arguments)
 
 
 if __name__ == "__main__":

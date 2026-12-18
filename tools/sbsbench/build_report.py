@@ -44,15 +44,6 @@ def _report_scoring_jobs(argv, environ):
         raise SystemExit(f"{REPORT_SCORING_JOBS_ENV} {exc}") from exc
 
 
-ctrl_dir, treat_dir, out_html = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    validate_report_paths(ctrl_dir, treat_dir, out_html)
-except (OSError, ValueError) as exc:
-    raise SystemExit(f"refusing report: {exc}") from exc
-allow_config_diff = "--allow-config-diff" in sys.argv[4:]
-allow_model_diff = "--allow-model-diff" in sys.argv[4:]
-allow_executable_diff = "--allow-executable-diff" in sys.argv[4:]
-REPORT_SCORING_JOBS = _report_scoring_jobs(sys.argv[4:], os.environ)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import sbsbench  # noqa: E402
@@ -64,25 +55,6 @@ import run_eval  # noqa: E402  (evaluation-contract and clip identity helpers)
 import oracle_common  # noqa: E402
 import offline_oracle_report  # noqa: E402  (optional diagnostic appendix only)
 
-# Report verification performs the same authoritative pixel remeasurement as the evaluator. A
-# direct top-level invocation cannot safely spawn Windows workers; the documented guarded
-# generate_report.py launcher preselects the faster process backend before importing this module.
-if __name__ == "__main__":
-    os.environ[sbsbench.SEQUENCE_SPATIAL_BACKEND_ENV] = "thread"
-else:
-    os.environ.setdefault(sbsbench.SEQUENCE_SPATIAL_BACKEND_ENV, "thread")
-
-CTRL = json.load(open(os.path.join(ctrl_dir, "results.json")))
-TREAT = json.load(open(os.path.join(treat_dir, "results.json")))
-THRESHOLD_CFG = json.load(open(os.path.join(SCRIPT_DIR, "thresholds.json")))
-THR = THRESHOLD_CFG["metrics"]
-CURRENT_METRIC_SHA = run_eval.metric_contract_sha()
-CURRENT_LABEL_SHA = run_eval.label_contract_sha()
-CURRENT_METRIC_RUNTIME = run_eval.metric_runtime_provenance()
-REPORT_SHA = run_eval.sha256_files([
-    os.path.abspath(__file__), os.path.abspath(offline_oracle_report.__file__),
-    os.path.abspath(oracle_common.__file__)])
-
 
 def _validate_metric_runtime(run, side, expected):
     """Require report inputs to use the numeric runtime active for this report."""
@@ -91,40 +63,6 @@ def _validate_metric_runtime(run, side, expected):
         raise SystemExit(
             f"refusing {side} metrics produced by a different numeric runtime: "
             f"recorded={observed!r}, current={expected!r}")
-
-
-_validate_metric_runtime(CTRL, "control", CURRENT_METRIC_RUNTIME)
-_validate_metric_runtime(TREAT, "treatment", CURRENT_METRIC_RUNTIME)
-
-# An A/B report may compare different code, profile/treatment arguments, or (only when explicitly
-# requested) depth models. Its evidence remains invalid if the source set or metric contract changed.
-_SAME_CONTEXT = ["clip_set_sha1", "mode", "eval_schema", "depth_step", "suite", "run_kind",
-                 "metric_sha256", "label_contract_sha256", "metric_runtime", "executable_sha256",
-                 "runtime_shader_sha256"]
-_SAME_CONTEXT.append("observation_timeline_artifacts")
-if not allow_model_diff:
-    _SAME_CONTEXT.extend(["model", "engine_sha256", "onnx_sha256"])
-if not allow_config_diff:
-    _SAME_CONTEXT.append("conf_sha256")
-if allow_executable_diff:
-    _SAME_CONTEXT.remove("executable_sha256")
-    _SAME_CONTEXT.remove("runtime_shader_sha256")
-_mismatched_context = {k: (CTRL.get("meta", {}).get(k), TREAT.get("meta", {}).get(k))
-                       for k in _SAME_CONTEXT
-                       if CTRL.get("meta", {}).get(k) != TREAT.get("meta", {}).get(k)}
-if _mismatched_context:
-    raise SystemExit(f"refusing incompatible A/B report: {_mismatched_context}")
-if CTRL.get("meta", {}).get("eval_schema") != run_eval.EVAL_SCHEMA:
-    raise SystemExit(
-        f"refusing stale evaluator schema {CTRL.get('meta', {}).get('eval_schema')!r}; "
-        f"rerun with current schema {run_eval.EVAL_SCHEMA}")
-if CTRL.get("meta", {}).get("metric_sha256") != CURRENT_METRIC_SHA:
-    raise SystemExit("refusing stale evaluation artifacts: rescore or rerun both inputs with the current eval contract")
-if CTRL.get("meta", {}).get("label_contract_sha256") != CURRENT_LABEL_SHA:
-    raise SystemExit(
-        "refusing stale label eligibility/provenance contract: rescore or rerun both inputs")
-
-CLIPS_ROOT = CTRL.get("meta", {}).get("clips_root") or os.path.join(SCRIPT_DIR, "clips")
 
 
 @functools.lru_cache(maxsize=None)
@@ -187,11 +125,6 @@ def name(clip):
     return _NAME_CACHE[clip]
 
 
-CLIPS = sorted(CTRL["clips"])
-if set(CLIPS) != set(TREAT["clips"]):
-    raise SystemExit("refusing A/B report with different clip sets")
-
-
 def _validate_authoritative_results(
         run, run_dir, side, clips_root, remeasurement_session=None, scoring_jobs=None):
     """Remeasure report inputs; JSON aggregate caches never authenticate themselves."""
@@ -207,18 +140,6 @@ def _validate_authoritative_results(
             f"refusing {side} results that fail authoritative remeasurement: {exc}") from exc
 
 
-_validated_run_dirs = {}
-_remeasurement_session = (
-    run_eval._take_report_remeasurement_session()
-    or run_eval.new_remeasurement_session())
-for _run, _run_dir, _side in (
-        (CTRL, ctrl_dir, "control"), (TREAT, treat_dir, "treatment")):
-    _validation_key = os.path.normcase(os.path.abspath(_run_dir))
-    if _validation_key not in _validated_run_dirs:
-        _validated_run_dirs[_validation_key] = _validate_authoritative_results(
-            _run, _run_dir, _side, CLIPS_ROOT,
-            remeasurement_session=_remeasurement_session,
-            scoring_jobs=REPORT_SCORING_JOBS)
 # Compact decision/report vector. Numeric support fields remain in results.json but do not become
 # separate report axes. Metrics omitted here are intentionally not presented as SBS quality.
 # metric, header, worse-is-higher, always-show, notable-threshold
@@ -262,8 +183,6 @@ def impact(k):
         THR.get(k, {}).get("role"), 0.0)
 
 
-COLS = sorted(COLS, key=lambda c: -impact(c[0]))
-SHORT = {k: h for k, h, *_ in COLS}
 EXACT_STEREO_VISUAL_METRICS = {
     "exact_visible_pop_spread_pct",
 }
@@ -1110,25 +1029,8 @@ def run_label(run, run_dir, default):
     return default
 
 
-CTRL_MODE = CTRL["meta"].get("mode")
-TREAT_MODE = TREAT["meta"].get("mode")
-IS_MODE_CMP = bool(CTRL_MODE and TREAT_MODE and CTRL_MODE != TREAT_MODE)
-IS_COMPARISON_ONLY = (TREAT.get("meta", {}).get("run_kind") == "comparison-only" or
-                      TREAT.get("verdict") == "comparison_only")
-IS_TRADEOFF_CMP = IS_MODE_CMP
-CTRL_NAME = run_label(CTRL, ctrl_dir, "control")
-TREAT_NAME = run_label(TREAT, treat_dir, "treatment")
-# Short tags for inline value labels and image captions (arrow is always CTRL -> TREAT).
-CTRL_TAG = CTRL_MODE if IS_MODE_CMP else "control"
-TREAT_TAG = TREAT_MODE if IS_MODE_CMP else "treatment"
-
-
 def treatment_name():
     return TREAT_NAME
-
-
-ctrl_agg = {c: CTRL["clips"][c]["aggregate"] for c in CLIPS}
-treat_agg = {c: TREAT["clips"][c]["aggregate"] for c in CLIPS}
 
 
 def _metric_state_value(run, clip, key):
@@ -1164,32 +1066,6 @@ def expected_flat(run, clip):
         return bool(json.load(open(mp)).get("expected_flat"))
     except Exception:
         return False
-
-
-# Expected-flat clips remain visible as false-stereo diagnostics but cannot raise or lower the
-# general-content feature verdict. They exercise a different objective from ordinary scenes.
-DECISION_CLIPS = [c for c in CLIPS if not expected_flat(CTRL, c)] or CLIPS
-DECISION_SCOPE = ("extended_screening" if TREAT.get("meta", {}).get("suite") == "extended"
-                  else "core_screening")
-SOURCE_ARTIFACT_CLIPS = [c for c in CLIPS
-                         if CTRL["clips"].get(c, {}).get("meta", {}).get("source_artifacts")]
-
-
-# Compute the verdict once from the aggregate dictionaries and reuse the same object for both the
-# HTML conclusion and a machine-readable sidecar. This prevents downstream automation (or a human
-# ad-hoc script) from accidentally passing the per-clip wrapper instead of its `aggregate` member.
-AB_METRIC_DECISION = sbsbench.evaluate_ab_decision(
-    ctrl_agg, treat_agg, DECISION_CLIPS, THR, hard_clip_ids=CLIPS,
-    clip_meta={clip: TREAT["clips"][clip].get("meta", {}) for clip in CLIPS})
-AB_DECISION = sbsbench.gate_ab_decision(AB_METRIC_DECISION, CTRL, TREAT)
-colmax = {
-    key: max((abs(value) for clip in CLIPS for value in
-              (_metric_value(CTRL, clip, key), _metric_value(TREAT, clip, key))
-              if value is not None), default=0.0)
-    for key, *_ in COLS
-}
-ACTIVE = [col for col in COLS if col[3] or colmax[col[0]] > col[4]]
-CLEAN = [col for col in COLS if col not in ACTIVE and col[2]]
 
 
 # The dashboard visualizes the exact gate inputs instead of projecting unrelated metrics onto a
@@ -1263,28 +1139,32 @@ SUPPORTING_HEATMAP_AXES = (
 )
 
 
-def _paired_aggregate(key, clips=DECISION_CLIPS):
+def _paired_aggregate(key, clips=None):
     """Return matched raw aggregate pairs and keep unsupported evidence out of the mean."""
+    clips = DECISION_CLIPS if clips is None else clips
     pairs = [(_metric_value(CTRL, clip, key), _metric_value(TREAT, clip, key))
              for clip in clips]
     return [(control, treatment) for control, treatment in pairs
             if control is not None and treatment is not None]
 
 
-def _metric_missing_clips(key, clips=DECISION_CLIPS):
+def _metric_missing_clips(key, clips=None):
     """Clips where either side is missing required evidence, not legitimately unsupported."""
+    clips = DECISION_CLIPS if clips is None else clips
     return [clip for clip in clips
             if "missing" in (_metric_state_value(CTRL, clip, key)[0],
                              _metric_state_value(TREAT, clip, key)[0])]
 
 
-def _metric_reportable(key, clips=CLIPS):
+def _metric_reportable(key, clips=None):
     """Keep axes with a matched sample or a fail-closed missing-evidence event."""
+    clips = CLIPS if clips is None else clips
     return bool(_paired_aggregate(key, clips) or _metric_missing_clips(key, clips))
 
 
-def _paired_mean_aggregate(key, clips=DECISION_CLIPS):
+def _paired_mean_aggregate(key, clips=None):
     """Return control/treatment means over identical clips with authenticated evidence."""
+    clips = DECISION_CLIPS if clips is None else clips
     pairs = _paired_aggregate(key, clips)
     if not pairs:
         return None, None
@@ -1781,14 +1661,6 @@ def metric_group(key):
     return role, axis
 
 
-METRIC_DEFS = sorted(METRIC_DEFS,
-                     key=lambda m: (_ROLE_ORDER[metric_group(m[0])[0]], metric_group(m[0])[1],
-                                    -impact(m[0])))
-
-
-DEF_BY_KEY = {k: (what, d) for k, h, what, d in METRIC_DEFS}
-
-
 def tip_text(metric):
     d = DEF_BY_KEY.get(metric)
     return f"{d[0]} ({d[1]})".replace('"', "'") if d else ""
@@ -2047,7 +1919,8 @@ def _evidence_card(item, kind, axis=None):
             f'{panels}</article>')
 
 
-def _strongest_change(metric, clips=DECISION_CLIPS):
+def _strongest_change(metric, clips=None):
+    clips = DECISION_CLIPS if clips is None else clips
     floor = THR.get(metric, {}).get("abs_floor", 0.0)
     candidates = []
     for c in clips:
@@ -2172,9 +2045,7 @@ def clean_footer():
             f'every run — any one auto-appears as a column when it crosses threshold.</p>')
 
 
-meta = CTRL["meta"]
-
-HTML = """<!doctype html>
+HTML_TEMPLATE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Apollo SBS evaluation report</title><style>
 :root{--bg:#f5f6f7;--panel:#fff;--ink:#12181d;--muted:#5c6a74;--line:#dbe1e6;--accent:#0e8f9c;
   --accent-soft:#d7eef0;--good:#1f9d63;--warn:#c98a1a;--crit:#c4483a;
@@ -2338,91 +2209,236 @@ python tools/sbsbench/generate_report.py &lt;build&gt;/sbs_eval/ctrl &lt;build&g
 </div></body></html>
 """
 
-models = ", ".join(sorted({m for r in (CTRL, TREAT)
-                           for m in {e["meta"].get("model", "?") for e in r["clips"].values()}}))
-if IS_TRADEOFF_CMP:
-    h1 = f"{CTRL_NAME} vs. {TREAT_NAME}"
-    displayed_verdict = AB_DECISION["verdict"].replace("_", " ")
-    lede = (f"Comparing two pipeline modes on identical clips: <b>{CTRL_NAME}</b> against "
-            f"<b>{TREAT_NAME}</b>. The canonical report verdict is "
-            f"<b>{html.escape(displayed_verdict)}</b>; read the per-axis split, gate, and matched "
-            f"per-clip evidence below.")
-else:
-    h1 = "Control vs. treatment, by issue"
-    lede = (f"Matched comparison-only run: <b>{CTRL_NAME}</b> against <b>{TREAT_NAME}</b>; "
-            "committed baselines were not consulted." if IS_COMPARISON_ONLY else
-            f"Treatment under test: <b>{TREAT_NAME}</b>, gated against the committed baselines.")
-ctrl_exe_sha = CTRL["meta"].get("executable_sha256", "?")
-treat_exe_sha = TREAT["meta"].get("executable_sha256", "?")
-ctrl_shader_sha = CTRL["meta"].get("runtime_shader_sha256", "?")
-treat_shader_sha = TREAT["meta"].get("runtime_shader_sha256", "?")
-ctrl_engine_sha = CTRL["meta"].get("engine_sha256", "?")
-treat_engine_sha = TREAT["meta"].get("engine_sha256", "?")
-ctrl_sha = (CTRL["meta"].get("git_sha", "?") +
-            ("+dirty" if CTRL["meta"].get("git_dirty") else "") +
-            f" · exe {ctrl_exe_sha[:12]} · shaders {ctrl_shader_sha[:12]}"
-            f" · engine {ctrl_engine_sha[:12]}")
-treat_sha = (TREAT["meta"].get("git_sha", "?") +
-             ("+dirty" if TREAT["meta"].get("git_dirty") else "") +
-             f" · exe {treat_exe_sha[:12]} · shaders {treat_shader_sha[:12]}"
-             f" · engine {treat_engine_sha[:12]}")
-HTML = (HTML.replace("__H1__", h1).replace("__LEDE__", lede)
-        .replace("__CTRL_NAME__", CTRL_NAME).replace("__TREAT_NAME__", TREAT_NAME)
-        .replace("__DATE__", meta["timestamp"][:10]).replace("__CTRL_SHA__", ctrl_sha)
-        .replace("__TREAT_SHA__", treat_sha)
-        .replace("__NCLIPS__", str(len(CLIPS)))
-        .replace("__REPORT_SHA__", REPORT_SHA)
-        .replace("__MODELS__", models).replace("__CONCLUSION__", conclusion_section())
-        .replace("__SOURCE_ARTIFACTS__", source_artifact_section())
-        .replace("__VISUAL_EVIDENCE__", visual_evidence_section())
-        .replace("__DIAGNOSTIC_EVIDENCE__", diagnostic_evidence_section())
-        .replace("__LEARNED_ORACLES__",
-                 offline_oracle_report.build_section(treat_dir, CLIPS, name))
-        .replace("__CTRL_TAG__", CTRL_TAG).replace("__TREAT_TAG__", TREAT_TAG)
-        .replace("__GROUP_DASHBOARD__", grouped_quality_section())
-        .replace("__CHARTS__", scorecard_charts())
-        .replace("__METRICS__", metrics_section())
-        .replace("__FOOTER__", clean_footer())
-        .replace("__TREAT_ARGS__", " ".join(TREAT["meta"].get("extra_args") or ["canonical defaults"])))
-os.makedirs(os.path.dirname(os.path.abspath(out_html)), exist_ok=True)
-with open(out_html, "w", encoding="utf-8") as f:
-    f.write(HTML)
-decision_path = os.path.join(os.path.dirname(os.path.abspath(out_html)), "decision.json")
-with open(decision_path, "w", encoding="utf-8") as f:
-    json.dump({
-        "schema": 4,
-        "control": CTRL_NAME,
-        "treatment": TREAT_NAME,
-        "eval_schema": TREAT.get("meta", {}).get("eval_schema"),
-        "metric_sha256": TREAT.get("meta", {}).get("metric_sha256"),
-        "control_executable_sha256": CTRL.get("meta", {}).get("executable_sha256"),
-        "treatment_executable_sha256": TREAT.get("meta", {}).get("executable_sha256"),
-        "control_runtime_shader_sha256": CTRL.get("meta", {}).get("runtime_shader_sha256"),
-        "treatment_runtime_shader_sha256": TREAT.get("meta", {}).get("runtime_shader_sha256"),
-        "control_engine_sha256": CTRL.get("meta", {}).get("engine_sha256"),
-        "treatment_engine_sha256": TREAT.get("meta", {}).get("engine_sha256"),
-        "control_onnx_sha256": CTRL.get("meta", {}).get("onnx_sha256"),
-        "treatment_onnx_sha256": TREAT.get("meta", {}).get("onnx_sha256"),
-        "control_model": CTRL.get("meta", {}).get("model"),
-        "treatment_model": TREAT.get("meta", {}).get("model"),
-        "control_depth_model_url": CTRL.get("meta", {}).get("depth_model_url"),
-        "treatment_depth_model_url": TREAT.get("meta", {}).get("depth_model_url"),
-        "control_preprocess_profile": CTRL.get("meta", {}).get("preprocess_profile"),
-        "treatment_preprocess_profile": TREAT.get("meta", {}).get("preprocess_profile"),
-        "control_preprocess_source_closure_sha256":
-            CTRL.get("meta", {}).get("preprocess_source_closure_sha256"),
-        "treatment_preprocess_source_closure_sha256":
-            TREAT.get("meta", {}).get("preprocess_source_closure_sha256"),
-        "control_depth_coordinate_v2_calibration_id":
-            CTRL.get("meta", {}).get("depth_coordinate_v2_calibration_id"),
-        "treatment_depth_coordinate_v2_calibration_id":
-            TREAT.get("meta", {}).get("depth_coordinate_v2_calibration_id"),
-        "report_sha256": REPORT_SHA,
-        "clips": CLIPS,
-        "decision_clips": DECISION_CLIPS,
-        "decision_scope": DECISION_SCOPE,
-        "source_artifact_clips": SOURCE_ARTIFACT_CLIPS,
-        **AB_DECISION,
-    }, f, indent=2, sort_keys=True)
-print("wrote", out_html, f"({len(HTML) // 1024} KB)")
-print("decision", decision_path, AB_DECISION["verdict"])
+
+def main(argv=None):
+    """Build the A/B report and decision sidecar from ``argv`` (default: the command line)."""
+    # The report helpers above read this run state as module globals.
+    global AB_DECISION, ACTIVE, CLEAN, CLIPS, CLIPS_ROOT, CTRL, CTRL_NAME, CTRL_TAG
+    global DECISION_CLIPS, DECISION_SCOPE, IS_COMPARISON_ONLY, IS_TRADEOFF_CMP, TREAT, TREAT_NAME
+    global TREAT_TAG, colmax, ctrl_agg, ctrl_dir, treat_agg, treat_dir
+    # Threshold-ordered tables derived from the declarations above.
+    global COLS, DEF_BY_KEY, METRIC_DEFS, SHORT, THR, THRESHOLD_CFG
+    argv = sys.argv[1:] if argv is None else list(argv)
+    ctrl_dir, treat_dir, out_html = argv[0], argv[1], argv[2]
+    try:
+        validate_report_paths(ctrl_dir, treat_dir, out_html)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"refusing report: {exc}") from exc
+    allow_config_diff = "--allow-config-diff" in argv[3:]
+    allow_model_diff = "--allow-model-diff" in argv[3:]
+    allow_executable_diff = "--allow-executable-diff" in argv[3:]
+    REPORT_SCORING_JOBS = _report_scoring_jobs(argv[3:], os.environ)
+
+    # Report verification performs the same authoritative pixel remeasurement as the evaluator. A
+    # direct top-level invocation cannot safely spawn Windows workers; the documented guarded
+    # generate_report.py launcher preselects the faster process backend before importing this module.
+    if __name__ == "__main__":
+        os.environ[sbsbench.SEQUENCE_SPATIAL_BACKEND_ENV] = "thread"
+    else:
+        os.environ.setdefault(sbsbench.SEQUENCE_SPATIAL_BACKEND_ENV, "thread")
+
+    CTRL = json.load(open(os.path.join(ctrl_dir, "results.json")))
+    TREAT = json.load(open(os.path.join(treat_dir, "results.json")))
+    THRESHOLD_CFG = json.load(open(os.path.join(SCRIPT_DIR, "thresholds.json")))
+    THR = THRESHOLD_CFG["metrics"]
+    CURRENT_METRIC_SHA = run_eval.metric_contract_sha()
+    CURRENT_LABEL_SHA = run_eval.label_contract_sha()
+    CURRENT_METRIC_RUNTIME = run_eval.metric_runtime_provenance()
+    REPORT_SHA = run_eval.sha256_files([
+        os.path.abspath(__file__), os.path.abspath(offline_oracle_report.__file__),
+        os.path.abspath(oracle_common.__file__)])
+
+    _validate_metric_runtime(CTRL, "control", CURRENT_METRIC_RUNTIME)
+    _validate_metric_runtime(TREAT, "treatment", CURRENT_METRIC_RUNTIME)
+
+    # An A/B report may compare different code, profile/treatment arguments, or (only when explicitly
+    # requested) depth models. Its evidence remains invalid if the source set or metric contract changed.
+    _SAME_CONTEXT = ["clip_set_sha1", "mode", "eval_schema", "depth_step", "suite", "run_kind",
+                     "metric_sha256", "label_contract_sha256", "metric_runtime", "executable_sha256",
+                     "runtime_shader_sha256"]
+    _SAME_CONTEXT.append("observation_timeline_artifacts")
+    if not allow_model_diff:
+        _SAME_CONTEXT.extend(["model", "engine_sha256", "onnx_sha256"])
+    if not allow_config_diff:
+        _SAME_CONTEXT.append("conf_sha256")
+    if allow_executable_diff:
+        _SAME_CONTEXT.remove("executable_sha256")
+        _SAME_CONTEXT.remove("runtime_shader_sha256")
+    _mismatched_context = {k: (CTRL.get("meta", {}).get(k), TREAT.get("meta", {}).get(k))
+                           for k in _SAME_CONTEXT
+                           if CTRL.get("meta", {}).get(k) != TREAT.get("meta", {}).get(k)}
+    if _mismatched_context:
+        raise SystemExit(f"refusing incompatible A/B report: {_mismatched_context}")
+    if CTRL.get("meta", {}).get("eval_schema") != run_eval.EVAL_SCHEMA:
+        raise SystemExit(
+            f"refusing stale evaluator schema {CTRL.get('meta', {}).get('eval_schema')!r}; "
+            f"rerun with current schema {run_eval.EVAL_SCHEMA}")
+    if CTRL.get("meta", {}).get("metric_sha256") != CURRENT_METRIC_SHA:
+        raise SystemExit("refusing stale evaluation artifacts: rescore or rerun both inputs with the current eval contract")
+    if CTRL.get("meta", {}).get("label_contract_sha256") != CURRENT_LABEL_SHA:
+        raise SystemExit(
+            "refusing stale label eligibility/provenance contract: rescore or rerun both inputs")
+
+    CLIPS_ROOT = CTRL.get("meta", {}).get("clips_root") or os.path.join(SCRIPT_DIR, "clips")
+
+    CLIPS = sorted(CTRL["clips"])
+    if set(CLIPS) != set(TREAT["clips"]):
+        raise SystemExit("refusing A/B report with different clip sets")
+
+    _validated_run_dirs = {}
+    _remeasurement_session = (
+        run_eval._take_report_remeasurement_session()
+        or run_eval.new_remeasurement_session())
+    for _run, _run_dir, _side in (
+            (CTRL, ctrl_dir, "control"), (TREAT, treat_dir, "treatment")):
+        _validation_key = os.path.normcase(os.path.abspath(_run_dir))
+        if _validation_key not in _validated_run_dirs:
+            _validated_run_dirs[_validation_key] = _validate_authoritative_results(
+                _run, _run_dir, _side, CLIPS_ROOT,
+                remeasurement_session=_remeasurement_session,
+                scoring_jobs=REPORT_SCORING_JOBS)
+
+    COLS = sorted(COLS, key=lambda c: -impact(c[0]))
+    SHORT = {k: h for k, h, *_ in COLS}
+
+    CTRL_MODE = CTRL["meta"].get("mode")
+    TREAT_MODE = TREAT["meta"].get("mode")
+    IS_MODE_CMP = bool(CTRL_MODE and TREAT_MODE and CTRL_MODE != TREAT_MODE)
+    IS_COMPARISON_ONLY = (TREAT.get("meta", {}).get("run_kind") == "comparison-only" or
+                          TREAT.get("verdict") == "comparison_only")
+    IS_TRADEOFF_CMP = IS_MODE_CMP
+    CTRL_NAME = run_label(CTRL, ctrl_dir, "control")
+    TREAT_NAME = run_label(TREAT, treat_dir, "treatment")
+    # Short tags for inline value labels and image captions (arrow is always CTRL -> TREAT).
+    CTRL_TAG = CTRL_MODE if IS_MODE_CMP else "control"
+    TREAT_TAG = TREAT_MODE if IS_MODE_CMP else "treatment"
+
+    ctrl_agg = {c: CTRL["clips"][c]["aggregate"] for c in CLIPS}
+    treat_agg = {c: TREAT["clips"][c]["aggregate"] for c in CLIPS}
+
+    # Expected-flat clips remain visible as false-stereo diagnostics but cannot raise or lower the
+    # general-content feature verdict. They exercise a different objective from ordinary scenes.
+    DECISION_CLIPS = [c for c in CLIPS if not expected_flat(CTRL, c)] or CLIPS
+    DECISION_SCOPE = ("extended_screening" if TREAT.get("meta", {}).get("suite") == "extended"
+                      else "core_screening")
+    SOURCE_ARTIFACT_CLIPS = [c for c in CLIPS
+                             if CTRL["clips"].get(c, {}).get("meta", {}).get("source_artifacts")]
+
+
+    # Compute the verdict once from the aggregate dictionaries and reuse the same object for both the
+    # HTML conclusion and a machine-readable sidecar. This prevents downstream automation (or a human
+    # ad-hoc script) from accidentally passing the per-clip wrapper instead of its `aggregate` member.
+    AB_METRIC_DECISION = sbsbench.evaluate_ab_decision(
+        ctrl_agg, treat_agg, DECISION_CLIPS, THR, hard_clip_ids=CLIPS,
+        clip_meta={clip: TREAT["clips"][clip].get("meta", {}) for clip in CLIPS})
+    AB_DECISION = sbsbench.gate_ab_decision(AB_METRIC_DECISION, CTRL, TREAT)
+    colmax = {
+        key: max((abs(value) for clip in CLIPS for value in
+                  (_metric_value(CTRL, clip, key), _metric_value(TREAT, clip, key))
+                  if value is not None), default=0.0)
+        for key, *_ in COLS
+    }
+    ACTIVE = [col for col in COLS if col[3] or colmax[col[0]] > col[4]]
+    CLEAN = [col for col in COLS if col not in ACTIVE and col[2]]
+
+    METRIC_DEFS = sorted(METRIC_DEFS,
+                         key=lambda m: (_ROLE_ORDER[metric_group(m[0])[0]], metric_group(m[0])[1],
+                                        -impact(m[0])))
+
+
+    DEF_BY_KEY = {k: (what, d) for k, h, what, d in METRIC_DEFS}
+
+    meta = CTRL["meta"]
+
+    models = ", ".join(sorted({m for r in (CTRL, TREAT)
+                               for m in {e["meta"].get("model", "?") for e in r["clips"].values()}}))
+    if IS_TRADEOFF_CMP:
+        h1 = f"{CTRL_NAME} vs. {TREAT_NAME}"
+        displayed_verdict = AB_DECISION["verdict"].replace("_", " ")
+        lede = (f"Comparing two pipeline modes on identical clips: <b>{CTRL_NAME}</b> against "
+                f"<b>{TREAT_NAME}</b>. The canonical report verdict is "
+                f"<b>{html.escape(displayed_verdict)}</b>; read the per-axis split, gate, and matched "
+                f"per-clip evidence below.")
+    else:
+        h1 = "Control vs. treatment, by issue"
+        lede = (f"Matched comparison-only run: <b>{CTRL_NAME}</b> against <b>{TREAT_NAME}</b>; "
+                "committed baselines were not consulted." if IS_COMPARISON_ONLY else
+                f"Treatment under test: <b>{TREAT_NAME}</b>, gated against the committed baselines.")
+    ctrl_exe_sha = CTRL["meta"].get("executable_sha256", "?")
+    treat_exe_sha = TREAT["meta"].get("executable_sha256", "?")
+    ctrl_shader_sha = CTRL["meta"].get("runtime_shader_sha256", "?")
+    treat_shader_sha = TREAT["meta"].get("runtime_shader_sha256", "?")
+    ctrl_engine_sha = CTRL["meta"].get("engine_sha256", "?")
+    treat_engine_sha = TREAT["meta"].get("engine_sha256", "?")
+    ctrl_sha = (CTRL["meta"].get("git_sha", "?") +
+                ("+dirty" if CTRL["meta"].get("git_dirty") else "") +
+                f" · exe {ctrl_exe_sha[:12]} · shaders {ctrl_shader_sha[:12]}"
+                f" · engine {ctrl_engine_sha[:12]}")
+    treat_sha = (TREAT["meta"].get("git_sha", "?") +
+                 ("+dirty" if TREAT["meta"].get("git_dirty") else "") +
+                 f" · exe {treat_exe_sha[:12]} · shaders {treat_shader_sha[:12]}"
+                 f" · engine {treat_engine_sha[:12]}")
+    HTML = (HTML_TEMPLATE.replace("__H1__", h1).replace("__LEDE__", lede)
+            .replace("__CTRL_NAME__", CTRL_NAME).replace("__TREAT_NAME__", TREAT_NAME)
+            .replace("__DATE__", meta["timestamp"][:10]).replace("__CTRL_SHA__", ctrl_sha)
+            .replace("__TREAT_SHA__", treat_sha)
+            .replace("__NCLIPS__", str(len(CLIPS)))
+            .replace("__REPORT_SHA__", REPORT_SHA)
+            .replace("__MODELS__", models).replace("__CONCLUSION__", conclusion_section())
+            .replace("__SOURCE_ARTIFACTS__", source_artifact_section())
+            .replace("__VISUAL_EVIDENCE__", visual_evidence_section())
+            .replace("__DIAGNOSTIC_EVIDENCE__", diagnostic_evidence_section())
+            .replace("__LEARNED_ORACLES__",
+                     offline_oracle_report.build_section(treat_dir, CLIPS, name))
+            .replace("__CTRL_TAG__", CTRL_TAG).replace("__TREAT_TAG__", TREAT_TAG)
+            .replace("__GROUP_DASHBOARD__", grouped_quality_section())
+            .replace("__CHARTS__", scorecard_charts())
+            .replace("__METRICS__", metrics_section())
+            .replace("__FOOTER__", clean_footer())
+            .replace("__TREAT_ARGS__", " ".join(TREAT["meta"].get("extra_args") or ["canonical defaults"])))
+    os.makedirs(os.path.dirname(os.path.abspath(out_html)), exist_ok=True)
+    with open(out_html, "w", encoding="utf-8") as f:
+        f.write(HTML)
+    decision_path = os.path.join(os.path.dirname(os.path.abspath(out_html)), "decision.json")
+    with open(decision_path, "w", encoding="utf-8") as f:
+        json.dump({
+            "schema": 4,
+            "control": CTRL_NAME,
+            "treatment": TREAT_NAME,
+            "eval_schema": TREAT.get("meta", {}).get("eval_schema"),
+            "metric_sha256": TREAT.get("meta", {}).get("metric_sha256"),
+            "control_executable_sha256": CTRL.get("meta", {}).get("executable_sha256"),
+            "treatment_executable_sha256": TREAT.get("meta", {}).get("executable_sha256"),
+            "control_runtime_shader_sha256": CTRL.get("meta", {}).get("runtime_shader_sha256"),
+            "treatment_runtime_shader_sha256": TREAT.get("meta", {}).get("runtime_shader_sha256"),
+            "control_engine_sha256": CTRL.get("meta", {}).get("engine_sha256"),
+            "treatment_engine_sha256": TREAT.get("meta", {}).get("engine_sha256"),
+            "control_onnx_sha256": CTRL.get("meta", {}).get("onnx_sha256"),
+            "treatment_onnx_sha256": TREAT.get("meta", {}).get("onnx_sha256"),
+            "control_model": CTRL.get("meta", {}).get("model"),
+            "treatment_model": TREAT.get("meta", {}).get("model"),
+            "control_depth_model_url": CTRL.get("meta", {}).get("depth_model_url"),
+            "treatment_depth_model_url": TREAT.get("meta", {}).get("depth_model_url"),
+            "control_preprocess_profile": CTRL.get("meta", {}).get("preprocess_profile"),
+            "treatment_preprocess_profile": TREAT.get("meta", {}).get("preprocess_profile"),
+            "control_preprocess_source_closure_sha256":
+                CTRL.get("meta", {}).get("preprocess_source_closure_sha256"),
+            "treatment_preprocess_source_closure_sha256":
+                TREAT.get("meta", {}).get("preprocess_source_closure_sha256"),
+            "control_depth_coordinate_v2_calibration_id":
+                CTRL.get("meta", {}).get("depth_coordinate_v2_calibration_id"),
+            "treatment_depth_coordinate_v2_calibration_id":
+                TREAT.get("meta", {}).get("depth_coordinate_v2_calibration_id"),
+            "report_sha256": REPORT_SHA,
+            "clips": CLIPS,
+            "decision_clips": DECISION_CLIPS,
+            "decision_scope": DECISION_SCOPE,
+            "source_artifact_clips": SOURCE_ARTIFACT_CLIPS,
+            **AB_DECISION,
+        }, f, indent=2, sort_keys=True)
+    print("wrote", out_html, f"({len(HTML) // 1024} KB)")
+    print("decision", decision_path, AB_DECISION["verdict"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
