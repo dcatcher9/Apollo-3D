@@ -1205,25 +1205,21 @@ TEST(ParallaxV2ContractTest, GpuTimerKeepsEveryNotReadyTimestampPending) {
   );
   ASSERT_FALSE(display.empty());
 
-  const auto resolve = display.find("void resolve_sbs_gpu_timers()");
-  const auto begin = display.find("sbs_gpu_timer_slot_t *begin_sbs_gpu_timer()", resolve);
+  // That a slot with a query not ready stays pending and is read later, and what a finished
+  // slot reports, are run on a device in tests/unit/platform/test_sbs_gpu_timer_ring_gpu.cpp.
+  // A run cannot see which flag a read passes or what a failed read would do, so those stay
+  // read from the ring's text.
+  const auto ring = read_source_file(
+    SUNSHINE_SOURCE_DIR "/src/platform/windows/sbs_gpu_timer_ring.h"
+  );
+  ASSERT_FALSE(ring.empty());
+  const auto resolve = ring.find("void resolve(ID3D11DeviceContext *context, Sink &&sink)");
+  const auto begin = ring.find("slot_t *begin(ID3D11DeviceContext *context", resolve);
   ASSERT_NE(resolve, std::string::npos);
   ASSERT_NE(begin, std::string::npos);
-  const auto body = display.substr(resolve, begin - resolve);
+  const auto body = ring.substr(resolve, begin - resolve);
 
-  EXPECT_NE(body.find("if (ready == S_FALSE)"), std::string::npos);
-  EXPECT_NE(body.find("if (ready != S_OK)"), std::string::npos);
-  EXPECT_NE(body.find("start_status == S_FALSE"), std::string::npos);
-  EXPECT_NE(body.find("matched_copy_start_status == S_FALSE"), std::string::npos);
-  EXPECT_NE(body.find("convert_status == S_FALSE"), std::string::npos);
-  EXPECT_NE(body.find("start_status != S_OK"), std::string::npos);
-  EXPECT_NE(body.find("matched_copy_start_status != S_OK"), std::string::npos);
-  EXPECT_NE(body.find("convert_status != S_OK"), std::string::npos);
   EXPECT_EQ(body.find("SUCCEEDED(start_status)"), std::string::npos);
-  EXPECT_NE(
-    body.find("matched_copy_end - matched_copy_start"),
-    std::string::npos
-  );
   EXPECT_EQ(body.find("matched_copy_end - start"), std::string::npos)
     << "The copy timer must not include prior completed-depth postprocess.";
   const auto not_ready = body.find("start_status == S_FALSE");
@@ -1234,6 +1230,9 @@ TEST(ParallaxV2ContractTest, GpuTimerKeepsEveryNotReadyTimestampPending) {
   ASSERT_NE(retire_slot, std::string::npos);
   EXPECT_LT(not_ready, retire_failure);
   EXPECT_LT(retire_failure, retire_slot);
+  for (const auto *blocking : {"Flush(", "sleep_for"}) {
+    EXPECT_EQ(body.find(blocking), std::string::npos) << blocking;
+  }
 
   std::size_t nonflushing_queries = 0;
   for (std::size_t offset = 0;
@@ -1246,7 +1245,7 @@ TEST(ParallaxV2ContractTest, GpuTimerKeepsEveryNotReadyTimestampPending) {
 
   const auto prepare_function = display.find("bool prepare_matched_frame(");
   const auto copy_start = display.find(
-    "mark_sbs_matched_copy_start(gpu_timer);",
+    "sbs_gpu_timers.mark_matched_copy_start(device_ctx.get(), gpu_timer);",
     prepare_function
   );
   const auto private_copy = display.find(
@@ -1254,7 +1253,7 @@ TEST(ParallaxV2ContractTest, GpuTimerKeepsEveryNotReadyTimestampPending) {
     copy_start
   );
   const auto copy_end = display.find(
-    "mark_sbs_matched_copy_end(gpu_timer, true);",
+    "sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, true);",
     private_copy
   );
   ASSERT_NE(prepare_function, std::string::npos);
@@ -1263,11 +1262,6 @@ TEST(ParallaxV2ContractTest, GpuTimerKeepsEveryNotReadyTimestampPending) {
   ASSERT_NE(copy_end, std::string::npos);
   EXPECT_LT(copy_start, private_copy);
   EXPECT_LT(private_copy, copy_end);
-  EXPECT_NE(display.find("if (slot->matched_copy_ended)"), std::string::npos);
-  EXPECT_NE(
-    display.find("slot->has_matched_copy = slot->has_matched_copy || submitted;"),
-    std::string::npos
-  );
 
   EXPECT_NE(
     display.find(
@@ -1276,7 +1270,7 @@ TEST(ParallaxV2ContractTest, GpuTimerKeepsEveryNotReadyTimestampPending) {
     std::string::npos
   );
   EXPECT_NE(
-    display.find("mark_sbs_warp_start(gpu_timer, timing_has_sbs_composite);"),
+    display.find("sbs_gpu_timers.mark_warp_start(device_ctx.get(), gpu_timer, timing_has_sbs_composite);"),
     std::string::npos
   );
 }

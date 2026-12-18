@@ -37,6 +37,7 @@ ESTIMATOR_SOURCES = (
     ("src", "video_depth_estimator.cpp"),
     ("src", "video_depth_estimator_authentication.cpp"),
     ("src", "host_sbs", "root_completion.h"),
+    ("src", "host_sbs", "depth_diagnostics.h"),
 )
 
 

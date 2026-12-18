@@ -267,16 +267,22 @@ namespace {
     EXPECT_NE(observation.find("render_handoff != &handoff"), std::string::npos);
     EXPECT_EQ(observation.find("receipt ="), std::string::npos);
     const auto poll = display.find("void publish_sbs_telemetry_after_output()");
-    const auto poll_end = display.find("struct sbs_gpu_timer_slot_t", poll);
+    const auto poll_end = display.find("\n    }\n", poll);
     ASSERT_NE(poll, std::string::npos);
     ASSERT_NE(poll_end, std::string::npos);
     const auto poll_body = display.substr(poll, poll_end - poll);
     EXPECT_NE(poll_body.find("depth_estimator->latest_depth_telemetry()"), std::string::npos);
-    EXPECT_NE(poll_body.find("sampled_frame_id >= sbs_telemetry_min_frame_id"), std::string::npos);
     EXPECT_EQ(poll_body.find("sampled_frame_id ="), std::string::npos);
     EXPECT_EQ(poll_body.find("CopyResource("), std::string::npos);
     EXPECT_EQ(poll_body.find("latest_v2_lineage."), std::string::npos);
     EXPECT_EQ(poll_body.find("poll_publication_receipts("), std::string::npos);
+    // The publisher the poll hands that sample to gates it by frame id
+    // (tests/unit/platform/test_host_sbs_telemetry_publisher.cpp) and reads no GPU or lineage state.
+    const auto publisher = read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/host_sbs_telemetry_publisher.h");
+    ASSERT_FALSE(publisher.empty());
+    EXPECT_EQ(publisher.find("CopyResource("), std::string::npos);
+    EXPECT_EQ(publisher.find("latest_v2_lineage."), std::string::npos);
+    EXPECT_EQ(publisher.find("poll_publication_receipts("), std::string::npos);
     const auto receipt_poll = display.find("const auto publications = depth_estimator->poll_publication_receipts();");
     const auto receipt_loop = display.find("if (publications.current_publication)", receipt_poll);
     ASSERT_NE(receipt_poll, std::string::npos);

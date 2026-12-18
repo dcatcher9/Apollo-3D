@@ -15,6 +15,8 @@ namespace {
            "display_vram_capture.cpp",
            "display_vram_model_preparation_test.inc",
            "display_vram_conversion_poll_test.inc",
+           "sbs_gpu_timer_ring.h",
+           "host_sbs_telemetry_publisher.h",
          }) {
       const auto source =
         read_source_file(std::string {SUNSHINE_SOURCE_DIR "/src/platform/windows/"} + name);
@@ -538,7 +540,7 @@ TEST(DirectxShaderSourceTest, PackedPresentationCannotSeedSemanticLineage) {
   const auto retention = display.find(
     "host_sbs_packed_output_can_enter_presentation_cache("
   );
-  const auto retention_end = display.find("mark_sbs_warp_end", retention);
+  const auto retention_end = display.find("sbs_gpu_timers.mark_warp_end", retention);
   ASSERT_NE(retention, std::string::npos);
   ASSERT_NE(retention_end, std::string::npos);
   const auto body = display.substr(retention, retention_end - retention);
@@ -1044,34 +1046,41 @@ TEST(DirectxShaderSourceTest, HostTelemetrySharesPublicationReadbackWithTheDepth
   }
 
   const auto publish_begin = display.find("void publish_sbs_telemetry_after_output()");
-  const auto publish_end = display.find("struct sbs_gpu_timer_slot_t", publish_begin);
+  const auto publish_end = display.find("\n    }\n", publish_begin);
   ASSERT_NE(publish_begin, std::string::npos);
   ASSERT_NE(publish_end, std::string::npos);
   const auto publish = display.substr(publish_begin, publish_end - publish_begin);
-  const auto enabled_gate = publish.find("!sbs_telemetry_subscription->enabled()");
-  const auto cadence_gate = publish.find("now - sbs_telemetry_last_publish_attempt < interval");
+  // The converter keeps the order of the gates; what each gate and the publication do is the
+  // publisher's (tests/unit/platform/test_host_sbs_telemetry_publisher.cpp).
+  const auto enabled_gate = publish.find("!sbs_telemetry.subscribed()");
+  const auto cadence_gate = publish.find("!sbs_telemetry.attempt_due(std::chrono::steady_clock::now())");
   const auto producer_gate = publish.find("if (!producer_active)");
-  const auto producer_failure = publish.find("publish_sbs_telemetry_failure();", producer_gate);
+  const auto producer_failure = publish.find("sbs_telemetry.publish_inactive_producer(context);", producer_gate);
   const auto producer_return = publish.find("return;", producer_failure);
-  const auto read_health = publish.find("depth_estimator->latest_depth_telemetry()");
-  const auto domain_gate = publish.find("sampled_frame_id >= sbs_telemetry_min_frame_id");
+  const auto read_health = publish.find(
+    "sbs_telemetry.publish_producer_result(depth_estimator->latest_depth_telemetry(), context);"
+  );
   ASSERT_NE(enabled_gate, std::string::npos);
   ASSERT_NE(cadence_gate, std::string::npos);
   ASSERT_NE(producer_gate, std::string::npos);
   ASSERT_NE(producer_failure, std::string::npos);
   ASSERT_NE(producer_return, std::string::npos);
   ASSERT_NE(read_health, std::string::npos);
-  ASSERT_NE(domain_gate, std::string::npos);
   EXPECT_LT(enabled_gate, cadence_gate);
   EXPECT_LT(cadence_gate, producer_gate);
   EXPECT_LT(producer_gate, producer_failure);
   EXPECT_LT(producer_failure, producer_return);
   EXPECT_LT(producer_return, read_health);
-  EXPECT_LT(read_health, domain_gate);
   EXPECT_EQ(publish.find("sampled_frame_id ="), std::string::npos);
   EXPECT_EQ(publish.find("poll_publication_receipts("), std::string::npos);
   EXPECT_EQ(publish.find("CopyResource("), std::string::npos);
-  const auto output_end = display.find("end_sbs_gpu_timer(gpu_timer);");
+  const auto publisher =
+    read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/host_sbs_telemetry_publisher.h");
+  ASSERT_FALSE(publisher.empty());
+  for (const auto *gpu_operation : {"GetData(", "Map(", "CopyResource(", "Flush(", "sleep_for", "poll_publication_receipts("}) {
+    EXPECT_EQ(publisher.find(gpu_operation), std::string::npos) << gpu_operation;
+  }
+  const auto output_end = display.find("sbs_gpu_timers.end(device_ctx.get(), gpu_timer);");
   const auto telemetry_publish = display.find("publish_sbs_telemetry_after_output();", output_end);
   ASSERT_NE(output_end, std::string::npos);
   ASSERT_NE(telemetry_publish, std::string::npos);

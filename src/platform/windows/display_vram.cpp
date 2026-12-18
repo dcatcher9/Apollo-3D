@@ -47,12 +47,14 @@
 #include "tools/reshade/game3d_ui_adaptive.h"
 #include "host_sbs_authority_tracker.h"
 #include "host_sbs_pipeline.h"
+#include "host_sbs_telemetry_publisher.h"
 #include "host_sbs_v2_renderer.h"
 #include "misc.h"
 #include "local_rgb_converter.h"
 #include "packed_output_fit.h"
 #include "reshade_bridge.h"
 #include "sbs_debug_dump.h"
+#include "sbs_gpu_timer_ring.h"
 #include "text_game_text.h"
 #include "utils.h"
 #include "src/capture_image_pool.h"
@@ -97,8 +99,6 @@ namespace platf {
 }
 
 namespace platf::dxgi {
-
-  using d3d_query_t = util::safe_ptr<ID3D11Query, Release<ID3D11Query>>;
 
   [[nodiscard]] std::uint64_t host_sbs_observation_timestamp_us(
     const std::chrono::steady_clock::time_point observed_at
@@ -1388,10 +1388,7 @@ namespace platf::dxgi {
             const auto &render_step = render_handoff->step();
             const auto &est = render_step.observation;
             if (render_step.completion.input_domain_reset) {
-              sbs_telemetry_min_frame_id = std::max(
-                sbs_telemetry_min_frame_id,
-                est.completed_frame_id
-              );
+              sbs_telemetry.note_completed_domain_reset(est.completed_frame_id);
             }
 
             // A poisoned CUDA/TensorRT producer cannot recover by repeating its last stereo pair:
@@ -1671,15 +1668,15 @@ namespace platf::dxgi {
               // The early poll already consumed this exact captured image, or its exact packed
               // pixels remain available. Repeating them creates no new publication or depth owner
               // and cannot force another root for an unchanged captured source.
-              mark_sbs_matched_copy_end(gpu_timer, false);
+              sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, false);
             } else if (retained_source_pending) {
-              mark_sbs_matched_copy_end(gpu_timer, false);
+              sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, false);
             } else if (unchanged_input_pending_slot && pending_source_status == S_OK) {
               // Never enqueue an input already represented by the sole pending inference. This is
               // either a DDup content-clock duplicate or a changed desktop whose entire damage
               // history stayed outside the exact accepted ROI. Poll once without waiting so a
               // ready completion can immediately drive a fresh current-color warp.
-              mark_sbs_matched_copy_end(gpu_timer, false);
+              sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, false);
               auto polled = poll_pending_depth(nullptr, false, pending_source_access);
               if (pending_source_status == S_OK) {
                 unchanged_content_submission_suppressed = true;
@@ -1708,12 +1705,12 @@ namespace platf::dxgi {
               // proof still names the older lineage. Retire it on the next conversion instead of
               // submitting with stale authority. A ready-but-invalid early completion takes the
               // same one-call fail-closed path.
-              mark_sbs_matched_copy_end(gpu_timer, false);
+              sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, false);
             } else if (cached_geometry_render_allowed) {
               // These pixels have not changed since the authorized publication. Its held
               // analysis remains valid without an age limit, even after a GPU near reuse.
               // Skip analysis work; current capture color is still warped below.
-              mark_sbs_matched_copy_end(gpu_timer, false);
+              sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, false);
               unchanged_content_submission_suppressed = true;
               damage_guided_submission_suppressed =
                 depth_reuse_authorization.kind ==
@@ -1749,7 +1746,7 @@ namespace platf::dxgi {
                 matched_candidate_slot = nullptr;
                 // Every timing slot needs a complete timestamp tuple. A skipped/failed copy gets
                 // adjacent markers and publishes no matched_frame_copy_gpu sample.
-                mark_sbs_matched_copy_end(gpu_timer, false);
+                sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, false);
               }
               if (
                 completion_finalized_before_admission && matched_render_capture &&
@@ -2108,7 +2105,7 @@ namespace platf::dxgi {
               }
             }
           } else {
-            mark_sbs_matched_copy_end(gpu_timer, false);
+            sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, false);
           }
 
           if (unchanged_content_submission_suppressed && depth_reuse_authorization.valid() && diagnostics_enabled) {
@@ -2357,7 +2354,7 @@ namespace platf::dxgi {
           // The same fullscreen pass performs either authenticated reprojection or current-frame
           // flat identity. Time both; a packed repeat performs neither draw.
           const bool timing_has_sbs_composite = !repeat_matched_output;
-          mark_sbs_warp_start(gpu_timer, timing_has_sbs_composite);
+          sbs_gpu_timers.mark_warp_start(device_ctx.get(), gpu_timer, timing_has_sbs_composite);
           ID3D11ShaderResourceView *final_sbs_srv = nullptr;
           ID3D11Texture2D *final_sbs_texture = nullptr;
           bool final_sbs_is_linear = sbs_intermediate_is_linear;
@@ -2676,7 +2673,7 @@ namespace platf::dxgi {
                                  !snapshot_debug_inputs ?
                                  active_output_views().p010_chroma.Get() :
                                  nullptr;
-          mark_sbs_warp_end(gpu_timer);
+          sbs_gpu_timers.mark_warp_end(device_ctx.get(), gpu_timer);
 
           if (rgb) {
             // A shutter ring can keep its last complete packet. A rotating backbuffer still
@@ -2705,7 +2702,7 @@ namespace platf::dxgi {
             // Packed repeats retain this last converted input through native surface rotation.
             host_sbs_encoder_input_state.mark_converted();
           }
-          end_sbs_gpu_timer(gpu_timer);
+          sbs_gpu_timers.end(device_ctx.get(), gpu_timer);
           if (test_observer.record) {
             converter_test_observer::event_t e; e.kind=repeat_matched_output ? converter_test_observer::event_e::packed_repeat:converter_test_observer::event_e::convert_end;
             e.current_capture_key = encoder_mutex_lock.owns_lock();
@@ -3346,254 +3343,68 @@ namespace platf::dxgi {
       return SUCCEEDED(host_sbs_pass.upload_subtitle_constants(device.get(), device_ctx.get(), constants));
     }
 
-    std::uint32_t next_sbs_telemetry_sequence() {
-      if (++sbs_telemetry_sequence == 0) {
-        ++sbs_telemetry_sequence;
-      }
-      return sbs_telemetry_sequence;
-    }
-
-    ::video::sbs_telemetry_snapshot_t base_sbs_telemetry_snapshot(
-      ::video::sbs_telemetry_sample_status_e status
-    ) {
-      ::video::sbs_telemetry_snapshot_t snapshot;
-      snapshot.status = status;
-      snapshot.generation = sbs_telemetry_generation;
-      snapshot.sequence = next_sbs_telemetry_sequence();
-      snapshot.performance = sbs_telemetry_performance;
-      ::video::apply_sbs_telemetry_config(snapshot, sbs_config);
-      return snapshot;
-    }
-
-    void publish_sbs_telemetry_failure() {
-      if (sbs_telemetry_event) {
-        // A recovery must supersede the failure even if its cached sample is unchanged.
-        sbs_telemetry_sample_gate.reset();
-        sbs_telemetry_event->raise(base_sbs_telemetry_snapshot(
-          ::video::sbs_telemetry_sample_status_e::failed
-        ));
-      }
-    }
-
-    void publish_sbs_telemetry_sample(const models::depth_telemetry_sample &sample) {
-      if (!sbs_telemetry_event || !sbs_telemetry_sample_gate.accept(sample.sampled_frame_id, sample.sampled_at)) {
-        return;
-      }
-
-      auto snapshot = base_sbs_telemetry_snapshot(
-        ::video::sbs_telemetry_sample_status_e::ready
-      );
-      snapshot.valid_fields =
-        ::video::sbs_telemetry_valid_field::config |
-        ::video::sbs_telemetry_valid_field::effective_pop |
-        ::video::sbs_telemetry_valid_field::valid_fraction |
-        ::video::sbs_telemetry_valid_field::faults;
-      snapshot.depth_width = static_cast<std::uint16_t>(std::clamp(
-        sample.depth_width,
-        0,
-        static_cast<int>(std::numeric_limits<std::uint16_t>::max())
-      ));
-      snapshot.depth_height = static_cast<std::uint16_t>(std::clamp(
-        sample.depth_height,
-        0,
-        static_cast<int>(std::numeric_limits<std::uint16_t>::max())
-      ));
-      snapshot.pop_floor = snapshot.pop_ceiling = snapshot.effective_pop = sample.pop_strength;
-      snapshot.edge_fraction = sample.edge_fraction;
-      snapshot.zero_anchor_shift_px = sample.zero_anchor_shift_px;
-      snapshot.subject_depth = sample.subject_depth;
-      snapshot.valid_depth_fraction = sample.valid_depth_fraction;
-      snapshot.effective_range_width = sample.effective_range_width;
-      snapshot.empty_raw_count = sample.empty_raw_count;
-      snapshot.collapsed_raw_count = sample.collapsed_raw_count;
-      snapshot.sampled_frame_id = static_cast<std::uint32_t>(sample.sampled_frame_id);
-
-      if (sample.profile_initialized) {
-        snapshot.runtime_flags |= ::video::sbs_telemetry_runtime_flag::profile_initialized;
-      }
-      sbs_telemetry_event->raise(std::move(snapshot));
-    }
-
+    // Publishes Host 3D health to a subscribed client after an output: nonblocking, no GPU work.
     void publish_sbs_telemetry_after_output() {
-      if (!sbs_telemetry_subscription || !sbs_telemetry_event || !sbs_telemetry_subscription->enabled()) {
+      if (!sbs_telemetry.subscribed()) {
         return;
       }
-      const auto now = std::chrono::steady_clock::now();
-      const auto interval = std::chrono::milliseconds(std::max<std::uint16_t>(sbs_telemetry_subscription->interval_ms(), 1));
-      if (sbs_telemetry_last_publish_attempt.time_since_epoch().count() != 0 && now - sbs_telemetry_last_publish_attempt < interval) {
+      if (!sbs_telemetry.attempt_due(std::chrono::steady_clock::now())) {
         return;
       }
-      sbs_telemetry_last_publish_attempt = now;
+      const host_sbs_telemetry_publisher_t::context_t context {sbs_config, sbs_telemetry_performance};
       const bool producer_active =
         models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer);
       if (!producer_active) {
-        // A fail-flat producer's cached snapshot is historical, not live health data.
-        if (!sbs_telemetry_producer_failure_published) {
-          publish_sbs_telemetry_failure();
-          sbs_telemetry_producer_failure_published = true;
-        }
+        sbs_telemetry.publish_inactive_producer(context);
         return;
       }
       if (!depth_estimator) {
         return;
       }
-      sbs_telemetry_producer_failure_published = false;
-      // Only a new captured sample creates a health sequence. The control loop repeats the
-      // existing snapshot as a heartbeat and samples performance independently at send time.
-      const auto result = depth_estimator->latest_depth_telemetry();
-      if (result.failed) {
-        publish_sbs_telemetry_failure();
-        return;
-      }
-      if (result.sample && result.sample->sampled_frame_id >= sbs_telemetry_min_frame_id) {
-        publish_sbs_telemetry_sample(*result.sample);
-      }
+      sbs_telemetry.publish_producer_result(depth_estimator->latest_depth_telemetry(), context);
     }
 
-    struct sbs_gpu_timer_slot_t {
-      d3d_query_t disjoint;
-      d3d_query_t start;
-      d3d_query_t matched_copy_start;
-      d3d_query_t matched_copy_end;
-      d3d_query_t warp_start;
-      d3d_query_t warp_end;
-      d3d_query_t convert_end;
-      bool pending = false;
-      bool matched_copy_started = false;
-      bool matched_copy_ended = false;
-      bool has_matched_copy = false;
-      bool has_sbs_composite = false;
-      std::uint64_t perf_generation = 0;
-    };
-
-    void initialize_sbs_gpu_timers() {
-      sbs_gpu_timing_ready = false;
-      sbs_gpu_timer_next = 0;
-      for (auto &slot : sbs_gpu_timers) {
-        slot = {};
-      }
-      if (!diagnostics_enabled) {
-        return;
-      }
-
-      for (auto &slot : sbs_gpu_timers) {
-        D3D11_QUERY_DESC desc {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-        if (FAILED(device->CreateQuery(&desc, &slot.disjoint))) {
-          BOOST_LOG(warning) << "Host SBS GPU timing unavailable: could not create disjoint query."sv;
-          return;
-        }
-        desc.Query = D3D11_QUERY_TIMESTAMP;
-        if (FAILED(device->CreateQuery(&desc, &slot.start)) || FAILED(device->CreateQuery(&desc, &slot.matched_copy_start)) || FAILED(device->CreateQuery(&desc, &slot.matched_copy_end)) || FAILED(device->CreateQuery(&desc, &slot.warp_start)) || FAILED(device->CreateQuery(&desc, &slot.warp_end)) || FAILED(device->CreateQuery(&desc, &slot.convert_end))) {
-          BOOST_LOG(warning) << "Host SBS GPU timing unavailable: could not create timestamp queries."sv;
-          return;
-        }
-      }
-      sbs_gpu_timing_ready = true;
-    }
-
+    // Hands every finished GPU timing slot to the performance collectors; never flushes or waits.
     void resolve_sbs_gpu_timers() {
-      if (!sbs_gpu_timing_ready) {
-        return;
-      }
-      for (auto &slot : sbs_gpu_timers) {
-        if (!slot.pending) {
-          continue;
-        }
-        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT timing {};
-        const auto ready = device_ctx->GetData(slot.disjoint.get(), &timing, sizeof(timing), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        if (ready == S_FALSE) {
-          continue;
-        }
-        if (ready != S_OK) {
-          slot.pending = false;
-          continue;
-        }
-
-        UINT64 start = 0;
-        UINT64 matched_copy_start = 0;
-        UINT64 matched_copy_end = 0;
-        UINT64 warp_start = 0;
-        UINT64 warp_end = 0;
-        UINT64 convert_end = 0;
-        const auto start_status = device_ctx->GetData(slot.start.get(), &start, sizeof(start), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        const auto matched_copy_start_status = device_ctx->GetData(slot.matched_copy_start.get(), &matched_copy_start, sizeof(matched_copy_start), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        const auto matched_copy_status = device_ctx->GetData(slot.matched_copy_end.get(), &matched_copy_end, sizeof(matched_copy_end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        const auto warp_start_status = device_ctx->GetData(slot.warp_start.get(), &warp_start, sizeof(warp_start), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        const auto warp_status = device_ctx->GetData(slot.warp_end.get(), &warp_end, sizeof(warp_end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        const auto convert_status = device_ctx->GetData(slot.convert_end.get(), &convert_end, sizeof(convert_end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        if (start_status == S_FALSE || matched_copy_start_status == S_FALSE || matched_copy_status == S_FALSE || warp_start_status == S_FALSE || warp_status == S_FALSE || convert_status == S_FALSE) {
-          continue;
-        }
-        if (start_status != S_OK || matched_copy_start_status != S_OK || matched_copy_status != S_OK || warp_start_status != S_OK || warp_status != S_OK || convert_status != S_OK) {
-          slot.pending = false;
-          continue;
-        }
-        if (!timing.Disjoint && timing.Frequency > 0 && matched_copy_start >= start && matched_copy_end >= matched_copy_start && warp_start >= matched_copy_end && warp_end >= warp_start && convert_end >= warp_end) {
-          const double to_ms = 1000.0 / static_cast<double>(timing.Frequency);
-          if (slot.has_matched_copy) {
-            sbs_perf::add_sample_ms_if_current(
-              "matched_frame_copy_gpu",
-              static_cast<double>(matched_copy_end - matched_copy_start) * to_ms,
-              slot.perf_generation
-            );
-          }
-          if (slot.has_sbs_composite) {
-            sbs_perf::add_sample_ms_if_current(
-              "sbs_warp_gpu",
-              static_cast<double>(warp_end - warp_start) * to_ms,
-              slot.perf_generation
-            );
-            if (sbs_telemetry_performance) {
-              sbs_telemetry_performance->record(models::host_sbs_telemetry::stage::warp, static_cast<double>(warp_end - warp_start) * to_ms, std::chrono::steady_clock::now());
-            }
-          }
+      sbs_gpu_timers.resolve(device_ctx.get(), [this](const sbs_gpu_timer_ring_t::sample_t &sample) {
+        if (sample.has_matched_copy) {
           sbs_perf::add_sample_ms_if_current(
-            "sbs_output_gpu",
-            static_cast<double>(convert_end - warp_end) * to_ms,
-            slot.perf_generation
+            "matched_frame_copy_gpu",
+            sample.matched_copy_ms,
+            sample.perf_generation
+          );
+        }
+        if (sample.has_sbs_composite) {
+          sbs_perf::add_sample_ms_if_current(
+            "sbs_warp_gpu",
+            sample.warp_ms,
+            sample.perf_generation
           );
           if (sbs_telemetry_performance) {
-            sbs_telemetry_performance->record(models::host_sbs_telemetry::stage::output, static_cast<double>(convert_end - warp_end) * to_ms, std::chrono::steady_clock::now());
+            sbs_telemetry_performance->record(models::host_sbs_telemetry::stage::warp, sample.warp_ms, std::chrono::steady_clock::now());
           }
         }
-        slot.pending = false;
-      }
+        sbs_perf::add_sample_ms_if_current(
+          "sbs_output_gpu",
+          sample.output_ms,
+          sample.perf_generation
+        );
+        if (sbs_telemetry_performance) {
+          sbs_telemetry_performance->record(models::host_sbs_telemetry::stage::output, sample.output_ms, std::chrono::steady_clock::now());
+        }
+      });
     }
 
-    sbs_gpu_timer_slot_t *begin_sbs_gpu_timer() {
+    sbs_gpu_timer_ring_t::slot_t *begin_sbs_gpu_timer() {
       resolve_sbs_gpu_timers();
-      if (!sbs_gpu_timing_ready) {
-        return nullptr;
-      }
-      for (std::size_t i = 0; i < sbs_gpu_timers.size(); ++i) {
-        const std::size_t index = (sbs_gpu_timer_next + i) % sbs_gpu_timers.size();
-        auto &slot = sbs_gpu_timers[index];
-        if (slot.pending) {
-          continue;
-        }
-        sbs_gpu_timer_next = (index + 1) % sbs_gpu_timers.size();
-        slot.matched_copy_started = false;
-        slot.matched_copy_ended = false;
-        slot.has_matched_copy = false;
-        slot.has_sbs_composite = false;
-        slot.perf_generation = sbs_perf::generation();
-        device_ctx->Begin(slot.disjoint.get());
-        device_ctx->End(slot.start.get());
-        return &slot;
-      }
-      return nullptr;  // GPU is more than one timing-ring behind; never stall the encode thread.
+      return sbs_gpu_timers.begin(device_ctx.get(), sbs_perf::generation());
     }
 
     void drain_sbs_gpu_timers() {
-      if (!sbs_gpu_timing_ready || !device_ctx) {
+      if (!sbs_gpu_timers.ready() || !device_ctx) {
         return;
       }
-      const auto pending_count = [&]() {
-        return std::count_if(sbs_gpu_timers.begin(), sbs_gpu_timers.end(), [](const auto &slot) {
-          return slot.pending;
-        });
-      };
-      if (pending_count() == 0) {
+      if (sbs_gpu_timers.pending_count() == 0) {
         return;
       }
 
@@ -3601,29 +3412,14 @@ namespace platf::dxgi {
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
       do {
         resolve_sbs_gpu_timers();
-        if (pending_count() == 0) {
+        if (sbs_gpu_timers.pending_count() == 0) {
           return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       } while (std::chrono::steady_clock::now() < deadline);
 
-      BOOST_LOG(warning) << "Host SBS GPU timing snapshot is partial; "sv << pending_count()
+      BOOST_LOG(warning) << "Host SBS GPU timing snapshot is partial; "sv << sbs_gpu_timers.pending_count()
                          << " tail sample(s) were still pending after the bounded teardown drain."sv;
-    }
-
-    void mark_sbs_warp_end(sbs_gpu_timer_slot_t *slot) {
-      if (slot) {
-        device_ctx->End(slot->warp_end.get());
-      }
-    }
-
-    void end_sbs_gpu_timer(sbs_gpu_timer_slot_t *slot) {
-      if (!slot) {
-        return;
-      }
-      device_ctx->End(slot->convert_end.get());
-      device_ctx->End(slot->disjoint.get());
-      slot->pending = true;
     }
 
     class matched_presentation_cache_t {
@@ -4511,7 +4307,7 @@ namespace platf::dxgi {
       std::optional<std::chrono::steady_clock::time_point> content_timestamp,
       std::optional<detail::ddup_damage_snapshot_t> ddup_damage,
       const live_window_authority_observation_t &initial_source_authority,
-      sbs_gpu_timer_slot_t *gpu_timer
+      sbs_gpu_timer_ring_t::slot_t *gpu_timer
     ) {
       auto *source = image_context.encoder_texture.get();
       auto *input = image_context.encoder_input_res.get();
@@ -4534,11 +4330,11 @@ namespace platf::dxgi {
 
       const auto captured_at = std::chrono::steady_clock::now();
       if (slot.capture_image) {
-        mark_sbs_matched_copy_end(gpu_timer, false);
+        sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, false);
       } else {
-        mark_sbs_matched_copy_start(gpu_timer);
+        sbs_gpu_timers.mark_matched_copy_start(device_ctx.get(), gpu_timer);
         device_ctx->CopyResource(slot.texture.get(), source);
-        mark_sbs_matched_copy_end(gpu_timer, true);
+        sbs_gpu_timers.mark_matched_copy_end(device_ctx.get(), gpu_timer, true);
       }
       // Recheck live authority after securing the exact source. During an authenticated native
       // move/resize the existing observation already forces full-frame analysis. Ordinary
@@ -4687,21 +4483,8 @@ namespace platf::dxgi {
         attribution.window_region_mapping_status = "not-mapped";
         select_depth_input_region(attribution, source_desc);
       }
-      if (
-        !sbs_telemetry_input_domain_valid ||
-        // Telemetry admission is keyed before estimator submission, so both operands retain the
-        // display-selected raster. Completed estimator/dump metadata carries est.input_region.
-        !attribution.depth_input_region.same_analysis_domain(sbs_telemetry_input_region) ||
-        attribution.color_space != sbs_telemetry_input_color_space
-      ) {
-        // Stop an old-domain staging readback from publishing while the renderer is deliberately
-        // flat and waiting for this newly observed ROI/full/transfer domain. The first completion
-        // in the new domain establishes the new health-counter baseline.
-        sbs_telemetry_input_region = attribution.depth_input_region;
-        sbs_telemetry_input_color_space = attribution.color_space;
-        sbs_telemetry_input_domain_valid = true;
-        sbs_telemetry_min_frame_id = frame_id;
-      }
+      // A changed input domain stops samples of the old one from being published.
+      sbs_telemetry.note_submission_domain(attribution.depth_input_region, attribution.color_space, frame_id);
       attribution.gpu_undecided_transaction = false;
       const auto proof_region = damage_region(attribution.depth_input_region);
       if (attribution.depth_input_region.is_video_region() && proof_region) {
@@ -4710,37 +4493,6 @@ namespace platf::dxgi {
         attribution.unchanged_roi_proof.reset();
       }
       return true;
-    }
-
-    void mark_sbs_matched_copy_start(sbs_gpu_timer_slot_t *slot) {
-      if (slot && !slot->matched_copy_started) {
-        slot->matched_copy_started = true;
-        device_ctx->End(slot->matched_copy_start.get());
-      }
-    }
-
-    void mark_sbs_matched_copy_end(sbs_gpu_timer_slot_t *slot, bool submitted) {
-      if (slot) {
-        if (slot->matched_copy_ended) {
-          // Preserve the fact that CopyResource was submitted if a later authority/result path
-          // closes the logical copy as rejected. A timestamp query must be ended exactly once.
-          slot->has_matched_copy = slot->has_matched_copy || submitted;
-          return;
-        }
-        // Skipped copies still close every query in the timing tuple, but only an actual
-        // CopyResource interval is published as matched_frame_copy_gpu.
-        mark_sbs_matched_copy_start(slot);
-        slot->matched_copy_ended = true;
-        slot->has_matched_copy = slot->has_matched_copy || submitted;
-        device_ctx->End(slot->matched_copy_end.get());
-      }
-    }
-
-    void mark_sbs_warp_start(sbs_gpu_timer_slot_t *slot, bool has_sbs_composite) {
-      if (slot) {
-        slot->has_sbs_composite = has_sbs_composite;
-        device_ctx->End(slot->warp_start.get());
-      }
     }
 
     bool ensure_sbs_debug_geometry_resources() {
@@ -4984,8 +4736,7 @@ namespace platf::dxgi {
       sbs_depth_status_event = std::move(setup.depth_status_event);
       sbs_depth_pipeline_ready_event = std::move(setup.depth_pipeline_ready_event);
       sbs_encode_wake = std::move(setup.encode_wake);
-      sbs_telemetry_event = std::move(setup.telemetry_event);
-      sbs_telemetry_subscription = std::move(setup.telemetry_subscription);
+      sbs_telemetry.reset(std::move(setup.telemetry_event), std::move(setup.telemetry_subscription), setup.telemetry_generation);
       sbs_telemetry_performance = diagnostics_enabled ? std::move(setup.telemetry_performance) : nullptr;
       game_export.dumper.set_button_request(::video::is_game_mode(sbs_mode) ? setup.sbs_debug_dump_request : nullptr);
       sbs_dumper.set_button_request(::video::is_game_mode(sbs_mode) ? nullptr : setup.sbs_debug_dump_request);
@@ -5008,15 +4759,6 @@ namespace platf::dxgi {
       sbs_debug_mask_srv.Reset();
       sbs_debug_geometry_init_attempted = false;
       sbs_debug_geometry_ready = false;
-      sbs_telemetry_generation = setup.telemetry_generation;
-      sbs_telemetry_sequence = 0;
-      sbs_telemetry_sample_gate.reset();
-      sbs_telemetry_min_frame_id = 0;
-      sbs_telemetry_input_region = {};
-      sbs_telemetry_input_color_space = models::input_color_space::srgb;
-      sbs_telemetry_input_domain_valid = false;
-      sbs_telemetry_producer_failure_published = false;
-      sbs_telemetry_last_publish_attempt = {};
       pending_matched_frame = nullptr;
       matched_frame_slots = {};
       layer_pass = {};
@@ -5360,7 +5102,7 @@ namespace platf::dxgi {
       // (possibly capped) encode resolution and applies identical aspect-fit bars inside each eye.
       if (sbs_on) {
         if (depth_path_on) {
-          initialize_sbs_gpu_timers();
+          sbs_gpu_timers.initialize(device.get(), diagnostics_enabled);
           BOOST_LOG(info)
             << "Host SBS warp: authenticated Depth Coordinate V2 contractive renderer, pop "
             << sbs_config.pop_strength << ".";
@@ -5820,19 +5562,10 @@ namespace platf::dxgi {
     safe::mail_raw_t::event_t<int> sbs_depth_status_event;
     std::shared_ptr<safe::event_t<bool>> sbs_depth_pipeline_ready_event;
     std::weak_ptr<::video::encode_wake_t> sbs_encode_wake;
-    safe::mail_raw_t::event_t<::video::sbs_telemetry_snapshot_t> sbs_telemetry_event;
-    std::shared_ptr<::video::sbs_telemetry_subscription_t> sbs_telemetry_subscription;
+    host_sbs_telemetry_publisher_t sbs_telemetry;  ///< What a subscribed client's Stats receives, and when.
+    /// The performance collector: conversions, the GPU timers and the estimator record into it
+    /// and every published snapshot carries it. Null while diagnostics are off.
     std::shared_ptr<models::host_sbs_telemetry::collector> sbs_telemetry_performance;
-    std::uint32_t sbs_telemetry_generation = 0;
-    std::uint32_t sbs_telemetry_sequence = 0;
-    detail::host_sbs_telemetry_sample_gate_t sbs_telemetry_sample_gate;
-    std::uint64_t sbs_telemetry_min_frame_id = 0;
-    models::depth_input_region_t sbs_telemetry_input_region {};
-    models::input_color_space sbs_telemetry_input_color_space =
-      models::input_color_space::srgb;
-    bool sbs_telemetry_input_domain_valid = false;
-    bool sbs_telemetry_producer_failure_published = false;
-    std::chrono::steady_clock::time_point sbs_telemetry_last_publish_attempt {};
     vs_t sbs_reprojection_vs;
     ps_t sbs_flat_identity_ps;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> cursor_scissor_raster;
@@ -5894,10 +5627,7 @@ namespace platf::dxgi {
     bool depth_authority_reprocess_pending = false;
     models::host_sbs_cadence_stats_t matched_stats;
     models::host_sbs_unknown_frame_error_throttle_t matched_unknown_frame_errors;
-    static constexpr std::size_t sbs_gpu_timer_ring_size = 16;
-    std::array<sbs_gpu_timer_slot_t, sbs_gpu_timer_ring_size> sbs_gpu_timers;
-    std::size_t sbs_gpu_timer_next = 0;
-    bool sbs_gpu_timing_ready = false;
+    sbs_gpu_timer_ring_t sbs_gpu_timers;  ///< GPU stage timing; diagnostics only.
 
     platf::sbs_debug::dumper sbs_dumper;  ///< Debug: dumps SBS frames on the client button (see sbs_debug_dump.h).
     std::optional<std::chrono::steady_clock::time_point> rendered_content_timestamp_;

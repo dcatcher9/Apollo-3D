@@ -146,6 +146,7 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/host_sbs/depth_gpu_timing.cpp"
         "${CMAKE_SOURCE_DIR}/src/host_sbs/depth_gpu_timing.h"
         "${CMAKE_SOURCE_DIR}/src/host_sbs/root_completion.h"
+        "${CMAKE_SOURCE_DIR}/src/host_sbs/depth_diagnostics.h"
         "${CMAKE_SOURCE_DIR}/src/live_model_preparation.cpp"
         "${CMAKE_SOURCE_DIR}/src/live_model_preparation.h"
         "${CMAKE_SOURCE_DIR}/src/live_model_preparation_test.h"

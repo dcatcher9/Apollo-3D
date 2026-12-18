@@ -20,6 +20,7 @@
 #include "host_sbs/eye_field.h"
 #include "host_sbs/gpu_trace.h"
 #include "host_sbs/shader_cache.h"
+#include "host_sbs/depth_diagnostics.h"
 #include "host_sbs/depth_gpu_timing.h"
 #include "host_sbs/text_protection.h"
 #include "host_sbs/publication_readback.h"
@@ -839,13 +840,11 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> gpu_trace_ring_srv;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> gpu_trace_ring_uav;
     std::shared_ptr<const host_sbs_gpu_trace_provenance_t> gpu_trace_provenance;
-    bool gpu_trace_error_logged = false;
     Microsoft::WRL::ComPtr<ID3D11Buffer> gpu_outcome_buffer;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> gpu_outcome_uav;
-    host_sbs_gpu_outcomes::delta_tracker_t gpu_outcome_counts;
-    std::chrono::steady_clock::time_point gpu_outcome_next_log {};
-    bool gpu_outcome_report_pending = false;
-    bool gpu_outcome_error_logged = false;
+    // The outcome counts read back with each receipt, their report schedule and the once-only
+    // notices. The trace and counter resources above stay here with the passes that bind them.
+    host_sbs_depth_diagnostics::depth_diagnostics_t depth_diagnostics;
     publication_readback_t publication_readback {device.Get(), context.Get()};
     const std::uint64_t publication_generation =
       g_publication_generation.fetch_add(1u, std::memory_order_relaxed);
@@ -1693,10 +1692,9 @@ namespace models {
     }
 
     void log_gpu_trace_failure_once(const std::string_view reason) {
-      if (!gpu_trace_error_logged) {
+      if (depth_diagnostics.first_trace_failure()) {
         BOOST_LOG(warning) << "Host SBS diagnostic GPU completion trace is unavailable ("
                            << reason << "); live rendering is unaffected.";
-        gpu_trace_error_logged = true;
       }
     }
 
@@ -1717,17 +1715,14 @@ namespace models {
       }
       gpu_outcome_buffer.Reset();
       gpu_outcome_uav.Reset();
-      gpu_outcome_counts.reset();
-      gpu_outcome_next_log = {};
-      gpu_outcome_report_pending = false;
+      depth_diagnostics.reset_outcomes();
     }
 
     void disable_gpu_outcome_logging(const std::string_view reason) {
       reset_gpu_outcome_resources();
-      if (!gpu_outcome_error_logged) {
+      if (depth_diagnostics.first_outcome_failure()) {
         BOOST_LOG(warning) << "Host SBS diagnostic GPU outcome counters are unavailable ("
                            << reason << "); completion trace and live rendering are unaffected.";
-        gpu_outcome_error_logged = true;
       }
     }
 
@@ -1752,23 +1747,11 @@ namespace models {
     void service_gpu_outcome_logging() {
       // Receipt consumption already collected cumulative counts. Idle logging performs no GPU
       // access and never creates conversion demand or affects the adaptive scheduler.
-      if (!diagnostics_enabled || !gpu_outcome_report_pending) {
-        return;
+      if (diagnostics_enabled) {
+        if (const auto report = depth_diagnostics.take_due_report(std::chrono::steady_clock::now)) {
+          BOOST_LOG(info) << *report;
+        }
       }
-      const auto now = std::chrono::steady_clock::now();
-      if (now < gpu_outcome_next_log) {
-        return;
-      }
-      const auto delta = gpu_outcome_counts.take_delta();
-      const auto totals = gpu_outcome_counts.totals();
-      BOOST_LOG(info) << "Host SBS GPU outcomes: infer=" << delta.infer
-                      << " reuse=" << delta.reuse << " invalid=" << delta.invalid
-                      << " reuse_percent=" << std::round(delta.reuse_percent() * 10.0) / 10.0
-                      << " cumulative_infer=" << totals.infer
-                      << " cumulative_reuse=" << totals.reuse
-                      << " cumulative_invalid=" << totals.invalid;
-      gpu_outcome_next_log = now + 5s;
-      gpu_outcome_report_pending = false;
     }
 
     void consume_completion_diagnostics(const publication_receipt_poll_result &batch) {
@@ -1790,17 +1773,14 @@ namespace models {
           cached_depth_telemetry = {.failed = true};
         }
         if (diagnostic.outcome_counts) {
-          if (gpu_outcome_counts.observe(*diagnostic.outcome_counts)) {
+          if (depth_diagnostics.observe_outcomes(*diagnostic.outcome_counts)) {
             BOOST_LOG(warning) << "Host SBS diagnostic GPU outcome counters restarted; "
                                   "reporting a new counter epoch.";
           }
           if (telemetry_performance) {
             telemetry_performance->record_outcomes(*diagnostic.outcome_counts, diagnostic.sampled_at);
           }
-          if (gpu_outcome_next_log == std::chrono::steady_clock::time_point {}) {
-            gpu_outcome_next_log = std::chrono::steady_clock::now() + 5s;
-          }
-          gpu_outcome_report_pending = true;
+          depth_diagnostics.request_report(std::chrono::steady_clock::now);
         } else if (diagnostics_enabled && gpu_outcome_buffer && telemetry_performance) {
           telemetry_performance->invalidate_outcomes();
         }

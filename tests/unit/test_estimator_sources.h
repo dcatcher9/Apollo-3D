@@ -20,6 +20,7 @@ inline std::string read_video_depth_estimator_sources() {
          "video_depth_estimator.cpp",
          "video_depth_estimator_authentication.cpp",
          "host_sbs/root_completion.h",
+         "host_sbs/depth_diagnostics.h",
        }) {
     std::ifstream input(std::string {SUNSHINE_SOURCE_DIR "/src/"} + name, std::ios::binary);
     std::string source {
