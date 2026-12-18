@@ -93,6 +93,7 @@ try {
     'GameSource*', 'ReShadeProviderDimensions.*', 'ReShadeBridgeProtocol.*', 'ReShadeBridgeGpu.*',
     'WindowsHostSbsCompletedSourceTest.*', 'DirectxShaderSourceTest.AdaptiveReuseUsesExactCurrentPublicationAndActualDepthOwner',
     'WindowsLocalPresenter*', 'PresentationScheduling*', 'ArGlasses*', 'RemoteEncode*Test.*',
+    'HostSbsStrengthRequest.*', 'HostSbsStrengthRange.*',
     'HostSbsChromaGpuTest.*', 'HostSbsConversionWorkTest.*', 'WebUiDesign.*', 'TestEventListenerTest.*'
   ) -join ':'
   $nativeXml = Join-Path $resultsDirectory 'host.xml'
@@ -130,28 +131,31 @@ try {
     '-lcrypto', '-lwinmm', '-lws2_32', '-o', $packetTest
   ) $HostRoot
   Invoke-GateStage 'client-packet' $packetTest @() $HostRoot
-  $controlTest = Join-Path $resultsDirectory 'control-telemetry-test.exe'
-  Invoke-GateStage 'client-control-build' $cCompiler @(
+  $controlFlags = @(
     '-std=c11', '-O2', '-flto', '-DLC_DEBUG', '-DHAS_SOCKLEN_T',
     '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
     '-I', (Join-Path $commonC 'src'), '-I', (Join-Path $commonC 'reedsolomon'),
-    '-I', (Join-Path $commonC 'enet/include'),
-    (Join-Path $commonC 'tests/ControlTelemetryTest.c'), (Join-Path $commonC 'src/ByteBuffer.c'),
+    '-I', (Join-Path $commonC 'enet/include'), (Join-Path $commonC 'src/ByteBuffer.c')
+  )
+  $controlTest = Join-Path $resultsDirectory 'control-telemetry-test.exe'
+  Invoke-GateStage 'client-control-build' $cCompiler ($controlFlags + @(
+    (Join-Path $commonC 'tests/ControlTelemetryTest.c'),
     (Join-Path $commonC 'src/LinkedBlockingQueue.c'), (Join-Path $commonC 'src/Platform.c'),
     '-lwinmm', '-lws2_32', '-o', $controlTest
-  ) $HostRoot
+  )) $HostRoot
   Invoke-GateStage 'client-control' $controlTest @() $HostRoot
+  $strengthTest = Join-Path $resultsDirectory 'host-sbs-strength-control-test.exe'
+  Invoke-GateStage 'client-strength-build' $cCompiler ($controlFlags + @(
+    (Join-Path $ClientRoot 'app/src/test/native/HostSbsStrengthControlTest.c'),
+    '-lwinmm', '-lws2_32', '-o', $strengthTest
+  )) $HostRoot
+  Invoke-GateStage 'client-strength' $strengthTest @() $HostRoot
   $gammaFixture = Join-Path $ClientRoot 'app/src/test/native/StreamGammaControlTest.c'
   if (Test-Path -LiteralPath $gammaFixture -PathType Leaf) {
     $gammaControlTest = Join-Path $resultsDirectory 'stream-gamma-control-test.exe'
-    Invoke-GateStage 'client-gamma-build' $cCompiler @(
-      '-std=c11', '-O2', '-flto', '-DLC_DEBUG', '-DHAS_SOCKLEN_T',
-      '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
-      '-I', (Join-Path $commonC 'src'), '-I', (Join-Path $commonC 'reedsolomon'),
-      '-I', (Join-Path $commonC 'enet/include'),
-      $gammaFixture, (Join-Path $commonC 'src/ByteBuffer.c'),
-      '-lwinmm', '-lws2_32', '-o', $gammaControlTest
-    ) $HostRoot
+    Invoke-GateStage 'client-gamma-build' $cCompiler ($controlFlags + @(
+      $gammaFixture, '-lwinmm', '-lws2_32', '-o', $gammaControlTest
+    )) $HostRoot
     Invoke-GateStage 'client-gamma' $gammaControlTest @() $HostRoot
   }
   $clientArguments = @(':app:testNonRoot_gameDebugUnitTest', '--console=plain')
