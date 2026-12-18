@@ -513,7 +513,9 @@ and the largest maximum); `Stream delivery`, the new frames per second the host 
 minus overwritten-unconsumed slots) against what the game offered (published plus dropped), capped
 at the stream rate, which the host log supplies and which follows live 90/72 Hz changes; windows
 that start in the settle time are skipped, and one below 85% of that target for 10 s or longer
-warns. Without `--host-log` the stream rate is unknown, so the check only reports both rates as INFO
+warns.
+
+Without `--host-log` the stream rate is unknown, so the check only reports both rates as INFO
 (the `Sunshine SBS output` slot counters are defined in
 [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection)); `UI layer copies`,
 per timing window, the offscreen UI layer copies a full ring skipped (`ui_layer={copies skipped ...}`)
@@ -530,7 +532,9 @@ uncounted, its cost unknown; `UI layer targets` (INFO, since C12) counts the qua
 dropped with all 32 of its entries taken (the timing group's `targets_dropped`: the targets cleared
 first in a frame, beyond the 32 cleared last); and, from the host log, the Game 3D link,
 size fit and encoder stalls (one per stalled frame, classified by its last line and listed with its length and
-the nearest of the game's frame-generation switches or runtime resets within 2 s). An upstream stall that
+the nearest of the game's frame-generation switches or runtime resets within 2 s).
+
+An upstream stall that
 completed within 2 s of such a transition, froze its picture no longer than the encoder's own 250 ms budget, and
 whose encoder finished within 50 ms (two 25 ms producer polls) of its input is INFO: the game's own GPU
 reconfiguration kept the host's conversion off the GPU, and the encoder's budget starting at its input's
@@ -547,7 +551,9 @@ longer stall at a transition without such a gap, one
 whose encoder also ran past its input (`upstream GPU + encoder-side`), an encoder-side stall, a timeout or a
 removed device or failed wait (`timed out`, `failed`), and an upstream stall with no such transition or gap near it
 warn; a focus loss or export start alone explains none, since the host's switch to or from the desktop is its own
-work. Host logs since 10-22 add `Host video memory`, INFO: the host process's largest local usage and smallest
+work.
+
+Host logs since 10-22 add `Host video memory`, INFO: the host process's largest local usage and smallest
 headroom on its stall and 20 s encode-loop lines. A log whose game process ended right
 after ReShade tore its runtimes down (Unreal games often end before ReShade logs its exit) counts
 as a normal exit.
@@ -685,7 +691,9 @@ was flat. A loss without that reset, or one the add-on had a depth view for, sta
 that a `Sunshine Game 3D present gap` falls inside ends with `the game froze N ms` (the longest), so a
 game hitch reads apart from a loss the add-on caused; it still counts (E33 10-22 15:43:35, 773 ms
 while the game streamed in assets). A loss that ends within an export start's or reset's settle
-time and starts at most 0.25 s before its line is that start's own handover. A loss at an FG switch
+time and starts at most 0.25 s before its line is that start's own handover.
+
+A loss at an FG switch
 counts like any other since 10-28 (until then the switch's settle time excused it too, which hid FG
 Off's revoked SR copies and C8's losses): `Depth at FG switches` lists every FG mode change (a
 session's first mode line only when it turned FG on) with what the Presents after it showed: the
@@ -703,7 +711,9 @@ teardown, not as no fresh depth within a second (Presents to fresh depth, those 
 copy and the oldest held copy's age, the mono ones, and the first Present's reason and selection;
 status lines come at most once a second, so a hold of one or two Presents shows only there), and
 each depth loss that began at the switch (its time and Presents without depth, reason, selection
-and the retained copy's age `prior_age_ms`). It warns when any switch lost depth. Each loss belongs
+and the retained copy's age `prior_age_ms`). It warns when any switch lost depth.
+
+Each loss belongs
 to one switch: its window runs from 0.25 s before the switch to 0.25 s before the next one or 3 s
 after it (until 10-28 the windows of switches less than 3 s apart overlapped, and E33 10-22b listed
 one loss under two switches). The line's mono Presents are a loss only at a switch while the export
@@ -712,14 +722,18 @@ alt-tab FG Off are listed with `(before depth started)` or `(not streamed)`). A 
 with an export pause is one only when a Present streamed without depth before the pause (the pause
 at least one Present interval after the loss, by the next Present index the add-on logged); the
 others, the export stop's own invalidation or a game losing its focus as it presented (E33 10-22b:
-10 and 2 ms before the pause), are INFO `Depth at FG switches, export stops`. INFO
+10 and 2 ms before the pause), are INFO `Depth at FG switches, export stops`.
+
+INFO
 `FG-switch placement warm-up` lists, per switch, the flat runs after it while depth was shown (the
 placement calibration restarts at a switch between the FG and SR sources; about 1 s is by design,
 docs/reshade-sbs.md), which `Placement flat` counts as calibrations and never drops. Render-size changes
 of one depth source (dynamic resolution) keep depth since 10-23 and are no gap: INFO
 `Depth render size` sums the `Sunshine depth render size` lines (changes, Presents held across a
 pending size, the smallest and largest active extent). Before, each change was a
-`depth_shape_changed` loss (Assassin's Creed Shadows with FG on: 125-438 ms, six in 6 s). DLSS-G's
+`depth_shape_changed` loss (Assassin's Creed Shadows with FG on: 125-438 ms, six in 6 s).
+
+DLSS-G's
 own inputs (10-23) are judged from the `Sunshine NGX depth` line's `dlssg_depth`/`dlssg_ui` fields:
 INFO `DLSS-G inputs` counts `DLSSG.Depth` FG-scope copies per real-frame DLSS-G evaluation and the
 UI inputs captured, or says that Streamline FG tags supplied the depth (`tag_copied`) and how many
@@ -727,7 +741,9 @@ UI inputs the game's own Streamline UI tags copied first (`dlssg_ui` `tag_copied
 the refusals when DLSS-G evaluated with no copy (`missing_state`: DLSS-G's command list observed no
 state for its depth; `observer_coverage`: ReShade does not cover that list), and when it copied but
 refused more evaluations than it copied (other than for a tag's copy): each refused frame turns the
-FG scope silent, so FG depth came and went. `Capture lock` (11-01) applies the owner's capture-lock
+FG scope silent, so FG depth came and went.
+
+`Capture lock` (11-01) applies the owner's capture-lock
 split rule (Q5, docs/reshade-sbs.md, Capture lock waits) to each `Sunshine depth capture lock` window:
 WARN when a window met the trigger (game waits of 1 ms or more at least once a second, game p99 of
 0.25 ms or more, or a present p99 of 0.5 ms or more), or a stretch of 60 s of contiguous windows
@@ -744,7 +760,9 @@ shorten. INFO `Second signaller` (11-01)
 lists each queue that poisoned a fence as its second signaller, with the first signaller and the
 calling modules, the live data the poison's relaxations wait for. `Queue order` warns on a late
 conflict as the residual R1 and names the relied reads a model reset or an eviction conflicted apart
-(`reset_conflicts`, `evicted_reads`, 11-01). INFO `Depth losses` counts every loss episode while the
+(`reset_conflicts`, `evicted_reads`, 11-01).
+
+INFO `Depth losses` counts every loss episode while the
 export streamed, whatever the 5 s interval gate above: the logged ones plus those the add-on
 counted without logging them (`suppressed_episodes`; it logs at most four a second), their rate
 per streamed minute, the logged ones' time without depth, and their reasons. Compare sessions by
@@ -752,7 +770,9 @@ these counts: a fix can bring `Depth` to PASS while short losses remain (Assassi
 10-24: 66 episodes, about 29 a minute). `Placement flat` counts the re-entry fade with the flat
 output (`scene_fading`, 500 ms after every placement interruption of more than 250 ms; Shadows
 10-24: 15% flat and 19% fading): a window is an interval of which a quarter was flat or fading, and
-the summary gives both shares. A flat
+the summary gives both shares.
+
+A flat
 window is reported as INFO `Placement calibration` only when every placement-controller run
 without placement inside it (raw automation other than `ready`/`holding_reference`, or
 Streamline scale other than `ready`) followed a cause the log names (a depth-provider or frame
@@ -765,6 +785,7 @@ screens: 20 and 23 s, ready 0.9 and 1.2 s after the game's reset); its length is
 player stayed there. A longer or unexplained run, or flat output while placement was
 ready, stays a warning that names the controller's state. The add-on's diagnostic log gate can
 hold a controller line, so run ends are approximate and a cause may lead its run by that gate.
+
 From `Sunshine SBS: export inactive` until the next `Sunshine SBS: generation` nothing is
 streamed, and depth losses there are not counted. The stop's own `explicit_reuse_invalidation`
 follows its pause line.
@@ -903,6 +924,8 @@ load frozen comparison sources. It is not a current Game3D shader-mode definitio
 installation and ordinary play require no such switch; historical Manual comparisons below
 apply only to their archived shader/add-on controls.
 
+### Capture boundary fixture
+
 Current API-boundary capture validation uses `reshade_depth_queue_cycle_test`, which links the
 production capture owner and native observer directly:
 
@@ -945,6 +968,8 @@ Any fixture completion waits serve its deterministic pixel oracle and cleanup; t
 production capture behavior. These owner-level tests do not establish SDK-hook coverage or
 color/depth correspondence in a real game.
 
+### Native provider fixture
+
 Use `reshade_game3d_native_provider_runtime_test` for the add-on's current native lifecycle with
 zero installed FX techniques:
 
@@ -971,11 +996,15 @@ role, every role's histogram holds its waits (those of 1 ms or more from the 100
 each wait has one holder site, and with Diagnostics every present-thread hold is timed (none
 without); `MEASURE capture lock contention invariants` prints the counts it checked.
 
+#### Depth production, display retirement and holds
+
 It exercises real GPU depth production, capture, sampling and matrix preparation, including
 padded/nonzero-offset rectangles, failed evaluation (the newest completed copy held within its
 age bound, then mono with the native scale held) and recovery. Two larger render sizes retire the
 first display, released off the present thread while Presents go on, and a runtime reset waits for
-that release. Then (10-31) a larger render size and back: the smaller display is reused and the
+that release.
+
+Then (10-31) a larger render size and back: the smaller display is reused and the
 larger one is released off the present thread once unused for 2 s (`MEASURE native-provider
 display-idle released_ms=`; without the idle release it stayed allocated and the case failed), and
 two render sizes alternating faster than that keep both displays through 9 changes, each size shown
@@ -989,7 +1018,11 @@ and once for a size that allocates, holds the retained copy on the shown display
 (`SL-display-failed-copy-*`; until 11-01 that Present was mono), and once the SR source stops, the
 provider's last display is released off the present thread after its association lapses and it
 stays unbound for the idle period (`MEASURE native-provider display-gone released_ms=`, about 3 s;
-until 11-01 it stayed allocated for the session). The optional metadata-only
+until 11-01 it stayed allocated for the session).
+
+#### Frame Generation cases with the metadata-only interposer
+
+The optional metadata-only
 interposer enables the SL FG 2x case: retained real depth, generated presentations, a hitch of the
 source age and more before a real Present and one between it and its generated Present (the
 generated Present holds that frame's own copy and every Present keeps full stereo strength,
@@ -1009,7 +1042,11 @@ Present between, whose middle runtime never presents and passes the handover on 
 fix review of 11-01 it handed over its own empty line, which wrote the Off's line at the second
 reset counted to the first, and lost the On's switch). It also checks repeated holds against the original capture's
 expiry, camera reset, and FG off/on without a fresh capture; none may revive expired depth.
-Fresh copies must recover each interval. A `ValidUntilPresent` FG depth tag sent without a command
+Fresh copies must recover each interval.
+
+#### FG depth tag lifetimes and cancelled copies
+
+A `ValidUntilPresent` FG depth tag sent without a command
 list is copied before its frame's Present, and every Present shows that frame's fresh FG depth (R2;
 the bounded `Sunshine Streamline deferred tag copies` line counts the copies). A `ValidUntilPresent`
 or `ValidUntilEvaluate` FG depth tag that declares `NON_PIXEL_SHADER_RESOURCE` (its state at the
@@ -1018,7 +1055,9 @@ recorded state, nothing is refused, and every Present shows fresh FG depth (S11;
 `Sunshine Streamline FG tag-call copies` line counts `recorded_over_declared`). Where the list
 records `UNORDERED_ACCESS`, a write state, a `ValidUntilPresent` tag is copied before its frame's
 Present instead (counted on the deferred line) and a `ValidUntilEvaluate` one still at its call;
-every Present shows fresh FG depth. With FG options on
+every Present shows fresh FG depth.
+
+With FG options on
 and every FG depth tag's copy cancelled by the same frame's untag (R7), the FG scope owns no depth
 for those frames: their Presents hold the last FG copy while it is younger than the source age,
 from the second one on over a fresh SR copy, and then show the same viewport's fresh SR depth, with
@@ -1029,7 +1068,9 @@ second after its last copy). Each generated presentation, at
 FG copy amid such frames (Assassin's Creed Shadows, 10-24) shows at its Present and is held while it
 is younger than the source age, and SR depth returns then, four times, with no readiness loss; a
 `MEASURE native-provider SLFG-stray-FG-copy` line counts the Presents not rendered while the placement
-controller settles on the other logical source, as at any FG/SR switch. Then the test add-on's
+controller settles on the other logical source, as at any FG/SR switch.
+
+Then the test add-on's
 `SunshineStreamlineTestPresentBeforeNextCopy` makes a Present of an earlier frame land inside the SR
 evaluation, between the read of its own local depth input and the copy (as DLSS-G's Presents on its
 own thread do in Assassin's Creed Shadows); four such real frames keep their fresh SR depth with no
@@ -1037,6 +1078,9 @@ readiness loss. Once accepted FG copies own the viewport again, six rounds of tw
 frames without one (the second one's SR copy fresh, its evaluation having come while the scope was
 silent) hold the last FG copy at every frame without one, with every Present rendered at the same
 scale and no readiness loss (`PASS native SLFG occasional miss`).
+
+#### DLSS-G's own evaluation through the NGX stand-in
+
 The test executable also exports the NGX stand-in's entry points (below); its DLSS-G case creates
 feature 11 and sets only the named `DLSSG.*` inputs (no capture). With its FG depth tag command-less
 and untagged in the same frame (its deferred copy cancelled, R7) and its HUD-less and Backbuffer
@@ -1049,14 +1093,18 @@ meanwhile the game's command-less HUD-less and Backbuffer tags, copied before th
 transitions them, `DLSSG.Depth` with its subrect and `DLSSG.DepthInverted` owns the FG scope,
 generated Presents hold it, the command-less FG tag withdraws nothing, and once the same frame also
 untags the HUD-less and Backbuffer tags (cancelling their deferred copies) DLSS-G's own
-HUD-less/Backbuffer pair reaches UI detection as a same-batch pair. HUD-less and Backbuffer tags sent
+HUD-less/Backbuffer pair reaches UI detection as a same-batch pair.
+
+HUD-less and Backbuffer tags sent
 with the game's command list keep precedence per kind: across two NGX lines `dlssg_ui` offers and
 captures nothing more while its `tag_copied` grows, and a later UI capture gate window still counts
 the tags' own same-batch pairs; untagged in their frame again, DLSS-G's inputs are captured again. An FG tag sent with a
 command list copies the frame first and keeps precedence (`tag_copied`). DLSS-G evaluating on its
 own COMPUTE list on its own compute queue (as Streamline does in Assassin's Creed Shadows, after the
 game's work ran) owns the FG scope the same way from depth observed there, with no `command_type`
-refusal (N7: the compute queue takes its fence at the copy's submission). DLSS-G cycles three
+refusal (N7: the compute queue takes its fence at the copy's submission).
+
+DLSS-G cycles three
 recordings and resets each only when it records into it again, so a frame's copy is readable three
 frames later. The case starts with that depth unobserved (refused, SR depth owns the viewport), and
 the handover to DLSS-G's first readable copy, the real/generated pairs after it and two NGX lines
@@ -1066,7 +1114,11 @@ returns. Last, with the FG depth tag command-less and not untagged, a frame whos
 after the game's work but before DLSS-G evaluated it (an earlier frame's paced or generated Present)
 keeps its copy deferred (the Present holds the previous depth, `waited_for_frame` counts it); the
 next Present, after that evaluation, shows the frame's own copy.
+
+#### Frame scripts and injected inputs
+
 It injects no captured pixels, readiness or GPU completion.
+
 Each FG case is a frame script: a warm-up that presents until the case's starting state holds, the
 stimulus whose frames it judges, and a recovery to the fixture's control, with the per-frame SDK calls
 as fixture members. Every frame of a script begins before the script's own deadline, so a case that
@@ -1074,6 +1126,8 @@ stops making progress fails by name, and a `MEASURE native-provider case=<name> 
 reports each case's time (both wall time). Every Present of the run, in its scripts and between them, is also
 judged by the continuity invariant ([Session-level tests](#session-level-tests)); its last two
 scripts move SR and Generic depth onto the game's own direct queue for the invariant's known gaps.
+
+#### Game time, shared checks and interposer builds
 
 The run plays game time ([Test builds](#test-builds)): once its setup is done the fixture engages
 the test add-on's clock, so every window of presented frames, every hitch (the source-age expiries,
@@ -1141,6 +1195,8 @@ is not performance evidence. The NGX, direct Streamline, probe-round,
 rotating-allocation and adaptive raw-depth runtime fixtures below use the same zero-FX native
 lifecycle. They select their frozen `SunshineGame3D.fx` boot effect and the test add-on themselves,
 so they need no environment settings.
+
+### Streamline direct fixture
 
 The optional `reshade_streamline_direct_runtime_test` is a component integration fixture.
 Its metadata seam bypasses SDK discovery; the real SDK-entry NGX/Streamline cases below remain
@@ -1211,6 +1267,8 @@ last. Each case checks current shader pixels and source stencil, then failure/re
 snapshot and checks current and missing/last-valid source reporting. Without that
 flag an older control DLL lacking the getter can still run the GPU capture comparison.
 
+### NGX depth fixture
+
 `reshade_ngx_depth_runtime_test` exercises named NGX entry points through the native lifecycle.
 Its game-side SDK is the NGX stand-in in [`test_ngx_stand_in.h`](test_ngx_stand_in.h), which the native
 provider fixture and the contract matrix's CPU layer also export: it creates any feature ID, returns a
@@ -1277,6 +1335,8 @@ The retired generic-nomination adapter and its metadata-injection fixture are re
 validation combines the native owner/provider gates above with the actual-hook CPU tests.
 The generic selector retains its separate policy and runtime tests. No synthetic fixture alone
 establishes a particular game's hook order or final depth/color jitter alignment.
+
+### Export queue, color and ABI notes
 
 Native Game 3D records its GPU passes and export on the runtime's immediate queue. It borrows
 the selected depth only within the capture owner's open pass and supplies frame-associated
@@ -1384,7 +1444,6 @@ viewports may prevent confirmation because readbacks from an older layout are di
 the current implementation does not infer equivalence between those layouts. These content
 checks also cannot conclusively identify the semantic role of every plausible depth texture.
 
-
 The CPU policy test runs under CTest. The opt-in runtime build also retains a D3D12 selector
 reference fixture using the separately supplied legacy shader. It draws real depth targets
 through the official runtime, without injecting `DEPTH`, and loads the test add-on, whose record of
@@ -1475,7 +1534,6 @@ Its synthetic workload timings include construction, consumption and destruction
 bytes exclude allocator overhead.
 
 ## Diagnostics and validation
-
 
 The raw screen-plane controller has unit coverage in `reshade_raw_scene_policy_tests`.
 `reshade_adaptive_raw_runtime_test` drives real game DSV draws through the integrated
@@ -1581,7 +1639,9 @@ the scene's allocation after the copy by each route in turn: `ClearDepthStencilV
 with one full-view rectangle, a render pass whose depth access is CLEAR, and one that DISCARDs it
 followed by a full-view flat reset draw; its last route copies by `CopyTextureRegion` with a source
 box spanning the whole subresource, then clears. `--copy-rescue-<route>` runs one route alone
-from the game's first frame (the [lineage rule](../../docs/reshade-sbs.md#selecting-scene-depth)). The gap cases draw the scene
+from the game's first frame (the [lineage rule](../../docs/reshade-sbs.md#selecting-scene-depth)).
+
+The gap cases draw the scene
 every other Present (one in 40 for `--gap-long`) with nothing, a repeated colour, a colour-only UI
 pass or a HUD into its own depth-stencil in between: every in-between Present must hold its real
 frame's depth at full stereo, and with one real frame in 40 the hold must end at the source age
@@ -1594,7 +1654,9 @@ the real frames full stereo, and the scene must recover after the pause. `--gap-
 established scene untouched and starts a full-view scene in another allocation, first one of half
 the size, then one of the same size that was never qualified: from the cut Present on nothing may
 be held and the cut Present must be mono, then the new allocation must reach full stereo on its
-own depth. `--second-swapchain` adds a hidden second window of the game (its own swapchain on the
+own depth.
+
+`--second-swapchain` adds a hidden second window of the game (its own swapchain on the
 game's queue, so its own effect runtime) that presents colour only after every Present of the
 game's window, whose scene draws every other Present: the game's window must hold its in-between
 Presents at full stereo while the second runtime, rendering natively on each of its Presents,
@@ -1604,7 +1666,9 @@ the gates (the snapshot CTest checks both gates' rules on synthetic snapshots).
 (`--gap-cleared`'s routes), and on those Presents the second window presents between that work and
 the game window's Present, so the game window's Present carries no depth work of its own: it must
 still be mono, never hold its last real frame (the gates judge each depth frame on each runtime's
-first Present that sees it), while the second runtime shows and holds nothing. `--end-discard`
+first Present that sees it), while the second runtime shows and holds nothing.
+
+`--end-discard`
 draws the scene inside a D3D12 render pass that CLEARs its depth and DISCARDs it at the end (its
 ending access), with a new center depth each frame; on every other Present a second such pass that
 PRESERVEs the depth draws it again. A Present whose depth the pass left DISCARDed must never show
@@ -1624,7 +1688,9 @@ depth's state after the suspending list (until 11-03 the proven-state table coun
 uncovered on about every Present, which unproved every state: D3D12Core 10.0.26300 moves it to
 another module table at its suspending pass, which the hooks did not know; the case now requires
 no uncovered execution after its warm-up, read through `SunshineDepthTestUncoveredExecutions`,
-a [closed gap](../../docs/reshade-sbs.md#selecting-scene-depth)). The other cases
+a [closed gap](../../docs/reshade-sbs.md#selecting-scene-depth)).
+
+The other cases
 cover complementary rotation becoming concurrent rendering (with A current on every Present, its
 peers B and C, drawn on every Present too, must hold their own end-of-frame copies on fewer than
 three quarters of those Presents, A on all of them: until 11-01 every member was copied on every
@@ -1643,6 +1709,7 @@ pass whose depth access is CLEAR: the end-of-frame copy's crop must stay the sce
 and the depth at its center the scene's, because a full depth clear restarts the crop's extent
 ([capture layout](../../docs/reshade-sbs.md#selecting-scene-depth)). The snapshot CTest checks the
 same rule across merged command lists.
+
 The flat-startup case draws constant interior depth on the real source before useful scene
 depth appears. It checks fresh initialization on that same lifetime, then a return to flat
 content that must preserve established numerical state without refreshing readiness.
@@ -3090,175 +3157,212 @@ of each frame of a short list, every kept candidate cut after the frame where it
 minimal list once more (`reproduced=`). Shrinking re-runs each candidate in the same process, after
 the timelines before it, so `--shrink-runs` (default 40) and, in the fixed set, one minute
 (`shrink_ms`, within its 460 s bound) limit it; a failure that depends on timing may shrink less, and
-a fresh process's `--events` replay may still differ. The fixed set also runs one regression timeline per
+a fresh process's `--events` replay may still differ.
+
+##### Regression timelines and witnesses
+
+The fixed set also runs one regression timeline per
 Assassin's Creed Shadows fix (and one for the generated Presents' hold, `repeated-frame-hold`,
-two for C4's fix, `C4-no-fg-call` and `C4-cancelled-fg-tags` (and `C4-compute-copy-stops`, which pins
-the C1 tagging of the frame after DLSS-G's last compute copy), one for C6's,
-`C6-dlssg-after-tag-copy`, one for C7's, `C7-dlssg-stops`, two for C8's,
-`C8-fg-off-sr-other-queue` and `C8-fg-off-color-only`, and four for C5's,
-`C5-frame-tag-then-evaluate`, `C5-global-tag-then-evaluate` and their untag forms
-`C5-frame-untag-then-evaluate` and `C5-global-untag-then-evaluate`, one for the FG On hold,
-`fg-on-holds-sr-copy`, and two for S11c's evaluate, `S11c-fg-until-evaluate-tag-then-evaluate` and
-`S11c-fg-global-until-evaluate-tag-then-evaluate`, and one each for the stale rule's own-frame age and
-the frame's own depth after a hitch, `hitch-before-sources` and `hitch-after-sources`, and four
-for FG On with DLSS-G's first compute copy in flight, `fg-on-dlssg-in-flight-sr-after-hold-expired`,
-`fg-on-dlssg-in-flight-sr-stands-in`, `fg-on-dlssg-in-flight-fresh-sr-over-held` (the frame's own
-SR copy stands in: with `lineage_snapshot` removed the first two lose depth at FG On's first
-Present and the third holds SR depth 188 ms old beside the frame's own, 10-27, temporary build) and
-`fg-on-only-dlssg-in-flight-mono` (seed c28965dca8d7c76c's frame 38 made deterministic: its SR input
-unprovable, mono is the contract there) and its form after a hitch before frame 21's calls
-(`fg-on-only-dlssg-in-flight-held-after-hitch-before-sources`: frame 21's SR copy, made after the
-hitch, is held), and seven for FG On with a hitch between a frame's evaluation and one of its
-Presents (open items 1 and 2 of the 10-27 review): `fg-on-hitch-generated-before-real` (DLSS-G's
-order), `fg-on-hitch-real-before-generated` and its 4x form, `fg-on-hitch-after-present`,
-`fg-on-dlssg-in-flight-hitch-after-sources`, `fg-on-live-compute-hitch-after-sources` (each fails
-with the add-on's `frame_presenting` reverted, 10-27, temporary build: a gap or a dropped hold at
-the hitch frame) and `fg-on-owned-sr-hitch-after-sources` (a live scope refuses the frame's SR copy,
-so mono is the contract there after the hitch), four with a hitch between frames
-(`hitch-between-sr`, `hitch-between-fg-tag`, `hitch-between-sr-tag`, `hitch-between-dlssg-direct`)
-and `hitch-after-sources-then-deferred-tag` (the judge's hold-age rule), and three for a missing
-frame (a failed or refused newest nomination, whose completed predecessor stands in:
-`refused-fg-attempt-keeps-completed-copy`, a live scope's refused DLSS-G attempt between brief
-hitches, and `refused-sr-tags-keep-completed-copies`, every other SR tag unprovable while SR runs
-on another queue; with the rule reverted the first drops a holdable copy at frame 28 and the second
-shows stale depth from frame 34 and then mono, five of five runs each, 10-28, temporary build; and
-`refused-fg-attempt-shown-at-once`, the first without its hitches, where the rule disabled holds
-the copy before, one frame late, which only the freshness rule by capture id sees: stale_shown at
-frame 26, 10-28, temporary build), two for FG Off's FG-role retirement, `fg-off-late-sr-after-fg-copy`
-and `fg-off-late-dlssg-head-sr-owner` (the C8 follow-up above), and one for the judge's stale rule,
-`judge-hold-age-from-made-tick`, which fails with the frame's stamp as the age baseline: stale at
-the Present after FG Off and at every isolation Present after it, 10-28, temporary build), eight
-for a frame's FG tag copy deferred to its Present (R2) after a hitch of the source age between the
-frame's calls and that Present (open item A of the 10-28 review, seed 2d28df102b516f4d at frame 49):
-`fg-on-deferred-tag-hitch-after-sources` and its forms `-owned-sr` (the seed's shape),
-`-dlssg-compute`, `-4x`, `-inside`, `-evaluate`, `-tag-only` and `-tag-only-evaluate` (with the
-deferral's Present ordinals reverted each loses depth at the hitch frame, a gap, 10-28, temporary
-build; the judge counts the deferred copy as readable at its own Present and dates it to that
-Present, without which the tag-only forms passed the mono Present as a stall's warm-up and the
-fixed set's seed c28965dca8d7c76c passed three mono Presents at its frame 64), and two for the same
-hitch after frames whose generated Present DLSS-G skipped, `fg-on-deferred-tag-missing-generated-hitch`
-and `fg-on-owned-sr-missing-generated-hitch` (the hitch frame's Present showed the earlier frame's
-copy, 422 ms old, as current: stale at frame 26, 10-28, temporary build; the second makes no FG
-call, so one flat Present is its contract under "Leave it")), three for DLSS-G's generated Present
-of a frame inside the next frame's recording after that frame's FG tag call, whose copy is deferred
-to its Present (R2), and a hitch of the source age: `fg-on-deferred-tag-generated-inside-after-hitch`
-(seed d12563f8dc22b059's shape) and its forms `-between` and `-untag` (seed 2dbc7936fb23f7fa's
-shape, a global untag after the tag): the earlier frame's own copy shown there is its depth (owner
-ruling Q2, 10-30; with the judge's former `between` each failed stale at frame 26 or 27, two of two
-runs, 10-31), one for DLSS-G's refused evaluation in a silent scope after a hitch,
-`fg-on-silent-dlssg-refusal-hitch-between` (FG 4x declared, untags ending the deferred tag copies;
-before 10-31 the attempt began no evaluation, so the hitch frame's real Present held an earlier
-frame's copy, 453 ms old, as its own: stale at frame 27, two of two runs; soak seed
-4547e4874aef62bb's frame 80 failed so only under CPU load, when DLSS-G's copies of a second before
-no longer kept the scope live), four for a frame whose earlier frame's generated Presents DLSS-G
-presents inside its recording after its first stamp, then a hitch of the source age before its real
-Present (its window anchored at its real Present, [docs](../../docs/reshade-sbs.md#fg-frame-anchor)):
-`fg-on-generated-in-evaluate-hitch-before-real-2x`, `-3x` and `-4x` (inside its SR evaluation, soak
-seed d40ba4d5b7c456ee's shape) and `fg-on-generated-before-own-evaluation-hitch-before-real-4x`
-(after its FG tag copy and before its SR evaluation; before 10-31 each lost the frame's own generated
-Presents after the freeze, a dropped hold at frame 32, two of two runs), and two for a late FG Off whose frame's
-FG depth is a tag copy deferred to its Present (the 10-28 review's P1): `fg-off-late-deferred-tag-copy`
-(its shrunk form) and `fg-off-late-deferred-tag-copy-sr-after` (with the FG role's re-keying
-reverted the copy becomes the FG view again beside the SR view: an unsupplied fresh FG copy and
-stale_shown at the next frame, and stale_shown at every one of the eight frames after the Off,
-10-28, temporary build), and `fg-off-own-tag-copy-after-dlssg-refusal` (seed dda773a575be6561's
-frames 80 to 91 before seeds drew late Offs, which once in a fixed-set run of the 10-28 review and
-once in a full check's fixed set held a 93 ms old FG copy at the FG Off frame beside its own tag
-copy, J2: the frame's SR copy on the game's queue completed between the selection's two reads of
-its fence, so the pending head itself was its newest completed copy (`completed_not_older`, as the
-add-on's FG switch line named it), and it is now decided again as the current capture; the seam
-characterization pins that race with a fence that completes between the reads; it also pins the
-lineage stand-in for an FG head whose own completed copy is refused, which the lineage judge found
-in the extra shard's seed d0dd7845ac141ad2 at frame 113), and one for FG Off after a silent FG
-frame's SR copy that the FG hold kept off-screen, `fg-off-sr-successor-older-than-held` (seed
-c40a42f921da5ba0's frames 138 to 162: before 10-31 FG Off showed that SR copy, two frames older than
-the held FG copy, and held it about 125 ms; stale_shown at frame 31 under the judge's same-API
-no-step-back rule, three of three runs, 10-31), and three for FG Off right after a frame whose
-DLSS-G compute copy was in flight at its own Present: `fg-off-late-pending-dlssg-copy` (seed
-40e5fd9a22d273bc's frames 96 to 114), `fg-off-drs-pending-dlssg-copy` (seed 64863a396a5d6dd5's
-shape, FG Off with a dynamic resolution change) and `fg-off-late-pending-dlssg-copy-silent-scope`
-(seed 117a6b99131447b1's frames 50 to 64, the copy held on the GPU past its Present): before 10-31
-FG Off invalidated that copy, so the display held the older copy beside it (stale_shown at frames 31
-and 29, three of three and one of one runs) or, with the display on the silent scope's SR copy, the
-queue lost its association (dropped_hold at frame 27, three of three runs), and one for a frame's
-FG tag copy deferred to its Present with a hitch of the source age between its calls and that
-Present, then refused frames, `fg-on-deferred-tag-hitch-after-sources-held` (seed
-c40a42f921da5ba0's frames 138 to 162 again: before 11-01 the add-on aged that copy from its tag
-call, the judge from its Present, dropped_hold at frame 29, every run), and one for a late FG Off
-whose frame's DLSS-G copy the add-on keeps and shows at that frame's Present after a hitch since its
-evaluation, `fg-off-late-kept-dlssg-copy-hitch-after-sources` (fixed-set seed 5d48a3d414f1de10's
-frames 0 to 40 with that hitch: before 11-01 the fixture stripped every FG copy of a late-Off frame
-but its deferred tag copy from the supply, an unsupplied fresh copy at frame 33, every run; without
-the hitch the seed failed stale at frame 39 about 1 run in 3), and two for the untags on that row's
-refused frames after the hitch, `fg-on-deferred-tag-hitch-after-sources-held-untag-before` and
-`-untag-after` (seed c40a42f921da5ba0's own untags: one before the frame's own tag call must hold the
-deferred copy as without it, one after the tag, or in a frame without a tag, may end its hold; until
-11-01 every untag form excused
-a mono Present there, and with the add-on aging that copy from its tag call again, a temporary
-mutation, both forms passed mono from frame 29; now the before form fails there), and two guard
-rows for a hitch right before DLSS-G's own evaluation of a frame whose FG depth is a tag copy
-deferred to its Present, `fg-on-deferred-tag-hitch-before-dlssg-refused` and `-4x` (DLSS-G no
-longer stands aside for that tag copy, past the source age, and its own copy is refused: the
-frame's Present shows its deferred copy and its generated Presents hold it; they passed when added,
-11-01), and one for an MFG 4x frame's FG tag copy deferred to its Present after a hitch since its
-calls while the add-on's metadata reads fail at its Presents, `fg-on-lost-metadata-read-hitch` (PD5,
-11-01: `present_deferred` took a lost read as generating with no generated Presents, so the
-deferral expired at its own real Present, which was mono with the three generated Presents of the
-next frame, continuity gap at frame 26, every run; the FG options store fixed it), and two for an
-FG options call inside a frame's real Present, between the UI's and depth's FG reads,
-`fg-on-between-ui-and-depth-reads` and `fg-off-between-ui-and-depth-reads` (PD11, 11-01: that
-Present's UI used the old mode and its depth the new one, `fg_modes:disagree` at frames 20 and
-31, every run; one FG snapshot per Present fixed it), and one for a frame frozen before its
-sources under FG without generated Presents, `fg-on-ui-window-ends-at-next-evaluation-hitch` (PD7,
-11-01: its real Present offered no UI input and the UI's count held the previous frame's decision
-there as a generated Present, `ui_frame:held` at frame 24, every run; depth's window fixed it),
-and two for O1's mono
-Present beside an earlier frame's copy whose capture id the fixture never learned:
-`O1-second-signal-unknown-copy-of-earlier-frame` (soak seed 2bda274f7f2ca5de's shape: the first
-DLSS-G compute copy after FG On, then a second signaller) and
-`O1-late-signal-unknown-copy-of-earlier-frame` (seed afcf3faa4ef87af5's frames 0 to 12: the FG
-frame's SR copy, then a late signal after FG Off; before 11-01 the judge counted such a copy as
-holdable, a gap at frames 27 and 12, every run), and one for Generic's own copy after a hitch
-between a frame's calls and its Present, `generic-own-copy-hitch-after-sources` (before 11-01 the
-judge aged it from the frame's stamp, stale at frame 20, every run), and one for a silent FG
-scope's refused FG tag call, `fg-silent-refused-tag-ends-window` (soak seed f0b594e3ad951a96's
-frames 91 to 99: before 11-01 that refusal ended no presenting window, so the generated Present
-inside the frame's recording after it held the earlier frame's UI decision, `ui_frame:held` at
-frame 28, 3 of 3 runs), and one for a frame's deferred FG tag copy refused at its own Present after
-a hitch of the source age, the earlier frame having presented none of its declared generated
-Presents, `fg-on-refused-deferred-copy-ends-window-hitch` (lane L-fg, F2: before 11-01 the refusal
-ended no presenting window, so that Present held the earlier frame's copy, 421 ms old, as its own,
-stale at frame 27, 2 of 2 runs),
-and one for the UI's hold at the generated Presents of the frame that
-offered its tag, `fg-on-ui-generated-hold-kept` (the 11-01 final review's F13: FG 3x with DLSS-G's
-copy and UI tags every frame, generated Presents after each real one, then inside each next frame's
-recording before its evaluation, two of those frames pausing before their calls so that their
-generated Presents offer no snapshot and hold by depth's window; it must judge at least 6 such
-holds, `regression:no_ui_hold`, and with the add-on's window hold removed (no hold wherever depth
-named the input's frame) those 6 fail `ui_frame:dropped`, which the timelines did not judge before
-11-01; a UI that fell back to Present counting would still hold them, which `ui_frame:held` judges in
-`fg-on-ui-window-ends-at-next-evaluation-hitch`),
-and two for Presents without frame identity: `fg-silent-tag-only-then-callless-real-present-hitch`
-(soak seed 117a6b99131447b1's frames 29 to 42 and its frames 37 to 42 again: on a silent FG scope a
-tag-only frame whose FG tag is refused at its call declares one generated Present that DLSS-G does
-not present, then a frame whose only calls are its constants and UI tags, after a hitch of the
-source age, makes its real Present; the tag-only frame's window, open since its refused call ends
-the earlier one, holds its UI decision there, as Present counting did before 11-01; the judge
-failed that hold, `ui_frame:held` at frame 31, every run, until 11-01 left it unjudged; it must
-make at least one such hold), and `fg-silent-tag-only-then-callless-generated-hitch` (the same with
-two generated Presents declared and the callless frame presenting two after its real Present: its
-first is within the tag-only frame's count and holds that frame's decision too; it must make at
-least two such holds, and until the second fix review of 11-01 that generated Present failed
-`ui_frame:held`),
-and one for the FG hold's window: `fg-on-deferred-tag-hitch-before-present-held` (fixed-set seed
-dda773a575be6561's frames 140 to 175 after 20 SR frames: frame 42's FG tag copy, deferred to its
-Present, is held by the silent scope over the SR copies until it expires; a `before_present` pause
-in that frame puts two clock periods and more between the fixture's bookkeeping read and the
-add-on's stamp of the copy; until 11-02 the fixture began the hold's window at its own read, ended
-the hold before the add-on did and judged the add-on's last held Presents `stale_shown`, frames 49
-to 51 in 3 of 3 runs with the restamp disabled, as the seed failed at frame 172 in 1 of 6 fixed-set runs where
-the clock ticked between the two reads unprompted; since then the window begins at the frame
-record's depth tick of that copy, which must lie inside the Present, `oracle:deferred_copy_tick`),
+
+- two for C4's fix, `C4-no-fg-call` and `C4-cancelled-fg-tags` (and `C4-compute-copy-stops`, which pins
+  the C1 tagging of the frame after DLSS-G's last compute copy),
+- one for C6's,
+  `C6-dlssg-after-tag-copy`,
+- one for C7's, `C7-dlssg-stops`,
+- two for C8's,
+  `C8-fg-off-sr-other-queue` and `C8-fg-off-color-only`,
+- and four for C5's,
+  `C5-frame-tag-then-evaluate`, `C5-global-tag-then-evaluate` and their untag forms
+  `C5-frame-untag-then-evaluate` and `C5-global-untag-then-evaluate`,
+- one for the FG On hold,
+  `fg-on-holds-sr-copy`,
+- and two for S11c's evaluate, `S11c-fg-until-evaluate-tag-then-evaluate` and
+  `S11c-fg-global-until-evaluate-tag-then-evaluate`,
+- and one each for the stale rule's own-frame age and
+  the frame's own depth after a hitch, `hitch-before-sources` and `hitch-after-sources`,
+- and four
+  for FG On with DLSS-G's first compute copy in flight, `fg-on-dlssg-in-flight-sr-after-hold-expired`,
+  `fg-on-dlssg-in-flight-sr-stands-in`, `fg-on-dlssg-in-flight-fresh-sr-over-held` (the frame's own
+  SR copy stands in: with `lineage_snapshot` removed the first two lose depth at FG On's first
+  Present and the third holds SR depth 188 ms old beside the frame's own, 10-27, temporary build) and
+  `fg-on-only-dlssg-in-flight-mono` (seed c28965dca8d7c76c's frame 38 made deterministic: its SR input
+  unprovable, mono is the contract there) and its form after a hitch before frame 21's calls
+  (`fg-on-only-dlssg-in-flight-held-after-hitch-before-sources`: frame 21's SR copy, made after the
+  hitch, is held),
+- and seven for FG On with a hitch between a frame's evaluation and one of its
+  Presents (open items 1 and 2 of the 10-27 review): `fg-on-hitch-generated-before-real` (DLSS-G's
+  order), `fg-on-hitch-real-before-generated` and its 4x form, `fg-on-hitch-after-present`,
+  `fg-on-dlssg-in-flight-hitch-after-sources`, `fg-on-live-compute-hitch-after-sources` (each fails
+  with the add-on's `frame_presenting` reverted, 10-27, temporary build: a gap or a dropped hold at
+  the hitch frame) and `fg-on-owned-sr-hitch-after-sources` (a live scope refuses the frame's SR copy,
+  so mono is the contract there after the hitch),
+- four with a hitch between frames
+  (`hitch-between-sr`, `hitch-between-fg-tag`, `hitch-between-sr-tag`, `hitch-between-dlssg-direct`)
+  and `hitch-after-sources-then-deferred-tag` (the judge's hold-age rule),
+- and three for a missing
+  frame (a failed or refused newest nomination, whose completed predecessor stands in:
+  `refused-fg-attempt-keeps-completed-copy`, a live scope's refused DLSS-G attempt between brief
+  hitches, and `refused-sr-tags-keep-completed-copies`, every other SR tag unprovable while SR runs
+  on another queue; with the rule reverted the first drops a holdable copy at frame 28 and the second
+  shows stale depth from frame 34 and then mono, five of five runs each, 10-28, temporary build; and
+  `refused-fg-attempt-shown-at-once`, the first without its hitches, where the rule disabled holds
+  the copy before, one frame late, which only the freshness rule by capture id sees: stale_shown at
+  frame 26, 10-28, temporary build),
+- two for FG Off's FG-role retirement, `fg-off-late-sr-after-fg-copy`
+  and `fg-off-late-dlssg-head-sr-owner` (the C8 follow-up above),
+- and one for the judge's stale rule,
+  `judge-hold-age-from-made-tick`, which fails with the frame's stamp as the age baseline: stale at
+  the Present after FG Off and at every isolation Present after it, 10-28, temporary build),
+- eight
+  for a frame's FG tag copy deferred to its Present (R2) after a hitch of the source age between the
+  frame's calls and that Present (open item A of the 10-28 review, seed 2d28df102b516f4d at frame 49):
+  `fg-on-deferred-tag-hitch-after-sources` and its forms `-owned-sr` (the seed's shape),
+  `-dlssg-compute`, `-4x`, `-inside`, `-evaluate`, `-tag-only` and `-tag-only-evaluate` (with the
+  deferral's Present ordinals reverted each loses depth at the hitch frame, a gap, 10-28, temporary
+  build; the judge counts the deferred copy as readable at its own Present and dates it to that
+  Present, without which the tag-only forms passed the mono Present as a stall's warm-up and the
+  fixed set's seed c28965dca8d7c76c passed three mono Presents at its frame 64),
+- and two for the same
+  hitch after frames whose generated Present DLSS-G skipped, `fg-on-deferred-tag-missing-generated-hitch`
+  and `fg-on-owned-sr-missing-generated-hitch` (the hitch frame's Present showed the earlier frame's
+  copy, 422 ms old, as current: stale at frame 26, 10-28, temporary build; the second makes no FG
+  call, so one flat Present is its contract under "Leave it")),
+- three for DLSS-G's generated Present
+  of a frame inside the next frame's recording after that frame's FG tag call, whose copy is deferred
+  to its Present (R2), and a hitch of the source age: `fg-on-deferred-tag-generated-inside-after-hitch`
+  (seed d12563f8dc22b059's shape) and its forms `-between` and `-untag` (seed 2dbc7936fb23f7fa's
+  shape, a global untag after the tag): the earlier frame's own copy shown there is its depth (owner
+  ruling Q2, 10-30; with the judge's former `between` each failed stale at frame 26 or 27, two of two
+  runs, 10-31),
+- one for DLSS-G's refused evaluation in a silent scope after a hitch,
+  `fg-on-silent-dlssg-refusal-hitch-between` (FG 4x declared, untags ending the deferred tag copies;
+  before 10-31 the attempt began no evaluation, so the hitch frame's real Present held an earlier
+  frame's copy, 453 ms old, as its own: stale at frame 27, two of two runs; soak seed
+  4547e4874aef62bb's frame 80 failed so only under CPU load, when DLSS-G's copies of a second before
+  no longer kept the scope live),
+- four for a frame whose earlier frame's generated Presents DLSS-G
+  presents inside its recording after its first stamp, then a hitch of the source age before its real
+  Present (its window anchored at its real Present, [docs](../../docs/reshade-sbs.md#fg-frame-anchor)):
+  `fg-on-generated-in-evaluate-hitch-before-real-2x`, `-3x` and `-4x` (inside its SR evaluation, soak
+  seed d40ba4d5b7c456ee's shape) and `fg-on-generated-before-own-evaluation-hitch-before-real-4x`
+  (after its FG tag copy and before its SR evaluation; before 10-31 each lost the frame's own generated
+  Presents after the freeze, a dropped hold at frame 32, two of two runs),
+- and two for a late FG Off whose frame's
+  FG depth is a tag copy deferred to its Present (the 10-28 review's P1): `fg-off-late-deferred-tag-copy`
+  (its shrunk form) and `fg-off-late-deferred-tag-copy-sr-after` (with the FG role's re-keying
+  reverted the copy becomes the FG view again beside the SR view: an unsupplied fresh FG copy and
+  stale_shown at the next frame, and stale_shown at every one of the eight frames after the Off,
+  10-28, temporary build), and `fg-off-own-tag-copy-after-dlssg-refusal` (seed dda773a575be6561's
+  frames 80 to 91 before seeds drew late Offs, which once in a fixed-set run of the 10-28 review and
+  once in a full check's fixed set held a 93 ms old FG copy at the FG Off frame beside its own tag
+  copy, J2: the frame's SR copy on the game's queue completed between the selection's two reads of
+  its fence, so the pending head itself was its newest completed copy (`completed_not_older`, as the
+  add-on's FG switch line named it), and it is now decided again as the current capture; the seam
+  characterization pins that race with a fence that completes between the reads; it also pins the
+  lineage stand-in for an FG head whose own completed copy is refused, which the lineage judge found
+  in the extra shard's seed d0dd7845ac141ad2 at frame 113),
+- and one for FG Off after a silent FG
+  frame's SR copy that the FG hold kept off-screen, `fg-off-sr-successor-older-than-held` (seed
+  c40a42f921da5ba0's frames 138 to 162: before 10-31 FG Off showed that SR copy, two frames older than
+  the held FG copy, and held it about 125 ms; stale_shown at frame 31 under the judge's same-API
+  no-step-back rule, three of three runs, 10-31),
+- and three for FG Off right after a frame whose
+  DLSS-G compute copy was in flight at its own Present: `fg-off-late-pending-dlssg-copy` (seed
+  40e5fd9a22d273bc's frames 96 to 114), `fg-off-drs-pending-dlssg-copy` (seed 64863a396a5d6dd5's
+  shape, FG Off with a dynamic resolution change) and `fg-off-late-pending-dlssg-copy-silent-scope`
+  (seed 117a6b99131447b1's frames 50 to 64, the copy held on the GPU past its Present): before 10-31
+  FG Off invalidated that copy, so the display held the older copy beside it (stale_shown at frames 31
+  and 29, three of three and one of one runs) or, with the display on the silent scope's SR copy, the
+  queue lost its association (dropped_hold at frame 27, three of three runs),
+- and one for a frame's
+  FG tag copy deferred to its Present with a hitch of the source age between its calls and that
+  Present, then refused frames, `fg-on-deferred-tag-hitch-after-sources-held` (seed
+  c40a42f921da5ba0's frames 138 to 162 again: before 11-01 the add-on aged that copy from its tag
+  call, the judge from its Present, dropped_hold at frame 29, every run),
+- and one for a late FG Off
+  whose frame's DLSS-G copy the add-on keeps and shows at that frame's Present after a hitch since its
+  evaluation, `fg-off-late-kept-dlssg-copy-hitch-after-sources` (fixed-set seed 5d48a3d414f1de10's
+  frames 0 to 40 with that hitch: before 11-01 the fixture stripped every FG copy of a late-Off frame
+  but its deferred tag copy from the supply, an unsupplied fresh copy at frame 33, every run; without
+  the hitch the seed failed stale at frame 39 about 1 run in 3),
+- and two for the untags on that row's
+  refused frames after the hitch, `fg-on-deferred-tag-hitch-after-sources-held-untag-before` and
+  `-untag-after` (seed c40a42f921da5ba0's own untags: one before the frame's own tag call must hold the
+  deferred copy as without it, one after the tag, or in a frame without a tag, may end its hold; until
+  11-01 every untag form excused
+  a mono Present there, and with the add-on aging that copy from its tag call again, a temporary
+  mutation, both forms passed mono from frame 29; now the before form fails there),
+- and two guard
+  rows for a hitch right before DLSS-G's own evaluation of a frame whose FG depth is a tag copy
+  deferred to its Present, `fg-on-deferred-tag-hitch-before-dlssg-refused` and `-4x` (DLSS-G no
+  longer stands aside for that tag copy, past the source age, and its own copy is refused: the
+  frame's Present shows its deferred copy and its generated Presents hold it; they passed when added,
+  11-01),
+- and one for an MFG 4x frame's FG tag copy deferred to its Present after a hitch since its
+  calls while the add-on's metadata reads fail at its Presents, `fg-on-lost-metadata-read-hitch` (PD5,
+  11-01: `present_deferred` took a lost read as generating with no generated Presents, so the
+  deferral expired at its own real Present, which was mono with the three generated Presents of the
+  next frame, continuity gap at frame 26, every run; the FG options store fixed it),
+- and two for an
+  FG options call inside a frame's real Present, between the UI's and depth's FG reads,
+  `fg-on-between-ui-and-depth-reads` and `fg-off-between-ui-and-depth-reads` (PD11, 11-01: that
+  Present's UI used the old mode and its depth the new one, `fg_modes:disagree` at frames 20 and
+  31, every run; one FG snapshot per Present fixed it),
+- and one for a frame frozen before its
+  sources under FG without generated Presents, `fg-on-ui-window-ends-at-next-evaluation-hitch` (PD7,
+  11-01: its real Present offered no UI input and the UI's count held the previous frame's decision
+  there as a generated Present, `ui_frame:held` at frame 24, every run; depth's window fixed it),
+- and two for O1's mono
+  Present beside an earlier frame's copy whose capture id the fixture never learned:
+  `O1-second-signal-unknown-copy-of-earlier-frame` (soak seed 2bda274f7f2ca5de's shape: the first
+  DLSS-G compute copy after FG On, then a second signaller) and
+  `O1-late-signal-unknown-copy-of-earlier-frame` (seed afcf3faa4ef87af5's frames 0 to 12: the FG
+  frame's SR copy, then a late signal after FG Off; before 11-01 the judge counted such a copy as
+  holdable, a gap at frames 27 and 12, every run),
+- and one for Generic's own copy after a hitch
+  between a frame's calls and its Present, `generic-own-copy-hitch-after-sources` (before 11-01 the
+  judge aged it from the frame's stamp, stale at frame 20, every run),
+- and one for a silent FG
+  scope's refused FG tag call, `fg-silent-refused-tag-ends-window` (soak seed f0b594e3ad951a96's
+  frames 91 to 99: before 11-01 that refusal ended no presenting window, so the generated Present
+  inside the frame's recording after it held the earlier frame's UI decision, `ui_frame:held` at
+  frame 28, 3 of 3 runs),
+- and one for a frame's deferred FG tag copy refused at its own Present after
+  a hitch of the source age, the earlier frame having presented none of its declared generated
+  Presents, `fg-on-refused-deferred-copy-ends-window-hitch` (lane L-fg, F2: before 11-01 the refusal
+  ended no presenting window, so that Present held the earlier frame's copy, 421 ms old, as its own,
+  stale at frame 27, 2 of 2 runs),
+- and one for the UI's hold at the generated Presents of the frame that
+  offered its tag, `fg-on-ui-generated-hold-kept` (the 11-01 final review's F13: FG 3x with DLSS-G's
+  copy and UI tags every frame, generated Presents after each real one, then inside each next frame's
+  recording before its evaluation, two of those frames pausing before their calls so that their
+  generated Presents offer no snapshot and hold by depth's window; it must judge at least 6 such
+  holds, `regression:no_ui_hold`, and with the add-on's window hold removed (no hold wherever depth
+  named the input's frame) those 6 fail `ui_frame:dropped`, which the timelines did not judge before
+  11-01; a UI that fell back to Present counting would still hold them, which `ui_frame:held` judges in
+  `fg-on-ui-window-ends-at-next-evaluation-hitch`),
+- and two for Presents without frame identity: `fg-silent-tag-only-then-callless-real-present-hitch`
+  (soak seed 117a6b99131447b1's frames 29 to 42 and its frames 37 to 42 again: on a silent FG scope a
+  tag-only frame whose FG tag is refused at its call declares one generated Present that DLSS-G does
+  not present, then a frame whose only calls are its constants and UI tags, after a hitch of the
+  source age, makes its real Present; the tag-only frame's window, open since its refused call ends
+  the earlier one, holds its UI decision there, as Present counting did before 11-01; the judge
+  failed that hold, `ui_frame:held` at frame 31, every run, until 11-01 left it unjudged; it must
+  make at least one such hold), and `fg-silent-tag-only-then-callless-generated-hitch` (the same with
+  two generated Presents declared and the callless frame presenting two after its real Present: its
+  first is within the tag-only frame's count and holds that frame's decision too; it must make at
+  least two such holds, and until the second fix review of 11-01 that generated Present failed
+  `ui_frame:held`),
+- and one for the FG hold's window: `fg-on-deferred-tag-hitch-before-present-held` (fixed-set seed
+  dda773a575be6561's frames 140 to 175 after 20 SR frames: frame 42's FG tag copy, deferred to its
+  Present, is held by the silent scope over the SR copies until it expires; a `before_present` pause
+  in that frame puts two clock periods and more between the fixture's bookkeeping read and the
+  add-on's stamp of the copy; until 11-02 the fixture began the hold's window at its own read, ended
+  the hold before the add-on did and judged the add-on's last held Presents `stale_shown`, frames 49
+  to 51 in 3 of 3 runs with the restamp disabled, as the seed failed at frame 172 in 1 of 6 fixed-set runs where
+  the clock ticked between the two reads unprompted; since then the window begins at the frame
+  record's depth tick of that copy, which must lie inside the Present, `oracle:deferred_copy_tick`),
+
 an event list shaped like the
 session it fixed and judged as any
 timeline (random seeds meet these shapes only by chance, and a change of the event language changes
@@ -3266,8 +3370,12 @@ every seed), and one witness per row the timelines found or carry and that is no
 C's depth twin, found on 11-01 and accepted as a limit on 11-02, whose witness keeps running so
 that a change of that behaviour still fails the set; C5's closed on 10-26): an event list whose frames meet the limitation alone, long enough to lose depth on every
 run; a witness that loses none fails the set, as the matrix's gap seeds keep a recorded gap's own
-failing cell. `--only <name>` runs one regression or witness with its own checks. `--trace` prints every Present's
+failing cell.
+
+`--only <name>` runs one regression or witness with its own checks. `--trace` prints every Present's
 frame record, the supply it was judged with and each recorded refusal.
+
+##### Exact traces and the timeline clock
 
 A regression timeline whose per-Present trace T1 compares exactly states when the GPU runs the SR
 work it records on the game's own queue wherever a Present shows that work's copy or the one
@@ -3560,6 +3668,7 @@ serial is 30 there); each Present establishes any selected copy, as
   [UI decision framework](../../docs/reshade-sbs.md#ui-decision-framework). It shares the capture
   owner's slot and evaluation fixtures with that owner's regressions
   ([`test_streamline_depth_capture_fixture.h`](test_streamline_depth_capture_fixture.h)).
+
 - `reshade_upscaler_call_trace` holds the NGX nesting table
   ([`test_upscaler_call_trace.cpp`](test_upscaler_call_trace.cpp)): each outcome of an outer
   evaluation against a nested SR or DLSS-G call, including an outer copy the capture owner
@@ -3578,6 +3687,7 @@ serial is 30 there); each Present establishes any selected copy, as
   Resolution's contract state for SR and for a registration recovered from a map without
   `DLSS.Use.HW.Depth`, and only an observed state for Ray Reconstruction and for a recovered
   registration with that key (N1b).
+
 - [`test_game3d_hook_set.cpp`](test_game3d_hook_set.cpp) (`reshade_game3d_hook_set`) pins the
   shipping add-on's installed hook set, which hook host moves must keep: the binary is its own
   process's ReShade, runs `AddonInit` and `AddonUninit`, and compares the ReShade events each
@@ -3589,6 +3699,7 @@ serial is 30 there); each Present establishes any selected copy, as
   [`test_minhook_ledger.h`](test_minhook_ledger.h) (MinGW links those tests with
   `-Wl,--wrap=MH_CreateHook`): the Streamline probe test (v1, v2 with and without its optional
   exports, and the FG options entry) and the call trace (the four NGX exports).
+
 - [`test_provider_log_lines.cpp`](test_provider_log_lines.cpp) (`reshade_provider_log_lines`)
   renders the API depth provider's status lines from fixed values for representative Presents
   (a settled fresh copy, a held pending successor, the release to Generic and the handoff hold, an
@@ -3599,22 +3710,26 @@ serial is 30 there); each Present establishes any selected copy, as
   [`streamline_depth_provider_log.h`](streamline_depth_provider_log.h), so a move of how the values
   are gathered keeps every line. A commit that changes a line on purpose regenerates the goldens
   with `reshade_provider_log_lines_tests <goldens> --update`.
+
 - `reshade_game3d_alpha_auto` pins the acceptance ledger's edges that its policy groups leave
   unexercised: a sample over no pixels, a contradiction older than the newest one, and a
   testable sample older than the previous one
   ([UI decision framework](../../docs/reshade-sbs.md#ui-decision-framework)).
   `ui_selection::decide` itself is covered in full by the selection contract and sequence tests.
+
 - [`test_scene_depth_source.cpp`](test_scene_depth_source.cpp) (`reshade_scene_depth_source`) pins
   the legacy `source_id` that logs and Dump 3D packages carry for each `source_key` of
   [`scene_depth_source.h`](scene_depth_source.h): FG depth `(1 << 63) | viewport` from
   `fg_depth_key`, Streamline scene depth 0 and NGX its feature generation. Through its own inverse
   it checks the round trip and that no two keys a frame carries share a provider, viewport and
   `source_id`.
+
 - [`test_freshness.cpp`](test_freshness.cpp) (`reshade_freshness`) pins each named time limit of
   [`freshness.h`](freshness.h): its value and, for each edge its call sites keep (below or at most
   the limit, with or without a tick ahead of the clock, a zero tick unavailable), the outcome one
   millisecond either side of it. It is the only pin of the Streamline probe's camera, query and
   tag-precedence limits, whose sites read their own clock.
+
 - [`test_api_contract.cpp`](test_api_contract.cpp) (`reshade_api_contract`) pins each API's mapper
   in [`api_contract.h`](api_contract.h): a Streamline tag's lifetime by version, lifecycle and copy
   point (its tag call or a later evaluate, the one difference between the depth and UI readings),
@@ -3624,6 +3739,7 @@ serial is 30 there); each Present establishes any selected copy, as
   stricter contract for its optional UI copies and an absent extent as the whole allocation. The
   matrix's L1 hook cells drive the same mappers through the
   probe.
+
 - [`test_queue_order.cpp`](test_queue_order.cpp) (`reshade_queue_order`) first pins the fixtures'
   script oracle ([`test_queue_order_script.h`](test_queue_order_script.h), `unordered_read`): a
   wait after the producer's signal orders, and a wait for an earlier signal, a CPU signal or a
@@ -3646,6 +3762,7 @@ serial is 30 there); each Present establishes any selected copy, as
   (soundness; at least 200 such verdicts), and fixed positive scripts must be ordered by both
   (completeness). Dropping the first-signal resolution, the hop quiet rule, the settle, baseline,
   second-signaller or overlap check fails a cell.
+
 - `reshade_queue_order_device` ([`test_queue_order_device.cpp`](test_queue_order_device.cpp), label
   `device`) runs the queue-order model on real queues of the first hardware adapter (else WARP)
   under the D3D12 debug layer, through the native observer's hooks as the capture owner installs
@@ -3660,6 +3777,7 @@ serial is 30 there); each Present establishes any selected copy, as
   reports before that cell are the fixture's own second signaller, its idle fence (signalled by
   the reader and then the producer, two direct queues), and never name the compute queue. The debug layer stays clean (a refused cell's reader reads nothing, as its read
   would race the render). It skips (77) without the debug layer.
+
 - `reshade_streamline_native_observer` ([`test_streamline_native_observer.cpp`](test_streamline_native_observer.cpp))
   covers dispatch coverage (`states_coverage`, 11-03): a list whose own table lies inside its
   object (as D3D12Core 1.619 moves it) gets both module barrier hooks written in at its execution,
@@ -3704,6 +3822,7 @@ serial is 30 there); each Present establishes any selected copy, as
   direct queue take its record's slot is reported with both queues' own types (11-01, F72: the
   direct queue was named `compute`, its type then read at the first logged Signal without the
   lock); of nine queues that each poison a fence, eight are reported (`report=1/8` to `8/8`).
+
 - [`test_capture_lock.cpp`](test_capture_lock.cpp) (`reshade_capture_lock`, 11-01) runs the
   capture lock's wait counter on CPU threads with a `capture_mutex` of its own and a clock of its
   own; its numbers decide the owner's capture-lock split ([Capture lock
@@ -3721,6 +3840,7 @@ serial is 30 there); each Present establishes any selected copy, as
   the 16th site took them under its own name). Deleting the present thread's naming, timing no
   contended wait, shifting `bucket_of` or gating the line on the present thread's waits each fails
   a row. `reshade_capture_lock_tests <row>` runs one row in a fresh process.
+
 - [`test_proven_state.cpp`](test_proven_state.cpp) (`reshade_proven_state`) pins the per-resource
   last-proven state of [`proven_state.h`](proven_state.h), which admits the Generic end-of-frame
   copy: a creation state holds on every queue until a list uses the texture and not once enhanced
@@ -3762,6 +3882,7 @@ serial is 30 there); each Present establishes any selected copy, as
   `acquire`'s decision names that stamp as the presenting floor at the frame's real Present and its
   three generated Presents, and none after them; with `acquire`'s call site back on the newest
   evaluation's ordinal it fails at the real Present (the seam rows call `presenting_floor` directly).
+
 - Compute lists (S22, N7): [`test_capture_state_policy.cpp`](test_capture_state_policy.cpp) pins
   `copy_state::list_basis` (the states and layouts a COMPUTE list may name, none of a compute
   queue's own layouts on a DIRECT list) and the copy's compute-queue source layout;

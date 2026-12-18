@@ -5,6 +5,10 @@ on Sunshine's virtual display at its normal resolution. The Sunshine 3D add-on u
 to render both eyes into a separate double-width texture. It shares that
 texture on the GPU, and Sunshine presents it on local AR glasses or encodes it for a headset.
 
+The end-user guide is [Game 3D setup](game-3d-setup.md). Dated investigation history, superseded
+behaviour and measurement logs that could be separated from the present contract are in the
+[Game 3D investigation notes](game-3d-investigation-notes.md), grouped under this document's headings.
+
 | Destination | Game and virtual display | Shared stereo texture |
 | --- | --- | --- |
 | RayNeo glasses with 1920 × 1080 per eye | 1920 × 1080 | 3840 × 1080 |
@@ -155,6 +159,8 @@ the absence of an FX handle must never reject native cropped depth.
 Its color input is the game backbuffer before unrelated ReShade effects. Those effects can still
 run on the desktop view; they are not part of the native SBS pass graph.
 
+### Timing, present-gap and VRAM log lines
+
 Every Game 3D pass runs inside the game's Present on its graphics queue, so its GPU time is
 display latency. A `Sunshine Game 3D timing` log line every 10 seconds reports the present hook's
 CPU time and GPU stage times (mean/max ms: inputs, source copy, UI detection, depth conditioning,
@@ -171,7 +177,9 @@ list that recorded it, so its completion fence alone decides readiness. ReShade 
 results through `ID3D12Device15::ResolveQueryData` whenever the game's D3D12 runtime offers it
 (The Witcher 3 ships Agility SDK 1.619), but creates its query heaps without
 `D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE`, so that read fails and every frame there was
-`dropped_unresolved`. D3D11 reads ReShade's results. The line ends with the offscreen UI layer's
+`dropped_unresolved`. D3D11 reads ReShade's results.
+
+The line ends with the offscreen UI layer's
 live copies over the same 10 s (`ui_layer={copies skipped offers presents_since_copy={mean max}
 skip_gap_ms}`): copies recorded, copies skipped because every ring entry was offered, held or still
 read, Presents offered a copy, the offered copy's Present count over those Presents (1 when every
@@ -188,10 +196,14 @@ review of 11-03; `unproven` counts first clears deferred until their recording c
 `copies_enhanced`: the copies recorded with enhanced
 barriers, and, since option 2 (11-03), `copies_promoted`: the copies of a simultaneous-access target
 its clearing list named no state for (the offscreen UI layer below). All
-are zero while UI detection does not ask for the layer. Since 10-07 the line ends with `window_ms`, the
+are zero while UI detection does not ask for the layer.
+
+Since 10-07 the line ends with `window_ms`, the
 window's length: 10 s for a periodic line, and shorter for the last window of a runtime reset or
 destruction, which logs its partial window instead of dropping it (before, a game's exit window, and
-any UI layer copies skipped in it, was never logged). The CPU entry also splits the slowest present into setup, depth, UI, render and
+any UI layer copies skipped in it, was never logged).
+
+The CPU entry also splits the slowest present into setup, depth, UI, render and
 export, and a rate-limited `Sunshine Game 3D hitch` warning names any present-thread step that
 takes more than 8 ms. Each step name has its own once-per-second throttle, so a nested step and the
 step around it both log. Since 10-27 the line ends `(began X ms)`, when the step began
@@ -203,8 +215,9 @@ Present that no listed stall accounts for (until 10-27 a line of the next Presen
 line in a window, an excused one too, dropped that window's slowest Present). Since 10-22 the render section has steps of its own: `stereo render section`
 (the export lock, the UI input's match and completion, and the render) around `stereo render` (the
 render alone), and `UI retention textures` inside it (the two full-size colour copies a
-Present-counted HUD-less pair creates on first need). Before, E33 10-22 logged a 47 ms render
-section that no hitch line named. The GPU stage times exist only while the add-on's Diagnostics switch is on
+Present-counted HUD-less pair creates on first need).
+
+The GPU stage times exist only while the add-on's Diagnostics switch is on
 ([Diagnostics switch and per-Present cost](#diagnostics-switch-and-per-present-cost)); off, no
 timestamp is recorded, the line keeps its CPU fields and reports `gpu_profile=disabled`, and the
 query heap is created on the first enable. The conditioning stages (`linearize` through
@@ -245,6 +258,8 @@ enqueues. At most 512 lines wait, later ones are counted and reported as dropped
 lines are discarded once DLL detach begins. Unit tests that intercept ReShade's log use a
 synchronous build.
 
+### Shader compilation and renderer start
+
 The renderer compiles its HLSL for each swapchain size and color space. D3DCompile of the full
 source costs 100-300 ms per entry point, and doing it on the Present froze Hogwarts Legacy for
 about 2 s at start and 1.4 s after an HDR switch. The add-on now loads or compiles every entry point a
@@ -273,7 +288,9 @@ ready, and the Present that finds it ready only adopts it (once the renderer it 
 idle). The build only creates device objects (no command list, queue or runtime call, and no
 initial data), which ReShade 6.8 and both APIs allow from any thread; on a device created with
 `D3D11_CREATE_DEVICE_SINGLETHREADED`, `configure` runs the same steps itself, about 4 ms of them
-per Present. A build serves one configuration (device, extent, format and colour). A change of
+per Present.
+
+A build serves one configuration (device, extent, format and colour). A change of
 it, a toggle back to the current or cached renderer, a runtime reset or a destroyed swapchain
 cancels the build: its task stops after the step in progress and destroys what it built, which
 no GPU work has used, so nothing waits. A toggle back to the cached renderer builds nothing even
@@ -284,7 +301,9 @@ releases every build on that device. A failed step is logged once
 (`add-on GPU renderer setup failed at <step>`) and leaves the game 2D and the renderer
 unavailable, without a retry, until the configuration changes or the runtime resets. The ready
 line reports the build (`add-on GPU renderer ready (built off the present thread in <ms>,
-longest step <entry> <ms>; present-thread adoption <ms>; ...)`). In the 4K D3D12 native fixture
+longest step <entry> <ms>; present-thread adoption <ms>; ...)`).
+
+In the 4K D3D12 native fixture
 with a cold driver cache, the longest configure call of a start went from 467 ms to 0.3 ms and its
 first render from 338 ms to 2.4 ms; the pool build took about 0.7 s. Replay and fixtures that
 ask for a synchronous renderer still build it on the calling thread, with first-use objects
@@ -295,6 +314,8 @@ fixture) the worst Present of the first timing window went from 749 ms (setup 48
 to 36 ms with a cold driver cache, and from 60 ms to 2.4 ms with a warm one. The 36 ms is the
 sampler's pipeline (2 ms warm), which is still created on the Present of its first sample, as
 are the export ring and the overlay compositor's pipelines on first use.
+
+### Limit passes and shader capability markers
 
 The vertical and horizontal limit passes are mechanical translations of the host shaders, whose
 tiling is described in [Host SBS pipeline](host-sbs.md). Each group owns eight adjacent columns or
@@ -327,6 +348,8 @@ its FP16 texture, UI pinning inside the horizontal pass, one group per line, the
 pass on every pack and the symmetric field in the pack); a package whose embedded shader lacks a
 marker is now refused as too old to replay, and replays only with `--shader`.
 
+### Rendering queue and completion
+
 All rendering stays on the runtime's graphics queue. Native passes add no CPU fence wait or full
 frame CPU readback. A completion fence protects replacement of the renderer's working set;
 in-flight reconfiguration skips output instead of waiting. A Present that never reaches `finish_present`
@@ -343,6 +366,8 @@ an unavailable display mode rather than redirecting the GUI to the wrong texture
 
 ### Diagnostics switch and per-Present cost
 
+#### Diagnostics switch
+
 **Diagnostics switch.** `Diagnostics` under `[SUNSHINE_GAME3D]` in the game's `ReShade.ini` is
 read once at add-on start; when it is absent the
 add-on writes 0 so the key can be found, 1 turns it on, and any other value is off. It is one
@@ -358,9 +383,9 @@ are the same with the switch on or off. The capture owner's queue watch, the lay
 events and its submission listener stay registered either way, since direct binding reads them,
 the layer's live-copy ring offers a copy only once a list carrying it executed, and its
 cross-queue fence is signalled after that submission. The switch's own cost was not measured separately: Verify
-found no renderer-level GPU difference with it on or off. Before selection revision 9 the switch
-also gated S3's frame-identity shadow (its clocks, stamps, proposals and log lines) and H2's own
-evidence passes, both removed, and with it on candidates were copied rather than bound directly.
+found no renderer-level GPU difference with it on or off.
+
+#### Owed conditioning
 
 **Owed conditioning.** `render()` records the source copy, UI detection, retained colour and every
 CPU decision. The depth conditioning that only the pack, a dump or the adaptive probe read (depth
@@ -376,6 +401,7 @@ next render or `begin_present` drops what it owed. An owed pack that shows the s
 depth or camera, zero strength or blend, the depth preview, or a source larger than 3840) records
 none unless Dump 3D is armed (`render_frame_input::diagnostic_armed`); the shader declares
 `SUNSHINE_MONO_SKIPS_CONDITIONING`. Diagnostic textures hold the last recorded conditioning.
+
 `render_frame_input::depth_identity` is nonzero only when the depth view's content is immutable
 for that value: the exporter derives it from the API capture's epoch, source, sequence and
 viewport, and Generic depth gives 0. An exact repeat of {view, nonzero identity, the 80 `b0`
@@ -384,8 +410,8 @@ vertical field. When that repeat also has the same UI words (`b1`: UI on, plane 
 fraction, channel) and, with UI applied, the same detected mask, which no detection rewrote since
 (a held generated Present), it also keeps the final field: neither the horizontal nor the UI pin
 pass is recorded (`conditioning_activity().field_memo`). A probe frame and an armed dump always
-record both. Until the 10-05 review every held generated Present
-re-recorded them on unchanged inputs (about 0.25-0.4 ms at 3840x2160). Packed and dumped outputs
+record both.
+Packed and dumped outputs
 are byte-identical to always conditioning. An owed pack
 without an armed dump runs the live vertical pass (`SunshineHostVerticalLiveCS`, declared by
 `SUNSHINE_VERTICAL_LIVE_ENTRY`): the same field without the final majorant write-back, which only
@@ -393,6 +419,8 @@ Dump 3D reads, so the majorant texture keeps its intermediate values. `render()`
 fixtures, probe frames) and an armed pack record the full `SunshineHostVerticalCS`, and an armed
 pack never keeps the memo, so a dump's majorant is its own render's. At 3840x2160 the vertical
 pass went from 0.230 to 0.200 ms.
+
+#### Detection and pinning shape
 
 **Detection and pinning shape.** The detection tiles pass splits each statistics tile over
 `SUNSHINE_UI_DETECTION_TILE_PARTS` groups (4; group z is the part, taking the tile's 16-row runs
@@ -410,6 +438,8 @@ exactly and R16_FLOAT cannot hold 8-bit alpha, so a 16-bit mask would change mas
 detection went from 0.20 to 0.14 ms and UI pinning from 0.28 to 0.22 ms on a HUD-like frame;
 owed conditioning removes about 0.5 ms from every Present whose pack is never recorded.
 
+#### Direct candidate binding
+
 **Direct candidate binding.** With no dump armed (with the Diagnostics switch on or off since
 selection revision 9), a UI candidate is read where it lies instead of being copied into the
 renderer's slot first. A Streamline tag
@@ -421,7 +451,9 @@ Present's last read (its render, owed pack and dump). A snapshot leased on the P
 is never also copied there, even when the renderer cannot bind it (it is then not offered that
 Present), and `end_local_views` runs whenever a lease was taken. The renderer describes the leased storage
 in its own original-device descriptor (`renderer::bind_ui_snapshot`); the capture owner's own
-descriptor belongs to a heap ReShade wraps, which `push_descriptors` cannot copy. The offscreen UI
+descriptor belongs to a heap ReShade wraps, which `push_descriptors` cannot copy.
+
+The offscreen UI
 layer keeps a ring of live copies (`ui_layer::ring_capacity`, 6): each
 before-clear copy goes to an entry other than the newest and the one a Present is reading whose
 last reader, a renderer submission, completed (`ui_layer::bound` with the renderer's completion
@@ -432,11 +464,9 @@ the presenting queue was about to read. A Present that renders nothing still bin
 the renderer's slot recorded at acquisition may read the entry), and every bound reader's value is
 the completion signal its Present claims (`renderer::claim_completion_value`), which that Present's
 `finish_present` sends whether or not it rendered, and which a renderer released after its
-runtime's drain signals from the CPU on D3D12 when that `finish_present` never came. Before 10-07 only
-a rendered Present signalled: a run of Presents that acquired without rendering (depth lost) kept
-each read entry busy until the next render and could fill the ring, and a renderer released before
-it rendered again (a swapchain recreated at the same size on the same device, or a cached renderer
-dropped) left its entry busy until the ring was retired. With
+runtime's drain signals from the CPU on D3D12 when that `finish_present` never came.
+
+With
 every entry busy the ring grows, and a full ring skips that copy and keeps the offered copy offered,
 counts it in the timing line (`ui_layer={... skipped=...}`) and logs once per ring (INFO since 10-07,
 a WARN before). Presents keep reading the older offered copy until a copy is recorded again, and the
@@ -445,9 +475,9 @@ the timing line's `skip_gap_ms` is the longest time the layer went unrefreshed a
 copies, about 3 ms for one skip at 590 clears a second and 43 ms at 47. The readiness report's `UI
 layer copies` check warns on a streamed window whose gap exceeded one stream frame interval, where
 streamed frames could read a UI layer that missed a whole stream frame of UI changes, and on any gap of
-250 ms or more, after which the layer is no longer offered at all. The Witcher 3's exit screen (10-07)
-presented about 590 times a second when the ring first filled; its skips were never counted, so
-their cost is unknown. A clear needs the offered entry, one entry per copy
+250 ms or more, after which the layer is no longer offered at all.
+
+A clear needs the offered entry, one entry per copy
 held for its cross-queue fence (one per frame the copy's queue runs behind), one per earlier
 offered copy an unfinished Present still reads (one per frame the presenting queue runs behind) and
 the target: 2L + 2 with both queues L frames behind, so six entries hold L = 2. Four sufficed while a
@@ -457,14 +487,18 @@ with frame generation waits for presenting-queue work queued after the Present) 
 copy. The ring only grows when every entry is busy, so a game that needs three entries still
 allocates three. An entry whose
 allocation failed is taken last, so it is allocated again only when no entry with a copy is free,
-as a growth would be, and the ring keeps rotating its existing copies meanwhile. A recorded copy is
+as a growth would be, and the ring keeps rotating its existing copies meanwhile.
+
+A recorded copy is
 pending until a list carrying it executes (on D3D12, until the submission hook ran after the native
 call, and when it owes the layer cross-queue fence a signal, until the CPU saw the fence reach it);
 only then is it offered, so detection reads the newest such copy as
 the single live texture did. A carrying list reset unexecuted returns the entry
 (never offered), and a copy pending for 2 s is abandoned. Dump 3D census copies follow the same
 pending rule (never abandoned) and are read only once proven complete
-([census ordering](#dump-3d-diagnostics)). Each entry keeps the queue that
+([census ordering](#dump-3d-diagnostics)).
+
+Each entry keeps the queue that
 executed its carrying list (one executed on two queues has none). A copy that ran on the
 presenting queue alone (a D3D11 immediate or deferred-context copy always does) is in queue
 order before the Present's reads once its write reached that queue: on D3D12 it is offered only
@@ -473,13 +507,17 @@ remembered at most four carrying lists, so a fifth dropped the oldest list's que
 was still promoted, and one foreign execution kept the whole scope from direct binding. A copy
 in queue or fence order (below) is bound directly; one no fence orders is copied. Streamline
 snapshots on D3D11, from foreign or mixed queues and sRGB-stored snapshots read through UNORM keep
-the copy, and so does every candidate while a dump is armed. A leased snapshot lives in the
+the copy, and so does every candidate while a dump is armed.
+
+A leased snapshot lives in the
 capture owner's 32-slot colour/mask pool, where live snapshots and Dump 3D copies keep separate
 byte budgets (live storage is sized from the request, dumps have a fixed budget; see
 [Streamline depth selection](#streamline-depth-selection)), so an armed dump never evicts or crowds
 out the live storage a lease binds.
 The pixels detection reads are the same either way. The log
 names the first direct read of each kind once (`Sunshine UI input: reading ... directly (no copy)`).
+
+#### Layer cross-queue fence
 
 **Layer cross-queue fence.** On D3D12 a copy whose carrying list ran on one other queue is ordered
 by a fence of the add-on that only the CPU reads (`ui_layer::read_order`); the presenting queue
@@ -492,6 +530,7 @@ the native call returns. Until then every D3D12 copy executed on one queue stays
 (a frame-generation pacer, an engine's separate submission thread) between ReShade's event and the
 native call would otherwise bind the copy in queue order and submit its reads before the copy's
 write reached the queue, reading the entry's previous content or, in a new entry, an empty layer.
+
 The hook then offers a copy that ran on the presenting queue in queue order, without a fence, and
 for a copy that ran on another queue signals that queue's fence, so the value follows the copy in
 that queue's order, and records the value with the ring entry. That entry stays pending until the
@@ -505,7 +544,9 @@ its execution event and relies on the game submitting and presenting from one th
 layer is a one-frame-late input by design (E2); a cross-queue copy is offered a frame or more later
 still while its queue runs behind the CPU, and the dumps' `presents_since_copy`, `age_ms` and
 `capture_id` all describe the offered copy (`age_ms` from its own recording, not the newest
-recorded copy's, which only gates recency). Once the fence reached the value the entry is offered unless a newer copy is
+recorded copy's, which only gates recency).
+
+Once the fence reached the value the entry is offered unless a newer copy is
 offered already, in fence order (`fence_passed`: it completed before anything the Present submits)
 and bound directly like a same-queue one. Only the copy's own queue signals its fence, in
 increasing values, and nothing signals it from the CPU, so a reached value stays reached (a removed
@@ -520,15 +561,7 @@ unordered). The fence is created on first use, one per device and queue (at most
 from the queue's own device; a record is reused only once no live or census copy names it and its
 last signal ran.
 
-From 10-05 to 10-06 (5b83f8a5, fcb47ad0, 19fa56a6) the presenting queue instead waited on the GPU
-for that value before reading the copy, bracketed by marker signals of its own, with a 1 s CPU
-watchdog that released a stalled wait from the CPU and revoked the queue. Live in Stellar Blade
-with frame generation on (10-06 13:45:44) the presenting queue was blocked at that wait for 1078 ms
-with no fence progress and the game froze for a second: the copy's queue may be paced by, or wait
-for, presenting-queue work queued after the Present, so any GPU wait of the game's queue for
-evidence can close a cycle. The wait, its reuse for re-offered copies, the marker fences, the
-watchdog, the queue revocation, the teardown drain and the timing line's `layer_fence_waits` were
-removed. The D3D12 provider fixture (`reshade_game3d_native_provider_runtime_test` with the
+The D3D12 provider fixture (`reshade_game3d_native_provider_runtime_test` with the
 frame-generation interposer) reproduces that schedule, each frame's copy run on a second queue
 behind a signal the presenting queue queues after its Present and the next frame waiting for the
 previous copy: two frames now complete in 16 ms, where the wait closed them into a cycle that only
@@ -544,11 +577,9 @@ first fenced copy logs `... such a copy is offered once the CPU sees the fence v
 it reached, never waited for`. Dumps record the layer's `read_order` (`queue`, `fence_passed` or
 `unordered`) and `fence_value` beside `executed_queue` and `presenting_queue_order` (queue order
 only). Census rows record their own `read_order` and `fence_value`; a census copy without proof is
-omitted, never read unordered ([census ordering](#dump-3d-diagnostics)). Refusing cross-queue
-copies was considered and rejected: the Stellar Blade (SDR, FG off) and
-The Witcher 3 (FG on) dumps of 10-04 both record their layer copies as run on another queue than
-the presenting one, so a refusal would remove their layer protection; before this fence such a copy
-was read with no ordering at all (a torn or next-frame mask, both queues touching the texture).
+omitted, never read unordered ([census ordering](#dump-3d-diagnostics)).
+
+#### Colour toggles and the overlay
 
 **Colour toggles and the overlay.** The renderer keeps the working set of the previous colour
 transfer or extent (one cached entry) and makes it current again on a toggle back, without a wait
@@ -564,6 +595,8 @@ compositors are released). Both are released only when ReShade destroys the swap
 (`destroy_swapchain` without resize) or its device. The overlay compositor's shaders for the current
 export transfer are compiled on the thread pool once a renderer is ready, so opening the overlay
 neither compiles nor stalls the Present.
+
+#### Present-thread bookkeeping
 
 **Present-thread bookkeeping.** `ui_layer::observe_output` caches the swapchain's back buffers and
 re-enumerates them only when the swapchain, its size or buffer count, or its first buffer
@@ -583,17 +616,20 @@ read its clock. The depth owner observes the effects
 list, the immediate list and the queue once per Present (`observe_present`), and later copies on
 the registered immediate list skip their repeated interface checks.
 
+#### Depth handoff
+
 **Depth handoff.** When the API source is no longer associated (Streamline FG released while NGX
 evaluates, or the reverse), API ownership is held in mono (depth not ready) for at most 250 ms
 after the last associated Present, with the same runtime and swapchain size and a live API
 evaluation, instead of starting the Generic selector, its challenger and two DEPTH rebinds. Any
 real evaluation within those 250 ms is live, Streamline SR's (logical source 0) included; only the
 malformed-input marker (epoch 0) is not, and it never keeps an established Streamline SR source
-associated either. Until the final review a live evaluation needed a nonzero source, so FG Off in
-a game that runs SR and FG through Streamline fell back to Generic for a Present while SR's first
-capture was pending. An explicit release with no other evaluation falls back at once. The log line ends `holding API
+associated either.
+An explicit release with no other evaluation falls back at once. The log line ends `holding API
 ownership (mono) for a provider handoff, at most 250 ms`, and the readiness reason is
-`source_handoff`. Display storage keeps one entry per shape and format (at most two), so a flip
+`source_handoff`.
+
+Display storage keeps one entry per shape and format (at most two), so a flip
 copies into the other entry rather than reallocating; a replaced entry is retired by a fence signalled on a
 later Present, with no `wait_idle`, and once that fence completed it is released on a pool thread
 (a texture's last Release and ReShade's view release can wait on video memory: 17 and 81 ms on the
@@ -608,8 +644,9 @@ active display too once its API source is gone: the provider binds nothing once 
 the pass, and Generic rebinds DEPTH at that Present (until 11-01 the active display stayed
 allocated for the rest of the session after a handover to Generic; the native provider fixture's
 `SL-display-gone-*`). A shape that comes back sooner (dynamic resolution between two render
-sizes, an FG toggle and back, an API source that resumes) still reuses its entry. Until 10-31 the inactive entry stayed until a third shape evicted it, so
-after 4K then 1080p both displays stayed allocated. A known limit, parked by the owner (10-29: the
+sizes, an FG toggle and back, an API source that resumes) still reuses its entry.
+
+A known limit, parked by the owner (10-29: the
 stutter leftovers return if a log shows them again): the displays are sized to the depth's
 allocation, so a shape that neither retained entry has (a third allocation size, or one that
 returns after the idle period) still creates its texture and view on the present thread (the
@@ -617,9 +654,12 @@ returns after the idle period) still creates its texture and view on the present
 entry, a reuse too, rebinds DEPTH (`API depth binding`), which ReShade 6.8 waits on the queue for.
 The grow-only display per format of the 10-27 stutter plan, which would remove both, is not built:
 the 10-31 idle release (deferred item 5 (ii)) returns VRAM and does not remove these steps.
+
 A runtime's teardown waits for its releases,
 so none outlives its runtime or device. A release of 8 ms or more logs `Sunshine Game 3D: depth display release took X ms off the present
-thread (n textures, m MiB)`. Capture storage goes the same way (10-27): what the idle sweep
+thread (n textures, m MiB)`.
+
+Capture storage goes the same way (10-27): what the idle sweep
 (`depth_capture::poll`, on the present thread), a Present's observation, a queue's retirement or a
 record call on a game thread drops last (predicted copy-out storage released unused, idle storage
 over the 256 MiB budget, a retired queue's or Dump 3D copy's storage, a slot's replaced storage) is
@@ -631,7 +671,9 @@ step. Only the release a diagnostic copy makes before its own allocation, to bou
 allocation's peak, stays on the recording thread. New snapshot storage is reserved under the capture lock,
 allocated outside it, then re-validated and published under it; a reservation is only a
 preference, each byte budget (live snapshots or Dump 3D copies) counts the outstanding
-reservations of its own kind, and a lost race releases the new objects after the lock. The flip's
+reservations of its own kind, and a lost race releases the new objects after the lock.
+
+The flip's
 present-thread steps each log their own hitch line: `native depth frame`, `depth display
 retirement`, `depth present observation`, `depth list coverage report`, `depth readiness trace`,
 `API depth binding`, `generic capture switch`, `generic challenger release`, `generic depth
@@ -642,6 +684,8 @@ Inside them `depth display retire signal` names a retirement's Signal and `depth
 observation lock` the capture lock's wait alone (each logs its own line, the step around it too);
 inside `depth input observation`, the capture poll's `depth capture hook installation`, `depth
 capture poll lock` and `depth capture idle sweep`.
+
+#### Capture lock waits
 
 **Capture lock waits** (since 11-01, the counter that decides perf item 3, the capture-lock
 split). The capture owner's one mutex is a counted wrapper (`capture_mutex`,
@@ -656,7 +700,9 @@ are timed too (two counter reads per hold; until 11-01 every hold was, Diagnosti
 the line's `present_hold_p99_us= present_hold_max_ms=` come only from a window that timed holds; each
 wait names the site that held the lock when it began (the holder's lock call, as an offset in the
 add-on module): the first 63 sites are named, the waits on any later site count as `other` (until
-11-01 the 16th site took them under its own name, F56). The bounded line `Sunshine depth capture lock: window_ms= game_locks=
+11-01 the 16th site took them under its own name, F56).
+
+The bounded line `Sunshine depth capture lock: window_ms= game_locks=
 game_waits= game_wait_ms= game_wait_pct= game_p50_us= game_p99_us= game_max_ms= game_waits_1ms=
 present_locks= present_waits= present_wait_ms= present_p99_us= present_max_ms= [present_hold_p99_us=
 present_hold_max_ms=] holders=<g|p>+0x<offset>|other:<waits>/<ms>,...` comes at most every 10 s, for a
@@ -666,13 +712,16 @@ Each window's counts and maxima are its own: the first call takes the baseline a
 and its maxima start there (until 11-01 the first window's maxima covered every wait since the
 add-on loaded, F59); the fixtures' counter reset takes a new baseline (until 11-01 the next window's
 counts wrapped below zero, F71).
+
 The split is justified (owner ruling Q5, 11-01) when over a 60 s steady window of a live game, or
 the native provider fixture's contention mode reproducing it (`--recorder-threads N`), game threads
 wait a millisecond or more at least once per second, or their p99 wait is 0.25 ms or more, or their
 summed wait is 1% or more of wall time, or the present thread's p99 wait is 0.5 ms or more, and the
 dominant holder sites are present-thread sections that perf items 1 and 2 do not remove. Below a
 p99 of 0.05 ms and a largest wait of 0.5 ms it stays parked; in between, the named holder is
-shortened first. The readiness report's `Capture lock` check applies these thresholds to each logged
+shortened first.
+
+The readiness report's `Capture lock` check applies these thresholds to each logged
 window, except the summed wait's share of wall time, which it reads over each stretch of 60 s of
 contiguous logged windows (11-25; until then per window, so one wait of about 150 ms during an E33
 load put a 10 s window over 1%, and over 60 s no live log of 11-04 to 11-25 reached 0.7%). Two
@@ -685,11 +734,13 @@ p99 of 0.25 ms or more is a bound above 250 us (game), 0.5 ms or more one above 
 and parked a bound of at most 50 us (until the 11-01 fix review the triggers took the bound itself as
 the wait, one bucket early, F34); whether the window or stretch was steady and whether the holders
 are present-thread sections stay the owner's call.
+
 Two limits of these triggers (design audit of the logged windows, 11-25): a p99 is taken over all
 acquisitions, so it moves only when more than 1% of them wait that long, and in practice only the
 1 ms-per-second and 1%-of-wall-time triggers can fire; and the rare long waits seen so far had
 game-thread holders, which the present-thread condition does not count. Without Diagnostics a
 window is logged only when it had a 1 ms wait, so such logs over-represent bad windows.
+
 **The largest single wait** (owner-approved 11-25; not a split trigger): the report's `Capture lock
 longest wait` check names, for each logged window whose `game_max_ms` is 4 ms or more or whose
 `present_max_ms` is 2 ms or more, the holder site that held the lock through that wait: the only
@@ -713,14 +764,18 @@ says what each depth rung and UI candidate did, and why. It exists only in the t
 [session-level tests](../tools/reshade/README.md#session-level-tests) read) and the exporter tests,
 the builds that define `SUNSHINE_GAME3D_FRAME_RECORD`. The shipped add-on keeps its types, which the
 capture owner's `depth_choice` and the API provider's decision also name, but never stores or
-writes it. Its rows are the depth ladder, D1 (an FG
+writes it.
+
+Its rows are the depth ladder, D1 (an FG
 scope's own depth: a Streamline FG tag or DLSS-G's evaluation), D2 (scene depth: Streamline or
 NGX SR/RR), H (API ownership kept in mono) and D3 (Generic), then the UI candidates (UIAlpha, the
 UI color tag, Backbuffer, HUD-less, the UI layer and the presented color). Each row has a key (API,
 viewport and logical source, as a depth source's `source_key` names them; an FG scope is named by
 its row and viewport), a state (`inactive`, `absent`, `refused`, `pending`, `ready`, `held` or
 `mono`), a reason (a static token, mostly the matching log, cache or enum name), an epoch, the row
-the Present fell back to, and when that key and epoch were first ready. `depth_owner` names the
+the Present fell back to, and when that key and epoch were first ready.
+
+`depth_owner` names the
 rung that decided the Present's depth: D1 or D2 with fresh or held pixels, H in mono under API
 ownership, or D3 when the Generic selector ran. `depth_tick_ms` is the capture tick of the API
 copy whose pixels the Present shows (D1 or D2, fresh or held; 0 otherwise), and `depth_capture` its
@@ -753,6 +808,8 @@ Present from the record.
 
 ## Setup
 
+### Detection and the setup offer
+
 While **Game 3D** is active, Sunshine checks the foreground application on the selected display
 about every two seconds, away from capture and rendering. Detection is one general rule with no
 store-library or engine-layout list: the running process's actual executable (not its launcher)
@@ -766,6 +823,8 @@ are not offered: almost every desktop application loads Direct3D 11, and a windo
 export stereo until it covers the display anyway. Detection is a heuristic, so an unknown
 fullscreen Direct3D application (a media center or slideshow, for example) can be detected; it is
 only offered, never written. Stereo export still requires the fullscreen ownership described below.
+
+### Consent and remembered choices
 
 Sunshine never writes into a game folder without consent. A detected executable without the Sunshine
 add-on, whether or not its folder already has ReShade, is shown as **Ready to set up** on the host's
@@ -782,6 +841,8 @@ applies only while the executable file is unchanged; a game update makes setup a
 confirmed installation retries on the game's next launch, and a completed one consumes the
 confirmation, so a later removal of ReShade or the add-on is offered again rather than reinstalled.
 The desktop tray notification only opens the overview card; clicking it never installs.
+
+### Confirmed setup of a folder without ReShade
 
 Confirmed setup downloads the pinned official ReShade 6.8.0 build with full add-on support,
 verifies its SHA-256, and prepares its x64 DXGI runtime and the bundled Sunshine add-on beside
@@ -802,6 +863,8 @@ restored. A leftover preset without
 a runtime or `ReShade.ini` can be retained during setup; the add-on installer backs it up and
 applies its ordinary settings migration.
 
+### Confirmed setup of a folder with ReShade
+
 Confirmed setup of a folder that already contains ReShade installs only the Sunshine add-on and
 never creates a proxy DLL. The add-on installer copies `SunshineSBS.addon64` and its license into
 the folder that `[ADDON] AddonPath` names, which can lie outside the game folder. In `ReShade.ini`
@@ -820,6 +883,8 @@ expand it in its own account rather than the game user's. Runtime presence does 
 full add-on support is active; the ReShade panel remains the authority when an installed game
 stays 2D.
 
+### Kernel anti-cheat refusal
+
 Sunshine neither offers nor installs a ReShade runtime for an executable without ReShade whose
 folder or up to four parent folders (the game root of Unreal-style
 `Binaries\Win64` layouts, at most the library folder) contain a kernel anti-cheat marker:
@@ -834,6 +899,8 @@ the roaming profile, also blocks setup; manual setup remains possible. The check
 proxy DLL that Sunshine itself would create: a folder where the user already installed ReShade is
 not refused, so its Sunshine add-on is installed and updated as in any other ReShade folder.
 
+### Pending work and the overview card
+
 Fresh files can be installed while the game stays open and load on its next launch. An existing
 Sunshine add-on that differs from this host's bundled DLL is queued for replacement after the
 game exits, with the previous DLL retained as a backup. The worker continues pending work after
@@ -843,10 +910,13 @@ refusal, progress, next-launch readiness or an actionable failure. Setup logs in
 executable path and process lifetime, so games with identically named executables in separate
 directories remain distinguishable.
 
+### Manual setup and presentation requirements
+
 Manual setup and presentation requirements:
 
 1. Build and install the [Sunshine SBS ReShade add-on](../tools/reshade/README.md) for the game.
    Use the ReShade version with full add-on support and a supported DirectX API.
+
 2. Run the package's `install.ps1` with `-GameExecutable <game.exe>`.
    For a missing native add-on, `-AllowRunningGame` permits preparing the next launch without
    closing the game; it refuses existing Sunshine add-on DLLs and `ReShade.ini` paths that use
@@ -863,6 +933,7 @@ Manual setup and presentation requirements:
    PowerShell 7 window. Such a 5.1 inherits PowerShell 7's `PSModulePath`, whose
    `Microsoft.PowerShell.Utility` would hide 5.1's `Get-FileHash` ("not recognized"), so both load
    the running edition's own module from `$PSHOME` first; nothing else in the environment changes.
+
 3. Put the game in fullscreen or borderless fullscreen on Sunshine's virtual display at the normal resolution.
    Its client area must exactly cover that display, and ReShade and Sunshine must use the same GPU.
    Windows display scaling above 100% on that display makes a game that is not DPI aware see the
@@ -872,16 +943,19 @@ Manual setup and presentation requirements:
    `Sunshine Game 3D: display scaling limits the game` line per swapchain initialization, and the
    readiness report adds a **Display scaling** WARN (`game3d_display_scale.h`). Set scaling to 100%
    for that display, or set the game's .exe high-DPI override to **Application**, and restart the game.
+
 4. For a streamed headset, select **Game 3D** in Moonlight 3D. Its own options pane controls
    **Resolution**, **FPS** and **Bandwidth**. Choose a normal source resolution such as
    1920 × 1080 or 3840 × 2160. No Sunshine provider toggle or host restart is required.
    Both host and client must support the negotiated Game provider v1 extension. Select HEVC
    or AV1 for 4K per eye and use a client capable of decoding the resulting 7680 × 2160 stream.
+
 5. For locally connected glasses, retain the usual Sunshine local AR setup and the glasses'
    hardware 3D display mode. In Sunshine's Web UI, choose **Game 3D** with the switch beside
    **Start 3D**; it takes effect at once and is saved as `local_ar_mode = game` (default `host`).
    This setting selects only the glasses' source. Streamed **Host AI 3D** always uses Sunshine's
    AI conversion.
+
 6. In **ReShade → Add-ons → Sunshine 3D**, the **Game 3D** panel keeps **Enable Game 3D**,
    **3D strength**, and **UI protection** in fixed rows above the live diagnostics.
    Strength defaults to **50%**. **Reset** buttons keep their space and are disabled at the
@@ -894,6 +968,7 @@ Manual setup and presentation requirements:
    current/target gain.
    Live messages and word wrapping cannot push the primary controls or tab bar down.
    Sharpening is not part of the native controls.
+
    Depth setup is always automatic. There is no Manual shader mode, per-game geometry/weapon
    profile branch or warp selector. Image controls are owned by the add-on and automatically saved
    independently of ReShade shader presets, Performance Mode and the global effects toggle.
@@ -909,6 +984,8 @@ Manual setup and presentation requirements:
    current depth remains 2D.
    Sunshine's host depth-strength control applies to Sunshine-generated stereo and offline conversion.
 
+### Frame Generation status
+
 When the game requests Frame Generation, the **Status** tab shows its multiplier (for example
 **Frame Generation: 4x**) without a hint: every multiplier is supported, and the stream takes each new
 frame the game presents up to the stream rate. **DLSS Super Resolution can stay on.** The line reflects
@@ -920,6 +997,8 @@ data through FG. Availability is not guaranteed. An already observed enabled FG 
 shows that camera data is still unavailable.
 The hint is not shown during the initial unknown-depth state. An ambiguous FG observation
 does not produce a suggestion to enable a mode that may already be enabled.
+
+### UI protection
 
 **UI protection** offers **On / Off / Auto**, saved per game in ReShade.ini as
 `SourceAlphaUIMode` (0 Auto, 1 On, 2 Off). All runtimes in the game share this choice and its
@@ -943,12 +1022,15 @@ the inferred candidates (the layer, Backbuffer and current alpha) out even while
 itself. If none passes, UI protection is off for that frame; it can recover automatically on a later
 frame.
 
+#### Unprotected-frame warning
+
 The Status tab warns, in amber under the UI protection line, when Auto has rendered without a UI
 mask for at least 2 s (`alpha_trust_span_ms`, the span over which detection earns or loses
 trust): "No UI mask in this game mode: HUD and menus take the scene's depth." A rendered frame is
 unprotected when no source decided and either no UI source was offered or no dedicated UI channel
 (UIAlpha, UI color or the UI layer) was offered clean and empty. A clean empty dedicated channel
 means no UI on screen, and an accepted channel deciding an empty mask protects, so neither warns.
+
 `source_alpha_ui_decision::unprotected()` owns this definition, and the log report's
 `UI protection gaps` check applies it to each UI line with the same 2 s minimum, but the two
 measure different time. The report leaves out a `Sunshine depth readiness` loss, from its line to
@@ -959,7 +1041,9 @@ frame flat (the renderer's `shows_mono`), so no HUD took the scene's depth. A lo
 not show that. Once the API provider gives up the pass (`source_not_associated`,
 `provider_disallowed`, `unsupported_API`, or a `source_handoff` hold that runs out), generic depth
 can be shown with no further readiness line, so a loss that never recovers, or whose counters
-cannot be bracketed, still counts. The overlay's run includes flat time: a Present packed flat
+cannot be bracketed, still counts.
+
+The overlay's run includes flat time: a Present packed flat
 during a depth loss is still rendered and unprotected, so it starts or continues the run, and once
 3D returns the warning, hidden in 2D, can show at once, before the report would list a gap. E33 on
 10-22 offered no UI source for 2.7 s while it nearly stalled and tagged neither depth nor its UI
@@ -970,7 +1054,9 @@ overlay could warn in it. The exporter keeps the start of
 the current unprotected run: a decided rendered frame (a mask, or a clean empty UI channel), a
 manual mode, protection Off or Game 3D off clears it. A Present that rendered nothing, or whose
 status sample is still being collected after a change of the winning accepted candidate or of the
-epoch, revision or viewport (F1, below), neither starts nor ends it. The warning is hidden in On
+epoch, revision or viewport (F1, below), neither starts nor ends it.
+
+The warning is hidden in On
 and Off, in 2D, in depth preview, at zero strength and while an FG capture block has its own
 text. Hints follow the evidence: "Try HDR output" only for an SDR swapchain whose latest sample
 read an offscreen UI layer with color but no alpha (`source_alpha_ui_decision::layer_without_alpha`, below; a layer that V1
@@ -980,6 +1066,8 @@ Stellar Blade in SDR with FG off shows both: its layer then holds the scene imag
 covers every pixel and its same-frame HUD-less differs from the final frame on about 2% of pixels
 along edges and rain, so no mask is possible. Its full-screen SDR menus with FG on also stay 3D
 when the Backbuffer alpha covers nearly the whole frame (below).
+
+#### UI mask source selector
 
 The **Troubleshooting → UI mask source** selector offers automatic discovery and explicit source overrides,
 including HUD-less difference. It is useful for diagnosis; normal use needs no source choice.
@@ -996,6 +1084,8 @@ its explicit first filtered capture in draw order, and adaptive placement matche
 capture's own epoch, revision and viewport.
 Off always disables protection. Neither manual mode overrides GPU capture ordering,
 source lifetime, scope, format or pairing requirements, and changing mode does not recalibrate depth.
+
+#### Source acceptance
 
 Automatic selection separates two questions. Whether a source carries UI coverage at all is a
 property of the game, so it is learned once and remembered for that game (acceptance, A1). How much
@@ -1014,7 +1104,9 @@ own UI contract (the UIAlpha and UIColorAndAlpha tags, and a HUD-less pair, exac
 accepted by its first valid selective sample, one covering some but less than 90% of the frame; for
 a HUD-less pair that is a partial change set that passes V2's tile test, which proves its pixels.
 A game that tags only HUDLessColor pairs every image by Present counting, inexactly (below), and
-Hogwarts Legacy did on 10-05: while only exact pairs earned, its pair was never accepted. An
+Hogwarts Legacy did on 10-05: while only exact pairs earned, its pair was never accepted.
+
+An
 inferred source (the offscreen UI layer, Backbuffer and current alpha) is a guess: it needs
 consecutive completed GPU samples covering some but less than 90% of the frame at least three times
 over at least 2 s, each within a factor of two of the others. A full-frame sample restarts that run,
@@ -1022,6 +1114,7 @@ and so does, since selection revision 10, a selective sample more than 2 s after
 (empty samples within that bound stay neutral), so a run is bounded: sparse selective samples spread
 over minutes never add up to acceptance. Coverage that swings more (scene effects such as particles
 in a transparent target) never earns acceptance.
+
 An offscreen UI layer's selective sample earns only when its colour without coverage does not
 outnumber its opaque pixels: V1's comparison of the pixels beyond the premultiplied bound with the
 opaque ones, without V1's allowance of 1% of the frame. Its lit pixels (counted at eight times the
@@ -1037,8 +1130,9 @@ Witcher 3, Resident Evil Requiem and Assassin's Creed Shadows has fewer lit than
 The lit count is the layer's own, so a layer that is not comparable with the presented colour is
 refused the same way: a float layer under PQ, a UNORM layer under scRGB, or an `*_SRGB` view over a
 UNORM swap chain (since 8bb9a890 a typeless RGBA8 or BGRA8 target cleared through an SRGB view is
-copied as SRGB). Before 10-23 the lit pixels were counted at the layer's pair threshold with the
-presented frame, so such a layer counted none and nothing was refused. A source that is never selective is never accepted: an empty or nearly full-scene source
+copied as SRGB).
+
+A source that is never selective is never accepted: an empty or nearly full-scene source
 is ambiguous, because an opaque channel can carry no UI at all (Hogwarts Legacy's UIColorAndAlpha,
 and Stellar Blade's in HDR, are the opaque final image during play). A sample in which an offered
 UIAlpha or UI color tag is invalid is void for Backbuffer and current alpha, the sources whose
@@ -1061,6 +1155,8 @@ Blade in HDR offers both with FG on. When the layer and the opaque tag shared on
 bit, turning FG on handed the layer's trust to the tag, which flattened the whole frame for 15 s
 until a contradiction revoked it under the full-claim rule of that time.
 
+#### Remembered acceptance
+
 Acceptance is remembered per game. Each change is written to `TrustedUISources` under
 `[SUNSHINE_GAME3D]` in that game's `ReShade.ini`, as a ReShade array of signature keys `<kind>:<DXGI
 format>:<colour space>` such as `ui_layer:28:srgb` or `backbuffer:24:pq` (kinds `ui_alpha`,
@@ -1082,6 +1178,8 @@ with their earning runs and contradiction windows, pre-UI proofs included) and i
 `accepted UI sources are now none` followed by `forgot learned UI sources <keys> for this game`,
 counts `trust.forgotten`, and touches no hold or hidden-scene guard state. Each source is then accepted
 again by its own evidence. Deleting the key forgets it for later sessions.
+
+#### Revocation
 
 Acceptance is revoked only by evidence of stronger provenance in the same sample (A2), whatever
 the drawing rank. There are two judges: a valid exact change set (an exact HUD-less pair whose
@@ -1131,7 +1229,9 @@ same-sample evidence (E2): it is no judged kind (`ui_selection::judged_kinds`), 
 no strong or contradicted pixel for it and neither judge reads it (before selection revision 10 the
 GPU kept a layer column that was always zero and the sample recorded `late_layer`; through
 180f1842 every layer copy also carried stored flag `0x4`). Comparing it with this frame's UIAlpha would otherwise contradict it on every UI
-transition, and a moving marker would contradict it one way. An accepted source is revoked by three
+transition, and a moving marker would contradict it one way.
+
+An accepted source is revoked by three
 contradicting judged samples within 2 s (`alpha_trust_samples` and `alpha_trust_span_ms` in
 `game3d_alpha_auto.h`), counted `trust.revoked_exact` when the one-way test contradicted it in the
 revoking sample and `trust.revoked_declared` otherwise. Older contradictions drop out of the 2 s
@@ -1145,7 +1245,9 @@ later), with this frame's inferred alpha, and only coverage that differs by a te
 three samples within 2 s revokes, so a UI fading or flashing over most of the frame for that long
 could revoke a correct inferred source, which then earns again by its run. At the 100 ms sample cadence a persistent
 contradiction revokes about 0.2 s after it starts. A contradicted sample also earns nothing and
-restarts an unaccepted source's earning run, unless the sample is void for it. A revoked source must
+restarts an unaccepted source's earning run, unless the sample is void for it.
+
+A revoked source must
 earn acceptance again; remembered acceptance is revoked the same way, and the revocation is
 remembered too. A declared alpha that the one-way test revoked earns again, for the rest of the
 session (until Forget), only from a selective sample that the exact pair judged without
@@ -1156,6 +1258,8 @@ contradictions and rewrote `TrustedUISources` twice. Manual mode edits leave it 
 (The Witcher 3, Stellar Blade in HDR and Expedition 33, all with FG off) a wrongly accepted inferred
 source is cleared only by Forget or by the provisional lapse below; that is an open question of the
 [framework](#ui-decision-framework).
+
+#### Provisional remembered acceptance
 
 Acceptance remembered from an earlier session protects from the first frame but is provisional
 (A3): unless the session earns it again within 60 s (`alpha_trust_reconfirm_ms`) of testable
@@ -1176,11 +1280,9 @@ never restarts its clock, so a source that is testable now and then still lapses
 testable time in total unless it earns acceptance. A full menu can neither earn nor refute a
 source (only a selective sample earns), so counting it lapsed Stellar Blade's presented alpha during
 long SDR menu visits, which left the menus unprotected until gameplay with frame generation off
-earned it again; a full change set is not testable for a HUD-less pair the same way. Until 10-05 a
-remembered inferred source kept a plain clock through its invalid samples, and a HUD-less pair's
-clock ran through full change sets; until the 10-05 review the clock was wall time from a testable
-sample to the next sample that offered the source, so a source absent for a minute (Stellar Blade
-SDR with frame generation on, an HDR toggle) lapsed at its first offer back.
+earned it again; a full change set is not testable for a HUD-less pair the same way.
+
+#### Selection among accepted candidates
 
 An accepted alpha candidate that is valid in the frame decides by itself (S1). While an accepted
 UIAlpha or UI color tag is offered, inferred alpha never decides (the declared-alpha block): when the
@@ -1188,12 +1290,16 @@ declared alpha is invalid, the frame has no decision of its own rather than fall
 that may cover the scene, and the temporal hold (T1, below) reuses the previous real frame's decision
 for that one frame.
 
+#### Offscreen UI layer
+
 Some games expose no UI buffer through any vendor API but draw UI into their own offscreen layer.
 Frostbite's HDR pipeline draws UI into an RGBA8 target at backbuffer resolution with premultiplied
 alpha and composites it in the final pass; Unreal does the same with its HDR UI composite mode.
 The Witcher 3 Remastered tags Streamline's UI buffers only while FG is on, and its presented alpha
 is opaque, but it draws all UI into such a layer (RGBA8, premultiplied, alpha exactly the UI's
-coverage). A layer is cleared to transparent black every frame, so the add-on observes each clear
+coverage).
+
+A layer is cleared to transparent black every frame, so the add-on observes each clear
 of a single-sample 2D color target that matches the swapchain size, has an alpha channel of at
 least 8 bits, is not a back buffer and is cleared whole to exactly (0, 0, 0, 0): without
 rectangles, or with a rectangle that covers the whole target. A partial clear (a viewport strip,
@@ -1202,6 +1308,7 @@ layer clear; before WP1b any rectangle qualified. A 2-bit alpha
 (R10G10B10A2) cannot hold blended coverage; with FG on The Witcher 3 also clears such a scene
 target, which otherwise became the active layer and claimed the whole frame. Clearing requires the render-target state on
 every API, so a target can be copied just before its clear: the copy shows the previous frame.
+
 On D3D12 the copy must leave and restore that state legally, so the layer first asks the capture
 owner how (`depth_capture::render_target_clear_copy`, the contract matrix's D12). Since 11-03 the
 owner answers as for a depth clear's copy: the clear's own contract, `RENDER_TARGET`, is the claim,
@@ -1229,7 +1336,9 @@ resolves it with `clear_contract`):
   target in the same list: once the copy's legacy barriers touched the target, the clear's
   promotion counts as a legacy state, and the debug layer flags that enhanced barrier (error 1351:
   legacy states must be transitioned to `COMMON` before switching to enhanced barriers), though the
-  game alone passes (the option 2 review's probe, 11-03, with either restore state). So the copy is
+  game alone passes (the option 2 review's probe, 11-03, with either restore state).
+
+  So the copy is
   made only for a target no enhanced barrier the hooks saw has ever named, on any list
   (`copy_state::clear_facts::interop`, sticky for the session), and only once one whole observed
   recording that cleared it with nothing on its list closed with no enhanced barrier naming it
@@ -1237,7 +1346,9 @@ resolves it with `clear_contract`):
   judged at its Close, so a game that names the target after its clear every frame never gets a
   copy. Its enhanced form is never used: the add-on's enhanced barriers before the clear make the
   game's barrier-free clear fail validation (error 1334), and after a legacy promotion the spec
-  forbids them. An observed clearing list qualifies; an unobserved one only `unmixed`: its reported
+  forbids them.
+
+  An observed clearing list qualifies; an unobserved one only `unmixed`: its reported
   recording was invalidated by a loss of its own while the hooks saw all of it (its barrier methods
   dispatched through them at each of its lifecycle events and at the clear, and no coverage change
   came between) and no list of the process recorded an enhanced barrier
@@ -1261,6 +1372,7 @@ resolves it with `clear_contract`):
   deferral covers); beside negative
   controls (a wrong `BeforeState` at the barrier and at `ExecuteCommandLists`, and the copy before
   that clear and enhanced barrier, error 1351) that must be flagged.
+
 Anything else is refused with a reason, and a refused target is never tracked, so it is never the
 layer: `simultaneous` (a simultaneous-access target cleared from another state its list set than a
 legacy `RENDER_TARGET`), `interop` (a simultaneous-access target with nothing on its clearing list
@@ -1299,22 +1411,25 @@ is undefined; a wildcard aliasing barrier refuses a committed target too, which 
 reach), `latched` (the clearing list names
 nothing and an earlier executed list's enhanced barrier latched the layout: refused, as before
 11-03, until the owner rules on copying from that list's proof as a depth copy does, D6) and
-`other` (the target or list cannot be identified). Every non-simultaneous target is watched for the
+`other` (the target or list cannot be identified).
+
+Every non-simultaneous target is watched for the
 latch from its first clear, whatever that clear's list names. The timing line counts them
 (`refused_by`), the copies recorded with enhanced barriers (`copies_enhanced`) and those from an
 implicit promotion (`copies_promoted`); the layer logs
 `Sunshine UI layer: clear-boundary copy refused (<reason>); <what it means>: the target cannot be
-the offscreen UI layer, so UI protection gets no mask from it ...` once per reason. While no mask
+the offscreen UI layer, so UI protection gets no mask from it ...` once per reason.
+
+While no mask
 decides and no layer is offered within a second of a refusal, the panel's UI protection line names
 it: `No usable UI mask: a cleared target was refused as the UI layer (<what it means>)` when only
 presented alpha (current colour or Backbuffer) was offered, and the same words after the usual
-no-mask reason when another source was offered too. Before 11-03 (Stage 3 fix 3, 10-24) every simultaneous-access target and every target
-in an enhanced layout was refused, with one line logged once and nothing counted: The Witcher 3
-Remastered with frame generation off, whose only UI source is this layer, lost UI protection (the
-log report blamed the 100% current alpha left as the only candidate). The layer asks outside its
+no-mask reason when another source was offered too.
+The layer asks outside its
 own lock, between its check that the clear qualifies and its copy (which checks again), because the
 capture owner may take its lock to answer: a recording thread never holds the layer's lock while it
 waits for the capture owner's.
+
 Option 2's limits (residual risk the owner's ruling names: legacy and enhanced barriers on one
 target within one `ExecuteCommandLists`). The reachable mix is a later enhanced barrier on the
 target in the clearing list itself, which the clear's pre-call decision cannot see: `interop` and
@@ -1332,13 +1447,16 @@ it). A simultaneous-access target its observed list names in `COMMON` stays refu
 (`simultaneous`): the same documentation admits it, but no cell has validated it on an observed
 list; an unobserved clearing list cannot show that it named `COMMON`, which its device cell (the
 review's probe F) records.
+
 Since C12 a clear is `ClearRenderTargetView` or, on D3D12, a render pass whose render-target entry
 begins with a CLEAR to exactly (0, 0, 0, 0): ReShade reports `begin_render_pass` before the native
 `BeginRenderPass`, outside any pass, where that target is in the render-target state the pass
 requires, so it is observed exactly as a whole clear without rectangles. A resuming pass (nothing
 may come between it and the pass it resumes) records nothing, an entry whose view resolves to no
 resource is skipped, each target counts once per pass, and nothing is recorded at the pass's end or
-inside it. The copy's format follows the view the game cleared (`ui_layer::layer_format`): the
+inside it.
+
+The copy's format follows the view the game cleared (`ui_layer::layer_format`): the
 RTV's or render-pass entry's format, or for a view without one the typed resource's own; only a
 UNORM, FLOAT or SRGB view of an alpha family is a layer (R8G8B8A8 and B8G8R8A8 UNORM or SRGB,
 R16G16B16A16 FLOAT or UNORM, R32G32B32A32 FLOAT). An SRGB view stays SRGB, so detection reads the
@@ -1361,14 +1479,17 @@ cleared earlier in the same frame, so the targets cleared last in a frame keep t
 transient targets never displace a confirmed one. Otherwise it is dropped and counted
 (`targets_dropped` on the timing line, and a one-time log line): of more targets than entries
 cleared every frame in one order, those cleared first are dropped at their turn while every entry
-is still recent, and the last 32 settle. Only the foreground swapchain's Presents drive the tracker. The tracker runs only
+is still recent, and the last 32 settle.
+
+Only the foreground swapchain's Presents drive the tracker. The tracker runs only
 while the layer is wanted: UI detection asked for it within the last second, or a dump is armed
 (its census, which can defer the dump, and so keep the layer wanted, for up to 1000 ms while its
 copies are not yet proven complete; see [census ordering](#dump-3d-diagnostics)). Otherwise every
 clear returns before it resolves its view or takes a lock, and
 Presents skip the output bookkeeping (**Present-thread bookkeeping** above); once wanted again the
-layer is confirmed anew after three cleared frames. Before WP1b clears and Presents were tracked
-with no reader. While UI detection
+layer is confirmed anew after three cleared frames.
+
+While UI detection
 asks for the layer (within the last second), the active layer is copied once per Present, at its
 first clear, into a persistent add-on texture; otherwise no copy is recorded into the game's
 frame. Auto offers the newest executed copy while the newest recorded one is under 250 ms old and
@@ -1378,24 +1499,15 @@ copy is still held for its fence, and until the final review the copy from befor
 offered as this frame's layer meanwhile. It is offered as a candidate of its own (candidate
 bit `0x40`, deciding as source 10) beside any tagged UIColorAndAlpha; the two never share a slot
 or an acceptance (E1). Until S4 one layer, the tracker's active one, is offered. Copies are released through their own device, at the latest when it is
-destroyed. It is one frame late, and its UI may have moved since, but its
+destroyed.
+
+It is one frame late, and its UI may have moved since, but its
 consumed mask is its raw alpha, exactly like every other source; the **UI pin band** (below) pins
 only finite positive alpha. UI that moves in the layer can therefore show a one-frame edge or tear.
-A motion margin, the alpha dilated by 6 texels in rows and in columns, was removed on 2026-10-02
-after a live Stellar Blade test: its 13x13 window flattened a band of scene about 13 texels wide
-around thin UI strokes in both axes, most visibly around horizontal lines. Replaying Stellar
-Blade's equipment menu, its HUD and The Witcher 3's notice board with both shaders
-(`--pin-metrics` below, glyphs moved against the unmoved layer), the raw alpha flattened 17%, 47%
-and 29% less scene than the margin and less than the binary pin on all three. Its scene tear
-stayed below the binary pin's (286, 273 and 392 against 467, 576 and 540), though on the menu it
-rose from the margin's 206. The cost is torn glyphs. Moves of 1 to 4 rows or 4 columns, which the
-margin tore not at all, tore about 1.2 to 1.4 times the binary pin on the menu, up to about 600
-times on the HUD, whose faint halos the binary pin had pinned fully, and up to 429 pixels on the
-notice board, where the binary pin tore 0 to 95. Moves of 8 to 16 texels tore about 1.1 to 11
-times the binary pin. These are rigid shifts of the whole layer, so real exposure is limited to
-UI that animates, such as scrolling lists, slide-ins and compasses; how often the tear is visible
-in play is unmeasured. Tagged sources belong to the presented frame and never had a margin. Detection,
-coverage and acceptance read the same raw alpha. V1 admits it only while premultiplied: a pixel whose
+Detection,
+coverage and acceptance read the same raw alpha.
+
+V1 admits it only while premultiplied: a pixel whose
 color exceeds twice its alpha by more than 4/255 (for a float layer, 125 times its alpha, up to 10000
 nits) lies beyond the bound. Such pixels are not UI: they are neither covered nor opaque, and when
 they lie on more than 1% of the frame they invalidate the whole layer for the frame, as a scene image
@@ -1412,13 +1524,16 @@ of the replay's synthetic Dead Space layers (below) stayed valid, the dark corri
 frame beyond the bound beside 95.8% covered and the pause menu with 20% beside 30%, and neither has
 an opaque pixel. The 5% cap bounds the tolerance whatever the opaque count, so a bright scene image
 whose near-white pixels count as opaque still fails once its saturated pixels pass 5% of the frame.
+
 UI blended over transparent black is premultiplied by construction; the factor two
 admits UI tinted brighter than white. Stellar Blade's real UI layer
 failed the former limit (alpha plus 4/255) in most samples: its notification dots sat 5-9/255 above
 their nearly opaque alpha, and GPU samples during pulsing markers counted 1,306 and 5,377 such
 pixels, so the layer could not earn acceptance during play. Every UI layer copy in the replay dumps
 (Stellar Blade HDR, The Witcher 3, Resident Evil Requiem) has at most 0.02% of its pixels beyond the
-bound. A scene buffer is not premultiplied: Dead Space's only qualifying target is a post-upscale
+bound.
+
+A scene buffer is not premultiplied: Dead Space's only qualifying target is a post-upscale
 scene buffer whose luma-like alpha (82% of pixels nonzero, mean 11/255) lies below its saturated
 colors. That buffer was seen in a census dump that is not among the replay dumps, and its rejection
 has not been observed live. The replay's synthetic Dead Space cases stand in for it: BGRA8 layers built from two
@@ -1441,7 +1556,9 @@ makes no full claim of its own; since fix 1 a layer without coverage whose signa
 equal to the presented frame is the pre-UI scene image of the hidden-scene guard (claim (d) under
 **Hidden-scene evidence**). Since S1 this needs no rule of
 its own: an invalid candidate never blocks another, and the layer, an inferred source, never blocks
-declared alpha (the replay's Stellar Blade SDR cases decide the tag's 0.26% beside it). Stellar
+declared alpha (the replay's Stellar Blade SDR cases decide the tag's 0.26% beside it).
+
+Stellar
 Blade (Unreal) clears the same BGRA8 output-size target to (0, 0, 0, 0) every frame in both output
 modes. In HDR it holds the UI (HUD icons, alpha on 0.18-0.71% of pixels); in SDR it holds the scene
 image without UI: alpha 0 everywhere and color on 56-99% of pixels, in gameplay and in the settings
@@ -1454,13 +1571,17 @@ accepted and cannot flatten the scene beside a color-only HDR layer. Resident Ev
 off offers an accepted tag at coverage 0 with more than 1% invalid pixels beside presented alpha
 covering 64-80%, which must not decide: the declared-alpha block keeps it out. The layer copy is
 still taken in SDR, at the same cost as in HDR, and the rule needs no state: the first copy with
-valid alpha is a layer again. A real layer whose only UI is additive color without alpha on more
+valid alpha is a layer again.
+
+A real layer whose only UI is additive color without alpha on more
 than 1% of pixels would be invalid for that frame; this breaks the premultiplied contract and has
 not been observed. Additive color on at most 5% of the frame beside opaque UI that outnumbers it
 keeps the layer valid, with that color uncovered. A layer earns acceptance like any inferred source: selective coverage during
 play, after which a sign wheel that dims the whole scene or a full-screen menu covers everything and
 stays flat. That holds for any uniform dim at or above 1/8; a fainter dim flattens the scene only in
 proportion. Games that draw UI straight onto the back buffer have no layer and are unchanged.
+
+#### Streamline UI tags and HUD-less pairing
 
 The D3D12 adapter captures Streamline UIAlpha (69, red), UIColorAndAlpha (23, alpha),
 Backbuffer (53, alpha) and HUDLessColor (2, RGB) independently of FG being enabled. A fresh
@@ -1480,11 +1601,15 @@ frame generation or on queue timing; the mask then protects the current frame. H
 needed it: with DLSS-G on, differencing HUD-less with the presented color changed nearly every
 pixel, while its same-batch HUD-less and Backbuffer differed only in the UI (5.7-12.8% of pixels,
 over 200 of 256 tiles unchanged). A manual HUD-less choice captures the Backbuffer only for this
-pairing. Without a same-batch Backbuffer, counting proposes the presented color of the Present
+pairing.
+
+Without a same-batch Backbuffer, counting proposes the presented color of the Present
 after the tag for a snapshot's first offer (`ui_mask::pair_hudless_present`): a current source
 presentation generation one beyond the generation captured at the tag. The integrated depth Present
 callback advances that generation before the Game 3D render. Without frame generation a merely
-recent snapshot first seen later does not pass unless it is a late capture (below). The capture owner offers the newest ready
+recent snapshot first seen later does not pass unless it is a late capture (below).
+
+The capture owner offers the newest ready
 snapshot of its kind for as long as it is recent (250 ms), so one snapshot is offered on every
 Present until the next tag replaces it. The provider remembers, per runtime, the snapshot (ticket,
 epoch and viewport) it offered last. Under frame generation, since 10-05, every later offer of the
@@ -1492,17 +1617,13 @@ same snapshot pairs with its own Present's color (`ui_mask::pair_hudless_offer`,
 presents ago 0), and so does a first offer that arrives after the Present following its tag: DLSS-G
 presents its generated frames first, so the Present after the tag is a generated one and the real
 frame comes last in the snapshot's window, and only the current color can be the real frame's.
-Before, every later offer compared the color retained from the Present after the tag, the
-interpolated one, so the real frame was never compared, and at 4x the last offers were too old to
-pair at all; and until the WP1a review a late first offer was compared with retained color too, so
-at 2x a capture one Present late reached only the real Present and compared it with the generated
-one, never a valid pair. This assumes the generated-first order: where the real frame is presented
-first, a late capture never compares it. Without frame generation every offer counts from its tag,
+This assumes the generated-first order: where the real frame is presented
+first, a late capture never compares it.
+
+Without frame generation every offer counts from its tag,
 a re-offer included: the Present after the tag, the snapshot's own frame, now or through retained
 color (below), and a re-offer more than two Presents after its tag is unpaired and not offered.
-Until the review an FG-off re-offer was compared with the current, newer frame, a pair of two frames
-that V2 can pass at low motion (a still camera over animated foliage), so one frame's mask could pin
-scene patches. Such pairs are never exact, with frame generation on or off (E2): a game may tag its
+Such pairs are never exact, with frame generation on or off (E2): a game may tag its
 next frame before the Present counted for it, and frame generation presents interpolated color
 between real frames. Only V2's test of the pixels validates them: the real frame's own Present compares equal but for the
 UI, and every other Present of the window is mispaired, which the temporal hold covers
@@ -1511,14 +1632,8 @@ and they never judge (A2). The HUD-less image is offered on every Present it pai
 Present is real to the temporal hold. The capture gate line counts the pairings per interval
 (`hudless_presents={batch real late generated=0 reoffered stale other none}`: same batch, first
 offer on time, first offer late, always 0, later offers, too old, unpaired, none). The pairing reads no
-frame generation multiplier, only whether frame generation is active. Until 10-05 it expected the real frame `generated_frames + 1` Presents
-after the tag, held the Presents before it as generated and counted pairs exact with FG off.
-Hogwarts Legacy on 10-05 (Epic launch, DLSS-G 4x multi-frame generation) tagged only HUDLessColor,
-with no Backbuffer and no UI color: with FG off, counted pairs that belonged to another frame changed
-about every pixel, decided an exact full change set and showed whole seconds of gameplay flat
-(source 6) while D read the scene visible (0.45-0.65); with FG on the game tagged its next frame
-before the counted real Present, so every Present read as generated and held a decision no real
-frame had made, 49 s without a UI mask.
+frame generation multiplier, only whether frame generation is active.
+
 A capture from another queue can still be incomplete or unretired when its Present comes. Without
 frame generation, when the newest ready capture belongs to a Present one or two Presents ago, it is
 compared with that Present's retained color, as a re-offer is, and the resulting mask protects the
@@ -1528,12 +1643,14 @@ after the first such late capture or re-offer, and stops copying 120 Presents af
 games whose captures pair on time never allocate them. A late
 capture or re-offer older than the retained history does not pair. Under frame generation nothing
 pairs with retained color: a late first offer and every later offer pair with their own Presents.
+
 Hogwarts Legacy on 09-30 (SL 2.6.10, DLSS-G on) showed the pattern: its real frame matched
 HUDLessColor on 93.5% of pixels two Presents after the tag, so with frame generation the counted
 Present shows another frame as often as not, and its UIColorAndAlpha was the opaque final image.
 It also presents on a different queue from the one that records its tags, so pairing does not
 require the producer's queue. The capture rules below already admit another queue's pixels only
 after the producer completes and its recording retires.
+
 Local-only snapshots use the existing depth owner's queue-ordering contract: after the SDK
 call succeeds and the producer is actually submitted on the presentation queue, a local GPU
 copy may follow it without waiting for CPU-visible completion or producer Reset. The consumer
@@ -1542,9 +1659,13 @@ dump acquisition still require producer completion and recording retirement. No 
 wait is inserted, and all producer/consumer fence and recording leases remain required before
 storage can be reused. Unsubmitted, failed or replay-invalidated captures remain unavailable.
 
+#### Temporal hold
+
 **Temporal hold (T1).** A Present without its own fresh decision uses the last real decision,
 and a real frame without a decision of its own reuses the previous real frame's decision once;
-after that there is no mask. There is no multiplier constant and no time bound. Depth's window
+after that there is no mask. There is no multiplier constant and no time bound.
+
+Depth's window
 tells real from generated Presents (since 11-01, PD7): under FG, a Present that offers no input is
 generated while the frame its API depth acquisition presents (the presenting floor, the newest
 evaluated frame's first Present ordinal while that frame's window is open, `frame_presenting`) is the
@@ -1552,21 +1673,17 @@ frame depth presented at the last Present that offered a Streamline UI tag
 (`ui_evidence::generated_in_window`, published per Present as `present_fg::depth_frame`). So UI and
 depth take one decision: the next frame's first evaluation (a silent FG scope's refused FG tag call
 included, since 11-01) ends the window for both, and the
-Present's grant bounds it. Until 11-01 the UI counted its own window of the reported generated
-count from that Present, so where the next frame's evaluation began inside it (DLSS-G presenting
-earlier frames inside the next frame's recording, Assassin's Creed Shadows' pattern; multi-frame
-generation) the next frame's Presents held the earlier frame's decision (HUD edges with parallax
-for a moment; session row `fg-on-ui-window-ends-at-next-evaluation-hitch` and five fixed-set seeds, judged by
-`ui_frame:held` where depth presented a frame at the Present that offered the tag, and since 11-01 the
-other way by `ui_frame:dropped`: a generated Present of that frame within its generated count that
-offers no input must hold, where the frame supplied an FG copy and the UI tag is younger than the
-evidence age, session row `fg-on-ui-generated-hold-kept`). The UI scope (`query_ui_scope`) ends
+Present's grant bounds it.
+
+The UI scope (`query_ui_scope`) ends
 `evidence_age_ms` (250 ms) after the newest UI tag, so after a pause that long, also between a
 real Present and its generated Presents, the UI shows no mask until the next UI tag, while depth
 still presents that frame. Where the Present that offered the tag had no depth window (presenting floor 0 at that Present: no API depth, or an API scope without an open window, such as a silent FG scope without FG stamps), Present
 counting decides as before: a Present that offers no input within the reported generated count
 (one while it is unknown) of that Present is generated (`ui_evidence::generated_without_input`, the
-fallback of `ui_evidence::generated_in_window`). Neither way has frame identity at a real Present
+fallback of `ui_evidence::generated_in_window`).
+
+Neither way has frame identity at a real Present
 whose frame made no depth call before it (only its Streamline constants and UI tags, for example
 the first frame after a pause, when the UI capture request has lapsed and its UI tags copy
 nothing) while DLSS-G presented fewer generated Presents of the frame before than declared: the
@@ -1581,7 +1698,9 @@ of the source age that copy, 400 ms or more old, shows on the new frame's image 
 Owner ruling 11-02 accepts that depth there: mono would also flash 2D at the generated Presents
 owner ruling Q2 (10-30) keeps in depth, since the add-on sees the same calls there (see
 [scene-depth selection limits](#scene-depth-selection-limits); the session timelines keep it as the
-accepted limit `OPEN-C-depth-unidentified-real`). The
+accepted limit `OPEN-C-depth-unidentified-real`).
+
+The
 capture owner, however, offers each kind's
 newest ready snapshot on every Present while it is recent (250 ms), and the offscreen UI layer its
 newest copy, so a generated Present normally re-offers its real frame's inputs instead of offering
@@ -1591,12 +1710,10 @@ offered (the UIAlpha, UI color and Backbuffer tickets, an exact HUD-less pair's 
 layer copy's id, at least one) is therefore generated too (`ui_mask::same_snapshot_inputs`) and
 does not advance Present counting; current colour and an inexact HUD-less image are a Present's
 own and never match. Any other Present that offers an input of its own is real, a HUD-less image
-(offered on every Present it pairs) or a new layer copy included. Until the 10-05 review only
-Present counting held, which fires only once snapshots expire, so every re-offering generated
-Present reran the full detection (tiles, reduce, mask and samples) on its real frame's inputs.
-A Present carries no real-frame id. Until 10-05 the HUD-less tag's present generation was one, and the HUD-less
-pairing classified Presents as generated, which held every Present of Hogwarts Legacy's 4x frame
-generation (above). `tools/reshade/game3d_ui_temporal.h` owns the arbiter and the call order that
+(offered on every Present it pairs) or a new layer copy included.
+
+A Present carries no real-frame id.
+`tools/reshade/game3d_ui_temporal.h` owns the arbiter and the call order that
 the renderer and the sequence replay follow:
 
 - A generated Present never detects and takes no sample. It applies the mask of the last real
@@ -1607,6 +1724,7 @@ the renderer and the sequence replay follow:
   therefore fails safe: a count reported too high holds only Presents that offer nothing, one
   reported too low leaves the later generated Presents to the grace below, and 6x frame generation
   holds every generated Present.
+
 - A real Present always detects from its own offered candidates, accepted bits and layer flags.
   The CPU pushes `0x200000` when this chain has no previous real decision (the first detection, an
   identity scope change, an inactive frame or a `held.none` Present since), else `0x100000` when an accepted
@@ -1615,6 +1733,7 @@ the renderer and the sequence replay follow:
   real frame's inputs. While an accepted candidate stays missing,
   every later real frame is flagged too, so those keys stay on the old inputs until it returns or
   the chain resets, and each frame without its own decision after one with it reuses once.
+
 - The GPU applies the grace exactly per frame. The reduce computes the frame's own decision (S1)
   unchanged; the frame has none of its own when it decided no source while `0x100000` is pushed or
   an offered, accepted candidate is invalid (V1, or V2 for the pair). A three-texel `R32_UINT` hold
@@ -1624,6 +1743,7 @@ the renderer and the sequence replay follow:
   the store spent: decision texel 9 bit 16 (`reused`), and the mask pass writes nothing, so the
   previous real frame's resolved mask stays. Any other frame without its own decision applies none
   and marks the store spent; a frame with its own decision applies and stores it.
+
 - HUD-less re-offers (selection revision 10). The CPU pushes `0x8000` when the offered inexact
   HUD-less snapshot is the one the previous render offered, whatever tags come with it: an
   accepted, valid UIAlpha, UI color or Backbuffer tag decides the frame on its own, and an
@@ -1640,6 +1760,7 @@ the renderer and the sequence replay follow:
   only beside a HUD-less image offered on all of them (The Witcher 3). The held decision lasts only
   while the same snapshot is re-offered: the next snapshot's first offer without a decision of its
   own reuses it at most once more, as any frame.
+
 - A real Present that offers no candidate but carries `0x100000` runs the reduce and mask passes
   without the tiles pass and never submits a sample, so the grace can apply: a real frame whose tag
   is missing, or, with a multiplier reported too low, a generated Present beyond the count. Any
@@ -1659,6 +1780,8 @@ once, the rest have no mask), a known limit of Present counting since S3's real-
 removed (selection revision 9). A generated Present that re-offers the last completed snapshot
 detects from it as a real Present: its own pair is compared with its own color (above), and when
 that pair is mispaired the re-offer bit keeps the held decision.
+
+#### Pixel comparison
 
 The GPU compares native RGB in matching color space. A changed pixel exceeds 4/1023 for
 R10 color or 2/255 for other SDR/PQ color; floating-point scRGB uses 0.005 times the larger
@@ -1685,6 +1808,8 @@ that tags only HUDLessColor is flat through H1 (d) instead: its HUD-less image, 
 frame hidden and that image visible (**Hidden-scene evidence**, below). HUD-less comparison remains guarded in manual modes. Its binary mask identifies changed pixels, not exact compositing opacity, and cannot detect
 UI whose color matches the underlying scene. Local motion or other postprocessing differences
 can still resemble UI; live game/headset validation remains necessary.
+
+#### Hidden-scene evidence
 
 **Hidden-scene evidence.** Some full-screen UI hides a 3D scene that the game keeps rendering and
 whose depth it keeps tagging, without any input the rules above accept as full-frame UI. Stellar
@@ -1744,7 +1869,9 @@ weakest case is a dark, low-contrast scene under heavy grain, which drifts towar
 informative claim below lets that act, entry needs two hidden samples, and a signature that a
 visible verdict refuted cannot act. The margin between the hidden bound and the stress minimum
 (0.15 against 0.161) is thin; it stays an open question of the
-[framework](#ui-decision-framework). Claim (d) needs a second, independent reading to contradict
+[framework](#ui-decision-framework).
+
+Claim (d) needs a second, independent reading to contradict
 the presented one: fog, blackout or dark grain lower both images' D together when the pre-UI image
 is the presented frame without its UI, so a dark scene reads hidden on both and never enters the
 pre-UI hold. The declared HUD-less image is that by contract. An offscreen layer holding colour
@@ -1755,11 +1882,14 @@ once its signature is proven, below: gameplay must show it equal to the presente
 pixel at a coarse threshold, on at least 90% of the pixels. Claim (b), such as The Witcher 3's 2-bit scene target
 with FG on at the start of a dark session, still depends on the presented reading alone until its
 first visible verdict refutes it.
+
 All labelled dumps are 16:9. Cropped to their centre 21:9, 32:9 or 4:3, where the fixed grid's
 cells are 1.31, 1.78 and 0.75 times as wide as tall, hidden scenes read at most 0.109 and matched
 frames at least 0.193, except Dead Space's dimmed pause cropped to 4:3 (0.112): with square cells
 the same crop reads 0.111, so the crop removed its scene rather than the cells' shape changing the
 verdict. Real output in other aspect ratios is unvalidated.
+
+#### Informative full claims and H1
 
 **Informative full claims.** The detection reduce computes from each frame's own counts which valid
 candidates claim the whole frame. Opaque-full means alpha of at least 254/255 on at least 99% of
@@ -1806,13 +1936,13 @@ FG on, trusted backbuffer, hold`). Since selection revision 10 a winner already 
 (source 6, or an alpha winner opaque on every pixel) is relabelled 8 too: P1 pins it at weight 1
 either way, so only its label and counters change (`decided.8` and `full_d` instead of `decided.6`
 or the alpha source and `full_alpha`), and H1 needs no winner test (replay case `E33 settings FG on,
-exact full-frame pair under a hold, relabelled 8 by H1`, which decided 6 before). A render without
+exact full-frame pair under a hold, relabelled 8 by H1`, which decided 6 before).
+
+A render without
 depth has no parallax and is flat anyway, so H1 does not test for depth. Reused or generated depth
 (`0x40000`) keeps H1 active: the held verdict comes only from samples with current depth and lasts
-at most 500 ms, reused depth comes from the same source, and flat is the fail-safe direction. Until
-the 10-05 review reused depth disabled H1, so under frame generation every generated Present that
-re-offered the real frame's inputs fell back to its own S1 decision (often none) and a full menu
-over a hidden scene alternated flat and warped at the Present rate. The A2 and T1 counts, the hold store and the counters follow
+at most 500 ms, reused depth comes from the same source, and flat is the fail-safe direction.
+The A2 and T1 counts, the hold store and the counters follow
 the final decision, so an overridden winner counts as decided 8 and never as contradicted. The
 acceptance ledger reads the candidates' own counts, so H1 neither earns nor revokes acceptance, and
 the status names a detected UI source while it decides 8. A claim that acts while H1 does not apply
@@ -1820,6 +1950,8 @@ gives the frame's reason `gate_no_hold` and refuses its first claimant in draw o
 pre-UI claim alone the HUD-less image when offered, else the layer. A pre-UI image without the
 pre-UI hold does not act, so Stellar Blade's SDR gameplay keeps `layer_aside`, and an inexact
 HUD-less image that changed nearly everywhere reads `difference_failed`.
+
+#### The hidden-scene guard
 
 **The hidden-scene guard.** The CPU half of H1 (M5) is `tools/reshade/game3d_scene_guard.h`, a pure
 header that reads only decision words and signatures, never acceptance, slots, layer flags or the
@@ -1838,6 +1970,8 @@ as an argument on every frame; the guard keeps no proof. It holds two verdicts o
   scene reads hidden in both images and never enters it. The renderer pushes the held pre-UI bit
   only while the offer's pre-UI image is the HUD-less image or a proven layer of the offered
   signature.
+
+#### The layer's pre-UI proof
 
 **The layer's pre-UI proof.** Since fix 1 an offscreen layer is proven the pre-UI scene image by
 its pixels, and the proof is a ledger entry, not guard state: the acceptance ledger
@@ -1889,15 +2023,7 @@ Blade: in HDR the same cleared target is a premultiplied UI layer (`ui_layer:87:
 decides its menus, and its coverage and its mismatch keep it from ever being proven. The HDR side
 rests on those dumps and a session log from before fix 1, not a live run of it.
 
-The proof replaced S2b's D similarity, which never held where it was needed. S2b proved a layer when
-a valid sample read the presented frame visible or ambiguous and the two D within 0.03 of each
-other, withdrew it when they differed by more, and cleared it with the guard on an identity change.
-In a Stellar Blade SDR session with FG at 2x, FG-on gameplay proved the layer (layer D 0.358 and
-0.384 against presented 0.364 and 0.405), but opening a menu suspends FG, which moves depth from
-Streamline (viewport 1) to NGX (viewport 0): that identity change cleared the proof, and a fade-in
-sample (presented D 0.453, visible, against the layer's 0.538) withdrew it again. The settings page
-then read hidden (presented D -0.001 and -0.002) with the layer visible (0.544 and 0.569) and claim
-`0x80` on every sample, but unproven, so H1 never applied. Per-frame bit `0x20000000`, which
+Per-frame bit `0x20000000`, which
 measured the layer as texel 6's image beside a HUD-less image for that proof, is retired.
 
 Cases that stay 3D or unprotected by design: a first session that opens a menu before 2 s of lit
@@ -1909,15 +2035,13 @@ and a target that is not the final pre-UI image but equals the presented frame o
 at the coarse bound (a late post-process input), which would be proven. The two-sample entry, release
 on one visible sample, the provisional lapse and Forget bound them.
 
-**Shadow statistics for a future dark pre-UI image rule: removed.** Selection revisions 4 to 8
-also counted in texel 11 the lit presented pixels and those of them that differ from the layer at
-the same bound, which nothing acted on. They measured screens that no claim covers, such as Stellar
-Blade's SDR loading screen: the layer without coverage is an almost black scene image (invalid on
-only 0.2-0.4% of pixels, so V1-valid), the presented frame reads hidden and the layer only weakly
-(D 0.15-0.22), so H1 (d) does not apply and it stays 3D. Selection revisions 9 and 10 wrote texel
+**Shadow statistics for a future dark pre-UI image rule: removed.**
+Selection revisions 9 and 10 wrote texel
 11's `.z` and `.w` as zeros, and since selection revision 11 they hold the UI color tag's one-way
 counts; the UI log line kept `presented_lit=0` and `presented_lit_differs=0` in place through
 be7788bf.
+
+#### Guard refutation, clearing and evidence cost
 
 A visible sample also refutes the signature (`<kind>:<format>:<colour space>`, as for acceptance) of
 every candidate whose full claim it carried, since the presented frame then shows the depth's edges
@@ -1959,8 +2083,8 @@ reached the acceptance ledger and could run a restored pre-UI proof's reconfirm 
 sample, so a menu that opens just after an identity change (Stellar Blade suspending FG) enters at
 its second hidden sample. Stellar Blade in SDR measures every sample once its layer is proven, since
 its target always holds the scene, and so does a game while its presented frame keeps reading
-hidden under a held verdict. Before fix 1 a set-aside layer (offered, V1-invalid) ran them, not
-actionably, for the D proof. The proof's own pixel counts come from the detection tiles pass, which
+hidden under a held verdict.
+The proof's own pixel counts come from the detection tiles pass, which
 then also reads the presented colour wherever a comparable layer is offered; that added read has
 not been timed. At 3840 x 2160 on an idle RTX 5080 an evaluated frame cost
 0.060-0.077 ms (cells 0.054-0.070 ms, comparison and sum 0.009-0.010 ms; HDR10 and scRGB, with and
@@ -1976,12 +2100,10 @@ stays true after its menu closes, so up to one sample interval plus the readback
 (the sequence replay bounds it at 132 ms) is shown flat before the first gameplay sample releases
 the verdict; a per-frame pre-UI difference would close that window and belongs to S5.
 
-**The first-run shadow: removed.** Until selection revision 9 a session could run the evidence
-passes on every sample frame whatever the claims and log the result without changing a decision
-(the first-run shadow, the per-game `UISceneShadow` key, absent meaning the game's first session),
-reporting `shadow_hidden_ms`, the run of consecutive samples reading the presented frame hidden while
-no source decided. It found Stellar Blade's SDR settings page with FG suspended hidden for about
-9 s per visit, which is flat through claim (d) once its layer is proven since fix 1. It was removed
+#### Removed hidden-scene rules
+
+**The first-run shadow: removed.**
+It was removed
 with its key, its `first-run shadow measures this session` line and its dump fields; the UI log
 line kept `shadow=0 shadow_hidden_ms=0` in place through be7788bf, and a `ReShade.ini` that still
 carries `UISceneShadow` loads unchanged with the key ignored. Known first-session gaps stay open by design,
@@ -1993,10 +2115,8 @@ Stellar Blade in HDR with FG on offers its opaque tagged UI colour, never accept
 informative, beside its layer, so in a first session, until the layer earns acceptance, only its
 layer's claim (b) and its HUD-less image's claim (d) can act.
 
-**Still screens without a UI source (H2, fix 2): removed.** Fix 2 (selection revision 5) added
-rule H2: in SDR Auto, a screen on which no UI source decided, that read hidden (D at most 0.05) and
-kept 95% of the D grid's cells still for 2 s was shown flat as source 11, behind the per-game
-`UIFlattenStillScreens` switch (a shadow that only logged by default). Selection revision 9 removed
+**Still screens without a UI source (H2, fix 2): removed.**
+Selection revision 9 removed
 it together with S3's frame identity, which shared decision texel 12: the stillness counts and
 their statistics rows, the previous-luma texture, the flag in `b2` word 5, the `Sunshine UI still
 screen` lines, the `still` counter and log groups, the panel's checkbox and its status texts are
@@ -2009,10 +2129,8 @@ counts since selection revision 11; statistics never leave the GPU. A
 key. A screen on which no UI source decides and no informative claim acts, such as Stellar Blade's
 SDR loading screen, stays 3D.
 
-**Pre-UI change sets (fix 3) and pin only UI (fix 4): removed.** Fix 3 offered the offscreen
-layer proven the pre-UI scene image as a change-set provider (candidate `0x100`, source 12, the
-`UIPinChangedPixels`/`UIPinOnlyUI` switch, the refine rule and its change-set shadow), and fix 4
-added rule P2's darkening passes under the same switch. The user rejected both in SDR and HDR, and
+**Pre-UI change sets (fix 3) and pin only UI (fix 4): removed.**
+The user rejected both in SDR and HDR, and
 selection revision 7 removed them, so detection decides exactly as revision 5 did. Their
 identifiers stay reserved and are never reused: candidate bit `0x100`, source 12, the h1 word's bit
 `0x200`, `b2` word 5 bits `0x2`-`0x200`, decision texels 13-15, statistics rows 160-207 and Dump 3D
@@ -2024,11 +2142,16 @@ a remembered proof keeps working. The D3D12 native runtime fixture keeps its `D3
 section (fix 1's texel 11 proof by 22 gameplay frames, then the Equipment, settings and black
 loading pages flat by the accepted presented alpha, under the D3D12 debug layer when
 `d3d12SDKLayers` is installed).
+
+#### Detection passes, status sample and log line
+
 The native path uses GPU statistics, reduction/selection and mask passes. Each of the 16x16
 statistics tiles is one 256-thread group, the reduction sums the 256 tiles in parallel, and the
 mask pass loads only the selected candidate; the integer counts and the mask are unchanged. At 4K
 this took UI detection from about 0.148 to 0.12 ms averaged over the provider fixture, which
-is mostly bound by reading the candidate textures. A bounded asynchronous 272-byte summary (192
+is mostly bound by reading the candidate textures.
+
+A bounded asynchronous 272-byte summary (192
 bytes in selection revision 9, 208 in revisions 5 to 8) may be
 read at 100 ms intervals for diagnostics; it never authorizes protection and there is no full-frame
 CPU readback. Besides the decision, it carries the candidate bits the shader was offered, the
@@ -2044,7 +2167,9 @@ presented frame (matching and lit; since fix 1), and, on samples that
 measured it, the hidden-scene evidence of the presented frame and the pre-UI scene image. Updating
 acceptance and the layer's pre-UI proof from this summary is the only way it feeds back; it never authorizes the frame it describes. Every sample read in the
 same scope feeds the hidden-scene guard, the ledger and the counters; only a sample from another
-epoch, revision or viewport, or one already stale when it arrives, is discarded unread. The status
+epoch, revision or viewport, or one already stale when it arrives, is discarded unread.
+
+The status
 shows a sample only while it is fresh (at most 500 ms old), in the current scope, and was taken
 under the current winner: the first offered, accepted candidate in draw order (UIAlpha, the UI
 color tag, the layer, Backbuffer, current alpha, then the HUD-less pair) of the last adopting real
@@ -2052,11 +2177,13 @@ frame (F1). Otherwise it shows "Checking source quality". Candidates after the w
 ones and a HUD-less pairing may therefore come and go without a new status. Resident Evil Requiem
 pairs its HUD-less image on only some Presents with frame generation on; discarding the sample on
 each such change reported "Checking source quality" about half the time while its accepted UI color
-alpha protected the HUD, and an exact pair accepted with FG off stays accepted with FG on. Stellar
+alpha protected the HUD, and an exact pair accepted with FG off stays accepted with FG on.
+
+Stellar
 Blade with FG tags its Backbuffer on real Presents only; a key that changed with it discarded every
 sample, so generated Presents never saw the latest sample and lost the Backbuffer mask at the FG
-rate. Before S2a the status key also held acceptance bits and stored flags, and a change of it
-discarded the pending sample. The candidate bits
+rate.
+The candidate bits
 in the summary are those offered, invalid ones included. The `Sunshine UI protection` log
 (`sampled_candidates`, `sampled_alpha_covered` and `sampled_alpha_invalid` for UIAlpha, the UI color
 tag, Backbuffer and current, `accepted` as candidate bits, `sampled_layer` with the offscreen UI
@@ -2093,6 +2220,7 @@ which the T1 grace may have reused. UI lines of add-ons through 10-07 had earlie
 listed here and read by the log report). A presented verdict entering or leaving hidden logs within
 a second, like a change of source; turns between ambiguous and visible, frequent near the visible bound, wait for the next
 periodic line.
+
 Without a mask the panel's status names the reason and the refused candidate: "No usable UI mask
 (learning the real-input alpha)" for an unaccepted Backbuffer (`ui_protection_reason_text` in
 `game3d_controls_model.h`).
@@ -2103,18 +2231,24 @@ Sampled source 10 is the offscreen UI layer, 8 full-frame UI over a hidden scene
 records 7, logs and dumps before S2b record 9 for the HUD-less route that H1 replaced, and those of
 fix 2 to selection revision 8 may record 11 for H2's still screen.
 
+#### UI detection flags and decision texels
+
 **UI detection flags and decision texels.** `tools/reshade/game3d_ui_detection_contract.h` names
 these values and the decision words for the renderer, Dump 3D and the replay tools;
 `game3d_native.hlsl` mirrors the flags as `SUNSHINE_UI_STORED_*` and `SUNSHINE_UI_PER_FRAME_*`
 defines, and the `reshade_game3d_ui_layer` unit test fails when the two disagree or the size markers
-below leave the supported range. `SUNSHINE_UI_CANDIDATE_LAYOUT` 2 (S1, E1) gives every candidate
+below leave the supported range.
+
+`SUNSHINE_UI_CANDIDATE_LAYOUT` 2 (S1, E1) gives every candidate
 its own slot and bit in `Sunshine_UICandidates` (`b2` word 0, offered) and
 `Sunshine_UIAcceptedCandidates` (`b2` word 2, accepted): `0x1` UIAlpha (`t11`), `0x2` the UI color
 tag (`t12`), `0x4` Backbuffer (`t13`), `0x8` current color (the presented colour's alpha, `t6`;
 `t0`'s alpha until the 10-05 review, which read a retained or tagged frame beside a HUD-less pair),
 `0x10` HUD-less (`t14`, compared with its paired colour at `t0`, which the tiles pass reads only
 with an offered HUD-less image, so the difference and lit words are zero without one), `0x20`
-an exact pair (not a candidate) and `0x40` the offscreen UI layer (`t7`). The frame's decision is
+an exact pair (not a candidate) and `0x40` the offscreen UI layer (`t7`).
+
+The frame's decision is
 `decide()` in `tools/reshade/game3d_ui_selection.h`, which the reduce ports line for line;
 `SUNSHINE_UI_SELECTION_REVISION` names the revision of that port (2 since S2a: the T1 grace with the
 hold store, the one-way counts, the refused candidate and the frame reason; 3 since S2b: the
@@ -2131,6 +2265,7 @@ premultiplied bound invalidate it only when they lie on more than 1% of the fram
 and the shader no longer counts S1's invariants; 11 decides as 10 without a zero or reserved word:
 12 decision texels, UIAlpha's one-way counts in texels 8 and 9 `.x` and the UI color tag's in texel
 11 `.z` and `.w`, and the layer's bound counts in statistics rows 144-159 of 160).
+
 `reshade_game3d_ui_selection_contract` runs the reduce on crafted and random counts, previous hold
 states and per-frame bits, and compares every decision word, the written hold store and the counter
 adds with `decide()` and `counter_adds()`; it asserts S1's invariants (no unaccepted inferred alpha
@@ -2142,6 +2277,7 @@ since revision 10. The renderer runs automatic detection only with that layout, 
 once decoded) read only that revision's texture, and so does `ui_detection_replay`, which refuses a
 shader of another candidate layout or selection revision (until 11-25 it sized the resources of
 selection revisions 1-10 and mapped their decision words to the current layout).
+
 `Sunshine_UIDifferenceThreshold` (`b2` word 1) is the HUD-less pair's difference threshold. Since
 fix 1 `b2` has five words (a 32-byte constant buffer): `Sunshine_UIPreUIThreshold` (word 4, float) is the
 pair threshold of the offscreen UI layer and the presented colour (`ui_selection::comparable` of the
@@ -2157,6 +2293,7 @@ after those were removed it was pushed as zero through be7788bf, and older shade
 from the padding. S3's words 6-9 (the proposed labels and `Sunshine_UIIdentity`, 48 bytes in all)
 were removed with S3. A layer seen through an `*_SRGB` view is not comparable with a UNORM presented frame, so it is never proven;
 its lit pixels still count for A1's uncovered-colour refusal.
+
 `Sunshine_UIDetectionFlags` (`b2` word 3) has stored and per-frame bits:
 
 | Value | Kind | Meaning |
@@ -2257,7 +2394,9 @@ alpha,
 Backbuffer and current alpha (since selection revision 10; the layer, Backbuffer and current alpha
 before), and 96-111 those of them that an offered exact pair contradicts (the one-way counts of
 texels 8, 9 and 11 per tile, on status samples only); rows 112-120 (`SUNSHINE_UI_SCENE_PARTIAL_ROW` onward) hold each 16x16-cell comparison
-group's {n, wins - losses of each image, the presented image's decided comparisons}. Since selection
+group's {n, wins - losses of each image, the presented image's decided comparisons}.
+
+Since selection
 revision 4 the texture has 144 rows: rows 128-143 (`SUNSHINE_UI_PRE_UI_ROW` onward) hold each
 tile's texel 11 counts {match, lit layer, 0, 0}, and rows
 121-127 are unused. Since selection revision 11 the texture has 160 rows: rows 144-159
@@ -2266,19 +2405,25 @@ tile's texel 11 counts {match, lit layer, 0, 0}, and rows
 (V1). Statistics never leave the GPU, so a revision may reuse the rows of a removed rule: selection
 revisions 5 to 8 had 160 rows, rows 144-152 holding each comparison group's H2 counts {still cells,
 compared cells, 0, 0}, and selection revision 10 had 224, the bound counts in rows 208-223 and rows
-144-207 unused. On a status sample the tiles pass and the reduce sum the
+144-207 unused.
+
+On a status sample the tiles pass and the reduce sum the
 one-way and pre-UI counts in a second phase that reuses the coverage, invalid and difference
 group-shared arrays, which keeps both within the 32 KiB `cs_5_0` limit; every other frame skips it
 and writes those rows as zero. The 256 x 144
 cell sums have their own texture, because a pass cannot read the texture it writes.
 `SUNSHINE_UI_SCENE_*` defines mirror the statistic's constants. The renderer sizes the textures,
 the readback and its parse for the current revision, and makes automatic detection unavailable for
-a shader whose markers differ from it. The T1 hold store (`SunshineUIHoldStore`, three `R32_UINT` texels at
+a shader whose markers differ from it.
+
+The T1 hold store (`SunshineUIHoldStore`, three `R32_UINT` texels at
 `u5`, `SUNSHINE_UI_HOLD_*`) is bound for the reduce only, never beside the resolved-plane store
 that shares the register. It needs no initial clear: every chain's first detection pushes
 `0x200000`, so the reduce ignores the store and writes it whole, and later detections of the chain
 read what it wrote. The offline replay binds
 nothing there, so its reduce reads state none and never reuses a decision.
+
+#### UI counters
 
 **UI counters.** Each `Sunshine UI protection` line describes the latest 100 ms status sample;
 the UI counters count every frame. `tools/reshade/game3d_ui_counters.h` owns their names, the GPU
@@ -2298,12 +2443,6 @@ its adds are dropped. `decided` has nine words, the sources a decision applies i
 10: `decided_sources`, indexed by `decided_slot`; the retired 7 and 9 have none), followed by
 `inexact_difference`, `depth_not_current`, `contradicted`, the nine no-mask reasons, `full_alpha`
 and `reused`. Tools use the named indices; no log, dump or replay tool reads the words themselves.
-From 180f1842 until this layout shaders wrote 26 words, `decided` with eleven, sources 0-10 by
-index, the retired 7 and 9 as zero words. Shaders through dc7e3c77 wrote 31 words (29 before fix 3, 28 before fix 2):
-`decided` had thirteen, sources 0-12 with the removed H2's 11 and fix 3's 12 kept as zero words,
-words 14 and 18 were S1's invariants (zero by construction, no longer written since selection
-revision 10) and word 30 fix 3's `refined`; S3's identity verdict words 31-35 (a 36-word texture
-from a shader with `SUNSHINE_UI_IDENTITY`) were removed with S3.
 
 | Field | Counts |
 | --- | --- |
@@ -2341,6 +2480,8 @@ or is destroyed, so the session's totals end the log. Fields are space-separated
 the order of the table above, and a group is written `key={key=value ...}`. The values are
 cumulative, so the last line holds the session's totals. Counter lines of add-ons through 10-07 had
 other fields and ranges (until 11-25 listed here and read by the log report).
+
+#### Readiness-report invariants
 
 **Readiness-report invariants.** When a log has counter lines,
 `tools/reshade/game3d_log_report.py` reads the last one instead of the sampled lines; the holds
@@ -2402,6 +2543,8 @@ Stage (S0-S6) and rule IDs (E1, E2, V1, V2, A1-A3, S1, S2, H1, H2, P1, T1, F1) i
 replay labels and sequence cases are those of the [UI decision framework](#ui-decision-framework). Each stage that changes a decision
 updates the affected replay labels and sequence cases.
 
+#### Offline detection replay
+
 Detection rule changes are checked offline before a live test. `ui_detection_replay` (built with
 the add-on) compiles the three detection passes and the three scene-evidence passes from a shader
 file of candidate layout 2 (since S1), binds each Dump 3D package's
@@ -2439,6 +2582,7 @@ A package of selection revisions 5 to 8 also records H2's flag (`still_bits`) an
 proposals; the replay ignores them, and the `--identity` option is gone.
 Without a raw depth artifact
 `t1` is a 1x1 placeholder and depth and camera readiness are cleared, as in a render without depth.
+
 A label's hidden-scene guard keys set the per-frame bits of H1: `scene_hold: true` pushes the held
 hidden verdict (`0x400000`), `pre_ui_visible: true` the held visible pre-UI image (`0x800000`), and
 `refuted`, a list of artifact kinds, those candidates' refuted bits (shifted left by 24);
@@ -2446,8 +2590,8 @@ hidden verdict (`0x400000`), `pre_ui_visible: true` the held visible pre-UI imag
 for the ledger's pre-UI proof of the layer's signature: it pushes `0x80000000` on every pass, with
 any form of `scene_hold`, and with `"measured"` it is the guard's `layer_proven`, so a proven layer
 that is the pre-UI image makes the evidence actionable from the tick-900 sample. Without it the
-layer makes no claim (d) and its pre-UI image never acts. Before fix 1 it had the guard observe a
-synthetic gameplay sample at tick 800 that proved the layer by D. `scene_hold: "measured"` instead has
+layer makes no claim (d) and its pre-UI image never acts.
+`scene_hold: "measured"` instead has
 `game3d_scene_guard.h` observe the frame's own sample three times, at ticks 900 (which only opens
 the gate, as the first live sample showing a claim does), 1000 and 1100, with each artifact's
 signature (its typed format and the manifest colour space), then reruns the reduce, mask and
@@ -2456,14 +2600,18 @@ evidence passes with the bits the guard pushes at 1100; the line shows them as
 the sequence replay owns. The keys
 `scene_hold_hudless` and `hudless_scene` (in `expect` or `xfail.today`) are retired since S2b and
 fail their case, as do a malformed `scene_hold` and an unknown `refuted` kind. A `sample` key is
-accepted and ignored, because `0x20000` is reserved. It sizes the
+accepted and ignored, because `0x20000` is reserved.
+
+It sizes the
 statistics and decision textures as the renderer does, and refuses a shader of another candidate
 layout or selection revision. `expect.mask_exact`
 compares the resolved R32 mask bit for bit with a CPU reference: the selected candidate's raw alpha
 (red for UIAlpha, the offscreen UI layer included), all zeros without a source, or all ones for a
 full-frame decision (sources 6 and 8); a HUD-less difference has no reference and fails the
 check. The brief shader revision with the late-layer margin (2026-10-02) dilates an offscreen UI
-layer's mask, so such a case reports `differs` with that shader. `expect.scene` checks the presented image's
+layer's mask, so such a case reports `differs` with that shader.
+
+`expect.scene` checks the presented image's
 hidden-scene evidence in decision texel 5 and `expect.pre_ui_scene` the pre-UI scene image's in
 texel 6, with `image` (`hudless` or `layer`) the image it measured: `verdict` is one name or a list
 (none, hidden, ambiguous or visible; the pre-UI verdict is read from its valid D with the same
@@ -2475,6 +2623,7 @@ texel 11. Stellar Blade's SDR gameplay dumps expect `true`, its settings pages a
 where the presented frame reads visible.
 On the labelled dumps the GPU's D equals the CPU oracle `inspect_game3d_dump.py --scene-evidence`
 within 0.0012.
+
 `--write-mask <new-dir>` copies each labelled package that consumed an automatic R32 mask of the
 detection extent to `<new-dir>/<NN>_<dump>`, where `NN` is the case's position in the cases file,
 with its `ui_source_color` replaced by the mask this replay resolved, for
@@ -2486,6 +2635,7 @@ reason (`(reused)` when the grace applied), the refused candidate, the one-way c
 and current alpha's as `one_way`, and UIAlpha's and the UI color tag's as `declared_one_way`; every
 case pushes the status-sample bit `0x4000`), the informative claims (`claims=`), the h1 word
 (`h1={applied=,winner=}`) and texel 11 (`pre_ui_pixels={match= image_lit=}`).
+
 Every decision, its claims and its h1 word
 are checked against `decide()` on the GPU's counts with the pushed bits and no previous decision
 (`mirror=match`; a mirror that differs fails its case). A single-frame replay binds nothing at the hold store, so the T1 grace never
@@ -2516,6 +2666,8 @@ PASS|FAIL UI detection replay: N passed, X xfailed, Y xpassed, F failed, S skipp
 
 It fails on any FAIL and when no case ran. `--strict` also fails on an XPASS.
 
+#### Temporal sequence replay
+
 Temporal rules are checked by `reshade_game3d_ui_sequence`, a ctest executable. The renderer's hold
 arbiter, scope clears, sample decode and counter commit are pure functions in
 `tools/reshade/game3d_ui_temporal.h` (`ui_temporal::detection_state`, `decode_detection_sample`,
@@ -2526,7 +2678,9 @@ functions, `alpha_auto_policy` trust and the Present counting in exactly that or
 decisions are inputs: synthetic, or taken from replay output of labelled dumps, checked against
 `decide()` when loaded; the test carries the T1 hold store from one detection to the next through
 `decide()` as the GPU does, and a frame without candidates that runs for the grace reads the
-previous statistics and submits no sample. The test asserts
+previous statistics and submits no sample.
+
+The test asserts
 today's behaviour, including synthetic adversaries: RE9-like presented alpha, a premultiplied
 bloom-like layer, a dark grainy scene under a full claim, dark gameplay in which the presented
 frame and the pre-UI image both read hidden (also with their D correlated under grain, and a Dead
@@ -2542,6 +2696,7 @@ tags its UI inputs on real frames only, a HUD-less image is offered on every Pre
 pair, and a Present that offers nothing within the reported count of the last tag is generated; a
 stream whose generated Presents re-offer their real frame's snapshot identities holds them by
 identity.
+
 Recorded streams from the labelled dumps cover Stellar Blade's SDR menu visits
 from FG-off gameplay and with FG suspended after FG-on gameplay that proves the layer by its pixels
 (H1 (d)), the same menu booted into before any gameplay (unproven in a first session, never flat), and an
@@ -2552,13 +2707,16 @@ visible gameplay sample), a second session with the restored `pre_ui` key (a men
 gameplay flat, the provisional key lapsing after 60 s of testable time and not while paused,
 confirmation and Forget), and keys that never prove (a covered layer) or that are independent (an
 HDR and an SDR signature).
+
 Each stream also checks that the committed UI counters reconcile with its own
 per-frame tally, that the guard's `scene` counts equal its observations and that `full_d.visible`
 never exceeds `scene.released`. An outcome a roadmap stage will change is marked
 `KNOWN_TODAY <stage> <rule>: <text>`, which prints and does not fail; that stage turns it into a
 strict assertion. A known limit that no stage changes is marked `KNOWN_LIMIT <rule>: <text>`, which
 also prints and does not fail. An outcome the rules already call correct, such as an accepted
-source pinning a whole-frame alpha flat over a visible scene, is asserted strictly. The run ends
+source pinning a whole-frame alpha flat over a visible scene, is asserted strictly.
+
+The run ends
 with `PASS UI sequence replay: <groups> groups, <n> KNOWN_TODAY, <m> KNOWN_LIMIT`. Since S2b that
 was 28 groups and two S3 (T1/E2) lines, and fix 1 added four groups. Fix 2 added one for H2, and
 the S3 shadow two (its GPU identity verdicts and its identity shadow); fix 3 and fix 4 added groups
@@ -2568,7 +2726,9 @@ only HUDLessColor under 4x frame generation offers an inexact pair on every Pres
 acceptance from its first V2-valid partial set and decides 5, while a full change set over a visible
 scene decides no mask (never 6, never 8 without the hold); with FG off a counted full change set
 never decides 6; such a game's title over a hidden scene is flat through H1 (d) (8) from the hold's
-entry; and a same-batch exact full change set still decides 6. Selection revision 10 derives that
+entry; and a same-batch exact full change set still decides 6.
+
+Selection revision 10 derives that
 group's change sets from the pair the provider makes for each Present under frame generation (a
 snapshot's first offer on the Present after its tag with that Present, a late first offer and every
 re-offer with its own Present), with the real Present last or first in 2x and 4x windows, and with
@@ -2589,6 +2749,7 @@ than outcomes a stage will change: under a frame-generation multiplier reported 
 presented one, or changed in the middle of a real frame and reported late, the generated Presents
 beyond the reported count fall to the T1 grace (the first reuses the decision once, the rest have
 no mask), so the run ends with 0 KNOWN_TODAY and 2 KNOWN_LIMIT.
+
 The single-frame replay remains the gate for decisions. `--log <ReShade.log>`, outside ctest,
 replays logged samples through the trust policy and prints its predicted transitions beside the
 logged ones; logged samples are sparse, so this is informational only.
@@ -2601,6 +2762,8 @@ NGX UI resources remain discovery/dump observations; live NGX, FSR and XeSS UI a
 implemented. Current presented alpha is excluded while the retained FG mode is known enabled;
 an initial unknown mode alone does not establish that the presented color is generated.
 
+#### Capture state policy for UI inputs
+
 Live `record_local_texture` and dump `record_diagnostic_texture` captures use the same
 `auxiliary_state_policy` and preserve the declared SL v2 lifetime. `OnlyValidNow` inputs use
 `texture_state_policy::prefer_observed_recording`; `ValidUntilPresent` and `ValidUntilEvaluate`
@@ -2610,6 +2773,7 @@ Unknown SL v2 lifetimes are rejected; SL v1, which has no lifecycle field, keeps
 synchronous capture. This applies to HUDLessColor, UIAlpha, UIColorAndAlpha, Backbuffer and other
 optional masks/hints. Resource content and local/shared storage do not change GPU-state proof,
 and the dump does not require or fabricate FG.
+
 For the at-call policy, a supported, known, unblocked, nonzero state observed on the same
 command recording takes precedence over the provider's declaration. This permits a stale declared
 UAV hint when the recording independently proves the resource is currently a render target.
@@ -2620,11 +2784,13 @@ when no current barrier was observed; it does not independently validate the dec
 There is no declaration fallback over a blocked or unknown entry, COMMON/zero, a split barrier,
 lost or invalid recording evidence, an active render pass, or a source requiring
 `observed_nonzero` proof.
+
 The [matching Streamline 2.7.30 DLSS-G contract](https://github.com/NVIDIA-RTX/Streamline/blob/v2.7.30/docs/ProgrammingGuideDLSS_G.md#tagging-recommendations)
 requires only type and extent for the special Backbuffer tag; its other tag inputs are optional.
 The fallback therefore requires an explicitly supplied state rather than assuming one from the tag.
 The private copy transitions from and restores exactly the selected state, preserving whether
 that state came from an observation or the provider declaration.
+
 Depth copies, NGX and default local texture copies retain
 their existing declaration checks. An undeclared state (Streamline's `UINT_MAX` default) is no
 claim under either policy: like a source requiring `observed_nonzero` proof, only a supported,
@@ -2632,6 +2798,7 @@ nonzero state observed on the same recording admits the copy, and without one th
 as `missing_state`. Diagnostics keep `state=0xffffffff` as the declared value. Shared dump allocations remain immutable after host
 acknowledgement; local retired storage may be reused. This storage distinction does not select
 the resource-state policy. The declaration fallback still needs live game/headset acceptance.
+
 Each adapter's state, proof and lifetime come from its API's one mapper in
 [`api_contract.h`](../tools/reshade/api_contract.h): Streamline tags (depth and UI alike; an
 `OnlyValidNow` tag holds only inside the call that supplied it, its tag call or, for a local input,
@@ -2640,6 +2807,7 @@ NGX evaluation inputs, DLSS-G's own inputs and the Generic copy. Dump 3D's optio
 have their own, stricter mapper there (`dump::ui_copy`): a declared 0 needs an observed state for
 every Streamline version, as an NGX input (which declares none) does, and a 1.x tag or an NGX input
 is copied at its call.
+
 Every proof/policy combination above, including NGX's SDK input contract, resolves through the one
 table in [`capture_state_policy.h`](../tools/reshade/capture_state_policy.h): declared (must match an
 observation), observed only (also an undeclared state), observed-else-declared,
@@ -2649,6 +2817,7 @@ proves; one that agrees stands, S11). Blocked or
 incomplete observations reject every rule. A legacy COMMON, observed, last proven or declared, is
 the copy's basis only on a depth-stencil texture, which cannot allow simultaneous access and so is
 never implicitly promoted out of COMMON (owner ruling R1; the matrix's D3, since Stage 3 batch B).
+
 On any other texture an earlier access on the same execution may have promoted it to a read state
 or `COPY_DEST`, so COMMON names nothing there and the copy is refused as `missing_state` (D3b;
 before, a declared COMMON was copied from on such a texture and an observed COMMON on depth-stencil
@@ -2664,12 +2833,16 @@ was checked against the flags, and a copy's barrier from `GENERIC_READ | DEPTH_R
 game's own `Close` fail). A source an enhanced barrier on an earlier executed list
 latched, whose recording names nothing, is copied with enhanced barriers from the layout that list
 proved, whichever it is, where the copy's claim names that layout (the enhanced-layout latch, since
-Stage 3 fix 3; any proven layout since D6-relax; a claim of another layout refuses). The
+Stage 3 fix 3; any proven layout since D6-relax; a claim of another layout refuses).
+
+The
 [API contract matrix](../tools/reshade/README.md#api-contract-matrix) judges the table over every
 legal combination of allocation flags, adapter claim, consumer, declared state and recorded
 evidence (a layout set on an earlier list included, and a depth or UI declaration of a later use
 with each state its recording can name), plus deliberately illegal rows; the cells where the table falls short of the contract are
 rows of its known-gap table. Its device layer records the same copies on real D3D12 lists.
+
+#### Adaptive UI placement
 
 The FG decision is independent of depth-provider selection, Generic depth included. The last
 confirmed mode survives transient observation loss and effects reloads; a new confirmed mode or
@@ -2757,6 +2930,8 @@ do not establish headset comfort or a measured frame-time improvement.
 The switch can disable automatic protection because arbitrary
 game backbuffer alpha is not universally a UI mask and selective coverage can still be a false positive.
 
+#### Shared UI protection shader inputs
+
 All candidate paths feed the same UI protection shader. Displayed RGB still comes from current
 color, never retained input RGB. Captures share the existing depth transport's producer/consumer
 fence retirement and maximum source age. Automatic detection adds the three GPU passes described
@@ -2774,6 +2949,8 @@ bytes for later presentations while that capture remains valid. Renderer replace
 copy identity; failed replacement copies never authorize stale pixels.
 Live adaptive placement uses conflict counts, not a nearest-covered-depth maximum (the
 nearest-covered-depth mode 2 and its reduction passes were removed on 11-25).
+
+#### Eye-specific horizontal limiter
 
 **Eye-specific horizontal limiter.** `SunshineHostEyeLimitCS` (marker `SUNSHINE_EYE_LIMITER`)
 builds one horizontal field per eye directly from the vertical field, as [Host SBS](host-sbs.md#eye-specific-horizontal-limiter) does: on the side of a
@@ -2804,6 +2981,8 @@ The UI pin scan and arithmetic have one [shared shader owner](../src_assets/wind
 The embedded `game3d_native.hlsl` carries a generated copy so its compiler remains self-contained.
 `tools/reshade/generate_ui_pin_band.py` updates that copy; CMake rejects drift before embedding it.
 
+#### UI pin band
+
 **UI pin band.** After the existing horizontal conditioning, `SunshineApplyUICS` pins the
 conditioned field `h` toward the UI plane `pUI`. A texel `u` with finite positive mask alpha `a`
 pins with weight `w(u) = saturate(8 * a)` (`SUNSHINE_UI_SOFT_PIN_GAIN`), exactly for alpha at or
@@ -2815,7 +2994,9 @@ mask whose finite positive alpha is at or above 1/8, reproduces the previous dis
 non-precise multiply-adds, which `reshade_game3d_native_shader_test` checks in the compiled pass.
 An alpha ramp from 0 to 1/8 spanning at least `2 * |h - pUI|` rows (in pixels) adds no vertical
 step above 0.5 px, where the binary rule switched a whole row at once. An 8-bit ramp that ends at
-32/255 reaches weight 256/255, so its steps can exceed 0.5 px by that factor. Live mode 5
+32/255 reaches weight 256/255, so its steps can exceed 0.5 px by that factor.
+
+Live mode 5
 supplies the applied display-fraction displacement
 described above. This existing local conditioner can compress nearby foreground or bring nearby
 background forward toward the UI plane; the trial adds no separate scene-wide compression. The one-pixel
@@ -2825,7 +3006,9 @@ eye without overlaying a second copy of already-composited text, and `b` grows b
 their original field exactly. It does not retain the
 vertical shear bound across UI-row boundaries. Half-transparent UI at or above 1/8 retains its
 original color but locally flattens the background beneath it; exact independent stereo background
-requires a separate HUDless image and UI color/alpha layer. Source alpha interpretation is not inferred from NGX or SL
+requires a separate HUDless image and UI color/alpha layer.
+
+Source alpha interpretation is not inferred from NGX or SL
 provider identity. Dump/replay records the effective switch as `replay.source_alpha_ui`, the chosen
 request as `source_alpha_ui_requested`, and the reason as `source_alpha_ui_status`. `source_alpha_auto`
 records automatic/manual state separately from the current render. New `ui_source_detection`
@@ -2835,6 +3018,7 @@ window and probe-interval fields; current packages omit them, and none authorize
 frozen effective value and mask without reclassification; explicit replay
 overrides still honor entirely white masks. It uses the separate 16-byte `b1` UI constants; the 80-byte geometry `b0` ABI
 is unchanged. `source_alpha_ui_fg_mode` records the retained mode and its observation provenance.
+
 The UI constant buffer stores four 32-bit words: enabled, mode, a mode-dependent float word, and
 mask channel (`0` alpha, `1` red). New dumps record `sunshine_game3d.ui_parameters.v7` and
 `ui_constant_binding.mask_channel`; older v2–v6 packages require zero in the formerly reserved word.
@@ -2851,6 +3035,7 @@ rectangle; full-screen alpha-enable detection retains its separate counts. These
 measurement of the dumped frame. Replay freezes the exact applied fraction, including intermediate
 ramp values, without rerunning the classifier, its history or its observational probe. No new
 GPU artifact is required for replay.
+
 Mode 0 is the screen plane (`sunshine_game3d.ui_parameters.v2`, its third word unused). Mode 5
 requires v6 or newer. Unknown modes and unavailable stereo resolve to zero UI parallax. Modes 1-4
 (the midpoint inverse-depth plane, the nearest covered depth with its GPU reduction, the front
@@ -2861,6 +3046,7 @@ without these constants retain mode 0. Replay's `--ui-front-fraction 0..0.75` se
 an explicit frozen fraction (0 is the screen plane); a single-frame package has no policy history
 for an adaptive replay. Mode 5 keeps the consumed fraction fixed while applying the current
 display bound; geometry overrides do not rerun its classifier.
+
 `replay.ui_alpha_source` identifies `none`, `source_color`, or `ui_source_color`. When a retained
 input was consumed, required artifact 33 (`ui_source_color.bin`) preserves its exact typed pixels.
 For automatic detection this artifact is the resolved full-resolution `R32_FLOAT` mask, consumed
@@ -2869,11 +3055,14 @@ for a full-frame decision (sources 6 and 8; 9 in packages before S2b and 11 in p
 result when every candidate was rejected;
 the enabled mask path does not by itself imply any protected pixels. Replay uses these frozen
 values and does not run candidate selection again. Optional candidate metadata remains separate.
+
 `replay.ui_detection` records the detection constants behind that mask: `candidates`,
 `threshold_bits` (the float32 difference threshold), `pre_ui_threshold_bits` (since fix 1, the float32 pair threshold of the offscreen UI layer and the presented colour, `b2` word 4), `accepted` (candidate bits), `candidate_layout`, `flags` (the full pushed word,
 per-frame bits included), `ran_or_held` (`ran` this render from this real frame's own offered
 candidates, `held` by a generated Present showing a real frame's decision (T1), or `inactive`) and
-`held_presents` (the generated Presents held in a row). `replay.ui_pin` records the captured shader's
+`held_presents` (the generated Presents held in a row).
+
+`replay.ui_pin` records the captured shader's
 `soft_pin_gain`, `decision_texels` (10 with selection revision 2: texels 8 and 9 and an applied
 decision in texel 0; 11 with selection revision 3: texel 10 and the pre-UI scene image in texel 6;
 12 with selection revision 4: texel 11, the layer against the presented frame, and again with
@@ -2895,6 +3084,7 @@ margin texels as UI. In the pass
 table, the horizontal limiter of a shader with limiter line groups reads no UI input;
 `SunshineApplyUICS` pins the selected mask into `final_field` after it, and on mode-5 probe frames
 `SunshineUIConflictCS` observes the unpinned field in between.
+
 RGBA sources retain their native color format; red-channel masks additionally accept R8_UNORM,
 R16_UNORM, R16_FLOAT and R32_FLOAT. No conversion pass or color-space interpretation is applied.
 `ui_source_alpha.png` shows an alpha-channel input and `ui_source_mask.png` shows a red-channel input.
@@ -2902,6 +3092,7 @@ Its provenance records the
 input observation, age and completed capture; it never substitutes the optional latest tag-53
 diagnostic snapshot. Live dump transport is version 3 with 40 descriptor slots; offline replay
 also accepts earlier packages without an external alpha input.
+
 `replay.source_alpha_capture_attempt` freezes the latest scope- and lifecycle-qualified live
 alpha capture attempt observed at that render, including its outcome and available capture-state
 evidence. It describes an attempt, not the consumed mask or an exact color/depth/alpha pairing;
@@ -2914,6 +3105,7 @@ UI tag it names the viewport whose UI the renderer requests (`query_ui_scope`), 
 that evaluate supplies depth, and the evaluate's gate is recorded only when it carries one (owner
 ruling R4, the API contract matrix's U3, since Stage 3 batch B; before, only tag calls offered UI
 inputs).
+
 A request matches a tag only while its runtime refreshed it (on every Present that wants UI
 captures) within 250 ms (the source age, `source_age_ms` in
 [`freshness.h`](../tools/reshade/freshness.h)) of the tag's entry, so a swapchain that stopped
@@ -2922,7 +3114,9 @@ live one `ambiguous_request`, and a new runtime takes the entry of the one refre
 once it expired. A tag is copied only while its runtime read its UI captures within 1 s
 (`ui_mask::reader_window_ms`): a Present that requests captures but returns before its render
 (a renderer still compiling or unavailable) reads none, and its tags are refused rather than
-copied for no reader. The capture owner is read once per Present (`ui_mask::acquire_all`: every
+copied for no reader.
+
+The capture owner is read once per Present (`ui_mask::acquire_all`: every
 recent snapshot polled once, each filtered kind's newest ready one returned), and a tag scans the
 owner, its own kind only, only when both of its kind's reservations are taken. The gate line's
 `begin_refused` counts, per stage and since start, the tags whose `begin()` stopped without a
@@ -2934,6 +3128,8 @@ tagged resource's format, resolved as its snapshot would be stored, cannot be re
 `ui_mask::supported_format`, checked before any copy; such a tag revokes the kind's older
 snapshots like any invalid tag); `begin_last` names the request's latest. `no_reader` and `format`
 are new in WP1b: before it such tags were copied and then never read or never usable.
+
+#### UI tag formats and the capture gate
 
 One classifier decides the UI tag formats (`ui_selection::detail::classify`, typed DXGI formats
 with a `has_alpha` bit); the capture gate and pair comparability both use it. A HUD-less image
@@ -2953,6 +3149,7 @@ guessed and is refused as `format`, and a declaration outside the family is igno
 formats stay refused, a pair `comparable()` cannot compare gets no threshold, and the snapshot's
 `RENDER_TARGET` support check is unchanged. An `A8_UNORM` snapshot is live only: the D3D11 host
 cannot open a shared `A8_UNORM` texture, so a Dump 3D copy of it is refused (`unsupported_resource`).
+
 A bounded `Sunshine UI capture gate` log reports the same evidence. An admitted hook with a
 zero capture boundary and a changing request generation indicates that the request was replaced
 or invalidated after admission, rather than that the game supplied no UI tag. Its
@@ -2966,11 +3163,14 @@ since 10-05, when HUD-less pairing stopped holding Presents, and stays so that o
 parse alike. Unchanged failed
 or successful FG Off options preserve independent UI tags; an actual FG knowledge/mode loss
 still revokes the old scope once and requires fresh input.
+
 Capture diagnostics preserve the raw declared hint and independent observed state.
 `copy_state`, `copy_state_known` and `used_observed_state` identify the selected copy/restore state
 and whether state selection used observed recording evidence (including the shared UI capture policy).
 A declared-state selection reports `copy_state_known=true` and `used_observed_state=false`;
 "known" here identifies the selected copy state, not independent validation of the provider hint.
+
+### Panel controls and calibration display
 
 The panel controls native `Strength`, `DepthView`, `Enabled` and `SourceAlphaUIMode` settings in ReShade.ini,
 and provides the optional UI source selector and automatic-detection status described above.
@@ -2980,7 +3180,9 @@ These controls remain independent of shader enablement, Performance Mode and pre
 Source-owned camera/raw inputs determine depth decoding, coordinate transforms and screen plane;
 no `SUNSHINE_GAME3D_AUTOMATIC`, `SUNSHINE_GAME3D_CAMERA_DEPTH` or
 `SUNSHINE_GAME3D_GENERIC_CONFIG` mode definitions are needed. The installer removes those
-obsolete definitions while preserving unrelated definitions. The **Calibration** tab displays the
+obsolete definitions while preserving unrelated definitions.
+
+The **Calibration** tab displays the
 current zero plane and independent gain, or the last applied values while paused, in a labeled table.
 **Conversion scale** and **Conversion offset** identify validated camera decoding;
 **relative depth (assumed infinite far plane)** identifies the normal raw-depth fallback.
@@ -2994,6 +3196,7 @@ fallback, so numbers from different representations must not be compared directl
 shows the last applied gain and plane as paused. FG depth reuse preserves those controls with
 the sampled real depth frame; user strength reductions apply immediately, while increases wait
 for fresh real depth.
+
 Native Game 3D has one renderer: the current Sunshine Host V2 vertical/horizontal displacement
 conditioner and inverse, implemented in the embedded `tools/reshade/game3d_native.hlsl`.
 It consumes native game depth with the existing source-owned camera/raw scale, screen plane,
@@ -3020,39 +3223,10 @@ techniques. Native Game 3D requires no user preprocessor definitions and has no 
 entry. Original SuperDepth3D files, profiles and settings remain in their separate
 installation.
 
-The following component-removal results are historical evidence for the previous ray renderer.
+The component-removal results of the previous ray renderer are in the
+[investigation notes](game-3d-investigation-notes.md).
 
-The first component removal was delayed-color-frame rendering in SunshineGame3D. Its export
-already required the current color frame; the unused history textures and copy passes are now
-removed. That version rejected legacy `Delay_Frame_Mode=1` requests, including profile defaults,
-even with export disabled. Its depth temporal filtering was separate. The original
-SuperDepth3D reference retains its own output modes. This removes source complexity, not work
-that previously ran in supported full-SBS export.
-
-The external SunshineGame3D milestone became dedicated to full-SBS export and mono game presentation. Legacy anaglyph,
-interlaced, checkerboard, frame-sequential, frame-packed, compressed display, VR-distortion and
-REST output paths have been removed. That milestone rejected unsupported display opt-ins and
-`SUNSHINE_SBS_EXPORT=0`, and overrode `DoubleBuffer_Mode=0`. A later cleanup removed those
-compatibility definitions entirely. Current native Game 3D is enabled or disabled in the add-on panel.
-At that milestone original ray search,
-internal depth filtering, sharpening, HDR and export annotations remained. The separately supplied
-original SuperDepth3D reference retains its own final-AA option.
-
-SunshineGame3D no longer exposes or runs final image AA.
-The add-on and Home editor both omit this option; old `USE_AA` preset entries are inert.
-Packing retains the exact AA-off texel fetch. At that milestone internal ray de-artifacting and
-depth-edge filtering remained; the sole Sunshine warp has since replaced them. The AA removal favors fine-detail contrast over the modest shimmer reduction
-observed with the final filter; it does not claim to fix disocclusion halos. The installer
-no longer requires AXAA for current Game3D sources; explicit original SuperDepth3D reference
-installations retain their matching dependency.
-
-The earlier final-AA removal had exact default and stronger Manual renderer comparisons covering static and moving
-inputs. Their test-only fixed clock preserves the original adaptation while giving both versions
-the same startup and capture sequence. A combined production add-on plus shader 4K PQ comparison
-also preserves complete source/depth, mono and final AA0/AA1 output bytes. These bounded regressions
-are historical evidence for that removal, not acceptance of later shader changes. They do not
-establish halo improvement or a frame-rate gain; most removed modes were already inactive
-in full-SBS export.
+### Depth view, overlay and logging
 
 Use **Normal Depth View** to check that the selected buffer contains recognizable scene depth.
 The exported diagnostic shows prepared scene depth before artistic stereo controls;
@@ -3075,6 +3249,8 @@ The add-on logs concise depth-selection, readiness and export events. The tempor
 polling, per-sample traces and GPU control-echo probe are removed. Histogram sampling continues as
 part of automatic depth selection. Readiness means a binding is available; it does not prove that
 the buffer contains the game's scene depth.
+
+### Source resolution and aspect fit
 
 The source desktop stays at the normal game resolution, including its mouse-coordinate space.
 Do not select Raw SBS or manually double the game display width for this setup. The separate
@@ -3110,9 +3286,7 @@ The host decides the fit from the producer's published source, with or without a
 it requests a ring: it writes no consumer nonce for refused eyes, and withdraws its own nonce from a
 live generation that stops fitting (the producer then deactivates with `no_consumer` and frees
 its idle ring), so the game neither allocates the shared ring nor packs stereo for a stream that
-stays 2D. A fitting size requests a fresh ring under a new nonce. Until the 10-05 review the
-nonce was written first, and an aspect-mismatched stream kept the game packing and fencing
-every Present into a ring nobody read. Until 10-23 every aspect difference above 0.5% was refused.
+stays 2D. A fitting size requests a fresh ring under a new nonce.
 
 Installation uses the GPU renderer embedded in the add-on: it is the only producer. With Game 3D
 disabled in the add-on panel nothing is exported and the stream shows the game in 2D; the panel
@@ -3203,13 +3377,8 @@ offered (since selection revision 10 an exact pair of its tag batch judges it on
 alpha but the layer copy); whether the premultiplied bound also applies to declared UI color tags; and whether a generated Present over untagged UI should
 use the masks of both real frames it interpolates (it needs a moving-HUD FG dump).
 
-**S3 snapshot ticket: removed.** S3 gave every UI candidate snapshot an immutable ticket with
-GPU frame stamps from two per-device clocks (a present clock advanced at every foreground Present
-and a token clock written after each Backbuffer tag snapshot), paired an image with its final-image
-reference only by equal labels, had the CPU propose labels (`b2` words 6-9) that the GPU verified
-against the stamps at `t9` (decision texel 12 `.z`/`.w`, five identity counter words), and would
-have held T1 by token. It ran only as a diagnostic shadow behind the Diagnostics switch and never
-decided. Selection revision 9 removed it together with H2, which shared decision texel 12: the
+**S3 snapshot ticket: removed.**
+Selection revision 9 removed it together with H2, which shared decision texel 12: the
 tickets, clocks, stamps, proposals, the `Sunshine UI identity` and `Sunshine FG interposers` lines,
 the token-batch pairing and the test-only identity override are gone. Its identifiers stay
 reserved and are never reused: `b2` words 6-9, decision words 50-51 (with H2's 48-49, all of texel
@@ -3311,13 +3480,16 @@ the three optional UI inputs need not be supplied. Successful capture produces
 Each input's own complete subrectangle is retained; all-zero or entirely unavailable
 subrectangle fields use the full allocation, while partial or malformed rectangles reject
 that optional copy. `DLSSG.ColorBuffersHDR` is recorded but does not alone identify a transfer
-function. A dump records DLSS-G's own depth input as evidence: `DLSSG.Depth`
+function.
+
+A dump records DLSS-G's own depth input as evidence: `DLSSG.Depth`
 through the D3D12 resource getter and, when that fails, the void-pointer getter (DLSS-G may store
 it as a `void *`), with `DLSSG.DepthInverted`, `DLSSG.DepthSubrectBaseX`/`BaseY`/`Width`/`Height`,
 `DLSSG.MultiFrameIndex`, `DLSSG.MultiFrameCount`, `DLSSG.CameraNear` and `DLSSG.CameraFar`, all
 defined by the same pinned header. Live, the same DLSS-G evaluation's depth and its HUD-less,
 Backbuffer, UI and UIAlpha inputs supply the Streamline FG scope and the live UI request (DLSS-G's
 own NGX evaluation, in the frame generation section); these dump copies are separate. A dump keeps up to 96 named parameters per evaluation. Copies require observed native resource-state evidence and successful evaluation.
+
 The existing SL-first depth ownership gate remains in force: a successfully admitted SL
 capture suppresses nested NGX resource copies. During an armed dump, the outer supported
 NGX evaluation still records bounded named-parameter observations, including UI inputs,
@@ -3348,6 +3520,7 @@ Every catalog entry remains visible in metadata when unobserved, null or unavail
 SL v2 descriptors accept `eTex2d` and, where the hooked release declares it (2.7.2 and later),
 `eUnknown` identities, matching live capture; SL v1 accepts only `eTex2d`. `eUnknown` still requires native COM, device and texture-description validation;
 known buffer and invalid resource types remain unsupported.
+
 Optional copies preserve the full allocation's native bytes and its own rectangle; they do not apply
 the selected depth crop or jitter. Typeless color allocations are copied into typed snapshots
 without changing their bytes, including alpha: as their declared Streamline `nativeFormat` view
@@ -3358,13 +3531,16 @@ capture and diagnostics; source diagnostics retain the original allocation forma
 artifacts report their actual typed format. Other typeless families remain unsupported without a
 declaration because their numeric interpretation cannot be inferred from storage alone. Unsupported formats, expired resources, readback failures and
 capture-budget limits are reported per resource without discarding the main replay inputs.
+
 `ui_resources` contains middleware observations; `optional_captures` describes frozen optional
 copy decisions, and host-side failures appear in `optional_capture_errors`. These scopes must not
 be treated as interchangeable frame evidence.
 Each optional copy's `capture_diagnostic` records its available declared and observed resource
 states, state flags, resource cookie, device and command-recording identity. These are existing
 capture-admission observations; recording them does not relax capture checks or change GPU work,
-geometry or zero placement. Optional Streamline copies and live UI captures select the same
+geometry or zero placement.
+
+Optional Streamline copies and live UI captures select the same
 state policy from the unchanged declared lifecycle. For `OnlyValidNow`, a stale declared UAV
 hint does not reject the dump when that recording proves a supported shader-resource or
 render-target state. Longer-lived tags keep the strict source contract.
@@ -3372,6 +3548,7 @@ The original declaration, observed state and selected copy state remain separate
 A rejected optional copy does not by itself establish that live alpha failed for the same reason:
 the optional capture and live snapshot still have separate request timing, source selection and
 storage ownership. Compare their provenance rather than assuming an identical frame.
+
 In Expedition 33's earlier 2026-09-19 FG-on diagnostic windows, tags 2 and 54 were nonnull,
 and tag 23 was explicitly null. This establishes potential HUDless/no-warp inputs, not an
 available UI mask or a match to the exported frame. Before using either input to protect UI,
@@ -3396,7 +3573,9 @@ deferred list the immediate context executed). On D3D12 the submission hook ran 
 execution, it ran on the dump's queue or the CPU saw its queue's fence reach
 the value signalled after it, and no game list still carries it: a list executed again would write
 it while the dump reads it, and games reset their lists within a few frames as their allocators
-rotate. The capture is deferred while any copy is undecided (`ui_layer::census_pending`: still being
+rotate.
+
+The capture is deferred while any copy is undecided (`ui_layer::census_pending`: still being
 allocated, not executed, held for the hook or its fence, or still carried by a list), for at most
 `ui_layer::census_wait_ms` (1000 ms) after the dump was armed; Presents keep presenting and the
 presenting queue never waits meanwhile. Then the dump is taken, and each copy without proof is
@@ -3408,7 +3587,9 @@ it, or its list was reset before the hook ran) or `no_fence` (run on another que
 with no fence value, or its fence record was released). Each omission logs once per status and
 reason (`Sunshine UI layer: a Dump 3D census copy was not proven complete before the dump read it
 (...)`). An omitted copy that a list still carries or may still write is destroyed after 10 s
-instead of 2 s. A proven copy keeps the status `captured_before_clear`. Every row records
+instead of 2 s.
+
+A proven copy keeps the status `captured_before_clear`. Every row records
 `read_order` (`queue` or `fence_passed`; null without proof), `fence_value`, `executed_queue` and
 `presents_since_copy` (Presents since the copy, as for the live layer); the census records
 `ordering: proven`, `settled` (false when a copy was still undecided as the dump was taken: the
@@ -3431,6 +3612,7 @@ The additive on-disk artifact schema remains `sunshine.game3d.dump.v1`.
 Optional metadata publication is transactional. If its serialization or mailbox budget fails,
 the producer keeps the primary response unchanged and sets the wire `optional_metadata_omitted`
 flag; the host records that failure without requiring another byte in the producer JSON.
+
 Only an explicit dump request allocates diagnostic snapshot textures or arms detailed middleware observation.
 Main replay snapshots use the rendering queue inside its depth lease. Optional UI resources
 are copied at their authenticated SDK call on that call's command list, with the original resource
@@ -3441,6 +3623,7 @@ evicts or crowds out live UI snapshots ([Streamline depth selection](#streamline
 recorded observation of each resource kind; later API observations remain independently labeled.
 New optional copies stop at the main snapshot boundary. Publication polls producer completion
 and recording retirement for at most 250 ms, never inserting a GPU dependency or CPU wait.
+
 An unfinished or rejected optional resource is explained without dropping the main replay inputs.
 Each successful copy retains its own frame/viewport/feature identity and rectangle; no match to
 the main color frame or transfer function is inferred. The producer publishes immutable
@@ -3696,7 +3879,9 @@ read as unreadable; a single tag and tags chained in evaluate inputs are read. A
 version-1 tags from a release newer than the survey (2.15 and later) is read the same way: a
 structure gains members only with a version bump, so version 1 names its stride (the API contract
 matrix's S24, decided from the SDK headers in Stage 3 batch B; S24 refuses only a major other than
-1 and 2, which discovery already refuses). `sl_core_api.h`
+1 and 2, which discovery already refuses).
+
+`sl_core_api.h`
 sets no limit on `numTags` or `numInputs`, so a tag array, an input list and an input chain are
 read 32 elements at a time to their end (the API contract matrix's S18, since Stage 3 batch B;
 before, an array of more than 32 tags was read as unreadable, which cleared every tag of its
@@ -3708,7 +3893,9 @@ that is not last in the chain is read, and a PrecisionInfo right after it is its
 contract matrix's S15, since Stage 3 batch B; before, such a tag was refused as `extension`). Any
 other structure there is still the tag's extension, and a tag call's tags form no chain. A typed Resource's
 `nativeFormat` (declared in every 2.x Resource) is read and carried with the depth source; the
-zero-header Resource variant and 1.x resources read it as 0. The observer still refuses a wrong
+zero-header Resource variant and 1.x resources read it as 0.
+
+The observer still refuses a wrong
 GUID, version 0 outside the zero-header Resource variant, a chained structure other than
 PrecisionInfo, a PrecisionInfo with its own extension or an unknown formula, a lifecycle above 2,
 and resource types other than eTex2d and eUnknown, and eUnknown (8) itself where the hooked
@@ -3717,7 +3904,9 @@ IUnknown"), 2.4.x ends the enumeration at eHostFence with eCount 8, and no surve
 the releases between, such as 2.6.10 (the API contract matrix's S12, since Stage 3 batch B; before,
 8 was accepted from every 2.x release). The `rejected depth tag` line names the cause
 (`refusal=header_version|unreadable|extension|precision|resource_type|lifecycle`), as does an FG
-tag boundary's refusal reason (`unsupported_<cause>`) and, for UI tags, the begin stage. A
+tag boundary's refusal reason (`unsupported_<cause>`) and, for UI tags, the begin stage.
+
+A
 compatible DLL major does not make arbitrary structures or missing resources usable. Missing
 version metadata, unreadable fixed information, conflicting translations, malformed strings, mixed
 majors and unknown ABI majors remain unsupported. Official 1.0.2–1.1.1 binaries have a resource
@@ -3788,6 +3977,8 @@ surveyed release's own header; every surveyed release agrees with it.
 
 ### Streamline depth selection
 
+#### Source files and owners
+
 `sl_frame_generation.inl` contains the Streamline options hook, deferred tag-copy execution
 and shared DLSS-G input wrappers in the probe's translation unit; their state stays at its original
 position in that translation unit.
@@ -3826,6 +4017,8 @@ Generic `native_present_index` supplies the capture `acquire` argument `device_p
 the exporter counts `presentation_ordinal`, the renderer counts `present_number`, and UI
 counts `frame_sequence`. These clocks retain their existing call sites and meanings.
 
+#### Tag preference and nominations
+
 Supported D3D12 Streamline integrations identify depth at successful evaluations or supported
 enabled-FG tag boundaries. This path defaults on (`[SUNSHINE_DEPTH] StreamlineDepthSource=1`).
 Admission is based on the resource contract, not a feature-ID allowlist. Typed 2.x evaluation
@@ -3859,6 +4052,8 @@ metadata **Last valid**, rather than presenting it as current depth.
 No game middleware is loaded or replaced; the supported public interfaces are described in
 [Streamline ABI compatibility](#streamline-abi-compatibility).
 
+#### Source ownership and the frame's own depth
+
 Source selection, capture and scale preparation are separate responsibilities. SL/NGX adapters
 identify the exact game resource and provide a logical source generation, extent and optional camera
 metadata. They do not select an unrelated candidate when pixels are unavailable. Generic ranking
@@ -3880,13 +4075,17 @@ source. Identity retention does not require that the capture owner support the r
 A validated, successfully evaluated and actually submitted source nomination establishes API
 ownership on the consuming queue independently of display readiness. A source is identified by
 provider, epoch, logical source and viewport. It is live while its newest nomination is younger
-than the source age below (250 ms). The frame a Present presents is that Present's own depth however
+than the source age below (250 ms).
+
+The frame a Present presents is that Present's own depth however
 long it took (<a id="fg-frame-presents"></a>the frame's own depth): an evaluation, and its capture,
 made since the previous Present of any swapchain (no Present came since its call; by the capture
 owner's count of Presents) is active and current at that
 Present past the source age, so a hitch between a frame's SR evaluation and its Present no longer
 makes that Present mono (`selection=inactive_views`, until 10-27; the session timelines'
-`hitch-after-sources`). With FG on, DLSS-G presents a frame's real Present and the generated
+`hitch-after-sources`).
+
+With FG on, DLSS-G presents a frame's real Present and the generated
 Presents it adds for it in either order, so a frame that made a frame-generation call (an FG tag or
 DLSS-G's evaluation) is also the frame of the Presents after its first, up to the count the game
 declares (`numFramesToGenerate`, from the confirmed FG policy, also for a silent scope; 1 while FG
@@ -3923,20 +4122,15 @@ anchored rows pin the rule, `presenting_floor`, and the diagnostic texture fixtu
 `acquire_presenting_floor` its use through `acquire` (since the second fix review of 11-01; until
 then that use was guarded by review only, as the session timelines' event language records every FG
 tag copy on the presenting queue's list) whatever their
-age. Until the 10-27 review only the first counted, so a hitch of the source age between a frame's
-evaluation and its later Presents made them mono (`inactive_views`, `retained_depth_expired`), and
-the first Present after the pause without depth restarted the stereo fade (the session timelines'
-`fg-on-hitch-*`, `fg-on-dlssg-in-flight-hitch-after-sources` and
-`fg-on-live-compute-hitch-after-sources`). A copy's frame is the Present ordinal of its producer
+age.
+
+A copy's frame is the Present ordinal of its producer
 list's submission on the presenting queue (the reader, the queue whose acquisition is the newest)
 where that submission was seen, else of its call: a game that records frame N+1 on one thread before
 its submission thread presents frame N stamped N+1's copy with frame N's Present, so after a hitch on
-its submission thread its own Present never counted it current (until the 10-27 review). Until 11-01
-any queue that had ever acquired depth counted as presenting, so after FG moved Present to DLSS-G's
-queue a render queue that presented with FG off earlier in the session stamped its later copies with
-their submission's Present, which gives no generated window: after a freeze of the source age the
-frame's generated Presents were mono, only in a session where FG had been off before (PD9, seam row
-`PD9 producer_submitted`). The count runs from the frame's real
+its submission thread its own Present never counted it current (until the 10-27 review).
+
+The count runs from the frame's real
 Present (<a id="fg-frame-anchor"></a>its anchor): DLSS-G presents an earlier frame's generated
 Presents on its own thread while the game records the next frame (Assassin's Creed Shadows inside
 its SR evaluation), at most the declared count of them after that frame's first stamp, so the first
@@ -3948,20 +4142,19 @@ that call or its `recorded` answer, lane L-fg, F88, 11-01), anchors its window: 
 Presents count from there, its own evaluations up to the anchor end nothing, and an evaluation after
 it, the next frame's, ends the window. A submission or evaluation more than the declared count of
 Presents after the frame's first stamp is a later frame's and anchors nothing, so no window grows
-into a later frame's Presents or opens again. Until 10-31 the count ran from the stamp: those
-earlier Presents used the window up, and after a hitch of the source age before its real Present
-the frame's own generated Presents were mono, a 2D flash right after the freeze (three at MFG 4x;
-soak seed d40ba4d5b7c456ee at frame 126; the session timelines'
-`fg-on-generated-in-evaluate-hitch-before-real-2x`, `-3x`, `-4x` and
-`fg-on-generated-before-own-evaluation-hitch-before-real-4x`). Any other Present ends it: a game
+into a later frame's Presents or opens again.
+Any other Present ends it: a game
 that keeps presenting without evaluating reaches the source age at its (count + 2)-th Present
-after its anchor, and the source age bounds every hold over later Presents. A frame's copies are
+after its anchor, and the source age bounds every hold over later Presents.
+
+A frame's copies are
 never current before their
 producer finished or where the order model refused a read: currency only lifts the age bound. One
 limitation: when DLSS-G presents on its own thread and the next frame's first evaluation begins
 before this frame's last Present, that Present keeps the age bound (never older than before). Whether
 such a Present then renders with full stereo strength is the scene transition's ([stereo
 reentry](#experimental-raw-depth-automation)).
+
 Ownership arbitrates only between live sources, and only a
 delivering owner, one whose last copied frame is younger than 250 ms, keeps its own live source:
 while that source is readable, or while a valid successor of its last copied frame is pending. A
@@ -3971,7 +4164,9 @@ preferred over readable NGX, and the selected source becomes the owner; an SL DL
 nomination or pending first copy cannot replace working NGX. That preference also covers an
 established SL owner whose readable frames are never copied (failed display preparation or copy):
 it is not delivering, yet keeps selection over readable NGX until its source is revoked or stops
-being readable. When neither provider is readable, a delivering owner keeps selection unless its own
+being readable.
+
+When neither provider is readable, a delivering owner keeps selection unless its own
 newest evidence has expired, even when its current attempt failed, was rejected (also before a
 capture existed), names a replaced source or is ambiguous: the display may hold its last copied
 frame, and the other provider's capture without readable pixels, such as an inner NGX evaluation
@@ -3987,7 +4182,9 @@ holds nothing; failed, rejected, missing, replaced (a new logical source of the 
 ambiguous evidence holds only a delivering owner's selection, and only while the other provider is
 not readable. A failed owner attempt whose completed predecessor stands in is the owner's readable
 source, so that delivering owner keeps selection over readable NGX until the predecessor is shown;
-the next failure hands over to a readable source. Metadata observed after a copy (camera reset, tag change, observation loss) does not
+the next failure hands over to a readable source.
+
+Metadata observed after a copy (camera reset, tag change, observation loss) does not
 make that finished copy obsolete.
 Explicit enabled FG retains its separate mandatory SL scope described below. Provider choice is
 frozen within one presentation, and each packet retains its own encoding, camera and logical source.
@@ -4017,6 +4214,8 @@ accepted evaluation establishes the source again. A silent or rejected owner nev
 live API source. The same second bounds an enabled FG scope's ownership of its viewport: without
 an accepted FG copy for a second, the scope releases only the viewport's selection restriction;
 enabled FG still holds the queue in mono while no API source is established.
+
+#### The shared capture owner
 
 One native D3D12 capture owner serves both API-selected and Generic-selected sources. It owns the
 snapshot pool, recording/submission identities, source and snapshot leases, consumer registration
@@ -4070,13 +4269,17 @@ then holds within the source age, then the view is mono. A depth clear (`ClearDe
 with the depth flag, or a render pass that clears depth) proves `DEPTH_WRITE` by the D3D12 clear
 contract, as described below; it is a proof of state, not a copy point.
 
+#### Last proven state
+
 The last proven state ([`proven_state.h`](../tools/reshade/proven_state.h)) is a per-resource fact
 that the capture owner keeps for at most 128 textures, each depth-stencil texture from its creation
 state (ReShade's `init_resource`). A destroyed depth-stencil texture (ReShade's `destroy_resource`) is
 forgotten with its latch before the table next holds a texture; when the table is full, the least
 recently used texture is forgotten. Generic's copy tracks its depth-stencil source again when a full
 table forgot it, so the source's next barrier or clear proves it again. Each texture an
-adapter retains is also watched from its retention, for the enhanced-layout latch below. After each
+adapter retains is also watched from its retention, for the enhanced-layout latch below.
+
+After each
 `ExecuteCommandLists` returns, in submission order, each list that the barrier hooks observed in
 full proves the state its last transition or enhanced barrier left a tracked texture in, for that
 queue only. A depth clear of the texture's subresource 0 after that barrier (`ClearDepthStencilView`
@@ -4089,7 +4292,9 @@ enhanced one, or, with none there, the texture's proof is an enhanced layout. A 
 barrier. A legacy proof there would let the end-of-frame copy record legacy barriers on an enhanced
 layout, which the legacy interop forbids. A texture created in an initial layout that no barrier
 has named yet is indistinguishable from one created in a state (ReShade reports both alike, and
-`CreateCommittedResource3` is not hooked), so its clear still proves `DEPTH_WRITE`. Some events
+`CreateCommittedResource3` is not hooked), so its clear still proves `DEPTH_WRITE`.
+
+Some events
 leave every texture unproven: a list the hooks did not observe in full (not
 reported by ReShade's lifecycle, Reset without it, invalidated, or with a method table the hooks do
 not cover), and observer loss. A list that never had a recording state while the hooks cover its
@@ -4103,7 +4308,9 @@ that alias transient memory every frame record hundreds of them per list. A crea
 list uses the texture, and not at all once an enhanced barrier was seen, because ReShade reports a
 texture created in an initial layout like one created in a state. The copy is checked again when
 its list is executed: if the proof changed meanwhile or another queue executes it, the copy is
-discarded (`proven_state_changed`). Ordering across queues is not observed, so a proof never crosses
+discarded (`proven_state_changed`).
+
+Ordering across queues is not observed, so a proof never crosses
 queues. A game that renders on another queue than the one ReShade presents on therefore gets no
 end-of-frame copy: its barriers and clears prove states on its render queue only. With Streamline's
 DLSS-G plugin loaded, the swapchain presents on DLSS-G's own queue, even with frame generation off.
@@ -4113,7 +4320,9 @@ swapchain is in use; Dead Space presents on its render queue. There every end-of
 refused (`end_of_frame_refused` grows with `last=missing_state`). No other Generic copy point
 exists, so such a game has no Generic depth on D3D12: without API depth the view is mono (there is
 no current capture to hold). The Present-queue
-copies of deferred tags find no proof there either and start from their declaration (R2). Accepting
+copies of deferred tags find no proof there either and start from their declaration (R2).
+
+Accepting
 a proof from another queue needs one of two things. The presenting queue's work must be shown to be
 ordered after the proving list (a fence wait the frozen hook set does not observe), or the copy must
 be recorded on the proving queue. Both are open owner decisions. `DiscardResource` is not hooked
@@ -4122,6 +4331,8 @@ unseen; that is a content hazard, as it was before. Later
 copies whose own recording lacks a state can query the same fact (the capture owner reads its
 proven-state table when it records them; the test view's `depth_capture::last_proven_state` reads
 the same table).
+
+#### Enhanced-layout latch
 
 **Enhanced-layout latch (the contract matrix's D6 and N8).** Any enhanced texture barrier on
 subresource 0 in a list that executes latches its texture's layout to enhanced barriers for good,
@@ -4140,7 +4351,9 @@ D6-relax, 10-24): the Enhanced Barriers barrier validation needs only that a bar
 the texture, and a list recorded before the copy's and executed after that one (in the copy's own
 `ExecuteCommandLists`, say) may have moved it, which the copy's recording does not show. The claim
 is about the copy's call, so the proof never overrides it, unlike an observation on the copy's
-recording: it only gives the exact form and access of the layout the claim names. Every claim (a
+recording: it only gives the exact form and access of the layout the claim names.
+
+Every claim (a
 declaration, a clear's or a writable view's `DEPTH_WRITE`, NGX's `NON_PIXEL_SHADER_RESOURCE`
 contract and an at-call UI declaration) must name the proven layout's equivalent state, or the copy
 is refused (`conflicting_state`). NGX's contract therefore admits only a proven `SHADER_RESOURCE`
@@ -4152,7 +4365,9 @@ remaining limit: where the moved layout is only another form of the claimed one
 form. The allocation's flags must allow the layout, and the copy's list type must be able to
 name it as `LayoutBefore` (a COMPUTE list a generic or compute-queue layout, a direct list no
 compute-queue one; S22, N7). The copy is checked at execution like a proven copy: it is discarded
-when the proof changed or another queue runs it. Everything else is refused (`unsupported_state`):
+when the proof changed or another queue runs it.
+
+Everything else is refused (`unsupported_state`):
 - a layout of another queue type than the copy's list;
 - a source that needs a state recorded on its own list (no claim, an undeclared state, DLSS-G's own
   inputs, a read-only view, a declaration of a later use), whose proof a watched texture never
@@ -4176,6 +4391,8 @@ watched when its enhanced barrier executed (an adapter's source first retained a
 only once a later executed list names it, and a copy recorded before the latching list executed
 still used its claim.
 
+#### Generic status line and capture tickets
+
 The Generic status line (`Sunshine 3D depth:`) ends with five groups of counts since the runtime
 started:
 - `ready_copies boundary=N end_of_frame=M held=H`: the ready Presents whose capture was not an
@@ -4190,9 +4407,7 @@ started:
   lists that left every texture unproven by why the hooks did not observe them (no recording state,
   not reported by ReShade's lifecycle, invalidated, Reset without that lifecycle, barrier methods no
   hook covered for the whole recording: `native_observer::states_coverage`, judged per recording
-  since 11-03), and the copies discarded at execution. Before 11-03 the last was judged per method
-  table with a cache of 8 tables and at most 16 new checks a second; every list of The Witcher 3 (its
-  own table) and the alternating fixture's suspending list (another module table) counted.
+  since 11-03), and the copies discarded at execution.
 - `latched=L[ latch_lost] earlier_layout={copied=A refused=B}`: the held textures latched to
   enhanced layouts (`latch_lost` once the record of forgotten latched textures overflowed), and the
   copies of a latched source whose recording named nothing, copied from its `SHADER_RESOURCE` proof
@@ -4225,6 +4440,8 @@ selected but its pixels are unavailable until its private producer fence complet
 game's own fence waits order the reading queue after its copy-out ([Queue order](#queue-order),
 U-C1).
 
+#### Copy-out on the producer queue
+
 **Copy-out on the producer queue** (10-27; `copy_out` in `depth_capture/queues.inl`). Games
 reset their lists late (Assassin's Creed Shadows every few frames), so with Reset as the only
 rule an SR snapshot on the render queue became readable on the presenting queue 110-235 ms after
@@ -4234,7 +4451,9 @@ injected copy, and before the producer fence is signalled on that queue, execute
 the add-on's own on the same queue that copies the snapshot into add-on storage of the same
 shape and view (`slot::published`, with its own rest state). No later execution of the game's list writes
 that storage, so every consumer reads it (`read_storage`) once the producer fence completed,
-without the Reset and without any reverse Wait. It applies only where depth is read on another
+without the Reset and without any reverse Wait.
+
+It applies only where depth is read on another
 queue: the queue of the newest acquisition reads depth (the capture's `reader`), and a
 submission on any other queue stamps the source's `foreign_tick`; that source's copies
 recorded within the source age of the stamp get copy-out storage, allocated with the snapshot
@@ -4242,10 +4461,12 @@ at record time without the capture lock. A game that copies on its presenting qu
 and submits nothing extra. The reader is the newest acquisition's queue, not every queue that
 ever acquired: with FG off the render queue reads its own copies, and once FG on moves Present
 to DLSS-G's queue (the same device and render queue; Assassin's Creed Shadows 10-26) the render
-queue's copies are copied out from its next submission. (Until 10-27 a queue that had ever
-acquired never copied out, so that toggle kept every FG-on loss.) The stamp lapses once the
+queue's copies are copied out from its next submission.
+The stamp lapses once the
 source's copies are submitted only on the reader's queue (FG off again), so its later copies
-allocate no copy-out storage; a source copied on both queues keeps it. At most one add-on list per game submission, from a
+allocate no copy-out storage; a source copied on both queues keeps it.
+
+At most one add-on list per game submission, from a
 ring of eight per queue of the queue's type, each reused once its fence value completed; its
 barriers move the snapshot and the copy-out storage only from and back to their rest states,
 both `COMMON` for a copy recorded on a `COMPUTE` list, so DLSS-G's compute copies are copied out on its
@@ -4261,9 +4482,9 @@ those copies keep the Reset rule (`lost`; so does a submission whose queue place
 The fence value, the list's `ExecuteCommandLists` and the producer fence's `Signal` stay in one
 hold: values allocated under the lock are signalled in that order on the queue, so a completed
 value proves every copy-out before it, which no unlocked `Signal` could keep when two threads
-submit on one queue. Until 11-25 the whole copy-out ran under the lock, inside the submission hook's
-section that held the long waits of E33's loads and FG changes ([Capture lock
-waits](#diagnostics-switch-and-per-present-cost)). **U-C1b** (10-27)
+submit on one queue.
+
+**U-C1b** (10-27)
 gives a source's first copies that storage too, since the queue a recording executes on is known
 only at its submission while the storage is chosen at record time, without the capture lock: a copy
 on a `COMPUTE` list takes it always (a compute list never executes on the presenting queue that
@@ -4286,7 +4507,9 @@ queue copies out (until 10-27 those kept the Reset rule, so FG's first Present w
 10-27 review only the options call opened the window, so a game that turned FG on in a menu, or
 whose DLSS-G was seen only through NGX, still had a flat first FG Present). Each window closes once
 Present is seen on another queue since it opened; a game whose Present stays on its queue with FG on
-pays one copy-out per copy for that age after each FG On. Each change of the queue that reads depth
+pays one copy-out per copy for that age after each FG On.
+
+Each change of the queue that reads depth
 counts on the depth status line, and so does one whose first acquisition there had no ready pixels
 (`copy_out={... reader_moves= move_unreadable=}`): the flat Present these copy-outs exist to
 prevent, in every FG path. A copy recorded for
@@ -4304,7 +4527,9 @@ the Reset rule, and so does a copy whose copy-out storage could not be allocated
 copy itself was refused). For the source age after such a failure, a copy of that device, shape and
 format does not try the allocation again on the game's recording thread (`skipped`; until the
 10-27 review every copy of every frame retried it under VRAM pressure); it can still take an idle
-slot's storage at its submission. The counts are on the depth status line as
+slot's storage at its submission.
+
+The counts are on the depth status line as
 `copy_out={made= ring_busy= failed= predicted= taken= unstored= released= skipped= lost= reader_moves=
 move_unreadable=}`. The
 cost is one extra copy of the snapshot on the producer queue per copied-out snapshot and one more
@@ -4313,7 +4538,9 @@ list that first carries a copy while Present runs on another queue (released by 
 that list runs on the reader's queue), none with FG Off, and none at submission. Since Step 4 a copy-out still in flight is read as soon as the game's own
 fence waits order the reading queue after it ([Queue order](#queue-order), U-C1), so the session
 tests' known gap C1 closed on 10-27; a copy whose queue's ring was all in flight is a counted
-resource bound with no row. The add-on never inserts a foreign-queue Wait for a
+resource bound with no row.
+
+The add-on never inserts a foreign-queue Wait for a
 depth capture: the producer can already depend on future consumer work, so a reverse wait could
 deadlock the game. Flushing an immediate command list cannot prove that the application's queue
 graph is acyclic. (The offscreen UI layer's cross-queue copy follows the same rule since 10-06: it
@@ -4323,14 +4550,18 @@ the layer cross-queue fence under
 A failed ordering check declines the copy before any read is recorded. There is no CPU depth-fence
 wait or pending-copy flush. Device removal is not completion, and actual GPU
 completion is still required for allocation retirement. The selected capture stays frozen across
-the pass. While a same-source successor is pending, SL and NGX may advance to the newest unconsumed
+the pass.
+
+While a same-source successor is pending, SL and NGX may advance to the newest unconsumed
 completed snapshot: on the consumer's own queue one already submitted there (queue order, as for a
 current capture), from another queue one whose recording retired and whose producer fence
 completed. Its original sequence, timestamp, projection, jitter, feedback, allocation size and
 active rectangle travel with its pixels. Provider, epoch, logical source, viewport, FG role and
 depth storage (typeless storage family, the view it is read through and the resource kind) must
 match, and the snapshot must be within the source age; otherwise the selection reports
-`format_changed`. A new render size of the same source is no refusal: dynamic resolution gives a
+`format_changed`.
+
+A new render size of the same source is no refusal: dynamic resolution gives a
 source a new allocation or a new extent within one every few frames, and the snapshot keeps its own
 (Assassin's Creed Shadows with FG on, 10-23, moved its SR depth between 2206x1240, 2442x1374 and
 2658x1494 allocations; refusing the previous size's snapshot as `layout_changed` dropped depth for
@@ -4340,6 +4571,8 @@ CPU nomination cannot continually hide or overwrite the newest usable pixels. Th
 not repeatedly reuse an already consumed snapshot or prove exact color/depth frame correspondence.
 These ordering proofs enter the same capture owner; choosing SL, NGX or Generic does not create a
 separate allocation or retirement implementation.
+
+#### Snapshot leases and lifetimes
 
 Both opportunities use the same consumer-lease and depth-plane copy operation to fill stable
 presentation storage. A snapshot binds to one consuming queue because reads temporarily transition
@@ -4351,12 +4584,14 @@ allocation with a new ticket ID; the replaced ID is no longer admissible. No raw
 alone authorizes a read. Sampling uses the stable display allocation on its consumer queue.
 Submission and evaluation completion remain separate facts and may arrive in either order;
 neither an unfinished evaluation nor a replay is a fresh successful source.
+
 Every native boundary queries the exact command-list, queue or resource interface and uses the
 returned interface before reading method slots or calling native operations. An opaque middleware
 pointer or a valid base COM object does not prove the expected interface. Hook discovery must
 reject a device before inspecting command-list slots: its slot 9 creates command allocators and
 has a different signature from command-list Close. Unknown submission cookies never match
 retired recording slots.
+
 Command recording state belongs to the actual native command list through COM private data,
 not a fixed global table. Lists seen through the shared barrier hooks therefore cannot exhaust a
 128-entry registry or leave entries behind when ReShade misses destruction.
@@ -4378,6 +4613,7 @@ before cleanup so duplicate or reentrant unload cannot dispose the publisher twi
 remains blocked until that cleanup and publisher destruction finish. Adapter source
 leases are detached under their metadata lock and released after unlocking. GPU snapshot leases
 remain subject to the existing completion/recording-retirement rules.
+
 AddonInit pins the module before it starts any pool work, hook or callback, so it stays loaded until
 process exit: ReShade unloads add-ons whenever a game destroys its last device (Assassin's Creed
 Shadows does at startup), possibly while module discovery or a shader compile the add-on started is
@@ -4386,6 +4622,7 @@ AddonInit. A failed pin fails AddonInit. The session storage is
 process-persistent, preventing a second implicit CRT cleanup owner. A shared detach fence stops
 callback observation before other C++ owners are destroyed; vendor calls still forward normally.
 Ordinary add-on unload continues to unregister callbacks and release its active session resources.
+
 The capture owner never holds a reference to a device, only to its resources: a source or snapshot
 names its device (ReShade's proxy, which its `ID3D12Resource::GetDevice` hook returns) without
 owning it. Such references kept a device whose session captured depth from ever being destroyed,
@@ -4403,6 +4640,8 @@ fence nobody signals must not hang that release) is never released: the device's
 for good. The add-on logs `Sunshine capture: released device N: queue_places= snapshots= sources=
 storage= gpu_wait_ms=` (or `kept device N`).
 
+#### Synchronous depth tags and Frame Generation options
+
 Streamline 2.x has a synchronous depth tag adapter independent of Frame Generation. Ordinary
 `OnlyValidNow` depth can be copied on the command list supplied to a successful tag call even if
 FG options and `slEvaluateFeature` have never been observed. That call's declared resource state,
@@ -4410,11 +4649,13 @@ resource identity, active rectangle and lifetime remain the copy contract; it do
 state evidence for a different NGX command list. Constants and depth tags are associated within
 their own viewport/frame scope. Observed successful enabled FG options assign the separate FG
 source role; a tag boundary alone never implies FG.
+
 Streamline's only warning, `eWarnOutOfVRAM` (39 in every 2.x SDK), counts as a successful call for
 every hook and for the add-on's own options lookup: sl.common raises it while the game is over its
 video-memory budget and still runs the call. Battlefield 6 got it on every DLSS evaluation while SR
 and DLSS-G kept running. Warned game calls are counted as `vram_warnings` on the `Streamline camera
 availability` line, and the `Streamline frame generation` options line logs `sdk_result`.
+
 The consumed `DLSSGOptions` mode/count prefix is read for any structure version from 1 (S13); a
 chained structure is still refused. Off, On,
 Auto and Dynamic modes are recognized; Auto/Dynamic describe an enabled policy, not proof that
@@ -4436,6 +4677,7 @@ only the count; probe row `test_dynamic_fg_deferral_window` runs both call sites
 and DLSS-G's evaluation, and fails if either reads the raw count). A true
 Dynamic multiplier above 1 can still lapse a deferral after such a hitch; DLSS-G's own copy of the
 frame then supplies it.
+
 The observer intercepts both newly returned and previously cached FG options function pointers.
 Resolving the public function or loading middleware does not enable FG; a successful game options
 call is still required. Global `OnlyValidNow` tags may pair with the latest successful constants
@@ -4448,6 +4690,7 @@ The existing raw-depth calibration and orientation requirements continue to appl
 is limited to the explicit `OnlyValidNow` resource in that call; neighboring longer-lived tags
 retain their original evaluation/presentation lifetimes. Known enabled FG retains its stricter
 frame/camera association and mandatory source priority.
+
 Within the compatible 2.x Resource layout, the observed all-zero nested Resource header is also supported.
 Unknown nonzero headers and extensions remain rejected; actual native resource/device/description
 validation still applies. `sl_struct.h` builds every structure with its GUID and a version from
@@ -4461,6 +4704,7 @@ native state (the API contract matrix's S14, decided from the SDK headers in Sta
 add-on already behaved so). Expedition 33, Stellar Blade (10-22) and Hogwarts Legacy (10-06) tag
 their depth this way, `OnlyValidNow` with a declared `0x60`
 (`Sunshine Streamline zero-base resource compatibility: ... state=0x60 state_proof=declared`).
+
 For volatile `OnlyValidNow` depth, a copy is recorded on the supplied command list during the tag
 call, or, for a local input (a tag passed in `slEvaluateFeature`'s inputs), on the evaluate's
 command list during that evaluate, through the same snapshot owner as all other sources. Normal GPU ordering completes it;
@@ -4471,11 +4715,14 @@ without writing the source. Full-image asynchronous copy/overwrite tests exposed
 writes with the direct read-only restoration, including in the frozen previous add-on. Original
 write states already provide that ordering boundary; original COPY_SOURCE stays COPY_SOURCE.
 This is a bounded GPU ordering measure, not a claim that a particular game or driver is at fault.
+
 An independent FG Present cannot expire this synchronous tag-call lifetime. The same holds for an
 FG input `ValidUntilPresent` depth tag copied inside its own tag call: Frame Generation presents
 earlier frames on another thread, and a Present landing between reading the tag and recording its
 copy used to refuse that real frame's depth as `unsupported_lifetime`. The Witcher 3 hit this on a
-fraction of real frames with multi frame generation. An evaluation's own local inputs (the tags in
+fraction of real frames with multi frame generation.
+
+An evaluation's own local inputs (the tags in
 its `slEvaluateFeature` inputs) are copied inside the call that supplied them too, so the same
 holds for them (since 10-24). Assassin's Creed Shadows tags its SR depth as a local
 `ValidUntilPresent` input; with FG on, DLSS-G's Presents on its own thread landed between that read
@@ -4486,6 +4733,7 @@ queue and are admitted only once the game resets their list, 110-235 ms later in
 held depth (already that old) expired first: about a 100 ms loss every second or two
 (`completed_before_gap`). 64d6d06c removed that refusal; since 10-28 no refusal marks a gap (a
 missing frame, the interruption rule below).
+
 A `ValidUntilPresent` or `ValidUntilEvaluate`
 tag lives until its own frame's Present (`sl_core_types.h`), so a tag copied later at an evaluation
 of that frame is current too, whatever Presents came between: those were earlier frames' (multi
@@ -4498,6 +4746,8 @@ Other lifetime rules, recording retirement and the shared consumer-ordering chec
 apply. The [API contract matrix](../tools/reshade/README.md#api-contract-matrix) drives these
 lifetimes through the probe's hooks and through real Presents of the runtime fixture; its known-gap
 table lists where they still fall short of Streamline's contract.
+
+#### Copies before the frame's Present
 
 **Copies before the frame's Present (owner ruling R2, since Stage 3 fix 2).** `Resource::state`
 "needs to be correct when tagged resources are actually used" (`sl_core_types.h`), and a
@@ -4531,6 +4781,7 @@ from its declaration):
   declared=<declared>` (at most every 5 s, only after such a copy) counts the copies made at an FG
   tag call and those made from a recorded state over the declaration, with the newest pair (UI
   tags' copies are not counted there);
+
 - for a `ValidUntilPresent` tag otherwise (a frame-generation depth or UI tag whose list records no
   state of it, S11b and U5, or a write state, S11 and U5; any such tag without a command list, S6
   and U2), on the Present queue right before
@@ -4545,16 +4796,17 @@ from its declaration):
   depth-stencil texture from its creation), that state must agree, as an observation would, or the
   copy is refused (`conflicting_state`); an agreeing enhanced layout is left and restored with
   enhanced barriers. A refusal changes nothing: the
-  earlier capture holds within the source age, then mono. <a id="deferred-copy-tick"></a>The copy's
+  earlier capture holds within the source age, then mono.
+
+  <a id="deferred-copy-tick"></a>The copy's
   tick, from which the source age of every later hold of it counts, is `present_deferred`'s read at
   that Present, where the copy is made, as the session timelines' judge stamps it: its FG hold's
   window starts at the frame record's depth tick of that copy (since 11-02; it began at the
   fixture's clock read before the Present, so where the clock ticked between the two reads the
   judge ended the hold a clock period early and failed the add-on's last held Presents as
-  `stale_shown`, `fg-on-deferred-tag-hitch-before-present-held`). Until 11-01 it
-  kept its tag call's, so a hitch or a game thread preempted between the frame's calls and its
-  Present aged the held copy by that delay, and a later Present that could only hold it went mono
-  early (the session timelines' `fg-on-deferred-tag-hitch-after-sources-held`). An accepted depth
+  `stale_shown`, `fg-on-deferred-tag-hitch-before-present-held`).
+
+  An accepted depth
   copy becomes the viewport's FG source as a tag-call copy would (it keeps the FG scope live, and while it is the
   scope's newest tag copy, younger than the source age, DLSS-G's own evaluation of the next frame
   stands aside for that frame's own deferred copy, still waiting for its Present, `tag_copied`; a
@@ -4563,13 +4815,16 @@ from its declaration):
   tag's copy is pending, DLSS-G's evaluation of the same frame stands aside for its kind as well
   (`tag_copied`): otherwise DLSS-G's copy of the frame, still pending at that Present, and its
   previous one hold the kind's two snapshots, and the deferred copy finds no reservation
-  (`no_reservation`). Once a kind's deferred copy is refused, DLSS-G's input supplies that kind
+  (`no_reservation`).
+
+  Once a kind's deferred copy is refused, DLSS-G's input supplies that kind
   and its tags defer no copy of it until that refusal is older than the source age; then a tag
   defers again, DLSS-G stands aside, and the copy made takes the kind back. The refusal belongs to
   its scope (epoch and viewport; `ui_mask::tag_precedence`). Before the Stage 3 batch B review the
   tags kept deferring meanwhile, and each such copy, refused `no_reservation` against DLSS-G's own
   snapshots, refreshed the refusal, so the kind stayed DLSS-G's for good and the deferral line's
   `ui={refused=}` grew every frame;
+
 - a `ValidUntilEvaluate` frame-generation depth tag whose list records no state of it is refused
   at the call (`missing_state`): its declaration describes its evaluate, which copies it (S11c). A
   tag call ends no `ValidUntilEvaluate` lifetime, only the evaluate that uses the tag does; until
@@ -4583,16 +4838,17 @@ A frame's Present depends on whether the viewport's frame generation is on (its 
 `slDLSSGSetOptions` options in this Present's FG snapshot, `present_frame_generation`; a viewport
 with no known options counts as off, as every viewport does since 11-01, PD5; until then a lost
 metadata read counted as on), decided in one place (`deferral_evaluations::reached`):
+
 - Off: the game's Present reaches ReShade's directly, so it is the first Present after a game list
   executed following the tag call (any queue: `depth_capture::game_executions`; ReShade's own
   immediate lists and DXGI's internal Present list do not count): a count above the tag call's. A
   Present with none since is an earlier frame's, and so is one whose count the tag call's exceeds:
   the Present reads its counts before it takes the deferrals' lock, so a tag call that read after
-  it can already stand in the table. Until 11-01 any other count reached it, so the next frame's
-  copy could be made at the previous frame's Present (lane L-fg, F67; seam rows `P5 deferral's
-  Present without frame generation`). Under real DLSS-G whose options were never observed, the
+  it can already stand in the table.
+  Under real DLSS-G whose options were never observed, the
   copy is therefore made at the first Present after any game execution, which can be an earlier
   frame's paced or generated Present (F69).
+
 - On: DLSS-G presents earlier frames (paced real frames and generated ones) on its own queue while
   the game submits the next frame's work, so a game execution proves nothing. DLSS-G evaluates a
   frame inside that frame's Present, after the frame's tags: while it evaluates every frame of the
@@ -4611,9 +4867,8 @@ metadata read counted as on), decided in one place (`deferral_evaluations::reach
   after its last evaluation still waits, the held copy standing in for it, and each later frame is
   copied at its own Present. Counting from the previous frame's Present instead would end the wait
   at an earlier frame's Present that DLSS-G makes after a frame's tag call and before evaluating it.
-  Until C7 closed (10-26) a deferral waited whenever DLSS-G had evaluated anything in its scope
-  within the source age, so once DLSS-G stopped each frame's copy lapsed unmade until that age
-  passed, and the held copy aged out first. The game-execution record's table shares the queue
+
+  The game-execution record's table shares the queue
   places' safety bound: a queue with no entry takes that of the queue whose newest execution is
   oldest, and a retired queue's entry is freed, so a queue records at its next execution however
   many queues a session creates (since the Assassin's Creed Shadows hotfix of 10-26; before, the
@@ -4632,11 +4887,9 @@ its frame's own (`deferral_evaluations::expired`): one with more Presents since 
 tag call than the earlier frames' generated ones DLSS-G may still present before it (the FG
 options' generated count, 1 while FG is on with no count, none with FG off), and not the first after DLSS-G evaluated a frame
 following that call. The tag call and DLSS-G's evaluation are stamped with the ordinal of the
-Present that presents the frame being recorded (`depth_capture::next_present_ordinal`). Until 10-28
-the source age alone lapsed it, also at its frame's own Present after a hitch of that age between
-the frame's calls and its Present: DLSS-G's evaluation of the frame had stood aside for the
-deferred copy, so the frame had no FG copy and the Present was mono (`inactive_views`), the stereo
-fade restarting, in any game whose FG depth tag is `ValidUntilPresent` and copied there. A null untag of the viewport
+Present that presents the frame being recorded (`depth_capture::next_present_ordinal`).
+
+A null untag of the viewport
 (a null Resource or native) cancels it (`cancelled_by_untag`, owner ruling R7, `untag_cancels`):
 an untag that names the deferred tag's frame token, or that names no frame token (`slSetTag`) or
 whose tag had no frame, cancels it; an untag of another frame leaves it. A cancelled or lapsed
@@ -4645,12 +4898,15 @@ deferral hands its kinds back to DLSS-G's own evaluation at once. The bounded li
 last_refusal=<stage>} ui={deferred=<n> copied=<n> refused=<n>} cancelled_by_untag=<n> lapsed=<n>
 waited_for_frame=<n> pending=<n>` (at most every 5 s, after its totals changed) counts them since
 start.
+
 Known affine `PrecisionInfo` extensions are decoded. For device depth their scale/bias are reflected
 in the texture-space projection coefficients and valid stored-depth range. For tag49 they recover
 positive view distance before reciprocal-depth reconstruction. Changing only the storage encoding
 cannot change the reconstructed geometry or its adaptive stereo gain.
 Unknown or malformed extensions remain unavailable with a
-bounded rejection diagnostic. A supported enabled FG source has priority over NGX,
+bounded rejection diagnostic.
+
+A supported enabled FG source has priority over NGX,
 including while its current capture is pending. Its depth and source-associated camera metadata
 stay together; missing usable FG pixels do not authorize an NGX substitution or cross-API
 projection borrowing. An FG tag call that names no capturable depth is refused, and while the FG
@@ -4672,6 +4928,7 @@ boundary with no copy point of a live scope whose copies DLSS-G's own evaluation
 it withdraws nothing,
 since that evaluation, not the tag, is where the frame's depth is copied, and a withdrawal would
 leave every Present between the tag and the evaluation without a current FG nomination.
+
 The boundary reads DLSS-G's supply (its newest copy of this scope within `fg_silent_ms`) once, and
 that one answer decides both its withdrawal and whether its frame is missed (since 11-01, PD10;
 before, the withdrawal's read was a try-lock that a held lock answered "not supplied" while the
@@ -4680,6 +4937,8 @@ was not missed). A supply from before the viewport's FG On supplies nothing of t
 FG On revokes it (`revoke_evaluation_supply`), as a scope is live only by copies from its enabled
 tick on (since 11-01, round 1's C1; before, a supply of the previous FG period kept the new
 period's missed frames uncounted for up to `fg_silent_ms`, probe row `test_evaluation_supply_read`).
+
+#### DLSS-G's own evaluation
 
 DLSS-G's own NGX evaluation (feature 11, created by Streamline's DLSS-G plugin through the NGX
 exports the add-on already hooks; no new hook and no patch of the DLSS-G module) supplies the FG
@@ -4692,13 +4951,16 @@ generation with the same inputs, skipped and counted as `inner_frames`; an absen
 evaluation per frame) the adapter reads `DLSSG.Depth` through the D3D12 resource getter and then
 the void-pointer getter, `DLSSG.DepthInverted` and `DLSSG.DepthSubrectBaseX`/`BaseY`/`Width`/`Height`
 (every key absent or all four zero is the whole allocation; a partial or malformed rectangle
-refuses the copy as `subrect`). Its scope is the one viewport whose FG options were observed enabled
+refuses the copy as `subrect`).
+
+Its scope is the one viewport whose FG options were observed enabled
 in the current observation epoch; the evaluation takes one fresh observation sequence, ordered with
 every Streamline call. The depth becomes that viewport's FG source (`fg_depth_key(viewport)`,
 `frame_generation_input`) only through a copy recorded on the evaluation's own command list in a
 state observed on that recording (`state_proof::observed_nonzero`, `ngx::frame_generation_input`
 in [`api_contract.h`](../tools/reshade/api_contract.h): no API states the resource's
 state at this call, so none is assumed), with no metadata-only nomination (`pixels_required`).
+
 NGX evaluates on any non-copy queue (`dlssg-guide.txt` 2321-2324, the contract matrix's N7), and
 Streamline runs DLSS-G on its own COMPUTE list and compute queue (Assassin's Creed Shadows 10-24
 refused every `DLSSG.Depth` copy and every UI input as `command_type`). So DLSS-G's inputs are
@@ -4711,7 +4973,9 @@ which DLSS-G's inputs are one case. A compute queue takes its place and fence at
 submission of such a copy. The Present queue reads the copy as any other queue's: once
 that recording was reset and the fence passed. A compute-list copy keeps the FG scope live only once
 the Present queue can read it: its submission carries that fence, Streamline reset the recording and
-the fence passed. Streamline resets its DLSS-G recordings only frames later. Until then, while
+the fence passed.
+
+Streamline resets its DLSS-G recordings only frames later. Until then, while
 none of the FG input's snapshots completed within the source age (FG On's first frames, or a
 GPU-bound game's DLSS-G copy still in flight at its own Present), the newest snapshot of the
 viewport's ordinary SR/RR source of the same epoch, its display lineage, that this queue can read
@@ -4722,15 +4986,15 @@ clock alone and the Present was mono, `retained_depth_expired`), stands in
 (`selection=lineage_snapshot`): at FG On that is the frame's own SR copy. Without one the display holds the viewport's SR copy, of the same
 epoch and younger than the source age, while the acquisition names only the FG copy in flight
 (`source_reason=FG_copy_pending`; DLSS-G's nomination replaces the viewport's SR observation), so
-the handover loses no depth (the display lineage below). Until 10-27 only that retained copy was
-held, older by the frames without depth before FG On, and mono once it passed the source age while
-the frame's own SR copy was readable (`retained_depth_expired`, FG `no_completed_snapshot`; the
-session timelines' `fg-on-dlssg-in-flight-*`). A live scope's own FG copy within the source age is
+the handover loses no depth (the display lineage below).
+A live scope's own FG copy within the source age is
 still held over the stand-in (`frame_generation_holds`); until 10-25 the scope turned live at the
 submission and the SR depth it replaced was
 dropped for a copy still in flight. One never submitted (as when its queue has no place) or never reset turns the scope live
 for nothing; one whose producer fails later (a
-replay, its queue gone) counts as a missed frame (below). DLSS-G's
+replay, its queue gone) counts as a missed frame (below).
+
+DLSS-G's
 accepted copies keep the FG scope live exactly as accepted FG tag copies do, so FG owns the viewport
 for the frames it supplies (the same viewport's SR/RR evaluations and direct NGX copies stand
 aside), and generated Presents
@@ -4740,7 +5004,9 @@ is the viewport's newest frame, without a copy, as a refused FG tag boundary is.
 observation, never finished pixels: it is a missing frame of the lineage (the
 interruption rule below), so the scope's newest completed copy that was not shown
 yet (DLSS-G's previous compute copy, else the frame's SR copy, `lineage_snapshot`) stands in. Either
-way the refused frame has no FG copy, so the scope turns silent. A Streamline FG tag of the frame the evaluation is for keeps precedence: the
+way the refused frame has no FG copy, so the scope turns silent.
+
+A Streamline FG tag of the frame the evaluation is for keeps precedence: the
 evaluation then adds no second copy (`tag_copied`). That frame is the viewport's newest, begun by
 its Streamline constants; a tag call is its own when both name the same frame, or (where
 either names none) when it came after those constants. A frame is named by one key, which the
@@ -4751,10 +5017,9 @@ constants call, so a tag after the first of the frame's two constants calls read
 frame's, and DLSS-G added a second copy). Its copy counts when it was recorded, or
 waits for the frame's Present (a deferred copy, R2), while the scope's newest tag copy is younger
 than the source age (`frame_generation::depth_tag_precedence`): a refused tag hands the frame to
-the evaluation, and a later frame without an FG tag of its own is the evaluation's. Before 10-26
-(the session timelines' known gap C6) any tag copy within the source age kept every later frame's
-evaluation out, so DLSS-G's fresher depth was copied only once that copy's hold expired; on its
-compute list, readable three evaluations later, those Presents were mono. The
+the evaluation, and a later frame without an FG tag of its own is the evaluation's.
+
+The
 depth carries the viewport's own camera evidence as an unframed FG tag does: its history revision,
 the recent camera's depth direction where `DLSSG.DepthInverted` is absent, and the camera's steady
 depth coefficients when both directions agree; `DLSSG.CameraNear`/`CameraFar` are not used, and no
@@ -4767,6 +5032,7 @@ contended metadata write (`read_metadata(true)`, 48 pauses then 16 yields), and 
 SL evaluation's snapshot and of a depth tag boundary (`capture_evaluation`, `capture_depth_tag`):
 until 11-01 such a read refused DLSS-G's copy, made an SL evaluation's snapshot busy, or dropped
 the whole tag boundary (probe row `test_camera_read_retry`).
+
 The same evaluation's `DLSSG.HUDLess`, `DLSSG.Backbuffer`, `DLSSG.UI` and `DLSSG.UIAlpha` (each with
 its own subrectangle, read the same way) are offered to the live UI request of that viewport as one
 batch (`tag_scope=2`, `boundary::frame_generation_evaluation`), under the same observed-state rule.
@@ -4787,6 +5053,7 @@ source age. The tag's
 refusal or failed call hands that kind to the evaluation at once; a kind the tags leave out stays
 the evaluation's. The named `DLSSG.UIAlpha` needs no Streamline header range to be validated
 automatically.
+
 The `Sunshine NGX depth` line reports `dlssg_depth={copied=<n> inner_frames=<n>
 refused=<reason>:<n>,...}` (reasons `no_fg_scope`, `absent`, `null`, `subrect`, `scope_changed`,
 `inactive`, `tag_copied`, or the capture owner's refusal stage such as `missing_state` when the
@@ -4795,6 +5062,8 @@ DLSS-G's list) and `dlssg_ui={offered=<n> captured=<n> refused=<reason>:<n>,...}
 `subrect`, `no_fg_scope`, `no_request`, `tag_copied` (not offered), a UI begin stage such as
 `shape` or `not_newer`, or a capture stage); `none` when nothing was refused. Absent UI keys are
 optional in DLSS-G and are not refusals.
+
+#### Frame Generation depth ownership
 
 Enabled FG owns its viewport's depth only for the frames FG supplied: its scope is live while its
 newest frame outcome is a recorded copy of the FG source of that epoch and viewport that the API
@@ -4815,7 +5084,9 @@ began, that frame had none, so the scope turns silent (`depth_capture::frame_gen
 copy recorded before that miss and readable only after it leaves the scope silent. So a game whose
 FG copies stop (no FG call, a refused or cancelled one, or a DLSS-G evaluation that adds no copy)
 has its SR/RR depth copied from the second frame without an FG copy, ready when the held FG copy
-expires. A copy readable at its own Present (an FG tag's, or DLSS-G's on a direct list) is held
+expires.
+
+A copy readable at its own Present (an FG tag's, or DLSS-G's on a direct list) is held
 past the first frame without one; DLSS-G's compute copy is readable only three of its evaluations
 later, so the held copy is older by then and expires at that frame's Present once real frames take
 about a quarter of the source age (one mono Present; since Step 4 the compute copy is readable at
@@ -4823,10 +5094,8 @@ the next Present that DLSS-G's present queue orders after it, [Queue order](#que
 and since U-C1b its first copy too, so the session tests' known gap C1 closed). Assassin's Creed Shadows (10-24) untags its FG depth in every frame and so cancels almost
 every deferred copy; the rare copy that survived kept the scope live for a second with no further
 FG copy, and FG On did the same, so that viewport showed neither FG nor SR depth for about a second
-each time. Until 10-26 (the continuity invariant's known gap C4) a frame without any FG call
-missed nothing, nor did a frame whose tag left it to a DLSS-G evaluation that never came, so after
-a single FG copy the scope kept the viewport's SR/RR depth out for a second while the display could
-hold that copy only for the source age.
+each time.
+
 A silent FG scope owns nothing: its refused boundaries withdraw nothing (each still ends an earlier
 frame's presenting window, `frame_presenting` above), the same viewport's
 ordinary SR/RR evaluation nominates again (replacing any FG observation of that viewport), the
@@ -4841,7 +5110,9 @@ decision and the display cache's reuse (until 11-01 the cache read the clock aga
 at the age's last millisecond could expire there a tick later: a mono Present at the end of the
 hold although the ordinary candidate was readable). A CPU test pins the age rule on one clock value
 (`test_display_depth_cache.cpp`, `cache_age_on_one_clock`); that the provider passes one read to all
-four is guarded by review only, as no test steps the provider's clock between them. A frame
+four is guarded by review only, as no test steps the provider's clock between them.
+
+A frame
 without an FG copy is thus held as any missing frame of a source is: a game whose FG copies keep
 arriving with an occasional frame without one keeps FG depth and its placement throughout, and
 the SR/RR evaluations nominated meanwhile are ready when the copy expires. Enabled FG still holds
@@ -4850,7 +5121,9 @@ no API source is available: a game with FG on and no SR/RR or NGX depth stays 2D
 its real or generated presentations to the generic depth selector.
 The next accepted FG copy takes the viewport back at once. Assassin's Creed Shadows (10-22) kept FG
 on with no FG depth captured, which shut its working SR depth out for as long as FG stayed on. A
-game whose FG copies keep being accepted keeps FG ownership throughout. A switch between FG and SR
+game whose FG copies keep being accepted keeps FG ownership throughout.
+
+A switch between FG and SR
 depth restarts the placement controller's calibration of the other logical source (its projection
 domain includes the source id; the raw controller keeps a bounded history per source), as it did
 before. That restart is the placement warm-up after an FG switch: the scene gain's initialization
@@ -4861,15 +5134,17 @@ initialization span, which averages the nearest reference over less of the scene
 gain noisier everywhere, or a gain carried from the other source, which is learned on another
 depth (format, crop, resolution or encoding may differ) and is right only where both sources share
 one projection, which nothing proves at the switch. A single FG copy amid frames without one (Shadows, 10-24) still switches twice: it is
-shown at its Present and held while younger than the source age, then SR/RR depth returns. Until
-10-25 the second frame without an FG copy switched to SR depth (and the next FG copy back), and a
-silent scope whose SR copy was not yet readable dropped the held FG copy as a changed source. The
+shown at its Present and held while younger than the source age, then SR/RR depth returns.
+
+The
 queue owner's consumed watermark is shared by the viewport's sources, so after the FG copy SR
 returns with the first snapshot evaluated after it; SR snapshots evaluated before it are never
 picked. When SR copies are readable only frames later (Shadows: another queue, 110-235 ms) the
 hold bridges that delay while it is shorter than the source age, and a longer delay is a loss until
 that snapshot is readable. A per-source watermark would not shorten it: an SR snapshot evaluated
-before the FG copy is past the source age once the FG copy is. A
+before the FG copy is past the source age once the FG copy is.
+
+A
 `Sunshine Streamline frame generation depth scope`
 line reports a required scope turning `silent` and, later, `live` again, at most every 5 s
 (`changes=` counts the turns so far; the line names the newest state); FG Off ends a silent
@@ -4877,7 +5152,9 @@ scope without its own line. Presentations count as FG (`fg` on output and presen
 `depth_output::frame_generation_active`) while a live scope shows its own FG input and at every
 Present of a silent scope, whatever supplies its depth (its viewport's SR/RR source, another view
 or a direct NGX evaluation; until 11-01 only its own viewport, so NGX depth in a silent scope
-logged FG Presents as non-FG). An observed FG Off (`slDLSSGSetOptions` mode 0, or an
+logged FG Presents as non-FG).
+
+An observed FG Off (`slDLSSGSetOptions` mode 0, or an
 options call that failed) retires only the FG role of that viewport's display lineage
 (`retire_source`), once: an Off that repeats the committed Off, or a failed call that repeats a
 failed one, in the same epoch and options revision retires nothing new (11-01, lane L-fg, F3;
@@ -4897,13 +5174,9 @@ transition resurrects one. The
 queue's API association ends, but nothing else of the lineage is revoked. The lineage's owner,
 established on the FG role or already on the viewport's ordinary source (a Present before the Off
 selects a refused FG frame's SR head as the source, ready or not), is floored at that shown copy
-(so no copy published before the one it showed returns). Until 10-31 every scope copy was
-invalidated, so DLSS-G's compute copy in flight at its own Present never showed after the Off and
-the display held the older copy beside it (the session timelines' seeds 40e5fd9a22d273bc and
-64863a396a5d6dd5), or the queue lost its association and the Present was mono (117a6b99131447b1);
-and the floor was the owner's last selected copy, matched only on the FG role, so a pending FG copy
-never shown became the floor and an owner already on the ordinary source took none (seed
-c40a42f921da5ba0 at frame 149 showed frame 144's SR copy after frame 146's FG copy). The FG role's
+(so no copy published before the one it showed returns).
+
+The FG role's
 owner keeps its last selected copy as the handover floor of `establish_provider`, and it keeps its
 consumed frame (the viewport's FG and SR inputs share one sequence per epoch, so no copy of an
 earlier frame returns; a copy the Present selected before the Off and its consumer copied after it,
@@ -4921,13 +5194,15 @@ whose own completed copy is refused (published before a gap, consumed, of anothe
 readable here takes its lineage's stand-in as one with none does: until 10-28 the Present held the
 display's older copy beside the lineage's readable SR copy (the session timelines' seed
 d0dd7845ac141ad2, at an FG renewal after the scope's held copy was dropped).
+
 While another viewport's view in that epoch is active, the scope's view passes to the viewport's
 ordinary source as well, whether or not its nomination is the namespace's newest: the viewport keeps
 its call as a view, so FG Off leaves two active views that tie at once (below; no FG scope breaks
-their tie any more). Until 11-01 the view went there, and the other viewport was the one active view
-until this viewport's next evaluation, so the other viewport's copy showed at FG Off's next Present
-(a view that stopped evaluating, past the source age, makes nothing ambiguous). An NGX copy published after the shown
-FG copy takes the queue as at any handover, which makes the SR copies before it historical. The FG
+their tie any more).
+An NGX copy published after the shown
+FG copy takes the queue as at any handover, which makes the SR copies before it historical.
+
+The FG
 role stays retired until FG On (`frame_generation_restored`, the options call that turns FG on
 again; the capture owner keeps four viewports' retirement marks, and a new mark takes the slot of a
 mark of an earlier epoch first (marks are never cleared, and it serves only copies of a device that was
@@ -4940,29 +5215,27 @@ evaluation's observation serial below the call's) or while the role stays retire
 own depth of the display lineage, the viewport's ordinary source, never its FG input
 (`frame_generation_retired`): the probe re-keys a late Off's FG tag copy deferred to its frame's
 Present and DLSS-G's evaluation racing the options call, and the capture owner records and
-evaluates any FG input of a retired role as the ordinary source as well, under its lock. Every
+evaluates any FG input of a retired role as the ordinary source as well, under its lock.
+
+Every
 ordinary evaluation of a viewport whose FG options are observed off, or whose role is retired,
-supersedes the viewport's FG view (not one whose FG is merely unknown or ambiguous). Until
-10-28 such a copy became the viewport's FG view again beside its SR view: every Present after the
-Off read two active views (`ambiguous_views`), moved the gap watermark over each readable SR copy
-and held the stale FG copy until it expired (the 10-28 review's P1, in any game whose FG depth tag
-is copied at its Present, and at any Off racing DLSS-G's evaluation). Where a pending or missing
+supersedes the viewport's FG view (not one whose FG is merely unknown or ambiguous).
+Where a pending or missing
 FG head's own completed copy is of a frame before FG Off retired the role (its sequence at or below
 the retiring options call's serial: a copy a race recorded after the Off) and its lineage's SR
 stand-in is admissible, the newer frame by sequence shows (until 10-28 the FG copy, tried first,
 showed at FG On beside a readable SR copy of a later frame); any other completed FG copy keeps its
-precedence over the SR stand-in, as the scope's copies own their viewport. Until
-10-28 FG Off moved the owner's admission watermark to the newest capture, or left a namespace head
-no view named, which the next Present read as an interruption: either revoked the viewport's SR
-copies recorded since the shown FG copy, so a Present before the next SR copy was readable held the
-older FG copy (`completed_before_gap`), or went mono once that passed the source age, and a
-released association could hand the queue to Generic. A Present selects a nominated SR copy as
+precedence over the SR stand-in, as the scope's copies own their viewport.
+
+A Present selects a nominated SR copy as
 the source whether or not its pixels are readable yet, so an FG owner meets a later SR copy at FG
 Off only when the options call comes after the frame's evaluations and before its Present, or the
 SR list is executed after its Present; an SR owner meets a DLSS-G nomination as the newest when the
 Off lands between it and the next SR evaluation. The `completed_before_gap` losses at FG Off in
 Assassin's Creed Shadows' logs of 10-24 to 10-27 came from its refused SR nominations instead,
-missing frames since 10-28 (below). The finished FG copy is
+missing frames since 10-28 (below).
+
+The finished FG copy is
 held across FG Off within its source age, as any source's missing frame is: the queue stays the
 API's while the display holds an FG copy, or any Streamline copy of the viewport whose FG role FG
 Off retired (until FG On; the copy of its ordinary source a silent scope let the display show),
@@ -4973,7 +5246,9 @@ hold it, and the same
 viewport's ordinary SR/RR source of the copy's epoch, which follows it, takes the viewport only at
 its first readable frame; while that source is pending (as an SR copy on another queue is until its
 recording retired) the FG copy is held (readiness lines show `source_action=hold
-source_reason=FG_successor_pending`). This is one rule for both directions: a viewport's Streamline
+source_reason=FG_successor_pending`).
+
+This is one rule for both directions: a viewport's Streamline
 FG input and its ordinary SR/RR source of one epoch are one display lineage, whose newcomer takes
 the viewport at its first readable frame while the predecessor's copy is held within the source age
 (`decide_display`, `sunshine_game3d::depth_output::detail::lineage_successor`). So FG On, or a scope that supplies
@@ -4986,10 +5261,9 @@ the lineage's other source replaces the copy, except that a silent scope's own F
 FG On is held over it (`frame_generation_holds`, above); another viewport's, epoch's or provider's
 source drops it. A silent scope's selection follows the same rule, so FG turned on again within
 that hold keeps the copy until the scope supplies. Once the copy
-expired the queue may hand over to Generic. Until 10-26 (the session tests' continuity gap C8) FG
-Off dropped the FG copy at once, as a changed source while the SR copy was in flight or as a released
-association at a color-only Present, so in Assassin's Creed Shadows each FG Off could lose depth
-until SR was readable (110-235 ms). A failed or ambiguous FG-options observation also revokes the old FG scope
+expired the queue may hand over to Generic.
+
+A failed or ambiguous FG-options observation also revokes the old FG scope
 and its retained display pixels, but does not confirm that FG is Off. Selection excludes those
 unconfirmed FG inputs and permits independently validated ordinary SL or NGX depth, with the
 selected capture's own encoding and camera. No FG read is busy since 11-01: every read gets the
@@ -5007,6 +5281,8 @@ its old ordinary evaluation observation. Other viewports still nominate their ow
 confirmed FG scope's viewport breaks their tie (below). No cross-API
 projection borrowing is needed.
 
+#### Holding depth across Presents
+
 When a presentation has no newly readable depth (a generated FG frame, a pending, failed or
 missing successor, or an evaluation without depth), the provider holds the last real depth already
 copied into its private display texture. One rule serves SR, FG and NGX. The completed-snapshot
@@ -5019,14 +5295,13 @@ kind: `depth_format_changed`) or encoding (`depth_encoding_changed`), when the e
 changes, or at the age bound below. A selected snapshot of a new render size of the same source
 (dynamic resolution) does not end it: the held copy keeps its own allocation and active rectangle,
 which consumers map to the screen like any crop, until the new size's first copy replaces it.
+
 No older depth follows newer (owner ruling 10-30 Q3): a selected copy of the retained copy's display
 lineage (its viewport's Streamline FG input or ordinary SR/RR source of its epoch) published before
 the retained copy (capture ids follow publication order) never replaces it, readable or not; the
 retained copy is held (`source_reason=retained_newer_copy`) until a copy published after it is
-readable or it expires, and that older copy's storage and encoding end nothing. Until 10-31 FG Off
-could show the lineage's SR copy that the FG hold had kept off-screen, two frames older than the
-held FG copy, and hold it for about 125 ms (the session timelines' seed c40a42f921da5ba0 at frame
-149).
+readable or it expires, and that older copy's storage and encoding end nothing.
+
 A readable snapshot whose copy into the display texture fails is such a failed successor. The
 consumer records that copy only once every check passed, so a failure leaves the display texture
 as the last successful copy left it, and the same rules hold that copy (readiness lines show
@@ -5034,15 +5309,13 @@ as the last successful copy left it, and the same rules hold that copy (readines
 Present is mono (`display_copy_failed`). A failure refuses only the snapshot's pixels: an
 observation loss, for one, invalidates the recordings open when it happened, the consumer's among
 them (`consumer=recording_invalid`), never a copy already finished in the display texture on the
-presenting queue. Until 10-26 every failed copy dropped the retained copy, so the first command
-queue a game created while depth was live (the native observer installs its hook for it, an
-observation loss: `loss=global_observation_loss`), as a DLSS-G swapchain's queue the first time
-frame generation presents, made one Present mono while a copy younger than the source age was
-retained (the session tests' continuity gap C3). A copy of a new render size or format goes into
+presenting queue.
+A copy of a new render size or format goes into
 the other retained display entry or a new one, which becomes the shown display only once the copy
 succeeded, so a failure there holds the retained copy on the shown display too (until 11-01 the
 display switched to the new entry and dropped the retained copy before the copy was tried, so a
 failure at a render-size step was mono; the native provider fixture's `SL-display-failed-copy-*`).
+
 Explicit source interruptions advance the queue's admission watermark, preventing
 pre-interruption captures from returning: a newest nomination whose views are ambiguous (two
 viewports evaluating) or inactive, one past the source age that the Present does not present
@@ -5060,11 +5333,12 @@ for this (`selection_policy::tie_epoch`, `tie_viewport`, which the FG view sets 
 with a declared generated count). Dynamic mode with `numFramesToGenerate` 0 names no tie
 viewport: the SDK header does not say whether it then generates frames (above), so it is no
 confirmed binding and the tie stays (fail safe; with one active view such a scope still owns its
-viewport). Until late on 11-01 its viewport broke the tie (the contract matrix's pending row
-`S19-dynamic-zero-frames`). When exactly one active view is that
+viewport).
+When exactly one active view is that
 viewport's, the Present selects as if it were the one active view: that viewport's newest nomination
 is the head, and only its display lineage is picked or stands in (its FG input, its ordinary
 source, their completed snapshots), never another viewport's copy, and nothing is interrupted.
+
 Without a confirmed scope (FG off, unknown, or an ambiguous or unavailable read, which excludes FG
 input), or with no single active view of its viewport (it has none, or its FG and ordinary views are
 both active), the tie stays. One active view needs no tie-break and is selected as before, whichever
@@ -5073,7 +5347,9 @@ the other viewport's evaluation took a later sequence (one sequence serves every
 thread; DLSS-G's evaluation on the present thread, a deferred FG tag copy at its Present) still
 advances its view unless a newer call of its own viewport began since (until 11-01 it changed
 nothing, so the bound view kept its previous frame, whose copy was shown, and the call's own copy
-never showed: the R5 review's R5-17). The namespace keeps one nomination in progress and one attempt
+never showed: the R5 review's R5-17).
+
+The namespace keeps one nomination in progress and one attempt
 status, its newest nomination's: a bound viewport's nomination in progress after the other
 viewport's evaluation began reads as a missing frame (the same stand-in or hold, no watermark
 moved; a readable nested NGX copy may take that Present, as for any missing frame), and a bound
@@ -5084,7 +5360,9 @@ whose viewport stopped evaluating is replaced first, but with five or more activ
 the bound one may go, and the Present stays mono (fail safe, as before 11-01). It also takes the
 FG viewport for the presented camera, as DLSS-G does: that viewport's depth is mapped to the whole
 image of every Present that selects it, so split screen with FG options left on, or a second
-swapchain presenting the other viewport, is out of scope. FG Off ties the views again at once (the FG scope's view passes to the
+swapchain presenting the other viewport, is out of scope.
+
+FG Off ties the views again at once (the FG scope's view passes to the
 viewport's ordinary source, above), so the display holds its FG copy within the source age only when
 the newest nomination is that viewport's (`FG_successor_pending`), and drops it otherwise; where the
 viewport's ordinary view is newer than its FG view (an SR evaluation with FG route none keeps both),
@@ -5095,22 +5373,20 @@ viewport switch selects the new viewport's lineage alone and drops the old viewp
 (`source_changed`, or `FG_scope_changed` under a required scope) until the new viewport's first
 readable copy; an options store that knows both viewports' modes enabled reads ambiguous until the
 old viewport's camera record goes, and the views tie meanwhile, while the old viewport's confirmed
-Off binds nothing, so the new viewport's scope is read at once. A confirmed Off of any viewport binds
+Off binds nothing, so the new viewport's scope is read at once.
+
+A confirmed Off of any viewport binds
 no FG scope: beside one enabled viewport that viewport is the scope, and with none enabled the read
 is the Off of the lowest viewport id (11-01, lane L-fg, R5-3; until then any two viewports' known
 options read ambiguous, so a game that sets Off on its second SR viewport each frame had no
 confirmed scope, no tie-break and no FG input while both rendered; contract cells `sl_views` with
-`other_options=off`, probe row `test_any_viewport_read_beside_off`). Until R5-3's fix review the
-all-Off read was the newest Off, whose sequence every call rewrites: with Off set on two viewports
-each frame it named either one by the calls' order around the Present's read, and each flip moved
-the UI's FG viewport, which keys its source qualification where no Streamline UI tag names a scope,
-so the qualification restarted (probe row `test_all_off_read_is_stable`). The other viewport keeps copying its
+`other_options=off`, probe row `test_any_viewport_read_beside_off`).
+The other viewport keeps copying its
 depth every frame although no Present can show it while the tie is broken (a limit: skipping it
 would need the FG viewport's activity at the copy point, and the copy is the depth to show if the FG
-viewport stops evaluating while the scope is silent). Until 11-01 two active SR viewports were mono
-also with FG bound to one of them (the contract matrix's pending row `S19-two-active`), and at FG Off
-the other viewport could be the one active view until this viewport's next evaluation, its copy
-shown at the next Present. So does ownership moving to the other provider: every copy recorded before
+viewport stops evaluating while the scope is silent).
+
+So does ownership moving to the other provider: every copy recorded before
 the new owner's chosen copy, and the previous owner's last selected copy, is historical
 (`establish_provider`), because the consumed watermark restarts there and cannot compare the two
 providers' sequences, so the previous provider's copy already shown, or one older than the new
@@ -5124,6 +5400,7 @@ readable source, only a live one: the owner keeps selection and the display hold
 other provider's next copy is readable, one frame at most (until 10-28 a failing owner handed over
 to it, older depth after newer, and its own shown copy then stood in again as its missing frame's,
 flipping ownership back).
+
 A failed, invalid or nomination-invalid newest nomination, one refused before its capture existed
 (a tag whose state cannot be proven, an unsupported lifetime, a hook that returned without
 nominating) and one without pixels the presenting queue can read (a metadata-only nomination's
@@ -5135,14 +5412,11 @@ the source age or presented by this Present, exactly as a pending one is: it mov
 source age, not yet shown, the same storage where the head has a capture) stands in at once
 (`selection=completed_snapshot`, or `lineage_snapshot` for an FG input's SR copy; the readiness
 line's `newest_sequence=` names the missing frame). Without such a copy its own result and reason
-stay, and the display holds as for any missing frame. Until 10-28 every such nomination revoked
-depth: the Present held an older copy while the frame's completed copy was readable, the next
-Present found that copy `completed_before_gap`, and a second failure within the source age left
-the held copy to expire, mono while newer copies were readable (Assassin's Creed Shadows' 10-25
-losses above; about 1 s of mono on the session fixture with every other SR tag unprovable; with FG
-on, a refused DLSS-G attempt revoked the previous frame's compute copy). A nomination in progress
+stay, and the display holds as for any missing frame.
+A nomination in progress
 takes the same stand-in (below). A frame's own copy that this Present still presents is no
 interruption either.
+
 Reused real depth retains its applied gain, zero plane, crop and jitter and does not advance
 range learning or gain adaptation. It takes the scene exactly as the real frame resolved it,
 placed or still calibrating, so a generated frame shows depth whenever its real frame does.
@@ -5151,12 +5425,15 @@ depth during range calibration (the first second after FG starts) or after a cam
 multi frame generation that flickered up to four flat frames per real frame. Reducing user strength, including setting zero, applies
 immediately; increasing strength waits for fresh real depth so reused geometry cannot acquire
 more disparity without a fresh placement decision.
+
 Every pass renders the new effects-input color and publishes a new SBS image; it no longer holds
 the previous complete SBS image. This is deliberately approximate temporal matching, not generated
 depth or proof of real/generated presentation identity. Fast object/camera motion can produce edge
 distortion. No extra game-resource copy, shader, GPU queue or wait is introduced for reuse.
 Interpolating depth for FG 2x from motion vectors and two real depth frames is future work.
 The current implementation does not synthesize depth for generated frames.
+
+#### Freshness limit
 
 Nomination, admission of completed snapshots and display-depth reuse share one freshness limit:
 less than 250 ms from the original depth capture timestamp, defined by `source_age_ms` in
@@ -5169,28 +5446,33 @@ until a fresh copy succeeds. An export stop (a focus loss, or a published Presen
 not render) invalidates it once, after its `export inactive` line. While the export stays inactive the
 provider keeps its bounded reuse, as the renderer keeps running: invalidating on every background
 Present cleared each real frame's copy before its generated presentations could hold it.
+
 Assassin's Creed Shadows with FG on (10-23) logged `lost reason=no_retained_depth
 selection=completed_already_consumed` for every generated Present during the 42 s its window was
 in the background; nothing was streamed then, and with the window in the foreground its generated
 presentations held their real frames' SR depth throughout. A nomination gap cannot prove an
 as-yet unknown depth storage; its same-source reuse remains subject to the short bound and color
-dimensions. Placement calibration is keyed to the
+dimensions.
+
+Placement calibration is keyed to the
 logical source, never to a pixel size (below), so a render-size change neither resets nor moves it;
 its statistics are per-pixel means over each copy's own active rectangle. The provider counts
 render-size changes of one source on a `Sunshine depth render size` line (at most every 5 s while
 the size changes): `changed=` copies of a new size and `held=` Presents that held the previous
 size's copy while the next was pending since the last line, `total=`, the smallest and largest
 active extent and the current allocation; the readiness report lists them as information, never
-as a depth gap. Under required FG a present without a nomination still names the FG scope but no
-sequence; that gap holds the retained copy instead of reading as a source change. Before this, The
-Witcher 3 with FG on (one to four generated frames) dropped depth for 94-172 ms whenever one real
-frame's FG tag capture was refused (`status=unsupported_lifetime`, reported as
-`source_changed`). A newest nomination refused before its capture existed names its source by its
+as a depth gap.
+
+Under required FG a present without a nomination still names the FG scope but no
+sequence; that gap holds the retained copy instead of reading as a source change.
+A newest nomination refused before its capture existed names its source by its
 view (`capture_pick::named`), also beside ambiguous or inactive views, so the retained copy is held
 only when it is that source's or its FG/SR lineage's; another viewport's first refused attempt, or a
 recreated NGX feature's first evaluate without depth, drops it (`source_changed`; until 10-28 such a
 pick named no source and the previous viewport's or feature's copy was held for up to the source
 age). Source pointers may rotate normally without invalidating the private copied depth.
+
+#### Metadata losses and camera evidence
 
 Metadata bookkeeping never discards finished pixels. An SL camera reset, invalid or missing camera
 constants, a null or replaced tag and an observation loss affect only later evaluations: a reset
@@ -5209,6 +5491,7 @@ which stands in as a missing frame's (the interruption rule above; until 10-28 i
 copy). Untags are counted on a `Sunshine Streamline depth untag` line (at
 most every 5 s, `untags=` total, `resource=null` or `null_native`); the
 `zero-base resource compatibility` line is written only for a tag with a real native.
+
 Only a real observation loss (contended or failed hook bookkeeping, a failed
 SDK call or lifecycle) advances the Streamline observation revision. A frame-token request that
 finds another thread writing the token table retries briefly (a few microseconds, still
@@ -5222,6 +5505,7 @@ options only once. The reset feedback discards old scene measurements
 while retaining established gain and zero placement; it does not force a valid current depth frame
 to render mono. The Witcher 3 exercises both cases: another viewport sends reset constants every
 frame, and the depth tag is cleared after each evaluation.
+
 Depth direction is a fixed convention of a viewport, unlike its matrices. When a capture has no
 frame-correlated camera (The Witcher 3's FG depth arrives this way while its camera is valid), a
 valid camera of the same viewport seen within the source age still supplies the
@@ -5234,6 +5518,7 @@ source (epoch, source and viewport) within the source age, the capture renders w
 coefficients, gain and zero plane, advances no calibration and carries no jitter. The Witcher 3
 misses the camera of a few SR evaluations each second: each such frame previously rendered mono,
 because raw calibration never completed there, and restarted the 500 ms strength ramp on return.
+
 The `Sunshine 3D Streamline scale` line counts these frames as `camera_missing_holds`. The
 source age is shown time: for the Present right after the one that showed that placement (with
 ready depth of the same source), it runs to that Present, so a pause in Presents alone (a game
@@ -5242,10 +5527,13 @@ strength (owner ruling 10-27; until the 10-27 review such a frame after a pause 
 went to the raw controller, mono, and faded in again). A run of camera-less Presents ends one
 Present after the source age of shown time, and a second pause ends the hold. A placement older
 than that, a capture after a depth gap or from another source still takes the raw controller.
+
 Reused frames preserve the real capture's sequence/timestamp/projection, skip new depth readback
 and calibration updates, and keep the last matching resolved scene parameters. The strength slider
 still applies. Neither reuse nor a new pending nomination extends the age limit. The overlay marks
 `Previous real frame (FG)` instead of presenting reused depth as freshly captured.
+
+#### In-progress nominations and pool retention
 
 The capture owner publishes an in-progress nomination with its evaluation watermark: every
 nominated evaluation's, and an NGX or live DLSS-G evaluation's from its begin
@@ -5262,9 +5550,8 @@ attempt ends recorded (a pending successor) or refused (a missing frame, the int
 above), and either takes the source's newest completed, unconsumed copy that passes the pending
 path's checks, so that copy stands in at once (`selection=completed_snapshot`, or
 `lineage_snapshot` for an FG input's SR copy) and the Present holds only without one
-(`pending_nomination`). Until 10-28 it always held, one frame behind the readable copy at each
-such Present (Assassin's Creed Shadows' FG Presents racing its SR evaluates), because a refusal then
-marked a gap. Missing/invalid attempts withdraw that intent, and the refused attempt that follows is
+(`pending_nomination`).
+Missing/invalid attempts withdraw that intent, and the refused attempt that follows is
 a missing frame, which marks no gap either since 10-28; an older call returning cannot clear a
 newer intent. The explicit bounded reuse policy above may use its private previous depth during
 this gap; GPU resource retirement is unchanged.
@@ -5283,19 +5570,19 @@ once, so the Present's idle sweep or another record could recycle it before the 
 then held an older copy or went mono). The pool keeps these for every head a Present can take
 (`selectable_head`): the provider's newest nomination, and the newest nomination of each active
 view, which a confirmed FG scope's viewport makes the head where it breaks a tie of active views
-(owner ruling R5, below); a head's stand-ins are copies of its viewport only. Until 11-01 only the
-namespace's newest nomination was kept, so with the tie broken on the other viewport its newest
-copy, readable from its list's Reset on another queue, or its FG lineage's SR stand-in at FG On
-could be recycled by the other viewport's record or the idle sweep before the Present, which then
-held or went mono (the R5 review's R5-1). A record's storage is checked before its retention
+(owner ruling R5, below); a head's stand-ins are copies of its viewport only.
+A record's storage is checked before its retention
 (`reclaimable`, since 11-01): a copy still in flight needs no retention scan, and a copy whose fence
 completes between the two reads stays as the stand-in it just became (until then retention read
-the fence first, for every copy: the final review's F66). Supersession, failure or invalidation releases the current record's authority hold;
+the fence first, for every copy: the final review's F66).
+
+Supersession, failure or invalidation releases the current record's authority hold;
 completed-fallback eligibility and all GPU retirement requirements still apply before storage can
 be reused. This uses the existing bounded pool and does not extend capture freshness or authorize
 reading expired depth. Once per Present, every other reusable record drops its game resource,
 device and recording references and keeps only its private allocation; idle allocations beyond
 256 MB are released. A hitch therefore cannot leave the pool holding old game depth buffers.
+
 While API depth owns the pass, Generic's unselected rotation members retire on their usual delay.
 In the 32-slot colour/mask pool, live snapshots (`record_local_texture`) and Dump 3D copies keep
 separate byte budgets: dumps 256 MB, live snapshots eight of the requested size and at least
@@ -5325,6 +5612,8 @@ Pool reclamation composes two independent checks: whether the record is still lo
 required by source selection, and whether its GPU storage has retired. Metadata-only records
 retain their existing no-GPU-storage semantics. Neither a GPU fence completing nor logical
 supersession by itself permits recycling a pixel-backed slot.
+
+#### Output, readiness and evidence log lines
 
 `Sunshine SBS output` reports cumulative per-runtime Game 3D publication counters at most once
 every five seconds, with or without FG: `published` and, of those, `fg` with frame generation
@@ -5402,6 +5691,8 @@ That fixture and its separate-queue NGX regression run on native rendering with 
 see [source and submission validation](../tools/reshade/README.md#source-and-submission-validation).
 None of these fixtures establishes a real game's FG intermediate-color correspondence.
 
+#### Scene-depth contract and the direct provider
+
 Version-specific adapters translate to one plain scene-depth contract: provider and logical source
 identity, optional validated projection, depth direction, resource extent, optional state hints and
 capture lifetime. The identity is a `source_key`
@@ -5437,6 +5728,7 @@ allocation, and by the capture (`resource_region`), both `malformed`. With a nul
 extent a declared size must be the allocation's own (`malformed` otherwise), and an undeclared size
 takes the retained allocation's for the jitter denominator. UI tags follow the same extent rule
 (a null extent is the full-size input the UI request wants).
+
 A copy is recorded on the list its API call supplied, DIRECT or COMPUTE: NGX evaluates on any
 non-copy queue (DLSS-G's guide: "executed on a non-copy command queue"; the SR guide's inputs are
 "read by a compute shader"), and Streamline's evaluate and tag calls require only a command buffer
@@ -5451,7 +5743,9 @@ pixel-shader, render-target or resolve bit (GENERIC_READ among them) is refused 
 (`texture_reference::rest`, fixed at allocation), since a compute list cannot name the
 pixel-shader state a direct list's depth snapshot rests in; every copy into or out of storage
 starts and ends at its own rest, so a direct list may reuse COMMON storage and a compute list takes
-only COMMON storage. A COMPUTE queue, which ReShade does not report, takes a place and its own
+only COMMON storage.
+
+A COMPUTE queue, which ReShade does not report, takes a place and its own
 fence at its first submission of a copy awaiting its producer (`register_compute_producer`, only
 after a compute-list copy was ever recorded), and the Present queue reads that copy as any other
 queue's: once its recording was reset and the fence passed. Every DIRECT queue ReShade reports takes
@@ -5464,12 +5758,14 @@ UI inputs as `capacity`). Only while every place is busy does a compute queue fi
 compute-list copy is then refused at its call (`exhausted`, stage `capacity`) rather than recorded
 as a GPU copy nothing could read, until a place frees or turns idle (since the Stage 3 batch B
 review; before, such a copy was recorded on every evaluate and discarded at its recording's Reset).
+
 A capture refused at the queue places, the source table or a snapshot pool is reported once per
 bound (`Sunshine capture capacity`, a warning). Such a copy is its FG scope's accepted
 copy (`frame_generation_scope_live`) only once the Present queue can read it, so a copy never
 submitted or never reset keeps no other depth out of its viewport, and an FG copy whose producer
 fails later leaves its frame missed (`frame_generation_missed`); a direct-list copy is accepted at
 its call's success. The consumer's own list stays the Present queue's DIRECT list.
+
 Native capture copies an `OnlyValidNow` tag only inside the call that supplied it: the synchronous
 v2 tag boundary, with or without FG, or the evaluate a local input came with, where `sl_core_api.h`
 makes local tags current ("they are considered to be a 'local' tags and do NOT interact with same
@@ -5483,8 +5779,9 @@ instead of beginning an evaluation of the viewport without a copy
 ([`api_contract.h`](../tools/reshade/api_contract.h) `keeps_tag_call_copy`). The same holds when the
 frame's untag (a null `slSetTagForFrame` or `slSetTag`) ended that tag after its call: the
 evaluation then reads no depth tag (`missing-depth`), and judges the call the untag ended in its
-place. Until 10-26 it began one, so outside frame generation such a frame's Present was mono (the
-API contract matrix's `S1-evaluate` row, and its untag form, which the session timelines found). Native capture still declines
+place.
+
+Native capture still declines
 unknown depth encodings, unknown resource states or layouts and ambiguous viewports (two active
 viewports whose tie no confirmed FG scope's viewport breaks, R5). One rule
 ([`depth_view_format.h`](../tools/reshade/depth_view_format.h)), shared by the capture, the
@@ -5496,7 +5793,9 @@ without one R16_UNORM only for device depth. A linear R16_TYPELESS without a dec
 (`unsupported_resource`) rather than guessed. A mip chain is copied at mip 0 into a single-mip
 snapshot (only subresource 0 is transitioned, and barriers on other subresources do not change its
 state); arrays, MSAA and 3D textures stay refused, and the V1.1.1 adapter keeps its single-mip
-shape. For V1.1.1, an
+shape.
+
+For V1.1.1, an
 explicit nonzero tag state takes priority. If omitted, its adapter reads the provider's resource
 state at evaluation entry, just as that version's DLSS implementation does. This private,
 version-pinned encoding is enabled only after validating the loaded `sl.common` version too.
@@ -5506,7 +5805,9 @@ transitioning, copying and restoring only depth plane 0. Stencil is neither copi
 malformed or missing metadata still requires observed nonzero state on the actual command
 recording. An observed transition that conflicts with a declaration rejects capture, except where a
 frame-generation tag call copies a longer-lived tag, whose declaration describes its later use (the
-recorded state is copied there, S11, above); an incomplete transition always does. An enhanced
+recorded state is copied there, S11, above); an incomplete transition always does.
+
+An enhanced
 (CommandList7) texture barrier that includes subresource 0 sets that texture's layout and access
 on the recording; other subresources keep subresource 0's. Once one has executed, a later copy
 whose recording names nothing never takes a legacy barrier on that texture (the enhanced-layout
@@ -5518,7 +5819,9 @@ no legacy equivalent for queue-specific layouts, so such a copy uses the list's 
 observed layout and access after all prior work (`SyncBefore=ALL`) for COPY_SOURCE, in its
 direct-queue form for a direct-queue layout (a COMMON layout already admits copy reads, so only
 the access changes), and restores both with `SyncAfter=ALL`, so every later command waits for the
-copy. Admissible layouts are those a direct list can copy from: COMMON, GENERIC_READ,
+copy.
+
+Admissible layouts are those a direct list can copy from: COMMON, GENERIC_READ,
 RENDER_TARGET, UNORDERED_ACCESS, DEPTH_STENCIL_WRITE/READ, SHADER_RESOURCE, COPY_SOURCE/DEST,
 RESOLVE_SOURCE, RESOLVE_DEST (since Stage 3 batch B, the matrix's D2; before, it and the legacy
 RESOLVE_DEST state were refused) and their direct-queue forms, and on a COMPUTE list those its
@@ -5534,7 +5837,9 @@ only through the contract's equivalent-layout table (pixel or non-pixel shader r
 SHADER_RESOURCE, DEPTH_READ with or without them DEPTH_STENCIL_READ,
 GENERIC_READ, COPY_SOURCE and so on); any other declaration conflicts. The NGX rejection line
 reports `enhanced=1 layout=<D3D12_BARRIER_LAYOUT> access=0x<D3D12_BARRIER_ACCESS>`, with
-`observed_state` the layout's legacy equivalent (`0xffffffff` without one). A legacy split barrier's
+`observed_state` the layout's legacy equivalent (`0xffffffff` without one).
+
+A legacy split barrier's
 BEGIN_ONLY on subresource 0 (or all) leaves the state in transition, refused as
 `incomplete_state` (`split=1` on the NGX rejection line), until its END_ONLY or a later plain
 transition defines it; a split of another subresource leaves subresource 0's state. A barrier
@@ -5543,10 +5848,14 @@ its BEGIN_ONLY's (Split Barriers: the barrier that ends a split has the same sta
 D4c, since Stage 3 batch B, before which the END's state was taken), or a legacy and an enhanced
 barrier inside each other's pending split blocks the affected resource for that recording until Reset
 (`incomplete_state`), and no later barrier clears that block; unrelated
-resources remain eligible, and enhanced global or buffer barriers change no texture state. Per-resource state
+resources remain eligible, and enhanced global or buffer barriers change no texture state.
+
+Per-resource state
 storage grows with the actual command recording and reuses its allocation on Reset; unrelated
 resources cannot invalidate depth by exceeding a fixed entry count. An actual state-storage
 allocation failure conservatively blocks the whole recording.
+
+#### Admission and command-list observation
 
 Admission blocks only what can change the copied resource's state, because every capture copies
 where the SDK consumes its source (the tag call or the evaluation), where the game must keep that
@@ -5558,6 +5867,7 @@ memory every frame, and treating a wildcard alias as fatal had refused every DLS
 changes no state either. Generic's end-of-frame copy is at no SDK point and keeps its own alias
 rule: an aliasing barrier naming its source, or naming nothing, after the source's last barrier
 leaves it unproven and refuses the copy. Already-owned copies retain their normal lifetime checks. No state is guessed from texture type.
+
 The [public ABI families](#streamline-abi-compatibility) share these capture checks; broad version
 admission does not broaden the private 1.1.1 resource-state encoding. Resource identity remains
 attached to the native resource when temporary metadata expires, so rotating buffers retain their
@@ -5566,6 +5876,7 @@ packet as evidence of absent depth or camera metadata.
 Failed V1 state lookups additionally report the actual resource format/shape and the private
 property result, size and encoded value at most once per five seconds. This distinguishes a
 supported module from a usable state lookup without enabling per-draw diagnostic tracking.
+
 Provider handoff logs distinguish native capture readiness from shader-facing readiness. They
 report display-texture/view creation and consumer-command admission separately, and report
 projection availability from the captured metadata. A ready native packet does not imply that
@@ -5574,6 +5885,7 @@ Failed capture logs retain the first invalidation cause and a coherent snapshot 
 submission and fence facts. Observer counters separately identify barrier/submission snapshot
 failures and discovery contention. These bounded diagnostics distinguish observation loss, actual
 evaluation failure and recording/queue lifetime failures without changing rendering admission.
+
 Native barrier and submission batches have no fixed-count admission cutoff. Small snapshots use
 inline storage; larger snapshots allocate invocation-owned storage before calling the original.
 The application still receives its original single call, count and arguments. Post-call observation
@@ -5604,7 +5916,9 @@ Barrier where its object has it) is a registered module slot that still holds th
 a lost one is retired for good and revokes evidence, delivered at the next poll when the loss is
 found inside the suppressed submission callback, where it was dropped before), or holds one of the
 hooks in the list's own table: a table inside the list object itself, within its first 64 KiB
-(D3D12Core 1.619's at object+0x5c8), which no other list shares. The execution hook writes the hooks
+(D3D12Core 1.619's at object+0x5c8), which no other list shares.
+
+The execution hook writes the hooks
 there: for each executed list a recording cookie names, such a table on a private read-write page
 gets the module hook that forwards to the function the slot held (a dispatch-only hook where no
 module hook does, at most eight hooks a method in all; a hook of ours that a since-retired module
@@ -5617,7 +5931,9 @@ table, a heap table several lists may share) is never written and never covers: 
 execution could write it, or a third party restore it, during this list's recording, which no
 stamp of this list would show. A module table first seen at an execution (26300's suspended-pass
 table) is discovered there and covers once installed. Discovery neither registers nor refuses a
-table outside every image (refusing one per list revoked evidence for each). Since the option 2
+table outside every image (refusing one per list revoked evidence for each).
+
+Since the option 2
 review (11-03) the verdict spans the recording: the capture owner reads the dispatch at each of a
 recording's lifecycle events (its start at creation or Reset, each render pass's begin, which
 ReShade reports before the native call, and its Close), and one the hooks do not cover marks a
@@ -5627,7 +5943,9 @@ and uncovered whatever table it executes from. A pass's end is not sampled: ReSh
 inside the pass, where D3D12Core dispatches through a table of its own, and no barrier may be
 recorded inside a render pass (the touched-test hold of 11-03 found every recording with a render
 pass uncovered when it was); a closed reported recording with a gap leaves the
-process's enhanced-barrier use unknown. The execution hook's verdict travels with each executed
+process's enhanced-barrier use unknown.
+
+The execution hook's verdict travels with each executed
 list's identity (`command_identity::covered`), so the executed-list proof reads no table again
 under the capture lock, and the hook's reads call each live list directly (no checked memory read
 per list). The verdict serves the
@@ -5635,6 +5953,7 @@ executed-list proof (Generic's end-of-frame copy), the UI layer's clear-boundary
 at an API call (`recording_observed`), each asking with the pointer it holds: a Streamline proxy's
 table (record_impl in The Witcher 3) is covered by its own module hook, which barriers Streamline,
 NGX or another add-on record beneath it bypass (a known gap of that proxy-level verdict, as before).
+
 `Sunshine 3D barrier coverage: a list no barrier hook covered: table=<address>(<module>+<offset> |
 object-owned, object+<offset>) ResourceBarrier=<function>(<module>+<offset>) Barrier=...` names the
 first uncovered list of each method table once (every object-owned table one class), and
@@ -5681,9 +6000,9 @@ render pass), split into `states observed` by the barrier hooks and `declared`, 
 what the lifecycle showed instead (`unknown`, `closed`, `pass`). The lifecycle lives in
 each list's own recording state (COM private data, which proxies forward), beside its observed
 resource states; there is no global list table. A submission is not a lifecycle event (Close
-already ended the recording), and a destroy event retires the recording. Before this split, a comparison of ReShade's barrier event
-with the hooked states agreed in The Witcher 3, Expedition 33 and Hogwarts Legacy; every Dead Space
-mismatch was the separately transitioned stencil plane.
+already ended the recording), and a destroy event retires the recording.
+
+#### Automatic depth decoding and gain
 
 In **Automatic**, stored depth `r` is decoded as `d=r*raw_scale+raw_bias`, then the frame-bound
 projection supplies `q=(d-A)/B`. The identity transform is used without `PrecisionInfo`.
@@ -5699,6 +6018,7 @@ The projection and inverse must pass the perspective, inverse, direction and fin
 Disagreement with redundant scalar near/far/FOV/aspect metadata is reported as
 `valid-matrix-scalar-mismatch`; it does not rewrite or reject an internally consistent matrix pair.
 Scalar distance units and horizontal/vertical FOV conventions are not guessed.
+
 The native-depth signed input field is `0.05*K*(q0-q)`.
 The 0–100 strength slider multiplies that field once with
 `clamp(Depth_Adjustment,0,100)/100`. This restores the original maximum of 1 while retaining
@@ -5711,6 +6031,7 @@ negates it and converts it to source-UV displacement using `(source_height/2160*
 then applies the Host displacement container and conditioning described above. A separate final
 Game3D limit bounds per-eye parallax to 1% of source-image width at full strength, scaled by
 the strength fraction and stereo reentry. It limits displacement, not decoded scene depth.
+
 Multiplying every distance by the same unit factor preserves the result when the same gain
 reference and zero are represented in those units. Moving the zero preserves separation between
 fixed depths in the unclamped field while gain remains unchanged; the full-image maximum updates
@@ -5719,6 +6040,7 @@ parallax before that target is reached. Current `A/B` always reconstruct current
 and are never interpolated. The whole decoded
 domain and current zero plane must fit shader storage; otherwise the frame stays mono without
 clamping scene depth to force a supported encoding.
+
 One controller follows the logical viewport across rotating physical resources. Its range
 readbacks retain their own projection. A genuine depth-domain reset automatically collects a
 fresh reference and screen plane. Queued old-domain observations cannot reinstall the previous plane.
@@ -5944,7 +6266,9 @@ export only Create/Evaluate/Release, so calls Streamline makes through them stay
 Streamline adapter. Discovery also runs
 at device initialization, before ordinary feature creation. After that it rescans only when the
 loader reports a newly loaded module (at most every 250 ms), not on a fixed timer. Without loader
-notifications the one-second rescan remains. Discovery runs on a thread-pool thread, and each scan
+notifications the one-second rescan remains.
+
+Discovery runs on a thread-pool thread, and each scan
 enables all of its new hooks in one queued MinHook apply. Every MinHook enable/apply first takes
 a system-wide thread snapshot: about 50 ms with ~10,000 system threads, before any thread is
 suspended. Hogwarts Legacy exposes 38 NGX entry points, and enabling them one by one on the present
@@ -5956,12 +6280,14 @@ poll lock runs them, while the present-path poll skips for those few frames. In 
 removed the last start-up stalls of 160 ms and 106 ms. The per-frame vtable-slot observers patch
 no code and stay on the present path. No game DLL is replaced, no unknown
 C++ parameter vtable is interpreted, and no feature is inferred merely from installed files.
+
 There is no DLL patch-version or feature-ID allowlist. Every observed successful feature creation
 establishes its handle generation; capture additionally requires valid render dimensions, create
 flags and depth encoding. `DLSS.Use.HW.Depth` explicitly selects device depth or positive linear
 view distance. Standard Super Resolution's documented device-depth default is accepted when that
 parameter is absent; other features require the explicit encoding. Unknown ABI contracts, missing
 getters or opaque input are not interpreted speculatively.
+
 If creation was missed (late hook discovery, or an add-on reinitialization that cleared the
 registry), the first evaluation registers the live handle from its own parameter map. NGX's create
 helpers write `Width`, `Height` and `DLSS.Feature.Create.Flags` into the map that later
@@ -5990,7 +6316,9 @@ evaluation's own recording proves their `Depth`, as for DLSS-G's own inputs (bot
 mapper entry `ngx::observed_input`), and with none the copy
 is refused as `missing_state` (the
 [API contract matrix](../tools/reshade/README.md#api-contract-matrix)'s N1b, since Stage 3 batch B;
-before, every feature took Super Resolution's contract state). A known,
+before, every feature took Super Resolution's contract state).
+
+A known,
 unblocked state observed on the same recording takes precedence. An observed COMMON on a texture
 that is not depth-stencil (on depth-stencil it is the state, D3), or a blocked, split or unknown
 state still rejects capture. Only a recording with no entry for the
@@ -6026,9 +6354,9 @@ parameters are read or a nomination begins (one capture-lock round trip for the 
 one for the evaluation's begin on the game's render thread; until 11-01 three, plus those getters,
 every real frame with FG on: lane L-fg, F98). At FG Off the frame's FG copies, kept as lineage
 copies, and the next NGX evaluation's copy supply depth; an Off between an NGX evaluation and its
-frame's Present costs that frame's NGX copy, inside the accepted switch allowance. Before the final review a UE title with NVIDIA's DLSS plugin and
-the Streamline DLSS-G plugin copied its full depth plane on every real frame with FG on, for no
-consumer. DLSS-G itself (NGX feature 11, `NVSDK_NGX_Feature_FrameGeneration` in the pinned
+frame's Present costs that frame's NGX copy, inside the accepted switch allowance.
+
+DLSS-G itself (NGX feature 11, `NVSDK_NGX_Feature_FrameGeneration` in the pinned
 `nvsdk_ngx_defs.h`) is a known FG feature with no Super Resolution `Depth` input: its evaluations
 are counted as `fg_feature` and never as `missing_parameters` (Assassin's Creed Shadows counted
 about 42 DLSS-G evaluations a second there), and never become an NGX depth source: their own
@@ -6037,6 +6365,7 @@ line splits
 `missing_parameters` by feature ID as `missing_by_feature=<id>:<count>,...` (the first four IDs
 seen, then `other`; `none` when nothing was missing). A retained
 resource, metadata-only ticket or rejected native attempt does not block a usable inner NGX input.
+
 Pending recorded copies retain deduplication authority; all nonzero tickets still receive completion.
 SL and NGX observations remain separate, so malformed input from one cannot invalidate the other's
 usable frame. The shared selector applies the delivering-owner rule above, so an inner NGX capture
@@ -6253,6 +6582,8 @@ This is an artistic reference, not a recovered game-unit scale. Camera movement 
 it; temporal tracking reduces, but cannot eliminate, that dependence. In particular, a nearly
 flat wall is not amplified to fill the entire permitted disparity range.
 
+#### Depth moments and ranges
+
 One shared `depth_moments.h` grid generator partitions the active depth crop according to its
 aspect ratio, targeting approximately 576 nearly square tiles: 32x18 at 16:9, 28x21 at 4:3,
 and 18x32 at 9:16. Tiny crops cap each axis to its pixel extent; a bounded capacity handles
@@ -6265,6 +6596,7 @@ extrema, then traverses that tile again to accumulate first and second moments c
 decoded minimum. Both scans run in the same GPU dispatch. They retain the existing resources,
 bounded asynchronous readback and queue submission, with no additional CPU/GPU wait. The extra
 texture traversal and reduction add GPU work; unchanged dispatch count is not a performance claim.
+
 Projection coefficients are frozen with the capture and applied before accumulation. The CPU
 merges centered tile sums in double precision, shifting each origin to the full-image minimum
 using nonnegative offsets. This avoids deriving small depth contrasts by subtracting nearly equal
@@ -6294,6 +6626,8 @@ reentry or reused-frame strength protection. The same clamp is reapplied after h
 conditioning so fixed-point rounding cannot exceed the final budget. The limit does not clip or
 replace decoded depth.
 At zero strength, established gain and zero hold and rendered parallax is zero.
+
+#### Gain and zero-plane targets
 
 Initialization collects four valid non-flat observations at least 250 ms apart, spanning at
 least 750 ms. The average of their nearest references initializes gain to `L/Q`; the average
@@ -6344,6 +6678,8 @@ applied zero to the new range; it can remain outside that range during a transit
 final per-pixel limit remains active. The zero and gain targets share accepted evidence and timing;
 a positive flat range can move the zero toward its single depth without changing gain.
 
+#### UI midpoint
+
 The independent UI midpoint targets `qm_target=(qmin+qmax)/2`. Its initial value is the arithmetic mean
 of the same four accepted startup samples' extrema midpoints. It then follows its own target
 with the identical exponential update and `L*dt/Knew` step limit above, sharing the scene
@@ -6356,6 +6692,7 @@ removed on 11-25). Live mode 5
 instead applies a fraction of the current positive display-parallax limit, including strength and
 stereo blend, subject to warp readiness. Its independent temporal policy observes scene/UI overlap
 as described in the setup contract above; it does not map this historical midpoint to parallax.
+
 It dispatches no covered-depth maximum. The scene candidate and vertical fields are unchanged;
 the existing source-alpha conditioner moves UI and its horizontal support to one rigid plane,
 locally changing adjacent geometry as described above. The scene's positive and negative display
@@ -6363,6 +6700,7 @@ limits stay unchanged, so foreground can be nearer than UI even at the 50% live 
 encounter the existing edge-sampling limits. Depth/alpha registration
 and bounded FG reuse limitations still apply. Mode 0 (the screen plane) is not selected for live
 placement; modes 1-4 were removed on 11-25.
+
 A change of nearest depth can change gain and hence separation between otherwise unchanged
 depths. The exact maximum deliberately includes even a single nearest particle or surface:
 if it persists, its smaller gain target can flatten the distant background. Large depth contrasts
@@ -6372,6 +6710,7 @@ pop-out in a three-layer scene. Gradual tracking limits abrupt global changes bu
 remove these steady-state tradeoffs. During adaptation,
 per-pixel saturation can reduce depth separation locally. There is no percentile rejection or
 menu/content detector in this policy.
+
 No manual reset is needed to recover depth strength or leave startup imagery behind. A real
 depth-domain reset initializes a new scale and zero automatically.
 The renderer applies the final parallax limit every frame because range evidence is asynchronous.
@@ -6390,23 +6729,29 @@ Unsupported finite-storage geometry remains mono rather than modifying input dep
 publication. The shared immutable `scene_feedback.h` input carries SDK reset evidence through
 the same capture/readback path.
 
+#### Resets, panel rows and dump fields
+
 NGX reads its typed `Reset` parameter on every evaluation. SL's observation revision and NGX's
 per-feature reset revision reject older readbacks without
 changing logical source identity. Established gain and the applied zero plane remain; old
 zero-plane targets are discarded while valid current depth can continue rendering. Startup samples
-from different revisions cannot mix. The always-visible UI table displays **Nearest reference Q**,
+from different revisions cannot mix.
+
+The always-visible UI table displays **Nearest reference Q**,
 **Farthest (q min)**, **Zero plane q0**, **Stereo gain K**, **Reference midpoint q**, and **Normalization L**, with
 **Current/Target** columns. Q and the farthest bound come directly from the same accepted policy
 measurement, without new sampling, and cover the full active depth rectangle. The depth
 rows use the same converted inverse-depth coordinate, where
 larger values are nearer; the bounds are scene extrema, not camera clipping planes. Unavailable
 measurements display `--`; retained values during a missing-depth hold are labeled as last applied.
+
 Dump 3D records the captured scene decision's accepted measurements in
 `render_scene_policy.depth_statistics`, rather than statistics newly computed for the dumped frame.
 Its `centered_moments_supplied`, `mean_q_minus_min` and `mean_square_q_minus_min` fields identify
 the centered evidence; `zero_plane_policy` records the trial formula and the legacy fixture path.
 A missing-depth decision may record `null` while the UI retains older values labeled as held;
 the dump never borrows UI history to fill missing frame evidence.
+
 The gain target follows the latest valid nearest reference as `L/Q`; the applied gain can lag on
 either side. L is captured for the render decision's output shape. `1/K` is not the measured Q.
 The panel separately shows the per-eye source-width parallax limit at the current slider strength.
@@ -6416,6 +6761,7 @@ depth and its extrema-midpoint target. These are diagnostics, not the live mode-
 The panel identifies adaptive UI targets as **0 / 10 / 25 / 50% of the front limit**.
 The exact consumed fraction and optional accepted-observation telemetry are recorded separately;
 the bounded conflict readback is not a covered-depth plane value.
+
 Camera mode additionally shows current and target **Zero-plane distance** as
 the reciprocal inverse depth in game-distance units, including infinity at zero. The table retains **Conversion scale**
 and **Conversion offset**. A visible status reports when gain is below target while adapting.
@@ -6480,6 +6826,8 @@ in flight on another queue; the next Present may show an older readable copy, st
 copy shown before, and that copy renders at once (until 10-25 the unshown capture kept such copies flat
 until it was itself readable).
 
+#### Source changes and missing depth
+
 A source outside the retained capture set supplies its own fresh initialization window. Lifetime,
 crop/layout, orientation or reported convention changes invalidate that member's numeric state.
 Membership does not prove a shared depth encoding: each allocation independently initializes and
@@ -6511,11 +6859,8 @@ the first Present after it has ready depth on the same basis, strength continues
 counts as at most 250 ms of exposure (owner ruling 10-27; until then any gap over 250 ms restarted
 the ramp, so the first Present after a game hitch was flat although its own depth was ready). A
 pause after a Present without ready depth is part of the loss, since that flat image stayed on
-screen. Until the 10-27 review the loss ran from the last ready Present, so a pause whose first
-Present after it was correctly flat (FG On: a generated Present of a frame whose DLSS-G copy was
-still in flight) restarted the ramp at the real Present 8 ms later, and the Presents shown without
-Game 3D returned before the ramp heard them, so stereo came back at full strength after seconds
-of Enable Game 3D off.
+screen.
+
 Ordinary generic capture does not reuse old color/depth; the explicit bounded
 API FG depth-retention path described above is separate.
 The zero-strength endpoint also returns current mono; an explicitly selected Normal Depth View
@@ -6539,6 +6884,8 @@ format, size and crop. This association is separate from the selector's existing
 later camera settings or source selections cannot be retrofitted onto older pixels. Submitted GPU
 work still retains resources until completion when its consumer is canceled. No sample association
 claims exhaustive native-write or final-color proof.
+
+#### Assumptions and invariance
 
 This raw integration uses the baseline's standard aligned-view assumption and accepts only
 full depth views whose aspect matches the current image. The obsolete per-game coordinate,
@@ -6578,22 +6925,17 @@ event takes it first, for every API (`take_present_fg`): one read of the FG
 options store gives its any-viewport read and each viewport's committed options,
 and the process's one `fg_view` is updated once from it. The store read and the
 update share one hold of the view's lock (present threads only; taken before the
-store's own lock), so present threads update the view in store order. Until
-11-01 (lane L-fg, F1 and F70) the store was read twice outside that lock: an
-options call between the two reads gave `present_deferred` another mode than
-depth and the UI, and an older read could be applied after another present
-thread's newer one, which the next ambiguous read kept (probe row
-`test_present_fg_one_store_read`). That
+store's own lock), so present threads update the view in store order.
+
+That
 Present's consumers on its thread read it (`present_frame_generation`):
 `present_deferred` (each viewport's generating and generated counts), the UI
 (`ui_input::observe`) and the provider (`begin`); depth's `finish_present` drops
 it. A consumer that finds no snapshot taken for its swapchain's Present takes its
 own for that call only; the test builds count it (`present_fg_fallbacks`; the
-session timelines' rows with an options call during a Present require none). Until 11-01
-that read became the thread's snapshot, so where depth's present events frame no
-Present (depth not registered) every later Present of the swapchain on that
-thread read the first one (lane L-fg, F68; probe row
-`test_present_fg_fallback_one_shot`). `fg_view` has two
+session timelines' rows with an options call during a Present require none).
+
+`fg_view` has two
 projections of one state: depth (an observed mode names the source choice;
 before the first one FG is not required; an ambiguous read, or an unavailable
 one while FG is required, revokes FG input while independent ordinary depth
@@ -6606,17 +6948,10 @@ kept an FG On from before it for the rest of the process where the game set no
 options again (lane L-fg, F26: Present alpha refused as `FG_active`, the
 unprotected-HUD warning suppressed; probe row `test_fg_view_restart`). So under an ambiguous read depth
 excludes FG input while the UI keeps the last confirmed mode: their one
-documented difference (owner ruling Q1, 11-01). An options call during a Present
-is the next Present's for both. Until 11-01 the provider runtime and each
-exporter runtime kept a policy of their own (`source_policy`,
-`source_alpha_policy`), updated from two reads at two points of the Present,
-between which the settings lock, the video-memory query and the renderer's
-configuration ran: an options call between them gave that Present's UI one
-mode and its depth the other (rows `fg-on-between-ui-and-depth-reads` and
-`fg-off-between-ui-and-depth-reads`: `fg_modes:disagree`), and a runtime created
-during an ambiguous period began with an unknown UI mode beside an older
-runtime's known one, its depth policy unconfirmed (probe row
-`test_present_fg_snapshot`).
+documented difference (owner ruling Q1, 11-01).
+
+An options call during a Present
+is the next Present's for both.
 
 The FG mode has its own store, `presentation_scope_mode.inl` (11-01, lane P,
 PD1-PD5): each viewport's newest committed FG options, kept apart from the
@@ -6626,7 +6961,9 @@ republishes. `hook_fg_options` is the only writer of options, under a leaf lock
 reader (`query_frame_generation` and through it the provider, the UI, nested
 and direct NGX, DLSS-G's inputs and the SL UI tags; the SL route;
 `present_deferred`; the camera store's FG frame; the depth tag boundary's FG
-role) gets the last committed options. The validity rules are unchanged: known,
+role) gets the last committed options.
+
+The validity rules are unchanged: known,
 the current epoch and options loss revision, one enabled viewport for an
 any-viewport query (another viewport's confirmed Off binds nothing, and with none
 enabled the read is the lowest viewport's Off; 11-01, R5-3), the current observation, an available FG target. A restart clears it
@@ -6637,25 +6974,16 @@ longer and its mode goes too (`drop_fg_mode`), so a retired viewport's mode neve
 keeps the any-viewport query ambiguous beside the game's new FG viewport (the
 session fixtures retire each timeline's viewport so; the store's first form kept
 it, and every timeline after the first with FG read ambiguous, revoking FG input;
-fixed the same day, probe row `test_frame_generation_mode_store`). So no FG read
+fixed the same day, probe row `test_frame_generation_mode_store`).
+
+So no FG read
 is busy any more (`busy` stays in
 `frame_generation_query_status` and the provider log's `fg_query=` numbers,
 retired), and no options write is lost. The busy rules are deleted with it: the
 provider's policy requires FG only from an observed enabled mode, so before the
 first one an unknown mode is no FG and Generic may supply (the owner's 11-01
-ruling). Until 11-01 the mode lived in the camera
-records: a read that lost the writers' race (the observer snapshot's eight
-attempts) was busy, with six rules for it (the provider's busy read before any
-confirmed mode required FG; the SL route took an existing publication as owned,
-so an FG-off or silent viewport's SR evaluation was dropped; nested capture did
-not treat it as ownership; NGX copied; the UI kept its last known mode;
-`present_deferred` took the viewport as generating with no generated Presents,
-so an MFG frame's deferred copy lapsed at its own Present after a hitch, row
-`fg-on-lost-metadata-read-hitch`) and two more (DLSS-G's inputs found no FG
-scope; the SL UI tags took FG as off); an options call that lost its write to a
-camera writer bumped `fg_loss_revision`, which left the mode ambiguous for every
-reader (FG input revoked) until the game's next options call (probe row
-`test_frame_generation_mode_store`). `fg_loss_revision` now changes only with the
+ruling).
+`fg_loss_revision` now changes only with the
 FG target.
 
 The FG options transition has one entry, in `hook_fg_options`
@@ -6666,13 +6994,7 @@ order: `frame_generation_enabled`, `frame_generation_restored`, `revoke_evaluati
 `retire_source`, `ui_mask::invalidate_scope` or `invalidate_all`, then the
 `Sunshine Streamline frame generation:` line. The store commit and the fan-out up to the UI
 invalidation run under one more lock, `fg_transition_lock`, taken only there after the SDK
-call returned, so two options calls' fan-outs follow their commits' order. Until 11-01 nothing
-ordered them: an Off whose `retire_source` took the capture lock after a newer On's
-`frame_generation_restored` (an engine calling the options from two threads at a toggle) left
-the FG role retired while the store said On, and as every later On repeats the mode, nothing
-restored it until the next FG Off-to-On toggle: no live scope, no presenting window, DLSS-G's
-and the deferred tag copy both made (lane L-fg, F81; probe row `test_fg_transition_order`,
-through the probe-only `testing::set_fg_transition_seam`).
+call returned, so two options calls' fan-outs follow their commits' order.
 
 ### Depth output
 
@@ -6739,10 +7061,7 @@ and the runtime-test add-on included, uses one top-level namespace,
 did; the SBS unit view preserves the friend fixture, and the constexpr
 classifier definitions and three `inline` constant objects are shared between
 the TUs of every view. This packaging has no source behavior or fixture-oracle
-change. Until 11-01 the header was `exporter_test_access.h`, included in seven
-stages that kept the refactor's original definition order for its identity
-proof; until 11-27 the exporter was one translation unit whose parts were
-`.inl` files.
+change.
 
 ### Selecting scene depth
 
@@ -6759,12 +7078,6 @@ place the screen plane within the measured disparity budget. Changing the select
 not change that interpretation.
 The selected buffer and current-frame depth readiness remain shared acquisition responsibilities.
 
-Historical note, recorded on 2026-09-13 with a manual Generic Depth selection that no longer
-exists: in one reported game, changing the selection by hand replaced flat or saturated shader
-inputs with spatially varying scene depth. The previous extreme signed depths had saturated the
-shared preparation, making positive Depth Adjustment settings produce the same separation while
-zero bypassed stereo. Changing either warp's strength formula would not correct the selected source.
-
 ReShade 6.8's default selection ranks eligible buffers using recorded vertices or draw calls;
 it does not identify DLSS/TAA or inspect depth contents. The correct buffer can have fewer
 recorded calls than another candidate. DLSS also separates render and output resolution, so
@@ -6774,6 +7087,8 @@ and [NVIDIA's DLSS integration guide](https://github.com/NVIDIA-RTX/Streamline/b
 The add-on works on Direct3D 11 and Direct3D 12 only. On any other device API (Vulkan, OpenGL,
 D3D9, D3D10) it creates no tracking state, changes none of the game's depth formats and exports
 nothing; the panel names the cause ("2D: the game does not use Direct3D 11 or 12").
+
+#### Content-based selection
 
 The unified `SunshineSBS.addon64` includes the scene-depth selector and replaces Generic Depth for
 this game. On D3D11 and D3D12 its selection is always content-based: it allows native and
@@ -6806,6 +7121,8 @@ capture-region facts under the tracking lock, then releases that lock before dev
 eligibility-pruning pass removes destroyed and filtered candidates while retaining evidence for
 live eligible sources during inactivity.
 
+#### Capture sets and the end-of-frame copy
+
 `depth_capture_policy.h` separates the bounded source budget, immutable current capture records,
 and pure current-copy selection. Independently useful sources with matching dimensions, format
 and capture region can retain capture slots; membership does not require mutually exclusive
@@ -6819,16 +7136,14 @@ turn when there is room. Without the order, the idle members of a set the game s
 (same geometry, older lifetimes) filled the four slots of every new set of that geometry, so a
 new A/B set was judged one member at a time, missed every other Present and never replaced the
 incumbent (deferred item 6, until 11-01).
+
 The add-on references a source it captures for as long as it may copy it (its backup's reference,
 taken so the source outlives an in-flight copy). A source the game released therefore stays alive
 through that reference alone, and ReShade never reports its destruction. Such a member, once idle,
 leaves every set but the one it anchors (`released_by_game`, the add-on's reference being the last
 one): its capture view then retires after the usual delay, which drops that reference, and the
-game's release destroys it. Until 11-01 a scene the game recreated with the same geometry (a
-settings change or a reload) kept its released predecessor as an idle member for as long as the
-set lived: the single source counted as a rotation (bound through the stable copy, one more copy
-per Present while effects read depth) and the old allocation and its backup were never freed
-(deferred item 3, J10).
+game's release destroys it.
+
 The existing slow quality policy chooses a preferred anchor. Current selection uses that anchor's
 usable copy when qualified, otherwise another qualified retained source's current copy. Each
 Present copies the anchor's member first; another member is copied only when the anchor shows no
@@ -6836,14 +7151,13 @@ current qualified copy of its own that Present, when that member's raw sample ma
 250 ms deadline due and the sampler idle), or when the probe samples it (a sample that falls due during
 the Present's effects waits for the next Present). A member not copied still has the crop it drew
 observed, as its copy would have, so a crop change advances its layout on that Present (the
-alternating fixture's overlap case checks it on every Present of a peer's crop changes). Until 11-01
-every working member was copied on every Present (on D3D12 a snapshot and a publish copy of the
-whole plane apiece) although nothing read the copies of members not shown or sampled, and the
-selected member's copy was tried a second time, so a refused one counted twice in
-`end_of_frame_refused`. Multiple
+alternating fixture's overlap case checks it on every Present of a peer's crop changes).
+Multiple
 depth resources rendering in the same present is not itself a rejection. Ambiguous provenance of
 the actual copy, wrong runtime/present, missing copy, or a newly assigned backup without its own
-capture still rejects that record. A copy into a tracked depth-stencil allocation is activity
+capture still rejects that record.
+
+A copy into a tracked depth-stencil allocation is activity
 for that destination only when it is depth of the destination's own. On D3D11 and D3D12, each
 queue's work is judged in execution order at Present: when the destination drew nothing itself
 and the frame's last copy into it came from a candidate of the same size and format (a
@@ -6892,13 +7206,9 @@ suspending/resuming pair declares the same accesses and its boundary renders as 
 beginning `PRESERVE` (the D3D12 render pass specification's suspend/resume rule), so only the first
 pass of the chain applies its depth `CLEAR` or `DISCARD`; a resuming pass's erases nothing. Its
 `CLEAR` still declares the `DEPTH_WRITE` state the pass writes the depth in, so it proves that
-state for the end-of-frame copy as a clear does. Until 11-01 a resuming pass's `CLEAR` or `DISCARD`
-was observed as an erase after the draws of the recording the pass was suspended in: the capture
-crop restarted at the next draw (a later quarter-view part of the pass narrowed the scene's crop to
-it), and the cleared gate and the lineage saw an overwrite (the alternating fixture's
-`--resume-pass` case). The discard also overwrites the plane for the
-transfer lineage and the cleared gate, as a `DISCARD` at a pass's start does. Until 11-01 the
-ending access was not read, and the copy of such a frame read undefined depth.
+state for the end-of-frame copy as a clear does.
+The discard also overwrites the plane for the
+transfer lineage and the cleared gate, as a `DISCARD` at a pass's start does.
 
 Closed gap (11-01, traced and fixed 11-03): in the alternating fixture's `--resume-pass` case the
 proven-state table counted the list that suspends the pass as `uncovered` on about every Present,
@@ -6910,6 +7220,8 @@ an executed list dispatches through, and the case requires no uncovered executio
 warm-up. A game that records the passes before its end of frame in several lists, one of them in a
 table no hook covers, still has those executions uncovered (end-of-frame copies refused, held
 within the source age, then mono: fail safe); the coverage line names such a table.
+
+#### Holding Generic depth
 
 A Present on which no current copy can be shown holds the last good depth, as the API providers
 do: it shows the capture the runtime showed on its previous Present again, as reused depth, for
@@ -6962,6 +7274,8 @@ checks. The view/backup cache is bounded and retains retiring resources until th
 retirement period ends; ordinary rotation reuses views rather than allocating or waiting for the
 GPU each frame.
 
+#### Challengers and takeover
+
 Challengers need three distinct fresh positive captures, using conservative recent coverage
 against the incumbent's protected history. Small content differences retain the current source;
 resolution remains a preference when completeness is comparable. Active captured viewport
@@ -6988,10 +7302,12 @@ usable copy is a capture fault, not a gap in rendering cadence, and counts for n
 these records survive Presents recorded while candidate counters were paused (an API depth
 handover), where work is still known but a draw is not, so such a Present can mark a miss but
 never a covered gap.
+
 Evidence is judged from the challenger's oldest comparison capture onward, with no frame window
 or count. A larger target that draws only every second or third Present therefore cannot
 displace depth drawn on every Present, promotes once it draws every Present, and loses those
 Presents again to the every-Present source when it returns to drawing some of them.
+
 A challenger that has won takes over only on a Present that advances the depth frame with its own
 work, so the first Present it anchors shows its own current copy; the other members of an A/B or
 A/B/C set get theirs from their next turns. On another member's turn, or on a Present that renders
@@ -7009,6 +7325,8 @@ new capture slot counts copies only from the next Present, so the incumbent keep
 until the won challenger's next probe visit (it gets the next one) has allocated a backup; it then
 takes over on its next rendered Present with its own copy (until 11-01 that takeover Present was
 mono).
+
+#### Initial selection, probes and ties
 
 Initial selection, and recovery when the selected source stops being usable (inactive for more
 than three depth-active Presents, three bad samples, or a crop change that erases its evidence),
@@ -7126,13 +7444,16 @@ accepted consequences:
   and the `Sunshine 3D depth:` log line adds its id and selection reason, but the selector cannot
   know a buffer's semantic role. This is the one accepted case that can give a visibly wrong
   result, and it has no in-game recovery: turn Game 3D off for that game.
+
 - **Depth cleared before Present.** Generic copies only at the end of the frame, so it sees the
   cleared buffer. That copy is flat, the content checks refuse it, and the
   frame stays mono; the log shows a waiting binding state with its reason, or a growing
   `end_of_frame_refused`. A buffer that
   the game reuses for other content before Present is judged by that content, which is the first
   case above when it is spatially varying.
+
 - **Vulkan, OpenGL, D3D9 and D3D10.** Not supported: the game stays 2D and the panel says why.
+
 - **Saved non-default `[DEPTH]` values.** The add-on reads nothing from `[DEPTH]`.
   A game whose `ReShade.ini` holds a non-default copy, clear-index, draw-statistics, aspect or
   format/resolution filter value there (including values left from earlier use of ReShade's
@@ -7140,6 +7461,7 @@ accepted consequences:
   value is ignored. A game that relied on a copy at a clear ends in the cleared-depth case above at
   worst. Installation never edits `[DEPTH]` and leaves the stale `[SUNSHINE_DEPTH]` auto-select
   line untouched; both are inert.
+
 - **D3D12 scene depth written on another queue.** At the default, when the scene depth is written
   on a queue whose state the presenting queue's executed work never proves (BF6, Clair Obscur, RE9,
   Stellar Blade, The Witcher 3 and Hogwarts, and Shadows once DLSS-G presents; see
@@ -7152,6 +7474,7 @@ accepted consequences:
   when its producer fence completed or the game's own waits order the presenting queue after it
   (U-C1). A copy recorded on the presenting queue on a read-after-write proof alone is not enough,
   because nothing orders the producer queue's next-frame writes after that copy.
+
 - **A source whose cadence drops to some Presents.** When the selected source starts drawing only
   some Presents while a comparable source draws every Present, the every-Present source reclaims
   after three fresh paired comparisons (about 0.4 s); until then each skipped Present holds the
@@ -7166,6 +7489,7 @@ accepted consequences:
   three-interval guard stays (decided under the hold rule): the skipped Presents are held
   meanwhile, so none is flat, and switching sooner would let a single hitch switch sources and
   recalibrate.
+
 - **Held Generic depth.** A Present without a current copy shows the previous Present's depth
   again for at most the source age, then mono, as the API providers' missing-frame hold does (see
   [Selecting scene depth](#selecting-scene-depth)). That includes a Present whose anchor drew but
@@ -7190,6 +7514,7 @@ accepted consequences:
   submitted between two Presents (of any swapchain), so a frame-generation Present that lands between one frame's
   own submissions, after its depth clear and before its draws, is taken for a cleared screen and
   is mono (fail-safe; whether any game presents that way has not been measured).
+
 - **A frame-generation frame with no depth call after a pause.** With FG on, after a pause of at
   least the source age (250 ms), a game's next real frame may make no depth call before its
   Present (only its Streamline constants and UI tags) while DLSS-G presented fewer of the earlier
@@ -7201,6 +7526,7 @@ accepted consequences:
   calls: session row `fg-on-deferred-tag-generated-inside-after-hitch-untag` would get a 2D flash.
   Accepted by owner ruling 11-02; the session timelines' witness `OPEN-C-depth-unidentified-real`
   keeps running, so a change of this behaviour fails them.
+
 - **A second swapchain that always presents first.** Presents of every swapchain of the game advance
   one depth frame for the device, and the first Present after the frame's depth work takes that
   work (on_present merges every queue's work into whichever swapchain presents first). A game
@@ -7211,6 +7537,7 @@ accepted consequences:
   When the other window presents between the depth work and the game window's Present only on some
   Presents (the alternating fixture's `--second-swapchain-between`), only those Presents are mono.
   Giving the depth frame to the exported window's runtime instead would need its own design.
+
 - **A scene recreated in new buffers.** When the game drops every qualified depth buffer at once
   and draws its scene in new ones (a level load, or a settings or resolution change that
   reallocates them), the view is mono for about 0.3 s until one new buffer qualifies (reviewed
@@ -7227,6 +7554,7 @@ accepted consequences:
   a copy that describes an earlier assignment out, two samples 125 ms apart keep a single
   transient frame from being confirmed, and a hold shows only depth that was shown. Shortening
   the mono stretch would weaken one of them for every game, so it stays.
+
 - **Copies of scene depth.** A copy of another same-geometry candidate is never current depth of
   its destination, except a whole copy of a pass the source then overwrote by a clear (with or
   without rectangles) or a render pass that clears or DISCARDs it (see
@@ -7239,14 +7567,14 @@ accepted consequences:
   pass qualifies as scene depth (another camera's full view), that pass's depth is shown. A copy
   from a buffer, an MSAA or mipped depth, or another size or format keeps its activity and is
   judged by its content like any buffer.
+
 - **Depth a render pass discards at its end.** A D3D12 game whose scene pass ends with its depth
   `DISCARD`ed on every frame (its later work never reads that depth) has no Generic depth: no
   frame leaves defined depth to copy, so the view is mono (see
   [Selecting scene depth](#selecting-scene-depth)). There is no earlier copy point: a copy inside
   the pass is illegal, and ReShade's end event runs inside it. A copy the game itself made before
   the discard can still be shown (the copy exception above); otherwise only an API provider can
-  supply such a game. Before 11-01 such frames were copied as they were, which on a driver that
-  really discards is undefined depth.
+  supply such a game.
 
 ## Activation and recovery
 
@@ -7320,6 +7648,8 @@ authored eyes. Native sharing support is required; there is no CPU readback tran
 
 ## GPU handoff contract
 
+### Protocol and consumer declarations
+
 `src/reshade_bridge_protocol.h` is the versioned ABI shared by the add-on and Windows receiver.
 The per-process `Local\\Sunshine3D.ReShade.SBS.<PID>` mapping contains metadata and four slots:
 export protocol 4, a 448-byte shared state with 128-byte metadata (four texture handles) and
@@ -7380,7 +7710,9 @@ request unanswered with another's declaration and sends the whole request again 
 (the other backs off, as a replaced receiver does). A replaced receiver that finds the connection
 without any receiver (`consumer_nonce` zero, its replacement detached) requests again too. Every
 protocol 4 consumer sets `consumer_accepts_pq`, so an HDR10 swapchain always exports PQ; the
-add-on does not read that bit, which stays reserved. A native scRGB swapchain exports PQ to a
+add-on does not read that bit, which stays reserved.
+
+A native scRGB swapchain exports PQ to a
 consumer that encodes HDR10 PQ (`exports_pq`) and FP16 scRGB to any other. The native render
 chooses the transfer from the consumer it reads before rendering, so a consumer attached, replaced
 or detached between a Present's render and its export whose answer differs, in either direction,
@@ -7391,18 +7723,19 @@ encoding at half the shared bytes per frame. An SDR stream and Local AR keep FP1
 native scRGB swapchain: wide-gamut and over-10000-nit values clip differently in PQ (a negative
 Rec.2020 clip) than in the SDR tone map (a Rec.709 clip). SDR stays sRGB. A changed transfer is a
 new export ring. The generation line names `PQ HDR10, protocol 4`.
+
 The mapping uses Windows' default access control. Sunshine verifies the process creation time
 before duplicating its NT texture and fence handles; resources are never looked up by a global
 texture name.
+
+### Generations and slots
 
 The producer publishes immutable metadata with a seqlock. A new consumer nonce requests a fresh
 generation of textures and a producer-ready fence. Each slot's atomic 64-bit control word binds
 its generation and ownership state, so an old consumer cannot unlock a replacement ring.
 Sunshine detaches whenever the game stops being the covering foreground window and then clears
 its own nonce (compare-exchange, so a replacement receiver's nonce survives). Returning to the
-game therefore publishes one generation, for the reattached receiver's new nonce. Previously the
-stale nonce was answered first, so each return built two 7680x2160 generations, each a 24-120 ms
-present-thread step in Hogwarts Legacy, and discarded the first.
+game therefore publishes one generation, for the reattached receiver's new nonce.
 
 A new generation normally allocates a new ring. When the previous ring has the same source
 (size, format, color, adapter, window), belongs to the same runtime and swapchain, has no
@@ -7434,7 +7767,9 @@ then signals on the presenting queue. ReShade 6.8 fires `finish_present` only af
 Present returns, so a D3D12 signal there sat behind the Present packet and waited for the CPU's
 Present call to return. `finish_present` now fences only a D3D12 export whose `reshade_present`
 did not run, and publishes it only if its overlay composite was recorded. A failed signal withdraws
-the slot and deactivates the export. Native Game 3D renders both eyes in one pass
+the slot and deactivates the export.
+
+Native Game 3D renders both eyes in one pass
 (`SunshineRenderPackedPS`, or `SunshineRenderPackedPQPS` for the PQ transfer) directly into the claimed slot, so the common path writes no eye
 intermediate and has no full-frame copy. Each half branches on its eye so the compiler folds the
 pixel-center scale into the warp exactly as the former per-eye pass did; the output is
@@ -7446,12 +7781,14 @@ renderer's own image, and the overlay's composite then writes every slot pixel f
 itself wherever the controls are transparent), so nothing is copied into the slot first.
 Without a consumer, a free slot or an armed dump, no eye is rendered at all. The shader declares
 `SUNSHINE_PACKED_EYES`, which the renderer requires (**Shader capability markers**).
+
 Slot render-target views are cached for one export generation and dropped when their ring is
 released. The slot rests in the shared
 common state between owners, and the pass reads only the renderer's working set, which the
 renderer's completion fence already retains. Up to four submitted GPU writes may remain unfinished, bounded by
 the four-slot ring. A recorded slot write must receive its submission fence before the next
 is admitted; there is no global requirement to wait for the previous GPU write to complete.
+
 Admission (`acquire_slot`) takes a free slot first, else the oldest ready slot that a newer
 completed frame supersedes. The host claims the newest ready frame whose fence passed, so the
 newest completed frame of the ready and reading slots is the one it claims next (or holds), and it
@@ -7464,6 +7801,7 @@ A ready slot whose write is still queued is never reused either: when the GPU ru
 Presents behind, writing over it every Present would leave the host no claimable frame at all.
 A copy or overlay write waits for completion. Reading slots remain unavailable. If no slot is
 reusable, the add-on drops the publication and returns to the game without waiting.
+
 `Sunshine SBS output` counts both (`dropped`, and `overwritten_unconsumed` for a completed ready
 slot written over, which a newer completed frame had superseded). `reshade_exporter_tests.exe`
 runs the real admission against a host that claims at 90 fps (`ring_throughput`): a busy host
@@ -7498,6 +7836,8 @@ The opt-in `reshade_exporter_tests.exe --async-ring` regression delays GPU compl
 one publication per slot, checks backpressure on the next and ownership transitions, and verifies
 exact copied pixels and source lifetimes.
 
+### Claiming and releasing slots
+
 Sunshine claims the newest completed slot and converts straight from it through a shader view
 created per slot when the generation opens; there is no private copy. The newest frame's slot stays
 `reading` while it is the newest, so repeat conversions and stream-gamma reconversion keep reading
@@ -7516,10 +7856,12 @@ against 88.8 and 89.5 new frames/s with FG 2x and 4x and the live FG-on encode t
 slots both reach the stream rate and the read-fence wait drops 4 and 48 Presents/s against 18 and
 68). Nothing blocks. A generation change
 or detach abandons held and retiring slots rather than releasing them early, and cancels the wait. While the host encodes a frame it therefore holds only that frame's slot
-and leaves the producer three. Before, the replaced slot stayed `reading` until that encode returned,
-so for about 9 of every 11 ms at 90 fps the producer of the three-slot ring had one slot. There is no cross-process GPU
+and leaves the producer three.
+There is no cross-process GPU
 wait and no texture overwrite while either side uses the slot. A new consumer requests fresh
 resources rather than reusing the abandoned generation.
+
+### Fence-driven conversion and encode pacing
 
 Sunshine converts a live export when its fence completes, not at its next poll. The receiver
 arms the generation's ready fence (`SetEventOnCompletion` for the next value) on a thread-pool
@@ -7536,7 +7878,9 @@ rather than first as a P-frame the client cannot use. Shutdown, reinit and video
 re-checked before the conversion, and a stream-gamma request applies from the next one. Every
 other wait ends at the first of a fence
 wake, a desktop capture, a control request and its bound (the pending frame's poll target or the
-keepalive). With this toolchain (winpthreads; libstdc++ without a clock-based condition-variable
+keepalive).
+
+With this toolchain (winpthreads; libstdc++ without a clock-based condition-variable
 wait) a timed condition-variable wait that nothing notifies ends only at the next 15.625 ms Windows
 scheduler tick, even for a zero timeout and whatever the timer resolution. Every bounded image wait
 of the encode loop (Game 3D, desktop, desktop Host SBS, the keepalive) therefore waits on a
@@ -7544,17 +7888,17 @@ deadline waiter (`platf::create_deadline_waiter`, `detail::pop_encode_image`): t
 itself waits for an event, which every raise, wake and stop of the image event sets while it waits,
 or for a high-resolution waitable timer armed at the bound, and then re-checks the bound against the
 steady clock, so a stale notification never ends a wait early and no callback outlives the wait.
+
 A wait that reaches its bound returns no image, as a timeout always did. Such waits ran 4.4-15.3 ms
 past their bound on average and up to 24 ms in `RemoteEncodeImageWaitTest` (live 10-06 desktop
 Host SBS: 48-133 of 1100-1400 waits per 20 s ran to their bound, 5.6 ms late on average and 12-13
 ms at most); they now end 0.2-0.45 ms after it on average and at most 0.8 ms (1.6 ms for a bare
-3 ms pop) over 25 repeated runs. Until 10-06 every loop iteration also
-began with a zero-timeout pop of the empty stream-gamma queue, so the loop ran at most once per
-tick: in Stellar Blade at 4K the host claimed 56-62 new frames/s of a 90 fps stream while its fence
-wakes arrived on time and the add-on replaced 25-109 finished frames/s that it never claimed.
+3 ms pop) over 25 repeated runs.
 Zero-timeout pops now only check (`safe::no_wait`), which also removes that cap from the desktop
 and Host SBS loops. The one-millisecond re-check of a held export (`export_recheck_interval`),
-added for a late or missing wake that the live counters then refuted, is gone. With
+added for a late or missing wake that the live counters then refuted, is gone.
+
+With
 `diagnostics = enabled` the host logs every 20 s `Game 3D export: N new frames claimed and W fence
 wakes in 20 s; K claims found their frame complete before its wake (late or missing wake); fence
 wake to claim avg A ms, max M ms over C claims`; K close to N means the wake arrives late or not
@@ -7575,6 +7919,7 @@ could not be created and such waits end up to 15.6 ms late. While an
 export is live the loop neither polls nor repeats frames at stream cadence: new exports, cursor
 changes and the minimum-FPS keepalive (which re-checks the connection) produce frames, and a due
 stream-gamma white-level query runs in the next of them rather than forcing a repeat.
+
 `RemoteEncodeProviderPacingTest.TickBoundWaitsReproduceTheLiveSixtyFrameCap` runs this loop's
 wait and schedule helpers against the ring's rules with the live FG off, 2x and 4x arrival
 patterns and waits as long as they really are, and reproduces the live 56-62 new frames/s with
@@ -7589,13 +7934,13 @@ ring and packs no stereo.
 
 A picture whose input the GPU is still producing is waiting on upstream work, not on the encoder.
 The encoder's 250 ms completion budget then starts when that input completes (2 s at most, the
-default GPU timeout). On 10-06 the game's first frame-generation enable kept the host's own
-conversion off the GPU for about 300 ms: the fixed budget failed the encoder at 251 ms with
-`input_producer=pending_at_251ms`, blocked new encoders, rebuilt the session, detached the receiver
-and so made the game build a second export ring. Such a stall now delays one picture. Live 10-04 to 10-07
+default GPU timeout).
+Such a stall now delays one picture. Live 10-04 to 10-07
 most such stalls (all but E33 10-06's two) came at the game's frame-generation switches or runtime resets
 (Stellar Blade, and The Witcher 3 losing focus with FG turning off: 165 ms); the add-on cannot avoid them, since it
-never delays a Signal, and the host waits on no game fence on the GPU. The
+never delays a Signal, and the host waits on no game fence on the GPU.
+
+The
 [first-run report](../tools/reshade/README.md#first-run-of-a-new-game) lists one there as INFO only while it froze
 its picture no longer than the encoder's own budget and the encoder finished with its input; it still warns on a
 longer one (Stellar Blade's 690 ms at its 10-06 FG enable), on encoder-side delay, timeouts and failures, and on
@@ -7605,7 +7950,9 @@ and no add-on or host work was logged in it, so the stream showed the game's own
 that Present are a few ms apart in the two logs, too close to order: game-log lines are stamped when the add-on's
 background writer drains them (`async_log.h`). It still warns: it froze the picture longer than the budget, and the
 log cannot tell a whole-GPU freeze of the game's making from one of the host's. A second E33 session on 10-22 froze
-229 ms (no transition) and 341 ms (losing focus with FG on, as The Witcher 3 did on 10-07) the same way. Since then
+229 ms (no transition) and 341 ms (losing focus with FG on, as The Witcher 3 did on 10-07) the same way.
+
+Since then
 the add-on logs each gap between the game's Presents of 100 ms or more (`Sunshine Game 3D present gap`), and the
 game's and host's video memory against their budgets: the game's on its depth losses, hitches, gaps and every 10 s,
 the host's on each stalled picture's warning, completion and timeout lines and on the encode loop's 20 s line
@@ -7613,6 +7960,8 @@ the host's on each stalled picture's warning, completion and timeout lines and o
 upstream stall that a game gap covers as the game's own freeze, unless either process's local video memory was over
 its budget or within 128 MiB of it at the stall, which the OS resolves by moving allocations out of video memory and
 which can stall the whole GPU.
+
+### Pictures in flight
 
 The encoder of an independent provider, and of desktop Host SBS, keeps up to two pictures in flight
 (`video::nvenc_pipeline_depth()`, fixed per encoder as `nvenc_base::pipeline_depth()`; plain
@@ -7625,25 +7974,29 @@ can continue handling capture and depth without sending another copy of the same
 Recovery, pending gamma proof and due keepalives still wait for retirement and submit the retained
 input. The keepalive deadline runs from the last submitted picture. An encoder that cannot create all its
 completion events or registered inputs encodes one picture at a time from a single surface
-(`NvencPipelineTest.HostSbsEncodesOnePictureAtATimeWhenASecondInputDoesNotFit`). A thread of its own (`encode_pipeline_t`) waits for the pictures in
+(`NvencPipelineTest.HostSbsEncodesOnePictureAtATimeWhenASecondInputDoesNotFit`).
+
+A thread of its own (`encode_pipeline_t`) waits for the pictures in
 submission order and publishes each packet as soon as its picture completes, whatever the loop is
-doing. Before, on 10-06 in
-Stellar Blade at 4K with FG on, `encode_frame()` waited for each picture: NVENC's completion wait
-averaged 8.5-12.2 ms (about 5 ms uncontended; the rest is the conversion's GPU work queued behind
-the game's) and the host took 55-71 new frames/s, against 80-90 with FG off. A bitrate change, and a
+doing.
+A bitrate change, and a
 reference invalidation that calls `NvEncInvalidateRefFrames`, first wait for the pictures in flight,
 as a returning `encode_frame()` did; one already handled, malformed or too large for the DPB (its
 range extends to the last submitted picture) becomes done or an IDR at once. An IDR applies to the
 next picture submitted. When the full encoded queue drops a delta frame and requests the recovery
 IDR, the deltas already in flight behind it are discarded until that IDR, so the first packet after
-the drop is the IDR. That thread then wakes the loop's image wait, and the loop reads an IDR
+the drop is the IDR.
+
+That thread then wakes the loop's image wait, and the loop reads an IDR
 requested during its wait (by that thread or by the client) before converting, as after a provider
 hold: the recovery frame is the capture that ended the wait, or the retained input, not a delta the
 gate discards followed by the IDR. A recovery that skips the wait discards a wake that came while
 nothing waited, so a desktop source does not encode a repeat for it. A picture that fails on that
 thread fails the encoder; a loop exit first
 delivers the pictures still in flight, and is clean only if none of them failed, so a failure then
-still keeps new encoders waiting for its teardown. A picture's 250 ms budget starts when the wait for
+still keeps new encoders waiting for its teardown.
+
+A picture's 250 ms budget starts when the wait for
 it does, after the previous one completed. The loop claims at its poll target and then waits for
 the oldest picture when both are in flight: waiting first would claim a newer frame but rebase the
 schedule after every slow picture (`ClaimingAtThePollTargetKeepsTheCadenceWhenEveryPictureIsInFlight`:
@@ -7666,7 +8019,9 @@ stream-gamma reconversion never change a picture in flight
 reserves 3 ms after its inference wait for postprocess, output and NVENC submission
 ([Host SBS](host-sbs.md)); one picture at a time the loop then also waited for the picture, so a
 capture taken behind a slow picture reached its conversion with too little budget left and was drawn
-with older depth. `RemoteEncodeHostSbsPipelineTest` runs the loop's wait, schedule and same-frame
+with older depth.
+
+`RemoteEncodeHostSbsPipelineTest` runs the loop's wait, schedule and same-frame
 budget helpers with conversions of 3-6 ms (1.5-4.5 ms of it the awaited inference) and 6-12 ms from
 submission to packet. At 90 fps one picture at a time takes 87.2 new frames/s of 90, about 79 of them
 a second drawn with older depth, Present to packet 19.6 ms on average and 26.2 ms at most; two in
@@ -7674,7 +8029,9 @@ flight take 90.0, 0.5/s with older depth, 15.7 and 19.7 ms. A conversion that al
 3-6 ms gives 72.8 against 90.0 new frames/s and 20.9 against 15.7 ms. At 60 fps (a 60 or 90 fps
 stream), and at the 09-06 live times (conversion call 2.3 ms, NVENC 6 ms on average), no picture is
 ever submitted behind another: both depths take every capture and two in flight cost the copy into
-the picture's input (0.3 ms modelled for its 50 MB each way). Polls of a pending
+the picture's input (0.3 ms modelled for its 50 MB each way).
+
+Polls of a pending
 inference on a static desktop never come faster than the stream interval; with their bound on the
 deadline timer, two in flight poll at that interval and one at a time each poll also waits for its
 picture, so the frame's own depth leaves 19.7 ms after its inference completes on average with two
@@ -7686,6 +8043,8 @@ static desktop for the idle bound behind a discarded repeat (55 ms); with it the
 that ends it the IDR, one picture earlier at either depth (10.9 ms after the request one at a time
 before, 4.5 ms now; `RemoteEncodeHostSbsPipelineTest.AQueueDrop*` and
 `AClientIdrDuringTheCaptureWaitMakesTheCaptureTheIdr`).
+
+### Capture-pixel claim and cursor
 
 While a streaming encoder converts a live packed export it holds the display's capture-pixel
 claim, and Desktop Duplication and WGC forward only timestamps and cursor metadata. When the
@@ -7804,6 +8163,7 @@ with the process. It has three parts, and a game is served by whichever sees its
   was measured, so it is redone as it was drawn whatever the game does to its format since; a
   layout or glyph run of the game's is redone only while it still measures as it did. Up to
   4096 draws are kept; a busier frame is drawn in full every time.
+
 - *GDI.* The helper points the `TextOut`, `ExtTextOut`, `DrawText` and `DrawTextEx` imports of the
   game's own modules at itself, together with the calls that move or erase what was drawn:
   `BitBlt`, `StretchBlt`, `PatBlt`, `FillRect`, `SetDIBitsToDevice`, `StretchDIBits`, `AlphaBlend`,
@@ -7812,8 +8172,10 @@ with the process. It has three parts, and a game is served by whichever sees its
   holding that text alone, every copy between bitmaps carries the same part of the layer along,
   every fill or opaque copy erases it, and what arrives in the game's largest visible window is
   the published picture. It is used only while the game has drawn no text with Direct2D.
+
 - *Direct3D 11.* A game that composes its own text makes no text call, so the helper follows the
   text from the texture it is loaded into.
+
   - *Which textures hold text.* An image the game loads into a texture, by `UpdateSubresource`,
     by a mapping, by `CreateTexture2D` or by a copy from such a texture, looks like text on
     nothing by three measures that
@@ -7839,6 +8201,7 @@ with the process. It has three parts, and a game is served by whichever sees its
     layer. It is no longer a text texture after three images in a row that are not glyphs by
     those two measures, or at once after one that is besides more than mostly covered, as a
     picture is.
+
   - *Where the text lands.* Every render target that text is drawn on has a mask of its own
     size. A draw that samples a text texture is issued once more onto the mask of its target; a
     draw that samples a target which has a mask is issued once more with that mask in the
@@ -7847,11 +8210,13 @@ with the process. It has three parts, and a game is served by whichever sees its
     clear of the target empties the mask, and a copy or resolve carries it along. The game's
     own shaders, geometry, viewport and scissor place every one of these, with only the target
     and the blending the helper's.
+
   - *What is published.* One swap chain is followed, the one with the largest picture that is
     presenting. The mask of its back buffer is read back without waiting when the game
     presents: every second frame while the text changes, otherwise every sixth. A mask that
     covers more than 15% of the picture is not text; the helper then publishes no text and says
     that it is unsure.
+
   - *How it stays hooked.* Direct3D keeps a device context's function table in memory of the
     context's own and rewrites the entries of every call that submits work whenever it flushes.
     The helper hooks every such entry and puts its hooks back after each call that finds them
@@ -8040,23 +8405,14 @@ paths; actual Auto HDR integration requires separate validation.
 
 ## Validation and remaining device check
 
-The dated milestone evidence below is historical and does not establish acceptance of later
-automatic-only cleanup or jitter changes. Current live testing still needs to assess deep-scene
+Current live testing still needs to assess deep-scene
 foreground halos at matched actual stereo separation, with FG both off and on.
 
-On 2026-09-13, SunshineGame3D passed the actual-runtime milestone checks. The rename-only
-version produced byte-identical final pixels against the original on the tested 1080p scRGB
-scenes with AA on and off. After the HDR fixes, AA-off pixels and measured disparity endpoints
-remained identical; the intended AA color changes passed independent checker and exposure
-oracles. HDR10 interpolation failed on the original and passed after decode-before-filtering.
-Full D3D11/D3D12 rendering, 4K scRGB/PQ, the production automatic selector, and the named
-producer's SDR/scRGB/PQ receiver/overlay tests passed. The installer preserved the existing
-game values and installed the new effect into both test games with backups.
-
-The local evidence is `cmake-build-relwithdebinfo/game3d-milestone-20260913/review.md`.
 Physical game/headset acceptance of halos, moving silhouettes and colors is still pending.
 The remaining evidence below also describes earlier independent shader and transport checks;
 it is not a substitute for that live acceptance.
+
+The dated 2026-09-13 milestone evidence is in the [investigation notes](game-3d-investigation-notes.md).
 
 Native tests exercise protocol rejection and the real D3D11 shared-resource/fence receiver with
 separate devices. The standalone add-on build and interop smoke tests

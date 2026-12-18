@@ -101,7 +101,7 @@ Streamed Game 3D requires compatible host/client Game provider support, ReShade 
 add-on support, and `SunshineSBS.addon64`. No external FX shader or Depth3D checkout is required.
 While Game 3D is active, the host's **Game 3D setup** card offers to install both for the detected
 fullscreen game. Nothing is written into a game folder until you confirm that game there, and Sunshine
-never installs ReShade itself for a game with kernel anti-cheat; see [setup](./docs/reshade-sbs.md#setup).
+never installs ReShade itself for a game with kernel anti-cheat; see [Game 3D setup](./docs/game-3d-setup.md).
 A 2D text game (a visual novel) needs no add-on: after you confirm it on the same card, the host
 converts its picture and keeps the game's own text readable; see
 [text games](./docs/reshade-sbs.md#text-games).
@@ -317,7 +317,9 @@ streaming remains available. See [Building](./docs/building.md) for packaging an
 | Microphone and DualSense setup | [Optional client features](./docs/host-client-features.md) |
 | Local AR glasses | [Local AR glasses](./docs/sbs-local-ar-glasses.md) |
 | Local monitor and shutter glasses | [Local monitor 3D](./docs/sbs-local-monitor.md) |
+| Game 3D setup for a game | [Game 3D setup](./docs/game-3d-setup.md) |
 | ReShade game stereo | [ReShade SBS setup](./docs/reshade-sbs.md) |
+| Game 3D dated investigation history | [Game 3D investigation notes](./docs/game-3d-investigation-notes.md) |
 | Host AI 3D design | [Host SBS pipeline](./docs/host-sbs.md) |
 | Host AI 3D status and limitations | [SBS 3D roadmap](./docs/sbs-3d-roadmap.md) |
 | Offline Host 3D video conversion | [Offline conversion pipeline](./docs/whole-clip-sbs-pipeline.md) |
