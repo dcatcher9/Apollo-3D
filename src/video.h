@@ -617,6 +617,8 @@ namespace video {
     std::uint64_t display_epoch_at_open;
     /** platf::display_change_epoch() sampled after capture returned. */
     std::uint64_t display_epoch_at_end;
+    /** platf::time_since_display_change() sampled after capture returned. */
+    std::optional<std::chrono::steady_clock::duration> since_display_change = std::nullopt;
   };
 
   /**
@@ -624,19 +626,30 @@ namespace video {
    * display-mode change explains. A mode change invalidates every duplication by design, so a
    * change observed while an attempt was open explains its restart. Windows may report the change
    * after DDUP has already failed; a change observed before the next attempt ends therefore also
-   * explains the earlier failure. A stable tenure clears the evidence. This state belongs to one
-   * capture session.
+   * explains the earlier failure. One change can invalidate several duplications in a row while
+   * the desktop settles, after its only notification, so a change within display_settle_time of
+   * an attempt's end explains that attempt too. A stable tenure clears the evidence.
+   *
+   * WGC carries no content time or cursor, so the latch is not for the whole session: a display
+   * change seen while latched means the desktop that defeated DDUP is gone, and the next open
+   * tries DDUP again. A display that itself opened as WGC is left alone. This state belongs to
+   * one capture session.
    */
   class capture_backend_failover_t {
   public:
     [[nodiscard]] platf::capture_backend_e preferred_backend() const noexcept;
     void reset() noexcept;
     void note_backend_opened(platf::capture_backend_e backend) noexcept;
-    /** @return True when this attempt latched Windows.Graphics.Capture for the session. */
+    /** @return True when this attempt latched Windows.Graphics.Capture. */
     bool note_capture_result(const capture_attempt_t &attempt) noexcept;
+
+    /** How long after a display change an early DDUP failure is still that change's doing. */
+    static constexpr std::chrono::seconds display_settle_time {3};
 
   private:
     platf::capture_backend_e preferred_backend_ = platf::capture_backend_e::ddup;
+    // Set while repeated DDUP failures, not the display's own backend, chose WGC.
+    bool latched_by_failures_ = false;
     // Display epoch at the end of an early DDUP failure that no mode change has explained yet.
     std::optional<std::uint64_t> unexplained_failure_epoch_;
   };

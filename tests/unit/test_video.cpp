@@ -600,6 +600,8 @@ TEST(AsyncTeardownWorkerTests, ExplicitDrainTracksWorkersAndSealsLateLaunches) {
 }
 
 namespace {
+  using namespace std::chrono_literals;
+
   // An early attempt: no stable frame count or tenure. Equal epochs mean no mode change was seen.
   video::capture_attempt_t early_attempt(
     std::uint64_t display_epoch_at_open,
@@ -620,7 +622,7 @@ TEST(CaptureBackendFailoverTest, RepeatedEarlyDdupFailuresLatchWgc) {
   EXPECT_TRUE(failover.note_capture_result(early_attempt(7, 7, platf::capture_e::error)));
   EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
 
-  // The latch is reported once; later results cannot report or undo it.
+  // The latch is reported once; later DDUP results cannot report or undo it.
   EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
   EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
   EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
@@ -651,6 +653,79 @@ TEST(CaptureBackendFailoverTest, StableDdupTenureForgivesOneOffReinit) {
   }));
   EXPECT_FALSE(failover.note_capture_result(early_attempt(1, 1)));
   EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::ddup);
+}
+
+TEST(CaptureBackendFailoverTest, AChangeTheDesktopIsStillSettlingFromExplainsEarlyFailures) {
+  // One topology change can defeat several duplications in a row after its only notification:
+  // the epoch is the same at open and at end, but the change is a moment old.
+  video::capture_backend_failover_t failover;
+  const auto settling = [](std::chrono::milliseconds since_change) {
+    auto attempt = early_attempt(7, 7);
+    attempt.since_display_change = since_change;
+    return attempt;
+  };
+
+  for (const auto since_change : {540ms, 1830ms, 3000ms}) {
+    EXPECT_FALSE(failover.note_capture_result(settling(since_change)));
+  }
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::ddup);
+
+  // Past the settle time the same pair is unexplained again and latches.
+  EXPECT_FALSE(failover.note_capture_result(settling(3001ms)));
+  EXPECT_TRUE(failover.note_capture_result(settling(4000ms)));
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
+}
+
+TEST(CaptureBackendFailoverTest, ASettlingFailureClearsAnEarlierUnexplainedOne) {
+  video::capture_backend_failover_t failover;
+  auto settling = early_attempt(7, 7);
+  settling.since_display_change = 1s;
+
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
+  EXPECT_FALSE(failover.note_capture_result(settling));
+  // Only an unbroken pair latches.
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::ddup);
+  EXPECT_TRUE(failover.note_capture_result(early_attempt(7, 7)));
+}
+
+TEST(CaptureBackendFailoverTest, ADisplayChangeReleasesALatchMadeByFailures) {
+  video::capture_backend_failover_t failover;
+  const auto wgc_attempt = [](std::uint64_t at_open, std::uint64_t at_end) {
+    return early_attempt(at_open, at_end, platf::capture_e::reinit, platf::capture_backend_e::wgc);
+  };
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
+  EXPECT_TRUE(failover.note_capture_result(early_attempt(7, 7)));
+  failover.note_backend_opened(platf::capture_backend_e::wgc);
+
+  // WGC restarting on the unchanged desktop keeps the latch.
+  EXPECT_FALSE(failover.note_capture_result(wgc_attempt(7, 7)));
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
+
+  // The desktop that defeated DDUP changed: the next open tries DDUP again.
+  EXPECT_FALSE(failover.note_capture_result(wgc_attempt(7, 8)));
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::ddup);
+
+  // DDUP starts with clean evidence and can latch again, reported again.
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(8, 8)));
+  EXPECT_TRUE(failover.note_capture_result(early_attempt(8, 8)));
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
+}
+
+TEST(CaptureBackendFailoverTest, ADisplayThatOpenedAsWgcIsNotReleasedByADisplayChange) {
+  // DDUP could not open this display at all; a mode change is no reason to expect otherwise.
+  video::capture_backend_failover_t failover;
+  failover.note_backend_opened(platf::capture_backend_e::wgc);
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 8, platf::capture_e::reinit, platf::capture_backend_e::wgc)));
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
+}
+
+TEST(CaptureBackendFailoverTest, TheProcessRecordsHowRecentItsNewestDisplayChangeIs) {
+  platf::note_display_change();
+  const auto since_change = platf::time_since_display_change();
+  ASSERT_TRUE(since_change);
+  EXPECT_GE(*since_change, 0ns);
+  EXPECT_LT(*since_change, video::capture_backend_failover_t::display_settle_time);
 }
 
 TEST(CaptureBackendFailoverTest, WgcSelectionDoesNotOscillate) {

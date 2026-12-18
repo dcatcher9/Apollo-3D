@@ -247,13 +247,16 @@ namespace video {
             std::chrono::steady_clock::now() - capture_started,
             display_epoch_at_open,
             platform_.display_change_epoch(),
+            platform_.time_since_display_change ? platform_.time_since_display_change() : std::nullopt,
           })) {
         BOOST_LOG(warning) << "Desktop Duplication failed repeatedly before stable capture without a "sv
-                              "display-mode change; using Windows.Graphics.Capture for the rest of this session."sv;
+                              "display-mode change; using Windows.Graphics.Capture until the display changes."sv;
         system_tray::update_tray_notice(
-          "Screen capture changed for this session",
-          "Desktop Duplication kept failing, so Windows.Graphics.Capture is used until the session ends."
+          "Screen capture changed",
+          "Desktop Duplication kept failing, so Windows.Graphics.Capture is used until the display changes."
         );
+      } else if (backend == platf::capture_backend_e::wgc && capture_failover.preferred_backend() == platf::capture_backend_e::ddup) {
+        BOOST_LOG(info) << "The display changed while Windows.Graphics.Capture stood in; trying Desktop Duplication again."sv;
       }
 
       switch (status) {

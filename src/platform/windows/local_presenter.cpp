@@ -1343,9 +1343,10 @@ namespace platf::dxgi {
                                      std::chrono::steady_clock::now() - capture_started,
                                      display_epoch_at_open,
                                      platf::display_change_epoch(),
+                                     platf::time_since_display_change(),
                                    })) {
       BOOST_LOG(warning) << session_label << " Desktop Duplication failed repeatedly before stable capture without a "sv
-                            "display-mode change; using Windows.Graphics.Capture for the rest of this session."sv;
+                            "display-mode change; using Windows.Graphics.Capture until the display changes."sv;
     }
     if (presentation_reinit_requested && !stop_token.stop_requested()) {
       return local_presenter_result_e::reinit;

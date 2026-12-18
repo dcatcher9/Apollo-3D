@@ -57,6 +57,8 @@ namespace video {
       open_display_t reopen_display;
       std::function<void()> adjust_thread_priority;
       std::function<std::uint64_t()> display_change_epoch;
+      /// Optional: how recent the newest display change is. Unset reads as no recent change.
+      std::function<std::optional<std::chrono::steady_clock::duration>()> time_since_display_change;
       /// Complete an owned topology repair before outputs are probed. The argument tells whether
       /// the worker is still wanted; false ends the worker.
       std::function<bool(const std::function<bool()> &)> reconcile_topology;

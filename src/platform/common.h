@@ -563,6 +563,8 @@ namespace platf {
 
   namespace detail {
     inline std::atomic<std::uint64_t> display_change_epoch {0};
+    // steady_clock ticks of the newest change; zero until the first one.
+    inline std::atomic<std::chrono::steady_clock::rep> display_change_time {0};
   }  // namespace detail
 
   /**
@@ -577,7 +579,24 @@ namespace platf {
 
   /** Record one observed or host-applied display-mode change. */
   inline void note_display_change() noexcept {
+    detail::display_change_time.store(
+      std::chrono::steady_clock::now().time_since_epoch().count(),
+      std::memory_order_release
+    );
     detail::display_change_epoch.fetch_add(1, std::memory_order_acq_rel);
+  }
+
+  /**
+   * Time since the newest display-mode change, or nothing when this process has seen none. One
+   * change keeps invalidating Desktop Duplication for a moment after its notification, so capture
+   * failover also reads how recent the change is.
+   */
+  [[nodiscard]] inline std::optional<std::chrono::steady_clock::duration> time_since_display_change() noexcept {
+    const auto changed = detail::display_change_time.load(std::memory_order_acquire);
+    if (changed == 0) {
+      return std::nullopt;
+    }
+    return std::chrono::steady_clock::now() - std::chrono::steady_clock::time_point {std::chrono::steady_clock::duration {changed}};
   }
 
   class display_t {

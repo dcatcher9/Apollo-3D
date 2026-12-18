@@ -276,6 +276,7 @@ namespace video {
 
   void capture_backend_failover_t::reset() noexcept {
     preferred_backend_ = platf::capture_backend_e::ddup;
+    latched_by_failures_ = false;
     unexplained_failure_epoch_.reset();
   }
 
@@ -286,7 +287,16 @@ namespace video {
   }
 
   bool capture_backend_failover_t::note_capture_result(const capture_attempt_t &attempt) noexcept {
-    if (attempt.backend != platf::capture_backend_e::ddup || (attempt.result != platf::capture_e::reinit && attempt.result != platf::capture_e::error)) {
+    if (attempt.backend == platf::capture_backend_e::wgc) {
+      if (latched_by_failures_ && attempt.display_epoch_at_end != attempt.display_epoch_at_open) {
+        // The desktop that defeated DDUP has changed; the next open tries DDUP again.
+        preferred_backend_ = platf::capture_backend_e::ddup;
+        latched_by_failures_ = false;
+        unexplained_failure_epoch_.reset();
+      }
+      return false;
+    }
+    if (attempt.result != platf::capture_e::reinit && attempt.result != platf::capture_e::error) {
       return false;
     }
 
@@ -294,8 +304,10 @@ namespace video {
     constexpr std::uint64_t stable_frame_count = 120;
     const bool stable = attempt.captured_frames >= stable_frame_count ||
                         (attempt.captured_frames > 0 && attempt.lifetime >= stable_lifetime);
-    // A mode change while this attempt was open explains its restart and any earlier pending one.
-    const bool explained = attempt.display_epoch_at_end != attempt.display_epoch_at_open;
+    // A mode change while this attempt was open explains its restart and any earlier pending one;
+    // so does one that the desktop is still settling from.
+    const bool explained = attempt.display_epoch_at_end != attempt.display_epoch_at_open ||
+                           (attempt.since_display_change && *attempt.since_display_change <= display_settle_time);
     if (stable || explained) {
       unexplained_failure_epoch_.reset();
       return false;
@@ -311,6 +323,7 @@ namespace video {
     unexplained_failure_epoch_.reset();
     const bool latched = preferred_backend_ != platf::capture_backend_e::wgc;
     preferred_backend_ = platf::capture_backend_e::wgc;
+    latched_by_failures_ = latched_by_failures_ || latched;
     return latched;
   }
 
@@ -504,6 +517,9 @@ namespace video {
     };
     platform.display_change_epoch = []() {
       return platf::display_change_epoch();
+    };
+    platform.time_since_display_change = []() {
+      return platf::time_since_display_change();
     };
     platform.reconcile_topology = [](const std::function<bool()> &still_wanted) {
       const auto topology_generation = platf::primary_display::exclusive_session_generation();

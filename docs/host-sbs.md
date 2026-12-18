@@ -2104,6 +2104,13 @@ switch could select WGC for the rest of the session. A session's first open and 
 encoder check have no such loop: they retry Desktop Duplication twice, 200 ms apart,
 and then open WGC, so that a session can still start while the desktop stays refused.
 
+Repeated early Desktop Duplication failures that no display change explains also select WGC.
+A display change explains a failure while the attempt was open, before the next attempt ends,
+or within three seconds before the failure, because one topology change can defeat several
+duplications in a row after its only notification. The selection ends at the next display
+change, when Desktop Duplication is tried again; a display that itself opened as WGC stays
+on WGC.
+
 With diagnostics enabled, `DDup acquisition` counts desktop pictures, extra desktop
 updates accumulated by DXGI, pointer-only acquisitions and timeouts before filtering.
 Compare these rates with the encoder's new-content rate over a stable interval.
