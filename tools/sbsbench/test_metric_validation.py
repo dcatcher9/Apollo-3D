@@ -1036,6 +1036,11 @@ class LabelProvenanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             paths = {
                 "sbsbench.py": "metric-v1\n",
+                "sbsbench_io.py": "metric-io-v1\n",
+                "sbsbench_image_ops.py": "metric-image-ops-v1\n",
+                "sbsbench_exact_metrics.py": "metric-exact-v1\n",
+                "sbsbench_depth_ground_truth.py": "metric-depth-gt-v1\n",
+                "sbsbench_decision.py": "metric-decision-v1\n",
                 "sbs_interocular_metrics.py": "registration-v1\n",
                 "sbs_interocular_phase_chroma.py": "phase-chroma-v1\n",
                 "sbs_interocular_photometric_rivalry.py": "photometric-v1\n",
@@ -1046,6 +1051,10 @@ class LabelProvenanceTests(unittest.TestCase):
                 "direct_geometry_contract.py": "direct-geometry-v1\n",
                 "thresholds.json": "{}\n",
                 "run_eval.py": "runner-v1\n",
+                "run_eval_schema.py": "runner-schema-v1\n",
+                "run_eval_clip_metadata.py": "runner-clip-metadata-v1\n",
+                "run_eval_baselines.py": "runner-baselines-v1\n",
+                "run_eval_gates.py": "runner-gates-v1\n",
                 "rescore_run.py": "rescorer-v1\n",
                 "eval_parallel.py": "clip-association-v1\n",
                 "eval_support.py": "paths-and-limits-v1\n",

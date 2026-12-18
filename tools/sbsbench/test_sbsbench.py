@@ -529,7 +529,8 @@ class EvalContractTests(unittest.TestCase):
     def test_metric_contract_covers_delegated_metric_modules(self):
         names = {os.path.basename(path) for path in run_eval.metric_contract_files()}
         self.assertEqual(names, {
-            "sbsbench.py", "sbs_interocular_metrics.py",
+            "sbsbench.py", "sbsbench_io.py", "sbsbench_image_ops.py", "sbsbench_exact_metrics.py",
+            "sbsbench_depth_ground_truth.py", "sbsbench_decision.py", "sbs_interocular_metrics.py",
             "sbs_interocular_phase_chroma.py",
             "sbs_interocular_photometric_rivalry.py", "sbs_stereo_window_metrics.py",
             "sbs_subtitle_metrics.py", "sbs_warp_shear_metrics.py",
@@ -565,7 +566,10 @@ class EvalContractTests(unittest.TestCase):
         self.assertIn("refusing --update-baselines while another sunshine.exe is running",
                       evaluator)
         self.assertIn("--update-baselines requires the canonical config", evaluator)
-        self.assertIn('meta.get("extra_args") != []', evaluator)
+        with open(os.path.join(repo, "tools", "sbsbench", "run_eval_baselines.py"),
+                  encoding="utf-8") as fh:
+            baselines = fh.read()
+        self.assertIn('meta.get("extra_args") != []', baselines)
 
     def test_baseline_update_requires_clean_stable_head(self):
         dirty = subprocess.CompletedProcess([], 0, stdout=" M src/video.cpp\n", stderr="")
@@ -1889,6 +1893,9 @@ class EvalContractTests(unittest.TestCase):
         self.assertIn("sbs_debug_dump_request_allowed(", stream)
         self.assertIn("requested_sbs_mode", stream)
         self.assertIn("session->video->sbs_debug_dump_pending->store(true", stream)
+        for name in ("video_capture_session.cpp", "video_encode_session.cpp", "video_internal.h"):
+            with open(os.path.join(repo, "src", name), encoding="utf-8") as fh:
+                video += fh.read()
         self.assertNotIn("std::atomic<bool> sbs_debug_dump_pending", video)
         self.assertNotIn("extern std::atomic<bool> sbs_debug_dump_pending", dumper)
         self.assertIn("button_request_", dumper)

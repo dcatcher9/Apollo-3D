@@ -31,8 +31,10 @@ class RunEvalExitCodeTest(unittest.TestCase):
         self.assertEqual(run_eval.process_exit_code([], [{"clip": "a"}], [], "reject_evidence"), 1)
 
     def test_every_verdict_the_decision_can_take_has_a_code(self):
-        with open(os.path.join(HERE, "sbsbench.py"), encoding="utf-8") as f:
-            source = f.read()
+        source = ""
+        for name in ("sbsbench.py", "sbsbench_decision.py"):
+            with open(os.path.join(HERE, name), encoding="utf-8") as f:
+                source += f.read()
         produced = set(re.findall(r'verdict"?\]? = "([a-z_]+)"', source))
         self.assertIn("reject_primary", produced)
         self.assertIn("reject_run_gate", produced)
