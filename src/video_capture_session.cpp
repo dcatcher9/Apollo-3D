@@ -170,7 +170,7 @@ namespace video {
       active_display_name = initial_display_name;
       disp = platform_.open_initial_display(initial_display_name, config, capture_failover.preferred_backend(), generation->retirement());
       if (disp) {
-        capture_failover.note_backend_opened(disp->capture_backend());
+        capture_failover.note_backend_opened(disp->capture_backend(), display_epoch_at_open);
       }
     }
     if (!disp && detail::capture_display_release_wait_cancelled(run_control.running(), images->running())) {
@@ -186,7 +186,7 @@ namespace video {
       }
       disp = platform_.open_initial_display(active_display_name, config, capture_failover.preferred_backend(), generation->retirement());
       if (disp) {
-        capture_failover.note_backend_opened(disp->capture_backend());
+        capture_failover.note_backend_opened(disp->capture_backend(), display_epoch_at_open);
         platform_.set_display_name(active_display_name);
       } else {
         return;
@@ -221,8 +221,16 @@ namespace video {
     );
     while (run_control.running()) {
       std::uint64_t captured_frames = 0;
+      const auto backend = disp->capture_backend();
+      // WGC does not restart on every display change, so a stand-in attempt is ended here.
+      const bool wgc_stands_in = backend == platf::capture_backend_e::wgc;
+      bool ddup_retry_requested = false;
       auto push_captured_image_callback = [&](std::shared_ptr<platf::img_t> &&img, bool frame_captured) -> bool {
         if (!run_control.running() || !images->running()) {
+          return false;
+        }
+        if (wgc_stands_in && capture_failover.ddup_retry_due(platform_.display_change_epoch())) {
+          ddup_retry_requested = true;
           return false;
         }
 
@@ -237,9 +245,11 @@ namespace video {
         return true;
       };
 
-      const auto backend = disp->capture_backend();
       const auto capture_started = std::chrono::steady_clock::now();
       auto status = disp->capture(push_captured_image_callback, pull_free_image_callback, &capture_cursor);
+      if (ddup_retry_requested && run_control.running() && images->running()) {
+        status = platf::capture_e::reinit;
+      }
       if (capture_failover.note_capture_result({
             backend,
             status,
@@ -341,7 +351,7 @@ namespace video {
               if (!session_display_name.empty() && session_display_name == active_display_name) {
                 disp = platform_.open_display(active_display_name, config, capture_failover.preferred_backend(), generation->retirement());
                 if (disp) {
-                  capture_failover.note_backend_opened(disp->capture_backend());
+                  capture_failover.note_backend_opened(disp->capture_backend(), display_epoch_at_open);
                 }
               }
             }
@@ -362,7 +372,7 @@ namespace video {
               // The production reopen sleeps between its retries.
               disp = platform_.reopen_display(active_display_name, config, capture_failover.preferred_backend(), generation->retirement());
               if (disp) {
-                capture_failover.note_backend_opened(disp->capture_backend());
+                capture_failover.note_backend_opened(disp->capture_backend(), display_epoch_at_open);
                 platform_.set_display_name(active_display_name);
                 break;
               }

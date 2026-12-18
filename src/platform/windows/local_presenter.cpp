@@ -436,7 +436,7 @@ namespace platf::dxgi {
       preferred_capture_backend
     );
     if (display) {
-      config.capture_failover->note_backend_opened(display->capture_backend());
+      config.capture_failover->note_backend_opened(display->capture_backend(), display_epoch_at_open);
     }
     auto dxgi_display = std::dynamic_pointer_cast<display_base_t>(display);
     if (!dxgi_display) {
@@ -1100,9 +1100,15 @@ namespace platf::dxgi {
       present_call_retries = 0;
       present_stats_started = now;
     };
+    // WGC does not restart on every display change, so a stand-in attempt is ended here.
+    const bool wgc_stands_in = display->capture_backend() == platf::capture_backend_e::wgc;
     auto push_image = [&](std::shared_ptr<platf::img_t> &&image, bool frame_captured) {
       poll_presenter_state();
       if (stop_token.stop_requested() || window_closed) {
+        return false;
+      }
+      if (wgc_stands_in && config.capture_failover->ddup_retry_due(platf::display_change_epoch())) {
+        presentation_reinit_requested = true;
         return false;
       }
       if (config.frame_sequential && (shutter_failed.load(std::memory_order_acquire) || shutter_pairs.failed())) {
@@ -1347,6 +1353,8 @@ namespace platf::dxgi {
                                    })) {
       BOOST_LOG(warning) << session_label << " Desktop Duplication failed repeatedly before stable capture without a "sv
                             "display-mode change; using Windows.Graphics.Capture until the display changes."sv;
+    } else if (capture_backend == platf::capture_backend_e::wgc && config.capture_failover->preferred_backend() == platf::capture_backend_e::ddup) {
+      BOOST_LOG(info) << session_label << " display changed while Windows.Graphics.Capture stood in; trying Desktop Duplication again."sv;
     }
     if (presentation_reinit_requested && !stop_token.stop_requested()) {
       return local_presenter_result_e::reinit;

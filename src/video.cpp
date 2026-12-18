@@ -277,18 +277,31 @@ namespace video {
   void capture_backend_failover_t::reset() noexcept {
     preferred_backend_ = platf::capture_backend_e::ddup;
     latched_by_failures_ = false;
+    latch_epoch_ = 0;
+    ddup_opened_ = false;
     unexplained_failure_epoch_.reset();
   }
 
-  void capture_backend_failover_t::note_backend_opened(platf::capture_backend_e backend) noexcept {
-    if (backend == platf::capture_backend_e::wgc) {
-      preferred_backend_ = platf::capture_backend_e::wgc;
+  void capture_backend_failover_t::note_backend_opened(platf::capture_backend_e backend, std::uint64_t display_epoch) noexcept {
+    if (backend != platf::capture_backend_e::wgc) {
+      ddup_opened_ = true;
+      return;
     }
+    if (preferred_backend_ == platf::capture_backend_e::ddup && ddup_opened_) {
+      // DDUP was asked for and could not open, on a display it has captured before.
+      latched_by_failures_ = true;
+      latch_epoch_ = display_epoch;
+    }
+    preferred_backend_ = platf::capture_backend_e::wgc;
+  }
+
+  bool capture_backend_failover_t::ddup_retry_due(std::uint64_t display_epoch) const noexcept {
+    return latched_by_failures_ && display_epoch != latch_epoch_;
   }
 
   bool capture_backend_failover_t::note_capture_result(const capture_attempt_t &attempt) noexcept {
     if (attempt.backend == platf::capture_backend_e::wgc) {
-      if (latched_by_failures_ && attempt.display_epoch_at_end != attempt.display_epoch_at_open) {
+      if (ddup_retry_due(attempt.display_epoch_at_end)) {
         // The desktop that defeated DDUP has changed; the next open tries DDUP again.
         preferred_backend_ = platf::capture_backend_e::ddup;
         latched_by_failures_ = false;
@@ -323,7 +336,10 @@ namespace video {
     unexplained_failure_epoch_.reset();
     const bool latched = preferred_backend_ != platf::capture_backend_e::wgc;
     preferred_backend_ = platf::capture_backend_e::wgc;
-    latched_by_failures_ = latched_by_failures_ || latched;
+    if (latched) {
+      latched_by_failures_ = true;
+      latch_epoch_ = attempt.display_epoch_at_end;
+    }
     return latched;
   }
 

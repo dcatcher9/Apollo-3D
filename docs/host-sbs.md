@@ -2108,7 +2108,10 @@ Repeated early Desktop Duplication failures that no display change explains also
 A display change explains a failure while the attempt was open, before the next attempt ends,
 or within three seconds before the failure, because one topology change can defeat several
 duplications in a row after its only notification. The selection ends at the next display
-change, when Desktop Duplication is tried again; a display that itself opened as WGC stays
+change, when Desktop Duplication is tried again: the capture loop ends the WGC attempt itself,
+because WGC keeps running through a change that leaves its own output alone. A Desktop
+Duplication open that fails on a display it has captured before is the same kind of
+selection and ends the same way. A display that never opened as Desktop Duplication stays
 on WGC.
 
 With diagnostics enabled, `DDup acquisition` counts desktop pictures, extra desktop

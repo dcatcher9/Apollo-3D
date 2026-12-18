@@ -631,15 +631,20 @@ namespace video {
    * an attempt's end explains that attempt too. A stable tenure clears the evidence.
    *
    * WGC carries no content time or cursor, so the latch is not for the whole session: a display
-   * change seen while latched means the desktop that defeated DDUP is gone, and the next open
-   * tries DDUP again. A display that itself opened as WGC is left alone. This state belongs to
-   * one capture session.
+   * change after the latch means the desktop that defeated DDUP is gone, and the next open tries
+   * DDUP again. The capture loop asks ddup_retry_due() while WGC stands in, because WGC itself
+   * does not restart on every change. A DDUP open that fails on a display DDUP has captured
+   * before is the same kind of latch. A display that never opened as DDUP is left alone. This
+   * state belongs to one capture session.
    */
   class capture_backend_failover_t {
   public:
     [[nodiscard]] platf::capture_backend_e preferred_backend() const noexcept;
     void reset() noexcept;
-    void note_backend_opened(platf::capture_backend_e backend) noexcept;
+    /** @param display_epoch platf::display_change_epoch() sampled before the display was opened. */
+    void note_backend_opened(platf::capture_backend_e backend, std::uint64_t display_epoch) noexcept;
+    /** @return True while WGC stands in for DDUP and the display has changed since it began to. */
+    [[nodiscard]] bool ddup_retry_due(std::uint64_t display_epoch) const noexcept;
     /** @return True when this attempt latched Windows.Graphics.Capture. */
     bool note_capture_result(const capture_attempt_t &attempt) noexcept;
 
@@ -650,6 +655,10 @@ namespace video {
     platf::capture_backend_e preferred_backend_ = platf::capture_backend_e::ddup;
     // Set while repeated DDUP failures, not the display's own backend, chose WGC.
     bool latched_by_failures_ = false;
+    // Display epoch when that choice was made; a different epoch ends it.
+    std::uint64_t latch_epoch_ = 0;
+    // DDUP has captured this display, so a WGC open in its place is a failure, not the display's kind.
+    bool ddup_opened_ = false;
     // Display epoch at the end of an early DDUP failure that no mode change has explained yet.
     std::optional<std::uint64_t> unexplained_failure_epoch_;
   };

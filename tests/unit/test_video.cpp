@@ -700,7 +700,7 @@ TEST(CaptureBackendFailoverTest, ADisplayChangeReleasesALatchMadeByFailures) {
   };
   EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
   EXPECT_TRUE(failover.note_capture_result(early_attempt(7, 7)));
-  failover.note_backend_opened(platf::capture_backend_e::wgc);
+  failover.note_backend_opened(platf::capture_backend_e::wgc, 7);
 
   // WGC restarting on the unchanged desktop keeps the latch.
   EXPECT_FALSE(failover.note_capture_result(wgc_attempt(7, 7)));
@@ -716,10 +716,53 @@ TEST(CaptureBackendFailoverTest, ADisplayChangeReleasesALatchMadeByFailures) {
   EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
 }
 
+TEST(CaptureBackendFailoverTest, AStandInAttemptEndsWhenTheDisplayChangesAfterTheLatch) {
+  // WGC keeps capturing through a change that leaves its own output alone, so the capture loop
+  // asks while the attempt is open instead of waiting for it to return.
+  video::capture_backend_failover_t failover;
+  EXPECT_FALSE(failover.ddup_retry_due(8));
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
+  EXPECT_TRUE(failover.note_capture_result(early_attempt(7, 7)));
+  failover.note_backend_opened(platf::capture_backend_e::wgc, 7);
+  EXPECT_FALSE(failover.ddup_retry_due(7));
+  EXPECT_TRUE(failover.ddup_retry_due(8));
+}
+
+TEST(CaptureBackendFailoverTest, AChangeReportedBetweenStandInAttemptsStillReleasesTheLatch) {
+  // The notification arrived after one WGC attempt returned and before the next was opened, so
+  // that attempt opens and ends on the new epoch.
+  video::capture_backend_failover_t failover;
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
+  EXPECT_TRUE(failover.note_capture_result(early_attempt(7, 7)));
+  failover.note_backend_opened(platf::capture_backend_e::wgc, 8);
+  EXPECT_TRUE(failover.ddup_retry_due(8));
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(8, 8, platf::capture_e::reinit, platf::capture_backend_e::wgc)));
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::ddup);
+}
+
+TEST(CaptureBackendFailoverTest, ADdupOpenThatFailsAfterTheReleaseIsRetriedAtTheNextChange) {
+  video::capture_backend_failover_t failover;
+  failover.note_backend_opened(platf::capture_backend_e::ddup, 7);
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 7)));
+  EXPECT_TRUE(failover.note_capture_result(early_attempt(7, 7)));
+  failover.note_backend_opened(platf::capture_backend_e::wgc, 7);
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 8, platf::capture_e::reinit, platf::capture_backend_e::wgc)));
+  ASSERT_EQ(failover.preferred_backend(), platf::capture_backend_e::ddup);
+
+  // DDUP was asked for and the display fell back to WGC: still a stand-in, not the display's kind.
+  failover.note_backend_opened(platf::capture_backend_e::wgc, 8);
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
+  EXPECT_FALSE(failover.ddup_retry_due(8));
+  EXPECT_TRUE(failover.ddup_retry_due(9));
+  EXPECT_FALSE(failover.note_capture_result(early_attempt(8, 9, platf::capture_e::reinit, platf::capture_backend_e::wgc)));
+  EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::ddup);
+}
+
 TEST(CaptureBackendFailoverTest, ADisplayThatOpenedAsWgcIsNotReleasedByADisplayChange) {
   // DDUP could not open this display at all; a mode change is no reason to expect otherwise.
   video::capture_backend_failover_t failover;
-  failover.note_backend_opened(platf::capture_backend_e::wgc);
+  failover.note_backend_opened(platf::capture_backend_e::wgc, 7);
+  EXPECT_FALSE(failover.ddup_retry_due(8));
   EXPECT_FALSE(failover.note_capture_result(early_attempt(7, 8, platf::capture_e::reinit, platf::capture_backend_e::wgc)));
   EXPECT_EQ(failover.preferred_backend(), platf::capture_backend_e::wgc);
 }
@@ -734,7 +777,7 @@ TEST(CaptureBackendFailoverTest, TheProcessRecordsHowRecentItsNewestDisplayChang
 
 TEST(CaptureBackendFailoverTest, WgcSelectionDoesNotOscillate) {
   video::capture_backend_failover_t failover;
-  failover.note_backend_opened(platf::capture_backend_e::wgc);
+  failover.note_backend_opened(platf::capture_backend_e::wgc, 7);
   EXPECT_FALSE(failover.note_capture_result(early_attempt(0, 0, platf::capture_e::error, platf::capture_backend_e::wgc)));
   EXPECT_FALSE(failover.note_capture_result({
     platf::capture_backend_e::ddup,
