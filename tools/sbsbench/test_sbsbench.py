@@ -1614,7 +1614,7 @@ class EvalContractTests(unittest.TestCase):
         self.assertIn("double pop_strength = 1.75;", config_header)
         self.assertIn("inline constexpr double initial = 2.0;", config_header)
         with open(os.path.join(repo, "src_assets", "common", "assets", "web",
-                               "config.html"), encoding="utf-8") as fh:
+                               "ConfigPage.vue"), encoding="utf-8") as fh:
             web_config = fh.read()
         self.assertNotIn("sbs_3d_pop_strength", web_config)
         with open(os.path.join(repo, "docs", "configuration.md"),
@@ -2232,7 +2232,7 @@ class EvalContractTests(unittest.TestCase):
 
     def test_live_and_eval_shaders_use_level3_optimization(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(repo, "src", "platform", "windows", "display_vram.cpp"),
+        with open(os.path.join(repo, "src", "platform", "windows", "display_vram_shaders.cpp"),
                   encoding="utf-8") as fh:
             live = fh.read()
         with open(os.path.join(repo, "src", "sbs_bench_harness.cpp"),

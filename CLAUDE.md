@@ -169,22 +169,27 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
   supervision), `src/offline_sbs_worker*.cpp` (worker entry, I/O, FFprobe, and FFmpeg) and the
   native pass's entry in `src/offline_sbs_pipeline.cpp` (declared in `src/offline_sbs_runner.h`);
   its frame loop is the harness's `run_core`, shared through `src/sbs_bench_harness_internal.h`.
-- Web UI pages: `src_assets/common/assets/web/*.html` entries; Library, Devices, and Convert Video
-  mount `AppsPage.vue`, `PinPage.vue`, and `OfflineConversionPage.vue`. Shared components are
+- Web UI pages: `src_assets/common/assets/web/*.html` are thin entries that each mount one page
+  component beside them (`HomePage.vue`, `ConfigPage.vue`, `AppsPage.vue`, `PinPage.vue`,
+  `OfflineConversionPage.vue`, `TroubleshootingPage.vue`, `LoginPage.vue`, `WelcomePage.vue`);
+  `config.html` and `troubleshooting.html` keep their page styles. Shared components are
   beside them (`PrimaryNavigation.vue`, `PrepCommands.vue`, `AuthSubmit.vue`, `OfflineNotice.vue`,
   `Game3dSetup.vue`, `LocalMonitorSession.vue`); settings tabs and their helpers are in
   `configs/` (`configs/tabs/SettingSwitchRow.vue`, `configs/settingsValues.js`).
 - Windows capture, input, audio, local AR, and virtual display: `src/platform/windows/`; process
   launch, user tokens and scheduling in `process_launch.cpp`, `user_token.cpp`,
   `explorer_restart.cpp`, `network_win32.cpp` and `scheduling_win32.cpp` (each with its own
-  header where it has declarations; `misc.h` is the umbrella plus desktop sync and UTF-8); Local
+  header where it has declarations; `misc.h` is the umbrella plus desktop sync and UTF-8); the
+  Direct3D 11 encode device in `display_vram.cpp`, its capture backends in
+  `display_vram_capture.cpp` and its shader loading in `display_vram_shaders.cpp`; Local
   AR in `ar_glasses*.cpp`; the local presenter in `local_presenter.cpp` with its shutter thread in
   `local_shutter_session.cpp`, shutter timing in `shutter_presentation_clock.h` and
   `shutter_slot_timing.h`, and the IR emitter in `open3d_emitter.*`; Dump 3D in
   `sbs_debug_dump*.cpp` and the dumps' shared PNG writer in `debug_dump_png.h`.
 - Host SBS model, state, shaders, and harness: the pass shared by live Host 3D and the offline
   native pass in `src/platform/windows/host_sbs_pipeline.*`, Host 3D's authority decisions in
-  `src/platform/windows/host_sbs_authority_tracker.*`, and `src/video_depth_estimator.*` with
+  `src/platform/windows/host_sbs_authority_tracker.*`, and `src/video_depth_estimator.*` (the
+  check of a finished result in `src/video_depth_estimator_authentication.cpp`) with
   `src/tensorrt_engine_pool.*` and the Host 3D building blocks in `src/host_sbs/` (text mask,
   publication readback, depth timing, shader cache); `src_assets/windows/assets/shaders/directx/`, and
   `src/sbs_bench_harness.*`.

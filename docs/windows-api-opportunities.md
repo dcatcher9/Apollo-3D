@@ -781,10 +781,10 @@ for the name.
 | Location | What it shows |
 |---|---|
 | `d3d_base_encode_device::convert()` in [display_vram.cpp](../src/platform/windows/display_vram.cpp) | conversion entry; the Host SBS depth pipeline runs from here |
-| `display_ddup_vram_t::snapshot()` in [display_vram.cpp](../src/platform/windows/display_vram.cpp) | Desktop Duplication capture, and where the cursor is blended |
+| `display_ddup_vram_t::snapshot()` in [display_vram_capture.cpp](../src/platform/windows/display_vram_capture.cpp) | Desktop Duplication capture, and where the cursor is blended |
 | `blend_mouse_cursor` in `display_ddup_vram_t::snapshot()` | whether that capture blends the cursor |
 | `display_ddup_vram_t::cursor_alpha` and `cursor_xor` in [display.h](../src/platform/windows/display.h) | cursor blend state — the pre-warp blend (W1) |
-| `display_wgc_vram_t::snapshot()` in [display_vram.cpp](../src/platform/windows/display_vram.cpp) | the second capture backend |
+| `display_wgc_vram_t::snapshot()` in [display_vram_capture.cpp](../src/platform/windows/display_vram_capture.cpp) | the second capture backend |
 | `scan_foreground()` in [video_dom_probe/main.cpp](../tools/video_dom_probe/main.cpp) | bounded Chromium IA2 tree scan and exact `tag:video` discovery |
 | `refresh_cached_selection()` and `run_machine()` in [video_dom_probe/main.cpp](../tools/video_dom_probe/main.cpp) | cached machine-mode validation, coalesced WinEvent audits, and strict heartbeat protocol |
 | `controller_t` in [video_dom_client.cpp](../src/platform/windows/video_dom_client.cpp) | supervised unelevated helper lifecycle and atomic host snapshots |

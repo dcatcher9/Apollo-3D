@@ -340,7 +340,7 @@ TEST(EncodeWakeLifecycleSourceTests, ReplacementHoldsAPixelLessPredecessorsStart
 }
 
 TEST(EncodeWakeLifecycleSourceTests, DesktopDuplicationReduplicatesOnlyAfterAnIdleSourceTimeout) {
-  const auto display = read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/display_vram.cpp");
+  const auto display = read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/display_vram_capture.cpp");
   ASSERT_FALSE(display.empty());
   const auto snapshot = display.find("capture_e display_ddup_vram_t::snapshot(");
   const auto snapshot_end = display.find("capture_e display_ddup_vram_t::release_snapshot(", snapshot);

@@ -4,6 +4,27 @@
  */
 #include "test_video_support.h"
 
+namespace {
+  // display_vram.cpp with the sources split from it, for checks that a text is in none of them.
+  std::string read_display_vram_sources() {
+    std::string sources;
+    for (const auto *name : {
+           "display_vram.cpp",
+           "display_vram_internal.h",
+           "display_vram_shaders.cpp",
+           "display_vram_capture.cpp",
+           "display_vram_model_preparation_test.inc",
+           "display_vram_conversion_poll_test.inc",
+         }) {
+      const auto source =
+        read_source_file(std::string {SUNSHINE_SOURCE_DIR "/src/platform/windows/"} + name);
+      EXPECT_FALSE(source.empty()) << name;
+      sources += source;
+    }
+    return sources;
+  }
+}  // namespace
+
 TEST(DirectxShaderSourceTest, HostSbsLatestV2LineageIsNotCurrentRenderAuthorization) {
   const auto display =
     read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/display_vram.cpp");
@@ -112,7 +133,7 @@ TEST(DirectxShaderSourceTest, HostSbsCompletionBindsTheEstimatorGridToTheSubmitt
   EXPECT_NE(cache.find("field_height_"), std::string::npos);
 
   EXPECT_EQ(
-    display.find("est.input_region != render_attribution()->depth_input_region"),
+    read_display_vram_sources().find("est.input_region != render_attribution()->depth_input_region"),
     std::string::npos
   );
 }
@@ -511,7 +532,7 @@ TEST(DirectxShaderSourceTest, PackedPresentationCannotSeedSemanticLineage) {
   ASSERT_FALSE(display.empty());
   ASSERT_FALSE(estimator_header.empty());
 
-  EXPECT_EQ(display.find("cuStreamSynchronize"), std::string::npos);
+  EXPECT_EQ(read_display_vram_sources().find("cuStreamSynchronize"), std::string::npos);
   EXPECT_NE(
     estimator_header.find("finish_pending_depth_for_evaluation"),
     std::string::npos
@@ -636,13 +657,14 @@ TEST(DirectxShaderSourceTest, PackedPresentationCannotSeedSemanticLineage) {
             std::string::npos);
   EXPECT_NE(cache_body.find("presentation_clock_.hold_age(source_age(now), source_timestamp_, source, now)"),
             std::string::npos);
+  const auto display_sources = read_display_vram_sources();
   for (const auto *private_access : {
          "matched_presentation_cache.valid_",
          "matched_presentation_cache.source_at_",
          "matched_presentation_cache.input_region_",
          "matched_presentation_cache.color_space_",
        }) {
-    EXPECT_EQ(display.find(private_access), std::string::npos) << private_access;
+    EXPECT_EQ(display_sources.find(private_access), std::string::npos) << private_access;
   }
   EXPECT_NE(
     display.find("matched_presentation_cache.source_age(repeat_now)"),
@@ -793,7 +815,10 @@ TEST(DirectxShaderSourceTest, AdaptiveReuseUsesExactCurrentPublicationAndActualD
   ASSERT_NE(retain, std::string::npos);
   ASSERT_NE(retain_end, std::string::npos);
   EXPECT_NE(display.substr(retain, retain_end - retain).find("render_handoff != &handoff"), std::string::npos);
-  EXPECT_EQ(display.find("latest_v2_lineage.estimate().gpu_undecided_completion = false"), std::string::npos);
+  EXPECT_EQ(
+    read_display_vram_sources().find("latest_v2_lineage.estimate().gpu_undecided_completion = false"),
+    std::string::npos
+  );
 
   // Current publication authentication is repeated after any completion that could overwrite it.
   const auto post_cache = display.find("const bool post_completion_cache_gate_open =");
@@ -1094,10 +1119,11 @@ TEST(DirectxShaderSourceTest, HostTelemetrySharesPublicationReadbackWithTheDepth
   // The shipped V2 renderer has no legacy subject, edge-risk, range, or anchor authority. Keep
   // those payload slots invalid instead of publishing stale bridge diagnostics as rendered state.
   // The renderer never sets a reserved valid or runtime wire bit.
+  const auto display_sources = read_display_vram_sources();
   for (const auto *reserved_bits : {
          "sbs_telemetry_valid_field::reserved",
          "sbs_telemetry_runtime_flag::reserved",
        }) {
-    EXPECT_EQ(display.find(reserved_bits), std::string::npos) << reserved_bits;
+    EXPECT_EQ(display_sources.find(reserved_bits), std::string::npos) << reserved_bits;
   }
 }
