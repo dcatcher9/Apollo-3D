@@ -1661,7 +1661,7 @@ class EvalContractTests(unittest.TestCase):
 
         live_shader_path = os.path.join(
             repo, "src_assets", "windows", "assets", "shaders", "directx",
-            "sbs_reprojection_v2_live_ps.hlsl")
+            "include", "sbs_reprojection_v2_common.hlsl")
         with open(live_shader_path, encoding="utf-8") as fh:
             live_shader = fh.read()
         self.assertIn("Texture2D<float> BaseParallax : register(t1);", live_shader)
@@ -1748,7 +1748,7 @@ class EvalContractTests(unittest.TestCase):
     def test_harness_contract_is_v2_only_and_machine_verified(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         with open(os.path.join(repo, "src_assets", "windows", "assets", "shaders", "directx",
-                               "sbs_reprojection_v2_live_ps.hlsl"), encoding="utf-8") as fh:
+                               "include", "sbs_reprojection_v2_common.hlsl"), encoding="utf-8") as fh:
             shader = fh.read()
         self.assertIn("StructuredBuffer<float4> ParallaxState", shader)
 
@@ -1958,11 +1958,11 @@ class EvalContractTests(unittest.TestCase):
     def test_warp_and_coverage_apply_per_eye_aspect_mapping(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         shader_dir = os.path.join(repo, "src_assets", "windows", "assets", "shaders", "directx")
-        for name in ("sbs_reprojection_v2_live_ps.hlsl", "sbs_direct_replay_ps.hlsl"):
+        for name in ("include/sbs_reprojection_v2_common.hlsl", "sbs_direct_replay_ps.hlsl"):
             with self.subTest(shader=name), open(os.path.join(shader_dir, name), encoding="utf-8") as fh:
                 shader = fh.read()
                 self.assertIn("ContentToSourceUV", shader)
-                expected_loops = 2 if name == "sbs_reprojection_v2_live_ps.hlsl" else 1
+                expected_loops = 2 if name == "include/sbs_reprojection_v2_common.hlsl" else 1
                 self.assertEqual(
                     shader.count("for (int iteration = 0; iteration < 11; ++iteration)"),
                     expected_loops,

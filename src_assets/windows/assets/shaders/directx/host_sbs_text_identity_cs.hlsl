@@ -3,6 +3,7 @@
 #include "include/depth_coordinate_v2.hlsl"
 #include "include/sbs_adaptive_state_contract.generated.hlsl"
 #include "include/host_sbs_text_protection_layout.hlsl"
+#include "include/host_sbs_root_receipt_layout.hlsl"
 
 StructuredBuffer<uint4> GeometryState : register(t0);
 StructuredBuffer<float4> DepthHealth : register(t1);
@@ -63,23 +64,28 @@ bool GeometryValid() {
 }
 bool RootCurrent(out bool network, out bool kept) {
     uint mode = text_request.x, expected = text_request.y;
-    uint2 token = text_observation.zw, cookie = token ^ uint2(0xa3756c91u, 0x5c8a936eu);
-    uint decision = ActualRoot.Load(0u);
-    uint marker = ActualRoot.Load(28u);
-    network = marker == 0x52434f4fu;
+    uint2 token = text_observation.zw, cookie = token ^ uint2(NEAR_IDENTICAL_TOKEN_LOW_COOKIE, NEAR_IDENTICAL_TOKEN_HIGH_COOKIE);
+    uint decision = ActualRoot.Load(NEAR_IDENTICAL_DECISION_OFFSET);
+    uint marker = ActualRoot.Load(NEAR_IDENTICAL_DECISION_RESERVED_OFFSET);
+    network = marker == NEAR_IDENTICAL_OPTIONAL_RECEIPT_MAGIC;
     kept = decision == 0u;
     if ((mode != 1u && mode != 2u) || expected > 2u || decision > 1u || (kept && mode != 1u) ||
         (marker != 0u && (!network || expected != 1u))) return false;
-    if (any(ActualRoot.Load4(0u) != uint4(decision, decision ^ 0xd1ec15a5u ^ marker, token)) ||
-        any(ActualRoot.Load4(16u) != uint4(cookie, 0x47524243u, marker)) ||
-        any(ActualRoot.Load4(32u) != uint4(token, cookie)) ||
-        any(ActualRoot.Load4(48u) != uint4(0x54535152u, expected, expected != 0u ? (expected ^ 0x6f435257u) : 0u, 0u)))
+    if (any(ActualRoot.Load4(NEAR_IDENTICAL_DECISION_OFFSET) !=
+            uint4(decision, decision ^ NEAR_IDENTICAL_DECISION_COOKIE ^ marker, token)) ||
+        any(ActualRoot.Load4(NEAR_IDENTICAL_DECISION_TOKEN_LOW_COOKIE_OFFSET) !=
+            uint4(cookie, NEAR_IDENTICAL_RECEIPT_MAGIC, marker)) ||
+        any(ActualRoot.Load4(NEAR_IDENTICAL_REQUEST_TOKEN_LOW_OFFSET) != uint4(token, cookie)) ||
+        any(ActualRoot.Load4(NEAR_IDENTICAL_REQUEST_MAGIC_OFFSET) !=
+            uint4(NEAR_IDENTICAL_REQUEST_MAGIC, expected,
+                  expected != 0u ? (expected ^ NEAR_IDENTICAL_WORK_FLAGS_COOKIE) : 0u, 0u)))
         return false;
     uint4 head = uint4(1u, 1u, 1u, 0u);
     uint4 inferred = mode == 2u ? uint4(0u, 0u, 0u, 0u) : kept ? uint4(0u, 1u, 1u, 0u) : head;
-    return all(ActualRoot.Load4(80u) == inferred) &&
-        all(ActualRoot.Load4(240u) == head) &&
-        all(ActualRoot.Load4(network ? 208u : 224u) == head);
+    return all(ActualRoot.Load4(NEAR_IDENTICAL_INFER_ONE_OFFSET) == inferred) &&
+        all(ActualRoot.Load4(NEAR_IDENTICAL_OBSERVATION_ONE_OFFSET) == head) &&
+        all(ActualRoot.Load4(network ? NEAR_IDENTICAL_OPTIONAL_ONE_OFFSET :
+                                       NEAR_IDENTICAL_SUBTITLE_RECORD_ONE_OFFSET) == head);
 }
 
 // The clock of the scene state in force: the observation the kept depth was inferred for.
@@ -139,7 +145,7 @@ void begin_main() {
     Step.Store4(TEXT_STEP_MASK_ARGUMENTS, uint4(0u, 0u, 0u, 0u));
     // A held root publishes nothing new: state, identity and counts stay the previous
     // observation's, and no pass is armed.
-    if (any(ActualRoot.Load3(240u) == 0u)) return;
+    if (any(ActualRoot.Load3(NEAR_IDENTICAL_OBSERVATION_ONE_OFFSET) == 0u)) return;
 
     uint band_top = 0u, band_height = 0u;
     bool network = false, kept = false;

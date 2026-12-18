@@ -6890,7 +6890,7 @@ TEST(DirectxShaderSourceTest, VideoRoiSamplesRetainedSourceAndCopiesOnlyForDump)
     read_source_file(SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp");
   const auto preprocess = read_source_file(
     SUNSHINE_SOURCE_DIR
-    "/src_assets/windows/assets/shaders/directx/rgb_to_nchw_cs.hlsl"
+    "/src_assets/windows/assets/shaders/directx/rgb_to_nchw_common.hlsl"
   );
   ASSERT_FALSE(display.empty());
   ASSERT_FALSE(dump.empty());
@@ -7560,7 +7560,7 @@ TEST(DirectxShaderSourceTest, HostSbsRejectsRotationAndUsesMatchedV2Frames) {
     read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/display_vram.cpp");
   const auto live_shader = read_source_file(
     SUNSHINE_SOURCE_DIR
-    "/src_assets/windows/assets/shaders/directx/sbs_reprojection_v2_live_ps.hlsl"
+    "/src_assets/windows/assets/shaders/directx/include/sbs_reprojection_v2_common.hlsl"
   );
   ASSERT_FALSE(display.empty());
   ASSERT_FALSE(live_shader.empty());

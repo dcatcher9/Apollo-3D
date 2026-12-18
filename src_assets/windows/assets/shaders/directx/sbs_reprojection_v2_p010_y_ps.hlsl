@@ -2,7 +2,7 @@
 // luma plane in one full-resolution draw. Chroma deliberately remains on the established
 // intermediate-based pass so this optimization cannot change 4:2:0 siting or filtering.
 
-#include "sbs_reprojection_v2_live_ps.hlsl"
+#include "include/sbs_reprojection_v2_common.hlsl"
 #include "include/common.hlsl"
 
 cbuffer color_matrix_cbuffer : register(b0) {

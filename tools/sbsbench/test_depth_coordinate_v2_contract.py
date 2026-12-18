@@ -245,7 +245,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             # Keep a pending floor through invalid observations in camera word 26.
             151: "893a9f35a3428a4bbff2329d93066f377d97913445ee3839d24d72b6039a5328",
             # Extend vertical placement toward the viewer to +0.80.
-            152: "dc7e848e3921230a98adb2ae5cf2fa58f813e154fb65994f6091195cde3f394a",
+            152: "fb1d8785d411f1e96d70aa934422de417db88406e2beb2c6edd319816dcb43bd",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -253,14 +253,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0xDF5A3CC7)
+        self.assertEqual(generator.contract_tag(contract), 0x4F35B97B)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "df5a3cc7b2731f9b3555024c0ce34ede909313d23c8e92deb4f7926da5fa6ec3",
+            "4f35b97bcd4c6f193495397594cdae3d1fc5d0cacd47c9881476e556bd286a1b",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "bf8a65c16bfcf5dff08d2b3bee06e35dd87fd98c548596e44abc9d93f2ecab0a",
+            "bd72d44e0efe3a2f22a4ff130f7114cfa4ebea0d66b235200dd8bd46fb366670",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(
@@ -395,7 +395,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertEqual(calibration.preprocess.source_macro_count, 0)
         self.assertEqual(
             calibration.preprocess.source_closure_sha256,
-            "8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672")
+            "e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3")
         self.assertEqual(
             calibration.preprocess.source_closure_sha256,
             generator.shader_source_closure_sha256())
@@ -1143,7 +1143,7 @@ class GeneratedContractWriteTests(unittest.TestCase):
                 shutil.copyfile(path, target)
             shader_root = staged(generator.PREPROCESS_SHADER_ROOT)
             shutil.copytree(generator.PREPROCESS_SHADER_ROOT, shader_root)
-            preprocess = shader_root / "rgb_to_nchw_cs.hlsl"
+            preprocess = shader_root / "rgb_to_nchw_common.hlsl"
             preprocess.write_bytes(preprocess.read_bytes() + b"\n// Preprocess edit for refresh test\n")
 
             def run(script, flag):

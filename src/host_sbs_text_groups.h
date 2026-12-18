@@ -110,7 +110,7 @@ namespace models::host_sbs_text_groups {
     ComPtr<ID3D11Buffer> layout_;
     ComPtr<ID3D11UnorderedAccessView> parent_, labels_, coverage_;
     ComPtr<ID3D11ShaderResourceView> view_, bits_;
-    /// Mirror of `cbuffer Layout` in host_sbs_text_groups_cs.hlsl, padded to a whole register.
+    /// Mirror of `cbuffer Layout` in include/host_sbs_text_groups_common.hlsl, padded to a whole register.
     struct alignas(16) layout_constants_t {
       UINT picture[2];
       UINT blocks[2];

@@ -14,6 +14,7 @@ RWTexture2D<float> NearIdenticalReuseDepthOutput : register(u4);
 #include "include/depth_coordinate_v2_contract.generated.hlsl"
 #include "include/host_sbs_near_identical_constants.hlsl"
 #include "include/host_sbs_near_identical_history_owner.hlsl"
+#include "include/host_sbs_root_receipt_layout.hlsl"
 
 // The field the mask network's observation was made for, which the finalizer compares with the
 // depth history's own: its extent, two zero words, and the picture's cells in it.
@@ -53,46 +54,11 @@ cbuffer NearIdenticalGeometryConstants : register(b3) {
 
 #define NEAR_IDENTICAL_DECISION_REUSE 0u
 #define NEAR_IDENTICAL_DECISION_INFER 1u
-#define NEAR_IDENTICAL_DECISION_COOKIE 0xD1EC15A5u
-#define NEAR_IDENTICAL_TOKEN_LOW_COOKIE 0xA3756C91u
-#define NEAR_IDENTICAL_TOKEN_HIGH_COOKIE 0x5C8A936Eu
 #define NEAR_IDENTICAL_PROPOSAL_MAGIC 0x504F5250u
-#define NEAR_IDENTICAL_RECEIPT_MAGIC 0x47524243u
-#define NEAR_IDENTICAL_REQUEST_MAGIC 0x54535152u
-#define NEAR_IDENTICAL_OPTIONAL_RECEIPT_MAGIC 0x52434F4Fu
 
 uint NearIdenticalTileAxisGroups(uint dimension) {
     return dimension / 16u + (dimension % 16u != 0u ? 1u : 0u);
 }
-
-#define NEAR_IDENTICAL_DECISION_OFFSET 0u
-#define NEAR_IDENTICAL_DECISION_COOKIE_OFFSET 4u
-#define NEAR_IDENTICAL_DECISION_TOKEN_LOW_OFFSET 8u
-#define NEAR_IDENTICAL_DECISION_TOKEN_HIGH_OFFSET 12u
-#define NEAR_IDENTICAL_DECISION_TOKEN_LOW_COOKIE_OFFSET 16u
-#define NEAR_IDENTICAL_DECISION_TOKEN_HIGH_COOKIE_OFFSET 20u
-#define NEAR_IDENTICAL_DECISION_MAGIC_OFFSET 24u
-#define NEAR_IDENTICAL_DECISION_RESERVED_OFFSET 28u
-#define NEAR_IDENTICAL_REQUEST_TOKEN_LOW_OFFSET 32u
-#define NEAR_IDENTICAL_REQUEST_TOKEN_HIGH_OFFSET 36u
-#define NEAR_IDENTICAL_REQUEST_TOKEN_LOW_COOKIE_OFFSET 40u
-#define NEAR_IDENTICAL_REQUEST_TOKEN_HIGH_COOKIE_OFFSET 44u
-#define NEAR_IDENTICAL_REQUEST_MAGIC_OFFSET 48u
-#define NEAR_IDENTICAL_REQUEST_WORK_FLAGS_OFFSET 52u
-#define NEAR_IDENTICAL_REQUEST_WORK_FLAGS_COOKIE_OFFSET 56u
-#define NEAR_IDENTICAL_REQUEST_RESERVED_OFFSET 60u
-#define NEAR_IDENTICAL_INFER_REDUCE_OFFSET 64u
-#define NEAR_IDENTICAL_INFER_ONE_OFFSET 80u
-#define NEAR_IDENTICAL_INFER_GRID16_OFFSET 96u
-#define NEAR_IDENTICAL_INFER_COLUMNS_OFFSET 128u
-#define NEAR_IDENTICAL_INFER_ROWS_OFFSET 144u
-#define NEAR_IDENTICAL_REUSE_GRID16_OFFSET 160u
-// Bytes 176..207 are reserved. The finalizer publishes them as zero for every root.
-#define NEAR_IDENTICAL_RESERVED_176_OFFSET 176u
-#define NEAR_IDENTICAL_RESERVED_192_OFFSET 192u
-#define NEAR_IDENTICAL_OPTIONAL_ONE_OFFSET 208u
-#define NEAR_IDENTICAL_SUBTITLE_RECORD_ONE_OFFSET 224u
-#define NEAR_IDENTICAL_OBSERVATION_ONE_OFFSET 240u
 
 groupshared uint4 NearIdenticalResolvePrimary[NEAR_IDENTICAL_RESOLVE_THREADS];
 groupshared uint NearIdenticalResolveFlags[NEAR_IDENTICAL_RESOLVE_THREADS];

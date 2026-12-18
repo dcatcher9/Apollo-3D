@@ -1,8 +1,6 @@
 // Frame-local text targets on the ordinary scene grid. The draw itself
 // keeps the standard per-eye inverse, including the ROI and P010 routes.
-#define HOST_SBS_BASE_ONLY 1
-#include "sbs_reprojection_v2_live_ps.hlsl"
-#undef HOST_SBS_BASE_ONLY
+#include "include/sbs_reprojection_v2_common.hlsl"
 #include "include/host_sbs_shared_text_matte.hlsl"
 
 RWBuffer<uint> Stats : register(u3);
@@ -26,8 +24,9 @@ uint Marked(uint2 p) {
 
 void ReserveGroup(uint label, uint count);
 
+// The seed, flatten and filter entry points of this shader are in the shared header.
 #define HOST_GROUP_DRAW 1
-#include "host_sbs_text_groups_cs.hlsl"
+#include "include/host_sbs_text_groups_common.hlsl"
 
 // The tail of Samples is also a read-only row view for the inverse.
 // Never consult cached pixels outside these rows, including after a crop change.

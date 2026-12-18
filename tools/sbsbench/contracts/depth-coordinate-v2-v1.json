@@ -294,7 +294,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "bf8a65c16bfcf5dff08d2b3bee06e35dd87fd98c548596e44abc9d93f2ecab0a"
+    "source_closure_sha256": "bd72d44e0efe3a2f22a4ff130f7114cfa4ebea0d66b235200dd8bd46fb366670"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,
@@ -436,7 +436,7 @@
         "source_target": "cs_5_0",
         "source_compile_flags": 34816,
         "source_macro_count": 0,
-        "source_closure_sha256": "8e2de9ed76bd64a38a0c956e75dd7a13c8883d39d0ef0050ffe5aba9f7208672",
+        "source_closure_sha256": "e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3",
         "model_input_schema": 1,
         "dtype": "float32-le",
         "layout": "NCHW",

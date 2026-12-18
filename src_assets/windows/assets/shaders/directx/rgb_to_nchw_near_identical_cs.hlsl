@@ -3,7 +3,7 @@
 // The authored entries observe committed NCHW and exclusion words. Compact entries
 // use the producer's local admission predicate and publish its derived domain once.
 
-#include "rgb_to_nchw_cs.hlsl"
+#include "rgb_to_nchw_common.hlsl"
 #include "include/host_sbs_near_identical_compare.hlsl"
 
 StructuredBuffer<float> PreviousModelInput : register(t1);
@@ -141,7 +141,7 @@ void fused_main(
     uint3 group_thread : SV_GroupThreadID,
     uint3 group_id : SV_GroupID) {
     bool in_bounds = dispatch_thread.x < target_w && dispatch_thread.y < target_h;
-    if (in_bounds) main(dispatch_thread);
+    if (in_bounds) WriteModelInput(dispatch_thread, false, int2(0, 0), uint2(0u, 0u), false);
     WriteNearIdenticalTileEvidence(dispatch_thread, group_thread, group_id, in_bounds, false, false);
 }
 

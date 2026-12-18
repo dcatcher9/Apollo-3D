@@ -2,7 +2,7 @@
 //
 // Keep these entry points out of the production renderer root. They are compiled lazily after a
 // Dump 3D request, so a missing or invalid diagnostic shader can never disable live streaming.
-#include "sbs_reprojection_v2_live_ps.hlsl"
+#include "include/sbs_reprojection_v2_common.hlsl"
 
 // R32_FLOAT preserves off-image source U.
 float mapping_ps(PS_INPUT input) : SV_TARGET {
