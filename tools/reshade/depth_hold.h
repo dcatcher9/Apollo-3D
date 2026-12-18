@@ -344,46 +344,46 @@ enum class hold_gate { open, cleared, cut };
 // cadence before. No knob of its own.
 template<class Snapshot, class MatchesShape>
 inline hold_gate judge_hold_gate(const Snapshot &snapshot,
-	const sunshine_depth_capture::capture_set &captures, uint64_t held, uint64_t frame,
-	uint32_t color_width, uint32_t color_height, bool resolve_depth, uint64_t grace, MatchesShape &&candidate_matches_shape)
+  const sunshine_depth_capture::capture_set &captures, uint64_t held, uint64_t frame,
+  uint32_t color_width, uint32_t color_height, bool resolve_depth, uint64_t grace, MatchesShape &&candidate_matches_shape)
 {
-	constexpr auto none = std::numeric_limits<uint64_t>::max();
-	const auto in_set = [&](uint64_t id) {
-		if (id == held) return true;
-		for (unsigned i = 0; i != captures.count; ++i)
-			if (captures.records[i].identity == id) return true;
-		return false;
-	};
-	// The set's cadence (above): at most one interval per member and the held
-	// source, from the members whose next turn is still to come; `skipped`: a
-	// member whose turn this frame is did not work.
-	std::array<uint64_t, sunshine_depth_capture::maximum_sources + 1> cadence {};
-	unsigned cadences = 0;
-	bool erased = false, worked = false, skipped = false;
-	for (const auto &[value, info] : snapshot)
-	{
-		if (!in_set(info.identity)) continue;
-		const auto &stats = info.last_frame_stats;
-		if (info.prior_work_frame != none && stats.total.has_work() && info.last_used_in_frame <= frame)
-		{
-			const auto interval = info.last_used_in_frame - info.prior_work_frame, since = frame - info.last_used_in_frame;
-			if (since < interval && cadences != cadence.size()) cadence[cadences++] = interval;
-			else if (since == interval) skipped = true;
-		}
-		if (info.last_used_in_frame != frame) continue;
-		erased = erased || stats.depth_erased;
-		worked = worked || stats.total.has_work();
-	}
-	if (erased && !worked) return hold_gate::cleared;
-	for (const auto &[value, info] : snapshot)
-	{
-		if (info.last_used_in_frame != frame || in_set(info.identity) || !info.last_frame_stats.total.drew() ||
-			!(info.desc.texture.samples <= 1 || resolve_depth) || !candidate_matches_shape(info, color_width, color_height)) continue;
-		const auto idle = info.prior_work_frame == none ? none : frame - info.prior_work_frame;
-		if (idle > grace && (skipped || std::find(cadence.begin(), cadence.begin() + cadences, idle) == cadence.begin() + cadences))
-			return hold_gate::cut;
-	}
-	return hold_gate::open;
+  constexpr auto none = std::numeric_limits<uint64_t>::max();
+  const auto in_set = [&](uint64_t id) {
+    if (id == held) return true;
+    for (unsigned i = 0; i != captures.count; ++i)
+      if (captures.records[i].identity == id) return true;
+    return false;
+  };
+  // The set's cadence (above): at most one interval per member and the held
+  // source, from the members whose next turn is still to come; `skipped`: a
+  // member whose turn this frame is did not work.
+  std::array<uint64_t, sunshine_depth_capture::maximum_sources + 1> cadence {};
+  unsigned cadences = 0;
+  bool erased = false, worked = false, skipped = false;
+  for (const auto &[value, info] : snapshot)
+  {
+    if (!in_set(info.identity)) continue;
+    const auto &stats = info.last_frame_stats;
+    if (info.prior_work_frame != none && stats.total.has_work() && info.last_used_in_frame <= frame)
+    {
+      const auto interval = info.last_used_in_frame - info.prior_work_frame, since = frame - info.last_used_in_frame;
+      if (since < interval && cadences != cadence.size()) cadence[cadences++] = interval;
+      else if (since == interval) skipped = true;
+    }
+    if (info.last_used_in_frame != frame) continue;
+    erased = erased || stats.depth_erased;
+    worked = worked || stats.total.has_work();
+  }
+  if (erased && !worked) return hold_gate::cleared;
+  for (const auto &[value, info] : snapshot)
+  {
+    if (info.last_used_in_frame != frame || in_set(info.identity) || !info.last_frame_stats.total.drew() ||
+      !(info.desc.texture.samples <= 1 || resolve_depth) || !candidate_matches_shape(info, color_width, color_height)) continue;
+    const auto idle = info.prior_work_frame == none ? none : frame - info.prior_work_frame;
+    if (idle > grace && (skipped || std::find(cadence.begin(), cadence.begin() + cadences, idle) == cadence.begin() + cadences))
+      return hold_gate::cut;
+  }
+  return hold_gate::open;
 }
 
 // The value-only half of Generic retention. Clock evaluation remains lazy at
@@ -394,11 +394,11 @@ inline bool generic_capture_matches(const Data &data, uint32_t color_width,
   const auto &shown = data.shown;
   const auto &record = shown.record;
   return !(data.hold_verdict != hold_gate::open ||
-		!record.identity || record.direct || !shown.content_serial || !data.using_backup_texture ||
-		record.runtime != data.runtime_epoch || shown.anchor != data.anchor_identity ||
-		record.identity != data.selected_identity || record.source != data.selected_depth_stencil.handle ||
-		record.view != data.selected_shader_resource.handle ||
-		shown.color_width != color_width || shown.color_height != color_height ||
-		(check_age && !sunshine_freshness::within_source_age(shown.tick, now())));
+    !record.identity || record.direct || !shown.content_serial || !data.using_backup_texture ||
+    record.runtime != data.runtime_epoch || shown.anchor != data.anchor_identity ||
+    record.identity != data.selected_identity || record.source != data.selected_depth_stencil.handle ||
+    record.view != data.selected_shader_resource.handle ||
+    shown.color_width != color_width || shown.color_height != color_height ||
+    (check_age && !sunshine_freshness::within_source_age(shown.tick, now())));
 }
 }

@@ -72,8 +72,8 @@ SUNSHINE_DEPTH_ADDON_SHARED std::atomic<uint64_t> s_next_sample_scope { 1 };
 
 SUNSHINE_DEPTH_ADDON_SHARED bool content_supported(const resource_desc &desc)
 {
-	return desc.type == resource_type::texture_2d && desc.texture.levels == 1 &&
-		desc.texture.depth_or_layers == 1 && desc.texture.samples == 1;
+  return desc.type == resource_type::texture_2d && desc.texture.levels == 1 &&
+    desc.texture.depth_or_layers == 1 && desc.texture.samples == 1;
 }
 
 // One challenger may be tracked across all runtimes/devices. The sampler also
@@ -86,48 +86,48 @@ SUNSHINE_DEPTH_ADDON_SHARED std::mutex s_challenger_mutex;
 
 struct depth_tracking_demand
 {
-	bool counters = true;
+  bool counters = true;
 };
 
 struct draw_stats
 {
-	uint32_t vertices = 0;
-	uint32_t drawcalls = 0;
-	uint32_t drawcalls_indirect = 0;
-	uint32_t scene_writes = 0; // Mesh dispatches and depth copies/resolves have no known vertex count.
-	viewport last_viewport = {};
-	bool observed_work = false; // Preservation eligibility does not require candidate counters.
-	uint32_t mesh_dispatches = 0; // Also counted in scene_writes; unlike a transfer, it draws depth.
+  uint32_t vertices = 0;
+  uint32_t drawcalls = 0;
+  uint32_t drawcalls_indirect = 0;
+  uint32_t scene_writes = 0; // Mesh dispatches and depth copies/resolves have no known vertex count.
+  viewport last_viewport = {};
+  bool observed_work = false; // Preservation eligibility does not require candidate counters.
+  uint32_t mesh_dispatches = 0; // Also counted in scene_writes; unlike a transfer, it draws depth.
 
-	bool has_work() const { return observed_work || drawcalls != 0 || scene_writes != 0; }
-	uint64_t work_count() const { return uint64_t(drawcalls) + scene_writes; }
-	// Raster or mesh work: the Present drew depth. Clears and transfers do not.
-	bool drew() const { return drawcalls != 0 || mesh_dispatches != 0; }
-	void clear_counters()
-	{
-		observed_work = has_work();
-		vertices = drawcalls = drawcalls_indirect = scene_writes = mesh_dispatches = 0;
-	}
+  bool has_work() const { return observed_work || drawcalls != 0 || scene_writes != 0; }
+  uint64_t work_count() const { return uint64_t(drawcalls) + scene_writes; }
+  // Raster or mesh work: the Present drew depth. Clears and transfers do not.
+  bool drew() const { return drawcalls != 0 || mesh_dispatches != 0; }
+  void clear_counters()
+  {
+    observed_work = has_work();
+    vertices = drawcalls = drawcalls_indirect = scene_writes = mesh_dispatches = 0;
+  }
 
-	bool operator>(const draw_stats &other) const
-	{
-		return (scene_writes == 0 && drawcalls_indirect < (drawcalls / 3) ?
-			// Choose snapshot with the most vertices, since that is likely to contain the main scene
-			vertices > other.vertices :
-			// Or check draw calls, since vertices may not be accurate if application is using indirect draw calls
-			work_count() > other.work_count());
-	}
+  bool operator>(const draw_stats &other) const
+  {
+    return (scene_writes == 0 && drawcalls_indirect < (drawcalls / 3) ?
+      // Choose snapshot with the most vertices, since that is likely to contain the main scene
+      vertices > other.vertices :
+      // Or check draw calls, since vertices may not be accurate if application is using indirect draw calls
+      work_count() > other.work_count());
+  }
 };
 #include "generic_recording.h"
 
 struct capture_region
 {
-	uint32_t x = 0, y = 0, width = 0, height = 0;
-	uint64_t layout_epoch = 0;
-	bool operator==(const capture_region &other) const
-	{
-		return x == other.x && y == other.y && width == other.width && height == other.height && layout_epoch == other.layout_epoch;
-	}
+  uint32_t x = 0, y = 0, width = 0, height = 0;
+  uint64_t layout_epoch = 0;
+  bool operator==(const capture_region &other) const
+  {
+    return x == other.x && y == other.y && width == other.width && height == other.height && layout_epoch == other.layout_epoch;
+  }
 };
 
 enum class depth_binding_state { waiting_game, waiting_activity, filtered, binding_failed, waiting_capture, ready };
@@ -145,188 +145,188 @@ struct __declspec(uuid("c072221d-786d-4b6d-8f0b-52e0f325903e")) generic_depth_da
     sunshine_raw_scene::selected_frame raw_pending_metadata;
     sunshine_camera_binding::submission raw_latest_submission;
     sunshine_raw_scene::sample raw_latest_sample;
-	struct raw_member_sample
-	{
-		uint64_t identity = 0, next_tick = 0;
-		bool available = false;
-		sunshine_raw_scene::sample sample;
-		sunshine_camera_binding::submission submission;
-	};
-	std::array<raw_member_sample, 4> raw_members {};
-	sunshine_depth::raw_source_roster raw_roster;
-	sunshine_depth_capture::budget capture_budget;
-	sunshine_depth_capture::capture_set captures;
-	sunshine_depth_capture::capture_record selected_record;
-	sunshine_depth::frame_depth selected_capture;
-	// The Generic capture this runtime showed on its last Present, current or
-	// held, with what a hold must find unchanged (hold_shown_capture): the
-	// tick of the Present on which it was current (never refreshed by a hold),
-	// its backup's content serial, the anchor and the colour size. Empty after
-	// a Present that showed no Generic depth, so only the capture shown on the
-	// previous Present can be held and older depth never follows newer.
-	struct shown_capture
-	{
-		sunshine_depth_capture::capture_record record;
-		sunshine_depth::frame_depth metadata;
-		uint64_t tick = 0, content_serial = 0, anchor = 0;
-		uint32_t color_width = 0, color_height = 0;
-	} shown;
-	// This Present shows `shown` again as reused depth (capture_ready stays
-	// for a current copy only).
-	bool held = false;
-	// The source is selected only to be held: current-copy routing chose no
-	// source (select_captured_depth), so its own copy, if any, is not shown.
-	bool hold_only = false;
-	// This Present's hold gate (judge_hold_gate); a refused gate holds nothing.
-	hold_gate hold_verdict = hold_gate::open;
-	resource anchor_depth_stencil {};
-	uint64_t anchor_identity = 0;
-	struct member_view
-	{
-		resource source {};
-		uint64_t identity = 0, retire_after = 0;
-		resource_view view {};
-		uint64_t capture_after = 0;
-	};
-	// Four admitted views plus a bounded retirement window; exhausted slots wait.
-	std::array<member_view, 8> member_views {};
-	// The depth-stencil resource that is currently selected as being the main depth target
-	resource selected_depth_stencil = { 0 };
-	uint64_t selected_identity = 0;
-	resource_desc selected_desc = {};
-	bool capture_ready = false;
-	bool native_access_open = false;
-	bool native_driver = false;
-	bool native_effects_lease = false;
-	uint64_t native_access_present = 0;
-	depth_binding_state binding_state = depth_binding_state::waiting_game;
-	const char *binding_detail = "Waiting for the game to create a depth buffer.";
-	const char *selection_reason = "waiting for depth";
+  struct raw_member_sample
+  {
+    uint64_t identity = 0, next_tick = 0;
+    bool available = false;
+    sunshine_raw_scene::sample sample;
+    sunshine_camera_binding::submission submission;
+  };
+  std::array<raw_member_sample, 4> raw_members {};
+  sunshine_depth::raw_source_roster raw_roster;
+  sunshine_depth_capture::budget capture_budget;
+  sunshine_depth_capture::capture_set captures;
+  sunshine_depth_capture::capture_record selected_record;
+  sunshine_depth::frame_depth selected_capture;
+  // The Generic capture this runtime showed on its last Present, current or
+  // held, with what a hold must find unchanged (hold_shown_capture): the
+  // tick of the Present on which it was current (never refreshed by a hold),
+  // its backup's content serial, the anchor and the colour size. Empty after
+  // a Present that showed no Generic depth, so only the capture shown on the
+  // previous Present can be held and older depth never follows newer.
+  struct shown_capture
+  {
+    sunshine_depth_capture::capture_record record;
+    sunshine_depth::frame_depth metadata;
+    uint64_t tick = 0, content_serial = 0, anchor = 0;
+    uint32_t color_width = 0, color_height = 0;
+  } shown;
+  // This Present shows `shown` again as reused depth (capture_ready stays
+  // for a current copy only).
+  bool held = false;
+  // The source is selected only to be held: current-copy routing chose no
+  // source (select_captured_depth), so its own copy, if any, is not shown.
+  bool hold_only = false;
+  // This Present's hold gate (judge_hold_gate); a refused gate holds nothing.
+  hold_gate hold_verdict = hold_gate::open;
+  resource anchor_depth_stencil {};
+  uint64_t anchor_identity = 0;
+  struct member_view
+  {
+    resource source {};
+    uint64_t identity = 0, retire_after = 0;
+    resource_view view {};
+    uint64_t capture_after = 0;
+  };
+  // Four admitted views plus a bounded retirement window; exhausted slots wait.
+  std::array<member_view, 8> member_views {};
+  // The depth-stencil resource that is currently selected as being the main depth target
+  resource selected_depth_stencil = { 0 };
+  uint64_t selected_identity = 0;
+  resource_desc selected_desc = {};
+  bool capture_ready = false;
+  bool native_access_open = false;
+  bool native_driver = false;
+  bool native_effects_lease = false;
+  uint64_t native_access_present = 0;
+  depth_binding_state binding_state = depth_binding_state::waiting_game;
+  const char *binding_detail = "Waiting for the game to create a depth buffer.";
+  const char *selection_reason = "waiting for depth";
 
-	// The current depth shader resource view bound to shaders
-	// This can be created from either the selected depth-stencil resource (if it supports shader access) or from a backup resource
-	resource_view selected_shader_resource = { 0 };
+  // The current depth shader resource view bound to shaders
+  // This can be created from either the selected depth-stencil resource (if it supports shader access) or from a backup resource
+  resource_view selected_shader_resource = { 0 };
 
-	// True when the shader resource view was created from the backup resource, false when it was created from the original depth-stencil
-	bool using_backup_texture = false;
+  // True when the shader resource view was created from the backup resource, false when it was created from the original depth-stencil
+  bool using_backup_texture = false;
 
-	// The view effects bind as DEPTH. ReShade 6.8 waits for the whole GPU queue
-	// on every binding update, so it changes only when this view does, never
-	// for a readiness flip. A logical source rotating through several physical
-	// members (rotating) binds one stable copy per format and size instead of
-	// each member's view. The add-on's renderer reads selected_shader_resource,
-	// so that copy exists only while effects are enabled and an enabled technique
-	// may read DEPTH (effects_read_depth); otherwise a rotating source binds nothing. Retired
-	// copies are destroyed after the usual delay.
-	resource_view effects_view = { 0 };
-	bool effects_bound = false;
-	bool rotating = false;
-	bool stable_current = false; // The stable copy holds this Present's selected capture.
-	// Any enabled technique (a safe over-approximation of a DEPTH reader).
-	// Recounted at begin_effects after an effect reload or a technique toggle.
-	bool effects_read_depth = false;
-	bool effects_read_depth_dirty = true;
-	struct stable_binding
-	{
-		resource texture = { 0 };
-		resource_view view = { 0 };
-		resource_desc desc = {};
-		uint64_t destroy_after_frame = 0;
-	};
-	stable_binding stable;
-	// Identity, sampled backup, frame and Present of the capture the stable copy
-	// holds: an unchanged capture is not copied again.
-	std::array<uint64_t, 4> stable_capture = {};
-	std::vector<stable_binding> retired_stable;
+  // The view effects bind as DEPTH. ReShade 6.8 waits for the whole GPU queue
+  // on every binding update, so it changes only when this view does, never
+  // for a readiness flip. A logical source rotating through several physical
+  // members (rotating) binds one stable copy per format and size instead of
+  // each member's view. The add-on's renderer reads selected_shader_resource,
+  // so that copy exists only while effects are enabled and an enabled technique
+  // may read DEPTH (effects_read_depth); otherwise a rotating source binds nothing. Retired
+  // copies are destroyed after the usual delay.
+  resource_view effects_view = { 0 };
+  bool effects_bound = false;
+  bool rotating = false;
+  bool stable_current = false; // The stable copy holds this Present's selected capture.
+  // Any enabled technique (a safe over-approximation of a DEPTH reader).
+  // Recounted at begin_effects after an effect reload or a technique toggle.
+  bool effects_read_depth = false;
+  bool effects_read_depth_dirty = true;
+  struct stable_binding
+  {
+    resource texture = { 0 };
+    resource_view view = { 0 };
+    resource_desc desc = {};
+    uint64_t destroy_after_frame = 0;
+  };
+  stable_binding stable;
+  // Identity, sampled backup, frame and Present of the capture the stable copy
+  // holds: an unchanged capture is not copied again.
+  std::array<uint64_t, 4> stable_capture = {};
+  std::vector<stable_binding> retired_stable;
 
-	sunshine_depth::selection_policy selection;
-	resource challenger_depth_stencil = { 0 };
-	uint64_t challenger_id = 0;
-	uint64_t challenger_started_frame = 0;
-	uint64_t challenger_retired_until = 0;
-	unsigned challenger_samples = 0;
-	uint64_t probe_target_id = 0;
-	uint64_t probe_started_tick = 0;
-	sunshine_depth_probe::discovery_hint discovery_hint;
-	resource sampled_depth_stencil = { 0 };
-	uint64_t sampled_frame = 0;
-	capture_region sampled_region;
-	uint64_t next_sample_tick = 0;
-	uint64_t last_current_sample_tick = 0;
-	std::vector<uint64_t> observed_ids;
-	std::unordered_map<uint64_t, capture_region> observed_regions;
+  sunshine_depth::selection_policy selection;
+  resource challenger_depth_stencil = { 0 };
+  uint64_t challenger_id = 0;
+  uint64_t challenger_started_frame = 0;
+  uint64_t challenger_retired_until = 0;
+  unsigned challenger_samples = 0;
+  uint64_t probe_target_id = 0;
+  uint64_t probe_started_tick = 0;
+  sunshine_depth_probe::discovery_hint discovery_hint;
+  resource sampled_depth_stencil = { 0 };
+  uint64_t sampled_frame = 0;
+  capture_region sampled_region;
+  uint64_t next_sample_tick = 0;
+  uint64_t last_current_sample_tick = 0;
+  std::vector<uint64_t> observed_ids;
+  std::unordered_map<uint64_t, capture_region> observed_regions;
 
-	uint64_t last_logged_id = 0;
-	depth_binding_state last_logged_state = depth_binding_state::waiting_game;
-	sunshine_diagnostics::log_gate status_log;
-	// Observation only: Presents whose ready capture was a boundary's copy or
-	// the end-of-frame copy, and end-of-frame copies the capture owner refused
-	// (the latest one's stage), reported on the status line (every 10 s at
-	// most while they change).
-	uint64_t boundary_copy_frames = 0, end_of_frame_copy_frames = 0, held_frames = 0, logged_copy_frames = 0;
-	uint64_t end_of_frame_refused = 0;
-	sunshine_streamline::depth_capture::record_stage end_of_frame_refusal = sunshine_streamline::depth_capture::record_stage::not_attempted;
-	// Observation only: these fields never participate in routing or readiness.
-	const char *capture_wait_detail = nullptr;
-	// The depth frame this runtime last judged the hold gate on (hold_verdict;
-	// zero: none).
-	uint64_t hold_judged_frame = 0;
+  uint64_t last_logged_id = 0;
+  depth_binding_state last_logged_state = depth_binding_state::waiting_game;
+  sunshine_diagnostics::log_gate status_log;
+  // Observation only: Presents whose ready capture was a boundary's copy or
+  // the end-of-frame copy, and end-of-frame copies the capture owner refused
+  // (the latest one's stage), reported on the status line (every 10 s at
+  // most while they change).
+  uint64_t boundary_copy_frames = 0, end_of_frame_copy_frames = 0, held_frames = 0, logged_copy_frames = 0;
+  uint64_t end_of_frame_refused = 0;
+  sunshine_streamline::depth_capture::record_stage end_of_frame_refusal = sunshine_streamline::depth_capture::record_stage::not_attempted;
+  // Observation only: these fields never participate in routing or readiness.
+  const char *capture_wait_detail = nullptr;
+  // The depth frame this runtime last judged the hold gate on (hold_verdict;
+  // zero: none).
+  uint64_t hold_judged_frame = 0;
 };
 
 struct depth_stencil_backup
 {
-	// The number of effect runtimes referencing this backup
-	uint32_t references = 1;
+  // The number of effect runtimes referencing this backup
+  uint32_t references = 1;
 
-	// The depth-stencil that should be copied from
-	resource depth_stencil = { 0 };
+  // The depth-stencil that should be copied from
+  resource depth_stencil = { 0 };
 
-	// A resource used as target for a backup copy of this depth-stencil
-	resource backup_texture = { 0 };
-	// Assignment identity also rotates when pooled storage is bound to a new source.
-	uint64_t content_identity = 0;
-	// This allocation is a stable shader/probe presentation surface. D3D12
-	// end-of-frame pixels are owned by capture_ticket, never by this cache.
-	uint64_t published_ticket = 0, published_present = 0;
-	// Changes with every copy written into the backup (both APIs), so a held
-	// capture can prove its pixels are still the ones it showed; zero: none.
-	uint64_t content_serial = 0;
-	bool content_layout_supported = false;
+  // A resource used as target for a backup copy of this depth-stencil
+  resource backup_texture = { 0 };
+  // Assignment identity also rotates when pooled storage is bound to a new source.
+  uint64_t content_identity = 0;
+  // This allocation is a stable shader/probe presentation surface. D3D12
+  // end-of-frame pixels are owned by capture_ticket, never by this cache.
+  uint64_t published_ticket = 0, published_present = 0;
+  // Changes with every copy written into the backup (both APIs), so a held
+  // capture can prove its pixels are still the ones it showed; zero: none.
+  uint64_t content_serial = 0;
+  bool content_layout_supported = false;
 
-	// Index of the frame after which the backup resource may be destroyed (used to delay destruction until resource is no longer in use)
-	uint64_t destroy_after_frame = std::numeric_limits<uint64_t>::max();
+  // Index of the frame after which the backup resource may be destroyed (used to delay destruction until resource is no longer in use)
+  uint64_t destroy_after_frame = std::numeric_limits<uint64_t>::max();
 };
 
 struct depth_stencil_resource
 {
-	resource_desc desc;
-	uint64_t identity = 0;
-	bool api_identity = false;
-	uint64_t layout_epoch = 1;
-	sunshine_depth::depth_orientation_evidence orientation_evidence;
-	capture_region preserved_region;
-	bool have_preserved_region = false;
+  resource_desc desc;
+  uint64_t identity = 0;
+  bool api_identity = false;
+  uint64_t layout_epoch = 1;
+  sunshine_depth::depth_orientation_evidence orientation_evidence;
+  capture_region preserved_region;
+  bool have_preserved_region = false;
 
-	depth_stencil_frame_stats last_frame_stats;
+  depth_stencil_frame_stats last_frame_stats;
 
-	// Index of the frame in which the depth-stencil was last/first seen used in
-	uint64_t last_used_in_frame = std::numeric_limits<uint64_t>::max();
-	uint64_t first_used_in_frame = std::numeric_limits<uint64_t>::max();
-	// The last depth frame before last_used_in_frame on which it had work
-	// (max: none), for the hold's cut gate (judge_hold_gate).
-	uint64_t prior_work_frame = std::numeric_limits<uint64_t>::max();
+  // Index of the frame in which the depth-stencil was last/first seen used in
+  uint64_t last_used_in_frame = std::numeric_limits<uint64_t>::max();
+  uint64_t first_used_in_frame = std::numeric_limits<uint64_t>::max();
+  // The last depth frame before last_used_in_frame on which it had work
+  // (max: none), for the hold's cut gate (judge_hold_gate).
+  uint64_t prior_work_frame = std::numeric_limits<uint64_t>::max();
 
-	// Takes depth frame `frame`'s stats (on_present), first noting the last
-	// frame with work among the ones they replace.
-	void observe_frame(const depth_stencil_frame_stats &stats, uint64_t frame)
-	{
-		if (last_used_in_frame != std::numeric_limits<uint64_t>::max() && last_frame_stats.total.has_work())
-			prior_work_frame = last_used_in_frame;
-		last_frame_stats = stats;
-		last_used_in_frame = frame;
-		if (first_used_in_frame == std::numeric_limits<uint64_t>::max())
-			first_used_in_frame = frame;
-	}
+  // Takes depth frame `frame`'s stats (on_present), first noting the last
+  // frame with work among the ones they replace.
+  void observe_frame(const depth_stencil_frame_stats &stats, uint64_t frame)
+  {
+    if (last_used_in_frame != std::numeric_limits<uint64_t>::max() && last_frame_stats.total.has_work())
+      prior_work_frame = last_used_in_frame;
+    last_frame_stats = stats;
+    last_used_in_frame = frame;
+    if (first_used_in_frame == std::numeric_limits<uint64_t>::max())
+      first_used_in_frame = frame;
+  }
 };
 
 // Selection needs only these values. In particular, it does not consume the
@@ -334,45 +334,45 @@ struct depth_stencil_resource
 // paths. Keep the unlocked snapshot contiguous and owned.
 struct depth_selection_resource
 {
-	resource_desc desc;
-	uint64_t identity, layout_epoch;
-	capture_region preserved_region;
-	bool have_preserved_region;
-	struct frame_stats
-	{
-		draw_stats total;
-		viewport copied_viewport;
-		bool copied_during_frame, copy_provenance_ambiguous, depth_erased;
-	} last_frame_stats;
-	uint64_t last_used_in_frame, first_used_in_frame;
-	uint64_t prior_work_frame;
+  resource_desc desc;
+  uint64_t identity, layout_epoch;
+  capture_region preserved_region;
+  bool have_preserved_region;
+  struct frame_stats
+  {
+    draw_stats total;
+    viewport copied_viewport;
+    bool copied_during_frame, copy_provenance_ambiguous, depth_erased;
+  } last_frame_stats;
+  uint64_t last_used_in_frame, first_used_in_frame;
+  uint64_t prior_work_frame;
 
-	explicit depth_selection_resource(const depth_stencil_resource &info) :
-		desc(info.desc), identity(info.identity), layout_epoch(info.layout_epoch),
-		preserved_region(info.preserved_region), have_preserved_region(info.have_preserved_region),
-		last_frame_stats { info.last_frame_stats.total, info.last_frame_stats.copied_viewport,
-			info.last_frame_stats.copied_during_frame, info.last_frame_stats.copy_provenance_ambiguous,
-			info.last_frame_stats.depth_erased },
-		last_used_in_frame(info.last_used_in_frame), first_used_in_frame(info.first_used_in_frame),
-		prior_work_frame(info.prior_work_frame) {}
+  explicit depth_selection_resource(const depth_stencil_resource &info) :
+    desc(info.desc), identity(info.identity), layout_epoch(info.layout_epoch),
+    preserved_region(info.preserved_region), have_preserved_region(info.have_preserved_region),
+    last_frame_stats { info.last_frame_stats.total, info.last_frame_stats.copied_viewport,
+      info.last_frame_stats.copied_during_frame, info.last_frame_stats.copy_provenance_ambiguous,
+      info.last_frame_stats.depth_erased },
+    last_used_in_frame(info.last_used_in_frame), first_used_in_frame(info.first_used_in_frame),
+    prior_work_frame(info.prior_work_frame) {}
 };
 static_assert(std::is_trivially_copyable_v<depth_selection_resource>);
 using depth_selection_snapshot = std::vector<std::pair<resource, depth_selection_resource>>;
 
 SUNSHINE_DEPTH_ADDON_SHARED depth_selection_snapshot snapshot_depth_selection(
-	const std::unordered_map<resource, depth_stencil_resource, resource_hash> &resources)
+  const std::unordered_map<resource, depth_stencil_resource, resource_hash> &resources)
 {
-	depth_selection_snapshot result;
-	result.reserve(resources.size());
-	for (const auto &[resource, info] : resources)
-		result.emplace_back(resource, depth_selection_resource(info));
-	return result;
+  depth_selection_snapshot result;
+  result.reserve(resources.size());
+  for (const auto &[resource, info] : resources)
+    result.emplace_back(resource, depth_selection_resource(info));
+  return result;
 }
 
 SUNSHINE_DEPTH_ADDON_SHARED auto find_depth_selection(const depth_selection_snapshot &snapshot, resource resource)
 {
-	return std::find_if(snapshot.begin(), snapshot.end(),
-		[resource](const auto &entry) { return entry.first == resource; });
+  return std::find_if(snapshot.begin(), snapshot.end(),
+    [resource](const auto &entry) { return entry.first == resource; });
 }
 
 struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_device_data
@@ -382,142 +382,142 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
     // submit its immediate list (submit_deferred_copies); 0 without one.
     query_heap deferred_copy_marker{};
     const uint64_t device_epoch = s_next_sample_scope.fetch_add(1, std::memory_order_relaxed);
-	// Draw/clear recording can run on other threads. A shared backup is still
-	// needed if any effect runtime on this device uses generic capture.
-	std::atomic<unsigned> generic_capture_users { 0 };
-	uint64_t frame_index = 0;
-	// Source of depth_stencil_backup::content_serial.
-	uint64_t next_content_serial = 0;
-	uint64_t native_present_index = 0, native_depth_present_index = 0;
+  // Draw/clear recording can run on other threads. A shared backup is still
+  // needed if any effect runtime on this device uses generic capture.
+  std::atomic<unsigned> generic_capture_users { 0 };
+  uint64_t frame_index = 0;
+  // Source of depth_stencil_backup::content_serial.
+  uint64_t next_content_serial = 0;
+  uint64_t native_present_index = 0, native_depth_present_index = 0;
 
-	// List of queues created for this device
-	std::vector<command_queue *> queues;
+  // List of queues created for this device
+  std::vector<command_queue *> queues;
 
-	// List of all encountered depth-stencils of the last frame
-	std::unordered_map<resource, depth_stencil_resource, resource_hash> depth_stencil_resources;
+  // List of all encountered depth-stencils of the last frame
+  std::unordered_map<resource, depth_stencil_resource, resource_hash> depth_stencil_resources;
 
-	// List of depth-stencils that should be tracked throughout each frame and potentially be backed up at its end
-	std::vector<depth_stencil_backup> depth_stencil_backups;
+  // List of depth-stencils that should be tracked throughout each frame and potentially be backed up at its end
+  std::vector<depth_stencil_backup> depth_stencil_backups;
 
-	depth_stencil_backup *find_depth_stencil_backup(resource resource)
-	{
-		for (depth_stencil_backup &backup : depth_stencil_backups)
-			if (backup.depth_stencil == resource)
-				return &backup;
-		return nullptr;
-	}
+  depth_stencil_backup *find_depth_stencil_backup(resource resource)
+  {
+    for (depth_stencil_backup &backup : depth_stencil_backups)
+      if (backup.depth_stencil == resource)
+        return &backup;
+    return nullptr;
+  }
 
-	depth_stencil_backup *track_depth_stencil_for_backup(device *device, resource depth_stencil, resource_desc desc)
-	{
-		assert(depth_stencil != 0);
+  depth_stencil_backup *track_depth_stencil_for_backup(device *device, resource depth_stencil, resource_desc desc)
+  {
+    assert(depth_stencil != 0);
 
-		const auto it = std::find_if(depth_stencil_backups.begin(), depth_stencil_backups.end(),
-			[depth_stencil](const depth_stencil_backup &existing) { return existing.depth_stencil == depth_stencil; });
-		if (it != depth_stencil_backups.end())
-		{
-			depth_stencil_backup &backup = *it;
-			backup.references++;
+    const auto it = std::find_if(depth_stencil_backups.begin(), depth_stencil_backups.end(),
+      [depth_stencil](const depth_stencil_backup &existing) { return existing.depth_stencil == depth_stencil; });
+    if (it != depth_stencil_backups.end())
+    {
+      depth_stencil_backup &backup = *it;
+      backup.references++;
 
-			return &backup;
-		}
+      return &backup;
+    }
 
-		{
-			std::shared_lock<std::shared_mutex> lock(s_mutex);
-			if (depth_stencil_resources.find(depth_stencil) == depth_stencil_resources.end())
-				return nullptr;
+    {
+      std::shared_lock<std::shared_mutex> lock(s_mutex);
+      if (depth_stencil_resources.find(depth_stencil) == depth_stencil_resources.end())
+        return nullptr;
 
-			// Add reference to the resource so that it is not destroyed while it is being copied to the backup texture
-			reinterpret_cast<IUnknown *>(depth_stencil.handle)->AddRef();
-		}
+      // Add reference to the resource so that it is not destroyed while it is being copied to the backup texture
+      reinterpret_cast<IUnknown *>(depth_stencil.handle)->AddRef();
+    }
 
-		desc.type = resource_type::texture_2d;
-		desc.heap = memory_heap::default_;
-		desc.usage = resource_usage::shader_resource | resource_usage::copy_dest;
+    desc.type = resource_type::texture_2d;
+    desc.heap = memory_heap::default_;
+    desc.usage = resource_usage::shader_resource | resource_usage::copy_dest;
 
-		if (desc.texture.samples > 1)
-		{
-			desc.texture.samples = 1;
-			desc.usage |= resource_usage::resolve_dest;
-		}
+    if (desc.texture.samples > 1)
+    {
+      desc.texture.samples = 1;
+      desc.usage |= resource_usage::resolve_dest;
+    }
 
-		desc.texture.format = format_to_typeless(desc.texture.format);
+    desc.texture.format = format_to_typeless(desc.texture.format);
 
-		// First try to revive a backup resource that was previously enqueued for delayed destruction
-		for (depth_stencil_backup &backup : depth_stencil_backups)
-		{
-			if (backup.depth_stencil != 0)
-				continue;
+    // First try to revive a backup resource that was previously enqueued for delayed destruction
+    for (depth_stencil_backup &backup : depth_stencil_backups)
+    {
+      if (backup.depth_stencil != 0)
+        continue;
 
-			assert(backup.references == 0 && backup.destroy_after_frame != std::numeric_limits<uint64_t>::max() && backup.backup_texture != 0);
+      assert(backup.references == 0 && backup.destroy_after_frame != std::numeric_limits<uint64_t>::max() && backup.backup_texture != 0);
 
-			const resource_desc existing_desc = device->get_resource_desc(backup.backup_texture);
-			if (desc.texture.width == existing_desc.texture.width &&
-				desc.texture.height == existing_desc.texture.height &&
-				desc.texture.format == existing_desc.texture.format &&
-				(desc.usage & existing_desc.usage) == desc.usage)
-			{
-				// Recording threads look backups up under the shared lock.
-				const std::unique_lock<std::shared_mutex> lock(s_mutex);
-				backup.references++;
-				backup.depth_stencil = depth_stencil;
-				backup.destroy_after_frame = std::numeric_limits<uint64_t>::max();
-				backup.content_identity = sunshine_native_identity::allocate_identity();
-				backup.published_ticket = backup.published_present = 0;
-				backup.content_serial = 0;
-				backup.content_layout_supported = content_supported(existing_desc);
+      const resource_desc existing_desc = device->get_resource_desc(backup.backup_texture);
+      if (desc.texture.width == existing_desc.texture.width &&
+        desc.texture.height == existing_desc.texture.height &&
+        desc.texture.format == existing_desc.texture.format &&
+        (desc.usage & existing_desc.usage) == desc.usage)
+      {
+        // Recording threads look backups up under the shared lock.
+        const std::unique_lock<std::shared_mutex> lock(s_mutex);
+        backup.references++;
+        backup.depth_stencil = depth_stencil;
+        backup.destroy_after_frame = std::numeric_limits<uint64_t>::max();
+        backup.content_identity = sunshine_native_identity::allocate_identity();
+        backup.published_ticket = backup.published_present = 0;
+        backup.content_serial = 0;
+        backup.content_layout_supported = content_supported(existing_desc);
 
-				return &backup;
-			}
-		}
+        return &backup;
+      }
+    }
 
-		depth_stencil_backup new_backup;
-		new_backup.depth_stencil = depth_stencil;
+    depth_stencil_backup new_backup;
+    new_backup.depth_stencil = depth_stencil;
 
-		if (device->create_resource(desc, nullptr, resource_usage::copy_dest, &new_backup.backup_texture))
-		{
-			device->set_resource_name(new_backup.backup_texture, "Sunshine depth presentation texture");
-			new_backup.content_identity = sunshine_native_identity::allocate_identity();
-			new_backup.content_layout_supported = content_supported(desc);
+    if (device->create_resource(desc, nullptr, resource_usage::copy_dest, &new_backup.backup_texture))
+    {
+      device->set_resource_name(new_backup.backup_texture, "Sunshine depth presentation texture");
+      new_backup.content_identity = sunshine_native_identity::allocate_identity();
+      new_backup.content_layout_supported = content_supported(desc);
 
-			// Growth can move every entry: exclude recording-thread lookups.
-			const std::unique_lock<std::shared_mutex> lock(s_mutex);
-			return &depth_stencil_backups.emplace_back(std::move(new_backup));
-		}
-		else
-		{
-			reinterpret_cast<IUnknown *>(depth_stencil.handle)->Release();
-			sunshine_log::message(reshade::log::level::error, "Failed to create backup depth-stencil texture!");
+      // Growth can move every entry: exclude recording-thread lookups.
+      const std::unique_lock<std::shared_mutex> lock(s_mutex);
+      return &depth_stencil_backups.emplace_back(std::move(new_backup));
+    }
+    else
+    {
+      reinterpret_cast<IUnknown *>(depth_stencil.handle)->Release();
+      sunshine_log::message(reshade::log::level::error, "Failed to create backup depth-stencil texture!");
 
-			return nullptr;
-		}
-	}
+      return nullptr;
+    }
+  }
 
-	// Frames an unreferenced backup stays revivable before its delayed destruction.
-	static constexpr uint64_t backup_retirement_frames = 50;
+  // Frames an unreferenced backup stays revivable before its delayed destruction.
+  static constexpr uint64_t backup_retirement_frames = 50;
 
-	void untrack_depth_stencil(device *, resource depth_stencil, uint64_t retire_frames = backup_retirement_frames)
-	{
-		assert(depth_stencil != 0);
+  void untrack_depth_stencil(device *, resource depth_stencil, uint64_t retire_frames = backup_retirement_frames)
+  {
+    assert(depth_stencil != 0);
 
-		const auto it = std::find_if(depth_stencil_backups.begin(), depth_stencil_backups.end(),
-			[depth_stencil](const depth_stencil_backup &existing) { return existing.depth_stencil == depth_stencil; });
-		if (it == depth_stencil_backups.end() || --it->references != 0)
-			return;
+    const auto it = std::find_if(depth_stencil_backups.begin(), depth_stencil_backups.end(),
+      [depth_stencil](const depth_stencil_backup &existing) { return existing.depth_stencil == depth_stencil; });
+    if (it == depth_stencil_backups.end() || --it->references != 0)
+      return;
 
-		depth_stencil_backup &backup = *it;
-		{
-			// Recording threads look backups up by this source under the shared lock.
-			const std::unique_lock<std::shared_mutex> lock(s_mutex);
-			backup.depth_stencil = { 0 };
-		}
+    depth_stencil_backup &backup = *it;
+    {
+      // Recording threads look backups up by this source under the shared lock.
+      const std::unique_lock<std::shared_mutex> lock(s_mutex);
+      backup.depth_stencil = { 0 };
+    }
 
-		// Do not destroy backup texture immediately since it may still be referenced by a command list that is in flight or was prerecorded
-		// Instead mark it for delayed destruction in the future
-		backup.destroy_after_frame = frame_index + retire_frames;
+    // Do not destroy backup texture immediately since it may still be referenced by a command list that is in flight or was prerecorded
+    // Instead mark it for delayed destruction in the future
+    backup.destroy_after_frame = frame_index + retire_frames;
 
-		// Release the reference that was added above
-		reinterpret_cast<IUnknown *>(depth_stencil.handle)->Release();
-	}
+    // Release the reference that was added above
+    reinterpret_cast<IUnknown *>(depth_stencil.handle)->Release();
+  }
 };
 
 #ifdef __MINGW32__
@@ -532,17 +532,17 @@ __CRT_UUID_DECL(generic_depth_device_data, 0x94e283ef, 0x6714, 0x4d50, 0xb9, 0x3
 // that state absent (null) and return.
 SUNSHINE_DEPTH_ADDON_SHARED bool supported_api(device *device)
 {
-	const device_api api = device->get_api();
-	return api == device_api::d3d11 || api == device_api::d3d12;
+  const device_api api = device->get_api();
+  return api == device_api::d3d11 || api == device_api::d3d12;
 }
 
 SUNSHINE_DEPTH_ADDON_SHARED depth_tracking_demand tracking_demand(const generic_depth_device_data &data)
 {
-	return {data.generic_capture_users.load(std::memory_order_relaxed) != 0};
+  return {data.generic_capture_users.load(std::memory_order_relaxed) != 0};
 }
 
 SUNSHINE_DEPTH_ADDON_SHARED depth_tracking_demand tracking_demand(device *device)
 {
-	const auto *data = device->get_private_data<generic_depth_device_data>();
-	return data ? tracking_demand(*data) : depth_tracking_demand {};
+  const auto *data = device->get_private_data<generic_depth_device_data>();
+  return data ? tracking_demand(*data) : depth_tracking_demand {};
 }

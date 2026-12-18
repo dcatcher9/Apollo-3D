@@ -59,15 +59,15 @@ using namespace reshade::api;
 
 static void clear_raw_sample_request(generic_depth_data &data)
 {
-	data.raw_scene_requested = false;
-	data.raw_basis_epoch = 0;
-	data.raw_pending_capture_id = 0;
-	data.raw_sample_binding.cancel();
-	data.raw_pending_metadata = {};
-	data.raw_latest_available = false;
-	data.raw_latest_submission = {};
-	data.raw_latest_sample = {};
-	data.raw_members = {};
+  data.raw_scene_requested = false;
+  data.raw_basis_epoch = 0;
+  data.raw_pending_capture_id = 0;
+  data.raw_sample_binding.cancel();
+  data.raw_pending_metadata = {};
+  data.raw_latest_available = false;
+  data.raw_latest_submission = {};
+  data.raw_latest_sample = {};
+  data.raw_members = {};
 }
 
 // Generic's candidate selection, defined in generic_selection.inl (included at
@@ -76,18 +76,18 @@ static void clear_raw_sample_request(generic_depth_data &data)
 template <typename DepthInfo>
 SUNSHINE_DEPTH_ADDON_INTERNAL capture_region effective_capture_region(const DepthInfo &info);
 static bool raw_alignment_assumed(const capture_region &region, uint32_t source_width, uint32_t source_height,
-	uint32_t color_width, uint32_t color_height);
+  uint32_t color_width, uint32_t color_height);
 SUNSHINE_DEPTH_ADDON_INTERNAL void observe_preserved_layout(depth_stencil_resource &info, const depth_stencil_frame_stats &stats);
 template <typename DepthInfo>
 SUNSHINE_DEPTH_ADDON_INTERNAL bool candidate_matches_shape(const DepthInfo &info, uint32_t width, uint32_t height);
 static void select_depth_candidate(effect_runtime *runtime, device *const device,
-	generic_depth_device_data *const device_data, generic_depth_data &data,
-	const std::optional<sunshine_depth::sample_result> &completed_sample,
-	const sunshine_depth::depth_quality &completed_quality, const bool completed_other_raw_sample,
-	resource &selected_depth_stencil, const depth_selection_resource *&selected_depth_stencil_info,
-	uint32_t &frame_width, uint32_t &frame_height, uint64_t &native_present_index,
-	depth_selection_snapshot &current_depth_stencil_resources,
-	bool &any_recent_activity, bool &any_filtered, bool &any_warming);
+  generic_depth_device_data *const device_data, generic_depth_data &data,
+  const std::optional<sunshine_depth::sample_result> &completed_sample,
+  const sunshine_depth::depth_quality &completed_quality, const bool completed_other_raw_sample,
+  resource &selected_depth_stencil, const depth_selection_resource *&selected_depth_stencil_info,
+  uint32_t &frame_width, uint32_t &frame_height, uint64_t &native_present_index,
+  depth_selection_snapshot &current_depth_stencil_resources,
+  bool &any_recent_activity, bool &any_filtered, bool &any_warming);
 
 
 // Generic depth's capture routing, defined in generic_capture.inl (included
@@ -98,12 +98,12 @@ static void select_depth_candidate(effect_runtime *runtime, device *const device
 
 static void release_sample_reference(effect_runtime *runtime, generic_depth_data &data)
 {
-	if (data.sampled_depth_stencil != 0)
-	{
-		if (auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>())
-			device_data->untrack_depth_stencil(runtime->get_device(), data.sampled_depth_stencil);
-		data.sampled_depth_stencil = { 0 };
-	}
+  if (data.sampled_depth_stencil != 0)
+  {
+    if (auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>())
+      device_data->untrack_depth_stencil(runtime->get_device(), data.sampled_depth_stencil);
+    data.sampled_depth_stencil = { 0 };
+  }
 }
 
 // Generic's challenger probe, defined in generic_probe.inl (included at the
@@ -111,51 +111,51 @@ static void release_sample_reference(effect_runtime *runtime, generic_depth_data
 // probe target, and completing a raw sample.
 static void release_challenger(effect_runtime *runtime, generic_depth_data &data, bool destroy_runtime);
 static void prepare_probe_target(effect_runtime *runtime, command_list *cmd_list, generic_depth_data &data,
-	generic_depth_device_data &device_data);
+  generic_depth_device_data &device_data);
 static void complete_raw_sample(effect_runtime *runtime, generic_depth_data &data,
-	generic_depth_device_data &device_data, const sunshine_depth::sample_result &completed);
+  generic_depth_device_data &device_data, const sunshine_depth::sample_result &completed);
 static void sample_probe_target(effect_runtime *runtime, command_list *cmd_list, generic_depth_data &data);
 
 static void set_generic_capture_enabled(effect_runtime *runtime, generic_depth_data &data, bool enabled)
 {
-	if (data.generic_capture_enabled == enabled)
-		return;
-	auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>();
-	if (device_data == nullptr)
-		return;
-	data.generic_capture_enabled = enabled;
-	if (enabled)
-		device_data->generic_capture_users.fetch_add(1, std::memory_order_relaxed);
-	else
-	{
-		[[maybe_unused]] const auto previous = device_data->generic_capture_users.fetch_sub(1, std::memory_order_relaxed);
-		assert(previous != 0);
-		// This uses the existing delayed backup retirement. An already submitted
-		// sampler retains its separate reference until normal completion polling.
-		release_challenger(runtime, data, true);
-		data.capture_ready = false;
-		data.held = false;
-		data.shown = {};
-		data.captures = {};
-		data.selected_record = {};
-		data.selected_capture = {};
-		// Keep bounded selected/member allocations and CPU preference history for
-		// fallback. Their GPU copies are gated below; no wait/reset or unsafe
-		// immediate view/resource destruction is required for API handover.
-	}
+  if (data.generic_capture_enabled == enabled)
+    return;
+  auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>();
+  if (device_data == nullptr)
+    return;
+  data.generic_capture_enabled = enabled;
+  if (enabled)
+    device_data->generic_capture_users.fetch_add(1, std::memory_order_relaxed);
+  else
+  {
+    [[maybe_unused]] const auto previous = device_data->generic_capture_users.fetch_sub(1, std::memory_order_relaxed);
+    assert(previous != 0);
+    // This uses the existing delayed backup retirement. An already submitted
+    // sampler retains its separate reference until normal completion polling.
+    release_challenger(runtime, data, true);
+    data.capture_ready = false;
+    data.held = false;
+    data.shown = {};
+    data.captures = {};
+    data.selected_record = {};
+    data.selected_capture = {};
+    // Keep bounded selected/member allocations and CPU preference history for
+    // fallback. Their GPU copies are gated below; no wait/reset or unsafe
+    // immediate view/resource destruction is required for API handover.
+  }
 }
 
 static const char *binding_state_name(depth_binding_state state)
 {
-	switch (state)
-	{
-	case depth_binding_state::ready: return "ready";
-	case depth_binding_state::waiting_activity: return "waiting for rendering";
-	case depth_binding_state::filtered: return "no eligible buffer";
-	case depth_binding_state::binding_failed: return "binding failed";
-	case depth_binding_state::waiting_capture: return "waiting for captured depth";
-	default: return "waiting for depth buffer";
-	}
+  switch (state)
+  {
+  case depth_binding_state::ready: return "ready";
+  case depth_binding_state::waiting_activity: return "waiting for rendering";
+  case depth_binding_state::filtered: return "no eligible buffer";
+  case depth_binding_state::binding_failed: return "binding failed";
+  case depth_binding_state::waiting_capture: return "waiting for captured depth";
+  default: return "waiting for depth buffer";
+  }
 }
 
 // Generic depth's status reporting, defined in depth_status.inl (included at
@@ -167,413 +167,413 @@ static void draw_settings_overlay(effect_runtime *runtime);
 
 static void bind_generic(effect_runtime *runtime)
 {
-	auto &data = *runtime->get_private_data<generic_depth_data>();
+  auto &data = *runtime->get_private_data<generic_depth_data>();
 
-	// A rotating source binds only its stable copy (nothing while it has none).
-	const resource_view view = data.rotating ? data.stable.view : data.selected_shader_resource;
-	if (!data.effects_bound || view != data.effects_view)
-	{
+  // A rotating source binds only its stable copy (nothing while it has none).
+  const resource_view view = data.rotating ? data.stable.view : data.selected_shader_resource;
+  if (!data.effects_bound || view != data.effects_view)
+  {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-		depth_events::binding(runtime, depth_events::site_id::generic_bind, view != 0);
+    depth_events::binding(runtime, depth_events::site_id::generic_bind, view != 0);
 #endif
-		const sunshine_game3d::slow_step step("generic depth binding");
-		runtime->update_texture_bindings("DEPTH", view, view);
-		data.effects_view = view;
-		data.effects_bound = true;
-	}
+    const sunshine_game3d::slow_step step("generic depth binding");
+    runtime->update_texture_bindings("DEPTH", view, view);
+    data.effects_view = view;
+    data.effects_bound = true;
+  }
 
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-	// The value the call below writes, read the same way.
-	depth_events::readiness(runtime, depth_events::site_id::generic_ready,
-		view != 0 && (data.capture_ready || data.held) && (!data.rotating || data.stable_current));
+  // The value the call below writes, read the same way.
+  depth_events::readiness(runtime, depth_events::site_id::generic_ready,
+    view != 0 && (data.capture_ready || data.held) && (!data.rotating || data.stable_current));
 #endif
-	sunshine_streamline::provider::set_depth_ready(runtime, view != 0 && (data.capture_ready || data.held) && (!data.rotating || data.stable_current));
+  sunshine_streamline::provider::set_depth_ready(runtime, view != 0 && (data.capture_ready || data.held) && (!data.rotating || data.stable_current));
 }
 
 // The stable copy stays bound until this Present's binding update replaces it.
 static void retire_stable_binding(generic_depth_data &data, const generic_depth_device_data &device_data)
 {
-	data.stable.destroy_after_frame = device_data.frame_index + generic_depth_device_data::backup_retirement_frames;
-	data.retired_stable.push_back(data.stable);
-	data.stable = {};
-	data.stable_capture = {};
-	data.stable_current = false;
+  data.stable.destroy_after_frame = device_data.frame_index + generic_depth_device_data::backup_retirement_frames;
+  data.retired_stable.push_back(data.stable);
+  data.stable = {};
+  data.stable_capture = {};
+  data.stable_current = false;
 }
 
 // Copies the selected member's current backup into the stable binding (see
 // generic_depth_data::rotating). source is in the shader-resource state.
 static bool copy_stable_binding(effect_runtime *runtime, command_list *cmd_list, generic_depth_data &data,
-	const generic_depth_device_data &device_data, resource source)
+  const generic_depth_device_data &device_data, resource source)
 {
-	device *const device = runtime->get_device();
-	const resource_desc desc = device->get_resource_desc(source);
-	auto &stable = data.stable;
-	if (stable.texture != 0 && (stable.desc.texture.width != desc.texture.width ||
-		stable.desc.texture.height != desc.texture.height || stable.desc.texture.format != desc.texture.format))
-		retire_stable_binding(data, device_data);
-	if (stable.texture == 0)
-	{
-		resource_desc stable_desc(desc.texture.width, desc.texture.height, 1, 1, desc.texture.format, 1,
-			memory_heap::default_, resource_usage::shader_resource | resource_usage::copy_dest);
-		if (!device->create_resource(stable_desc, nullptr, resource_usage::shader_resource, &stable.texture))
-		{
-			stable = {};
-			return false;
-		}
-		const resource_view_desc view_desc(format_to_default_typed(desc.texture.format));
-		if (!device->create_resource_view(stable.texture, resource_usage::shader_resource, view_desc, &stable.view))
-		{
-			device->destroy_resource(stable.texture); // Never recorded or bound.
-			stable = {};
-			return false;
-		}
-		device->set_resource_name(stable.texture, "Sunshine depth effects binding");
-		stable.desc = desc;
-	}
-	cmd_list->barrier(source, resource_usage::shader_resource, resource_usage::copy_source);
-	cmd_list->barrier(stable.texture, resource_usage::shader_resource, resource_usage::copy_dest);
-	cmd_list->copy_resource(source, stable.texture);
-	cmd_list->barrier(source, resource_usage::copy_source, resource_usage::shader_resource);
-	cmd_list->barrier(stable.texture, resource_usage::copy_dest, resource_usage::shader_resource);
-	return true;
+  device *const device = runtime->get_device();
+  const resource_desc desc = device->get_resource_desc(source);
+  auto &stable = data.stable;
+  if (stable.texture != 0 && (stable.desc.texture.width != desc.texture.width ||
+    stable.desc.texture.height != desc.texture.height || stable.desc.texture.format != desc.texture.format))
+    retire_stable_binding(data, device_data);
+  if (stable.texture == 0)
+  {
+    resource_desc stable_desc(desc.texture.width, desc.texture.height, 1, 1, desc.texture.format, 1,
+      memory_heap::default_, resource_usage::shader_resource | resource_usage::copy_dest);
+    if (!device->create_resource(stable_desc, nullptr, resource_usage::shader_resource, &stable.texture))
+    {
+      stable = {};
+      return false;
+    }
+    const resource_view_desc view_desc(format_to_default_typed(desc.texture.format));
+    if (!device->create_resource_view(stable.texture, resource_usage::shader_resource, view_desc, &stable.view))
+    {
+      device->destroy_resource(stable.texture); // Never recorded or bound.
+      stable = {};
+      return false;
+    }
+    device->set_resource_name(stable.texture, "Sunshine depth effects binding");
+    stable.desc = desc;
+  }
+  cmd_list->barrier(source, resource_usage::shader_resource, resource_usage::copy_source);
+  cmd_list->barrier(stable.texture, resource_usage::shader_resource, resource_usage::copy_dest);
+  cmd_list->copy_resource(source, stable.texture);
+  cmd_list->barrier(source, resource_usage::copy_source, resource_usage::shader_resource);
+  cmd_list->barrier(stable.texture, resource_usage::copy_dest, resource_usage::shader_resource);
+  return true;
 }
 
 static void destroy_stable_bindings(effect_runtime *runtime, generic_depth_data &data, uint64_t frame_index, bool all)
 {
-	device *const device = runtime->get_device();
-	const auto destroy = [device](const generic_depth_data::stable_binding &entry) {
-		if (entry.view != 0) device->destroy_resource_view(entry.view);
-		if (entry.texture != 0) device->destroy_resource(entry.texture);
-	};
-	auto keep = data.retired_stable.begin();
-	for (auto &entry : data.retired_stable)
-	{
-		if (all || frame_index >= entry.destroy_after_frame) { destroy(entry); continue; }
-		*keep++ = entry;
-	}
-	data.retired_stable.erase(keep, data.retired_stable.end());
-	if (all)
-	{
-		destroy(data.stable);
-		data.stable = {};
-	}
+  device *const device = runtime->get_device();
+  const auto destroy = [device](const generic_depth_data::stable_binding &entry) {
+    if (entry.view != 0) device->destroy_resource_view(entry.view);
+    if (entry.texture != 0) device->destroy_resource(entry.texture);
+  };
+  auto keep = data.retired_stable.begin();
+  for (auto &entry : data.retired_stable)
+  {
+    if (all || frame_index >= entry.destroy_after_frame) { destroy(entry); continue; }
+    *keep++ = entry;
+  }
+  data.retired_stable.erase(keep, data.retired_stable.end());
+  if (all)
+  {
+    destroy(data.stable);
+    data.stable = {};
+  }
 }
 
 static void on_reload_effect_runtime(effect_runtime *runtime)
 {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-	// Runs before the exporter's handler of this event (registered earlier).
-	const depth_events::phase_scope phase(depth_events::handler::reload);
+  // Runs before the exporter's handler of this event (registered earlier).
+  const depth_events::phase_scope phase(depth_events::handler::reload);
 #endif
-	if (auto *data = runtime->get_private_data<generic_depth_data>(); data && data->native_driver)
-	{
-		// The user's effects are recreated, but the native capture/scale owner is not.
-		// Do not throw away a live capture epoch or retained real FG depth.
-		sunshine_streamline::provider::reload_effect_bindings(runtime);
-		data->effects_bound = false; // New effect descriptor tables.
-		data->effects_read_depth_dirty = true;
-		if (!sunshine_streamline::provider::selected(runtime)) bind_generic(runtime);
-		return;
-	}
-	sunshine_streamline::provider::reload(runtime);
-	if (auto *data = runtime->get_private_data<generic_depth_data>())
-	{
-		data->effects_bound = false; // New effect descriptor tables.
-		data->effects_read_depth_dirty = true;
-		clear_raw_sample_request(*data);
-		data->runtime_epoch = s_next_sample_scope.fetch_add(1, std::memory_order_relaxed);
-		data->native_access_open = false;
-		bind_generic(runtime);
-	}
+  if (auto *data = runtime->get_private_data<generic_depth_data>(); data && data->native_driver)
+  {
+    // The user's effects are recreated, but the native capture/scale owner is not.
+    // Do not throw away a live capture epoch or retained real FG depth.
+    sunshine_streamline::provider::reload_effect_bindings(runtime);
+    data->effects_bound = false; // New effect descriptor tables.
+    data->effects_read_depth_dirty = true;
+    if (!sunshine_streamline::provider::selected(runtime)) bind_generic(runtime);
+    return;
+  }
+  sunshine_streamline::provider::reload(runtime);
+  if (auto *data = runtime->get_private_data<generic_depth_data>())
+  {
+    data->effects_bound = false; // New effect descriptor tables.
+    data->effects_read_depth_dirty = true;
+    clear_raw_sample_request(*data);
+    data->runtime_epoch = s_next_sample_scope.fetch_add(1, std::memory_order_relaxed);
+    data->native_access_open = false;
+    bind_generic(runtime);
+  }
 }
 
 // Fires before the state changes (user, preset or another add-on); begin_effects
 // recounts. An enabled technique counts at once, before it first renders.
 static bool on_set_technique_state(effect_runtime *runtime, effect_technique, bool enabled)
 {
-	if (auto *data = runtime->get_private_data<generic_depth_data>())
-	{
-		data->effects_read_depth = data->effects_read_depth || enabled;
-		data->effects_read_depth_dirty = true;
-	}
-	return false;
+  if (auto *data = runtime->get_private_data<generic_depth_data>())
+  {
+    data->effects_read_depth = data->effects_read_depth || enabled;
+    data->effects_read_depth_dirty = true;
+  }
+  return false;
 }
 
 // ReShade fires begin_effects only while its effects are loaded, so the
 // technique list is complete here (it is empty while loading).
 static void refresh_effects_read_depth(effect_runtime *runtime, generic_depth_data &data)
 {
-	if (!data.effects_read_depth_dirty) return;
-	data.effects_read_depth_dirty = false;
-	bool enabled = false;
-	runtime->enumerate_techniques(nullptr, [&enabled](effect_runtime *owner, effect_technique technique) {
-		enabled = enabled || owner->get_technique_state(technique);
-	});
-	data.effects_read_depth = enabled;
+  if (!data.effects_read_depth_dirty) return;
+  data.effects_read_depth_dirty = false;
+  bool enabled = false;
+  runtime->enumerate_techniques(nullptr, [&enabled](effect_runtime *owner, effect_technique technique) {
+    enabled = enabled || owner->get_technique_state(technique);
+  });
+  data.effects_read_depth = enabled;
 }
 
 static void on_init_device(device *device)
 {
-	if (!supported_api(device))
-		return;
-	device->create_private_data<generic_depth_device_data>();
-	if (device->get_api() == device_api::d3d12)
-	{
-		auto *data = device->get_private_data<generic_depth_device_data>();
-		data->native_identity = sunshine_native_identity::device_cookie(reinterpret_cast<ID3D12Device *>(device->get_native()), true);
-		if (!device->create_query_heap(query_type::timestamp, 1, &data->deferred_copy_marker))
-			data->deferred_copy_marker = {};
-	}
-	// Before the first DLSS feature is created, outside DLL loader lock. This
-	// catches the game's linked NGX exports even if the runtime DLL loads later.
-	if (device->get_api() == device_api::d3d12)
-		sunshine_ngx_hooks::poll();
-	// The content sampler's shader compiles off the first sample's Present.
-	sunshine_depth::warm();
+  if (!supported_api(device))
+    return;
+  device->create_private_data<generic_depth_device_data>();
+  if (device->get_api() == device_api::d3d12)
+  {
+    auto *data = device->get_private_data<generic_depth_device_data>();
+    data->native_identity = sunshine_native_identity::device_cookie(reinterpret_cast<ID3D12Device *>(device->get_native()), true);
+    if (!device->create_query_heap(query_type::timestamp, 1, &data->deferred_copy_marker))
+      data->deferred_copy_marker = {};
+  }
+  // Before the first DLSS feature is created, outside DLL loader lock. This
+  // catches the game's linked NGX exports even if the runtime DLL loads later.
+  if (device->get_api() == device_api::d3d12)
+    sunshine_ngx_hooks::poll();
+  // The content sampler's shader compiles off the first sample's Present.
+  sunshine_depth::warm();
 }
 static void on_destroy_device(device *device)
 {
-	const generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
-	if (device_data == nullptr)
-		return;
-	// Destroy any remaining resources
-	for (const depth_stencil_backup &backup : device_data->depth_stencil_backups)
-	{
-		device->destroy_resource(backup.backup_texture);
-	}
-	if (device_data->deferred_copy_marker != 0)
-		device->destroy_query_heap(device_data->deferred_copy_marker);
+  const generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+  if (device_data == nullptr)
+    return;
+  // Destroy any remaining resources
+  for (const depth_stencil_backup &backup : device_data->depth_stencil_backups)
+  {
+    device->destroy_resource(backup.backup_texture);
+  }
+  if (device_data->deferred_copy_marker != 0)
+    device->destroy_query_heap(device_data->deferred_copy_marker);
 
-	device->destroy_private_data<generic_depth_device_data>();
+  device->destroy_private_data<generic_depth_device_data>();
 
-	// The capture owner's sources and snapshots of this device go while ReShade
-	// still has it (each of its resources calls into it as it is destroyed).
-	// Their tracked depth-stencil entries were dropped with the device data.
-	if (device->get_api() == device_api::d3d12)
-	{
-		char line[320]{};
-		const bool released = capture_inputs::release_device(device, line, sizeof(line));
-		if (line[0])
-			sunshine_log::message(released ? reshade::log::level::info : reshade::log::level::warning, line);
-	}
+  // The capture owner's sources and snapshots of this device go while ReShade
+  // still has it (each of its resources calls into it as it is destroyed).
+  // Their tracked depth-stencil entries were dropped with the device data.
+  if (device->get_api() == device_api::d3d12)
+  {
+    char line[320]{};
+    const bool released = capture_inputs::release_device(device, line, sizeof(line));
+    if (line[0])
+      sunshine_log::message(released ? reshade::log::level::info : reshade::log::level::warning, line);
+  }
 }
 
 static void on_init_command_list(command_list *cmd_list)
 {
-	if (!supported_api(cmd_list->get_device()))
-		return;
-	cmd_list->create_private_data<state_tracking>(false);
-	capture_inputs::list_event(cmd_list, sunshine_streamline::depth_capture::list_event::created);
-	capture_inputs::observe_command(cmd_list);
+  if (!supported_api(cmd_list->get_device()))
+    return;
+  cmd_list->create_private_data<state_tracking>(false);
+  capture_inputs::list_event(cmd_list, sunshine_streamline::depth_capture::list_event::created);
+  capture_inputs::observe_command(cmd_list);
 }
 static void on_destroy_command_list(command_list *cmd_list)
 {
-	if (cmd_list->get_private_data<state_tracking>() == nullptr)
-		return;
-	capture_inputs::list_event(cmd_list, sunshine_streamline::depth_capture::list_event::destroyed); // Retires its recording.
-	cmd_list->destroy_private_data<state_tracking>();
+  if (cmd_list->get_private_data<state_tracking>() == nullptr)
+    return;
+  capture_inputs::list_event(cmd_list, sunshine_streamline::depth_capture::list_event::destroyed); // Retires its recording.
+  cmd_list->destroy_private_data<state_tracking>();
 }
 
 static void on_init_command_queue(command_queue *cmd_queue)
 {
-	if (!supported_api(cmd_queue->get_device()))
-		return;
-	cmd_queue->create_private_data<state_tracking>(true);
-	capture_inputs::observe_queue(cmd_queue);
+  if (!supported_api(cmd_queue->get_device()))
+    return;
+  cmd_queue->create_private_data<state_tracking>(true);
+  capture_inputs::observe_queue(cmd_queue);
 
-	if ((cmd_queue->get_type() & command_queue_type::graphics) == 0)
-		return;
+  if ((cmd_queue->get_type() & command_queue_type::graphics) == 0)
+    return;
 
-	generic_depth_device_data *const device_data = cmd_queue->get_device()->get_private_data<generic_depth_device_data>();
-	device_data->queues.push_back(cmd_queue);
+  generic_depth_device_data *const device_data = cmd_queue->get_device()->get_private_data<generic_depth_device_data>();
+  device_data->queues.push_back(cmd_queue);
 }
 static void on_destroy_command_queue(command_queue *cmd_queue)
 {
-	if (cmd_queue->get_private_data<state_tracking>() == nullptr)
-		return;
-	capture_inputs::retire_queue(cmd_queue);
-	cmd_queue->destroy_private_data<state_tracking>();
+  if (cmd_queue->get_private_data<state_tracking>() == nullptr)
+    return;
+  capture_inputs::retire_queue(cmd_queue);
+  cmd_queue->destroy_private_data<state_tracking>();
 
-	device *const device = cmd_queue->get_device();
-	generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
-	device_data->queues.erase(std::remove(device_data->queues.begin(), device_data->queues.end(), cmd_queue), device_data->queues.end());
+  device *const device = cmd_queue->get_device();
+  generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+  device_data->queues.erase(std::remove(device_data->queues.begin(), device_data->queues.end(), cmd_queue), device_data->queues.end());
 }
 
 static void on_init_effect_runtime(effect_runtime *runtime)
 {
-	if (!supported_api(runtime->get_device()))
-		return;
-	runtime->create_private_data<generic_depth_data>();
-	set_generic_capture_enabled(runtime, *runtime->get_private_data<generic_depth_data>(), true);
+  if (!supported_api(runtime->get_device()))
+    return;
+  runtime->create_private_data<generic_depth_data>();
+  set_generic_capture_enabled(runtime, *runtime->get_private_data<generic_depth_data>(), true);
 #ifdef SUNSHINE_GAME3D_FRAME_RECORD
-	sunshine_game3d::frame_record_store::initialize(runtime);
+  sunshine_game3d::frame_record_store::initialize(runtime);
 #endif
-	sunshine_streamline::provider::initialize(runtime);
+  sunshine_streamline::provider::initialize(runtime);
 }
 static void on_destroy_effect_runtime(effect_runtime *runtime)
 {
-	if (runtime->get_private_data<generic_depth_data>() == nullptr)
-		return;
-	auto &data = *runtime->get_private_data<generic_depth_data>();
-	set_generic_capture_enabled(runtime, data, false);
-	clear_raw_sample_request(data);
-	sunshine_depth::retire_runtime(runtime);
-	release_sample_reference(runtime, data);
-	release_challenger(runtime, data, true);
+  if (runtime->get_private_data<generic_depth_data>() == nullptr)
+    return;
+  auto &data = *runtime->get_private_data<generic_depth_data>();
+  set_generic_capture_enabled(runtime, data, false);
+  clear_raw_sample_request(data);
+  sunshine_depth::retire_runtime(runtime);
+  release_sample_reference(runtime, data);
+  release_challenger(runtime, data, true);
 
-	if (data.selected_shader_resource != 0 && !owns_member_view(data, data.selected_shader_resource))
-	{
-		device *const device = runtime->get_device();
+  if (data.selected_shader_resource != 0 && !owns_member_view(data, data.selected_shader_resource))
+  {
+    device *const device = runtime->get_device();
 
-		device->destroy_resource_view(data.selected_shader_resource);
+    device->destroy_resource_view(data.selected_shader_resource);
 
-		generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
-		device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
-	}
-	if (auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>())
-	{
-		retire_member_views(runtime, data, *device_data, true);
-	}
-	if (data.stable.texture != 0 || !data.retired_stable.empty())
-	{
-		// Effects of earlier Presents may still read these copies.
-		runtime->get_command_queue()->wait_idle();
-		destroy_stable_bindings(runtime, data, 0, true);
-	}
+    generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+    device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
+  }
+  if (auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>())
+  {
+    retire_member_views(runtime, data, *device_data, true);
+  }
+  if (data.stable.texture != 0 || !data.retired_stable.empty())
+  {
+    // Effects of earlier Presents may still read these copies.
+    runtime->get_command_queue()->wait_idle();
+    destroy_stable_bindings(runtime, data, 0, true);
+  }
 
-	runtime->destroy_private_data<generic_depth_data>();
-	sunshine_streamline::provider::destroy(runtime);
+  runtime->destroy_private_data<generic_depth_data>();
+  sunshine_streamline::provider::destroy(runtime);
 #ifdef SUNSHINE_GAME3D_FRAME_RECORD
-	sunshine_game3d::frame_record_store::destroy(runtime);
+  sunshine_game3d::frame_record_store::destroy(runtime);
 #endif
 }
 
 static bool on_create_resource(device *device, resource_desc &desc, subresource_data *, resource_usage)
 {
-	// Another device API's resources are never changed (supported_api).
-	const device_api api = device->get_api();
-	if (api != device_api::d3d11 && api != device_api::d3d12)
-		return false;
+  // Another device API's resources are never changed (supported_api).
+  const device_api api = device->get_api();
+  if (api != device_api::d3d11 && api != device_api::d3d12)
+    return false;
 
-	if (desc.type != resource_type::surface && desc.type != resource_type::texture_2d)
-		return false; // Skip resources that are not 2D textures
+  if (desc.type != resource_type::surface && desc.type != resource_type::texture_2d)
+    return false; // Skip resources that are not 2D textures
 
-	if ((desc.texture.samples > 1 && !device->check_capability(device_caps::resolve_depth_stencil)) || (desc.usage & resource_usage::depth_stencil) == 0 || desc.texture.format == format::s8_uint)
-		return false; // Skip multisampled textures and resources that are not used as depth buffers
+  if ((desc.texture.samples > 1 && !device->check_capability(device_caps::resolve_depth_stencil)) || (desc.usage & resource_usage::depth_stencil) == 0 || desc.texture.format == format::s8_uint)
+    return false; // Skip multisampled textures and resources that are not used as depth buffers
 
-	if (api == device_api::d3d11)
-	{
-		// Allow shader access to textures that are used as depth-stencil attachments
-		desc.texture.format = format_to_typeless(desc.texture.format);
-		desc.usage |= resource_usage::shader_resource;
-	}
-	else
-	{
-		// D3D12 always uses a backup texture, but needs to be able to copy to it
-		if (desc.texture.samples > 1)
-			desc.usage |= resource_usage::resolve_source;
-		else
-			desc.usage |= resource_usage::copy_source;
-	}
+  if (api == device_api::d3d11)
+  {
+    // Allow shader access to textures that are used as depth-stencil attachments
+    desc.texture.format = format_to_typeless(desc.texture.format);
+    desc.usage |= resource_usage::shader_resource;
+  }
+  else
+  {
+    // D3D12 always uses a backup texture, but needs to be able to copy to it
+    if (desc.texture.samples > 1)
+      desc.usage |= resource_usage::resolve_source;
+    else
+      desc.usage |= resource_usage::copy_source;
+  }
 
-	return true;
+  return true;
 }
 static bool on_create_resource_view(device *device, resource resource, resource_usage usage_type, resource_view_desc &desc)
 {
-	// A view cannot be created with a typeless format (which was set in 'on_create_resource' above), so fix it in case defaults are used
-	if (device->get_api() != device_api::d3d11 || (desc.format != format::unknown && desc.format != format_to_typeless(desc.format)))
-		return false;
+  // A view cannot be created with a typeless format (which was set in 'on_create_resource' above), so fix it in case defaults are used
+  if (device->get_api() != device_api::d3d11 || (desc.format != format::unknown && desc.format != format_to_typeless(desc.format)))
+    return false;
 
-	const resource_desc texture_desc = device->get_resource_desc(resource);
-	// Only non-multisampled textures where modified, so skip all others
-	if ((texture_desc.texture.samples > 1 && !device->check_capability(device_caps::resolve_depth_stencil)) || (texture_desc.usage & resource_usage::depth_stencil) == 0)
-		return false;
+  const resource_desc texture_desc = device->get_resource_desc(resource);
+  // Only non-multisampled textures where modified, so skip all others
+  if ((texture_desc.texture.samples > 1 && !device->check_capability(device_caps::resolve_depth_stencil)) || (texture_desc.usage & resource_usage::depth_stencil) == 0)
+    return false;
 
-	switch (usage_type)
-	{
-	case resource_usage::depth_stencil:
-		desc.format = format_to_depth_stencil_typed(texture_desc.texture.format);
-		break;
-	case resource_usage::shader_resource:
-		desc.format = format_to_default_typed(texture_desc.texture.format);
-		break;
-	}
+  switch (usage_type)
+  {
+  case resource_usage::depth_stencil:
+    desc.format = format_to_depth_stencil_typed(texture_desc.texture.format);
+    break;
+  case resource_usage::shader_resource:
+    desc.format = format_to_default_typed(texture_desc.texture.format);
+    break;
+  }
 
-	// Only need to set the rest of the members if the application did not pass in a valid description already
-	if (desc.type == resource_view_type::unknown)
-	{
-		desc.type = texture_desc.texture.depth_or_layers > 1 ? resource_view_type::texture_2d_array : resource_view_type::texture_2d;
-		desc.texture.first_level = 0;
-		desc.texture.levels = (usage_type == resource_usage::shader_resource) ? UINT32_MAX : 1;
-		desc.texture.first_layer = 0;
-		desc.texture.layers = (usage_type == resource_usage::shader_resource) ? UINT32_MAX : 1;
-	}
+  // Only need to set the rest of the members if the application did not pass in a valid description already
+  if (desc.type == resource_view_type::unknown)
+  {
+    desc.type = texture_desc.texture.depth_or_layers > 1 ? resource_view_type::texture_2d_array : resource_view_type::texture_2d;
+    desc.texture.first_level = 0;
+    desc.texture.levels = (usage_type == resource_usage::shader_resource) ? UINT32_MAX : 1;
+    desc.texture.first_layer = 0;
+    desc.texture.layers = (usage_type == resource_usage::shader_resource) ? UINT32_MAX : 1;
+  }
 
-	return true;
+  return true;
 }
 static void on_init_resource(device *device, const resource_desc &desc, const subresource_data *, resource_usage initial_state, resource resource)
 {
-	if (desc.type != resource_type::surface && desc.type != resource_type::texture_2d && (desc.type != resource_type::texture_3d || desc.texture.depth_or_layers > 1))
-		return;
+  if (desc.type != resource_type::surface && desc.type != resource_type::texture_2d && (desc.type != resource_type::texture_3d || desc.texture.depth_or_layers > 1))
+    return;
 
-	if ((desc.usage & resource_usage::depth_stencil) == 0)
-		return;
+  if ((desc.usage & resource_usage::depth_stencil) == 0)
+    return;
 
-	generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
-	if (device_data == nullptr)
-		return; // Not a Direct3D 11 or 12 device (supported_api).
+  generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+  if (device_data == nullptr)
+    return; // Not a Direct3D 11 or 12 device (supported_api).
 
-	// The end-of-frame copy needs its state proven (record_preserved); the
-	// capture owner tracks it from this creation state.
-	if (device->get_api() == device_api::d3d12)
-		capture_inputs::resource_created(resource, initial_state);
-	const std::unique_lock<std::shared_mutex> lock(s_mutex);
+  // The end-of-frame copy needs its state proven (record_preserved); the
+  // capture owner tracks it from this creation state.
+  if (device->get_api() == device_api::d3d12)
+    capture_inputs::resource_created(resource, initial_state);
+  const std::unique_lock<std::shared_mutex> lock(s_mutex);
 
-	depth_stencil_resource info;
-	info.desc = desc;
-	info.identity = sunshine_native_identity::allocate_identity();
-	if (device->get_api() == device_api::d3d12)
-	{
-		// Native object identity is shared with SL/NGX. No pointer or ID is
-		// persisted after destruction or saved in the user's configuration.
-		const auto native = sunshine_native_identity::identify_resource(resource.handle);
-		if (native && native.device == device_data->native_identity) { info.identity = native.resource; info.api_identity = true; }
-	}
-	device_data->depth_stencil_resources.emplace(resource, std::move(info));
+  depth_stencil_resource info;
+  info.desc = desc;
+  info.identity = sunshine_native_identity::allocate_identity();
+  if (device->get_api() == device_api::d3d12)
+  {
+    // Native object identity is shared with SL/NGX. No pointer or ID is
+    // persisted after destruction or saved in the user's configuration.
+    const auto native = sunshine_native_identity::identify_resource(resource.handle);
+    if (native && native.device == device_data->native_identity) { info.identity = native.resource; info.api_identity = true; }
+  }
+  device_data->depth_stencil_resources.emplace(resource, std::move(info));
 }
 static void on_destroy_resource(device *device, resource resource)
 {
-	generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+  generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
 
-	// In some cases the 'destroy_device' event may be called before all resources have been destroyed
-	// The state tracking context would have been destroyed already in that case, so return early if it does not exist
-	if (device_data == nullptr)
-		return;
+  // In some cases the 'destroy_device' event may be called before all resources have been destroyed
+  // The state tracking context would have been destroyed already in that case, so return early if it does not exist
+  if (device_data == nullptr)
+    return;
 
-	std::unique_lock<std::shared_mutex> lock(s_mutex);
+  std::unique_lock<std::shared_mutex> lock(s_mutex);
 
-	// Remove this destroyed resource from the list of tracked depth-stencil resources
-	if (const auto it = device_data->depth_stencil_resources.find(resource);
-		it != device_data->depth_stencil_resources.end())
-	{
-		// The capture owner's proven-state table forgets it (resource_created
-		// tracked it under this native identity).
-		if (it->second.api_identity)
-			capture_inputs::resource_destroyed(it->second.identity);
-		device_data->depth_stencil_resources.erase(it);
+  // Remove this destroyed resource from the list of tracked depth-stencil resources
+  if (const auto it = device_data->depth_stencil_resources.find(resource);
+    it != device_data->depth_stencil_resources.end())
+  {
+    // The capture owner's proven-state table forgets it (resource_created
+    // tracked it under this native identity).
+    if (it->second.api_identity)
+      capture_inputs::resource_destroyed(it->second.identity);
+    device_data->depth_stencil_resources.erase(it);
 
-		// A backup resource is always created, so to find out if an effect runtime references this depth-stencil resource, can simply check if a backup resource was created for it
-		if (device_data->find_depth_stencil_backup(resource) != nullptr)
-		{
-			lock.unlock();
+    // A backup resource is always created, so to find out if an effect runtime references this depth-stencil resource, can simply check if a backup resource was created for it
+    if (device_data->find_depth_stencil_backup(resource) != nullptr)
+    {
+      lock.unlock();
 
-			// A tracked backup holds its own reference on the source
-			// (track_depth_stencil_for_backup), so the game cannot destroy it while a backup
-			// names it; reaching this means that reference was lost, and stalling the
-			// game's thread would not repair it.
-			sunshine_log::message(reshade::log::level::warning, "A depth-stencil resource was destroyed while still in use.");
-		}
-	}
+      // A tracked backup holds its own reference on the source
+      // (track_depth_stencil_for_backup), so the game cannot destroy it while a backup
+      // names it; reaching this means that reference was lost, and stalling the
+      // game's thread would not repair it.
+      sunshine_log::message(reshade::log::level::warning, "A depth-stencil resource was destroyed while still in use.");
+    }
+  }
 }
 
 // Generic's command recording, defined in generic_recording.inl (included at
@@ -591,11 +591,11 @@ SUNSHINE_DEPTH_ADDON_INTERNAL void resolve_transfer_lineage(state_tracking &stat
 SUNSHINE_DEPTH_ADDON_INTERNAL bool on_dispatch_mesh(command_list *cmd_list, uint32_t groups_x, uint32_t groups_y, uint32_t groups_z);
 SUNSHINE_DEPTH_ADDON_INTERNAL bool on_copy_resource(command_list *cmd_list, resource source, resource dest);
 SUNSHINE_DEPTH_ADDON_INTERNAL bool on_copy_texture_region(command_list *cmd_list, resource source, uint32_t source_subresource,
-	const subresource_box *source_box, resource dest, uint32_t subresource, const subresource_box *dest_box, filter_mode);
+  const subresource_box *source_box, resource dest, uint32_t subresource, const subresource_box *dest_box, filter_mode);
 SUNSHINE_DEPTH_ADDON_INTERNAL bool on_copy_buffer_to_texture(command_list *cmd_list, resource, uint64_t, uint32_t, uint32_t,
-	resource dest, uint32_t subresource, const subresource_box *dest_box);
+  resource dest, uint32_t subresource, const subresource_box *dest_box);
 SUNSHINE_DEPTH_ADDON_INTERNAL bool on_resolve_texture_region(command_list *cmd_list, resource source, uint32_t source_subresource,
-	const subresource_box *source_box, resource dest, uint32_t subresource, uint32_t dest_x, uint32_t dest_y, uint32_t dest_z, format);
+  const subresource_box *source_box, resource dest, uint32_t subresource, uint32_t dest_x, uint32_t dest_y, uint32_t dest_z, format);
 static void on_reset(command_list *cmd_list);
 static void on_close(command_list *cmd_list);
 static void on_execute_primary(command_queue *queue, command_list *cmd_list);
@@ -610,504 +610,504 @@ static void on_execute_secondary(command_list *cmd_list, command_list *secondary
 // made (on_present) and the deferred tags lapse.
 static void submit_deferred_copies(command_queue *queue, command_list *immediate, query_heap marker)
 {
-	immediate->end_query(marker, query_type::timestamp, 0);
-	// ReShade's Signals of its own fences in this flush never wait on the
-	// queue-order lock (own_flush_scope).
-	const sunshine_streamline::native_observer::own_flush_scope own;
-	queue->flush_immediate_command_list();
+  immediate->end_query(marker, query_type::timestamp, 0);
+  // ReShade's Signals of its own fences in this flush never wait on the
+  // queue-order lock (own_flush_scope).
+  const sunshine_streamline::native_observer::own_flush_scope own;
+  queue->flush_immediate_command_list();
 }
 
 static void on_present(command_queue *presenting_queue, swapchain *swapchain, const rect *, const rect *, uint32_t, const rect *)
 {
-	if (!supported_api(swapchain->get_device()))
-		return;
-	// This Present's one FG snapshot, read before anything of the Present
-	// reads the FG mode: present_deferred here, then the exporter's UI and
-	// the provider, whose present event runs after this one on this thread.
-	sunshine_streamline::take_present_fg(swapchain->get_native());
-	// The native tag's UntilPresent lifetime ends here. Already copied packets
-	// remain owned and usable by effects; tags supplied after this boundary keep
-	// their new authority, including concurrent next-frame tagging. First, the
-	// copies a tag call deferred to its frame's Present (owner ruling R2) are
-	// recorded on this queue's immediate list and submitted ahead of it.
-	if (presenting_queue->get_device()->get_api() == device_api::d3d12)
-	{
-		const query_heap marker = presenting_queue->get_device()->get_private_data<generic_depth_device_data>()->deferred_copy_marker;
-		if (command_list *const immediate = presenting_queue->get_immediate_command_list();
-			immediate != nullptr && marker != 0 && sunshine_streamline::present_deferred(swapchain->get_native(), presenting_queue->get_native(), immediate->get_native()))
-			submit_deferred_copies(presenting_queue, immediate, marker);
-		capture_inputs::present(presenting_queue, sunshine_streamline::present_frame_generation(swapchain->get_native()).generated_presents());
-	}
-	sunshine_depth::begin_present(swapchain);
-	device *const device = swapchain->get_device();
-	generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+  if (!supported_api(swapchain->get_device()))
+    return;
+  // This Present's one FG snapshot, read before anything of the Present
+  // reads the FG mode: present_deferred here, then the exporter's UI and
+  // the provider, whose present event runs after this one on this thread.
+  sunshine_streamline::take_present_fg(swapchain->get_native());
+  // The native tag's UntilPresent lifetime ends here. Already copied packets
+  // remain owned and usable by effects; tags supplied after this boundary keep
+  // their new authority, including concurrent next-frame tagging. First, the
+  // copies a tag call deferred to its frame's Present (owner ruling R2) are
+  // recorded on this queue's immediate list and submitted ahead of it.
+  if (presenting_queue->get_device()->get_api() == device_api::d3d12)
+  {
+    const query_heap marker = presenting_queue->get_device()->get_private_data<generic_depth_device_data>()->deferred_copy_marker;
+    if (command_list *const immediate = presenting_queue->get_immediate_command_list();
+      immediate != nullptr && marker != 0 && sunshine_streamline::present_deferred(swapchain->get_native(), presenting_queue->get_native(), immediate->get_native()))
+      submit_deferred_copies(presenting_queue, immediate, marker);
+    capture_inputs::present(presenting_queue, sunshine_streamline::present_frame_generation(swapchain->get_native()).generated_presents());
+  }
+  sunshine_depth::begin_present(swapchain);
+  device *const device = swapchain->get_device();
+  generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
 
-	// Also before the lock: its map is allocated and freed outside the exclusive
-	// section that game-thread recording waits for.
-	state_tracking queue_state(true);
-	std::unique_lock<std::shared_mutex> lock(s_mutex);
-	++device_data->native_present_index;
-	const auto demand = tracking_demand(*device_data);
+  // Also before the lock: its map is allocated and freed outside the exclusive
+  // section that game-thread recording waits for.
+  state_tracking queue_state(true);
+  std::unique_lock<std::shared_mutex> lock(s_mutex);
+  ++device_data->native_present_index;
+  const auto demand = tracking_demand(*device_data);
 
-	// Merge state from all graphics queues
-	for (command_queue *const queue : device_data->queues)
-	{
-		auto &state = *queue->get_private_data<state_tracking>();
-		// Copies are judged against their sources in each queue's execution order.
-		resolve_transfer_lineage(state, *device_data);
-		queue_state.merge(state, demand);
+  // Merge state from all graphics queues
+  for (command_queue *const queue : device_data->queues)
+  {
+    auto &state = *queue->get_private_data<state_tracking>();
+    // Copies are judged against their sources in each queue's execution order.
+    resolve_transfer_lineage(state, *device_data);
+    queue_state.merge(state, demand);
 
-		state.reset_on_present();
-	}
+    state.reset_on_present();
+  }
 
-	// Only update device list if there are any depth-stencils, otherwise this may be a second present call (at which point 'reset_on_present' already cleared out the queue list in the first present call)
-	if (queue_state.stats_per_used_depth_stencil.empty())
-		return;
+  // Only update device list if there are any depth-stencils, otherwise this may be a second present call (at which point 'reset_on_present' already cleared out the queue list in the first present call)
+  if (queue_state.stats_per_used_depth_stencil.empty())
+    return;
 
-	device_data->frame_index++;
-	device_data->native_depth_present_index = device_data->native_present_index;
+  device_data->frame_index++;
+  device_data->native_depth_present_index = device_data->native_present_index;
 
-	for (const auto &[depth_stencil, frame_stats] : queue_state.stats_per_used_depth_stencil)
-	{
-		if (const auto it = device_data->depth_stencil_resources.find(depth_stencil);
-			it != device_data->depth_stencil_resources.end()) // Otherwise resource was destroyed
-		{
-			depth_stencil_resource &info = it->second;
-			info.orientation_evidence.observe(device_data->frame_index, frame_stats.clear_zero, frame_stats.clear_one, frame_stats.clear_other);
+  for (const auto &[depth_stencil, frame_stats] : queue_state.stats_per_used_depth_stencil)
+  {
+    if (const auto it = device_data->depth_stencil_resources.find(depth_stencil);
+      it != device_data->depth_stencil_resources.end()) // Otherwise resource was destroyed
+    {
+      depth_stencil_resource &info = it->second;
+      info.orientation_evidence.observe(device_data->frame_index, frame_stats.clear_zero, frame_stats.clear_one, frame_stats.clear_other);
 
-			// Save to current list of depth-stencils on the device
-			info.observe_frame(frame_stats, device_data->frame_index);
-		}
-	}
-	// An end-of-frame capture ticket belongs to its depth frame: only that
-	// frame's copy can be current (capture_record, publish_preserved_depth).
-	// A source that did not work on this frame drops its ticket now, as a
-	// working one does in observe_frame. Kept, the ticket would hold its
-	// capture snapshot, and through it the game's depth-stencil, so a buffer
-	// the game stops using or destroys would stay alive and selectable.
-	// Released after the lock.
-	std::vector<sunshine_streamline::depth_capture::preservation_ticket> passed_tickets;
-	for (auto &[depth_stencil, info] : device_data->depth_stencil_resources)
-		if (info.last_used_in_frame != device_data->frame_index && info.last_frame_stats.capture_ticket)
-			passed_tickets.push_back(std::exchange(info.last_frame_stats.capture_ticket, {}));
+      // Save to current list of depth-stencils on the device
+      info.observe_frame(frame_stats, device_data->frame_index);
+    }
+  }
+  // An end-of-frame capture ticket belongs to its depth frame: only that
+  // frame's copy can be current (capture_record, publish_preserved_depth).
+  // A source that did not work on this frame drops its ticket now, as a
+  // working one does in observe_frame. Kept, the ticket would hold its
+  // capture snapshot, and through it the game's depth-stencil, so a buffer
+  // the game stops using or destroys would stay alive and selectable.
+  // Released after the lock.
+  std::vector<sunshine_streamline::depth_capture::preservation_ticket> passed_tickets;
+  for (auto &[depth_stencil, info] : device_data->depth_stencil_resources)
+    if (info.last_used_in_frame != device_data->frame_index && info.last_frame_stats.capture_ticket)
+      passed_tickets.push_back(std::exchange(info.last_frame_stats.capture_ticket, {}));
 
-	// Destroy resources that were enqueued for delayed destruction and have reached the targeted number of passed frames.
-	// Erase them under the lock and destroy them after it: game-thread depth clears wait for this exclusive section.
-	std::vector<resource> expired;
-	for (auto it = device_data->depth_stencil_backups.begin(); it != device_data->depth_stencil_backups.end();)
-	{
-		if (device_data->frame_index >= it->destroy_after_frame)
-		{
-			assert(it->references == 0);
+  // Destroy resources that were enqueued for delayed destruction and have reached the targeted number of passed frames.
+  // Erase them under the lock and destroy them after it: game-thread depth clears wait for this exclusive section.
+  std::vector<resource> expired;
+  for (auto it = device_data->depth_stencil_backups.begin(); it != device_data->depth_stencil_backups.end();)
+  {
+    if (device_data->frame_index >= it->destroy_after_frame)
+    {
+      assert(it->references == 0);
 
-			expired.push_back(it->backup_texture);
-			it = device_data->depth_stencil_backups.erase(it);
-			continue;
-		}
+      expired.push_back(it->backup_texture);
+      it = device_data->depth_stencil_backups.erase(it);
+      continue;
+    }
 
-		++it;
-	}
-	lock.unlock();
-	for (const resource texture : expired)
-		device->destroy_resource(texture);
+    ++it;
+  }
+  lock.unlock();
+  for (const resource texture : expired)
+    device->destroy_resource(texture);
 }
 
 // The frame record's Generic row (game3d_frame_record.h), as this Present's
 // selection left it; only test builds have the record, and nothing in the
 // add-on reads it.
 static void record_generic_row([[maybe_unused]] effect_runtime *runtime, [[maybe_unused]] const generic_depth_data &data,
-	[[maybe_unused]] uint64_t present, [[maybe_unused]] bool api_owner)
+  [[maybe_unused]] uint64_t present, [[maybe_unused]] bool api_owner)
 {
 #ifdef SUNSHINE_GAME3D_FRAME_RECORD
-	auto *const record = sunshine_game3d::frame_record_store::writable(runtime);
-	if (record == nullptr)
-		return;
-	using sunshine_game3d::source_state;
-	sunshine_game3d::generic_depth_decision decision;
-	decision.api_owner = api_owner;
-	if (!api_owner)
-	{
-		switch (data.binding_state)
-		{
-		case depth_binding_state::ready: decision.state = source_state::ready; break;
-		case depth_binding_state::waiting_capture: decision.state = source_state::pending; break;
-		case depth_binding_state::binding_failed:
-		case depth_binding_state::filtered: decision.state = source_state::refused; break;
-		default: decision.state = source_state::absent; break;
-		}
-		decision.reason = binding_state_name(data.binding_state);
-		decision.identity = data.selected_identity;
-	}
-	sunshine_game3d::record_generic_depth(*record, decision, present, sunshine_game3d::clock::game_now());
+  auto *const record = sunshine_game3d::frame_record_store::writable(runtime);
+  if (record == nullptr)
+    return;
+  using sunshine_game3d::source_state;
+  sunshine_game3d::generic_depth_decision decision;
+  decision.api_owner = api_owner;
+  if (!api_owner)
+  {
+    switch (data.binding_state)
+    {
+    case depth_binding_state::ready: decision.state = source_state::ready; break;
+    case depth_binding_state::waiting_capture: decision.state = source_state::pending; break;
+    case depth_binding_state::binding_failed:
+    case depth_binding_state::filtered: decision.state = source_state::refused; break;
+    default: decision.state = source_state::absent; break;
+    }
+    decision.reason = binding_state_name(data.binding_state);
+    decision.identity = data.selected_identity;
+  }
+  sunshine_game3d::record_generic_depth(*record, decision, present, sunshine_game3d::clock::game_now());
 #endif
 }
 
 static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
 {
-	device *const device = runtime->get_device();
-	generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+  device *const device = runtime->get_device();
+  generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
 
-	if (device_data == nullptr)
-		return;
+  if (device_data == nullptr)
+    return;
 
-	auto &data = *runtime->get_private_data<generic_depth_data>();
-	// Native mode runs this every Present, also while ReShade skips its effects
-	// (globally disabled, none loaded) and so never recounts the technique flag.
-	const bool effects_may_read_depth = data.effects_read_depth && runtime->get_effects_state();
-	data.native_access_open = false;
-	using sunshine_game3d::slow_step;
-	auto completed_sample = [&] { const slow_step step("depth sample poll"); return sunshine_depth::poll(runtime); }();
-	if (completed_sample && [&] { const slow_step step("Streamline sample completion");
-			return sunshine_streamline::provider::complete(runtime, *completed_sample); }())
-		completed_sample.reset();
-	// Point classification serves candidate preference only. Established-source
-	// scene controls independently consume authenticated full-image statistics.
-	const auto completed_quality = [&] {
-		const slow_step step("depth sample analysis");
-		return completed_sample && completed_sample->valid ?
-			sunshine_depth::analyze_depth(completed_sample->values.data(), completed_sample->values.size(), completed_sample->width, completed_sample->height) :
-			sunshine_depth::depth_quality {};
-	}();
-	const bool completed_other_raw_sample = completed_sample && completed_sample->token != data.challenger_id &&
-		completed_sample->capture_id != 0 && completed_sample->capture_id == data.raw_pending_capture_id && data.raw_pending_metadata.depth_ready;
-	if (completed_sample)
-	{
-		const slow_step step("raw depth sample completion");
-		complete_raw_sample(runtime, data, *device_data, *completed_sample);
-		release_sample_reference(runtime, data);
-	}
-	const bool was_streamline = sunshine_streamline::provider::selected(runtime);
-	const bool api_selected = [&] {
-		const slow_step step("Streamline depth acquisition");
-		return sunshine_game3d::depth_output::begin(runtime, cmd_list, device_data->native_present_index,
-			s_streamline_source_events);
-	}();
-	// A native API snapshot needs no Generic work. Fallback resumes capture
-	// before entering the selector.
-	{
-		const slow_step step("generic capture switch");
-		set_generic_capture_enabled(runtime, data, !api_selected);
-	}
-	if (api_selected)
-	{
-		if (!was_streamline)
-		{
-			const slow_step step("generic challenger release");
-			release_challenger(runtime, data, true);
-		}
-		{
-			// Rotation members are bound only while selected. While API depth owns
-			// the pass they retire on the usual delay, releasing their game depth
-			// references and backups; the selected view stays for fallback.
-			const slow_step step("generic member retirement");
-			for (auto &member : data.member_views)
-				if (member.view != 0 && !member.retire_after && member.view != data.selected_shader_resource)
-					member.retire_after = device_data->frame_index + generic_depth_device_data::backup_retirement_frames;
-			retire_member_views(runtime, data, *device_data);
-		}
-		data.effects_bound = false; // The API provider owns the DEPTH binding.
-		data.held = false;
-		data.shown = {};
-		data.native_access_present = device_data->native_present_index;
-		data.native_access_open = true;
-		record_generic_row(runtime, data, device_data->native_present_index, true);
-		return;
-	}
-	if (was_streamline)
-	{
-		const slow_step step("generic depth rebinding");
-		bind_generic(runtime);
-	}
-	// No enabled technique can read the stable copy; this Present unbinds it.
-	if (!effects_may_read_depth && data.stable.texture != 0)
-		retire_stable_binding(data, *device_data);
-	if (!data.retired_stable.empty())
-		destroy_stable_bindings(runtime, data, device_data->frame_index, false);
+  auto &data = *runtime->get_private_data<generic_depth_data>();
+  // Native mode runs this every Present, also while ReShade skips its effects
+  // (globally disabled, none loaded) and so never recounts the technique flag.
+  const bool effects_may_read_depth = data.effects_read_depth && runtime->get_effects_state();
+  data.native_access_open = false;
+  using sunshine_game3d::slow_step;
+  auto completed_sample = [&] { const slow_step step("depth sample poll"); return sunshine_depth::poll(runtime); }();
+  if (completed_sample && [&] { const slow_step step("Streamline sample completion");
+      return sunshine_streamline::provider::complete(runtime, *completed_sample); }())
+    completed_sample.reset();
+  // Point classification serves candidate preference only. Established-source
+  // scene controls independently consume authenticated full-image statistics.
+  const auto completed_quality = [&] {
+    const slow_step step("depth sample analysis");
+    return completed_sample && completed_sample->valid ?
+      sunshine_depth::analyze_depth(completed_sample->values.data(), completed_sample->values.size(), completed_sample->width, completed_sample->height) :
+      sunshine_depth::depth_quality {};
+  }();
+  const bool completed_other_raw_sample = completed_sample && completed_sample->token != data.challenger_id &&
+    completed_sample->capture_id != 0 && completed_sample->capture_id == data.raw_pending_capture_id && data.raw_pending_metadata.depth_ready;
+  if (completed_sample)
+  {
+    const slow_step step("raw depth sample completion");
+    complete_raw_sample(runtime, data, *device_data, *completed_sample);
+    release_sample_reference(runtime, data);
+  }
+  const bool was_streamline = sunshine_streamline::provider::selected(runtime);
+  const bool api_selected = [&] {
+    const slow_step step("Streamline depth acquisition");
+    return sunshine_game3d::depth_output::begin(runtime, cmd_list, device_data->native_present_index,
+      s_streamline_source_events);
+  }();
+  // A native API snapshot needs no Generic work. Fallback resumes capture
+  // before entering the selector.
+  {
+    const slow_step step("generic capture switch");
+    set_generic_capture_enabled(runtime, data, !api_selected);
+  }
+  if (api_selected)
+  {
+    if (!was_streamline)
+    {
+      const slow_step step("generic challenger release");
+      release_challenger(runtime, data, true);
+    }
+    {
+      // Rotation members are bound only while selected. While API depth owns
+      // the pass they retire on the usual delay, releasing their game depth
+      // references and backups; the selected view stays for fallback.
+      const slow_step step("generic member retirement");
+      for (auto &member : data.member_views)
+        if (member.view != 0 && !member.retire_after && member.view != data.selected_shader_resource)
+          member.retire_after = device_data->frame_index + generic_depth_device_data::backup_retirement_frames;
+      retire_member_views(runtime, data, *device_data);
+    }
+    data.effects_bound = false; // The API provider owns the DEPTH binding.
+    data.held = false;
+    data.shown = {};
+    data.native_access_present = device_data->native_present_index;
+    data.native_access_open = true;
+    record_generic_row(runtime, data, device_data->native_present_index, true);
+    return;
+  }
+  if (was_streamline)
+  {
+    const slow_step step("generic depth rebinding");
+    bind_generic(runtime);
+  }
+  // No enabled technique can read the stable copy; this Present unbinds it.
+  if (!effects_may_read_depth && data.stable.texture != 0)
+    retire_stable_binding(data, *device_data);
+  if (!data.retired_stable.empty())
+    destroy_stable_bindings(runtime, data, device_data->frame_index, false);
 
-	// Filled by select_depth_candidate (generic_selection.inl).
-	resource selected_depth_stencil;
-	const depth_selection_resource *selected_depth_stencil_info;
-	uint32_t frame_width, frame_height;
-	uint64_t native_present_index;
-	depth_selection_snapshot current_depth_stencil_resources;
-	bool any_recent_activity, any_filtered, any_warming;
-	select_depth_candidate(runtime, device, device_data, data, completed_sample, completed_quality,
-		completed_other_raw_sample, selected_depth_stencil, selected_depth_stencil_info, frame_width, frame_height,
-		native_present_index, current_depth_stencil_resources, any_recent_activity, any_filtered, any_warming);
+  // Filled by select_depth_candidate (generic_selection.inl).
+  resource selected_depth_stencil;
+  const depth_selection_resource *selected_depth_stencil_info;
+  uint32_t frame_width, frame_height;
+  uint64_t native_present_index;
+  depth_selection_snapshot current_depth_stencil_resources;
+  bool any_recent_activity, any_filtered, any_warming;
+  select_depth_candidate(runtime, device, device_data, data, completed_sample, completed_quality,
+    completed_other_raw_sample, selected_depth_stencil, selected_depth_stencil_info, frame_width, frame_height,
+    native_present_index, current_depth_stencil_resources, any_recent_activity, any_filtered, any_warming);
 
-	const resource_view prev_shader_resource = data.selected_shader_resource;
-	data.stable_current = false; // Set again below by this Present's stable copy.
-	auto *member_binding = select_captured_depth(runtime, cmd_list, data, *device_data, current_depth_stencil_resources,
-		selected_depth_stencil, selected_depth_stencil_info);
-	// Judged once per depth frame, from its work, on this runtime's first Present
-	// that sees it: the Present that advanced it, or this runtime's next one when
-	// another swapchain's Present took that frame's work. A later Present without
-	// new depth work can hold only what that one showed.
-	data.hold_verdict = data.hold_judged_frame != device_data->frame_index ?
-		judge_hold_gate(current_depth_stencil_resources, data.captures, data.shown.record.identity, device_data->frame_index,
-			frame_width, frame_height, device->check_capability(device_caps::resolve_depth_stencil),
-			data.selection.active_grace_frames()) : hold_gate::open;
-	data.hold_judged_frame = device_data->frame_index;
-	const uint64_t selected_id = selected_depth_stencil_info ? selected_depth_stencil_info->identity : 0;
-	if (member_binding)
-	{
-		if (data.selected_depth_stencil != 0 && !owns_member_view(data, prev_shader_resource))
-			device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
-		data.selected_depth_stencil = selected_depth_stencil;
-		data.selected_identity = selected_id;
-		data.selected_desc = selected_depth_stencil_info->desc;
-		data.selected_shader_resource = member_binding->view;
-		data.using_backup_texture = true;
-	}
-	data.capture_ready = false;
-	data.held = false;
-	data.selected_record = {};
-	data.selected_capture = {};
-	data.binding_state = current_depth_stencil_resources.empty() ? depth_binding_state::waiting_game :
-		(any_filtered && any_recent_activity ? depth_binding_state::filtered : depth_binding_state::waiting_activity);
-	data.binding_detail = current_depth_stencil_resources.empty() ? "Waiting for the game to create a depth buffer." :
-		(any_filtered && any_recent_activity ? "Depth buffers exist, but none meets the aspect or sample filters." :
-		(any_warming ? "New depth buffers are warming up; waiting for their next rendered frames." : "Depth buffers exist; waiting for active game rendering."));
-	if (data.capture_wait_detail)
-	{
-		data.binding_state = depth_binding_state::waiting_capture;
-		data.binding_detail = data.capture_wait_detail;
-	}
+  const resource_view prev_shader_resource = data.selected_shader_resource;
+  data.stable_current = false; // Set again below by this Present's stable copy.
+  auto *member_binding = select_captured_depth(runtime, cmd_list, data, *device_data, current_depth_stencil_resources,
+    selected_depth_stencil, selected_depth_stencil_info);
+  // Judged once per depth frame, from its work, on this runtime's first Present
+  // that sees it: the Present that advanced it, or this runtime's next one when
+  // another swapchain's Present took that frame's work. A later Present without
+  // new depth work can hold only what that one showed.
+  data.hold_verdict = data.hold_judged_frame != device_data->frame_index ?
+    judge_hold_gate(current_depth_stencil_resources, data.captures, data.shown.record.identity, device_data->frame_index,
+      frame_width, frame_height, device->check_capability(device_caps::resolve_depth_stencil),
+      data.selection.active_grace_frames()) : hold_gate::open;
+  data.hold_judged_frame = device_data->frame_index;
+  const uint64_t selected_id = selected_depth_stencil_info ? selected_depth_stencil_info->identity : 0;
+  if (member_binding)
+  {
+    if (data.selected_depth_stencil != 0 && !owns_member_view(data, prev_shader_resource))
+      device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
+    data.selected_depth_stencil = selected_depth_stencil;
+    data.selected_identity = selected_id;
+    data.selected_desc = selected_depth_stencil_info->desc;
+    data.selected_shader_resource = member_binding->view;
+    data.using_backup_texture = true;
+  }
+  data.capture_ready = false;
+  data.held = false;
+  data.selected_record = {};
+  data.selected_capture = {};
+  data.binding_state = current_depth_stencil_resources.empty() ? depth_binding_state::waiting_game :
+    (any_filtered && any_recent_activity ? depth_binding_state::filtered : depth_binding_state::waiting_activity);
+  data.binding_detail = current_depth_stencil_resources.empty() ? "Waiting for the game to create a depth buffer." :
+    (any_filtered && any_recent_activity ? "Depth buffers exist, but none meets the aspect or sample filters." :
+    (any_warming ? "New depth buffers are warming up; waiting for their next rendered frames." : "Depth buffers exist; waiting for active game rendering."));
+  if (data.capture_wait_detail)
+  {
+    data.binding_state = depth_binding_state::waiting_capture;
+    data.binding_detail = data.capture_wait_detail;
+  }
 
-	if (selected_depth_stencil != 0) do
-	{
-		assert(selected_depth_stencil_info != nullptr);
+  if (selected_depth_stencil != 0) do
+  {
+    assert(selected_depth_stencil_info != nullptr);
 
-		const device_api api = device->get_api();
+    const device_api api = device->get_api();
 
-		depth_stencil_backup *depth_stencil_backup = device_data->find_depth_stencil_backup(selected_depth_stencil);
+    depth_stencil_backup *depth_stencil_backup = device_data->find_depth_stencil_backup(selected_depth_stencil);
 
-		if (selected_depth_stencil != data.selected_depth_stencil || selected_id != data.selected_identity || data.selected_shader_resource == 0 ||
-			(data.raw_scene_requested && depth_stencil_backup == nullptr))
-		{
-			// Untrack previous depth-stencil first, so that backup texture can potentially be reused
-			if (data.selected_depth_stencil != 0)
-			{
-				if (!owns_member_view(data, data.selected_shader_resource))
-					device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
+    if (selected_depth_stencil != data.selected_depth_stencil || selected_id != data.selected_identity || data.selected_shader_resource == 0 ||
+      (data.raw_scene_requested && depth_stencil_backup == nullptr))
+    {
+      // Untrack previous depth-stencil first, so that backup texture can potentially be reused
+      if (data.selected_depth_stencil != 0)
+      {
+        if (!owns_member_view(data, data.selected_shader_resource))
+          device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
 
-				data.using_backup_texture = false;
-				data.selected_depth_stencil = { 0 };
-			}
-			data.selected_shader_resource = { 0 };
-			data.selected_identity = 0;
-			data.selected_desc = {};
+        data.using_backup_texture = false;
+        data.selected_depth_stencil = { 0 };
+      }
+      data.selected_shader_resource = { 0 };
+      data.selected_identity = 0;
+      data.selected_desc = {};
 
-			// Create two-dimensional resource view to the first level and layer of the depth-stencil resource
-			resource_view_desc srv_desc(format_to_default_typed(selected_depth_stencil_info->desc.texture.format));
+      // Create two-dimensional resource view to the first level and layer of the depth-stencil resource
+      resource_view_desc srv_desc(format_to_default_typed(selected_depth_stencil_info->desc.texture.format));
 
-			// Content selection always samples a backup copy, never the game's own resource.
-			depth_stencil_backup = device_data->track_depth_stencil_for_backup(device, selected_depth_stencil, selected_depth_stencil_info->desc);
+      // Content selection always samples a backup copy, never the game's own resource.
+      depth_stencil_backup = device_data->track_depth_stencil_for_backup(device, selected_depth_stencil, selected_depth_stencil_info->desc);
 
-			// Abort in case backup texture creation failed
-			if (depth_stencil_backup == nullptr)
-			{
-				data.binding_state = depth_binding_state::binding_failed;
-				data.binding_detail = "The chosen buffer could not create a depth backup; no depth is currently bound.";
-				break;
-			}
-			assert(depth_stencil_backup->backup_texture != 0);
+      // Abort in case backup texture creation failed
+      if (depth_stencil_backup == nullptr)
+      {
+        data.binding_state = depth_binding_state::binding_failed;
+        data.binding_detail = "The chosen buffer could not create a depth backup; no depth is currently bound.";
+        break;
+      }
+      assert(depth_stencil_backup->backup_texture != 0);
 
-			// Avoid recreating shader resource view when the backup texture did not change
-			if (prev_shader_resource == 0 || device->get_resource_from_view(prev_shader_resource) != depth_stencil_backup->backup_texture)
-			{
-				if (!device->create_resource_view(depth_stencil_backup->backup_texture, resource_usage::shader_resource, srv_desc, &data.selected_shader_resource))
-				{
-					device_data->untrack_depth_stencil(device, selected_depth_stencil);
-					data.binding_state = depth_binding_state::binding_failed;
-					data.binding_detail = "The chosen buffer could not create a shader view; no depth is currently bound.";
-					break;
-				}
-			}
-			else
-				data.selected_shader_resource = prev_shader_resource;
+      // Avoid recreating shader resource view when the backup texture did not change
+      if (prev_shader_resource == 0 || device->get_resource_from_view(prev_shader_resource) != depth_stencil_backup->backup_texture)
+      {
+        if (!device->create_resource_view(depth_stencil_backup->backup_texture, resource_usage::shader_resource, srv_desc, &data.selected_shader_resource))
+        {
+          device_data->untrack_depth_stencil(device, selected_depth_stencil);
+          data.binding_state = depth_binding_state::binding_failed;
+          data.binding_detail = "The chosen buffer could not create a shader view; no depth is currently bound.";
+          break;
+        }
+      }
+      else
+        data.selected_shader_resource = prev_shader_resource;
 
-			data.using_backup_texture = true;
-			data.selected_depth_stencil = selected_depth_stencil;
-			data.selected_identity = selected_id;
-			data.selected_desc = selected_depth_stencil_info->desc;
-		}
-		// Clears alone cannot make a source ready; raster, mesh and copied depth can.
-		const bool source_active = selected_depth_stencil_info->last_used_in_frame == device_data->frame_index &&
-			selected_depth_stencil_info->last_frame_stats.total.has_work();
+      data.using_backup_texture = true;
+      data.selected_depth_stencil = selected_depth_stencil;
+      data.selected_identity = selected_id;
+      data.selected_desc = selected_depth_stencil_info->desc;
+    }
+    // Clears alone cannot make a source ready; raster, mesh and copied depth can.
+    const bool source_active = selected_depth_stencil_info->last_used_in_frame == device_data->frame_index &&
+      selected_depth_stencil_info->last_frame_stats.total.has_work();
 
-		if (data.using_backup_texture)
-		{
-			assert(depth_stencil_backup != nullptr && depth_stencil_backup->backup_texture != 0);
-			const resource backup_texture = depth_stencil_backup->backup_texture;
+    if (data.using_backup_texture)
+    {
+      assert(depth_stencil_backup != nullptr && depth_stencil_backup->backup_texture != 0);
+      const resource backup_texture = depth_stencil_backup->backup_texture;
 
-			// A capture member's copy was made by select_captured_depth.
-			if (!member_binding)
-				preserve_depth_at_effects(runtime, cmd_list, *device_data, selected_depth_stencil, selected_id);
+      // A capture member's copy was made by select_captured_depth.
+      if (!member_binding)
+        preserve_depth_at_effects(runtime, cmd_list, *device_data, selected_depth_stencil, selected_id);
 
-			cmd_list->barrier(backup_texture, resource_usage::copy_dest, resource_usage::shader_resource);
-		}
-		else
-		{
-			// Unset current depth-stencil view, in case it is bound to an effect as a shader resource (which will fail if it is still bound on output)
-			if (api <= device_api::d3d11)
-				cmd_list->bind_render_targets_and_depth_stencil(0, nullptr);
+      cmd_list->barrier(backup_texture, resource_usage::copy_dest, resource_usage::shader_resource);
+    }
+    else
+    {
+      // Unset current depth-stencil view, in case it is bound to an effect as a shader resource (which will fail if it is still bound on output)
+      if (api <= device_api::d3d11)
+        cmd_list->bind_render_targets_and_depth_stencil(0, nullptr);
 
-			cmd_list->barrier(selected_depth_stencil, resource_usage::depth_stencil | resource_usage::shader_resource, resource_usage::shader_resource);
-		}
-		const auto captured = capture_record(runtime, data, *device_data, data.selected_depth_stencil,
-			data.selected_identity, data.selected_shader_resource, data.using_backup_texture,
-			member_binding ? member_binding->capture_after : 0);
-		// A source selected only to be held (routing chose none: no qualified
-		// current copy) never shows its own copy; a later copy into its backup
-		// also ends the hold.
-		data.capture_ready = !data.hold_only &&
-			captured.record.renderable(device_data->native_present_index, device_data->frame_index, data.runtime_epoch);
-		// After all of this Present's copies: a later copy into the held backup ends the hold.
-		data.held = !data.capture_ready && hold_shown_capture(runtime, data, *device_data, frame_width, frame_height);
-		data.selected_record = data.held ? data.shown.record : captured.record;
-		data.selected_capture = data.held ? data.shown.metadata : captured.metadata;
-		if (data.held) data.selected_capture.reused_depth = true;
-		if (data.capture_ready)
-			++(captured.end_of_frame ? data.end_of_frame_copy_frames : data.boundary_copy_frames);
-		if (data.held) ++data.held_frames;
-		if (data.rotating && effects_may_read_depth && data.using_backup_texture && (data.capture_ready || data.held))
-		{
-			// Only a new ready capture is copied (a held one is the copy already
-			// there). Its sampled texture is the selected view's backup, in the
-			// shader-resource state.
-			const auto &shown_record = data.selected_record;
-			const std::array<uint64_t, 4> key = { shown_record.identity, shown_record.sampled,
-				shown_record.frame, shown_record.present };
-			data.stable_current = data.stable.view != 0 && key == data.stable_capture;
-			if (!data.stable_current)
-			{
-				const slow_step step("generic stable depth copy");
-				data.stable_current = copy_stable_binding(runtime, cmd_list, data, *device_data, resource { shown_record.sampled });
-				data.stable_capture = data.stable_current ? key : std::array<uint64_t, 4> {};
-			}
-		}
-		for (unsigned i = 0; i != data.captures.count; ++i)
-			if (data.captures.records[i].identity == data.selected_identity)
-			{
-				data.captures.records[i] = captured.record;
-			}
-		data.binding_state = data.capture_ready || data.held ? depth_binding_state::ready : depth_binding_state::waiting_capture;
-		data.binding_detail = data.capture_ready ? "Depth is bound and its current frame is available." :
-			data.held ? "Depth is bound; this Present shows the last current frame again, within the source age." :
-			data.hold_verdict == hold_gate::cleared ? "The game cleared its depth without drawing (a screen without its scene); nothing is held." :
-			data.hold_verdict == hold_gate::cut ? "Another depth buffer started drawing a scene; nothing is held until a current copy qualifies." :
-			(source_active ? "Current buffer is selected; waiting for a valid end-of-frame copy." : "Current buffer is selected but inactive; waiting for it to render again.");
-	} while (0);
-	else do
-	{
-		// Untrack any existing depth-stencil selected in previous frames
-		if (data.selected_depth_stencil != 0)
-		{
-			if (!owns_member_view(data, data.selected_shader_resource))
-				device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
+      cmd_list->barrier(selected_depth_stencil, resource_usage::depth_stencil | resource_usage::shader_resource, resource_usage::shader_resource);
+    }
+    const auto captured = capture_record(runtime, data, *device_data, data.selected_depth_stencil,
+      data.selected_identity, data.selected_shader_resource, data.using_backup_texture,
+      member_binding ? member_binding->capture_after : 0);
+    // A source selected only to be held (routing chose none: no qualified
+    // current copy) never shows its own copy; a later copy into its backup
+    // also ends the hold.
+    data.capture_ready = !data.hold_only &&
+      captured.record.renderable(device_data->native_present_index, device_data->frame_index, data.runtime_epoch);
+    // After all of this Present's copies: a later copy into the held backup ends the hold.
+    data.held = !data.capture_ready && hold_shown_capture(runtime, data, *device_data, frame_width, frame_height);
+    data.selected_record = data.held ? data.shown.record : captured.record;
+    data.selected_capture = data.held ? data.shown.metadata : captured.metadata;
+    if (data.held) data.selected_capture.reused_depth = true;
+    if (data.capture_ready)
+      ++(captured.end_of_frame ? data.end_of_frame_copy_frames : data.boundary_copy_frames);
+    if (data.held) ++data.held_frames;
+    if (data.rotating && effects_may_read_depth && data.using_backup_texture && (data.capture_ready || data.held))
+    {
+      // Only a new ready capture is copied (a held one is the copy already
+      // there). Its sampled texture is the selected view's backup, in the
+      // shader-resource state.
+      const auto &shown_record = data.selected_record;
+      const std::array<uint64_t, 4> key = { shown_record.identity, shown_record.sampled,
+        shown_record.frame, shown_record.present };
+      data.stable_current = data.stable.view != 0 && key == data.stable_capture;
+      if (!data.stable_current)
+      {
+        const slow_step step("generic stable depth copy");
+        data.stable_current = copy_stable_binding(runtime, cmd_list, data, *device_data, resource { shown_record.sampled });
+        data.stable_capture = data.stable_current ? key : std::array<uint64_t, 4> {};
+      }
+    }
+    for (unsigned i = 0; i != data.captures.count; ++i)
+      if (data.captures.records[i].identity == data.selected_identity)
+      {
+        data.captures.records[i] = captured.record;
+      }
+    data.binding_state = data.capture_ready || data.held ? depth_binding_state::ready : depth_binding_state::waiting_capture;
+    data.binding_detail = data.capture_ready ? "Depth is bound and its current frame is available." :
+      data.held ? "Depth is bound; this Present shows the last current frame again, within the source age." :
+      data.hold_verdict == hold_gate::cleared ? "The game cleared its depth without drawing (a screen without its scene); nothing is held." :
+      data.hold_verdict == hold_gate::cut ? "Another depth buffer started drawing a scene; nothing is held until a current copy qualifies." :
+      (source_active ? "Current buffer is selected; waiting for a valid end-of-frame copy." : "Current buffer is selected but inactive; waiting for it to render again.");
+  } while (0);
+  else do
+  {
+    // Untrack any existing depth-stencil selected in previous frames
+    if (data.selected_depth_stencil != 0)
+    {
+      if (!owns_member_view(data, data.selected_shader_resource))
+        device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
 
-			data.using_backup_texture = false;
-			data.selected_depth_stencil = { 0 };
-			data.selected_shader_resource = { 0 };
-		}
-		data.selected_identity = 0;
-		data.selected_desc = {};
-	} while (0);
-	// What this Present showed, for the next Present's hold. A hold keeps the
-	// original tick and serial; a Present without Generic depth clears it.
-	if (data.capture_ready)
-	{
-		data.shown = {};
-		data.shown.record = data.selected_record;
-		data.shown.metadata = data.selected_capture;
-		data.shown.tick = sunshine_game3d::clock::game_now();
-		data.shown.anchor = data.anchor_identity;
-		data.shown.color_width = frame_width;
-		data.shown.color_height = frame_height;
-		const std::shared_lock<std::shared_mutex> serial_lock(s_mutex);
-		for (const auto &backup : device_data->depth_stencil_backups)
-			if (backup.depth_stencil == data.selected_depth_stencil && backup.backup_texture.handle == data.selected_record.sampled)
-				data.shown.content_serial = backup.content_serial;
-	}
-	else if (!data.held)
-		data.shown = {};
-	// Evidence for later choices, once per Present that advanced the depth frame.
-	if (device_data->native_depth_present_index == native_present_index)
-		observe_present_coverage(data, device_data->frame_index, current_depth_stencil_resources);
+      data.using_backup_texture = false;
+      data.selected_depth_stencil = { 0 };
+      data.selected_shader_resource = { 0 };
+    }
+    data.selected_identity = 0;
+    data.selected_desc = {};
+  } while (0);
+  // What this Present showed, for the next Present's hold. A hold keeps the
+  // original tick and serial; a Present without Generic depth clears it.
+  if (data.capture_ready)
+  {
+    data.shown = {};
+    data.shown.record = data.selected_record;
+    data.shown.metadata = data.selected_capture;
+    data.shown.tick = sunshine_game3d::clock::game_now();
+    data.shown.anchor = data.anchor_identity;
+    data.shown.color_width = frame_width;
+    data.shown.color_height = frame_height;
+    const std::shared_lock<std::shared_mutex> serial_lock(s_mutex);
+    for (const auto &backup : device_data->depth_stencil_backups)
+      if (backup.depth_stencil == data.selected_depth_stencil && backup.backup_texture.handle == data.selected_record.sampled)
+        data.shown.content_serial = backup.content_serial;
+  }
+  else if (!data.held)
+    data.shown = {};
+  // Evidence for later choices, once per Present that advanced the depth frame.
+  if (device_data->native_depth_present_index == native_present_index)
+    observe_present_coverage(data, device_data->frame_index, current_depth_stencil_resources);
 
-	// Rebinds only when the effects view changed; a readiness flip only
-	// publishes readiness.
-	bind_generic(runtime);
-	if (prev_shader_resource != data.selected_shader_resource && !owns_member_view(data, prev_shader_resource))
-		device->destroy_resource_view(prev_shader_resource);
-	log_depth_status(data); // The status line (depth_status.inl).
-	prepare_probe_target(runtime, cmd_list, data, *device_data);
-	data.native_access_present = native_present_index;
-	data.native_access_open = true;
-	record_generic_row(runtime, data, native_present_index, false);
+  // Rebinds only when the effects view changed; a readiness flip only
+  // publishes readiness.
+  bind_generic(runtime);
+  if (prev_shader_resource != data.selected_shader_resource && !owns_member_view(data, prev_shader_resource))
+    device->destroy_resource_view(prev_shader_resource);
+  log_depth_status(data); // The status line (depth_status.inl).
+  prepare_probe_target(runtime, cmd_list, data, *device_data);
+  data.native_access_present = native_present_index;
+  data.native_access_open = true;
+  record_generic_row(runtime, data, native_present_index, false);
 }
 static void set_generic_sampling_state(effect_runtime *runtime, command_list *commands, const generic_depth_data &data, bool reading)
 {
-	if (data.selected_shader_resource == 0) return;
-	const resource texture = data.using_backup_texture ?
-		runtime->get_device()->get_resource_from_view(data.selected_shader_resource) : data.selected_depth_stencil;
-	const resource_usage resting = data.using_backup_texture ? resource_usage::copy_dest : resource_usage::depth_stencil | resource_usage::shader_resource;
-	if (reading && runtime->get_device()->get_api() <= device_api::d3d11)
-		commands->bind_render_targets_and_depth_stencil(0, nullptr);
-	commands->barrier(texture, reading ? resting : resource_usage::shader_resource, reading ? resource_usage::shader_resource : resting);
+  if (data.selected_shader_resource == 0) return;
+  const resource texture = data.using_backup_texture ?
+    runtime->get_device()->get_resource_from_view(data.selected_shader_resource) : data.selected_depth_stencil;
+  const resource_usage resting = data.using_backup_texture ? resource_usage::copy_dest : resource_usage::depth_stencil | resource_usage::shader_resource;
+  if (reading && runtime->get_device()->get_api() <= device_api::d3d11)
+    commands->bind_render_targets_and_depth_stencil(0, nullptr);
+  commands->barrier(texture, reading ? resting : resource_usage::shader_resource, reading ? resource_usage::shader_resource : resting);
 }
 static void finish_depth_frame(effect_runtime *runtime, command_list *cmd_list)
 {
-	auto &data = *runtime->get_private_data<generic_depth_data>();
-	data.native_access_open = false;
-	if (sunshine_streamline::provider::finish(runtime, cmd_list)) return;
+  auto &data = *runtime->get_private_data<generic_depth_data>();
+  data.native_access_open = false;
+  if (sunshine_streamline::provider::finish(runtime, cmd_list)) return;
 
-	set_generic_sampling_state(runtime, cmd_list, data, false);
-	sample_probe_target(runtime, cmd_list, data);
+  set_generic_sampling_state(runtime, cmd_list, data, false);
+  sample_probe_target(runtime, cmd_list, data);
 }
 
 void sunshine_depth::set_native_driver(effect_runtime *runtime, bool enabled)
 {
-	if (auto *data = runtime->get_private_data<generic_depth_data>()) data->native_driver = enabled;
+  if (auto *data = runtime->get_private_data<generic_depth_data>()) data->native_driver = enabled;
 }
 bool sunshine_depth::begin_native_frame(effect_runtime *runtime, command_list *commands)
 {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-	if (const auto call = options_at_depth_frame.exchange(nullptr, std::memory_order_acq_rel))
-		call(options_at_depth_frame_context.load(std::memory_order_acquire));
+  if (const auto call = options_at_depth_frame.exchange(nullptr, std::memory_order_acq_rel))
+    call(options_at_depth_frame_context.load(std::memory_order_acquire));
 #endif
-	auto *data = runtime->get_private_data<generic_depth_data>();
-	if (!data || !data->native_driver) return false;
-	begin_depth_frame(runtime, commands);
-	return true;
+  auto *data = runtime->get_private_data<generic_depth_data>();
+  if (!data || !data->native_driver) return false;
+  begin_depth_frame(runtime, commands);
+  return true;
 }
 void sunshine_depth::end_native_frame(effect_runtime *runtime, command_list *commands)
 {
-	if (runtime->get_private_data<generic_depth_data>()) finish_depth_frame(runtime, commands);
+  if (runtime->get_private_data<generic_depth_data>()) finish_depth_frame(runtime, commands);
 }
 static void on_begin_render_effects(effect_runtime *runtime, command_list *commands, resource_view, resource_view)
 {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-	// Runs before the exporter's handler of this event (registered earlier).
-	const depth_events::phase_scope phase(depth_events::handler::begin_effects);
+  // Runs before the exporter's handler of this event (registered earlier).
+  const depth_events::phase_scope phase(depth_events::handler::begin_effects);
 #endif
-	auto *data = runtime->get_private_data<generic_depth_data>();
-	if (!data) return;
-	refresh_effects_read_depth(runtime, *data);
-	if (!data->native_driver) { begin_depth_frame(runtime, commands); return; }
-	// Other user effects may still consume DEPTH. Reopen only its read state;
-	// selection, capture and numeric sampling already ran once at native present.
-	data->native_effects_lease = !sunshine_streamline::provider::selected(runtime) && data->selected_shader_resource != 0;
-	if (data->native_effects_lease) set_generic_sampling_state(runtime, commands, *data, true);
+  auto *data = runtime->get_private_data<generic_depth_data>();
+  if (!data) return;
+  refresh_effects_read_depth(runtime, *data);
+  if (!data->native_driver) { begin_depth_frame(runtime, commands); return; }
+  // Other user effects may still consume DEPTH. Reopen only its read state;
+  // selection, capture and numeric sampling already ran once at native present.
+  data->native_effects_lease = !sunshine_streamline::provider::selected(runtime) && data->selected_shader_resource != 0;
+  if (data->native_effects_lease) set_generic_sampling_state(runtime, commands, *data, true);
 }
 static void on_finish_render_effects(effect_runtime *runtime, command_list *commands, resource_view, resource_view)
 {
-	auto *data = runtime->get_private_data<generic_depth_data>();
-	if (!data) return;
-	if (!data->native_driver) { finish_depth_frame(runtime, commands); return; }
-	if (data->native_effects_lease) set_generic_sampling_state(runtime, commands, *data, false);
-	data->native_effects_lease = false;
+  auto *data = runtime->get_private_data<generic_depth_data>();
+  if (!data) return;
+  if (!data->native_driver) { finish_depth_frame(runtime, commands); return; }
+  if (data->native_effects_lease) set_generic_sampling_state(runtime, commands, *data, false);
+  data->native_effects_lease = false;
 }
 
 // The content sampler's private list holds only the add-on's own copies, so
@@ -1115,158 +1115,158 @@ static void on_finish_render_effects(effect_runtime *runtime, command_list *comm
 // it (it would leave every proven state unproven, proven_state.h).
 static void finish_sampler_present(command_queue *queue, swapchain *swapchain)
 {
-	if (!supported_api(swapchain->get_device()))
-		return;
-	const sunshine_streamline::native_observer::suppression_scope add_on_work;
-	sunshine_depth::finish_present(queue, swapchain);
-	// The Present's FG snapshot ends with it.
-	sunshine_streamline::end_present_fg();
+  if (!supported_api(swapchain->get_device()))
+    return;
+  const sunshine_streamline::native_observer::suppression_scope add_on_work;
+  sunshine_depth::finish_present(queue, swapchain);
+  // The Present's FG snapshot ends with it.
+  sunshine_streamline::end_present_fg();
 }
 
 // Every ReShade event this add-on handles, with its handler. Registration and removal both
 // walk this one list, so neither can name an event the other lacks.
 #define SUNSHINE_DEPTH_EVENTS(X) \
-	X(init_device, on_init_device) \
-	X(init_command_list, on_init_command_list) \
-	X(init_command_queue, on_init_command_queue) \
-	X(init_effect_runtime, on_init_effect_runtime) \
-	X(destroy_device, on_destroy_device) \
-	X(destroy_command_list, on_destroy_command_list) \
-	X(destroy_command_queue, on_destroy_command_queue) \
-	X(destroy_effect_runtime, on_destroy_effect_runtime) \
-	X(create_resource, on_create_resource) \
-	X(create_resource_view, on_create_resource_view) \
-	X(init_resource, on_init_resource) \
-	X(destroy_resource, on_destroy_resource) \
-	X(draw, on_draw) \
-	X(draw_indexed, on_draw_indexed) \
-	X(draw_or_dispatch_indirect, on_draw_indirect) \
-	X(dispatch_mesh, on_dispatch_mesh) \
-	X(copy_resource, on_copy_resource) \
-	X(copy_texture_region, on_copy_texture_region) \
-	X(copy_buffer_to_texture, on_copy_buffer_to_texture) \
-	X(resolve_texture_region, on_resolve_texture_region) \
-	X(end_render_pass, on_end_render_pass) \
-	X(close_command_list, on_close) \
-	X(bind_viewports, on_bind_viewport) \
-	X(begin_render_pass, on_begin_render_pass_with_depth_stencil) \
-	X(bind_render_targets_and_depth_stencil, on_bind_depth_stencil) \
-	X(clear_depth_stencil_view, on_clear_depth_stencil) \
-	X(reset_command_list, on_reset) \
-	X(execute_command_list, on_execute_primary) \
-	X(execute_secondary_command_list, on_execute_secondary) \
-	X(present, on_present) \
-	X(finish_present, finish_sampler_present) \
-	X(reshade_begin_effects, on_begin_render_effects) \
-	X(reshade_finish_effects, on_finish_render_effects) \
-	X(reshade_reloaded_effects, on_reload_effect_runtime) \
-	X(reshade_set_technique_state, on_set_technique_state)
+  X(init_device, on_init_device) \
+  X(init_command_list, on_init_command_list) \
+  X(init_command_queue, on_init_command_queue) \
+  X(init_effect_runtime, on_init_effect_runtime) \
+  X(destroy_device, on_destroy_device) \
+  X(destroy_command_list, on_destroy_command_list) \
+  X(destroy_command_queue, on_destroy_command_queue) \
+  X(destroy_effect_runtime, on_destroy_effect_runtime) \
+  X(create_resource, on_create_resource) \
+  X(create_resource_view, on_create_resource_view) \
+  X(init_resource, on_init_resource) \
+  X(destroy_resource, on_destroy_resource) \
+  X(draw, on_draw) \
+  X(draw_indexed, on_draw_indexed) \
+  X(draw_or_dispatch_indirect, on_draw_indirect) \
+  X(dispatch_mesh, on_dispatch_mesh) \
+  X(copy_resource, on_copy_resource) \
+  X(copy_texture_region, on_copy_texture_region) \
+  X(copy_buffer_to_texture, on_copy_buffer_to_texture) \
+  X(resolve_texture_region, on_resolve_texture_region) \
+  X(end_render_pass, on_end_render_pass) \
+  X(close_command_list, on_close) \
+  X(bind_viewports, on_bind_viewport) \
+  X(begin_render_pass, on_begin_render_pass_with_depth_stencil) \
+  X(bind_render_targets_and_depth_stencil, on_bind_depth_stencil) \
+  X(clear_depth_stencil_view, on_clear_depth_stencil) \
+  X(reset_command_list, on_reset) \
+  X(execute_command_list, on_execute_primary) \
+  X(execute_secondary_command_list, on_execute_secondary) \
+  X(present, on_present) \
+  X(finish_present, finish_sampler_present) \
+  X(reshade_begin_effects, on_begin_render_effects) \
+  X(reshade_finish_effects, on_finish_render_effects) \
+  X(reshade_reloaded_effects, on_reload_effect_runtime) \
+  X(reshade_set_technique_state, on_set_technique_state)
 
 static void register_depth_events()
 {
-	s_streamline_source_events = sunshine_streamline::source_enabled() || sunshine_ngx_hooks::capture_enabled();
-	sunshine_streamline::depth_capture::initialize(true); // Shared D3D12 capture also serves Generic fallback.
-	// reshade_reloaded_effects: the texture binding must be set again after a reload.
+  s_streamline_source_events = sunshine_streamline::source_enabled() || sunshine_ngx_hooks::capture_enabled();
+  sunshine_streamline::depth_capture::initialize(true); // Shared D3D12 capture also serves Generic fallback.
+  // reshade_reloaded_effects: the texture binding must be set again after a reload.
 #define SUNSHINE_REGISTER_DEPTH_EVENT(event, handler) \
-	reshade::register_event<reshade::addon_event::event>(sunshine_addon_lifetime::guarded<handler>);
-	SUNSHINE_DEPTH_EVENTS(SUNSHINE_REGISTER_DEPTH_EVENT)
+  reshade::register_event<reshade::addon_event::event>(sunshine_addon_lifetime::guarded<handler>);
+  SUNSHINE_DEPTH_EVENTS(SUNSHINE_REGISTER_DEPTH_EVENT)
 #undef SUNSHINE_REGISTER_DEPTH_EVENT
 }
 static void unregister_depth_events()
 {
 #define SUNSHINE_UNREGISTER_DEPTH_EVENT(event, handler) \
-	reshade::unregister_event<reshade::addon_event::event>(sunshine_addon_lifetime::guarded<handler>);
-	SUNSHINE_DEPTH_EVENTS(SUNSHINE_UNREGISTER_DEPTH_EVENT)
+  reshade::unregister_event<reshade::addon_event::event>(sunshine_addon_lifetime::guarded<handler>);
+  SUNSHINE_DEPTH_EVENTS(SUNSHINE_UNREGISTER_DEPTH_EVENT)
 #undef SUNSHINE_UNREGISTER_DEPTH_EVENT
 }
 
 static bool read_disabled_addons(std::vector<std::string> &names)
 {
-	size_t size = 0;
-	if (!reshade::get_config_value(nullptr, "ADDON", "DisabledAddons", nullptr, &size))
-		return true; // A missing or empty list is valid and has no existing entries.
-	if (size == 0 || size > 65536)
-		return false;
-	std::vector<char> value(size, '\0');
-	if (!reshade::get_config_value(nullptr, "ADDON", "DisabledAddons", value.data(), &size) || size >= value.size())
-		return false;
-	// The public API returns a NUL-separated array. The built-in loader matches
-	// its exact plain name; an external-addon filename-qualified entry is not it.
-	for (size_t offset = 0; offset < size;)
-	{
-		const auto end = std::find(value.begin() + offset, value.begin() + size, '\0');
-		if (end == value.begin() + size)
-			return false; // Do not replace a truncated or malformed existing list.
-		const size_t length = static_cast<size_t>(end - value.begin()) - offset;
-		names.emplace_back(value.data() + offset, length);
-		offset += length + 1;
-	}
-	return true;
+  size_t size = 0;
+  if (!reshade::get_config_value(nullptr, "ADDON", "DisabledAddons", nullptr, &size))
+    return true; // A missing or empty list is valid and has no existing entries.
+  if (size == 0 || size > 65536)
+    return false;
+  std::vector<char> value(size, '\0');
+  if (!reshade::get_config_value(nullptr, "ADDON", "DisabledAddons", value.data(), &size) || size >= value.size())
+    return false;
+  // The public API returns a NUL-separated array. The built-in loader matches
+  // its exact plain name; an external-addon filename-qualified entry is not it.
+  for (size_t offset = 0; offset < size;)
+  {
+    const auto end = std::find(value.begin() + offset, value.begin() + size, '\0');
+    if (end == value.begin() + size)
+      return false; // Do not replace a truncated or malformed existing list.
+    const size_t length = static_cast<size_t>(end - value.begin()) - offset;
+    names.emplace_back(value.data() + offset, length);
+    offset += length + 1;
+  }
+  return true;
 }
 
 bool sunshine_depth::initialize()
 {
-	if (s_initialized)
-		return s_registered;
-	s_initialized = true;
-	sunshine_game3d::initialize();
-	reshade::register_overlay(s_overlay_title, sunshine_addon_lifetime::guarded<draw_settings_overlay>);
+  if (s_initialized)
+    return s_registered;
+  s_initialized = true;
+  sunshine_game3d::initialize();
+  reshade::register_overlay(s_overlay_title, sunshine_addon_lifetime::guarded<draw_settings_overlay>);
 
-	std::vector<std::string> disabled_addons;
-	if (!read_disabled_addons(disabled_addons))
-	{
-		s_status_message = "Depth selection could not read the existing add-on settings. Add Generic Depth to [ADDON] DisabledAddons in ReShade.ini and restart the game.";
-		sunshine_log::message(reshade::log::level::error, s_status_message);
-		return false;
-	}
-	const bool builtin_disabled = std::find(disabled_addons.begin(), disabled_addons.end(), "Generic Depth") != disabled_addons.end();
-	if (!builtin_disabled)
-	{
-		disabled_addons.emplace_back("Generic Depth");
-		std::vector<char> value;
-		for (const std::string &name : disabled_addons)
-		{
-			value.insert(value.end(), name.begin(), name.end());
-			value.push_back('\0');
-		}
-		if (value.size() > 65536)
-		{
-			s_status_message = "Depth selection could not update the existing add-on settings. Add Generic Depth to [ADDON] DisabledAddons in ReShade.ini and restart the game.";
-			sunshine_log::message(reshade::log::level::error, s_status_message);
-			return false;
-		}
-		// Preserve every existing disabled entry. Already registered callbacks,
-		// including the built-in depth add-on, remain untouched: ReShade 6.8
-		// registers its built-ins before calling external AddonInit, and its
-		// public API cannot remove them.
-		reshade::set_config_value(nullptr, "ADDON", "DisabledAddons", value.data(), value.size());
-		s_status_message = "Depth setup has been updated. Restart the game to enable Sunshine 3D automatic depth selection. Existing ReShade depth selection remains available for this launch.";
-		sunshine_log::message(reshade::log::level::warning, s_status_message);
-		return false;
-	}
-	register_depth_events();
-	s_registered = true;
-	s_status_message = "Depth selection is ready.";
-	sunshine_log::message(reshade::log::level::info, "Sunshine 3D depth selector initialized.");
-	return true;
+  std::vector<std::string> disabled_addons;
+  if (!read_disabled_addons(disabled_addons))
+  {
+    s_status_message = "Depth selection could not read the existing add-on settings. Add Generic Depth to [ADDON] DisabledAddons in ReShade.ini and restart the game.";
+    sunshine_log::message(reshade::log::level::error, s_status_message);
+    return false;
+  }
+  const bool builtin_disabled = std::find(disabled_addons.begin(), disabled_addons.end(), "Generic Depth") != disabled_addons.end();
+  if (!builtin_disabled)
+  {
+    disabled_addons.emplace_back("Generic Depth");
+    std::vector<char> value;
+    for (const std::string &name : disabled_addons)
+    {
+      value.insert(value.end(), name.begin(), name.end());
+      value.push_back('\0');
+    }
+    if (value.size() > 65536)
+    {
+      s_status_message = "Depth selection could not update the existing add-on settings. Add Generic Depth to [ADDON] DisabledAddons in ReShade.ini and restart the game.";
+      sunshine_log::message(reshade::log::level::error, s_status_message);
+      return false;
+    }
+    // Preserve every existing disabled entry. Already registered callbacks,
+    // including the built-in depth add-on, remain untouched: ReShade 6.8
+    // registers its built-ins before calling external AddonInit, and its
+    // public API cannot remove them.
+    reshade::set_config_value(nullptr, "ADDON", "DisabledAddons", value.data(), value.size());
+    s_status_message = "Depth setup has been updated. Restart the game to enable Sunshine 3D automatic depth selection. Existing ReShade depth selection remains available for this launch.";
+    sunshine_log::message(reshade::log::level::warning, s_status_message);
+    return false;
+  }
+  register_depth_events();
+  s_registered = true;
+  s_status_message = "Depth selection is ready.";
+  sunshine_log::message(reshade::log::level::info, "Sunshine 3D depth selector initialized.");
+  return true;
 }
 
 void sunshine_depth::shutdown()
 {
-	sunshine_streamline::depth_capture::shutdown();
-	sunshine_game3d::shutdown();
-	if (s_registered)
-		unregister_depth_events();
-	if (s_initialized)
-		reshade::unregister_overlay(s_overlay_title, sunshine_addon_lifetime::guarded<draw_settings_overlay>);
-	s_registered = false;
-	s_initialized = false;
-	s_status_message = "Depth selection has not been initialized.";
+  sunshine_streamline::depth_capture::shutdown();
+  sunshine_game3d::shutdown();
+  if (s_registered)
+    unregister_depth_events();
+  if (s_initialized)
+    reshade::unregister_overlay(s_overlay_title, sunshine_addon_lifetime::guarded<draw_settings_overlay>);
+  s_registered = false;
+  s_initialized = false;
+  s_status_message = "Depth selection has not been initialized.";
 }
 
 bool sunshine_depth::active()
 {
-	return s_registered;
+  return s_registered;
 }
 
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
@@ -1282,46 +1282,46 @@ template void observe_candidate(generic_depth_data &, const depth_selection_reso
 
 bool sunshine_depth::get_frame_depth(effect_runtime *runtime, frame_depth &output)
 {
-	output = {};
-	if (!s_registered || runtime == nullptr)
-		return false;
-	if (sunshine_game3d::depth_output::current(runtime, output)) return output.ready;
-	device *const device = runtime->get_device();
-	auto *data = runtime->get_private_data<generic_depth_data>();
-	auto *device_data = device->get_private_data<generic_depth_device_data>();
-	if (data == nullptr || device_data == nullptr) return false;
-	if (!data->native_access_open) return false;
-	if (!data->capture_ready && !data->held) return false;
-	if (data->selected_shader_resource == 0) return false;
+  output = {};
+  if (!s_registered || runtime == nullptr)
+    return false;
+  if (sunshine_game3d::depth_output::current(runtime, output)) return output.ready;
+  device *const device = runtime->get_device();
+  auto *data = runtime->get_private_data<generic_depth_data>();
+  auto *device_data = device->get_private_data<generic_depth_device_data>();
+  if (data == nullptr || device_data == nullptr) return false;
+  if (!data->native_access_open) return false;
+  if (!data->capture_ready && !data->held) return false;
+  if (data->selected_shader_resource == 0) return false;
 
-	// Binding, rendering and sampling share the immutable capture result. The
-	// validation only checks that its lifetime/assignment/present is still live;
-	// it never substitutes another source or newer copy into this frame.
-	uint32_t frame_width = 0, frame_height = 0;
-	runtime->get_screenshot_width_and_height(&frame_width, &frame_height);
-	if (data->native_access_present != device_data->native_present_index ||
-		!(data->held ? hold_shown_capture(runtime, *data, *device_data, frame_width, frame_height, false) :
-			validate_capture_record(runtime, *data, *device_data, data->selected_record)))
-		return false;
-	output = data->selected_capture;
-	output.orientation = output.detected_orientation;
-	// The view stays valid until the native frame ends; the lookup cannot outlive
-	// that frame. Do not hold the resource map lock while calling the device.
-	output.shader_resource = data->selected_shader_resource;
-	uint32_t color_width = 0, color_height = 0;
-	runtime->get_screenshot_width_and_height(&color_width, &color_height);
-	output.aligned_viewport_assumed = raw_alignment_assumed({ output.x, output.y, output.active_width, output.active_height, output.layout_epoch },
-		output.width, output.height, color_width, color_height);
-	output.resource = device->get_resource_from_view(output.shader_resource);
-	if (output.resource == 0)
-	{
-		output = {};
-		return false;
-	}
-	output.ready = true;
-	if (device->get_api() == device_api::d3d12)
-		output.command_queue = runtime->get_command_queue()->get_native();
-	return true;
+  // Binding, rendering and sampling share the immutable capture result. The
+  // validation only checks that its lifetime/assignment/present is still live;
+  // it never substitutes another source or newer copy into this frame.
+  uint32_t frame_width = 0, frame_height = 0;
+  runtime->get_screenshot_width_and_height(&frame_width, &frame_height);
+  if (data->native_access_present != device_data->native_present_index ||
+    !(data->held ? hold_shown_capture(runtime, *data, *device_data, frame_width, frame_height, false) :
+      validate_capture_record(runtime, *data, *device_data, data->selected_record)))
+    return false;
+  output = data->selected_capture;
+  output.orientation = output.detected_orientation;
+  // The view stays valid until the native frame ends; the lookup cannot outlive
+  // that frame. Do not hold the resource map lock while calling the device.
+  output.shader_resource = data->selected_shader_resource;
+  uint32_t color_width = 0, color_height = 0;
+  runtime->get_screenshot_width_and_height(&color_width, &color_height);
+  output.aligned_viewport_assumed = raw_alignment_assumed({ output.x, output.y, output.active_width, output.active_height, output.layout_epoch },
+    output.width, output.height, color_width, color_height);
+  output.resource = device->get_resource_from_view(output.shader_resource);
+  if (output.resource == 0)
+  {
+    output = {};
+    return false;
+  }
+  output.ready = true;
+  if (device->get_api() == device_api::d3d12)
+    output.command_queue = runtime->get_command_queue()->get_native();
+  return true;
 }
 
 #include "generic_recording.inl"
