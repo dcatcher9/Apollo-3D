@@ -545,10 +545,9 @@ namespace sunshine_exporter {
     // over, even while a newer write is still queued: a consumer that comes
     // late still finds it, instead of nothing until the queued write lands. A
     // slot is reusable once its previous GPU write completed: a ready slot
-    // whose write is still queued is never reused either. A consumer may
-    // discard a frame without reading it, so a free slot also waits for its
-    // write to complete (every free slot of the current generation has:
-    // reset, or freed by a consumer after its fence passed).
+    // whose write is still queued is never reused either. A free slot also
+    // waits for its write: the producer can release an unpublished copy
+    // before its fence passes.
     // overwrote: a ready slot was claimed.
     std::uint32_t acquire_slot(std::uint64_t completed, bool *overwrote = nullptr) {
       if (overwrote) *overwrote = false;
@@ -593,20 +592,19 @@ namespace sunshine_exporter {
       return wire::slot_count;
     }
 
-    // Whether the consumer of the active generation has taken nothing for
-    // consumer_silence_ms (game clock). claimed: this Present found a free slot, which only a
-    // consumer's finished read (or a new ring) provides. A consumer that reads
-    // returns one slot per claim, so a run of Presents that only overwrite
-    // unclaimed slots, or find none, means no reads at all: the host process
-    // ended without withdrawing its request (it clears its nonce only itself),
-    // or stopped polling. The caller then withdraws that request; a host that
-    // is alive asks again under a new nonce on its next poll.
-    bool consumer_silent(bool claimed) {
-      const auto now = sunshine_game3d::clock::game_now();
+    // Called once after each acquire_slot. Only a previously published slot
+    // acquired from free proves a consumer returned it. Consume the publication
+    // on either kind of acquisition, even if this write is later abandoned.
+    bool consumer_silent(std::uint32_t index, bool overwrote, std::uint64_t now) {
+      bool returned = false;
+      if (index < wire::slot_count) {
+        returned = published_slots_[index] && !overwrote;
+        published_slots_[index] = false;
+      }
       // A pause in the game's own Presents is not the consumer's silence.
       const bool paused = now < silent_seen_ || now - silent_seen_ > 1000;
       silent_seen_ = now;
-      if (claimed || paused || !generation_ || generation_->id != silent_generation_) {
+      if (returned || paused || !generation_ || generation_->id != silent_generation_) {
         silent_generation_ = generation_ ? generation_->id : 0;
         silent_since_ = now;
         return false;
@@ -760,6 +758,7 @@ namespace sunshine_exporter {
       slot.qpc = qpc;
       slot.cursor_plane_flags = wire::cursor_plane_present;
       slot.ui_parallax_uv = generation_->pending_ui_parallax_uv;
+      published_slots_[index] = true;
       store_state(slot, generation_->id, wire::slot_state::ready);
       if (const auto sample = std::exchange(generation_->pending_output, std::nullopt))
         count_output(generation_->runtime, *sample, now);
@@ -772,6 +771,7 @@ namespace sunshine_exporter {
       MemoryBarrier();
       shared_->metadata = metadata;
       if (reset_slots) {
+        published_slots_.fill(false);
         for (auto &slot : shared_->slots) {
           slot.sequence = 0;
           slot.qpc = 0;
@@ -814,6 +814,8 @@ namespace sunshine_exporter {
     bool retirement_limit_logged_ = false;
     std::uint64_t next_generation_ = 0;
     std::uint32_t next_slot_ = 0;
+    // Producer-local publication history for the current shared slots.
+    std::array<bool, wire::slot_count> published_slots_{};
     // consumer_silent: the generation watched and when its consumer last
     // returned a slot. Well above a host's longest pause between conversions
     // of a presenting game.

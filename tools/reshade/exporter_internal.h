@@ -914,7 +914,7 @@ namespace sunshine_exporter {
         ++proof.output.dropped;
         log_output(runtime, proof, sunshine_game3d::clock::game_now());
       } else if (overwrote) ++proof.output.overwritten_unconsumed;
-      if (ring_.consumer_silent(index != wire::slot_count && !overwrote)) {
+      if (ring_.consumer_silent(index, overwrote, sunshine_game3d::clock::game_now())) {
         // Nothing reads this ring: stop rendering and packing stereo for it.
         if (index != wire::slot_count) store_state(ring_.shared_->slots[index], ring_.generation_->id, wire::slot_state::free);
         ring_.withdraw_request();

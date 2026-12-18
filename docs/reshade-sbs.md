@@ -7870,9 +7870,10 @@ its request changed) returns its slot to free behind that fence; left `writing` 
 taken again, and four such Presents stopped a generation's exports.
 
 A request nobody reads is withdrawn by either side. The producer has no handle on the host, so it
-watches the ring: a consumer that reads returns one slot per claim, and when every Present for 5 s
-only overwrote an unclaimed slot or found none (pauses of the game's own Presents excluded), the
-producer clears that request and stops rendering and packing stereo (`consumer_silent`). This is
+watches the ring. A free slot proves consumer activity only if the producer published its previous
+write. New slots, overwritten frames and slots the producer freed after an unpublished write do
+not count. After 5 s of Presents without a consumer return (pauses of the game's own Presents
+excluded), the producer clears that request and stops rendering and packing stereo (`consumer_silent`). This is
 what remains of a host that was terminated while attached; a host that is alive asks again under a
 new nonce on its next poll. The host does not request a ring it cannot read: a game that renders
 on another graphics adapter than the stream's encoder is named once per process and its request

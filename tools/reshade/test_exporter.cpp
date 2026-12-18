@@ -2080,6 +2080,63 @@ namespace sunshine_exporter {
       std::puts("PASS export slot policy: free first, oldest superseded ready, the consumer's next frame kept, no queued write reused, a fourth slot beside held, retiring and next frames");
     }
 
+    static void consumer_silence() {
+      publisher_t publisher;
+      require(publisher.init(), "mapping creation failed");
+      auto &ring = publisher.ring_;
+      ring.generation_ = std::make_unique<generation_t>();
+      auto &generation = *ring.generation_;
+      auto &slots = ring.shared_->slots;
+      using s = wire::slot_state;
+      const auto reset = [&] {
+        auto metadata = ring.identity_;
+        metadata.generation = ++generation.id;
+        ring.publish(metadata, true);
+        // Keep one slot in circulation. A newer held frame permits overwriting it.
+        for (unsigned i = 1; i < wire::slot_count; ++i) {
+          slots[i].sequence = 100;
+          store_state(slots[i], generation.id, s::reading);
+        }
+      };
+      const auto acquire = [&](std::uint64_t ms, bool expect_overwrite = false) {
+        bool overwrote = false;
+        const auto index = ring.acquire_slot(100, &overwrote);
+        require(index == 0 && overwrote == expect_overwrite, "unexpected export slot claim");
+        return ring.consumer_silent(index, overwrote, ms);
+      };
+      const auto publish = [&] {
+        ++generation.last_submitted;
+        ring.complete_slot(0, 1, [](auto...) {});
+      };
+      const auto abandon = [&] {
+        slots[0].sequence = ++generation.last_submitted;
+        require(exchange_state(slots[0], generation.id, s::free, s::writing), "unpublished slot did not return");
+      };
+
+      reset();
+      require(!acquire(0), "new generation was already silent");
+      publish();
+      require(!acquire(1000, true), "early timeout on overwrite");
+      for (unsigned ms = 2000; ms <= 5000; ms += 1000) {
+        abandon();
+        require(acquire(ms) == (ms == 5000), "producer recycling changed the consumer timeout");
+      }
+      publish();
+      require(exchange_state(slots[0], generation.id, s::reading, s::ready) &&
+          exchange_state(slots[0], generation.id, s::free, s::reading), "consumer did not return its frame");
+      require(!acquire(6000), "consumer return did not reset the timeout");
+      for (unsigned ms = 7000; ms <= 11000; ms += 1000) {
+        abandon();
+        require(acquire(ms) == (ms == 11000), "a consumer return was counted twice");
+      }
+      publish();
+      reset();
+      require(!acquire(12000), "new generation inherited the timeout");
+      abandon();
+      require(!acquire(20000), "paused Presents counted as consumer silence");
+      std::puts("PASS consumer silence: only a returned publication refreshes the active ring");
+    }
+
     // A GPU-bound game: each export's fence completes lag Presents after its
     // Present, on the direct path. The consumer follows the host's rule
     // (reshade_bridge.cpp poll_frame): the newest ready slot past its held
@@ -2672,6 +2729,7 @@ int main(int argc, char **argv) {
     publisher_tests::d3d12_deferred_signal(false);
     publisher_tests::d3d12_deferred_signal(true);
     publisher_tests::slot_policy();
+    publisher_tests::consumer_silence();
     publisher_tests::lagging_fence_handoff();
     publisher_tests::ring_throughput();
     publisher_tests::present_signal(true);
