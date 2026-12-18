@@ -978,7 +978,7 @@ namespace platf::dxgi {
                                   input_is_linear == rgb->linear;
           if (!compatible) {
             if (!rgb_copy_fallback_logged) {
-              BOOST_LOG(info) << "Local AR exact-copy path unavailable (source "sv
+              BOOST_LOG(info) << "Local presenter exact-copy path unavailable (source "sv
                               << input_desc.Width << 'x' << input_desc.Height << ' '
                               << (int) input_desc.Format << ", target "sv
                               << output_desc.Width << 'x' << output_desc.Height << ' '
@@ -1000,7 +1000,7 @@ namespace platf::dxgi {
           device_ctx->PSSetShaderResources(0, (UINT) null_srvs.size(), null_srvs.data());
           device_ctx->CopyResource(rgb->texture, input);
           if (!rgb_copy_path_logged) {
-            BOOST_LOG(info) << "Local AR exact texture-copy presentation path active."sv;
+            BOOST_LOG(info) << "Local presenter exact texture-copy presentation path active."sv;
             rgb_copy_path_logged = true;
           }
           return true;

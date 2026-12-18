@@ -144,7 +144,7 @@ namespace platf::primary_display {
       }
       return updated && promoted;
     } catch (const std::exception &exception) {
-      BOOST_LOG(error) << "Local AR display update failed: " << exception.what();
+      BOOST_LOG(error) << "Local display update failed: " << exception.what();
       return false;
     }
   }

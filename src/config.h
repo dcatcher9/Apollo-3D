@@ -137,6 +137,10 @@ namespace config {
   /** The glasses' saved 3D source, host or game, from local_ar_mode or its older name sbs_reshade. */
   std::string parse_local_ar_mode(std::unordered_map<std::string, std::string> &vars);
   std::string_view local_surface_name(video_t::local_surface_e surface);
+  /** The name a log gives a local session: one on a shutter monitor, or one on AR glasses. */
+  constexpr std::string_view local_session_label(bool shutter_monitor) {
+    return shutter_monitor ? "Local monitor" : "Local AR";
+  }
 
   struct audio_t {
     std::string sink;

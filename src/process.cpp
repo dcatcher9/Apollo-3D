@@ -1988,7 +1988,7 @@ namespace proc {
     }
   }
 
-  local_ar_handoff_e proc_t::prepare_local_ar_handoff(const std::stop_source &construction_stop) {
+  local_ar_handoff_e proc_t::prepare_local_ar_handoff(const std::stop_source &construction_stop, bool monitor_session) {
     std::lock_guard lock(process_state_mutex);
 
     // Recheck after acquiring the process lock. A remote launch may have reserved ownership
@@ -2018,7 +2018,7 @@ namespace proc {
       return local_ar_handoff_e::remote_busy;
     }
     if (!platf::primary_display::recover()) {
-      BOOST_LOG(warning) << "Local AR is waiting for the original display configuration to be restored."sv;
+      BOOST_LOG(warning) << config::local_session_label(monitor_session) << " is waiting for the original display configuration to be restored."sv;
       return local_ar_handoff_e::cleanup_timeout;
     }
     if (!_display_context || !_display_context->virtual_display) {
@@ -2026,7 +2026,7 @@ namespace proc {
       return local_ar_handoff_e::ready;
     }
 
-    BOOST_LOG(info) << "Local AR is taking ownership from inactive remote virtual-display session ["sv
+    BOOST_LOG(info) << config::local_session_label(monitor_session) << " is taking ownership from inactive remote virtual-display session ["sv
                     << _app.name << "]."sv;
     terminate(false, false);
 

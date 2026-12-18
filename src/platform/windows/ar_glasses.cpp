@@ -164,8 +164,13 @@ namespace ar_glasses {
         failure_retry_delay_ = std::min(failure_retry_delay_ * 2, maximum_failed_session_retry);
       }
 
+      /** The log name of the session's kind, or of the selected surface while no session exists. */
+      std::string_view session_label() const {
+        return config::local_session_label(session_ ? session_->monitor_surface() : monitor_surface_selected_);
+      }
+
       void schedule_failure_retry() {
-        BOOST_LOG(warning) << "Local AR session retry deferred for "sv
+        BOOST_LOG(warning) << session_label() << " session retry deferred for "sv
                            << std::chrono::duration_cast<std::chrono::seconds>(failure_retry_delay_).count()
                            << " seconds."sv;
         retry_after_ = std::chrono::steady_clock::now() + failure_retry_delay_;
@@ -316,7 +321,7 @@ namespace ar_glasses {
           // displays without this evidence use authoritative Windows display absence directly.
           return false;
         }
-        BOOST_LOG(info) << "Local AR presentation is inactive; restoring the desktop and retaining its session for reconnect."sv;
+        BOOST_LOG(info) << session_label() << " presentation is inactive; restoring the desktop and retaining its session for reconnect."sv;
         // The resume grace starts before the potentially slow desktop restoration.
         const auto suspended_at = std::chrono::steady_clock::now();
         const bool desktop_restored = session_->suspend_for_resume();
@@ -357,7 +362,7 @@ namespace ar_glasses {
         }
         const auto now = std::chrono::steady_clock::now();
         if (lifecycle_.resume_expired(now)) {
-          BOOST_LOG(info) << "Local AR session resume grace expired; retiring its retained virtual desktop."sv;
+          BOOST_LOG(info) << session_label() << " session resume grace expired; retiring its retained virtual desktop."sv;
           stop_session();
           applied_.reset();
           return true;
@@ -431,6 +436,7 @@ namespace ar_glasses {
         if (stop_token.stop_requested() || !wear_allows_session()) {
           return;
         }
+        const auto label = config::local_session_label(is_monitor_mode(target.mode));
         std::stop_source construction_stop;
         std::stop_callback controller_stop_callback(stop_token, [&construction_stop]() {
           construction_stop.request_stop();
@@ -439,7 +445,7 @@ namespace ar_glasses {
           gpu_workload::try_acquire(gpu_workload::kind_e::live_stream);
         if (!live_gpu_lease) {
           BOOST_LOG(info)
-            << "Local AR presentation is waiting for the active offline SBS GPU job."sv;
+            << label << " presentation is waiting for the active offline SBS GPU job."sv;
           schedule_failure_retry();
           return;
         }
@@ -457,10 +463,10 @@ namespace ar_glasses {
           retry_after_ = std::chrono::steady_clock::now() + failed_session_retry;
           return;
         }
-        const auto handoff = proc::proc.prepare_local_ar_handoff(construction_stop);
+        const auto handoff = proc::proc.prepare_local_ar_handoff(construction_stop, is_monitor_mode(target.mode));
         if (handoff != proc::local_ar_handoff_e::ready) {
           if (!deferred_for_remote_) {
-            BOOST_LOG(info) << (handoff == proc::local_ar_handoff_e::remote_busy ? "Local AR presentation is waiting for the active/connecting remote virtual-display session."sv : "Local AR presentation is waiting for inactive remote-display cleanup."sv);
+            BOOST_LOG(info) << label << (handoff == proc::local_ar_handoff_e::remote_busy ? " presentation is waiting for the active/connecting remote virtual-display session."sv : " presentation is waiting for inactive remote-display cleanup."sv);
           }
           deferred_for_remote_ = true;
           retry_after_ = std::chrono::steady_clock::now() + failed_session_retry;
@@ -833,11 +839,11 @@ namespace ar_glasses {
             session_->pause_presenter(pending);
             lifecycle_.pause();
             if (session_->virtual_display_authoritatively_absent()) {
-              BOOST_LOG(warning) << "Local AR presentation lost its virtual desktop; scheduling a complete restart."sv;
+              BOOST_LOG(warning) << session_label() << " presentation lost its virtual desktop; scheduling a complete restart."sv;
               stop_session();
               schedule_failure_retry();
             } else if (pending) {
-              BOOST_LOG(warning) << "Local AR presentation failed; restarting presenter resources while retaining its virtual desktop."sv;
+              BOOST_LOG(warning) << session_label() << " presentation failed; restarting presenter resources while retaining its virtual desktop."sv;
               const auto reconfigured = session_->reconfigure_target(*pending, stop_token);
               if (reconfigured) {
                 pending = reconfigured;

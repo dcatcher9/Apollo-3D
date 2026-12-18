@@ -224,7 +224,7 @@ namespace ar_glasses {
 
     clear_remote_lease_locked(lease);
     ownership_changed.notify_all();
-    BOOST_LOG(error) << "Local AR did not release virtual-display ownership within "sv
+    BOOST_LOG(error) << config::local_session_label(config::video.local_surface == config::video_t::local_surface_e::shutter_monitor) << " did not release virtual-display ownership within "sv
                      << ownership_release_timeout.count() << " seconds."sv;
     return false;
   }

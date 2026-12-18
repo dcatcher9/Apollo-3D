@@ -91,6 +91,8 @@ namespace ar_glasses {
       bool failed() const;
       bool stable() const;
       bool has_presented() const;
+      /** Whether this session presents on a shutter monitor, not on AR glasses. */
+      bool monitor_surface() const;
       std::optional<target_state_t> re_isolate_target(const target_state_t &expected_target);
 
     private:

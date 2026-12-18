@@ -273,7 +273,7 @@ namespace ar_glasses {
       const bool acquired = virtual_display_.acquire(std::move(display_spec), prepare_extended, cancelled);
       const auto created_display = virtual_display_binding();
       if (created_display.identity) {
-        BOOST_LOG(debug) << "Local AR virtual desktop identity: adapter="sv
+        BOOST_LOG(debug) << config::local_session_label(monitor_surface_) << " virtual desktop identity: adapter="sv
                          << created_display.identity->AdapterLuid.HighPart << ':'
                          << created_display.identity->AdapterLuid.LowPart
                          << " target="sv << created_display.identity->TargetId << '.';
@@ -509,7 +509,7 @@ namespace ar_glasses {
         return;
       }
       presentation_target = *final_target;
-      BOOST_LOG(info) << "Local AR desktop layout: "sv
+      BOOST_LOG(info) << config::local_session_label(monitor_surface_) << " desktop layout: "sv
                       << (monitor_surface_ ? "selected monitor replaced by the interactive source; other displays remain active."sv :
                           exclusive_ ? "virtual desktop primary, glasses active, other displays disabled; cursor confined."sv : "extended desktop; physical displays remain active."sv);
       if (cancelled()) {
@@ -554,7 +554,7 @@ namespace ar_glasses {
           std::chrono::steady_clock::now() - cleanup_started
         );
         if (cleanup_ms > 250ms) {
-          BOOST_LOG(info) << "Local AR presentation-resource cleanup completed "sv
+          BOOST_LOG(info) << config::local_session_label(monitor_surface_) << " presentation-resource cleanup completed "sv
                           << cleanup_ms.count() << " ms after the desktop pause attempt."sv;
         }
       });
@@ -903,7 +903,7 @@ namespace ar_glasses {
         return std::nullopt;
       }
       start_presenter(*presentation_target);
-      BOOST_LOG(info) << "Local AR presentation switched in place to "sv
+      BOOST_LOG(info) << config::local_session_label(monitor_surface_) << " presentation switched in place to "sv
                       << mode_name(presentation_target->mode)
                       << " without recreating its virtual desktop."sv;
       return presentation_target;
@@ -1051,6 +1051,10 @@ namespace ar_glasses {
 
     bool local_session_t::stable() const {
       return presented_frames_ && presented_frames_->load(std::memory_order_relaxed) >= 60;
+    }
+
+    bool local_session_t::monitor_surface() const {
+      return monitor_surface_;
     }
 
     bool local_session_t::has_presented() const {
@@ -1412,7 +1416,7 @@ namespace ar_glasses {
       // Some drivers cannot apply a new fractional rate in place. Keep the usable desktop
       // after this bounded repair attempt; a permanent mismatch must not cause a blank retry
       // loop or migrate its windows. A later real mode change can try again.
-      BOOST_LOG(warning) << "Local AR source refresh remains "sv << (*verified_millihz / 1000.0)
+      BOOST_LOG(warning) << config::local_session_label(monitor_surface_) << " source refresh remains "sv << (*verified_millihz / 1000.0)
                          << " Hz after requesting "sv << (requested_millihz / 1000.0)
                          << " Hz; preserving the desktop with its verified source cadence."sv;
       return true;
@@ -1429,7 +1433,7 @@ namespace ar_glasses {
       if (!source || source->refresh_millihz <= 0 || (monitor_surface_ && !source_refresh_matches(source->refresh_millihz, actual.refresh_millihz))) {
         return false;
       }
-      BOOST_LOG(info) << "Local AR verified refresh: source="sv << (source->refresh_millihz / 1000.0)
+      BOOST_LOG(info) << config::local_session_label(monitor_surface_) << " verified refresh: source="sv << (source->refresh_millihz / 1000.0)
                       << " Hz, glasses="sv << (actual.refresh_millihz / 1000.0) << " Hz."sv;
       const auto source_hdr = VDISPLAY::queryDisplayHDRByName(source->gdi_name.c_str());
       return source_hdr && *source_hdr == virtual_hdr_active_ && (!virtual_hdr_active_ || actual.hdr.active);
@@ -1457,7 +1461,7 @@ namespace ar_glasses {
           desktop_handoff_->prepare_restore();
         }
         if (!virtual_display_.restore()) {
-          BOOST_LOG(warning) << "Local AR startup recovery is pending; retaining the physical desktop journal."sv;
+          BOOST_LOG(warning) << config::local_session_label(monitor_surface_) << " startup recovery is pending; retaining the physical desktop journal."sv;
         }
         restore_monitor_desktop(desktop_handoff_, target_device_path_, original_target_rect_);
         return;
@@ -1475,7 +1479,7 @@ namespace ar_glasses {
                                                                                  },
                                                                                }) ||
           !wait_for_local_virtual_display_retirement_impl(3s)) {
-        BOOST_LOG(warning) << "Local AR exclusive display restoration/removal is pending; retaining the cleanup barrier."sv;
+        BOOST_LOG(warning) << config::local_session_label(monitor_surface_) << " exclusive display restoration/removal is pending; retaining the cleanup barrier."sv;
       }
     }
 
@@ -1527,7 +1531,7 @@ namespace ar_glasses {
         return std::nullopt;
       }
       if (!same_virtual_display_identity(*binding.identity, resolved->identity) || !equal_device_paths(binding.display_name, resolved->gdi_name)) {
-        BOOST_LOG(info) << "Local AR virtual desktop was renumbered ["sv
+        BOOST_LOG(info) << config::local_session_label(monitor_surface_) << " virtual desktop was renumbered ["sv
                         << platf::to_utf8(binding.display_name) << " -> "sv
                         << platf::to_utf8(resolved->gdi_name) << ", target "sv
                         << binding.identity->TargetId << " -> "sv
@@ -1558,7 +1562,7 @@ namespace ar_glasses {
       auto source_display_name = platf::to_utf8(source_binding.display_name);
       const auto source_device_path = source_binding.device_path;
       if (source_display_name.empty() || source_device_path.empty() || presentation_target.device_path.empty()) {
-        BOOST_LOG(error) << "Local AR presenter refused to open without stable source/sink identities."sv;
+        BOOST_LOG(error) << config::local_session_label(monitor_surface_) << " presenter refused to open without stable source/sink identities."sv;
         failed_.store(true);
         running_.store(false);
         return false;
@@ -1671,7 +1675,7 @@ namespace ar_glasses {
             if (const auto refreshed = refresh_virtual_display_reference()) {
               presenter_config.source_display_name = platf::to_utf8(refreshed->gdi_name);
             } else {
-              BOOST_LOG(error) << "Local AR virtual desktop could not be resolved; pausing for a controller retry."sv;
+              BOOST_LOG(error) << config::local_session_label(presenter_config.frame_sequential) << " virtual desktop could not be resolved; pausing for a controller retry."sv;
               break;
             }
             if (presenter_config.source_switch) {
@@ -1702,7 +1706,7 @@ namespace ar_glasses {
           }
           ++consecutive_reinits;
           if (consecutive_reinits >= 12 || now - reinit_window_started >= 10s) {
-            BOOST_LOG(error) << "Local AR presenter did not recover after "sv
+            BOOST_LOG(error) << config::local_session_label(presenter_config.frame_sequential) << " presenter did not recover after "sv
                              << consecutive_reinits << " reinitializations; pausing for a controller retry."sv;
             break;
           }

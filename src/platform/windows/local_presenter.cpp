@@ -325,6 +325,7 @@ namespace platf::dxgi {
   local_presenter_result_e run_local_presenter(const local_presenter_config_t &config, std::stop_token stop_token) {
     using switch_state_e = local_monitor_source_switch_t::state_e;
     using switch_request_t = local_monitor_source_switch_t::request_t;
+    const auto session_label = ::config::local_session_label(config.frame_sequential);
     const auto source_switch = config.frame_sequential ? config.source_switch : nullptr;
     const auto mark_switch_failed = [](const std::shared_ptr<switch_request_t> &request) {
       if (request) {
@@ -384,7 +385,7 @@ namespace platf::dxgi {
     const auto source_identity_at_start = query_local_presenter_display_identity(source_name_wide);
     const auto target_identity_at_start = query_local_presenter_display_identity(target_name_wide);
     if (!source_identity_at_start || !target_identity_at_start || !local_presenter_identity_is_coherent(config.live_target, *source_identity_at_start, *target_identity_at_start, config.target_adapter_id)) {
-      BOOST_LOG(warning) << "Local AR presenter rejected a stale source/sink display-name generation."sv;
+      BOOST_LOG(warning) << session_label << " presenter rejected a stale source/sink display-name generation."sv;
       return local_presenter_result_e::reinit;
     }
     const auto source_rect = query_local_presenter_display_rect(source_name_wide).value_or(RECT {});
@@ -402,7 +403,7 @@ namespace platf::dxgi {
     const int output_width = target_rect.right - target_rect.left;
     const int output_height = target_rect.bottom - target_rect.top;
     if (output_width <= 0 || output_height <= 0 || config.source_display_name.empty()) {
-      BOOST_LOG(error) << "Local AR presenter received invalid source or target geometry."sv;
+      BOOST_LOG(error) << session_label << " presenter received invalid source or target geometry."sv;
       return local_presenter_result_e::error;
     }
     const int eye_repeats = config.frame_sequential ? config.monitor_config.eye_repeats : 1;
@@ -439,7 +440,7 @@ namespace platf::dxgi {
     }
     auto dxgi_display = std::dynamic_pointer_cast<display_base_t>(display);
     if (!dxgi_display) {
-      BOOST_LOG(warning) << "Local AR presenter could not yet open virtual source display "sv
+      BOOST_LOG(warning) << session_label << " presenter could not yet open virtual source display "sv
                          << config.source_display_name << "; refreshing display topology."sv;
       return local_presenter_result_e::reinit;
     }
@@ -447,7 +448,7 @@ namespace platf::dxgi {
     // adapts downward and would turn, for example, 60.120 Hz into 60 fps.
     dxgi_display->set_local_frame_rate_millihz(capture_refresh_millihz);
     if (dxgi_display->is_hdr() != config.hdr) {
-      BOOST_LOG(info) << "Local AR virtual source has not settled to "sv
+      BOOST_LOG(info) << session_label << " virtual source has not settled to "sv
                       << (config.hdr ? "HDR"sv : "SDR"sv) << "; reinitializing."sv;
       return local_presenter_result_e::reinit;
     }
@@ -456,7 +457,7 @@ namespace platf::dxgi {
     // DXGI attributes the SudoVDA output to its render GPU, while CCD reports the IddCx adapter.
     // The zero-copy contract is that capture opened on the same GPU that presents to the sink.
     if (!source_identity_after_open || !display_config::equal_device_paths(source_identity_after_open->device_path, source_identity_at_start->device_path) || !dxgi_display->adapter || FAILED(dxgi_display->adapter->GetDesc1(&source_adapter_desc)) || !display_config::same_luid(source_adapter_desc.AdapterLuid, config.target_adapter_id)) {
-      BOOST_LOG(info) << "Local AR virtual source identity changed while DXGI capture was opening; reinitializing."sv;
+      BOOST_LOG(info) << session_label << " virtual source identity changed while DXGI capture was opening; reinitializing."sv;
       return local_presenter_result_e::reinit;
     }
 
@@ -464,7 +465,7 @@ namespace platf::dxgi {
       auto instance = local_rgb_converter_t::create();
       if (instance.init(display, dxgi_display->adapter.get(), platf::pix_fmt_e::nv12) ||
           instance.init_rgb_output(packed_width, output_height, mode, config.sbs_config, ready)) {
-        BOOST_LOG(error) << "Local AR presenter could not initialize the production RGB converter."sv;
+        BOOST_LOG(error) << session_label << " presenter could not initialize the production RGB converter."sv;
         return {};
       }
       return instance;
@@ -478,14 +479,14 @@ namespace platf::dxgi {
 
     DXGI_OUTPUT_DESC source_output_desc {};
     if (!dxgi_display->output || FAILED(dxgi_display->output->GetDesc(&source_output_desc))) {
-      BOOST_LOG(error) << "Local AR presenter could not query the virtual source geometry."sv;
+      BOOST_LOG(error) << session_label << " presenter could not query the virtual source geometry."sv;
       return local_presenter_result_e::error;
     }
     pointer_isolation.source_fallback_rect = source_output_desc.DesktopCoordinates;
     pointer_isolation.refresh_clip();
 
     if (!register_local_presenter_window_class()) {
-      BOOST_LOG(error) << "Local AR presenter could not register its window class: "sv
+      BOOST_LOG(error) << session_label << " presenter could not register its window class: "sv
                        << GetLastError();
       return local_presenter_result_e::error;
     }
@@ -559,7 +560,7 @@ namespace platf::dxgi {
     });
     const auto [window, window_create_error] = window_future.get();
     if (!window) {
-      BOOST_LOG(error) << "Local AR presenter could not create its output window: "sv
+      BOOST_LOG(error) << session_label << " presenter could not create its output window: "sv
                        << window_create_error;
       return local_presenter_result_e::error;
     }
@@ -577,7 +578,7 @@ namespace platf::dxgi {
         std::chrono::steady_clock::now() - close_started
       );
       if (close_ms > 250ms) {
-        BOOST_LOG(info) << "Local AR window-input shutdown took "sv << close_ms.count() << " ms."sv;
+        BOOST_LOG(info) << session_label << " window-input shutdown took "sv << close_ms.count() << " ms."sv;
       }
     };
     auto destroy_window = util::fail_guard(close_window);
@@ -591,7 +592,7 @@ namespace platf::dxgi {
           output_height,
           SWP_NOACTIVATE
         )) {
-      BOOST_LOG(warning) << "Local AR presenter could not place its hidden output window: "sv
+      BOOST_LOG(warning) << session_label << " presenter could not place its hidden output window: "sv
                          << GetLastError();
       return local_presenter_result_e::reinit;
     }
@@ -612,7 +613,7 @@ namespace platf::dxgi {
       status = adapter->GetParent(IID_PPV_ARGS(&factory));
     }
     if (FAILED(status)) {
-      BOOST_LOG(error) << "Local AR presenter could not obtain its DXGI factory: "sv
+      BOOST_LOG(error) << session_label << " presenter could not obtain its DXGI factory: "sv
                        << util::log_hex(status);
       return local_presenter_result_e::error;
     }
@@ -620,12 +621,12 @@ namespace platf::dxgi {
     DXGI_ADAPTER_DESC presenter_adapter_desc {};
     status = adapter->GetDesc(&presenter_adapter_desc);
     if (FAILED(status)) {
-      BOOST_LOG(error) << "Local AR presenter could not identify its graphics adapter: "sv
+      BOOST_LOG(error) << session_label << " presenter could not identify its graphics adapter: "sv
                        << util::log_hex(status);
       return local_presenter_result_e::error;
     }
     if (!display_config::same_luid(presenter_adapter_desc.AdapterLuid, config.target_adapter_id)) {
-      BOOST_LOG(info) << "Local AR physical output migrated to another graphics adapter; "sv
+      BOOST_LOG(info) << session_label << " physical output migrated to another graphics adapter; "sv
                          "requesting a complete presentation-session rebuild."sv;
       return local_presenter_result_e::error;
     }
@@ -698,14 +699,14 @@ namespace platf::dxgi {
       }
     }
     if (!target_output) {
-      BOOST_LOG(warning) << "Local AR physical output "sv << target_display_name
+      BOOST_LOG(warning) << session_label << " physical output "sv << target_display_name
                          << " is not yet available through DXGI; refreshing topology."sv;
       return local_presenter_result_e::reinit;
     }
     const auto source_identity_before_present = query_local_presenter_display_identity(source_name_wide);
     const auto target_identity_before_present = query_local_presenter_display_identity(target_display_name_wide);
     if (!source_identity_before_present || !target_identity_before_present || !display_config::equal_device_paths(source_identity_before_present->device_path, source_identity_at_start->device_path) || !display_config::equal_device_paths(target_identity_before_present->device_path, target_identity_at_start->device_path) || !local_presenter_identity_is_coherent(config.live_target, *source_identity_before_present, *target_identity_before_present, config.target_adapter_id)) {
-      BOOST_LOG(info) << "Local AR source/sink identity changed while presentation resources were opening; reinitializing."sv;
+      BOOST_LOG(info) << session_label << " source/sink identity changed while presentation resources were opening; reinitializing."sv;
       return local_presenter_result_e::reinit;
     }
 
@@ -713,7 +714,7 @@ namespace platf::dxgi {
     const auto actual_target_width = actual_target_rect.right - actual_target_rect.left;
     const auto actual_target_height = actual_target_rect.bottom - actual_target_rect.top;
     if (actual_target_width != output_width || actual_target_height != output_height) {
-      BOOST_LOG(info) << "Local AR physical output mode changed from "sv << output_width << 'x'
+      BOOST_LOG(info) << session_label << " physical output mode changed from "sv << output_width << 'x'
                       << output_height << " to "sv << actual_target_width << 'x'
                       << actual_target_height << "; reinitializing."sv;
       return local_presenter_result_e::reinit;
@@ -723,7 +724,7 @@ namespace platf::dxgi {
     const bool target_color_volume_available =
       SUCCEEDED(target_output.As(&target_output6)) && SUCCEEDED(target_output6->GetDesc1(&target_desc1));
     if (target_color_volume_available) {
-      BOOST_LOG(info) << "Local AR physical color volume: colorspace="sv
+      BOOST_LOG(info) << session_label << " physical color volume: colorspace="sv
                       << dxgi_display->colorspace_to_string(target_desc1.ColorSpace)
                       << " bits="sv << target_desc1.BitsPerColor
                       << " luminance="sv << target_desc1.MinLuminance << '-'
@@ -733,7 +734,7 @@ namespace platf::dxgi {
       BOOST_LOG(warning) << "Could not query the local AR physical output color volume."sv;
     }
     if (config.hdr && (!target_color_volume_available || target_desc1.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)) {
-      BOOST_LOG(info) << "Local AR physical output has not settled to HDR10/PQ; reinitializing."sv;
+      BOOST_LOG(info) << session_label << " physical output has not settled to HDR10/PQ; reinitializing."sv;
       return local_presenter_result_e::reinit;
     }
     target_rect = actual_target_rect;
@@ -746,7 +747,7 @@ namespace platf::dxgi {
           output_height,
           SWP_NOACTIVATE | SWP_SHOWWINDOW
         )) {
-      BOOST_LOG(warning) << "Local AR presenter could not place its output window on the verified sink: "sv
+      BOOST_LOG(warning) << session_label << " presenter could not place its output window on the verified sink: "sv
                          << GetLastError();
       return local_presenter_result_e::reinit;
     }
@@ -781,7 +782,7 @@ namespace platf::dxgi {
       &swapchain
     );
     if (FAILED(status)) {
-      BOOST_LOG(error) << "Local AR presenter could not create its swapchain: "sv
+      BOOST_LOG(error) << session_label << " presenter could not create its swapchain: "sv
                        << util::log_hex(status);
       return local_presenter_result_e::error;
     }
@@ -793,13 +794,13 @@ namespace platf::dxgi {
       status = swapchain2->SetMaximumFrameLatency(shutter_queue_depth);
     }
     if (FAILED(status)) {
-      BOOST_LOG(error) << "Local AR presenter could not configure bounded frame latency: "sv
+      BOOST_LOG(error) << session_label << " presenter could not configure bounded frame latency: "sv
                        << util::log_hex(status);
       return local_presenter_result_e::error;
     }
     const auto frame_latency_waitable = swapchain2->GetFrameLatencyWaitableObject();
     if (!frame_latency_waitable) {
-      BOOST_LOG(error) << "Local AR presenter could not obtain its frame-latency waitable object: "sv
+      BOOST_LOG(error) << session_label << " presenter could not obtain its frame-latency waitable object: "sv
                        << GetLastError();
       return local_presenter_result_e::error;
     }
@@ -810,7 +811,7 @@ namespace platf::dxgi {
     Microsoft::WRL::ComPtr<IDXGISwapChain3> swapchain3;
     status = swapchain.As(&swapchain3);
     if (FAILED(status)) {
-      BOOST_LOG(error) << "Local AR presenter could not query IDXGISwapChain3: "sv
+      BOOST_LOG(error) << session_label << " presenter could not query IDXGISwapChain3: "sv
                        << util::log_hex(status);
       return local_presenter_result_e::error;
     }
@@ -819,14 +820,14 @@ namespace platf::dxgi {
     UINT color_space_support = 0;
     status = swapchain3->CheckColorSpaceSupport(presentation_color_space, &color_space_support);
     if (FAILED(status) || !(color_space_support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) {
-      BOOST_LOG(error) << "Local AR presenter does not support the required "sv
+      BOOST_LOG(error) << session_label << " presenter does not support the required "sv
                        << (config.hdr ? "linear scRGB"sv : "Rec.709"sv)
                        << " swapchain color space: "sv << util::log_hex(status);
       return local_presenter_result_e::error;
     }
     status = swapchain3->SetColorSpace1(presentation_color_space);
     if (FAILED(status)) {
-      BOOST_LOG(error) << "Local AR presenter could not set its swapchain color space: "sv
+      BOOST_LOG(error) << session_label << " presenter could not set its swapchain color space: "sv
                        << util::log_hex(status);
       return local_presenter_result_e::error;
     }
@@ -840,7 +841,7 @@ namespace platf::dxgi {
       status = presentation_device->CreateRenderTargetView(backbuffer.Get(), nullptr, &backbuffer_rtv);
     }
     if (FAILED(status)) {
-      BOOST_LOG(error) << "Local AR presenter could not create the swapchain render target: "sv
+      BOOST_LOG(error) << session_label << " presenter could not create the swapchain render target: "sv
                        << util::log_hex(status);
       return local_presenter_result_e::error;
     }
@@ -982,7 +983,7 @@ namespace platf::dxgi {
       });
     }
 
-    BOOST_LOG(info) << "Local AR presentation started: source="sv << config.source_display_name
+    BOOST_LOG(info) << session_label << " presentation started: source="sv << config.source_display_name
                     << " target="sv << target_display_name << " ["sv << target_rect.left << ','
                     << target_rect.top << "] "sv << output_width << 'x' << output_height << '@'
                     << capture_config.framerate << " mode="sv
@@ -1109,7 +1110,7 @@ namespace platf::dxgi {
       }
       if (frame_captured) {
         if (!image) {
-          BOOST_LOG(error) << "Local AR capture reported a frame without an image."sv;
+          BOOST_LOG(error) << session_label << " capture reported a frame without an image."sv;
           return false;
         }
         retained_presenter_source = std::move(image);
@@ -1149,7 +1150,7 @@ namespace platf::dxgi {
         const auto latest_width = latest_target_rect.right - latest_target_rect.left;
         const auto latest_height = latest_target_rect.bottom - latest_target_rect.top;
         if (latest_width != output_width || latest_height != output_height) {
-          BOOST_LOG(info) << "Local AR target size changed; reinitializing presentation resources."sv;
+          BOOST_LOG(info) << session_label << " target size changed; reinitializing presentation resources."sv;
           presentation_reinit_requested = true;
           return false;
         }
@@ -1162,7 +1163,7 @@ namespace platf::dxgi {
               output_height,
               SWP_NOACTIVATE | SWP_SHOWWINDOW
             )) {
-          BOOST_LOG(warning) << "Local AR presenter could not follow the physical sink position: "sv
+          BOOST_LOG(warning) << session_label << " presenter could not follow the physical sink position: "sv
                              << GetLastError();
           presentation_reinit_requested = true;
           return false;
@@ -1343,23 +1344,23 @@ namespace platf::dxgi {
                                      display_epoch_at_open,
                                      platf::display_change_epoch(),
                                    })) {
-      BOOST_LOG(warning) << "Local AR Desktop Duplication failed repeatedly before stable capture without a "sv
+      BOOST_LOG(warning) << session_label << " Desktop Duplication failed repeatedly before stable capture without a "sv
                             "display-mode change; using Windows.Graphics.Capture for the rest of this session."sv;
     }
     if (presentation_reinit_requested && !stop_token.stop_requested()) {
       return local_presenter_result_e::reinit;
     }
     if ((capture_status == capture_e::reinit || capture_status == capture_e::error) && !stop_token.stop_requested()) {
-      BOOST_LOG(info) << "Local AR capture backend stopped; reinitializing the presenter."sv;
+      BOOST_LOG(info) << session_label << " capture backend stopped; reinitializing the presenter."sv;
       return local_presenter_result_e::reinit;
     }
     if (!stop_token.stop_requested() && !window_closed) {
-      BOOST_LOG(warning) << "Local AR capture stopped unexpectedly with status "sv
+      BOOST_LOG(warning) << session_label << " capture stopped unexpectedly with status "sv
                          << (int) capture_status << '.';
       return local_presenter_result_e::error;
     }
 
-    BOOST_LOG(info) << "Local AR capture and window input stopped; releasing presentation resources."sv;
+    BOOST_LOG(info) << session_label << " capture and window input stopped; releasing presentation resources."sv;
     return local_presenter_result_e::stopped;
   }
 }  // namespace platf::dxgi

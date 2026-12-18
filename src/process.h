@@ -333,9 +333,10 @@ namespace proc {
 
     /**
      * Release an inactive remote virtual desktop before local AR creates its own source.
-     * Active or connecting remote sessions are never terminated.
+     * Active or connecting remote sessions are never terminated. monitor_session only names the
+     * local session in the log: a shutter monitor session, or an AR glasses session.
      */
-    local_ar_handoff_e prepare_local_ar_handoff(const std::stop_source &construction_stop);
+    local_ar_handoff_e prepare_local_ar_handoff(const std::stop_source &construction_stop, bool monitor_session);
     /**
      * Give an orderly host shutdown one final bounded chance to finish deferred monitor removal
      * and the optional Explorer repair before the retirement workers are stopped.
