@@ -1748,17 +1748,114 @@ namespace platf::sbs_debug {
 
   namespace detail {
 
+    namespace {
+
+      // What the stages of one publication share. The first part is fixed by the captured job;
+      // the second is filled by the stages in the order they run.
+      struct publish_context {
+        const captured_dump_job &job;
+        const nlohmann::json &composite_runtime_provenance;
+        output_paths &paths;
+        std::error_code &error;
+
+        const frame &completed = job.completed;
+        const bool video_region = completed.depth_input_region.is_video_region();
+        const config::video_t::sbs_t &cfg = job.cfg;
+        const models::depth_coordinate_v2::model_preprocess_contract_t &capture_preprocess = *job.preprocess;
+        const bool hdr =
+          completed.color_space == models::input_color_space::scrgb_hdr;
+        const bool by_button = job.by_button;
+        const bool by_file = job.by_file;
+        const models::raw_model_provenance_t &model_identity = *completed.raw_model_provenance;
+        const normalization_state &normalization = job.normalization;
+        const bool depth_health_state_available =
+          job.depth_health_state_available;
+        const texture_snapshot &source = job.source;
+        const texture_snapshot &depth_input_source = completed.depth_input_region.is_video_region() ?
+                                                       job.depth_input_source :
+                                                       job.source;
+        const texture_snapshot &sbs = job.sbs;
+        // The text protection's records are captured together or not at all.
+        const bool text_active = !job.text_identity.empty();
+        const std::array<std::pair<const char *, const std::vector<std::uint8_t> *>, 2u> subtitle_artifacts {{
+          {"text_identity.u32", &job.text_identity},
+          {"text_band.rgba16f", &job.text_band.bytes},
+        }};
+        const texture_snapshot &v2_coordinate = job.v2_coordinate;
+        const texture_snapshot &v2_candidate = job.v2_candidate;
+        const texture_snapshot &v2_vertical = job.v2_vertical;
+        const texture_snapshot &v2_vertical_conditioned = job.v2_vertical_conditioned;
+        const texture_snapshot &v2_final = job.v2_final;
+        // Mapping and boundary attribution form one diagnostic transaction. A partial optional
+        // pass is omitted rather than publishing evidence that the current reader cannot join.
+        const bool warp_map_available =
+          job.warp_map_available && job.warp_mask_available;
+        const bool warp_mask_available = warp_map_available;
+        const texture_snapshot &warp_map = job.warp_map;
+        const texture_snapshot &warp_mask = job.warp_mask;
+        const std::uint32_t eye_width = sbs.desc.Width / 2u;
+        const std::uint32_t eye_height = sbs.desc.Height;
+        const float source_aspect =
+          static_cast<float>(source.desc.Width) /
+          static_cast<float>(source.desc.Height);
+        const float eye_aspect =
+          static_cast<float>(eye_width) / static_cast<float>(eye_height);
+        const float content_scale_x =
+          eye_aspect > source_aspect ? source_aspect / eye_aspect : 1.0f;
+        const float content_scale_y =
+          eye_aspect < source_aspect ? eye_aspect / source_aspect : 1.0f;
+        const std::string color_mode =
+          completed.color_space == models::input_color_space::scrgb_hdr  ? "scrgb_hdr" :
+          completed.color_space == models::input_color_space::linear_sdr ? "linear_sdr" :
+                                                                           "srgb";
+        const std::string color_preview_transform =
+          completed.color_space == models::input_color_space::scrgb_hdr ?
+            "luminance-preserving diagnostic tone map then sRGB OETF" :
+          completed.color_space == models::input_color_space::linear_sdr ?
+            "sRGB OETF" :
+            "none; values are already sRGB code values";
+        const std::string trigger_source =
+          by_button && by_file ? "button+file" : by_button ? "button" :
+                                                             "file";
+
+        nlohmann::json subtitle_conditioning;
+        std::array<std::string, 2u> subtitle_sha256 {};
+        raw_depth_dump_stats raw_stats;
+        nlohmann::json adaptive = nullptr;
+        bool adaptive_available = false;
+        gpu_trace_publication_t gpu_trace;
+        std::string raw_depth_sha256;
+        std::string model_input_sha256;
+        std::string model_input_shape_sha256;
+        std::string depth_input_region_sha256;
+        std::string subtitle_conditioning_sha256;
+        bool subtitle_hashes_complete = true;
+        nlohmann::json v2_summary = nullptr;
+        warp_map_dump_stats warp_map_stats;
+        std::string warp_map_sha256;
+        std::string warp_mask_sha256;
+        bool window_region_available = false;
+        std::string window_region_sha256;
+        std::string v2_coordinate_sha256;
+        std::string v2_candidate_sha256;
+        std::string v2_vertical_majorant_sha256;
+        std::string v2_vertical_conditioned_sha256;
+        std::string v2_final_sha256;
+        std::string v2_state_sha256;
+        std::string v2_frame_stats_sha256;
+        nlohmann::json artifacts;
+      };
+
+      // Runs the stages defined below publish_captured_dump() in the order the package is
+      // written. False means the temporary folder is incomplete and must be removed.
+      bool write_and_publish_package(publish_context &ctx);
+
+    }  // namespace
+
   dump_publish_result publish_captured_dump(const captured_dump_job &job) {
     dump_publish_result result;
     const auto &completed = job.completed;
-    const bool video_region = completed.depth_input_region.is_video_region();
-    const auto &cfg = job.cfg;
-    const auto &capture_preprocess = *job.preprocess;
-    const bool hdr =
-      completed.color_space == models::input_color_space::scrgb_hdr;
-    const bool by_button = job.by_button;
     const bool by_file = job.by_file;
-    const auto &model_identity = *completed.raw_model_provenance;
     nlohmann::json composite_runtime_provenance = nullptr;
     if (completed.composite_depth_runtime_provenance) {
       const auto &runtime = *completed.composite_depth_runtime_provenance;
@@ -1780,12 +1877,7 @@ namespace platf::sbs_debug {
     const std::filesystem::path &trigger = job.trigger;
     std::error_code error;
     output_paths paths;
-    bool success = false;
     try {
-      const auto &normalization = job.normalization;
-      const bool depth_health_state_available =
-        job.depth_health_state_available;
-
       if (
         !std::filesystem::create_directories(job.root, error) && error
       ) {
@@ -1802,1045 +1894,8 @@ namespace platf::sbs_debug {
         return result;
       }
 
-      do {
-        const auto &source = job.source;
-        const auto &depth_input_source = completed.depth_input_region.is_video_region() ?
-                                           job.depth_input_source :
-                                           job.source;
-        const auto &sbs = job.sbs;
-        // The text protection's records are captured together or not at all.
-        const bool text_active = !job.text_identity.empty();
-        // The rows of the analysed picture the matte and the band cover: the mask network's
-        // whole picture, or the rows of a mask the host was given (a text game's own text).
-        nlohmann::json mask_rows = nullptr;
-        bool mask_given = false;
-        if (const auto rows = text_mask_rows(completed); text_active && rows) {
-          mask_rows = {{"top", rows->top}, {"count", rows->count}, {"given", rows->given}};
-          mask_given = rows->given;
-        }
-        nlohmann::json subtitle_conditioning = text_active ?
-          nlohmann::json {
-            {"mode", "text-groups-v1"},
-            {"protection", "per-group-p05-p95-on-final-parallax"},
-            {"mask_rows", mask_rows},
-            {"mask", mask_given ? subtitle_given_mask_contract_json() :
-                                  subtitle_mask_contract_json(*completed.parallax_v2_shader_provenance, completed.text_mask_width, completed.text_mask_height)},
-            {"artifacts", {
-              {"identity", "text_identity.u32"},
-              {"band", "text_band.rgba16f"},
-              {"scene_field", "v2_final_parallax.f32"},
-            }},
-          } :
-          nlohmann::json {
-            {"mode", "none"},
-            {"protection", nullptr},
-            {"mask_rows", nullptr},
-            {"mask", nullptr},
-            {"artifacts", nlohmann::json::object()},
-          };
-        describe_game_layers(job, subtitle_conditioning);
-        const auto region_error = depth_input_region_error(completed);
-        if (!region_error.empty()) {
-          BOOST_LOG(warning) << "SBS debug dump: depth input region rejected: "sv
-                             << region_error << '.';
-          break;
-        }
-        if (
-          source.desc.Width != completed.depth_input_region.source_width ||
-          source.desc.Height != completed.depth_input_region.source_height ||
-          depth_input_source.desc.Width != completed.depth_input_region.width() ||
-          depth_input_source.desc.Height != completed.depth_input_region.height() ||
-          depth_input_source.desc.Format != source.desc.Format
-        ) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: full-source or analysis-source texture extent/format does "sv
-               "not match the authenticated depth input region."sv;
-          break;
-        }
-        const auto tensor_width = static_cast<std::uint32_t>(completed.field_width);
-        const auto tensor_height = static_cast<std::uint32_t>(completed.field_height);
-        if (
-          !scalar_tensor_snapshot_matches(
-            job.v2_coordinate,
-            tensor_width,
-            tensor_height
-          ) ||
-          !scalar_tensor_snapshot_matches(
-            job.v2_candidate,
-            tensor_width,
-            tensor_height
-          ) ||
-          !scalar_tensor_snapshot_matches(
-            job.v2_vertical,
-            tensor_width,
-            tensor_height
-          ) ||
-          !scalar_tensor_snapshot_matches(
-            job.v2_vertical_conditioned,
-            tensor_width,
-            tensor_height
-          ) ||
-          !scalar_tensor_snapshot_matches(job.v2_final, tensor_width, tensor_height)
-        ) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: a completed parallax-v2 tensor texture does not match "sv
-               "the authenticated model extent/R32_FLOAT contract."sv;
-          break;
-        }
-        const std::array<std::pair<const char *, const std::vector<std::uint8_t> *>, 2u> subtitle_artifacts {{
-          {"text_identity.u32", &job.text_identity},
-          {"text_band.rgba16f", &job.text_band.bytes},
-        }};
-        std::array<std::string, 2u> subtitle_sha256 {};
-        if (text_active) {
-          if (!detail::subtitle_band_layout_is_authenticated(
-                job.text_band.desc.Format, job.text_band.desc.Width, job.text_band.desc.Height,
-                job.text_band.row_bytes, job.text_band.bytes.size(), completed) ||
-              !detail::text_identity_matches_completion(
-                job.text_identity, job.v2_state, completed)) {
-            BOOST_LOG(warning)
-              << "SBS debug dump: the text protection's records do not agree with the completed observation."sv;
-            break;
-          }
-          bool written = true;
-          for (const auto &[name, bytes] : subtitle_artifacts) {
-            written = written && write_bytes(paths.temporary / name, bytes->data(), bytes->size());
-          }
-          written = written &&
-            write_bytes(paths.temporary / "render_source.bin", source.bytes.data(), source.bytes.size());
-          if (!written) break;
-        }
-        if (sbs.desc.Width < 2u || (sbs.desc.Width & 1u) != 0u) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: packed output width is not an even two-eye extent."sv;
-          break;
-        }
-        if (
-          !write_color_preview(
-            paths.temporary / "source.png",
-            source,
-            completed.color_space
-          ) ||
-          !write_color_preview(
-            paths.temporary / "depth_input_source.png",
-            depth_input_source,
-            completed.color_space
-          ) ||
-          !write_json(
-            paths.temporary / "depth_input_region.json",
-            depth_input_region_document(completed)
-          ) ||
-          !write_json(
-            paths.temporary / "subtitle_conditioning.json",
-            subtitle_conditioning
-          ) ||
-          !dump_model_input(
-            job.model_input,
-            completed.model_width,
-            completed.model_height,
-            paths.temporary,
-            capture_preprocess
-          )
-        ) {
-          break;
-        }
-
-        raw_depth_dump_stats raw_stats;
-        if (
-          !dump_raw_depth(
-            job.raw_depth,
-            completed.raw_width,
-            completed.raw_height,
-            paths.temporary,
-            raw_stats
-          ) ||
-          !write_color_preview(
-            paths.temporary / "sbs.png",
-            sbs,
-            completed.color_space
-          )
-        ) {
-          break;
-        }
-
-        nlohmann::json adaptive = nullptr;
-        bool adaptive_available = false;
-        if (depth_health_state_available) {
-          try {
-            adaptive_available = dump_adaptive_state(
-              job.adaptive_state,
-              normalization,
-              completed,
-              paths.temporary,
-              adaptive
-            );
-          } catch (...) {
-            // Depth-health state evidence is optional and has no live V2 geometry authority.
-          }
-        }
-        // The completion ring is optional diagnostic evidence. Missing resources, a torn ring,
-        // provenance mismatch, or publication failure omits only these three files; it must never
-        // reject the authenticated core Dump 3D package.
-        const auto gpu_trace = publish_gpu_trace_artifacts(
-          job, paths.temporary
-        );
-        // Bind provenance to the exact bytes that were successfully written into this
-        // transaction directory. Hashing the files (rather than reconstructed vectors) also
-        // covers byte order and the canonical JSON serialization of the input-shape contract.
-        const std::string raw_depth_sha256 = models::file_sha256_hex(
-          paths.temporary / "raw_depth.f32"
-        );
-        const std::string model_input_sha256 = models::file_sha256_hex(
-          paths.temporary / "model_input.f32"
-        );
-        const std::string model_input_shape_sha256 = models::file_sha256_hex(
-          paths.temporary / "model_input_shape.json"
-        );
-        const std::string depth_input_region_sha256 = models::file_sha256_hex(
-          paths.temporary / "depth_input_region.json"
-        );
-        const std::string subtitle_conditioning_sha256 = models::file_sha256_hex(
-          paths.temporary / "subtitle_conditioning.json"
-        );
-        bool subtitle_hashes_complete = true;
-        if (text_active) {
-          for (std::size_t index = 0u; index < subtitle_artifacts.size(); ++index) {
-            subtitle_sha256[index] = models::file_sha256_hex(paths.temporary / subtitle_artifacts[index].first);
-            subtitle_hashes_complete = subtitle_hashes_complete && !subtitle_sha256[index].empty();
-          }
-        }
-        if (!subtitle_hashes_complete || raw_depth_sha256.empty() || model_input_sha256.empty() ||
-            model_input_shape_sha256.empty() || depth_input_region_sha256.empty() ||
-            subtitle_conditioning_sha256.empty()) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: cannot hash the exact raw-model/domain artifacts; "sv
-               "publication aborted."sv;
-          break;
-        }
-
-        const auto &v2_coordinate = job.v2_coordinate;
-        const auto &v2_candidate = job.v2_candidate;
-        const auto &v2_vertical = job.v2_vertical;
-        const auto &v2_vertical_conditioned = job.v2_vertical_conditioned;
-        const auto &v2_final = job.v2_final;
-        nlohmann::json v2_summary = nullptr;
-        if (
-           !dump_v2_float_texture(
-             v2_coordinate,
-             paths.temporary,
-             "v2_coordinate"
-           ) ||
-           !dump_v2_float_texture(
-             v2_candidate,
-             paths.temporary,
-             "v2_candidate_parallax"
-           ) ||
-           !dump_v2_float_texture(
-             v2_vertical,
-             paths.temporary,
-             "v2_vertical_majorant"
-           ) ||
-           !dump_v2_float_texture(
-             v2_vertical_conditioned,
-             paths.temporary,
-             "v2_vertical_conditioned"
-           ) ||
-           !dump_v2_float_texture(
-             v2_final,
-             paths.temporary,
-             "v2_final_parallax"
-           ) ||
-           !dump_parallax_v2_state(
-             completed,
-             job.v2_state,
-             job.v2_frame_stats,
-             paths.temporary,
-             v2_summary
-           )
-        ) {
-          break;
-        }
-
-        // Mapping and boundary attribution form one diagnostic transaction. A partial optional
-        // pass is omitted rather than publishing evidence that the current reader cannot join.
-        const bool warp_map_available =
-          job.warp_map_available && job.warp_mask_available;
-        const bool warp_mask_available = warp_map_available;
-        warp_map_dump_stats warp_map_stats;
-        const auto &warp_map = job.warp_map;
-        const auto &warp_mask = job.warp_mask;
-        if (
-          (warp_map_available &&
-           !scalar_tensor_snapshot_matches(
-             warp_map,
-             sbs.desc.Width,
-             sbs.desc.Height
-           )) ||
-          (warp_mask_available &&
-           !bgra_mask_snapshot_matches(
-             warp_mask,
-             sbs.desc.Width,
-             sbs.desc.Height
-           ))
-        ) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: dump-only map/mask resources do not match the packed "sv
-               "output extent or format; publication aborted."sv;
-          break;
-        }
-        if (
-          warp_map_available &&
-          (!dump_warp_map(
-             warp_map,
-             source.desc.Width,
-             source.desc.Height,
-             paths.temporary,
-             warp_map_stats
-           ))
-        ) {
-          break;
-        }
-        if (
-          warp_mask_available &&
-          (!write_color_preview(
-             paths.temporary / "warp_mask.png",
-             warp_mask,
-             models::input_color_space::srgb
-           ))
-        ) {
-          break;
-        }
-        const std::string warp_map_sha256 = warp_map_available ?
-          models::file_sha256_hex(paths.temporary / "warp_map.f32") : std::string {};
-        const std::string warp_mask_sha256 = warp_mask_available ?
-          models::file_sha256_hex(paths.temporary / "warp_mask.png") : std::string {};
-        if (completed.depth_input_region.is_video_region()) {
-          if (!warp_map_available || !warp_mask_available) {
-            BOOST_LOG(warning)
-              << "SBS debug dump: ROI publication requires a full-source inverse map and "sv
-                 "boundary mask; publication aborted."sv;
-            break;
-          }
-          if (warp_map_sha256.empty() || warp_mask_sha256.empty()) {
-            BOOST_LOG(warning)
-              << "SBS debug dump: ROI inverse-map evidence could not be hashed; "sv
-                 "publication aborted."sv;
-            break;
-          }
-        } else if ((warp_map_available && warp_map_sha256.empty()) ||
-                   (warp_mask_available && warp_mask_sha256.empty())) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: optional inverse-map evidence could not be hashed; "sv
-               "publication aborted."sv;
-          break;
-        }
-
-        if (
-          sbs.desc.Width < 2u || (sbs.desc.Width & 1u) != 0u ||
-          source.desc.Width == 0u || source.desc.Height == 0u ||
-          sbs.desc.Height == 0u
-        ) {
-          break;
-        }
-        bool window_region_available = false;
-        std::string window_region_sha256;
-        if (completed.window_region) {
-          const auto validation = validate_window_region(
-            *completed.window_region,
-            completed.matched_frame_id,
-            source.desc.Width,
-            source.desc.Height
-          );
-          if (validation == window_region_error::none) {
-            window_region_available = write_json(
-              paths.temporary / "window_region.json",
-              window_region_document(*completed.window_region)
-            );
-            if (!window_region_available) {
-              BOOST_LOG(warning)
-                << "SBS debug dump: optional matched-frame window-region provenance could not be written; continuing without it."sv;
-            } else if (completed.depth_input_region.is_video_region()) {
-              window_region_sha256 = models::file_sha256_hex(
-                paths.temporary / "window_region.json"
-              );
-            }
-          } else {
-            BOOST_LOG(warning)
-              << "SBS debug dump: optional window-region provenance rejected ("sv
-              << window_region_error_name(validation)
-              << "); continuing without it."sv;
-          }
-        }
-        if (
-          completed.depth_input_region.is_video_region() &&
-          (!window_region_available || window_region_sha256.empty())
-        ) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: ROI publication requires exact matched-frame window-region "sv
-               "provenance; publication aborted."sv;
-          break;
-        }
-        const std::uint32_t eye_width = sbs.desc.Width / 2u;
-        const std::uint32_t eye_height = sbs.desc.Height;
-        const float source_aspect =
-          static_cast<float>(source.desc.Width) /
-          static_cast<float>(source.desc.Height);
-        const float eye_aspect =
-          static_cast<float>(eye_width) / static_cast<float>(eye_height);
-        const float content_scale_x =
-          eye_aspect > source_aspect ? source_aspect / eye_aspect : 1.0f;
-        const float content_scale_y =
-          eye_aspect < source_aspect ? eye_aspect / source_aspect : 1.0f;
-
-        // Bind every V2 geometry field to the exact bytes written into this transaction
-        // directory. Metadata-only descriptors let a truncated or internally inconsistent
-        // geometry dump validate cleanly, which silently poisons every downstream offline
-        // investigation that trusts validated dumps.
-        const std::string v2_coordinate_sha256 =
-          models::file_sha256_hex(paths.temporary / "v2_coordinate.f32");
-        const std::string v2_candidate_sha256 =
-          models::file_sha256_hex(paths.temporary / "v2_candidate_parallax.f32");
-        const std::string v2_vertical_majorant_sha256 =
-          models::file_sha256_hex(paths.temporary / "v2_vertical_majorant.f32");
-        const std::string v2_vertical_conditioned_sha256 =
-          models::file_sha256_hex(paths.temporary / "v2_vertical_conditioned.f32");
-        const std::string v2_final_sha256 =
-          models::file_sha256_hex(paths.temporary / "v2_final_parallax.f32");
-        const std::string v2_state_sha256 =
-          models::file_sha256_hex(paths.temporary / "v2_state.json");
-        const std::string v2_frame_stats_sha256 =
-          models::file_sha256_hex(paths.temporary / "v2_frame_stats.json");
-        if (v2_coordinate_sha256.empty() ||
-            v2_candidate_sha256.empty() ||
-            v2_vertical_majorant_sha256.empty() ||
-            v2_vertical_conditioned_sha256.empty() || v2_final_sha256.empty() ||
-            v2_state_sha256.empty() || v2_frame_stats_sha256.empty()) {
-          BOOST_LOG(warning)
-            << "SBS debug dump: failed to hash a written V2 geometry field; dump rejected."sv;
-          break;
-        }
-        nlohmann::json artifacts = nlohmann::json::object();
-        write_actual_draw_evidence(job, paths.temporary, artifacts);
-        artifacts["source.png"] = artifact_description(
-          true,
-          true,
-          "captured color supplied to Host SBS",
-          "Preview decoded according to the matched frame's declared transfer: direct sRGB, linear-SDR OETF, or HDR tone map plus OETF."
-        );
-        artifacts["depth_input_source.png"] = artifact_description(
-          true,
-          false,
-          "model-depth input source preview",
-          "Spatially exact full-source preview or post-completion reconstruction of the logical ROI source. Live ROI preprocessing samples the retained full matched texture directly; this transfer-aware PNG is diagnostic only, while model_input.f32 is numeric authority."
-        );
-        artifacts["depth_input_region.json"] = hashed_artifact_description(
-          true,
-          true,
-          "depth analysis input region",
-          "Authoritative full-source placement, crop-local analysis domain, and live-render embedding for every model/depth/parallax artifact in this matched package.",
-          depth_input_region_sha256
-        );
-        artifacts["subtitle_conditioning.json"] = hashed_artifact_description(
-          true,
-          true,
-          "subtitle protection descriptor",
-          "What protects text in this frame: none, or the text mask with the plane its pixels are held at.",
-          subtitle_conditioning_sha256
-        );
-        if (text_active) {
-          constexpr std::array<std::pair<const char *, const char *>, 2u> subtitle_stages {{
-            {"text mask identity",
-             "The 32 words that name the observation the text mask is of: frame, analysis generation, source, band, field, content and source time."},
-            {"text band",
-             "The band the mask was made from, at native size, as display colour; raw little-endian RGBA16F."},
-          }};
-          for (std::size_t index = 0u; index < subtitle_artifacts.size(); ++index) {
-            auto descriptor = hashed_artifact_description(
-              true, true, subtitle_stages[index].first, subtitle_stages[index].second,
-              subtitle_sha256[index]);
-            descriptor["byte_count"] = subtitle_artifacts[index].second->size();
-            artifacts[subtitle_artifacts[index].first] = std::move(descriptor);
-          }
-          for (const auto &[name, stage] : std::array<std::pair<const char *, const char *>, 1u> {{
-                 {"render_source.bin", "exact rendered native color source"},
-               }}) {
-            const auto digest = models::file_sha256_hex(paths.temporary / name);
-            if (digest.empty()) { subtitle_hashes_complete = false; break; }
-            auto descriptor = hashed_artifact_description(true, true, stage,
-              "Exact immutable selected-map input; raw native pixels or versioned tuple metadata.", digest);
-            descriptor["byte_count"] = std::filesystem::file_size(paths.temporary / name);
-            artifacts[name] = std::move(descriptor);
-          }
-          if (!subtitle_hashes_complete) break;
-        }
-        artifacts["gpu_trace_ring.u32"] = gpu_trace.available ?
-          hashed_artifact_description(
-            true,
-            false,
-            "diagnostic GPU accepted-root completion history",
-            "Raw little-endian 300-slot completion ring. This is diagnostic evidence only and has no rendering authority.",
-            gpu_trace.raw_sha256
-          ) :
-          artifact_description(
-            false,
-            false,
-            "diagnostic GPU accepted-root completion history",
-            "Optional diagnostic ring was unavailable, untrusted, torn, or could not be published; the core dump remains complete."
-          );
-        artifacts["gpu_trace.json"] = gpu_trace.available ?
-          hashed_artifact_description(
-            true,
-            false,
-            "decoded diagnostic GPU history",
-            "Chronological decoded records with raw transaction and SCT6 identity words plus authenticated device dispositions.",
-            gpu_trace.decoded_sha256
-          ) :
-          artifact_description(
-            false,
-            false,
-            "decoded diagnostic GPU history",
-            "Optional decoded trace is absent with the raw diagnostic ring."
-          );
-        artifacts["gpu_trace_contract.json"] = gpu_trace.available ?
-          hashed_artifact_description(
-            true,
-            false,
-            "diagnostic GPU trace wire contract",
-            "Exact ring offsets, receipt ABI, enum values, embedded state schemas, and authenticated shader source closure.",
-            gpu_trace.contract_sha256
-          ) :
-          artifact_description(
-            false,
-            false,
-            "diagnostic GPU trace wire contract",
-            "Optional trace contract is absent with the raw diagnostic ring."
-          );
-        artifacts["model_input.f32"] = hashed_artifact_description(
-          true,
-          true,
-          "exact neural-network input",
-          "Float32-le NCHW tensor after preprocessing and ImageNet normalization.",
-          model_input_sha256
-        );
-        artifacts["model_input_shape.json"] = hashed_artifact_description(
-          true,
-          true,
-          "model-input contract",
-          "Calibrated preprocess dimensions, layout, channels, normalization, and producer stage.",
-          model_input_shape_sha256
-        );
-        artifacts["raw_depth.f32"] = hashed_artifact_description(
-          true,
-          true,
-          "exact model output",
-          "Float32-le raw depth before normalization or temporal processing.",
-          raw_depth_sha256
-        );
-        artifacts["adaptive_state.json"] = artifact_description(
-          adaptive_available,
-          false,
-          "depth-health comparison state",
-          adaptive_available ?
-            "Comparison-only depth-health counters and normalization state; no live V2 geometry authority." :
-            "Unavailable; depth-health evidence never gates an authenticated live V2 dump."
-        );
-        artifacts["window_region.json"] = video_region ?
-          hashed_artifact_description(
-            true,
-            true,
-            "matched-frame window region provenance",
-            "Validated semantic rectangle, authority kind, stable identity, freshness, and causal provenance from which the authoritative ROI input region was planned; not renderer authority by itself.",
-            window_region_sha256
-          ) :
-          artifact_description(
-            window_region_available,
-            false,
-            "matched-frame window region provenance",
-            "Validated half-open capture rectangle, source extent, authority kind, identity, and freshness; provenance only and never independent renderer authority."
-          );
-        artifacts["v2_coordinate.f32"] = hashed_artifact_description(
-          true,
-          true,
-          "parallax-v2 canonical coordinate diagnostic",
-          "Exact float32-le unbounded canonical coordinate u; diagnostic only and never used by the live renderer.",
-          v2_coordinate_sha256
-        );
-        artifacts["v2_candidate_parallax.f32"] = hashed_artifact_description(
-          true,
-          true,
-          "parallax-v2 pre-limiter candidate displacement",
-          video_region ?
-            "Exact immutable signed one-eye ROI-local source-U before the spatial limiter; geometry evidence only and never renderer authority without depth_input_region embedding." :
-            "Exact immutable signed one-eye full-source-U before the spatial limiter; geometry evidence only, never live render authority.",
-          v2_candidate_sha256
-        );
-        artifacts["v2_vertical_majorant.f32"] = hashed_artifact_description(
-          true,
-          false,
-          "parallax-v2 vertical shear-limiter intermediate",
-          video_region ?
-            "Exact signed one-eye ROI-local source-U for the least column-wise upper envelope v+ >= candidate with |dv+/dy| <= max_vertical_shear/content_width; crop-local diagnostic evidence only." :
-            "Exact signed one-eye full-source-U for the least column-wise upper envelope v+ >= candidate with |dv+/dy| <= max_vertical_shear/content_width; diagnostic evidence only.",
-          v2_vertical_majorant_sha256
-        );
-        artifacts["v2_vertical_conditioned.f32"] = hashed_artifact_description(
-          true,
-          false,
-          "parallax-v2 orientation-selective vertical conditioner",
-          video_region ?
-            "Exact signed one-eye ROI-local source-U after the fixed 75/25 share of the column upper/lower envelopes; may raise or lower the crop-local candidate while preserving the vertical shear bound." :
-            "Exact signed one-eye full-source-U after the fixed 75/25 share of the column upper/lower envelopes; may raise or lower candidate while preserving the vertical shear bound.",
-          v2_vertical_conditioned_sha256
-        );
-        artifacts["v2_final_parallax.f32"] = hashed_artifact_description(
-          true,
-          true,
-          "parallax-v2 final displacement field of the scene",
-          video_region ?
-            "Exact one-eye ROI-local source-U field after the limiter. Live renderer authority is this field together with depth_input_region embedding. Text is not in it." :
-            "Exact one-eye full-source-U field after the limiter; the live V2 render position authority. Text is not in it.",
-          v2_final_sha256
-        );
-        artifacts["v2_state.json"] = hashed_artifact_description(
-          true,
-          true,
-          "parallax-v2 shot calibration and attenuation state",
-          "Independent typed state bound to the exact coordinate contract tag.",
-          v2_state_sha256
-        );
-        artifacts["v2_frame_stats.json"] = hashed_artifact_description(
-          true,
-          true,
-          "parallax-v2 current-frame moments",
-          "Independent mean/std/min/max state bound to the exact coordinate contract tag.",
-          v2_frame_stats_sha256
-        );
-        artifacts["warp_map.f32"] = warp_map_available ?
-          hashed_artifact_description(
-            true,
-            video_region,
-            video_region ? "exact full-source inverse-warp mapping" :
-                           "exact inverse-warp mapping",
-            video_region ?
-              "Raw normalized full-source U selected by production Reproject after crop-local field embedding and the outside-only zero-plane collar." :
-              "Raw normalized source-U selected by the production Reproject function.",
-            warp_map_sha256
-          ) :
-          artifact_description(
-            false,
-            false,
-            "exact inverse-warp mapping",
-            "Unavailable because the matching dump-only mapping pass could not be created."
-          );
-        artifacts["warp_mask.png"] = warp_mask_available ?
-          hashed_artifact_description(
-            true,
-            video_region,
-            "V2 boundary-extrapolation mask",
-            "Red marks inverse samples outside the finite source interval that the live renderer clamps to the nearest boundary column; V2 has no internal owner selection or synthetic fill.",
-            warp_mask_sha256
-          ) :
-          artifact_description(
-            false,
-            false,
-            "V2 boundary-extrapolation mask",
-            "Unavailable because the matching dump-only mask pass could not be created."
-          );
-        artifacts["sbs.png"] = artifact_description(
-          true,
-          true,
-          "packed Host-SBS output",
-          "Final packed stereo preview using the same matched-frame transfer handling as source.png."
-        );
-        artifacts["meta.txt"] = artifact_description(
-          true,
-          true,
-          "human-readable summary",
-          "Compact compatibility summary; dump_manifest.json is authoritative."
-        );
-        artifacts["dump_manifest.json"] = artifact_description(
-          true,
-          true,
-          "package contract",
-          "Authoritative dimensions, formats, settings, stage descriptions, and availability."
-        );
-
-        nlohmann::json dimensions {
-          {"source", texture_description(source)},
-          {"analysis_source", texture_description(depth_input_source)},
-          {"model_input", {
-                            {"width", completed.model_width},
-                            {"height", completed.model_height},
-                            {"channels", 3},
-                            {"layout", "NCHW"},
-                            {"dtype", "float32-le"},
-                          }},
-          {"raw_depth", {
-                          {"width", completed.raw_width},
-                          {"height", completed.raw_height},
-                          {"format", "float32-le structured buffer"},
-                        }},
-          {"normalized_depth", nullptr},
-          {"packed_sbs", texture_description(sbs)},
-          {"eye", {
-                    {"width", eye_width},
-                    {"height", eye_height},
-                  }},
-          {"content_fit", {
-                            {"scale_x", content_scale_x},
-                            {"scale_y", content_scale_y},
-                          }},
-        };
-        if (warp_map_available) {
-          dimensions["warp_map"] = texture_description(warp_map);
-        } else {
-          dimensions["warp_map"] = nullptr;
-        }
-        if (warp_mask_available) {
-          dimensions["warp_mask"] = texture_description(warp_mask);
-        } else {
-          dimensions["warp_mask"] = nullptr;
-        }
-        dimensions["v2_coordinate"] = texture_description(v2_coordinate);
-        dimensions["v2_candidate_parallax"] =
-          texture_description(v2_candidate);
-        dimensions["v2_vertical_majorant"] =
-          texture_description(v2_vertical);
-        dimensions["v2_vertical_conditioned"] =
-          texture_description(v2_vertical_conditioned);
-        if (text_active) {
-          dimensions["render_source"] = texture_description(source);
-          dimensions["text_band"] = texture_description(job.text_band);
-          dimensions["text_identity"] = {
-            {"word_count", text_identity_word_count},
-            {"format", "uint32-le structured buffer"},
-          };
-        }
-        dimensions["v2_final_parallax"] = texture_description(v2_final);
-
-        const std::string color_mode =
-          completed.color_space == models::input_color_space::scrgb_hdr  ? "scrgb_hdr" :
-          completed.color_space == models::input_color_space::linear_sdr ? "linear_sdr" :
-                                                                           "srgb";
-        const std::string color_preview_transform =
-          completed.color_space == models::input_color_space::scrgb_hdr ?
-            "luminance-preserving diagnostic tone map then sRGB OETF" :
-          completed.color_space == models::input_color_space::linear_sdr ?
-            "sRGB OETF" :
-            "none; values are already sRGB code values";
-        const std::string trigger_source =
-          by_button && by_file ? "button+file" : by_button ? "button" :
-                                                             "file";
-        const nlohmann::json state_shader_source =
-          parallax_v2_shader_identity_json(
-            *completed.parallax_v2_shader_provenance
-          );
-        const nlohmann::json warp_map_contract = warp_map_available ?
-          nlohmann::json {
-            {"available", true},
-            {"schema", 3},
-            {"artifact", "warp_map.f32"},
-            {"width", warp_map_stats.width},
-            {"height", warp_map_stats.height},
-            {"eye_width", warp_map_stats.eye_width},
-            {"eye_height", warp_map_stats.eye_height},
-            {"source_width", source.desc.Width},
-            {"source_height", source.desc.Height},
-            {"content_scale_x", warp_map_stats.content_scale_x},
-            {"content_scale_y", warp_map_stats.content_scale_y},
-            {"dtype", "float32-le"},
-            {"layout", "row-major"},
-            {"channels", {"raw_reproject_source_u_normalized"}},
-            {"validity", {
-              {"content", "derive from content_scale_x/content_scale_y and packed output coordinate"},
-              {"inverse", video_region ?
-                "pre-clamp U from crop-local ordinary Base inverse with depth_input_region embedding" :
-                "pre-clamp U from ordinary Base inverse"},
-              {"mask", "warp_mask.png red marks finite-source boundary extrapolation; V2 has no internal owner or synthetic-fill path"},
-            }},
-            {"live_sample_source_u_normalized", "clamp(raw_reproject_source_u_normalized, 0, 1)"},
-            {"derived_inverse_displacement_output_eye_px", "(raw_reproject_source_u_normalized - aspect_fitted_unwarped_source_u) * content_scale_x * eye_width"},
-            {"derived_signed_binocular_disparity_px", "invert both eye maps at common source-U samples; x_right - x_left"},
-          } :
-          nlohmann::json {
-            {"available", false},
-            {"schema", 3},
-            {"artifact", nullptr},
-          };
-        auto selected_map = nlohmann::json::parse(models::depth_coordinate_v2::selected_map_contract_json);
-        selected_map["render_enabled"] = completed.subtitle_render_enabled;
-        nlohmann::json manifest {
-          {"schema", 55},
-          {"capture", "one matched, completed Host-SBS frame"},
-          {"capture_status", "complete"},
-          {"published_atomically", true},
-          {"host_sbs_mode", "ai"},
-          {"trigger", trigger_source},
-          {"matched_frame_id", completed.matched_frame_id},
-          {"matched_observation_timestamp_us", completed.matched_observation_timestamp_us},
-          {"depth_model", completed.depth_model},
-          {"composite_runtime_provenance", composite_runtime_provenance},
-          {"color_mode", color_mode},
-          {"color_preview_transform", color_preview_transform},
-          {"hdr_preview", hdr ? color_preview_transform : "not applied"},
-          {"cuda_graph_active", completed.cuda_graph_active},
-          {"float_previews", {
-            {"packaged", false},
-            {"generator", "tools/sbsbench/generate_dump_previews.py"},
-            {"normalization", "finite p2-p98 computed on demand"},
-          }},
-          {"renderer", {
-                         {"authority", video_region ?
-                           "authenticated ordinary Base inverse with depth-input-region embedding" :
-                           "authenticated-ordinary-base-inverse"},
-                         {"parallax_v2_render_requested", true},
-                         {"parallax_v2_render_selected", true},
-                         {"mapping_artifacts_match_selected_renderer", warp_map_available && warp_mask_available},
-                         {"actual_draw_renderer", {
-                           {"schema", 2u},
-                           {"kind", "ordinary-base-v1"},
-                           {"source_closure_sha256", ""},
-                           {"mapping_role", "authenticated Base inverse diagnostic"},
-                           {"evidence_artifact", "actual_draw_evidence.json"},
-                         }},
-                         {"parallax_v2_position_field", video_region ? "ordinary Base inverse + depth_input_region embedding" : "ordinary Base inverse"},
-                         {"parallax_v2_coordinate_role", "v2_coordinate is diagnostic only; it has no renderer authority"},
-                         {"parallax_v2_vertical_majorant_role", "least column-wise upper envelope v+ >= candidate with adjacent-row source-U change <= max_vertical_shear/content_width; diagnostic evidence only"},
-                         {"parallax_v2_vertical_conditioned_role", "fixed 75/25 share of column upper/lower envelopes; may raise or lower candidate and feeds the row majorant"},
-                         {"parallax_v2_conditioner_role", "the ordinary inverse samples the slope-limited eye field including any text groups"},
-                         {"parallax_v2_inverse", "at-most-11-step authenticated Base inverse; no subtitle selector or synthetic fill"},
-                         {"collar_defocus", nlohmann::json {
-                              {"enabled", false},
-                              {"role", "disabled after live hand-boundary halo regression; live color uses one linear sample at the inverse-warped coordinate"},
-                              {"kernel", "none"},
-                              {"hdr", "native source sample; no clamp, tone map, or gamma conversion"},
-                            }},
-                         {"live_shader_source", nlohmann::json {
-                              {"source_closure_schema", models::host_sbs_shader_cache::source_closure_schema},
-                              {"source_compile_flags", models::host_sbs_shader_cache::shader_compile_flags},
-                              {"source_macro_count", 0u},
-                              {"source_closure_sha256", completed.parallax_v2_live_renderer_source_closure_sha256},
-                              {"source_file", std::string {models::host_sbs_shader_cache::parallax_v2_live_renderer.filename}},
-                              {"entrypoint", std::string {models::host_sbs_shader_cache::parallax_v2_live_renderer.entrypoint}},
-                              {"target", std::string {models::host_sbs_shader_cache::parallax_v2_live_renderer.target}},
-                              {"diagnostic_source_closure_sha256", std::string {models::host_sbs_shader_cache::parallax_v2_live_diagnostic_source_closure_sha256}},
-                              {"mapping_source_file", std::string {models::host_sbs_shader_cache::parallax_v2_live_mapping.filename}},
-                              {"mapping_entrypoint", std::string {models::host_sbs_shader_cache::parallax_v2_live_mapping.entrypoint}},
-                              {"mask_source_file", std::string {models::host_sbs_shader_cache::parallax_v2_live_mask.filename}},
-                              {"mask_entrypoint", std::string {models::host_sbs_shader_cache::parallax_v2_live_mask.entrypoint}},
-                            }},
-                       }},
-          {"dimensions", std::move(dimensions)},
-          {"warp_map_contract", warp_map_contract},
-          {"selected_map", std::move(selected_map)},
-          {"final_parallax", {
-            {"contract_schema",
-             models::depth_coordinate_v2::final_parallax_contract_schema},
-            {"artifact", "v2_final_parallax.f32"},
-            {"warp_input_artifact", "v2_final_parallax.f32"},
-            {"authority", std::string {
-              models::depth_coordinate_v2::final_parallax_authority
-            }},
-            {"publication_policy", std::string {
-              models::depth_coordinate_v2::final_parallax_publication_policy
-            }},
-            {"reuse_policy", std::string {
-              models::depth_coordinate_v2::final_parallax_reuse_policy
-            }},
-            {"invalid_policy", std::string {
-              models::depth_coordinate_v2::final_parallax_invalid_policy
-            }},
-            {"current_rgb_policy", std::string {
-              models::depth_coordinate_v2::final_parallax_current_rgb_policy
-            }},
-            {"warp_relation", "the scene's field the ordinary mapping reads; text is not in it"},
-          }},
-          {"normalization", adaptive_available ?
-             nlohmann::json {
-               {"role", "comparison-only depth-health state; no live V2 geometry authority"},
-               {"effective_lower", normalization.lower},
-               {"effective_upper", normalization.upper},
-               {"initialized", normalization.initialized > 0.5f},
-               {"initialized_value", normalization.initialized},
-               {"frame_state", normalization_frame_state_name(normalization.frame_state)},
-               {"frame_state_value", normalization.frame_state},
-             } : nlohmann::json {nullptr}},
-          {"raw_depth_statistics", {
-                                     {"finite_count", raw_stats.finite_count},
-                                     {"sample_count", static_cast<std::uint64_t>(raw_stats.width) * raw_stats.height},
-                                      {"finite_fraction", static_cast<double>(raw_stats.finite_count) / (static_cast<double>(raw_stats.width) * raw_stats.height)},
-                                      {"minimum", raw_stats.minimum},
-                                      {"maximum", raw_stats.maximum},
-                                    }},
-          {"adaptive_summary", adaptive_available ? adaptive["decoded"] :
-                                                     nlohmann::json {nullptr}},
-          {"depth_input_region", {
-            {"available", true},
-            {"artifact", "depth_input_region.json"},
-            {"mode", video_region ? "window-region" : "full-source"},
-            {"geometry_authority", true},
-            {"renderer_authority", true},
-          }},
-          {"window_region", {
-            {"available", window_region_available},
-            {"artifact", window_region_available ?
-              nlohmann::json("window_region.json") : nlohmann::json(nullptr)},
-            {"observer_status", completed.window_region_observer_status},
-            {"mapping_status", completed.window_region_mapping_status},
-            {"geometry_authority", false},
-            {"renderer_authority", false},
-          }},
-          {"subtitle_conditioning", subtitle_conditioning},
-          {"gpu_trace", gpu_trace.available ?
-            gpu_trace.summary :
-            nlohmann::json {
-              {"available", false},
-              {"required", false},
-              {"rendering_authority", false},
-              {"raw_artifact", nullptr},
-              {"decoded_artifact", nullptr},
-              {"contract_artifact", nullptr},
-            }},
-          {"parallax_v2_state", {
-                                   {"shader_source", state_shader_source},
-                                   {"state", std::move(v2_summary)},
-                                 }},
-          {"config", config_json(
-                       cfg,
-                       completed,
-                       completed.depth_model,
-                       completed.raw_model_provenance->depth_model_url
-                     )},
-          {"artifacts", std::move(artifacts)},
-        };
-        manifest[std::string {
-            models::depth_coordinate_v2::capture_provenance_manifest_key
-          }] = {
-            {"schema", models::depth_coordinate_v2::capture_provenance_schema},
-            {"binding", std::string {
-                          models::depth_coordinate_v2::capture_provenance_binding
-                        }},
-            {"depth_model", model_identity.depth_model},
-            {"depth_model_url", model_identity.depth_model_url},
-            {"onnx_sha256", model_identity.onnx_sha256},
-            {"preprocess_profile", model_identity.preprocess_profile},
-            {"preprocess_source_closure_sha256",
-             model_identity.preprocess_source_closure_sha256},
-            {"raw_depth_sha256", raw_depth_sha256},
-            {"model_input_sha256", model_input_sha256},
-            {"model_input_shape_sha256", model_input_shape_sha256},
-          };
-
-        std::ostringstream meta;
-        meta.imbue(std::locale::classic());
-        meta << std::setprecision(std::numeric_limits<float>::max_digits10)
-             << "depth_model=" << completed.depth_model << '\n'
-             << "color_mode=" << color_mode << '\n'
-             << "trigger=" << trigger_source << '\n'
-             << "matched_frame_id=" << completed.matched_frame_id << '\n'
-             << "source_width=" << source.desc.Width << '\n'
-             << "source_height=" << source.desc.Height << '\n'
-             << "depth_input_mode="
-             << (video_region ? "window-region" : "full-source") << '\n'
-             << "depth_input_left=" << completed.depth_input_region.left << '\n'
-             << "depth_input_top=" << completed.depth_input_region.top << '\n'
-             << "depth_input_right=" << completed.depth_input_region.right << '\n'
-             << "depth_input_bottom=" << completed.depth_input_region.bottom << '\n'
-             << "parallax_v2_window_multiplier=" << completed.parallax_v2_window_multiplier << '\n'
-             << "parallax_v2_zero_adjustment=" << completed.parallax_v2_zero_adjustment << '\n'
-             << "parallax_v2_mapping_gain=" << completed.parallax_v2_requested_gain * completed.parallax_v2_window_multiplier << '\n'
-             << "depth_input_analysis_generation="
-             << completed.depth_input_region.analysis_generation << '\n'
-             << "depth_input_domain_reset="
-             << (completed.input_domain_reset ? "true" : "false") << '\n'
-             << "depth_input_region_sha256=" << depth_input_region_sha256 << '\n'
-             << "packed_sbs_width=" << sbs.desc.Width << '\n'
-             << "packed_sbs_height=" << sbs.desc.Height << '\n'
-             << "eye_width=" << eye_width << '\n'
-             << "eye_height=" << eye_height << '\n'
-             << "model_input_width=" << completed.model_width << '\n'
-             << "model_input_height=" << completed.model_height << '\n'
-             << "raw_depth_width=" << raw_stats.width << '\n'
-             << "raw_depth_height=" << raw_stats.height << '\n'
-             << "raw_depth_finite_fraction="
-             << static_cast<double>(raw_stats.finite_count) /
-                  (static_cast<double>(raw_stats.width) * raw_stats.height)
-             << '\n'
-             << "raw_depth_min=" << raw_stats.minimum << '\n'
-             << "raw_depth_max=" << raw_stats.maximum << '\n'
-             << "depth_health_diagnostics_available="
-             << (adaptive_available ? "true" : "false") << '\n'
-             << "normalization_effective_lower=" << normalization.lower << '\n'
-             << "normalization_effective_upper=" << normalization.upper << '\n'
-             << "normalization_initialized=" << normalization.initialized << '\n'
-             << "normalization_frame_state=" << normalization.frame_state << '\n'
-             << "cuda_graph_active="
-             << (completed.cuda_graph_active ? "true" : "false") << '\n'
-             << "final_parallax_artifact=v2_final_parallax.f32\n"
-             << "warp_map_available=" << (warp_map_available ? "true" : "false")
-             << '\n'
-             << "warp_mask_available=" << (warp_mask_available ? "true" : "false")
-             << '\n'
-             << "window_region_available="
-             << (window_region_available ? "true" : "false") << '\n'
-             << "window_region_observer_status="
-             << completed.window_region_observer_status << '\n'
-             << "window_region_mapping_status="
-             << completed.window_region_mapping_status << '\n'
-             << "parallax_v2_render_requested=true\n"
-             << "parallax_v2_render_selected=true\n"
-             << "renderer_authority="
-             << (video_region ?
-                   "authenticated ordinary Base inverse with depth-input-region embedding" :
-                   "authenticated-ordinary-base-inverse")
-             << '\n'
-             << "final_parallax_warp_relation=scene-field-read-by-ordinary-mapping\n"
-             << "collar_defocus_enabled=false\n"
-             << "collar_defocus_kernel=none\n"
-             << "parallax_v2_live_renderer_source_closure_sha256="
-             << completed.parallax_v2_live_renderer_source_closure_sha256 << '\n'
-             << "raw_model_provenance=authoritative\n"
-             << "raw_model_preprocess_profile="
-             << model_identity.preprocess_profile
-             << '\n'
-             << "raw_model_preprocess_source_closure_sha256="
-             << model_identity.preprocess_source_closure_sha256
-             << '\n';
-        if (video_region) {
-          // A readable summary of the verified plan. The hashed region document remains
-          // authoritative for the actual high-grid content and its placement in the source.
-          const auto &plan = *completed.depth_video_plan;
-          meta << "depth_roi_coarse_width=" << plan.tensor_shape.width << '\n'
-               << "depth_roi_coarse_height=" << plan.tensor_shape.height << '\n'
-               << "depth_roi_padded_area_fraction=" << plan.padded_area_fraction << '\n';
-        }
-        const auto &shader_identity = *completed.parallax_v2_shader_provenance;
-        meta << "parallax_v2_shader_source_closure_schema="
-             << shader_identity.source_closure_schema << '\n'
-             << "parallax_v2_shader_source_compile_flags="
-             << shader_identity.source_compile_flags << '\n'
-             << "parallax_v2_shader_source_macro_count="
-             << shader_identity.source_macro_count << '\n'
-             << "parallax_v2_shader_source_closure_sha256="
-             << shader_identity.source_closure_sha256 << '\n';
-        if (
-          !write_text(paths.temporary / "meta.txt", meta.str()) ||
-          !write_json(paths.temporary / "dump_manifest.json", manifest)
-        ) {
-          break;
-        }
-
-        error.clear();
-        std::filesystem::rename(paths.temporary, paths.final, error);
-        if (error) {
-          BOOST_LOG(warning) << "SBS debug dump: atomic directory publication failed: "
-                             << error.message();
-          break;
-        }
-        success = true;
-      } while (false);
-
-      if (!success) {
+      publish_context ctx {job, composite_runtime_provenance, paths, error};
+      if (!write_and_publish_package(ctx)) {
         error.clear();
         std::filesystem::remove_all(paths.temporary, error);
         BOOST_LOG(warning)
@@ -2908,6 +1963,1091 @@ namespace platf::sbs_debug {
     result.published_path = paths.final;
     return result;
   }
+
+    namespace {
+
+      // What protects text in this frame, as subtitle_conditioning.json and the manifest say it.
+      void describe_subtitle_conditioning(publish_context &ctx) {
+        // The rows of the analysed picture the matte and the band cover: the mask network's
+        // whole picture, or the rows of a mask the host was given (a text game's own text).
+        nlohmann::json mask_rows = nullptr;
+        bool mask_given = false;
+        if (const auto rows = text_mask_rows(ctx.completed); ctx.text_active && rows) {
+          mask_rows = {{"top", rows->top}, {"count", rows->count}, {"given", rows->given}};
+          mask_given = rows->given;
+        }
+        ctx.subtitle_conditioning = ctx.text_active ?
+          nlohmann::json {
+            {"mode", "text-groups-v1"},
+            {"protection", "per-group-p05-p95-on-final-parallax"},
+            {"mask_rows", mask_rows},
+            {"mask", mask_given ? subtitle_given_mask_contract_json() :
+                                  subtitle_mask_contract_json(*ctx.completed.parallax_v2_shader_provenance, ctx.completed.text_mask_width, ctx.completed.text_mask_height)},
+            {"artifacts", {
+              {"identity", "text_identity.u32"},
+              {"band", "text_band.rgba16f"},
+              {"scene_field", "v2_final_parallax.f32"},
+            }},
+          } :
+          nlohmann::json {
+            {"mode", "none"},
+            {"protection", nullptr},
+            {"mask_rows", nullptr},
+            {"mask", nullptr},
+            {"artifacts", nlohmann::json::object()},
+          };
+        describe_game_layers(ctx.job, ctx.subtitle_conditioning);
+      }
+
+      // Nothing is written for a capture whose textures disagree with its authenticated extents.
+      bool validate_captured_set(publish_context &ctx) {
+        const auto region_error = depth_input_region_error(ctx.completed);
+        if (!region_error.empty()) {
+          BOOST_LOG(warning) << "SBS debug dump: depth input region rejected: "sv
+                             << region_error << '.';
+          return false;
+        }
+        if (
+          ctx.source.desc.Width != ctx.completed.depth_input_region.source_width ||
+          ctx.source.desc.Height != ctx.completed.depth_input_region.source_height ||
+          ctx.depth_input_source.desc.Width != ctx.completed.depth_input_region.width() ||
+          ctx.depth_input_source.desc.Height != ctx.completed.depth_input_region.height() ||
+          ctx.depth_input_source.desc.Format != ctx.source.desc.Format
+        ) {
+          BOOST_LOG(warning)
+            << "SBS debug dump: full-source or analysis-source texture extent/format does "sv
+               "not match the authenticated depth input region."sv;
+          return false;
+        }
+        const auto tensor_width = static_cast<std::uint32_t>(ctx.completed.field_width);
+        const auto tensor_height = static_cast<std::uint32_t>(ctx.completed.field_height);
+        if (
+          !scalar_tensor_snapshot_matches(
+            ctx.job.v2_coordinate,
+            tensor_width,
+            tensor_height
+          ) ||
+          !scalar_tensor_snapshot_matches(
+            ctx.job.v2_candidate,
+            tensor_width,
+            tensor_height
+          ) ||
+          !scalar_tensor_snapshot_matches(
+            ctx.job.v2_vertical,
+            tensor_width,
+            tensor_height
+          ) ||
+          !scalar_tensor_snapshot_matches(
+            ctx.job.v2_vertical_conditioned,
+            tensor_width,
+            tensor_height
+          ) ||
+          !scalar_tensor_snapshot_matches(ctx.job.v2_final, tensor_width, tensor_height)
+        ) {
+          BOOST_LOG(warning)
+            << "SBS debug dump: a completed parallax-v2 tensor texture does not match "sv
+               "the authenticated model extent/R32_FLOAT contract."sv;
+          return false;
+        }
+        return true;
+      }
+
+      // The text protection's records and the exact source they were rendered from.
+      bool write_text_protection_records(publish_context &ctx) {
+        if (ctx.text_active) {
+          if (!detail::subtitle_band_layout_is_authenticated(
+                ctx.job.text_band.desc.Format, ctx.job.text_band.desc.Width, ctx.job.text_band.desc.Height,
+                ctx.job.text_band.row_bytes, ctx.job.text_band.bytes.size(), ctx.completed) ||
+              !detail::text_identity_matches_completion(
+                ctx.job.text_identity, ctx.job.v2_state, ctx.completed)) {
+            BOOST_LOG(warning)
+              << "SBS debug dump: the text protection's records do not agree with the completed observation."sv;
+            return false;
+          }
+          bool written = true;
+          for (const auto &[name, bytes] : ctx.subtitle_artifacts) {
+            written = written && write_bytes(ctx.paths.temporary / name, bytes->data(), bytes->size());
+          }
+          written = written &&
+            write_bytes(ctx.paths.temporary / "render_source.bin", ctx.source.bytes.data(), ctx.source.bytes.size());
+          if (!written) return false;
+        }
+        return true;
+      }
+
+      // The previews, the region and subtitle documents, and the model's exact input and output.
+      bool write_source_and_model_artifacts(publish_context &ctx) {
+        if (ctx.sbs.desc.Width < 2u || (ctx.sbs.desc.Width & 1u) != 0u) {
+          BOOST_LOG(warning)
+            << "SBS debug dump: packed output width is not an even two-eye extent."sv;
+          return false;
+        }
+        if (
+          !write_color_preview(
+            ctx.paths.temporary / "source.png",
+            ctx.source,
+            ctx.completed.color_space
+          ) ||
+          !write_color_preview(
+            ctx.paths.temporary / "depth_input_source.png",
+            ctx.depth_input_source,
+            ctx.completed.color_space
+          ) ||
+          !write_json(
+            ctx.paths.temporary / "depth_input_region.json",
+            depth_input_region_document(ctx.completed)
+          ) ||
+          !write_json(
+            ctx.paths.temporary / "subtitle_conditioning.json",
+            ctx.subtitle_conditioning
+          ) ||
+          !dump_model_input(
+            ctx.job.model_input,
+            ctx.completed.model_width,
+            ctx.completed.model_height,
+            ctx.paths.temporary,
+            ctx.capture_preprocess
+          )
+        ) {
+          return false;
+        }
+        if (
+          !dump_raw_depth(
+            ctx.job.raw_depth,
+            ctx.completed.raw_width,
+            ctx.completed.raw_height,
+            ctx.paths.temporary,
+            ctx.raw_stats
+          ) ||
+          !write_color_preview(
+            ctx.paths.temporary / "sbs.png",
+            ctx.sbs,
+            ctx.completed.color_space
+          )
+        ) {
+          return false;
+        }
+        return true;
+      }
+
+      // Depth-health state and the GPU trace are optional; neither can fail the package.
+      void write_optional_diagnostics(publish_context &ctx) {
+        if (ctx.depth_health_state_available) {
+          try {
+            ctx.adaptive_available = dump_adaptive_state(
+              ctx.job.adaptive_state,
+              ctx.normalization,
+              ctx.completed,
+              ctx.paths.temporary,
+              ctx.adaptive
+            );
+          } catch (...) {
+            // Depth-health state evidence is optional and has no live V2 geometry authority.
+          }
+        }
+        // The completion ring is optional diagnostic evidence. Missing resources, a torn ring,
+        // provenance mismatch, or publication failure omits only these three files; it must never
+        // reject the authenticated core Dump 3D package.
+        ctx.gpu_trace = publish_gpu_trace_artifacts(
+          ctx.job, ctx.paths.temporary
+        );
+      }
+
+      bool hash_model_artifacts(publish_context &ctx) {
+        // Bind provenance to the exact bytes that were successfully written into this
+        // transaction directory. Hashing the files (rather than reconstructed vectors) also
+        // covers byte order and the canonical JSON serialization of the input-shape contract.
+        ctx.raw_depth_sha256 = models::file_sha256_hex(
+          ctx.paths.temporary / "raw_depth.f32"
+        );
+        ctx.model_input_sha256 = models::file_sha256_hex(
+          ctx.paths.temporary / "model_input.f32"
+        );
+        ctx.model_input_shape_sha256 = models::file_sha256_hex(
+          ctx.paths.temporary / "model_input_shape.json"
+        );
+        ctx.depth_input_region_sha256 = models::file_sha256_hex(
+          ctx.paths.temporary / "depth_input_region.json"
+        );
+        ctx.subtitle_conditioning_sha256 = models::file_sha256_hex(
+          ctx.paths.temporary / "subtitle_conditioning.json"
+        );
+        if (ctx.text_active) {
+          for (std::size_t index = 0u; index < ctx.subtitle_artifacts.size(); ++index) {
+            ctx.subtitle_sha256[index] = models::file_sha256_hex(ctx.paths.temporary / ctx.subtitle_artifacts[index].first);
+            ctx.subtitle_hashes_complete = ctx.subtitle_hashes_complete && !ctx.subtitle_sha256[index].empty();
+          }
+        }
+        if (!ctx.subtitle_hashes_complete || ctx.raw_depth_sha256.empty() || ctx.model_input_sha256.empty() ||
+            ctx.model_input_shape_sha256.empty() || ctx.depth_input_region_sha256.empty() ||
+            ctx.subtitle_conditioning_sha256.empty()) {
+          BOOST_LOG(warning)
+            << "SBS debug dump: cannot hash the exact raw-model/domain artifacts; "sv
+               "publication aborted."sv;
+          return false;
+        }
+        return true;
+      }
+
+      // The five V2 geometry fields with their state and frame moments.
+      bool write_v2_fields(publish_context &ctx) {
+        if (
+           !dump_v2_float_texture(
+             ctx.v2_coordinate,
+             ctx.paths.temporary,
+             "v2_coordinate"
+           ) ||
+           !dump_v2_float_texture(
+             ctx.v2_candidate,
+             ctx.paths.temporary,
+             "v2_candidate_parallax"
+           ) ||
+           !dump_v2_float_texture(
+             ctx.v2_vertical,
+             ctx.paths.temporary,
+             "v2_vertical_majorant"
+           ) ||
+           !dump_v2_float_texture(
+             ctx.v2_vertical_conditioned,
+             ctx.paths.temporary,
+             "v2_vertical_conditioned"
+           ) ||
+           !dump_v2_float_texture(
+             ctx.v2_final,
+             ctx.paths.temporary,
+             "v2_final_parallax"
+           ) ||
+           !dump_parallax_v2_state(
+             ctx.completed,
+             ctx.job.v2_state,
+             ctx.job.v2_frame_stats,
+             ctx.paths.temporary,
+             ctx.v2_summary
+           )
+        ) {
+          return false;
+        }
+        return true;
+      }
+
+      // The dump-only inverse map and boundary mask; a window-region capture requires both.
+      bool write_warp_evidence(publish_context &ctx) {
+        if (
+          (ctx.warp_map_available &&
+           !scalar_tensor_snapshot_matches(
+             ctx.warp_map,
+             ctx.sbs.desc.Width,
+             ctx.sbs.desc.Height
+           )) ||
+          (ctx.warp_mask_available &&
+           !bgra_mask_snapshot_matches(
+             ctx.warp_mask,
+             ctx.sbs.desc.Width,
+             ctx.sbs.desc.Height
+           ))
+        ) {
+          BOOST_LOG(warning)
+            << "SBS debug dump: dump-only map/mask resources do not match the packed "sv
+               "output extent or format; publication aborted."sv;
+          return false;
+        }
+        if (
+          ctx.warp_map_available &&
+          (!dump_warp_map(
+             ctx.warp_map,
+             ctx.source.desc.Width,
+             ctx.source.desc.Height,
+             ctx.paths.temporary,
+             ctx.warp_map_stats
+           ))
+        ) {
+          return false;
+        }
+        if (
+          ctx.warp_mask_available &&
+          (!write_color_preview(
+             ctx.paths.temporary / "warp_mask.png",
+             ctx.warp_mask,
+             models::input_color_space::srgb
+           ))
+        ) {
+          return false;
+        }
+        ctx.warp_map_sha256 = ctx.warp_map_available ?
+          models::file_sha256_hex(ctx.paths.temporary / "warp_map.f32") : std::string {};
+        ctx.warp_mask_sha256 = ctx.warp_mask_available ?
+          models::file_sha256_hex(ctx.paths.temporary / "warp_mask.png") : std::string {};
+        if (ctx.completed.depth_input_region.is_video_region()) {
+          if (!ctx.warp_map_available || !ctx.warp_mask_available) {
+            BOOST_LOG(warning)
+              << "SBS debug dump: ROI publication requires a full-source inverse map and "sv
+                 "boundary mask; publication aborted."sv;
+            return false;
+          }
+          if (ctx.warp_map_sha256.empty() || ctx.warp_mask_sha256.empty()) {
+            BOOST_LOG(warning)
+              << "SBS debug dump: ROI inverse-map evidence could not be hashed; "sv
+                 "publication aborted."sv;
+            return false;
+          }
+        } else if ((ctx.warp_map_available && ctx.warp_map_sha256.empty()) ||
+                   (ctx.warp_mask_available && ctx.warp_mask_sha256.empty())) {
+          BOOST_LOG(warning)
+            << "SBS debug dump: optional inverse-map evidence could not be hashed; "sv
+               "publication aborted."sv;
+          return false;
+        }
+        return true;
+      }
+
+      // Window-region provenance is optional for a full-source capture and required for a region.
+      bool write_window_region(publish_context &ctx) {
+        if (
+          ctx.sbs.desc.Width < 2u || (ctx.sbs.desc.Width & 1u) != 0u ||
+          ctx.source.desc.Width == 0u || ctx.source.desc.Height == 0u ||
+          ctx.sbs.desc.Height == 0u
+        ) {
+          return false;
+        }
+        if (ctx.completed.window_region) {
+          const auto validation = validate_window_region(
+            *ctx.completed.window_region,
+            ctx.completed.matched_frame_id,
+            ctx.source.desc.Width,
+            ctx.source.desc.Height
+          );
+          if (validation == window_region_error::none) {
+            ctx.window_region_available = write_json(
+              ctx.paths.temporary / "window_region.json",
+              window_region_document(*ctx.completed.window_region)
+            );
+            if (!ctx.window_region_available) {
+              BOOST_LOG(warning)
+                << "SBS debug dump: optional matched-frame window-region provenance could not be written; continuing without it."sv;
+            } else if (ctx.completed.depth_input_region.is_video_region()) {
+              ctx.window_region_sha256 = models::file_sha256_hex(
+                ctx.paths.temporary / "window_region.json"
+              );
+            }
+          } else {
+            BOOST_LOG(warning)
+              << "SBS debug dump: optional window-region provenance rejected ("sv
+              << window_region_error_name(validation)
+              << "); continuing without it."sv;
+          }
+        }
+        if (
+          ctx.completed.depth_input_region.is_video_region() &&
+          (!ctx.window_region_available || ctx.window_region_sha256.empty())
+        ) {
+          BOOST_LOG(warning)
+            << "SBS debug dump: ROI publication requires exact matched-frame window-region "sv
+               "provenance; publication aborted."sv;
+          return false;
+        }
+        return true;
+      }
+
+      bool hash_v2_fields(publish_context &ctx) {
+        // Bind every V2 geometry field to the exact bytes written into this transaction
+        // directory. Metadata-only descriptors let a truncated or internally inconsistent
+        // geometry dump validate cleanly, which silently poisons every downstream offline
+        // investigation that trusts validated dumps.
+        ctx.v2_coordinate_sha256 =
+          models::file_sha256_hex(ctx.paths.temporary / "v2_coordinate.f32");
+        ctx.v2_candidate_sha256 =
+          models::file_sha256_hex(ctx.paths.temporary / "v2_candidate_parallax.f32");
+        ctx.v2_vertical_majorant_sha256 =
+          models::file_sha256_hex(ctx.paths.temporary / "v2_vertical_majorant.f32");
+        ctx.v2_vertical_conditioned_sha256 =
+          models::file_sha256_hex(ctx.paths.temporary / "v2_vertical_conditioned.f32");
+        ctx.v2_final_sha256 =
+          models::file_sha256_hex(ctx.paths.temporary / "v2_final_parallax.f32");
+        ctx.v2_state_sha256 =
+          models::file_sha256_hex(ctx.paths.temporary / "v2_state.json");
+        ctx.v2_frame_stats_sha256 =
+          models::file_sha256_hex(ctx.paths.temporary / "v2_frame_stats.json");
+        if (ctx.v2_coordinate_sha256.empty() ||
+            ctx.v2_candidate_sha256.empty() ||
+            ctx.v2_vertical_majorant_sha256.empty() ||
+            ctx.v2_vertical_conditioned_sha256.empty() || ctx.v2_final_sha256.empty() ||
+            ctx.v2_state_sha256.empty() || ctx.v2_frame_stats_sha256.empty()) {
+          BOOST_LOG(warning)
+            << "SBS debug dump: failed to hash a written V2 geometry field; dump rejected."sv;
+          return false;
+        }
+        return true;
+      }
+
+      // The manifest's artifact list: the draw evidence, the source and the text records.
+      bool describe_source_artifacts(publish_context &ctx) {
+        ctx.artifacts = nlohmann::json::object();
+        write_actual_draw_evidence(ctx.job, ctx.paths.temporary, ctx.artifacts);
+        ctx.artifacts["source.png"] = artifact_description(
+          true,
+          true,
+          "captured color supplied to Host SBS",
+          "Preview decoded according to the matched frame's declared transfer: direct sRGB, linear-SDR OETF, or HDR tone map plus OETF."
+        );
+        ctx.artifacts["depth_input_source.png"] = artifact_description(
+          true,
+          false,
+          "model-depth input source preview",
+          "Spatially exact full-source preview or post-completion reconstruction of the logical ROI source. Live ROI preprocessing samples the retained full matched texture directly; this transfer-aware PNG is diagnostic only, while model_input.f32 is numeric authority."
+        );
+        ctx.artifacts["depth_input_region.json"] = hashed_artifact_description(
+          true,
+          true,
+          "depth analysis input region",
+          "Authoritative full-source placement, crop-local analysis domain, and live-render embedding for every model/depth/parallax artifact in this matched package.",
+          ctx.depth_input_region_sha256
+        );
+        ctx.artifacts["subtitle_conditioning.json"] = hashed_artifact_description(
+          true,
+          true,
+          "subtitle protection descriptor",
+          "What protects text in this frame: none, or the text mask with the plane its pixels are held at.",
+          ctx.subtitle_conditioning_sha256
+        );
+        if (ctx.text_active) {
+          constexpr std::array<std::pair<const char *, const char *>, 2u> subtitle_stages {{
+            {"text mask identity",
+             "The 32 words that name the observation the text mask is of: frame, analysis generation, source, band, field, content and source time."},
+            {"text band",
+             "The band the mask was made from, at native size, as display colour; raw little-endian RGBA16F."},
+          }};
+          for (std::size_t index = 0u; index < ctx.subtitle_artifacts.size(); ++index) {
+            auto descriptor = hashed_artifact_description(
+              true, true, subtitle_stages[index].first, subtitle_stages[index].second,
+              ctx.subtitle_sha256[index]);
+            descriptor["byte_count"] = ctx.subtitle_artifacts[index].second->size();
+            ctx.artifacts[ctx.subtitle_artifacts[index].first] = std::move(descriptor);
+          }
+          for (const auto &[name, stage] : std::array<std::pair<const char *, const char *>, 1u> {{
+                 {"render_source.bin", "exact rendered native color source"},
+               }}) {
+            const auto digest = models::file_sha256_hex(ctx.paths.temporary / name);
+            if (digest.empty()) { ctx.subtitle_hashes_complete = false; break; }
+            auto descriptor = hashed_artifact_description(true, true, stage,
+              "Exact immutable selected-map input; raw native pixels or versioned tuple metadata.", digest);
+            descriptor["byte_count"] = std::filesystem::file_size(ctx.paths.temporary / name);
+            ctx.artifacts[name] = std::move(descriptor);
+          }
+          if (!ctx.subtitle_hashes_complete) return false;
+        }
+        return true;
+      }
+
+      // The rest of the artifact list, in the order the manifest has always named it.
+      void describe_derived_artifacts(publish_context &ctx) {
+        ctx.artifacts["gpu_trace_ring.u32"] = ctx.gpu_trace.available ?
+          hashed_artifact_description(
+            true,
+            false,
+            "diagnostic GPU accepted-root completion history",
+            "Raw little-endian 300-slot completion ring. This is diagnostic evidence only and has no rendering authority.",
+            ctx.gpu_trace.raw_sha256
+          ) :
+          artifact_description(
+            false,
+            false,
+            "diagnostic GPU accepted-root completion history",
+            "Optional diagnostic ring was unavailable, untrusted, torn, or could not be published; the core dump remains complete."
+          );
+        ctx.artifacts["gpu_trace.json"] = ctx.gpu_trace.available ?
+          hashed_artifact_description(
+            true,
+            false,
+            "decoded diagnostic GPU history",
+            "Chronological decoded records with raw transaction and SCT6 identity words plus authenticated device dispositions.",
+            ctx.gpu_trace.decoded_sha256
+          ) :
+          artifact_description(
+            false,
+            false,
+            "decoded diagnostic GPU history",
+            "Optional decoded trace is absent with the raw diagnostic ring."
+          );
+        ctx.artifacts["gpu_trace_contract.json"] = ctx.gpu_trace.available ?
+          hashed_artifact_description(
+            true,
+            false,
+            "diagnostic GPU trace wire contract",
+            "Exact ring offsets, receipt ABI, enum values, embedded state schemas, and authenticated shader source closure.",
+            ctx.gpu_trace.contract_sha256
+          ) :
+          artifact_description(
+            false,
+            false,
+            "diagnostic GPU trace wire contract",
+            "Optional trace contract is absent with the raw diagnostic ring."
+          );
+        ctx.artifacts["model_input.f32"] = hashed_artifact_description(
+          true,
+          true,
+          "exact neural-network input",
+          "Float32-le NCHW tensor after preprocessing and ImageNet normalization.",
+          ctx.model_input_sha256
+        );
+        ctx.artifacts["model_input_shape.json"] = hashed_artifact_description(
+          true,
+          true,
+          "model-input contract",
+          "Calibrated preprocess dimensions, layout, channels, normalization, and producer stage.",
+          ctx.model_input_shape_sha256
+        );
+        ctx.artifacts["raw_depth.f32"] = hashed_artifact_description(
+          true,
+          true,
+          "exact model output",
+          "Float32-le raw depth before normalization or temporal processing.",
+          ctx.raw_depth_sha256
+        );
+        ctx.artifacts["adaptive_state.json"] = artifact_description(
+          ctx.adaptive_available,
+          false,
+          "depth-health comparison state",
+          ctx.adaptive_available ?
+            "Comparison-only depth-health counters and normalization state; no live V2 geometry authority." :
+            "Unavailable; depth-health evidence never gates an authenticated live V2 dump."
+        );
+        ctx.artifacts["window_region.json"] = ctx.video_region ?
+          hashed_artifact_description(
+            true,
+            true,
+            "matched-frame window region provenance",
+            "Validated semantic rectangle, authority kind, stable identity, freshness, and causal provenance from which the authoritative ROI input region was planned; not renderer authority by itself.",
+            ctx.window_region_sha256
+          ) :
+          artifact_description(
+            ctx.window_region_available,
+            false,
+            "matched-frame window region provenance",
+            "Validated half-open capture rectangle, source extent, authority kind, identity, and freshness; provenance only and never independent renderer authority."
+          );
+        ctx.artifacts["v2_coordinate.f32"] = hashed_artifact_description(
+          true,
+          true,
+          "parallax-v2 canonical coordinate diagnostic",
+          "Exact float32-le unbounded canonical coordinate u; diagnostic only and never used by the live renderer.",
+          ctx.v2_coordinate_sha256
+        );
+        ctx.artifacts["v2_candidate_parallax.f32"] = hashed_artifact_description(
+          true,
+          true,
+          "parallax-v2 pre-limiter candidate displacement",
+          ctx.video_region ?
+            "Exact immutable signed one-eye ROI-local source-U before the spatial limiter; geometry evidence only and never renderer authority without depth_input_region embedding." :
+            "Exact immutable signed one-eye full-source-U before the spatial limiter; geometry evidence only, never live render authority.",
+          ctx.v2_candidate_sha256
+        );
+        ctx.artifacts["v2_vertical_majorant.f32"] = hashed_artifact_description(
+          true,
+          false,
+          "parallax-v2 vertical shear-limiter intermediate",
+          ctx.video_region ?
+            "Exact signed one-eye ROI-local source-U for the least column-wise upper envelope v+ >= candidate with |dv+/dy| <= max_vertical_shear/content_width; crop-local diagnostic evidence only." :
+            "Exact signed one-eye full-source-U for the least column-wise upper envelope v+ >= candidate with |dv+/dy| <= max_vertical_shear/content_width; diagnostic evidence only.",
+          ctx.v2_vertical_majorant_sha256
+        );
+        ctx.artifacts["v2_vertical_conditioned.f32"] = hashed_artifact_description(
+          true,
+          false,
+          "parallax-v2 orientation-selective vertical conditioner",
+          ctx.video_region ?
+            "Exact signed one-eye ROI-local source-U after the fixed 75/25 share of the column upper/lower envelopes; may raise or lower the crop-local candidate while preserving the vertical shear bound." :
+            "Exact signed one-eye full-source-U after the fixed 75/25 share of the column upper/lower envelopes; may raise or lower candidate while preserving the vertical shear bound.",
+          ctx.v2_vertical_conditioned_sha256
+        );
+        ctx.artifacts["v2_final_parallax.f32"] = hashed_artifact_description(
+          true,
+          true,
+          "parallax-v2 final displacement field of the scene",
+          ctx.video_region ?
+            "Exact one-eye ROI-local source-U field after the limiter. Live renderer authority is this field together with depth_input_region embedding. Text is not in it." :
+            "Exact one-eye full-source-U field after the limiter; the live V2 render position authority. Text is not in it.",
+          ctx.v2_final_sha256
+        );
+        ctx.artifacts["v2_state.json"] = hashed_artifact_description(
+          true,
+          true,
+          "parallax-v2 shot calibration and attenuation state",
+          "Independent typed state bound to the exact coordinate contract tag.",
+          ctx.v2_state_sha256
+        );
+        ctx.artifacts["v2_frame_stats.json"] = hashed_artifact_description(
+          true,
+          true,
+          "parallax-v2 current-frame moments",
+          "Independent mean/std/min/max state bound to the exact coordinate contract tag.",
+          ctx.v2_frame_stats_sha256
+        );
+        ctx.artifacts["warp_map.f32"] = ctx.warp_map_available ?
+          hashed_artifact_description(
+            true,
+            ctx.video_region,
+            ctx.video_region ? "exact full-source inverse-warp mapping" :
+                           "exact inverse-warp mapping",
+            ctx.video_region ?
+              "Raw normalized full-source U selected by production Reproject after crop-local field embedding and the outside-only zero-plane collar." :
+              "Raw normalized source-U selected by the production Reproject function.",
+            ctx.warp_map_sha256
+          ) :
+          artifact_description(
+            false,
+            false,
+            "exact inverse-warp mapping",
+            "Unavailable because the matching dump-only mapping pass could not be created."
+          );
+        ctx.artifacts["warp_mask.png"] = ctx.warp_mask_available ?
+          hashed_artifact_description(
+            true,
+            ctx.video_region,
+            "V2 boundary-extrapolation mask",
+            "Red marks inverse samples outside the finite source interval that the live renderer clamps to the nearest boundary column; V2 has no internal owner selection or synthetic fill.",
+            ctx.warp_mask_sha256
+          ) :
+          artifact_description(
+            false,
+            false,
+            "V2 boundary-extrapolation mask",
+            "Unavailable because the matching dump-only mask pass could not be created."
+          );
+        ctx.artifacts["sbs.png"] = artifact_description(
+          true,
+          true,
+          "packed Host-SBS output",
+          "Final packed stereo preview using the same matched-frame transfer handling as source.png."
+        );
+        ctx.artifacts["meta.txt"] = artifact_description(
+          true,
+          true,
+          "human-readable summary",
+          "Compact compatibility summary; dump_manifest.json is authoritative."
+        );
+        ctx.artifacts["dump_manifest.json"] = artifact_description(
+          true,
+          true,
+          "package contract",
+          "Authoritative dimensions, formats, settings, stage descriptions, and availability."
+        );
+      }
+
+      nlohmann::json dimensions_document(const publish_context &ctx) {
+        nlohmann::json dimensions {
+          {"source", texture_description(ctx.source)},
+          {"analysis_source", texture_description(ctx.depth_input_source)},
+          {"model_input", {
+                            {"width", ctx.completed.model_width},
+                            {"height", ctx.completed.model_height},
+                            {"channels", 3},
+                            {"layout", "NCHW"},
+                            {"dtype", "float32-le"},
+                          }},
+          {"raw_depth", {
+                          {"width", ctx.completed.raw_width},
+                          {"height", ctx.completed.raw_height},
+                          {"format", "float32-le structured buffer"},
+                        }},
+          {"normalized_depth", nullptr},
+          {"packed_sbs", texture_description(ctx.sbs)},
+          {"eye", {
+                    {"width", ctx.eye_width},
+                    {"height", ctx.eye_height},
+                  }},
+          {"content_fit", {
+                            {"scale_x", ctx.content_scale_x},
+                            {"scale_y", ctx.content_scale_y},
+                          }},
+        };
+        if (ctx.warp_map_available) {
+          dimensions["warp_map"] = texture_description(ctx.warp_map);
+        } else {
+          dimensions["warp_map"] = nullptr;
+        }
+        if (ctx.warp_mask_available) {
+          dimensions["warp_mask"] = texture_description(ctx.warp_mask);
+        } else {
+          dimensions["warp_mask"] = nullptr;
+        }
+        dimensions["v2_coordinate"] = texture_description(ctx.v2_coordinate);
+        dimensions["v2_candidate_parallax"] =
+          texture_description(ctx.v2_candidate);
+        dimensions["v2_vertical_majorant"] =
+          texture_description(ctx.v2_vertical);
+        dimensions["v2_vertical_conditioned"] =
+          texture_description(ctx.v2_vertical_conditioned);
+        if (ctx.text_active) {
+          dimensions["render_source"] = texture_description(ctx.source);
+          dimensions["text_band"] = texture_description(ctx.job.text_band);
+          dimensions["text_identity"] = {
+            {"word_count", text_identity_word_count},
+            {"format", "uint32-le structured buffer"},
+          };
+        }
+        dimensions["v2_final_parallax"] = texture_description(ctx.v2_final);
+        return dimensions;
+      }
+
+      // Takes the artifact list and the V2 state summary out of the context.
+      nlohmann::json manifest_document(publish_context &ctx) {
+        nlohmann::json dimensions = dimensions_document(ctx);
+        const nlohmann::json state_shader_source =
+          parallax_v2_shader_identity_json(
+            *ctx.completed.parallax_v2_shader_provenance
+          );
+        const nlohmann::json warp_map_contract = ctx.warp_map_available ?
+          nlohmann::json {
+            {"available", true},
+            {"schema", 3},
+            {"artifact", "warp_map.f32"},
+            {"width", ctx.warp_map_stats.width},
+            {"height", ctx.warp_map_stats.height},
+            {"eye_width", ctx.warp_map_stats.eye_width},
+            {"eye_height", ctx.warp_map_stats.eye_height},
+            {"source_width", ctx.source.desc.Width},
+            {"source_height", ctx.source.desc.Height},
+            {"content_scale_x", ctx.warp_map_stats.content_scale_x},
+            {"content_scale_y", ctx.warp_map_stats.content_scale_y},
+            {"dtype", "float32-le"},
+            {"layout", "row-major"},
+            {"channels", {"raw_reproject_source_u_normalized"}},
+            {"validity", {
+              {"content", "derive from content_scale_x/content_scale_y and packed output coordinate"},
+              {"inverse", ctx.video_region ?
+                "pre-clamp U from crop-local ordinary Base inverse with depth_input_region embedding" :
+                "pre-clamp U from ordinary Base inverse"},
+              {"mask", "warp_mask.png red marks finite-source boundary extrapolation; V2 has no internal owner or synthetic-fill path"},
+            }},
+            {"live_sample_source_u_normalized", "clamp(raw_reproject_source_u_normalized, 0, 1)"},
+            {"derived_inverse_displacement_output_eye_px", "(raw_reproject_source_u_normalized - aspect_fitted_unwarped_source_u) * content_scale_x * eye_width"},
+            {"derived_signed_binocular_disparity_px", "invert both eye maps at common source-U samples; x_right - x_left"},
+          } :
+          nlohmann::json {
+            {"available", false},
+            {"schema", 3},
+            {"artifact", nullptr},
+          };
+        auto selected_map = nlohmann::json::parse(models::depth_coordinate_v2::selected_map_contract_json);
+        selected_map["render_enabled"] = ctx.completed.subtitle_render_enabled;
+        nlohmann::json manifest {
+          {"schema", 55},
+          {"capture", "one matched, completed Host-SBS frame"},
+          {"capture_status", "complete"},
+          {"published_atomically", true},
+          {"host_sbs_mode", "ai"},
+          {"trigger", ctx.trigger_source},
+          {"matched_frame_id", ctx.completed.matched_frame_id},
+          {"matched_observation_timestamp_us", ctx.completed.matched_observation_timestamp_us},
+          {"depth_model", ctx.completed.depth_model},
+          {"composite_runtime_provenance", ctx.composite_runtime_provenance},
+          {"color_mode", ctx.color_mode},
+          {"color_preview_transform", ctx.color_preview_transform},
+          {"hdr_preview", ctx.hdr ? ctx.color_preview_transform : "not applied"},
+          {"cuda_graph_active", ctx.completed.cuda_graph_active},
+          {"float_previews", {
+            {"packaged", false},
+            {"generator", "tools/sbsbench/generate_dump_previews.py"},
+            {"normalization", "finite p2-p98 computed on demand"},
+          }},
+          {"renderer", {
+                         {"authority", ctx.video_region ?
+                           "authenticated ordinary Base inverse with depth-input-region embedding" :
+                           "authenticated-ordinary-base-inverse"},
+                         {"parallax_v2_render_requested", true},
+                         {"parallax_v2_render_selected", true},
+                         {"mapping_artifacts_match_selected_renderer", ctx.warp_map_available && ctx.warp_mask_available},
+                         {"actual_draw_renderer", {
+                           {"schema", 2u},
+                           {"kind", "ordinary-base-v1"},
+                           {"source_closure_sha256", ""},
+                           {"mapping_role", "authenticated Base inverse diagnostic"},
+                           {"evidence_artifact", "actual_draw_evidence.json"},
+                         }},
+                         {"parallax_v2_position_field", ctx.video_region ? "ordinary Base inverse + depth_input_region embedding" : "ordinary Base inverse"},
+                         {"parallax_v2_coordinate_role", "v2_coordinate is diagnostic only; it has no renderer authority"},
+                         {"parallax_v2_vertical_majorant_role", "least column-wise upper envelope v+ >= candidate with adjacent-row source-U change <= max_vertical_shear/content_width; diagnostic evidence only"},
+                         {"parallax_v2_vertical_conditioned_role", "fixed 75/25 share of column upper/lower envelopes; may raise or lower candidate and feeds the row majorant"},
+                         {"parallax_v2_conditioner_role", "the ordinary inverse samples the slope-limited eye field including any text groups"},
+                         {"parallax_v2_inverse", "at-most-11-step authenticated Base inverse; no subtitle selector or synthetic fill"},
+                         {"collar_defocus", nlohmann::json {
+                              {"enabled", false},
+                              {"role", "disabled after live hand-boundary halo regression; live color uses one linear sample at the inverse-warped coordinate"},
+                              {"kernel", "none"},
+                              {"hdr", "native source sample; no clamp, tone map, or gamma conversion"},
+                            }},
+                         {"live_shader_source", nlohmann::json {
+                              {"source_closure_schema", models::host_sbs_shader_cache::source_closure_schema},
+                              {"source_compile_flags", models::host_sbs_shader_cache::shader_compile_flags},
+                              {"source_macro_count", 0u},
+                              {"source_closure_sha256", ctx.completed.parallax_v2_live_renderer_source_closure_sha256},
+                              {"source_file", std::string {models::host_sbs_shader_cache::parallax_v2_live_renderer.filename}},
+                              {"entrypoint", std::string {models::host_sbs_shader_cache::parallax_v2_live_renderer.entrypoint}},
+                              {"target", std::string {models::host_sbs_shader_cache::parallax_v2_live_renderer.target}},
+                              {"diagnostic_source_closure_sha256", std::string {models::host_sbs_shader_cache::parallax_v2_live_diagnostic_source_closure_sha256}},
+                              {"mapping_source_file", std::string {models::host_sbs_shader_cache::parallax_v2_live_mapping.filename}},
+                              {"mapping_entrypoint", std::string {models::host_sbs_shader_cache::parallax_v2_live_mapping.entrypoint}},
+                              {"mask_source_file", std::string {models::host_sbs_shader_cache::parallax_v2_live_mask.filename}},
+                              {"mask_entrypoint", std::string {models::host_sbs_shader_cache::parallax_v2_live_mask.entrypoint}},
+                            }},
+                       }},
+          {"dimensions", std::move(dimensions)},
+          {"warp_map_contract", warp_map_contract},
+          {"selected_map", std::move(selected_map)},
+          {"final_parallax", {
+            {"contract_schema",
+             models::depth_coordinate_v2::final_parallax_contract_schema},
+            {"artifact", "v2_final_parallax.f32"},
+            {"warp_input_artifact", "v2_final_parallax.f32"},
+            {"authority", std::string {
+              models::depth_coordinate_v2::final_parallax_authority
+            }},
+            {"publication_policy", std::string {
+              models::depth_coordinate_v2::final_parallax_publication_policy
+            }},
+            {"reuse_policy", std::string {
+              models::depth_coordinate_v2::final_parallax_reuse_policy
+            }},
+            {"invalid_policy", std::string {
+              models::depth_coordinate_v2::final_parallax_invalid_policy
+            }},
+            {"current_rgb_policy", std::string {
+              models::depth_coordinate_v2::final_parallax_current_rgb_policy
+            }},
+            {"warp_relation", "the scene's field the ordinary mapping reads; text is not in it"},
+          }},
+          {"normalization", ctx.adaptive_available ?
+             nlohmann::json {
+               {"role", "comparison-only depth-health state; no live V2 geometry authority"},
+               {"effective_lower", ctx.normalization.lower},
+               {"effective_upper", ctx.normalization.upper},
+               {"initialized", ctx.normalization.initialized > 0.5f},
+               {"initialized_value", ctx.normalization.initialized},
+               {"frame_state", normalization_frame_state_name(ctx.normalization.frame_state)},
+               {"frame_state_value", ctx.normalization.frame_state},
+             } : nlohmann::json {nullptr}},
+          {"raw_depth_statistics", {
+                                     {"finite_count", ctx.raw_stats.finite_count},
+                                     {"sample_count", static_cast<std::uint64_t>(ctx.raw_stats.width) * ctx.raw_stats.height},
+                                      {"finite_fraction", static_cast<double>(ctx.raw_stats.finite_count) / (static_cast<double>(ctx.raw_stats.width) * ctx.raw_stats.height)},
+                                      {"minimum", ctx.raw_stats.minimum},
+                                      {"maximum", ctx.raw_stats.maximum},
+                                    }},
+          {"adaptive_summary", ctx.adaptive_available ? ctx.adaptive["decoded"] :
+                                                     nlohmann::json {nullptr}},
+          {"depth_input_region", {
+            {"available", true},
+            {"artifact", "depth_input_region.json"},
+            {"mode", ctx.video_region ? "window-region" : "full-source"},
+            {"geometry_authority", true},
+            {"renderer_authority", true},
+          }},
+          {"window_region", {
+            {"available", ctx.window_region_available},
+            {"artifact", ctx.window_region_available ?
+              nlohmann::json("window_region.json") : nlohmann::json(nullptr)},
+            {"observer_status", ctx.completed.window_region_observer_status},
+            {"mapping_status", ctx.completed.window_region_mapping_status},
+            {"geometry_authority", false},
+            {"renderer_authority", false},
+          }},
+          {"subtitle_conditioning", ctx.subtitle_conditioning},
+          {"gpu_trace", ctx.gpu_trace.available ?
+            ctx.gpu_trace.summary :
+            nlohmann::json {
+              {"available", false},
+              {"required", false},
+              {"rendering_authority", false},
+              {"raw_artifact", nullptr},
+              {"decoded_artifact", nullptr},
+              {"contract_artifact", nullptr},
+            }},
+          {"parallax_v2_state", {
+                                   {"shader_source", state_shader_source},
+                                   {"state", std::move(ctx.v2_summary)},
+                                 }},
+          {"config", config_json(
+                       ctx.cfg,
+                       ctx.completed,
+                       ctx.completed.depth_model,
+                       ctx.completed.raw_model_provenance->depth_model_url
+                     )},
+          {"artifacts", std::move(ctx.artifacts)},
+        };
+        manifest[std::string {
+            models::depth_coordinate_v2::capture_provenance_manifest_key
+          }] = {
+            {"schema", models::depth_coordinate_v2::capture_provenance_schema},
+            {"binding", std::string {
+                          models::depth_coordinate_v2::capture_provenance_binding
+                        }},
+            {"depth_model", ctx.model_identity.depth_model},
+            {"depth_model_url", ctx.model_identity.depth_model_url},
+            {"onnx_sha256", ctx.model_identity.onnx_sha256},
+            {"preprocess_profile", ctx.model_identity.preprocess_profile},
+            {"preprocess_source_closure_sha256",
+             ctx.model_identity.preprocess_source_closure_sha256},
+            {"raw_depth_sha256", ctx.raw_depth_sha256},
+            {"model_input_sha256", ctx.model_input_sha256},
+            {"model_input_shape_sha256", ctx.model_input_shape_sha256},
+          };
+        return manifest;
+      }
+
+      // meta.txt is a readable summary; dump_manifest.json stays the authority.
+      bool write_summary_and_manifest(const publish_context &ctx, const nlohmann::json &manifest) {
+        std::ostringstream meta;
+        meta.imbue(std::locale::classic());
+        meta << std::setprecision(std::numeric_limits<float>::max_digits10)
+             << "depth_model=" << ctx.completed.depth_model << '\n'
+             << "color_mode=" << ctx.color_mode << '\n'
+             << "trigger=" << ctx.trigger_source << '\n'
+             << "matched_frame_id=" << ctx.completed.matched_frame_id << '\n'
+             << "source_width=" << ctx.source.desc.Width << '\n'
+             << "source_height=" << ctx.source.desc.Height << '\n'
+             << "depth_input_mode="
+             << (ctx.video_region ? "window-region" : "full-source") << '\n'
+             << "depth_input_left=" << ctx.completed.depth_input_region.left << '\n'
+             << "depth_input_top=" << ctx.completed.depth_input_region.top << '\n'
+             << "depth_input_right=" << ctx.completed.depth_input_region.right << '\n'
+             << "depth_input_bottom=" << ctx.completed.depth_input_region.bottom << '\n'
+             << "parallax_v2_window_multiplier=" << ctx.completed.parallax_v2_window_multiplier << '\n'
+             << "parallax_v2_zero_adjustment=" << ctx.completed.parallax_v2_zero_adjustment << '\n'
+             << "parallax_v2_mapping_gain=" << ctx.completed.parallax_v2_requested_gain * ctx.completed.parallax_v2_window_multiplier << '\n'
+             << "depth_input_analysis_generation="
+             << ctx.completed.depth_input_region.analysis_generation << '\n'
+             << "depth_input_domain_reset="
+             << (ctx.completed.input_domain_reset ? "true" : "false") << '\n'
+             << "depth_input_region_sha256=" << ctx.depth_input_region_sha256 << '\n'
+             << "packed_sbs_width=" << ctx.sbs.desc.Width << '\n'
+             << "packed_sbs_height=" << ctx.sbs.desc.Height << '\n'
+             << "eye_width=" << ctx.eye_width << '\n'
+             << "eye_height=" << ctx.eye_height << '\n'
+             << "model_input_width=" << ctx.completed.model_width << '\n'
+             << "model_input_height=" << ctx.completed.model_height << '\n'
+             << "raw_depth_width=" << ctx.raw_stats.width << '\n'
+             << "raw_depth_height=" << ctx.raw_stats.height << '\n'
+             << "raw_depth_finite_fraction="
+             << static_cast<double>(ctx.raw_stats.finite_count) /
+                  (static_cast<double>(ctx.raw_stats.width) * ctx.raw_stats.height)
+             << '\n'
+             << "raw_depth_min=" << ctx.raw_stats.minimum << '\n'
+             << "raw_depth_max=" << ctx.raw_stats.maximum << '\n'
+             << "depth_health_diagnostics_available="
+             << (ctx.adaptive_available ? "true" : "false") << '\n'
+             << "normalization_effective_lower=" << ctx.normalization.lower << '\n'
+             << "normalization_effective_upper=" << ctx.normalization.upper << '\n'
+             << "normalization_initialized=" << ctx.normalization.initialized << '\n'
+             << "normalization_frame_state=" << ctx.normalization.frame_state << '\n'
+             << "cuda_graph_active="
+             << (ctx.completed.cuda_graph_active ? "true" : "false") << '\n'
+             << "final_parallax_artifact=v2_final_parallax.f32\n"
+             << "warp_map_available=" << (ctx.warp_map_available ? "true" : "false")
+             << '\n'
+             << "warp_mask_available=" << (ctx.warp_mask_available ? "true" : "false")
+             << '\n'
+             << "window_region_available="
+             << (ctx.window_region_available ? "true" : "false") << '\n'
+             << "window_region_observer_status="
+             << ctx.completed.window_region_observer_status << '\n'
+             << "window_region_mapping_status="
+             << ctx.completed.window_region_mapping_status << '\n'
+             << "parallax_v2_render_requested=true\n"
+             << "parallax_v2_render_selected=true\n"
+             << "renderer_authority="
+             << (ctx.video_region ?
+                   "authenticated ordinary Base inverse with depth-input-region embedding" :
+                   "authenticated-ordinary-base-inverse")
+             << '\n'
+             << "final_parallax_warp_relation=scene-field-read-by-ordinary-mapping\n"
+             << "collar_defocus_enabled=false\n"
+             << "collar_defocus_kernel=none\n"
+             << "parallax_v2_live_renderer_source_closure_sha256="
+             << ctx.completed.parallax_v2_live_renderer_source_closure_sha256 << '\n'
+             << "raw_model_provenance=authoritative\n"
+             << "raw_model_preprocess_profile="
+             << ctx.model_identity.preprocess_profile
+             << '\n'
+             << "raw_model_preprocess_source_closure_sha256="
+             << ctx.model_identity.preprocess_source_closure_sha256
+             << '\n';
+        if (ctx.video_region) {
+          // A readable summary of the verified plan. The hashed region document remains
+          // authoritative for the actual high-grid content and its placement in the source.
+          const auto &plan = *ctx.completed.depth_video_plan;
+          meta << "depth_roi_coarse_width=" << plan.tensor_shape.width << '\n'
+               << "depth_roi_coarse_height=" << plan.tensor_shape.height << '\n'
+               << "depth_roi_padded_area_fraction=" << plan.padded_area_fraction << '\n';
+        }
+        const auto &shader_identity = *ctx.completed.parallax_v2_shader_provenance;
+        meta << "parallax_v2_shader_source_closure_schema="
+             << shader_identity.source_closure_schema << '\n'
+             << "parallax_v2_shader_source_compile_flags="
+             << shader_identity.source_compile_flags << '\n'
+             << "parallax_v2_shader_source_macro_count="
+             << shader_identity.source_macro_count << '\n'
+             << "parallax_v2_shader_source_closure_sha256="
+             << shader_identity.source_closure_sha256 << '\n';
+        if (
+          !write_text(ctx.paths.temporary / "meta.txt", meta.str()) ||
+          !write_json(ctx.paths.temporary / "dump_manifest.json", manifest)
+        ) {
+          return false;
+        }
+        return true;
+      }
+
+      // The package appears under its final name only when it is complete.
+      bool publish_atomically(publish_context &ctx) {
+        ctx.error.clear();
+        std::filesystem::rename(ctx.paths.temporary, ctx.paths.final, ctx.error);
+        if (ctx.error) {
+          BOOST_LOG(warning) << "SBS debug dump: atomic directory publication failed: "
+                             << ctx.error.message();
+          return false;
+        }
+        return true;
+      }
+
+      bool write_and_publish_package(publish_context &ctx) {
+        describe_subtitle_conditioning(ctx);
+        if (!validate_captured_set(ctx)) {
+          return false;
+        }
+        if (!write_text_protection_records(ctx)) {
+          return false;
+        }
+        if (!write_source_and_model_artifacts(ctx)) {
+          return false;
+        }
+        write_optional_diagnostics(ctx);
+        if (!hash_model_artifacts(ctx)) {
+          return false;
+        }
+        if (!write_v2_fields(ctx)) {
+          return false;
+        }
+        if (!write_warp_evidence(ctx)) {
+          return false;
+        }
+        if (!write_window_region(ctx)) {
+          return false;
+        }
+        if (!hash_v2_fields(ctx)) {
+          return false;
+        }
+        if (!describe_source_artifacts(ctx)) {
+          return false;
+        }
+        describe_derived_artifacts(ctx);
+        const nlohmann::json manifest = manifest_document(ctx);
+        if (!write_summary_and_manifest(ctx, manifest)) {
+          return false;
+        }
+        return publish_atomically(ctx);
+      }
+
+    }  // namespace
 
   }  // namespace detail
 }  // namespace platf::sbs_debug
