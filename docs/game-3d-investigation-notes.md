@@ -663,6 +663,29 @@ Before the final review a UE title with NVIDIA's DLSS plugin and
 the Streamline DLSS-G plugin copied its full depth plane on every real frame with FG on, for no
 consumer.
 
+## Controlled camera-depth candidate
+
+*Present contract: [Controlled camera-depth candidate](reshade-sbs.md#controlled-camera-depth-candidate).*
+
+*Followed: "Unsupported current frames stay mono. The historical fixture below supplied its own known inputs."*
+
+For an explicitly validated projection `d = A + B/z`, the candidate computes inverse distance
+`q = (d-A)/B` and prepared depth `D = 1/(1+K*q)`, where `K` is supplied by the independent
+scene-gain controller. It does not
+select or clamp to scene percentiles. It does not forcibly map finite far to one; true infinity
+maps to one. Ordinary floating-point storage still limits distinguishable distances.
+Metadata must keep the prepared depth and convergence representable in the actual RG16F textures;
+rejecting an unrepresentable configuration is separate from discarding scene depth extremes.
+
+The convergence field is `referenceZPD*K*(q0-q)`. Holding `K` and `referenceZPD` fixed lets `q0`
+move the screen plane without changing the inverse-depth slope. The active candidate bypasses
+the competing legacy scene gain/convergence adjustments while preserving their saved controls.
+The active candidate also omits the legacy compatibility translation added after ray search;
+otherwise a zero convergence field would still have nonzero binocular disparity. Its stored
+compatibility setting is preserved for the original path. Ray search, reconstruction, anti-aliasing,
+sharpening, export and HDR remain the original-derived pipeline. Full rendered disparity still has
+the renderer's existing occlusion and range limits.
+
 ## Experimental raw-depth automation
 
 ### Source changes and missing depth

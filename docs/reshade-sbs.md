@@ -6493,22 +6493,7 @@ Current Game3D embeds `game3d_native.hlsl` in the add-on; source-owned readiness
 Streamline projection and raw automation publish their explicit bases through its constant buffer.
 Unsupported current frames stay mono. The historical fixture below supplied its own known inputs.
 
-For an explicitly validated projection `d = A + B/z`, the candidate computes inverse distance
-`q = (d-A)/B` and prepared depth `D = 1/(1+K*q)`, where `K` is supplied by the independent
-scene-gain controller. It does not
-select or clamp to scene percentiles. It does not forcibly map finite far to one; true infinity
-maps to one. Ordinary floating-point storage still limits distinguishable distances.
-Metadata must keep the prepared depth and convergence representable in the actual RG16F textures;
-rejecting an unrepresentable configuration is separate from discarding scene depth extremes.
-
-The convergence field is `referenceZPD*K*(q0-q)`. Holding `K` and `referenceZPD` fixed lets `q0`
-move the screen plane without changing the inverse-depth slope. The active candidate bypasses
-the competing legacy scene gain/convergence adjustments while preserving their saved controls.
-The active candidate also omits the legacy compatibility translation added after ray search;
-otherwise a zero convergence field would still have nonzero binocular disparity. Its stored
-compatibility setting is preserved for the original path. Ray search, reconstruction, anti-aliasing,
-sharpening, export and HDR remain the original-derived pipeline. Full rendered disparity still has
-the renderer's existing occlusion and range limits.
+The historical candidate's formulas are in the [investigation notes](game-3d-investigation-notes.md).
 
 The production Streamline path retains the inverse-distance camera decoding above; the sole
 Sunshine renderer no longer needs this candidate's rational preparation texture. The historical
