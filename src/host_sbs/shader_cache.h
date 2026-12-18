@@ -1,10 +1,10 @@
 /**
- * @file src/host_sbs_shader_cache.h
+ * @file src/host_sbs/shader_cache.h
  * @brief Closure-keyed memory and persistent bytecode cache for fixed-shape Host SBS shaders.
  */
 #pragma once
 
-#include "generated/host_sbs_shader_manifest.h"
+#include "src/generated/host_sbs_shader_manifest.h"
 #include <array>
 
 #include <cstdint>

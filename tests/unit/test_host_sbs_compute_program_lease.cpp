@@ -1,4 +1,4 @@
-#include "src/host_sbs_compute_program_lease.h"
+#include "src/host_sbs/compute_program_lease.h"
 
 #include <d3dcompiler.h>
 #include <gtest/gtest.h>

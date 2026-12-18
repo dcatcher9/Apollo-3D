@@ -4,7 +4,7 @@
  */
 #include "../tests_common.h"
 
-#include <src/host_sbs_depth_gpu_timing.h>
+#include <src/host_sbs/depth_gpu_timing.h>
 
 #include <cstdint>
 

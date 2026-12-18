@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_drawn_source_order.h
+ * @file src/host_sbs/drawn_source_order.h
  * @brief Watermark that refuses to draw a source conversion older than the last one drawn.
  */
 #pragma once

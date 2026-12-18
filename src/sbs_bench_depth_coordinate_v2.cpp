@@ -26,8 +26,8 @@
 #include "crypto.h"
 #include "depth_coordinate_v2.h"
 #include "generated/sbs_adaptive_state_contract.h"
-#include "host_sbs_shader_cache.h"
-#include "host_sbs_v2_gpu_executor.h"
+#include "host_sbs/shader_cache.h"
+#include "host_sbs/v2_gpu_executor.h"
 #include "prod_zipdepth_convex2x.h"
 
 #ifndef SUNSHINE_SHADERS_DIR

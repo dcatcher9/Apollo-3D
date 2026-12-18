@@ -1,12 +1,12 @@
 /**
- * @file src/host_sbs_depth_gpu_timing.cpp
+ * @file src/host_sbs/depth_gpu_timing.cpp
  * @brief Nonblocking D3D11 timestamp and CUDA event rings for the depth estimator's diagnostics.
  */
-#include "host_sbs_depth_gpu_timing.h"
+#include "depth_gpu_timing.h"
 
-#include "logging.h"
-#include "sbs_perf.h"
-#include "video_depth_estimator.h"
+#include "src/logging.h"
+#include "src/sbs_perf.h"
+#include "src/video_depth_estimator.h"
 
 #include <chrono>
 #include <initializer_list>

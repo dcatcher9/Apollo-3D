@@ -1,7 +1,7 @@
 #include <chrono>
 #include <gtest/gtest.h>
 #include <optional>
-#include <src/host_sbs_conversion_work.h>
+#include <src/host_sbs/conversion_work.h>
 #include <src/platform/windows/capture_timing.h>
 #include <src/video_encode_pacing.h>
 #include <tests/fixtures/host_sbs_gpu_completion_receipt.h>

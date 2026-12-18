@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <src/host_sbs_adaptive_submission.h>
+#include <src/host_sbs/adaptive_submission.h>
 #include <src/host_subtitle_context.h>
 
 #include <array>

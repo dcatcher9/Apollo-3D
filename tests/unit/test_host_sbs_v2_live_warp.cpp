@@ -23,11 +23,11 @@
 #include <nlohmann/json.hpp>
 #include <src/crypto.h>
 #include <src/depth_coordinate_v2.h>
-#include <src/host_sbs_eye_field.h>
-#include <src/host_sbs_subtitle_publication.h>
-#include <src/host_sbs_shader_cache.h>
-#include <src/host_sbs_subtitle_render.h>
-#include <src/host_sbs_v2_geometry.h>
+#include <src/host_sbs/eye_field.h>
+#include <src/host_sbs/subtitle_publication.h>
+#include <src/host_sbs/shader_cache.h>
+#include <src/host_sbs/subtitle_render.h>
+#include <src/host_sbs/v2_geometry.h>
 #include <src/platform/windows/host_sbs_v2_renderer.h>
 #include <sstream>
 #include <stdexcept>

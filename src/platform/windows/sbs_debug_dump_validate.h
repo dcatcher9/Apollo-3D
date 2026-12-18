@@ -16,7 +16,7 @@
 #include <vector>
 
 // local includes
-#include "src/host_sbs_resolution.h"
+#include "src/host_sbs/resolution.h"
 
 namespace models {
   struct parallax_v2_shader_provenance_t;

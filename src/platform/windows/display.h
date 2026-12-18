@@ -37,7 +37,7 @@
 #include "capture_timing.h"
 #include "sbs_cursor.h"
 #include "src/generated/sbs_adaptive_state_contract.h"
-#include "src/host_sbs_adaptive_submission.h"
+#include "src/host_sbs/adaptive_submission.h"
 #include "src/utility.h"
 #include "src/video.h"
 

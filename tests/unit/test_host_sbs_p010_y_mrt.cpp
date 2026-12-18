@@ -21,9 +21,9 @@
 #include <wrl/client.h>
 
 #include <src/depth_coordinate_v2.h>
-#include <src/host_sbs_shader_cache.h>
-#include <src/host_sbs_v2_geometry.h>
-#include <src/host_sbs_subtitle_render.h>
+#include <src/host_sbs/shader_cache.h>
+#include <src/host_sbs/v2_geometry.h>
+#include <src/host_sbs/subtitle_render.h>
 #include <src/video_colorspace.h>
 #include <tests/fixtures/host_sbs_adaptive_camera_state.h>
 

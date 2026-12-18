@@ -3,7 +3,7 @@
  * @brief Pure shape and named-I/O tests for the frozen convex-2x integration boundary.
  */
 
-#include <src/host_sbs_resolution.h>
+#include <src/host_sbs/resolution.h>
 #include <src/model_manager.h>
 #include <src/prod_zipdepth_convex2x.h>
 #include <src/video_depth_estimator.h>

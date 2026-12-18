@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_packed_presentation_clock.h
+ * @file src/host_sbs/packed_presentation_clock.h
  * @brief Hold-age and timeout tracking for already-rendered packed Host 3D pixels.
  */
 #pragma once

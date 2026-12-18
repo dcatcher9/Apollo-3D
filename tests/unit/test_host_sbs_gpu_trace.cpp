@@ -14,9 +14,9 @@
 
 #include <src/cuda_conditional_graph.h>
 #include <src/generated/depth_coordinate_v2_contract.h>
-#include <src/host_sbs_gpu_outcomes.h>
-#include <src/host_sbs_gpu_trace.h>
-#include <src/host_sbs_shader_cache.h>
+#include <src/host_sbs/gpu_outcomes.h>
+#include <src/host_sbs/gpu_trace.h>
+#include <src/host_sbs/shader_cache.h>
 
 namespace {
   using Microsoft::WRL::ComPtr;

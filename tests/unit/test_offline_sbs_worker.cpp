@@ -11,8 +11,8 @@
 #include "src/utility.h"
 #include "src/crypto.h"
 #include "src/offline_sbs_contract.h"
-#include "src/host_sbs_v2_geometry.h"
-#include "src/host_sbs_observation_timeline.h"
+#include "src/host_sbs/v2_geometry.h"
+#include "src/host_sbs/observation_timeline.h"
 
 #include <algorithm>
 #include <array>

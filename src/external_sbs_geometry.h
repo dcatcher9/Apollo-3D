@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_provider.h
+ * @file src/external_sbs_geometry.h
  * @brief Dimension check for a source that is already authored side-by-side.
  */
 #pragma once

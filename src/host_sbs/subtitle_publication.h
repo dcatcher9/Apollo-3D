@@ -1,10 +1,10 @@
 /**
- * @file src/host_sbs_subtitle_publication.h
+ * @file src/host_sbs/subtitle_publication.h
  * @brief Pool of GPU snapshots holding the operands of one completed subtitle draw.
  */
 #pragma once
 
-#include "host_sbs_eye_field.h"
+#include "eye_field.h"
 #include <array>
 #include <cstddef>
 #include <memory>

@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_conversion_work.h
+ * @file src/host_sbs/conversion_work.h
  * @brief Live Host SBS work demand, independent of retained geometry ownership.
  */
 #pragma once

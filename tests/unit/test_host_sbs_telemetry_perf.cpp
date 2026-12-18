@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include <src/host_sbs_telemetry_perf.h>
+#include <src/host_sbs/telemetry_perf.h>
 #include <thread>
 
 namespace {

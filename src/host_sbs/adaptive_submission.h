@@ -1,10 +1,10 @@
 /**
- * @file src/host_sbs_adaptive_submission.h
+ * @file src/host_sbs/adaptive_submission.h
  * @brief Shared live/offline Host SBS device-conditional transaction policy.
  */
 #pragma once
 
-#include "host_sbs_gpu_completion_receipt.h"
+#include "gpu_completion_receipt.h"
 
 #include <cstdint>
 

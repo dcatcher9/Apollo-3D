@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_subtitle_render.h
+ * @file src/host_sbs/subtitle_render.h
  * @brief Exact source/permission constants for the Host SBS subtitle draw.
  */
 #pragma once

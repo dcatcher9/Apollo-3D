@@ -1,6 +1,6 @@
 #pragma once
 
-#include <src/host_sbs_gpu_completion_receipt.h>
+#include <src/host_sbs/gpu_completion_receipt.h>
 #include <tests/fixtures/host_sbs_adaptive_camera_state.h>
 
 namespace host_sbs_gpu_completion_receipt_fixture {

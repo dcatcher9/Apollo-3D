@@ -12,7 +12,7 @@
 
 #include "config.h"
 #include "generated/sbs_adaptive_state_contract.h"
-#include "host_sbs_observation_timeline.h"
+#include "host_sbs/observation_timeline.h"
 #include "offline_frame_transport.h"
 #include "offline_sbs_contract.h"
 #include "offline_sbs_digest.h"

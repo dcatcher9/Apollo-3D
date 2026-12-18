@@ -86,7 +86,7 @@ deliberate.
 
 `host_sbs_v2_source_resolution_rejection_reason()` gates a source resolution by **fitting a depth
 tensor shape and then authenticating that shape**, not by checking the resolution directly
-([src/host_sbs_resolution.h](../src/host_sbs_resolution.h)). The fitter takes the source
+([src/host_sbs/resolution.h](../src/host_sbs/resolution.h)). The fitter takes the source
 aspect ratio plus a fixed short side and snaps to a patch-14 grid.
 
 The practical consequences:
@@ -95,7 +95,7 @@ The practical consequences:
   region fit the same tensor and both pass.
 - The only size limits are upper bounds: long side ≤ 5120 and area ≤ 5120×2160
   (`host_sbs_v2_max_source_long_side` and `host_sbs_v2_max_source_pixels` in
-  [src/host_sbs_resolution.h](../src/host_sbs_resolution.h)). There is no lower bound beyond
+  [src/host_sbs/resolution.h](../src/host_sbs/resolution.h)). There is no lower bound beyond
   non-empty.
 - An **arbitrary** aspect ratio (an ROI of, say, 1123×649) will usually fit a shape that is not in
   the shipped calibration and cannot be submitted directly.
@@ -800,7 +800,7 @@ for the name.
 | `nvenc_base::create_encoder()` in [nvenc_base.cpp](../src/nvenc/nvenc_base.cpp) | lookahead explicitly disabled; `enableAQ` is the only adaptive quantisation; no QP map (W8) |
 | `build_whole_clip_encode_command()` in [offline_sbs_worker_ffmpeg.cpp](../src/offline_sbs_worker_ffmpeg.cpp) | render pass drops subtitle streams with `-sn`; no effect on burned-in text (W2) |
 | `build_mux_command()` in [offline_sbs_worker_ffmpeg.cpp](../src/offline_sbs_worker_ffmpeg.cpp) | mux pass copies subtitle streams with `-map 1:s?` and clears their dispositions (W2) |
-| `host_sbs_v2_max_source_long_side` and `host_sbs_v2_max_source_pixels` in [host_sbs_resolution.h](../src/host_sbs_resolution.h) | source upper bounds: 5120 long side, 5120×2160 area |
-| `host_sbs_v2_source_resolution_rejection_reason()` in [host_sbs_resolution.h](../src/host_sbs_resolution.h) | the gate authenticates the **fitted tensor shape**, so it is aspect-driven |
+| `host_sbs_v2_max_source_long_side` and `host_sbs_v2_max_source_pixels` in [host_sbs/resolution.h](../src/host_sbs/resolution.h) | source upper bounds: 5120 long side, 5120×2160 area |
+| `host_sbs_v2_source_resolution_rejection_reason()` in [host_sbs/resolution.h](../src/host_sbs/resolution.h) | the gate authenticates the **fitted tensor shape**, so it is aspect-driven |
 | Core suite table in [DATASETS.md](../tools/sbsbench/DATASETS.md#core-suite) | `flat_page` targets flat-content depth hallucination |
 | module docstring of [make_synth_clips.py](../tools/sbsbench/make_synth_clips.py) | `flat_page` expects near-flat depth from the model |

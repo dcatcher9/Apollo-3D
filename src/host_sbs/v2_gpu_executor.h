@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_v2_gpu_executor.h
+ * @file src/host_sbs/v2_gpu_executor.h
  * @brief Non-owning D3D11 command recorder for the shared base Host-SBS V2 GPU stages.
  */
 #pragma once
@@ -12,7 +12,7 @@
 #include <d3d11.h>
 
 // local includes
-#include "generated/depth_coordinate_v2_contract.h"
+#include "src/generated/depth_coordinate_v2_contract.h"
 
 namespace models::host_sbs_v2_gpu {
 

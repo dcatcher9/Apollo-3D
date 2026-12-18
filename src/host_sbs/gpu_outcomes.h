@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_gpu_outcomes.h
+ * @file src/host_sbs/gpu_outcomes.h
  * @brief Diagnostic-only cumulative GPU outcomes, independent of the Dump ring ABI.
  */
 #pragma once

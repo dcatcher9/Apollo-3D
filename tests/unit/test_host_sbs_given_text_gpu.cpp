@@ -14,8 +14,8 @@
 #include <filesystem>
 #include <optional>
 #include <src/depth_coordinate_v2.h>
-#include <src/host_sbs_adaptive_submission.h>
-#include <src/host_sbs_gpu_completion_receipt.h>
+#include <src/host_sbs/adaptive_submission.h>
+#include <src/host_sbs/gpu_completion_receipt.h>
 #include <src/model_manager.h>
 #include <src/platform/windows/host_sbs_pipeline.h>
 #include <src/video.h>

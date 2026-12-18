@@ -25,8 +25,8 @@
 // local includes
 #include "src/generated/sbs_adaptive_state_contract.h"
 #include "src/depth_coordinate_v2.h"
-#include "src/host_sbs_gpu_trace.h"
-#include "src/host_sbs_shader_cache.h"
+#include "src/host_sbs/gpu_trace.h"
+#include "src/host_sbs/shader_cache.h"
 #include "src/logging.h"
 #include "src/video_depth_estimator.h"
 #include "debug_dump_common.h"

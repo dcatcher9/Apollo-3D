@@ -1,10 +1,10 @@
 /**
- * @file src/host_sbs_observation_handoff.h
+ * @file src/host_sbs/observation_handoff.h
  * @brief Compose observation completion and current submission at the converter boundary.
  */
 #pragma once
 
-#include "video_depth_estimator.h"
+#include "src/video_depth_estimator.h"
 
 #include <optional>
 #include <utility>

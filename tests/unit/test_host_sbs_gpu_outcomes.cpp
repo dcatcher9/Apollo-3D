@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <src/host_sbs_gpu_outcomes.h>
+#include <src/host_sbs/gpu_outcomes.h>
 
 namespace {
   namespace outcomes = models::host_sbs_gpu_outcomes;

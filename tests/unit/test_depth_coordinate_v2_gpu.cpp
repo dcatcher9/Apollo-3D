@@ -33,7 +33,7 @@
 #include <src/depth_coordinate_v2.h>
 #include "host_sbs_limiter_oracle.h"
 #include <src/generated/sbs_adaptive_state_contract.h>
-#include <src/host_sbs_v2_gpu_executor.h>
+#include <src/host_sbs/v2_gpu_executor.h>
 #include <src/prod_zipdepth_convex2x.h>
 #include <src/sbs_bench_depth_coordinate_v2.h>
 #include <src/video_depth_estimator.h>
@@ -568,7 +568,7 @@ TEST(HostSbsV2GpuExecutorTest, EveryStageRejectsMissingOperandsWithoutRecording)
 
 TEST(HostSbsV2GpuExecutorTest, BindingContractAndExecutorCallSitesStayShared) {
   const auto source_root = std::filesystem::path(SUNSHINE_SOURCE_DIR) / "src";
-  const auto executor = read_bytes(source_root / "host_sbs_v2_gpu_executor.cpp");
+  const auto executor = read_bytes(source_root / "host_sbs/v2_gpu_executor.cpp");
   const auto replay = read_bytes(source_root / "sbs_bench_depth_coordinate_v2.cpp");
   const auto live = read_bytes(source_root / "video_depth_estimator.cpp");
   ASSERT_FALSE(executor.empty());

@@ -18,8 +18,8 @@
 #include <limits>
 #include <src/depth_coordinate_v2.h>
 #include <src/generated/sbs_adaptive_state_contract.h>
-#include <src/host_sbs_shader_cache.h>
-#include <src/host_sbs_subtitle_publication.h>
+#include <src/host_sbs/shader_cache.h>
+#include <src/host_sbs/subtitle_publication.h>
 #include <src/host_subtitle_context.h>
 #include <src/model_manager.h>
 #include <src/nvenc/nvenc_base.h>
@@ -36,7 +36,7 @@
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
-#include <src/host_sbs_observation_handoff.h>
+#include <src/host_sbs/observation_handoff.h>
 #include <src/nvenc/nvenc_d3d11.h>
 #include <src/platform/windows/display.h>
 #include <src/platform/windows/display_config.h>
@@ -1631,7 +1631,7 @@ TEST(TensorRtContextLifecycleTest, EstimatorDestructorUsesOnlyBoundedNonblocking
   EXPECT_EQ(failure_report_count, 2u);
 
   const auto timing_source = read_source_file(
-    SUNSHINE_SOURCE_DIR "/src/host_sbs_depth_gpu_timing.cpp"
+    SUNSHINE_SOURCE_DIR "/src/host_sbs/depth_gpu_timing.cpp"
   );
   ASSERT_FALSE(timing_source.empty());
   const auto perf_begin = timing_source.find(
@@ -8583,7 +8583,7 @@ TEST(DirectxShaderSourceTest, HostTelemetrySharesPublicationReadbackWithTheDepth
   const auto estimator =
     read_source_file(SUNSHINE_SOURCE_DIR "/src/video_depth_estimator.cpp");
   const auto receipt_decoder =
-    read_source_file(SUNSHINE_SOURCE_DIR "/src/host_sbs_gpu_completion_receipt.h");
+    read_source_file(SUNSHINE_SOURCE_DIR "/src/host_sbs/gpu_completion_receipt.h");
   const auto display =
     read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/display_vram.cpp");
 

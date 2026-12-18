@@ -1,8 +1,8 @@
 /**
- * @file src/host_sbs_v2_gpu_executor.cpp
+ * @file src/host_sbs/v2_gpu_executor.cpp
  * @brief Non-owning D3D11 command recorder for the shared base Host-SBS V2 GPU stages.
  */
-#include "host_sbs_v2_gpu_executor.h"
+#include "v2_gpu_executor.h"
 
 namespace models::host_sbs_v2_gpu {
 

@@ -5,7 +5,7 @@
 #pragma once
 
 #include "generated/depth_coordinate_v2_contract.h"
-#include "host_sbs_resolution.h"
+#include "host_sbs/resolution.h"
 #include "platform/windows/host_sbs_pipeline.h"
 #include "platform/windows/host_sbs_v2_renderer.h"
 #include "video_depth_estimator.h"

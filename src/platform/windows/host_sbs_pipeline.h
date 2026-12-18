@@ -20,10 +20,10 @@
 
 // local includes
 #include "host_sbs_v2_renderer.h"
-#include "src/host_sbs_shader_cache.h"
-#include "src/host_sbs_subtitle_render.h"
-#include "src/host_sbs_text_groups.h"
-#include "src/host_sbs_v2_geometry.h"
+#include "src/host_sbs/shader_cache.h"
+#include "src/host_sbs/subtitle_render.h"
+#include "src/host_sbs/text_groups.h"
+#include "src/host_sbs/v2_geometry.h"
 #include "src/video_depth_estimator.h"
 
 namespace platf::dxgi::host_sbs_pipeline {

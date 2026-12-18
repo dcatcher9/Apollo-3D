@@ -4,7 +4,7 @@
  */
 #include "../tests_common.h"
 #include "src/atomic_presentation_test.h"
-#include "src/host_sbs_resolution.h"
+#include "src/host_sbs/resolution.h"
 
 #include <chrono>
 #include <condition_variable>

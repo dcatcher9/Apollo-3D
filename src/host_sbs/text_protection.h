@@ -1,12 +1,12 @@
 /**
- * @file src/host_sbs_text_protection.h
+ * @file src/host_sbs/text_protection.h
  * @brief Publish a network or Game 3D matte with its observation and depth owner.
  */
 #pragma once
 
-#include "host_sbs_compute_state_guard.h"
-#include "host_sbs_text_mask_gpu.h"
-#include "model_manager.h"
+#include "compute_state_guard.h"
+#include "text_mask_gpu.h"
+#include "src/model_manager.h"
 
 #include <array>
 #include <cstdint>

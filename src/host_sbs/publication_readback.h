@@ -1,13 +1,13 @@
 /**
- * @file src/host_sbs_publication_readback.h
+ * @file src/host_sbs/publication_readback.h
  * @brief Nonblocking publication receipt readback and the inference completion wake.
  */
 #pragma once
 
-#include "cuda_driver_api.h"
-#include "host_sbs_gpu_completion_receipt.h"
-#include "thread_safe.h"
-#include "video_depth_estimator.h"
+#include "src/cuda_driver_api.h"
+#include "gpu_completion_receipt.h"
+#include "src/thread_safe.h"
+#include "src/video_depth_estimator.h"
 
 #include <array>
 #include <atomic>

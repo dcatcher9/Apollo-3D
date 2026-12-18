@@ -1,13 +1,13 @@
 /**
- * @file src/host_sbs_shader_cache.cpp
+ * @file src/host_sbs/shader_cache.cpp
  * @brief Closure-keyed memory and persistent bytecode cache for fixed-shape Host SBS shaders.
  */
 
-#include "host_sbs_shader_cache.h"
-#include "host_sbs_shader_cache_flights.h"
+#include "shader_cache.h"
+#include "shader_cache_flights.h"
 
-#include "crypto.h"
-#include "logging.h"
+#include "src/crypto.h"
+#include "src/logging.h"
 
 #include <algorithm>
 #include <atomic>

@@ -16,8 +16,8 @@
 #include <memory>
 #include <optional>
 #include <src/depth_coordinate_v2.h>
-#include <src/host_sbs_shader_cache.h>
-#include <src/host_sbs_text_protection.h>
+#include <src/host_sbs/shader_cache.h>
+#include <src/host_sbs/text_protection.h>
 #include <src/model_manager.h>
 #include <src/prod_zipdepth_convex2x.h>
 #include <src/tensorrt_engine_pool.h>

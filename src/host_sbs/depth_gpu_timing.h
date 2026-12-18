@@ -1,11 +1,11 @@
 /**
- * @file src/host_sbs_depth_gpu_timing.h
+ * @file src/host_sbs/depth_gpu_timing.h
  * @brief Nonblocking D3D11 timestamp and CUDA event rings for the depth estimator's diagnostics.
  */
 #pragma once
 
-#include "cuda_driver_api.h"
-#include "host_sbs_telemetry_perf.h"
+#include "src/cuda_driver_api.h"
+#include "telemetry_perf.h"
 
 #include <array>
 #include <cstddef>

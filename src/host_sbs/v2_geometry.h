@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_v2_geometry.h
+ * @file src/host_sbs/v2_geometry.h
  * @brief Shared CPU mirror of the Host SBS V2 pixel-shader geometry constants.
  */
 #pragma once

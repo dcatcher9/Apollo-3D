@@ -13,8 +13,8 @@
 #include <filesystem>
 #include <limits>
 #include <src/depth_coordinate_v2.h>
-#include <src/host_sbs_eye_field.h>
-#include <src/host_sbs_subtitle_publication.h>
+#include <src/host_sbs/eye_field.h>
+#include <src/host_sbs/subtitle_publication.h>
 #include <vector>
 #include <wrl/client.h>
 

@@ -1,6 +1,6 @@
 #include "../tests_common.h"
 
-#include <src/host_sbs_drawn_source_order.h>
+#include <src/host_sbs/drawn_source_order.h>
 using platf::dxgi::detail::host_sbs_drawn_source_order_t;
 
 TEST(HostSbsDrawnSourceOrder, LateAcknowledgedBMayNotReplaceAlreadyDrawnC) {

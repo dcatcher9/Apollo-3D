@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_eye_field.h
+ * @file src/host_sbs/eye_field.h
  * @brief Eye-specific limiter field that accompanies the Base field.
  *
  * The producer attaches the eye field to the Base field's shader resource view as private data,

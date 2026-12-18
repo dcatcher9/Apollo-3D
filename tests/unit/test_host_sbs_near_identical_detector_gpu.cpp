@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <src/cuda_conditional_graph.h>
-#include <src/host_sbs_shader_cache.h>
+#include <src/host_sbs/shader_cache.h>
 #include <src/prod_zipdepth_convex2x.h>
 #include <src/video_depth_estimator.h>
 
@@ -56,7 +56,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SoleFusedPreprocessIsMandatoryAndNoComparat
     std::string {SUNSHINE_SOURCE_DIR} + "/src/video_depth_estimator.cpp"
   );
   const auto cache = read(
-    std::string {SUNSHINE_SOURCE_DIR} + "/src/host_sbs_shader_cache.cpp"
+    std::string {SUNSHINE_SOURCE_DIR} + "/src/host_sbs/shader_cache.cpp"
   );
   const auto cache_header = read(
     std::string {SUNSHINE_SOURCE_DIR} + "/src/generated/host_sbs_shader_manifest.h"
@@ -497,7 +497,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     std::string {SUNSHINE_SOURCE_DIR} + "/src/video_depth_estimator.cpp"
   );
   const auto executor = read(
-    std::string {SUNSHINE_SOURCE_DIR} + "/src/host_sbs_v2_gpu_executor.cpp"
+    std::string {SUNSHINE_SOURCE_DIR} + "/src/host_sbs/v2_gpu_executor.cpp"
   );
   const auto shader = read(
     std::string {SUNSHINE_SHADERS_DIR} +

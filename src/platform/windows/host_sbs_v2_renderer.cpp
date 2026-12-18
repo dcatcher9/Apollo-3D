@@ -4,7 +4,7 @@
  */
 #include "host_sbs_v2_renderer.h"
 
-#include "src/host_sbs_eye_field.h"
+#include "src/host_sbs/eye_field.h"
 
 
 namespace platf::dxgi {

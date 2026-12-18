@@ -4,10 +4,10 @@
  */
 #include <gtest/gtest.h>
 
-#include "src/host_sbs_resolution.h"
-#include "src/host_sbs_shader_cache.h"
-#include "src/host_sbs_text_groups.h"
-#include "src/host_sbs_text_mask_gpu.h"
+#include "src/host_sbs/resolution.h"
+#include "src/host_sbs/shader_cache.h"
+#include "src/host_sbs/text_groups.h"
+#include "src/host_sbs/text_mask_gpu.h"
 #include "src/model_manager.h"
 
 #include <algorithm>

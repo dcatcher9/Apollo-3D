@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 #include <src/depth_coordinate_v2.h>
-#include <src/host_sbs_v2_gpu_executor.h>
+#include <src/host_sbs/v2_gpu_executor.h>
 #include <src/generated/sbs_adaptive_state_contract.h>
 
 #include <d3d11.h>

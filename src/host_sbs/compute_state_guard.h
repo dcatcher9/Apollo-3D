@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_compute_state_guard.h
+ * @file src/host_sbs/compute_state_guard.h
  * @brief Scoped save and restore of the compute-stage bindings a Host SBS pass touches.
  */
 #pragma once

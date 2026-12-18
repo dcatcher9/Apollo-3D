@@ -1,7 +1,7 @@
 /** Internal shared bytecode work; no source authentication or D3D device operations. */
 #pragma once
 
-#include "host_sbs_shader_cache.h"
+#include "shader_cache.h"
 
 #include <functional>
 #include <map>

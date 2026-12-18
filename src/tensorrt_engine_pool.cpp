@@ -6,7 +6,7 @@
 
 #include "cuda_engine_identity.h"
 #include "depth_coordinate_v2.h"
-#include "host_sbs_shader_cache.h"
+#include "host_sbs/shader_cache.h"
 #include "live_model_preparation.h"
 #include "logging.h"
 #include "model_manager.h"

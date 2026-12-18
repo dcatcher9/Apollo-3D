@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_text_groups.h
+ * @file src/host_sbs/text_groups.h
  * @brief Frame-local spatial groups of an already selected R32_UINT text matte.
  *
  * For a depth texel d, block = d / 4 and bit = 4 * (d.y % 4) + d.x % 4.
@@ -9,10 +9,10 @@
  */
 #pragma once
 
-#include "host_sbs_compute_state_guard.h"
-#include "host_sbs_eye_field.h"
-#include "host_sbs_resolution.h"
-#include "host_sbs_shader_cache.h"
+#include "compute_state_guard.h"
+#include "eye_field.h"
+#include "resolution.h"
+#include "shader_cache.h"
 
 #include <algorithm>
 #include <array>

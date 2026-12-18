@@ -1,13 +1,13 @@
 /**
- * @file src/host_sbs_gpu_completion_receipt.h
+ * @file src/host_sbs/gpu_completion_receipt.h
  * @brief CPU authentication of an ordered, completed Host SBS publication snapshot.
  */
 #pragma once
 
-#include "depth_coordinate_v2.h"
-#include "generated/sbs_adaptive_state_contract.h"
-#include "host_sbs_gpu_outcomes.h"
-#include "host_sbs_gpu_trace.h"
+#include "src/depth_coordinate_v2.h"
+#include "src/generated/sbs_adaptive_state_contract.h"
+#include "gpu_outcomes.h"
+#include "gpu_trace.h"
 
 #include <algorithm>
 #include <array>

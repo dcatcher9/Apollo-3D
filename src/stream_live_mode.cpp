@@ -20,7 +20,7 @@ extern "C" {
 // local includes
 #include "atomic_presentation.h"
 #include "globals.h"
-#include "host_sbs_resolution.h"
+#include "host_sbs/resolution.h"
 #include "logging.h"
 #include "process.h"
 #include "stream.h"

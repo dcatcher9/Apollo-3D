@@ -2,7 +2,7 @@
 // The numbers the text protection's passes and the host both need, in one place.
 //
 // This file is written in what HLSL and C++ have in common. The shaders include it as it is.
-// src/host_sbs_text_mask_gpu.h includes it with TEXT_PROTECTION_CONSTANT naming a C++ constant,
+// src/host_sbs/text_mask_gpu.h includes it with TEXT_PROTECTION_CONSTANT naming a C++ constant,
 // so neither side keeps a copy that could drift.
 #ifndef SUNSHINE_HOST_SBS_TEXT_PROTECTION_LAYOUT_HLSL
 #define SUNSHINE_HOST_SBS_TEXT_PROTECTION_LAYOUT_HLSL

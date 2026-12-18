@@ -77,7 +77,7 @@ with their callers. ReShade games that export a finished stereo pair bypass this
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
 schema 152/tag `0xCEB876CA`, canonical SHA-256
-`6eae71998255a821aa929e45e47fbb9664f8e651957322e611b614d7c4c66474`. It binds the
+`863d954c479856d2376271b636bea0591aaccf674f1c5aca1c21ff00e29e362c`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -96,7 +96,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3` |
-| `parallax_v2_producer` | 17 | `203d6233878707bf254aeaff06af2f0dda1f818da799b6c06f8433c4bc48d268` |
+| `parallax_v2_producer` | 17 | `30b67b16f7154a70e2dbc40f9f18cdd9e88cb81894523ed15fe62e4d6f4fa92e` |
 | `parallax_v2_live_renderer` | 2 | `3c1f9798e4eb1f51f4aff5fce0e0ce15f424fd5b72d1cf3a88b89c11195a7d31` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -799,7 +799,7 @@ committed took 0.67 ms, which a live session's diagnostics showed (2026-11-21, R
 The Base field, its statistics, dumps and every other consumer are unchanged; a Dump 3D package
 therefore still records Base, not the eye field. The eye field is one `R32_FLOAT` texture of twice
 the field height (left-eye rows, then right-eye rows), attached to the Base view as private data
-(`src/host_sbs_eye_field.h`) and bound at pixel slot `t15` by `record_host_sbs_v2_draw`. The
+(`src/host_sbs/eye_field.h`) and bound at pixel slot `t15` by `record_host_sbs_v2_draw`. The
 reprojection shaders, full-frame and window-region, sample it whenever it is bound and query only
 its own size, so the ordinary route still issues no dimension query on Base. The pass is recorded
 by `host_sbs_v2_gpu::record_eye_limit` directly after `record_base_geometry`. Its shader is outside

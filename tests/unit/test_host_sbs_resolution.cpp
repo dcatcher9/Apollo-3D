@@ -7,7 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
-#include <src/host_sbs_resolution.h>
+#include <src/host_sbs/resolution.h>
 
 TEST(HostSbsResolutionTest, EveryStandardMoonlight3dChoiceMapsToAuthenticatedShape) {
   struct resolution_case_t {

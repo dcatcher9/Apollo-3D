@@ -4,7 +4,7 @@
  */
 #include <gtest/gtest.h>
 
-#include "src/host_sbs_observation_handoff.h"
+#include "src/host_sbs/observation_handoff.h"
 
 #include <memory>
 #include <type_traits>

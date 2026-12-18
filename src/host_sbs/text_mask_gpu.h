@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_text_mask_gpu.h
+ * @file src/host_sbs/text_mask_gpu.h
  * @brief The native pass of the text mask model: the network's maps to one opacity per band pixel.
  *
  * The network runs beside the depth model and its input is made with the depth model's
@@ -11,8 +11,8 @@
  */
 #pragma once
 
-#include "generated/depth_coordinate_v2_contract.h"
-#include "host_sbs_compute_state_guard.h"
+#include "src/generated/depth_coordinate_v2_contract.h"
+#include "compute_state_guard.h"
 
 #include <array>
 #include <cstdint>

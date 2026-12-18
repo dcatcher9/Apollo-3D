@@ -1,5 +1,5 @@
 /**
- * @file src/host_sbs_observation_timeline.h
+ * @file src/host_sbs/observation_timeline.h
  * @brief Exact source-observation timestamps shared by offline Host SBS callers.
  */
 #pragma once

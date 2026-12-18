@@ -38,7 +38,7 @@
 #include "config.h"
 #include "file_handler.h"
 #include "globals.h"
-#include "host_sbs_resolution.h"
+#include "host_sbs/resolution.h"
 #include "http_request_logging.h"
 #include "httpcommon.h"
 #include "logging.h"

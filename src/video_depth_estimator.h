@@ -5,13 +5,13 @@
 #pragma once
 
 #include "config.h"
-#include "host_sbs_adaptive_submission.h"
-#include "host_sbs_conversion_work.h"
-#include "host_sbs_gpu_completion_receipt.h"
-#include "host_sbs_resolution.h"
-#include "host_sbs_telemetry_perf.h"
+#include "host_sbs/adaptive_submission.h"
+#include "host_sbs/conversion_work.h"
+#include "host_sbs/gpu_completion_receipt.h"
+#include "host_sbs/resolution.h"
+#include "host_sbs/telemetry_perf.h"
 #ifdef SUNSHINE_TESTS
-  #include "host_sbs_joined_completion_test_gate.h"
+  #include "host_sbs/joined_completion_test_gate.h"
 #endif
 
 #include <algorithm>

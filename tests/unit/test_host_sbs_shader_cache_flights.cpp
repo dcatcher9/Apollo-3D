@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "src/host_sbs_shader_cache_flights.h"
+#include "src/host_sbs/shader_cache_flights.h"
 
 #include <atomic>
 #include <chrono>

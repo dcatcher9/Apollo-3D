@@ -22,7 +22,7 @@
 #include "confighttp.h"
 #include "entry_handler.h"
 #include "globals.h"
-#include "host_sbs_shader_cache.h"
+#include "host_sbs/shader_cache.h"
 #include "httpcommon.h"
 #include "logging.h"
 #include "live_model_preparation.h"

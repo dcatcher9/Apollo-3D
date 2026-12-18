@@ -1,11 +1,11 @@
 /**
- * @file src/host_sbs_publication_readback.cpp
+ * @file src/host_sbs/publication_readback.cpp
  * @brief Nonblocking publication receipt readback and the inference completion wake.
  */
-#include "host_sbs_publication_readback.h"
+#include "publication_readback.h"
 
-#include "logging.h"
-#include "platform/common.h"
+#include "src/logging.h"
+#include "src/platform/common.h"
 
 #include <algorithm>
 #include <bit>

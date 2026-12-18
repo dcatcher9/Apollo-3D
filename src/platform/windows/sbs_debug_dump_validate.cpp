@@ -18,9 +18,9 @@
 
 // local includes
 #include "src/depth_coordinate_v2.h"
-#include "src/host_sbs_gpu_trace.h"
-#include "src/host_sbs_resolution.h"
-#include "src/host_sbs_shader_cache.h"
+#include "src/host_sbs/gpu_trace.h"
+#include "src/host_sbs/resolution.h"
+#include "src/host_sbs/shader_cache.h"
 #include "src/model_manager.h"
 #include "src/prod_zipdepth_convex2x.h"
 #include "sbs_debug_dump.h"

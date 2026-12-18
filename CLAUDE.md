@@ -183,11 +183,11 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
 - Host SBS model, state, shaders, and harness: the pass shared by live Host 3D and the offline
   native pass in `src/platform/windows/host_sbs_pipeline.*`, Host 3D's authority decisions in
   `src/platform/windows/host_sbs_authority_tracker.*`, and `src/video_depth_estimator.*` with
-  `src/tensorrt_engine_pool.*`, `src/host_sbs_text_mask_*`, `src/host_sbs_publication_readback.*`
-  and `src/host_sbs_depth_gpu_timing.*`; `src_assets/windows/assets/shaders/directx/`, and
+  `src/tensorrt_engine_pool.*` and the Host 3D building blocks in `src/host_sbs/` (text mask,
+  publication readback, depth timing, shader cache); `src_assets/windows/assets/shaders/directx/`, and
   `src/sbs_bench_harness.*`.
-- Text protection: the mask and its spatial groups in `src/host_sbs_text_protection.h` and
-  `src/host_sbs_text_groups.h`, the warmed mask context's transfer to a stream in
+- Text protection: the mask and its spatial groups in `src/host_sbs/text_protection.h` and
+  `src/host_sbs/text_groups.h`, the warmed mask context's transfer to a stream in
   `src/live_text_mask_handoff.h`, and the mask network's training tools in `tools/text_mask/`.
 - Game 3D: the ReShade add-on in `tools/reshade/`, the text-game helper in `tools/text_hook/`,
   and the browser video probe in `tools/video_dom_probe/`; on the host, `src/game_stereo.h`,

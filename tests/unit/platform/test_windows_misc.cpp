@@ -17,7 +17,7 @@
   // display.h declares the small D3DKMT function table without depending on the WDK headers.
   // Match display_base.cpp's prerequisite after boost/process has selected its Windows headers.
   typedef long NTSTATUS;
-#include <src/host_sbs_resolution.h>
+#include <src/host_sbs/resolution.h>
 #include <src/platform/windows/display.h>
 #include <src/platform/windows/misc.h>
 #include <src/video_depth_estimator.h>

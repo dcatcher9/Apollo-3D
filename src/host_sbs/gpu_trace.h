@@ -1,11 +1,11 @@
 /**
- * @file src/host_sbs_gpu_trace.h
+ * @file src/host_sbs/gpu_trace.h
  * @brief Diagnostic-only GPU completion-ring wire contract for Dump 3D.
  */
 #pragma once
 
-#include "cuda_conditional_graph.h"
-#include "generated/depth_coordinate_v2_contract.h"
+#include "src/cuda_conditional_graph.h"
+#include "src/generated/depth_coordinate_v2_contract.h"
 
 #include <array>
 #include <cstddef>

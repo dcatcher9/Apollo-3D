@@ -4,7 +4,7 @@
 #include <wrl/client.h>
 
 #include <src/video_depth_estimator.h>
-#include <src/host_sbs_adaptive_submission.h>
+#include <src/host_sbs/adaptive_submission.h>
 #include "../fixtures/host_sbs_gpu_completion_receipt.h"
 
 namespace {

@@ -1,9 +1,9 @@
 /**
- * @file src/host_sbs_bytecode_groups.h
+ * @file src/host_sbs/bytecode_groups.h
  * @brief Authenticated Host SBS shader groups and bounded parallel bytecode resolution.
  */
 #pragma once
-#include "host_sbs_shader_cache.h"
+#include "shader_cache.h"
 #include <array>
 #include <atomic>
 #include <exception>

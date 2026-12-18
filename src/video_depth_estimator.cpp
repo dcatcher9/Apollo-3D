@@ -16,15 +16,15 @@
 #include "cuda_driver_api.h"
 #include "depth_coordinate_v2.h"
 #include "generated/sbs_adaptive_state_contract.h"
-#include "host_sbs_gpu_outcomes.h"
-#include "host_sbs_eye_field.h"
-#include "host_sbs_gpu_trace.h"
-#include "host_sbs_shader_cache.h"
-#include "host_sbs_depth_gpu_timing.h"
-#include "host_sbs_text_protection.h"
-#include "host_sbs_publication_readback.h"
-#include "host_sbs_subtitle_publication.h"
-#include "host_sbs_v2_gpu_executor.h"
+#include "host_sbs/gpu_outcomes.h"
+#include "host_sbs/eye_field.h"
+#include "host_sbs/gpu_trace.h"
+#include "host_sbs/shader_cache.h"
+#include "host_sbs/depth_gpu_timing.h"
+#include "host_sbs/text_protection.h"
+#include "host_sbs/publication_readback.h"
+#include "host_sbs/subtitle_publication.h"
+#include "host_sbs/v2_gpu_executor.h"
 #include "logging.h"
 #include "model_manager.h"
 #include "platform/common.h"
@@ -946,7 +946,7 @@ namespace models {
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_eye_limit_cs;
     std::array<Microsoft::WRL::ComPtr<ID3D11Buffer>, 2u> depth_coordinate_v2_eye_limit_cbuffers;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_preprocess_cs;
-    // The text protection's passes: the identity and the mask (host_sbs_text_protection.h).
+    // The text protection's passes: the identity and the mask (host_sbs/text_protection.h).
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_identity_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_resolve_cs;
@@ -2050,7 +2050,7 @@ namespace models {
     }
 
     /**
-     * Eye-specific horizontal limiter (constants in host_sbs_eye_field.h). The shader lies outside
+     * Eye-specific horizontal limiter (constants in host_sbs/eye_field.h). The shader lies outside
      * the authenticated producer closure, and the Base field never depends on it: any failure here
      * leaves Base as the only field and the renderer on its ordinary route.
      */

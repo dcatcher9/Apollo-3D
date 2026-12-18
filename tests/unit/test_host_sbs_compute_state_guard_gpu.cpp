@@ -2,7 +2,7 @@
  * @file tests/unit/test_host_sbs_compute_state_guard_gpu.cpp
  * @brief Sentinel tests for the compute-state guard of each Host SBS pass family.
  */
-#include "src/host_sbs_compute_state_guard.h"
+#include "src/host_sbs/compute_state_guard.h"
 
 #include <d3dcompiler.h>
 #include <gtest/gtest.h>
@@ -13,9 +13,9 @@ namespace {
   namespace guard = models::host_sbs_compute_state;
 
   // Each pass family restores exactly the slots it binds: the text mask pass binds three
-  // inputs, three outputs and one constant buffer (src/host_sbs_text_mask_gpu.h); the text
+  // inputs, three outputs and one constant buffer (src/host_sbs/text_mask_gpu.h); the text
   // protection binds five inputs, six outputs and three constant buffers
-  // (src/host_sbs_text_protection.h). Both keep their guard type private, so the same
+  // (src/host_sbs/text_protection.h). Both keep their guard type private, so the same
   // instantiations are named here.
   using text_mask_state_t = guard::guard_t<3u, 3u, 1u>;
   using text_protection_state_t = guard::guard_t<5u, 6u, 3u>;

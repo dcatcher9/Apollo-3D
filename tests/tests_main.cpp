@@ -6,7 +6,7 @@
 #include "tests_environment.h"
 #include "tests_events.h"
 
-#include "src/host_sbs_shader_cache.h"
+#include "src/host_sbs/shader_cache.h"
 #include <cstdlib>
 
 int main(int argc, char **argv) {

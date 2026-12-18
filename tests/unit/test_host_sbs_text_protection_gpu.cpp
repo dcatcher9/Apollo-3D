@@ -6,9 +6,9 @@
 
 #include "src/depth_coordinate_v2.h"
 #include "src/generated/sbs_adaptive_state_contract.h"
-#include "src/host_sbs_resolution.h"
-#include "src/host_sbs_shader_cache.h"
-#include "src/host_sbs_text_protection.h"
+#include "src/host_sbs/resolution.h"
+#include "src/host_sbs/shader_cache.h"
+#include "src/host_sbs/text_protection.h"
 
 #include <algorithm>
 #include <array>

@@ -138,7 +138,7 @@ namespace models {
       return -1;
     }
     // Its output is this many planes of the input's size, plane after plane: the text answer,
-    // then the line answer (src/host_sbs_text_mask_gpu.h).
+    // then the line answer (src/host_sbs/text_mask_gpu.h).
     inline constexpr int text_mask_output_planes =
         static_cast<int>(depth_coordinate_v2::text_mask_output_c);
     inline constexpr std::string_view text_mask_input_tensor =

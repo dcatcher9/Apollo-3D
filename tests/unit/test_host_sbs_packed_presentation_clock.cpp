@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "src/host_sbs_packed_presentation_clock.h"
+#include "src/host_sbs/packed_presentation_clock.h"
 #include "src/video_depth_estimator.h"
 
 namespace {

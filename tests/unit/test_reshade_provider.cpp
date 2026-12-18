@@ -1,5 +1,5 @@
 #include "src/game_source_tracker.h"
-#include "src/host_sbs_provider.h"
+#include "src/external_sbs_geometry.h"
 #include "src/video.h"
 
 #include <gtest/gtest.h>

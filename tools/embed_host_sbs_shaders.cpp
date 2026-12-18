@@ -3,7 +3,7 @@
  * @brief Build the resources for Windows display and production Host SBS shaders.
  */
 
-#include "src/host_sbs_bytecode_groups.h"
+#include "src/host_sbs/bytecode_groups.h"
 #include "src/logging.h"
 #include "src/platform/windows/display_shader_manifest.h"
 

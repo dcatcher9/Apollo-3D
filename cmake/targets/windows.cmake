@@ -6,7 +6,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/windows_text_hook.cmake")
 # generated resources in each consumer using keys derived from the same source snapshots.
 add_executable(embed-host-sbs-shaders EXCLUDE_FROM_ALL
         "${CMAKE_SOURCE_DIR}/tools/embed_host_sbs_shaders.cpp"
-        "${CMAKE_SOURCE_DIR}/src/host_sbs_shader_cache.cpp"
+        "${CMAKE_SOURCE_DIR}/src/host_sbs/shader_cache.cpp"
         "${CMAKE_SOURCE_DIR}/src/crypto.cpp"
         "${CMAKE_SOURCE_DIR}/src/logging.cpp")
 set_target_properties(embed-host-sbs-shaders PROPERTIES CXX_STANDARD 23 LINK_SEARCH_START_STATIC 1)

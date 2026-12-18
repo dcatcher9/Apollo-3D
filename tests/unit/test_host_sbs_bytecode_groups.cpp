@@ -1,7 +1,7 @@
 /** Authenticated Host SBS shader groups and bounded bytecode preparation. */
 #include <gtest/gtest.h>
 
-#include "src/host_sbs_bytecode_groups.h"
+#include "src/host_sbs/bytecode_groups.h"
 
 #include <atomic>
 #include <chrono>

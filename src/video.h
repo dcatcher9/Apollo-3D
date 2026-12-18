@@ -21,7 +21,7 @@
 // local includes
 #include "config.h"
 #include "game_stereo.h"
-#include "host_sbs_telemetry_perf.h"
+#include "host_sbs/telemetry_perf.h"
 #include "input.h"
 #include "platform/common.h"
 #include "stream_gamma.h"

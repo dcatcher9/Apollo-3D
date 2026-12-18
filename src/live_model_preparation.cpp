@@ -6,7 +6,7 @@
 
 #include "config.h"
 #include "gpu_workload_arbiter.h"
-#include "host_sbs_shader_cache.h"
+#include "host_sbs/shader_cache.h"
 #include "logging.h"
 #include "video_depth_estimator.h"
 

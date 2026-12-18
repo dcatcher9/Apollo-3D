@@ -1,11 +1,11 @@
 /**
- * @file src/host_sbs_joined_completion_test_gate.h
+ * @file src/host_sbs/joined_completion_test_gate.h
  * @brief Test-only gate that holds one joined CUDA completion for the native pacing tests.
  */
 #pragma once
 // Native pacing test gate only. Default-off, immutable pre-input configuration.
 // Not a producer receipt, renderer authority, CPU mock, or model-performance measurement.
-#include "cuda_driver_api.h"
+#include "src/cuda_driver_api.h"
 
 #include <atomic>
 #include <chrono>

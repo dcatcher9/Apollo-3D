@@ -6,7 +6,7 @@
 
 #ifdef SUNSHINE_TESTS
   #include "live_model_preparation.h"
-  #include "host_sbs_conversion_work.h"
+  #include "host_sbs/conversion_work.h"
 
   #include <filesystem>
   #include <functional>
