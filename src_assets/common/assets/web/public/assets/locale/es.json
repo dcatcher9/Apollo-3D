@@ -578,6 +578,17 @@
     "end_session_confirm": "¿Finalizar la sesión actual en este PC? El dispositivo conectado se desconectará."
   },
   "local_monitor_session": {
+    "strength_default": "Restablecer",
+    "closer": "Más cerca",
+    "farther": "Más lejos",
+    "less_depth": "Menos relieve",
+    "more_depth": "Más relieve",
+    "screen": "Pantalla",
+    "viewer": "Tú",
+    "help": "Cómo funciona",
+    "connect": "Conecta las gafas y selecciónalas como gafas AR en la pantalla local.",
+    "other_displays": "Otras pantallas",
+    "approved": "Aprobado",
     "surface_ar_glasses": "Gafas AR",
     "surface_shutter_monitor": "Monitor con gafas de obturación",
     "surface_off": "Desactivado",

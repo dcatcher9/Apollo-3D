@@ -578,6 +578,17 @@
     "end_session_confirm": "Zakończyć bieżącą sesję na tym komputerze? Połączone urządzenie zostanie rozłączone."
   },
   "local_monitor_session": {
+    "strength_default": "Domyślne",
+    "closer": "Bliżej",
+    "farther": "Dalej",
+    "less_depth": "Mniej głębi",
+    "more_depth": "Więcej głębi",
+    "screen": "Ekran",
+    "viewer": "Ty",
+    "help": "Jak to działa",
+    "connect": "Podłącz okulary i wybierz je jako okulary AR w ustawieniach lokalnego ekranu.",
+    "other_displays": "Inne ekrany",
+    "approved": "Zatwierdzono",
     "surface_ar_glasses": "Okulary AR",
     "surface_shutter_monitor": "Monitor z okularami migawkowymi",
     "surface_off": "Wyłączone",

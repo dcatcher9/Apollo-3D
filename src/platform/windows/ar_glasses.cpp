@@ -1097,43 +1097,54 @@ namespace ar_glasses {
       return std::round(static_cast<double>(value) * 100.0) / 100.0;
     }
 
-    // Change one coordinate of the chosen surface's position, keep the other, and remember the
-    // new value under the surface's own setting. False for a surface that is off.
-    bool set_local_coordinate(
-      float config::stereo_position_t::*coordinate,
-      const double value,
-      const std::string_view ar_key,
-      const std::string_view monitor_key,
-      const std::string_view name
-    ) {
+    // Serialize the updates with persistence, publishing both axes to the presenter in one
+    // store. Legacy single-axis requests preserve the other coordinate.
+    bool update_position(std::optional<double> strength, std::optional<double> adjustment) {
       const auto surface = config::video.local_surface;
-      if (surface == config::video_t::local_surface_e::off) {
+      if (surface == config::video_t::local_surface_e::off ||
+          (strength && !config::host_sbs_pop_strength::valid(*strength)) ||
+          (adjustment && !config::host_sbs_zero_adjustment::valid(*adjustment))) {
         return false;
       }
       const bool monitor = surface == config::video_t::local_surface_e::shutter_monitor;
-      // A running conversion takes it with its next depth root. Two sliders may move at once,
-      // so neither write may undo the other's coordinate.
       const auto &position = strength_of(monitor);
-      auto next = position->load(std::memory_order_relaxed);
-      auto previous = next;
-      do {
-        next = previous;
-        next.*coordinate = static_cast<float>(value);
-      } while (!position->compare_exchange_weak(previous, next, std::memory_order_relaxed));
-      // Remember it for the next start. The surface keeps its own saved setting.
       std::lock_guard lock(device_mutex);
+      auto next = position->load(std::memory_order_relaxed);
+      if (strength) {
+        next.strength = static_cast<float>(*strength);
+      }
+      if (adjustment) {
+        next.zero_adjustment = static_cast<float>(*adjustment);
+      }
+      position->store(next, std::memory_order_relaxed);
       auto contents = read_config_file_strict();
       if (!contents) {
-        BOOST_LOG(warning) << "Could not read the configuration file; the "sv << name << " is changed but not saved."sv;
+        BOOST_LOG(warning) << "Could not read the configuration file; the 3D position is changed but not saved."sv;
         return true;
       }
-      const auto saved = std::format("{:.2f}", two_decimals(next.*coordinate));
-      if (!write_config_atomically(replace_config_value(std::move(*contents), monitor ? monitor_key : ar_key, saved))) {
-        BOOST_LOG(warning) << "Could not save the "sv << name << " to the configuration file."sv;
+      if (strength) {
+        *contents = replace_config_value(std::move(*contents), monitor ? "local_monitor_pop_strength"sv : "local_ar_pop_strength"sv,
+                                         std::format("{:.2f}", two_decimals(next.strength)));
+      }
+      if (adjustment) {
+        *contents = replace_config_value(std::move(*contents), monitor ? "local_monitor_zero_adjustment"sv : "local_ar_zero_adjustment"sv,
+                                         std::format("{:.2f}", two_decimals(next.zero_adjustment)));
+      }
+      if (!write_config_atomically(*contents)) {
+        BOOST_LOG(warning) << "Could not save the 3D position to the configuration file."sv;
       }
       return true;
     }
   }  // namespace
+
+  std::pair<double, double> local_position() {
+    const auto current = strength_of(config::video.local_surface == config::video_t::local_surface_e::shutter_monitor)->load(std::memory_order_relaxed);
+    return {two_decimals(current.strength), two_decimals(current.zero_adjustment)};
+  }
+
+  bool set_local_position(double strength, double adjustment) {
+    return update_position(strength, adjustment);
+  }
 
   std::shared_ptr<config::live_stereo_t> local_strength_source(const bool monitor) {
     return strength_of(monitor);
@@ -1152,8 +1163,7 @@ namespace ar_glasses {
   }
 
   bool set_local_strength(const double strength) {
-    return config::host_sbs_pop_strength::valid(strength) &&
-           set_local_coordinate(&config::stereo_position_t::strength, strength, "local_ar_pop_strength"sv, "local_monitor_pop_strength"sv, "3D strength"sv);
+    return update_position(strength, std::nullopt);
   }
 
   double monitor_zero_adjustment() {
@@ -1169,8 +1179,7 @@ namespace ar_glasses {
   }
 
   bool set_local_zero_adjustment(const double adjustment) {
-    return config::host_sbs_zero_adjustment::valid(adjustment) &&
-           set_local_coordinate(&config::stereo_position_t::zero_adjustment, adjustment, "local_ar_zero_adjustment"sv, "local_monitor_zero_adjustment"sv, "3D placement"sv);
+    return update_position(std::nullopt, adjustment);
   }
 
   bool local_surface_available() {

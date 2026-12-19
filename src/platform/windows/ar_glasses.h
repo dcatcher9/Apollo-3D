@@ -20,6 +20,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -598,6 +599,9 @@ namespace ar_glasses {
   std::shared_ptr<config::live_stereo_t> local_strength_source(bool monitor);
   /** The strength of the chosen surface, and of each one, to two decimals. */
   double local_strength();
+  /** Read or publish both coordinates of a local depth pad gesture together. */
+  std::pair<double, double> local_position();
+  bool set_local_position(double strength, double adjustment);
   double monitor_strength();
   double ar_strength();
   /** Change the chosen surface's strength now and remember it. False for a surface that is off

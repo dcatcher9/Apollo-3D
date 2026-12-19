@@ -2,45 +2,25 @@
   <Navbar></Navbar>
 
   <main id="content" class="container apollo-page apollo-overview">
-    <header class="apollo-page-header">
-      <div>
-        <p class="apollo-eyebrow">{{ $t('index.host_control') }}</p>
-        <h1>{{ hostName }}</h1>
-        <p class="apollo-page-intro">{{ $t('index.intro') }}</p>
-      </div>
-      <span class="apollo-state-pill" :class="`is-${overallState.tone}`" role="status">
-        <span class="apollo-state-dot" aria-hidden="true"></span>
-        {{ overallState.label }}
-      </span>
-    </header>
-
-    <section class="apollo-hero" :class="`is-${overallState.tone}`" aria-labelledby="hero-title">
-      <div class="apollo-hero-glow" aria-hidden="true"></div>
-      <div class="apollo-hero-copy">
-        <span class="apollo-hero-icon" aria-hidden="true">
-          <i class="fa-solid" :class="hero.icon"></i>
-        </span>
-        <div>
-          <p class="apollo-kicker">{{ hero.kicker }}</p>
-          <h2 id="hero-title">{{ hero.title }}</h2>
-          <p>{{ hero.description }}</p>
-        </div>
-      </div>
-      <div class="apollo-hero-actions">
-        <a v-if="hero.primaryHref" class="btn btn-apollo-primary" :href="hero.primaryHref">
-          <i class="fa-solid" :class="hero.primaryIcon" aria-hidden="true"></i>
-          {{ hero.primaryLabel }}
-        </a>
-        <button v-else class="btn btn-apollo-primary" type="button" :disabled="Boolean(actionBusy)" @click="endSession">
-          <i class="fa-solid fa-stop" aria-hidden="true"></i>
-          {{ actionBusy === 'end' ? $t('index.ending') : hero.primaryLabel }}
+    <header class="dashboard-title">
+      <h1>{{ $t('navbar.overview') }}</h1>
+      <div class="host-status">
+        <strong>{{ hostName }}</strong>
+        <span class="apollo-state-pill" :class="`is-${overallState.tone}`" role="status"
+          ><span class="apollo-state-dot"></span>{{ overallState.label }}</span
+        >
+        <button
+          class="apollo-refresh-button"
+          type="button"
+          :disabled="refreshing"
+          @click="refreshDashboard"
+          :aria-label="$t('index.refresh_host_status')"
+          :title="$t('index.refresh_host_status')"
+        >
+          <i class="fa-solid fa-rotate" :class="{ 'fa-spin': refreshing }"></i>
         </button>
-        <a v-if="hero.secondaryHref" class="btn btn-apollo-quiet" :href="hero.secondaryHref">
-          {{ hero.secondaryLabel }}
-        </a>
       </div>
-    </section>
-
+    </header>
     <div v-if="primaryIssue" class="apollo-notice" :class="`is-${primaryIssue.tone}`" role="alert">
       <span class="apollo-notice-icon" aria-hidden="true">
         <i class="fa-solid" :class="primaryIssue.icon"></i>
@@ -77,111 +57,70 @@
       </div>
     </div>
 
-    <section class="apollo-section" aria-labelledby="readiness-title">
-      <div class="apollo-section-heading">
-        <div>
-          <p class="apollo-kicker">{{ $t('index.at_a_glance') }}</p>
-          <h2 id="readiness-title">{{ $t('index.readiness_title') }}</h2>
-        </div>
-        <button
-          class="apollo-refresh-button"
-          type="button"
-          :disabled="refreshing"
-          @click="loadOverview()"
-          :aria-label="$t('index.refresh_host_status')"
-        >
-          <i class="fa-solid fa-rotate" :class="{ 'fa-spin': refreshing }" aria-hidden="true"></i>
-          <span>{{ $t('index.refresh') }}</span>
-        </button>
-      </div>
-
-      <div class="apollo-readiness-grid">
-        <article v-for="item in readiness" :key="item.title" class="apollo-readiness-card" :class="`is-${item.tone}`">
-          <div class="apollo-readiness-topline">
-            <span class="apollo-readiness-icon" aria-hidden="true"><i class="fa-solid" :class="item.icon"></i></span>
-            <span class="apollo-readiness-status">
-              <span class="apollo-state-dot" aria-hidden="true"></span>
-              {{ item.status }}
-            </span>
-          </div>
-          <h3>{{ item.title }}</h3>
-          <p>{{ item.description }}</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="apollo-section" aria-labelledby="session-title">
-      <div class="apollo-section-heading">
-        <div>
-          <p class="apollo-kicker">{{ $t('index.one_pc_one_stream') }}</p>
-          <h2 id="session-title">{{ $t('index.current_session') }}</h2>
-        </div>
-        <span v-if="sessionState !== 'idle'" class="apollo-session-state" :class="`is-${sessionState}`">
-          {{ sessionState === 'streaming' ? $t('index.status_streaming') : $t('index.waiting_to_reconnect') }}
-        </span>
-      </div>
-
-      <article v-if="sessionState === 'idle'" class="apollo-session-card is-empty">
-        <span class="apollo-empty-icon" aria-hidden="true"><i class="fa-solid fa-display"></i></span>
-        <div class="apollo-empty-copy">
-          <h3>{{ $t('index.no_active_session') }}</h3>
+    <local-monitor-session ref="display" />
+    <div class="dashboard-grid">
+      <section class="dashboard-card" aria-labelledby="session-title">
+        <h2 id="session-title"><i class="fa-solid fa-vr-cardboard"></i>{{ $t('index.current_session') }}</h2>
+        <div v-if="sessionState === 'idle'" class="idle-session">
+          <strong>{{
+            encoderReady && depthReady && !primaryIssue && pairedClients.length
+              ? $t('index.hero_ready_title')
+              : $t('index.no_active_session')
+          }}</strong>
           <p>{{ pairedClients.length ? $t('index.idle_ready_desc') : $t('index.idle_pair_desc') }}</p>
-        </div>
-        <a class="btn btn-apollo-quiet" :href="pairedClients.length ? './apps' : './pin'">
-          {{ pairedClients.length ? $t('index.open_library') : $t('index.pair_moonlight') }}
-        </a>
-      </article>
-
-      <article v-else class="apollo-session-card">
-        <div class="apollo-session-device">
-          <span class="apollo-device-avatar" aria-hidden="true">
-            <i class="fa-solid fa-vr-cardboard"></i>
-          </span>
-          <div>
-            <p class="apollo-session-label">
-              {{ sessionState === 'streaming' ? $t('index.streaming_to') : $t('index.session_retained_for') }}
-            </p>
-            <h3>{{ sessionDeviceName }}</h3>
-            <p v-if="sessionState === 'waiting'">{{ $t('index.keeping_app_ready', { app: activeAppName }) }}</p>
-            <p v-else>{{ $t('index.app_running', { app: activeAppName }) }}</p>
+          <div class="apollo-session-actions">
+            <a class="btn btn-apollo-quiet" href="./pin"
+              ><i class="fa-solid fa-plus"></i>{{ $t('index.pair_moonlight') }}</a
+            >
+            <a href="./apps">{{ $t('index.open_library') }} <i class="fa-solid fa-arrow-right"></i></a>
           </div>
         </div>
+        <article v-else>
+          <span class="apollo-session-state" :class="`is-${sessionState}`">{{
+            sessionState === 'streaming' ? $t('index.status_streaming') : $t('index.waiting_to_reconnect')
+          }}</span>
+          <h3>{{ sessionDeviceName }}</h3>
+          <p>
+            {{
+              $t(sessionState === 'waiting' ? 'index.keeping_app_ready' : 'index.app_running', { app: activeAppName })
+            }}
+          </p>
+          <div class="apollo-session-actions">
+            <button
+              v-if="activeClient"
+              class="btn btn-apollo-quiet"
+              type="button"
+              :disabled="Boolean(actionBusy)"
+              @click="disconnectCurrent"
+            >
+              <i class="fa-solid fa-link-slash" aria-hidden="true"></i>
+              {{ actionBusy === 'disconnect' ? $t('index.disconnecting') : $t('index.disconnect_device') }}
+            </button>
+            <button class="btn btn-apollo-danger" type="button" :disabled="Boolean(actionBusy)" @click="endSession">
+              <i class="fa-solid fa-stop" aria-hidden="true"></i>
+              {{ actionBusy === 'end' ? $t('index.ending') : $t('index.end_session') }}
+            </button>
+          </div>
+        </article>
+      </section>
 
-        <div class="apollo-session-details" :aria-label="$t('index.session_details')">
-          <span><i class="fa-solid fa-window-maximize" aria-hidden="true"></i>{{ activeAppName }}</span>
-        </div>
-
-        <div class="apollo-session-actions">
-          <button
-            v-if="activeClient"
-            class="btn btn-apollo-quiet"
-            type="button"
-            :disabled="Boolean(actionBusy)"
-            @click="disconnectCurrent"
-          >
-            <i class="fa-solid fa-link-slash" aria-hidden="true"></i>
-            {{ actionBusy === 'disconnect' ? $t('index.disconnecting') : $t('index.disconnect_device') }}
-          </button>
-          <button class="btn btn-apollo-danger" type="button" :disabled="Boolean(actionBusy)" @click="endSession">
-            <i class="fa-solid fa-stop" aria-hidden="true"></i>
-            {{ actionBusy === 'end' ? $t('index.ending') : $t('index.end_session') }}
-          </button>
-        </div>
-      </article>
-    </section>
-
-    <game3d-setup :setup="game3dSetup" @update="game3dSetup = $event"></game3d-setup>
-    <local-monitor-session></local-monitor-session>
-
-    <footer class="apollo-overview-footer">
-      <span>{{ $t('index.devices_paired', { count: pairedClients.length }, pairedClients.length) }}</span>
-      <span aria-hidden="true">•</span>
-      <a href="./troubleshooting#logs">{{ $t('index.debug_log') }}</a>
-      <span aria-hidden="true">•</span>
-      <a href="./troubleshooting">{{ $t('index.help_diagnostics') }}</a>
-      <span v-if="config && config.version" aria-hidden="true">•</span>
-      <span v-if="config && config.version">Sunshine 3D {{ config.version }}</span>
-    </footer>
+      <section class="dashboard-card" aria-labelledby="readiness-title">
+        <h2 id="readiness-title"><i class="fa-solid fa-wave-square"></i>{{ $t('index.readiness_title') }}</h2>
+        <details v-for="item in readiness" :key="item.title" class="readiness" :class="`is-${item.tone}`">
+          <summary>
+            <span>{{ item.title }}</span><strong><span class="apollo-state-dot"></span>{{ item.status }}</strong
+            ><i class="fa-solid fa-chevron-down"></i>
+          </summary>
+          <p>{{ item.description }}</p>
+        </details>
+      </section>
+    </div>
+    <details ref="gameDetails" class="dashboard-card game-panel" :open="Boolean(game3dSetup?.detected)">
+      <summary>
+        <i class="fa-solid fa-gamepad"></i>{{ $t('game3d_setup.title') }}<i class="fa-solid fa-chevron-down"></i>
+      </summary>
+      <game3d-setup :setup="game3dSetup" @update="game3dSetup = $event" />
+    </details>
   </main>
 </template>
 
@@ -291,73 +230,6 @@ export default {
       if (this.loading) return { label: this.$t('index.status_checking'), tone: 'neutral' }
       return { label: this.$t('index.status_ready'), tone: 'success' }
     },
-    hero() {
-      if (this.apiError || this.latestFatal) {
-        return {
-          kicker: this.$t('index.hero_attention_kicker'),
-          title: this.$t('index.hero_attention_title'),
-          description: this.$t('index.hero_attention_desc'),
-          icon: 'fa-triangle-exclamation',
-          primaryLabel: this.$t('index.view_diagnostics'),
-          primaryIcon: 'fa-stethoscope',
-          primaryHref: './troubleshooting',
-          secondaryLabel: this.$t('index.open_settings'),
-          secondaryHref: './config',
-        }
-      }
-      if (this.activeClient) {
-        return {
-          kicker: this.$t('index.hero_live_kicker'),
-          title: this.activeClient.name
-            ? this.$t('index.hero_live_title', { device: this.activeClient.name })
-            : this.$t('index.hero_live_title_unnamed'),
-          description: this.$t('index.hero_live_desc', { app: this.activeAppName }),
-          icon: 'fa-vr-cardboard',
-          primaryLabel: this.$t('index.manage_device'),
-          primaryIcon: 'fa-mobile-screen-button',
-          primaryHref: './pin',
-          secondaryLabel: this.$t('index.open_library'),
-          secondaryHref: './apps',
-        }
-      }
-      if (this.currentApp) {
-        return {
-          kicker: this.$t('index.hero_resume_kicker'),
-          title: this.$t('index.hero_resume_title'),
-          description: this.$t('index.hero_resume_desc', { app: this.activeAppName }),
-          icon: 'fa-clock-rotate-left',
-          primaryLabel: this.$t('index.end_session'),
-          primaryIcon: 'fa-stop',
-          primaryHref: '',
-          secondaryLabel: this.$t('index.open_library'),
-          secondaryHref: './apps',
-        }
-      }
-      if (!this.pairedClients.length) {
-        return {
-          kicker: this.$t('index.hero_pair_kicker'),
-          title: this.$t('index.hero_pair_title'),
-          description: this.$t('index.hero_pair_desc'),
-          icon: 'fa-link',
-          primaryLabel: this.$t('index.pair_moonlight'),
-          primaryIcon: 'fa-qrcode',
-          primaryHref: './pin',
-          secondaryLabel: this.$t('index.check_settings'),
-          secondaryHref: './config',
-        }
-      }
-      return {
-        kicker: this.$t('index.hero_ready_kicker'),
-        title: this.$t('index.hero_ready_title'),
-        description: this.$t('index.hero_ready_desc'),
-        icon: 'fa-check',
-        primaryLabel: this.$t('index.pair_another_device'),
-        primaryIcon: 'fa-plus',
-        primaryHref: './pin',
-        secondaryLabel: this.$t('index.open_library'),
-        secondaryHref: './apps',
-      }
-    },
     primaryIssue() {
       if (this.apiError) {
         return {
@@ -453,7 +325,12 @@ export default {
     },
   },
   methods: {
+    refreshDashboard() {
+      this.loadOverview()
+      this.$refs.display?.refresh(true)
+    },
     showGame3dSetup() {
+      this.$refs.gameDetails.open = true
       document.getElementById('game3d-setup')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     },
     async loadOverview() {
@@ -521,3 +398,146 @@ export default {
   },
 }
 </script>
+<style scoped>
+.dashboard-title,
+.host-status,
+.dashboard-card h2,
+summary,
+.readiness strong {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dashboard-title {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.dashboard-title h1 {
+  font-size: var(--apollo-text-display);
+  letter-spacing: -0.04em;
+  font-weight: 730;
+  margin: 0;
+}
+.host-status {
+  min-width: 0;
+  font-size: var(--apollo-text-caption);
+}
+.host-status strong {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.host-status .apollo-refresh-button {
+  min-width: 38px;
+  justify-content: center;
+  padding: 0;
+}
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin: 20px 0;
+}
+.dashboard-card {
+  padding: 23px 26px;
+  background: var(--apollo-surface);
+  border: 1px solid var(--apollo-border);
+  border-radius: var(--apollo-radius-panel);
+  overflow-wrap: anywhere;
+}
+.dashboard-card h2,
+.game-panel > summary {
+  font-size: var(--apollo-text-emphasis);
+  letter-spacing: -0.015em;
+  font-weight: 670;
+}
+.dashboard-card h2 {
+  margin-bottom: 18px;
+}
+.dashboard-card h2 i,
+.game-panel > summary i:first-child {
+  color: var(--apollo-accent);
+}
+.dashboard-card h3 {
+  font-size: var(--apollo-text-emphasis);
+  margin: 12px 0 6px;
+}
+.dashboard-card p {
+  color: var(--apollo-text-secondary);
+  font-size: var(--apollo-text-caption);
+  margin: 5px 0 20px;
+}
+.idle-session {
+  font-size: var(--apollo-text-body);
+}
+.apollo-session-actions {
+  gap: 16px;
+  font-size: var(--apollo-text-caption);
+}
+.apollo-session-actions a {
+  text-decoration: none;
+  font-weight: 600;
+}
+summary {
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+.readiness + .readiness {
+  border-top: 1px solid var(--apollo-border);
+}
+.readiness summary {
+  font-size: var(--apollo-text-caption);
+  padding: 10px 0;
+}
+.readiness strong {
+  font-size: var(--apollo-text-caption);
+  font-weight: 600;
+  gap: 7px;
+  margin-left: auto;
+}
+.readiness.is-success strong {
+  color: var(--apollo-status-ok);
+}
+.readiness.is-active strong {
+  color: var(--apollo-accent);
+}
+.readiness.is-warning strong {
+  color: var(--apollo-status-warn);
+}
+.readiness.is-danger strong {
+  color: var(--apollo-danger);
+}
+summary .fa-chevron-down {
+  font-size: var(--apollo-text-small);
+  color: var(--apollo-text-secondary);
+}
+details[open] > summary .fa-chevron-down {
+  transform: rotate(180deg);
+}
+.game-panel > summary .fa-chevron-down {
+  margin-left: auto;
+}
+@media (max-width: 760px) {
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    margin: 14px 0;
+  }
+  .dashboard-card {
+    padding: 20px;
+  }
+  .dashboard-title {
+    margin-bottom: 16px;
+  }
+  .host-status {
+    flex: auto;
+  }
+  .host-status button {
+    margin-left: auto;
+  }
+}
+</style>

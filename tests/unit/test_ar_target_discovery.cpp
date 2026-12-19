@@ -311,6 +311,44 @@ namespace {
   };
 }  // namespace
 
+TEST_F(ArTargetDiscoveryTest, LocalDepthPadPersistsBothAxesPerSurfaceAndRejectsInvalidPairs) {
+  start();
+  ASSERT_EQ(config::sunshine.config_file, platf::to_utf8(config_path_.native()));
+  using surface_t = config::video_t::local_surface_e;
+  const auto previous_surface = config::video.local_surface;
+  const auto ar = ar_glasses::local_strength_source(false);
+  const auto monitor = ar_glasses::local_strength_source(true);
+  const auto previous_ar = ar->load();
+  const auto previous_monitor = monitor->load();
+
+  config::video.local_surface = surface_t::ar_glasses;
+  EXPECT_TRUE(ar_glasses::set_local_position(2.25, -0.13));
+  EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.25, -0.13));
+  const auto saved = read_config();
+  EXPECT_FALSE(ar_glasses::set_local_position(2.75, 1.00));
+  EXPECT_FALSE(ar_glasses::set_local_position(4.00, 0.10));
+  EXPECT_EQ(read_config(), saved);
+  EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.25, -0.13));
+
+  config::video.local_surface = surface_t::shutter_monitor;
+  EXPECT_TRUE(ar_glasses::set_local_position(3.50, 0.80));
+  EXPECT_TRUE(ar_glasses::set_local_strength(2.50));
+  EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.50, 0.80));
+  config::video.local_surface = surface_t::off;
+  EXPECT_FALSE(ar_glasses::set_local_position(2.00, 0.00));
+  EXPECT_TRUE(ar_glasses::write_config_with_devices("keep = unchanged\nlocal_ar_pop_strength = 1.50\nlocal_monitor_zero_adjustment = 0.00\n"));
+  auto options = config::parse_config(read_config());
+  EXPECT_EQ(options["local_ar_pop_strength"], "2.25");
+  EXPECT_EQ(options["local_ar_zero_adjustment"], "-0.13");
+  EXPECT_EQ(options["local_monitor_pop_strength"], "2.50");
+  EXPECT_EQ(options["local_monitor_zero_adjustment"], "0.80");
+  EXPECT_EQ(options["keep"], "unchanged");
+
+  config::video.local_surface = previous_surface;
+  ar->store(previous_ar);
+  monitor->store(previous_monitor);
+}
+
 TEST_F(ArTargetDiscoveryTest, OrdinaryMonitorsPersistRealDecisionsAndNotifyOnlyOnce) {
   rows_ = {monitor(L"BBB0001", 1), monitor(L"ZZZ0002", 2, L"\u663e\u793a\u5668")};
   auto internal = monitor(L"SMKD1CE", 3, L"Apollo AR Desktop");

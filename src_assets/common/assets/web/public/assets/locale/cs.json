@@ -578,6 +578,17 @@
     "end_session_confirm": "Ukončit aktuální relaci na tomto PC? Připojené zařízení bude odpojeno."
   },
   "local_monitor_session": {
+    "strength_default": "Výchozí",
+    "closer": "Blíže",
+    "farther": "Dále",
+    "less_depth": "Menší hloubka",
+    "more_depth": "Větší hloubka",
+    "screen": "Obrazovka",
+    "viewer": "Vy",
+    "help": "Jak to funguje",
+    "connect": "Připojte brýle a v nastavení místní obrazovky je vyberte jako brýle pro AR.",
+    "other_displays": "Další obrazovky",
+    "approved": "Schváleno",
     "surface_ar_glasses": "Brýle AR",
     "surface_shutter_monitor": "Monitor s aktivními brýlemi",
     "surface_off": "Vypnuto",

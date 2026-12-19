@@ -2,56 +2,48 @@
   <Navbar></Navbar>
   <main id="content" class="container settings-page">
     <header class="settings-page-header">
-      <div>
-        <span class="page-eyebrow">{{ $t('config.settings_eyebrow') }}</span>
-        <h1>{{ $t('config.settings_title') }}</h1>
-        <p>{{ $t('config.settings_intro') }}</p>
-      </div>
+      <h1>{{ $t('config.settings_title') }}</h1>
     </header>
-
     <div v-if="config" class="settings-layout form" @change.capture="markDirty" @input.capture="markDirty">
-      <aside class="settings-nav" :aria-label="$t('config.settings_sections_label')">
+      <nav class="settings-nav" :aria-label="$t('config.settings_sections_label')">
         <button
-          class="settings-nav-button"
-          :class="{ active: currentTab === 'essential' }"
+          v-for="tab in primaryTabs"
+          :key="tab.id"
           type="button"
-          @click="selectTab('essential')"
+          :aria-current="currentTab === tab.id ? 'page' : undefined"
+          @click="selectTab(tab.id)"
         >
-          <i class="fa-solid fa-sliders-h"></i>
-          {{ $t('config.tab_essentials') }}
+          {{ $t(tab.nameKey) }}
         </button>
-
-        <div class="settings-nav-label">{{ $t('config.settings_more_control') }}</div>
-        <button class="settings-nav-button" type="button" @click="advancedOpen = !advancedOpen">
-          <i class="fa-solid fa-wrench"></i>
-          {{ $t('config.settings_advanced_settings') }}
-          <i class="fa-solid fa-chevron-down chevron" :class="{ open: advancedOpen }"></i>
-        </button>
-
-        <div v-show="advancedOpen" class="settings-advanced-list">
+        <div class="dropdown">
           <button
-            v-for="tab in advancedTabs"
-            :key="tab.id"
-            class="settings-nav-button"
-            :class="{ active: tab.id === currentTab }"
+            class="dropdown-toggle"
             type="button"
-            @click="selectTab(tab.id)"
+            data-bs-toggle="dropdown"
+            aria-expanded="false"
+            :class="{ selected: advancedTabs.some(tab => tab.id === currentTab) }"
           >
-            <i :class="tabIcon(tab.id)"></i>
-            {{ $t(tab.nameKey) }}
+            {{ advancedTabs.some(tab => tab.id === currentTab) ? currentTabName : $t('config.tab_advanced') }}
           </button>
+          <div class="dropdown-menu">
+            <button
+              v-for="tab in advancedTabs"
+              :key="tab.id"
+              type="button"
+              class="dropdown-item"
+              :aria-current="currentTab === tab.id ? 'page' : undefined"
+              @click="selectTab(tab.id)"
+            >
+              <i :class="tabIcon(tab.id)"></i>{{ $t(tab.nameKey) }}
+            </button>
+          </div>
         </div>
-      </aside>
-
+      </nav>
       <section class="settings-panel">
         <div v-if="configError" class="alert alert-danger" role="alert">{{ configError }}</div>
-        <header v-if="currentTab !== 'essential'" class="settings-panel-header">
-          <div>
-            <h2>{{ currentTabName }}</h2>
-            <p>{{ $t('config.settings_advanced_desc') }}</p>
-          </div>
-          <span class="badge text-bg-secondary">{{ $t('config.settings_advanced_badge') }}</span>
-        </header>
+        <h2 v-if="!['essential', 'local-display'].includes(currentTab)" class="settings-section-name">
+          {{ currentTabName }}
+        </h2>
 
         <essentials v-if="currentTab === 'essential'" :config="config" :vdisplay="vdisplayStatus"></essentials>
 
@@ -64,6 +56,7 @@
         <local-display
           v-if="currentTab === 'local-display'"
           :config="config"
+          @pending="localPending = $event"
           :settings-changed="localMonitorSettingsChanged"
         >
         </local-display>
@@ -86,20 +79,23 @@
       <div><span class="spinner-border spinner-border-sm me-2"></span>{{ $t('config.settings_loading') }}</div>
     </div>
 
-    <div v-if="config" class="settings-savebar" role="status">
+    <div
+      v-if="config && (dirty || saved || saving || restarted || (currentTab === 'local-display' && localPending))"
+      class="settings-savebar"
+      role="status"
+    >
       <div class="save-state">
         <strong v-if="restarted">{{ $t('config.save_restarting') }}</strong>
-        <strong v-else-if="saved">{{ $t('config.save_saved') }}</strong>
+        <strong v-else-if="saved || (!dirty && localPending)">{{ $t('config.save_saved') }}</strong>
         <strong v-else-if="dirty">{{ $t('config.save_unsaved') }}</strong>
         <strong v-else>{{ $t('config.save_current') }}</strong>
         <span v-if="restarted">{{ $t('config.save_reconnect') }}</span>
-        <span v-else-if="saved">{{ $t('config.save_restart_to_apply') }}</span>
-        <span v-else>{{ $t('config.save_stored') }}</span>
+        <span v-else-if="saved || (!dirty && localPending)">{{ $t('config.save_restart_to_apply') }}</span>
       </div>
-      <button class="btn-apollo-quiet" type="button" :disabled="saving" @click="save">
+      <button v-if="dirty" class="btn btn-apollo-quiet" type="button" :disabled="saving" @click="save">
         <i class="fa-solid fa-save me-1"></i> {{ $t('_common.save') }}
       </button>
-      <button class="btn-apollo-primary" type="button" :disabled="saving" @click="apply">
+      <button class="btn btn-apollo-primary" type="button" :disabled="saving || restarted" @click="apply">
         <span v-if="saving" class="spinner-border spinner-border-sm me-1"></span>
         <i v-else class="fa-solid fa-redo-alt me-1"></i>
         {{ $t('config.save_and_restart') }}
@@ -120,6 +116,7 @@ import AudioVideo from './configs/tabs/AudioVideo.vue'
 import LocalDisplay from './configs/tabs/LocalDisplay.vue'
 import {
   localMonitorFingerprint,
+  localDisplayFormFingerprint,
   migrateLocalDisplaySurface,
   rememberLocalMonitorDevices,
   rememberLocalMonitorTimingLimits,
@@ -149,8 +146,9 @@ export default {
       saved: false,
       restarted: false,
       saving: false,
-      dirty: false,
-      advancedOpen: false,
+      otherDirty: false,
+      savedLocalForm: '',
+      localPending: false,
       config: null,
       configError: '',
       loadedLocalMonitorFingerprint: '',
@@ -285,11 +283,17 @@ export default {
     }
   },
   computed: {
+    dirty() {
+      return this.otherDirty || (this.config && localDisplayFormFingerprint(this.config) !== this.savedLocalForm)
+    },
     localMonitorSettingsChanged() {
       return localMonitorFingerprint(this.config) !== this.loadedLocalMonitorFingerprint
     },
+    primaryTabs() {
+      return ['essential', 'local-display', 'general', 'input', 'av'].map(id => this.tabs.find(tab => tab.id === id))
+    },
     advancedTabs() {
-      return this.tabs.filter(tab => tab.id !== 'essential')
+      return this.tabs.filter(tab => !this.primaryTabs.includes(tab))
     },
     currentTabName() {
       return this.$t(this.tabs.find(tab => tab.id === this.currentTab)?.nameKey || 'config.settings_advanced_settings')
@@ -318,6 +322,7 @@ export default {
           }
         }
         this.loadedLocalMonitorFingerprint = localMonitorFingerprint(config)
+        this.savedLocalForm = localDisplayFormFingerprint(config)
         this.config = config
       })
       .catch(e => {
@@ -327,21 +332,17 @@ export default {
       })
   },
   methods: {
-    markDirty() {
+    markDirty(event) {
+      if (event?.target?.closest('[data-live-controls]')) return
       this.editRevision++
       this.configError = ''
-      this.dirty = true
+      if (!event?.target?.closest('.local-display')) this.otherDirty = true
       this.saved = false
       this.restarted = false
     },
     selectTab(tabId) {
       this.currentTab = tabId
-      if (tabId === 'essential') {
-        history.replaceState(null, '', `${location.pathname}${location.search}`)
-      } else {
-        window.location.hash = tabId
-        this.advancedOpen = true
-      }
+      window.location.hash = tabId
     },
     tabIcon(tabId) {
       const icons = {
@@ -396,7 +397,8 @@ export default {
         // A newer edit still needs saving. Apply must not restart over it.
         if (revision !== this.editRevision) return false
         this.saved = true
-        this.dirty = false
+        this.otherDirty = false
+        this.savedLocalForm = localDisplayFormFingerprint(this.config)
         return true
       } catch (error) {
         const reason = String(error.message || error)
@@ -418,64 +420,38 @@ export default {
           }, 5000)
           // The host restarts instead of answering. Reload at once when it refused the request,
           // and a second after the connection dropped.
-          postJson('./api/restart').catch(e => {
-            if (e instanceof ApiError) {
-              location.reload()
-              return
-            }
-            console.error(e)
-            setTimeout(() => {
-              location.reload()
-            }, 1000)
-          })
+          postJson('./api/restart')
+            .then(() => location.reload())
+            .catch(e => {
+              if (e instanceof ApiError) {
+                location.reload()
+                return
+              }
+              console.error(e)
+              setTimeout(() => {
+                location.reload()
+              }, 1000)
+            })
         }
       })
     },
   },
   mounted() {
-    // Handle hashchange events
-    const handleHash = () => {
-      let hash = window.location.hash
-      if (hash) {
-        // remove the # from the hash
-        let stripped_hash = hash.substring(1)
-
-        this.tabs.forEach(tab => {
-          if (tab.id === stripped_hash) {
-            this.currentTab = tab.id
-            if (tab.id !== 'essential') {
-              this.advancedOpen = true
-            }
-          }
-          Object.keys(tab.options).forEach(key => {
-            if (key === stripped_hash) {
-              this.currentTab = tab.id
-              this.advancedOpen = true
-            }
-            if (key === stripped_hash) {
-              // sleep for 2 seconds to allow the page to load
-              setTimeout(() => {
-                let element = document.getElementById(stripped_hash)
-                if (element) {
-                  window.location.hash = hash
-                }
-              }, 2000)
-            }
-
-            if (this.currentTab === tab.id) {
-              // stop looping
-              return true
-            }
-          })
-        })
-      }
+    this.handleHash = () => {
+      const key = window.location.hash.slice(1) || 'essential'
+      const tab = this.tabs.find(item => item.id === key || Object.hasOwn(item.options, key))
+      if (!tab) return
+      this.currentTab = tab.id
+      this.$nextTick(() => {
+        if (key === tab.id) window.scrollTo(0, 0)
+        else document.getElementById(key)?.scrollIntoView({ block: 'center' })
+      })
     }
-
-    // Call handleHash for the initial load
-    handleHash()
-
-    // Add hashchange event listener
-    window.addEventListener('hashchange', handleHash)
+    this.handleHash()
+    window.addEventListener('hashchange', this.handleHash)
+  },
+  beforeUnmount() {
+    window.removeEventListener('hashchange', this.handleHash)
   },
 }
 </script>

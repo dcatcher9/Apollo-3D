@@ -578,6 +578,17 @@
     "end_session_confirm": "Encerrar a sessão atual neste PC? O dispositivo conectado será desconectado."
   },
   "local_monitor_session": {
+    "strength_default": "Redefinir",
+    "closer": "Mais perto",
+    "farther": "Mais longe",
+    "less_depth": "Menos relevo",
+    "more_depth": "Mais relevo",
+    "screen": "Tela",
+    "viewer": "Você",
+    "help": "Como funciona",
+    "connect": "Conecte os óculos e selecione-os como óculos AR na tela local.",
+    "other_displays": "Outras telas",
+    "approved": "Aprovado",
     "surface_ar_glasses": "Óculos AR",
     "surface_shutter_monitor": "Monitor com óculos obturadores",
     "surface_off": "Desligado",

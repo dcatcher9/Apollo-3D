@@ -133,17 +133,17 @@ TEST(WebUiDesign, DeclaresSharedPaletteAndScales) {
   const auto css = read_source(web_root / "public/assets/css/apollo.css");
 
   const std::vector<std::string_view> required_contract {
-    "--apollo-surface: #16181e",
-    "--apollo-surface-raised: #22262b",
-    "--apollo-surface-sunken: #0c0f14",
-    "--apollo-border: #3c4043",
-    "--apollo-accent: #8ab4f8",
-    "--apollo-accent-bright: #d7e5ff",
-    "--apollo-accent-deep: #36587f",
+    "--apollo-surface: #131d26",
+    "--apollo-surface-raised: #1c2a35",
+    "--apollo-surface-sunken: #0b1219",
+    "--apollo-border: #2a3945",
+    "--apollo-accent: #63e5cc",
+    "--apollo-accent-bright: #a0f4e3",
+    "--apollo-accent-deep: #193e40",
     "--apollo-text-primary: #ffffff",
     "--apollo-text-secondary: #b0b9c6",
     "--apollo-text-disabled: #71808f",
-    "--apollo-status-ok: #5cd65c",
+    "--apollo-status-ok: #67dfab",
     "--apollo-status-warn: #e0b020",
     "--apollo-danger: #ffb4ab",
     "--apollo-danger-container: #6d3a3e",
@@ -339,7 +339,15 @@ TEST(WebUiDesign, DevicesPageOnlyEmbedsApprovedArGlasses) {
     std::string::npos
   );
   EXPECT_NE(
-    glasses.find("v-for=\"device in visibleDevices\""),
+    glasses.find("for (const device of visibleDevices.value)"),
+    std::string::npos
+  );
+  EXPECT_NE(
+    glasses.find("v-for=\"(group, index) in groups\""),
+    std::string::npos
+  );
+  EXPECT_NE(
+    glasses.find("v-for=\"device in group\""),
     std::string::npos
   );
   EXPECT_NE(

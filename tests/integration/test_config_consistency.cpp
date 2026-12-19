@@ -469,17 +469,19 @@ TEST_F(ConfigConsistencyTest, AllConfigOptionsExistInAllFiles) {
   }
 }
 
-TEST_F(ConfigConsistencyTest, LocalStrengthsUseTheSharedSessionSlider) {
+TEST_F(ConfigConsistencyTest, LocalStrengthsUseTheSharedSessionDepthPad) {
   const auto cppOptions = extractConfigCppOptions();
   const auto settings = extractConfigHtmlOptions();
   for (const auto option : localStrengthOptions) {
     EXPECT_TRUE(cppOptions.contains(option)) << option;
-    EXPECT_FALSE(settings.contains(option)) << option << " must be saved by the live slider";
+    EXPECT_FALSE(settings.contains(option)) << option << " must be saved by the live depth pad";
   }
 
   const auto session = readRepositoryFile("src_assets/common/assets/web/LocalMonitorSession.vue");
   EXPECT_TRUE(session.contains("local_monitor_session.strength_label"));
   EXPECT_TRUE(session.contains(R"(id="monitor-session-strength")"));
+  EXPECT_TRUE(session.contains("<DepthPad"));
+  EXPECT_TRUE(session.contains("action: 'position'"));
   EXPECT_TRUE(session.contains("action: 'strength'"));
   EXPECT_TRUE(session.contains("local_monitor_session.placement_label"));
   EXPECT_TRUE(session.contains(R"(id="monitor-session-placement")"));

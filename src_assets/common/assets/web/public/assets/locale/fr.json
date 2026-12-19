@@ -578,6 +578,17 @@
     "end_session_confirm": "Terminer la session en cours sur ce PC ? L'appareil connecté sera déconnecté."
   },
   "local_monitor_session": {
+    "strength_default": "Par défaut",
+    "closer": "Plus près",
+    "farther": "Plus loin",
+    "less_depth": "Moins de relief",
+    "more_depth": "Plus de relief",
+    "screen": "Écran",
+    "viewer": "Vous",
+    "help": "Fonctionnement",
+    "connect": "Connectez les lunettes et choisissez de les utiliser comme lunettes AR dans Affichage local.",
+    "other_displays": "Autres écrans",
+    "approved": "Approuvé",
     "surface_ar_glasses": "Lunettes AR",
     "surface_shutter_monitor": "Moniteur à lunettes actives",
     "surface_off": "Désactivé",

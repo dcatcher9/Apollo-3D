@@ -578,6 +578,17 @@
     "end_session_confirm": "Да се прекрати ли текущата сесия на този компютър? Свързаното устройство ще бъде прекъснато."
   },
   "local_monitor_session": {
+    "strength_default": "Нулиране",
+    "closer": "По-близо",
+    "farther": "По-далеч",
+    "less_depth": "По-плитко",
+    "more_depth": "По-дълбоко",
+    "screen": "Екран",
+    "viewer": "Вие",
+    "help": "Как работи",
+    "connect": "Свържете очилата и ги изберете като AR очила в настройките на локалния дисплей.",
+    "other_displays": "Други дисплеи",
+    "approved": "Одобрено",
     "surface_ar_glasses": "AR очила",
     "surface_shutter_monitor": "Монитор с активни очила",
     "surface_off": "Изключено",

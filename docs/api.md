@@ -44,7 +44,7 @@ response fields and should never write configuration files behind Sunshine 3D's 
 | `POST` | `/api/clients/unpair` | Remove one paired client |
 | `POST` | `/api/clients/unpair-all` | Remove every paired client |
 | `GET`, `POST` | `/api/ar-glasses` | Inspect or select the Windows local-AR display |
-| `GET`, `POST` | `/api/local-monitor` | Read the local display state, or start, stop, switch the 3D source, or set the strength or Closer/Farther adjustment of local 3D |
+| `GET`, `POST` | `/api/local-monitor` | Read the local display state, or start, stop, switch the 3D source, or adjust local 3D. When `position_control` is true, POST `{"action":"position","strength":2.00,"zero_adjustment":0.00}` to set both axes together. The single-axis actions remain available |
 | `GET` | `/api/game3d/setup` | Read the Game 3D setup offer for the current game |
 | `POST` | `/api/game3d/setup/decision` | Record the install or never choice for an offered game |
 

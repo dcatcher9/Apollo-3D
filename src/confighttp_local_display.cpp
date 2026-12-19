@@ -43,16 +43,17 @@ namespace confighttp {
   }
 
   void getLocalMonitor(resp_https_t response, req_https_t request) {
+    const auto [strength, adjustment] = ar_glasses::local_position();
     nlohmann::json output {
       {"status", true}, {"surface", config::local_surface_name(config::video.local_surface)},
       {"enabled", config::video.local_surface != config::video_t::local_surface_e::off},
       {"available", ar_glasses::local_surface_available()},
       {"source", ar_glasses::local_source_is_game() ? "game" : "host"},
-      {"strength", ar_glasses::local_strength()},
+      {"position_control", true}, {"strength", strength},
       {"strength_min", config::host_sbs_pop_strength::minimum},
       {"strength_max", config::host_sbs_pop_strength::maximum},
       {"strength_default", config::host_sbs_pop_strength::initial},
-      {"zero_adjustment", ar_glasses::local_zero_adjustment()},
+      {"zero_adjustment", adjustment},
       {"zero_adjustment_min", config::host_sbs_zero_adjustment::minimum},
       {"zero_adjustment_max", config::host_sbs_zero_adjustment::maximum},
       {"zero_adjustment_default", config::host_sbs_zero_adjustment::initial},
@@ -76,6 +77,7 @@ namespace confighttp {
       };
       output["running"] = {
         {"local_display_surface", config::local_surface_name(config::video.local_surface)},
+        {"local_ar_virtual_display_only", flag(config::video.local_ar_virtual_display_only)},
         {"local_monitor_display_id", running.display_id},
         {"local_monitor_mode", ar_glasses::monitor_source_is_game() ? "game" : "host"},
         {"local_monitor_emitter_port", running.emitter_port},
@@ -127,6 +129,18 @@ namespace confighttp {
           return;
         }
         send_response(response, nlohmann::json {{"status", true}, {"source", source}});
+        return;
+      }
+      if (action == "position") {
+        const auto &strength = input.at("strength");
+        const auto &adjustment = input.at("zero_adjustment");
+        if (!strength.is_number() || !adjustment.is_number() ||
+            !ar_glasses::set_local_position(strength.get<double>(), adjustment.get<double>())) {
+          bad_request(response, request, "Choose a valid depth pad position for an enabled local display.");
+          return;
+        }
+        const auto [depth, placement] = ar_glasses::local_position();
+        send_response(response, nlohmann::json {{"status", true}, {"strength", depth}, {"zero_adjustment", placement}});
         return;
       }
       if (action == "strength") {

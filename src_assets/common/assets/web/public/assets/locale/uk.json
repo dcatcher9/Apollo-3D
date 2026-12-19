@@ -578,6 +578,17 @@
     "end_session_confirm": "Завершити поточний сеанс на цьому ПК? Підключений пристрій буде відключено."
   },
   "local_monitor_session": {
+    "strength_default": "Скинути",
+    "closer": "Ближче",
+    "farther": "Далі",
+    "less_depth": "Менша глибина",
+    "more_depth": "Більша глибина",
+    "screen": "Екран",
+    "viewer": "Ви",
+    "help": "Як це працює",
+    "connect": "Підключіть окуляри та виберіть їх як AR-окуляри в налаштуваннях локального дисплея.",
+    "other_displays": "Інші дисплеї",
+    "approved": "Схвалено",
     "surface_ar_glasses": "AR-окуляри",
     "surface_shutter_monitor": "Монітор із затворними окулярами",
     "surface_off": "Вимкнено",

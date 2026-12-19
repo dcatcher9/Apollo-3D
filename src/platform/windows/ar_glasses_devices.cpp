@@ -23,6 +23,7 @@
 #include <cctype>
 #include <cmath>
 #include <cwctype>
+#include <format>
 #include <iterator>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -834,6 +835,12 @@ namespace ar_glasses {
   bool write_config_with_devices(std::string_view contents) {
     std::lock_guard lock(device_mutex);
     auto merged = replace_managed_config_value(std::string(contents), serialize_devices_locked());
+    // Sample both axes inside the same lock as update_position. A general settings save
+    // must never overwrite a newer gesture with an older or partially sampled pair.
+    merged = replace_config_value(std::move(merged), "local_ar_pop_strength"sv, std::format("{:.2f}", ar_strength()));
+    merged = replace_config_value(std::move(merged), "local_ar_zero_adjustment"sv, std::format("{:.2f}", ar_zero_adjustment()));
+    merged = replace_config_value(std::move(merged), "local_monitor_pop_strength"sv, std::format("{:.2f}", monitor_strength()));
+    merged = replace_config_value(std::move(merged), "local_monitor_zero_adjustment"sv, std::format("{:.2f}", monitor_zero_adjustment()));
     return write_config_atomically(merged);
   }
 

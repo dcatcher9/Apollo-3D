@@ -578,6 +578,17 @@
     "end_session_confirm": "Avsluta den aktuella sessionen på den här datorn? Den anslutna enheten kopplas från."
   },
   "local_monitor_session": {
+    "strength_default": "Återställ",
+    "closer": "Närmare",
+    "farther": "Längre bort",
+    "less_depth": "Mindre djup",
+    "more_depth": "Mer djup",
+    "screen": "Skärm",
+    "viewer": "Du",
+    "help": "Så fungerar det",
+    "connect": "Anslut glasögonen och välj dem som AR-glasögon under lokal bildskärm.",
+    "other_displays": "Övriga skärmar",
+    "approved": "Godkänd",
     "surface_ar_glasses": "AR-glasögon",
     "surface_shutter_monitor": "Skärm med slutarglasögon",
     "surface_off": "Av",

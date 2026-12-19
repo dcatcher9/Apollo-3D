@@ -1,28 +1,55 @@
 import { settingEnabled } from './setting-enabled.js'
 
-// The local surface choice and the monitor's settings, compared by meaning. The retired
-// local_monitor_enabled switch is not part of it; local_display_surface replaced it. Neither
-// is local_monitor_mode: the 3D source is switched live while 3D runs, so the running value
-// differs from the page's copy without anything left to save. Save writes the live choice in
-// its place (confighttp_config.cpp), so the form neither shows nor validates it.
-export const localMonitorFingerprint = config =>
-  JSON.stringify(
-    Object.keys(config || {})
-      .filter(
-        key =>
-          key === 'local_display_surface' ||
-          (key.startsWith('local_monitor_') && key !== 'local_monitor_enabled' && key !== 'local_monitor_mode'),
-      )
-      .sort()
-      .map(key => [
-        key,
-        key === 'local_monitor_flip_eyes' || key === 'local_monitor_emitter_averaging'
-          ? settingEnabled(config[key])
-            ? 'enabled'
-            : 'disabled'
-          : String(config[key]),
-      ]),
-  )
+// Only compare settings the host reads at startup for the chosen display.
+// Source and both depth pad axes are live. The configuration file holds those too,
+// but the running settings do not, and changes to them never require a restart.
+const monitorKeys = [
+  'local_monitor_display_id',
+  'local_monitor_emitter_port',
+  'local_monitor_ir_protocol',
+  'local_monitor_frame_delay_us',
+  'local_monitor_frame_duration_us',
+  'local_monitor_signal_spacing_us',
+  'local_monitor_eye_repeats',
+  'local_monitor_flip_eyes',
+  'local_monitor_emitter_averaging',
+]
+
+export const localMonitorFingerprint = config => {
+  const surface = config?.local_display_surface
+  const values = [surface]
+  if (surface === 'ar_glasses') values.push(settingEnabled(config.local_ar_virtual_display_only, true))
+  if (surface === 'shutter_monitor') {
+    for (const key of monitorKeys) {
+      const value = config[key]
+      if (key === 'local_monitor_flip_eyes' || key === 'local_monitor_emitter_averaging') {
+        values.push(settingEnabled(value))
+      } else if (key === 'local_monitor_display_id' || key === 'local_monitor_emitter_port') {
+        values.push(String(value ?? ''))
+      } else {
+        values.push(Number(value))
+      }
+    }
+  }
+  return JSON.stringify(values)
+}
+
+// The form saves settings for both surfaces, even when one is inactive.
+export const localDisplayFormFingerprint = config =>
+  JSON.stringify([
+    config.local_display_surface,
+    settingEnabled(config.local_ar_virtual_display_only, true),
+    localMonitorFingerprint({ ...config, local_display_surface: 'shutter_monitor' }),
+  ])
+
+// Older hosts omit the AR layout flag. Keep their current layout usable.
+export const localDisplayNeedsRestart = (draft, running, edited) => {
+  if (!running) return edited
+  if (running.local_display_surface === 'ar_glasses' && running.local_ar_virtual_display_only === undefined) {
+    return edited || draft.local_display_surface !== running.local_display_surface
+  }
+  return localMonitorFingerprint(draft) !== localMonitorFingerprint(running)
+}
 
 export const shutterMonitorSelected = config => config?.local_display_surface === 'shutter_monitor'
 

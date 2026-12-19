@@ -578,6 +578,17 @@
     "end_session_confirm": "Die aktuelle Sitzung auf diesem PC beenden? Das verbundene Gerät wird getrennt."
   },
   "local_monitor_session": {
+    "strength_default": "Standard",
+    "closer": "Näher",
+    "farther": "Weiter",
+    "less_depth": "Weniger Tiefe",
+    "more_depth": "Mehr Tiefe",
+    "screen": "Bildschirm",
+    "viewer": "Du",
+    "help": "So funktioniert es",
+    "connect": "Brille verbinden und unter „Lokale Anzeige“ als AR-Brille auswählen.",
+    "other_displays": "Andere Anzeigen",
+    "approved": "Zugelassen",
     "surface_ar_glasses": "AR-Brille",
     "surface_shutter_monitor": "Monitor mit Shutterbrille",
     "surface_off": "Aus",

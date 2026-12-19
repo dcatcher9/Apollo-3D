@@ -578,6 +578,17 @@
     "end_session_confirm": "Завершить текущий сеанс на этом ПК? Подключённое устройство будет отключено."
   },
   "local_monitor_session": {
+    "strength_default": "Сбросить",
+    "closer": "Ближе",
+    "farther": "Дальше",
+    "less_depth": "Меньше глубины",
+    "more_depth": "Больше глубины",
+    "screen": "Экран",
+    "viewer": "Вы",
+    "help": "Как это работает",
+    "connect": "Подключите очки и выберите их как AR-очки в настройках локального дисплея.",
+    "other_displays": "Другие дисплеи",
+    "approved": "Одобрено",
     "surface_ar_glasses": "AR-очки",
     "surface_shutter_monitor": "Монитор с затворными очками",
     "surface_off": "Выключено",

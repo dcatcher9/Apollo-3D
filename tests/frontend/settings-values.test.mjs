@@ -3,12 +3,13 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import { ref } from 'vue'
+import { localDisplayFormFingerprint } from '../../src_assets/common/assets/web/configs/local-monitor-config.js'
 import { english } from './english_messages.mjs'
 import { preparationCommands, validPacketSize } from '../../src_assets/common/assets/web/configs/settings-values.js'
 
 const web = new URL('../../src_assets/common/assets/web/', import.meta.url)
 const source = readFileSync(new URL('ConfigPage.vue', web), 'utf8')
-const methods = source.slice(source.indexOf('\n  methods: {'), source.indexOf('\n  mounted() {'))
+const methods = source.slice(source.indexOf('\n  computed: {'), source.indexOf('\n  mounted() {'))
 
 function settings(overrides = {}) {
   const page = vm.runInNewContext('({' + methods + '})', {
@@ -17,6 +18,8 @@ function settings(overrides = {}) {
     rememberLocalMonitorDevices() {},
     rememberLocalMonitorTimingLimits() {},
     validPacketSize,
+    localDisplayFormFingerprint,
+    location: { reload() {} },
     setTimeout() {},
     ...overrides,
   })
@@ -24,7 +27,10 @@ function settings(overrides = {}) {
     ...page.methods,
     editRevision: 0,
     saving: false,
-    dirty: true,
+    otherDirty: true,
+    get dirty() {
+      return page.computed.dirty.call(this)
+    },
     config: { global_prep_cmd: [], packetsize: 0 },
     tabs: [{ options: { packetsize: 0 } }],
     $t: english,

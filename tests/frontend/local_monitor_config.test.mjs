@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   localMonitorFingerprint,
+  localDisplayNeedsRestart,
+  localDisplayFormFingerprint,
   migrateLocalDisplaySurface,
   rememberLocalMonitorDevices,
   rememberLocalMonitorTimingLimits,
@@ -227,4 +229,48 @@ test('changing the surface changes the running-settings fingerprint, the earlier
     localMonitorFingerprint(config),
     localMonitorFingerprint({ ...config, local_monitor_enabled: 'enabled' }),
   )
+})
+
+test('live adjustments and inactive hardware do not block starting local 3D', () => {
+  const live = { local_monitor_pop_strength: '2.0', local_monitor_zero_adjustment: '0.0', local_monitor_mode: 'game' }
+  const ar = { local_display_surface: 'ar_glasses', local_ar_virtual_display_only: 'enabled' }
+  assert.equal(
+    localDisplayNeedsRestart({ ...config, ...ar, ...live, local_monitor_display_id: 'old' }, ar, false),
+    false,
+  )
+  assert.equal(
+    localDisplayNeedsRestart(
+      { ...config, ...live, local_ar_virtual_display_only: 'disabled', local_monitor_eye_repeats: '1' },
+      config,
+      false,
+    ),
+    false,
+  )
+  assert.equal(localDisplayNeedsRestart({ ...ar, local_ar_virtual_display_only: 'on' }, ar, false), false)
+  assert.equal(localDisplayNeedsRestart({ ...ar, local_ar_virtual_display_only: 'disabled' }, ar, false), true)
+  assert.equal(localDisplayNeedsRestart({ ...config, local_monitor_emitter_port: 'COM4' }, config, false), true)
+  assert.equal(localDisplayNeedsRestart(ar, config, false), true)
+})
+
+test('hosts without AR layout reporting only prompt on a change', () => {
+  const old = { local_display_surface: 'ar_glasses' }
+  const draft = { ...old, local_ar_virtual_display_only: 'disabled' }
+  assert.equal(localDisplayNeedsRestart(draft, old, false), false)
+  assert.equal(localDisplayNeedsRestart(draft, old, true), true)
+  assert.equal(localDisplayNeedsRestart(config, old, false), true)
+})
+
+test('reverting a surface clears dirty state while retaining edits to inactive hardware', () => {
+  const ar = { ...config, local_display_surface: 'ar_glasses' }
+  const saved = localDisplayFormFingerprint(ar)
+  const draft = { ...ar, local_display_surface: 'shutter_monitor' }
+  assert.notEqual(localDisplayFormFingerprint(draft), saved)
+  draft.local_display_surface = 'ar_glasses'
+  assert.equal(localDisplayFormFingerprint(draft), saved)
+  draft.local_monitor_emitter_port = 'COM4'
+  assert.notEqual(localDisplayFormFingerprint(draft), saved)
+  const changed = localMonitorFingerprint(draft) !== localMonitorFingerprint(ar)
+  assert.equal(changed, false)
+  assert.equal(localDisplayNeedsRestart(draft, ar, changed), false)
+  assert.equal(localDisplayNeedsRestart(draft, { ...ar, local_ar_virtual_display_only: 'enabled' }, changed), false)
 })

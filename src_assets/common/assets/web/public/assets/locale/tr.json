@@ -578,6 +578,17 @@
     "end_session_confirm": "Bu bilgisayardaki geçerli oturum sonlandırılsın mı? Bağlı cihazın bağlantısı kesilecek."
   },
   "local_monitor_session": {
+    "strength_default": "Varsayılan",
+    "closer": "Yakına",
+    "farther": "Uzağa",
+    "less_depth": "Az derinlik",
+    "more_depth": "Çok derinlik",
+    "screen": "Ekran",
+    "viewer": "Siz",
+    "help": "Nasıl çalışır",
+    "connect": "Gözlüğü bağlayıp yerel ekran ayarlarında AR gözlüğü olarak seçin.",
+    "other_displays": "Diğer ekranlar",
+    "approved": "Onaylandı",
     "surface_ar_glasses": "AR gözlükleri",
     "surface_shutter_monitor": "Aktif gözlüklü monitör",
     "surface_off": "Kapalı",

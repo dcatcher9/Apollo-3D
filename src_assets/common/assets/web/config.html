@@ -3,241 +3,30 @@
 
 <head>
   <%- header %>
-    <style>
-      .settings-page {
-        width: min(100% - 2rem, 1360px);
-        margin: 0 auto;
-        padding: calc(var(--apollo-space-xl) * 1.5) 0 7rem;
-      }
-
-      .settings-page-header {
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        gap: var(--apollo-space-xl);
-        margin-bottom: var(--apollo-space-xl);
-      }
-
-      .settings-layout {
-        display: grid;
-        grid-template-columns: 15.5rem minmax(0, 1fr);
-        align-items: start;
-        gap: var(--apollo-space-lg);
-      }
-
-      .settings-nav {
-        position: sticky;
-        top: var(--apollo-space-lg);
-        overflow: hidden;
-        padding: var(--apollo-space-sm);
-        border: 1px solid var(--apollo-border);
-        border-radius: var(--apollo-radius-card);
-        background: var(--apollo-surface);
-        box-shadow: var(--apollo-shadow);
-      }
-
-      .settings-nav-button {
-        display: flex;
-        width: 100%;
-        align-items: center;
-        min-height: var(--apollo-control-compact);
-        gap: var(--apollo-space-md);
-        padding: var(--apollo-space-sm) var(--apollo-space-md);
-        border: 0;
-        border-radius: var(--apollo-radius-control);
-        color: var(--apollo-text-primary);
-        background: transparent;
-        font-size: var(--apollo-text-body);
-        font-weight: 650;
-        text-align: left;
-        transition: background-color 120ms ease, color 120ms ease;
-      }
-
-      .settings-nav-button:hover {
-        background: var(--apollo-surface-raised);
-      }
-
-      .settings-nav-button.active {
-        color: var(--apollo-accent-bright);
-        background: var(--apollo-accent-deep);
-      }
-
-      .settings-nav-button i:first-child {
-        display: inline-grid;
-        width: 1.25rem;
-        place-items: center;
-        opacity: 0.82;
-      }
-
-      .settings-nav-button .chevron {
-        margin-left: auto;
-        font-size: var(--apollo-text-caption);
-        transition: transform 160ms ease;
-      }
-
-      .settings-nav-button .chevron.open {
-        transform: rotate(180deg);
-      }
-
-      .settings-nav-label {
-        padding: var(--apollo-space-lg) var(--apollo-space-md) var(--apollo-space-sm);
-        color: var(--apollo-text-disabled);
-        font-size: var(--apollo-text-caption);
-        font-weight: 750;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-      }
-
-      .settings-advanced-list {
-        display: grid;
-        gap: var(--apollo-space-xs);
-        padding-top: var(--apollo-space-xs);
-      }
-
-      .settings-advanced-list .settings-nav-button {
-        padding-left: var(--apollo-space-lg);
-        font-size: var(--apollo-text-caption);
-        font-weight: 580;
-      }
-
-      .settings-panel {
-        min-width: 0;
-        padding: var(--apollo-space-lg);
-        border: 1px solid var(--apollo-border);
-        border-radius: var(--apollo-radius-card);
-        background: var(--apollo-surface-sunken);
-      }
-
-      .settings-panel-header {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: var(--apollo-space-lg);
-        padding: var(--apollo-space-sm) var(--apollo-space-xs) var(--apollo-space-lg);
-        margin-bottom: var(--apollo-space-lg);
-        border-bottom: 1px solid var(--apollo-border);
-      }
-
-      .settings-panel-header h2 {
-        margin: 0;
-        font-size: var(--apollo-text-title);
-        font-weight: 750;
-      }
-
-      .settings-panel-header p {
-        margin: var(--apollo-space-xs) 0 0;
-        color: var(--apollo-text-secondary);
-        font-size: var(--apollo-text-caption);
-      }
-
-      .config-page {
-        padding: 0;
-        border: 0;
-      }
-
-      .pre-wrap {
-        white-space: pre-wrap;
-      }
-
-      .settings-savebar {
-        position: fixed;
-        z-index: 1020;
-        right: max(var(--apollo-space-lg), calc((100vw - 1360px) / 2));
-        bottom: var(--apollo-space-lg);
-        display: flex;
-        align-items: center;
-        gap: var(--apollo-space-md);
-        max-width: calc(100vw - 2rem);
-        padding: var(--apollo-space-sm) var(--apollo-space-sm) var(--apollo-space-sm) var(--apollo-space-lg);
-        border: 1px solid var(--apollo-border-strong);
-        border-radius: var(--apollo-radius-card);
-        background: color-mix(in srgb, var(--apollo-surface-raised) 92%, transparent);
-        box-shadow: var(--apollo-shadow);
-        backdrop-filter: blur(18px);
-      }
-
-      .save-state {
-        display: grid;
-        min-width: 9rem;
-      }
-
-      .save-state strong {
-        font-size: var(--apollo-text-caption);
-      }
-
-      .save-state span {
-        color: var(--apollo-text-secondary);
-        font-size: var(--apollo-text-caption);
-      }
-
-      .settings-loading {
-        display: grid;
-        min-height: 22rem;
-        place-items: center;
-        color: var(--apollo-text-secondary);
-      }
-
-      @media (max-width: 900px) {
-        .settings-layout {
-          grid-template-columns: 1fr;
-        }
-
-        .settings-nav {
-          position: static;
-        }
-
-        .settings-advanced-list {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-      }
-
-      @media (max-width: 991.98px) {
-        .settings-savebar {
-          bottom: calc(92px + env(safe-area-inset-bottom));
-        }
-      }
-
-      @media (max-width: 600px) {
-        .settings-page {
-          width: min(100% - 1rem, 1360px);
-          padding-top: var(--apollo-space-lg);
-        }
-
-        .settings-page-header {
-          align-items: flex-start;
-          flex-direction: column;
-        }
-
-        .settings-panel {
-          padding: var(--apollo-space-md);
-          border-radius: var(--apollo-radius-card);
-        }
-
-        .settings-advanced-list {
-          grid-template-columns: 1fr;
-        }
-
-        .settings-savebar {
-          right: 0.5rem;
-          bottom: calc(88px + env(safe-area-inset-bottom));
-          left: 0.5rem;
-          justify-content: flex-end;
-          max-width: none;
-        }
-
-        .save-state {
-          min-width: 0;
-          margin-right: auto;
-        }
-
-        .settings-savebar .btn-apollo-primary,
-        .settings-savebar .btn-apollo-quiet {
-          padding-right: var(--apollo-space-sm);
-          padding-left: var(--apollo-space-sm);
-          font-size: var(--apollo-text-caption);
-        }
-      }
-    </style>
+  <style>
+    .settings-nav, .settings-savebar { display:flex; align-items:center; flex-wrap:wrap }
+    .settings-nav { gap:6px 24px; margin-bottom:24px; border-bottom:1px solid var(--apollo-border) }
+    .settings-nav button { font-weight:600; font-size: var(--apollo-text-caption); border:0; background:none; color:var(--apollo-text-secondary); padding:12px 0; border-bottom:2px solid transparent }
+    .settings-nav button:hover, .settings-nav .selected, .settings-nav button[aria-current] {color:var(--apollo-accent);border-color:currentColor}
+    .settings-nav .dropdown-item {padding:10px 15px;border:0;text-align:left}
+    .settings-nav .dropdown-item:hover {background:var(--apollo-accent-deep)}
+    .settings-nav i {width:25px}
+    .settings-panel {min-width:0}
+    .settings-section-name {font-size: var(--apollo-text-title);margin-bottom:20px}
+    .settings-loading {display:grid;place-items:center;min-height:20rem}
+    .pre-wrap {white-space:pre-wrap}
+    .settings-savebar {position:sticky;bottom:16px;z-index:1020;gap:10px;justify-content:flex-end;margin-top:20px;padding:14px 18px;background:var(--apollo-surface-raised);box-shadow:var(--apollo-shadow);border:1px solid var(--apollo-border-strong);border-radius: var(--apollo-radius-card)}
+    .save-state {display:grid;margin-right:auto;font-size: var(--apollo-text-caption)}
+    .save-state span {color:var(--apollo-text-secondary);font-size: var(--apollo-text-small)}
+    @media(max-width:992px){.settings-savebar {bottom:calc(88px + env(safe-area-inset-bottom))}}
+    @media(max-width:650px){
+      .settings-nav {gap:0 16px}
+      .settings-nav button {font-size: var(--apollo-text-caption);padding:10px 0}
+      .settings-savebar {padding:10px}
+      .settings-savebar .btn {flex:auto;padding:8px}
+      .save-state {width:100%}
+    }
+  </style>
 </head>
 
 <body id="app" v-cloak></body>

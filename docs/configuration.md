@@ -67,9 +67,10 @@ codec requirements. Adjust stereo strength in **ReShade → Add-ons → Sunshine
             Sets the 3D strength of <strong>locally connected AR glasses</strong>. Host 3D and
             text games use the value directly. For ReShade games, <code>1.75</code> leaves the
             game's own strength unchanged. Higher values create more depth but may be harder to
-            focus. The <strong>3D strength</strong> slider beside <strong>Start 3D</strong>
-            applies and saves changes immediately. <strong>Default</strong> restores this
-            surface to <code>2.00</code>. The shutter monitor has its own
+            focus. On the depth pad, drag right for more depth or left for less.
+            Drag up to bring the picture closer or down to move it farther away. Arrow keys
+            move one step. Both values apply and save together. <strong>Default</strong> or
+            the Home key restores strength <code>2.00</code> and placement <code>0.00</code>. The shutter monitor has its own
             <a href="#local_monitor_pop_strength">local_monitor_pop_strength</a>. Remote streams
             use the client's setting. Offline conversion uses <code>2.00</code>.
         </td>
@@ -1093,8 +1094,7 @@ scanout; other monitors stay usable. See
         <td colspan="2">
             Moves the whole 3D picture on <strong>locally connected AR glasses</strong> toward
             the viewer (positive) or away from the viewer (negative), for Host 3D and Game 3D
-            alike. The <strong>Closer / farther</strong> slider beside
-            <strong>Start 3D</strong> applies and saves changes immediately.
+            alike. The vertical axis of the depth pad adjusts placement immediately.
             <strong>Default</strong> restores <code>0.00</code>. The shutter monitor has its own
             <a href="#local_monitor_zero_adjustment">local_monitor_zero_adjustment</a>. Remote
             streams use the client's setting. Offline conversion uses <code>0.00</code>.
@@ -1134,9 +1134,8 @@ scanout; other monitors stay usable. See
         <td>Description</td>
         <td colspan="2">
             The 3D strength of the shutter monitor, from <code>1.50</code> to <code>3.50</code>,
-            for Host 3D and Game 3D alike. The <strong>3D strength</strong> slider beside
-            <strong>Start 3D</strong> applies and saves changes immediately.
-            <strong>Default</strong> restores the monitor to <code>2.00</code>. The glasses keep
+            for Host 3D and Game 3D alike. The depth pad works like the one for AR glasses.
+            <strong>Default</strong> resets strength to <code>2.00</code> and placement to <code>0.00</code>. The glasses keep
             their own <a href="#local_ar_pop_strength">local_ar_pop_strength</a>.
         </td>
     </tr>

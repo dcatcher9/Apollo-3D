@@ -578,6 +578,17 @@
     "end_session_confirm": "この PC の現在のセッションを終了しますか？接続中のデバイスは切断されます。"
   },
   "local_monitor_session": {
+    "strength_default": "初期値",
+    "closer": "近く",
+    "farther": "遠く",
+    "less_depth": "奥行き 弱",
+    "more_depth": "奥行き 強",
+    "screen": "画面",
+    "viewer": "自分",
+    "help": "使い方",
+    "connect": "メガネを接続し、ローカルディスプレイで AR グラスとして使用するよう設定してください。",
+    "other_displays": "その他の画面",
+    "approved": "承認済み",
     "surface_ar_glasses": "AR グラス",
     "surface_shutter_monitor": "シャッター メガネ用モニター",
     "surface_off": "オフ",

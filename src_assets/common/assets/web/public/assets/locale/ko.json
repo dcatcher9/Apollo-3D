@@ -578,6 +578,17 @@
     "end_session_confirm": "이 PC의 현재 세션을 종료할까요? 연결된 기기의 연결이 끊어집니다."
   },
   "local_monitor_session": {
+    "strength_default": "기본값",
+    "closer": "가까이",
+    "farther": "멀리",
+    "less_depth": "깊이 감소",
+    "more_depth": "깊이 증가",
+    "screen": "화면",
+    "viewer": "나",
+    "help": "사용 방법",
+    "connect": "안경을 연결하고 로컬 디스플레이에서 AR 안경으로 사용하도록 설정하세요.",
+    "other_displays": "기타 디스플레이",
+    "approved": "승인됨",
     "surface_ar_glasses": "AR 글래스",
     "surface_shutter_monitor": "셔터 안경 모니터",
     "surface_off": "끔",

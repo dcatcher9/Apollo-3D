@@ -578,6 +578,17 @@
     "end_session_confirm": "Kết thúc phiên hiện tại trên PC này? Thiết bị đang kết nối sẽ bị ngắt kết nối."
   },
   "local_monitor_session": {
+    "strength_default": "Mặc định",
+    "closer": "Gần hơn",
+    "farther": "Xa hơn",
+    "less_depth": "Giảm độ sâu",
+    "more_depth": "Tăng độ sâu",
+    "screen": "Màn hình",
+    "viewer": "Bạn",
+    "help": "Cách hoạt động",
+    "connect": "Kết nối kính rồi chọn dùng làm kính AR trong phần màn hình cục bộ.",
+    "other_displays": "Màn hình khác",
+    "approved": "Đã duyệt",
     "surface_ar_glasses": "Kính AR",
     "surface_shutter_monitor": "Màn hình dùng kính màn trập",
     "surface_off": "Tắt",

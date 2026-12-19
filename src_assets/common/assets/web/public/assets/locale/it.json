@@ -578,6 +578,17 @@
     "end_session_confirm": "Terminare la sessione corrente su questo PC? Il dispositivo connesso verrà disconnesso."
   },
   "local_monitor_session": {
+    "strength_default": "Predefinito",
+    "closer": "Più vicino",
+    "farther": "Più lontano",
+    "less_depth": "Meno rilievo",
+    "more_depth": "Più rilievo",
+    "screen": "Schermo",
+    "viewer": "Tu",
+    "help": "Come funziona",
+    "connect": "Collega gli occhiali e selezionali come occhiali AR in Schermo locale.",
+    "other_displays": "Altri schermi",
+    "approved": "Approvato",
     "surface_ar_glasses": "Occhiali AR",
     "surface_shutter_monitor": "Monitor con occhiali shutter",
     "surface_off": "Disattivato",

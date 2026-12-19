@@ -1,13 +1,21 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ThemeToggle from './ThemeToggle.vue'
 import PrimaryNavigation from './PrimaryNavigation.vue'
 import { getJson } from './api'
 
 const version = ref('')
 
+const hash = ref(window.location.hash)
+const syncHash = () => {
+  hash.value = window.location.hash
+}
+onMounted(() => window.addEventListener('hashchange', syncHash))
+onUnmounted(() => window.removeEventListener('hashchange', syncHash))
+
 const primaryItems = [
   { id: 'overview', labelKey: 'navbar.overview', href: './', icon: 'fa-house' },
+  { id: 'local', labelKey: 'config.local_display_surface', href: './config#local-display', icon: 'fa-display' },
   {
     id: 'devices',
     labelKey: 'navbar.devices',
@@ -29,15 +37,17 @@ const primaryItems = [
   {
     id: 'settings',
     labelKey: 'navbar.settings',
-    href: './config',
+    href: './config#essential',
     icon: 'fa-sliders',
   },
 ]
 
+const mobileItems = primaryItems.filter(item => item.id !== 'local')
 const currentPage = computed(() => {
   const path = window.location.pathname.replace(/\/$/, '')
   const page = path.substring(path.lastIndexOf('/') + 1).replace(/\.html$/, '')
   if (!page || page === 'index') return 'overview'
+  if (page === 'config') return hash.value === '#local-display' ? 'local' : 'settings'
   if (page === 'troubleshooting') return 'help'
   return primaryItems.find(item => item.href === './' + page)?.id ?? ''
 })
@@ -60,7 +70,6 @@ onMounted(async () => {
       </span>
       <span class="apollo-brand-copy">
         <strong>Sunshine 3D</strong>
-        <small>{{ $t('navbar.host') }}</small>
       </span>
     </a>
 
@@ -99,5 +108,5 @@ onMounted(async () => {
     </div>
   </header>
 
-  <PrimaryNavigation bottom :items="primaryItems" :current="currentPage" />
+  <PrimaryNavigation bottom :items="mobileItems" :current="currentPage === 'local' ? 'settings' : currentPage" />
 </template>

@@ -63,15 +63,12 @@ const displayLabel = device =>
         <h2 id="local-monitor-heading">
           {{ $t('config.local_display_shutter_monitor') }}
         </h2>
-        <p>{{ $t('config.local_monitor_intro') }}</p>
       </div>
+      <button type="button" class="btn btn-apollo-quiet" @click="emit('refresh')">
+        <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+        {{ $t('config.local_monitor_refresh') }}
+      </button>
     </header>
-    <p class="text-body-secondary">
-      {{ $t('config.local_monitor_restart_note') }}
-    </p>
-    <p class="text-body-secondary">
-      {{ $t('config.local_monitor_handoff_note') }}
-    </p>
     <div class="monitor-fields">
       <div>
         <label for="local_monitor_display_id" class="form-label">{{ $t('config.local_monitor_display_id') }}</label>
@@ -126,6 +123,12 @@ const displayLabel = device =>
       </div>
     </div>
 
+    <details class="monitor-calibration">
+      <summary>{{ $t('local_monitor_session.help') }}</summary>
+      <p class="form-text">{{ $t('config.local_monitor_intro') }}</p>
+      <p class="form-text">{{ $t('config.local_monitor_handoff_note') }}</p>
+      <p class="form-text">{{ $t('config.local_monitor_restart_note') }}</p>
+    </details>
     <details class="monitor-calibration">
       <summary>{{ $t('config.local_monitor_calibration') }}</summary>
       <p class="form-text">{{ $t('config.local_monitor_calibration_desc') }}</p>
@@ -262,25 +265,29 @@ const displayLabel = device =>
       </ul>
     </div>
     <p class="monitor-note">{{ $t('config.local_monitor_vrr_note') }}</p>
-    <button type="button" class="btn btn-outline-secondary" @click="emit('refresh')">
-      <i class="fa-solid fa-rotate" aria-hidden="true"></i>
-      {{ $t('config.local_monitor_refresh') }}
-    </button>
   </section>
 </template>
 
 <style scoped>
+.local-monitor {
+  margin-top: 20px;
+  padding: 22px;
+  background: var(--apollo-surface);
+  border: 1px solid var(--apollo-border);
+  border-radius: var(--apollo-radius-panel);
+}
 .monitor-heading {
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
   display: flex;
   margin-bottom: 1rem;
 }
 .monitor-heading h2 {
-  font-size: var(--apollo-text-title);
-  margin-bottom: 0.5rem;
-}
-.monitor-heading p {
-  margin-bottom: 0;
-  max-width: 46rem;
+  font-size: var(--apollo-text-emphasis);
+  font-weight: 680;
+  margin: 0;
 }
 .monitor-fields {
   display: grid;
@@ -307,6 +314,11 @@ const displayLabel = device =>
   color: var(--bs-secondary-color);
   font-size: var(--apollo-text-caption);
   margin-top: 1.5rem;
+}
+@media (min-width: 1100px) {
+  .local-monitor > .monitor-fields {
+    grid-template-columns: 1.4fr 1fr 1fr;
+  }
 }
 @media (max-width: 700px) {
   .monitor-fields {

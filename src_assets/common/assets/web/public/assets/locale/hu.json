@@ -578,6 +578,17 @@
     "end_session_confirm": "Befejezi a jelenlegi munkamenetet ezen a gépen? A csatlakoztatott eszköz leválasztásra kerül."
   },
   "local_monitor_session": {
+    "strength_default": "Alapérték",
+    "closer": "Közelebb",
+    "farther": "Távolabb",
+    "less_depth": "Kisebb mélység",
+    "more_depth": "Nagyobb mélység",
+    "screen": "Képernyő",
+    "viewer": "Ön",
+    "help": "Használat",
+    "connect": "Csatlakoztassa a szemüveget, majd válassza ki AR-szemüvegként a helyi kijelző beállításaiban.",
+    "other_displays": "Más kijelzők",
+    "approved": "Jóváhagyva",
     "surface_ar_glasses": "AR-szemüveg",
     "surface_shutter_monitor": "Monitor aktív szemüveggel",
     "surface_off": "Ki",

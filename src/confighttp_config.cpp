@@ -206,17 +206,14 @@ namespace confighttp {
       erase_retired_config_options(input_tree);
       // This option is live-managed by the AR display decision API rather than the general form.
       input_tree.erase("ar_glass_devices");
-      // The per-application subtitle selection is live-managed by its own API as well. Write the
-      // current selection so a general save cannot drop or revive an entry.
-      // The 3D source of each local surface is switched live next to Start 3D. Write the
-      // current choice so a general save cannot bring back the one the form was loaded with.
+      // write_config_with_devices takes the live depth pad positions under the writer lock.
+      // A settings form may have been open since before either pad was moved.
+      input_tree.erase("local_monitor_pop_strength");
+      input_tree.erase("local_ar_pop_strength");
+      input_tree.erase("local_monitor_zero_adjustment");
+      input_tree.erase("local_ar_zero_adjustment");
       input_tree["local_monitor_mode"] = ar_glasses::monitor_source_is_game() ? "game" : "host";
       input_tree["local_ar_mode"] = ar_glasses::ar_source_is_game() ? "game" : "host";
-      // So is each local surface's 3D strength, by its slider.
-      input_tree["local_monitor_pop_strength"] = ar_glasses::monitor_strength();
-      input_tree["local_ar_pop_strength"] = ar_glasses::ar_strength();
-      input_tree["local_monitor_zero_adjustment"] = ar_glasses::monitor_zero_adjustment();
-      input_tree["local_ar_zero_adjustment"] = ar_glasses::ar_zero_adjustment();
       // The older name of the glasses' choice; local_ar_mode replaces it.
       input_tree.erase("sbs_reshade");
       input_tree.erase(std::string {platf::host3d_subtitle_apps::config_key});

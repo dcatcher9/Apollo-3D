@@ -1,7 +1,7 @@
 <script setup>
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import {
-  localMonitorFingerprint,
+  localDisplayNeedsRestart,
   rememberLocalMonitorDevices,
   rememberLocalMonitorTimingLimits,
   validateLocalMonitorConfig,
@@ -21,38 +21,40 @@ const surfaces = [
     value: 'off',
     icon: 'fa-solid fa-ban',
     nameKey: 'config.local_display_off',
-    detailKey: 'config.local_display_off_desc',
   },
   {
     value: 'ar_glasses',
     icon: 'fa-solid fa-glasses',
     nameKey: 'config.local_display_ar_glasses',
-    detailKey: 'config.local_display_ar_glasses_desc',
   },
   {
     value: 'shutter_monitor',
     icon: 'fa-solid fa-display',
     nameKey: 'config.local_display_shutter_monitor',
-    detailKey: 'config.local_display_shutter_monitor_desc',
   },
 ]
 const status = ref(null)
 const session = ref(null)
 // What the host process is running with. Saving without restarting changes the file this form
 // was loaded from, but Start uses the running settings.
-const runningDiffers = computed(
-  () =>
-    Boolean(status.value?.running) &&
-    localMonitorFingerprint(props.config) !== localMonitorFingerprint(status.value.running),
+const emit = defineEmits(['pending'])
+const runningDiffers = computed(() =>
+  localDisplayNeedsRestart(props.config, status.value?.running, props.settingsChanged),
 )
+watch(runningDiffers, value => emit('pending', value), { immediate: true })
 const validation = computed(() => {
   // Re-evaluate when the host reports new monitor rates or timing limits.
   void status.value
   return validateLocalMonitorConfig(props.config)
 })
-const canStart = computed(
-  () => (status.value?.running ? !runningDiffers.value : !props.settingsChanged) && validation.value.length === 0,
+const missingMonitor = computed(
+  () =>
+    props.config.local_display_surface === 'shutter_monitor' &&
+    props.config.local_monitor_display_id &&
+    status.value?.devices &&
+    !status.value.devices.some(device => device.id === props.config.local_monitor_display_id),
 )
+const canStart = computed(() => !runningDiffers.value && !missingMonitor.value && validation.value.length === 0)
 const receiveStatus = body => {
   rememberLocalMonitorDevices(body.devices || [])
   rememberLocalMonitorTimingLimits(body.timing_limits || [])
@@ -61,16 +63,9 @@ const receiveStatus = body => {
 </script>
 
 <template>
-  <section class="config-page local-display" aria-labelledby="local-display-heading">
-    <header class="local-display-heading">
-      <h2 id="local-display-heading">
-        {{ $t('config.local_display_surface') }}
-      </h2>
-      <p>{{ $t('config.local_display_intro') }}</p>
-    </header>
-
+  <section class="config-page local-display" :aria-label="$t('config.local_display_surface')">
     <fieldset class="local-display-surfaces">
-      <legend>{{ $t('config.local_display_surface') }}</legend>
+      <legend class="visually-hidden">{{ $t('config.local_display_surface') }}</legend>
       <label
         v-for="surface in surfaces"
         :key="surface.value"
@@ -86,23 +81,36 @@ const receiveStatus = body => {
           :value="surface.value"
         />
         <i :class="surface.icon" aria-hidden="true"></i>
-        <span
-          ><strong>{{ $t(surface.nameKey) }}</strong
-          ><small>{{ $t(surface.detailKey) }}</small></span
-        >
+        <span>{{ $t(surface.nameKey) }}</span>
       </label>
-      <p class="form-text">{{ $t('config.local_display_surface_desc') }}</p>
     </fieldset>
 
     <LocalMonitorSession
       ref="session"
-      :show-when-disabled="true"
+      :draft-surface="props.config.local_display_surface"
+      :pending-restart="runningDiffers"
       :inventory="true"
       :can-start="canStart"
       @status="receiveStatus"
     />
 
-    <ArGlasses v-if="props.config.local_display_surface === 'ar_glasses'" :config="props.config" />
+    <p
+      v-if="runningDiffers && status && props.config.local_display_surface !== status.surface"
+      class="surface-changed"
+      role="status"
+    >
+      <i class="fa-solid fa-circle-info"></i> {{ $t('config.local_display_surface_desc') }}
+    </p>
+    <p v-if="missingMonitor" class="alert alert-warning mt-3" role="status">
+      {{ $t('config.local_monitor_saved_missing') }}
+    </p>
+    <p v-if="props.config.local_display_surface === 'off'">{{ $t('config.local_display_off_desc') }}</p>
+    <ArGlasses
+      @updated="session?.refresh()"
+      :showing-session-hint="status?.surface === 'ar_glasses' && status.available === false"
+      v-if="props.config.local_display_surface === 'ar_glasses'"
+      :config="props.config"
+    />
     <LocalMonitor
       v-else-if="props.config.local_display_surface === 'shutter_monitor'"
       :config="props.config"
@@ -113,56 +121,59 @@ const receiveStatus = body => {
 </template>
 
 <style scoped>
-.local-display-heading h2 {
-  font-size: var(--apollo-text-title);
-  font-weight: 680;
-  letter-spacing: -0.025em;
-  margin: 0;
-}
-.local-display-heading p {
-  color: var(--bs-secondary-color);
-  margin-top: var(--apollo-space-sm);
-  max-width: 46rem;
-}
 .local-display-surfaces {
-  display: grid;
-  gap: 0.75rem;
-  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-  margin: 1.25rem 0 0;
-}
-.local-display-surfaces legend {
-  font-size: var(--apollo-text-emphasis);
-  font-weight: 650;
-  grid-column: 1 / -1;
-  margin: 0;
-}
-.local-display-surfaces .form-text {
-  grid-column: 1 / -1;
-  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 9px;
+  margin-bottom: 22px;
 }
 .local-display-surface {
-  align-items: start;
-  border: 1px solid var(--apollo-border);
-  border-radius: var(--apollo-radius-card);
-  cursor: pointer;
   display: flex;
-  gap: 0.75rem;
-  padding: 1rem;
-}
-.local-display-surface.selected {
-  border-color: var(--bs-primary);
-  box-shadow: 0 0 0 1px var(--bs-primary);
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  background: var(--apollo-surface);
+  border: 1px solid var(--apollo-border);
+  padding: 11px 17px;
+  border-radius: var(--apollo-radius-control);
+  font-size: var(--apollo-text-caption);
+  font-weight: 600;
 }
 .local-display-surface input {
-  flex-shrink: 0;
-  margin-top: 0.3rem;
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
 }
-.local-display-surface i {
-  margin-top: 0.25rem;
-  width: 1.25rem;
+.local-display-surface:focus-within {
+  outline: 2px solid var(--apollo-focus);
+  outline-offset: 3px;
 }
-.local-display-surface small {
-  color: var(--bs-secondary-color);
-  display: block;
+.local-display-surface.selected,
+.local-display-surface:hover {
+  color: var(--apollo-accent);
+  background: var(--apollo-accent-deep);
+  border-color: currentColor;
+}
+.surface-changed {
+  margin: 14px 0;
+  color: var(--apollo-text-secondary);
+  font-size: var(--apollo-text-caption);
+}
+.surface-changed i {
+  color: var(--apollo-accent);
+}
+@media (max-width: 650px) {
+  .local-display-surface {
+    flex: 1;
+    flex-direction: column;
+    gap: 6px;
+    text-align: center;
+    font-size: var(--apollo-text-small);
+    padding: 10px 5px;
+    line-height: 1.25;
+  }
 }
 </style>
