@@ -927,8 +927,9 @@ Stream-wide CUDA failure tracking still covers work that may report an error aft
 Ordinary local and remote Host SBS use the encoder's shared view of the exact committed capture
 image for matched preprocessing and rendering. The current capture key covers reads issued in that
 conversion. An accepted root that is still pending at return retains its capture image, keeping that
-pool slot unavailable for reuse. At most one image persists this way. The local three-image pool can
-hold the pending image, the latest retained input, and the next capture. The converter releases a
+pool slot unavailable for reuse. At most one image persists this way. The local pool allocates up
+to four images on demand. It can hold the pending image, the latest retained input, a pointer-only
+snapshot, and the replacement picture that arrives in the same pacing interval. The converter releases a
 completed image at the end of its conversion after recording any matched draw and dump reads.
 Local presentation and remote capture both prefer the most recently checked-out free backing.
 Remote capture keeps a twelve-slot pool. While frames arrive it checks about once per second and

@@ -83,4 +83,8 @@ namespace video::detail {
     std::array<slot_t, Capacity> slots_ {};
     typename Clock::time_point next_sweep_ = Clock::time_point::min();
   };
+
+  // A pending depth input and the presenter's latest source can be distinct. Picture
+  // pacing may also hold a pointer-only snapshot while acquiring its replacement.
+  using local_capture_image_pool_t = capture_image_pool_t<4>;
 }  // namespace video::detail

@@ -59,6 +59,33 @@ namespace {
     EXPECT_EQ(allocations, 3u);
   }
 
+  TEST(CaptureImagePoolTest, LocalPointerOnlyCaptureCanBeReplacedWhileDepthAndPresenterHoldDifferentImages) {
+    video::detail::local_capture_image_pool_t pool;
+    unsigned allocations = 0;
+    const auto allocate = [&] {
+      ++allocations;
+      return std::make_shared<platf::img_t>();
+    };
+    const auto pending_depth = pool.try_acquire(allocate);
+    auto retained_source = pool.try_acquire(allocate);
+    ASSERT_TRUE(pending_depth && retained_source);
+
+    // The capture loop keeps the pointer-only snapshot until a newer picture actually
+    // arrives. Returning null here interrupts capture and tears down the presenter.
+    for (int frame = 0; frame < 120; ++frame) {
+      auto pointer_only = pool.try_acquire(allocate);
+      ASSERT_TRUE(pointer_only);
+      auto picture = pool.try_acquire(allocate);
+      ASSERT_TRUE(picture);
+      EXPECT_NE(picture, pending_depth);
+      EXPECT_NE(picture, retained_source);
+      EXPECT_NE(picture, pointer_only);
+      pointer_only = std::move(picture);
+      retained_source = std::move(pointer_only);
+    }
+    EXPECT_EQ(allocations, 4u);
+  }
+
   TEST(CaptureImagePoolTest, ReclaimsIdleBackingAndKeepsBorrowedImages) {
     capture_pool_clock_t::time = {};
     video::detail::capture_image_pool_t<4, capture_pool_clock_t> pool {

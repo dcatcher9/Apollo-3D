@@ -994,7 +994,7 @@ namespace platf::dxgi {
                     << " color="sv << (config.hdr ? "HDR linear scRGB FP16"sv : "SDR Rec.709 BGRA8"sv)
                     << "; physical output is presentation-only."sv;
 
-    ::video::detail::capture_image_pool_t<3> image_pool;
+    ::video::detail::local_capture_image_pool_t image_pool;
     const bool diagnostics_enabled = ::config::sunshine.diagnostics_enabled;
     bool capture_cursor = true;
     bool window_closed = false;
@@ -1019,6 +1019,9 @@ namespace platf::dxgi {
       image = image_pool.try_acquire([&] {
         return display->alloc_img();
       });
+      if (!image) {
+        BOOST_LOG(warning) << session_label << " capture image unavailable: no free pool slot or allocation failed."sv;
+      }
       return static_cast<bool>(image);
     };
 
