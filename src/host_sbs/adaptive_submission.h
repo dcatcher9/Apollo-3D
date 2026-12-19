@@ -102,7 +102,7 @@ namespace models {
 
   enum class depth_optional_work_mode_e : std::uint8_t {
     ordinary,
-    suppress_subtitle,  ///< Publish Base and hold the text protection for native move/size.
+    suppress_subtitle,  ///< Publish Base and hold text state during move/size or a browser frame gap.
     disable_subtitle,  ///< Publish Base without subtitle work outside an eligible video context.
   };
 
@@ -124,12 +124,15 @@ namespace models {
   [[nodiscard]] constexpr depth_optional_work_mode_e select_depth_optional_work_mode(
     const bool observed_interactive_move_size = false,
     const bool snapshot_debug_inputs = false,
-    const bool subtitle_context_eligible = true
+    const bool subtitle_context_eligible = true,
+    const bool awaiting_browser_frame = false
   ) noexcept {
-    if (!subtitle_context_eligible) {
+    // A diagnostic dump can override modal suppression. Unmatched browser pixels
+    // must never receive that override, even when the semantic clip is retained.
+    if (!subtitle_context_eligible || (awaiting_browser_frame && snapshot_debug_inputs)) {
       return depth_optional_work_mode_e::disable_subtitle;
     }
-    return observed_interactive_move_size && !snapshot_debug_inputs ?
+    return awaiting_browser_frame || (observed_interactive_move_size && !snapshot_debug_inputs) ?
              depth_optional_work_mode_e::suppress_subtitle :
              depth_optional_work_mode_e::ordinary;
   }

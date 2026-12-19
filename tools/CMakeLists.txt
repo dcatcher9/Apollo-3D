@@ -42,5 +42,20 @@ if(WIN32)
             user32
             uuid)
     target_compile_options(video-dom-info PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
-    install(TARGETS video-dom-info RUNTIME DESTINATION "tools" COMPONENT application)
+    add_executable(sunshine-video-bridge video_dom_probe/native_bridge.cpp)
+    set_target_properties(sunshine-video-bridge PROPERTIES CXX_STANDARD 23)
+    target_link_libraries(sunshine-video-bridge PRIVATE user32)
+    target_compile_options(sunshine-video-bridge PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+    add_custom_target(browser-extension
+            COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/video_dom_probe/extension"
+                "${CMAKE_CURRENT_BINARY_DIR}/browser-extension"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/video_dom_probe/register-browser.ps1"
+                "${CMAKE_CURRENT_BINARY_DIR}/register-browser.ps1"
+            VERBATIM)
+    add_dependencies(video-dom-info sunshine-video-bridge browser-extension)
+    install(TARGETS video-dom-info sunshine-video-bridge RUNTIME DESTINATION "tools" COMPONENT application)
+    install(DIRECTORY video_dom_probe/extension/ DESTINATION "tools/browser-extension" COMPONENT application)
+    install(FILES video_dom_probe/register-browser.ps1 DESTINATION "tools" COMPONENT application)
 endif()

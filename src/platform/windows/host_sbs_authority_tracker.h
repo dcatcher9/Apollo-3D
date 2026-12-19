@@ -57,9 +57,10 @@ namespace platf::dxgi {
     bool subtitle_context_eligible = false;
     // The context's text is a mask the host is given (a text game's), not one it finds.
     bool subtitle_text_given = false;
-    // Semantic retention during a freshly verified modal loop permits no positioned glyph
+    // Semantic retention during a modal loop or a browser scroll permits no positioned glyph
     // authority. Keep it separate from the normal per-frame eligibility used by rendering.
     bool subtitle_context_suppression_eligible = false;
+    bool awaiting_browser_frame = false;
     std::uint64_t test_instance = 0u;
   };
 
@@ -73,6 +74,10 @@ namespace platf::dxgi {
       std::int32_t video_id = 0;
       video_dom::rect_t screen_rect {};
       std::chrono::steady_clock::time_point geometry_valid_since {};
+      std::optional<std::int32_t> media_id;
+      std::chrono::steady_clock::time_point media_valid_since {};
+      bool buffering = false;
+      std::chrono::steady_clock::time_point resumed_at {};
 
       bool operator==(const browser_live_authority_key_t &) const = default;
     };
@@ -110,6 +115,7 @@ namespace platf::dxgi {
       std::optional<video_dom::mapping_result_t> browser_projection;
       std::optional<browser_live_authority_key_t> browser_authority;
       std::uint64_t browser_authority_epoch = 0u;
+      bool awaiting_browser_frame = false;
       effects_t effects;
     };
 
@@ -204,15 +210,24 @@ namespace platf::dxgi {
       return video_player_registry_ready_observed;
     }
 
+    /** A displayed browser region can become invalid after the last desktop present. */
+    [[nodiscard]] bool browser_revocation_pending() const noexcept;
+
 #ifdef SUNSHINE_TESTS
     void set_registry_ready_observed_for_test(bool observed) noexcept {
       video_player_registry_ready_observed = observed;
+    }
+
+    void set_browser_snapshot_for_test(video_dom::snapshot_ptr snapshot) {
+      browser_snapshot_for_test = snapshot;
     }
 #endif
 
   private:
     struct subtitle_admission_diagnostic_key_t {
       std::uint64_t context_generation = 0u;
+      std::uint64_t geometry_waits = 0u;
+      std::uint64_t geometry_resumes = 0u;
       std::string_view reason;
       foreground_window::status_e foreground_status {};
       foreground_window::mapping_status_e foreground_mapping_status {};
@@ -246,6 +261,8 @@ namespace platf::dxgi {
       bool operator==(const subtitle_admission_diagnostic_key_t &) const = default;
     };
 
+    [[nodiscard]] video_dom::snapshot_ptr latest_browser_snapshot() const noexcept;
+    [[nodiscard]] std::optional<browser_live_authority_key_t> browser_key(const video_dom::snapshot_ptr &browser) const noexcept;
     void observe_live_browser_authority(const video_dom::snapshot_ptr &browser, effects_t &effects);
 
     subtitle_context_policy::evaluation_t observe_subtitle_context(
@@ -270,6 +287,9 @@ namespace platf::dxgi {
 
     const converter_test_observer::context_t *test_context = nullptr;
     std::optional<video_dom::lease_t> video_dom_lease;
+#ifdef SUNSHINE_TESTS
+    video_dom::snapshot_ptr browser_snapshot_for_test;
+#endif
     bool video_player_registry_ready_observed = false;
     /// See subtitle_process_image_path().
     struct {
@@ -279,6 +299,9 @@ namespace platf::dxgi {
       std::optional<std::wstring> path;
     } subtitle_process_image;
     models::host_subtitle_context::tracker_t subtitle_context_;
+    bool waiting_for_browser_geometry = false;
+    std::uint64_t geometry_waits = 0u;
+    std::uint64_t geometry_resumes = 0u;
     std::optional<subtitle_admission_diagnostic_key_t> last_subtitle_admission_diagnostic;
     std::chrono::steady_clock::time_point last_subtitle_admission_diagnostic_at {};
     models::depth_analysis_generation_tracker_t depth_analysis_generation_tracker;

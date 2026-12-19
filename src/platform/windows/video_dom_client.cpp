@@ -45,6 +45,7 @@ namespace platf::video_dom {
 
   namespace {
     constexpr std::string_view protocol_prefix = "SUNSHINE_VIDEO_DOM_V1";
+    constexpr std::string_view media_protocol_prefix = "SUNSHINE_VIDEO_DOM_V2";
     constexpr std::size_t protocol_field_count = 11;
     constexpr std::size_t maximum_protocol_line_bytes = 512;
     constexpr auto stale_after = 2500ms;
@@ -484,6 +485,13 @@ namespace platf::video_dom {
           record,
           received_at
         );
+        snapshot->media_id = record.media_id;
+        snapshot->media_valid_since = detail::continued_media_valid_since(previous.get(), record, received_at);
+        snapshot->buffering = record.buffering;
+        if (previous && !record.buffering && record.media_id.value_or(0) > 0 &&
+            snapshot->media_valid_since == previous->media_valid_since) {
+          snapshot->resumed_at = previous->buffering ? received_at : previous->resumed_at;
+        }
         snapshot_.store(std::move(snapshot), std::memory_order_release);
         warn_helper_failure(record.status);
       }
@@ -633,7 +641,8 @@ namespace platf::video_dom {
               if (!child.running(child_error)) {
                 break;
               }
-              std::this_thread::sleep_for(25ms);
+              // Drain load notifications within a frame at 60 Hz in normal operation.
+              std::this_thread::sleep_for(8ms);
             }
 
             terminate_and_reap(child, group);
@@ -867,6 +876,30 @@ namespace platf::video_dom {
              *content_timestamp <= capture_now;
     }
 
+    static bool same_player(const snapshot_t &previous, const protocol_record_t &record) noexcept {
+      return previous.status == record.status && previous.media_id.has_value() == record.media_id.has_value() &&
+             previous.window == record.window && previous.process_id == record.process_id &&
+             previous.document_id == record.document_id && previous.video_id == record.video_id;
+    }
+
+    std::chrono::steady_clock::time_point continued_media_valid_since(
+      const snapshot_t *previous,
+      const protocol_record_t &record,
+      const std::chrono::steady_clock::time_point received_at
+    ) noexcept {
+      if (!carries_video_geometry(record.status) || record.media_id.value_or(0) <= 0) {
+        return {};
+      }
+      // A scroll can change every edge. A loading event, lost heartbeat or different
+      // player breaks continuity even if the same clip ID is subsequently reused.
+      if (previous && same_player(*previous, record) && previous->media_id == record.media_id &&
+          previous->media_valid_since.time_since_epoch().count() != 0 &&
+          previous->media_valid_since <= previous->received_at && usable(*previous, received_at)) {
+        return previous->media_valid_since;
+      }
+      return received_at;
+    }
+
     std::chrono::steady_clock::time_point continued_geometry_valid_since(
       const snapshot_t *previous,
       const protocol_record_t &record,
@@ -876,11 +909,8 @@ namespace platf::video_dom {
         return {};
       }
       if (
-        previous && previous->status == record.status &&
-        carries_video_geometry(previous->status) &&
+        previous && same_player(*previous, record) &&
         previous->geometry_valid_since.time_since_epoch().count() != 0 &&
-        previous->window == record.window && previous->process_id == record.process_id &&
-        previous->document_id == record.document_id && previous->video_id == record.video_id &&
         previous->screen_rect == record.screen_rect
       ) {
         return previous->geometry_valid_since;
@@ -906,7 +936,7 @@ namespace platf::video_dom {
     }
 
     std::optional<protocol_record_t> parse_protocol_record(
-      const std::string_view line
+      std::string_view line
     ) noexcept {
       if (
         line.empty() || line.size() > maximum_protocol_line_bytes ||
@@ -917,6 +947,17 @@ namespace platf::video_dom {
         return std::nullopt;
       }
 
+      protocol_record_t record;
+      const bool with_media = line.starts_with(media_protocol_prefix);
+      if (with_media) {
+        const auto separator = line.rfind('\t');
+        std::int32_t media = 0;
+        if (separator == std::string_view::npos || !parse_integer(line.substr(separator + 1), media) || media < 0) {
+          return std::nullopt;
+        }
+        record.media_id = media;
+        line = line.substr(0, separator);
+      }
       std::array<std::string_view, protocol_field_count> fields {};
       std::size_t begin = 0;
       for (std::size_t index = 0; index < fields.size(); ++index) {
@@ -934,11 +975,17 @@ namespace platf::video_dom {
           begin = separator + 1;
         }
       }
-      if (fields[0] != protocol_prefix) {
+      if (fields[0] != (with_media ? media_protocol_prefix : protocol_prefix)) {
         return std::nullopt;
       }
 
-      protocol_record_t record;
+      // Normalize these V2-only states to the same geometry authority class.
+      // A stall never establishes a new clip or grants permission to draw text.
+      if (fields[2] == "buffering" || fields[2] == "buffering-fullscreen") {
+        if (record.media_id.value_or(0) <= 0) return std::nullopt;
+        record.buffering = true;
+        fields[2] = fields[2] == "buffering" ? "ok" : "ok-fullscreen";
+      }
       const auto parsed_status = parse_status(fields[2]);
       if (
         !parsed_status ||
@@ -956,6 +1003,9 @@ namespace platf::video_dom {
       }
       record.status = *parsed_status;
 
+      if (with_media && (!carries_video_geometry(record.status) || record.document_id <= 0 || record.video_id <= 0)) {
+        return std::nullopt;
+      }
       if (carries_video_geometry(record.status)) {
         if (
           record.window == 0 || record.process_id == 0 ||

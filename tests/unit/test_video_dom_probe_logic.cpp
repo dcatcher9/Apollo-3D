@@ -4,13 +4,18 @@
  */
 
 #include "tools/video_dom_probe/probe_logic.h"
+#include "tools/video_dom_probe/extension_protocol.h"
 
 #include <array>
 #include <gtest/gtest.h>
 #include <memory>
+#ifdef _WIN32
+  #include "tools/video_dom_probe/extension_receiver.h"
+#endif
 
 namespace {
   namespace probe = video_dom_probe;
+  namespace ext = video_dom_probe::extension;
 
   constexpr probe::rect_t browser {0, 0, 1920, 1080};
 
@@ -70,6 +75,390 @@ TEST(VideoDomProbeLogic, RejectsMalformedOrConflictingAttributes) {
   EXPECT_FALSE(probe::match_video_tag(L"tag:v\\ideo;").valid);
   EXPECT_FALSE(probe::match_video_tag(L"tag:video;tag:div;").valid);
   EXPECT_FALSE(probe::match_video_tag(std::wstring_view(L"tag:video\0tag:div", 17)).valid);
+}
+
+#ifdef _WIN32
+TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports) {
+  std::atomic_uint64_t generation {1};
+  ext::receiver_t receiver;
+  ASSERT_TRUE(receiver.start(generation));
+  HWND target = nullptr;
+  DWORD pid {};
+  do {
+    target = FindWindowExW(HWND_MESSAGE, target, ext::receiver_class, nullptr);
+    ASSERT_NE(target, nullptr);
+    GetWindowThreadProcessId(target, &pid);
+  } while (pid != GetCurrentProcessId());
+
+  auto packet = ext::decode("[1,1000,45,1920,1080,21,0,0,400,300]", 1000);
+  ASSERT_TRUE(packet);
+  packet->bridge = pid;
+  packet->pid = pid;
+  packet->window = reinterpret_cast<std::uintptr_t>(GetForegroundWindow());
+  COPYDATASTRUCT data {ext::message_id, sizeof(*packet), &*packet};
+  const auto send = [&]() {
+    packet->sent_ms = GetTickCount64();
+    return SendMessageW(target, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data));
+  };
+  ASSERT_TRUE(send());
+  EXPECT_TRUE(receiver.fresh());
+  ++generation;
+  EXPECT_FALSE(receiver.fresh());
+  ASSERT_TRUE(send());
+  receiver.packet.sent_ms -= ext::lifetime_ms + 1;
+  EXPECT_FALSE(receiver.fresh());
+  ASSERT_TRUE(send());
+  packet->count = 0;
+  ++packet->bridge;
+  EXPECT_FALSE(send());
+  EXPECT_TRUE(receiver.fresh());
+  --packet->bridge;
+  packet->release_reason = 7;
+  EXPECT_TRUE(send());
+  EXPECT_FALSE(receiver.fresh());
+  EXPECT_EQ(receiver.loss_reason(), "clipping");
+}
+#endif
+
+TEST(VideoDomExtension, RejectsMalformedStaleAndUnboundedReports) {
+  EXPECT_TRUE(ext::decode("[1,1000,0]", 1000));
+  const auto release = ext::decode("[2,1000,0,4]", 1000);
+  ASSERT_TRUE(release);
+  EXPECT_EQ(release->count, 0u);
+  EXPECT_EQ(release->release_reason, 4u);
+  EXPECT_FALSE(ext::valid(*release));
+  EXPECT_FALSE(ext::decode("[2,1000,0,11]", 1000));
+  EXPECT_FALSE(ext::decode("[2,1000,0,-1]", 1000));
+  EXPECT_FALSE(ext::decode("[1,1000,0,4]", 1000));
+  for (const auto line : {
+         "[]", "[1,1000,0,]", "[1,1000,0,0,0]", "[1,1000,45,1920,1080,21,12]",
+         "[2,1000,45,1920,1080,21,0,0,400,300]", "[1,650,45,1920,1080,21,0,0,400,300]",
+         "[1,1001,45,1920,1080,21,0,0,400,300]", "[1,1000,45,1920,1080,21,0,0,400,0]",
+         "[1,1000,45,1920,1080,21,0,0,400,300,21,0,0,300,200]",
+         "[1,1000,45,1920,1080,0,0,0,400,300]", "[1,1000,45,1920,1080,21,0,0,999999,300]",
+         "[1,1000,45,1920,1080,21,0,0,9999999999999999999999999,300]",
+       }) {
+    EXPECT_FALSE(ext::decode(line, 1000)) << line;
+  }
+  EXPECT_FALSE(ext::decode(std::string(3000, '0'), 1000));
+}
+
+TEST(VideoDomExtension, LoadingAndReadyClipsShareTheSelectedPlayer) {
+  EXPECT_TRUE(ext::decode("[2,1000,0]", 1000));
+  EXPECT_FALSE(ext::decode("[2,1000,45,1920,980,21,-1,100,50,1300,725]", 1000));
+  const auto loading = ext::decode("[2,1000,45,1920,980,21,0,100,50,1300,725]", 1000);
+  const auto ready = ext::decode("[2,1000,45,1920,980,21,42,100,50,1300,725]", 1000);
+  ASSERT_TRUE(loading);
+  ASSERT_TRUE(ready);
+  constexpr probe::rect_t client {0, 0, 1920, 1080};
+  constexpr probe::rect_t viewport {0, 100, 1920, 1080};
+  const auto before = ext::select(*loading, client, viewport, false);
+  const auto after = ext::select(*ready, client, viewport, false);
+  ASSERT_TRUE(before);
+  ASSERT_TRUE(after);
+  EXPECT_EQ(before->id, after->id);
+  EXPECT_EQ(before->rect, after->rect);
+  EXPECT_EQ(before->media_id, 0);
+  EXPECT_EQ(after->media_id, 42);
+}
+
+TEST(VideoDomExtension, BufferingRequiresAnIdentifiedClipAndPreservesItsGeometry) {
+  const auto report = ext::decode("[3,1000,45,1920,1080,1,21,42,5,0,0,900,900,0,0,900,900]", 1000);
+  ASSERT_TRUE(report);
+  const auto selected = ext::select(*report, browser, browser, false);
+  ASSERT_TRUE(selected);
+  EXPECT_EQ(selected->id, 21);
+  EXPECT_EQ(selected->media_id, 42);
+  EXPECT_EQ(selected->cause, "buffering");
+  EXPECT_EQ(selected->rect, (probe::rect_t {0, 0, 900, 900}));
+  EXPECT_FALSE(ext::decode("[3,1000,45,1920,1080,1,21,0,5,0,0,900,900,0,0,900,900]", 1000));
+}
+
+TEST(VideoDomExtension, MonitorViewportRequiresMatchingPhysicalSizeAndVerifiedFullscreen) {
+  const auto report = ext::decode("[3,1000,45,3840,2160,1,21,42,1,0,0,3840,2160,0,0,3840,2160]", 1000);
+  ASSERT_TRUE(report);
+  constexpr probe::rect_t monitor {-3840, 0, 0, 2160};
+  EXPECT_FALSE(ext::fullscreen_viewport(*report, monitor, false));
+  EXPECT_FALSE(ext::fullscreen_viewport(*report, browser, true));
+  EXPECT_FALSE(ext::fullscreen_viewport(*report, {-3840, 0, 0, 2157}, true));
+  EXPECT_TRUE(ext::fullscreen_viewport(*report, monitor, true));
+  const auto selected = ext::select(*report, monitor, monitor, true);
+  ASSERT_TRUE(selected);
+  EXPECT_TRUE(selected->fullscreen);
+  EXPECT_EQ(selected->rect, monitor);
+  EXPECT_EQ(selected->media_id, 42);
+}
+
+TEST(VideoDomExtension, CssClipLimitsAuthorityWithoutRerankingOrClaimingFullscreen) {
+  const auto packet = ext::decode(
+    "[3,1000,45,1920,1080,2,21,42,3,0,0,1920,1080,100,80,960,700,22,43,1,0,0,1200,800,0,0,1200,800]", 1000);
+  ASSERT_TRUE(packet);
+  constexpr probe::rect_t desktop {-1920, 0, 0, 1080};
+  for (const bool fullscreen : {false, true}) {
+    const auto selected = ext::select(*packet, desktop, desktop, fullscreen);
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(selected->id, 21);
+    EXPECT_EQ(selected->media_id, 42);
+    EXPECT_EQ(selected->cause, "route");
+    EXPECT_EQ(selected->rect, (probe::rect_t {-1820, 80, -960, 700}));
+    EXPECT_FALSE(selected->fullscreen);
+  }
+  auto strip = *packet;
+  strip.elements[0].visible = {0, 0, 1920, 150};
+  EXPECT_FALSE(ext::select(strip, browser, browser, false));
+  EXPECT_FALSE(ext::select(strip, browser, browser, true));
+  strip.elements[0].visible = {0, 0, 100, 100};
+  EXPECT_FALSE(ext::select(strip, browser, browser, false));
+}
+
+TEST(VideoDomExtension, RejectsUntrustedClipsOutsidePlayerOrViewport) {
+  EXPECT_TRUE(ext::decode("[3,1000,0,6]", 1000));
+  for (const auto record : {
+         "[3,1000,45,1920,1080,1,21,42,1,10,10,900,900,0,10,900,900]",
+         "[3,1000,45,1920,1080,1,21,42,1,-10,0,900,900,-5,0,900,900]",
+         "[3,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,10,900,10]",
+         "[3,1000,45,1920,1080,1,21,42,1,0,0,900,900]",
+         "[3,1000,45,1920,1080,1,21,-1,1,0,0,900,900,0,0,900,900]",
+         "[3,1000,45,1920,1080,1,21,42,6,0,0,900,900,0,0,900,900]",
+         "[3,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900,10,10,200,1200]",
+         "[3,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900,10,10,200]",
+         "[3,1000,45,1920,1080,2,21,42,1,0,0,900,900,0,0,900,900]",
+       }) {
+    EXPECT_FALSE(ext::decode(record, 1000)) << record;
+  }
+}
+
+TEST(VideoDomExtension, EmbeddedFrameIsCheckedAgainstTheSelectedVisiblePlayer) {
+  auto report = ext::decode("[3,1000,45,1920,1080,1,21,42,2,0,0,1100,720,0,0,900,720,920,0,1500,600]", 1000);
+  ASSERT_TRUE(report);
+  ext::selection_detail_t detail;
+  EXPECT_TRUE(ext::select(*report, browser, browser, false, &detail));
+  for (const auto frame : std::array {
+         probe::rect_t {899, 0, 1400, 500},  // one-pixel overlap
+         probe::rect_t {850, 0, 1400, 500},  // only the edge overlaps
+         probe::rect_t {910, 0, 1810, 800}, // larger than visible, smaller than full
+       }) {
+    report->frames[0] = frame;
+    EXPECT_TRUE(ext::select(*report, browser, browser, false, &detail));
+  }
+  report->frames[0] = {400, 0, 1100, 500};
+  EXPECT_FALSE(ext::select(*report, browser, browser, false, &detail));
+  EXPECT_EQ(detail.reason, "competing-iframe");
+  EXPECT_EQ(detail.overlap, (probe::rect_t {400, 0, 900, 500}));
+  report->frames[0] = {950, 0, 1900, 1000};
+  EXPECT_FALSE(ext::select(*report, browser, browser, false, &detail));
+  EXPECT_EQ(detail.reason, "competing-iframe");
+  EXPECT_FALSE(probe::rect_valid(detail.overlap));
+  report->frames[0] = {800, 100, 1050, 200};
+  EXPECT_TRUE(ext::select(*report, browser, browser, false, &detail));
+}
+
+TEST(VideoDomExtension, LabScrollKeepsHalfVisiblePlayerAndWaitsForRecoveryWithoutRescanning) {
+  constexpr probe::rect_t client {0, 0, 3840, 2088};
+  constexpr probe::rect_t viewport {0, 132, 3840, 2088};
+  auto packet = ext::decode("[3,1000,45,3840,1956,1,21,42,1,277,284,2811,1709,277,284,2811,1709]", 1000);
+  ASSERT_TRUE(packet);
+  for (long height : {1425, 751, 728, 713, 712, 700, 634, 633, 350, 100, 634, 728, 1425}) {
+    SCOPED_TRACE(height);
+    auto &video = packet->elements[0];
+    video.rect = {277, height - 1425, 2811, height};
+    video.visible = {277, 0, 2811, height};
+    ext::selection_detail_t detail;
+    const auto selected = ext::select(*packet, client, viewport, false, &detail);
+    const bool usable = height >= 634;
+    ASSERT_EQ(selected.has_value(), usable);
+    EXPECT_EQ(detail.known_clipped_player, !usable);
+    const probe::rect_t full {277, 132 + height - 1425, 2811, 132 + height};
+    const probe::rect_t visible {277, 132, 2811, 132 + height};
+    EXPECT_EQ(probe::windowed_cache_refresh_matches(full, visible, client, viewport, full), usable);
+    if (selected) {
+      EXPECT_EQ(selected->rect, visible);
+      EXPECT_EQ(selected->media_id, 42);
+    } else {
+      EXPECT_EQ(detail.visible, visible);
+      EXPECT_EQ(detail.player, full);
+      EXPECT_EQ(detail.reason, height == 100 ? "below-minimum-area" : "clipped-strip");
+    }
+  }
+  packet->elements[0].visible = {277, 0, 2811, 300};
+  packet->frames[0] = {1000, 0, 2500, 800};
+  packet->frame_count = 1;
+  ext::selection_detail_t detail;
+  EXPECT_FALSE(ext::select(*packet, client, viewport, false, &detail));
+  EXPECT_FALSE(detail.known_clipped_player);
+}
+
+TEST(VideoDomExtension, ScrollUpAndBackMatchesAccessibilitySelection) {
+  for (long top : {100, -300, -500, -690, -300, 100}) {
+    const probe::rect_t full {100, top, 1380, top + 720};
+    const auto visible = probe::windowed_video_viewport(browser, browser, full);
+    ASSERT_TRUE(visible);
+    auto report = ext::decode("[3,1000,45,1920,1080,1,21,42,1,100,100,1380,820,100,100,1380,820]", 1000);
+    ASSERT_TRUE(report);
+    report->elements[0].rect = full;
+    report->elements[0].visible = *visible;
+    const auto actual = ext::select(*report, browser, browser, false);
+    std::array candidates {candidate(21, full)};
+    candidates[0].visible_rect = *visible;
+    const auto expected = probe::selection_authority_rect(candidates, probe::select_authority_candidate(candidates, browser), browser);
+    ASSERT_EQ(actual.has_value(), expected.has_value());
+    ASSERT_EQ(actual.has_value(), top >= -300);
+    if (actual) {
+      EXPECT_EQ(actual->rect, *expected);
+      EXPECT_EQ(actual->media_id, 42);
+    }
+  }
+}
+
+TEST(VideoDomExtension, MapsZoomedPhysicalRectangleOnNegativeDesktop) {
+  const auto report = ext::decode("[1,1000,45,1920,980,21,100,50,1300,725,27,1500,20,1900,320]", 1020);
+  ASSERT_TRUE(report);
+  constexpr probe::rect_t client {-1920, 0, 0, 1080};
+  const auto chosen = ext::select(*report, client, {-1920, 100, 0, 1080}, false);
+  ASSERT_TRUE(chosen);
+  EXPECT_EQ(chosen->id, 21);
+  EXPECT_EQ(chosen->rect, (probe::rect_t {-1820, 150, -620, 825}));
+  EXPECT_FALSE(chosen->fullscreen);
+  EXPECT_FALSE(ext::select(*report, client, client, false));
+  EXPECT_FALSE(ext::select(*report, client, {-1910, 100, 10, 1080}, false));
+}
+
+TEST(VideoDomExtension, PreservesAmbiguityClippingAndFullscreenRules) {
+  const auto tied = ext::decode("[1,1000,1,1920,1080,1,0,0,960,540,2,960,0,1920,540]", 1000);
+  ASSERT_TRUE(tied);
+  EXPECT_FALSE(ext::select(*tied, browser, browser, false));
+  const auto strip = ext::decode("[1,1000,1,1920,1080,1,0,-880,1920,200]", 1000);
+  ASSERT_TRUE(strip);
+  EXPECT_FALSE(ext::select(*strip, browser, browser, false));
+  const auto full = ext::decode("[1,1000,1,1920,1080,1,0,0,1920,1080]", 1000);
+  ASSERT_TRUE(full);
+  const auto screen = ext::select(*full, browser, browser, true);
+  ASSERT_TRUE(screen);
+  EXPECT_TRUE(screen->fullscreen);
+  EXPECT_EQ(screen->rect, browser);
+}
+
+TEST(VideoDomProbeLogic, BrowserTabSwitchVetoesAnExactRefreshDuringCensus) {
+  using event = probe::page_event_e;
+  for (const auto change : {
+         probe::changes_page(event::tab_selected, true, true, {}),
+         probe::changes_page(event::renderer_hidden, true, false, L"Chrome_RenderWidgetHostHWND"),
+       }) {
+    ASSERT_TRUE(change);
+    const auto policy = probe::machine_event_policy({.foreground = 1}, {.foreground = 1u + change});
+    EXPECT_TRUE(policy.discard_completed_scan);
+    const auto refresh = probe::cached_refresh_policy(probe::cached_selection_phase_e::established, true, policy);
+    EXPECT_FALSE(refresh.retain_selection);
+    EXPECT_FALSE(refresh.publish_ok);
+  }
+}
+
+TEST(VideoDomProbeLogic, PageControlsAndBackgroundTabsDoNotRevokeVideo) {
+  using event = probe::page_event_e;
+  EXPECT_FALSE(probe::changes_page(event::tab_selected, true, false, {}));
+  EXPECT_FALSE(probe::changes_page(event::tab_selected, false, true, {}));
+  EXPECT_FALSE(probe::changes_page(event::renderer_hidden, true, false, L"Chrome_WidgetWin_1"));
+  EXPECT_FALSE(probe::changes_page(event::renderer_hidden, false, false, L"Chrome_RenderWidgetHostHWND"));
+  EXPECT_FALSE(probe::changes_page(event::other, true, false, L"Chrome_RenderWidgetHostHWND"));
+}
+
+TEST(VideoDomProbeLogic, SmallLeafFilterRequiresReliableBoundsAndAnOrdinaryLeaf) {
+  const probe::rect_t small {30, 40, 130, 70};
+  EXPECT_TRUE(probe::skip_leaf_metadata(0, true, small, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(1, true, small, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(-1, true, small, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(0, false, small, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(0, true, std::nullopt, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(0, true, probe::rect_t {}, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(0, true, small, {}, 1));
+}
+
+TEST(VideoDomProbeLogic, SmallLeafFilterKeepsThresholdClippedAndFullscreenCandidates) {
+  // 1920 x 54 is exactly five percent of the browser.
+  EXPECT_TRUE(probe::skip_leaf_metadata(0, true, probe::rect_t {0, 0, 1920, 53}, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(0, true, probe::rect_t {0, 0, 1920, 54}, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(0, true, probe::rect_t {0, -1070, 1920, 10}, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(0, true, browser, browser, 1));
+  EXPECT_FALSE(probe::skip_leaf_metadata(0, true, probe::rect_t {1, 1, 2, 2}, {0, 0, 3, 3}, 1));
+}
+
+TEST(VideoDomProbeLogic, BusyDocumentRetriesHaveOneBoundedBudgetPerCensus) {
+  EXPECT_FALSE(probe::retry_busy_document(false, false, 0));
+  EXPECT_FALSE(probe::retry_busy_document(true, true, 0));
+  unsigned attempts = 0;
+  while (attempts < 10 && probe::retry_busy_document(true, false, attempts)) {
+    ++attempts;
+  }
+  EXPECT_EQ(attempts, 5u);
+  EXPECT_EQ(probe::document_retry_delay * attempts, std::chrono::milliseconds(100));
+  EXPECT_FALSE(probe::retry_busy_document(true, false, attempts));
+}
+
+TEST(VideoDomProbeLogic, ReturningTabSkipsOutgoingPageEvenAtIdenticalGeometry) {
+  probe::tab_history_t history;
+  history.remember({1, 2, -10, -11, browser, browser, false, {{3, 5, 6}, 2}});
+  history.remember({1, 2, -20, -21, browser, browser, false, {{3, 5, 6}, 2}});
+  unsigned attempts = 0;
+  EXPECT_TRUE(history.find(1, 2, -20, browser, {}, [&](const auto &hint) {
+    ++attempts;
+    EXPECT_EQ(hint.document, -10);
+    EXPECT_EQ(hint.path.children, (std::vector<long> {3, 5, 6}));
+    EXPECT_FALSE(hint.matches(-20, -21, browser, browser, false));
+    EXPECT_FALSE(hint.matches(-10, -12, browser, browser, false));
+    EXPECT_FALSE(hint.matches(-10, -11, browser, {0, 0, 640, 360}, false));
+    EXPECT_FALSE(hint.matches(-10, -11, browser, browser, true));
+    return hint.matches(-10, -11, browser, browser, false);
+  }));
+  EXPECT_EQ(attempts, 1u);
+}
+
+TEST(VideoDomProbeLogic, ReturningTabRejectsStaleForeignAndUnverifiablePaths) {
+  probe::tab_history_t history;
+  history.remember({1, 2, -10, -11, browser, browser, false, {{3, 5}, 1}});
+  const auto accept = [](const auto &) { return true; };
+  EXPECT_FALSE(history.find(1, 2, -10, browser, {}, accept));
+  EXPECT_FALSE(history.find(2, 2, 0, browser, {}, accept));
+  EXPECT_FALSE(history.find(1, 3, 0, browser, {}, accept));
+  EXPECT_FALSE(history.find(1, 2, 0, {0, 0, 640, 360}, {}, accept));
+  EXPECT_FALSE(history.find(1, 2, 0, browser, std::chrono::steady_clock::time_point {} + std::chrono::seconds(1), accept));
+  EXPECT_FALSE(history.find(1, 2, 0, browser, {}, [](const auto &) { return false; }));
+  history.remember({1, 2, -10, -12, browser, browser, false, {{3}, 1}});
+  EXPECT_FALSE(history.find(1, 2, 0, browser, {}, accept));
+}
+
+TEST(VideoDomProbeLogic, NegativeCensusKeepsUnvisitedTabsAndRevokesInspectedDocuments) {
+  probe::tab_history_t history;
+  history.remember({1, 2, -10, -11, browser, browser, false, {{3, 5}, 1}});
+  history.remember({1, 2, -20, -21, browser, browser, false, {{3, 5}, 1}});
+  history.remember({2, 2, -10, -11, browser, browser, false, {{3, 5}, 1}});
+  const auto can_find = [&](std::uintptr_t window, long document) {
+    return history.find(window, 2, 0, browser, {}, [&](const auto &hint) {
+      return hint.document == document;
+    });
+  };
+  // A third, non-video page shares the window with both paused videos.
+  history.forget_documents(1, std::array {-30L, -31L});
+  EXPECT_TRUE(can_find(1, -10));
+  EXPECT_TRUE(can_find(1, -20));
+  // A video disappearing from a nested document retires only that hint.
+  history.forget_documents(1, std::array {-30L, -10L});
+  EXPECT_FALSE(can_find(1, -10));
+  EXPECT_TRUE(can_find(1, -20));
+  EXPECT_TRUE(can_find(2, -10));
+}
+
+TEST(VideoDomProbeLogic, ReturningTabHistoryReplacesVideoAndBoundsCapacity) {
+  probe::tab_history_t history;
+  for (long i = 1; i <= 5; ++i) {
+    history.remember({1, 2, -i, -10, browser, browser, false, {{3, 5}, 1}});
+  }
+  history.remember({1, 2, -5, -20, browser, browser, false, {{3, 6}, 1}});
+  std::vector<long> videos;
+  EXPECT_FALSE(history.find(1, 2, 0, browser, {}, [&](const auto &hint) {
+    videos.push_back(hint.video);
+    return false;
+  }));
+  EXPECT_EQ(videos, (std::vector<long> {-20, -10, -10, -10}));
 }
 
 TEST(VideoDomProbeLogic, ObjectChurnBetweenScansPreservesStableSemanticsAndRequestsAudit) {
@@ -509,6 +898,67 @@ TEST(VideoDomProbeLogic, ForegroundAbaDuringLongCensusCannotRefreshOrPublishAuth
   }
 }
 
+TEST(VideoDomProbeLogic, SamePagePlayerCanRecoverAtACheckpointBeforeTheCensusEnds) {
+  using namespace std::chrono_literals;
+  using retry = probe::player_retry_t;
+  const retry::clock::time_point start {};
+  retry player {7, start};
+  // The first retry still finds the player unavailable. A later checkpoint
+  // sees the same document and video at a new, stable location.
+  ASSERT_TRUE(player.begin(7, start + 20ms));
+  ASSERT_TRUE(player.begin(7, start + 120ms));
+  constexpr probe::rect_t moved {80, 150, 1190, 775};
+  constexpr probe::rect_t moving {80, 152, 1190, 777};
+  for (const auto &second_read : {moving, moved}) {
+    bool authorized = false;
+    ASSERT_TRUE(probe::service_census_checkpoint([&]() {
+      const bool exact = probe::windowed_cache_refresh_matches(moved, moved, browser, browser, second_read);
+      return probe::cached_refresh_policy(probe::cached_selection_phase_e::provisional, exact, {});
+    }, [&]() {
+      return player.current(7, start + 125ms);
+    }, [&](const auto &record) {
+      authorized = record.publish_ok;
+    }));
+    EXPECT_EQ(authorized, second_read == moved);
+  }
+  EXPECT_EQ(player.attempts, 2u);
+}
+
+TEST(VideoDomProbeLogic, SamePagePlayerCannotSurviveTabOrFocusChangeDuringRetry) {
+  using namespace std::chrono_literals;
+  using retry = probe::player_retry_t;
+  const retry::clock::time_point start {};
+  retry player {7, start};
+  ASSERT_TRUE(player.begin(7, start + 20ms));
+  bool published = false;
+  EXPECT_FALSE(probe::service_census_checkpoint([]() {
+    return probe::cached_refresh_policy(probe::cached_selection_phase_e::provisional, true, {});
+  }, [&]() {
+    // A -> B -> A before the COM call returns, even with identical bounds.
+    return player.current(9, start + 22ms);
+  }, [&](const auto &) {
+    published = true;
+  }));
+  EXPECT_FALSE(published);
+  EXPECT_FALSE(player.begin(9, start + 120ms));
+  EXPECT_FALSE(retry {}.begin(0, start));
+}
+
+TEST(VideoDomProbeLogic, SamePageRetryHasBothTimeAndAttemptLimits) {
+  using namespace std::chrono_literals;
+  using retry = probe::player_retry_t;
+  const retry::clock::time_point start {};
+  retry slow {7, start};
+  EXPECT_TRUE(slow.begin(7, start + 1999ms));
+  EXPECT_FALSE(slow.current(7, start + 2s));
+  EXPECT_FALSE(slow.begin(7, start + 2s));
+  retry fast {7, start};
+  for (unsigned i = 0; i < 20; ++i) {
+    ASSERT_TRUE(fast.begin(7, start + i * 50ms));
+  }
+  EXPECT_FALSE(fast.begin(7, start + 1s));
+}
+
 TEST(VideoDomProbeLogic, CensusServiceRevalidatesAfterComRefreshBeforePublishing) {
   for (const bool foreground_aba : {false, true}) {
     const probe::machine_event_generations_t before {.foreground = 5, .object = 10};
@@ -836,10 +1286,12 @@ TEST(VideoDomProbeLogic, NativePanoramaAndMeaningfulClippingRemainEligible) {
     EXPECT_EQ(probe::selection_authority_rect(candidates, selection, browser), visible);
     EXPECT_TRUE(probe::windowed_cache_refresh_matches(element, visible, browser, browser, element));
   }
-  EXPECT_FALSE(probe::clipped_video_strip({0, -600, 1200, 400}, {0, 0, 1200, 400}));
-  EXPECT_TRUE(probe::clipped_video_strip({0, -600, 1201, 400}, {0, 0, 1201, 400}));
+  EXPECT_FALSE(probe::clipped_video_strip({0, -600, 1600, 400}, {0, 0, 1600, 400}));
+  EXPECT_TRUE(probe::clipped_video_strip({0, -600, 1601, 400}, {0, 0, 1601, 400}));
+  EXPECT_FALSE(probe::clipped_video_strip({-600, 0, 400, 1600}, {0, 0, 400, 1600}));
+  EXPECT_TRUE(probe::clipped_video_strip({-600, 0, 400, 1601}, {0, 0, 400, 1601}));
   auto full = candidate(1, browser);
-  full.visible_rect = visible;
+  full.visible_rect = {0, 0, 1601, 400};
   const std::array candidates {full};
   EXPECT_FALSE(probe::select_authority_candidate(candidates, browser).index);
   EXPECT_EQ(probe::select_authority_candidate(candidates, browser, 1, true).reason, probe::selection_reason_e::fullscreen);

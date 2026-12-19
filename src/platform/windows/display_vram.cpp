@@ -598,7 +598,8 @@ namespace platf::dxgi {
                                           depth_estimator != nullptr,
                                           models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer)
                                         ) &&
-                                        video_player_registry && !authority.registry_ready_observed() && video_player_registry->ready()),
+                                        ((sbs_mode == ::video::SBS_AI && authority.browser_revocation_pending()) ||
+                                         (video_player_registry && !authority.registry_ready_observed() && video_player_registry->ready()))),
         .dump_pending = sbs_dumper.needs_conversion_poll(),
       };
       return work.needs_service([]() {
@@ -1774,11 +1775,13 @@ namespace platf::dxgi {
                   host_sbs_observation_timestamp_us(
                     matched_candidate_slot->attribution.captured_at
                   );
+                const auto &candidate_attribution = matched_candidate_slot->attribution;
                 const auto optional_work = models::select_depth_optional_work_mode(
-                  matched_candidate_slot->attribution.observed_authority.interactive_move_size,
+                  candidate_attribution.observed_authority.interactive_move_size,
                   snapshot_debug_inputs,
-                  matched_candidate_slot->attribution.subtitle_context_eligible ||
-                    matched_candidate_slot->attribution.subtitle_context_suppression_eligible
+                  candidate_attribution.subtitle_context_eligible ||
+                    candidate_attribution.subtitle_context_suppression_eligible,
+                  candidate_attribution.awaiting_browser_frame
                 );
                 const bool depth_only_history =
                   dedup_gate_open && matched_candidate_slot->attribution.inference_ddup_damage &&

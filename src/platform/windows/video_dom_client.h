@@ -72,7 +72,7 @@ namespace platf::video_dom {
   /**
    * One immutable helper observation. Only `ok` and `ok_fullscreen` carry non-zero
    * identity/geometry.
-   * Both timestamps are host-local and therefore do not trust a child-process clock.
+   * All timestamps are host-local and therefore do not trust a child-process clock.
    * received_at tracks the newest helper heartbeat. geometry_valid_since tracks when this exact
    * OK identity and rectangle began one uninterrupted run; identical heartbeats preserve it.
    */
@@ -87,6 +87,18 @@ namespace platf::video_dom {
     rect_t screen_rect {};
     std::chrono::steady_clock::time_point received_at {};
     std::chrono::steady_clock::time_point geometry_valid_since {};
+    // Extension reports keep the player identity across source changes.
+    // Zero suspends text while loading. IA2 has no separate media identity.
+    // media_valid_since follows a continuous ready clip across rectangle changes.
+    std::optional<std::int32_t> media_id;
+    std::chrono::steady_clock::time_point media_valid_since {};
+    // A verified same-source stall keeps the clip but retires positioned text.
+    bool buffering = false;
+    std::chrono::steady_clock::time_point resumed_at {};
+
+    [[nodiscard]] std::int32_t subtitle_video_id() const noexcept {
+      return media_id.value_or(video_id);
+    }
   };
 
   using snapshot_ptr = std::shared_ptr<const snapshot_t>;
@@ -203,6 +215,8 @@ namespace platf::video_dom {
       std::int32_t document_id {};
       std::int32_t video_id {};
       rect_t screen_rect {};
+      std::optional<std::int32_t> media_id;
+      bool buffering = false;
     };
 
     /**
@@ -210,6 +224,12 @@ namespace platf::video_dom {
      * status and heartbeat. Every status, identity, or rectangle transition starts a new run.
      */
     [[nodiscard]] std::chrono::steady_clock::time_point continued_geometry_valid_since(
+      const snapshot_t *previous,
+      const protocol_record_t &record,
+      std::chrono::steady_clock::time_point received_at
+    ) noexcept;
+
+    [[nodiscard]] std::chrono::steady_clock::time_point continued_media_valid_since(
       const snapshot_t *previous,
       const protocol_record_t &record,
       std::chrono::steady_clock::time_point received_at

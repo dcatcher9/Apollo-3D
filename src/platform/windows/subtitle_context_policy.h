@@ -21,7 +21,17 @@ namespace platf::subtitle_context_policy {
     bool fullscreen_match = false;
     bool registered_player_candidate = false;
     bool retained_for_interactive_move_size = false;
+    bool retained_for_browser_geometry = false;
+    bool retained_for_buffering = false;
   };
+
+  [[nodiscard]] inline models::host_subtitle_context::key_t browser_context(
+    const video_dom::snapshot_t &browser
+  ) noexcept {
+    return {models::host_subtitle_context::kind_e::browser_video, browser.window, browser.process_id,
+      browser.document_id, browser.subtitle_video_id(), browser.media_id ? browser.video_id : 0,
+      browser.media_valid_since};
+  }
 
   [[nodiscard]] inline evaluation_t evaluate(
     const foreground_window::snapshot_t *foreground,
@@ -57,10 +67,8 @@ namespace platf::subtitle_context_policy {
         // The browser geometry epoch is deliberately withdrawn during the modal loop. It
         // cannot authorize this route: only the independently fresh semantic heartbeat may
         // retain permission to suppress, without mapping its rectangle to captured pixels.
-        result.browser_identity_matches = browser && browser->window == foreground->window &&
-          browser->process_id == foreground->process_id && browser->document_id == previous_context.document_id &&
-          browser->video_id == previous_context.video_id;
-        result.browser_usable = result.browser_identity_matches && video_dom::usable(
+        result.browser_identity_matches = browser && browser_context(*browser) == previous_context;
+        result.browser_usable = result.browser_identity_matches && !browser->buffering && video_dom::usable(
           *browser, now, std::chrono::milliseconds {2500});
         if (result.browser_usable) {
           result.browser_key = previous_context;
@@ -105,24 +113,43 @@ namespace platf::subtitle_context_policy {
       now,
       std::chrono::milliseconds {2500}
     );
-    if (!result.browser_usable) {
+    const auto candidate = browser_context(*browser);
+    // The extension can publish a scroll before capture delivers the matching pixels.
+    // Only an already admitted, uninterrupted clip may bridge this ordering gap.
+    // IA2 does not independently identify the clip within a player.
+    const bool awaiting_geometry = !result.browser_usable && browser->media_id.value_or(0) > 0 &&
+      candidate == previous_context && content_timestamp && *content_timestamp < browser->geometry_valid_since &&
+      browser->geometry_valid_since <= browser->received_at && video_dom::usable(*browser, now);
+    if (!result.browser_usable && !awaiting_geometry) {
       return result;
     }
 
-    const auto &mapped = result.browser_mapping.emplace(video_dom::map_screen_rect_to_capture(
+    const auto mapped = video_dom::map_screen_rect_to_capture(
       browser->screen_rect, capture_desktop_rect, source_width, source_height,
-      video_dom::rotation_e::identity));
+      video_dom::rotation_e::identity);
+    // Validate the new bounds even during a gap, but expose a projection only for
+    // pixels that can actually belong to those bounds.
+    if (result.browser_usable) {
+      result.browser_mapping = mapped;
+    }
     if (mapped) {
       result.fullscreen_check_evaluated = true;
       result.fullscreen_match = browser->status != video_dom::status_e::ok_fullscreen ||
         (mapped.capture_pixels.left == 0 && mapped.capture_pixels.top == 0 &&
          mapped.capture_pixels.right == source_width && mapped.capture_pixels.bottom == source_height);
     }
-    if (mapped && result.fullscreen_match) {
+    // Keep the mapped player for depth, but a previous clip's captured pixels
+    // may never acquire text permission from the new clip's ready event.
+    const bool media_ready = !browser->media_id ||
+      (*browser->media_id > 0 && content_timestamp && browser->media_valid_since.time_since_epoch().count() &&
+       *content_timestamp >= browser->media_valid_since);
+    const bool awaiting_data = browser->buffering || (content_timestamp && *content_timestamp < browser->resumed_at);
+    if (mapped && result.fullscreen_match && media_ready && (!awaiting_data || candidate == previous_context)) {
       // The live geometry epoch remains an admission prerequisite above. Only semantic video
       // identity belongs to the context key; exact positioned authority stays with each slot.
-      result.browser_key = {models::host_subtitle_context::kind_e::browser_video,
-        foreground->window, foreground->process_id, browser->document_id, browser->video_id};
+      result.browser_key = candidate;
+      result.retained_for_browser_geometry = awaiting_geometry && !awaiting_data;
+      result.retained_for_buffering = awaiting_data;
     }
     return result;
   }

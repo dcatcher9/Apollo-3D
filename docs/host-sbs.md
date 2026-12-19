@@ -621,9 +621,17 @@ identity change revokes pending completions, retained analysis lineage and packe
 full-source output. Sampling continues while inference is busy, so leaving video and returning to
 the same window cannot revive an earlier conditioned frame. Semantic identity uses context kind,
 root HWND and process, plus the browser document/video identity for Chromium. Causal geometry runs
-and their foreground/browser epochs remain independently authenticated per matched frame. A
-causally admitted geometry update alone does not change semantic subtitle identity; unavailable or
-noncausal authority still revokes eligibility outside the native modal suppression route.
+and their foreground/browser epochs remain independently authenticated per matched frame.
+For extension reports, the host tracks the ready clip's start independently of the rectangle.
+Scrolling can put a new rectangle ahead of the captured desktop. An already admitted clip keeps
+its generation during this gap only with the same root, process, document, player, clip
+and uninterrupted clip identity. The foreground must still be causal, the heartbeat fresh,
+the new bounds valid for this output and the captured content at least as recent as the clip.
+The host withholds the browser projection and temporarily suppresses text on these frames.
+The first matching frame can use the new bounds. Each geometry change still retires positioned
+output immediately. Loading, loss of video, a stale heartbeat or a player change breaks clip
+continuity even when identifiers are later reused. IA2 lacks an independent clip identifier and
+still requires causal geometry. Diagnostic dumps cannot enable text on unmatched browser pixels.
 During native interactive move/size, a newly revalidated root HWND/process can retain an already
 admitted semantic context for suppression without carrying a monitor, rectangle or geometry
 generation. Native-player retention still requires current registry membership, and foreground-app
@@ -1971,25 +1979,150 @@ browser foreground identity.
 ### Chromium semantic source
 
 Windows Host SBS can bind a Chromium `<video>` observation to one matched color/depth frame. A
-supervised helper obtains semantic element and foreground-client rectangles through Chromium's
-IAccessible2 tree; Sunshine never performs accessibility traversal or waits for the helper on the
+supervised helper prefers an optional local browser extension and otherwise obtains semantic
+element and foreground-client rectangles through Chromium's IAccessible2 tree.
+Sunshine never performs accessibility traversal or waits for the helper on the
 capture, inference, encode, or render thread. The host accepts only a fresh, identity-bearing result
 from the foreground Chrome or Edge root, maps its half-open authority rectangle to an
 identity-oriented single-output capture, and tolerates at most one physical pixel of browser
 endpoint rounding before clipping.
+
+#### Optional Chrome and Edge extension
+
+1. From the Windows build or installation directory, run
+   `& .\tools\register-browser.ps1` in PowerShell as the browser user. It registers
+   `org.sunshine3d.video` for Chrome and Edge under HKCU. Repeat after moving the build.
+   Use `-Unregister` to remove the registration.
+2. Open `chrome://extensions` or `edge://extensions`, enable Developer mode, and use
+   **Load unpacked** to select `tools\browser-extension`. Reload existing video tabs.
+   After updating the build, reload the extension and the tabs.
+3. Start a Host 3D session and play or pause a video. Look for
+   `Browser video helper: extension video verified` in the host log. The reported
+   `delivery_ms` measures the time from native forwarding to helper verification.
+   For a player seen loading, `loading_ms` measures the interval between native
+   reports of loading and current frame data. Neither measures presentation time.
+   Compare `document`, `player` and `media` to distinguish a new tab from a
+   new clip in an existing element. The V3 bridge reports the ID's origin as
+   `cause=initial`, `load`, `route` or `source`. A release includes a bounded reason such as
+   `document-hidden`, `clipping`, `expired` or `page-event`.
+   To exercise fallback, disable the extension and check for accessibility scans.
+
+For Edge InPrivate, enable **Allow in InPrivate** in the profile where you loaded
+Sunshine. If a taskbar launch only produces accessibility scans, compare a new
+InPrivate window opened from the same profile with **Ctrl+Shift+N**. A browser
+test can leave a taskbar action pointing to a temporary user data directory.
+That directory has its own extensions and private browsing settings. Check a
+new video tab for `extension video verified` in the host log.
+
+The extension reads video layout on HTTP and HTTPS top-level pages. It sends numeric
+document, player and clip IDs, viewport size, video rectangles and a timestamp over
+[native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
+It sends no URLs, titles, audio or video frames. The service worker checks the active
+tab and focused window. A visible player can supply geometry during network loading,
+before metadata arrives. An existing element keeps its player ID across media loads.
+Each report checks its current layout, including clipping and visibility. A page
+hide releases the document. Moving keyboard focus to the address bar leaves a
+visible player eligible. The worker validates each document independently so an
+outgoing tab's late release cannot cancel the incoming tab's validation. Tab
+activation requests a sample immediately and again after 80 ms to cover a late
+Windows page event. Existing tabs still require a refresh after extension reload.
+
+The content script observes video element replacement and compares navigation,
+current source and stream identity locally. A change can produce a new clip ID
+without a load event. Initial source resolution, query parameter ordering, common
+tracking parameters and playback timestamps do not rotate a ready ID. Actual
+source changes and changes to clip selectors have no debounce interval.
+The extension cannot infer a switch that leaves all these signals unchanged.
+Hidden previews and empty placeholders do not consume the sixteen candidate slots.
+Pages with more than 128 video nodes use accessibility. A temporary loss of
+visibility or trustworthy geometry releases the player immediately. Up to five
+bounded retries check for recovery even when a paused player emits no events.
+
+On `emptied` or `loadstart`, the player reports clip ID zero. This revokes subtitle
+permission and previously packed output while continuous geometry stays usable for
+depth. Current frame data gives the clip a fresh positive ID. Subtitle permission
+requires capture at or after the host first observed that ready clip. A direct
+change of positive ID also retires prior subtitle history if a short load was
+coalesced. The native bridge accepts the pinned extension origin, checks its
+browser process ancestry and relays bounded reports locally to a message-only window.
+No listening network port is required.
+
+When an already ready video drops to metadata only, the extension distinguishes
+buffering from a new load. Buffering requires the same resolved source or stream,
+route, player and clip, with no seek or pending load. The V3 browser message
+keeps the positive clip ID and marks cause 5. The V2 helper records use
+`buffering` or `buffering-fullscreen` for that interval. The host can retain an
+existing clip context and its depth geometry while suppressing text. Both entry
+and recovery retire positioned output. Protection can resume only on pixels
+captured at or after the host observed recovery. A buffering report alone cannot
+admit an unseen clip.
+
+The helper independently checks the foreground process, client and renderer viewport.
+The extension reports physical offsets relative to the top-level viewport. The
+V3 browser message includes both the full element and its visible intersection
+with the viewport and rectangular overflow containers. The content script clips
+each axis against the ancestor's client box before rounding to physical pixels.
+The helper uses the same selection and clipping rules as accessibility. It ranks
+full elements, then applies the visible-area and strip checks to the winner.
+Only a visible rectangle covering the client can claim fullscreen.
+
+Before ranking, the extension checks for an outgoing video still mounted behind
+its replacement. A video with current frame data must cover the entire visible
+box of the other element. The same covering video must precede that element in
+the top document's hit-test stack at the center and all four inset corners.
+The extension checks opacity, clipping, masks, filters and blending through the
+covering video's ancestors. It keeps both candidates if the evidence disagrees
+or either element is absent from a sample. A paused player can be in front.
+Changes to layer styles trigger a new sample even when playback is paused.
+
+The extension applies the same visibility check to embedded frames and reports
+up to sixteen visible iframe rectangles without reading their contents. For one
+ready player overlapping a smaller iframe that extends past just one edge, the
+same five hit tests over the intersection can establish that the player covers
+it. The exposed strip still goes to the native selector. Uncertain paint order,
+transparency and more complex partial overlaps preserve the whole constraint.
+The helper compares each frame with the selected player's full element area, so scrolling cannot turn a
+smaller sidebar into the winner. A frame meeting the client minimum requires
+accessibility verification when it rivals the full player in area or the actual
+overlap covers at least five percent of the client. Iframes cannot grant video
+authority. A competing-frame diagnostic includes the available dimensions.
+
+In DOM fullscreen the content script measures the top-layer subtree, including
+clips within it, and excludes the old page behind it. It samples on the transition,
+on the next animation frame and again after 80 ms. A verified monitor-sized client
+matching the reported viewport takes precedence over a moving renderer child.
+On viewport mismatch the helper withdraws the old rectangle immediately and
+rechecks for up to 120 ms before handing off to accessibility.
+
+A visible Chromium rendering child must match the viewport dimensions within two pixels, or
+the viewport must match the complete client. The ordinary selection rules below
+choose among up to sixteen videos. A new report can interrupt an accessibility walk.
+The extension sends heartbeats every 250 ms while active. A release, expired report
+(800 ms), foreground change or failed validation retires extension authority.
+Embedded players, complex clipping, pinch zoom, missing site permissions and unavailable
+extension data use the existing accessibility fallback. Both sources share the host's
+capture-time check. Accessibility and legacy reports use eleven-field V1 records.
+V2 geometry records append the clip ID as a twelfth field.
+
+#### Accessibility fallback and shared selection
 
 Windowed ROI and true fullscreen use deliberately separate selection rules. Windowed selection
 ranks credible IA2-available `<video>` elements by their full element area, including clipped
 elements; equal-largest elements remain ambiguous. Its authority is the exact visible intersection
 of that video, its available owning document and the foreground browser client. The winning
 viewport must occupy at least five percent of the client. After ranking, a second check excludes
-a strip of a scrolled player when the visible long side exceeds three times its short side and
-less than half the element remains along that short axis. A 2182×363 remnant of a 2182×1225
+a strip of a scrolled player when the visible long side exceeds four times its short side and
+less than half the element remains along that short axis. This keeps a 2534×1425 player
+eligible through 634 visible rows. A 2182×363 remnant of a 2182×1225
 player would otherwise use a grid with 60% padding. A fully visible video with the same wide
 aspect remains eligible. The retained-object check uses the same rule. A rejected winner cannot
 promote a smaller advert or another full-client clone in an ordinary browser window. The host
 uses its usual foreground-client or full-frame fallback until the player is visible again.
-The helper reports `skipped=clipped-strip` in its diagnostic note.
+Accessibility reports `skipped=clipped-strip` in its diagnostic note. For a verified
+extension player below the area or strip limit with no credible embedded alternative,
+the helper publishes `no-video` with no geometry and keeps listening for scroll updates.
+It logs the full and visible dimensions on entry and resumes at the next eligible
+report without a new accessibility scan. Loss of the extension still restores fallback.
 Unavailable or fully occluded videos grant no
 windowed authority. In an ordinary browser window, a successful unique windowed selection takes
 priority even when its video covers the complete client: that coverage alone does not prove the
@@ -2006,7 +2139,36 @@ semantic identity and publishes the client rectangle. Only the foreground browse
 so background browser windows and tabs cannot authorize either route. Playback state is not
 required, and a paused retained identity remains eligible.
 
-The unchanged eleven-field machine protocol preserves that provenance: verified visible windowed
+Within the foreground browser window, a confirmed tab selection on the browser root or a
+hidden Chromium render widget revokes the previous video. The helper pumps these events
+during the normal refresh wait. It discards any in-progress census and forgets the window's
+retained objects, since the previous tab can still report its old geometry. Ordinary page controls and unrelated child
+visibility changes remain advisory. The helper logs the event type and age at revocation
+as a diagnostic note. This measures time since the Windows event, excluding display latency.
+
+For the four most recent established documents the helper keeps child indices from the
+browser root to the video, the owning document's depth, both identities and the verified
+viewport. These hints expire after ten minutes. On a tab switch it skips the outgoing
+document and follows matching paths from a freshly opened foreground root in the same
+window, process and client geometry. It checks the live document and video identities,
+availability, tag, viewport and fullscreen classification. The search has a 50 ms budget
+between provider calls. A foreground or page change during the lookup vetoes the result.
+On success the next tick runs immediately and must independently refresh the provisional
+selection. The helper publishes that result before auditing the whole page, logging
+`returning tab verified` and the age of the switch event. The host still requires fresh
+desktop content. A miss takes the ordinary complete census route. A complete negative
+census revokes live authority and removes hints for the documents it inspected, including
+nested documents. Visiting a page without video preserves paths to other tabs in the same
+window. Returning to one of them still requires fresh verification from the foreground root.
+
+When a paused tab stops producing desktop frames, local and streaming Host 3D still check
+the last observed browser video against the helper during conversion polling. Losing that
+video, changing its identity or rectangle, or expiring its heartbeat requests a conversion
+of the retained capture. This retires the old region and any positioned text. Repeated
+heartbeats for the same selection do not request work. A new rectangle still requires
+desktop content at least as recent as its uninterrupted geometry observation.
+
+Both machine protocol versions preserve that provenance. Verified visible windowed
 selection publishes `ok`, while the relaxed full-client selection publishes `ok-fullscreen`.
 An authenticated semantic video may lie wholly inside the captured output while its spanning
 browser belongs mostly to another monitor. The browser route maps that video independently after
@@ -2019,8 +2181,9 @@ The host never accepts an
 capture. A transition between the two positive status classes starts a new live-detector source
 generation even when the semantic IDs and rectangle are otherwise identical.
 
-One complete census can only stage a new machine-mode selection as provisional; it remains
-unpublished and Host SBS continues on full-frame V2. On the next 100 ms helper tick, a windowed
+One complete census can only stage a new machine-mode selection as provisional. It remains
+unpublished and Host SBS continues on full-frame V2. The helper starts the next iteration
+immediately after staging, without waiting for the normal 100 ms poll. A windowed
 selection's retained document and video objects must independently pass the same identity, state,
 tag and size checks before the helper emits `ok`. Its client and full video rectangle must remain
 unchanged, and the intersection with the current document must equal the exact cached visible
@@ -2031,8 +2194,8 @@ foreground client; document-rectangle clipping and harmless element overscan cha
 fullscreen revocations. A failed refresh emits `changed` and requests an immediate new census.
 When it failed only because the same available document and video report another element
 rectangle for the video, as when a page resizes or moves its player, the helper stages the
-selection again from them in that same tick; the next tick's exact refresh publishes `ok` if it
-reads the same geometry, so such a move costs one tick without authority instead of two. A
+selection again from them in that same tick. The next iteration immediately checks for
+matching geometry before publishing `ok`. A
 complete no-video or windowed ambiguity revokes an existing selection immediately. Foreground
 changes are hard vetoes, while unrelated descendant-object churn only requests a coalesced
 three-second audit. On the first uncached provider failure, the helper schedules a retry after
@@ -2046,16 +2209,38 @@ window is in front and nothing is selected, the helper asks those objects again 
 census. If they are the same available document and video, it stages the selection from them
 with the geometry they have now, exactly as a census stages one: provisional, published only
 after the next tick's exact refresh, and followed at once by a census as its audit, which keeps
-it, replaces it or revokes it by the rules above. So clicking away from the browser and back, or
-moving or resizing its window, costs two helper ticks and not a walk of the page. A census that
-finds no video to select also forgets what was remembered for its window, and objects that fail
-the question are not asked a second time. A selection staged again three times in a row without
+it, replaces it or revokes it by the rules above. After a foreground change the remembered
+objects have one attempt. A census that finds no video to select also forgets what was
+remembered for its window. A selection staged again three times in a row without
 being established, as on a page whose geometry never rests, is not remembered again: the census
 takes over.
 
+When the same page loads a new clip, the established player can briefly lose its bounds
+or accessibility state. The helper revokes the old selection immediately. After a failed
+poll it retries the player after 20 ms. If a full scan is running, its regular checkpoints
+can retry the player while the scan continues. Each retry requires the same foreground
+generation, window, process, document and video. If the retained objects stop answering,
+the helper can reopen the saved path from the live root for that exact identity.
+It recomputes the visible rectangle and independently refreshes the provisional selection
+before publishing. The host still requires a fresh frame for the new geometry observation.
+The helper logs `same-page player verified` with attempts and elapsed recovery time.
+A retry series ends after two seconds or twenty attempts. A page change or complete
+negative census vetoes recovery. Partial candidates from the scan remain private.
+
+After a web document and its tags have appeared, the machine-mode census can skip detailed
+IA2 queries on childless elements with a confirmed non-document role. Their full bounds
+must be valid, below the five percent area threshold and unable to cover the client with
+the fullscreen rounding tolerance. The helper still inspects all containers, possible
+documents and potential video candidates. Human diagnostics and detailed traces retain
+the complete tag listing. The census note counts these exclusions as `small-leaves`.
+
 On a cold Edge renderer the first document can be busy, with no bounds and no children.
 The census reads IA2 attributes before checking document geometry so the renderer can expose
-its web tree. Until the real document passes the normal checks the helper grants no authority.
+its web tree. For busy documents without bounds the machine-mode helper can retry the
+same object up to five times at 20 ms intervals across the whole census. Each retry checks
+the foreground and walk budget. A changed identity or persistent failure takes the normal
+recovery path. The census note reports `document-retries`. Until the real document passes
+the normal checks the helper grants no authority.
 For a nested document only, Chromium's explicit empty location (`S_FALSE` with nonnegative
 dimensions and at least one zero) excludes that subtree if the document is no longer busy
 and its identity is stable. This keeps a zero-width iframe from blocking a visible sibling

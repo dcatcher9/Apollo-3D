@@ -32,6 +32,84 @@ namespace {
     EXPECT_EQ(parsed->screen_rect, (video_dom::rect_t {29, 203, 1802, 1201}));
   }
 
+  TEST(VideoDomClientProtocol, ClipChangesPreserveOnlyContinuousPlayerGeometry) {
+    const std::string prefix = "SUNSHINE_VIDEO_DOM_V2\t1\tok\t123\t456\t7\t8\t10\t20\t500\t300";
+    for (const auto suffix : {"", "\t-1", "\t1\t2", "\t2147483648"}) {
+      EXPECT_FALSE(video_dom::detail::parse_protocol_record(prefix + suffix));
+    }
+    const auto first = std::chrono::steady_clock::now();
+    video_dom::snapshot_t previous {
+      .status = video_dom::status_e::ok, .window = 123, .process_id = 456,
+      .document_id = 7, .video_id = 8, .screen_rect = {10, 20, 500, 300},
+      .received_at = first, .geometry_valid_since = first, .media_id = 41,
+    };
+    for (const auto media : {0, 42}) {
+      auto record = video_dom::detail::parse_protocol_record(prefix + "\t" + std::to_string(media));
+      ASSERT_TRUE(record);
+      EXPECT_EQ(record->media_id, media);
+      EXPECT_EQ(video_dom::detail::continued_geometry_valid_since(&previous, *record, first + 1s), first);
+      ++record->video_id;
+      EXPECT_EQ(video_dom::detail::continued_geometry_valid_since(&previous, *record, first + 1s), first + 1s);
+      previous.media_id = media;
+    }
+  }
+
+  TEST(VideoDomClientProtocol, ScrollingAdvancesGeometryButOnlyContinuousReadyMediaKeepsItsStart) {
+    const auto first = std::chrono::steady_clock::now();
+    const auto next = first + 10ms;
+    video_dom::snapshot_t previous {
+      .status = video_dom::status_e::ok, .window = 123, .process_id = 456,
+      .document_id = 7, .video_id = 8, .screen_rect = {10, 20, 500, 300},
+      .received_at = first, .geometry_valid_since = first, .media_id = 41, .media_valid_since = first,
+    };
+    video_dom::detail::protocol_record_t moved {
+      .status = previous.status, .window = previous.window, .process_id = previous.process_id,
+      .document_id = previous.document_id, .video_id = previous.video_id,
+      .screen_rect = {10, 0, 500, 225}, .media_id = previous.media_id,
+    };
+    using video_dom::detail::continued_media_valid_since;
+    EXPECT_EQ(video_dom::detail::continued_geometry_valid_since(&previous, moved, next), next);
+    EXPECT_EQ(continued_media_valid_since(&previous, moved, next), first);
+    EXPECT_EQ(continued_media_valid_since(nullptr, moved, next), next);
+    EXPECT_EQ(continued_media_valid_since(&previous, moved, first + 2501ms), first + 2501ms);
+    auto changed = moved;
+    ++changed.video_id;
+    EXPECT_EQ(continued_media_valid_since(&previous, changed, next), next);
+    changed = moved;
+    ++changed.document_id;
+    EXPECT_EQ(continued_media_valid_since(&previous, changed, next), next);
+    changed = moved;
+    changed.status = video_dom::status_e::ok_fullscreen;
+    EXPECT_EQ(continued_media_valid_since(&previous, changed, next), next);
+    changed = moved;
+    changed.media_id = 42;
+    EXPECT_EQ(continued_media_valid_since(&previous, changed, next), next);
+    changed.media_id = 0;
+    EXPECT_EQ(continued_media_valid_since(&previous, changed, next), decltype(first) {});
+    changed.media_id.reset();
+    EXPECT_EQ(continued_media_valid_since(&previous, changed, next), decltype(first) {});
+    previous.media_id = 0;
+    EXPECT_EQ(continued_media_valid_since(&previous, moved, next), next);
+    previous.status = video_dom::status_e::no_video;
+    previous.media_id = moved.media_id;
+    EXPECT_EQ(continued_media_valid_since(&previous, moved, next), next);
+  }
+
+  TEST(VideoDomClientProtocol, BufferingRequiresPositiveV2MediaAndKeepsTheGeometryClass) {
+    const std::string suffix = "\t123\t456\t7\t8\t10\t20\t500\t300";
+    using video_dom::detail::parse_protocol_record;
+    const auto windowed = parse_protocol_record("SUNSHINE_VIDEO_DOM_V2\t1\tbuffering" + suffix + "\t41");
+    const auto fullscreen = parse_protocol_record("SUNSHINE_VIDEO_DOM_V2\t2\tbuffering-fullscreen" + suffix + "\t41");
+    ASSERT_TRUE(windowed);
+    ASSERT_TRUE(fullscreen);
+    EXPECT_TRUE(windowed->buffering);
+    EXPECT_TRUE(fullscreen->buffering);
+    EXPECT_EQ(windowed->status, video_dom::status_e::ok);
+    EXPECT_EQ(fullscreen->status, video_dom::status_e::ok_fullscreen);
+    EXPECT_FALSE(parse_protocol_record("SUNSHINE_VIDEO_DOM_V1\t1\tbuffering" + suffix));
+    EXPECT_FALSE(parse_protocol_record("SUNSHINE_VIDEO_DOM_V2\t1\tbuffering" + suffix + "\t0"));
+  }
+
   TEST(VideoDomClientProtocol, ParsesFullscreenProvenanceWithoutChangingFieldCount) {
     const auto parsed = video_dom::detail::parse_protocol_record(ok_fullscreen_record);
     ASSERT_TRUE(parsed);

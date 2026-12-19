@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace video_dom_probe {
@@ -77,6 +78,28 @@ namespace video_dom_probe {
     return established_once && restages_without_establishing < maximum_restages_without_establishing;
   }
 
+  // A player can briefly lose its bounds or accessibility state when loading
+  // another clip. Retry only within the original uninterrupted foreground run.
+  struct player_retry_t {
+    using clock = std::chrono::steady_clock;
+    std::uint64_t generation {};
+    clock::time_point started {};
+    unsigned attempts {};
+
+    [[nodiscard]] bool current(std::uint64_t live_generation, clock::time_point now) const noexcept {
+      return generation && generation == live_generation && now >= started &&
+             now - started < std::chrono::seconds(2);
+    }
+
+    [[nodiscard]] bool begin(std::uint64_t live_generation, clock::time_point now) noexcept {
+      if (!current(live_generation, now) || attempts >= 20u) {
+        return false;
+      }
+      ++attempts;
+      return true;
+    }
+  };
+
   // Whether a lineage, or one above it, was taken as having left the tree.
   template<typename Lineage>
   [[nodiscard]] bool under_gone_lineage(Lineage lineage) {
@@ -140,6 +163,23 @@ namespace video_dom_probe {
     }
     publish(tentative);
     return true;
+  }
+
+  // A browser's tab strip belongs to the top-level window. In-page tab controls
+  // and ordinary child visibility events must not interrupt an established video.
+  enum class page_event_e {
+    other,
+    tab_selected,
+    renderer_hidden,
+  };
+
+  [[nodiscard]] constexpr bool changes_page(
+    page_event_e event, bool monitored_foreground, bool from_root, std::wstring_view window_class
+  ) noexcept {
+    return monitored_foreground &&
+           ((event == page_event_e::tab_selected && from_root) ||
+            (event == page_event_e::renderer_hidden && !from_root &&
+             window_class == L"Chrome_RenderWidgetHostHWND"));
   }
 
   struct machine_event_generations_t {
@@ -252,6 +292,70 @@ namespace video_dom_probe {
     return rect.right > rect.left && rect.bottom > rect.top;
   }
 
+  // Hints from previously established pages. No retained browser objects or
+  // render authority cross a tab switch. Child indices start at the live root.
+  struct video_path_t {
+    std::vector<long> children;
+    std::size_t document_depth {};
+  };
+
+  struct tab_hint_t {
+    std::uintptr_t window {};
+    std::uint32_t process {};
+    long document {};
+    long video {};
+    rect_t client {};
+    rect_t viewport {};
+    bool fullscreen {};
+    video_path_t path;
+    std::chrono::steady_clock::time_point observed {};
+
+    [[nodiscard]] bool matches(long live_document, long live_video, rect_t live_client,
+                               rect_t live_viewport, bool live_fullscreen) const noexcept {
+      return document == live_document && video == live_video && client == live_client &&
+             viewport == live_viewport && fullscreen == live_fullscreen;
+    }
+  };
+
+  class tab_history_t {
+  public:
+    // A complete negative census only disproves selections in the documents
+    // it inspected. Other tabs in this same browser window may still be valid.
+    void forget_documents(std::uintptr_t window, std::span<const long> documents) {
+      std::erase_if(entries_, [&](const auto &entry) {
+        return entry.window == window &&
+               std::find(documents.begin(), documents.end(), entry.document) != documents.end();
+      });
+    }
+
+    void remember(tab_hint_t hint) {
+      forget_documents(hint.window, {&hint.document, 1});
+      if (!hint.document || !hint.video || !hint.path.document_depth ||
+          hint.path.document_depth >= hint.path.children.size()) {
+        return;
+      }
+      if (entries_.size() == 4) {
+        entries_.pop_back();
+      }
+      entries_.insert(entries_.begin(), std::move(hint));
+    }
+
+    template<typename TryPath>
+    bool find(std::uintptr_t window, std::uint32_t process, long outgoing_document,
+              const rect_t &client, std::chrono::steady_clock::time_point earliest, TryPath try_path) const {
+      for (const auto &hint : entries_) {
+        if (hint.window == window && hint.process == process && hint.document != outgoing_document &&
+            hint.client == client && hint.observed >= earliest && try_path(hint)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+  private:
+    std::vector<tab_hint_t> entries_;
+  };
+
   // Chromium reports S_FALSE for empty bounds. Only a settled subdocument can be
   // excluded this way. A busy placeholder may still become the active document.
   [[nodiscard]] inline constexpr bool empty_subdocument(
@@ -333,14 +437,38 @@ namespace video_dom_probe {
     return client_area > 0u && rect_area(video) >= minimum_area;
   }
 
+  // Use the full element, never its clipped viewport. A small container
+  // can have large children, and a cold document can initially have none.
+  [[nodiscard]] inline bool skip_leaf_metadata(
+    long children, bool confirmed_non_document, const std::optional<rect_t> &element,
+    const rect_t &client, long tolerance
+  ) noexcept {
+    return children == 0 && confirmed_non_document && element && rect_valid(*element) &&
+           rect_valid(client) && !credible_video_extent(*element, client) &&
+           !rect_contains_with_tolerance(*element, client, tolerance);
+  }
+
+  // Shared by all busy documents in one census. A hung page cannot extend
+  // the wait budget by exposing more children.
+  inline constexpr unsigned document_retry_limit = 5;
+  inline constexpr auto document_retry_delay = std::chrono::milliseconds(20);
+
+  [[nodiscard]] constexpr bool retry_busy_document(
+    bool busy, bool has_bounds, unsigned attempts
+  ) noexcept {
+    return busy && !has_bounds && attempts < document_retry_limit;
+  }
+
   // A scrolled player can still cover 5% of a large browser while showing just
-  // a strip of the source. Check its short axis against the actual element.
+  // a strip of the source. Half of a 16:9 player is already 3.56:1, so a
+  // 3:1 limit used to drop it as soon as it crossed the half-height line.
+  // Keep through 4:1 while excluding the very wide, heavily padded remnants.
   // A native panorama, ordinary edge clipping and full-height portraits survive.
   [[nodiscard]] inline bool clipped_video_strip(const rect_t &element, const rect_t &visible) noexcept {
     const auto width = static_cast<std::int64_t>(visible.right) - visible.left;
     const auto height = static_cast<std::int64_t>(visible.bottom) - visible.top;
-    return (width > 3 * height && 2 * height < static_cast<std::int64_t>(element.bottom) - element.top) ||
-           (height > 3 * width && 2 * width < static_cast<std::int64_t>(element.right) - element.left);
+    return (width > 4 * height && 2 * height < static_cast<std::int64_t>(element.bottom) - element.top) ||
+           (height > 4 * width && 2 * width < static_cast<std::int64_t>(element.right) - element.left);
   }
 
   [[nodiscard]] inline bool client_fills_monitor(const rect_t &client, const rect_t &monitor) noexcept {
@@ -520,6 +648,7 @@ namespace video_dom_probe {
     // A tiny viewport grants no windowed authority. Only its own full-cover
     // element may still qualify via document clipping in an ordinary browser.
     std::optional<std::size_t> undersized_winner {};
+    std::optional<std::size_t> clipped_winner {};
   };
 
   [[nodiscard]] inline bool selection_can_stage_provisional(
@@ -625,7 +754,7 @@ namespace video_dom_probe {
       if (clipped_video_strip(winner.element_rect, winner.visible_rect)) {
         // Apply only after ranking. Never substitute a smaller video or a
         // full-client clone for a clipped winner in a non-fullscreen window.
-        windowed = {.reason = selection_reason_e::clipped_strip};
+        windowed = {.reason = selection_reason_e::clipped_strip, .clipped_winner = windowed.index};
         if (!verified_full_monitor_client) {
           return windowed;
         }

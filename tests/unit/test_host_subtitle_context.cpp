@@ -397,6 +397,37 @@ namespace {
     }
   };
 
+  TEST_F(BrowserSubtitleContextPolicyTest, LoadingKeepsDepthAndOnlyFreshClipPixelsCanRestoreSubtitles) {
+    browser.media_id = 41;
+    browser.media_valid_since = now - 100ms;
+    const auto first = evaluate();
+    ASSERT_EQ(first.browser_key.video_id, 41);
+    context::tracker_t tracker;
+    ASSERT_TRUE(tracker.update(first.browser_key));
+    const auto old_generation = tracker.generation();
+    browser.media_id = 0;
+    browser.media_valid_since = {};
+    const auto loading = evaluate();
+    ASSERT_TRUE(loading.browser_mapping);
+    EXPECT_EQ(loading.browser_mapping->capture_pixels, browser.screen_rect);
+    EXPECT_FALSE(loading.registered_player_candidate);
+    EXPECT_TRUE(tracker.update(loading.browser_key));
+    EXPECT_FALSE(tracker.eligible());
+    EXPECT_FALSE(tracker.matches(old_generation));
+    browser.media_id = 42;
+    browser.media_valid_since = now - 2ms;
+    expect_disabled();
+    content = now - 1ms;
+    const auto ready = evaluate();
+    EXPECT_EQ(ready.browser_key.video_id, 42);
+    EXPECT_TRUE(tracker.update(ready.browser_key));
+    EXPECT_TRUE(tracker.eligible());
+    EXPECT_FALSE(tracker.matches(old_generation));
+    // A fast change may coalesce the loading notification before capture.
+    browser.media_id = 43;
+    EXPECT_TRUE(tracker.update(evaluate().browser_key));
+  }
+
   TEST_F(BrowserSubtitleContextPolicyTest, ContainedDomVideoSurvivesPartiallyOutsideClient) {
     const auto client = foreground::map_to_capture(root, target);
     ASSERT_EQ(client.status, foreground::mapping_status_e::partially_outside_capture);
@@ -788,6 +819,120 @@ namespace {
     EXPECT_EQ(evaluate().browser_key.kind, context::kind_e::browser_video);
   }
 
+  TEST_F(BrowserSubtitleContextPolicyTest, StallRetainsOnlyAnAdmittedClipAndWaitsForFreshPixelsOnResume) {
+    browser.media_id = 41;
+    browser.media_valid_since = now - 500ms;
+    const auto previous = evaluate().browser_key;
+    ASSERT_EQ(previous.kind, context::kind_e::browser_video);
+    browser.buffering = true;
+    EXPECT_EQ(evaluate().browser_key.kind, context::kind_e::disabled);
+    const auto stalled = evaluate(5u, previous);
+    EXPECT_EQ(stalled.browser_key, previous);
+    EXPECT_TRUE(stalled.retained_for_buffering);
+    EXPECT_FALSE(stalled.retained_for_browser_geometry);
+    ASSERT_TRUE(stalled.browser_mapping);
+    EXPECT_EQ(stalled.browser_mapping->capture_pixels, browser.screen_rect);
+    browser.media_id = 42;
+    EXPECT_EQ(evaluate(5u, previous).browser_key.kind, context::kind_e::disabled);
+    browser.media_id = 41;
+    browser.buffering = false;
+    browser.received_at = browser.resumed_at = now - 1ms;
+    EXPECT_TRUE(evaluate(6u, previous).retained_for_buffering);
+    EXPECT_EQ(evaluate(6u).browser_key.kind, context::kind_e::disabled);
+    content = browser.resumed_at;
+    const auto resumed = evaluate(6u, previous);
+    EXPECT_FALSE(resumed.retained_for_buffering);
+    EXPECT_EQ(resumed.browser_key, previous);
+    EXPECT_TRUE(resumed.browser_usable);
+  }
+
+  TEST_F(BrowserSubtitleContextPolicyTest, ScrollKeepsReadyClipButNeverProjectsNewBoundsOntoOldPixels) {
+    using work = models::depth_optional_work_mode_e;
+    browser.media_id = 41;
+    browser.media_valid_since = now - 500ms;
+    content = now - 200ms;
+    context::tracker_t tracker;
+    ASSERT_TRUE(tracker.update(evaluate().browser_key));
+    const auto generation = tracker.generation();
+    const context::presentation_authority_t packed {.browser_epoch = 4u};
+    auto moved_at = *content;
+    for (const auto lag : {1ms, 11ms, 25ms, 41ms}) {
+      moved_at += 50ms;
+      content = moved_at - lag;
+      browser.screen_rect.top -= 50;
+      browser.screen_rect.bottom -= 50;
+      browser.geometry_valid_since = browser.received_at = moved_at;
+      const auto epoch = ++browser.generation;
+      const auto gap = evaluate(epoch, tracker.key());
+      EXPECT_TRUE(gap.retained_for_browser_geometry);
+      EXPECT_FALSE(gap.browser_usable);
+      EXPECT_FALSE(gap.browser_mapping);
+      EXPECT_FALSE(gap.registered_player_candidate);
+      EXPECT_FALSE(tracker.update(gap.browser_key));
+      EXPECT_TRUE(tracker.matches(generation));
+      EXPECT_FALSE(packed.permits_packed_repeat({.browser_epoch = epoch}, true));
+      EXPECT_EQ(models::select_depth_optional_work_mode(false, false, tracker.eligible(), gap.retained_for_browser_geometry),
+        work::suppress_subtitle);
+      EXPECT_EQ(models::select_depth_optional_work_mode(false, true, tracker.eligible(), gap.retained_for_browser_geometry),
+        work::disable_subtitle);
+      EXPECT_EQ(evaluate(epoch).browser_key.kind, context::kind_e::disabled);
+      content = moved_at;
+      const auto matched = evaluate(epoch, tracker.key());
+      EXPECT_FALSE(matched.retained_for_browser_geometry);
+      ASSERT_TRUE(matched.browser_mapping);
+      EXPECT_EQ(matched.browser_mapping->capture_pixels, browser.screen_rect);
+      EXPECT_FALSE(tracker.update(matched.browser_key));
+      EXPECT_TRUE(tracker.matches(generation));
+      EXPECT_EQ(models::select_depth_optional_work_mode(false, false, tracker.eligible(), matched.retained_for_browser_geometry),
+        work::ordinary);
+    }
+  }
+
+  TEST_F(BrowserSubtitleContextPolicyTest, ScrollCannotBridgeLostAuthorityOrAReplacedClip) {
+    browser.media_id = 41;
+    browser.media_valid_since = now - 500ms;
+    const auto previous = evaluate().browser_key;
+    ASSERT_EQ(previous.kind, context::kind_e::browser_video);
+    browser.geometry_valid_since = browser.received_at = now;
+    browser.screen_rect.top = 0;
+    const auto moved = browser;
+    ASSERT_TRUE(evaluate(5u, previous).retained_for_browser_geometry);
+    EXPECT_EQ(evaluate(0u, previous).browser_key.kind, context::kind_e::disabled);
+    const auto reject = [&] {
+      const auto result = evaluate(5u, previous);
+      EXPECT_EQ(result.browser_key.kind, context::kind_e::disabled);
+      EXPECT_FALSE(result.retained_for_browser_geometry);
+      EXPECT_FALSE(result.browser_mapping);
+      EXPECT_FALSE(result.registered_player_candidate);
+      browser = moved;
+    };
+    ++browser.document_id;
+    reject();
+    ++browser.video_id;
+    reject();
+    browser.media_id = 42;
+    reject();
+    browser.media_id = 0;
+    reject();
+    browser.media_valid_since = now - 100ms;
+    reject();
+    browser.status = dom::status_e::no_video;
+    reject();
+    browser.status = dom::status_e::ok_fullscreen;
+    reject();
+    browser.screen_rect.left = -20;
+    reject();
+    browser.received_at = now - 3s;
+    reject();
+    content = browser.media_valid_since - 1ms;
+    reject();
+    content.reset();
+    reject();
+    content = now;
+    browser.media_valid_since = now;
+    EXPECT_NE(evaluate(5u, previous).browser_key, previous);
+  }
+
   TEST_F(BrowserSubtitleContextPolicyTest, NoncausalBrowserRevokesPreviousContextWithoutNativeFallback) {
     root.client_screen_rect.left = 100;
     root.frame_screen_rect.left = 90;
@@ -796,7 +941,7 @@ namespace {
     const auto accepted_generation = tracker.generation();
     browser.received_at = now - 1ms;
     browser.geometry_valid_since = now - 1ms;
-    const auto rejected = evaluate();
+    const auto rejected = evaluate(5u, tracker.key());
     EXPECT_FALSE(rejected.registered_player_candidate);
     ASSERT_TRUE(tracker.update(rejected.browser_key));
     EXPECT_FALSE(tracker.eligible());

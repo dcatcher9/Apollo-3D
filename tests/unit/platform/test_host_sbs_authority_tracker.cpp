@@ -24,6 +24,107 @@ namespace {
   }
 }  // namespace
 
+TEST(HostSbsAuthorityTrackerTest, PausedBrowserRetiresThePreviousTabWithoutNewDesktopPixels) {
+  namespace dom = platf::video_dom;
+  using namespace std::chrono_literals;
+  host_sbs_authority_tracker_t tracker;
+  const auto desc = source(1920, 1080);
+  const auto now = std::chrono::steady_clock::now();
+  dom::snapshot_t tab {
+    .status = dom::status_e::ok,
+    .window = 1,
+    .process_id = 2,
+    .document_id = 3,
+    .video_id = 4,
+    .screen_rect = {92, 88, 1464, 530},
+    .received_at = now - 100ms,
+    .geometry_valid_since = now - 150ms,
+  };
+  const auto publish = [&] {
+    tracker.set_browser_snapshot_for_test(std::make_shared<const dom::snapshot_t>(tab));
+  };
+  publish();
+  EXPECT_FALSE(tracker.browser_revocation_pending());
+  const auto first = tracker.observe(desc, std::nullopt, {});
+  ASSERT_TRUE(first.browser_authority);
+  tab.received_at = now;
+  ++tab.helper_sequence;
+  ++tab.generation;
+  publish();
+  EXPECT_FALSE(tracker.browser_revocation_pending());
+
+  // A clip transition must wake a paused desktop even with unchanged bounds.
+  for (const auto media : {41, 0, 42, 43}) {
+    tab.media_id = media;
+    publish();
+    EXPECT_TRUE(tracker.browser_revocation_pending());
+    const auto clip = tracker.observe(desc, std::nullopt, {});
+    EXPECT_TRUE(clip.effects.browser_changed);
+    ASSERT_TRUE(clip.browser_authority);
+    EXPECT_EQ(clip.browser_authority->geometry_valid_since, tab.geometry_valid_since);
+    EXPECT_FALSE(tracker.browser_revocation_pending());
+  }
+
+  // Loading and ready can both arrive between captures with identical IDs and bounds.
+  tab.media_valid_since = now - 50ms;
+  publish();
+  EXPECT_TRUE(tracker.browser_revocation_pending());
+  EXPECT_TRUE(tracker.observe(desc, std::nullopt, {}).effects.browser_changed);
+  EXPECT_FALSE(tracker.browser_revocation_pending());
+
+  // A stall, resume and even a second stall/resume coalesced between two
+  // captures must each retire the previous positioned output on a paused tab.
+  tab.buffering = true;
+  publish();
+  EXPECT_TRUE(tracker.browser_revocation_pending());
+  EXPECT_TRUE(tracker.observe(desc, std::nullopt, {}).effects.browser_changed);
+  tab.buffering = false;
+  for (const auto resume : {now - 10ms, now}) {
+    tab.resumed_at = resume;
+    publish();
+    EXPECT_TRUE(tracker.browser_revocation_pending());
+    const auto resumed = tracker.observe(desc, std::nullopt, {});
+    EXPECT_TRUE(resumed.effects.browser_changed);
+    ASSERT_TRUE(resumed.browser_authority);
+    EXPECT_EQ(resumed.browser_authority->media_valid_since, tab.media_valid_since);
+    EXPECT_FALSE(tracker.browser_revocation_pending());
+  }
+
+  // The new tab can share the same Chromium HWND, PID and even the same video bounds.
+  ++tab.document_id;
+  ++tab.video_id;
+  tab.geometry_valid_since = now;
+  publish();
+  EXPECT_TRUE(tracker.browser_revocation_pending());
+  EXPECT_TRUE(tracker.browser_revocation_pending());  // A poll must not consume it.
+  const auto next = tracker.observe(desc, std::nullopt, {});
+  EXPECT_TRUE(next.effects.browser_changed);
+  EXPECT_NE(first.browser_authority_epoch, next.browser_authority_epoch);
+  EXPECT_FALSE(tracker.subtitle_context().eligible());
+  EXPECT_FALSE(tracker.browser_revocation_pending());
+
+  tab.screen_rect = {92, 366, 1464, 935};
+  publish();
+  EXPECT_TRUE(tracker.browser_revocation_pending());
+  EXPECT_TRUE(tracker.observe(desc, std::nullopt, {}).effects.browser_changed);
+  EXPECT_FALSE(tracker.browser_revocation_pending());
+
+  tab.status = dom::status_e::warming;
+  publish();
+  EXPECT_TRUE(tracker.browser_revocation_pending());
+  EXPECT_FALSE(tracker.observe(desc, std::nullopt, {}).browser_authority);
+  EXPECT_FALSE(tracker.browser_revocation_pending());
+  tab.status = dom::status_e::ok;
+  publish();
+  EXPECT_FALSE(tracker.browser_revocation_pending());
+  ASSERT_TRUE(tracker.observe(desc, std::nullopt, {}).browser_authority);
+  tab.received_at = now - 3s;
+  publish();
+  EXPECT_TRUE(tracker.browser_revocation_pending());
+  EXPECT_FALSE(tracker.observe(desc, std::nullopt, {}).browser_authority);
+  EXPECT_FALSE(tracker.browser_revocation_pending());
+}
+
 TEST(HostSbsAuthorityTrackerTest, FixtureObservationClaimsOnlyItsSyntheticContext) {
   host_sbs_authority_tracker_t tracker;
   const platf::dxgi::converter_test_observer::context_t context {.width = 64, .height = 32, .instance = 7};

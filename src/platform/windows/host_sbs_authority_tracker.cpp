@@ -157,6 +157,9 @@ namespace platf::dxgi {
     live_browser_authority.reset();
     live_browser_authority_epoch = 0u;
     subtitle_context_ = {};
+    waiting_for_browser_geometry = false;
+    geometry_waits = 0u;
+    geometry_resumes = 0u;
     last_subtitle_admission_diagnostic.reset();
     last_subtitle_admission_diagnostic_at = {};
     video_player_registry_ready_observed = false;
@@ -203,6 +206,7 @@ namespace platf::dxgi {
     host_sbs_region_attribution_t &attribution,
     const observation_t &matched_authority
   ) const {
+    attribution.awaiting_browser_frame = matched_authority.awaiting_browser_frame;
     attribution.live_window_authority_generation =
       attribution.window_region && window_region_matches_live_authority(*attribution.window_region) ?
         (
@@ -244,7 +248,7 @@ namespace platf::dxgi {
   ) const {
     attribution.subtitle_context_generation = subtitle_context_.generation();
     attribution.subtitle_context_suppression_eligible =
-      attribution.observed_authority.interactive_move_size && subtitle_context_.eligible();
+      (attribution.observed_authority.interactive_move_size || attribution.awaiting_browser_frame) && subtitle_context_.eligible();
     attribution.test_instance = test_context ? test_context->instance : 0u;
     attribution.subtitle_text_given = subtitle_context_.kind() == models::host_subtitle_context::kind_e::game_text;
     // A text game's text is positioned text like a video's: its frames need the Host path's
@@ -252,7 +256,7 @@ namespace platf::dxgi {
     // game's picture moves.
     attribution.subtitle_context_eligible = test_context ?
       subtitle_context_.eligible() && source_desc.Width == test_context->width && source_desc.Height == test_context->height :
-      subtitle_context_.eligible() && attribution.window_region &&
+      !attribution.awaiting_browser_frame && subtitle_context_.eligible() && attribution.window_region &&
       window_region_matches_live_authority(*attribution.window_region) &&
       ((subtitle_context_.kind() == models::host_subtitle_context::kind_e::browser_video) ==
        (attribution.window_region->authority_kind == sbs_debug::window_region_authority_kind_e::chromium_video));
@@ -450,7 +454,7 @@ namespace platf::dxgi {
     live_foreground_region = next_region;
     // Read the helper exactly once for this Win32 observation. The immutable shared snapshot,
     // the live epoch derived from it, and any later ROI mapping remain one attribution unit.
-    const auto browser_snapshot = video_dom_lease ? video_dom_lease->latest() : nullptr;
+    const auto browser_snapshot = latest_browser_snapshot();
     observe_live_browser_authority(browser_snapshot, effects);
     const auto subtitle_admission = observe_subtitle_context(
       observed, browser_snapshot, output_desc, source_desc, content_timestamp, foreground_mapping, inputs, effects);
@@ -462,33 +466,53 @@ namespace platf::dxgi {
       .browser_projection = subtitle_admission.browser_mapping,
       .browser_authority = live_browser_authority,
       .browser_authority_epoch = live_browser_authority_epoch,
+      .awaiting_browser_frame = subtitle_admission.retained_for_browser_geometry || subtitle_admission.retained_for_buffering,
       .effects = effects,
     };
+  }
+
+  video_dom::snapshot_ptr host_sbs_authority_tracker_t::latest_browser_snapshot() const noexcept {
+#ifdef SUNSHINE_TESTS
+    if (browser_snapshot_for_test) {
+      return browser_snapshot_for_test;
+    }
+#endif
+    return video_dom_lease ? video_dom_lease->latest() : nullptr;
+  }
+
+  std::optional<host_sbs_authority_tracker_t::browser_live_authority_key_t>
+  host_sbs_authority_tracker_t::browser_key(const video_dom::snapshot_ptr &browser) const noexcept {
+    constexpr auto maximum_age = std::chrono::milliseconds {2500};
+    if (!browser || browser->received_at < browser_roi_not_before ||
+        !video_dom::usable(*browser, std::chrono::steady_clock::now(), maximum_age)) {
+      return std::nullopt;
+    }
+    return browser_live_authority_key_t {
+      .status = browser->status,
+      .window = browser->window,
+      .process_id = browser->process_id,
+      .document_id = browser->document_id,
+      .video_id = browser->video_id,
+      .screen_rect = browser->screen_rect,
+      .geometry_valid_since = browser->geometry_valid_since,
+      .media_id = browser->media_id,
+      .media_valid_since = browser->media_valid_since,
+      .buffering = browser->buffering,
+      .resumed_at = browser->resumed_at,
+    };
+  }
+
+  bool host_sbs_authority_tracker_t::browser_revocation_pending() const noexcept {
+    // Polling cannot grant a newly discovered rectangle to old pixels. Only wake to
+    // retire an existing one. The conversion rechecks causality and consumes the change.
+    return live_browser_authority && live_browser_authority != browser_key(latest_browser_snapshot());
   }
 
   void host_sbs_authority_tracker_t::observe_live_browser_authority(
     const video_dom::snapshot_ptr &browser,
     effects_t &effects
   ) {
-    std::optional<browser_live_authority_key_t> next;
-    if (browser) {
-      constexpr auto maximum_age = std::chrono::milliseconds {2500};
-      if (
-        video_dom::carries_video_geometry(browser->status) &&
-        browser->received_at >= browser_roi_not_before &&
-        video_dom::usable(*browser, std::chrono::steady_clock::now(), maximum_age)
-      ) {
-        next = browser_live_authority_key_t {
-          .status = browser->status,
-          .window = browser->window,
-          .process_id = browser->process_id,
-          .document_id = browser->document_id,
-          .video_id = browser->video_id,
-          .screen_rect = browser->screen_rect,
-          .geometry_valid_since = browser->geometry_valid_since,
-        };
-      }
-    }
+    const auto next = browser_key(browser);
     if (live_browser_authority == next) {
       return;
     }
@@ -607,7 +631,8 @@ namespace platf::dxgi {
     }
     const char *reason = "no-video-authority";
     if (subtitle_context_.kind() == kind_e::browser_video) {
-      reason = "browser-video-authorized";
+      reason = admission.retained_for_buffering ? "browser-buffering" :
+               admission.retained_for_browser_geometry ? "browser-awaiting-geometry-frame" : "browser-video-authorized";
     } else if (subtitle_context_.kind() == kind_e::registered_video_player) {
       reason = "registered-player-authorized";
     } else if (subtitle_context_.kind() == kind_e::foreground_app) {
@@ -634,6 +659,10 @@ namespace platf::dxgi {
       reason = "browser-mapping-failed";
     } else if (!fullscreen_match) {
       reason = "browser-fullscreen-mismatch";
+    } else if (browser->buffering) {
+      reason = "browser-buffering";
+    } else if (browser->media_id && !browser_video) {
+      reason = *browser->media_id == 0 ? "browser-media-loading" : "browser-awaiting-media-frame";
     } else if (browser_video) {
       reason = "browser-key-rejected";
     }
@@ -642,8 +671,19 @@ namespace platf::dxgi {
     const bool browser_heartbeat_fresh = heartbeat_age_available && now >= browser->received_at &&
                                          now - browser->received_at <= std::chrono::milliseconds {2500};
     const bool browser_after_move = browser && browser->received_at >= browser_roi_not_before;
+    // Count gaps, not observations. The before/after-copy checks can see the same
+    // gap repeatedly and the rate-limited log can otherwise miss it entirely.
+    if (admission.retained_for_browser_geometry && !waiting_for_browser_geometry) {
+      ++geometry_waits;
+    } else if (waiting_for_browser_geometry && !context_changed && browser_video &&
+               !admission.retained_for_buffering && admission.browser_mapping) {
+      ++geometry_resumes;
+    }
+    waiting_for_browser_geometry = admission.retained_for_browser_geometry;
     const subtitle_admission_diagnostic_key_t diagnostic_key {
       .context_generation = subtitle_context_.generation(),
+      .geometry_waits = geometry_waits,
+      .geometry_resumes = geometry_resumes,
       .reason = reason,
       .foreground_status = foreground.status,
       .foreground_mapping_status = foreground_mapping.status,
@@ -733,11 +773,14 @@ namespace platf::dxgi {
                     << " registered_player_candidate="sv << admission.registered_player_candidate
                     << " registry_ready="sv << video_player_registry_ready_observed
                     << " retained_for_interactive_move_size="sv << admission.retained_for_interactive_move_size
+                    << " geometry_waits="sv << geometry_waits
+                    << " geometry_resumes="sv << geometry_resumes
                     << " browser_sequence="sv << (browser ? browser->helper_sequence : 0u)
                     << " browser_hwnd=0x"sv << util::hex(browser ? browser->window : 0u).to_string_view()
                     << " browser_pid="sv << (browser ? browser->process_id : 0u)
                     << " browser_document="sv << (browser ? browser->document_id : 0)
                     << " browser_video="sv << (browser ? browser->video_id : 0)
+                    << " browser_media="sv << (browser ? browser->media_id.value_or(-1) : -1)
                     << " browser_rect="sv << (browser ? browser->screen_rect.left : 0) << ':'
                     << (browser ? browser->screen_rect.top : 0) << '-'
                     << (browser ? browser->screen_rect.right : 0) << ':'
@@ -776,10 +819,14 @@ namespace platf::dxgi {
       slot.window_region->authority_kind ==
       sbs_debug::window_region_authority_kind_e::chromium_video
     ) {
-      const auto browser = video_dom_lease ? video_dom_lease->latest() : nullptr;
+      const auto browser = latest_browser_snapshot();
       return live_window_authority->generation == slot.live_window_authority_generation &&
              slot.live_browser_authority_generation == live_browser_authority_epoch &&
              browser && video_dom::carries_video_geometry(browser->status) &&
+             live_browser_authority && browser->media_id == live_browser_authority->media_id &&
+             browser->media_valid_since == live_browser_authority->media_valid_since &&
+             browser->buffering == live_browser_authority->buffering &&
+             browser->resumed_at == live_browser_authority->resumed_at &&
              browser->window == slot.window_region->hwnd &&
              browser->process_id == slot.window_region->process_id &&
              browser->document_id == slot.window_region->document_id &&

@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -62,6 +63,10 @@ namespace models::host_subtitle_context {
     // video must not create a new semantic context merely because its rectangle changed.
     std::int32_t document_id = 0;
     std::int32_t video_id = 0;
+    // Extension clips also identify the player and uninterrupted ready interval.
+    // A coalesced loading/ready transition must invalidate the old text generation.
+    std::int32_t player_id = 0;
+    std::chrono::steady_clock::time_point media_valid_since {};
 
     [[nodiscard]] constexpr bool operator==(const key_t &) const = default;
   };
@@ -165,6 +170,8 @@ namespace models::host_subtitle_context {
         case kind_e::game_text:
           candidate.document_id = 0;
           candidate.video_id = 0;
+          candidate.player_id = 0;
+          candidate.media_valid_since = {};
           return candidate;
         case kind_e::disabled:
         default:

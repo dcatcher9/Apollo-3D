@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Sunshine 3D Video",
+  "description": "Report foreground video geometry to the local Sunshine 3D host.",
+  "version": "0.4.3",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqeHDhGTD5jpAj2ik3d080hrBqPuzRiAoIPIBdZrpBPwATy95C3s+o3EngYINo63xFfNL6eEB/hQ0qH1QSzD4kN/tmdyppTA8bQj6mai/9oxQt2XjxXa1XKX7F+HKx4s0ISZM+NKjp6TGZvhFEka53SvcQUpKuhFI9cOABNhCymCBMGSy7NhxDndyanD8yuIwYwZNdenjfrocyIjXsz5ilCn1l7DZNGfOf2OErWdl0ngBmFX+zDCdSESYWaLPmAfPAOyQkjDi2Zz8TxEqD9Pqj3CO0c4IY+WtzIiVFyyW4oTRY5sosQfhRlibx/SADvrySHF6TGK9fnzK8rqxViDNywIDAQAB",
+  "permissions": ["nativeMessaging"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["https://*/*", "http://*/*"],
+    "js": ["content.js"],
+    "run_at": "document_start",
+    "all_frames": false
+  }]
+}
