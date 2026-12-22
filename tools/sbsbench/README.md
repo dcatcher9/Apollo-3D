@@ -346,6 +346,37 @@ with no runtime timing or native regression verdict. Compare moving contours as 
 A smaller left/right width difference is useful for a symmetric test object, but does not by
 itself establish correct geometry for a real subject.
 
+To compare with the GPU field before the spatial limiters, capture fresh evidence and include
+`--candidate` in the gallery command. It implies `--forward`. The initial view remains the
+conditioned forward projection with edge correction.
+
+```powershell
+& $SbsbenchPython tools/sbsbench/run_eval.py --comparison-only --label foreground-fields `
+  --clips hide_and_reveal thin_and_group_motion --extra --capture-candidate
+$run = "cmake-build-relwithdebinfo/sbs_eval/foreground-fields"
+$out = Join-Path $env:TEMP "foreground-fields"
+& $SbsbenchPython tools/sbsbench/person_background.py --clip-dir "$run/hide_and_reveal" `
+  "$run/thin_and_group_motion" --background "C:/path/to/scene.jpg" --out $out --seed-depth 0.75 --candidate
+```
+
+The optional harness flag requires ordinary full-frame estimator evaluation at output cadence
+one. It writes `candidate_<frame-id>.f32` from the same mapped R32_FLOAT texture used for the
+structure PNG. The optional `candidate_capture` object in the hashed clip contract records schema
+1, source `v2_candidate_parallax`, units `source-u`, dtype `float32-le`, size [width, height] and
+a SHA-256 per exact filename suffix. The preview checks these before using the samples. The
+normalized structure PNG alone cannot recover the signed displacement. Budget an additional
+four bytes per field texel per frame and exclude these diagnostic runs from timing comparisons.
+
+The three extra views share the same source matte and the estimator's camera, gain and signed
+displacement bound. They sample the candidate at source centers and multiply by eye width.
+`candidate` projects directly. `candidate_edge` applies the same four-pixel inset as `forward`.
+`guarded` also applies a horizontal upper envelope to that inset field within each nontransparent
+run, using the contract slope per source pixel. A transparent pixel or new row resets it.
+A one-pixel or larger change in per-eye shift between neighbors can reverse or collapse their
+order in one eye. The guard prevents this inside a run. Neither the guard nor the inset
+restores hidden foreground, separates objects already merged in the mask or enforces vertical
+continuity. These extra layers are offline diagnostics and never select a production renderer.
+
 For a human-only comparison, add `--model C:/path/to/rvm_mobilenetv3_fp32.onnx` to the gallery
 command. Use [Robust Video Matting v1.0.0](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0)
 and ONNX Runtime in the same interpreter. The script checks the model digest and runs one recurrent

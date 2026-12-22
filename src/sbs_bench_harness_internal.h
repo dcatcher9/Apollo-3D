@@ -47,6 +47,7 @@ namespace sbs_bench {
     // Separate actual text mask sidecars; ordinary metric images retain the Base renderer and
     // its attestation.
     bool text_mask_qualification = false;
+    bool capture_candidate = false;  // Optional unnormalized V2 field for offline foreground previews.
     bool text_groups = false;
     bool text_group_planes = false;
     std::string follow_format;  // bgra8 or gbrpf32le, the raw transport's source format

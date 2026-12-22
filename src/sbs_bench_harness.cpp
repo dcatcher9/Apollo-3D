@@ -797,7 +797,7 @@ namespace sbs_bench {
     // candidate parallax, monotone in the canonical coordinate. Container matches
     // dump_raw_model_depth_png exactly: 16-bit grayscale PNG under an explicit per-frame finite
     // min/max normalization; non-finite and degenerate-range values map to 0.
-    bool dump_structure_field_png(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *srv, const fs::path &path, ComPtr<ID3D11Texture2D> &stage_cache) {
+    bool dump_structure_field_png(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *srv, const fs::path &path, ComPtr<ID3D11Texture2D> &stage_cache, const fs::path &candidate_path) {
       if (!srv) {
         return false;
       }
@@ -815,6 +815,17 @@ namespace sbs_bench {
       }
       readback::mapped_read_t m {ctx, stage_cache.Get(), d.Width * sizeof(float)};
       if (!m) {
+        return false;
+      }
+      // Save the signed pre-limiter samples before PNG normalization, using this same readback.
+      if (!candidate_path.empty() && !publish_file_atomically(candidate_path, [&](const fs::path &temporary) {
+            std::ofstream output(temporary, std::ios::binary);
+            for (UINT y = 0; y < d.Height && output; ++y) {
+              output.write(static_cast<const char *>(m.pData) + (size_t) y * m.RowPitch, d.Width * sizeof(float));
+            }
+            output.close();
+            return output.good();
+          })) {
         return false;
       }
       const size_t count = (size_t) d.Width * d.Height;
@@ -1519,6 +1530,9 @@ namespace sbs_bench {
         } else if (a == "--text-group-planes") {
           if (o.text_group_planes) return false;
           o.text_group_planes = true;
+        } else if (a == "--capture-candidate") {
+          if (o.capture_candidate) return false;
+          o.capture_candidate = true;
         } else if (a == "--text-mask-qualification") {
           if (o.text_mask_qualification) return false;
           o.text_mask_qualification = true;
@@ -1554,6 +1568,13 @@ namespace sbs_bench {
     const unsigned direct_geometry_input_count =
       (!o.direct_parallax_root.empty() ? 1u : 0u) +
       (!o.depth_coordinate_v2_manifest.empty() ? 1u : 0u);
+    if (o.capture_candidate && (o.artifacts != artifact_mode_e::evaluation || o.follow ||
+                                direct_geometry_input_count != 0u || o.output_every != 1 ||
+                                o.device_conditional_replay || o.device_conditional_replay_control ||
+                                o.text_mask_qualification)) {
+      BOOST_LOG(error) << "sbs-bench: --capture-candidate requires ordinary per-frame estimator evaluation";
+      return false;
+    }
     if (o.text_group_planes && !o.text_groups) {
       BOOST_LOG(error) << "sbs-bench: --text-group-planes requires --text-groups";
       return false;
@@ -2054,6 +2075,7 @@ namespace sbs_bench {
     ComPtr<ID3D11Buffer> raw_depth_stage;
     ComPtr<ID3D11Buffer> convex2x_model_input_stage;
     ComPtr<ID3D11Texture2D> structure_field_stage;
+    nlohmann::json candidate_hashes = nlohmann::json::object();
     ComPtr<ID3D11Texture2D> final_parallax_field_stage;
     ComPtr<ID3D11Buffer> depth_health_state_stage;
     // Evaluation authenticates the tagged depth-health state of every source observation.
@@ -2731,7 +2753,7 @@ namespace sbs_bench {
           }
         }
         if (
-          whole_clip_mode &&
+          (whole_clip_mode || o.capture_candidate) &&
           (
             !est.input_region.valid() || est.input_region.is_video_region() ||
             est.input_region.authority !=
@@ -3390,13 +3412,23 @@ namespace sbs_bench {
                                << " published no candidate-parallax structure field";
               return 6;
             }
+            const fs::path candidate_path = o.capture_candidate ?
+              fs::path(o.out) / ("candidate_" + output_id + ".f32") : fs::path {};
             if (!dump_structure_field_png(dev.Get(), ctx.Get(),
                                           est.v2_candidate_parallax.Get(),
-                                          fs::path(o.out) / sname, structure_field_stage)) {
+                                          fs::path(o.out) / sname, structure_field_stage, candidate_path)) {
               BOOST_LOG(error) << "sbs-bench: failed writing " << sname;
               return 6;
             }
 
+            if (o.capture_candidate) {
+              const auto digest = sha256_file_hex(candidate_path);
+              if (digest.empty() || candidate_hashes.contains(output_id)) {
+                BOOST_LOG(error) << "sbs-bench: failed authenticating " << candidate_path;
+                return 6;
+              }
+              candidate_hashes[output_id] = digest;
+            }
             if (device_conditional_replay_evidence) {
               // Private adaptive replay evidence records the complete atomic depth, text mask and plane field
               // sampled directly by the renderer.
@@ -4113,6 +4145,15 @@ namespace sbs_bench {
                "\"structure_source\": \"v2_candidate_parallax\", "
                "\"structure_file_pattern\": \"structure_<frame-id>.png\", "
                "\"structure_normalization\": \"per-frame-finite-minmax-16bit\"},\n";
+        }
+        if (o.capture_candidate) {
+          if (candidate_hashes.size() != completed_frame_count) return 6;
+          const nlohmann::json capture {
+            {"schema", 1}, {"source", "v2_candidate_parallax"}, {"units", "source-u"},
+            {"dtype", "float32-le"}, {"size", {est.field_width, est.field_height}},
+            {"sha256", candidate_hashes}
+          };
+          contract << "  \"candidate_capture\": " << capture.dump() << ",\n";
         }
         contract << "  \"parallax_v2_render\": "
                  << (external_direct_parallax_mode ? "false" : "true")

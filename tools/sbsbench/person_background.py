@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from eval_support import require_distinct_results
-from foreground_warp import project_strips, source_shift
+from foreground_warp import candidate_files, candidate_shift, project_strips, source_shift
 from sbsbench import prepared_content_rect
 from sbsbench_image_ops import _sample_rgb_uv, _sample_scalar_uv
 from sbsbench_io import indexed_files, load_depth, load_rgb, load_warp_mapping
@@ -136,7 +136,8 @@ def project_depth(raw, source_u, low, high):
     return np.where((source_u >= 0) & (source_u <= 1), codes, 0).astype(np.uint8)
 
 
-def preview(clip_dir, model, background, output_root, disparity, ratio, seed_depth=None, forward=False):
+def preview(clip_dir, model, background, output_root, disparity, ratio, seed_depth=None,
+            forward=False, candidate=False):
     run = clip_dir.parent
     clip = clip_dir.name
     results = json.loads((run / "results.json").read_text(encoding="utf-8"))
@@ -167,6 +168,7 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
         raise ValueError("Expected a fused DAV2 + ZipDepth capture")
     raw_files = indexed_files(str(clip_dir / "raw_*.f32"), "raw_")
     raw_shape = (manifest["raw_shape"]["height"], manifest["raw_shape"]["width"])
+    candidates = candidate_files(clip_dir, maps, raw_shape) if candidate else None
     low, high = depth_range(raw_files.values(), raw_shape)
     with Image.open(background) as image:
         plate = background_pair(image, size, disparity)
@@ -191,10 +193,15 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
         if seed_depth is not None:
             alpha = depth_matte(raw, size, rect, seed_depth)
             save_layer(out, "surface", frame_id, source, alpha, source_u)
-            if forward:
+            if forward or candidate:
                 shift = source_shift(source_u, alpha > 0)
-                for name, inset in (("strip", 0), ("forward", 4)):
-                    rgba = project_strips(source, alpha, shift, inset)
+                variants = [("strip", shift, 0, False), ("forward", shift, 4, False)]
+                if candidates is not None:
+                    direct = candidate_shift(candidates[frame_id], raw_shape, size)
+                    variants.extend([("candidate", direct, 0, False), ("candidate_edge", direct, 4, False),
+                                     ("guarded", direct, 4, True)])
+                for name, field, inset, guard in variants:
+                    rgba = project_strips(source, alpha, field, inset, guard=guard)
                     save_rgba(out / f"{name}_{frame_id:05d}.png", rgba[..., :3], rgba[..., 3:])
         if matte is not None:
             rgb, coverage = save_layer(out, "person", frame_id, *matte(source), source_u)
@@ -205,7 +212,8 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
         "clip": clip, "frames": sorted(maps), "capture_sha256": evidence["scored_artifact_sha256"],
         "depth_range": [low, high], "model_sha256": MODEL_SHA256 if model else None,
         "downsample_ratio": ratio if model else None, "background": background.name,
-        "background_disparity_px": disparity, "seed_depth": seed_depth, "forward": forward,
+        "background_disparity_px": disparity, "seed_depth": seed_depth,
+        "forward": forward or candidate, "candidate": candidate,
     }
 
 
@@ -229,10 +237,10 @@ def gallery(args):
         raise ValueError("Clip names must be distinct")
     if args.seed_depth is not None and not 0 < args.seed_depth <= 1:
         raise ValueError("Seed depth must be in (0, 1]")
-    if args.forward and args.seed_depth is None:
-        raise ValueError("--forward requires --seed-depth")
+    if (args.forward or args.candidate) and args.seed_depth is None:
+        raise ValueError("--forward and --candidate require --seed-depth")
     entries = [preview(path, args.model, args.background, args.out, args.disparity, args.ratio,
-                       args.seed_depth, args.forward)
+                       args.seed_depth, args.forward, args.candidate)
                for path in clips]
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     data = json.dumps(entries).replace("<", r"\u003c")
@@ -245,6 +253,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", type=Path, help="Optionally add RVM portraits with rvm_mobilenetv3_fp32.onnx")
     parser.add_argument("--seed-depth", type=float, help="Add depth-connected layers using SciPy, e.g. 0.75")
     parser.add_argument("--forward", action="store_true", help="Compare foreground strip projection with --seed-depth")
+    parser.add_argument("--candidate", action="store_true", help="Include --forward and pre-limiter GPU projection")
     parser.add_argument("--background", type=Path, required=True, help="Mono SDR background image")
     parser.add_argument("--out", type=Path, required=True, help="New directory outside the input and capture trees")
     parser.add_argument("--disparity", type=int, default=0, help="Background separation in pixels, positive behind")
