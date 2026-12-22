@@ -18,6 +18,10 @@
   canvas { display: block; width: 100%; height: clamp(220px, 55vh, 700px); object-fit: contain;
     background: #08090b; border-radius: 10px }
   canvas.transparent { background: repeating-conic-gradient(#25282d 0 25%, #30343a 0 50%) 0 0 / 32px 32px }
+  #focus[aria-pressed=true] { color: #171717; background: #ffbe64; border-color: transparent }
+  body.ambient { background: #08090b var(--light) center / cover fixed }
+  body.ambient canvas { background: transparent }
+  body.focus header, body.focus section { background: #101215d9; border-radius: 14px; padding: 12px }
   [hidden] { display: none }
   #status { color: #ffbe64 }
 </style>
@@ -25,6 +29,7 @@
   <header>
     <h1>前景换景 <small>Sunshine 3D</small></h1>
     <select id="clip" aria-label="片段"></select>
+    <button id="focus" hidden aria-pressed="true">Focus</button>
     <select id="mode" aria-label="前景">
       <option value="near">深度阈值</option><option value="surface">深度连通 · 反向映射</option>
       <option value="strip">深度连通 · 正向投影</option>
@@ -54,7 +59,8 @@
   </section>
   <section>
     <select id="scene" aria-label="背景">
-      <option value="plate">示例背景</option>
+      <option value="ambient" hidden>随片氛围光</option>
+      <option value="plate" selected>示例背景</option>
       <option value="transparent">透明背景</option>
       <option value="black">纯黑背景</option>
       <option value="white">纯白背景</option>
@@ -74,7 +80,8 @@
   const view = get('view'), ctx = view.getContext('2d', {willReadFrequently: true});
   const scene = get('scene'), cut = get('cut');
   const file = get('file'), play = get('play');
-  let timer, custom, request = 0;
+  const focusButton = get('focus');
+  let timer, custom, ambient, request = 0;
   clips.forEach((item, i) => clip.add(new Option(item.clip, i)));
   if (!clips[0].background) {
     document.title = '前景抠图 · Sunshine 3D';
@@ -86,6 +93,23 @@
     mode.value = clips[0].seed_depth ? 'surface' : 'person';
     eye.value = 'both';
   }
+  if (clips[0].focus) {
+    document.body.classList.add('focus');
+    document.title = 'Focus · Sunshine 3D';
+    document.querySelector('h1').firstChild.textContent = '前景模式 ';
+    focusButton.hidden = scene.hidden = false;
+    scene.querySelector('[value=plate]').hidden = !clips[0].background;
+    scene.querySelector('[value=ambient]').hidden = false;
+    scene.querySelector('[value=custom]').hidden = !clips[0].background;
+    scene.value = 'ambient';
+    eye.value = 'left';
+  }
+  const focused = () => focusButton.getAttribute('aria-pressed') === 'true';
+  focusButton.onclick = () => {
+    focusButton.setAttribute('aria-pressed', String(!focused()));
+    scene.disabled = mode.disabled = !focused();
+    draw();
+  };
 
   function load(url) {
     const img = new Image();
@@ -113,9 +137,9 @@
     const {clip: name, frames, background_disparity_px: gap} = clips[clip.value];
     const frame = String(frames[time.value]).padStart(5, '0');
     const root = encodeURIComponent(name) + '/';
-    const near = mode.value === 'near';
-    const connected = ['surface', 'strip', 'forward', 'candidate', 'candidate_edge', 'guarded'].includes(mode.value);
-    const composite = near || mode.value === 'person' || connected;
+    const layer = focused() ? mode.value : 'original';
+    const near = layer === 'near';
+    const composite = layer !== 'original' && layer !== 'depth';
     const transparent = composite && scene.value === 'transparent';
     view.classList.toggle('transparent', transparent);
     get('save').textContent = transparent ? '保存透明 PNG' : '保存当前画面';
@@ -123,10 +147,11 @@
     get('value').textContent = cut.value + '%';
     get('save').disabled = true;
     try {
-      const [img, depth, plate] = await Promise.all([
-        load(root + (near ? 'original' : mode.value) + '_' + frame + '.png'),
+      const [img, depth, plate, light] = await Promise.all([
+        load(root + (near ? 'original' : layer) + '_' + frame + '.png'),
         near && load(root + 'depth_' + frame + '.png'),
         composite && scene.value === 'plate' && load(root + 'plate.png'),
+        composite && scene.value === 'ambient' && load(root + 'ambient_' + frame + '.png'),
       ]);
       if (request !== id) return;
       const w = img.width / 2, h = img.height;
@@ -136,7 +161,16 @@
       if (near) applyDepth(depth, offset);
       ctx.drawImage(img, offset, 0);
       ctx.globalCompositeOperation = 'destination-over';
-      if (plate) {
+      document.body.classList.toggle('ambient', !!light);
+      ambient = light;
+      if (light) {
+        document.body.style.setProperty('--light', 'url("' + light.src + '")');
+        // One continuous backdrop behind the single-eye preview. SBS needs identical eye plates.
+        if (eye.value === 'both') {
+          ctx.drawImage(light, 0, 0, w, h);
+          ctx.drawImage(light, w, 0, w, h);
+        }
+      } else if (plate) {
         ctx.drawImage(plate, offset, 0);
       } else if (composite && scene.value === 'custom') {
         const scale = Math.max((w + gap) / custom.width, h / custom.height);
@@ -200,8 +234,17 @@
     pause();
     const item = clips[clip.value];
     const link = document.createElement('a');
-    link.download = [item.clip, mode.value, eye.value, item.frames[time.value]].join('_') + '.png';
-    link.href = view.toDataURL();
+    link.download = [item.clip, focused() ? mode.value : 'original', eye.value, item.frames[time.value]].join('_') + '.png';
+    let output = view;
+    if (ambient && eye.value !== 'both') {
+      output = document.createElement('canvas');
+      output.width = view.width;
+      output.height = view.height;
+      const dst = output.getContext('2d');
+      dst.drawImage(ambient, 0, 0, view.width, view.height);
+      dst.drawImage(view, 0, 0);
+    }
+    link.href = output.toDataURL();
     link.click();
   };
   document.querySelector('label').onkeydown = e => {

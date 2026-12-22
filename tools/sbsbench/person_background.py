@@ -118,6 +118,33 @@ def as_png(values):
     return Image.fromarray(np.rint(values.clip(0, 1) * 255).astype(np.uint8))
 
 
+def ambient_light(source, alpha, rect, previous=None):
+    """One low-frequency SDR backdrop shared by both eyes. History holds light only."""
+    from scipy.ndimage import gaussian_filter, maximum_filter
+
+    left, top, right, bottom = rect
+    picture = source[top:bottom, left:right]
+    # Exclude partial coverage and a safety rim before reducing to a light grid.
+    keep = maximum_filter(alpha[top:bottom, left:right], size=9) <= 0
+    shape = (32, 18)
+    if not keep.any():
+        return np.zeros((shape[1], shape[0], 3), np.float32) if previous is None else previous
+    # Resize color sums and weights separately to avoid dark silhouettes in the light.
+    def reduce_grid(plane):
+        return np.asarray(Image.fromarray(plane.astype(np.float32)).resize(shape, Image.Resampling.BOX))
+
+    weights = reduce_grid(keep)
+    sums = np.stack([reduce_grid(channel * keep) for channel in picture.transpose(2, 0, 1)], axis=2)
+    weight = gaussian_filter(weights, 2.5)[..., None]
+    light = gaussian_filter(sums, (2.5, 2.5, 0))
+    # Use the visible background average where the subject fills the entire neighborhood.
+    mean = picture[keep].mean(axis=0)
+    light = (light + 0.02 * mean) / (weight + 0.02)
+    if previous is not None and np.mean(np.abs(light - previous)) < 0.18:
+        light = previous + 0.15 * (light - previous)
+    return light
+
+
 def depth_range(paths, shape):
     """One slider scale per shot. Never rescale individual frames to their extrema."""
     samples = [load_depth(path, shape)[::8, ::8].copy() for path in paths]
@@ -137,7 +164,7 @@ def project_depth(raw, source_u, low, high):
 
 
 def preview(clip_dir, model, background, output_root, disparity, ratio, seed_depth=None,
-            forward=False, candidate=False):
+            forward=False, candidate=False, focus=False):
     run = clip_dir.parent
     clip = clip_dir.name
     results = json.loads((run / "results.json").read_text(encoding="utf-8"))
@@ -169,7 +196,7 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
     raw_files = indexed_files(str(clip_dir / "raw_*.f32"), "raw_")
     raw_shape = (manifest["raw_shape"]["height"], manifest["raw_shape"]["width"])
     candidates = candidate_files(clip_dir, maps, raw_shape) if candidate else None
-    if background is None and seed_depth is None and model is None:
+    if seed_depth is None and (focus or (background is None and model is None)):
         seed_depth = 0.75
     plate = None
     limits = None
@@ -185,12 +212,14 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
     out.mkdir(parents=True, exist_ok=False)
     if plate is not None:
         as_png(plate).save(out / "plate.png")
+    light = None
     for frame_id in sorted(maps):
         source_u = load_warp_mapping(maps[frame_id], shape)
         raw = load_depth(raw_files[frame_id], raw_shape)
         if limits is not None:
             depth = project_depth(raw, source_u, *limits)
             Image.fromarray(depth).save(out / f"depth_{frame_id:05d}.png")
+        if limits is not None or focus:
             shutil.copyfile(originals[frame_id], out / f"original_{frame_id:05d}.png")
         if matte is None and seed_depth is None:
             continue
@@ -200,6 +229,9 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
         if seed_depth is not None:
             alpha = depth_matte(raw, size, rect, seed_depth)
             save_layer(out, "surface", frame_id, source, alpha, source_u)
+            if focus:
+                light = ambient_light(source, alpha, rect, light)
+                as_png(light * 0.58).save(out / f"ambient_{frame_id:05d}.png")
             if forward or candidate:
                 shift = source_shift(source_u, alpha > 0)
                 variants = [("strip", shift, 0, False), ("forward", shift, 4, False)]
@@ -221,7 +253,7 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
         "depth_range": limits, "model_sha256": MODEL_SHA256 if model else None,
         "downsample_ratio": ratio if model else None, "background": background.name if background else None,
         "background_disparity_px": disparity, "seed_depth": seed_depth,
-        "forward": forward or candidate, "candidate": candidate,
+        "forward": forward or candidate, "candidate": candidate, "focus": focus,
     }
 
 
@@ -248,7 +280,7 @@ def gallery(args):
     if (args.forward or args.candidate) and args.seed_depth is None:
         raise ValueError("--forward and --candidate require --seed-depth")
     entries = [preview(path, args.model, args.background, args.out, args.disparity, args.ratio,
-                       args.seed_depth, args.forward, args.candidate)
+                       args.seed_depth, args.forward, args.candidate, args.focus)
                for path in clips]
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     data = json.dumps(entries).replace("<", r"\u003c")
@@ -263,6 +295,7 @@ if __name__ == "__main__":
     parser.add_argument("--forward", action="store_true", help="Compare foreground strip projection with --seed-depth")
     parser.add_argument("--candidate", action="store_true", help="Include --forward and pre-limiter GPU projection")
     parser.add_argument("--background", type=Path, help="Optional SDR scene for the background comparison gallery")
+    parser.add_argument("--focus", action="store_true", help="Preview Focus with video-derived ambient light")
     parser.add_argument("--out", type=Path, required=True, help="New directory outside the input and capture trees")
     parser.add_argument("--disparity", type=int, default=0, help="Background separation in pixels, positive behind")
     parser.add_argument("--ratio", type=float, help="RVM downsample ratio, default caps the long side at 512")

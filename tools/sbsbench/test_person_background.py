@@ -141,6 +141,28 @@ class ForegroundWarpTest(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional connected-depth preview needs SciPy")
 class SurfaceTest(unittest.TestCase):
+    def test_ambient_excludes_foreground_and_preparation_bars(self):
+        source = np.zeros((72, 160, 3), np.float32)
+        source[:, 16:144, 2] = 1
+        source[:, 48:112] = [1, 0, 0]
+        alpha = np.zeros(source.shape[:2], np.float32)
+        alpha[:, 48:112] = 0.2
+        light = portrait.ambient_light(source, alpha, (16, 0, 144, 72))
+        np.testing.assert_allclose(light[..., 2], 1, atol=1e-5)
+        np.testing.assert_array_equal(light[..., :2], 0)
+
+    def test_ambient_smooths_drift_resets_on_cut_and_holds_when_covered(self):
+        source = np.zeros((72, 128, 3), np.float32)
+        alpha = np.zeros(source.shape[:2], np.float32)
+        rect = (0, 0, 128, 72)
+        initial = portrait.ambient_light(source, alpha, rect)
+        light = portrait.ambient_light(source + 0.1, alpha, rect, initial)
+        self.assertTrue(np.all((light > 0) & (light < 0.1)))
+        cut = portrait.ambient_light(source + 1, alpha, rect, light)
+        np.testing.assert_allclose(cut, 1)
+        np.testing.assert_array_equal(portrait.ambient_light(source, alpha + 1, rect, cut), cut)
+        np.testing.assert_array_equal(portrait.ambient_light(source, alpha + 1, rect), 0)
+
     def test_grow_down_slope_stop_at_cliff_in_both_directions(self):
         depth = np.zeros((25, 60), np.float32)
         depth[5:20, 8:18] = 0.9

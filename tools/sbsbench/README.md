@@ -307,6 +307,14 @@ with a seed of 0.75 and the existing native backward warp. Both eyes are packed 
 `surface_*.png`. The checkerboard is only a preview. Saving a single eye or the pair
 preserves the PNG alpha channel.
 
+Add `--focus` to preview the headset interaction locally. Toggle Focus to compare with the
+original SBS frame, or select black, transparency or ambient light. Ambient light is a 32×18
+color grid from the current source background. The estimate excludes declared padding, the
+foreground and its rim. It averages slowly across frames, resets on a large color change and
+holds the last grid if the subject covers the shot. Both eyes use the same dimmed light grid.
+Only the light has history. A transparent export carries the original backward-warped matte.
+This browser prototype does not change the Android XR controls or transmit alpha to the headset.
+
 Add `--background "C:/path/to/scene.jpg" --disparity 12` to the gallery command for the
 optional replacement and comparison controls. Switch between the original, depth and cutout
 views, adjust the depth threshold, or select another local background. Save the current frame in
