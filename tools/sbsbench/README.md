@@ -327,6 +327,25 @@ Inspect thin subjects, people filling most of a row, and overlapping objects. A 
 object may lack a seed. A smooth bridge in the depth estimate can join separate objects, and the
 decision can switch between frames. This experiment does not change the native disparity field.
 
+Add `--forward` alongside `--seed-depth 0.75` to export two more packed RGBA layers. Switch
+between the three connected-depth views on the same frame. All use the same source matte.
+
+- `surface` samples the captured inverse maps directly.
+- `strip` inverts the two maps at source centers, takes half the left-minus-right position
+  difference, and projects horizontal foreground strips with opposite signs. A single visible
+  eye supplies the shift near the frame boundary. Missing shifts use horizontal interpolation.
+- `forward` carries the shift four source pixels inside each strip out to its edge. Runs of
+  nine pixels or fewer translate at the midpoint shift. This tests sensitivity to the depth
+  ramp around silhouettes. It can change apparent depth and flatten genuine narrow detail.
+
+The projected strips interpolate premultiplied color and opacity, cover fractional pixel spans
+at both ends and resolve overlapping spans nearest first. Transparent gaps show the chosen plate.
+The experiment inherits the native conditioned disparity scale. It does not reconstruct hidden
+parts of the foreground or test a replacement for the GPU field producer. This is a CPU preview,
+with no runtime timing or native regression verdict. Compare moving contours as well as stills.
+A smaller left/right width difference is useful for a symmetric test object, but does not by
+itself establish correct geometry for a real subject.
+
 For a human-only comparison, add `--model C:/path/to/rvm_mobilenetv3_fp32.onnx` to the gallery
 command. Use [Robust Video Matting v1.0.0](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0)
 and ONNX Runtime in the same interpreter. The script checks the model digest and runs one recurrent

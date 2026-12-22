@@ -9,6 +9,64 @@ import numpy as np
 from PIL import Image
 
 import person_background as portrait
+from foreground_warp import project_strips, source_shift
+
+
+class ForegroundWarpTest(unittest.TestCase):
+    def test_recover_signed_disparity_at_clipped_edges(self):
+        x = np.arange(12, dtype=np.float32) + 0.5
+        mapping = np.stack([np.r_[x - d, x + d] / len(x) for d in (1.25, -2.5)])
+        shift = source_shift(mapping, np.ones((2, 12), bool))
+        np.testing.assert_allclose(shift, np.repeat([[1.25], [-2.5]], 12, axis=1), atol=1e-5)
+
+    def test_fractional_translation_of_single_pixel_and_empty_row(self):
+        alpha = np.zeros((2, 5))
+        alpha[0, 2] = 0.8
+        color = np.ones((2, 5, 3))
+        color[0, 2] = (1, 0, 0)
+        out = project_strips(color, alpha, np.full_like(alpha, 0.25), 4)
+        np.testing.assert_allclose(out[0, :, 3], [0, 0, 0.6, 0.2, 0, 0, 0.2, 0.6, 0, 0])
+        np.testing.assert_array_equal(out[..., 0], out[..., 3])
+        np.testing.assert_array_equal(out[..., 1:3], 0)
+        np.testing.assert_array_equal(out[1], 0)
+
+    def test_expanding_run_has_no_point_splat_holes(self):
+        alpha = np.array([[0, 1, 1, 1, 1, 0, 0, 0]])
+        shift = np.array([[0, 0, 0.75, 1.5, 2.25, 0, 0, 0]])
+        out = project_strips(np.ones((1, 8, 3)), alpha, shift, 0)
+        np.testing.assert_allclose(out[0, :8, 3], [0, 1, 1, 1, 1, 1, 1, 0.25])
+        np.testing.assert_allclose(out[0, 8:, 3], [0, 1, 0.75, 0, 0, 0, 0, 0])
+
+    def test_near_fragment_wins_overlap_and_reveals_far_through_alpha(self):
+        alpha = np.array([[0, 0.75, 0, 1, 0]], np.float32)
+        color = np.zeros((1, 5, 3))
+        color[0, 1], color[0, 3] = (1, 0, 0), (0, 0, 1)
+        out = project_strips(color, alpha, np.array([[0, 2, 0, 0, 0]]), 4)
+        np.testing.assert_allclose(out[0, 3], [0.75, 0, 0.25, 1])
+        np.testing.assert_allclose(out[0, 8], [0, 0, 1, 1])
+        self.assertEqual(out[..., 3].sum(), 2)
+
+    def test_adjacent_partial_footprints_cover_the_whole_pixel(self):
+        alpha = np.array([[0, 1, 0, 1, 0]])
+        shift = np.array([[0, 0.5, 0, -0.5, 0]])
+        color = np.zeros((1, 5, 3))
+        color[0, 1], color[0, 3] = (1, 0, 0), (0, 0, 1)
+        out = project_strips(color, alpha, shift, 4)
+        np.testing.assert_allclose(out[0, 2], [0.5, 0, 0.5, 1])
+
+    def test_edge_inset_preserves_interior_relief_and_thin_width(self):
+        alpha = np.zeros((2, 32))
+        alpha[0, 4:28] = alpha[1, 10:16] = 1
+        color = np.zeros((2, 32, 3))
+        color[0, 16] = 1
+        shift = np.zeros_like(alpha)
+        shift[0, 8:24] = 1
+        shift[0, 15:18] = [1.5, 2, 1.5]
+        shift[1, 10:16] = np.linspace(0, 2, 6)
+        out = project_strips(color, alpha, shift, 4)
+        np.testing.assert_array_equal(out[0, [18, 32 + 14], 0], 1)
+        for eye in np.split(out, 2, axis=1):
+            np.testing.assert_allclose(eye[..., 3].sum(axis=1), [24, 6])
 
 
 @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional connected-depth preview needs SciPy")

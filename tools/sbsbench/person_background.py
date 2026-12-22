@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from eval_support import require_distinct_results
+from foreground_warp import project_strips, source_shift
 from sbsbench import prepared_content_rect
 from sbsbench_image_ops import _sample_rgb_uv, _sample_scalar_uv
 from sbsbench_io import indexed_files, load_depth, load_rgb, load_warp_mapping
@@ -135,7 +136,7 @@ def project_depth(raw, source_u, low, high):
     return np.where((source_u >= 0) & (source_u <= 1), codes, 0).astype(np.uint8)
 
 
-def preview(clip_dir, model, background, output_root, disparity, ratio, seed_depth=None):
+def preview(clip_dir, model, background, output_root, disparity, ratio, seed_depth=None, forward=False):
     run = clip_dir.parent
     clip = clip_dir.name
     results = json.loads((run / "results.json").read_text(encoding="utf-8"))
@@ -190,6 +191,11 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
         if seed_depth is not None:
             alpha = depth_matte(raw, size, rect, seed_depth)
             save_layer(out, "surface", frame_id, source, alpha, source_u)
+            if forward:
+                shift = source_shift(source_u, alpha > 0)
+                for name, inset in (("strip", 0), ("forward", 4)):
+                    rgba = project_strips(source, alpha, shift, inset)
+                    save_rgba(out / f"{name}_{frame_id:05d}.png", rgba[..., :3], rgba[..., 3:])
         if matte is not None:
             rgb, coverage = save_layer(out, "person", frame_id, *matte(source), source_u)
             as_png(rgb + plate * (1 - coverage)).save(out / f"sbs_{frame_id:05d}.png")
@@ -199,16 +205,20 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
         "clip": clip, "frames": sorted(maps), "capture_sha256": evidence["scored_artifact_sha256"],
         "depth_range": [low, high], "model_sha256": MODEL_SHA256 if model else None,
         "downsample_ratio": ratio if model else None, "background": background.name,
-        "background_disparity_px": disparity, "seed_depth": seed_depth,
+        "background_disparity_px": disparity, "seed_depth": seed_depth, "forward": forward,
     }
 
 
 def save_layer(out, name, frame_id, color, alpha, source_u):
     rgb, coverage = project_person(color, alpha, source_u)
+    save_rgba(out / f"{name}_{frame_id:05d}.png", rgb, coverage)
+    return rgb, coverage
+
+
+def save_rgba(path, rgb, coverage):
     # PNG stores straight alpha. This layer can be reused against other scenes.
     straight = np.divide(rgb, coverage, out=np.zeros_like(rgb), where=coverage > 0)
-    as_png(np.dstack((straight, coverage))).save(out / f"{name}_{frame_id:05d}.png")
-    return rgb, coverage
+    as_png(np.dstack((straight, coverage))).save(path)
 
 
 def gallery(args):
@@ -219,7 +229,10 @@ def gallery(args):
         raise ValueError("Clip names must be distinct")
     if args.seed_depth is not None and not 0 < args.seed_depth <= 1:
         raise ValueError("Seed depth must be in (0, 1]")
-    entries = [preview(path, args.model, args.background, args.out, args.disparity, args.ratio, args.seed_depth)
+    if args.forward and args.seed_depth is None:
+        raise ValueError("--forward requires --seed-depth")
+    entries = [preview(path, args.model, args.background, args.out, args.disparity, args.ratio,
+                       args.seed_depth, args.forward)
                for path in clips]
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     data = json.dumps(entries).replace("<", r"\u003c")
@@ -231,6 +244,7 @@ if __name__ == "__main__":
     parser.add_argument("--clip-dir", type=Path, nargs="+", required=True, help="Clip folders from completed runs")
     parser.add_argument("--model", type=Path, help="Optionally add RVM portraits with rvm_mobilenetv3_fp32.onnx")
     parser.add_argument("--seed-depth", type=float, help="Add depth-connected layers using SciPy, e.g. 0.75")
+    parser.add_argument("--forward", action="store_true", help="Compare foreground strip projection with --seed-depth")
     parser.add_argument("--background", type=Path, required=True, help="Mono SDR background image")
     parser.add_argument("--out", type=Path, required=True, help="New directory outside the input and capture trees")
     parser.add_argument("--disparity", type=int, default=0, help="Background separation in pixels, positive behind")

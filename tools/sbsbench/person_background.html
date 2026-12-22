@@ -24,7 +24,9 @@
     <h1>前景换景 <small>Sunshine 3D</small></h1>
     <select id="clip" aria-label="片段"></select>
     <select id="mode" aria-label="前景">
-      <option value="near">深度阈值</option><option value="surface">深度连通抠图</option>
+      <option value="near">深度阈值</option><option value="surface">深度连通 · 反向映射</option>
+      <option value="strip">深度连通 · 正向投影</option>
+      <option value="forward">深度连通 · 正向投影＋边缘修正</option>
       <option value="person">人物抠图 · RVM</option>
       <option value="depth">深度图</option><option value="original">原始 3D</option>
     </select>
@@ -96,9 +98,10 @@
     const frame = String(frames[time.value]).padStart(5, '0');
     const root = encodeURIComponent(name) + '/';
     const near = mode.value === 'near';
-    const composite = near || mode.value === 'person' || mode.value === 'surface';
+    const connected = ['surface', 'strip', 'forward'].includes(mode.value);
+    const composite = near || mode.value === 'person' || connected;
     cut.disabled = !near;
-    get('value').textContent = near ? cut.value + '%' : mode.value === 'surface'
+    get('value').textContent = near ? cut.value + '%' : connected
       ? '起始深度 ' + Math.round(clips[clip.value].seed_depth * 100) + '%' : '—';
     get('save').disabled = true;
     try {
@@ -159,6 +162,9 @@
   clip.onchange = () => {
     mode.querySelector('[value=person]').disabled = !clips[clip.value].model_sha256;
     mode.querySelector('[value=surface]').disabled = !clips[clip.value].seed_depth;
+    for (const value of ['strip', 'forward']) {
+      mode.querySelector('[value=' + value + ']').hidden = !clips[clip.value].forward;
+    }
     time.max = clips[clip.value].frames.length - 1;
     time.value = 0;
     draw();
@@ -195,6 +201,7 @@
     }
   };
   if (clips[0].seed_depth) mode.value = 'surface';
+  if (clips[0].forward) mode.value = 'forward';
   clip.onchange();
 </script>
 </html>
