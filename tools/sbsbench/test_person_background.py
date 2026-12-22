@@ -1,6 +1,7 @@
 """Portrait preview invariants, independent of the optional model and native harness."""
 
 import hashlib
+import importlib.util
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,40 @@ import numpy as np
 from PIL import Image
 
 import person_background as portrait
+
+
+@unittest.skipUnless(importlib.util.find_spec("scipy"), "optional connected-depth preview needs SciPy")
+class SurfaceTest(unittest.TestCase):
+    def test_grow_down_slope_stop_at_cliff_in_both_directions(self):
+        depth = np.zeros((25, 60), np.float32)
+        depth[5:20, 8:18] = 0.9
+        depth[5:20, 18:30] = np.linspace(0.88, 0.60, 12)
+        depth[5:20, 30:39] = 0.48
+        depth[20:, 8:18] = 0.55
+        alpha = portrait.connected_foreground(depth, 0.75)
+        np.testing.assert_array_equal(alpha[5:20, 8:30], 1)
+        np.testing.assert_array_equal(alpha[:, 30:], 0)
+        np.testing.assert_array_equal(alpha[20:], 0)
+
+    def test_wide_subject_and_disconnected_spike(self):
+        depth = np.zeros((16, 60), np.float32)
+        depth[:, 2:36] = 0.85
+        depth[3:13, 45:53] = 0.6
+        depth[7, 49] = 1
+        alpha = portrait.connected_foreground(depth, 0.75)
+        np.testing.assert_array_equal(alpha[:, 2:36], 1)
+        np.testing.assert_array_equal(alpha[:, 36:], 0)
+
+    def test_sloping_floor_and_padding_do_not_supply_seeds(self):
+        depth = np.zeros((40, 60), np.float32)
+        depth[:, 8:52] = np.linspace(0, 1, 40)[:, None]
+        depth[:, :8] = 10
+        rect = (8, 0, 52, 40)
+        np.testing.assert_array_equal(portrait.depth_matte(depth, (60, 40), rect, 0.75), 0)
+        depth[5:20, 16:28] = 1
+        alpha = portrait.depth_matte(depth, (60, 40), rect, 0.75)
+        np.testing.assert_array_equal(alpha[:, :8], 0)
+        np.testing.assert_array_equal(alpha[6:19, 17:27], 1)
 
 
 class PersonBackgroundTest(unittest.TestCase):

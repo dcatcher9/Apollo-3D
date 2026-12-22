@@ -314,6 +314,19 @@ uses future frames. It does not change the live renderer, scoring or depth contr
 Nearby floor, scenery and foreground props may all survive. Fine boundaries may carry original
 background color and the existing eye warp can still stretch silhouettes.
 
+Add `--seed-depth 0.75` to compare a connected foreground against the slider. This optional
+diagnostic needs SciPy in the same interpreter and no segmentation model. It samples the raw
+fused depth at source pixel centers, excludes declared preparation padding and scales the current
+picture by its P01 and P99. A 5×5 near patch above the row's lower quartile seeds a surface.
+Four-way connectivity permits gradual changes within an object but stops at abrupt depth jumps.
+The two eyes sample the same premultiplied source layer through their native inverse maps.
+`surface_*.png` stores packed RGBA. The seed level is fixed during generation. The interactive
+threshold applies only to the separate per-clip depth view.
+
+Inspect thin subjects, people filling most of a row, and overlapping objects. A thin isolated
+object may lack a seed. A smooth bridge in the depth estimate can join separate objects, and the
+decision can switch between frames. This experiment does not change the native disparity field.
+
 For a human-only comparison, add `--model C:/path/to/rvm_mobilenetv3_fp32.onnx` to the gallery
 command. Use [Robust Video Matting v1.0.0](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0)
 and ONNX Runtime in the same interpreter. The script checks the model digest and runs one recurrent

@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from eval_support import require_distinct_results
+from sbsbench import prepared_content_rect
 from sbsbench_image_ops import _sample_rgb_uv, _sample_scalar_uv
 from sbsbench_io import indexed_files, load_depth, load_rgb, load_warp_mapping
 
@@ -69,6 +70,49 @@ def project_person(color, alpha, source_u):
     return rgb, coverage[..., None]
 
 
+def connected_foreground(depth, seed_depth):
+    """Grow near seeds along continuous surfaces, stopping at depth cliffs."""
+    from scipy.ndimage import label, minimum_filter
+
+    # A close subject can occupy over half a row. Use the farther quartile
+    # to avoid mistaking the middle of a wide torso for the floor.
+    relative = depth - np.quantile(depth, 0.25, axis=1, keepdims=True).astype(np.float32)
+    eligible = (relative > 0.03) & (depth > seed_depth * 0.5)
+    # A spike at a cliff must not authorize the entire adjacent surface.
+    seeds = minimum_filter((relative >= 0.09) & (depth >= seed_depth), size=5)
+    if not seeds.any():
+        return np.zeros_like(depth)
+    # Insert one cell between neighboring pixels so a jump blocks only
+    # the crossing, without deleting either of its endpoints.
+    h, w = depth.shape
+    jump = 0.045
+    graph = np.zeros((2 * h - 1, 2 * w - 1), dtype=bool)
+    graph[::2, ::2] = eligible
+    graph[::2, 1::2] = eligible[:, :-1] & eligible[:, 1:] & (np.abs(np.diff(depth, axis=1)) < jump)
+    graph[1::2, ::2] = eligible[:-1] & eligible[1:] & (np.abs(np.diff(depth, axis=0)) < jump)
+    components, count = label(graph)
+    pixels = components[::2, ::2]
+    keep = np.zeros(count + 1, dtype=bool)
+    keep[pixels[seeds]] = True
+    t = np.clip((relative - 0.03) / 0.06, 0, 1)
+    return keep[pixels] * t * t * (3 - 2 * t)
+
+
+def depth_matte(raw, size, rect, seed_depth):
+    """One matte from the current fused model result, before parallax conditioning."""
+    width, height = size
+    left, top, right, bottom = rect
+    u = (np.arange(left, right, dtype=np.float32) + 0.5) / width
+    v = (np.arange(top, bottom, dtype=np.float32)[:, None] + 0.5) / height
+    depth = _sample_scalar_uv(raw, u, v)
+    low, high = np.percentile(depth, (1, 99))
+    matte = np.zeros((height, width), np.float32)
+    if high > low:
+        normalized = (depth - np.float32(low)) / np.float32(high - low)
+        matte[top:bottom, left:right] = connected_foreground(normalized, seed_depth)
+    return matte
+
+
 def as_png(values):
     return Image.fromarray(np.rint(values.clip(0, 1) * 255).astype(np.uint8))
 
@@ -91,7 +135,7 @@ def project_depth(raw, source_u, low, high):
     return np.where((source_u >= 0) & (source_u <= 1), codes, 0).astype(np.uint8)
 
 
-def preview(clip_dir, model, background, output_root, disparity, ratio):
+def preview(clip_dir, model, background, output_root, disparity, ratio, seed_depth=None):
     run = clip_dir.parent
     clip = clip_dir.name
     results = json.loads((run / "results.json").read_text(encoding="utf-8"))
@@ -107,6 +151,9 @@ def preview(clip_dir, model, background, output_root, disparity, ratio):
         raise ValueError("Requires an ordinary V2 estimator capture")
     shape = json.loads((clip_dir / "warp_map_shape.json").read_text(encoding="utf-8"))
     size = (shape["source_width"], shape["source_height"])
+    rect = (0, 0, *size)
+    if "preparation_geometry" in evidence:
+        rect = prepared_content_rect(evidence["preparation_geometry"], size[::-1])
     if (size != (shape["eye_width"], shape["eye_height"]) or
             shape["content_scale_x"] != 1 or shape["content_scale_y"] != 1):
         raise ValueError("Only 1:1 full-frame SDR captures are supported")
@@ -135,25 +182,33 @@ def preview(clip_dir, model, background, output_root, disparity, ratio):
         depth = project_depth(raw, source_u, low, high)
         Image.fromarray(depth).save(out / f"depth_{frame_id:05d}.png")
         shutil.copyfile(originals[frame_id], out / f"original_{frame_id:05d}.png")
-        if matte is None:
+        if matte is None and seed_depth is None:
             continue
         source = load_rgb(frames[frame_id])
         if source.shape[:2] != size[::-1]:
             raise ValueError(f"Frame {frame_id} does not match the source geometry")
-        color, alpha = matte(source)
-        rgb, coverage = project_person(color, alpha, source_u)
-        as_png(rgb + plate * (1 - coverage)).save(out / f"sbs_{frame_id:05d}.png")
-        # PNG stores straight alpha. This layer can be reused against other scenes.
-        straight = np.divide(rgb, coverage, out=np.zeros_like(rgb), where=coverage > 0)
-        as_png(np.dstack((straight, coverage))).save(out / f"person_{frame_id:05d}.png")
+        if seed_depth is not None:
+            alpha = depth_matte(raw, size, rect, seed_depth)
+            save_layer(out, "surface", frame_id, source, alpha, source_u)
+        if matte is not None:
+            rgb, coverage = save_layer(out, "person", frame_id, *matte(source), source_u)
+            as_png(rgb + plate * (1 - coverage)).save(out / f"sbs_{frame_id:05d}.png")
 
     print(f"{clip}: wrote {len(maps)} stereo frames to {out}", flush=True)
     return {
         "clip": clip, "frames": sorted(maps), "capture_sha256": evidence["scored_artifact_sha256"],
         "depth_range": [low, high], "model_sha256": MODEL_SHA256 if model else None,
         "downsample_ratio": ratio if model else None, "background": background.name,
-        "background_disparity_px": disparity,
+        "background_disparity_px": disparity, "seed_depth": seed_depth,
     }
+
+
+def save_layer(out, name, frame_id, color, alpha, source_u):
+    rgb, coverage = project_person(color, alpha, source_u)
+    # PNG stores straight alpha. This layer can be reused against other scenes.
+    straight = np.divide(rgb, coverage, out=np.zeros_like(rgb), where=coverage > 0)
+    as_png(np.dstack((straight, coverage))).save(out / f"{name}_{frame_id:05d}.png")
+    return rgb, coverage
 
 
 def gallery(args):
@@ -162,7 +217,9 @@ def gallery(args):
     clips = [path.resolve() for path in args.clip_dir]
     if len({path.name.casefold() for path in clips}) != len(clips):
         raise ValueError("Clip names must be distinct")
-    entries = [preview(path, args.model, args.background, args.out, args.disparity, args.ratio)
+    if args.seed_depth is not None and not 0 < args.seed_depth <= 1:
+        raise ValueError("Seed depth must be in (0, 1]")
+    entries = [preview(path, args.model, args.background, args.out, args.disparity, args.ratio, args.seed_depth)
                for path in clips]
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     data = json.dumps(entries).replace("<", r"\u003c")
@@ -173,6 +230,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clip-dir", type=Path, nargs="+", required=True, help="Clip folders from completed runs")
     parser.add_argument("--model", type=Path, help="Optionally add RVM portraits with rvm_mobilenetv3_fp32.onnx")
+    parser.add_argument("--seed-depth", type=float, help="Add depth-connected layers using SciPy, e.g. 0.75")
     parser.add_argument("--background", type=Path, required=True, help="Mono SDR background image")
     parser.add_argument("--out", type=Path, required=True, help="New directory outside the input and capture trees")
     parser.add_argument("--disparity", type=int, default=0, help="Background separation in pixels, positive behind")

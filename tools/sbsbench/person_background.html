@@ -24,7 +24,8 @@
     <h1>前景换景 <small>Sunshine 3D</small></h1>
     <select id="clip" aria-label="片段"></select>
     <select id="mode" aria-label="前景">
-      <option value="near">深度抠图</option><option value="person">人物抠图 · RVM</option>
+      <option value="near">深度阈值</option><option value="surface">深度连通抠图</option>
+      <option value="person">人物抠图 · RVM</option>
       <option value="depth">深度图</option><option value="original">原始 3D</option>
     </select>
     <select id="eye" aria-label="视角">
@@ -95,9 +96,10 @@
     const frame = String(frames[time.value]).padStart(5, '0');
     const root = encodeURIComponent(name) + '/';
     const near = mode.value === 'near';
-    const composite = near || mode.value === 'person';
+    const composite = near || mode.value === 'person' || mode.value === 'surface';
     cut.disabled = !near;
-    get('value').textContent = near ? cut.value + '%' : '—';
+    get('value').textContent = near ? cut.value + '%' : mode.value === 'surface'
+      ? '起始深度 ' + Math.round(clips[clip.value].seed_depth * 100) + '%' : '—';
     get('save').disabled = true;
     try {
       const [img, depth, plate] = await Promise.all([
@@ -156,6 +158,7 @@
   time.oninput = () => { pause(); draw(); };
   clip.onchange = () => {
     mode.querySelector('[value=person]').disabled = !clips[clip.value].model_sha256;
+    mode.querySelector('[value=surface]').disabled = !clips[clip.value].seed_depth;
     time.max = clips[clip.value].frames.length - 1;
     time.value = 0;
     draw();
@@ -163,7 +166,7 @@
   mode.onchange = eye.onchange = draw;
   cut.oninput = draw;
   scene.onchange = () => {
-    if (mode.value !== 'person') mode.value = 'near';
+    if (mode.value === 'original' || mode.value === 'depth') mode.value = 'near';
     draw();
   };
   get('save').onclick = () => {
@@ -191,6 +194,7 @@
       get('status').textContent = '请换一张可读取的图片';
     }
   };
+  if (clips[0].seed_depth) mode.value = 'surface';
   clip.onchange();
 </script>
 </html>
