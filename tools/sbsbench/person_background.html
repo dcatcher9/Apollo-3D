@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>前景换景 · Sunshine 3D</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #131518; color: #f6f6f6; font: 15px system-ui,sans-serif; color-scheme: dark }
+  main { width: min(1240px, 94%); margin: 3vh auto }
+  header, section { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 18px 0 }
+  h1 { margin: 0 auto 0 0; font-size: 23px; font-weight: 600 }
+  small, output { color: #b6bec6; font: 14px ui-monospace, monospace }
+  button, select, label { border: 1px solid #464a53; border-radius: 8px; padding: 8px 14px;
+    background: #25292e; color: inherit; font: inherit; cursor: pointer }
+  button:hover, label:hover, select:hover { border-color: #ffbe64 }
+  label, #play { color: #191919; background: #ffbe64; border-color: transparent; font-weight: 600 }
+  input { flex: 1; min-width: 100px; accent-color: #ffbe64 }
+  canvas { display: block; width: 100%; height: clamp(220px, 55vh, 700px); object-fit: contain;
+    background: #08090b; border-radius: 10px }
+  #status { color: #ffbe64 }
+</style>
+<main>
+  <header>
+    <h1>前景换景 <small>Sunshine 3D</small></h1>
+    <select id="clip" aria-label="片段"></select>
+    <select id="mode" aria-label="前景">
+      <option value="near">深度抠图</option><option value="person">人物抠图 · RVM</option>
+      <option value="depth">深度图</option><option value="original">原始 3D</option>
+    </select>
+    <select id="eye" aria-label="视角">
+      <option value="left">左眼</option><option value="right">右眼</option><option value="both">双眼 SBS</option>
+    </select>
+  </header>
+  <canvas id="view"></canvas>
+  <section>
+    <button id="play">播放</button>
+    <input type="range" id="time" min="0" value="0" aria-label="逐帧查看">
+    <output id="counter"></output>
+    <small>慢放 · 8 帧/秒</small>
+  </section>
+  <section>
+    <span>保留更多</span>
+    <input type="range" id="cut" min="0" max="100" value="35" aria-label="相对深度阈值">
+    <span>只保留近处</span>
+    <output id="value"></output>
+  </section>
+  <section>
+    <select id="scene" aria-label="背景">
+      <option value="plate">示例背景</option>
+      <option value="black">纯黑背景</option>
+      <option value="white">纯白背景</option>
+      <option value="custom" disabled>自选背景</option>
+    </select>
+    <label for="file" role="button" tabindex="0">选择背景图片</label>
+    <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+    <button id="save">保存当前画面</button>
+    <small id="note"></small>
+    <span id="status" role="status"></span>
+  </section>
+</main>
+<script>
+  const clips = /*CLIPS*/[];
+  const get = id => document.getElementById(id);
+  const clip = get('clip'), mode = get('mode'), eye = get('eye'), time = get('time');
+  const view = get('view'), ctx = view.getContext('2d', {willReadFrequently: true});
+  const scene = get('scene'), cut = get('cut');
+  const file = get('file'), play = get('play');
+  let timer, custom, request = 0;
+  clips.forEach((item, i) => clip.add(new Option(item.clip, i)));
+
+  function load(url) {
+    const img = new Image();
+    img.src = url;
+    return img.decode().then(() => img);
+  }
+
+  function applyDepth(depth, x) {
+    ctx.drawImage(depth, x, 0);
+    const mask = ctx.getImageData(0, 0, view.width, view.height);
+    const threshold = Number(cut.value) / 100;
+    // Smooth the depth cut over 6% of the shot range. Code zero is always outside.
+    for (let i = 0; i < mask.data.length; i += 4) {
+      const code = mask.data[i];
+      const t = Math.max(0, Math.min(1, ((code - 1) / 254 - threshold) / 0.06 + 0.5));
+      mask.data[i + 3] = code ? 255 * t * t * (3 - 2 * t) : 0;
+    }
+    ctx.putImageData(mask, 0, 0);
+    ctx.globalCompositeOperation = 'source-in';
+  }
+
+  async function draw() {
+    const id = ++request;
+    clearTimeout(timer);
+    const {clip: name, frames, background_disparity_px: gap} = clips[clip.value];
+    const frame = String(frames[time.value]).padStart(5, '0');
+    const root = encodeURIComponent(name) + '/';
+    const near = mode.value === 'near';
+    const composite = near || mode.value === 'person';
+    cut.disabled = !near;
+    get('value').textContent = near ? cut.value + '%' : '—';
+    get('save').disabled = true;
+    try {
+      const [img, depth, plate] = await Promise.all([
+        load(root + (near ? 'original' : mode.value) + '_' + frame + '.png'),
+        near && load(root + 'depth_' + frame + '.png'),
+        composite && scene.value === 'plate' && load(root + 'plate.png'),
+      ]);
+      if (request !== id) return;
+      const w = img.width / 2, h = img.height;
+      view.width = eye.value === 'both' ? 2*w : w;
+      view.height = h;
+      const offset = eye.value === 'right' ? -w : 0;
+      if (near) applyDepth(depth, offset);
+      ctx.drawImage(img, offset, 0);
+      ctx.globalCompositeOperation = 'destination-over';
+      if (plate) {
+        ctx.drawImage(plate, offset, 0);
+      } else if (composite && scene.value === 'custom') {
+        const scale = Math.max((w + gap) / custom.width, h / custom.height);
+        const x = (custom.width - (w + gap) / scale) / 2;
+        const y = (custom.height - h / scale) / 2;
+        const drawEye = (offset, dest) =>
+          ctx.drawImage(custom, x + offset / scale, y, w / scale, h / scale, dest, 0, w, h);
+        drawEye(eye.value === 'right' ? 0 : gap, 0);
+        if (eye.value === 'both') drawEye(0, w);
+      } else if (composite) {
+        ctx.fillStyle = scene.value;
+        ctx.fillRect(0, 0, view.width, h);
+      }
+      get('counter').textContent = (Number(time.value) + 1) + ' / ' + frames.length;
+      get('save').disabled = false;
+      get('note').textContent = '单眼 ' + w + ' × ' + h + '　·　图片仅在本机处理';
+      get('status').textContent = '';
+      if (timer) timer = setTimeout(advance, 125);
+    } catch (err) {
+      if (request !== id) return;
+      pause();
+      get('status').textContent = location.protocol === 'file:' ? '请通过 localhost 打开预览' : '无法读取第 ' + frame + ' 帧';
+    }
+  }
+
+  function pause() {
+    clearTimeout(timer);
+    timer = null;
+    play.textContent = '播放';
+  }
+  function advance() {
+    time.value = (Number(time.value) + 1) % (Number(time.max) + 1);
+    draw();
+  }
+  play.onclick = () => {
+    if (timer) return pause();
+    play.textContent = '暂停';
+    timer = setTimeout(advance, 125);
+  };
+  time.oninput = () => { pause(); draw(); };
+  clip.onchange = () => {
+    mode.querySelector('[value=person]').disabled = !clips[clip.value].model_sha256;
+    time.max = clips[clip.value].frames.length - 1;
+    time.value = 0;
+    draw();
+  };
+  mode.onchange = eye.onchange = draw;
+  cut.oninput = draw;
+  scene.onchange = () => {
+    if (mode.value !== 'person') mode.value = 'near';
+    draw();
+  };
+  get('save').onclick = () => {
+    pause();
+    const item = clips[clip.value];
+    const link = document.createElement('a');
+    link.download = [item.clip, mode.value, eye.value, item.frames[time.value]].join('_') + '.png';
+    link.href = view.toDataURL();
+    link.click();
+  };
+  document.querySelector('label').onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') file.click();
+  };
+  file.onchange = async () => {
+    if (!file.files.length) return;
+    try {
+      const image = await createImageBitmap(file.files[0]);
+      custom?.close();
+      custom = image;
+      scene.querySelector('[value=custom]').disabled = false;
+      scene.value = 'custom';
+      scene.onchange();
+    } catch {
+      pause();
+      get('status').textContent = '请换一张可读取的图片';
+    }
+  };
+  clip.onchange();
+</script>
+</html>

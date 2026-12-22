@@ -285,6 +285,41 @@ verified diagnostic view from any retained authenticated `.f32` artifact outside
   --output-dir E:/ApolloDev/sbs_dump_previews/dump_2026...
 ```
 
+## Foreground replacement experiment
+
+`person_background.py` builds a local, interactive gallery from completed, full-resolution SDR
+estimator captures. Use a short continuous shot per clip and a new output path outside both input
+trees. The default needs no extra model. From the repository root, with the evaluation runtime
+selected as above, run
+
+```powershell
+& $SbsbenchPython tools/sbsbench/run_eval.py --comparison-only --label foreground --clips c525 hide_and_reveal
+$run = "cmake-build-relwithdebinfo/sbs_eval/foreground"
+$out = Join-Path $env:TEMP "foreground-preview"
+& $SbsbenchPython tools/sbsbench/person_background.py --clip-dir "$run/c525" "$run/hide_and_reveal" `
+  --background "C:/path/to/scene.jpg" --disparity 12 --out $out
+& $SbsbenchPython -m http.server 8769 --bind 127.0.0.1 --directory $out
+```
+
+Open [the local preview](http://localhost:8769/). Switch between the original, depth and cutout
+views, adjust the depth threshold, or select another local background. Save the current frame in
+left, right or packed SBS view. The background is a center-cropped still on one plane. Disparity
+is its right-minus-left pixel separation, default zero. Playback is for slow inspection.
+
+Depth mode samples authenticated fused raw depth at the native inverse map coordinates of the
+original SBS frame. The preview slider uses a fixed range per clip from sampled P01 to P99, with
+a smooth transition spanning 6% of the range. Higher thresholds retain nearer surfaces. The
+gallery stores 8-bit display values with zero reserved for unavailable depth. This offline scale
+uses future frames. It does not change the live renderer, scoring or depth contract.
+Nearby floor, scenery and foreground props may all survive. Fine boundaries may carry original
+background color and the existing eye warp can still stretch silhouettes.
+
+For a human-only comparison, add `--model C:/path/to/rvm_mobilenetv3_fp32.onnx` to the gallery
+command. Use [Robust Video Matting v1.0.0](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0)
+and ONNX Runtime in the same interpreter. The script checks the model digest and runs one recurrent
+CPU sequence per clip. Both eyes use the same source matte and foreground color. This also saves
+packed `person_*.png` RGBA layers and the corresponding `sbs_*.png` example composites.
+
 ## Whole-clip conversion boundary
 
 Sunshine 3D's Web UI conversion is a native job manager and isolated native worker. `sbsbench`
