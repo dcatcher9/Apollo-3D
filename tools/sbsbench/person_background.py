@@ -169,22 +169,29 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
     raw_files = indexed_files(str(clip_dir / "raw_*.f32"), "raw_")
     raw_shape = (manifest["raw_shape"]["height"], manifest["raw_shape"]["width"])
     candidates = candidate_files(clip_dir, maps, raw_shape) if candidate else None
-    low, high = depth_range(raw_files.values(), raw_shape)
-    with Image.open(background) as image:
-        plate = background_pair(image, size, disparity)
+    if background is None and seed_depth is None and model is None:
+        seed_depth = 0.75
+    plate = None
+    limits = None
+    if background is not None:
+        limits = depth_range(raw_files.values(), raw_shape)
+        with Image.open(background) as image:
+            plate = background_pair(image, size, disparity)
     if ratio is None:
         ratio = min(1.0, 512 / max(size))
     if not 0 < ratio <= 1:
         raise ValueError("Downsample ratio must be in (0, 1]")
     matte = PersonMatte(model, ratio) if model else None
     out.mkdir(parents=True, exist_ok=False)
-    as_png(plate).save(out / "plate.png")
+    if plate is not None:
+        as_png(plate).save(out / "plate.png")
     for frame_id in sorted(maps):
         source_u = load_warp_mapping(maps[frame_id], shape)
         raw = load_depth(raw_files[frame_id], raw_shape)
-        depth = project_depth(raw, source_u, low, high)
-        Image.fromarray(depth).save(out / f"depth_{frame_id:05d}.png")
-        shutil.copyfile(originals[frame_id], out / f"original_{frame_id:05d}.png")
+        if limits is not None:
+            depth = project_depth(raw, source_u, *limits)
+            Image.fromarray(depth).save(out / f"depth_{frame_id:05d}.png")
+            shutil.copyfile(originals[frame_id], out / f"original_{frame_id:05d}.png")
         if matte is None and seed_depth is None:
             continue
         source = load_rgb(frames[frame_id])
@@ -205,13 +212,14 @@ def preview(clip_dir, model, background, output_root, disparity, ratio, seed_dep
                     save_rgba(out / f"{name}_{frame_id:05d}.png", rgba[..., :3], rgba[..., 3:])
         if matte is not None:
             rgb, coverage = save_layer(out, "person", frame_id, *matte(source), source_u)
-            as_png(rgb + plate * (1 - coverage)).save(out / f"sbs_{frame_id:05d}.png")
+            if plate is not None:
+                as_png(rgb + plate * (1 - coverage)).save(out / f"sbs_{frame_id:05d}.png")
 
     print(f"{clip}: wrote {len(maps)} stereo frames to {out}", flush=True)
     return {
         "clip": clip, "frames": sorted(maps), "capture_sha256": evidence["scored_artifact_sha256"],
-        "depth_range": [low, high], "model_sha256": MODEL_SHA256 if model else None,
-        "downsample_ratio": ratio if model else None, "background": background.name,
+        "depth_range": limits, "model_sha256": MODEL_SHA256 if model else None,
+        "downsample_ratio": ratio if model else None, "background": background.name if background else None,
         "background_disparity_px": disparity, "seed_depth": seed_depth,
         "forward": forward or candidate, "candidate": candidate,
     }
@@ -254,7 +262,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed-depth", type=float, help="Add depth-connected layers using SciPy, e.g. 0.75")
     parser.add_argument("--forward", action="store_true", help="Compare foreground strip projection with --seed-depth")
     parser.add_argument("--candidate", action="store_true", help="Include --forward and pre-limiter GPU projection")
-    parser.add_argument("--background", type=Path, required=True, help="Mono SDR background image")
+    parser.add_argument("--background", type=Path, help="Optional SDR scene for the background comparison gallery")
     parser.add_argument("--out", type=Path, required=True, help="New directory outside the input and capture trees")
     parser.add_argument("--disparity", type=int, default=0, help="Background separation in pixels, positive behind")
     parser.add_argument("--ratio", type=float, help="RVM downsample ratio, default caps the long side at 512")

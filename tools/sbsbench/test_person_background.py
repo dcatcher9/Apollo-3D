@@ -174,6 +174,18 @@ class SurfaceTest(unittest.TestCase):
 
 
 class PersonBackgroundTest(unittest.TestCase):
+    def test_backward_cutout_png_preserves_straight_color_and_alpha_in_both_eyes(self):
+        color = np.array([[[1, 0, 0], [0, 1, 0]]], np.float32)
+        alpha = np.array([[0.5, 0]], np.float32)
+        mapping = np.array([[0.25, 0.75, -0.1, 0.5]], np.float32)
+        with tempfile.TemporaryDirectory() as folder:
+            portrait.save_layer(Path(folder), "surface", 1, color, alpha, mapping)
+            with Image.open(Path(folder) / "surface_00001.png") as image:
+                self.assertEqual(image.mode, "RGBA")
+                np.testing.assert_array_equal(np.asarray(image), [[
+                    [255, 0, 0, 128], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 64],
+                ]])
+
     def test_depth_uses_eye_coordinates_and_reserves_zero_for_outside(self):
         # At the same output x the two eyes can select different objects.
         raw = np.array([[10, 20, 30]], np.float32)

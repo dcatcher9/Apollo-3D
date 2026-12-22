@@ -289,7 +289,7 @@ verified diagnostic view from any retained authenticated `.f32` artifact outside
 
 `person_background.py` builds a local, interactive gallery from completed, full-resolution SDR
 estimator captures. Use a short continuous shot per clip and a new output path outside both input
-trees. The default needs no extra model. From the repository root, with the evaluation runtime
+trees. The default uses SciPy and the existing depth model. From the root, with the evaluation runtime
 selected as above, run
 
 ```powershell
@@ -297,11 +297,18 @@ selected as above, run
 $run = "cmake-build-relwithdebinfo/sbs_eval/foreground"
 $out = Join-Path $env:TEMP "foreground-preview"
 & $SbsbenchPython tools/sbsbench/person_background.py --clip-dir "$run/c525" "$run/hide_and_reveal" `
-  --background "C:/path/to/scene.jpg" --disparity 12 --out $out
+  --out $out
 & $SbsbenchPython -m http.server 8769 --bind 127.0.0.1 --directory $out
 ```
 
-Open [the local preview](http://localhost:8769/). Switch between the original, depth and cutout
+Open [the local preview](http://localhost:8769/). Without a background or other options,
+the gallery exports just one transparent foreground per frame. It uses connected depth
+with a seed of 0.75 and the existing native backward warp. Both eyes are packed into
+`surface_*.png`. The checkerboard is only a preview. Saving a single eye or the pair
+preserves the PNG alpha channel.
+
+Add `--background "C:/path/to/scene.jpg" --disparity 12` to the gallery command for the
+optional replacement and comparison controls. Switch between the original, depth and cutout
 views, adjust the depth threshold, or select another local background. Save the current frame in
 left, right or packed SBS view. The background is a center-cropped still on one plane. Disparity
 is its right-minus-left pixel separation, default zero. Playback is for slow inspection.
@@ -314,7 +321,7 @@ uses future frames. It does not change the live renderer, scoring or depth contr
 Nearby floor, scenery and foreground props may all survive. Fine boundaries may carry original
 background color and the existing eye warp can still stretch silhouettes.
 
-Add `--seed-depth 0.75` to compare a connected foreground against the slider. This optional
+With a background, add `--seed-depth 0.75` to compare a connected foreground against the slider. This
 diagnostic needs SciPy in the same interpreter and no segmentation model. It samples the raw
 fused depth at source pixel centers, excludes declared preparation padding and scales the current
 picture by its P01 and P99. A 5×5 near patch above the row's lower quartile seeds a surface.
@@ -380,8 +387,8 @@ continuity. These extra layers are offline diagnostics and never select a produc
 For a human-only comparison, add `--model C:/path/to/rvm_mobilenetv3_fp32.onnx` to the gallery
 command. Use [Robust Video Matting v1.0.0](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0)
 and ONNX Runtime in the same interpreter. The script checks the model digest and runs one recurrent
-CPU sequence per clip. Both eyes use the same source matte and foreground color. This also saves
-packed `person_*.png` RGBA layers and the corresponding `sbs_*.png` example composites.
+CPU sequence per clip. Both eyes use the same source matte and foreground color. This saves
+packed `person_*.png` RGBA layers and, with a background, `sbs_*.png` example composites.
 
 ## Whole-clip conversion boundary
 

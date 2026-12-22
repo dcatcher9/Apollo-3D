@@ -17,6 +17,8 @@
   input { flex: 1; min-width: 100px; accent-color: #ffbe64 }
   canvas { display: block; width: 100%; height: clamp(220px, 55vh, 700px); object-fit: contain;
     background: #08090b; border-radius: 10px }
+  canvas.transparent { background: repeating-conic-gradient(#25282d 0 25%, #30343a 0 50%) 0 0 / 32px 32px }
+  [hidden] { display: none }
   #status { color: #ffbe64 }
 </style>
 <main>
@@ -44,7 +46,7 @@
     <output id="counter"></output>
     <small>慢放 · 8 帧/秒</small>
   </section>
-  <section>
+  <section id="threshold">
     <span>保留更多</span>
     <input type="range" id="cut" min="0" max="100" value="35" aria-label="相对深度阈值">
     <span>只保留近处</span>
@@ -53,6 +55,7 @@
   <section>
     <select id="scene" aria-label="背景">
       <option value="plate">示例背景</option>
+      <option value="transparent">透明背景</option>
       <option value="black">纯黑背景</option>
       <option value="white">纯白背景</option>
       <option value="custom" disabled>自选背景</option>
@@ -73,6 +76,16 @@
   const file = get('file'), play = get('play');
   let timer, custom, request = 0;
   clips.forEach((item, i) => clip.add(new Option(item.clip, i)));
+  if (!clips[0].background) {
+    document.title = '前景抠图 · Sunshine 3D';
+    document.querySelector('h1').firstChild.textContent = '前景抠图 ';
+    scene.value = 'transparent';
+    scene.hidden = document.querySelector('label').hidden = true;
+    for (const key of ['near', 'original', 'depth']) mode.querySelector('[value=' + key + ']').remove();
+    mode.hidden = !clips[0].forward && !(clips[0].model_sha256 && clips[0].seed_depth);
+    mode.value = clips[0].seed_depth ? 'surface' : 'person';
+    eye.value = 'both';
+  }
 
   function load(url) {
     const img = new Image();
@@ -103,9 +116,11 @@
     const near = mode.value === 'near';
     const connected = ['surface', 'strip', 'forward', 'candidate', 'candidate_edge', 'guarded'].includes(mode.value);
     const composite = near || mode.value === 'person' || connected;
-    cut.disabled = !near;
-    get('value').textContent = near ? cut.value + '%' : connected
-      ? '起始深度 ' + Math.round(clips[clip.value].seed_depth * 100) + '%' : '—';
+    const transparent = composite && scene.value === 'transparent';
+    view.classList.toggle('transparent', transparent);
+    get('save').textContent = transparent ? '保存透明 PNG' : '保存当前画面';
+    get('threshold').hidden = !near;
+    get('value').textContent = cut.value + '%';
     get('save').disabled = true;
     try {
       const [img, depth, plate] = await Promise.all([
@@ -131,7 +146,7 @@
           ctx.drawImage(custom, x + offset / scale, y, w / scale, h / scale, dest, 0, w, h);
         drawEye(eye.value === 'right' ? 0 : gap, 0);
         if (eye.value === 'both') drawEye(0, w);
-      } else if (composite) {
+      } else if (composite && !transparent) {
         ctx.fillStyle = scene.value;
         ctx.fillRect(0, 0, view.width, h);
       }
