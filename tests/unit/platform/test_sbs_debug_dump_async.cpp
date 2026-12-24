@@ -785,6 +785,54 @@ namespace {
     EXPECT_FALSE(identity_matches(renamed));
   }
 
+  TEST(SbsDebugDumpTextProtectionTest, FocusDumpDistinguishesMissingCountersFromZeroAndFallback) {
+    scoped_dump_trigger_environment directory;
+    ASSERT_TRUE(directory.ready());
+    const std::filesystem::path path {std::getenv("APOLLO_SBS_DUMP")};
+    dump_detail::captured_dump_job job;
+    auto &e = job.completed.actual_draw;
+    e.captured = e.requested = e.focus_requested = true;
+    e.focus_text_context = "embedded";
+    e.program = "focus-v2";
+    auto &map = job.actual_draw_textures[dump_detail::focus_routes_index];
+    map.desc.Width = 8;
+    map.desc.Height = 1;
+    map.desc.Format = DXGI_FORMAT_R8_UINT;
+    map.row_bytes = 8;
+    map.bytes = {0, 1, 2, 3, 3, 3, 2, 0};
+    auto &stats = job.actual_draw_textures[dump_detail::focus_stats_index];
+    stats.desc.Format = DXGI_FORMAT_R32_UINT;
+    stats.desc.Width = 10;
+    stats.desc.Height = 1;
+    const std::uint32_t counts[] {4, 2, 1, 1, 1, 0, 1, 2, 1, 1};
+    stats.row_bytes = sizeof(counts);
+    stats.bytes.resize(stats.row_bytes);
+    std::memcpy(stats.bytes.data(), counts, sizeof(counts));
+    job.actual_draw_available[dump_detail::focus_routes_index] = true;
+    job.actual_draw_available[dump_detail::focus_stats_index] = true;
+    const auto evidence = [&]() {
+      nlohmann::json artifacts;
+      dump_detail::write_actual_draw_evidence(job, path, artifacts);
+      return nlohmann::json::parse(std::ifstream(path / "actual_draw_evidence.json"));
+    };
+    const auto observed = evidence();
+    EXPECT_EQ(observed["focus"]["applied"], true);
+    EXPECT_EQ(observed["focus"]["counts"]["native_marked"], 4);
+    EXPECT_EQ(observed["focus"]["counts"]["native_verified"], 2);
+    EXPECT_EQ(observed["focus"]["counts"]["left"]["protected"], 1);
+    EXPECT_EQ(observed["focus"]["counts"]["right"]["protected"], 2);
+    EXPECT_EQ(observed["focus"]["counts"]["right"]["identity_rejected"], 0);
+    EXPECT_EQ(observed["focus"]["counts"]["right"]["rgb_rejected"], 1);
+    EXPECT_EQ(observed["artifacts"]["focus_text_routes.u8"]["byte_count"], 8);
+    EXPECT_TRUE(std::filesystem::is_regular_file(path / "focus_text.png"));
+    job.actual_draw_available[dump_detail::focus_stats_index] = false;
+    EXPECT_TRUE(evidence()["focus"]["counts"].is_null());
+    e.program = "ordinary-v2";
+    EXPECT_EQ(evidence()["focus"]["applied"], false);
+    e.focus_requested = false;
+    EXPECT_FALSE(evidence().contains("focus"));
+  }
+
   TEST(SbsDebugDumpTextProtectionTest, LayerDumpPreservesOriginalInkAndActualBackgroundChoices) {
     scoped_dump_trigger_environment directory;
     ASSERT_TRUE(directory.ready());

@@ -14,6 +14,7 @@
 
 // local includes
 #include "process.h"
+#include "stereo_volume.h"
 #include "stream.h"
 #include "video.h"
 
@@ -32,10 +33,12 @@ namespace stream {
     }
     const auto *bytes = reinterpret_cast<const std::uint8_t *>(payload.data());
     const int adjustment = bytes[2] < 128 ? bytes[2] : int(bytes[2]) - 256;
-    if ((bytes[0] != HOST_SBS_STRENGTH_VERSION && bytes[0] != HOST_SBS_PAD_VERSION) ||
+    const bool independent = bytes[0] == HOST_SBS_VOLUME_VERSION;
+    if ((!independent && bytes[0] != HOST_SBS_STRENGTH_VERSION && bytes[0] != HOST_SBS_PAD_VERSION) ||
         (bytes[0] == HOST_SBS_STRENGTH_VERSION && adjustment != 0) ||
         adjustment < -20 || adjustment > 80 ||
-        bytes[1] > static_cast<std::uint8_t>(strength_source_e::game) || bytes[3] != 0) {
+        bytes[1] > static_cast<std::uint8_t>(strength_source_e::game) ||
+        (independent ? bytes[3] > stereo_volume::wire_max : bytes[3] != 0)) {
       return std::nullopt;
     }
     std::uint32_t bits = 0;
@@ -47,7 +50,7 @@ namespace stream {
     if (!config::host_sbs_pop_strength::valid(strength)) {
       return std::nullopt;
     }
-    return host_sbs_strength_request_t {static_cast<strength_source_e>(bytes[1]), strength, adjustment / 100.f};
+    return host_sbs_strength_request_t {static_cast<strength_source_e>(bytes[1]), strength, adjustment / 100.f, independent ? int(bytes[3]) * stereo_volume::wire_step : -1};
   }
 
   stream_gamma_request_decode_e decode_stream_gamma_request_payload(

@@ -49,6 +49,8 @@
 #include "host_sbs_pipeline.h"
 #include "host_sbs_telemetry_publisher.h"
 #include "host_sbs_v2_renderer.h"
+#include "focus_blur.h"
+#include "focus_text_diagnostics.h"
 #include "misc.h"
 #include "local_rgb_converter.h"
 #include "packed_output_fit.h"
@@ -572,16 +574,26 @@ namespace platf::dxgi {
       return depth_work_needs_service();
     }
 
+    std::uint8_t requested_focus() const noexcept {
+      if (!sbs_config.live_focus || !focus_ps || !depth_estimator || !depth_estimator->focus_available() ||
+          (sbs_mode != ::video::SBS_AI && !text_game_text.uses_host_depth())) return 0;
+      return sbs_config.live_focus->requested.load(std::memory_order_relaxed) == 1;
+    }
+
     bool depth_work_needs_service() const {
       // This predicate is sampled on the normal D3D owner: the encode thread for streaming,
       // or the capture/presentation thread for Local AR. Drain completed publications there
       // without creating conversion demand or changing the caller's wait policy.
       if (depth_estimator) {
         depth_estimator->poll_gpu_completion();
+        if (requested_focus() != submitted_focus && !depth_estimator->has_terminal_failure()) {
+          return true;
+        }
         if ((sbs_mode == ::video::SBS_AI || text_game_text.uses_host_depth()) &&
             models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer) &&
             !depth_estimator->has_terminal_failure() &&
-            detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth()) != config::stereo_position_t {static_cast<float>(sbs_config.pop_strength), sbs_config.zero_adjustment}) {
+            (depth_estimator->pad_retry_due() ||
+             detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth()) != config::stereo_position_t {static_cast<float>(sbs_config.pop_strength), sbs_config.zero_adjustment, sbs_config.volume_percent})) {
           return true;
         }
       }
@@ -598,7 +610,7 @@ namespace platf::dxgi {
                                           depth_estimator != nullptr,
                                           models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer)
                                         ) &&
-                                        ((sbs_mode == ::video::SBS_AI && authority.browser_revocation_pending()) ||
+                                        ((sbs_mode == ::video::SBS_AI && (authority.browser_revocation_pending() || authority.browser_settle_due())) ||
                                          (video_player_registry && !authority.registry_ready_observed() && video_player_registry->ready()))),
         .dump_pending = sbs_dumper.needs_conversion_poll(),
       };
@@ -677,8 +689,8 @@ namespace platf::dxgi {
           if (sbs_config.live_game_strength) {
             const auto game_pad = sbs_config.live_game_strength->load(std::memory_order_relaxed);
             export_pad = game_pad;
-            game_export.receiver->set_strength(game_pad.strength);
-            game_eye_shift = models::depth_coordinate_v2::requested_gain_for_config(game_pad.strength) * game_pad.zero_adjustment;
+            game_export.receiver->set_strength(game_pad.strength, game_pad.volume_percent);
+            game_eye_shift = models::depth_coordinate_v2::requested_gain_for_config(game_pad.volume_percent >= 0 ? 3.5f : game_pad.strength) * game_pad.zero_adjustment;
           }
           game_source = game_export.observe(sbs_mode, display->screen_rect(), sbs_viewport, external);
         }
@@ -705,6 +717,7 @@ namespace platf::dxgi {
           // packed intermediate and encoder input: pixels and geometry of one route must never
           // be repeated or reused as the other's.
           if (text_game_text.switch_route(text_game_in_front)) {
+            drawn_focus = submitted_focus = 0;
             matched_presentation_cache.reset();
             latest_v2_lineage.reset();
             host_sbs_encoder_input_state.reset();
@@ -768,6 +781,16 @@ namespace platf::dxgi {
           return status == S_OK;
         };
         const bool depth_route = sbs_mode == ::video::SBS_AI || text_game_text.uses_host_depth();
+        // Publish actual draw state, including route changes within packed Game 3D.
+        auto report_focus = util::fail_guard([&]() {
+          const auto &control = sbs_config.live_focus;
+          if (!control) return;
+          const auto generation = game_export.effective_mode ? game_export.effective_mode->current().generation : 0u;
+          using state = config::focus_control_t;
+          const bool available = depth_route && focus_ps && depth_estimator && depth_estimator->focus_available();
+          control->publish(generation, sbs_mode, !available ? state::unavailable :
+            drawn_focus ? state::applied : control->requested.load() ? state::pending : state::off);
+        });
         // Snapshot probes may read the current source even on an otherwise source-free repeat.
         if (img_ctx && (!depth_route || test_context) && !acquire_current_capture()) {
           return -1;
@@ -1095,6 +1118,16 @@ namespace platf::dxgi {
           const bool perf = diagnostics_enabled && sbs_perf::enabled();
           const auto perf_t0 = perf ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
           const bool snapshot_debug_inputs = sbs_dumper.snapshot_requested();
+          focus_text_diagnostics_t::sample_t text_sample;
+          if (diagnostics_enabled && focus_text_diagnostics.poll(device_ctx.get(), text_sample)) {
+            const auto &c = text_sample.counts;
+            BOOST_LOG(info) << "Focus subtitles frame=" << text_sample.frame << " model=" << text_sample.model
+                            << " context=" << text_sample.context << " bound=" << c[8] << " authorized=" << c[9]
+                            << " native_marked=" << c[0] << " native_verified=" << c[1]
+                            << " identity_rejected_L/R=" << c[2] << "/" << c[5]
+                            << " rgb_rejected_L/R=" << c[3] << "/" << c[6]
+                            << " protected_L/R=" << c[4] << "/" << c[7];
+          }
           if (!snapshot_debug_inputs && sbs_debug_mapping_texture) {
             // Dump 3D copied what it needed from these full-size targets into its own staging
             // textures before maybe_dump() returned. Without a request they hold only memory
@@ -1291,6 +1324,7 @@ namespace platf::dxgi {
           bool completion_finalized_before_admission = false;
           bool block_current_submission_after_early_poll = false;
           bool same_frame_poll_missed_for_current_draw = false;
+          detail::host_sbs_pad_poll_t::sample_t pad_sample;
           // A prior B and a newly admitted C share one conversion's absolute wait cap.
           std::optional<detail::host_sbs_same_frame_poll_plan_t> prior_poll_plan;
 #ifdef SUNSHINE_TESTS
@@ -1546,6 +1580,8 @@ namespace platf::dxgi {
             depth_estimator && depth_estimator->has_terminal_failure();
           // Sample once for both cache eligibility and the root that may be submitted below.
           const auto requested_strength = detail::requested_depth_strength(sbs_config, text_game_text.uses_host_depth());
+          const auto focus = requested_focus();
+          const bool retry = depth_estimator && depth_estimator->pad_retry_due();
           const detail::host_sbs_source_admission_t source_admission {
             .pipeline_active = depth_estimator &&
                                models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer),
@@ -1555,10 +1591,16 @@ namespace platf::dxgi {
             .authority_reprocess_pending = depth_authority_reprocess_pending || subtitle_context_reprocess_pending,
             .producer_terminal = producer_terminal,
             .interactive_move_size = current_authority.interactive_move_size,
-            .strength_changed = requested_strength != config::stereo_position_t {static_cast<float>(sbs_config.pop_strength), sbs_config.zero_adjustment},
+            .strength_changed = retry ||
+                                focus != submitted_focus || requested_strength != config::stereo_position_t {static_cast<float>(sbs_config.pop_strength), sbs_config.zero_adjustment, sbs_config.volume_percent},
           };
           const bool dedup_gate_open =
             source_admission.ddup_reuse_allowed(current_content_timestamp);
+          // An edited pad cannot redeliver old geometry. It can still submit a new
+          // observation and let the detector compare against the actual infer owner.
+          const bool pad_edit = source_admission.pad_edit(retry, focus != submitted_focus);
+          const bool detector_gate_open =
+            source_admission.detector_allowed(current_content_timestamp, pad_edit);
           const bool cache_reuse_gate_open =
             dedup_gate_open && latest_v2_lineage.known_depth();
           const auto latest_v2_route_matches = latest_v2_lineage_route_matches_current(
@@ -1784,23 +1826,24 @@ namespace platf::dxgi {
                   candidate_attribution.awaiting_browser_frame
                 );
                 const bool depth_only_history =
-                  dedup_gate_open && matched_candidate_slot->attribution.inference_ddup_damage &&
+                  detector_gate_open && matched_candidate_slot->attribution.inference_ddup_damage &&
                   !matched_candidate_slot->attribution.observed_authority.interactive_move_size &&
                   optional_work == models::depth_optional_work_mode_e::disable_subtitle;
                 const bool authorize_gpu_undecided =
-                  dedup_gate_open &&
+                  detector_gate_open &&
                   models::depth_optional_work_allows_gpu_undecided(
                     optional_work, depth_only_history
                   ) &&
                   !inference_pending &&
                   gpu_undecided_candidate_matches(
                     *matched_candidate_slot,
-                    live_source_desc
+                    live_source_desc,
+                    pad_edit
                   );
                 // This only permits the detector to decide reuse. Text does not decide about
                 // depth: a frame with a text mask may keep its depth like any other, and its text
                 // is observed all the same. Native USER32 suppression is excluded above.
-                const auto adaptive_request =
+                auto adaptive_request =
                   models::make_gpu_adaptive_request(
                     frame_id,
                     authorize_gpu_undecided,
@@ -1811,6 +1854,14 @@ namespace platf::dxgi {
                     observation_timestamp_us,
                     depth_only_history
                   );
+                // gpu_undecided_candidate_matches checked the DDup history, token, exact
+                // crop and route. Require the same capture (including cursor) as well.
+                // DDup alone cannot authenticate independently supplied game layers.
+                if (pad_edit && !text_game_text.uses_host_depth() && adaptive_request.authorize_gpu_undecided_reuse &&
+                    candidate_attribution.inference_content_timestamp == latest_v2_lineage.attribution.inference_content_timestamp &&
+                    same_source(candidate_attribution.source_timestamp, latest_v2_lineage.attribution.source_timestamp)) {
+                  adaptive_request.retained_matte_frame_id = latest_v2_lineage.estimate().publication.frame_id;
+                }
 #ifdef SUNSHINE_TESTS
                 if (!test_native_pacing_gate_configured && test_native_pacing.held_source_stamp_ticks &&
                     current_source_timestamp &&
@@ -1859,7 +1910,7 @@ namespace platf::dxgi {
                   }
                 }
                 depth_estimator->set_pop_strength(
-                  requested_strength.strength, requested_strength.zero_adjustment, text_game_text.uses_host_depth()
+                  requested_strength.strength, requested_strength.zero_adjustment, text_game_text.uses_host_depth(), requested_strength.volume_percent
                 );
                 auto submitted = depth_estimator->estimate_depth(
                   matched_candidate_slot->analysis_input_srv(),
@@ -1870,7 +1921,8 @@ namespace platf::dxgi {
                   optional_work,
                   adaptive_request,
                   matched_candidate_slot->attribution.subtitle_context_generation,
-                  given_text ? &*given_text : nullptr
+                  given_text ? &*given_text : nullptr,
+                  focus != 0
                 );
                 if (text_game_text.uses_host_depth()) {
                   // The Host path serves the game's text when its draw is ready and the frame
@@ -1951,8 +2003,10 @@ namespace platf::dxgi {
                 }
                 if (depth_transaction_enqueued) {
                   // A busy or declined submission must leave the retained image due for retry.
+                  submitted_focus = focus;
                   sbs_config.pop_strength = requested_strength.strength;
                   sbs_config.zero_adjustment = requested_strength.zero_adjustment;
+                  sbs_config.volume_percent = requested_strength.volume_percent;
                   pending_matched_frame = matched_candidate_slot;
                   matched_candidate_slot->attribution.gpu_undecided_transaction =
                     gpu_undecided_transaction_enqueued;
@@ -1994,12 +2048,25 @@ namespace platf::dxgi {
                     retired_here->color_space == matched_candidate_slot->attribution.color_space &&
                     drawn_source_order.permits(retired_here->frame_id) &&
                     models::host_sbs_matched_completion_is_current(false, poll_started - retired_here->captured_at);
+                  auto poll_lane = detail::host_sbs_poll_lane_e::normal;
+                  if (!rgb && display && !snapshot_debug_inputs && !prior_poll_plan &&
+                      !deliver_retired_first &&
+                      source_admission.parallax_v2_renderer && next_encode_target) {
+                    if (pad_edit || pad_poll.active(poll_started, focus)) {
+                      std::unique_lock lock(display->client_frame_rate_mutex, std::try_to_lock);
+                      if (lock && display->client_frame_rate == 90) {
+                        if (pad_edit) pad_poll.edited(poll_started);
+                        poll_lane = pad_poll.lane(poll_started, focus);
+                      }
+                    }
+                  }
                   const auto poll_plan = detail::host_sbs_same_frame_poll_plan(
                     !deliver_retired_first,
-                    false,
+                    snapshot_debug_inputs,
                     next_encode_target,
                     poll_started,
-                    prior_poll_plan
+                    prior_poll_plan,
+                    poll_lane
                   );
                   auto polled = poll_pending_depth(&poll_plan);
 #ifdef SUNSHINE_TESTS
@@ -2038,6 +2105,8 @@ namespace platf::dxgi {
                   );
                   same_frame_poll_missed_for_current_draw =
                     completion == detail::host_sbs_same_frame_completion_e::keep_pending;
+                  pad_sample.fresh_90hz_hit = poll_lane != detail::host_sbs_poll_lane_e::normal &&
+                    !polled.timed_out && completion == detail::host_sbs_same_frame_completion_e::adopt_exact;
                   if (diagnostics_enabled) {
                     switch (poll_outcome) {
                       case detail::host_sbs_same_frame_poll_outcome_e::immediate_hit:
@@ -2266,11 +2335,22 @@ namespace platf::dxgi {
               live_presentation_authority()
             );
           const bool can_retain_shutter_pair = rgb && rgb->destination == rgb_destination_e::shutter_with_pair;
-          const bool repeat_matched_output = (!packed_output_in_shutter_pair || can_retain_shutter_pair) &&
+          const bool v2_renderer_selected = host_sbs_renderer == models::host_sbs_renderer_e::parallax_v2;
+          const bool v2_renderer_failed_flat = host_sbs_renderer == models::host_sbs_renderer_e::failed_flat;
+          const auto &render_step = render_handoff->step();
+          const auto &est = render_step.observation;
+          const bool v2_result_authenticated = render_attribution() && render_handoff->authenticate_structure();
+          const bool v2_live_warp_selected =
+            v2_renderer_selected && v2_result_authenticated && sbs_reprojection_v2_live_ps &&
+            est.v2_base_final_parallax && est.v2_state;
+          // A matched slot by itself is not a replacement picture. Preserve only
+          // eligible packed pixels until the new field has usable draw resources.
+          const bool repeat_matched_output = focus == drawn_focus &&
+                                             (!packed_output_in_shutter_pair || can_retain_shutter_pair) &&
                                              drawn_source_order.permits(matched_presentation_cache.pixel_source_frame_id()) &&
                                              models::host_sbs_should_repeat_packed_presentation(
                                                host_sbs_renderer,
-                                               render_attribution() != nullptr,
+                                               v2_live_warp_selected,
                                                matched_presentation_cache.has_fresh_pixels(),
                                                packed_presentation_route_matches,
                                                repeat_hold_age,
@@ -2292,14 +2372,6 @@ namespace platf::dxgi {
           if (output_conversion_required && !select_native_output()) {
             return -1;
           }
-          const bool v2_renderer_selected = host_sbs_renderer == models::host_sbs_renderer_e::parallax_v2;
-          const bool v2_renderer_failed_flat = host_sbs_renderer == models::host_sbs_renderer_e::failed_flat;
-          const auto &render_step = render_handoff->step();
-          const auto &est = render_step.observation;
-          const bool v2_result_authenticated = render_attribution() && render_handoff->authenticate_structure();
-          const bool v2_live_warp_selected =
-            v2_renderer_selected && v2_result_authenticated && sbs_reprojection_v2_live_ps &&
-            est.v2_base_final_parallax && est.v2_state;
           const auto geometry = select_sbs_draw_geometry(
             matched_render_capture, retained_render_attribution, v2_live_warp_selected ? &est : nullptr
           );
@@ -2338,8 +2410,8 @@ namespace platf::dxgi {
               << ", live_shader=" << (sbs_reprojection_v2_live_ps ? "present" : "missing")
               << ", base_field=" << (est.v2_base_final_parallax ? "present" : "missing")
               << ", state=" << (est.v2_state ? "present" : "missing")
-              << "); rendering current-frame flat identity. Further warnings are suppressed for "
-                 "this stream.";
+              << "); output=" << (repeat_matched_output ? "held SBS" : "current flat")
+              << ". Further warnings are suppressed for this stream.";
             v2_live_warp_loss_logged = true;
           }
           if (cached_current_color_warp && v2_live_warp_selected && diagnostics_enabled) {
@@ -2372,6 +2444,7 @@ namespace platf::dxgi {
           if (snapshot_debug_inputs) {
             dump_actual_draw.emplace();
             dump_actual_draw->requested = true;
+            dump_actual_draw->focus_requested = sbs_config.live_focus && sbs_config.live_focus->requested.load() == 1;
           }
           if (diagnostics_enabled) {
             if (repeat_matched_output) {
@@ -2391,6 +2464,7 @@ namespace platf::dxgi {
               }
             }
           }
+          if (!repeat_matched_output) drawn_focus = 0;
           if (repeat_matched_output) {
             if (!retain_rgb_pair) {
               final_sbs_srv = sbs_intermediate_srv.get();
@@ -2490,8 +2564,19 @@ namespace platf::dxgi {
                   stream_gamma_mode_ == ::video::stream_gamma_mode_e::windows_default,
                 native_luma != nullptr
               );
+            const bool use_focus = focus && v2_live_warp_selected && est.focus_coefficients &&
+                                   geometry.region && geometry.region->valid() && !rgb;
+            if (use_focus) {
+              const focus_params_t params {est.focus_width, est.focus_height,
+                                            static_cast<UINT>(est.color_space), 0u};
+              if (!focus_buffer || params != focus_params) {
+                focus_buffer = make_buffer(device.get(), params);
+                focus_params = params;
+              }
+            }
+            bool focus_draw = use_focus && focus_buffer;
             const bool p010_y_mrt_selected =
-              !layers && p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
+              !focus_draw && !layers && p010_y_mrt_authorized && qualify_p010_y_mrt_targets();
             if (p010_y_mrt_selected && diagnostics_enabled) {
               matched_stats.note_output_p010_y_mrt();
             }
@@ -2510,6 +2595,31 @@ namespace platf::dxgi {
               {layers ? layers->scene.srv.Get() : draw_colour.srv, geometry.base, geometry.state},
               &geometry.subtitles
             );
+            if (focus_draw) {
+              // Separated game ink is restored after Focus. For embedded text,
+              // validate the same native observation used for the stereo planes.
+              if (!layers && subtitle_constants.enabled && geometry.subtitles.complete()) {
+                draw_command.focus_text = {geometry.subtitles.text_matte, geometry.subtitles.display_band,
+                                           geometry.subtitles.text_identity};
+              }
+              draw_command.focus_coefficients = est.focus_coefficients.Get();
+              draw_command.focus_constants = focus_buffer.get();
+              if (gpu_timer) device_ctx->End(gpu_timer->blur_start.get());
+              focus_draw = focus_blur.prepare(device.get(), device_ctx.get(), draw_command,
+                                              est.focus_width, est.focus_height);
+              if (gpu_timer) {
+                device_ctx->End(gpu_timer->blur_end.get());
+                gpu_timer->has_blur = focus_draw;
+              }
+              if (focus_draw) {
+                draw_command.pixel_shader = focus_ps.get();
+              } else {
+                draw_command.focus_coefficients = nullptr;
+                draw_command.focus_constants = nullptr;
+                BOOST_LOG(warning) << "Focus background unavailable. Restoring ordinary video.";
+                focus_ps.reset();
+              }
+            }
             if (p010_y_mrt_selected) {
               draw_command.render_targets[1u] = native_luma;
               draw_command.render_target_count = 2u;
@@ -2522,6 +2632,21 @@ namespace platf::dxgi {
               BOOST_LOG(info) << "Host SBS GPU text groups active on " << geometry.field_width
                               << "x" << geometry.field_height << " grid, ordinary per-eye warp";
               group_field_reported = true;
+            }
+            const char *text_context = !focus_draw ? "fallback" :
+              layers ? "game-overlay" :
+              !draw_source_attribution->subtitle_context_eligible ? "ineligible" :
+              !authority.subtitle_context().matches(draw_source_attribution->subtitle_context_generation) ? "context-changed" :
+              current_authority.interactive_move_size ? "moving" :
+              geometry.subtitle_suppressed ? "suppressed" :
+              !geometry.has_subtitle_inputs() ? "missing-inputs" :
+              draw_command.focus_text[0] ? "embedded" : "disabled";
+            const bool sample_focus = focus_draw && (snapshot_debug_inputs ||
+              (diagnostics_enabled && (focus_draws % 900 == 0 || text_context != last_focus_text_context)));
+            last_focus_text_context = focus_draw ? text_context : "";
+            const bool capture_routes = sample_focus && focus_text_diagnostics.attach(device.get(), draw_command);
+            if (sample_focus && !capture_routes) {
+              BOOST_LOG(warning) << "Focus subtitle counters unavailable for frame " << frame_id;
             }
             bool draw_recorded = false;
             {
@@ -2547,7 +2672,16 @@ namespace platf::dxgi {
                   e.model_frame = draw_source_attribution ? draw_source_attribution->frame_id : 0u;
                   e.observation_us = draw_source_attribution ? host_sbs_observation_timestamp_us(draw_source_attribution->captured_at) : 0u;
                   e.pixel_shader_address = reinterpret_cast<std::uintptr_t>(actual_shader.Get());
-                  if (actual_shader.Get() == sbs_reprojection_v2_live_ps.get()) {
+                  e.focus_text_context = text_context;
+                  if (focus_draw && actual_shader.Get() == focus_ps.get()) {
+                    e.program = "focus-v2";
+                    e.matte.Reset();
+                    observed_context->PSGetShaderResources(3u, 1u, e.matte.GetAddressOf());
+                    if (capture_routes) {
+                      e.focus_routes = focus_text_diagnostics.route_view();
+                      e.focus_stats = focus_text_diagnostics.stats_view();
+                    }
+                  } else if (actual_shader.Get() == sbs_reprojection_v2_live_ps.get()) {
                     e.program = "ordinary-v2";
                     e.pixel_shader_closure = sbs_reprojection_v2_live_source_closure_sha256;
                   } else if (actual_shader.Get() == sbs_flat_identity_ps.get()) {
@@ -2587,6 +2721,20 @@ namespace platf::dxgi {
               BOOST_LOG(error) << "Host SBS V2 draw operands are incomplete."sv;
               return -1;
             }
+            if (capture_routes) {
+              focus_text_diagnostics.finish(device_ctx.get(), draw_command, frame_id, geometry.frame_id,
+                                            text_context, diagnostics_enabled);
+            }
+            drawn_focus = focus_draw ? focus : 0;
+            if (diagnostics_enabled && focus) {
+              if (focus_draw) ++focus_draws;
+              else ++focus_fallbacks;
+              if (focus_draws + focus_fallbacks == 1 || (focus_draws + focus_fallbacks) % 900 == 0) {
+                BOOST_LOG(info) << "Focus frame=" << frame_id << " model=" << geometry.frame_id
+                                << " drawn=" << focus_draws << " fallback=" << focus_fallbacks;
+              }
+            }
+            // The scene has already had its glyphs removed, including in Focus.
             if (layers) {
               layer_pass.composite(device_ctx.get(), sbs_reprojection_vs.get(), sampler_linear.get(),
                                    sbs_viewport, draw_command.render_targets[0], *layers,
@@ -2662,6 +2810,30 @@ namespace platf::dxgi {
           // latch; the saved age decision must not be lost with that pixel cache.
           const auto presentation_timeout =
             matched_presentation_cache.observe_timeout(v2_repeat_age_expired, presentation_output);
+          if (diagnostics_enabled) {
+            // Time loss of fresh geometry separately from packet delivery. Clean
+            // repeats of a static screen without outstanding work are normal.
+            const bool waiting = v2_renderer_selected && !v2_live_warp_selected &&
+                                 (pending_matched_frame || (depth_estimator && depth_estimator->pad_retry_due()));
+            if (waiting && !geometry_wait_started) geometry_wait_started = repeat_now;
+            if (geometry_wait_started) {
+              const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(repeat_now - *geometry_wait_started).count();
+              if (ms >= 100 && !geometry_wait_logged) {
+                BOOST_LOG(warning) << "Host SBS geometry wait " << ms << " ms frame=" << frame_id
+                                   << " held=" << repeat_matched_output << " route_ok=" << packed_presentation_route_matches
+                                   << " pop=" << requested_strength.strength << " closer=" << requested_strength.zero_adjustment;
+                geometry_wait_logged = true;
+              }
+              if (!waiting) {
+                if (geometry_wait_logged) {
+                  BOOST_LOG(info) << "Host SBS geometry wait ended after " << ms << " ms frame=" << frame_id
+                                  << " warped=" << v2_live_warp_selected;
+                }
+                geometry_wait_started.reset();
+                geometry_wait_logged = false;
+              }
+            }
+          }
           if (presentation_timeout == presentation_clock_t::timeout_event_e::expired) {
             BOOST_LOG(error)
               << "Host SBS packed presentation continuity exhausted after "sv
@@ -2711,6 +2883,11 @@ namespace platf::dxgi {
             e.current_capture_key = encoder_mutex_lock.owns_lock();
             e.prior_capture_key = prior_capture_lock && prior_capture_lock->owns_lock();
             e.native_planes_written = !rgb && output_conversion_required;
+            e.packed_texture = final_sbs_texture;
+            e.pop = est.parallax_v2_requested_pop_strength;
+            e.adjustment = est.parallax_v2_zero_adjustment;
+            e.volume = est.parallax_v2_volume;
+            e.volume_percent = est.parallax_v2_volume_percent;
             e.repeat=repeat_matched_output; e.watermark_before=test_watermark_at_entry;
             e.actual_draw_pixel_source=repeat_matched_output ? 0u : draw_colour.pixel_source_frame_id; e.flat=presentation_output == presentation_output_e::flat;
             e.cached_current_colour=cached_current_color_warp; e.watermark_after=drawn_source_order.last_drawn();
@@ -2729,6 +2906,19 @@ namespace platf::dxgi {
           // represents production Host-SBS frame cost. GPU readiness polling is nonblocking
           // above; explicit dump CPU copies are excluded, while PNG/JSON serialization and
           // filesystem publication run on the worker.
+          if (next_encode_target && !rgb && !snapshot_debug_inputs &&
+              (focus || pad_poll.edit_until != std::chrono::steady_clock::time_point {})) {
+            const auto now = std::chrono::steady_clock::now();
+            if (focus || now < pad_poll.edit_until) {
+              pad_sample.drew_current_warp = presentation_output == presentation_output_e::completed &&
+                !cached_current_color_warp && est.completed_frame_id == frame_id;
+              pad_poll.converted(now, *next_encode_target, pad_sample);
+            } else {
+              pad_poll.edit_until = {};
+            }
+          } else {
+            pad_poll.timely_edits = 0;
+          }
           if (perf && !snapshot_debug_inputs) {
             const auto dt = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - perf_t0
@@ -2917,6 +3107,8 @@ namespace platf::dxgi {
                   est.parallax_v2_requested_gain;
                 dump_frame.parallax_v2_window_multiplier = est.parallax_v2_window_multiplier;
                 dump_frame.parallax_v2_zero_adjustment = est.parallax_v2_zero_adjustment;
+                dump_frame.parallax_v2_volume = est.parallax_v2_volume;
+                dump_frame.parallax_v2_volume_percent = est.parallax_v2_volume_percent;
                 dump_frame.parallax_v2_joint_plane_mode =
                   est.parallax_v2_joint_plane_mode;
                 dump_frame.color_space = dump_attribution.color_space;
@@ -3182,6 +3374,15 @@ namespace platf::dxgi {
             depth_estimator = std::move(pipeline.estimator);
             if (depth_estimator) {
               depth_estimator->set_telemetry_performance(sbs_telemetry_performance);
+              if (focus_ps && sbs_config.live_focus && sbs_focus_input_cs_hlsl) {
+                Microsoft::WRL::ComPtr<ID3D11ComputeShader> input;
+                if (FAILED(device->CreateComputeShader(sbs_focus_input_cs_hlsl->GetBufferPointer(),
+                      sbs_focus_input_cs_hlsl->GetBufferSize(), nullptr, &input)) ||
+                    !depth_estimator->set_focus_shader(input.Get())) {
+                  BOOST_LOG(warning) << "Focus unavailable. Check assets/focus_rvm_v2.engine";
+                  focus_ps.reset();
+                }
+              }
               if (!test_context) {
                 if (pipeline.text_matte.ready) {
                   BOOST_LOG(info) << "Subtitle programs ready; optional text mask prepares independently.";
@@ -3376,6 +3577,9 @@ namespace platf::dxgi {
             sample.matched_copy_ms,
             sample.perf_generation
           );
+        }
+        if (sample.blur_ms >= 0) {
+          sbs_perf::add_sample_ms_if_current("focus_blur_gpu", sample.blur_ms, sample.perf_generation);
         }
         if (sample.has_sbs_composite) {
           sbs_perf::add_sample_ms_if_current(
@@ -3894,7 +4098,8 @@ namespace platf::dxgi {
      */
     [[nodiscard]] bool gpu_undecided_candidate_matches(
       matched_frame_slot_t &slot,
-      const D3D11_TEXTURE2D_DESC &source_desc
+      const D3D11_TEXTURE2D_DESC &source_desc,
+      bool pad_edit
     ) const noexcept {
       const auto current_authority = live_presentation_authority();
       const auto &candidate = slot.attribution;
@@ -3902,17 +4107,24 @@ namespace platf::dxgi {
       if (!latest_v2_lineage.known_depth() || candidate.frame_id <= baseline.frame_id ||
           candidate.observed_authority.interactive_move_size || pending_matched_frame ||
           !candidate.inference_content_timestamp ||
-          candidate.inference_content_timestamp == baseline.inference_content_timestamp ||
+          !baseline.inference_content_timestamp ||
           !candidate.inference_ddup_damage || !baseline.inference_ddup_damage ||
           candidate.inference_ddup_damage->history != baseline.inference_ddup_damage->history ||
           baseline.inference_ddup_damage->token == 0u ||
-          candidate.inference_ddup_damage->token <= baseline.inference_ddup_damage->token ||
           candidate.depth_input_region != baseline.depth_input_region || candidate.color_space != baseline.color_space ||
           !matched_route_matches_current(slot, source_desc, candidate.color_space, current_authority) ||
           !latest_v2_lineage_route_matches_current(source_desc, candidate.color_space, current_authority)) {
         return false;
       }
-      return baseline.inference_content_timestamp && damage_region(baseline.depth_input_region) &&
+      if (!damage_region(baseline.depth_input_region)) {
+        return false;
+      }
+      // Only the same DDup content clock AND the same history endpoint can
+      // represent a paused picture. This still runs the full GPU comparison.
+      if (candidate.inference_content_timestamp == baseline.inference_content_timestamp) {
+        return pad_edit && candidate.inference_ddup_damage->token == baseline.inference_ddup_damage->token;
+      }
+      return candidate.inference_ddup_damage->token > baseline.inference_ddup_damage->token &&
              detail::has_complete_ddup_damage_between(baseline.inference_ddup_damage, candidate.inference_ddup_damage);
     }
 
@@ -4735,6 +4947,8 @@ namespace platf::dxgi {
       host_sbs_renderer = models::host_sbs_renderer_e::awaiting_v2;
       v2_live_warp_seen = false;
       v2_live_warp_loss_logged = false;
+      geometry_wait_started.reset();
+      geometry_wait_logged = false;
       diagnostics_enabled = config::sunshine.diagnostics_enabled;
       sbs_depth_status_event = std::move(setup.depth_status_event);
       sbs_depth_pipeline_ready_event = std::move(setup.depth_pipeline_ready_event);
@@ -4748,6 +4962,13 @@ namespace platf::dxgi {
       game_export.resample_ps.reset();
       game_export.resample_pq_ps.reset();
       cursor_scissor_raster.Reset();
+      focus_ps.reset();
+      focus_buffer.reset();
+      focus_blur = {};
+      focus_text_diagnostics = {};
+      last_focus_text_context = {};
+      submitted_focus = drawn_focus = 0;
+      pad_poll = {};
       sbs_reprojection_v2_live_ps.reset();
       host_sbs_pass.reset_text_groups();
       text_game_text.reset();
@@ -4945,6 +5166,16 @@ namespace platf::dxgi {
         }
       }
       if (depth_path_on) {
+        if (sbs_config.live_focus && sbs_focus_input_cs_hlsl && sbs_focus_ps_hlsl) {
+          const auto result = device->CreatePixelShader(sbs_focus_ps_hlsl->GetBufferPointer(),
+            sbs_focus_ps_hlsl->GetBufferSize(), nullptr, &focus_ps);
+          if (FAILED(result) || !focus_blur.initialize(device.get(), sbs_focus_blur_cs_hlsl.get())) {
+            focus_ps.reset();
+            BOOST_LOG(warning) << "Focus shader unavailable";
+          } else if (!focus_text_diagnostics.initialize(device.get(), sbs_focus_text_stats_cs_hlsl.get())) {
+            BOOST_LOG(warning) << "Focus subtitle diagnostics unavailable. Focus rendering remains active.";
+          }
+        }
         HRESULT v2_pixel_status = E_FAIL;
         if (sbs_reprojection_v2_live_ps_hlsl) {
           v2_pixel_status = device->CreatePixelShader(
@@ -5572,12 +5803,28 @@ namespace platf::dxgi {
     vs_t sbs_reprojection_vs;
     ps_t sbs_flat_identity_ps;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> cursor_scissor_raster;
+    struct focus_params_t {
+      UINT width, height, color_space, reserved;
+      bool operator==(const focus_params_t &) const = default;
+    };
+    focus_params_t focus_params {};
+    buf_t focus_buffer;
+    focus_blur_t focus_blur;
+    focus_text_diagnostics_t focus_text_diagnostics;
+    std::string_view last_focus_text_context;
+    ps_t focus_ps;
+    std::uint64_t focus_draws = 0, focus_fallbacks = 0;
+    std::uint8_t submitted_focus = 0;
+    detail::host_sbs_pad_poll_t pad_poll;
+    std::uint8_t drawn_focus = 0;
     ps_t sbs_reprojection_v2_live_ps;
     ps_t sbs_reprojection_v2_p010_y_ps;
     models::host_sbs_renderer_e host_sbs_renderer =
       models::host_sbs_renderer_e::awaiting_v2;
     bool v2_live_warp_seen = false;
     bool v2_live_warp_loss_logged = false;
+    std::optional<std::chrono::steady_clock::time_point> geometry_wait_started;
+    bool geometry_wait_logged = false;
     // The production V2 pass: b2/b3, text mask programs and the draw-local eye grid.
     host_sbs_pipeline::pass_t host_sbs_pass;
     bool flat_fallback_notified = false;
@@ -5746,6 +5993,10 @@ namespace platf::dxgi {
 #ifdef SUNSHINE_TESTS
       if (const auto *fixture = dynamic_cast<const testing::preparation_fixture_display_t *>(display.get())) {
         device.base.test_native_pacing = fixture->native_pacing;
+        // Label the test video without substituting the production text network or draw.
+        if (fixture->native_pacing.text_context.instance) {
+          device.base.authority.set_test_context(&device.base.test_native_pacing.text_context);
+        }
         device.base.test_observer = fixture->native_pacing.converter_observer;
       }
 #endif

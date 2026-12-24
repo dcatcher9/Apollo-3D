@@ -473,6 +473,8 @@ def validate_v2_dump_manifest_document(document: Any) -> Dict[str, Any]:
         raise ValueError("dump_manifest.json has an invalid on-demand preview contract")
     packaged_png_allowlist = {
         "source.png", "depth_input_source.png", "sbs.png", "warp_mask.png"}
+    if {"actual_draw_evidence.json", "focus_text_routes.u8", "focus_text_counts.u32"} <= artifacts.keys():
+        packaged_png_allowlist.add("focus_text.png")
     for name in artifacts:
         if ((name.endswith(".png") and name not in packaged_png_allowlist) or
                 (name.endswith("_shape.json") and name != "model_input_shape.json") or

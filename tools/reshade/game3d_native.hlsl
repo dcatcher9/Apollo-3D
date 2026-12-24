@@ -1422,6 +1422,66 @@ float SunshineUIPinWeight(uint x, uint y) {
     return SunshineCameraFinite(alpha) && alpha > 0.0 ? saturate(alpha * SUNSHINE_UI_SOFT_PIN_GAIN) : 0.0;
 }
 
+// BEGIN GENERATED SHARED VOLUME
+// Signed differences from center to the two ends of one chord, in per-eye U.
+// A small depth step has one flat side even when it passes the magnitude gate.
+// Fade such chords out without rejecting a smooth tilted surface on both sides.
+float StereoVolumeChordSupport(float a, float b, float footprintExcursion) {
+    float farDelta = max(abs(a), abs(b));
+    float balance = min(abs(a), abs(b)) / max(farDelta, 1e-10f);
+    return smoothstep(0.02f, 0.12f, balance) *
+           (1.0f - smoothstep(0.0015f, 0.0032f, footprintExcursion));
+}
+
+// Both producers supply a signed per-eye correction and its supported UV budget.
+// Above 100% consume only the remaining headroom. The cap holds at every setting.
+float StereoVolumeCorrection(float request, float cap, uint percent) {
+    float factor = float(min(percent, 350u)) * 0.01f;
+    float delta = clamp(request, -cap, cap);
+    if (percent <= 100u) return delta * factor;
+    // Map 100..350% to 1..3x before the soft shoulder and local cap.
+    float boost = 0.8f * (factor - 1.0f);
+    float shoulder = min(0.10f, boost * 0.5f);
+    float amount = abs(delta) / max(cap, 1e-10f) * (1.0f + boost);
+    float t = saturate((amount - 1.0f + shoulder) / max(2.0f * shoulder, 1e-6f));
+    return sign(delta) * cap * (min(amount, 1.0f + shoulder) - shoulder * t * t);
+}
+// END GENERATED SHARED VOLUME
+
+// Native depth has no AI camera field. Decode a single chord in both axes
+// in the same depth basis as the center, independent of user strength.
+float GameSurfaceRelief(float2 coordinate, float q, uint percent)
+{
+    float2 size = SunshineDepthAllocationSize();
+    float2 radius = (float(BUFFER_HEIGHT) * 0.05) / float2(BUFFER_WIDTH, BUFFER_HEIGHT);
+    if (any(coordinate <= radius) || any(coordinate >= 1.0 - radius)) return 0.0;
+    float scale = Sunshine_CameraConvergence.x * Sunshine_CameraDepthScale *
+        (float(BUFFER_HEIGHT) * rcp(2160.0) * 100.0) / BUFFER_WIDTH;
+    float4 delta;
+    [unroll] for (int i = 0; i < 4; ++i) {
+        float2 offset = i < 2 ? float2(radius.x, 0.0) : float2(0.0, radius.y);
+        float2 uv = SunshineCameraDepthCoordinates(coordinate + (i % 2 == 0 ? offset : -offset), size);
+        float raw = DepthBuffer.SampleLevel(SunshinePointBorder, uv, 0).x;
+        float neighbor = (raw - Sunshine_CameraProjection.x) * Sunshine_CameraProjection.y;
+        if (Sunshine_CameraCoordinateBasis == 2) {
+            if (!SunshineCameraInverseDistance(raw, neighbor)) return 0.0;
+        }
+        float diff = (q - neighbor) * scale;
+        if (!SunshineCameraFinite(diff)) return 0.0;
+        delta[i] = diff;
+    }
+    // Pair opposite taps before combining axes. Preserve the full-footprint
+    // veto on large edges, even if the perpendicular chord is smooth.
+    float2 peaks = max(abs(delta.xz), abs(delta.yw));
+    float excursion = max(peaks.x, peaks.y);
+    float bend = 0.25 * ((delta.x + delta.y) * StereoVolumeChordSupport(delta.x, delta.y, excursion) +
+                         (delta.z + delta.w) * StereoVolumeChordSupport(delta.z, delta.w, excursion));
+    float border = min(min(coordinate.x, 1.0 - coordinate.x) / radius.x,
+                       min(coordinate.y, 1.0 - coordinate.y) / radius.y);
+    float support = smoothstep(1.0, 1.5, border);
+    return support * SunshineAutomaticStrengthBlend() * StereoVolumeCorrection(1.62 * bend, 0.002, percent);
+}
+
 [numthreads(8, 8, 1)]
 void SunshineHostCandidateCS(uint3 id : SV_DispatchThreadID)
 {
@@ -1448,8 +1508,12 @@ void SunshineHostCandidateCS(uint3 id : SV_DispatchThreadID)
             // decoded q or overflow before the final display-parallax clamp.
             displacement = gain > 0.0 ? clamp(delta, -1.5 / gain, 2.5 / gain) * gain : 0.0;
         }
-        if (validDepth && SunshineCameraFinite(displacement))
+        if (validDepth && SunshineCameraFinite(displacement)) {
             parallax = -clamp(displacement, -1.5, 2.5) * (float(BUFFER_HEIGHT) * rcp(2160.0) * 100.0) / BUFFER_WIDTH;
+            uint percent = Sunshine_DepthReady >> 8;
+            [branch] if (percent > 0u && percent <= 350u && (Sunshine_DepthReady & 255u) == 1u)
+                parallax += GameSurfaceRelief(coordinate, q, percent);
+        }
     }
     // Same signed source-U safety domain as the current Host conditioner.
     // This bound applies to CURRENT pixels, including newly revealed near

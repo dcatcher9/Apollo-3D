@@ -325,7 +325,10 @@ namespace {
     const std::vector<float> &candidate,
     std::vector<float> &result,
     std::vector<float> *secondary_result = nullptr,
-    const std::uint32_t analysis_content_width = 0u
+    const std::uint32_t analysis_content_width = 0u,
+    const std::vector<std::array<float, 4>> *relief_guide = nullptr,
+    const float volume_weight = 1.755f,
+    const std::uint32_t volume_control = 0u
   ) {
     const std::uint32_t content_width = analysis_content_width == 0u ?
       width : analysis_content_width;
@@ -362,6 +365,20 @@ namespace {
       return false;
     }
 
+    ComPtr<ID3D11ShaderResourceView> guide_srv;
+    if (relief_guide) {
+      if (relief_guide->size() != candidate.size()) return false;
+      auto desc = candidate_desc;
+      desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+      D3D11_SUBRESOURCE_DATA data {};
+      data.pSysMem = relief_guide->data();
+      data.SysMemPitch = width * 4u * sizeof(float);
+      ComPtr<ID3D11Texture2D> texture;
+      if (FAILED(warp.device->CreateTexture2D(&desc, &data, &texture)) ||
+          FAILED(warp.device->CreateShaderResourceView(texture.Get(), nullptr, &guide_srv))) {
+        return false;
+      }
+    }
     D3D11_TEXTURE2D_DESC final_desc = candidate_desc;
     final_desc.Usage = D3D11_USAGE_DEFAULT;
     final_desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
@@ -426,6 +443,9 @@ namespace {
       v2::direct_container_limit,
       v2::convergence_curve_default,
       v2::adaptive_policy_id,
+      relief_guide ? 1u : 0u,
+      relief_guide ? std::bit_cast<std::uint32_t>(volume_weight) : 0u,
+      volume_control,
     };
     D3D11_BUFFER_DESC v2_constant_desc {};
     v2_constant_desc.ByteWidth = sizeof(v2_constants);
@@ -442,7 +462,7 @@ namespace {
       return false;
     }
 
-    ID3D11ShaderResourceView *srvs[] = {candidate_srv.Get()};
+    ID3D11ShaderResourceView *srvs[] = {candidate_srv.Get(), guide_srv.Get()};
     ID3D11UnorderedAccessView *uavs[] = {final_uav.Get(), secondary_uav.Get()};
     const UINT uav_count = secondary_result ? 2u : 1u;
     ID3D11Buffer *constant_buffers[] = {
@@ -460,14 +480,19 @@ namespace {
       warp.context->ClearUnorderedAccessViewFloat(secondary_uav.Get(), unwritten);
     }
     warp.context->CSSetShader(shader, nullptr, 0u);
-    warp.context->CSSetShaderResources(0u, 1u, srvs);
+    warp.context->CSSetShaderResources(0u, 2u, srvs);
     warp.context->CSSetUnorderedAccessViews(0u, uav_count, uavs, nullptr);
     warp.context->CSSetConstantBuffers(0u, 2u, constant_buffers);
-    warp.context->Dispatch(models::host_sbs_v2_gpu::limiter_groups(dispatch_lines), 1u, 1u);
+    if (relief_guide) {
+      // Include the surplus groups submitted by the shared indirect map dispatch.
+      warp.context->Dispatch((width + 15u) / 16u, (height + 15u) / 16u, 1u);
+    } else {
+      warp.context->Dispatch(models::host_sbs_v2_gpu::limiter_groups(dispatch_lines), 1u, 1u);
+    }
 
-    ID3D11ShaderResourceView *null_srvs[] = {nullptr};
+    ID3D11ShaderResourceView *null_srvs[] = {nullptr, nullptr};
     ID3D11UnorderedAccessView *null_uavs[] = {nullptr, nullptr};
-    warp.context->CSSetShaderResources(0u, 1u, null_srvs);
+    warp.context->CSSetShaderResources(0u, 2u, null_srvs);
     warp.context->CSSetUnorderedAccessViews(0u, uav_count, null_uavs, nullptr);
     warp.context->CSSetShader(nullptr, nullptr, 0u);
 
@@ -635,15 +660,24 @@ TEST(HostSbsV2GpuExecutorTest, BindingContractAndExecutorCallSitesStayShared) {
   EXPECT_NE(state.find("CSSetShaderResources(0u,2u,"), std::string::npos);
   EXPECT_NE(state.find("CSSetUnorderedAccessViews(0u,1u"), std::string::npos);
   EXPECT_EQ(count_occurrences(base, "CSSetConstantBuffers("), 1u);
-  EXPECT_NE(base.find("CSSetConstantBuffers(0u,3u,"), std::string::npos);
-  EXPECT_EQ(count_occurrences(base, "CSSetShaderResources(0u,6u,"), 2u);
+  EXPECT_NE(base.find("CSSetConstantBuffers(0u,3u,constants)"), std::string::npos);
+  EXPECT_EQ(base.find("command.volume_coefficients"), std::string::npos);
+  EXPECT_EQ(count_occurrences(base, "CSSetShaderResources(0u,6u,"), 3u);
   EXPECT_EQ(count_occurrences(base, "CSSetShaderResources(0u,1u,"), 2u);
-  EXPECT_EQ(count_occurrences(base, "CSSetUnorderedAccessViews(0u,3u,"), 2u);
+  EXPECT_EQ(count_occurrences(base, "CSSetUnorderedAccessViews(0u,4u,"), 2u);
   EXPECT_EQ(count_occurrences(base, "CSSetUnorderedAccessViews(0u,2u,"), 2u);
-  EXPECT_EQ(count_occurrences(base, "CSSetUnorderedAccessViews(0u,1u,"), 2u);
-  const auto map_release = base.find("CSSetUnorderedAccessViews(0u,3u,null_outputs,");
+  EXPECT_EQ(count_occurrences(base, "CSSetUnorderedAccessViews(0u,1u,"), 4u);
+  const auto map_release = base.find("CSSetUnorderedAccessViews(0u,4u,null_outputs,");
+  const auto relief_read = base.find("CSSetShaderResources(0u,6u,inputs)");
+  const auto relief_write = base.find("CSSetUnorderedAccessViews(0u,1u,&command.candidate_output,");
+  const auto relief_release = base.find("CSSetUnorderedAccessViews(0u,1u,null_outputs,");
   const auto limits_start = base.find("context->End(command.limits_start)");
+  EXPECT_LT(map_release, relief_read);
+  EXPECT_LT(relief_read, relief_write);
+  EXPECT_LT(relief_write, relief_release);
+  EXPECT_LT(relief_release, limits_start);
   const auto vertical_read = base.find("CSSetShaderResources(0u,6u,vertical_inputs)");
+  EXPECT_NE(vertical_read, std::string::npos);
   const auto vertical_release = base.find("CSSetUnorderedAccessViews(0u,2u,null_outputs,");
   const auto horizontal_read = base.find("CSSetShaderResources(0u,1u,&command.vertical_conditioned)");
   EXPECT_LT(map_release, limits_start);
@@ -659,7 +693,10 @@ TEST(HostSbsV2GpuExecutorTest, BindingContractAndExecutorCallSitesStayShared) {
     EXPECT_EQ(count_occurrences(compact_live, recorder), 1u) << recorder;
   }
   EXPECT_EQ(count_occurrences(compact_replay, "record_state"), 1u);
-  EXPECT_EQ(count_occurrences(compact_live, "record_state"), 0u);
+  EXPECT_EQ(count_occurrences(compact_live, "record_state"), 1u);
+  EXPECT_NE(compact_live.find(".shader=depth_coordinate_v2_pad_cs.Get()"), std::string::npos);
+  EXPECT_NE(compact_live.find("indirect(pad_dispatch.Get(),near_identical_gpu_infer_one_byte_offset)"),
+            std::string::npos);
   EXPECT_EQ(count_occurrences(compact_replay, ".analysis_domain="), 2u);
   EXPECT_EQ(count_occurrences(compact_live, ".analysis_domain="), 2u);
   EXPECT_NE(compact_live.find("dispatch_command_t::direct("), std::string::npos);
@@ -1017,6 +1054,171 @@ TEST(DepthCoordinateV2GpuTest, VerticalPassPublishesExactMajorantAndConditionedS
 
   // The target_h==1 path has no scan iterations and must preserve every column exactly.
   verify_case(3u, 1u, {-0.031f, 0.0f, 0.039f});
+}
+
+TEST(DepthCoordinateV2GpuTest, ReliefRespectsDepthSupportPopCapAndGroupBoundaries) {
+  warp_device_t warp;
+  ASSERT_TRUE(warp.initialize());
+  const auto path = std::filesystem::path(SUNSHINE_SHADERS_DIR) / "depth_coordinate_v2_relief_cs.hlsl";
+  ComPtr<ID3DBlob> code, errors;
+  ASSERT_TRUE(SUCCEEDED(D3DCompileFromFile(
+    path.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "cs_5_0",
+    D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0u, &code, &errors
+  ))) << (errors ? static_cast<const char *>(errors->GetBufferPointer()) : "");
+  ComPtr<ID3D11ComputeShader> shader;
+  ASSERT_TRUE(SUCCEEDED(warp.device->CreateComputeShader(
+    code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader
+  )));
+  constexpr UINT width = 225u, height = 161u;
+  std::vector<float> field(width * height), output, shifted;
+  std::vector<std::array<float, 4>> guide(field.size());
+  const auto run = [&](UINT shift, float weight, std::vector<float> &result, float coordinate = 0.9f, float amplitude = 0.00065f) {
+    for (UINT y = 0; y < height; ++y) {
+      for (UINT x = 0; x < width; ++x) {
+        const auto i = y * width + x;
+        const float dx = static_cast<float>(x) - shift - 96.f;
+        field[i] = 0.01f + amplitude * std::cos(dx * 0.056f);
+        const bool inside = x > 24u + shift && x < 192u + shift && y > 20u && y < 140u;
+        guide[i] = {field[i], coordinate, inside ? 1.f : 0.f, 1.f};
+      }
+    }
+    return dispatch_depth_coordinate_v2_limit(
+      warp, shader.Get(), width, height, 0, field, result, nullptr, 0, &guide, weight
+    );
+  };
+  ASSERT_TRUE(run(0, 1.0f, output));
+  EXPECT_EQ(output, field);
+  // At full Pop the adaptive path may accent a shallow bend, but it must
+  // not manufacture a bump on constant depth or carry one between draws.
+  ASSERT_TRUE(run(0, 2.0f, output, -0.25f, 0.00035f));
+  EXPECT_GT(output[80 * width + 96], field[80 * width + 96]);
+  ASSERT_TRUE(run(0, 2.0f, output, -0.25f, 0.0f));
+  EXPECT_EQ(output, field);
+  const std::array<std::array<float, 2>, 4> knots {{
+    {1.30f, 0.0012f}, {1.65f, 0.0015f}, {1.755f, 0.00165f}, {2.0f, 0.002f},
+  }};
+  for (const auto &[weight, cap] : knots) {
+    ASSERT_TRUE(run(0, weight, output));
+    EXPECT_GT(output[80 * width + 96], field[80 * width + 96]);
+    for (std::size_t i = 0; i < field.size(); ++i) {
+      ASSERT_LE(std::abs(output[i] - field[i]), guide[i][2] * (cap + 1e-7f)) << i;
+    }
+  }
+  // An interior crest around the convergence plane now receives relief too.
+  // Changing the guide coordinate alone cannot enable unsupported cells.
+  std::vector<float> middle, upper;
+  ASSERT_TRUE(run(0, 1.86f, upper, 0.0f));
+  ASSERT_TRUE(run(0, 2.0f, middle, 0.0f));
+  const auto crest = 80u * width + 96u;
+  EXPECT_GT(upper[crest], field[crest]);
+  EXPECT_GT(middle[crest], upper[crest]);
+  for (std::size_t i = 0; i < field.size(); ++i) {
+    if (guide[i][2] == 0.f) {
+      ASSERT_EQ(middle[i], field[i]) << i;
+    }
+  }
+  ASSERT_TRUE(run(4, 2.0f, shifted));
+  // Translating by a grid pitch crosses group seams without changing grid phase.
+  for (UINT x = 48; x < 176; ++x) {
+    EXPECT_NEAR(output[80 * width + x], shifted[80 * width + x + 4], 1e-7f) << x;
+  }
+  // Reference exceeds the display budget, but the real Pop 2.0 plane does not.
+  namespace v2 = models::depth_coordinate_v2;
+  constexpr float depth = 3.12f;
+  const float real = v2::requested_gain_for_config(2.f) * depth;
+  std::fill(field.begin(), field.end(), v2::requested_gain_for_config(3.5f) * depth);
+  for (auto &cell : guide) {
+    cell = {real, depth, cell[2], 1.f};
+  }
+  ASSERT_TRUE(dispatch_depth_coordinate_v2_limit(
+    warp, shader.Get(), width, height, 0, field, output, nullptr, 0, &guide, 2.f, 351u
+  ));
+  for (const float value : output) EXPECT_NEAR(value, real, 1e-7f);
+}
+
+TEST(DepthCoordinateV2GpuTest, NativeVolumeRejectsSmallDepthStepsButKeepsCurvature) {
+  warp_device_t warp;
+  ASSERT_TRUE(warp.initialize());
+  const auto path = std::filesystem::path(SUNSHINE_SOURCE_DIR) / "tools/reshade/game3d_native.hlsl";
+  constexpr UINT width = 160, height = 96;
+  const D3D_SHADER_MACRO defines[] = {
+    {"BUFFER_WIDTH", "160"}, {"BUFFER_HEIGHT", "96"}, {"BUFFER_COLOR_SPACE", "1"}, {}
+  };
+  ComPtr<ID3DBlob> code, errors;
+  ASSERT_TRUE(SUCCEEDED(D3DCompileFromFile(
+    path.c_str(), defines, D3D_COMPILE_STANDARD_FILE_INCLUDE, "SunshineHostCandidateCS", "cs_5_0",
+    D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors
+  ))) << (errors ? static_cast<const char *>(errors->GetBufferPointer()) : "");
+  ComPtr<ID3D11ComputeShader> shader;
+  ASSERT_EQ(warp.device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader), S_OK);
+  D3D11_TEXTURE2D_DESC desc {width, height, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
+  ComPtr<ID3D11Texture2D> depth, output, staging;
+  ComPtr<ID3D11ShaderResourceView> srv;
+  ComPtr<ID3D11UnorderedAccessView> uav;
+  ASSERT_EQ(warp.device->CreateTexture2D(&desc, nullptr, &depth), S_OK);
+  ASSERT_EQ(warp.device->CreateShaderResourceView(depth.Get(), nullptr, &srv), S_OK);
+  desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+  ASSERT_EQ(warp.device->CreateTexture2D(&desc, nullptr, &output), S_OK);
+  ASSERT_EQ(warp.device->CreateUnorderedAccessView(output.Get(), nullptr, &uav), S_OK);
+  desc.BindFlags = 0;
+  desc.Usage = D3D11_USAGE_STAGING;
+  desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  ASSERT_EQ(warp.device->CreateTexture2D(&desc, nullptr, &staging), S_OK);
+  D3D11_SAMPLER_DESC point {};
+  point.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+  point.AddressU = point.AddressV = point.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+  point.ComparisonFunc = D3D11_COMPARISON_NEVER;
+  point.MaxAnisotropy = 1;
+  ComPtr<ID3D11SamplerState> sampler;
+  ASSERT_EQ(warp.device->CreateSamplerState(&point, &sampler), S_OK);
+  D3D11_BUFFER_DESC cb_desc {80, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
+  ComPtr<ID3D11Buffer> constants;
+  ASSERT_EQ(warp.device->CreateBuffer(&cb_desc, nullptr, &constants), S_OK);
+  warp.context->CSSetShader(shader.Get(), nullptr, 0);
+  warp.context->CSSetConstantBuffers(0, 1, constants.GetAddressOf());
+  warp.context->CSSetSamplers(2, 1, sampler.GetAddressOf());
+  warp.context->CSSetShaderResources(1, 1, srv.GetAddressOf());
+  warp.context->CSSetUnorderedAccessViews(0, 1, uav.GetAddressOf(), nullptr);
+  for (const UINT basis : {0u, 1u, 2u}) {
+    // The step is below the excursion cutoff. A separate crest in the same
+    // row ensures disabling all relief cannot satisfy the test.
+    std::vector<float> raw(width * height);
+    for (UINT i = 0; i < raw.size(); ++i) {
+      const UINT x = i % width;
+      const float q = x < 80 ? .40f : (x < 110 ? .45f : .45f + .02f * std::cos((float(x) - 128.f) * .20f));
+      raw[i] = basis == 2 ? 1.f / q : q;
+    }
+    warp.context->UpdateSubresource(depth.Get(), 0, nullptr, raw.data(), width * sizeof(float), 0);
+    std::array<float, width> baseline {};
+    float reference_lift = 0.f;
+    for (const UINT percent : {0u, 100u, 200u, 350u}) {
+      // SunshineGame3DConstants with a unit projection, full depth rect and no jitter.
+      const float camera[20] {
+        50.f, 0.f, std::bit_cast<float>(1u | (percent << 8)), std::bit_cast<float>(1u),
+        std::bit_cast<float>(basis), 1.f, 1.f, .04f, 0, 1, 0, 1, 1, .5f, 0, 0, 0, 0, 1, 1
+      };
+      warp.context->UpdateSubresource(constants.Get(), 0, nullptr, camera, 0, 0);
+      warp.context->Dispatch(width / 8, height / 8, 1);
+      warp.context->CopyResource(staging.Get(), output.Get());
+      D3D11_MAPPED_SUBRESOURCE mapped {};
+      ASSERT_EQ(warp.context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), S_OK);
+      const auto *row = reinterpret_cast<const float *>(static_cast<const std::byte *>(mapped.pData) + height / 2 * mapped.RowPitch);
+      if (percent == 0) {
+        std::copy_n(row, width, baseline.begin());
+      } else {
+        for (UINT x = 65; x <= 95; ++x) EXPECT_FLOAT_EQ(row[x], baseline[x]) << basis << "/" << percent << "/" << x;
+        // This mild crest stays below the soft shoulder even at full Volume.
+        const float lift = row[128] - baseline[128];
+        if (percent == 100u) {
+          reference_lift = lift;
+          EXPECT_GT(reference_lift, 0.f) << basis;
+        } else {
+          EXPECT_NEAR(lift, reference_lift * (percent == 200u ? 1.8f : 3.f), 1e-7f) << basis << "/" << percent;
+        }
+      }
+      warp.context->Unmap(staging.Get(), 0);
+    }
+  }
 }
 
 TEST(DepthCoordinateV2GpuTest, VerticalShareThenHorizontalMajorantMatchesC75AndBounds) {

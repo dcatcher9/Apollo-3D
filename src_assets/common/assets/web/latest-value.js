@@ -1,7 +1,8 @@
 // Sends a value that changes quickly, such as a slider's position: one request at a time, and
 // after it the newest value that has not been sent yet. The values in between are skipped.
 // Every call returns a promise that settles when nothing is left to send.
-export function latestValueSender(send) {
+export function latestValueSender(send, intervalMs = 0) {
+  let nextSendAt = 0
   let wanted
   let unsent = false
   let running = null
@@ -11,6 +12,13 @@ export function latestValueSender(send) {
     running ??= (async () => {
       try {
         while (unsent) {
+          // Read wanted after the wait. Gestures during either the request or
+          // the cooldown replace the pending triplet, including the final value.
+          if (intervalMs > 0) {
+            const wait = nextSendAt - performance.now()
+            if (wait > 0) await new Promise(resolve => setTimeout(resolve, Math.ceil(wait)))
+            nextSendAt = performance.now() + intervalMs
+          }
           unsent = false
           try {
             await send(wanted)

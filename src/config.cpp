@@ -22,6 +22,7 @@
 
 // local includes
 #include "config.h"
+#include "stereo_volume.h"
 #include "config_numbers.h"
 #include "entry_handler.h"
 #include "file_handler.h"
@@ -678,6 +679,10 @@ namespace config {
     // evaluator's analysis/geometry keys (profiles, zero plane, subject shaping, adaptive pop,
     // EMA levers, dynamic depth sizing) no longer exist. Reload resets options.
     video.sbs = {};
+    bool_f(vars, "sbs_3d_volume", video.sbs.volume);
+    video.local_ar_volume_percent = video.local_monitor_volume_percent = 100;
+    int_between_f(vars, "local_ar_volume_percent", video.local_ar_volume_percent, {0, stereo_volume::maximum});
+    int_between_f(vars, "local_monitor_volume_percent", video.local_monitor_volume_percent, {0, stereo_volume::maximum});
     video.local_ar_pop_strength = video.local_monitor_pop_strength = host_sbs_pop_strength::initial;
     double_between_f(vars, "local_ar_pop_strength", video.local_ar_pop_strength, {host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});
     double_between_f(vars, "local_monitor_pop_strength", video.local_monitor_pop_strength, {host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});

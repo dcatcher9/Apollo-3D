@@ -175,6 +175,49 @@ namespace platf::dxgi {
       std::chrono::milliseconds {8};
     inline constexpr auto host_sbs_same_frame_poll_downstream_reserve =
       std::chrono::milliseconds {3};
+    enum class host_sbs_poll_lane_e { normal, interactive, fast_edit };
+    struct host_sbs_pad_poll_t {
+      using clock = std::chrono::steady_clock;
+      clock::time_point edit_until {};
+      clock::time_point backoff_until {};
+      unsigned timely_edits = 0;
+
+      void edited(clock::time_point now) noexcept {
+        if (now >= edit_until) timely_edits = 0;
+        edit_until = now + std::chrono::milliseconds {100};
+      }
+
+      bool active(clock::time_point now, bool focus = false) const noexcept {
+        // Focus joins a matte even without a gesture. Only the gesture gets
+        // a tail, so disabling Focus immediately ends its extra allowance.
+        return (focus || now < edit_until) && now >= backoff_until;
+      }
+
+      host_sbs_poll_lane_e lane(clock::time_point now, bool focus) const noexcept {
+        if (!active(now, focus)) return host_sbs_poll_lane_e::normal;
+        return now < edit_until && timely_edits >= 4 ?
+          host_sbs_poll_lane_e::fast_edit : host_sbs_poll_lane_e::interactive;
+      }
+
+      struct sample_t {
+        bool fresh_90hz_hit = false;
+        bool drew_current_warp = false;
+      };
+
+      void converted(clock::time_point now, clock::time_point target, sample_t sample) noexcept {
+        // A cheap repeat or fallback says nothing about the cost of a fresh warp.
+        if (sample.fresh_90hz_hit && sample.drew_current_warp &&
+            active(now) && now + std::chrono::microseconds {1500} < target) {
+          if (timely_edits < 4) ++timely_edits;
+        } else {
+          timely_edits = 0;
+        }
+        // Leave time for native submission. Back off even on a near miss.
+        if (now + std::chrono::microseconds {500} >= target) {
+          backoff_until = now + std::chrono::milliseconds {250};
+        }
+      }
+    };
     inline constexpr auto host_sbs_same_frame_poll_min_budget =
       std::chrono::microseconds {250};
     inline constexpr std::uint32_t host_sbs_same_frame_poll_max_queries = 4096u;
@@ -278,14 +321,21 @@ namespace platf::dxgi {
       const bool snapshot_debug_inputs,
       const std::optional<std::chrono::steady_clock::time_point> next_encode_target,
       const std::chrono::steady_clock::time_point now,
-      const std::optional<host_sbs_same_frame_poll_plan_t> &earlier_poll = std::nullopt
+      const std::optional<host_sbs_same_frame_poll_plan_t> &earlier_poll = std::nullopt,
+      const host_sbs_poll_lane_e lane = host_sbs_poll_lane_e::normal
     ) noexcept {
       host_sbs_same_frame_poll_plan_t plan;
       if (transaction_enqueued && !snapshot_debug_inputs && next_encode_target) {
-        const auto cadence_deadline =
+        auto cadence_deadline =
           *next_encode_target - host_sbs_same_frame_poll_downstream_reserve;
         if (cadence_deadline > now &&
             cadence_deadline - now >= host_sbs_same_frame_poll_min_budget) {
+          // Extend only an already eligible fresh submission. A previous root
+          // always retains its original deadline and a late draw never waits.
+          if (lane != host_sbs_poll_lane_e::normal && !earlier_poll) {
+            cadence_deadline = *next_encode_target -
+              std::chrono::microseconds {lane == host_sbs_poll_lane_e::fast_edit ? 1500 : 2000};
+          }
           const auto hard_deadline = now + host_sbs_same_frame_poll_max_wait;
           const auto deadline = std::min(hard_deadline, cadence_deadline);
           plan = {deadline, deadline - now, true, hard_deadline <= cadence_deadline};
@@ -353,13 +403,28 @@ namespace platf::dxgi {
         // WGC has an exact captured-image identity despite lacking a DDup content clock.
         return retention_allowed() && parallax_v2_renderer && !interactive_move_size;
       }
+
+      // Both Host and Game pads require a new warp. Only the raw-depth
+      // comparison can ignore a pad change, never a retry or Focus change.
+      [[nodiscard]] constexpr bool pad_edit(bool retry, bool focus_changed) const noexcept {
+        return pipeline_active && strength_changed && !retry && !focus_changed;
+      }
+
+      [[nodiscard]] constexpr bool detector_allowed(
+        const std::optional<std::chrono::steady_clock::time_point> &content_timestamp,
+        bool editing
+      ) const noexcept {
+        auto detector = *this;
+        if (editing) detector.strength_changed = false;
+        return detector.ddup_reuse_allowed(content_timestamp);
+      }
     };
 
     // A text game uses Host depth but remains under the Game slider's control.
     [[nodiscard]] inline config::stereo_position_t requested_depth_strength(const config::video_t::sbs_t &settings, bool text_game) noexcept {
       const auto &owner = text_game ? settings.live_game_strength : settings.live_pop_strength;
       return owner ? owner->load(std::memory_order_relaxed) :
-                     config::stereo_position_t {static_cast<float>(settings.pop_strength), settings.zero_adjustment};
+                     config::stereo_position_t {static_cast<float>(settings.pop_strength), settings.zero_adjustment, settings.volume_percent};
     }
 
     [[nodiscard]] inline bool packed_pad_pending(
@@ -1059,6 +1124,7 @@ namespace platf::dxgi {
   public:
     dup_t dup;
     bool has_frame {};
+    bool access_lost = false;
     std::chrono::steady_clock::time_point last_protected_content_warning_time {};
 
     int init(display_base_t *display);
@@ -1094,6 +1160,21 @@ namespace platf::dxgi {
 
     // Replaces the duplication in place so its first acquisition returns the whole desktop.
     capture_e reduplicate_output();
+
+    void invalidate_topology_history() {
+      ++desktop_serial_;
+      last_content_timestamp.reset();
+      damage_history.reset();
+      last_ddup_damage.reset();
+      damage_chain_valid = false;
+      dropped_desktop = {};
+      cursor_shape.reset();
+      cursor_alpha = {};
+      cursor_xor = {};
+      last_delivered_cursor = {};
+      last_delivery_skipped_pixels = false;
+      last_pixel_cursor_visible = false;
+    }
 
     // Depth-capable converters may overlap while the same display keeps capturing.
     void add_damage_observer() noexcept;

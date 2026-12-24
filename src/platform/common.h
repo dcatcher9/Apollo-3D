@@ -281,6 +281,9 @@ namespace platf {
     constexpr caps_t pen_touch = 0x01;  // Pen and touch events
     constexpr caps_t controller_touch = 0x02;  // Controller touch events
     constexpr caps_t ds5_haptics_pcm = 0x80;
+    constexpr caps_t focus_hdr_v1 = 0x00800000;  // Host composites the defocused scene before HDR encoding.
+    constexpr caps_t focus_status_v2 = 0x00400000;
+    constexpr caps_t focus_v1 = 0x01000000;
     // Game provider status v1 and atomic-v2 modes 2/3; requires atomic_presentation_v2.
     constexpr caps_t game_provider_v1 = 0x02000000;
     constexpr caps_t ds5_haptics_capabilities_v2 = 0x08000000;

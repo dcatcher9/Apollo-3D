@@ -320,6 +320,7 @@ namespace stream {
   // Host-SBS telemetry state reports the strength in effect.
   constexpr std::uint8_t HOST_SBS_STRENGTH_VERSION = 1;
   constexpr std::uint8_t HOST_SBS_PAD_VERSION = 2;
+  constexpr std::uint8_t HOST_SBS_VOLUME_VERSION = 3;
   constexpr std::size_t HOST_SBS_STRENGTH_PAYLOAD_SIZE = 8;
 
   /** Which conversion of the stream a strength is for. */
@@ -332,11 +333,32 @@ namespace stream {
     strength_source_e source;
     float strength;
     float zero_adjustment;
+    int volume_percent = -1;
   };
 
   /** What a 0x300E body asks for. Empty for a body of another size or version, an unknown source,
    * one with a reserved byte set, and a value outside config::host_sbs_pop_strength's range. */
   [[nodiscard]] std::optional<host_sbs_strength_request_t> decode_host_sbs_strength_payload(std::string_view payload) noexcept;
+
+  /** Reliable encrypted 0x300F, version 1, mode (0 off, 1 background blur), two reserved zeros. */
+  [[nodiscard]] inline std::optional<std::uint8_t> decode_focus_payload(std::string_view body) noexcept {
+    if (body.size() != 4 || body[0] != 1 || std::uint8_t(body[1]) > 1 || body[2] || body[3]) {
+      return std::nullopt;
+    }
+    return std::uint8_t(body[1]);
+  }
+
+  // Focus v2 reserves mode 2 for a status subscription without changing the request.
+  struct focus_request_t {
+    std::uint8_t mode;
+    std::uint16_t sequence;
+  };
+  inline std::optional<focus_request_t> decode_focus_v2(std::string_view body) noexcept {
+    if (body.size() != 4 || body[0] != 2 || std::uint8_t(body[1]) > 2) return std::nullopt;
+    const auto sequence = std::uint16_t(std::uint8_t(body[2]) | (std::uint8_t(body[3]) << 8));
+    if (!sequence) return std::nullopt;
+    return focus_request_t {std::uint8_t(body[1]), sequence};
+  }
 
   enum class stream_gamma_request_decode_e {
     ok,

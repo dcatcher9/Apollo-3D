@@ -22,6 +22,9 @@ namespace platf::dxgi {
     if (!command.vertex_shader || !command.pixel_shader || !command.sampler) {
       return false;
     }
+    if (command.focus_coefficients && (!command.focus_background || !command.focus_constants)) {
+      return false;
+    }
     if (!command.shader_resources[0] || !command.geometry_constants) {
       return false;
     }
@@ -40,6 +43,12 @@ namespace platf::dxgi {
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(command.vertex_shader, nullptr, 0u);
     context->PSSetShader(command.pixel_shader, nullptr, 0u);
+    if (command.focus_coefficients) {
+      ID3D11ShaderResourceView *focus[] {command.focus_coefficients, command.focus_background};
+      context->PSSetShaderResources(3u, 3u, command.focus_text.data());
+      context->PSSetShaderResources(6u, 2u, focus);
+      context->PSSetConstantBuffers(4u, 1u, &command.focus_constants);
+    }
     context->RSSetViewports(1u, &command.viewport);
     auto *sampler = command.sampler;
     context->PSSetSamplers(0u, 1u, &sampler);
@@ -52,7 +61,9 @@ namespace platf::dxgi {
     ID3D11ShaderResourceView *fields[] {rows.Get(), command.eye_field ? scene.Get() : nullptr,
                                        command.eye_field ? command.eye_field : scene.Get()};
     context->PSSetShaderResources(eye::pixel_slot - 2u, 3u, fields);
-    context->PSSetConstantBuffers(2u, command.observe_bound_draw ? 2u : 1u, constants.data());
+    const bool bind_subtitles = command.observe_bound_draw || command.focus_coefficients;
+    if (command.focus_coefficients && !command.focus_text[0]) constants[1] = nullptr;
+    context->PSSetConstantBuffers(2u, bind_subtitles ? 2u : 1u, constants.data());
     if (command.observe_bound_draw) {
       command.observe_bound_draw(command.bound_draw_observer_state, context);
     }
@@ -61,9 +72,14 @@ namespace platf::dxgi {
     context->OMSetRenderTargets(0u, nullptr, nullptr);
     constexpr std::array<ID3D11ShaderResourceView *, resource_count> null_resources {};
     constexpr std::array<ID3D11Buffer *, 1u> null_constants {};
+    if (command.focus_coefficients) {
+      context->PSSetShaderResources(3u, 3u, null_resources.data());
+      context->PSSetShaderResources(6u, 2u, null_resources.data());
+      context->PSSetConstantBuffers(4u, 1u, null_constants.data());
+    }
     context->PSSetShaderResources(0u, resource_count, null_resources.data());
     context->PSSetShaderResources(eye::pixel_slot - 2u, 3u, null_resources.data());
-    if (command.observe_bound_draw) {
+    if (bind_subtitles) {
       context->PSSetConstantBuffers(3u, 1u, null_constants.data());
     }
     return true;

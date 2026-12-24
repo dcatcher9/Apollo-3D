@@ -70,6 +70,8 @@ namespace stream {
     constexpr std::uint16_t set_stream_gamma = 0x300C;
     constexpr std::uint16_t stream_gamma_ack = 0x300D;
     constexpr std::uint16_t set_host_sbs_strength = 0x300E;
+    constexpr std::uint16_t set_focus = 0x300F;
+    constexpr std::uint16_t focus_status = 0x3010;
   }  // namespace control_packet
 
 #pragma pack(push, 1)
@@ -171,6 +173,11 @@ namespace stream {
     control_header_v2 header;
 
     std::uint8_t body[SBS_TELEMETRY_STATE_PAYLOAD_SIZE];
+  };
+
+  struct control_focus_status_t {
+    control_header_v2 header;
+    std::uint8_t body[9];
   };
 
   struct control_game_source_status_t {
@@ -616,6 +623,33 @@ namespace stream {
     };
   }
 
+  void send_focus_status(session_t &session) {
+    const auto &control = session.config.monitor.sbs_config.live_focus;
+    const auto &publisher = session.config.monitor.effective_mode;
+    if (!control || !control->subscription || !publisher || !session.control.peer) return;
+    const auto mode = publisher->current();
+    if (!mode.generation) return;
+    const auto status = control->status(mode.generation, mode.sbs_mode);
+    const auto sequence = control->subscription;
+    const auto key = (std::uint64_t(mode.generation) << 32) | (std::uint64_t(sequence) << 16) |
+                     (std::uint64_t(mode.sbs_mode) << 8) | status;
+    if (control->last_sent == key) return;
+    control_focus_status_t message {};
+    message.header.type = control_packet::focus_status;
+    message.header.payloadLength = sizeof(message.body);
+    message.body[0] = 2;
+    message.body[1] = status;
+    message.body[2] = std::uint8_t(sequence);
+    message.body[3] = std::uint8_t(sequence >> 8);
+    for (int i = 0; i < 4; ++i) message.body[4 + i] = std::uint8_t(mode.generation >> (8 * i));
+    message.body[8] = std::uint8_t(mode.sbs_mode);
+    if (send_control_packet(&session, session.broadcast_ref->control_server, message) == 0) {
+      control->last_sent = key;
+      BOOST_LOG(info) << "Focus status=" << int(status) << " mode=" << mode.sbs_mode
+                      << " generation=" << mode.generation << " request=" << sequence;
+    }
+  }
+
   void send_game_source_status(session_t &session) {
     auto &event = session.control.game_source_status_event;
     if (!event->peek()) {
@@ -728,6 +762,21 @@ namespace stream {
     server->map(control_packet::periodic_ping, [](session_t *, const std::string_view &) {
     });
 
+    server->map(control_packet::set_focus, [](session_t *session, const std::string_view &payload) {
+      const auto &focus = session->config.monitor.sbs_config.live_focus;
+      if (!focus) return;
+      auto mode = decode_focus_payload(payload);
+      if (const auto request = decode_focus_v2(payload)) {
+        focus->subscription = request->sequence;
+        if (request->mode == 2) return;
+        mode = request->mode;
+      }
+      if (mode && focus->requested.exchange(*mode) != *mode) {
+        BOOST_LOG(info) << "Focus mode " << static_cast<int>(*mode);
+        session->video->wake_encoder();
+      }
+    });
+
     server->map(control_packet::set_host_sbs_strength, [](session_t *session, const std::string_view &payload) {
       const auto request = decode_host_sbs_strength_payload(payload);
       const bool game = request && request->source == strength_source_e::game;
@@ -739,9 +788,10 @@ namespace stream {
       }
       // A running Host 3D conversion takes it with its next depth root, and the game's add-on
       // with its next frame.
-      const config::stereo_position_t position {request->strength, request->zero_adjustment};
+      if (request->volume_percent >= 0 && !config::video.sbs.volume) return;
+      const config::stereo_position_t position {request->strength, request->zero_adjustment, request->volume_percent};
       if (live->exchange(position, std::memory_order_relaxed) != position) {
-        BOOST_LOG(info) << "type [IDX_SET_HOST_SBS_STRENGTH]: client set the "sv << (game ? "Game 3D"sv : "Host 3D"sv) << " strength to "sv << request->strength << ", zero adjustment "sv << request->zero_adjustment;
+        BOOST_LOG(info) << "type [IDX_SET_HOST_SBS_STRENGTH]: client set the "sv << (game ? "Game 3D"sv : "Host 3D"sv) << " strength to "sv << request->strength << ", zero adjustment "sv << request->zero_adjustment << ", volume_percent=" << request->volume_percent;
         session->video->wake_encoder();
       }
     });
@@ -1263,6 +1313,7 @@ namespace stream {
             );
             // Readiness describes the encoder-proven generation, after any queued mode ACK.
             send_game_source_status(*session);
+            send_focus_status(*session);
           }
         }
       }

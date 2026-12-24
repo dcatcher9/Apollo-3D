@@ -320,7 +320,7 @@ TEST(DirectxShaderTest, LoadsPackagedDisplayShadersBitForBitWithoutRuntimeCompil
   };
   const auto before = cache::cache_statistics();
   constexpr auto optimized_flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-  static_assert(display_shader_specs.size() == 34u);
+  static_assert(display_shader_specs.size() == 38u);
   for (const auto &spec : display_shader_specs) {
     SCOPED_TRACE(std::string {spec.filename});
     const auto embedded = cache::get_embedded(sources, spec);
@@ -691,6 +691,7 @@ TEST(DirectxShaderTest, CompilesGeneratedAdaptiveStateConsumers) {
     std::tuple {"depth_coordinate_v2_histogram_cs.hlsl", "domain_main", "cs_5_0"},
     std::tuple {"depth_coordinate_v2_quantiles_cs.hlsl", "main", "cs_5_0"},
     std::tuple {"depth_coordinate_v2_quantiles_cs.hlsl", "publish_main", "cs_5_0"},
+    std::tuple {"depth_coordinate_v2_state_resolve_cs.hlsl", "pad_main", "cs_5_0"},
     std::tuple {"sbs_flat_identity_ps.hlsl", "main_ps", "ps_5_0"},
     std::tuple {"sbs_packed_resample_ps.hlsl", "main_ps", "ps_5_0"},
     std::tuple {"sbs_reprojection_v2_live_ps.hlsl", "main_ps", "ps_5_0"},

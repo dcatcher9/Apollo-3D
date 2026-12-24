@@ -57,6 +57,8 @@ namespace platf::dxgi::testing {
     converter_test_observer::observer_t converter_observer;
     void (*record_delivery)(void *, const native_pacing_delivery_t &) noexcept = nullptr;
     void (*record_poll)(void *, const native_pacing_poll_t &) noexcept = nullptr;
+    bool scrgb = false;
+    converter_test_observer::context_t text_context {};
   };
 
   // No desktop duplication or output window. The native encoder sees the same shared
@@ -66,7 +68,7 @@ namespace platf::dxgi::testing {
     const native_pacing_fixture_t &probe = {}
   );
   std::shared_ptr<platf::img_t> upload_native_pacing_image(
-    display_vram_t &display, std::span<const std::uint32_t> bgra
+    display_vram_t &display, std::span<const std::uint32_t> pixel_words
   );
 
   /** Actual local-presentation converter, opened as the AR and shutter presenters open theirs,

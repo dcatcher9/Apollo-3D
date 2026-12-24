@@ -24,6 +24,131 @@ namespace {
   }
 }  // namespace
 
+TEST(HostSbsAuthorityTrackerTest, ScrollingRejectsTransientVideoCropsAndRearmsOnceAtRest) {
+  namespace dom = platf::video_dom;
+  using namespace std::chrono_literals;
+  host_sbs_authority_tracker_t tracker;
+  const auto desc = source(3840, 2160);
+  const auto start = std::chrono::steady_clock::now() - 1s;
+  dom::snapshot_t tab {
+    .status = dom::status_e::ok,
+    .window = 1, .process_id = 2, .document_id = 3, .video_id = 4,
+    .screen_rect = {817, 450, 2449, 1368},
+    .geometry_valid_since = start,
+  };
+  const auto publish = [&](auto elapsed) {
+    tab.received_at = start + elapsed;
+    tracker.set_browser_snapshot_for_test(std::make_shared<const dom::snapshot_t>(tab), tab.received_at);
+  };
+  publish(0ms);
+  const auto first = tracker.observe(desc, start, {});
+  ASSERT_TRUE(first.browser_authority);
+  EXPECT_FALSE(first.browser_region_settling);
+  auto epoch = first.browser_authority_epoch;
+  auto elapsed = 0ms;
+  for (const int y : {412, 398, 366, 347, 221, 191, 161, 132}) {
+    elapsed += 22ms;
+    tab.screen_rect = {817, y, 2449, y == 132 ? 1016 : y + 918};
+    tab.geometry_valid_since = start + elapsed;
+    publish(elapsed);
+    EXPECT_TRUE(tracker.browser_revocation_pending());
+    const auto move = tracker.observe(desc, tab.geometry_valid_since - 1ms, {});
+    EXPECT_NE(epoch, move.browser_authority_epoch);
+    epoch = move.browser_authority_epoch;
+    EXPECT_TRUE(move.browser_region_settling);
+    EXPECT_TRUE(move.effects.browser_changed);
+    const auto caught_up = tracker.observe(desc, tab.geometry_valid_since + 1ms, {});
+    EXPECT_TRUE(caught_up.browser_region_settling);
+    EXPECT_FALSE(caught_up.effects.browser_changed);
+    EXPECT_FALSE(tracker.browser_revocation_pending());
+  }
+  publish(elapsed + 119ms);
+  EXPECT_FALSE(tracker.browser_settle_due());
+  EXPECT_TRUE(tracker.observe(desc, tab.received_at, {}).browser_region_settling);
+  publish(elapsed + 120ms);
+  EXPECT_TRUE(tracker.browser_settle_due());
+  EXPECT_TRUE(tracker.browser_settle_due());
+  const auto settled = tracker.observe(desc, tab.received_at, {});
+  EXPECT_FALSE(settled.browser_region_settling);
+  EXPECT_NE(epoch, settled.browser_authority_epoch);
+  EXPECT_TRUE(settled.effects.browser_changed);
+  EXPECT_FALSE(tracker.browser_settle_due());
+  EXPECT_FALSE(tracker.observe(desc, tab.received_at, {}).effects.browser_changed);
+
+  tab.status = dom::status_e::warming;
+  publish(elapsed + 130ms);
+  EXPECT_FALSE(tracker.observe(desc, tab.received_at, {}).browser_authority);
+  tab.status = dom::status_e::ok;
+  publish(elapsed + 140ms);
+  EXPECT_TRUE(tracker.observe(desc, tab.received_at, {}).browser_region_settling);
+  ++tab.document_id;
+  publish(elapsed + 150ms);
+  EXPECT_FALSE(tracker.observe(desc, tab.received_at, {}).browser_region_settling);
+}
+
+TEST(HostSbsAuthorityTrackerTest, ClippedScrollRevokesVideoWithoutResettingForegroundHistory) {
+  namespace dom = platf::video_dom;
+  using namespace std::chrono_literals;
+  using kind = platf::sbs_debug::window_region_authority_kind_e;
+  host_sbs_authority_tracker_t tracker;
+  const auto desc = source(3840, 2160);
+  auto now = std::chrono::steady_clock::now() - 1s;
+  dom::snapshot_t video {
+    .status = dom::status_e::ok,
+    .window = 1, .process_id = 2, .document_id = 3, .video_id = 4,
+    .screen_rect = {817, 161, 2449, 1079},
+  };
+  const auto observe = [&] {
+    now += 22ms;
+    video.received_at = video.geometry_valid_since = now;
+    tracker.set_browser_snapshot_for_test(std::make_shared<const dom::snapshot_t>(video), now);
+    EXPECT_TRUE(tracker.observe_browser_for_test().browser_changed);
+    EXPECT_FALSE(tracker.browser_revocation_pending());
+  };
+  const auto select = [&](kind route, int bottom) {
+    host_sbs_region_attribution_t slot;
+    auto &window = slot.window_region.emplace();
+    window.authority_kind = route;
+    window.source_width = desc.Width;
+    window.source_height = desc.Height;
+    window.hwnd = video.window;
+    window.process_id = video.process_id;
+    window.left = window.top = 0;
+    window.right = 3840;
+    window.bottom = bottom;
+    if (route == kind::chromium_video) {
+      window.document_id = video.document_id;
+      window.video_id = video.video_id;
+    }
+    tracker.select_depth_input_region(slot, desc);
+    EXPECT_TRUE(slot.depth_input_region.is_video_region());
+    return slot.depth_input_region;
+  };
+  observe();
+  const auto foreground = select(kind::foreground_client, 2088);
+  for (const int bottom : {1016, 984, 952}) {
+    video.screen_rect = {817, 132, 2449, bottom};
+    observe();
+    EXPECT_EQ(select(kind::foreground_client, 2088), foreground);
+  }
+  video.status = dom::status_e::warming;
+  observe();
+  EXPECT_EQ(select(kind::foreground_client, 2088), foreground);
+  video.status = dom::status_e::ok;
+  observe();
+  EXPECT_EQ(select(kind::foreground_client, 2088), foreground);
+  EXPECT_FALSE(select(kind::foreground_client, 2000).same_analysis_domain(foreground));
+
+  // The video itself must still lose its history even if the same rectangle
+  // returns before another analysis input is submitted.
+  const auto before = select(kind::chromium_video, 1800);
+  video.status = dom::status_e::warming;
+  observe();
+  video.status = dom::status_e::ok;
+  observe();
+  EXPECT_FALSE(select(kind::chromium_video, 1800).same_analysis_domain(before));
+}
+
 TEST(HostSbsAuthorityTrackerTest, PausedBrowserRetiresThePreviousTabWithoutNewDesktopPixels) {
   namespace dom = platf::video_dom;
   using namespace std::chrono_literals;

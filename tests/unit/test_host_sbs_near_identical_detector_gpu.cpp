@@ -341,6 +341,161 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
   );
 }
 
+TEST(HostSbsNearIdenticalDetectorGpuTest, VolumePreservesRampsBordersAndHistoryAndAccentsBroadCurves) {
+  near_identical_gpu_fixture_t fixture;
+  std::string error;
+  const auto initialized = initialize_fixture(fixture, error);
+  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
+    GTEST_SKIP() << error;
+  }
+  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
+  // Authored in depth units. Put a ramp, crest, trough and hard step on separate rows.
+  std::vector<float> raw(field_texels, 0.5f);
+  constexpr UINT cx = 48u;
+  for (UINT y = 0; y < field_height; ++y) {
+    for (UINT x = 0; x < field_width; ++x) {
+      const float dx = static_cast<float>(x) - cx;
+      float &v = raw[y * field_width + x];
+      if (y < 20u) v += dx / 512.f;
+      else if (y < 40u) v -= std::min(0.25f, dx * dx / 1024.f);
+      else if (y < 60u) v += std::min(0.25f, dx * dx / 1024.f);
+      else if (x >= cx) v += 1.f;
+    }
+  }
+  const std::vector<std::uint32_t> unused_mask(field_texels);
+  const auto run = [&](std::uint32_t mode, fused_map_result_t &out, const float *alpha = nullptr,
+                       float weight = 1.f, std::uint32_t control = 0u) {
+    return fixture.run_fused_map(
+      raw, uniform_model_input(), unused_mask, health_state(), valid_minmax_ema,
+      authenticated_mapping_state(), baseline_frame_id, owner_observation_timestamp_us,
+      out, error, content, tile_group_width, tile_group_height, false, 0u, 0u, false, &mode, alpha, false, weight, control
+    );
+  };
+  fused_map_result_t linear, enhanced, invalid, missing, background, uncertain;
+  // Volume is independent of Focus. Even a bound legacy matte must have
+  // no effect on the result for the same depth field.
+  const float person = 1.f, empty = 0.f, partial = 0.9f;
+  ASSERT_TRUE(run(0u, linear, &person)) << error;
+  ASSERT_TRUE(run(1u, enhanced, &person)) << error;
+  fused_map_result_t left, half, right, corrupt;
+  namespace v2 = models::depth_coordinate_v2;
+  ASSERT_TRUE(run(1u, left, &person, v2::volume_weight_for_pop(1.5f))) << error;
+  ASSERT_TRUE(run(1u, half, &person, v2::volume_weight_for_pop(1.75f))) << error;
+  ASSERT_TRUE(run(1u, right, &person, v2::volume_weight_for_pop(3.5f))) << error;
+  ASSERT_TRUE(run(1u, corrupt, &person, 2.01f)) << error;
+  EXPECT_EQ(left.output, linear.output);
+  const auto crest = 30u * field_width + cx;
+  EXPECT_GT(right.output[crest], enhanced.output[crest]);
+  ASSERT_TRUE(run(1u, missing)) << error;
+  ASSERT_TRUE(run(1u, background, &empty)) << error;
+  ASSERT_TRUE(run(1u, uncertain, &partial)) << error;
+  EXPECT_EQ(enhanced.output, uncertain.output);
+  EXPECT_EQ(enhanced.output, missing.output);
+  EXPECT_EQ(enhanced.output, background.output);
+  ASSERT_TRUE(run(2u, invalid)) << error;
+  EXPECT_EQ(linear.owner, enhanced.owner);
+  EXPECT_EQ(linear.previous_model_input, enhanced.previous_model_input);
+  EXPECT_GT(enhanced.output[30 * field_width + cx], linear.output[30 * field_width + cx]);
+  EXPECT_LT(enhanced.output[50 * field_width + cx], linear.output[50 * field_width + cx]);
+  for (UINT i = 0; i < field_texels; ++i) {
+    const auto x = i % field_width;
+    const auto y = i / field_width;
+    ASSERT_EQ(invalid.output[i], 0.f);
+    ASSERT_EQ(corrupt.output[i], 0.f);
+    ASSERT_NEAR(half.output[i], 0.5f * (linear.output[i] + enhanced.output[i]), 1e-8f);
+    ASSERT_LE(std::abs(linear.output[i] - right.output[i]), 0.001001f);
+    ASSERT_LE(std::abs(linear.output[i] - enhanced.output[i]), 0.001001f);
+    if (y == 10u || y == 70u || x <= 8u || x >= 60u || y >= content.bottom) {
+      ASSERT_EQ(linear.output[i], enhanced.output[i]) << x << "," << y;
+    }
+  }
+  // The independent map is a scratch reference for relief. Display clipping
+  // here used to manufacture a correction on a perfectly flat surface.
+  for (const float depth : {3.12f, -3.12f}) {
+    std::fill(raw.begin(), raw.end(), depth);
+    ASSERT_TRUE(run(1u, enhanced, nullptr, 2.f, 351u)) << error;
+    const float reference = depth * v2::requested_gain_for_config(3.5f);
+    ASSERT_GT(std::abs(reference), v2::direct_container_limit);
+    EXPECT_NEAR(enhanced.output[40 * field_width + cx], reference, 1e-7f);
+  }
+}
+
+TEST(HostSbsNearIdenticalDetectorGpuTest, VolumeFiltersAcrossGroupSeamsAndMatchesOffsetCompactDispatch) {
+  near_identical_gpu_fixture_t fixture;
+  std::string error;
+  const auto initialized = initialize_fixture(fixture, error);
+  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
+    GTEST_SKIP() << error;
+  }
+  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
+
+  // Offset the 97 x 81 content from both the dispatch origin and the sampling grid.
+  constexpr models::depth_tensor_content_rect_t rect {5u, 3u, 102u, 84u};
+  std::vector<float> raw(field_texels, -100.f);
+  for (UINT y = rect.top; y < rect.bottom; ++y) {
+    for (UINT x = rect.left; x < rect.right; ++x) {
+      const float dx = static_cast<float>(x) - 33.f;
+      raw[y * field_width + x] = 0.5f - dx * dx / 2048.f;
+    }
+  }
+  const float person = 1.f;
+  const auto run = [&](std::uint32_t mode, bool compact, fused_map_result_t &out) {
+    return fixture.run_fused_map(
+      raw, uniform_model_input(), std::vector<std::uint32_t>(field_texels), health_state(),
+      valid_minmax_ema, authenticated_mapping_state(), baseline_frame_id, owner_observation_timestamp_us,
+      out, error, rect, tile_group_width, tile_group_height, false, 0u, 0u, compact, &mode, &person, compact
+    );
+  };
+  fused_map_result_t linear, enhanced, compact;
+  ASSERT_TRUE(run(0u, false, linear)) << error;
+  ASSERT_TRUE(run(1u, false, enhanced)) << error;
+  ASSERT_TRUE(run(1u, true, compact)) << error;
+  for (UINT y = rect.top; y < rect.bottom; ++y) {
+    for (UINT x = rect.left; x < rect.right; ++x) {
+      const auto i = y * field_width + x;
+      ASSERT_NEAR(compact.output[i], enhanced.output[i], 1e-8f) << x << "," << y;
+    }
+  }
+
+  // The 4-cell border radius now gives a single 3/6-cell chord pair.
+  // Opposite samples two cells either side of x differ by 8*dx/2048.
+  namespace v2 = models::depth_coordinate_v2;
+  const float gain = v2::requested_gain_for_config(v2::reference_pop_strength);
+  for (UINT y = 30u; y <= 34u; ++y) {
+    for (UINT x = 30u; x <= 34u; ++x) {
+      const auto i = y * field_width + x;
+      const float t = 0.5f * 8.f * std::abs(static_cast<float>(x) - 33.f) / (2048.f * 0.126f);
+      const float headroom = 1.f - t * t * (3.f - 2.f * t);
+      const float expected = gain * (2.47f * 18.f * headroom - 0.65f * 0.5f) / 2048.f;
+      ASSERT_NEAR(enhanced.output[i] - linear.output[i], expected, 1e-8f) << x << "," << y;
+    }
+  }
+
+  // Keep the same crest but tilt the surface in the other direction.
+  // The new slope guard must suppress the boost even on a fully opaque matte.
+  for (UINT y = rect.top; y < rect.bottom; ++y) {
+    for (UINT x = rect.left; x < rect.right; ++x) {
+      raw[y * field_width + x] += (static_cast<float>(y) - 32.f) / 15.f;
+    }
+  }
+  ASSERT_TRUE(run(0u, false, linear)) << error;
+  ASSERT_TRUE(run(1u, false, enhanced)) << error;
+  constexpr UINT tilted_crest = 32u * field_width + 33u;
+  EXPECT_LE(enhanced.output[tilted_crest], linear.output[tilted_crest] + 1e-8f);
+  EXPECT_NEAR(enhanced.output[tilted_crest], linear.output[tilted_crest], gain / 2048.f);
+
+  // Both chord lengths see the same flat shoulders at a narrow peak or valley.
+  // Subtracting the inner bend without checking its sign would flatten these.
+  for (UINT y = 0; y < field_height; ++y) {
+    for (UINT x = 0; x < field_width; ++x) {
+      raw[y * field_width + x] = x == 21u ? 0.55f : x == 45u ? 0.45f : 0.5f;
+    }
+  }
+  ASSERT_TRUE(run(0u, false, linear)) << error;
+  ASSERT_TRUE(run(1u, false, enhanced)) << error;
+  EXPECT_EQ(linear.output, enhanced.output);
+}
+
 TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchangedRealInferenceOwner) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
@@ -1453,6 +1608,16 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, UnsupportedEdgeTileCannotMaskSupported
 TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
+  const auto expect_pad_dispatch = [&](bool enabled) {
+    decision_words_t pad {};
+    ASSERT_TRUE(fixture.read_pad_dispatch(pad, error)) << error;
+    using arg = models::near_identical_gpu_decision_word_e;
+    EXPECT_EQ(pad[word(arg::infer_one_x)], enabled ? 1u : 0u);
+    EXPECT_EQ(pad[word(arg::infer_grid16_x)], enabled ? 7u : 0u);
+    EXPECT_EQ(pad[word(arg::infer_grid16_y)], enabled ? 6u : 1u);
+    EXPECT_EQ(pad[word(arg::infer_columns_x)], enabled ? 14u : 0u);
+    EXPECT_EQ(pad[word(arg::infer_rows_x)], enabled ? 12u : 0u);
+  };
   const auto initialized = initialize_fixture(fixture, error);
   if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
     GTEST_SKIP() << error;
@@ -1471,6 +1636,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
   // Each limiter group owns eight adjacent columns (112) or rows (96).
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_columns_x)], 14u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_rows_x)], 12u);
+  expect_pad_dispatch(false);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 0u);
 
   ASSERT_TRUE(fixture.finalize_depth_receipt(
@@ -1488,11 +1654,14 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
   };
   expect_no_observation();
   const auto valid_reuse = decision;
+  expect_pad_dispatch(true);
 
   ASSERT_TRUE(fixture.run_detector(input, input, health_state(), decision, error)) << error;
   ASSERT_TRUE(fixture.finalize_depth_receipt(
     models::near_identical_gpu_branch_e::infer, false, decision, error
   )) << error;
+  // The prior valid dispatch must be overwritten even when the receipt is malformed.
+  expect_pad_dispatch(false);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 7u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);
@@ -1512,6 +1681,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
     error,
     request_token + 1u
   )) << error;
+  expect_pad_dispatch(false);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 7u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);

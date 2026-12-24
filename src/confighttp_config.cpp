@@ -210,6 +210,8 @@ namespace confighttp {
       // A settings form may have been open since before either pad was moved.
       input_tree.erase("local_monitor_pop_strength");
       input_tree.erase("local_ar_pop_strength");
+      input_tree.erase("local_ar_volume_percent");
+      input_tree.erase("local_monitor_volume_percent");
       input_tree.erase("local_monitor_zero_adjustment");
       input_tree.erase("local_ar_zero_adjustment");
       input_tree["local_monitor_mode"] = ar_glasses::monitor_source_is_game() ? "game" : "host";

@@ -33,6 +33,10 @@
   X(cursor_ps, ps) \
   X(cursor_ps_normalize_white, ps) \
   X(sbs_packed_resample_ps, ps) \
+  X(sbs_focus_input_cs, cs) \
+  X(sbs_focus_blur_cs, cs) \
+  X(sbs_focus_text_stats_cs, cs) \
+  X(sbs_focus_ps, ps) \
   X(game_text_split_ps, ps) \
   X(game_text_overlay_ps, ps) \
   X(game_text_collect_cs, cs) \

@@ -55,6 +55,20 @@ preserved physical outputs keep their stricter mode checks. Windows still contro
 application returns from a reactivated monitor or remains minimized. This repair applies only while
 the exclusive session is active; disconnect restoration still preserves user-arranged layouts.
 
+Remote VRAM Desktop Duplication keeps the system awake during virtual-only capture and
+omits the physical display wake request, including the missing-output retry. Windows or
+the monitor can still reactivate a path. DXGI can revoke duplication access before the
+factory or Windows reports a topology change. Either loss of duplication or a stale
+factory asks the exclusive topology worker to recheck the desktop immediately. Capture
+can reopen duplication on the existing device while the worker repairs the desktop.
+Access denied and device removal still require normal recovery.
+It requires the same exclusive session, a single active target, matching adapter and
+display identities, desktop bounds, colour properties and duplication mode. A successful
+reopen discards the old cursor and damage history and retains the encoder. The retry loop
+allows up to one second for topology changes, with at most three attempts in a burst
+separated by less than five seconds. A changed mode, lost device or failed verification
+falls back to normal capture reinitialization. Disconnect still restores the user's screens.
+
 Mode changes, fullscreen drift, and their effect on capture are described in
 [Display mode changes](#display-mode-changes).
 

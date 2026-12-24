@@ -84,6 +84,11 @@ DEPTH_COORDINATE_V2_PUBLISH = ShaderSpec(
     source_entrypoint="publish_main",
     source_target="cs_5_0",
 )
+DEPTH_COORDINATE_V2_PAD = ShaderSpec(
+    source_file="depth_coordinate_v2_state_resolve_cs.hlsl",
+    source_entrypoint="pad_main",
+    source_target="cs_5_0",
+)
 DEPTH_COORDINATE_V2_STATE_RESOLVE = ShaderSpec(
     source_file="depth_coordinate_v2_state_resolve_cs.hlsl",
     source_entrypoint="main",
@@ -102,6 +107,11 @@ DEPTH_COORDINATE_V2_MAP_COMPACT = ShaderSpec(
 DEPTH_COORDINATE_V2_COORDINATE_DIAGNOSTIC = ShaderSpec(
     source_file="depth_coordinate_v2_map_cs.hlsl",
     source_entrypoint="domain_coordinate_main",
+    source_target="cs_5_0",
+)
+DEPTH_COORDINATE_V2_RELIEF = ShaderSpec(
+    source_file="depth_coordinate_v2_relief_cs.hlsl",
+    source_entrypoint="main",
     source_target="cs_5_0",
 )
 DEPTH_COORDINATE_V2_VERTICAL_LIMIT = ShaderSpec(
@@ -293,10 +303,12 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "depth_coordinate_v2_histogram": DEPTH_COORDINATE_V2_HISTOGRAM,
     "depth_coordinate_v2_quantiles": DEPTH_COORDINATE_V2_QUANTILES,
     "depth_coordinate_v2_publish": DEPTH_COORDINATE_V2_PUBLISH,
+    "depth_coordinate_v2_pad": DEPTH_COORDINATE_V2_PAD,
     "depth_coordinate_v2_state_resolve": DEPTH_COORDINATE_V2_STATE_RESOLVE,
     "depth_coordinate_v2_map": DEPTH_COORDINATE_V2_MAP,
     "depth_coordinate_v2_map_compact": DEPTH_COORDINATE_V2_MAP_COMPACT,
     "depth_coordinate_v2_coordinate_diagnostic": DEPTH_COORDINATE_V2_COORDINATE_DIAGNOSTIC,
+    "depth_coordinate_v2_relief": DEPTH_COORDINATE_V2_RELIEF,
     "depth_coordinate_v2_vertical_limit": DEPTH_COORDINATE_V2_VERTICAL_LIMIT,
     "depth_coordinate_v2_limit": DEPTH_COORDINATE_V2_LIMIT,
     "depth_coordinate_v2_vertical_limit_compact": DEPTH_COORDINATE_V2_VERTICAL_LIMIT_COMPACT,
@@ -362,8 +374,10 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         DEPTH_COORDINATE_V2_FRAME_RESOLVE,
         DEPTH_COORDINATE_V2_HISTOGRAM,
         DEPTH_COORDINATE_V2_PUBLISH,
+        DEPTH_COORDINATE_V2_PAD,
         DEPTH_COORDINATE_V2_MAP,
         DEPTH_COORDINATE_V2_MAP_COMPACT,
+        DEPTH_COORDINATE_V2_RELIEF,
         DEPTH_COORDINATE_V2_VERTICAL_LIMIT,
         DEPTH_COORDINATE_V2_LIMIT,
         DEPTH_COORDINATE_V2_VERTICAL_LIMIT_COMPACT,
@@ -373,7 +387,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_TEXT_MASK_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="30b67b16f7154a70e2dbc40f9f18cdd9e88cb81894523ed15fe62e4d6f4fa92e",
+    pinned_source_closure_sha256="924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2",
 )
 
 PARALLAX_V2_REPLAY_RESOLVE_GROUP = ClosureGroup(
@@ -437,7 +451,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_REPROJECTION_VERTEX,
     ),
     root="",
-    pinned_source_closure_sha256="3c1f9798e4eb1f51f4aff5fce0e0ce15f424fd5b72d1cf3a88b89c11195a7d31",
+    pinned_source_closure_sha256="2540435a165bf464d4a97359f0b0a2e688fbbb44a9f79578bce20fce37571301",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(

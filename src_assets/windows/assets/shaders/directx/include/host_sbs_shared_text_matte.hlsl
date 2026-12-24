@@ -3,7 +3,7 @@
 #ifndef HOST_SBS_SHARED_TEXT_MATTE_HLSL
 #define HOST_SBS_SHARED_TEXT_MATTE_HLSL
 
-#include "depth_color.hlsl"
+#include "include/depth_color.hlsl"
 
 Texture2D<uint> TextMatte : register(t3);
 Texture2D<float4> TextBand : register(t4);

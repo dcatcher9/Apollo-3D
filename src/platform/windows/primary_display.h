@@ -126,6 +126,15 @@ namespace platf::primary_display {
   /** Monotonic identity for the pending or active exclusive-display session. */
   std::uint64_t exclusive_session_generation();
 
+  // Capture must never wait on a display transaction that may be retiring it.
+  std::optional<std::uint64_t> active_exclusive_generation(std::wstring_view device_path);
+  bool allow_physical_display_wake();
+
+  // Signal the same asynchronous worker used by WM_DISPLAYCHANGE. The capture
+  // thread must never block on a topology transaction or perform one itself.
+  void set_capture_repair_notifier(void (*notify)()) noexcept;
+  void notify_capture_loss(std::wstring_view device_path, std::uint64_t generation);
+
   /** Reassert the owned exclusive topology after Windows reports a display change.
    * The generation overload makes delayed work harmless after restore or replacement.
    */

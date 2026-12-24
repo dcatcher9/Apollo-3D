@@ -1633,6 +1633,7 @@ namespace ar_glasses {
       const auto position = presenter_config.sbs_config.live_pop_strength->load(std::memory_order_relaxed);
       presenter_config.sbs_config.pop_strength = position.strength;
       presenter_config.sbs_config.zero_adjustment = position.zero_adjustment;
+      presenter_config.sbs_config.volume_percent = position.volume_percent;
       // The saved choice only picks the source. A game's own stereo takes the same Game 3D
       // route on glasses as on the shutter monitor and in a remote stream.
       if (!monitor_surface_ && presentation_target.game_source && presenter_config.sbs_mode == ::video::SBS_AI) {

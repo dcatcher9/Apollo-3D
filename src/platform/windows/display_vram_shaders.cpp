@@ -106,6 +106,8 @@ namespace platf::dxgi {
         bytecode = compile_shader(path.c_str(), spec.entrypoint.data(), spec.target.data());
         // The tiled P010 chroma program is optional: its encoder falls back to raster chroma.
         if (!bytecode && spec.filename != "p010_uv_tile_cs.hlsl"sv &&
+            spec.filename != "sbs_focus_text_stats_cs.hlsl"sv &&
+            spec.filename != "sbs_focus_input_cs.hlsl"sv && spec.filename != "sbs_focus_blur_cs.hlsl"sv &&
             spec.filename != "game_text_split_ps.hlsl"sv && spec.filename != "game_text_overlay_ps.hlsl"sv &&
             spec.filename != "game_text_collect_cs.hlsl"sv && spec.filename != "game_text_plane_cs.hlsl"sv) {
           return -1;

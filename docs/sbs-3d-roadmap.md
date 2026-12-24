@@ -43,8 +43,9 @@ Sunshine's V2 provider.
 
 Host V2 uses an authenticated DAV2 Small backbone with frozen ZipDepth convex-2x reconstruction,
 one high-resolution model input/output and one high-resolution downstream grid. Its sole pipeline
-continuously observes a Host-relative zero and scale, maps depth linearly, and protects current
-native glyphs at an adaptive UI plane. It retains literal configured pop and bounded vertical and
+continuously observes a Host-relative zero and scale, maps depth linearly by default, and protects current
+native glyphs at an adaptive UI plane. The optional [Volume experiment](host-sbs.md#local-volume-experiment)
+adjusts relief across continuous depth surfaces before the existing limiters. The pipeline retains literal configured pop and bounded vertical and
 horizontal scene-Base conditioning. Each Base eye has a unique contractive inverse; glyph source
 selection can be discontinuous. Invalid or unauthenticated scene geometry renders flat.
 
@@ -183,10 +184,11 @@ DAV2 infer/reuse branch without a CPU decision poll or wait. Only after final D3
 nonblocking receipt report the completed outcome to the CPU. Depth and subtitle use one joint
 observation policy. Current-ready text mask (`1`) or current
 ineligible abstention (`2`) publishes on a valid infer and on a valid reuse alike; native USER32
-suppression (`0`) publishes no observation. Every reuse preserves depth/camera/V2 Base and observes
+suppression (`0`) publishes no observation. Reuse preserves raw depth and observes
 its own frame's text: identity, band and matte. No mode relabels
 a retained mask as a new observation, and there is no adaptive text-band or localized subtitle
-veto.
+veto. A live pad edit remaps retained depth with the new settings without advancing
+the depth owner or the camera clock. Other reuse preserves the camera and V2 Base.
 
 Reprojection consumes the complete atomic final field directly with current capture color. A
 validated completed-publication receipt distinguishes completed color from the actual depth and

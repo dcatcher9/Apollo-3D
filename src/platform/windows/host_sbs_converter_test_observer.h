@@ -32,6 +32,11 @@ namespace platf::dxgi::converter_test_observer {
     bool force_infer = false, gpu_undecided = false;
     bool flat = false, repeat = false, route_matches = false;
     bool native_planes_written = false; // Output-event evidence; independent of packed RGB reuse.
+    // Borrowed for the synchronous output callback only.
+    ID3D11Texture2D *packed_texture = nullptr;
+    float pop = 0.f, adjustment = 0.f;
+    bool volume = false;
+    int volume_percent = -1;
     bool current_capture_key = false, prior_capture_key = false;
     bool cached_current_colour = false;
     bool packed_valid = false, query_observed = false, gate_entered = false, gate_released = false;

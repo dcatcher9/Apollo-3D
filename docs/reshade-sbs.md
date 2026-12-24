@@ -7682,6 +7682,17 @@ neither side logs that pairing: the add-on's `exporter ready (export protocol 4,
 line is then followed by no generation. The add-on's named refusal guards a later host that
 declares another protocol.
 
+**Surface volume.** The 128-bit strength request includes an optional word at offset
+172 with tag `0x564f0000` and an unsigned percentage in its low 16 bits. Legacy zero,
+invalid values and a mismatched nonce leave relief off. The shader gets depth-ready
+in bit zero and the percentage in bits 8–23 of the existing word at offset 8.
+Missing depth always writes zero. The candidate pass decodes four neighboring samples
+in the selected depth basis and rejects missing support or steep steps. The two
+opposing pairs use the shared Host AI chord check to suppress one-sided depth
+steps even below the excursion threshold. The largest excursion across all four
+taps still gates both axes. It uses the same bounded slider function as Host AI before the game's transition, per-frame
+cap, spatial limiters and UI protection. No extra texture or pass is required.
+
 **Consumer strength.** A consumer may ask for a 3D strength while it is attached. It writes
 `consumer_strength_milli` (offset 168), a value in thousandths from 1500 to 3500, and with its
 declaration `strength_nonce` (offset 160) = its nonce. The receiver publishes the pair with a

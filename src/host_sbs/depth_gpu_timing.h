@@ -29,6 +29,8 @@ namespace models::host_sbs_depth_gpu_timing {
     Microsoft::WRL::ComPtr<ID3D11Query> parallax_end;
     Microsoft::WRL::ComPtr<ID3D11Query> parallax_map_start;
     Microsoft::WRL::ComPtr<ID3D11Query> parallax_limits_start;
+    Microsoft::WRL::ComPtr<ID3D11Query> remap_map_start;
+    Microsoft::WRL::ComPtr<ID3D11Query> remap_limits_start;
     Microsoft::WRL::ComPtr<ID3D11Query> parallax_subtitle_start;
     Microsoft::WRL::ComPtr<ID3D11Query> pre_start;
     Microsoft::WRL::ComPtr<ID3D11Query> pre_end;
@@ -38,6 +40,7 @@ namespace models::host_sbs_depth_gpu_timing {
     bool has_parallax = false;
     bool has_parallax_map_start = false;
     bool has_parallax_limits_start = false;
+    bool has_remap = false;
     bool has_parallax_subtitle_start = false;
     bool has_pre = false;
     std::uint64_t perf_generation = 0;

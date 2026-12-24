@@ -8,6 +8,7 @@
 // clang-format on
 
 #include "ar_glasses.h"
+#include "src/stereo_volume.h"
 
 #include "ar_glasses_arbiter.h"
 #include "ar_glasses_config_store.h"
@@ -1084,10 +1085,12 @@ namespace ar_glasses {
       static const auto ar = std::make_shared<config::live_stereo_t>(config::stereo_position_t {
         static_cast<float>(config::video.local_ar_pop_strength),
         static_cast<float>(config::video.local_ar_zero_adjustment),
+        config::video.sbs.volume ? config::video.local_ar_volume_percent : -1,
       });
       static const auto shutter = std::make_shared<config::live_stereo_t>(config::stereo_position_t {
         static_cast<float>(config::video.local_monitor_pop_strength),
         static_cast<float>(config::video.local_monitor_zero_adjustment),
+        config::video.sbs.volume ? config::video.local_monitor_volume_percent : -1,
       });
       return monitor ? shutter : ar;
     }
@@ -1099,9 +1102,10 @@ namespace ar_glasses {
 
     // Serialize the updates with persistence, publishing both axes to the presenter in one
     // store. Legacy single-axis requests preserve the other coordinate.
-    bool update_position(std::optional<double> strength, std::optional<double> adjustment) {
+    bool update_position(std::optional<double> strength, std::optional<double> adjustment, std::optional<int> volume = std::nullopt) {
       const auto surface = config::video.local_surface;
       if (surface == config::video_t::local_surface_e::off ||
+          (volume && (!config::video.sbs.volume || !stereo_volume::valid(*volume))) ||
           (strength && !config::host_sbs_pop_strength::valid(*strength)) ||
           (adjustment && !config::host_sbs_zero_adjustment::valid(*adjustment))) {
         return false;
@@ -1116,11 +1120,16 @@ namespace ar_glasses {
       if (adjustment) {
         next.zero_adjustment = static_cast<float>(*adjustment);
       }
+      if (volume) next.volume_percent = *volume;
       position->store(next, std::memory_order_relaxed);
       auto contents = read_config_file_strict();
       if (!contents) {
         BOOST_LOG(warning) << "Could not read the configuration file; the 3D position is changed but not saved."sv;
         return true;
+      }
+      if (volume) {
+        *contents = replace_config_value(std::move(*contents), monitor ? "local_monitor_volume_percent"sv : "local_ar_volume_percent"sv,
+                                         std::to_string(*volume));
       }
       if (strength) {
         *contents = replace_config_value(std::move(*contents), monitor ? "local_monitor_pop_strength"sv : "local_ar_pop_strength"sv,
@@ -1137,13 +1146,18 @@ namespace ar_glasses {
     }
   }  // namespace
 
-  std::pair<double, double> local_position() {
+  local_controls_t local_controls() {
     const auto current = strength_of(config::video.local_surface == config::video_t::local_surface_e::shutter_monitor)->load(std::memory_order_relaxed);
-    return {two_decimals(current.strength), two_decimals(current.zero_adjustment)};
+    return {two_decimals(current.strength), two_decimals(current.zero_adjustment), current.volume_percent};
   }
 
-  bool set_local_position(double strength, double adjustment) {
-    return update_position(strength, adjustment);
+  std::pair<double, double> local_position() {
+    const auto controls = local_controls();
+    return {controls.strength, controls.adjustment};
+  }
+
+  bool set_local_position(double strength, double adjustment, std::optional<int> volume) {
+    return update_position(strength, adjustment, volume);
   }
 
   std::shared_ptr<config::live_stereo_t> local_strength_source(const bool monitor) {

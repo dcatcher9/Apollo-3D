@@ -76,8 +76,8 @@ with their callers. ReShade games that export a finished stereo pair bypass this
 ## Authenticated production contract
 
 The generated Depth Coordinate contract is the machine-readable authority. The current identity is
-schema 152/tag `0xCEB876CA`, canonical SHA-256
-`863d954c479856d2376271b636bea0591aaccf674f1c5aca1c21ff00e29e362c`. It binds the
+schema 152/tag `0x3744F729`, canonical SHA-256
+`75f65b8c05682fda5f933b867afd93131286e1f03d1e7acf89c8463f0586cc96`. It binds the
 complete policy below, including all subtitle field/ROI semantics. The generated named closure
 groups in `tools/sbsbench/contracts/host-sbs-shader-closures-v1.json` are the shared C++, Python,
 JSON, and documentation authority for every ordered shader set. Only the groups that bind stored
@@ -96,8 +96,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3` |
-| `parallax_v2_producer` | 17 | `30b67b16f7154a70e2dbc40f9f18cdd9e88cb81894523ed15fe62e4d6f4fa92e` |
-| `parallax_v2_live_renderer` | 2 | `3c1f9798e4eb1f51f4aff5fce0e0ce15f424fd5b72d1cf3a88b89c11195a7d31` |
+| `parallax_v2_producer` | 19 | `924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2` |
+| `parallax_v2_live_renderer` | 2 | `2540435a165bf464d4a97359f0b0a2e688fbbb44a9f79578bce20fce37571301` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -218,7 +218,9 @@ mapping_gain   = requested_gain * window_multiplier
 candidate      = clamp(mapping_gain * (u + zero_adjustment), -0.04, +0.04)
 ```
 
-The coordinate map has no depth curve or soft envelope. The signed hard bound is a representation guard,
+The default coordinate map has no depth curve or soft envelope. The opt-in
+[Volume experiment](#local-volume-experiment) adds a spatial correction to the request before
+the same hard bound. The signed hard bound is a representation guard,
 independent of requested gain; it does not turn small raw-depth contrast into full disparity.
 The native 75/25 vertical envelope and row majorant still condition that candidate. At fixed
 gain and divisor, two unsaturated pre-limiter samples have separation
@@ -628,8 +630,15 @@ its generation during this gap only with the same root, process, document, playe
 and uninterrupted clip identity. The foreground must still be causal, the heartbeat fresh,
 the new bounds valid for this output and the captured content at least as recent as the clip.
 The host withholds the browser projection and temporarily suppresses text on these frames.
-The first matching frame can use the new bounds. Each geometry change still retires positioned
-output immediately. Loading, loss of video, a stale heartbeat or a player change breaks clip
+Each geometry change retires positioned output immediately. For a moving windowed video
+the depth crop falls back to the ordinary foreground or full source until the rectangle
+has been stable for 120 ms. A brief withdrawal and return of the same video also starts
+this interval. Unchanged heartbeats do not extend it. Changes to the clipped video
+revoke the video crop and positioned text immediately. They preserve the depth history
+of an unchanged foreground client that is already serving as the fallback. Changing the
+actual analysis region still resets its history. At rest the tracker requests one new observation even on
+a paused desktop and checks pixel causality and authority again before using the crop.
+Loading, loss of video, a stale heartbeat or a player change breaks clip
 continuity even when identifiers are later reused. IA2 lacks an independent clip identifier and
 still requires causal geometry. Diagnostic dumps cannot enable text on unmatched browser pixels.
 During native interactive move/size, a newly revalidated root HWND/process can retain an already
@@ -661,7 +670,7 @@ its engine recipe and its preprocessing profile.
 ## Pop and the displacement bound
 
 The horizontal axis controls both gain and the minimum divisor. The vertical axis controls
-placement. For a given pad position the depth mapping is linear.
+placement. For a given pad position the default depth mapping is linear.
 
 ```text
 u = (raw - zero) / D
@@ -693,27 +702,43 @@ runs. The live range is `1.5` to `3.5` in steps of `0.05`. The default is `2.0`.
   acknowledgement. The telemetry state reports the Host 3D strength in effect.
   With `a=x-ss-video.hostSbsDepthPadVersion:1` the client can instead send version 2
   with signed adjustment hundredths in byte 2 and zero in byte 3. Both coordinates
-  are published atomically per source. Version 1 selects zero adjustment. A body of
+  are published atomically per source. With Volume enabled the host also advertises
+  `a=x-ss-video.hostSbsVolumeVersion:1`. Version 3 keeps the same layout with an unsigned
+  Volume step (0 through 70 in 5% increments up to 350%) in byte 3. All three fields are admitted together.
+  Version 1 selects zero adjustment. A body of
   another shape or a strength outside the range is dropped. The host keeps one strength per
   source for the stream, across mode changes.
-- Each local surface has its own saved strength and Closer/Farther adjustment, each with a
-  slider beside **Start 3D**, for whichever 3D source it shows; the
-  [configuration](configuration.md#local_ar_pop_strength) owns their options. Both sliders
-  write one position, so a conversion takes the pair together.
+- Each local surface keeps its own [settings](configuration.md#local_ar_pop_strength)
+  for the pad and Volume slider. An update publishes one snapshot including all three
+  values for both conversion routes. Legacy single-axis requests preserve the other fields.
 
 For a Game 3D export the add-on scales the game's own strength, with `1.75` leaving it
 unchanged and the default `2.0` adding about 14% before clamping ([consumer strength](reshade-sbs.md)). A text game converted by the Host depth
 pipeline uses the Game 3D pad directly. For packed exports the host translates each eye by
 `±requested_gain * zero_adjustment` in eye-width units and applies uniform overscan of
-`1 + 2 * abs(shift)` inside each original eye rectangle. Zero adjustment keeps the original pass.
+`1 + 2 * abs(shift)` inside each original eye rectangle. Independent controls use the gain at 3.50 for
+this shift. Zero adjustment keeps the original pass. The add-on receives Pop and Volume
+together and applies local curvature to native depth before either limiter and UI pinning.
 
 Changing either axis requests a new depth root even on a paused capture or an unchanged video
-region. While the estimator is busy the latest value remains pending. Once admitted, the
-root is inferred because the retained field was mapped with the earlier settings.
+region. While the estimator is busy the latest value remains pending. An edit cannot
+redeliver the previous mapped field. With authenticated DDup lineage the ordinary
+GPU detector may retain the raw tensor. For an edit only, a paused capture may
+present the identical content timestamp and identical nonzero token from the same
+history. Moving images still require a complete ordered interval. Focus changes,
+missing proof, domain changes and forced dumps keep the ordinary inference path.
+On a valid reuse the finalizer writes a separate D3D-only indirect argument buffer
+for camera floor, mapping, and both limiter axes. Infer and invalid receipts write
+zero work there. The mapper reads the current depth field and pad weight,
+and updates neither the comparison input nor its owner. It uses the same vertical,
+horizontal and per-eye limiting as fresh inference. Text observes the resulting Base.
 On a horizontal change the second spare coordinate constant carries the previous gain.
 If the two settings give different target divisors for this observation, the camera applies
 the new target immediately, even on the first valid observation after a pause. Vertical-only
-edits and wide scenes retain normal scale smoothing. Each completed
+edits and wide scenes retain normal scale smoothing. A retained observation
+earns no extra smoothing time. Only a change to the effective floor updates
+its scale and target, using the last valid quantiles and the uncompensated pad gain.
+Each completed
 observation and telemetry sample reports the strength used for its own field.
 The offline pass and the evaluator keep the strength they start with. A Web UI conversion
 starts at the live default `2.0`. The evaluator starts at `1.75`, or the harness's
@@ -721,6 +746,172 @@ starts at the live default `2.0`. The evaluator starts at `1.75`, or the harness
 The signed bound is a pointwise representation guard. No nonlinear curve, soft container,
 endpoint normalization or adaptive gain controller participates in this map. The historical state slots `convergence_curve=0` and
 `container_scale=1` remain checked inert ABI values and cannot select another mapping.
+
+### Local Volume experiment
+
+`sbs_3d_volume` defaults to off. Tune 14 uses the current depth field for all
+valid analysis surfaces, independent of Focus, category and matte availability.
+Only Focus requests RVM. The first spare joint-plane word (`joint_plane_reserved0`)
+is 0 for the linear path and 1 for Volume. Other values invalidate the constants.
+The second word (`joint_plane_reserved1`) carries the float bits of the Volume
+weight. Disabled producers send zero. The third word is zero on legacy producers.
+For the independent pad it is the Volume percentage plus one (1 through 351).
+The admitted weight is 0 at 0% and 2 at all nonzero percentages. The camera keeps
+its adaptive observations and uses the minimum floor ratio at every pad position.
+The linear request is `mapping_gain * u + 3.50 * gain_per_pop * zero_adjustment`.
+Measure relief at the unshifted reference gain of 3.50 Pop, then transfer the bounded
+correction to the real request. Keep the temporary reference unbounded until that
+transfer so display clipping cannot produce relief on flat depth. Bound every
+actual display candidate, including the unsupported fallback.
+The independent relief pass and Game 3D share a chord check. For each opposing
+pair, fade support in as the smaller absolute center-to-endpoint difference grows
+from 2% to 12% of the larger one. Fade support out at 0.0015–0.0032 per-eye U
+excursion. Host evaluates excursion per chord and Game 3D conservatively uses
+the larger of its two axes. This reuses the existing taps on both paths.
+The shared `StereoVolumeCorrection` scales linearly to 100%. Above 100% it
+admits 80% of the additional requested gain, then rounds the last part of the
+response smoothly into the local cap. Thus 350% requests up to 3 times the
+reference correction on supported, unsaturated pixels. The 0.002 per-eye UV
+limit, final display budget, both spatial limiters and UI protection remain active.
+A dump records `parallax_v2_volume_percent=-1` for the legacy path.
+
+The following Pop-to-weight curve applies only to legacy controls.
+An enabled producer must supply a finite weight from 0 to 2. Derive it before
+window compensation, independently of the vertical coordinate. Use smoothstep
+from 1.5 to 2.0, linear interpolation above 2.0 and clamp at the endpoints.
+
+```text
+pop_strength    1.50   1.75   2.00   2.50   3.00   3.50
+weight          0.00   0.50   1.00   1.30   1.65   2.00
+extra = saturate(weight - 1)
+```
+
+Zero weight bypasses the correction grid. The harness and Dump 3D record
+the enabled estimator flag even at zero weight. Invalid domains and nonfinite
+samples contribute no relief. The diagnostic coordinate remains unchanged.
+Use the following maximum absolute correction per eye in analysis-region U.
+Linearly interpolate by weight between the knots above 1. Below 1 multiply
+the reference cap and correction by the same support fade exactly once.
+
+```text
+weight     0      1       1.30     1.65     2
+cap        0      0.001   0.0012   0.0015   0.002
+```
+
+Keep the border and sampling grid tied to `r = max(1, round(shorter_content_side / 20))`.
+For curvature use one shorter chord pair per axis so the outer samples are more
+likely to stay on the same limb. With `c = max(1, round(0.70r))`, measure the
+signed differences `inner` and `outer` from the center to the average of opposite
+samples at `c` and `2c` cells in canonical depth units. To avoid reversing narrow peaks, use
+`sign(outer) * max(0, abs(outer) - 2 * abs(inner))`. Weight by
+`smoothstep(0, 0.00001, inner * outer)` and depth continuity on that axis. For continuity checks multiply canonical
+depth differences by `clamp(mapping_gain / 0.015, 0.5, 1)`. This allows up to
+twice the canonical range when a given depth step maps to less parallax.
+Fade out over maximum scaled changes from 0.10 to `lerp(0.24, 0.20, extra)` on the axis.
+Let `s = clamp(mapping_gain / 0.015, 0.5, 1)`. Before filtering, bound the sum
+of the two axial contributions to ±`0.04 / (1 + saturate((s - 0.80) / 0.075))` so a strong response
+cannot dominate neighboring cells. Planes have zero correction. Depth alone cannot identify every occlusion.
+
+For each 16 × 16 group, sample the signed correction on a 42 × 42 grid anchored
+to the content origin. The pitch is `max(4, round(r / 11))` cells. Allow 18 samples
+before the grid cell containing the group origin. Fade in the correction with center
+confidence and a border smoothstep from `2r` to `3r`. Treat excluded samples as zero.
+Filter horizontally and vertically with weights `max(0, 1 - (distance / width)^2)^2`.
+Interpolate by `extra` between `1.125c` clamped to [1, 14] pitches and `1.40c`
+clamped to [1, 19] pitches. The grid stays fixed and all nonzero taps remain in
+the group halo. In each pass fade out contributions with scaled depth differences
+from 0.05 to 0.16. Filter valid sample coverage alongside the signed correction
+with the same weights. Divide both sums by the spatial weight sum before depth
+rejection so missing or incompatible neighbors reduce support. Leave the original
+scene depth unchanged.
+
+At the destination let `bend` be 2.47 times the filtered signal. Measure tilt
+using the difference between opposite samples at `max(1, round(0.60c))`
+cells along each axis. Multiply the Euclidean length of those two differences
+in canonical units by `s`. Nonfinite differences give zero
+correction. The remaining headroom is `1 - smoothstep(0, 0.126, tilt)`.
+This attenuates relief where the surface already has a strong disparity gradient.
+Compute a detail
+term at one cell and at `max(1, floor(r / 5))` cells. Subtract the four axial
+neighbors' mean from center depth and fade the difference out over peak unscaled
+local changes from 0.03 to 0.10. Interpolate the detail terms by `min(extra, 0.75)`.
+Apply damping of `lerp(0.65, 1.36, extra)` to the interpolated detail, fading it
+in over absolute bend from 0 to `lerp(0.0005, 0.00005, extra)`.
+Subtract this damped detail from `(1 + extra) * bend * headroom`. Multiply by mapping gain
+and `lerp(0.5, 1, smoothstep(-0.65, -0.20, coordinate))` using the unshifted camera
+coordinate to reduce distant surface noise. Then
+clamp to the Pop-dependent cap and fade by `min(1, weight)`. Multiply by the
+border fade and `smoothstep(lerp(0.85, 0.75, extra), 1, filtered_coverage)`.
+
+Add to the linear request before the display bound, vertical envelopes and horizontal
+limiters. Only the candidate is locally gated. Limiting can propagate a change beyond
+the locally supported area.
+
+#### High-Pop gradient redistribution
+
+With Volume enabled and weight above 1, map the full field into the vertical
+scratch texture. Write the linear request, canonical coordinate, support and tilt
+headroom into a transient RGBA32F guide at u3. A second compute pass reads both
+textures before vertical conditioning and writes the actual candidate for limiters
+and dumps. It inherits the map's GPU inference or remap gate. No new model work
+is submitted. A skipped map must also skip this pass. The compact limiter path
+remains available after a full-field map.
+
+The relief pass uses a single chord radius of `max(1, round(42 * min(w,h) / 868))`
+with axial and diagonal pairs. For each pair compute bend as center minus the
+mean of the two neighbors, and tilt as half their absolute difference. Subtract
+tilt from 0.092 times the chord radius in source U, flooring the budget at zero.
+Increase the magnitude of bend by at most four times its magnitude within that
+budget, or remove excess magnitude. Weight both contributions by the minimum
+neighbor support multiplied by four and saturated, fading to zero for maximum
+absolute center differences from 0.0015 to 0.0032. Average the four directions.
+Scale lift by 1.24 and the original tilt headroom and subtract signed excess.
+Tune 14 gives broad bends more room where the camera compresses the subject.
+A gentler gain keeps very small bends from saturating that allowance.
+For unshifted canonical depth `z`, clamp this signed request symmetrically to
+
+```text
+shoulder = smoothstep(-0.24, -0.14, z)
+fade     = 1 - smoothstep(-0.125, 0, z)
+cap      = 0.00040 + 0.00025 * smoothstep(-0.18, 0.22, z)
+         + 0.00022 * smoothstep(0.48, 0.80, z)
+         + (0.000335 + 0.000050 * shoulder) * fade
+```
+
+Adapt the goal locally using the same four sample pairs. For each pair divide
+the larger absolute center difference by the chord radius in source U, clamp
+to 0.25 and average the four results into `slope`. Use a reference goal with
+lift gain 16 and the same signed excess, clamped to the original budget
+`0.00040 + 0.00030 * smoothstep(-0.18, 0.22, z) + 0.00022 * smoothstep(0.48, 0.80, z)`.
+Interpolate from that reference to the gentler goal by
+`(1 - smoothstep(0.08, 0.14, slope)) * (1 - 0.90 * foreground)`, with
+`foreground = smoothstep(0, 0.48, z) * (1 - smoothstep(0.75, 1.20, z))`.
+This keeps more of the existing relief in the near field. A constant surface
+has zero bend on both paths. The weights add no temporal state or model input.
+
+Apply surface support and `smoothstep(-0.92, -0.38, z)` after blending. This
+extends redistribution through the middle of the scene while tapering the
+far field. The per-eye limit still applies to the total correction.
+
+Use a four-cell grid and four iterations of local slope projection. The target
+slope budget is the larger of `0.025 * 4 / w` and 25% of the initial slope
+length. The dual step is 0.124 with extrapolation `j / (3+j)` starting at j=0.
+Suppress slope transfer across discontinuities from 0.0016 to 0.0032. A 32-cell
+radial filter uses `smoothstep(0, 1, 1 - squared_distance / 32²)`. Add 0.53
+times the neighboring initial candidate minus the destination candidate to
+each projected correction in the same loop. Fade their sum out over absolute
+candidate differences from 0.0007 to 0.002 and normalize by the full spatial
+weight sum. This reduces steep gradients without another dispatch. The twelve
+grid nodes of halo cover all four iterations and the eight-node filter radius.
+
+Multiply this correction by 1.62. Add 0.76 times the axial mean minus center
+using a 60/40 blend at four cells and one cell, clamped to ±0.00008, fading
+out over absolute detail from 0.0002 to 0.0005 and gated by the same depth
+smoothstep. Apply original support and `extra² * (2 - extra)`
+to the added term. The response retains a nonzero slope approaching maximum
+Pop. It begins above Pop 2 and reaches full strength at
+Pop 3.5. Use the supported Pop-dependent cap in the projection, then reapply it
+around the linear request before the display bound and both limiters.
 
 ## Cliff conditioning
 
@@ -888,6 +1079,133 @@ diagnostic copies, tile layout and field textures use the selected extents. A ch
 requires fresh inference. A pure window translation may retain position-independent history.
 Rendering continues to scale horizontal parallax by the physical region width over source width.
 
+## Focus on remote SDR and HDR streams
+
+The Focus button toggles person matting for Host AI and host-depth Game 3D.
+Sessions start disabled. A change wakes the encoder and invalidates the previous
+packed picture. The host advertises Focus v1 (0x01000000), HDR v1 (0x00800000)
+and status v2 (0x00400000) when it finds the local plan. The active converter
+reports actual availability after engine and shader setup.
+
+The encrypted reliable 0x300F command accepts legacy (1, enabled, 0, 0) or
+(version 2, action, nonzero uint16 sequence). Action 0 disables, 1 enables
+and 2 subscribes without changing the request. The host sends 0x3010 only to
+v2 subscribers on changes. Its nine bytes contain version 2, one status byte,
+the latest uint16 sequence, uint32 applied presentation generation and SBS mode.
+Multibyte fields use little endian. Status 0 means unavailable, 1 off, 2 drawn
+and 3 pending. An exported stereo pair cannot apply Focus. A matching successful
+draw selects the client tile. The host snapshots the effective request once per
+submission so a failed background pass also stops subsequent inference.
+
+RVM ResNet50 receives the same source region as DAV2. Its input uses display-referred RGB
+and a 640-pixel long edge. Round the short side to the nearest pixel. For aspect ratios
+wider or taller than 4 to 1, repeat the final row or column out to the 160-pixel engine
+minimum and exclude padding at presentation. Keep independent recurrent states per
+estimator, clear them on reactivation and analysis-domain changes, and never enqueue
+a second root while the preceding one is busy. With Focus active, RVM runs even when the conditional
+DAV2 graph reuses the previous depth, except on an authenticated pad edit of
+the exact retained picture. That exception requires the current completed color
+publication, identical capture and content timestamps, the same nonzero DDup
+endpoint and history, identical region (including origin), transfer and route,
+and live joined RVM outputs. Retain both the published coefficients and recurrent
+state without another enqueue or copy. A new capture, even a near match or
+an ROI with no damage, cannot claim that exception.
+After mapping, the parent records an input
+event before launching DAV2. An estimator-private nonblocking CUDA stream waits
+on that event and runs RVM on independent operands. The parent waits on RVM
+completion before unmapping, even on a failed enqueue. Only the joined root
+authorizes publication or further admission. An unproven join requires quarantine.
+Without stream-event support the estimator runs RVM serially on the parent.
+A completed observation copies only the active extent of the eight coefficient
+planes into a D3D buffer separate from CUDA's next write.
+The first two are alpha slope and offset, followed by three RGB slopes and three
+RGB offsets. The engine also exchanges a 16x16 RGB thumbnail. The mean absolute
+difference after subtracting each channel's mean change gates all four recurrent
+states. A score of 0.15 or higher clears the previous state before the current
+frame is processed. This detects strong cuts and may miss similar-looking edits.
+
+For each eye, the existing backward warp supplies the source UV. Outside the video
+rectangle the picture is opaque black. Inside, bilinearly sample the two learned
+coefficient planes and evaluate the RVM alpha transform at native source detail.
+Alpha is clamp(slope times mean display-referred RGB plus intercept, 0, 1).
+For partial coverage, evaluate the RGB residual at the same source UV, add it
+to the display-referred guide and clamp to the model range. Apply only the
+correction in the source colour space, reversing the guide's scale in scRGB.
+Fade the correction to zero with smoothstep from 0.95 to 1 coverage. Blend the
+result over a blurred version of the same scene. Retain opaque foreground exactly.
+For embedded subtitles, both Focus passes use the native text matte with the same
+observation, source rectangle and current RGB checks as the stereo text planes.
+If a linear sample includes a protected texel, exclude that sample from the blur
+and preserve the original colour at the eye's warped UV, including HDR highlights.
+Unmarked pixels on the same row still receive the ordinary Focus treatment.
+For a separated text game, restore the matched ink plane after compositing.
+Both eyes sample a single FP16 background prepared at the fitted RVM dimensions.
+The background pass samples only the video rectangle, weights linear RGB by the square
+of the uncovered fraction and runs a separable Gaussian (sigma 4 cells, radius 8).
+Carry the accumulated weight through both passes and bilinear upsampling. Divide by
+that weight before compositing to avoid dark halos. Where the filter finds no usable
+background, retain the original colour. SDR returns to sRGB after filtering. HDR keeps
+the original scRGB range. The opaque output uses the ordinary SDR or HDR encoder path.
+There is no key colour, alpha stream, background selection or client-side compositing.
+A pre-rendered game stereo pair bypasses depth. Missing models or invalid geometry
+fall back to ordinary presentation. This is a visual effect and does not guarantee privacy.
+
+Dump 3D keeps the matched Focus inference and draw. The packed preview includes
+the same blur and any final game ink overlay. The optional second render target
+records the embedded text decision at the warped UV. With diagnostics enabled,
+the host samples the first Focus draw, changes of text eligibility and every
+900 Focus draws. A single nonblocking readback of ten counters feeds the
+`Focus subtitles` log. A pending readback cannot queue another. A manual dump
+also collects the [per-eye evidence](../tools/sbsbench/DUMP_FORMAT.md#focus-subtitle-diagnostics)
+when periodic diagnostics are off.
+
+### Building the local Focus engine
+
+Use the original [RVM ResNet50 FP32 ONNX release](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0)
+and the local TensorRT version used by the host. With trtexec on PATH and onnx and
+onnxruntime installed, run the following from the checkout using the evaluation interpreter.
+
+```powershell
+& $SbsbenchPython tools/build_focus_rvm.py <path-to-rvm_resnet50_fp32.onnx> cmake-build-relwithdebinfo/assets
+```
+
+The exporter checks the upstream file hash, splits the trained refinement at its final
+upsampling operations, builds and smoke-tests a temporary plan, then replaces
+focus_rvm_v2.engine and its binary .sha256 checksum in the assets directory.
+The host verifies the checksum, binding names and roles, data types and formats.
+After each shape change it checks every output size against its own allocation.
+Rebuild this local plan after changing GPU or TensorRT. No weights or GPU-specific plan
+are checked into source control.
+
+For an opt-in replay, set APOLLO_FOCUS_BGRA to a raw file of 24 consecutive 1920x1080
+BGRA frames. Run test_sunshine with the GoogleTest filter
+`TensorRtFocusGpuTest.*:LiveHostSbsPacingGpuTest.FocusReplayToHevcAt90Hz`.
+The first test fences the joined estimator. The second measures first encoded HEVC packet
+per unique input timestamp and can write the elementary stream to APOLLO_FOCUS_HEVC.
+The opt-in 90 Hz replay checks 180 unique outputs, actual draw state and p95
+latency below two periods. The joined estimator must finish within a period at
+p95. Set APOLLO_FOCUS_PERF_JSON to an output path to collect stage measurements
+during the enabled phase. Use focus_joined_gpu for the combined inference
+interval, measured from before the input event through the join. The individual
+focus_rvm_gpu and depth_conditional_transaction samples overlap and include
+contention. Adding them double counts time. The subsequent focus_blur_gpu
+sample covers the background filter.
+
+For standalone layer timing with TensorRT 11, run the command below from the
+checkout with a fresh output directory. Optionally append --nsys and the path to
+the Nsight Systems CLI for a CUDA and NVTX trace. The tool reports graph and
+ordinary enqueue timings separately. Instrumented layer timings can include
+profiler overhead. Compare actual source-to-packet measurements in the replay.
+
+```powershell
+& $SbsbenchPython tools/profile_focus_rvm.py cmake-build-relwithdebinfo/assets/focus_rvm_v2.engine cmake-build-relwithdebinfo/focus-profile
+```
+
+For the HEVC test, APOLLO_FOCUS_4K_BGRA selects 24 frames of 3840×2160 BGRA and
+7680×2160 stereo output instead. APOLLO_FOCUS_4K_SCRGB selects 24 raw 3840×2160
+RGBA16F linear scRGB frames for HDR Main 10 output and takes precedence over BGRA.
+These replays exclude network transmission and headset presentation.
+
 ## Inverse warp and source sampling
 
 Each eye solves the same final signed parallax field with opposite signs using at most 11
@@ -1052,15 +1370,31 @@ runtime path.
 A GPU-undecided candidate requires an authenticated completed V2 publication and its validated
 depth owner. All candidates use the same host path: matching source signature, transfer domain,
 input region, root/region generations and browser epoch; complete retained DDup history and strictly
-ordered endpoint tokens; no pending depth work; and no native interactive move/size. The completed
+ordered endpoint tokens (or the identical paused endpoint for a pad edit),
+no pending depth work and no native interactive move/size. The completed
 color publication supplies the continuity endpoint, while the next GPU request names the actual
 depth owner from its receipt. These identities can differ after reuse. Admission checks DDup
 history continuity without inspecting rectangle geometry. Exact ROI reuse checks whether any
 retained damage rectangle overlaps the ROI after validating the whole interval.
+
+Host AI and Game 3D text games share this admission rule for Pop, Closer and Volume.
+An edit permits a raw-depth comparison but requires fresh geometry and output. A Focus
+transition or pending retry still forces a refresh. The game supplies its text and any
+separated layers afresh even on depth reuse. A DDup endpoint alone cannot authorize
+retaining the matte of an independently supplied game scene.
 Observation ordering must not regress. Damage in the bottom text-mask crop is not admission authority: neither a
 clean nor dirty crop changes the host-owned text mask eligibility rule, and either may enter the
 GPU-undecided path, with or without eligible current text mask work. Missing, late, stale or invalid completion
 proof rejects reuse and returns to the ordinary force-infer path without waiting for a receipt.
+
+If readback explicitly rejects the still-current GPU-undecided pad remap,
+revoke its publication and schedule one forced observation using the saved
+pre-edit gain. A newer pending root supersedes the repair. Never retry on
+an old generation, delayed receipt, skipped readback or transport failure.
+The forced replacement cannot recursively schedule another repair.
+The optional `depth_pad_remap_gpu` interval covers the second indirect mapping
+and limiter dispatches, including zero-group calls. Its work is already included
+in the corresponding mapping and limiter totals.
 
 Every submitted root selects one of two authenticated fused programs for one full-grid dispatch,
 writing the same canonical NCHW tensor and one analysis-domain record. The direct `fused_domain_main`
@@ -1223,10 +1557,11 @@ Ordinary subtitle work consumes text mask output with complete `RQST`/`CBRG`/`OO
 matte or publishes an unavailable mask. The identity binds the observation and depth owner.
 
 Evaluation harness runs retain normalized depth and the EMA motion mask. Convert Video, Analyze
-Only and ordinary live sessions, including Dump 3D, omit these diagnostic textures and passes.
+Only and live sessions without diagnostics omit these textures and passes.
 
-A reuse receipt preserves the raw-depth range, camera, model-input history and DAV2/V2 Base
-byte for byte. Its subtitle work runs as on an inference, against that kept Base: it writes the
+A reuse receipt preserves the raw-depth range and model-input history byte for byte.
+It also preserves the camera and Base unless a pad edit requests the remap above.
+Its subtitle work runs as on an inference, against the current Base. It writes the
 matte or marks it unavailable and records both clocks in SCT6.
 The evaluator restores the previous normalized-depth field into its rotated
 target when that diagnostic is enabled. Native USER32 suppression produces no text
@@ -1537,7 +1872,19 @@ After one current matched frame has successfully enqueued, production gives its 
 DAV2/text mask unit or GPU-undecided conditional root one immediate nonblocking completion query. It may repeat
 that status query only when the output owner's next cadence target leaves at least `0.25 ms` of useful
 slack after reserving `3 ms` for completed-depth postprocess, SBS warp/output, and NVENC submission or
-local presentation. Remote streaming uses the encode schedule. Local AR starts one refresh-interval
+local presentation. Remote streaming uses the encode schedule. At 90 Hz, a fresh remote
+parallax-v2 submission with no earlier poll may reduce that reserve to 2 ms while Focus
+joins depth and matte, during a pad edit or for 100 ms after an eligible edit.
+Host AI and text games use the same budget. The reserve may drop to 1.5 ms during
+a gesture after four consecutive 90 Hz submissions each complete and draw their
+own new warp with more than 1.5 ms to spare. A timeout, repeat, fallback, older
+completion, cached warp, insufficient margin or expired gesture breaks the streak.
+The original eligibility check,
+8 ms absolute cap and query fuse still apply. If conversion finishes within 0.5 ms
+of the target or later, the normal reserve applies for at least 250 ms. Focus and
+pad edits share this backoff. Dumps and local presentation keep
+their original policy. Depth and matte reuse still require the same source proofs.
+Local AR starts one refresh-interval
 render budget when DXGI's frame-latency handle admits a new draw. This bounds the admitted work; it
 does not predict the physical vblank. Each newly admitted output delivery gets its own budget
 instead of inheriting the remainder of an unrelated clock grid. A busy output retains its original deadline until Present
@@ -1879,6 +2226,10 @@ frame leaves the candidate slot and one-pending owner untouched; when no exact m
 the prior route-matched packed SBS image is repeated instead of collapsing to current-frame flat
 identity. A route/domain/transfer reset, stale changing source, missing packed image, or terminal
 producer state still rejects that presentation hold and renders identity.
+Only a structurally authenticated replacement with the live shader and required
+field and state views displaces an eligible packed image. Diagnostics distinguish
+a pending geometry wait of at least 100 ms from a gap of at least 150 ms between
+frames admitted to packetization. Neither measures headset presentation.
 A ready empty or failed result clears the candidate and enters the existing terminal-failure or
 ordinary-output handling; a ready mismatched identity enters the existing unknown-completion
 handling. Diagnostics report wait attempts, exact hits, timeouts, failures, query count, and

@@ -13,6 +13,7 @@
 
 // local includes
 #include "config.h"
+#include "stereo_volume.h"
 #include "confighttp_common.h"
 #include "confighttp_routes.h"
 
@@ -43,13 +44,13 @@ namespace confighttp {
   }
 
   void getLocalMonitor(resp_https_t response, req_https_t request) {
-    const auto [strength, adjustment] = ar_glasses::local_position();
+    const auto [strength, adjustment, volume] = ar_glasses::local_controls();
     nlohmann::json output {
       {"status", true}, {"surface", config::local_surface_name(config::video.local_surface)},
       {"enabled", config::video.local_surface != config::video_t::local_surface_e::off},
       {"available", ar_glasses::local_surface_available()},
       {"source", ar_glasses::local_source_is_game() ? "game" : "host"},
-      {"position_control", true}, {"strength", strength},
+      {"position_control", true}, {"volume_percent", volume}, {"volume_control", volume >= 0}, {"volume_max", stereo_volume::maximum}, {"strength", strength},
       {"strength_min", config::host_sbs_pop_strength::minimum},
       {"strength_max", config::host_sbs_pop_strength::maximum},
       {"strength_default", config::host_sbs_pop_strength::initial},
@@ -134,13 +135,22 @@ namespace confighttp {
       if (action == "position") {
         const auto &strength = input.at("strength");
         const auto &adjustment = input.at("zero_adjustment");
+        std::optional<int> volume;
+        if (input.contains("volume_percent")) {
+          const auto &v = input.at("volume_percent");
+          if (!v.is_number_integer() || v < 0 || v > stereo_volume::maximum) {
+            bad_request(response, request, "Volume must be an integer from 0 to 350.");
+            return;
+          }
+          volume = v.get<int>();
+        }
         if (!strength.is_number() || !adjustment.is_number() ||
-            !ar_glasses::set_local_position(strength.get<double>(), adjustment.get<double>())) {
+            !ar_glasses::set_local_position(strength.get<double>(), adjustment.get<double>(), volume)) {
           bad_request(response, request, "Choose a valid depth pad position for an enabled local display.");
           return;
         }
-        const auto [depth, placement] = ar_glasses::local_position();
-        send_response(response, nlohmann::json {{"status", true}, {"strength", depth}, {"zero_adjustment", placement}});
+        const auto [depth, placement, percent] = ar_glasses::local_controls();
+        send_response(response, nlohmann::json {{"status", true}, {"strength", depth}, {"zero_adjustment", placement}, {"volume_percent", percent}});
         return;
       }
       if (action == "strength") {

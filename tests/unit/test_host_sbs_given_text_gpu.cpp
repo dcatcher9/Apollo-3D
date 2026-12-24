@@ -211,7 +211,7 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
 
   const auto assets = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
   models::video_depth_estimator estimator {
-    device, context, assets, config::video_t::sbs_t {}, video::host_sbs_v2_depth_model()
+    device, context, assets, config::video_t::sbs_t {.volume = true}, video::host_sbs_v2_depth_model()
   };
   ASSERT_TRUE(estimator.is_valid());
   namespace host = platf::dxgi::host_sbs_pipeline;
@@ -436,4 +436,23 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
   EXPECT_EQ(seen.on_line[1u] + seen.elsewhere, 0u);
   EXPECT_TRUE(held(seen));
   EXPECT_TRUE(seen.receipt->text_protected);
+
+  // Establish the independent Game pad protocol first. A Volume edit on
+  // this paused scene must keep raw depth and still publish fresh text.
+  estimator.set_pop_strength(2.8f, .8f, true, 100);
+  observe(first_only.Get(), lines[0][1], false, seen);
+  ASSERT_FALSE(HasFatalFailure());
+  const auto paused_owner = seen.receipt->depth_owner_frame_id;
+  for (const int volume : {350, 0, 100}) {
+    estimator.set_pop_strength(2.8f, .8f, true, volume);
+    observe(first_only.Get(), lines[0][1], true, seen);
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_EQ(seen.receipt->depth, receipt::depth_disposition_e::reuse);
+    EXPECT_EQ(seen.receipt->depth_owner_frame_id, paused_owner);
+    EXPECT_EQ(seen.result.observation.parallax_v2_volume_percent, volume);
+    EXPECT_EQ(seen.receipt->subtitle_frame_id, frame_id);
+    EXPECT_TRUE(seen.receipt->text_protected);
+    EXPECT_EQ(seen.on_line[0], bar_pixels_per_line);
+    EXPECT_EQ(seen.on_line[1] + seen.elsewhere, 0u);
+  }
 }

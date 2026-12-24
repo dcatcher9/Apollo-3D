@@ -601,7 +601,9 @@ namespace ar_glasses {
   double local_strength();
   /** Read or publish both coordinates of a local depth pad gesture together. */
   std::pair<double, double> local_position();
-  bool set_local_position(double strength, double adjustment);
+  struct local_controls_t { double strength, adjustment; int volume; };
+  local_controls_t local_controls();
+  bool set_local_position(double strength, double adjustment, std::optional<int> volume = std::nullopt);
   double monitor_strength();
   double ar_strength();
   /** Change the chosen surface's strength now and remember it. False for a surface that is off

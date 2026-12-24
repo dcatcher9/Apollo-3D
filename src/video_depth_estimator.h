@@ -573,6 +573,13 @@ namespace models {
       key_.reset();
     }
 
+    /** A revoked observer can only invalidate its own selected analysis region. */
+    void revoke(depth_analysis_authority_e authority) noexcept {
+      if (key_ && key_->authority == authority) {
+        key_.reset();
+      }
+    }
+
   private:
     std::optional<depth_analysis_domain_key_t> key_;
     std::uint64_t generation_ = 0u;
@@ -676,6 +683,7 @@ namespace models {
   inline constexpr std::size_t near_identical_history_owner_word_count = 10u;
   /** Request flag used only by the map dispatch's separate constant-buffer upload. */
   inline constexpr std::uint32_t near_identical_map_skip_input_history = 1u << 3u;
+  inline constexpr std::uint32_t near_identical_map_remap = 1u << 4u;
 
   inline constexpr std::uint32_t near_identical_decision_cookie = 0xD1EC15A5u;
   inline constexpr std::uint32_t near_identical_token_low_cookie = 0xA3756C91u;
@@ -925,6 +933,8 @@ namespace models {
   };
 
   struct depth_observation_views_t {
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> focus_coefficients;
+    UINT focus_width = 0, focus_height = 0;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth;  ///< Normalized-depth diagnostics.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_health_state;  ///< Tagged depth-health state shared with telemetry and coordinate production.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_frame_state;  ///< {min,max,initialized,frame_state}; frame_state 0 means an all-invalid completion held the prior depth.
@@ -1012,6 +1022,8 @@ namespace models {
     float parallax_v2_requested_gain = 0.0f;  ///< Pad gain used by the camera before window compensation.
     float parallax_v2_window_multiplier = 1.0f;  ///< Applied only when mapping this observation.
     float parallax_v2_zero_adjustment = 0.0f;
+    bool parallax_v2_volume = false;
+    int parallax_v2_volume_percent = -1;
     std::uint32_t parallax_v2_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;  ///< Fixed adaptive policy identity sealed in the completed GPU state.
     depth_input_region_t input_region {};  ///< Exact source domain that owns this completion.
     input_color_space color_space = input_color_space::srgb;  ///< Exact transfer domain used for this completion.
@@ -1078,6 +1090,10 @@ namespace models {
     std::size_t count = 0u;
     // Current proof also survives an earlier idle drain; historical receipts above stay one-shot.
     std::optional<host_sbs_gpu_completion_receipt::receipt_t> current_publication;
+    // A failed decode has an exact owner. A delayed or skipped readback does not.
+    std::array<host_sbs_gpu_completion_receipt::expected_t,
+               host_sbs_gpu_completion_receipt::slot_count> rejected {};
+    std::size_t rejected_count = 0u;
     std::array<host_sbs_gpu_completion_receipt::diagnostic_sample_t,
                host_sbs_gpu_completion_receipt::slot_count> diagnostics {};
     std::size_t diagnostic_count = 0u;
@@ -1294,6 +1310,10 @@ namespace models {
     );
 
     ~video_depth_estimator();
+
+    /// Install the optional person matte before the first admission.
+    bool set_focus_shader(ID3D11ComputeShader *shader);
+    bool focus_available() const;
     // Render owner only. A completed task remains available through a busy frame or a merged wake.
     [[nodiscard]] bool live_text_mask_ready_to_adopt() const;
     [[nodiscard]] bool try_adopt_live_text_mask();
@@ -1338,7 +1358,7 @@ namespace models {
      * strength it was mapped with. A value that is not finite and positive is ignored. The
      * offline pass and the evaluator do not call this: their strength is the constructor's.
      */
-    void set_pop_strength(float strength, float adjustment = 0.f, bool text_game = false);
+    void set_pop_strength(float strength, float adjustment = 0.f, bool text_game = false, int volume_percent = -1);
 
     /** True after CUDA/TensorRT reports a non-recoverable execution/interoperability error. */
     bool has_terminal_failure() const;
@@ -1370,7 +1390,8 @@ namespace models {
       depth_optional_work_mode_e optional_work = depth_optional_work_mode_e::ordinary,
       gpu_adaptive_reuse_request adaptive_reuse = {},
       std::uint64_t subtitle_context_generation = 0u,
-      const given_text_mask_t *given_text = nullptr
+      const given_text_mask_t *given_text = nullptr,
+      bool focus = false
     );
 
     /**
@@ -1447,6 +1468,7 @@ namespace models {
      * inference until a later publication has a valid receipt. Batch order is unspecified.
      */
     publication_receipt_poll_result poll_publication_receipts();
+    [[nodiscard]] bool pad_retry_due() const;
 
     /** Whether final depth/parallax/subtitle views still describe this exact publication.
      * Mutable raw-model and preprocess views require their separate immutable debug snapshots.

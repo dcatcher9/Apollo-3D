@@ -47,6 +47,12 @@
       "source_target": "cs_5_0"
     },
     {
+      "name": "depth_coordinate_v2_pad",
+      "source_file": "depth_coordinate_v2_state_resolve_cs.hlsl",
+      "source_entrypoint": "pad_main",
+      "source_target": "cs_5_0"
+    },
+    {
       "name": "depth_coordinate_v2_state_resolve",
       "source_file": "depth_coordinate_v2_state_resolve_cs.hlsl",
       "source_entrypoint": "main",
@@ -68,6 +74,12 @@
       "name": "depth_coordinate_v2_coordinate_diagnostic",
       "source_file": "depth_coordinate_v2_map_cs.hlsl",
       "source_entrypoint": "domain_coordinate_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_coordinate_v2_relief",
+      "source_file": "depth_coordinate_v2_relief_cs.hlsl",
+      "source_entrypoint": "main",
       "source_target": "cs_5_0"
     },
     {
@@ -309,8 +321,10 @@
         "depth_coordinate_v2_frame_resolve",
         "depth_coordinate_v2_histogram",
         "depth_coordinate_v2_publish",
+        "depth_coordinate_v2_pad",
         "depth_coordinate_v2_map",
         "depth_coordinate_v2_map_compact",
+        "depth_coordinate_v2_relief",
         "depth_coordinate_v2_vertical_limit",
         "depth_coordinate_v2_limit",
         "depth_coordinate_v2_vertical_limit_compact",
@@ -319,7 +333,7 @@
         "host_sbs_text_identity",
         "host_sbs_text_mask_resolve"
       ],
-      "source_closure_sha256": "30b67b16f7154a70e2dbc40f9f18cdd9e88cb81894523ed15fe62e4d6f4fa92e"
+      "source_closure_sha256": "924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2"
     },
     {
       "name": "parallax_v2_replay_resolve",
@@ -359,7 +373,7 @@
         "parallax_v2_live_renderer",
         "sbs_reprojection_vertex"
       ],
-      "source_closure_sha256": "3c1f9798e4eb1f51f4aff5fce0e0ce15f424fd5b72d1cf3a88b89c11195a7d31"
+      "source_closure_sha256": "2540435a165bf464d4a97359f0b0a2e688fbbb44a9f79578bce20fce37571301"
     },
     {
       "name": "parallax_v2_p010_y",

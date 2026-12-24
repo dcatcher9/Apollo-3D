@@ -163,12 +163,13 @@ namespace platf::reshade_bridge {
       return source_status_t {metadata.producer_pid, metadata.producer_creation_time, metadata.generation};
     }
 
-    void set_strength(float strength) {
+    void set_strength(float strength, int volume_percent) {
       strength_milli_ = wire::strength_as_milli(strength);
+      volume_word_ = wire::encode_volume(volume_percent);
       // A live request, read by the producer for the nonce strength_nonce names. That is this
       // receiver's from its declaration on; one that has been replaced leaves the other's alone.
       if (shared_ && nonce_) {
-        wire::update_strength(*shared_, {nonce_, strength_milli_});
+        wire::update_strength(*shared_, {nonce_, strength_milli_, volume_word_});
       }
     }
 
@@ -381,7 +382,7 @@ namespace platf::reshade_bridge {
         // Capabilities and protocol first, then their nonce, then the request itself (full
         // barriers). A producer trusts them only for the nonce they name, so it never applies
         // them to another consumer's request, and answers only a consumer of its own protocol.
-        wire::declare_strength(*shared_, {nonce_, strength_milli_});
+        wire::declare_strength(*shared_, {nonce_, strength_milli_, volume_word_});
         InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_capabilities), static_cast<LONG>(capabilities_));
         InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->consumer_protocol), static_cast<LONG>(wire::version));
         InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&shared_->capability_nonce), static_cast<LONG64>(nonce_));
@@ -964,6 +965,7 @@ namespace platf::reshade_bridge {
     std::uint32_t capabilities_ = wire::consumer_accepts_pq;
     // Written with each new nonce and whenever it changes; see set_strength(). Zero asks for nothing.
     std::uint32_t strength_milli_ = 0;
+    std::uint32_t volume_word_ = 0;
     handle_t process_, mapping_;
     wire::shared_state_t *shared_ = nullptr;
     wire::metadata_t metadata_;
@@ -1039,8 +1041,8 @@ namespace platf::reshade_bridge {
     return impl_->status(source_rect, output_width, output_height);
   }
 
-  void receiver_t::set_strength(float strength) {
-    impl_->set_strength(strength);
+  void receiver_t::set_strength(float strength, int volume_percent) {
+    impl_->set_strength(strength, volume_percent);
   }
 
   void receiver_t::set_stream_pq(bool stream_pq) {

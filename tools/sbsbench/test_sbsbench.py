@@ -1706,9 +1706,12 @@ class EvalContractTests(unittest.TestCase):
             executor = fh.read()
         self.assertIn("bool record_base_geometry(", executor)
         self.assertIn("ID3D11ShaderResourceView *map_inputs[6]", executor)
-        self.assertIn("ID3D11UnorderedAccessView *map_outputs[3]", executor)
+        self.assertNotIn("command.volume_coefficients", executor)
+        self.assertIn("ID3D11UnorderedAccessView *map_outputs[4]", executor)
+        self.assertIn("command.relief_guide_output,", executor)
+        self.assertIn("auto dispatch = command.map_dispatch;", executor)
         self.assertIn("CSSetShaderResources(0u, 6u, map_inputs)", executor)
-        self.assertIn("CSSetUnorderedAccessViews(0u, 3u, map_outputs, nullptr)", executor)
+        self.assertIn("CSSetUnorderedAccessViews(0u, 4u, map_outputs, nullptr)", executor)
 
         shader_dir = os.path.join(repo, "src_assets", "windows", "assets", "shaders",
                                   "directx")

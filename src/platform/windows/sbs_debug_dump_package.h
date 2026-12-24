@@ -40,12 +40,14 @@ namespace platf::sbs_debug {
       std::size_t row_bytes = 0;
     };
 
-    inline constexpr std::array<const char *, 7u> actual_draw_artifacts {{
+    inline constexpr std::array<const char *, 9u> actual_draw_artifacts {{
       "actual_draw_M.u32", "actual_eye_field.f32",
       "game_original.bin", "game_ink.bin", "game_background_kind.u8",
+      "focus_text_routes.u8", "focus_text_counts.u32",
       "actual_geometry_constants.u32", "actual_subtitle_constants.u32",
     }};
-    inline constexpr std::size_t actual_draw_texture_count = 5u, actual_draw_buffer_count = 2u;
+    inline constexpr std::size_t actual_draw_texture_count = 7u, actual_draw_buffer_count = 2u;
+    inline constexpr std::size_t focus_routes_index = 5u, focus_stats_index = 6u;
     inline constexpr std::size_t game_original_index = 2u, game_ink_index = 3u, game_kind_index = 4u;
     constexpr bool actual_draw_is_texture(std::size_t index) {
       return index < actual_draw_texture_count;

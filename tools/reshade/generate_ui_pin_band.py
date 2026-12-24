@@ -19,7 +19,7 @@ def normalized(raw: bytes) -> str:
     return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def materialized(source: str, owner: str) -> str:
+def materialized(source: str, owner: str, BEGIN=BEGIN, END=END) -> str:
     """Replace exactly one marked block, preserving all surrounding source text."""
     if BEGIN in owner or END in owner:
         raise ValueError("Shared UI pin owner must not contain generated-block markers")
@@ -40,6 +40,10 @@ def update(owner_path: Path, game3d_path: Path, check: bool) -> bool:
     raw = game3d_path.read_bytes()
     source = normalized(raw)
     result = materialized(source, owner)
+    if owner_path == OWNER and game3d_path == GAME3D:
+        volume = normalized(OWNER.with_name("volume_control_shared.hlsl").read_bytes())
+        result = materialized(result, volume, "// BEGIN GENERATED SHARED VOLUME",
+                              "// END GENERATED SHARED VOLUME")
     if source == result:
         return True
     if check:

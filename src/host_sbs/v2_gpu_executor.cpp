@@ -244,6 +244,11 @@ namespace models::host_sbs_v2_gpu {
       return false;
     }
 
+    const bool relief = command.relief_shader != nullptr;
+    if (relief != (command.relief_guide != nullptr) ||
+        relief != (command.relief_guide_output != nullptr)) {
+      return false;
+    }
     if (command.map_start) {
       context->End(command.map_start);
     }
@@ -262,18 +267,34 @@ namespace models::host_sbs_v2_gpu {
       command.current_model_input,
       command.depth_health_state,
     };
-    ID3D11UnorderedAccessView *map_outputs[3] = {
-      command.candidate_output,
+    ID3D11UnorderedAccessView *map_outputs[4] = {
+      relief ? command.vertical_conditioned_output : command.candidate_output,
       command.previous_model_input_output,
       command.history_owner_output,
+      command.relief_guide_output,
     };
     context->CSSetShaderResources(0u, 6u, map_inputs);
-    context->CSSetUnorderedAccessViews(0u, 3u, map_outputs, nullptr);
+    context->CSSetUnorderedAccessViews(0u, 4u, map_outputs, nullptr);
     record_validated_dispatch(context, command.map_dispatch);
 
     // Release the history outputs and candidate UAV before the next pass reads it as an SRV.
-    ID3D11UnorderedAccessView *null_outputs[3] = {};
-    context->CSSetUnorderedAccessViews(0u, 3u, null_outputs, nullptr);
+    ID3D11UnorderedAccessView *null_outputs[4] = {};
+    context->CSSetUnorderedAccessViews(0u, 4u, null_outputs, nullptr);
+    if (relief) {
+      ID3D11ShaderResourceView *inputs[6] = {command.vertical_conditioned, command.relief_guide};
+      context->CSSetShader(command.relief_shader, nullptr, 0u);
+      context->CSSetShaderResources(0u, 6u, inputs);
+      context->CSSetUnorderedAccessViews(0u, 1u, &command.candidate_output, nullptr);
+      // Preserve the GPU's skip/remap decision. Indirect dispatches share
+      // the map's arguments and the shader rejects surplus whole groups.
+      auto dispatch = command.map_dispatch;
+      if (dispatch.mode == dispatch_command_t::mode_e::direct) {
+        dispatch.group_count_x = (dispatch.group_count_x + 1u) / 2u;
+        dispatch.group_count_y = (dispatch.group_count_y + 1u) / 2u;
+      }
+      record_validated_dispatch(context, dispatch);
+      context->CSSetUnorderedAccessViews(0u, 1u, null_outputs, nullptr);
+    }
     if (command.limits_start) {
       context->End(command.limits_start);
     }

@@ -9,6 +9,7 @@
 
 // standard includes
 #include <chrono>
+#include <filesystem>
 #include <cmath>
 #include <memory>
 
@@ -1680,6 +1681,12 @@ namespace platf {
     platform_caps::caps_t caps =
       platform_caps::source_frame_id_v1 | platform_caps::game_provider_v1 |
       platform_caps::atomic_presentation_v2 | platform_caps::host_sbs_telemetry_v2;
+
+    std::error_code focus_error;
+    if (std::filesystem::is_regular_file(
+          std::filesystem::path(SUNSHINE_ASSETS_DIR) / "focus_rvm_v2.engine", focus_error)) {
+      caps |= platform_caps::focus_status_v2 | platform_caps::focus_v1 | platform_caps::focus_hdr_v1;
+    }
 
     if (config::input.ds5_enabled && config::input.ds5_audio_haptics && ds5::refresh_component_availability() && ds5::audio_haptics_available()) {
       caps |= platform_caps::ds5_haptics_pcm | platform_caps::ds5_haptics_capabilities_v2;

@@ -70,6 +70,7 @@ const refresh = async (force = false) => {
     if (positionSets !== positionSetBefore && status.value?.surface === body.surface && status.value) {
       body.strength = status.value.strength
       body.zero_adjustment = status.value.zero_adjustment
+      body.volume_percent = status.value.volume_percent
     }
     // A state-only reply keeps the monitors and ports from the last inventory read.
     status.value =
@@ -105,7 +106,7 @@ const schedule = () => {
     brisk ? 2000 : 15000,
   )
 }
-// Host 3D converts the desktop; Game 3D shows the game's own stereo. Each local display keeps
+// Host 3D converts the desktop. Game 3D takes native or text-game depth. Each local display keeps
 // its own choice, and switching takes effect at once, also while 3D is running.
 const sourceBusy = ref('')
 const chooseSource = async source => {
@@ -133,29 +134,43 @@ const limits = computed(() => ({
 const home = computed(() => ({
   strength: status.value?.strength_default ?? 2,
   zero_adjustment: status.value?.zero_adjustment_default ?? 0,
+  volume_percent: 100,
 }))
+const volumeMax = computed(() => status.value?.volume_max ?? 350)
 const pending = shallowRef(null)
 const position = computed(
   () =>
     pending.value ?? {
       strength: status.value?.strength ?? home.value.strength,
       zero_adjustment: status.value?.zero_adjustment ?? home.value.zero_adjustment,
+      volume_percent: status.value?.volume_control ? status.value.volume_percent : 100,
     },
 )
 const isDefault = computed(
   () =>
-    position.value.strength === home.value.strength && position.value.zero_adjustment === home.value.zero_adjustment,
+    position.value.strength === home.value.strength &&
+    position.value.zero_adjustment === home.value.zero_adjustment &&
+    position.value.volume_percent === home.value.volume_percent,
 )
 // A side view of the screen, mountains and foreground figure, matching XrDepthPad.
 const span = computed(() => 30 * position.value.strength)
-const subject = computed(() => 138 + span.value * (0.2 + position.value.zero_adjustment))
+const subject = computed(
+  () => 138 + span.value * 0.2 + (status.value?.volume_control ? 105 : span.value) * position.value.zero_adjustment,
+)
 let positionSets = 0
 const sendPosition = latestValueSender(async next => {
   const { strength, zero_adjustment } = next
   if (status.value.position_control) {
-    const reply = await postJson('./api/local-monitor', { action: 'position', strength, zero_adjustment })
+    const payload = { action: 'position', strength, zero_adjustment }
+    if (status.value.volume_control) payload.volume_percent = next.volume_percent
+    const reply = await postJson('./api/local-monitor', payload)
     positionSets++
-    status.value = { ...status.value, strength: reply.strength, zero_adjustment: reply.zero_adjustment }
+    status.value = {
+      ...status.value,
+      strength: reply.strength,
+      zero_adjustment: reply.zero_adjustment,
+      volume_percent: reply.volume_percent,
+    }
     return
   }
   // A previously installed host may only support single-axis requests.
@@ -169,11 +184,15 @@ const sendPosition = latestValueSender(async next => {
     positionSets++
     status.value = { ...status.value, zero_adjustment: reply.zero_adjustment }
   }
-})
-const movePosition = async next => {
+}, 22)
+const movePosition = async change => {
+  // Merge into the latest gesture, including any edit waiting for its reply.
+  const next = { ...position.value, ...change }
   if (
     controlsDisabled.value ||
-    (position.value.strength === next.strength && position.value.zero_adjustment === next.zero_adjustment)
+    (position.value.strength === next.strength &&
+      position.value.zero_adjustment === next.zero_adjustment &&
+      position.value.volume_percent === next.volume_percent)
   )
     return
   actionError.value = ''
@@ -273,7 +292,7 @@ defineExpose({ refresh })
       {{ $t('local_monitor_session.restart_required') }}
     </p>
     <template v-if="status?.enabled && !changingSurface">
-      <div class="controls-grid">
+      <div class="controls-grid" :class="{ 'has-volume': status.volume_control }">
         <div class="adjust">
           <span id="source-label" class="adjust-label">{{ $t('local_monitor_session.source_label') }}</span>
           <div class="source-switch" role="group" aria-labelledby="source-label">
@@ -346,6 +365,39 @@ defineExpose({ refresh })
           :disabled="controlsDisabled"
           @move="movePosition"
         />
+        <div v-if="status.volume_control" class="volume-control">
+          <label for="monitor-session-volume">{{ $t('local_monitor_session.volume_label') }}</label>
+          <button
+            type="button"
+            class="btn btn-apollo-quiet"
+            :disabled="controlsDisabled || !position.volume_percent"
+            :aria-label="$t('local_monitor_session.volume_label') + ' −5%'"
+            @click="movePosition({ volume_percent: Math.max(0, position.volume_percent - 5) })"
+          >
+            −
+          </button>
+          <input
+            id="monitor-session-volume"
+            type="range"
+            min="0"
+            :max="volumeMax"
+            step="5"
+            :value="position.volume_percent"
+            :disabled="controlsDisabled"
+            :aria-valuetext="position.volume_percent + '%'"
+            @input="movePosition({ volume_percent: $event.target.valueAsNumber })"
+          />
+          <output for="monitor-session-volume">{{ position.volume_percent }}%</output>
+          <button
+            type="button"
+            class="btn btn-apollo-quiet"
+            :disabled="controlsDisabled || position.volume_percent >= volumeMax"
+            :aria-label="$t('local_monitor_session.volume_label') + ' +5%'"
+            @click="movePosition({ volume_percent: Math.min(volumeMax, position.volume_percent + 5) })"
+          >
+            +
+          </button>
+        </div>
       </div>
       <details class="control-help">
         <summary><i class="fa-regular fa-circle-question"></i> {{ $t('local_monitor_session.help') }}</summary>
@@ -368,6 +420,7 @@ defineExpose({ refresh })
           }}
         </p>
         <p>{{ $t('local_monitor_session.placement_desc') }}</p>
+        <p v-if="status.volume_control">{{ $t('local_monitor_session.volume_desc') }}</p>
         <i18n-t keypath="local_monitor_session.shortcuts" tag="p">
           <template #toggle><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>3</kbd></template>
           <template #stop><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd></template>
@@ -493,12 +546,86 @@ defineExpose({ refresh })
 .scene-actions i {
   font-size: var(--apollo-text-small);
 }
+.volume-control {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto auto minmax(0, 1fr) 5ch auto;
+  gap: clamp(6px, 1.5cqw, 16px);
+  margin: 0;
+  font-weight: 600;
+}
+.volume-control output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.volume-control input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  cursor: pointer;
+  touch-action: pan-y;
+  accent-color: var(--apollo-accent);
+}
+.volume-control button {
+  min-width: 40px;
+  min-height: 40px;
+}
+@container (max-width: 465px) {
+  .volume-control {
+    grid-template-columns: auto minmax(0, 1fr) 5ch auto;
+  }
+  .volume-control label {
+    grid-column: 1 / -1;
+  }
+}
 .controls-grid {
   display: grid;
   grid-template-columns: minmax(270px, 0.85fr) 1.25fr;
   grid-template-rows: auto 1fr;
   gap: 20px clamp(18px, 3.5cqw, 48px);
   padding: 24px 3.5cqw 16px;
+}
+@container (min-width: 840px) {
+  .controls-grid.has-volume {
+    grid-template-columns: minmax(270px, 0.92fr) minmax(312px, 1.18fr) clamp(96px, 11cqw, 132px);
+    column-gap: clamp(14px, 2cqw, 28px);
+  }
+  .volume-control {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 40px minmax(116px, 1fr) 40px auto;
+    place-items: center;
+    gap: 5px;
+    border: 1px solid var(--apollo-border);
+    border-radius: var(--apollo-radius-panel);
+    padding: 14px 4px;
+  }
+  .volume-control button:last-child {
+    grid-row: 2;
+  }
+  .volume-control button:first-of-type {
+    grid-row: 4;
+  }
+  .volume-control input {
+    writing-mode: vertical-lr;
+    direction: rtl;
+    touch-action: pan-x;
+    width: 48px;
+    height: 100%;
+    min-height: 0;
+    grid-row: 3;
+  }
+  .volume-control output {
+    text-align: center;
+    color: var(--apollo-accent);
+    font-size: var(--apollo-text-emphasis, 1.15rem);
+  }
+}
+@container (max-width: 839.99px) {
+  .volume-control {
+    grid-column: 1 / -1;
+  }
 }
 .depth-pad {
   grid-column: 2;

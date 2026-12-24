@@ -39,6 +39,8 @@ namespace platf::dxgi {
       d3d_query_t matched_copy_start;
       d3d_query_t matched_copy_end;
       d3d_query_t warp_start;
+      d3d_query_t blur_start, blur_end;
+      bool has_blur = false;
       d3d_query_t warp_end;
       d3d_query_t convert_end;
       bool pending = false;
@@ -56,6 +58,7 @@ namespace platf::dxgi {
       bool has_matched_copy = false;
       bool has_sbs_composite = false;
       double matched_copy_ms = 0.0;
+      double blur_ms = -1.0;
       double warp_ms = 0.0;
       double output_ms = 0.0;
       std::uint64_t perf_generation = 0;  ///< What begin() was given for this slot.
@@ -82,7 +85,7 @@ namespace platf::dxgi {
           return;
         }
         desc.Query = D3D11_QUERY_TIMESTAMP;
-        if (FAILED(device->CreateQuery(&desc, &slot.start)) || FAILED(device->CreateQuery(&desc, &slot.matched_copy_start)) || FAILED(device->CreateQuery(&desc, &slot.matched_copy_end)) || FAILED(device->CreateQuery(&desc, &slot.warp_start)) || FAILED(device->CreateQuery(&desc, &slot.warp_end)) || FAILED(device->CreateQuery(&desc, &slot.convert_end))) {
+        if (FAILED(device->CreateQuery(&desc, &slot.start)) || FAILED(device->CreateQuery(&desc, &slot.matched_copy_start)) || FAILED(device->CreateQuery(&desc, &slot.matched_copy_end)) || FAILED(device->CreateQuery(&desc, &slot.warp_start)) || FAILED(device->CreateQuery(&desc, &slot.blur_start)) || FAILED(device->CreateQuery(&desc, &slot.blur_end)) || FAILED(device->CreateQuery(&desc, &slot.warp_end)) || FAILED(device->CreateQuery(&desc, &slot.convert_end))) {
           BOOST_LOG(warning) << "Host SBS GPU timing unavailable: could not create timestamp queries."sv;
           return;
         }
@@ -129,12 +132,16 @@ namespace platf::dxgi {
         UINT64 matched_copy_start = 0;
         UINT64 matched_copy_end = 0;
         UINT64 warp_start = 0;
+        UINT64 blur_start = 0, blur_end = 0;
         UINT64 warp_end = 0;
         UINT64 convert_end = 0;
         const auto start_status = context->GetData(slot.start.get(), &start, sizeof(start), D3D11_ASYNC_GETDATA_DONOTFLUSH);
         const auto matched_copy_start_status = context->GetData(slot.matched_copy_start.get(), &matched_copy_start, sizeof(matched_copy_start), D3D11_ASYNC_GETDATA_DONOTFLUSH);
         const auto matched_copy_status = context->GetData(slot.matched_copy_end.get(), &matched_copy_end, sizeof(matched_copy_end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
         const auto warp_start_status = context->GetData(slot.warp_start.get(), &warp_start, sizeof(warp_start), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        const auto blur_begin_status = slot.has_blur ? context->GetData(slot.blur_start.get(), &blur_start, sizeof(blur_start), D3D11_ASYNC_GETDATA_DONOTFLUSH) : S_OK;
+        const auto blur_end_status = slot.has_blur ? context->GetData(slot.blur_end.get(), &blur_end, sizeof(blur_end), D3D11_ASYNC_GETDATA_DONOTFLUSH) : S_OK;
+        if (blur_begin_status == S_FALSE || blur_end_status == S_FALSE) continue;
         const auto warp_status = context->GetData(slot.warp_end.get(), &warp_end, sizeof(warp_end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
         const auto convert_status = context->GetData(slot.convert_end.get(), &convert_end, sizeof(convert_end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
         if (start_status == S_FALSE || matched_copy_start_status == S_FALSE || matched_copy_status == S_FALSE || warp_start_status == S_FALSE || warp_status == S_FALSE || convert_status == S_FALSE) {
@@ -152,6 +159,8 @@ namespace platf::dxgi {
             .has_matched_copy = slot.has_matched_copy,
             .has_sbs_composite = slot.has_sbs_composite,
             .matched_copy_ms = static_cast<double>(matched_copy_end - matched_copy_start) * to_ms,
+            .blur_ms = slot.has_blur && blur_begin_status == S_OK && blur_end_status == S_OK &&
+                       blur_end >= blur_start ? static_cast<double>(blur_end - blur_start) * to_ms : -1.0,
             .warp_ms = static_cast<double>(warp_end - warp_start) * to_ms,
             .output_ms = static_cast<double>(convert_end - warp_end) * to_ms,
             .perf_generation = slot.perf_generation,
@@ -178,6 +187,7 @@ namespace platf::dxgi {
         slot.matched_copy_ended = false;
         slot.has_matched_copy = false;
         slot.has_sbs_composite = false;
+        slot.has_blur = false;
         slot.perf_generation = perf_generation;
         context->Begin(slot.disjoint.get());
         context->End(slot.start.get());

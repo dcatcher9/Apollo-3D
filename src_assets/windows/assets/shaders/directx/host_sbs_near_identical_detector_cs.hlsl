@@ -8,6 +8,9 @@ StructuredBuffer<NearIdenticalTileEvidence> NearIdenticalTileInput : register(t2
 StructuredBuffer<uint> NearIdenticalHistoryOwner : register(t3);
 Texture2D<float> NearIdenticalPreviousDepth : register(t5);
 RWByteAddressBuffer NearIdenticalDecision : register(u3);
+// D3D-only, consumed on edited GPU-undecided roots. Never use the normalized
+// hold arguments here. They also run on unauthenticated receipts.
+RWByteAddressBuffer PadRemapDispatch : register(u0);
 RWTexture2D<float> NearIdenticalReuseDepthOutput : register(u4);
 
 #include "include/depth_constants.hlsl"
@@ -474,6 +477,16 @@ void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
     // A force-infer root runs every depth postprocess stage with host-authored direct dispatches.
     // Only an opaque GPU-undecided root may replace these records with receipt-gated arguments.
     if (near_identical_request_flags == NEAR_IDENTICAL_REQUEST_AUTHORIZED) {
+        uint w = run_reuse ? near_identical_geometry_width : 0u;
+        uint h = run_reuse ? near_identical_geometry_height : 0u;
+        PadRemapDispatch.Store3(NEAR_IDENTICAL_INFER_ONE_OFFSET,
+            uint3(run_reuse ? 1u : 0u, 1u, 1u));
+        PadRemapDispatch.Store3(NEAR_IDENTICAL_INFER_GRID16_OFFSET,
+            uint3((w + 15u) / 16u, max(1u, (h + 15u) / 16u), 1u));
+        PadRemapDispatch.Store3(NEAR_IDENTICAL_INFER_COLUMNS_OFFSET,
+            uint3((w + V2_LIMITER_GROUP_LINES - 1u) / V2_LIMITER_GROUP_LINES, 1u, 1u));
+        PadRemapDispatch.Store3(NEAR_IDENTICAL_INFER_ROWS_OFFSET,
+            uint3((h + V2_LIMITER_GROUP_LINES - 1u) / V2_LIMITER_GROUP_LINES, 1u, 1u));
         // The depth textures are rotated before these arguments are consumed. A malformed opaque
         // receipt cannot authorize current inference state, but it must still restore the retained
         // normalized field into the new target. This bounded hold advances no inference, scene,

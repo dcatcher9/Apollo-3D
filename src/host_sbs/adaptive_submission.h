@@ -31,6 +31,9 @@ namespace models {
     std::uint64_t observation_timestamp_us = 0u;
     // Prepare a depth-only baseline on infer, including the first infer in this route.
     bool depth_only_history = false;
+    // Exact retained DDup picture, not the (possibly older) raw depth owner.
+    // Zero forbids matte reuse. Never inferred from near-identical scores.
+    std::uint64_t retained_matte_frame_id = 0u;
   };
 
   enum class gpu_adaptive_submission_class_e : std::uint8_t {

@@ -128,6 +128,11 @@ namespace models::host_sbs_v2_gpu {
     /** Optional timestamps before mapping and at the map-to-limiter boundary. */
     ID3D11Query *map_start = nullptr;
     ID3D11Query *limits_start = nullptr;
+    // Optional high-Pop Volume pass. The vertical scratch holds the initial
+    // candidate until this pass writes the diagnostic and limiter input.
+    ID3D11ComputeShader *relief_shader = nullptr;
+    ID3D11ShaderResourceView *relief_guide = nullptr;
+    ID3D11UnorderedAccessView *relief_guide_output = nullptr;
   };
 
   /**

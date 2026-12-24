@@ -25,10 +25,12 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec depth_coordinate_v2_histogram {"depth_coordinate_v2_histogram_cs.hlsl", "domain_main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_quantiles {"depth_coordinate_v2_quantiles_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_publish {"depth_coordinate_v2_quantiles_cs.hlsl", "publish_main", "cs_5_0"};
+  inline constexpr shader_spec depth_coordinate_v2_pad {"depth_coordinate_v2_state_resolve_cs.hlsl", "pad_main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_state_resolve {"depth_coordinate_v2_state_resolve_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_map {"depth_coordinate_v2_map_cs.hlsl", "domain_main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_map_compact {"depth_coordinate_v2_map_cs.hlsl", "compact_domain_main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_coordinate_diagnostic {"depth_coordinate_v2_map_cs.hlsl", "domain_coordinate_main", "cs_5_0"};
+  inline constexpr shader_spec depth_coordinate_v2_relief {"depth_coordinate_v2_relief_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_vertical_limit {"depth_coordinate_v2_vertical_limit_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_limit {"depth_coordinate_v2_limit_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_coordinate_v2_vertical_limit_compact {"depth_coordinate_v2_vertical_limit_cs.hlsl", "compact_main", "cs_5_0"};
@@ -82,8 +84,10 @@ namespace models::host_sbs_shader_cache {
     depth_coordinate_v2_frame_resolve,
     depth_coordinate_v2_histogram,
     depth_coordinate_v2_publish,
+    depth_coordinate_v2_pad,
     depth_coordinate_v2_map,
     depth_coordinate_v2_map_compact,
+    depth_coordinate_v2_relief,
     depth_coordinate_v2_vertical_limit,
     depth_coordinate_v2_limit,
     depth_coordinate_v2_vertical_limit_compact,
@@ -93,7 +97,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_text_mask_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "30b67b16f7154a70e2dbc40f9f18cdd9e88cb81894523ed15fe62e4d6f4fa92e";
+    "924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2";
 
   inline constexpr std::array parallax_v2_replay_resolve_specs {
     depth_coordinate_v2_quantiles,
@@ -119,7 +123,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "3c1f9798e4eb1f51f4aff5fce0e0ce15f424fd5b72d1cf3a88b89c11195a7d31";
+    "2540435a165bf464d4a97359f0b0a2e688fbbb44a9f79578bce20fce37571301";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,

@@ -31,7 +31,10 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE : DWORD {
 
 #include "capture_dxgi_device.h"
 #include "capture_gpu_scheduling.h"
+#include "capture_virtual_recovery.h"
 #include "display.h"
+#include "primary_display.h"
+#include <wrl/client.h>
 #include "misc.h"
 #include "src/capture_display_retirement.h"
 #include "src/config.h"
@@ -588,6 +591,7 @@ namespace platf::dxgi {
   }
 
   capture_e duplication_t::next_frame(DXGI_OUTDUPL_FRAME_INFO &frame_info, std::chrono::milliseconds timeout, resource_t::pointer *res_p) {
+    access_lost = false;
     auto capture_status = release_frame();
     if (capture_status != capture_e::ok) {
       return capture_status;
@@ -612,6 +616,7 @@ namespace platf::dxgi {
       case WAIT_ABANDONED:
       case DXGI_ERROR_ACCESS_LOST:
       case DXGI_ERROR_ACCESS_DENIED:
+        access_lost = detail::duplication_lost(status);
         return capture_e::reinit;
       default:
         BOOST_LOG(error) << "Couldn't acquire next frame [0x"sv << util::hex(status).to_string_view();
@@ -700,6 +705,7 @@ namespace platf::dxgi {
         return capture_e::ok;
 
       case DXGI_ERROR_ACCESS_LOST:
+        access_lost = true;
         return capture_e::reinit;
 
       default:
@@ -751,6 +757,81 @@ namespace platf::dxgi {
     // Publish after the values are visible so the capture loop never re-derives a torn cadence.
     client_frame_rate_generation.fetch_add(1, std::memory_order_release);
   }
+
+  namespace {
+    using Microsoft::WRL::ComPtr;
+
+    std::optional<detail::virtual_capture_t> exclusive_capture(IDXGIOutput *output) {
+      detail::virtual_capture_t result;
+      ComPtr<IDXGIOutput6> version;
+      if (!output || FAILED(output->QueryInterface(IID_PPV_ARGS(&version))) ||
+          FAILED(version->GetDesc1(&result.output)) || !result.output.AttachedToDesktop) {
+        return std::nullopt;
+      }
+      display_config::topology_t desktop;
+      if (!display_config::query_topology(QDC_ONLY_ACTIVE_PATHS, desktop) || desktop.paths.size() != 1) {
+        return std::nullopt;
+      }
+      auto target = display_config::find_display_target(desktop.paths, {}, result.output.DeviceName, {});
+      if (!target) return std::nullopt;
+      auto owner = primary_display::active_exclusive_generation(target->device_path);
+      if (!owner) return std::nullopt;
+      result.generation = *owner;
+      result.target = std::move(*target);
+      return result;
+    }
+
+    // WM_DISPLAYCHANGE invalidates every DXGI factory, including when only an
+    // unrelated monitor appeared. Keep the encoder alive during the existing
+    // exclusive topology worker's repair. Never select a fallback monitor here.
+    enum class renewal_e { restored, pending, rebuild };
+
+    renewal_e renew_virtual_duplication(
+      display_ddup_vram_t &capture, const detail::virtual_capture_t &baseline,
+      ComPtr<IDXGIFactory1> &watcher
+    ) {
+      ComPtr<IDXGIFactory1> fresh;
+      if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&fresh)))) return renewal_e::rebuild;
+      ComPtr<IDXGIAdapter1> adapter;
+      for (UINT i = 0; SUCCEEDED(fresh->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf())); ++i) {
+        DXGI_ADAPTER_DESC1 adapter_desc {};
+        if (FAILED(adapter->GetDesc1(&adapter_desc)) ||
+            adapter_desc.AdapterLuid.HighPart != baseline.target.adapter_id.HighPart ||
+            adapter_desc.AdapterLuid.LowPart != baseline.target.adapter_id.LowPart) continue;
+        ComPtr<IDXGIOutput> output;
+        for (UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, output.ReleaseAndGetAddressOf())); ++j) {
+          DXGI_OUTPUT_DESC desc {};
+          if (FAILED(output->GetDesc(&desc)) || !desc.AttachedToDesktop ||
+              !display_config::same_device_path(desc.DeviceName, baseline.target.display_name)) continue;
+          auto current = exclusive_capture(output.Get());
+          if (!current || !fresh->IsCurrent()) return renewal_e::pending;
+          if (!baseline.same_output(*current)) return renewal_e::rebuild;
+          ComPtr<IDXGIOutput5> output5;
+          if (FAILED(output.As(&output5))) return renewal_e::rebuild;
+          auto formats = capture.get_supported_capture_formats();
+          ComPtr<IDXGIOutputDuplication> replacement;
+          const auto hr = output5->DuplicateOutput1(capture.device.get(), 0, static_cast<UINT>(formats.size()),
+                                                     formats.data(), &replacement);
+          if (detail::transient_duplicate_failure(hr)) return renewal_e::pending;
+          if (FAILED(hr)) {
+            BOOST_LOG(info) << "Exclusive DDup reopen failed [0x"sv << util::hex(hr).to_string_view() << ']';
+            return renewal_e::rebuild;
+          }
+          DXGI_OUTDUPL_DESC mode {};
+          replacement->GetDesc(&mode);
+          if (!fresh->IsCurrent()) return renewal_e::pending;
+          if (!baseline.same_mode(mode) ||
+              primary_display::active_exclusive_generation(baseline.target.device_path) != baseline.generation) return renewal_e::rebuild;
+          capture.dup.reset(replacement.Detach());
+          capture.dup.access_lost = false;
+          capture.invalidate_topology_history();
+          watcher = std::move(fresh);
+          return renewal_e::restored;
+        }
+      }
+      return renewal_e::pending;
+    }
+  }  // namespace
 
   capture_e display_base_t::capture(const push_captured_image_cb_t &push_captured_image_cb, const pull_free_image_cb_t &pull_free_image_cb, bool *cursor) {
     return capture_with_pending_work(push_captured_image_cb, pull_free_image_cb, cursor, {});
@@ -809,11 +890,16 @@ namespace platf::dxgi {
       frame_pacing_group_frames = 1;
     };
 
-    // Keep the display awake during capture. If the display goes to sleep during
-    // capture, best case is that capture stops until it powers back on. However,
-    // worst case it will trigger us to reinit DD, waking the display back up in
-    // a neverending cycle of waking and sleeping the display of an idle machine.
-    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
+    // Physical capture needs an awake display. A virtual-only stream must
+    // keep the machine awake without requesting power for detached panels.
+    auto *remote = !has_pending_work ? dynamic_cast<display_ddup_vram_t *>(this) : nullptr;
+    auto exclusive = remote && remote->dup.dup && factory->IsCurrent() ? exclusive_capture(output.get()) : std::nullopt;
+    if (exclusive) {
+      remote->dup.dup->GetDesc(&exclusive->duplication);
+      BOOST_LOG(info) << "Exclusive virtual capture: keeping the system awake without waking physical monitors."sv;
+    }
+    const bool wake_display = !remote || (!exclusive && primary_display::allow_physical_display_wake());
+    SetThreadExecutionState(ES_CONTINUOUS | (wake_display ? ES_DISPLAY_REQUIRED : ES_SYSTEM_REQUIRED));
     auto clear_display_required = util::fail_guard([]() {
       SetThreadExecutionState(ES_CONTINUOUS);
     });
@@ -835,6 +921,45 @@ namespace platf::dxgi {
     // due, how often it got it, and how often a group started again from a waiting picture.
     unsigned pointer_only_waits = 0u, pointer_only_waits_met = 0u, picture_restarts = 0u;
     auto picture_pacing_logged_at = std::chrono::steady_clock::now();
+    // Keep the new factory private to capture. Encoder-side readers continue
+    // using the original immutable display description and D3D device.
+    ComPtr<IDXGIFactory1> watcher = factory.get();
+    auto last_renewal = std::chrono::steady_clock::time_point {};
+    unsigned renewals = 0;
+    const auto renew = [&](const char *reason) {
+      if (!exclusive) return false;
+      primary_display::notify_capture_loss(exclusive->target.device_path, exclusive->generation);
+      BOOST_LOG(info) << "Exclusive DDup renewal requested: "sv << reason;
+      if (!remote->dup.dup || remote->external_pixels_owner.load() ||
+          FAILED(device->GetDeviceRemovedReason())) return false;
+      const auto started = std::chrono::steady_clock::now();
+      if (started - last_renewal > 5s) renewals = 0;
+      if (++renewals > 3) {
+        BOOST_LOG(info) << "Exclusive DDup renewal burst limit reached."sv;
+        return false;
+      }
+      last_renewal = started;
+      const auto released = remote->dup.reset();
+      if (released != capture_e::ok && !remote->dup.access_lost) return false;
+      do {
+        const auto result = renew_virtual_duplication(*remote, *exclusive, watcher);
+        if (result == renewal_e::rebuild) break;
+        if (result == renewal_e::restored) {
+          frame_pacing_group_start.reset();
+          frame_pacing_group_frames = 0;
+          delivered_picture.reset();
+          BOOST_LOG(info) << "Exclusive DDup recovered without rebuilding the encoder in "sv
+                          << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms"sv;
+          return true;
+        }
+        const auto owner = primary_display::active_exclusive_generation(exclusive->target.device_path);
+        if (owner && *owner != exclusive->generation) break;
+        if (!owner && std::chrono::steady_clock::now() - started > 100ms) break;
+        std::this_thread::sleep_for(20ms);
+      } while (std::chrono::steady_clock::now() - started < 1s);
+      BOOST_LOG(info) << "Exclusive capture could not verify the original output; using full display recovery."sv;
+      return false;
+    };
 
     while (true) {
       // A live 0x3007 video-mode change republishes the client cadence while this capture session
@@ -854,7 +979,8 @@ namespace platf::dxgi {
       // This will return false if the HDR state changes or for any number of other
       // display or GPU changes. We should reinit to examine the updated state of
       // the display subsystem. It is recommended to call this once per frame.
-      if (!factory->IsCurrent()) {
+      if (!watcher->IsCurrent()) {
+        if (renew("factory invalidated")) continue;
         return platf::capture_e::reinit;
       }
 
@@ -987,6 +1113,8 @@ namespace platf::dxgi {
 
       switch (status) {
         case platf::capture_e::reinit:
+          if (remote && remote->dup.access_lost && renew("duplication access lost")) continue;
+          return status;
         case platf::capture_e::error:
         case platf::capture_e::interrupted:
           return status;
@@ -1246,7 +1374,9 @@ namespace platf::dxgi {
 
       // If we made it here without finding an output, try to power on the display and retry.
       if (tries == 0) {
-        SetThreadExecutionState(ES_DISPLAY_REQUIRED);
+        if (primary_display::allow_physical_display_wake()) {
+          SetThreadExecutionState(ES_DISPLAY_REQUIRED);
+        }
         Sleep(500);
       }
     }

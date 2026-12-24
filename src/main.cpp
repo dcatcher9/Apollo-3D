@@ -386,6 +386,7 @@ LRESULT CALLBACK SessionMonitorWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, L
       DestroyWindow(hwnd);
       return 0;
     case WM_DESTROY:
+      platf::primary_display::set_capture_repair_notifier(nullptr);
       KillTimer(hwnd, EXCLUSIVE_CURSOR_DELAY_TIMER);
       KillTimer(hwnd, EXCLUSIVE_CURSOR_MAINTENANCE_TIMER);
       stop_exclusive_display_reconcile_retry();
@@ -583,6 +584,7 @@ int main(int argc, char *argv[]) {
     }
 
     session_monitor_window.store(wnd, std::memory_order_release);
+    platf::primary_display::set_capture_repair_notifier(request_exclusive_display_reconcile);
     ShowWindow(wnd, SW_HIDE);
     const auto display_power_notification = config::sunshine.diagnostics_enabled ?
                                               RegisterPowerSettingNotification(wnd, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE) :

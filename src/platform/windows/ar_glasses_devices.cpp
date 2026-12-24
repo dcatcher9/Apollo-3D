@@ -835,6 +835,14 @@ namespace ar_glasses {
   bool write_config_with_devices(std::string_view contents) {
     std::lock_guard lock(device_mutex);
     auto merged = replace_managed_config_value(std::string(contents), serialize_devices_locked());
+    for (bool monitor : {false, true}) {
+      // -1 selects the legacy renderer while Volume is disabled. It is never
+      // a persisted preference. Keep the per-surface value loaded at startup.
+      const int live = local_strength_source(monitor)->load(std::memory_order_relaxed).volume_percent;
+      const int saved = monitor ? config::video.local_monitor_volume_percent : config::video.local_ar_volume_percent;
+      merged = replace_config_value(std::move(merged), monitor ? "local_monitor_volume_percent"sv : "local_ar_volume_percent"sv,
+                                    std::to_string(live >= 0 ? live : saved));
+    }
     // Sample both axes inside the same lock as update_position. A general settings save
     // must never overwrite a newer gesture with an older or partially sampled pair.
     merged = replace_config_value(std::move(merged), "local_ar_pop_strength"sv, std::format("{:.2f}", ar_strength()));

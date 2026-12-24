@@ -797,6 +797,7 @@ namespace stream {
       session->config.monitor.sbs_config.live_game_strength =
         std::make_shared<config::live_stereo_t>();
 
+      session->config.monitor.sbs_config.live_focus = std::make_shared<config::focus_control_t>();
       session->video = std::make_shared<video_channel_t>();
       session->video->packet_size = config.packetsize;
       session->video->min_required_fec_packets = config.minRequiredFecPackets;

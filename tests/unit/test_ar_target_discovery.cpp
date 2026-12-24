@@ -322,7 +322,12 @@ TEST_F(ArTargetDiscoveryTest, LocalDepthPadPersistsBothAxesPerSurfaceAndRejectsI
   const auto previous_monitor = monitor->load();
 
   config::video.local_surface = surface_t::ar_glasses;
-  EXPECT_TRUE(ar_glasses::set_local_position(2.25, -0.13));
+  const auto previous_volume = config::video.sbs.volume;
+  config::video.sbs.volume = true;
+  EXPECT_TRUE(ar_glasses::set_local_position(2.25, -0.13, 0));
+  EXPECT_EQ(ar_glasses::local_controls().volume, 0);
+  EXPECT_FALSE(ar_glasses::set_local_position(3.25, 0.13, 351));
+  EXPECT_FALSE(ar_glasses::set_local_position(3.25, 0.13, -1));
   EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.25, -0.13));
   const auto saved = read_config();
   EXPECT_FALSE(ar_glasses::set_local_position(2.75, 1.00));
@@ -331,7 +336,7 @@ TEST_F(ArTargetDiscoveryTest, LocalDepthPadPersistsBothAxesPerSurfaceAndRejectsI
   EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.25, -0.13));
 
   config::video.local_surface = surface_t::shutter_monitor;
-  EXPECT_TRUE(ar_glasses::set_local_position(3.50, 0.80));
+  EXPECT_TRUE(ar_glasses::set_local_position(3.50, 0.80, 350));
   EXPECT_TRUE(ar_glasses::set_local_strength(2.50));
   EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.50, 0.80));
   config::video.local_surface = surface_t::off;
@@ -340,6 +345,25 @@ TEST_F(ArTargetDiscoveryTest, LocalDepthPadPersistsBothAxesPerSurfaceAndRejectsI
   auto options = config::parse_config(read_config());
   EXPECT_EQ(options["local_ar_pop_strength"], "2.25");
   EXPECT_EQ(options["local_ar_zero_adjustment"], "-0.13");
+  EXPECT_EQ(options["local_ar_volume_percent"], "0");
+  EXPECT_EQ(options["local_monitor_volume_percent"], "350");
+  // Simulate restarting with Volume disabled and saving unrelated Web settings.
+  const int saved_ar = config::video.local_ar_volume_percent;
+  const int saved_monitor = config::video.local_monitor_volume_percent;
+  config::video.sbs.volume = false;
+  config::video.local_ar_volume_percent = 250;
+  config::video.local_monitor_volume_percent = 0;
+  ar->store({2.25f, -.13f, -1});
+  monitor->store({2.50f, .80f, -1});
+  EXPECT_TRUE(ar_glasses::write_config_with_devices("keep = unchanged\n"));
+  options = config::parse_config(read_config());
+  EXPECT_EQ(options["local_ar_volume_percent"], "250");
+  EXPECT_EQ(options["local_monitor_volume_percent"], "0");
+  EXPECT_EQ(ar->load().volume_percent, -1);
+  EXPECT_EQ(monitor->load().volume_percent, -1);
+  config::video.local_ar_volume_percent = saved_ar;
+  config::video.local_monitor_volume_percent = saved_monitor;
+  config::video.sbs.volume = previous_volume;
   EXPECT_EQ(options["local_monitor_pop_strength"], "2.50");
   EXPECT_EQ(options["local_monitor_zero_adjustment"], "0.80");
   EXPECT_EQ(options["keep"], "unchanged");

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "stereo_volume.h"
+
 #include "reshade_bridge_protocol.h"
 
 #ifdef _MSC_VER
@@ -22,6 +24,19 @@ namespace reshade_bridge {
   static_assert(offsetof(shared_state_t, consumer_strength_milli) ==
                 offsetof(shared_state_t, strength_nonce) + offsetof(strength_request_t, milli));
   static_assert(offsetof(shared_state_t, strength_nonce) + sizeof(strength_request_t) <= offsetof(shared_state_t, slots));
+
+  // The last word was zero on legacy writers. Tag the new payload so stale
+  // padding or a replaced consumer cannot turn on relief.
+  constexpr std::uint32_t volume_tag = 0x564f0000u;
+  constexpr std::uint32_t encode_volume(int percent) {
+    return stereo_volume::valid(percent) ? volume_tag | static_cast<std::uint32_t>(percent) : 0u;
+  }
+
+  constexpr unsigned answered_volume(std::uint64_t nonce, strength_request_t value) {
+    return nonce && value.nonce == nonce && value.milli >= consumer_strength_minimum_milli &&
+           value.milli <= consumer_strength_maximum_milli && value.reserved >= volume_tag &&
+           value.reserved <= volume_tag + stereo_volume::maximum ? value.reserved - volume_tag : 0u;
+  }
 
   // Return the pair observed at the exchange, whether or not the write succeeded.
 #if defined(__GNUC__) && defined(__x86_64__) && !defined(_MSC_VER)
@@ -60,7 +75,7 @@ namespace reshade_bridge {
 
   inline void update_strength(shared_state_t &shared, strength_request_t desired) {
     const auto prior = read_strength(shared);
-    if (prior.nonce == desired.nonce && prior.milli != desired.milli) {
+    if (prior.nonce == desired.nonce && !(prior == desired)) {
       // Only one writer per nonce. On failure another receiver has taken over.
       compare_exchange_strength(shared, prior, desired);
     }

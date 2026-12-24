@@ -1086,6 +1086,17 @@ scanout; other monitors stay usable. See
     </tr>
 </table>
 
+### local_ar_volume_percent
+
+The Volume slider for local AR glasses adjusts relief within surfaces in Host 3D and
+Game 3D. The range is 0 through 350. Default is 100. The local display panel saves
+this value with the pad position when [Volume](#sbs_3d_volume) is enabled.
+
+### local_monitor_volume_percent
+
+The shutter monitor stores its own Volume percentage for Host 3D and Game 3D.
+Default is 100. The slider ranges from 0 through 350.
+
 ### local_ar_zero_adjustment
 
 <table>
@@ -1620,6 +1631,23 @@ lead and measured `17` µs service overhead.
         <td colspan="2"><code>fec_percentage = 20</code></td>
     </tr>
 </table>
+
+### sbs_3d_volume
+
+Experimental, disabled by default. Add `sbs_3d_volume = enabled` to the host configuration
+and restart the host to enhance curvature on continuous depth surfaces, including
+nonhuman objects. Volume uses the current depth field independently of Focus.
+Only Focus requests a person matte and blurs the background. Volume does not
+change which pixels stay sharp.
+
+The per-eye correction is limited to 0.2% of the analyzed width. Motion can expose
+depth errors. Authored SBS bypasses conversion.
+
+Enable independent Volume control for compatible headsets and local displays.
+The default is disabled. Restart Sunshine after changing this setting. On supported
+sessions 0% disables surface enhancement, 100% selects the Tune 14 reference strength
+and 350% uses remaining headroom. Native games require the updated Game 3D add-on.
+Older clients keep their existing pad or strength control.
 
 ### sbs_3d_max_encode_width
 

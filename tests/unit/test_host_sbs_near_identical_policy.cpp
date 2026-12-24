@@ -279,7 +279,7 @@ TEST(HostSbsNearIdenticalPolicyTest, CompositeRuntimeUsesSingleHighTensorBoundar
   ASSERT_NE(dispatch_first, std::string::npos);
   EXPECT_EQ(preprocess_dispatch.find("context->Dispatch(", dispatch_first + 1u), std::string::npos);
 
-  const auto interop_begin = estimator.find("std::array<CUgraphicsResource, 5> interop_resources");
+  const auto interop_begin = estimator.find("std::array<CUgraphicsResource, 7> interop_resources");
   const auto interop_end = estimator.find("if (!bindings_ok && !dropped_for_signature_change)", interop_begin);
   ASSERT_NE(interop_begin, std::string::npos);
   ASSERT_NE(interop_end, std::string::npos);
@@ -292,6 +292,17 @@ TEST(HostSbsNearIdenticalPolicyTest, CompositeRuntimeUsesSingleHighTensorBoundar
     EXPECT_NE(interop.find(token), std::string::npos) << token;
   }
   EXPECT_NE(interop.find("interop_resource_count, interop_resources.data(), cu_stream"), std::string::npos);
+  EXPECT_NE(interop.find("if (focus_mapped) {"), std::string::npos);
+  EXPECT_NE(interop.find("interop_resources[interop_resource_count++] = focus_rvm.in_res;"), std::string::npos);
+  EXPECT_NE(interop.find("interop_resources[interop_resource_count++] = focus_rvm.out_res;"), std::string::npos);
+  // The RVM stream may overlap DAV2, but the parent owns the mapped resources.
+  const auto ready = estimator.find("focus_rvm.mark_inputs_ready(cuda, cu_stream)", interop_end);
+  const auto start = estimator.find("focus_rvm.begin_inference(cu_stream, focus_stream)", ready);
+  const auto launch = estimator.find("focus_rvm.enqueue(cuda, focus_stream)", start);
+  const auto joined = estimator.find("focus_rvm.join_inference(cuda, cu_stream)", launch);
+  const auto unmap = estimator.find("cuda.cuGraphicsUnmapResources(", interop_end);
+  ASSERT_NE(unmap, std::string::npos);
+  EXPECT_LT(joined, unmap);
 
   const auto profile = interop.find("setOptimizationProfileAsync(");
   const auto high_shape = interop.find("prod_zipdepth_convex2x::input.data()", profile);
@@ -412,10 +423,14 @@ TEST(HostSbsNearIdenticalPolicyTest, ProducerOutputsMatchCanonicalShaderOrder) {
                std::string_view {"depth_coordinate_v2_histogram_cs"}},
     std::pair {std::string_view {"depth_coordinate_v2_publish"},
                std::string_view {"depth_coordinate_v2_publish_cs"}},
+    std::pair {std::string_view {"depth_coordinate_v2_pad"},
+               std::string_view {"depth_coordinate_v2_pad_cs"}},
     std::pair {std::string_view {"depth_coordinate_v2_map"},
                std::string_view {"depth_coordinate_v2_map_cs"}},
     std::pair {std::string_view {"depth_coordinate_v2_map_compact"},
                std::string_view {"depth_coordinate_v2_map_compact_cs"}},
+    std::pair {std::string_view {"depth_coordinate_v2_relief"},
+               std::string_view {"depth_coordinate_v2_relief_cs"}},
     std::pair {std::string_view {"depth_coordinate_v2_vertical_limit"},
                std::string_view {"depth_coordinate_v2_vertical_limit_cs"}},
     std::pair {std::string_view {"depth_coordinate_v2_limit"},
@@ -448,6 +463,8 @@ TEST(HostSbsNearIdenticalPolicyTest, ProducerOutputsMatchCanonicalShaderOrder) {
     auto output_token = "\n        " + output_address + ",";
     if (spec == "buffer_to_tex" || spec == "buffer_to_tex_pad") {
       output_token = "\n        normalized_depth_diagnostics_enabled ? " + output_address + " : nullptr,";
+    } else if (spec == "depth_coordinate_v2_relief") {
+      output_token = "\n        volume ? " + output_address + " : nullptr,";
     } else if (spec.ends_with("_compact")) {
       output_token = "\n        normalized_depth_diagnostics_enabled ? nullptr : " + output_address + ",";
     }
@@ -525,7 +542,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   EXPECT_EQ(estimator.find("gpu_decision_resource_requested"), std::string::npos);
   EXPECT_NE(
     estimator.find(
-      "std::array<CUgraphicsResource, 5> interop_resources {\n"
+      "std::array<CUgraphicsResource, 7> interop_resources {\n"
       "        cuda_in_res,\n"
       "        cuda_out_res,\n"
       "        cuda_near_identical_decision_res,\n"
@@ -592,7 +609,7 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   // No argument record of the root is read before CUDA. The band cut of a root the mask network
   // may run on is a direct dispatch, and the twin is left alone until the finalizer copies it.
   const auto proposal_begin = estimator.find("const bool transaction_published =");
-  const auto map_begin = estimator.find("std::array<CUgraphicsResource, 5> interop_resources", proposal_begin);
+  const auto map_begin = estimator.find("std::array<CUgraphicsResource, 7> interop_resources", proposal_begin);
   ASSERT_NE(proposal_begin, std::string::npos);
   ASSERT_NE(map_begin, std::string::npos);
   const auto prepare = estimator.substr(proposal_begin, map_begin - proposal_begin);
@@ -667,9 +684,22 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
   for (auto at = estimator.find(refresh_assignment); at != std::string::npos; at = estimator.find(refresh_assignment, at + 1u)) {
     ++refresh_assignments;
   }
-  EXPECT_EQ(refresh_assignments, 3u)
-    << "Only a changed window multiplier, a changed strength or zero adjustment, and a CUDA "
-       "signature change require the separate force-infer repair path";
+  EXPECT_EQ(refresh_assignments, 4u)
+    << "Repair only a rejected current remap, pad protocol switch, window multiplier change or CUDA signature change";
+  // Entering or leaving independent Volume changes the coordinate floor.
+  // Moving the slider within that protocol must stay eligible for raw reuse.
+  const auto protocol = estimator.find("if (independent != (parallax_v2_pop.volume_percent() >= 0)) {");
+  ASSERT_NE(protocol, std::string::npos);
+  EXPECT_LT(estimator.find(refresh_assignment, protocol), estimator.find('}', protocol));
+  const auto pad_change = estimator.find("if (pad_changed) {", protocol);
+  ASSERT_NE(pad_change, std::string::npos);
+  EXPECT_GT(estimator.find(refresh_assignment, pad_change), estimator.find('}', pad_change));
+  const auto rejected = estimator.find("remap_prior_gain != 0.f && publication_is_current(result.rejected[i])");
+  ASSERT_NE(rejected, std::string::npos);
+  EXPECT_LT(estimator.find(refresh_assignment, rejected), estimator.find("invalidate_publication();", rejected));
+  EXPECT_NE(estimator.find("pad_remap_pending = true;"), std::string::npos);
+  EXPECT_NE(estimator.find("pad_remap_pending && accepted_submission_class == submission_class_e::gpu_undecided"),
+            std::string::npos);
   const auto switching = estimator.find("if (switching_profile)");
   const auto select_shape = estimator.find("target_w = requested_shape.width;", switching);
   ASSERT_NE(switching, std::string::npos);
@@ -893,11 +923,11 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
     finalizer_body.find("near_identical_finalize_cs.Get()"),
     std::string::npos
   );
-  // The finalizer's only output is the transaction: u0, u1 and u2 stay empty.
+  // The extra u0 is strictly D3D-only. CUDA's original transaction stays at u3.
   EXPECT_NE(
     finalizer_body.find(
       "ID3D11UnorderedAccessView *outputs[4] = {\n"
-      "        nullptr,\n"
+      "        pad_dispatch_uav.Get(),\n"
       "        nullptr,\n"
       "        nullptr,\n"
       "        near_identical_transaction.uav.Get(),\n"
@@ -960,8 +990,14 @@ TEST(HostSbsNearIdenticalPolicyTest, SourceWiresGpuConditionalBranchWithoutReadb
             std::string::npos);
   EXPECT_NE(estimator.find("minmax_ema_srv.Get(),"), std::string::npos);
   EXPECT_NE(estimator.find("host_sbs_v2_gpu::record_base_geometry("), std::string::npos);
+  EXPECT_EQ(fused_map.find("register(t6)"), std::string::npos);
+  EXPECT_EQ(executor.find("command.volume_coefficients,"), std::string::npos);
   EXPECT_NE(executor.find("CSSetShaderResources(0u, 6u, map_inputs)"), std::string::npos);
-  EXPECT_NE(executor.find("CSSetUnorderedAccessViews(0u, 3u, map_outputs"), std::string::npos);
+  EXPECT_NE(fused_map.find("ReliefGuide : register(u3)"), std::string::npos);
+  EXPECT_NE(executor.find("CSSetUnorderedAccessViews(0u, 4u, map_outputs"), std::string::npos);
+  EXPECT_NE(executor.find("relief ? command.vertical_conditioned_output : command.candidate_output"), std::string::npos);
+  EXPECT_NE(executor.find("auto dispatch = command.map_dispatch;"), std::string::npos);
+  EXPECT_NE(executor.find("record_validated_dispatch(context, dispatch);"), std::string::npos);
   EXPECT_NE(estimator.find("CSSetShaderResources(0u, 4u, resolve_inputs)"), std::string::npos);
   EXPECT_EQ(shader.find("NearIdenticalSubtitleCoherentTransition"), std::string::npos);
   EXPECT_EQ(shader.find("NearIdenticalSubtitleStateSteady"), std::string::npos);

@@ -206,6 +206,11 @@ namespace {
     EXPECT_EQ(observed.result.count, 0u);
     EXPECT_EQ(observed.result.decode_failed, receipt::slot_count);
     ASSERT_EQ(observed.result.diagnostic_count, receipt::slot_count);
+    ASSERT_EQ(observed.result.rejected_count, receipt::slot_count);
+    for (const auto &rejected : observed.result.rejected) {
+      EXPECT_EQ(rejected.estimator_generation, expected.estimator_generation);
+      EXPECT_EQ(rejected.frame_id, expected.frame_id);
+    }
     for (std::size_t i = 0u; i < observed.result.diagnostic_count; ++i) {
       const auto &diagnostic = observed.result.diagnostics[i];
       EXPECT_FALSE(diagnostic.failed);

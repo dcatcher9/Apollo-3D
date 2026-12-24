@@ -29,6 +29,40 @@ namespace {
   }
 }  // namespace
 
+TEST(FocusRequest, StatusRequiresMatchingRouteGenerationAndDraw) {
+  config::focus_control_t state;
+  state.publish(42, 1, config::focus_control_t::off);
+  state.requested.store(1);
+  EXPECT_EQ(state.status(42, 1), config::focus_control_t::pending);
+  state.publish(42, 1, config::focus_control_t::applied);
+  EXPECT_EQ(state.status(42, 1), config::focus_control_t::applied);
+  EXPECT_EQ(state.status(43, 1), config::focus_control_t::unavailable);
+  EXPECT_EQ(state.status(42, 3), config::focus_control_t::unavailable);
+  state.publish(42, 3, config::focus_control_t::unavailable);
+  EXPECT_EQ(state.status(42, 3), config::focus_control_t::unavailable);
+  const auto query = stream::decode_focus_v2(std::string {2, 2, 3, 1});
+  ASSERT_TRUE(query);
+  EXPECT_EQ(query->sequence, 259);
+  EXPECT_FALSE(stream::decode_focus_v2(std::string {2, 3, 1, 0}));
+  EXPECT_FALSE(stream::decode_focus_v2(std::string {2, 1, 0, 0}));
+}
+
+TEST(FocusRequest, OnlyAcceptsV1ModesAndZeroReservedBytes) {
+  for (unsigned i = 0; i < 256; ++i) {
+    const std::string body {1, static_cast<char>(i), 0, 0};
+    const auto decoded = stream::decode_focus_payload(body);
+    ASSERT_EQ(decoded.has_value(), i < 2);
+    if (decoded) {
+      EXPECT_EQ(*decoded, i);
+    }
+  }
+  EXPECT_FALSE(stream::decode_focus_payload(""));
+  EXPECT_FALSE(stream::decode_focus_payload(std::string(5, 0)));
+  EXPECT_FALSE(stream::decode_focus_payload(std::string {2, 1, 0, 0}));
+  EXPECT_FALSE(stream::decode_focus_payload(std::string {1, 1, 1, 0}));
+  EXPECT_FALSE(stream::decode_focus_payload(std::string {1, 1, 0, 1}));
+}
+
 TEST(HostSbsStrengthRequest, TakesEveryValueInRangeIncludingBothEnds) {
   for (const float strength : {1.5f, 1.55f, 1.75f, 2.0f, 2.5f, 3.0f, 3.45f, 3.5f}) {
     const auto decoded = stream::decode_host_sbs_strength_payload(strength_request(strength));
@@ -69,9 +103,38 @@ TEST(HostSbsStrengthRequest, PadCarriesSignedHundredthsWithStrength) {
   }
 }
 
+TEST(HostSbsStrengthRequest, IndependentVolumeAcrossBothSources) {
+  for (int source : {0, 1}) {
+    auto body = strength_request(1.5f, 3, source);
+    body[2] = -20;
+    for (int percent = 0; percent <= 255; ++percent) {
+      body[3] = static_cast<char>(percent);
+      const auto result = stream::decode_host_sbs_strength_payload(body);
+      ASSERT_EQ(result.has_value(), percent <= 70);
+      if (result) {
+        EXPECT_EQ(result->volume_percent, percent * 5);
+        EXPECT_EQ(result->zero_adjustment, -0.2f);
+      }
+    }
+  }
+  models::depth_coordinate_v2::live_pop_t controls(2.f, .25f, 100);
+  const auto gain = controls.gain();
+  controls.request(2.f, .25f, 0);
+  EXPECT_TRUE(controls.admit_root());
+  EXPECT_EQ(controls.volume_control(true), 1u);
+  EXPECT_EQ(controls.volume_weight(), 0.f);
+  controls.request(2.f, .25f, 350);
+  EXPECT_TRUE(controls.admit_root());
+  EXPECT_EQ(controls.gain(), gain);
+  EXPECT_EQ(controls.volume_control(true), 351u);
+  EXPECT_EQ(controls.volume_control(false), 0u);
+  controls.request(3.f, 0.f, 351);
+  EXPECT_FALSE(controls.admit_root());
+}
+
 TEST(HostSbsStrengthRequest, RefusesABodyOfAnotherShape) {
   EXPECT_FALSE(stream::decode_host_sbs_strength_payload(strength_request(1.75f, 0)).has_value());
-  EXPECT_FALSE(stream::decode_host_sbs_strength_payload(strength_request(1.75f, 3)).has_value());
+  EXPECT_FALSE(stream::decode_host_sbs_strength_payload(strength_request(1.75f, 4)).has_value());
   for (const std::size_t reserved : {2u, 3u}) {
     auto body = strength_request(1.75f);
     body[reserved] = 1;
@@ -94,6 +157,37 @@ TEST(HostSbsStrengthRange, LiveRangeAndDefaultAreIndependentOfOfflineConversion)
   EXPECT_EQ(config::video_t {}.local_ar_pop_strength, 2.0);
   EXPECT_EQ(config::video_t {}.local_monitor_pop_strength, 2.0);
   EXPECT_EQ(config::video_t {}.sbs.pop_strength, 1.75);
+  EXPECT_FALSE(config::video_t {}.sbs.volume);
+}
+
+TEST(HostSbsStrengthRange, VolumeFollowsOnlyTheAdmittedHorizontalPosition) {
+  models::depth_coordinate_v2::live_pop_t pop {2.f};
+  const auto weight = [&]() { return std::bit_cast<float>(pop.volume_weight_bits(true)); };
+  EXPECT_FLOAT_EQ(weight(), 1.f);
+  pop.request(1.5f, 0.8f);
+  EXPECT_FLOAT_EQ(weight(), 1.f);
+  ASSERT_TRUE(pop.admit_root());
+  EXPECT_FLOAT_EQ(weight(), 0.f);
+  pop.request(1.75f, 0.8f);
+  ASSERT_TRUE(pop.admit_root());
+  EXPECT_FLOAT_EQ(weight(), 0.5f);
+  pop.request(1.75f, -0.2f);
+  ASSERT_TRUE(pop.admit_root());
+  EXPECT_FLOAT_EQ(weight(), 0.5f);
+  for (int tick = 36; tick <= 70; ++tick) {
+    const float previous = weight();
+    pop.request(tick / 20.f);
+    ASSERT_TRUE(pop.admit_root());
+    EXPECT_GT(weight(), previous);
+    EXPECT_EQ(pop.volume_weight_bits(false), 0u);
+  }
+  EXPECT_FLOAT_EQ(weight(), 2.0f);
+  using models::depth_coordinate_v2::volume_weight_for_pop;
+  EXPECT_FLOAT_EQ(volume_weight_for_pop(2.25f), 1.15f);
+  EXPECT_FLOAT_EQ(volume_weight_for_pop(2.5f), 1.30f);
+  EXPECT_FLOAT_EQ(volume_weight_for_pop(3.0f), 1.65f);
+  EXPECT_FLOAT_EQ(volume_weight_for_pop(3.3f), 1.86f);
+  EXPECT_FLOAT_EQ(volume_weight_for_pop(4.0f), 2.0f);
 }
 
 TEST(HostSbsStrengthRange, LocalAdjustmentSharesTheStreamRange) {

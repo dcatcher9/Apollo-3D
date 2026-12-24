@@ -85,7 +85,7 @@ namespace platf::reshade_bridge {
     // multiplies the game's own strength by strength / 1.75 while this consumer is attached. A
     // value outside the range asks for nothing. Cheap to call for every frame; a change needs no
     // new connection.
-    void set_strength(float strength);
+    void set_strength(float strength, int volume_percent = -1);
 
     // Calls `wake` from a thread-pool thread each time the attached export's ready fence advances,
     // so the owner converts a finished frame when it completes instead of at its next poll. The

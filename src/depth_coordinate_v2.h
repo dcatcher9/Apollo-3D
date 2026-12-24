@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include "stereo_volume.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -189,32 +191,49 @@ namespace models::depth_coordinate_v2 {
     return gain_per_pop * requested_pop_strength(configured_pop);
   }
 
+  // Use the admitted horizontal pad position, before any video-window boost.
+  // Keep the calibrated Volume response at the default and ease in from linear.
+  constexpr float volume_weight_for_pop(float strength) noexcept {
+    const float t = std::clamp((strength - 1.5f) / 0.5f, 0.0f, 1.0f);
+    if (strength <= 2.0f) {
+      return t * t * (3.0f - 2.0f * t);
+    }
+    // Linear segments through 100%, 130%, 165% and 200% at half steps.
+    if (strength < 2.5f) {
+      return 1.0f + 0.60f * (strength - 2.0f);
+    }
+    return 1.30f + 0.70f * (std::min(strength, 3.5f) - 2.5f);
+  }
+
   /** The strength a stream's fields are mapped with. The setting may change while the stream
    * runs: the estimator's owner hands the newest value in, and it replaces the active one only
-   * when a root is admitted. That root has to be inferred, because a field that is kept was
-   * mapped with the earlier gain. A completed observation carries the strength it was mapped
+   * when a root is admitted. Even if authenticated raw depth is retained, the field must
+   * be mapped again. A completed observation carries the strength it was mapped
    * with. */
   class live_pop_t {
   public:
-    explicit live_pop_t(const float configured_pop, const float adjustment = 0.f) noexcept:
+    explicit live_pop_t(const float configured_pop, const float adjustment = 0.f, int volume_percent = -1) noexcept:
         strength_(requested_pop_strength(configured_pop)),
-        next_(strength_), adjustment_(adjustment), next_adjustment_(adjustment) {}
+        next_(strength_), adjustment_(adjustment), next_adjustment_(adjustment), volume_(volume_percent), next_volume_(volume_percent) {}
 
     /// A value no gain can be made from is ignored.
-    void request(const float configured_pop, const float adjustment = 0.f) noexcept {
+    void request(const float configured_pop, const float adjustment = 0.f, int volume_percent = -1) noexcept {
+      if (volume_percent != -1 && !stereo_volume::valid(volume_percent)) return;
       if (std::isfinite(configured_pop) && configured_pop > 0.0f && adjustment >= -0.2f && adjustment <= 0.8f) {
         next_ = configured_pop;
         next_adjustment_ = adjustment;
+        next_volume_ = volume_percent;
       }
     }
 
     /// At a root's admission. True when the strength changed with it.
     [[nodiscard]] bool admit_root() noexcept {
-      if (next_ == strength_ && next_adjustment_ == adjustment_) {
+      if (next_ == strength_ && next_adjustment_ == adjustment_ && next_volume_ == volume_) {
         return false;
       }
       strength_ = next_;
       adjustment_ = next_adjustment_;
+      volume_ = next_volume_;
       return true;
     }
 
@@ -230,11 +249,27 @@ namespace models::depth_coordinate_v2 {
       return requested_gain_for_config(strength_);
     }
 
+    [[nodiscard]] int volume_percent() const noexcept { return volume_; }
+
+    [[nodiscard]] float volume_weight() const noexcept {
+      if (volume_ < 0) return volume_weight_for_pop(strength_);
+      return volume_ == 0 ? 0.f : 2.f;
+    }
+
+    [[nodiscard]] std::uint32_t volume_weight_bits(bool enabled) const noexcept {
+      return enabled ? std::bit_cast<std::uint32_t>(volume_weight()) : 0u;
+    }
+
+    [[nodiscard]] std::uint32_t volume_control(bool enabled) const noexcept {
+      return enabled ? static_cast<std::uint32_t>(volume_ + 1) : 0u;
+    }
+
   private:
     float strength_;
     float next_;
     float adjustment_;
     float next_adjustment_;
+    int volume_, next_volume_;
   };
 
   constexpr float display_budget() {

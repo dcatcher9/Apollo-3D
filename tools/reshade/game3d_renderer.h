@@ -21,6 +21,7 @@ namespace sunshine_game3d {
   struct render_parameters {
     float strength = 50.f;
     std::int32_t depth_view = 0;
+    // bit 0 indicates depth. Bits 8..23 hold the consumer Volume percentage.
     std::uint32_t depth_ready = 0, camera_ready = 0;
     std::int32_t coordinate_basis = 0;
     float depth_scale = 0.f, strength_blend = 0.f;

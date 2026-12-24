@@ -2007,6 +2007,10 @@ namespace sbs_bench {
     // production estimator so its depth-health and resolved-shape evidence remain representative.
     std::unique_ptr<models::video_depth_estimator> estimator;
     const bool conversion_subtitle_model = transport && o.artifacts == artifact_mode_e::conversion;
+    if (sbs_cfg.volume && (depth_coordinate_v2_gpu_mode || direct_parallax_mode)) {
+      BOOST_LOG(error) << "sbs-bench: Volume requires the live depth estimator";
+      return 5;
+    }
     if (!depth_coordinate_v2_gpu_mode) {
       using normalized_depth_e = models::video_depth_estimator::normalized_depth_diagnostics_e;
       // Only evaluation artifacts read the normalized depth and EMA motion mask (ema_mask_*.png
@@ -2617,6 +2621,10 @@ namespace sbs_bench {
           capture_convex2x_diagnostics
         );
         est = std::move(finished.observation);
+        if (sbs_cfg.volume && !est.parallax_v2_volume) {
+          BOOST_LOG(error) << "sbs-bench: Volume disabled unexpectedly at frame " << output_id;
+          return 6;
+        }
         completion = finished.completion;
         call_status = finished.status;
         if ((whole_clip_mode || o.device_conditional_replay) &&
@@ -3946,6 +3954,7 @@ namespace sbs_bench {
                  << "  \"depth_reuse_interval\": "
                  << (o.device_conditional_replay ? "null" : "1") << ",\n"
                  << "  \"pop_strength\": " << sbs_cfg.pop_strength << ",\n"
+                 << "  \"volume\": " << (sbs_cfg.volume ? "true" : "false") << ",\n"
                  << "  \"joint_plane_mode\": " << estimator_joint_plane_mode << ",\n";
         if (!observation_timestamps.empty()) {
           contract

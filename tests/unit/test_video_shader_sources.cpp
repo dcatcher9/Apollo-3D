@@ -737,7 +737,16 @@ TEST(DirectxShaderSourceTest, AdaptiveReuseUsesExactCurrentPublicationAndActualD
   EXPECT_NE(authorization.find("models::depth_optional_work_allows_gpu_undecided("), std::string::npos);
   EXPECT_NE(authorization.find("!inference_pending &&"), std::string::npos);
   EXPECT_NE(authorization.find("publication_is_current(latest_v2_lineage.estimate().publication)"), std::string::npos);
-  EXPECT_NE(display.find("candidate.inference_ddup_damage->token <= baseline.inference_ddup_damage->token"), std::string::npos);
+  // Only a pad edit of the same paused picture may compare the identical
+  // endpoint. Changed content must advance within the same DDup history.
+  EXPECT_NE(display.find("candidate.inference_ddup_damage->history != baseline.inference_ddup_damage->history"), std::string::npos);
+  EXPECT_NE(display.find("baseline.inference_ddup_damage->token == 0u"), std::string::npos);
+  const auto paused = display.find("if (candidate.inference_content_timestamp == baseline.inference_content_timestamp) {");
+  ASSERT_NE(paused, std::string::npos);
+  const auto paused_end = display.find('}', paused);
+  ASSERT_NE(paused_end, std::string::npos);
+  EXPECT_LT(display.find("return pad_edit && candidate.inference_ddup_damage->token == baseline.inference_ddup_damage->token;", paused), paused_end);
+  EXPECT_NE(display.find("return candidate.inference_ddup_damage->token > baseline.inference_ddup_damage->token &&", paused_end), std::string::npos);
   EXPECT_NE(display.find("damage_region(baseline.depth_input_region)"), std::string::npos);
   EXPECT_NE(display.find("detail::has_complete_ddup_damage_between(baseline.inference_ddup_damage, candidate.inference_ddup_damage)"), std::string::npos);
   EXPECT_NE(display.find("latest_v2_lineage.receipt ? &*latest_v2_lineage.receipt : nullptr"), std::string::npos);

@@ -32,6 +32,8 @@ namespace models::host_sbs_depth_gpu_timing {
           FAILED(device->CreateQuery(&desc, &slot.parallax_end)) ||
           FAILED(device->CreateQuery(&desc, &slot.parallax_map_start)) ||
           FAILED(device->CreateQuery(&desc, &slot.parallax_limits_start)) ||
+          FAILED(device->CreateQuery(&desc, &slot.remap_map_start)) ||
+          FAILED(device->CreateQuery(&desc, &slot.remap_limits_start)) ||
           FAILED(device->CreateQuery(&desc, &slot.parallax_subtitle_start)) ||
           FAILED(device->CreateQuery(&desc, &slot.pre_start)) ||
           FAILED(device->CreateQuery(&desc, &slot.pre_end))) {
@@ -76,6 +78,7 @@ namespace models::host_sbs_depth_gpu_timing {
       UINT64 parallax_end = 0;
       UINT64 parallax_map_start = 0;
       UINT64 parallax_limits_start = 0;
+      UINT64 remap_map = 0, remap_limits = 0;
       UINT64 parallax_subtitle_start = 0;
       UINT64 pre_start = 0;
       UINT64 pre_end = 0;
@@ -102,6 +105,11 @@ namespace models::host_sbs_depth_gpu_timing {
       HRESULT parallax_frame_stats_end_status = S_OK;
       HRESULT parallax_map_start_status = S_OK;
       HRESULT parallax_limits_start_status = S_OK;
+      HRESULT remap_map_status = S_OK, remap_limits_status = S_OK;
+      if (slot.has_remap) {
+        remap_map_status = context->GetData(slot.remap_map_start.Get(), &remap_map, sizeof(remap_map), nonblocking);
+        remap_limits_status = context->GetData(slot.remap_limits_start.Get(), &remap_limits, sizeof(remap_limits), nonblocking);
+      }
       HRESULT parallax_subtitle_start_status = S_OK;
       if (slot.has_parallax_frame_stats) {
         parallax_frame_stats_start_status = context->GetData(
@@ -159,6 +167,7 @@ namespace models::host_sbs_depth_gpu_timing {
         parallax_start_status == S_FALSE || parallax_end_status == S_FALSE ||
         parallax_map_start_status == S_FALSE ||
         parallax_limits_start_status == S_FALSE ||
+        remap_map_status == S_FALSE || remap_limits_status == S_FALSE ||
         parallax_subtitle_start_status == S_FALSE;
       if (any_pending) {
         continue;
@@ -170,6 +179,10 @@ namespace models::host_sbs_depth_gpu_timing {
           parallax_start_status == S_OK && parallax_end_status == S_OK &&
           parallax_map_start_status == S_OK &&
           parallax_limits_start_status == S_OK &&
+          remap_map_status == S_OK && remap_limits_status == S_OK &&
+          (!slot.has_remap || (slot.has_parallax_limits_start && slot.has_parallax_subtitle_start &&
+            parallax_limits_start <= remap_map && remap_map <= remap_limits &&
+            remap_limits <= parallax_subtitle_start)) &&
           parallax_subtitle_start_status == S_OK &&
           !timing.Disjoint && timing.Frequency > 0 && post_end >= post_start &&
           pre_start >= post_end && pre_end >= pre_start &&
@@ -231,17 +244,25 @@ namespace models::host_sbs_depth_gpu_timing {
             slot.perf_generation
           );
         }
+        // Both branches record indirect dispatches. Only one has nonzero work.
+        const auto remap_ticks = remap_limits - remap_map;
+        if (slot.has_remap) {
+          sbs_perf::add_sample_ms_if_current(
+            "depth_pad_remap_gpu", static_cast<double>(parallax_subtitle_start - remap_map) * to_ms,
+            slot.perf_generation
+          );
+        }
         if (slot.has_parallax_map_start && slot.has_parallax_limits_start) {
           sbs_perf::add_sample_ms_if_current(
             "depth_parallax_map_gpu",
-            static_cast<double>(parallax_limits_start - parallax_map_start) * to_ms,
+            static_cast<double>(parallax_limits_start - parallax_map_start + remap_ticks) * to_ms,
             slot.perf_generation
           );
         }
         if (slot.has_parallax_subtitle_start && slot.has_parallax_limits_start) {
           sbs_perf::add_sample_ms_if_current(
             "depth_parallax_limits_gpu",
-            static_cast<double>(parallax_subtitle_start - parallax_limits_start) * to_ms,
+            static_cast<double>(parallax_subtitle_start - parallax_limits_start - remap_ticks) * to_ms,
             slot.perf_generation
           );
         }
@@ -289,6 +310,7 @@ namespace models::host_sbs_depth_gpu_timing {
       slot.has_parallax = false;
       slot.has_parallax_map_start = false;
       slot.has_parallax_limits_start = false;
+      slot.has_remap = false;
       slot.has_parallax_subtitle_start = false;
       slot.has_pre = has_pre;
       slot.perf_generation = sbs_perf::generation();

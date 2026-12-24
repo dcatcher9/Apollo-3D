@@ -34,8 +34,9 @@ protected:
     return file_handler::read_file(file.string().c_str());
   }
 
-  static constexpr std::array<std::string_view, 4> localStrengthOptions {
+  static constexpr std::array<std::string_view, 6> localStrengthOptions {
     "local_ar_pop_strength", "local_monitor_pop_strength",
+    "local_ar_volume_percent", "local_monitor_volume_percent",
     "local_ar_zero_adjustment", "local_monitor_zero_adjustment"
   };
 

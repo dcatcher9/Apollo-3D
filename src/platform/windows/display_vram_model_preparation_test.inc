@@ -64,7 +64,8 @@
       struct preparation_fixture_display_t final: display_vram_t {
         native_pacing_fixture_t native_pacing;
 
-        bool is_hdr() override { return false; }
+        bool is_hdr() override { return native_pacing.scrgb; }
+        bool get_hdr_metadata(SS_HDR_METADATA &) override { return false; }
         capture_e snapshot(const pull_free_image_cb_t &, std::shared_ptr<platf::img_t> &, std::chrono::milliseconds, bool) override {
           throw std::logic_error("Preparation probe must never enter physical capture");
         }
@@ -90,7 +91,7 @@
       display->env_height = height;
       display->offset_x = display->offset_y = 0;
       display->display_rotation = DXGI_MODE_ROTATION_IDENTITY;
-      display->capture_format = DXGI_FORMAT_B8G8R8A8_UNORM;
+      display->capture_format = probe.scrgb ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
       display->next_image_id = 1u;
       constexpr D3D_FEATURE_LEVEL levels[] {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
       preparation_fixture_hr(
@@ -103,9 +104,10 @@
     }
 
     std::shared_ptr<platf::img_t> upload_native_pacing_image(
-      display_vram_t &display, std::span<const std::uint32_t> bgra
+      display_vram_t &display, std::span<const std::uint32_t> pixel_words
     ) {
-      preparation_fixture_require(bgra.size() == std::size_t(display.width) * display.height,
+      const unsigned words = display.capture_format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 2u : 1u;
+      preparation_fixture_require(pixel_words.size() == std::size_t(display.width) * display.height * words,
         "Native pacing source shape differs from its capture device");
       auto image = display.alloc_img();
       preparation_fixture_require(image && display.complete_img(image.get(), false) == 0,
@@ -114,7 +116,7 @@
       detail::keyed_mutex_lock_t lock {native.capture_mutex.get()};
       preparation_fixture_require(lock.lock() == S_OK, "Native pacing capture image keyed mutex failed");
       display.device_ctx->UpdateSubresource(native.capture_texture.get(), 0u, nullptr,
-        bgra.data(), native.row_pitch, 0u);
+        pixel_words.data(), native.row_pitch, 0u);
       display.device_ctx->Flush();
       native.blank = false;
       return image;

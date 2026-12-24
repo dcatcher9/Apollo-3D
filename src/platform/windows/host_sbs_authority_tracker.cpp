@@ -155,6 +155,8 @@ namespace platf::dxgi {
     live_window_authority.reset();
     live_foreground_region.reset();
     live_browser_authority.reset();
+    withdrawn_browser.reset();
+    browser_settle_until = {};
     live_browser_authority_epoch = 0u;
     subtitle_context_ = {};
     waiting_for_browser_geometry = false;
@@ -280,6 +282,8 @@ namespace platf::dxgi {
       // instance uses the synthetic scheduling domain; source/receipt authority stays real.
       live_window_authority.reset(); live_foreground_region.reset();
       live_browser_authority.reset(); live_browser_authority_epoch = 0u;
+      withdrawn_browser.reset();
+      browser_settle_until = {};
       interactive_move_size_observed = false;
       return {};
     }
@@ -458,6 +462,7 @@ namespace platf::dxgi {
     observe_live_browser_authority(browser_snapshot, effects);
     const auto subtitle_admission = observe_subtitle_context(
       observed, browser_snapshot, output_desc, source_desc, content_timestamp, foreground_mapping, inputs, effects);
+    const bool settling = live_browser_authority && browser_settle_until != std::chrono::steady_clock::time_point {};
     return {
       .foreground = observed,
       .capture_target = capture_target,
@@ -466,7 +471,9 @@ namespace platf::dxgi {
       .browser_projection = subtitle_admission.browser_mapping,
       .browser_authority = live_browser_authority,
       .browser_authority_epoch = live_browser_authority_epoch,
-      .awaiting_browser_frame = subtitle_admission.retained_for_browser_geometry || subtitle_admission.retained_for_buffering,
+      .browser_region_settling = settling,
+      .awaiting_browser_frame = subtitle_admission.retained_for_browser_geometry || subtitle_admission.retained_for_buffering ||
+                                (settling && subtitle_admission.browser_identity_matches),
       .effects = effects,
     };
   }
@@ -502,6 +509,18 @@ namespace platf::dxgi {
     };
   }
 
+  std::chrono::steady_clock::time_point host_sbs_authority_tracker_t::browser_now() const noexcept {
+#ifdef SUNSHINE_TESTS
+    if (browser_test_now) return *browser_test_now;
+#endif
+    return std::chrono::steady_clock::now();
+  }
+
+  bool host_sbs_authority_tracker_t::browser_settle_due() const noexcept {
+    return live_browser_authority && browser_settle_until != std::chrono::steady_clock::time_point {} &&
+           browser_now() >= browser_settle_until;
+  }
+
   bool host_sbs_authority_tracker_t::browser_revocation_pending() const noexcept {
     // Polling cannot grant a newly discovered rectangle to old pixels. Only wake to
     // retire an existing one. The conversion rechecks causality and consumes the change.
@@ -513,8 +532,32 @@ namespace platf::dxgi {
     effects_t &effects
   ) {
     const auto next = browser_key(browser);
-    if (live_browser_authority == next) {
+    if (live_browser_authority == next && !browser_settle_due()) {
       return;
+    }
+    // Revoke moved pixels immediately. While scrolling, keep using the ordinary
+    // foreground fallback instead of alternating between it and transient crops.
+    // One more epoch at rest rechecks even a paused frame against the latest bounds.
+    constexpr auto quiet = std::chrono::milliseconds {120};
+    const auto now = browser_now();
+    if (!next) {
+      withdrawn_browser = live_browser_authority;
+      browser_settle_until = now + quiet;
+    } else {
+      const auto &previous = live_browser_authority ? live_browser_authority : withdrawn_browser;
+      const bool same_video = previous && previous->window == next->window &&
+        previous->process_id == next->process_id && previous->document_id == next->document_id &&
+        previous->video_id == next->video_id && previous->media_id == next->media_id;
+      if (!same_video || next->status != video_dom::status_e::ok ||
+          (!live_browser_authority && now >= browser_settle_until)) {
+        browser_settle_until = {};
+      } else if (!live_browser_authority || previous->screen_rect != next->screen_rect ||
+                 previous->geometry_valid_since != next->geometry_valid_since) {
+        browser_settle_until = now + quiet;
+      } else if (now >= browser_settle_until) {
+        browser_settle_until = {};
+      }
+      withdrawn_browser.reset();
     }
     const auto same_analysis_identity_shape = [](const auto &left, const auto &right) {
       const auto width = [](const video_dom::rect_t rect) {
@@ -540,7 +583,9 @@ namespace platf::dxgi {
     // Chromium-video or positioned packed output leaves with the old browser authority.
     effects.browser_changed = true;
     if (analysis_rearm || !next) {
-      depth_analysis_generation_tracker.select_full_source();
+      // The clipped video may change on every scroll event while the actual
+      // depth input remains the same foreground client. Keep that history.
+      depth_analysis_generation_tracker.revoke(models::depth_analysis_authority_e::chromium_video);
     }
   }
 
@@ -936,6 +981,10 @@ namespace platf::dxgi {
       return std::nullopt;
     }
     video_status = observed->status;
+    if (authority.browser_region_settling) {
+      video_status = video_dom::status_e::changed;
+      return std::nullopt;
+    }
     if (observed->received_at < browser_roi_not_before) {
       if (video_dom::carries_video_geometry(video_status)) {
         video_status = video_dom::status_e::stale;

@@ -113,6 +113,27 @@ field verified against the limiter. When present, `actual_eye_field.f32` records
 draw's stacked per-eye grid, including any group conditioning. It does not replace
 Base in the producer contract.
 
+### Focus subtitle diagnostics
+
+On a Focus request, inspect `actual_draw_evidence.json` → `focus`. The observed
+`focus-v2` program sets `applied` to true. A fallback records the actual program,
+`applied=false` and no Focus counters. `sbs.png` shows the actual packed draw
+before encoding, using the standard SDR or HDR preview transfer. `source.png`
+remains the draw input. `focus_text.png` visualizes the optional second render
+target `focus_text_routes.u8` at packed resolution. Black (0) means no marked
+sample, red (1) a rejected observation identity, orange (2) no marked texel
+passed the reference colour check, and green (3) preserved original colour.
+The diagnostic concerns embedded text. A separated game overlay is added later.
+
+`focus_text_counts.u32` contains ten little-endian words. The first two count
+marked and verified native matte texels. The next two triples count samples
+rejected by identity, rejected by colour and protected, first left then right.
+The last two words report a bound enabled mask and valid identity. The JSON
+`counts` object mirrors these values. A missing readback is null. With no mask
+bound the zero counts say nothing about detection. Native counts and packed
+samples have different grids and can differ even for a perfect match.
+The same live counters are sampled asynchronously in the `Focus subtitles` log.
+
 ### Actual scene draw observation
 
 `actual_draw_evidence.json` schema 3 records the pixel shader, b2/b3, the optional
@@ -248,8 +269,15 @@ channels are normalized full-captured-source coordinates; multiply their signed 
 destination identity by the full captured width to measure one-eye source pixels. A binocular
 separation is twice a symmetric one-eye offset; these units must not be mixed.
 
-The sole adaptive policy (diagnostic identity3) uses the authenticated linear Candidate
+The sole adaptive policy (diagnostic identity3) defaults to the linear Candidate
 `clamp(mapping_gain*((raw-zero)/D + zero_adjustment), -0.04, +0.04)`.
+Current packages record `parallax_v2_volume` in `meta.txt` (0 or 1). When enabled, the
+[local relief correction](../../docs/host-sbs.md#local-volume-experiment) enters before the
+clamp. Tune 12 and later use depth, camera state, analysis domain and pad settings independently
+of Focus. Earlier Volume producers also required the matching RVM matte. Check the
+producer identity before comparing packages.
+The coordinate artifact remains the unmodified camera coordinate. In both cases
+the stored Candidate is the limiter replay input.
 The camera's requested gain remains tied to pad strength. The mapping stage multiplies it
 by the [window multiplier](../../docs/host-sbs.md) before limiting. New live dumps record
 `parallax_v2_window_multiplier`, `parallax_v2_mapping_gain` and the matched observation's
@@ -332,8 +360,8 @@ per-field shape sidecars. The sole retained shape sidecar, `model_input_shape.js
 preprocess authority rather than a preview description. On a fused capture it describes the sole
 high input; the embedded DAV2 calibration is derived from its exact half shape. Float dimensions live in
 `dump_manifest.json`; inverse-map semantics live in its `warp_map_contract`. The package retains
-only the color/evidence PNGs `source.png`, `depth_input_source.png`, `sbs.png`, and, when available,
-`warp_mask.png`.
+the color/evidence PNGs `source.png`, `depth_input_source.png`, `sbs.png` and, when available,
+`warp_mask.png` and `focus_text.png`.
 
 A production package carries `composite_runtime_provenance` schema 2 and authenticates the frozen fused
 ONNX, embedded DAV2, ZipDepth checkpoint, preprocess closure, engine recipe/artifact, and active

@@ -3,6 +3,7 @@
  * @brief The depth estimator on a real TensorRT engine: same-frame poll, text publication and the conditional wrapper.
  */
 #include "test_video_support.h"
+#include <fstream>
 
 namespace {
   void expect_empty_depth_observation(const models::depth_observation_views_t &observation) {
@@ -320,7 +321,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   ASSERT_TRUE(wait_until_reusable());
   const std::uint64_t conditional_frame_id = observed_frame_base + 0x100u;
   const std::uint64_t conditional_token = 0x13579bdf2468ace0ull;
-  const auto baseline_frame_id = conditional_frame_id - 1u;
+  const auto baseline_frame_id = conditional_frame_id - 4u;
   const auto baseline = estimator.estimate_depth(
     conditional_source.Get(), models::input_color_space::srgb, baseline_frame_id,
     false, conditional_region,
@@ -425,6 +426,59 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   ASSERT_TRUE(baseline_receipt);
   ASSERT_TRUE(baseline_receipt->depth_cache_authorized());
   ASSERT_EQ(baseline_receipt->depth_owner_frame_id, baseline_frame_id);
+  // A pad edit invalidates mapped pixels, not the model's raw tensor or its
+  // comparison owner. Exercise both axes, then return to the original field.
+  const auto &original = baseline_completed.observation;
+  std::vector<std::uint32_t> raw, original_field, original_state;
+  ASSERT_TRUE(read_words(original.raw_model_depth.Get(), raw));
+  ASSERT_TRUE(read_words(original.final_parallax(), original_field));
+  ASSERT_TRUE(read_words(original.v2_state.Get(), original_state));
+  auto prior_field = original_field;
+  auto prior_state = original_state;
+  auto edit_id = baseline_frame_id;
+  for (const auto position : {
+         config::stereo_position_t {3.5f, 0.0f},
+         config::stereo_position_t {3.5f, 0.4f},
+         config::stereo_position_t {original.parallax_v2_requested_pop_strength, original.parallax_v2_zero_adjustment},
+       }) {
+    ASSERT_TRUE(wait_until_reusable());
+    estimator.set_pop_strength(position.strength, position.zero_adjustment);
+    ++edit_id;
+    const auto edit = estimator.estimate_depth(
+      conditional_source.Get(), models::input_color_space::srgb, edit_id,
+      false, conditional_region, models::depth_optional_work_mode_e::ordinary,
+      {.authorize_gpu_undecided_reuse = true, .baseline_frame_id = baseline_frame_id,
+       .gpu_reuse_decision_token = conditional_token - (conditional_frame_id - edit_id),
+       .observation_timestamp_us = edit_id},
+      0u, &nothing_given
+    );
+    ASSERT_TRUE(edit.submission.gpu_undecided_transaction_enqueued);
+    const auto result = estimator.finish_pending_depth_for_evaluation();
+    const auto &obs = result.observation;
+    ASSERT_TRUE(obs.completed_frame_valid);
+    const auto receipt = wait_for_publication(obs);
+    ASSERT_TRUE(receipt && receipt->depth_cache_authorized());
+    EXPECT_EQ(receipt->depth, models::host_sbs_gpu_completion_receipt::depth_disposition_e::reuse);
+    EXPECT_EQ(receipt->depth_owner_frame_id, baseline_frame_id);
+    EXPECT_EQ(receipt->subtitle_frame_id, edit_id);
+    EXPECT_EQ(obs.parallax_v2_requested_pop_strength, position.strength);
+    EXPECT_EQ(obs.parallax_v2_zero_adjustment, position.zero_adjustment);
+    std::vector<std::uint32_t> depth, field, state;
+    ASSERT_TRUE(read_words(obs.raw_model_depth.Get(), depth));
+    ASSERT_TRUE(read_words(obs.final_parallax(), field));
+    ASSERT_TRUE(read_words(obs.v2_state.Get(), state));
+    EXPECT_TRUE(depth == raw);
+    EXPECT_TRUE(field != prior_field);
+    ASSERT_GE(state.size(), 16u);
+    EXPECT_EQ(state[12], original_state[12]);
+    EXPECT_EQ(state[13], original_state[13]);
+    if (position.zero_adjustment == 0.4f) {
+      EXPECT_EQ(state, prior_state);
+    }
+    prior_state = std::move(state);
+    prior_field = std::move(field);
+  }
+  EXPECT_TRUE(prior_field == original_field);
   ASSERT_TRUE(wait_until_reusable());
   const auto conditional = estimator.estimate_depth(
     conditional_source.Get(),
@@ -555,6 +609,8 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   )));
   ASSERT_TRUE(wait_until_reusable());
   const auto changed_frame_id = forced_frame_id + 1u;
+  // A simultaneous edit cannot hide a real scene change from the detector.
+  estimator.set_pop_strength(3.0f, -0.1f);
   const auto changed = estimator.estimate_depth(
     changed_source.Get(),
     models::input_color_space::srgb,
@@ -2006,5 +2062,178 @@ TEST(TensorRtConditionalWrapperGpuTest, AllAuthenticatedShapesBuildAndExecute) {
       EXPECT_FALSE(completed.observation.gpu_undecided_completion);
       EXPECT_FALSE(estimator.has_terminal_failure());
     }
+  }
+}
+
+// Opt-in, GPU-resident replay of a 24-frame 1080p BGRA capture. No encoder or headset.
+TEST(TensorRtFocusGpuTest, JoinedDav2AndRvmAt90Hz) {
+  const auto *path = std::getenv("APOLLO_FOCUS_BGRA");
+  if (!path) GTEST_SKIP() << "Set APOLLO_FOCUS_BGRA to a 24-frame 1920x1080 BGRA sequence";
+  using namespace std::chrono;
+  using Clock = steady_clock;
+  using Microsoft::WRL::ComPtr;
+  d3d11_device_release_fixture::device_release_t release;
+  ComPtr<ID3D11Device> device;
+  ComPtr<ID3D11DeviceContext> context;
+  ASSERT_TRUE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)));
+  release.watch(context.Get());
+  constexpr UINT width = 1920, height = 1080;
+  const auto assets = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
+  const auto shader = assets / "shaders/directx/sbs_focus_input_cs.hlsl";
+  ComPtr<ID3DBlob> blob, errors;
+  ASSERT_TRUE(SUCCEEDED(D3DCompileFromFile(shader.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+    "main_cs", "cs_5_0", 0, 0, &blob, &errors)));
+  ComPtr<ID3D11ComputeShader> input;
+  ASSERT_TRUE(SUCCEEDED(device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(),
+    nullptr, &input)));
+  std::array<ComPtr<ID3D11ShaderResourceView>, 24> frames;
+  std::ifstream file(path, std::ios::binary);
+  std::vector<std::uint32_t> pixels(width * height);
+  for (auto &frame : frames) {
+    ASSERT_TRUE(file.read(reinterpret_cast<char *>(pixels.data()), pixels.size() * 4));
+    D3D11_TEXTURE2D_DESC desc {};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const D3D11_SUBRESOURCE_DATA data {pixels.data(), width * 4, 0};
+    ComPtr<ID3D11Texture2D> texture;
+    ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&desc, &data, &texture)));
+    ASSERT_TRUE(SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, &frame)));
+  }
+  config::video_t::sbs_t cfg {};
+  models::video_depth_estimator estimator {
+    device, context, assets, cfg, video::host_sbs_v2_depth_model(),
+    models::video_depth_estimator::normalized_depth_diagnostics_e::disabled,
+  };
+  ASSERT_TRUE(estimator.is_valid());
+  ASSERT_TRUE(estimator.set_focus_shader(input.Get()));
+  ComPtr<ID3D11Query> fence;
+  const D3D11_QUERY_DESC desc {D3D11_QUERY_EVENT, 0};
+  ASSERT_TRUE(SUCCEEDED(device->CreateQuery(&desc, &fence)));
+  std::uint64_t id = 0;
+  constexpr UINT warm = 24, count = 240;
+  constexpr auto period = nanoseconds(1000000000 / 90);
+  for (bool on : {false, true, false}) {
+    std::vector<double> samples;
+    UINT missed = 0, text = 0;
+    auto next = Clock::now();
+    for (UINT i = 0; i < warm + count; ++i) {
+      if (i == warm) next = Clock::now();
+      // Short final spin avoids quantizing 90 Hz to the Windows sleep interval.
+      std::this_thread::sleep_until(next - milliseconds(2));
+      while (Clock::now() < next) YieldProcessor();
+      const auto begin = Clock::now();
+      next = begin + period;
+      ASSERT_TRUE(estimator.can_accept_frame());
+      const auto submitted = estimator.estimate_depth(
+        frames[i % frames.size()].Get(), models::input_color_space::srgb, ++id, false, {},
+        models::depth_optional_work_mode_e::ordinary, {}, 0, nullptr, on);
+      ASSERT_TRUE(submitted.submission.inference_enqueued);
+      const auto result = estimator.finish_pending_depth_for_evaluation();
+      const auto &obs = result.observation;
+      ASSERT_TRUE(obs.completed_frame_valid);
+      ASSERT_EQ(obs.completed_frame_id, id);
+      ASSERT_EQ(obs.focus_coefficients.Get() != nullptr, on);
+      if (on) {
+        ASSERT_EQ(obs.focus_width, 640u);
+        ASSERT_EQ(obs.focus_height, 360u);
+      }
+      context->End(fence.Get());
+      context->Flush();
+      HRESULT hr;
+      do {
+        hr = context->GetData(fence.Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+      } while (hr == S_FALSE && Clock::now() < begin + seconds(2));
+      ASSERT_EQ(hr, S_OK);
+      const auto elapsed = Clock::now() - begin;
+      (void) estimator.poll_publication_receipts();
+      if (i >= warm) {
+        samples.push_back(duration<double, std::milli>(elapsed).count());
+        missed += elapsed > period;
+        text += submitted.submission.text_mask_inference_enqueued;
+      }
+    }
+    std::sort(samples.begin(), samples.end());
+    std::printf("Focus90 enabled=%d n=%u text=%u p50=%.3f p95=%.3f p99=%.3f max=%.3f missed=%u\n",
+      on, count, text, samples[count / 2], samples[count * 95 / 100], samples[count * 99 / 100],
+      samples.back(), missed);
+    EXPECT_LT(samples[count * 95 / 100], 1000.0 / 90.0);
+  }
+
+  // Outside the timed region, read back a real completion. An off submission
+  // must clear all recurrent states when the same source is reactivated.
+  auto read_first = [&](unsigned frame, std::vector<float> &coefficients) {
+    for (bool enabled : {false, true}) {
+      ASSERT_TRUE(estimator.can_accept_frame());
+      const auto submitted = estimator.estimate_depth(
+        frames[frame].Get(), models::input_color_space::srgb, ++id, false, {},
+        models::depth_optional_work_mode_e::ordinary, {}, 0, nullptr, enabled);
+      ASSERT_TRUE(submitted.submission.inference_enqueued);
+      const auto result = estimator.finish_pending_depth_for_evaluation();
+      const auto &obs = result.observation;
+      ASSERT_EQ(obs.completed_frame_id, id);
+      ASSERT_EQ(!!obs.focus_coefficients, enabled);
+      (void) estimator.poll_publication_receipts();
+      if (!enabled) continue;
+      ComPtr<ID3D11Resource> data;
+      obs.focus_coefficients->GetResource(&data);
+      ComPtr<ID3D11Buffer> buffer, staging;
+      ASSERT_TRUE(SUCCEEDED(data.As(&buffer)));
+      D3D11_BUFFER_DESC desc {};
+      buffer->GetDesc(&desc);
+      const size_t count = size_t(8) * obs.focus_width * obs.focus_height;
+      ASSERT_GE(desc.ByteWidth, count * sizeof(float));
+      desc.Usage = D3D11_USAGE_STAGING;
+      desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+      desc.MiscFlags = desc.BindFlags = desc.StructureByteStride = 0;
+      ASSERT_TRUE(SUCCEEDED(device->CreateBuffer(&desc, nullptr, &staging)));
+      context->CopyResource(staging.Get(), data.Get());
+      D3D11_MAPPED_SUBRESOURCE mapped {};
+      ASSERT_TRUE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+      const auto *first = static_cast<const float *>(mapped.pData);
+      coefficients.assign(first, first + count);
+      context->Unmap(staging.Get(), 0);
+      EXPECT_TRUE(std::all_of(coefficients.begin(), coefficients.end(), [](float v) { return std::isfinite(v); }));
+      EXPECT_TRUE(std::any_of(coefficients.begin(), coefficients.end(), [](float v) { return v != 0.f; }));
+    }
+  };
+  // Alternate captures across the two CUDA streams. A delayed RVM result
+  // must never be published as the following frame's coefficient bank.
+  std::vector<float> first, other, replay;
+  ASSERT_NO_FATAL_FAILURE(read_first(0, first));
+  ASSERT_NO_FATAL_FAILURE(read_first(11, other));
+  ASSERT_NO_FATAL_FAILURE(read_first(0, replay));
+  EXPECT_TRUE(first == replay);
+  ASSERT_NO_FATAL_FAILURE(read_first(11, replay));
+  EXPECT_TRUE(other == replay);
+
+  // Reuse the same execution context across real browser shape and history transitions.
+  for (const auto &[w, h] : std::array<std::pair<UINT, UINT>, 5> {{
+         {1440, 1080}, {1080, 1080}, {600, 1067}, {1890, 810}, {1600, 900}
+       }}) {
+    const auto plan = models::plan_host_sbs_v2_adaptive_video_region({0, 0, w, h}, width, height);
+    ASSERT_TRUE(plan) << w << "x" << h;
+    const models::depth_input_region_t roi {
+      .source_width = width, .source_height = height, .left = 0, .top = 0, .right = w, .bottom = h,
+      .tensor_content = plan->tensor_content, .analysis_generation = id + 1,
+      .authority = models::depth_analysis_authority_e::chromium_video,
+    };
+    const auto start = Clock::now();
+    while (!estimator.can_accept_frame() && Clock::now() < start + seconds(2)) std::this_thread::yield();
+    const auto submitted = estimator.estimate_depth(
+      frames[0].Get(), models::input_color_space::srgb, ++id, false, roi,
+      models::depth_optional_work_mode_e::ordinary, {}, 0, nullptr, true);
+    ASSERT_TRUE(submitted.submission.inference_enqueued);
+    const auto result = estimator.finish_pending_depth_for_evaluation();
+    const auto &obs = result.observation;
+    ASSERT_EQ(obs.completed_frame_id, id);
+    ASSERT_TRUE(obs.focus_coefficients);
+    ASSERT_EQ(obs.focus_width, std::lround(640.0 * w / std::max(w, h)));
+    ASSERT_EQ(obs.focus_height, std::lround(640.0 * h / std::max(w, h)));
+    (void) estimator.poll_publication_receipts();
   }
 }

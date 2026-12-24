@@ -1491,6 +1491,16 @@ class DepthCoordinateV2DumpContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "retired schema-38 artifact"):
             dump_contract.validate_v2_dump_manifest_document(changed)
 
+    def test_focus_decision_preview_requires_the_observed_draw_artifacts(self):
+        changed = copy.deepcopy(self.manifest)
+        artifacts = changed["artifacts"]
+        artifacts["focus_text.png"] = {"available": True, "required": False}
+        with self.assertRaisesRegex(ValueError, "retired schema-38 artifact"):
+            dump_contract.validate_v2_dump_manifest_document(changed)
+        for name in ("actual_draw_evidence.json", "focus_text_routes.u8", "focus_text_counts.u32"):
+            artifacts[name] = {"available": True, "required": False}
+        dump_contract.validate_v2_dump_manifest_document(changed)
+
     @staticmethod
     def _write_subtitle_conditioning_document(root, manifest):
         payload = json.dumps(manifest["subtitle_conditioning"]).encode("utf-8")

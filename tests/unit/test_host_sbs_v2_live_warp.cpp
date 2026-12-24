@@ -29,6 +29,8 @@
 #include <src/host_sbs/subtitle_render.h>
 #include <src/host_sbs/v2_geometry.h>
 #include <src/platform/windows/host_sbs_v2_renderer.h>
+#include <src/platform/windows/focus_blur.h>
+#include <src/platform/windows/focus_text_diagnostics.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -36,6 +38,7 @@
 #include <type_traits>
 #include <tests/fixtures/host_sbs_adaptive_camera_state.h>
 #include <utility>
+#include <optional>
 #include <vector>
 #include <wrl/client.h>
 
@@ -80,6 +83,7 @@ namespace {
 
   enum class warp_shader_e {
     live_main,
+    focus,
     live_mapping,
     live_mask,
     direct_main,
@@ -221,7 +225,8 @@ namespace {
         }
       } else {
         const bool mask_output = shader == warp_shader_e::live_mask;
-        const auto source_file = direct_replay ?
+        const auto source_file = shader == warp_shader_e::focus ? "sbs_focus_ps.hlsl" :
+                                 direct_replay ?
                                    "sbs_direct_replay_ps.hlsl" :
                                  mapping_output || mask_output ?
                                    "sbs_reprojection_v2_diagnostics_ps.hlsl" :
@@ -256,6 +261,20 @@ namespace {
           error = reference_errors ?
                     static_cast<const char *>(reference_errors->GetBufferPointer()) :
                     "could not create the direct or fixed-eleven reference pixel shader";
+          return false;
+        }
+      }
+
+      if (shader == warp_shader_e::focus) {
+        ComPtr<ID3DBlob> blur_code, errors;
+        const auto blur_path = shader_root / "sbs_focus_blur_cs.hlsl";
+        if (FAILED(D3DCompileFromFile(blur_path.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+              "main_cs", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &blur_code, &errors))) {
+          error = errors ? static_cast<const char *>(errors->GetBufferPointer()) : "Missing blur shader";
+          return false;
+        }
+        if (!focus_blur.initialize(device.Get(), blur_code.Get())) {
+          error = "could not create the Focus blur compute shader";
           return false;
         }
       }
@@ -332,7 +351,10 @@ namespace {
       const host_sbs_v2_geometry_t &geometry = host_sbs_v2_geometry_t {},
       const subtitle_inputs_t *subtitle = nullptr,
       ComPtr<ID3D11Texture2D> *gpu_output = nullptr,
-      const bool readback_output = true
+      const bool readback_output = true,
+      const UINT focus_mode = 0u,
+      const bool hdr_focus = false,
+      platf::dxgi::focus_text_diagnostics_t::sample_t *text_sample = nullptr
     ) {
       const UINT resolved_depth_width = depth_width == 0u ? source_width : depth_width;
       const UINT resolved_depth_height = depth_height == 0u ? source_height : depth_height;
@@ -540,7 +562,57 @@ namespace {
         .geometry_constants = geometry_buffer.Get(),
         .subtitle_constants = subtitle_buffer.Get(),
       };
+      ComPtr<ID3D11Buffer> focus_buffer;
+      ComPtr<ID3D11ShaderResourceView> focus_view;
+      ComPtr<ID3D11Buffer> focus_constants;
+      if (focus_mode) {
+        // A zero slope and the supplied per-pixel offset give an exact known alpha.
+        const UINT stride = std::max(160u, resolved_depth_width);
+        const UINT plane = stride * std::max(160u, resolved_depth_height);
+        std::vector<float> coefficients(8u * plane);
+        if (focus_mode == 2) {
+          std::fill_n(coefficients.data() + 5 * plane, plane, 0.25f);
+        }
+        for (UINT y = 0; y < resolved_depth_height; ++y) {
+          std::copy_n(candidate_parallax.data() + y * resolved_depth_width, resolved_depth_width,
+                      coefficients.data() + plane + y * stride);
+        }
+        D3D11_BUFFER_DESC desc {};
+        desc.ByteWidth = static_cast<UINT>(coefficients.size() * sizeof(float));
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        desc.StructureByteStride = sizeof(float);
+        D3D11_SUBRESOURCE_DATA data {coefficients.data()};
+        if (FAILED(device->CreateBuffer(&desc, &data, &focus_buffer)) ||
+            FAILED(device->CreateShaderResourceView(focus_buffer.Get(), nullptr, &focus_view))) return false;
+        UINT params[] = {resolved_depth_width, resolved_depth_height, hdr_focus ? 2u : 0u, 0u};
+        geometry_desc.ByteWidth = sizeof(params);
+        geometry_data.pSysMem = params;
+        if (FAILED(device->CreateBuffer(&geometry_desc, &geometry_data, &focus_constants))) return false;
+        draw_command.focus_text = {matte_srv.Get(), snapshot_srv.Get(), identity_srv.Get()};
+        draw_command.focus_coefficients = focus_view.Get();
+        draw_command.focus_constants = focus_constants.Get();
+        if (!focus_blur.prepare(device.Get(), context.Get(), draw_command,
+                                resolved_depth_width, resolved_depth_height)) return false;
+      }
+      if (text_sample) {
+        if (!text_diagnostics) {
+          ComPtr<ID3DBlob> code, errors;
+          const auto path = std::filesystem::path(SUNSHINE_SHADERS_DIR) / "sbs_focus_text_stats_cs.hlsl";
+          text_diagnostics.emplace();
+          if (FAILED(D3DCompileFromFile(path.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+                "main_cs", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors)) ||
+              !text_diagnostics->initialize(device.Get(), code.Get())) {
+            error = errors ? static_cast<const char *>(errors->GetBufferPointer()) : "Focus stats shader failed";
+            return false;
+          }
+        }
+        if (!text_diagnostics->attach(device.Get(), draw_command)) return false;
+      }
       const bool submitted = platf::dxgi::record_host_sbs_v2_draw(context.Get(), draw_command);
+      if (submitted && text_sample) {
+        text_diagnostics->finish(context.Get(), draw_command, 23, 21, "test", true);
+      }
       ID3D11Buffer *null_constants = nullptr;
       if (direct_constants_buffer) context->PSSetConstantBuffers(4u, 1u, &null_constants);
       if (!submitted) {
@@ -548,11 +620,15 @@ namespace {
         return false;
       }
 
-      std::array<ID3D11ShaderResourceView *, 6u> remaining_resources {};
-      context->PSGetShaderResources(0u, 3u, remaining_resources.data());
-      context->PSGetShaderResources(models::host_sbs_eye_field::pixel_slot - 2u, 3u, remaining_resources.data() + 3u);
-      ID3D11Buffer *remaining_constants[1] {};
-      context->PSGetConstantBuffers(3u, 1u, remaining_constants);
+      std::array<ID3D11ShaderResourceView *, 18u> remaining_resources {};
+      context->PSGetShaderResources(0u, 8u, remaining_resources.data());
+      context->PSGetShaderResources(models::host_sbs_eye_field::pixel_slot - 2u, 3u, remaining_resources.data() + 8u);
+      ID3D11Buffer *remaining_constants[5] {};
+      context->PSGetConstantBuffers(3u, 2u, remaining_constants);
+      if (focus_mode) {
+        context->CSGetShaderResources(0u, 7u, remaining_resources.data() + 11u);
+        context->CSGetConstantBuffers(2u, 3u, remaining_constants + 2u);
+      }
       bool unbound = true;
       for (auto *buffer : remaining_constants) {
         unbound = unbound && buffer == nullptr;
@@ -563,7 +639,7 @@ namespace {
         if (resource) resource->Release();
       }
       if (!unbound) {
-        error = "shared renderer left native subtitle resources or b3 bound";
+        error = "shared renderer left subtitle or Focus resources bound";
         return false;
       }
 
@@ -597,6 +673,10 @@ namespace {
         );
       }
       context->Unmap(staging.Get(), 0);
+      if (text_sample && !text_diagnostics->poll(context.Get(), *text_sample)) {
+        error = "Missing text statistics after the later packed readback completed";
+        return false;
+      }
       return true;
     }
 
@@ -634,6 +714,8 @@ namespace {
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11VertexShader> vertex_shader;
     ComPtr<ID3D11PixelShader> pixel_shader;
+    platf::dxgi::focus_blur_t focus_blur;
+    std::optional<platf::dxgi::focus_text_diagnostics_t> text_diagnostics;
     ComPtr<ID3D11SamplerState> sampler;
     bool mapping_output = false;
     bool direct_replay = false;
@@ -1098,6 +1180,230 @@ TEST(HostSbsVideoRegionCropGpuTest, CopySubresourceRegionPreservesExactRgba16fBi
   for (std::size_t index = 0; index < expected.size(); ++index) {
     EXPECT_EQ(cropped[index], expected[index]) << "crop pixel " << index;
     EXPECT_NE(cropped[index], outside_sentinel) << "crop pixel " << index;
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, FocusRemovesOriginalBackgroundFromMixedPixelsOnly) {
+  constexpr UINT w = 64, h = 32;
+  std::vector<rgba32f_t> source(w * h, {0.25f, 0.f, 0.f, 1.f});
+  std::vector<float> alpha(w * h);
+  alpha[16 * w + 12] = 1.f;
+  alpha[16 * w + 32] = 0.5f;
+  std::string error;
+  live_v2_warp_fixture_t warp;
+  ASSERT_TRUE(warp.initialize(error, warp_shader_e::focus)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(warp.render(DXGI_FORMAT_R32G32B32A32_FLOAT, sizeof(rgba32f_t), w, h, source.data(),
+    std::vector<float>(w * h), alpha, make_live_state(true, true), {}, bytes, error,
+    w, h, {}, nullptr, nullptr, true, 2u, false)) << error;
+  const auto out = unpack_rgba32f(bytes);
+  for (UINT eye : {0u, w}) {
+    auto at = [&](UINT x) { return out[16 * 2 * w + eye + x]; };
+    EXPECT_NEAR(at(12).r, 0.25f, 0.002f);
+    EXPECT_NEAR(at(32).r, 0.375f, 0.002f);
+    EXPECT_NEAR(at(52).r, 0.25f, 0.002f);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, FocusKeepsHdrForegroundAndBlendsSoftCoverageOverBlur) {
+  // Odd dimensions exercise the partial tile. The background retains scRGB highlights.
+  constexpr UINT w = 67, h = 35;
+  std::vector<rgba32f_t> source(w * h, {2.f, 0.f, 0.5f, 0.f});
+  std::vector<float> alpha(w * h);
+  for (UINT y = 0; y < h; ++y) {
+    for (UINT x = 0; x < 32; ++x) {
+      source[y * w + x] = {-0.125f, 9.f, 1.5f, 0.f};
+      alpha[y * w + x] = 1.f;
+    }
+  }
+  // One partially transparent sample, surrounded by a known background.
+  constexpr UINT row = 17;
+  source[row * w + 50] = {0.f, 4.f, 0.5f, 0.f};
+  alpha[row * w + 50] = 0.5f;
+  std::string error;
+  live_v2_warp_fixture_t warp;
+  ASSERT_TRUE(warp.initialize(error, warp_shader_e::focus)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(warp.render(DXGI_FORMAT_R32G32B32A32_FLOAT, sizeof(rgba32f_t), w, h, source.data(),
+    std::vector<float>(w * h), alpha, make_live_state(true, true), {}, bytes, error,
+    w, h, {}, nullptr, nullptr, true, 1u, true)) << error;
+  const auto out = unpack_rgba32f(bytes);
+  for (UINT eye : {0u, w}) {
+    auto at = [&](UINT x) { return out[row * 2 * w + eye + x]; };
+    EXPECT_NEAR(at(16).r, -0.125f, 0.001f);
+    EXPECT_NEAR(at(16).g, 9.f, 0.001f);
+    EXPECT_NEAR(at(32).g, 0.f, 0.002f);
+    EXPECT_NEAR(at(32).r, 2.f, 0.002f);
+    EXPECT_NEAR(at(50).r, 1.f, 0.01f);
+    EXPECT_NEAR(at(50).g, 2.f, 0.01f);
+    EXPECT_NEAR(at(66).r, 2.f, 0.002f);
+    EXPECT_FLOAT_EQ(at(50).a, 1.f);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, FocusSoftensCheckerboardOnlyBehindPerson) {
+  constexpr UINT w = 96, h = 48;
+  std::vector<rgba32f_t> source(w * h);
+  std::vector<float> alpha(w * h);
+  for (UINT y = 0; y < h; ++y) {
+    for (UINT x = 0; x < w; ++x) {
+      float value = static_cast<float>((x + y) % 2);
+      source[y * w + x] = {value, value, value, 1.f};
+      alpha[y * w + x] = x < w / 2 ? 1.f : 0.f;
+    }
+  }
+  std::string error;
+  live_v2_warp_fixture_t warp;
+  ASSERT_TRUE(warp.initialize(error, warp_shader_e::focus)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(warp.render(DXGI_FORMAT_R32G32B32A32_FLOAT, sizeof(rgba32f_t), w, h, source.data(),
+    std::vector<float>(w * h), alpha, make_live_state(true, true), {}, bytes, error,
+    w, h, {}, nullptr, nullptr, true, 1u)) << error;
+  const auto out = unpack_rgba32f(bytes);
+  for (UINT eye : {0u, w}) {
+    const auto row = 24 * 2 * w + eye;
+    EXPECT_NEAR(out[row + 24].r, 0.f, 0.001f);
+    EXPECT_NEAR(out[row + 25].r, 1.f, 0.001f);
+    // Equal black and white in linear light converts back to sRGB at ~0.735.
+    EXPECT_NEAR(out[row + 71].r, 0.735f, 0.005f);
+    EXPECT_NEAR(out[row + 72].r, 0.735f, 0.005f);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, FocusProtectsOnlyCurrentSubtitleSamplesInBothEyes) {
+  constexpr UINT w = 128, h = 32, y = 24, x = 48;
+  const auto state = make_live_state(true, true);
+  auto text = make_subtitle_inputs(w, h, state);
+  std::vector<rgba32f_t> source(w * h, {0, 0, 0, 1});
+  source[y * w + x] = source[y * w + 96] = {1, 1, 1, 1};
+  text.matte[y * w + x] = 1;
+  text.snapshot[y * w + x] = {0x3c00, 0x3c00, 0x3c00, 0x3c00};
+  const std::vector<float> base(w * h, 1.5f / w), alpha(w * h);
+  std::string error;
+  live_v2_warp_fixture_t focus, ordinary;
+  ASSERT_TRUE(focus.initialize(error, warp_shader_e::focus)) << error;
+  ASSERT_TRUE(ordinary.initialize(error)) << error;
+  platf::dxgi::focus_text_diagnostics_t::sample_t sample {};
+  const auto render = [&](live_v2_warp_fixture_t &warp, UINT mode, const subtitle_inputs_t *mask, bool capture = false) {
+    std::vector<std::byte> bytes;
+    EXPECT_TRUE(warp.render(DXGI_FORMAT_R32G32B32A32_FLOAT, sizeof(rgba32f_t), w, h, source.data(),
+      base, alpha, state, {}, bytes, error, w, h, {}, mask, nullptr, true, mode, false, capture ? &sample : nullptr)) << error;
+    return unpack_rgba32f(bytes);
+  };
+  const auto sharp = render(ordinary, 0, nullptr);
+  const auto blurred = render(focus, 1, nullptr);
+  const auto unobserved = render(focus, 1, &text);
+  const auto protected_frame = render(focus, 1, &text, true);
+  EXPECT_EQ(sample.frame, 23u);
+  EXPECT_EQ(sample.model, 21u);
+  EXPECT_EQ(sample.counts, (std::array<UINT, 10> {1, 1, 0, 0, 2, 0, 0, 2, 1, 1}));
+  ASSERT_EQ(unobserved.size(), protected_frame.size());
+  EXPECT_EQ(std::memcmp(unobserved.data(), protected_frame.data(), unobserved.size() * sizeof(rgba32f_t)), 0);
+  ASSERT_EQ(protected_frame.size(), 2 * w * h);
+  ASSERT_EQ(sharp.size(), protected_frame.size());
+  ASSERT_EQ(blurred.size(), protected_frame.size());
+  for (UINT eye : {0u, w}) {
+    const UINT row = 2 * w * y + eye;
+    float sum = 0;
+    for (UINT i = x - 10; i <= x + 10; ++i) {
+      // Subpixel edges stay sharp without a diffuse halo around the stroke.
+      EXPECT_NEAR(protected_frame[row + i].r, sharp[row + i].r, 0.001f);
+      sum += protected_frame[row + i].r;
+    }
+    EXPECT_NEAR(sum, 1.f, 0.001f);
+    EXPECT_LT(protected_frame[row + 96].r, 0.2f);
+    EXPECT_GT(protected_frame[row + 96].r, 0.01f);
+    EXPECT_GT(blurred[row + x].r, 0.01f);
+  }
+  for (UINT failure : {0u, 1u, 2u}) {
+    auto invalid = text;
+    if (failure == 0) invalid.constants.enabled = 0;
+    if (failure == 1) invalid.identity[20] ^= 1u;
+    if (failure == 2) invalid.snapshot[y * w + x].r = 0;
+    const auto actual = render(focus, 1, &invalid, true);
+    constexpr std::array<UINT, 10> expected[] {
+      {}, {1, 0, 2, 0, 0, 2, 0, 0, 1, 0}, {1, 0, 0, 2, 0, 0, 2, 0, 1, 1}
+    };
+    EXPECT_EQ(sample.counts, expected[failure]);
+    ASSERT_EQ(actual.size(), blurred.size());
+    EXPECT_EQ(std::memcmp(actual.data(), blurred.data(), blurred.size() * sizeof(rgba32f_t)), 0);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, FocusKeepsNativeHdrTextInCroppedBrowserBand) {
+  constexpr UINT w = 128, h = 64, x = 30, y = 40;
+  const host_sbs_v2_geometry_t roi {
+    .video_roi_active = 1.0f,
+    .video_roi_left = 0.25f, .video_roi_top = 0.25f,
+    .video_roi_right = 0.75f, .video_roi_bottom = 0.75f,
+    .tensor_content_right = w, .tensor_content_bottom = h,
+  };
+  const auto state = make_live_state(true, true);
+  auto text = make_subtitle_inputs(64, 32, state, w, h);
+  text.constants.source_left = 32;
+  text.constants.source_top = 16;
+  text.constants.color_mode = 2;
+  text.identity[10] = 24;
+  text.height = text.identity[11] = 8;
+  text.matte.resize(64 * 8);
+  text.snapshot.resize(64 * 8);
+  text.matte[x] = 2;
+  text.snapshot[x] = {0x3b40, 0x3b40, 0x3b40, 0x3c00};  // display guide for scRGB 4
+  std::vector<rgba32f_t> source(w * h, {0, 0, 0, 1});
+  source[y * w + 32 + x] = {4, 4, 4, 1};
+  platf::dxgi::focus_text_diagnostics_t::sample_t sample {};
+  std::string error;
+  live_v2_warp_fixture_t warp;
+  ASSERT_TRUE(warp.initialize(error, warp_shader_e::focus)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(warp.render(DXGI_FORMAT_R32G32B32A32_FLOAT, sizeof(rgba32f_t), w, h, source.data(),
+    std::vector<float>(w * h), std::vector<float>(w * h, 0.5f), state, {}, bytes, error,
+    w, h, roi, &text, nullptr, true, 2u, true, &sample)) << error;
+  EXPECT_EQ(sample.counts, (std::array<UINT, 10> {1, 1, 0, 0, 1, 0, 0, 1, 1, 1}));
+  const auto out = unpack_rgba32f(bytes);
+  for (UINT eye : {0u, w}) {
+    const auto &pixel = out[2 * w * y + eye + 32 + x];
+    EXPECT_NEAR(pixel.r, 4.f, 0.001f);
+    EXPECT_NEAR(pixel.g, 4.f, 0.001f);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, FocusClipsBrowserAndPreservesGreenInBothEyes) {
+  constexpr UINT w = 64, h = 64;
+  constexpr host_sbs_v2_geometry_t roi {
+    .video_roi_active = 1.0f,
+    .video_roi_left = 0.25f, .video_roi_top = 0.25f,
+    .video_roi_right = 0.75f, .video_roi_bottom = 0.75f,
+    .tensor_content_right = w, .tensor_content_bottom = h,
+  };
+  std::vector<rgba32f_t> source(w * h, {1, 0, 0, 1});  // red webpage
+  std::vector<float> depth(w * h, 0.f);
+  for (UINT y = 0; y < h; ++y) {
+    for (UINT x = 0; x < w; ++x) {
+      if (x >= 16 && x < 48 && y >= 16 && y < 48) {
+        source[y * w + x] = x < 32 ? rgba32f_t {0, 1, 0, 1} : rgba32f_t {0, 0, 1, 1};
+      }
+      if (x < 32) depth[y * w + x] = 1.f;
+    }
+  }
+  {
+    std::string error;
+    live_v2_warp_fixture_t warp;
+    ASSERT_TRUE(warp.initialize(error, warp_shader_e::focus)) << error;
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(warp.render(DXGI_FORMAT_R32G32B32A32_FLOAT, sizeof(rgba32f_t), w, h, source.data(),
+      std::vector<float>(w * h), depth, make_live_state(true, true), {}, bytes, error,
+      w, h, roi, nullptr, nullptr, true, 1u)) << error;
+    const auto out = unpack_rgba32f(bytes);
+    for (UINT eye : {0u, w}) {
+      auto at = [&](UINT x, UINT y) { return out[y * 2 * w + eye + x]; };
+      EXPECT_FLOAT_EQ(at(8, 32).r, 0.f);
+      EXPECT_FLOAT_EQ(at(8, 32).a, 1.f);
+      EXPECT_NEAR(at(40, 32).b, 1.f, 0.002f);
+      EXPECT_NEAR(at(47, 32).r, 0.f, 0.002f);
+      EXPECT_NEAR(at(47, 32).b, 1.f, 0.002f);
+      EXPECT_FLOAT_EQ(at(24, 32).g, 1.f);
+    }
   }
 }
 

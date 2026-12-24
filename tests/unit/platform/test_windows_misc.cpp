@@ -19,6 +19,7 @@
   typedef long NTSTATUS;
 #include <src/host_sbs/resolution.h>
 #include <src/platform/windows/display.h>
+#include <src/platform/windows/capture_virtual_recovery.h>
 #include <src/platform/windows/misc.h>
 #include <src/video_depth_estimator.h>
 #include <sddl.h>
@@ -28,6 +29,62 @@
 #include <vector>
 
 namespace {
+  TEST(WindowsVirtualCaptureRecoveryTest, RecoversBeforeFactoryChangeButNeverRetriesAccessDenied) {
+    using namespace platf::dxgi::detail;
+    EXPECT_TRUE(duplication_lost(DXGI_ERROR_ACCESS_LOST));
+    EXPECT_TRUE(duplication_lost(WAIT_ABANDONED));
+    EXPECT_FALSE(duplication_lost(DXGI_ERROR_ACCESS_DENIED));
+    EXPECT_FALSE(duplication_lost(DXGI_ERROR_WAIT_TIMEOUT));
+    EXPECT_TRUE(transient_duplicate_failure(DXGI_ERROR_NOT_CURRENTLY_AVAILABLE));
+    EXPECT_FALSE(transient_duplicate_failure(E_ACCESSDENIED));
+    EXPECT_FALSE(transient_duplicate_failure(DXGI_ERROR_DEVICE_REMOVED));
+  }
+
+  TEST(WindowsVirtualCaptureRecoveryTest, RequiresOriginalSessionTargetAndColourSpace) {
+    platf::dxgi::detail::virtual_capture_t original {};
+    original.generation = 42;
+    original.target.device_path = L"virtual-a";
+    original.target.display_name = L"DISPLAY5";
+    original.output.AttachedToDesktop = TRUE;
+    original.output.DesktopCoordinates = {0, 0, 3840, 2160};
+    EXPECT_TRUE(original.same_output(original));
+    auto next = original;
+    ++next.generation;
+    EXPECT_FALSE(original.same_output(next));
+    next = original;
+    next.target.device_path = L"virtual-b";
+    EXPECT_FALSE(original.same_output(next));
+    next = original;
+    ++next.target.adapter_id.LowPart;
+    EXPECT_FALSE(original.same_output(next));
+    next = original;
+    next.output.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    EXPECT_FALSE(original.same_output(next));
+    next = original;
+    ++next.output.DesktopCoordinates.left;
+    EXPECT_FALSE(original.same_output(next));
+    next = original;
+    next.output.AttachedToDesktop = FALSE;
+    EXPECT_FALSE(original.same_output(next));
+  }
+
+  TEST(WindowsVirtualCaptureRecoveryTest, RejectsChangesToCapturedMode) {
+    platf::dxgi::detail::virtual_capture_t original {};
+    original.duplication.ModeDesc.RefreshRate = {90, 1};
+    original.duplication.ModeDesc.Width = 3840;
+    original.duplication.ModeDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    auto mode = original.duplication;
+    EXPECT_TRUE(original.same_mode(mode));
+    mode.ModeDesc.RefreshRate.Numerator = 60;
+    EXPECT_FALSE(original.same_mode(mode));
+    mode = original.duplication;
+    mode.ModeDesc.Width = 1920;
+    EXPECT_FALSE(original.same_mode(mode));
+    mode = original.duplication;
+    mode.ModeDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    EXPECT_FALSE(original.same_mode(mode));
+  }
+
   struct fake_keyed_mutex_t {
     HRESULT acquire_result = S_OK;
     unsigned acquire_calls = 0;
@@ -944,6 +1001,113 @@ namespace {
     EXPECT_EQ(query_ddup_damage_between(first_phase, second_phase, analysis_region), ddup_damage_intersection_e::changed);
   }
 
+  TEST(WindowsHostSbsSameFramePollTest, RemotePadKeepsOneDeadlineAndBacksOffOnSlowConversion) {
+    using namespace std::chrono_literals;
+    using namespace platf::dxgi::detail;
+    const auto now = std::chrono::steady_clock::time_point {1s};
+    host_sbs_pad_poll_t pad;
+    EXPECT_FALSE(pad.active(now));
+    pad.edited(now);
+    EXPECT_TRUE(pad.active(now + 99ms));
+    EXPECT_FALSE(pad.active(now + 100ms));
+    const auto prior = host_sbs_same_frame_poll_plan(true, false, now + 9500us, now);
+    EXPECT_EQ(prior.budget, 6500us);
+    const auto lane = pad.lane(now, false);
+    const auto plan = host_sbs_same_frame_poll_plan(true, false, now + 9500us, now, {}, lane);
+    EXPECT_EQ(plan.budget, 7500us);
+    EXPECT_EQ(host_sbs_same_frame_poll_plan(true, false, now + 12ms, now, {}, lane).budget, 8ms);
+    EXPECT_EQ(host_sbs_same_frame_poll_plan(true, false, now + 9500us, now + 1ms, prior, lane).deadline, prior.deadline);
+    EXPECT_FALSE(host_sbs_same_frame_poll_plan(true, false, now + 3100us, now, {}, lane).eligible);
+    EXPECT_FALSE(host_sbs_same_frame_poll_plan(true, true, now + 10ms, now, {}, lane).eligible);
+    pad.converted(now + 8500us, now + 9500us, {true, true});
+    EXPECT_TRUE(pad.active(now + 9ms));
+    pad.converted(now + 9ms, now + 9500us, {});
+    pad.edited(now + 200ms);
+    EXPECT_FALSE(pad.active(now + 250ms));
+    EXPECT_TRUE(pad.active(now + 260ms));
+  }
+
+  TEST(WindowsHostSbsSameFramePollTest, FocusJoinsWithinOneBudgetAndSharesPadBackoff) {
+    using namespace std::chrono_literals;
+    using namespace platf::dxgi::detail;
+    const auto now = std::chrono::steady_clock::time_point {1s};
+    host_sbs_pad_poll_t pad;
+    EXPECT_TRUE(pad.active(now, true));
+    EXPECT_FALSE(pad.active(now, false));
+    const auto plan = host_sbs_same_frame_poll_plan(true, false, now + 9600us, now, {}, pad.lane(now, true));
+    EXPECT_EQ(plan.budget, 7600us);
+    EXPECT_LE(host_sbs_same_frame_poll_plan(true, false, now + 12ms, now + 1ms, plan, pad.lane(now, true)).deadline, plan.deadline);
+    pad.converted(now + 9200us, now + 9600us, {true, true});
+    pad.edited(now + 20ms);
+    EXPECT_FALSE(pad.active(now + 30ms, true));
+    EXPECT_FALSE(pad.active(now + 30ms, false));
+    EXPECT_TRUE(pad.active(now + 260ms, true));
+    EXPECT_FALSE(pad.active(now + 260ms, false));
+  }
+
+  TEST(WindowsHostSbsSameFramePollTest, FastPadNeedsSustainedSlackAndCannotExtendPriorPoll) {
+    using namespace std::chrono_literals;
+    using namespace platf::dxgi::detail;
+    using lane = host_sbs_poll_lane_e;
+    const auto start = std::chrono::steady_clock::time_point {1s};
+    host_sbs_pad_poll_t pad;
+    pad.edited(start);
+    for (int i = 0; i < 4; ++i) {
+      const auto t = start + 11ms * i;
+      EXPECT_EQ(pad.lane(t, true), lane::interactive);
+      pad.converted(t + 8ms, t + 11ms, {true, true});
+    }
+    const auto now = start + 44ms;
+    const auto fast = pad.lane(now, false);
+    EXPECT_EQ(fast, lane::fast_edit);
+    const auto prior = host_sbs_same_frame_poll_plan(true, false, now + 9ms, now);
+    EXPECT_EQ(host_sbs_same_frame_poll_plan(true, false, now + 9ms, now, {}, fast).budget, 7500us);
+    EXPECT_EQ(host_sbs_same_frame_poll_plan(true, false, now + 12ms, now, {}, fast).budget, 8ms);
+    EXPECT_EQ(host_sbs_same_frame_poll_plan(true, false, now + 9ms, now + 1ms, prior, fast).deadline, prior.deadline);
+    EXPECT_FALSE(host_sbs_same_frame_poll_plan(true, false, now + 3100us, now, {}, fast).eligible);
+    EXPECT_EQ(pad.lane(start + 100ms, true), lane::interactive);
+    auto next = pad;
+    next.edited(start + 100ms);
+    EXPECT_EQ(next.lane(start + 100ms, false), lane::interactive);
+    pad.converted(now + 10ms, now + 11ms, {true, true});
+    EXPECT_EQ(pad.lane(now + 11ms, false), lane::interactive);
+    pad.converted(now + 22ms, now + 22ms, {true, true});
+    EXPECT_EQ(pad.lane(now + 23ms, true), lane::normal);
+  }
+
+  TEST(WindowsHostSbsSameFramePollTest, RepeatsTimeoutsAndFallbackCannotEarnOrKeepFastPad) {
+    using namespace std::chrono_literals;
+    using namespace platf::dxgi::detail;
+    using lane = host_sbs_poll_lane_e;
+    using sample = host_sbs_pad_poll_t::sample_t;
+    constexpr sample fresh {.fresh_90hz_hit = true, .drew_current_warp = true};
+    for (const sample missed : {
+           sample {},                             // Timeout followed by packed repeat.
+           sample {.fresh_90hz_hit = true},      // Completed but discarded before the draw.
+           sample {.drew_current_warp = true},   // Draw without a fresh 90 Hz poll hit.
+         }) {
+      host_sbs_pad_poll_t pad;
+      auto now = std::chrono::steady_clock::time_point {1s};
+      const auto deliver = [&](sample frame) {
+        pad.edited(now);
+        pad.converted(now + 5ms, now + 11ms, frame);
+        now += 11ms;
+      };
+      for (int i = 0; i < 4; ++i) deliver(missed);
+      EXPECT_EQ(pad.lane(now, false), lane::interactive);
+      for (int i = 0; i < 4; ++i) deliver(fresh);
+      EXPECT_EQ(pad.lane(now, false), lane::fast_edit);
+      deliver(missed);
+      EXPECT_EQ(pad.lane(now, true), lane::interactive);
+      for (int i = 0; i < 3; ++i) deliver(fresh);
+      EXPECT_EQ(pad.lane(now, false), lane::interactive);
+      deliver(fresh);
+      EXPECT_EQ(pad.lane(now, false), lane::fast_edit);
+      pad.converted(now + 9500us, now + 11ms, fresh);
+      EXPECT_EQ(pad.lane(now + 11ms, false), lane::interactive);
+    }
+  }
+
   TEST(WindowsHostSbsSameFramePollTest, CadenceSlackCapsAndFailClosesWaitBudget) {
     using namespace std::chrono_literals;
     using platf::dxgi::detail::host_sbs_same_frame_poll_plan;
@@ -1278,6 +1442,41 @@ namespace {
     EXPECT_FALSE(packed_pad_pending(settings, drag));
     settings.live_game_strength->store({3.f, .23f});
     EXPECT_TRUE(packed_pad_pending(settings, drag));
+  }
+
+  TEST(WindowsHostSbsCompletedSourceTest, HostAndTextGamePadMayCompareRawDepthButNeverRedeliverOldGeometry) {
+    using namespace platf::dxgi::detail;
+    const auto captured = std::chrono::steady_clock::now();
+    const config::stereo_position_t start {2.f, 0.f, 100};
+    for (const bool game : {false, true}) {
+      config::video_t::sbs_t settings;
+      settings.live_pop_strength = std::make_shared<config::live_stereo_t>(start);
+      settings.live_game_strength = std::make_shared<config::live_stereo_t>(start);
+      for (const auto edit : {config::stereo_position_t {2.8f, 0.f, 100},
+                              config::stereo_position_t {2.f, .8f, 100},
+                              config::stereo_position_t {2.f, 0.f, 350}}) {
+        (game ? settings.live_game_strength : settings.live_pop_strength)->store(edit);
+        ASSERT_EQ(requested_depth_strength(settings, game), edit);
+        ASSERT_EQ(requested_depth_strength(settings, !game), start);
+        host_sbs_source_admission_t a {
+          .pipeline_active = true, .parallax_v2_renderer = true,
+          .strength_changed = requested_depth_strength(settings, game) != start,
+        };
+        const bool editing = a.pad_edit(false, false);
+        EXPECT_TRUE(editing);
+        EXPECT_FALSE(a.ddup_reuse_allowed(captured));
+        EXPECT_FALSE(a.completed_source_allowed());
+        EXPECT_TRUE(a.detector_allowed(captured, editing));
+        EXPECT_FALSE(a.detector_allowed({}, editing));
+        EXPECT_FALSE(a.detector_allowed(captured, a.pad_edit(true, false)));
+        EXPECT_FALSE(a.detector_allowed(captured, a.pad_edit(false, true)));
+        a.authority_reprocess_pending = true;
+        EXPECT_FALSE(a.detector_allowed(captured, editing));
+        a.authority_reprocess_pending = false;
+        a.snapshot_debug_inputs = true;
+        EXPECT_FALSE(a.detector_allowed(captured, editing));
+      }
+    }
   }
 
   TEST(WindowsHostSbsCompletedSourceTest, TextGameFollowsGameOwnerIndependentlyOfHostDepth) {

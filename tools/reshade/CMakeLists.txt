@@ -6,6 +6,14 @@ project(SunshineReShadeSBS LANGUAGES CXX)
 find_package(nlohmann_json 3.11 CONFIG REQUIRED)
 include("${CMAKE_CURRENT_SOURCE_DIR}/check_ui_pin_band.cmake")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/game3d_native.hlsl" GAME3D_HLSL)
+# Keep the standalone replay source in sync with the Host AI slider curve.
+set(VOLUME_OWNER "${CMAKE_CURRENT_SOURCE_DIR}/../../src_assets/windows/assets/shaders/directx/include/volume_control_shared.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VOLUME_OWNER}")
+file(READ "${VOLUME_OWNER}" VOLUME_SHADER)
+string(FIND "${GAME3D_HLSL}" "// BEGIN GENERATED SHARED VOLUME\n${VOLUME_SHADER}// END GENERATED SHARED VOLUME" VOLUME_OFFSET)
+if(VOLUME_OFFSET EQUAL -1)
+  message(FATAL_ERROR "Game 3D Volume curve differs from its shared owner. Run tools/reshade/generate_ui_pin_band.py")
+endif()
 # C++ raw string literals use normalized source newlines even in a CRLF checkout.
 # Fingerprint the embedded shader, rather than the checkout's line-ending choice.
 string(REPLACE "\r\n" "\n" GAME3D_HLSL "${GAME3D_HLSL}")

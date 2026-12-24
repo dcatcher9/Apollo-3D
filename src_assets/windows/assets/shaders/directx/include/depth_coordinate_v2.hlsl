@@ -20,8 +20,30 @@ bool V2JointPlaneModeValid(uint mode) {
 #define V2_ZERO_ADJUSTMENT v2_coordinate_reserved0
 // Nonzero only on the first root after a horizontal pad change.
 #define V2_PREVIOUS_GAIN v2_coordinate_reserved1
+// First spare joint-plane word is an estimator-lifetime switch, shared by all map variants.
+#define V2_VOLUME_ENABLED v2_joint_plane_reserved0
+// Weight from this root's admitted Pop, independent of Closer and window compensation.
+#define V2_VOLUME_WEIGHT asfloat(v2_joint_plane_reserved1)
+// Zero preserves the legacy Pop curve. Otherwise the word is percent + 1.
+#define V2_INDEPENDENT_PAD (v2_joint_plane_reserved2 != 0u)
+
+float V2VolumeReferenceGain() {
+    return V2_INDEPENDENT_PAD ? 3.5f * v2_gain_per_pop : v2_requested_gain;
+}
+
+// Tune 12. Per-eye correction in analysis-region U. Below the reference
+// weight the support term already fades the entire correction to zero.
+float V2VolumeLimit() {
+    float weight = V2_VOLUME_WEIGHT;
+    if (weight <= 1.30f)
+        return 0.001f + 0.0002f * saturate((weight - 1.0f) / 0.30f);
+    if (weight <= 1.65f)
+        return lerp(0.0012f, 0.0015f, (weight - 1.30f) / 0.35f);
+    return lerp(0.0015f, 0.002f, saturate((weight - 1.65f) / 0.35f));
+}
 
 float V2DepthFloorRatio(float gain) {
+    if (V2_INDEPENDENT_PAD) return v2_host_floor_min_ratio;
     float strength = gain / v2_gain_per_pop;
     float ratio = 1.0f + (v2_host_floor_neutral_strength - strength) * v2_host_floor_slope;
     return clamp(ratio, v2_host_floor_min_ratio, v2_host_floor_max_ratio);
@@ -33,8 +55,11 @@ float V2DepthFloor(float gain) {
 
 bool V2JointPlaneConstantsValid() {
     return V2JointPlaneModeValid(v2_joint_plane_mode) &&
-        v2_joint_plane_reserved0 == 0u && v2_joint_plane_reserved1 == 0u &&
-        v2_joint_plane_reserved2 == 0u &&
+        V2_VOLUME_ENABLED <= 1u &&
+        (V2_VOLUME_ENABLED == 0u ? v2_joint_plane_reserved1 == 0u :
+            V2Finite(V2_VOLUME_WEIGHT) && V2_VOLUME_WEIGHT >= 0.0f && V2_VOLUME_WEIGHT <= 2.0f) &&
+        (!V2_INDEPENDENT_PAD || (V2_VOLUME_ENABLED == 1u && v2_joint_plane_reserved2 <= 351u &&
+            V2_VOLUME_WEIGHT == (v2_joint_plane_reserved2 == 1u ? 0.0f : 2.0f))) &&
         v2_joint_observation_reserved0 == 0u && v2_joint_observation_reserved1 == 0u &&
         V2Finite(V2_ZERO_ADJUSTMENT) && V2_ZERO_ADJUSTMENT >= -0.20f && V2_ZERO_ADJUSTMENT <= 0.80f &&
         V2Finite(V2_PREVIOUS_GAIN) && V2_PREVIOUS_GAIN >= 0.0f &&

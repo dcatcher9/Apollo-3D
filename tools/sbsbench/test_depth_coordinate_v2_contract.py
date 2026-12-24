@@ -244,8 +244,9 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             150: "808c7cd0796201f7f8fcfa9a80641f278a224cb68bc0e3e38a182643521b98a3",
             # Keep a pending floor through invalid observations in camera word 26.
             151: "893a9f35a3428a4bbff2329d93066f377d97913445ee3839d24d72b6039a5328",
-            # Extend vertical placement toward the viewer to +0.80.
-            152: "863d954c479856d2376271b636bea0591aaccf674f1c5aca1c21ff00e29e362c",
+            # Vertical placement to +0.80. The pinned producer also supports optional
+            # Tune 14 relief with a 3x pre-limit gain at 350% and bilateral chord support.
+            152: "75f65b8c05682fda5f933b867afd93131286e1f03d1e7acf89c8463f0586cc96",
         }
         contract = generator.load_contract()
         self.assertEqual(
@@ -253,14 +254,14 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
             generator.contract_digest(contract),
             "v2 contract or shader identity changed without a reviewed identity pin",
         )
-        self.assertEqual(generator.contract_tag(contract), 0xCEB876CA)
+        self.assertEqual(generator.contract_tag(contract), 0x3744F729)
         self.assertEqual(
             generator.contract_tag_semantic_digest(contract),
-            "ceb876ca17fb824c3445af803306e2cfa9a2209ddf1417130ec13785d3868c83",
+            "3744f72968fc80dce61ebcc023337133a964be868e854bc801dd8919c9d4295a",
         )
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "30b67b16f7154a70e2dbc40f9f18cdd9e88cb81894523ed15fe62e4d6f4fa92e",
+            "924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2",
         )
         self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
         self.assertEqual(

@@ -115,6 +115,7 @@ namespace platf::dxgi {
       std::optional<video_dom::mapping_result_t> browser_projection;
       std::optional<browser_live_authority_key_t> browser_authority;
       std::uint64_t browser_authority_epoch = 0u;
+      bool browser_region_settling = false;
       bool awaiting_browser_frame = false;
       effects_t effects;
     };
@@ -212,14 +213,24 @@ namespace platf::dxgi {
 
     /** A displayed browser region can become invalid after the last desktop present. */
     [[nodiscard]] bool browser_revocation_pending() const noexcept;
+    [[nodiscard]] bool browser_settle_due() const noexcept;
 
 #ifdef SUNSHINE_TESTS
     void set_registry_ready_observed_for_test(bool observed) noexcept {
       video_player_registry_ready_observed = observed;
     }
 
-    void set_browser_snapshot_for_test(video_dom::snapshot_ptr snapshot) {
+    void set_browser_snapshot_for_test(video_dom::snapshot_ptr snapshot,
+                                       std::optional<std::chrono::steady_clock::time_point> now = {}) {
       browser_snapshot_for_test = snapshot;
+      browser_test_now = now;
+    }
+
+    // Exercise the browser observer without an unrelated USER32 foreground loss.
+    effects_t observe_browser_for_test() {
+      effects_t effects;
+      observe_live_browser_authority(browser_snapshot_for_test, effects);
+      return effects;
     }
 #endif
 
@@ -262,6 +273,7 @@ namespace platf::dxgi {
     };
 
     [[nodiscard]] video_dom::snapshot_ptr latest_browser_snapshot() const noexcept;
+    [[nodiscard]] std::chrono::steady_clock::time_point browser_now() const noexcept;
     [[nodiscard]] std::optional<browser_live_authority_key_t> browser_key(const video_dom::snapshot_ptr &browser) const noexcept;
     void observe_live_browser_authority(const video_dom::snapshot_ptr &browser, effects_t &effects);
 
@@ -289,6 +301,7 @@ namespace platf::dxgi {
     std::optional<video_dom::lease_t> video_dom_lease;
 #ifdef SUNSHINE_TESTS
     video_dom::snapshot_ptr browser_snapshot_for_test;
+    std::optional<std::chrono::steady_clock::time_point> browser_test_now;
 #endif
     bool video_player_registry_ready_observed = false;
     /// See subtitle_process_image_path().
@@ -309,6 +322,9 @@ namespace platf::dxgi {
     std::optional<foreground_window::snapshot_t> live_window_authority;
     std::optional<foreground_window::snapshot_t> live_foreground_region;
     std::optional<browser_live_authority_key_t> live_browser_authority;
+    // Motion history only. A withdrawn rectangle never authorizes a crop.
+    std::optional<browser_live_authority_key_t> withdrawn_browser;
+    std::chrono::steady_clock::time_point browser_settle_until {};
     std::uint64_t live_browser_authority_epoch = 0u;
     bool interactive_move_size_observed = false;
     std::chrono::steady_clock::time_point browser_roi_not_before {};

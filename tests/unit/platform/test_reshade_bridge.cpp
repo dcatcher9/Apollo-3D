@@ -401,6 +401,20 @@ TEST(ReShadeBridgeProtocol, RejectsMalformedPlaneExtensionsAndUnknownVersions) {
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 
+TEST(ReShadeBridgeProtocol, VolumeAloneUpdatesOnlyTheCurrentConsumer) {
+  using namespace ::reshade_bridge;
+  shared_state_t state {};
+  declare_strength(state, {41, 1750});
+  for (int i : {0, 100, 200, 300, 350, 5, 0, 351, -1}) {
+    update_strength(state, {41, 1750, encode_volume(i)});
+    EXPECT_EQ(answered_volume(41, read_strength(state)), i > 0 && i <= 350 ? i : 0);
+    EXPECT_EQ(answered_volume(42, read_strength(state)), 0u);
+  }
+  declare_strength(state, {42, 1750, encode_volume(50)});
+  update_strength(state, {41, 1750, encode_volume(150)});
+  EXPECT_EQ(answered_volume(42, read_strength(state)), 50u);
+}
+
 TEST(ReShadeBridgeProtocol, ReplacementBetweenStrengthReadAndWriteWins) {
   using namespace ::reshade_bridge;
   shared_state_t state {};

@@ -249,6 +249,11 @@
         "source_target": "cs_5_0"
       },
       {
+        "source_file": "depth_coordinate_v2_state_resolve_cs.hlsl",
+        "source_entrypoint": "pad_main",
+        "source_target": "cs_5_0"
+      },
+      {
         "source_file": "depth_coordinate_v2_map_cs.hlsl",
         "source_entrypoint": "domain_main",
         "source_target": "cs_5_0"
@@ -256,6 +261,11 @@
       {
         "source_file": "depth_coordinate_v2_map_cs.hlsl",
         "source_entrypoint": "compact_domain_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_coordinate_v2_relief_cs.hlsl",
+        "source_entrypoint": "main",
         "source_target": "cs_5_0"
       },
       {
@@ -294,7 +304,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "30b67b16f7154a70e2dbc40f9f18cdd9e88cb81894523ed15fe62e4d6f4fa92e"
+    "source_closure_sha256": "924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2"
   },
   "calibrated_defaults": {
     "collapse_abs_epsilon": 1e-06,

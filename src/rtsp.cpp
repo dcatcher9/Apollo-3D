@@ -1245,6 +1245,9 @@ namespace rtsp_stream {
     ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
     ss << "a=x-ss-video.streamGammaVersion:" << static_cast<int>(stream::STREAM_GAMMA_VERSION) << std::endl;
     ss << "a=x-ss-video.hostSbsDepthPadVersion:1" << std::endl;
+    if (config::video.sbs.volume) {
+      ss << "a=x-ss-video.hostSbsVolumeVersion:1" << std::endl;
+    }
     ss << "a=x-ss-video.hostSbsStrengthVersion:" << static_cast<int>(stream::HOST_SBS_STRENGTH_VERSION) << std::endl;
 
     // Modern Artemis encrypts control, audio, and video. Apollo has no plaintext media mode.

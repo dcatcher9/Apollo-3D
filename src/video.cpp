@@ -2105,10 +2105,12 @@ namespace video {
       // owner has now.
       session_config.sbs_config.live_pop_strength = config.sbs_config.live_pop_strength;
       session_config.sbs_config.live_game_strength = config.sbs_config.live_game_strength;
+      session_config.sbs_config.live_focus = config.sbs_config.live_focus;
       if (const auto &strength = session_config.sbs_config.live_pop_strength) {
         const auto position = strength->load(std::memory_order_relaxed);
         session_config.sbs_config.pop_strength = position.strength;
         session_config.sbs_config.zero_adjustment = position.zero_adjustment;
+        session_config.sbs_config.volume_percent = position.volume_percent;
       }
       // Remote provider selection is explicit and immutable within this presentation request.
       const bool game_provider = is_game_mode(current_sbs_mode);

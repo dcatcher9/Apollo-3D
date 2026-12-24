@@ -201,7 +201,7 @@ namespace {
         error = "could not create detector constant buffers";
         return initialize_result_e::failed;
       }
-      constants_desc.ByteWidth = 8u * sizeof(std::uint32_t);
+      constants_desc.ByteWidth = sizeof(models::depth_coordinate_v2::constants_t);
       if (FAILED(device_->CreateBuffer(&constants_desc, nullptr, &v2_constants_))) {
         error = "could not create V2 constant buffer";
         return initialize_result_e::failed;
@@ -294,7 +294,12 @@ namespace {
       const bool coordinate_only = false,
       const std::uint32_t stream_frame_delta = 0u,
       const std::uint32_t expected_work = 0u,
-      const bool skip_input_history = false
+      const bool skip_input_history = false,
+      const std::uint32_t *domain_volume = nullptr,
+      const float *person_alpha = nullptr,
+      bool compact_map = false,
+      float volume_weight = 1.0f,
+      std::uint32_t volume_control = 0u
     ) {
       if (raw.size() != field_texels || current_model_input.size() != 3u * field_texels ||
           current_exclusion.size() != field_texels ||
@@ -345,10 +350,10 @@ namespace {
         0u, 0u, frame_id, 0u, 0u, observation_timestamp_us,
         stream_frame_delta, reduction_group_count, expected_work
       );
-      ID3D11Buffer *constants[3] = {
+      ID3D11Buffer *constants[4] = {
         depth_constants_.Get(), v2_constants_.Get(), detector_constants_.Get(),
       };
-      ID3D11ShaderResourceView *inputs[6] = {
+      ID3D11ShaderResourceView *inputs[7] = {
         map_raw_srv_.Get(),
         map_state_srv_.Get(),
         map_exclusion_srv_.Get(),
@@ -361,17 +366,66 @@ namespace {
         map_previous_model_uav_.Get(),
         history_owner_uav_.Get(),
       };
-      context_->CSSetShader(
-        coordinate_only ? coordinate_shader_.Get() : fused_map_shader_.Get(), nullptr, 0u
-      );
-      context_->CSSetConstantBuffers(0u, coordinate_only ? 2u : 3u, constants);
-      context_->CSSetShaderResources(0u, coordinate_only ? 3u : 6u, inputs);
+      // Exercise the same authenticated rectangle as the live mapper when testing Volume.
+      ComPtr<ID3D11ComputeShader> domain_shader;
+      ComPtr<ID3D11Buffer> domain_buffer;
+      ComPtr<ID3D11ShaderResourceView> domain_srv;
+      ComPtr<ID3D11UnorderedAccessView> domain_uav;
+      ComPtr<ID3D11Buffer> matte, matte_params;
+      ComPtr<ID3D11ShaderResourceView> matte_srv;
+      ComPtr<ID3D11UnorderedAccessView> matte_uav;
+      if (person_alpha) {
+        // Exercise the 160-cell minimum padded stride, including a low-confidence
+        // strip on the right. The depth surface continues across the strip.
+        constexpr UINT plane = 160u * 160u;
+        const UINT w = tensor_content.right - tensor_content.left;
+        const UINT h = tensor_content.bottom - tensor_content.top;
+        if (w > 160u || h > 160u ||
+            !create_structured_output(2u * plane, sizeof(float), matte, matte_srv, matte_uav)) {
+          return false;
+        }
+        std::vector<float> ab(2u * plane, 0.f);
+        for (UINT y = 0; y < h; ++y) {
+          for (UINT x = 0; x < w; ++x) {
+            ab[plane + y * 160u + x] = *person_alpha;
+            if (x >= 60u) ab[y * 160u + x] = -0.5f;
+          }
+        }
+        context_->UpdateSubresource(matte.Get(), 0u, nullptr, ab.data(), 0u, 0u);
+        const UINT params[] = {0u, 0u, w, h, w, h, 0u, 0u};
+        D3D11_BUFFER_DESC desc {};
+        desc.ByteWidth = sizeof(params);
+        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_SUBRESOURCE_DATA data {params, 0u, 0u};
+        if (FAILED(device_->CreateBuffer(&desc, &data, &matte_params))) return false;
+        constants[3] = matte_params.Get();
+        inputs[6] = matte_srv.Get();
+      }
+      if (domain_volume) {
+        if (!compile(SUNSHINE_SHADERS_DIR "/depth_coordinate_v2_map_cs.hlsl",
+                     compact_map ? "compact_domain_main" : "domain_main", domain_shader, error) ||
+            !create_structured_output(1u, 8u * sizeof(UINT), domain_buffer, domain_srv, domain_uav)) {
+          return false;
+        }
+        const std::array<UINT, 8> rect {
+          1u, field_width, field_height, 0u, tensor_content.left, tensor_content.top,
+          tensor_content.right, tensor_content.bottom,
+        };
+        context_->UpdateSubresource(domain_buffer.Get(), 0u, nullptr, rect.data(), 0u, 0u);
+        inputs[2] = domain_srv.Get();
+        set_map_constants(*domain_volume, volume_weight, volume_control);
+      }
+      context_->CSSetShader(domain_volume ? domain_shader.Get() :
+        (coordinate_only ? coordinate_shader_.Get() : fused_map_shader_.Get()), nullptr, 0u);
+      context_->CSSetConstantBuffers(0u, coordinate_only ? 2u : 4u, constants);
+      context_->CSSetShaderResources(0u, coordinate_only ? 3u : 7u, inputs);
       context_->CSSetUnorderedAccessViews(
         0u, coordinate_only ? 1u : 3u, outputs, nullptr
       );
       context_->Dispatch(dispatch_groups_x, dispatch_groups_y, 1u);
-      unbind(coordinate_only ? 3u : 6u, coordinate_only ? 1u : 3u,
-             coordinate_only ? 2u : 3u);
+      unbind(coordinate_only ? 3u : 7u, coordinate_only ? 1u : 3u,
+             coordinate_only ? 2u : 4u);
+      if (domain_volume) set_map_constants(0u);
 
       return read_texture_float(map_output_texture_.Get(), result.output, error) &&
         read_buffer(
@@ -767,6 +821,10 @@ namespace {
       return read_buffer(history_owner_buffer_.Get(), owner, error);
     }
 
+    bool read_pad_dispatch(decision_words_t &out, std::string &error) {
+      return read_buffer(pad_dispatch_.Get(), out, error);
+    }
+
     bool finalize_depth_receipt(
       const models::near_identical_gpu_branch_e branch,
       const bool valid_receipt,
@@ -815,7 +873,7 @@ namespace {
         nullptr, nullptr, nullptr, history_owner_srv_.Get(),
       };
       ID3D11UnorderedAccessView *outputs[6] = {
-        nullptr, nullptr, nullptr, decision_uav_.Get(), nullptr,
+        pad_dispatch_uav_.Get(), nullptr, nullptr, decision_uav_.Get(), nullptr,
         nullptr,
       };
       context_->CSSetShader(finalize_shader_.Get(), nullptr, 0u);
@@ -962,9 +1020,9 @@ namespace {
       ID3D11ShaderResourceView *inputs[4] = {
         nullptr, nullptr, nullptr, history_owner_srv_.Get(),
       };
-      // The transaction at u3 is the finalizer's only output.
+      // The finalizer also writes the separate indirect pad arguments at u0.
       ID3D11UnorderedAccessView *outputs[4] = {
-        nullptr, nullptr, nullptr, decision_uav_.Get(),
+        pad_dispatch_uav_.Get(), nullptr, nullptr, decision_uav_.Get(),
       };
       context_->CSSetShader(finalize_shader_.Get(), nullptr, 0u);
       context_->CSSetConstantBuffers(0u, 4u, constants);
@@ -1122,6 +1180,11 @@ namespace {
         error = "could not create fused map/history resources";
         return false;
       }
+      set_map_constants(0u);
+      return true;
+    }
+
+    void set_map_constants(std::uint32_t volume, float volume_weight = 1.0f, std::uint32_t volume_control = 0u) {
       namespace v2 = models::depth_coordinate_v2;
       const v2::constants_t constants {
         v2::model_calibrations.front().raw_coordinate_scale,
@@ -1133,11 +1196,13 @@ namespace {
         v2::direct_container_limit,
         v2::convergence_curve_default,
         v2::adaptive_policy_id,
+        volume,
+        volume ? std::bit_cast<std::uint32_t>(volume_weight) : 0u,
+        volume_control,
       };
       context_->UpdateSubresource(
         v2_constants_.Get(), 0u, nullptr, &constants, 0u, 0u
       );
-      return true;
     }
 
     bool create_raw_decision_buffer() {
@@ -1148,6 +1213,7 @@ namespace {
       desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS |
                        D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
       if (FAILED(device_->CreateBuffer(&desc, nullptr, &decision_buffer_))) return false;
+      if (FAILED(device_->CreateBuffer(&desc, nullptr, &pad_dispatch_))) return false;
       D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc {};
       srv_desc.Format = DXGI_FORMAT_R32_TYPELESS;
       srv_desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
@@ -1160,6 +1226,7 @@ namespace {
       uav_desc.Buffer.NumElements =
         static_cast<UINT>(models::near_identical_gpu_decision_word_count);
       uav_desc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+      if (FAILED(device_->CreateUnorderedAccessView(pad_dispatch_.Get(), &uav_desc, &pad_dispatch_uav_))) return false;
       return SUCCEEDED(device_->CreateShaderResourceView(
                decision_buffer_.Get(), &srv_desc, &decision_srv_
              )) &&
@@ -1498,6 +1565,8 @@ namespace {
     ComPtr<ID3D11ShaderResourceView> history_owner_srv_;
     ComPtr<ID3D11UnorderedAccessView> history_owner_uav_;
     ComPtr<ID3D11Buffer> decision_buffer_;
+    ComPtr<ID3D11Buffer> pad_dispatch_;
+    ComPtr<ID3D11UnorderedAccessView> pad_dispatch_uav_;
     ComPtr<ID3D11ShaderResourceView> decision_srv_;
     ComPtr<ID3D11UnorderedAccessView> decision_uav_;
     ComPtr<ID3D11Buffer> decision_staging_;

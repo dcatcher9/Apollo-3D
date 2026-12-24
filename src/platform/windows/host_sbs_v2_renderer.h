@@ -30,8 +30,14 @@ namespace platf::dxgi {
     std::array<ID3D11ShaderResourceView *, 3u> shader_resources {};
     /** Exact HostSbsV2Geometry/HostSbsFlatGeometry constant buffer at b2. */
     ID3D11Buffer *geometry_constants = nullptr;
-    /** Group compute constants, also bound at b3 during a diagnostic observation. */
+    /** Group compute constants, also bound at b3 for Focus text and diagnostics. */
     ID3D11Buffer *subtitle_constants = nullptr;
+    /** Optional native matte, reference RGB and identity at t3..t5 for both Focus passes. */
+    std::array<ID3D11ShaderResourceView *, 3u> focus_text {};
+    /** Focus samples the matched RVM coefficients at t6 with their shape at b4. */
+    ID3D11ShaderResourceView *focus_coefficients = nullptr;
+    ID3D11Buffer *focus_constants = nullptr;
+    ID3D11ShaderResourceView *focus_background = nullptr;
     /** Optional conditioned stereo grid at t15, borrowed until the draw. */
     ID3D11ShaderResourceView *eye_field = nullptr;
     /** Requested diagnostics only: observe actual bindings before Draw and cleanup. */
@@ -39,7 +45,7 @@ namespace platf::dxgi {
     void (*observe_bound_draw)(void *, ID3D11DeviceContext *) noexcept = nullptr;
   };
 
-  /** Record one fullscreen-triangle draw and leave all RTVs, t0..t5 and b3 unbound.
+  /** Record one fullscreen-triangle draw and leave all RTVs, t0..t7 and b3 unbound.
    * The per-eye grid at t15 is also unbound. b2 remains the recorded geometry.
    */
   [[nodiscard]] bool record_host_sbs_v2_draw(

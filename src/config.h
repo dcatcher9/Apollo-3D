@@ -7,6 +7,8 @@
 // standard includes
 #include <atomic>
 #include <bitset>
+#include <cmath>
+#include <cstdint>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -17,6 +19,7 @@
 
 // local includes
 #include "nvenc/nvenc_config.h"
+#include "focus_control.h"
 
 namespace config {
   // Invalid tokens stay distinct from an explicit off for settings with stricter validation.
@@ -64,9 +67,39 @@ namespace config {
   struct stereo_position_t {
     float strength = static_cast<float>(host_sbs_pop_strength::initial);
     float zero_adjustment = 0.f;
+    int volume_percent = -1;  ///< -1 keeps the original Pop-linked controls.
     bool operator==(const stereo_position_t &) const = default;
   };
-  using live_stereo_t = std::atomic<stereo_position_t>;
+  // One lock-free snapshot even when a diagonal drag and a Volume edit
+  // arrive in the same encode slot. Wire adjustment steps are hundredths.
+  class live_stereo_t {
+    struct packed_t {
+      float strength;
+      std::int16_t zero;
+      std::int16_t volume;
+    };
+    static_assert(std::atomic<packed_t>::is_always_lock_free);
+    std::atomic<packed_t> value_;
+
+    static packed_t pack(stereo_position_t p) noexcept {
+      return {p.strength, static_cast<std::int16_t>(std::lround(p.zero_adjustment * 10000.f)), static_cast<std::int16_t>(p.volume_percent)};
+    }
+    static stereo_position_t unpack(packed_t p) noexcept {
+      return {p.strength, p.zero / 10000.f, p.volume};
+    }
+
+  public:
+    explicit live_stereo_t(stereo_position_t p = {}) noexcept: value_(pack(p)) {}
+    stereo_position_t load(std::memory_order order = std::memory_order_seq_cst) const noexcept {
+      return unpack(value_.load(order));
+    }
+    void store(stereo_position_t p, std::memory_order order = std::memory_order_seq_cst) noexcept {
+      value_.store(pack(p), order);
+    }
+    stereo_position_t exchange(stereo_position_t p, std::memory_order order = std::memory_order_seq_cst) noexcept {
+      return unpack(value_.exchange(pack(p), order));
+    }
+  };
 
   // track modified config options
   inline std::unordered_map<std::string, std::string> modified_config_settings;
@@ -124,6 +157,7 @@ namespace config {
     struct sbs_t {
       double pop_strength = 1.75;  ///< Literal V2 stereo strength a conversion starts with. No setting changes it: the evaluator keeps it, a Web UI conversion uses host_sbs_pop_strength::initial, a live conversion follows live_pop_strength.
       float zero_adjustment = 0.f;
+      int volume_percent = -1;
       /// Whoever presents a live Host 3D conversion owns its strength and may change it while
       /// the conversion runs: the client of a remote stream, or the web UI's slider of a local
       /// surface. Empty for the evaluator and the offline pass.
@@ -131,6 +165,9 @@ namespace config {
       /// The same owner's Game 3D strength, in the same range. It does not set a separation: the
       /// add-on multiplies the game's own strength by this / 1.75.
       std::shared_ptr<live_stereo_t> live_game_strength;
+      // Session-only Focus output: 0 ordinary, 1 people in focus over a blurred background.
+      std::shared_ptr<focus_control_t> live_focus;
+      bool volume = false;  ///< Opt-in local relief on continuous depth surfaces, fixed for an estimator's lifetime.
       int max_encode_width = 8192;  ///< Configured packed Host SBS width cap. Output also respects both runtime NVENC axes (RTX 5080: H.264 4096x4096, HEVC/AV1 8192x8192) with aspect-preserving scaling.
     };
 
@@ -141,6 +178,8 @@ namespace config {
     double local_ar_pop_strength = host_sbs_pop_strength::initial;
     double local_monitor_pop_strength = host_sbs_pop_strength::initial;
     // Each local surface also keeps its own Closer/Farther adjustment, changed the same way.
+    int local_ar_volume_percent = 100;
+    int local_monitor_volume_percent = 100;
     double local_ar_zero_adjustment = host_sbs_zero_adjustment::initial;
     double local_monitor_zero_adjustment = host_sbs_zero_adjustment::initial;
   };

@@ -521,6 +521,7 @@ namespace sunshine_game3d {
           {{"strength", p.strength},
             {"depth_view", p.depth_view},
             {"depth_ready", p.depth_ready},
+            {"volume_percent", p.depth_ready >> 8},
             {"camera_ready", p.camera_ready},
             {"coordinate_basis", p.coordinate_basis},
             {"depth_scale", p.depth_scale},

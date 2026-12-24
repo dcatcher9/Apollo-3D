@@ -118,9 +118,9 @@ namespace models::host_sbs_publication_readback {
 
     void log_depth_pad(const publication_receipt::receipt_t &receipt,
                        const publication_receipt::snapshot_words_t &words,
-                       const percentiles_t &percentiles, float adjustment) {
+                       const percentiles_t &percentiles, float adjustment, int volume_percent) {
       const auto &expected = receipt.expected;
-      const float ratio = std::clamp(
+      const float ratio = volume_percent >= 0 ? v2::host_floor_min_ratio : std::clamp(
         1.0f + (v2::host_floor_neutral_strength - expected.pop_strength) * v2::host_floor_slope,
         v2::host_floor_min_ratio, v2::host_floor_max_ratio);
       const float minimum = expected.raw_coordinate_scale * ratio;
@@ -133,12 +133,12 @@ namespace models::host_sbs_publication_readback {
       if (!receipt.geometry_valid || percentiles[v2::frame_stat_percentile_valid - first_percentile] != 1.0f ||
           !std::isfinite(half_span) || half_span < 0.0f) {
         BOOST_LOG(info) << "Host SBS depth pad frame=" << expected.frame_id
-                        << " strength=" << expected.pop_strength << " zero_adjustment=" << adjustment
+                        << " strength=" << expected.pop_strength << " zero_adjustment=" << adjustment << " volume_percent=" << volume_percent
                         << " minimum_D=" << minimum << " scene_half_span=unavailable actual_D=unavailable";
         return;
       }
       BOOST_LOG(info) << "Host SBS depth pad frame=" << expected.frame_id
-                      << " strength=" << expected.pop_strength << " zero_adjustment=" << adjustment
+                      << " strength=" << expected.pop_strength << " zero_adjustment=" << adjustment << " volume_percent=" << volume_percent
                       << " minimum_D=" << minimum << " scene_half_span=" << half_span
                       << " actual_D=" << 1.0f / state(v2::inverse_scale)
                       << " target_D=" << state(v2::gain_target_nearest)
@@ -153,7 +153,7 @@ namespace models::host_sbs_publication_readback {
     const std::array<ID3D11Buffer *, publication_copy_ranges.size()> &sources,
     const publication_receipt::expected_t &expected,
     ID3D11Buffer *frame_stats,
-    float zero_adjustment
+    float zero_adjustment, int volume_percent
   ) {
     if (!publication_receipt::valid_expected(expected) ||
         std::any_of(sources.begin(), sources.begin() + health_source, [](auto *source) { return !source; })) {
@@ -186,12 +186,13 @@ namespace models::host_sbs_publication_readback {
       }
       slot.pad_adjustment.reset();
       if (frame_stats && (slot.sampled_at >= next_pad_sample_ ||
-                          expected.pop_strength != last_strength_ || zero_adjustment != last_adjustment_)) {
+                          expected.pop_strength != last_strength_ || zero_adjustment != last_adjustment_ || volume_percent != last_volume_percent_)) {
         constexpr UINT offset = first_percentile * sizeof(float);
         constexpr D3D11_BOX range {offset, 0u, 0u, offset + sizeof(percentiles_t), 1u, 1u};
         context_->CopySubresourceRegion(slot.staging.Get(), 0u, publication_receipt::snapshot_byte_count,
                                         0u, 0u, frame_stats, 0u, &range);
         slot.pad_adjustment = zero_adjustment;
+        slot.volume_percent = last_volume_percent_ = volume_percent;
         last_strength_ = expected.pop_strength;
         last_adjustment_ = zero_adjustment;
         next_pad_sample_ = slot.sampled_at + 1s;
@@ -256,12 +257,15 @@ namespace models::host_sbs_publication_readback {
       }
       if (auto receipt = slot.state.retire(words, estimator_generation)) {
         if (slot.pad_adjustment) {
-          log_depth_pad(*receipt, words, percentiles, *slot.pad_adjustment);
+          log_depth_pad(*receipt, words, percentiles, *slot.pad_adjustment, slot.volume_percent);
         }
         result.receipts[result.count++] = *receipt;
         ++decoded_;
       } else {
         result.failed = true;
+        if (expected.estimator_generation == estimator_generation) {
+          result.rejected[result.rejected_count++] = expected;
+        }
         ++decode_failed_;
       }
     }
@@ -394,6 +398,9 @@ namespace models {
       result.result.skipped = batch.skipped;
       result.result.decoded = batch.decoded;
       result.result.decode_failed = batch.decode_failed;
+      for (std::size_t index = 0; index < batch.rejected_count; ++index) {
+        result.result.rejected[result.result.rejected_count++] = batch.rejected[index];
+      }
       for (std::size_t index = 0u; index < batch.diagnostic_count; ++index) {
         if (result.result.diagnostic_count == result.result.diagnostics.size()) {
           result.result.failed = true;

@@ -953,12 +953,56 @@ namespace platf::sbs_debug {
       }
     }
 
+    static nlohmann::json focus_evidence(const captured_dump_job &job, const std::filesystem::path &dir,
+                                          nlohmann::json &artifacts) {
+      const auto &e = job.completed.actual_draw;
+      const bool applied = e.captured && e.program == "focus-v2";
+      nlohmann::json info {
+        {"requested", e.focus_requested}, {"applied", applied}, {"text_context", e.focus_text_context},
+        {"packed_preview", "sbs.png"}, {"counts", nullptr},
+        {"routes", {{"0", "no marked sample"}, {"1", "identity rejected (red)"},
+                    {"2", "colour rejected (orange)"}, {"3", "protected (green)"}}}
+      };
+      if (!applied) return info;
+      const auto &stats = job.actual_draw_textures[focus_stats_index];
+      std::array<std::uint32_t, 10> c {};
+      if (job.actual_draw_available[focus_stats_index] && stats.desc.Format == DXGI_FORMAT_R32_UINT &&
+          stats.desc.Width == c.size() && stats.desc.Height == 1 && stats.bytes.size() == sizeof(c)) {
+        std::memcpy(c.data(), stats.bytes.data(), sizeof(c));
+        const auto eye = [&](std::size_t i) {
+          return nlohmann::json {{"marked_samples", c[i] + c[i+1] + c[i+2]}, {"identity_rejected", c[i]},
+                                 {"rgb_rejected", c[i+1]}, {"protected", c[i+2]}};
+        };
+        info["counts"] = {
+          {"mask_bound", c[8] != 0}, {"identity_authorized", c[9] != 0},
+          {"native_marked", c[0]}, {"native_verified", c[1]},
+          {"left", eye(2)}, {"right", eye(5)}
+        };
+      }
+      const auto &map = job.actual_draw_textures[focus_routes_index];
+      const auto w = map.desc.Width, h = map.desc.Height;
+      const bool preview = job.actual_draw_available[focus_routes_index] &&
+        map.desc.Format == DXGI_FORMAT_R8_UINT && w && h && map.row_bytes == w &&
+        map.bytes.size() == static_cast<std::size_t>(w) * h &&
+        debug_dump::write_png(dir / "focus_text.png", w, h, [&](std::uint32_t y, std::uint8_t *row) {
+          constexpr std::uint8_t colours[][3] {{0, 0, 0}, {255, 40, 40}, {255, 166, 0}, {0, 230, 125}};
+          for (std::uint32_t x = 0; x < w; ++x) {
+            const auto code = map.bytes[map.row_bytes * y + x];
+            std::memcpy(row + 3u * x, colours[code <= 3 ? code : 0], 3u);
+          }
+        });
+      artifacts["focus_text.png"] = artifact_description(preview, false, "Focus subtitle sample decisions",
+        "Packed stereo. Green preserved, red identity rejected, orange colour rejected, black unmarked.");
+      return info;
+    }
+
     void write_actual_draw_evidence(const captured_dump_job &job, const std::filesystem::path &dir,
       nlohmann::json &artifacts) {
       const auto &e = job.completed.actual_draw;
       if (!e.requested) return;
       nlohmann::json entries = nlohmann::json::object();
       for (std::size_t i = 0u; i < actual_draw_artifacts.size(); ++i) {
+        if (e.program != "focus-v2" && (i == focus_routes_index || i == focus_stats_index)) continue;
         if (!e.game_layers && i >= detail::game_original_index && i <= detail::game_kind_index) continue;
         const auto storage = actual_draw_storage_index(i);
         const auto &bytes = actual_draw_is_texture(i) ? job.actual_draw_textures[storage].bytes : job.actual_draw_buffers[storage];
@@ -1012,6 +1056,13 @@ namespace platf::sbs_debug {
           artifacts[name] = artifact_description(preview, false, "game text separation",
             index == detail::game_original_index ? "Original capture before the layer split." :
               "Premultiplied text on black. The native binary preserves alpha.");
+        }
+      }
+      if (e.focus_requested || e.program == "focus-v2") {
+        metadata["focus"] = focus_evidence(job, dir, artifacts);
+        if (e.program == "focus-v2") {
+          metadata["binding_roles"]["target1"] = "focus_text_routes.u8";
+          if (!e.game_layers) metadata["binding_roles"]["pixel_t3"] = "actual_draw_M.u32";
         }
       }
       const auto path = dir / "actual_draw_evidence.json";
@@ -2913,6 +2964,8 @@ namespace platf::sbs_debug {
              << "depth_input_bottom=" << ctx.completed.depth_input_region.bottom << '\n'
              << "parallax_v2_window_multiplier=" << ctx.completed.parallax_v2_window_multiplier << '\n'
              << "parallax_v2_zero_adjustment=" << ctx.completed.parallax_v2_zero_adjustment << '\n'
+             << "parallax_v2_volume_percent=" << ctx.completed.parallax_v2_volume_percent << '\n'
+             << "parallax_v2_volume=" << (ctx.completed.parallax_v2_volume ? 1 : 0) << '\n'
              << "parallax_v2_mapping_gain=" << ctx.completed.parallax_v2_requested_gain * ctx.completed.parallax_v2_window_multiplier << '\n'
              << "depth_input_analysis_generation="
              << ctx.completed.depth_input_region.analysis_generation << '\n'

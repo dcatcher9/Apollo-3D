@@ -39,6 +39,7 @@ namespace sunshine_exporter {
     // What the consumer this frame was read for scales the saved strength by
     // (read_strength_scale); one without a consumer's request.
     float strength_scale = 1.f;
+    unsigned volume_percent = 0;
     std::uint64_t strength_consumer = 0;
     std::uint64_t swapchain = 0;
     std::uint64_t presentation_ordinal = 0;
@@ -414,7 +415,9 @@ namespace sunshine_exporter {
         proof.width = desc.texture.width; proof.height = desc.texture.height;
         // The consumer may scale the game's own strength while it is attached.
         proof.strength_consumer = read_nonce(*ring_.shared_);
-        proof.strength_scale = read_strength_scale(*ring_.shared_, proof.strength_consumer);
+        const auto controls = wire::read_strength(*ring_.shared_);
+        proof.strength_scale = wire::answered_strength_scale(proof.strength_consumer, controls.nonce, controls.milli);
+        proof.volume_percent = wire::answered_volume(proof.strength_consumer, controls);
         proof.frame_strength = settings.strength * proof.strength_scale;
         // The export transfer (docs/reshade-sbs.md, PQ wire transfer): an
         // HDR10 swapchain exports 10-bit PQ, and a native scRGB one exports
@@ -479,7 +482,9 @@ namespace sunshine_exporter {
         const auto &scene = proof.frame.scene;
         sunshine_game3d::render_parameters p;
         p.strength = std::min(settings.strength * proof.strength_scale, scene.admitted_strength); p.depth_view = settings.depth_view;
-        p.depth_ready = proof.frame.depth_ready; p.camera_ready = scene.ready;
+        // Keep zero for missing depth and the unmodified value one for legacy consumers.
+        p.depth_ready = proof.frame.depth_ready ? 1u | (proof.volume_percent << 8) : 0u;
+        p.camera_ready = scene.ready;
         p.coordinate_basis = scene.basis; p.depth_scale = scene.scale; p.strength_blend = scene.blend;
         p.projection = scene.projection; p.raw_depth_range = scene.raw_range;
         p.convergence = scene.zero; p.jitter = proof.frame.jitter.offset; p.depth_rect = scene.rect;

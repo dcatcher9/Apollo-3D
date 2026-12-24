@@ -88,7 +88,7 @@ namespace models::host_sbs_publication_readback {
       const std::array<ID3D11Buffer *, publication_copy_ranges.size()> &sources,
       const publication_receipt::expected_t &expected,
       ID3D11Buffer *frame_stats = nullptr,
-      float zero_adjustment = 0.0f
+      float zero_adjustment = 0.0f, int volume_percent = -1
     );
 
     publication_receipt_poll_result poll(const std::uint64_t estimator_generation);
@@ -108,6 +108,7 @@ namespace models::host_sbs_publication_readback {
       bool depth_health_present = false;
       bool outcomes_present = false;
       std::optional<float> pad_adjustment;
+      int volume_percent = -1;
     };
 
     ID3D11Device *device_;
@@ -116,6 +117,7 @@ namespace models::host_sbs_publication_readback {
     std::chrono::steady_clock::time_point next_pad_sample_ {};
     float last_strength_ = 0.0f;
     float last_adjustment_ = 0.0f;
+    int last_volume_percent_ = -1;
     bool ready_ = false;
     bool disabled_ = false;
     bool failure_pending_ = false;

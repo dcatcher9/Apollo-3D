@@ -9,10 +9,13 @@
 #include "primary_display_manager.h"
 #include "primary_display_win32.h"
 #include "src/logging.h"
+#include "src/utility.h"
 
+#include <atomic>
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -25,6 +28,7 @@ namespace platf::primary_display {
     using namespace std::literals;
 
     std::mutex transaction_mutex;
+    std::atomic<void (*)()> capture_repair_notifier {nullptr};
     detail::ownership_t process_ownership;
     detail::restore_observation_cache_t restore_observations;
 
@@ -32,6 +36,14 @@ namespace platf::primary_display {
     // from both the recovery journal and ClipCursor ownership: a virtual-only session with no
     // active AR output needs hotplug reconciliation, but does not need a cursor clip.
     detail::exclusive_session_state_t exclusive_session_state;
+
+    // Reconciliation holds transaction_mutex through the Windows display
+    // broadcast and verification. Only this operation keeps ownership fixed.
+    struct repairing_capture_t {
+      std::wstring path;
+      std::uint64_t generation;
+    };
+    std::atomic<std::shared_ptr<const repairing_capture_t>> repairing_capture;
 
     bool acquire_ownership() {
       auto path = journal_path();
@@ -295,6 +307,41 @@ namespace platf::primary_display {
     }
   }
 
+  std::optional<std::uint64_t> active_exclusive_generation(std::wstring_view device_path) {
+    std::unique_lock lock(transaction_mutex, std::try_to_lock);
+    if (!lock) {
+      const auto repair = repairing_capture.load();
+      if (repair && same_device_path(repair->path, device_path)) {
+        return repair->generation;
+      }
+      return std::nullopt;
+    }
+    if (exclusive_session_state.reconcile_action() != detail::exclusive_reconcile_action_e::reconcile) {
+      return std::nullopt;
+    }
+    const auto &active = exclusive_session_state.active_identity();
+    if (!active || !same_device_path(*active, device_path)) {
+      return std::nullopt;
+    }
+    return exclusive_session_state.generation();
+  }
+
+  void set_capture_repair_notifier(void (*notify)()) noexcept {
+    capture_repair_notifier.store(notify, std::memory_order_release);
+  }
+
+  void notify_capture_loss(std::wstring_view device_path, std::uint64_t generation) {
+    const auto notify = capture_repair_notifier.load(std::memory_order_acquire);
+    if (notify && active_exclusive_generation(device_path) == generation) {
+      notify();
+    }
+  }
+
+  bool allow_physical_display_wake() {
+    std::unique_lock lock(transaction_mutex, std::try_to_lock);
+    return lock && !exclusive_session_state.expected();
+  }
+
   std::uint64_t exclusive_session_generation() {
     std::lock_guard lock(transaction_mutex);
     return exclusive_session_state.generation();
@@ -321,13 +368,19 @@ namespace platf::primary_display {
                 exclusive_reconcile_result_e::pending_recovery,
               generation,
             };
-          case detail::exclusive_reconcile_action_e::reconcile:
+          case detail::exclusive_reconcile_action_e::reconcile: {
+            const auto &identity = *exclusive_session_state.active_identity();
+            repairing_capture.store(std::make_shared<const repairing_capture_t>(repairing_capture_t {identity, generation}));
+            auto clear_repair = util::fail_guard([]() {
+              repairing_capture.store(nullptr);
+            });
             return {
-              manager().reconcile_active_exclusive(*exclusive_session_state.active_identity()) ?
+              manager().reconcile_active_exclusive(identity) ?
                 exclusive_reconcile_result_e::settled :
                 exclusive_reconcile_result_e::retry_active,
               generation,
             };
+          }
         }
       } catch (const std::exception &exception) {
         BOOST_LOG(error) << "Could not reassert exclusive virtual-display topology: " << exception.what();

@@ -464,6 +464,10 @@ namespace stream {
     logging::time_delta_periodic_logger frame_network_latency_logger(info, "Network: frame's overall network latency");
 
     struct video_stage_diagnostics_t {
+      std::optional<std::chrono::steady_clock::time_point> last_packet;
+      logging::min_max_avg_periodic_logger<double> packet_gap {
+        info, "Video output: interval between packetized frames", "ms",
+      };
       logging::min_max_avg_periodic_logger<double> encoded_queue {
         info,
         "Video packet: encoded queue residence",
@@ -600,6 +604,18 @@ namespace stream {
       frame_header.frameType = packet->is_idr()                     ? 2 :
                                packet->after_ref_frame_invalidation ? 5 :
                                                                       1;
+      if (stage_diagnostics) {
+        if (stage_diagnostics->last_packet) {
+          const auto gap = packet_dequeued_at - *stage_diagnostics->last_packet;
+          const auto ms = std::chrono::duration<double, std::milli>(gap).count();
+          stage_diagnostics->packet_gap.collect_and_log(ms);
+          if (gap >= 150ms) {
+            BOOST_LOG(info) << "Video output gap " << ms << " ms before frame " << packet->frame_index()
+                            << " retained=" << packet->encoder_input_retained << " IDR=" << packet->is_idr();
+          }
+        }
+        stage_diagnostics->last_packet = packet_dequeued_at;
+      }
       frame_header.source_frame_id = channel->source_frame_id.next_frame(
         channel->source_frame_id_negotiated,
         static_cast<std::uint32_t>(packet->frame_index()),
