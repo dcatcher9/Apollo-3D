@@ -453,14 +453,17 @@ if(BUILD_TESTING)
   add_test(NAME reshade_clock_domains COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
     "-DTEST_ADDON_SOURCES=${sunshine_test_addon_source_list}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_clock_domains.cmake")
   set_tests_properties(reshade_clock_domains PROPERTIES TIMEOUT 60)
-  # First-run report checks/goldens and shared pin-band generation checks need
-  # only a Python 3 interpreter and are not registered without one.
+  # The Python tools' tests need a Python 3 interpreter and are not registered
+  # without one. Those of the dump reader and the UI discovery also need numpy
+  # and Pillow, and CTest reports them as skipped where these are missing.
   find_package(Python3 3.9 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
-    foreach(report_test IN ITEMS game3d_log_report game3d_log_report_golden generate_ui_pin_band)
-      add_test(NAME reshade_${report_test} COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_${report_test}.py")
-      set_tests_properties(reshade_${report_test} PROPERTIES TIMEOUT 60 ENVIRONMENT PYTHONUTF8=1)
+    foreach(python_test IN ITEMS game3d_log_report game3d_log_report_golden generate_ui_pin_band inspect_game3d_dump game3d_ui_discovery)
+      add_test(NAME reshade_${python_test} COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_${python_test}.py")
+      set_tests_properties(reshade_${python_test} PROPERTIES TIMEOUT 60 ENVIRONMENT PYTHONUTF8=1)
     endforeach()
+    set_tests_properties(reshade_inspect_game3d_dump reshade_game3d_ui_discovery PROPERTIES
+      SKIP_REGULAR_EXPRESSION "No module named '(numpy|PIL)'")
     # The dump preview CLI end to end on small packages. The host build owns the
     # shipped preview_game3d_dump; this test copy compiles the same two sources.
     add_executable(reshade_preview_game3d_dump_tool preview_game3d_dump.cpp
@@ -476,7 +479,7 @@ if(BUILD_TESTING)
       --executable "$<TARGET_FILE:reshade_preview_game3d_dump_tool>")
     set_tests_properties(reshade_preview_game3d_dump PROPERTIES TIMEOUT 60 ENVIRONMENT PYTHONUTF8=1)
   else()
-    message(STATUS "No Python 3.9 interpreter: the Game 3D log report tests are not registered")
+    message(STATUS "No Python 3.9 interpreter: the tests of the Python tools are not registered")
   endif()
 
   # The API contract matrix (README, API contract matrix): the oracle's
@@ -724,6 +727,13 @@ if(BUILD_TESTING)
     -File "${CMAKE_CURRENT_SOURCE_DIR}/test_install.ps1"
     -PackageDirectory "${CMAKE_CURRENT_BINARY_DIR}/package" -OutputDirectory "${install_test_output}")
   set_tests_properties(reshade_install PROPERTIES FIXTURES_REQUIRED install_test_output TIMEOUT 300)
+  # install-runtime.ps1 the same way, on the official setup it pins, which is never run. It skips (77)
+  # without that file or Pester 3 or 4.
+  set(SUNSHINE_GAME3D_RESHADE_SETUP "" CACHE FILEPATH
+    "Official ReShade setup that install-runtime.ps1 pins, for its tests; empty for the copy in its download cache")
+  add_test(NAME reshade_install_runtime COMMAND "${SUNSHINE_WINDOWS_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/test_install_runtime.ps1" -Run -SetupArchive "${SUNSHINE_GAME3D_RESHADE_SETUP}")
+  set_tests_properties(reshade_install_runtime PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 
   # The programs that need an official ReShade or open a synthetic window run only as
   # the GPU tests at the end of this file.

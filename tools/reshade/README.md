@@ -4146,20 +4146,13 @@ No third-party VR exporter implementation or Depth3D shader is copied into this 
 
 ## Runtime installer fixture tests
 
-Run these checks from the repository root in **Windows PowerShell 5.1** with the already
-available Pester 3 or 4. Supply an existing copy of the official ReShade 6.9.1 full-add-on
-setup; the suite verifies its pinned SHA-256 before using it. The tests use temporary game
-directories and mocked downloads, and never execute a game, installer or runtime DLL.
-
-```powershell
-Import-Module Pester
-$suite = @{
-    Path = '.\tools\reshade\test_install_runtime.ps1'
-    Parameters = @{ SetupArchive = '.\cmake-build-relwithdebinfo\ReShade_Setup_6.9.1_Addon.exe' }
-}
-$result = Invoke-Pester -Script $suite -PassThru
-if ($result.FailedCount -gt 0 -or $result.TotalCount -eq 0) { throw 'Runtime installer tests failed.' }
-```
+The CTest `reshade_install_runtime` runs [`test_install_runtime.ps1`](test_install_runtime.ps1) in
+**Windows PowerShell 5.1** with the already available Pester 3 or 4. It needs the official ReShade
+6.9.1 full-add-on setup, whose pinned SHA-256 it verifies first: the copy that
+`install-runtime.ps1` keeps in its download cache (`%LOCALAPPDATA%\Sunshine3D\cache\ReShade`), or
+the one `-DSUNSHINE_GAME3D_RESHADE_SETUP=<path>` names. Without that file or Pester, CTest reports
+the test as skipped. The tests use temporary game directories and mocked downloads, and never
+execute a game, installer or runtime DLL.
 
 The suite covers fresh installation, persistent download-cache reuse, corrupt-cache recovery,
 archive substitution, existing-file preservation, official compatibility restrictions, anti-cheat

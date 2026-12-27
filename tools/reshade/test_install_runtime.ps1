@@ -1,12 +1,26 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Pester 3/4 filesystem fixtures; never executes a game, vendor installer or runtime DLL.
 param(
-    [string] $SetupArchive = (Join-Path $PSScriptRoot '..\..\cmake-build-relwithdebinfo\ReShade_Setup_6.9.1_Addon.exe')
+    # The official setup; without one, the copy in the installer's own download cache.
+    [string] $SetupArchive,
+    # Runs this file in Pester and exits with the outcome: 77 (skipped) without Pester or the setup.
+    [switch] $Run
 )
 $ErrorActionPreference = 'Stop'
 # PowerShell 7's inherited PSModulePath must not hide 5.1's Get-FileHash (install.ps1).
 if ($PSVersionTable.PSEdition -ne 'Core') {
     Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1')
+}
+if (-not $SetupArchive) {
+    $SetupArchive = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Sunshine3D\cache\ReShade\ReShade_Setup_6.9.1_Addon.exe'
+}
+if ($Run) {
+    $pester = Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version.Major -in 3, 4 } | Sort-Object Version | Select-Object -Last 1
+    if (-not $pester) { 'SKIP Pester 3 or 4 is not installed'; exit 77 }
+    if (-not (Test-Path -LiteralPath $SetupArchive -PathType Leaf)) { "SKIP no official ReShade setup at $SetupArchive"; exit 77 }
+    Import-Module -Name $pester.Path
+    $result = Invoke-Pester -Script @{ Path = $PSCommandPath; Parameters = @{ SetupArchive = $SetupArchive } } -PassThru
+    exit [int]($result.FailedCount -gt 0 -or $result.TotalCount -eq 0)
 }
 $script:runtimeInstaller = Join-Path $PSScriptRoot 'install-runtime.ps1'
 $script:originalHash = Get-Command Get-FileHash

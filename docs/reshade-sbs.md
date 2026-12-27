@@ -3869,11 +3869,12 @@ The required consumed artifact and recorded enable state remain separate render 
 several game states can explain automatic decisions and remaining failure cases. Loading or
 editing this JSON does not affect live behavior; no review file or in-game approval is required.
 
-The inspector/qualification regression tests run without a game or GPU:
+The add-on build's CTest runs the inspector/qualification regression tests, without a game or GPU,
+when the Python interpreter that CMake found has numpy and Pillow; otherwise it reports them as
+skipped:
 
 ```powershell
-& $SbsbenchPython tools/reshade/test_game3d_ui_discovery.py
-& $SbsbenchPython tools/reshade/test_inspect_game3d_dump.py
+ctest --test-dir cmake-build-reshade -R "game3d_ui_discovery|inspect_game3d_dump" --output-on-failure
 ```
 
 ### Native frame replay
