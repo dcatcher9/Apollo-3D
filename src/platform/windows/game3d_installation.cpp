@@ -202,11 +202,11 @@ namespace platf::game3d {
     std::optional<bool> identical_files(const fs::path &a, const fs::path &b) {
       std::error_code error;
       const auto a_size = fs::file_size(a, error);
-      if (error || a_size > 128 * 1024 * 1024) {
+      if (error) {
         return std::nullopt;
       }
       const auto b_size = fs::file_size(b, error);
-      if (error || b_size > 128 * 1024 * 1024) {
+      if (error) {
         return std::nullopt;
       }
       if (a_size != b_size) {

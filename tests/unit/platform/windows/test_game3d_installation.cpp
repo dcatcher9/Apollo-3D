@@ -9,6 +9,7 @@
 #include <sstream>
 #include <vector>
 #include <Windows.h>
+#include <winioctl.h>
 
 namespace {
   namespace fs = std::filesystem;
@@ -319,6 +320,25 @@ namespace {
     write(bundle / "SunshineSBS.addon64", "next matching bundled addon");
     EXPECT_EQ(game3d::update_existing_addon(game, bundle).state, state::updated);
     EXPECT_EQ(read(game.parent_path() / "SunshineSBS.addon64.previous"), "matching bundled addon");
+  }
+
+  TEST_F(Game3DInstallation, ReplacesAnInstalledAddonOfAnySize) {
+    installed("old addon");
+    // A build with its debug information is several times as large as the bundled one. The file
+    // is sparse, so it takes no disk space.
+    const auto addon = game.parent_path() / "SunshineSBS.addon64";
+    const auto file = CreateFileW(addon.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    ASSERT_NE(file, INVALID_HANDLE_VALUE);
+    DWORD bytes = 0;
+    EXPECT_TRUE(DeviceIoControl(file, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytes, nullptr));
+    LARGE_INTEGER size {};
+    size.QuadPart = 256ll * 1024 * 1024;
+    EXPECT_TRUE(SetFilePointerEx(file, size, nullptr, FILE_BEGIN) && SetEndOfFile(file));
+    CloseHandle(file);
+    EXPECT_EQ(game3d::inspect_installation(game, bundle).state, state::update_available);
+    const auto status = game3d::update_existing_addon(game, bundle);
+    EXPECT_EQ(status.state, state::updated) << status.detail;
+    EXPECT_EQ(read(addon), "matching bundled addon");
   }
 
   TEST_F(Game3DInstallation, LeavesLockedAddonUntouched) {
