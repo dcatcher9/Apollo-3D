@@ -4583,6 +4583,44 @@ namespace {
     require(failed.empty(), failed.c_str());
   }
 
+  // A camera, tag or evaluation whose record write meets another thread's for
+  // a moment (testing::contend_metadata_writes) is retried a bounded number of
+  // times: the game never repeats it. One that keeps meeting writers is a lost
+  // observation.
+  void test_metadata_write_retry() {
+    fixture cleanup;
+    source_setting = "1"; initialize(nullptr);
+    require(testing::install(testing::abi::v2_7_30, presentation_v2_targets), "Metadata write hook install failed");
+    std::string failed;
+    const auto check = [&](bool passed, const char *what) { if (!passed) failed += std::string(failed.empty() ? "" : "; ") + what; };
+    const auto view = viewport(3);
+    const auto constants = modern_camera();
+    opaque_token token;
+    const std::uint32_t number = 7;
+    mint(token, &number);
+    int native{};
+    const auto resource = modern_resource(&native);
+    const auto tag = depth_tag_for(resource);
+    const base_structure *inputs[] {&view.base};
+    // The observations that call lost while its first attempts met a writer.
+    const auto lost = [](unsigned attempts, const auto &call) {
+      const auto before = depth_observation_revision();
+      testing::contend_metadata_writes(attempts);
+      call();
+      testing::contend_metadata_writes(0);
+      return depth_observation_revision() - before;
+    };
+    check(!lost(1, [&] { call_v2_constants(constants, token.ref(), view); }), "a camera that met another writer once was lost");
+    check(!lost(1, [&] { call_v2_framed_tag(token.ref(), view, &tag, 1, nullptr); }), "a depth tag that met another writer once was lost");
+    check(!lost(1, [&] { call_v2_evaluate(0, token.ref(), inputs, 1, nullptr); }), "an evaluation that met another writer once was lost");
+    sunshine_scene_depth::frame normalized;
+    check(nominated_source(view.value, 0, normalized) && normalized.projection.supplied,
+      "calls that each met another writer once cost the frame its depth or camera");
+    check(lost(1000, [&] { call_v2_constants(constants, token.ref(), view); }) == 1,
+      "a camera that kept meeting other writers was not counted as one lost observation");
+    require(failed.empty(), failed.c_str());
+  }
+
   void test_version_identity() {
     using versioning::abi;
     auto make = [](unsigned major, unsigned minor, unsigned patch, const wchar_t *file, const wchar_t *product) {
@@ -4911,6 +4949,8 @@ int main(int argc, char **argv) {
     std::puts("PASS an FG tag boundary reads DLSS-G's supply once, also under a held lock, and FG On revokes the supply of the FG period before it");
     test_camera_read_retry();
     std::puts("PASS a call's camera read that lost the race with the writers is retried briefly: no busy SL evaluation, no dropped tag boundary; one that keeps losing still refuses");
+    test_metadata_write_retry();
+    std::puts("PASS a camera, tag or evaluation that meets another writer for a moment is retried briefly; one that keeps meeting them is one lost observation");
     test_until_evaluate_lifetime();
     std::puts("PASS UntilEvaluate global/frame/local pre-call admission, post-return expiry and unchanged extent rejection");
     std::puts("PASS default-on lightweight source nomination, no selected-depth dependency, lifetime ABA, freshness, loss and viewport gates");

@@ -110,14 +110,26 @@ namespace sunshine_streamline {
           pin->observation != observation_generation.load(std::memory_order_acquire))) pin.reset();
       return pin;
     }
-    // briefly: retry a contended writer a bounded number of times, like
-    // write_tokens_briefly, for a publication the game may never repeat.
-    metadata_owner::transaction write_metadata(std::uint64_t ticket, bool briefly) {
-      auto update = metadata.try_write();
-      for (unsigned attempt = 0; briefly && !update && update.failure() == observation::write_failure::owner_busy && attempt < 64; ++attempt) {
+    // A contended writer is retried a bounded number of times, like
+    // write_tokens_briefly: the game repeats no camera, tag or evaluation, so a
+    // writer busy for a moment (another thread's call) must not lose one (RE
+    // Requiem lost an evaluation as records_busy).
+    metadata_owner::transaction write_metadata(std::uint64_t ticket) {
+      const auto write = [] {
+#ifdef SUNSHINE_STREAMLINE_PROBE_TEST
+        for (auto count = metadata_write_contentions.load(std::memory_order_acquire); count;)
+          if (metadata_write_contentions.compare_exchange_weak(count, count - 1, std::memory_order_acq_rel)) {
+            const auto other = metadata.try_write();
+            return metadata.try_write();
+          }
+#endif
+        return metadata.try_write();
+      };
+      auto update = write();
+      for (unsigned attempt = 0; !update && update.failure() == observation::write_failure::owner_busy && attempt < 64; ++attempt) {
         if (attempt < 48) YieldProcessor();
         else SwitchToThread();
-        update = metadata.try_write();
+        update = write();
       }
       if (update) {
         if (!current(ticket)) update.reset();
@@ -484,10 +496,7 @@ namespace sunshine_streamline {
       // store_tags already marked the viewport's record: no second snapshot
       // transaction.
       if (value.tag_boundary) return;
-      // The game never repeats an evaluation: a writer busy for a moment
-      // (another thread's camera or FG update) must not lose it (RE
-      // Requiem 10-22 lost one as records_busy).
-      auto update = write_metadata(ticket, true);
+      auto update = write_metadata(ticket);
       if (!update) { if (current(ticket)) metadata_write_lost(update, __func__, 1494, details); return; }
       if (current(ticket)) {
         auto &state = *update;

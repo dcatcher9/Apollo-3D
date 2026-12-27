@@ -270,6 +270,9 @@ namespace sunshine_streamline {
     // every attempt (observer_snapshot.h: the publication changed under it,
     // or other readers or a writer changed the slot's pin count); 0 ends it.
     void fail_metadata_reads(unsigned count);
+    // The next count metadata write attempts each find another writer, as when
+    // two threads call Streamline at the same moment; 0 ends it.
+    void contend_metadata_writes(unsigned count);
     // Holds the DLSS-G evaluation supply lock exclusively until released, on
     // the calling thread; a hook that reads the supply must run on another.
     void hold_evaluation_supply();

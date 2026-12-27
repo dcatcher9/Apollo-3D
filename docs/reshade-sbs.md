@@ -5607,7 +5607,8 @@ most every 5 s, `untags=` total, `resource=null` or `null_native`); the
 Only a real observation loss (contended or failed hook bookkeeping, a failed
 SDK call or lifecycle) advances the Streamline observation revision. A frame-token request that
 finds another thread writing the token table retries briefly (a few microseconds, still
-non-blocking) before counting as `tokens_busy`: The Witcher 3 requests about 30 tokens a frame
+non-blocking) before counting as `tokens_busy`, as does a camera, tag or evaluation that finds one
+writing the camera and tag records (`records_busy`): The Witcher 3 requests about 30 tokens a frame
 from several threads, and each collision dropped depth for about five presents and reset UI
 placement, most visibly in its settings menu. Each viewport's feedback revision counts only what
 can hide or end its temporal history: lost constants observations, observation restarts and its

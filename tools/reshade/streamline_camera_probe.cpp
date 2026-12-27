@@ -163,6 +163,11 @@ namespace sunshine_streamline {
     // (testing::fail_metadata_reads, SunshineStreamlineTestFailMetadataReads).
     std::atomic<unsigned> metadata_read_failures{};
 #endif
+#ifdef SUNSHINE_STREAMLINE_PROBE_TEST
+    // Test seam: the next count attempts of write_metadata each find another
+    // writer (testing::contend_metadata_writes).
+    std::atomic<unsigned> metadata_write_contentions{};
+#endif
     struct token_state {
       token_record tokens[frame_count]{};
       std::uint64_t observation{};
@@ -280,7 +285,7 @@ namespace sunshine_streamline {
     std::uint64_t observation_ticket();
     bool current(std::uint64_t ticket);
     metadata_owner::read_pin read_metadata(bool briefly = false);
-    metadata_owner::transaction write_metadata(std::uint64_t ticket, bool briefly = false);
+    metadata_owner::transaction write_metadata(std::uint64_t ticket);
     void metadata_write_lost(const metadata_owner::transaction &update, const char *site,
         std::uint32_t frozen_site_id, loss_diagnostics::context details = loss_context);
     viewport_record &slot(metadata_state &state, std::uint32_t viewport);
@@ -731,6 +736,7 @@ namespace sunshine_streamline {
     }
     void unpin_tokens() { for (auto &pin : held_token_readers) pin.reset(); }
     void fail_metadata_reads(unsigned count) { metadata_read_failures.store(count, std::memory_order_release); }
+    void contend_metadata_writes(unsigned count) { metadata_write_contentions.store(count, std::memory_order_release); }
     void hold_evaluation_supply() { AcquireSRWLockExclusive(&evaluation_supply_lock); }
     void release_evaluation_supply() { ReleaseSRWLockExclusive(&evaluation_supply_lock); }
     void supply_evaluation(std::uint64_t scope_epoch, std::uint32_t viewport, std::uint64_t tick) {
