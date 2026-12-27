@@ -15,6 +15,9 @@ namespace sunshine_exporter {
   // Only the test add-on's view can substitute this observation. Null fails closed
   // until a fixture explicitly selects a window.
   std::atomic<HWND> test_foreground_window {nullptr};
+  // Most fixtures attach no consumer, so their Presents count as viewed until
+  // one says otherwise.
+  std::atomic<bool> test_viewed {true};
 #endif
 
   HWND observed_foreground_window() {
@@ -232,6 +235,11 @@ extern "C" {
 
   __declspec(dllexport) void SunshineSbsTestSetForeground(HWND window) {
     test_foreground_window.store(window, std::memory_order_release);
+  }
+
+  // FALSE: only a consumer, the open panel or an armed dump views a Present.
+  __declspec(dllexport) void SunshineSbsTestSetViewed(BOOL viewed) {
+    test_viewed.store(viewed != FALSE, std::memory_order_release);
   }
 
   // What the last native Game 3D render consumed (game3d_test_render.h).

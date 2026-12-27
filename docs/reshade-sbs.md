@@ -1121,7 +1121,10 @@ No game-specific detection profile is used. When protection is enabled, mask alp
 display-fraction policy below. Fainter alpha pins in proportion, so faint halo and vignette tails
 blend into scene depth without a step, and zero alpha keeps scene depth (**UI pin band**
 below). This is a placement policy, not recovered UI geometry or physical distance.
-Auto detects eligible inputs continuously and validates their current pixels on the GPU. It
+Auto detects eligible inputs continuously and validates their current pixels on the GPU. While
+nobody sees the picture (no consumer, a closed ReShade panel and no armed dump), only a Present whose
+status sample is due detects, at most one every 100 ms, and the others keep its mask: acceptance is
+learned as with a viewer, and a viewer's first Present detects again. Auto
 requires no human review, approval, game profile, startup scan or confirmation timer. The
 candidate order, the [UI decision framework](#ui-decision-framework)'s draw order (S1), is
 authenticated UI opacity, the tagged UI color alpha, the game's own offscreen UI layer (described
@@ -2609,7 +2612,7 @@ and `reused`. Tools use the named indices; no log, dump or replay tool reads the
 | --- | --- |
 | `auto_frames` | Renders that requested GPU detection: Auto, or an explicit HUD-less difference input outside manual Off. |
 | `detection_frames` | Frames on which the detection passes ran: every real Present that detected, including a frame without candidates that ran for the T1 grace. |
-| `held.generated` | Generated Presents that applied the decision of the real frame they show (T1); they run no detection. |
+| `held.generated` | Presents that kept the last decision and ran no detection: generated ones, with the decision of the real frame they show (T1), and those nobody sees between status samples. |
 | `held.none` | Generated Presents (offering nothing within the reported generated count of the last Present that offered a UI tag, or under FG re-offering exactly the snapshots of the last detecting Present) without such a decision in their identity scope: no mask, and the chain ends. A Present that offers a HUD-less image, a re-offered snapshot included, is real and never counts here: it detects, and when mispaired it reuses the held decision (`reused`). Counter lines before the 10-05 pairing change also count Presents the old HUD-less pairing held as generated. |
 | `reused` | Detection frames without a decision of their own that applied the held decision and mask (decision texel 9 bit 16): the T1 grace once after a real decision, and since selection revision 10 every HUD-less re-offer (`0x8000`) while a decision is held. |
 | `inactive.no_candidates`, `inactive.size`, `inactive.unprepared` | Requested renders without detection: no usable candidate, a frame larger than 3840, or detection resources that could not be prepared. |
@@ -2909,8 +2912,8 @@ and an unaccepted, opaque UI color tag offered on every Present beside the re-of
 4x, both orders, leaves every generated Present the real frame's change set. The A2 group also checks that a
 declared tag pushed unaligned with the exact pair is never judged. The 10-05 review adds `T1
 generated Presents re-offering their real frame's snapshots hold`: at 2x-4x generated Presents
-re-offer the real frame's Backbuffer, UIAlpha and layer identities and hold by identity. That makes
-35 groups. With S3
+re-offer the real frame's Backbuffer, UIAlpha and layer identities and hold by identity. `UI sources
+without a viewer` covers detection at the sample rate while nobody sees the picture. With S3
 removed (selection revision 9), its two T1/E2 lines are known limits of Present counting rather
 than outcomes a stage will change: under a frame-generation multiplier reported lower than the
 presented one, or changed in the middle of a real frame and reported late, the generated Presents

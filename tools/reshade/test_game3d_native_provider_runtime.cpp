@@ -2372,6 +2372,44 @@ namespace {
       std::puts("PASS live offscreen UI layer: offered in its own slot beside tag 23 from the first frame; without tag 23 and once accepted, the layer copied before its clear is the automatic UI mask exactly as its raw alpha, tint within twice its alpha included, the UI on the plane and the scene rows beside it off it; straight alpha is V1-invalid; opaque everywhere over a flat presented frame it is full-frame UI (by the layer route 8 before acceptance, by itself after)");
     }
 
+    // Without a viewer only a Present whose status sample is due (one every
+    // 100 ms) detects UI, and the others keep its mask; a viewer's first
+    // Present detects again.
+    void detects_at_the_sample_rate_without_a_viewer() {
+      using state = sunshine_game3d::ui_detection_snapshot::run_state;
+      const auto module = GetModuleHandleW(L"SunshineSBSTest.addon64");
+      const auto last_render = reinterpret_cast<BOOL (*)(api::effect_runtime *, sunshine_game3d::test::last_render *)>(
+        GetProcAddress(module, "SunshineGame3DTestLastRender"));
+      struct viewed_scope {
+        void (*set)(BOOL);
+        ~viewed_scope() { if (set) set(TRUE); }
+      } viewed{reinterpret_cast<void (*)(BOOL)>(GetProcAddress(module, "SunshineSbsTestSetViewed"))};
+      require(last_render && viewed.set, "Test add-on lacks its viewer or last-render control");
+      const auto detection = [&] {
+        present_frame();
+        sunshine_game3d::test::last_render render;
+        require(last_render(observed.runtime, &render) && render.sequence, "A Present had no native Game 3D render to observe");
+        return state(render.ui_detection);
+      };
+      require(detection() == state::ran, "A viewed Present did not detect UI");
+      viewed.set(FALSE);
+      const auto started = clock.now();
+      unsigned presents = 0, detections = 0;
+      do {
+        const auto seen = detection();
+        require(seen != state::inactive, "A Present without a viewer lost the UI mask");
+        detections += seen == state::ran;
+        ++presents;
+      } while (clock.now() - started < 1000);
+      const auto samples = unsigned((clock.now() - started) / 100);
+      require(detections >= 5 && detections <= samples + 1 && detections < presents,
+        "Without a viewer UI detection did not run at the rate of its status samples");
+      viewed.set(TRUE);
+      require(detection() == state::ran, "A viewer's first Present did not detect UI");
+      std::printf("PASS UI detection without a viewer: %u of %u Presents detected in %u sample intervals, and the viewer's first one did\n",
+        detections, presents, samples);
+    }
+
     void run_automatic_ui_tags(HMODULE sdk) {
       using namespace sunshine_streamline;
       namespace dump = ::game3d_debug;
@@ -2461,6 +2499,7 @@ namespace {
       const auto warm_until = clock.now() + 750;
       do { present_frame(); } while (clock.now() < warm_until);
       settle("public-SL-global-tags-no-FG-no-evaluate");
+      detects_at_the_sample_rate_without_a_viewer();
       struct mailbox {
         HANDLE handle{}; dump::shared_state_t *state{}; std::uint64_t request{};
         ~mailbox() {

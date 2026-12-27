@@ -152,6 +152,7 @@ namespace sunshine_exporter {
 
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
   extern std::atomic<HWND> test_foreground_window;
+  extern std::atomic<bool> test_viewed;
 #endif
   HWND observed_foreground_window();
   reshade_bridge::window_owner::verdict child_window_verdict(HWND window, HWND foreground);

@@ -257,7 +257,7 @@ namespace sunshine_game3d::ui_input {
     return ui_evidence::current_color_refusal(status, output_format, wanted, present_has_alpha);
   }
   frame acquire(api::effect_runtime *runtime, renderer &renderer, source_alpha_ui_decision status,
-      alpha_auto_policy &session, bool diagnostic) {
+      alpha_auto_policy &session, bool diagnostic, bool viewed) {
     frame result;
     // Auto and manual On both offer the filtered candidates through detection
     // (S2); only Off requests none.
@@ -576,6 +576,7 @@ namespace sunshine_game3d::ui_input {
       for (auto &row : recorded)
         if (row.state == record_state::ready) { row.state = record_state::held; row.reason = "same_snapshot_inputs"; }
     }
+    if (!viewed && !renderer.detection_sample_due(now)) result.detection.hold_previous = true;
     // A manual choice observes its selected capture's own provenance.
     const auto observe_origin = [&](const ui_mask::selection &selected) {
       const auto &source = selected.origin.source;

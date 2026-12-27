@@ -61,8 +61,10 @@ namespace sunshine_game3d::ui_input {
     // (renderer::claim_completion_value) when this Present offered a copy.
     void complete(renderer &renderer, bool rendered);
   };
+  // Without a viewer only a Present whose status sample is due detects, so that
+  // the game's UI sources are learned; the others keep its mask.
   frame acquire(reshade::api::effect_runtime *runtime, renderer &renderer,
-    source_alpha_ui_decision status, alpha_auto_policy &session, bool diagnostic);
+    source_alpha_ui_decision status, alpha_auto_policy &session, bool diagnostic, bool viewed);
   // Whether acquire offers the Present's own color (output_format) as a UI
   // candidate: nullptr when it does, else the first reason it does not. UI
   // protection must be requested, frame generation inactive, the format must

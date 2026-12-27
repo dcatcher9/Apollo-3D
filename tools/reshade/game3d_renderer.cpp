@@ -946,6 +946,10 @@ namespace sunshine_game3d {
       if (!counters_pending || !read_counters(words)) return;
       decision.commit_counters(sample, session, observed, words);
     }
+    // The CPU reads the decision texels of at most one real frame per 100 ms.
+    bool sample_due(uint64_t now_ms) const {
+      return !detection_last_submit || now_ms < detection_last_submit || now_ms - detection_last_submit >= 100;
+    }
     void poll_detection(const alpha_auto_source &input) {
       if (!detection_pending || detection_awaiting_signal || !detection_fence) return;
       const auto completed = device->get_completed_fence_value(completion);
@@ -1012,15 +1016,13 @@ namespace sunshine_game3d {
       views[7] = input.layer;
       for (unsigned i = 0; i != 3; ++i) views[11+i] = input.masks[i];
       views[14] = input.hudless;
-      // A sample frame: the CPU reads the decision texels of at most one real
-      // frame every 100 ms. Only it pushes per_frame_sample, so that the
+      // A sample frame. Only it pushes per_frame_sample, so that the
       // tiles pass and the reduce count the one-way judgment (A2) and the
       // pre-UI pixels (texel 11) in their sample phase, and the pre-UI
       // threshold; every other frame pushes neither, which skips the
       // judgment's per-pixel work, the presented-colour loads and the second
       // sums (its one-way and pre-UI counts are zero).
-      const bool sample = bits && !detection_pending && !(detection_last_submit &&
-        observation.now_ms >= detection_last_submit && observation.now_ms - detection_last_submit < 100);
+      const bool sample = bits && !detection_pending && sample_due(observation.now_ms);
       const float pushed_pre_ui_threshold = sample ? pre_ui_threshold : 0.f;
       // The b2 constants of every detection pass. Per-frame bits join the
       // pushed flags only, never the stored flags.
@@ -2206,6 +2208,7 @@ namespace sunshine_game3d {
   ui_mask_channel renderer::consumed_ui_channel() const { return data_ ? data_->consumed_channel : ui_mask_channel::alpha; }
   alpha_auto_decision renderer::consumed_alpha_auto() const { return data_ ? data_->decision.consumed() : alpha_auto_decision{}; }
   ui_detection_snapshot renderer::consumed_detection() const { return data_ ? data_->consumed_detection : ui_detection_snapshot{}; }
+  bool renderer::detection_sample_due(std::uint64_t now_ms) const { return !data_ || data_->sample_due(now_ms); }
   alpha_probe_counters renderer::alpha_probe_activity() const {
     return data_ ? alpha_probe_counters{data_->detection_submitted, data_->detection_mapped, data_->scene_evidence_runs} :
       alpha_probe_counters{};

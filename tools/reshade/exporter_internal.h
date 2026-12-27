@@ -406,6 +406,7 @@ namespace sunshine_exporter {
       sunshine_game3d::ui_input::request(runtime, backbuffer, source_alpha, settings, swapchain->get_color_space());
       sunshine_game3d::renderer *renderer = nullptr;
       api::resource_view rtv{};
+      bool viewed = diagnostic_owner;
       {
         std::lock_guard<std::mutex> lock(mutex_);
         auto &proof = runtimes_[runtime];
@@ -431,6 +432,10 @@ namespace sunshine_exporter {
         proof.width = desc.texture.width; proof.height = desc.texture.height;
         // The consumer may scale the game's own strength while it is attached.
         proof.strength_consumer = read_nonce(*ring_.shared_);
+        viewed |= proof.strength_consumer != 0 || overlay_open(runtime); // The panel shows the UI status.
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
+        viewed |= test_viewed.load(std::memory_order_acquire);
+#endif
         const auto controls = wire::read_strength(*ring_.shared_);
         proof.strength_scale = wire::answered_strength_scale(proof.strength_consumer, controls.nonce, controls.milli);
         proof.volume_percent = wire::answered_volume(proof.strength_consumer, controls);
@@ -472,7 +477,7 @@ namespace sunshine_exporter {
       timer.mark();
       auto &ui_session = sunshine_game3d::source_alpha_session();
       publish_alpha.ui_session = &ui_session;
-      auto ui_input = sunshine_game3d::ui_input::acquire(runtime, *renderer, source_alpha, ui_session, diagnostic_owner);
+      auto ui_input = sunshine_game3d::ui_input::acquire(runtime, *renderer, source_alpha, ui_session, diagnostic_owner, viewed);
       // Snapshots leased by direct binding return to their resting state after
       // this Present's last read of them (the render, its owed pack in frame()
       // and a dump), before ReShade submits the immediate list at Present.
@@ -523,6 +528,7 @@ namespace sunshine_exporter {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
         ++proof.test_render.sequence;
         proof.test_render.rendered = rendered;
+        proof.test_render.ui_detection = std::uint8_t(renderer->consumed_detection().state);
         proof.test_render.depth = proof.test_depth;
         proof.test_render.parameters = p;
         // The per-Present trace's frame decision and reentry ramp (game3d_test_render.h).

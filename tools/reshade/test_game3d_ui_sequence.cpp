@@ -798,6 +798,11 @@ namespace {
       return frames.back();
     }
 
+    // renderer::detection_sample_due.
+    bool sample_due(std::uint64_t now_ms) const {
+      return !last_submit || now_ms < last_submit || now_ms - last_submit >= sample_interval_ms;
+    }
+
   private:
     void poll(const alpha_auto_source &input, frame_result &r) {
       if (!pending || awaiting || frames.size() < ready_frame) {
@@ -834,7 +839,7 @@ namespace {
       // per_frame_sample, so that only it counts the one-way judgment and
       // the pre-UI pixels.
       const auto now = observation.now_ms;
-      const bool sample = !r.grace && !pending && !(last_submit && now >= last_submit && now - last_submit < sample_interval_ms);
+      const bool sample = !r.grace && !pending && sample_due(now);
       per_frame |= sample ? ui_detection::per_frame_sample : 0u;
       r.gpu = {bits, flags, accepted, per_frame, observation.now_ms, gpu_hold};
       // A zero-offer frame runs no tiles pass: the reduce reads the
@@ -1438,6 +1443,35 @@ namespace {
     alpha_auto_policy session;
     const auto result = session.restore("4,0x1f," + backbuffer);
     require(result.restored == 1 && session.stored() == backbuffer, "A key was not restored beside entries that are not keys");
+  }
+
+  // Without a viewer (ui_input::acquire) only a Present whose status sample is
+  // due detects; the others keep its mask. The game's sources are learned as
+  // with a viewer, and a viewer's first Present detects.
+  void sources_are_learned_without_a_viewer() {
+    constexpr std::uint64_t interval = 16, start = 10000, viewer_comes = 20000;
+    const auto game = [](const gpu_inputs &in) {
+      return backbuffer_alpha(200).change_set(200).words(in);
+    };
+    alpha_auto_policy watched_session, session;
+    sequence watched(watched_session, game), s(session, game);
+    present p;
+    p.offered = candidate::backbuffer | candidate::hudless;
+    for (p.now_ms = start; p.now_ms < viewer_comes; p.now_ms += interval) {
+      p.hold_previous = false;
+      watched.step(p);
+      p.hold_previous = !s.sample_due(p.now_ms);
+      require(s.step(p).active, "A Present without a viewer neither detected nor kept the last mask");
+    }
+    const auto detections = std::count_if(s.frames.begin(), s.frames.end(), [](const frame_result &f) {
+      return f.detected;
+    });
+    require(std::uint64_t(detections) <= (viewer_comes - start) / sample_interval_ms, "Without a viewer more Presents detected than its samples need");
+    require(watched.trust.size() == 2 && s.trust.size() == 2 && s.trust.back().accepted == watched.trust.back().accepted && s.trust.back().tick <= watched.trust.back().tick + 2 * sample_interval_ms, "Without a viewer the game's UI sources were not learned as with one");
+    p.hold_previous = false;
+    const auto &first = s.step(p);
+    require(first.detected && first.source == 3 && first.covered == 200, "A viewer's first Present did not detect its own UI");
+    check_counters(s, "without a viewer");
   }
 
   void invalid_declared_source_never_lapses_and_forget_clears() {
@@ -4690,6 +4724,7 @@ int main(int argc, char **argv) {
     {"A2/P1 revoke by stronger provenance", acceptance_is_revoked_by_contradiction},
     {"A3 provisional restore and legacy discard", restored_acceptance_is_provisional},
     {"A3 invalid declared re-arm and Forget", invalid_declared_source_never_lapses_and_forget_clears},
+    {"UI sources without a viewer", sources_are_learned_without_a_viewer},
     {"E1/S1/A1 separate slots", separate_slots_never_accept_the_opaque_tag},
     {"A1 signature key", acceptance_is_keyed_by_signature},
     {"A1/S1 declared one-sample acceptance", declared_source_is_accepted_by_one_sample},

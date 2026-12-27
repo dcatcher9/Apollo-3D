@@ -122,10 +122,11 @@ namespace sunshine_game3d {
   // Indices of ui_counters::value. Renderer CPU counts: renders that requested
   // GPU detection (Auto, or an explicit HUD-less difference input), the
   // Presents without detection of their own by T1 (ui_temporal::hold_kind):
-  // generated Presents that applied the decision of the real frame they show
-  // (held.generated) and those with no mask because no such decision exists
-  // in their scope (held.none), and those without detection by reason: no
-  // usable candidate bits, a frame larger than 3840, or detection resources
+  // generated Presents that applied the decision of the real frame they show,
+  // with the Presents nobody sees between status samples, which keep the last
+  // one (held.generated), and those with no mask because no such decision
+  // exists in their scope (held.none), and those without detection by reason:
+  // no usable candidate bits, a frame larger than 3840, or detection resources
   // that could not be prepared. reused counts detection frames whose GPU
   // reduce applied the previous real frame's decision (the T1 grace); they
   // are detection frames, not holds.

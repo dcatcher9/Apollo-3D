@@ -414,6 +414,8 @@ namespace sunshine_game3d {
     // owns only bounded GPU observation storage, never the detection deadline.
     alpha_auto_decision consumed_alpha_auto() const;
     ui_detection_snapshot consumed_detection() const;
+    // Whether a detection now may take the next status sample.
+    bool detection_sample_due(std::uint64_t now_ms) const;
     alpha_probe_counters alpha_probe_activity() const;
     // Value copy: policy evidence for the fraction consumed by this render.
     // Explicit mode-5 replay reports the supplied fraction with status frozen.

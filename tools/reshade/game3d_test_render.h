@@ -37,6 +37,9 @@ namespace sunshine_game3d::test {
     // stereo_basis), never its times.
     bool reentry_heard{};
     std::uint8_t reentry_phase{}, reentry_basis{};
+    // Whether that render detected UI, kept the last mask or did neither
+    // (ui_detection_snapshot::run_state).
+    std::uint8_t ui_detection{};
   };
 
   // TEST add-on only (SunshineDepthTestGenericHold): Generic's hold as a
