@@ -845,7 +845,10 @@ again, also after a game update, until **Set up this game** is chosen. Where its
 set up, the card also stays at **Not set up**, without a notification, and names the reason after
 that choice. The same file lists the
 executables seen with the add-on (`installed`), for the host's next start. An install confirmation
-applies only while the executable file is unchanged; a game update makes setup ask again. A failed
+applies only while the executable file is unchanged; a game update makes setup ask again. Approving
+the conversion of a [text game](#text-games) is another confirmation, and neither counts for the
+other: a game that the host takes for a text game at one time and for an add-on game at another is
+offered again. A failed
 confirmed installation retries on the game's next launch, and a completed one consumes the
 confirmation, so a later removal of ReShade or the add-on is offered again rather than reinstalled.
 The desktop tray notification only opens the overview card; clicking it never installs.
@@ -8325,10 +8328,12 @@ game, when one of these marks it as a text game:
 - a 64-bit process whose executable itself imports `d2d1.dll` and `dwrite.dll`, or the GDI glyph
   function, and that has loaded one of those libraries. Loaded modules alone mark nothing there,
   since many 64-bit programs load Direct2D, and neither does a GDI text function, which ordinary
-  3D games import too. The glyph function marks nothing in an executable that also imports
+  3D games import too. Such a process is offered as a text game even where it also qualifies as an
+  add-on game, unless the add-on is already loaded in it. Where the library or the add-on loads only
+  after setup first saw the process, setup deals with it again as the kind of game it then is.
+  The glyph function marks nothing in an executable that also imports
   Direct3D 12 (`d3d12.dll`, or Streamline's `sl.interposer.dll` in its place): it is a 3D game, and
-  the helper could not follow its text. Such a process is offered as a text game even where it
-  also qualifies as an add-on game, unless the add-on is already loaded in it.
+  the helper could not follow its text.
 
 The imports are read from the executable's file, so a game whose protector hides its import table
 is not recognized by the import rules. None of the rules proves what a program is: they decide

@@ -90,9 +90,15 @@ namespace platf::game3d {
       never,
     };
 
+    // What the user confirms for an add-on installation: the executable's file, marked as an
+    // installation. A text game's conversion is confirmed by file_identity alone. The rules can
+    // take one executable for a text game at one time and for an add-on game at another, and
+    // leave to convert its picture is none to write into its folder. Empty on failure.
+    [[nodiscard]] std::string installation_identity(const std::filesystem::path &executable);
+
     // The user's explicit per-executable choices, in one JSON file in the host's config
     // directory. "never" applies to the executable path; "install" applies only while the
-    // executable's file identity matches the one confirmed. An unreadable file holds no
+    // identity matches the one confirmed. An unreadable file holds no
     // choices, so it can only cause a new offer, never a write. It is read again on the next
     // use, and the next choice saved first moves it aside (game3d_setup.json.bad-<time>)
     // instead of replacing it; when it cannot be moved, that choice is not saved.
@@ -184,7 +190,8 @@ namespace platf::game3d {
       // present.
       installation_status installation;
       published_state_e state {published_state_e::installation};
-      // Identity of the executable a ready_to_install or declined state offers.
+      // What a ready_to_install or declined state offers to confirm: installation_identity, or
+      // file_identity for a text game.
       std::string identity;
       // Text game: the owner's approval stands and the game is running, so it is converted,
       // with the helper's text or, where the helper is not running, with the picture's alone.
@@ -192,6 +199,12 @@ namespace platf::game3d {
       // Text game: the helper did not come up this time and loading it is worth another try.
       bool retry_load {};
     };
+
+    // Whether a game seen in front is the one setup has already dealt with. The same process is
+    // dealt with again once it turns out to be a game of the other kind, because a game loads its
+    // libraries one after another: the one that marks a text game can come late, and the add-on
+    // later still. A text game without the add-on stays one, also when it unloads that library.
+    [[nodiscard]] bool already_applied(const detected_game &applied, const detected_game &seen);
 
     // Whether the game in front runs the add-on its folder holds. A ReShade with limited add-on
     // support, one that has the add-on switched off and one that the game does not load all leave

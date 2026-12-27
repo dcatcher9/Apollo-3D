@@ -33,6 +33,11 @@ namespace platf::game3d {
       constexpr std::size_t max_decision_bytes = 1024 * 1024;
     }  // namespace
 
+    std::string installation_identity(const std::filesystem::path &executable) {
+      const auto file = file_identity(executable);
+      return file.empty() ? file : "addon:" + file;
+    }
+
     setup_decisions::setup_decisions(std::filesystem::path file):
         file_(std::move(file)) {}
 
@@ -267,6 +272,11 @@ namespace platf::game3d {
       }
     }
 
+    bool already_applied(const detected_game &applied, const detected_game &seen) {
+      const bool turned = seen.kind != applied.kind && (seen.kind == game_kind_e::text_hook || seen.addon_loaded);
+      return !turned && seen.process_id == applied.process_id && seen.creation_time == applied.creation_time && seen.executable == applied.executable;
+    }
+
     void addon_load_check::begin(const detected_game &game, const installation_status &installation, const std::chrono::steady_clock::time_point now) {
       since_.reset();
       missing_ = false;
@@ -310,7 +320,7 @@ namespace platf::game3d {
       if (!writes && !declined) {
         return outcome;
       }
-      outcome.identity = file_identity(status.executable);
+      outcome.identity = installation_identity(status.executable);
       if (outcome.identity.empty()) {
         status.state = installation_state_e::unavailable;
         status.detail = "The game executable could not be identified, so Sunshine 3D does not change its folder.";
@@ -841,7 +851,7 @@ namespace platf::game3d {
         if (!game) {
           return;
         }
-        if (last_game_ && last_game_->process_id == game->process_id && last_game_->creation_time == game->creation_time && last_game_->executable == game->executable) {
+        if (last_game_ && detail::already_applied(*last_game_, *game)) {
           if (const auto missing = load_check_.look(*game, seen)) {
             auto outcome = apply(*game, false);
             if (*missing && outcome.state == published_state_e::installation && outcome.installation.state == installation_state_e::current) {
@@ -851,6 +861,13 @@ namespace platf::game3d {
             publish(*game, outcome);
           }
           return;
+        }
+        if (last_game_ && last_game_->process_id == game->process_id) {
+          // The same game as one of the other kind: what was begun for the first kind ends.
+          pending_.erase(game->executable);
+          if (game->kind == game_kind_e::addon) {
+            text_hook::set_consent(game->process_id, game->creation_time, false);
+          }
         }
         last_game_ = game;
         const auto outcome = apply(*game, true);

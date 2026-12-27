@@ -110,7 +110,7 @@ namespace {
     const auto outcome = apply(decisions);
     EXPECT_EQ(outcome.state, published::ready_to_install);
     EXPECT_EQ(outcome.installation.state, state::missing_reshade);
-    EXPECT_EQ(outcome.identity, game3d::file_identity(game));
+    EXPECT_EQ(outcome.identity, game3d::detail::installation_identity(game));
     EXPECT_TRUE(progress.empty());
     EXPECT_EQ(game_files(), before);
     // Offering records nothing either; only the user's choice is persisted.
@@ -120,7 +120,7 @@ namespace {
   TEST_F(Game3DSetup, ForeignProxyIsNeitherOfferedNorRetriedAfterAnEarlierConfirmation) {
     game3d::detail::setup_decisions decisions {choices};
     // Confirmed while the folder was fresh; another injector's proxy arrived afterwards.
-    ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::install));
+    ASSERT_TRUE(decisions.record(game, game3d::detail::installation_identity(game), decision::install));
     write(game.parent_path() / "dxgi.dll", "an upscaler mod's proxy");
     const auto before = game_files();
     for (int launch = 0; launch < 2; ++launch) {
@@ -148,7 +148,7 @@ namespace {
 
   TEST_F(Game3DSetup, DeclinedExecutableIsNeverWrittenEvenWhereReShadeExists) {
     game3d::detail::setup_decisions decisions {choices};
-    ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::never));
+    ASSERT_TRUE(decisions.record(game, game3d::detail::installation_identity(game), decision::never));
     auto before = game_files();
     auto outcome = apply(decisions);
     EXPECT_EQ(outcome.state, published::declined);
@@ -182,8 +182,8 @@ namespace {
       ASSERT_TRUE(decisions.record(game, {}, decision::never));
       auto outcome = apply(decisions);
       EXPECT_EQ(outcome.state, published::declined);
-      EXPECT_EQ(outcome.identity, game3d::file_identity(game));
-      ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::install));
+      EXPECT_EQ(outcome.identity, game3d::detail::installation_identity(game));
+      ASSERT_TRUE(decisions.record(game, game3d::detail::installation_identity(game), decision::install));
       outcome = apply(decisions);
       EXPECT_EQ(outcome.state, published::installation);
       EXPECT_EQ(outcome.installation.state, state::unavailable);
@@ -195,14 +195,14 @@ namespace {
 
   TEST_F(Game3DSetup, ConfirmedExecutableInstallsOnceAndConsumesTheConfirmation) {
     game3d::detail::setup_decisions decisions {choices};
-    ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::install));
+    ASSERT_TRUE(decisions.record(game, game3d::detail::installation_identity(game), decision::install));
     const auto outcome = apply(decisions);
     EXPECT_EQ(outcome.installation.state, state::installed) << outcome.installation.detail;
     EXPECT_EQ(outcome.state, published::installation);
     EXPECT_EQ(progress.size(), 1U);
     EXPECT_TRUE(fs::exists(game.parent_path() / "dxgi.dll"));
     EXPECT_EQ(read(game.parent_path() / "SunshineSBS.addon64"), "matching bundled addon");
-    EXPECT_EQ(decisions.lookup(game, game3d::file_identity(game)), decision::none);
+    EXPECT_EQ(decisions.lookup(game, game3d::detail::installation_identity(game)), decision::none);
     // A later removal of ReShade is offered again rather than silently reinstalled.
     fs::remove(game.parent_path() / "dxgi.dll");
     fs::remove(game.parent_path() / "ReShade.ini");
@@ -212,18 +212,18 @@ namespace {
 
   TEST_F(Game3DSetup, ConfirmationAppliesOnlyToTheConfirmedExecutableFile) {
     game3d::detail::setup_decisions decisions {choices};
-    ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::install));
+    ASSERT_TRUE(decisions.record(game, game3d::detail::installation_identity(game), decision::install));
     write(game, "an updated or replaced executable");
     const auto before = game_files();
     const auto outcome = apply(decisions);
     EXPECT_EQ(outcome.state, published::ready_to_install);
-    EXPECT_EQ(outcome.identity, game3d::file_identity(game));
+    EXPECT_EQ(outcome.identity, game3d::detail::installation_identity(game));
     EXPECT_EQ(game_files(), before);
   }
 
   TEST_F(Game3DSetup, FailedConfirmedSetupRollsBackAndKeepsTheConfirmationForRetry) {
     game3d::detail::setup_decisions decisions {choices};
-    const auto identity = game3d::file_identity(game);
+    const auto identity = game3d::detail::installation_identity(game);
     ASSERT_TRUE(decisions.record(game, identity, decision::install));
     addon_installer("Write-Error 'addon-step-failure'\nexit 1");
     const auto before = game_files();
@@ -235,7 +235,7 @@ namespace {
 
   TEST_F(Game3DSetup, AntiCheatRefusesEvenAConfirmedExecutable) {
     game3d::detail::setup_decisions decisions {choices};
-    ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::install));
+    ASSERT_TRUE(decisions.record(game, game3d::detail::installation_identity(game), decision::install));
     fs::create_directory(game.parent_path() / "EasyAntiCheat");
     const auto before = game_files();
     const auto outcome = apply(decisions);
@@ -266,7 +266,7 @@ namespace {
     EXPECT_EQ(outcome.state, published::ready_to_install);
     EXPECT_EQ(outcome.installation.state, state::missing_addon);
     EXPECT_TRUE(outcome.installation.reshade_present);
-    EXPECT_EQ(outcome.identity, game3d::file_identity(game));
+    EXPECT_EQ(outcome.identity, game3d::detail::installation_identity(game));
     EXPECT_TRUE(progress.empty());
     EXPECT_EQ(game_files(), before);
     EXPECT_FALSE(fs::exists(choices));
@@ -275,7 +275,7 @@ namespace {
     EXPECT_EQ(outcome.installation.state, state::installed) << outcome.installation.detail;
     EXPECT_EQ(progress.size(), 1U);
     EXPECT_EQ(read(game.parent_path() / "SunshineSBS.addon64"), "matching bundled addon");
-    EXPECT_EQ(decisions.lookup(game, game3d::file_identity(game)), decision::none);
+    EXPECT_EQ(decisions.lookup(game, game3d::detail::installation_identity(game)), decision::none);
   }
 
   TEST_F(Game3DSetup, InstalledAddonUpdatesWithoutAConfirmation) {
@@ -286,14 +286,14 @@ namespace {
     EXPECT_EQ(read(game.parent_path() / "SunshineSBS.addon64"), "matching bundled addon");
     // The installation is remembered for the host's next start; it is no choice of the owner's.
     EXPECT_EQ(decisions.installations(), std::vector {game});
-    EXPECT_EQ(decisions.lookup(game, game3d::file_identity(game)), decision::none);
+    EXPECT_EQ(decisions.lookup(game, game3d::detail::installation_identity(game)), decision::none);
   }
 
   TEST_F(Game3DSetup, TheHostsStartBringsARememberedInstallationToItsVersion) {
     const auto addon = game.parent_path() / "SunshineSBS.addon64";
     {
       game3d::detail::setup_decisions decisions {choices};
-      ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::install));
+      ASSERT_TRUE(decisions.record(game, game3d::detail::installation_identity(game), decision::install));
       ASSERT_EQ(apply(decisions).installation.state, state::installed);
       // Seen again, it is remembered once.
       ASSERT_EQ(apply(decisions).installation.state, state::current);
@@ -322,7 +322,7 @@ namespace {
     };
     const auto before = game_files();
 
-    ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::never));
+    ASSERT_TRUE(decisions.record(game, game3d::detail::installation_identity(game), decision::never));
     EXPECT_EQ(update(game), state::update_available) << "declined";
     ASSERT_TRUE(decisions.record(game, {}, decision::none));
 
@@ -719,6 +719,34 @@ namespace {
     EXPECT_EQ(refusals, 0);
   }
 
+  // The rules can take one executable for a text game at one time and for an add-on game at
+  // another. Leave to convert its picture is none to write into its folder, nor the reverse.
+  TEST_F(Game3DSetup, AnApprovedConversionIsNoConsentToAnInstallation) {
+    game3d::detail::setup_decisions decisions {choices};
+    int loads = 0;
+    const auto text_game = [&] {
+      return game3d::detail::apply_text_hook_setup(game, decisions, game3d::injection_refusal, [&] {
+        ++loads;
+        return game3d::text_hook::load_result {game3d::text_hook::load_state_e::loaded, "running"};
+      });
+    };
+    ASSERT_TRUE(decisions.record(game, text_game().identity, decision::install));
+    ASSERT_EQ(text_game().state, published::converting);
+    const auto before = game_files();
+    const auto offered = apply(decisions);
+    EXPECT_EQ(offered.state, published::ready_to_install);
+    EXPECT_TRUE(progress.empty());
+    EXPECT_EQ(game_files(), before);
+
+    ASSERT_TRUE(decisions.record(game, offered.identity, decision::install));
+    EXPECT_EQ(text_game().state, published::ready_to_install);
+    EXPECT_EQ(loads, 1);
+    // "Never" answers for the game, whatever it is taken for.
+    ASSERT_TRUE(decisions.record(game, offered.identity, decision::never));
+    EXPECT_EQ(text_game().state, published::declined);
+    EXPECT_EQ(apply(decisions).state, published::declined);
+  }
+
   TEST_F(Game3DSetup, NothingIsLoadedIntoAGameWithAntiCheatWhateverElseIsInItsFolder) {
     EXPECT_TRUE(game3d::injection_refusal(game).empty());
     // An existing ReShade installation lifts the refusal for an add-on installation, which only
@@ -757,6 +785,31 @@ namespace {
     for (const auto &[installation_state, expected] : installation_names) {
       EXPECT_EQ(name(published::installation, installation_state), expected);
     }
+  }
+
+  TEST(Game3DSetupState, AGameThatTurnsOutToBeOfTheOtherKindIsDealtWithAgain) {
+    using game3d::detail::already_applied;
+    game3d::detected_game addon;
+    addon.executable = L"C:\\Games\\Example\\game.exe";
+    addon.process_id = 7u;
+    addon.creation_time = 70u;
+    auto loaded = addon;
+    loaded.addon_loaded = true;
+    auto text = addon;
+    text.kind = game3d::game_kind_e::text_hook;
+    EXPECT_TRUE(already_applied(addon, addon));
+    EXPECT_TRUE(already_applied(text, text));
+    // The library that marks a text game came after the game's window, or the add-on did.
+    EXPECT_FALSE(already_applied(addon, text));
+    EXPECT_FALSE(already_applied(text, loaded));
+    // Without the add-on, a text game that unloads that library is still one.
+    EXPECT_TRUE(already_applied(text, addon));
+    // Whether an add-on game loads its add-on is the load check's to follow.
+    EXPECT_TRUE(already_applied(addon, loaded));
+    // Another start of the game, also under a process id used before.
+    auto next = text;
+    next.creation_time = 71u;
+    EXPECT_FALSE(already_applied(text, next));
   }
 
   TEST(Game3DWin32Util, Utf8NeverThrowsAndOnlyExactTextNamesThePathAgain) {
