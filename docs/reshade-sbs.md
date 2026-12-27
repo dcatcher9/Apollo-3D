@@ -215,7 +215,11 @@ Present that no listed stall accounts for (until 10-27 a line of the next Presen
 line in a window, an excused one too, dropped that window's slowest Present). Since 10-22 the render section has steps of its own: `stereo render section`
 (the export lock, the UI input's match and completion, and the render) around `stereo render` (the
 render alone), and `UI retention textures` inside it (the two full-size colour copies a
-Present-counted HUD-less pair creates on first need).
+Present-counted HUD-less pair creates on first need). `stereo frame end` names the work after the
+export (the end of the leases and of the depth frame, and the restore of the game's state), which
+the timing line counts into its export section. The add-on's last callback before the game's Present
+is in no section and has two steps: `stereo publication` (the overlay's composite, the list
+submission, the fence signal and the release of an idle ring) and `immediate list flush`.
 
 The GPU stage times exist only while the add-on's Diagnostics switch is on
 ([Diagnostics switch and per-Present cost](#diagnostics-switch-and-per-present-cost)); off, no

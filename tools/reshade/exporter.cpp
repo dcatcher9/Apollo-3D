@@ -155,6 +155,7 @@ namespace sunshine_exporter {
     // ReShade's Signal of its own fence there never waits on the queue-order
     // lock on the present thread either.
     if (auto *queue = runtime->get_command_queue(); queue && runtime->get_device()->get_api() == api::device_api::d3d12) {
+      const sunshine_game3d::slow_step step("immediate list flush");
       const sunshine_streamline::native_observer::own_flush_scope own;
       queue->flush_immediate_command_list();
     }

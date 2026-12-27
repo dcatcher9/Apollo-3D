@@ -350,6 +350,9 @@ namespace sunshine_exporter {
         ~present_timer() { self.finish_present_timing(runtime, marks, count); }
       } timer{*this, runtime};
       timer.mark();
+      // The work after the export, timed with it: started there, it ends once
+      // the leases, the depth frame and the game's state below have ended.
+      std::optional<sunshine_game3d::slow_step> frame_end;
       auto *device = runtime->get_device();
       const auto backend = device->get_api();
       sunshine_game3d::ui_input::configure(runtime, source_alpha, backend);
@@ -546,6 +549,7 @@ namespace sunshine_exporter {
         const sunshine_game3d::slow_step step("stereo export");
         frame(runtime, commands, rtv);
       }
+      frame_end.emplace("stereo frame end");
       {
         std::lock_guard<std::mutex> lock(mutex_);
         auto &proof = runtimes_[runtime];
@@ -697,6 +701,7 @@ namespace sunshine_exporter {
             found == runtimes_.end() ? "runtime_gone" : "present_without_render"))
           sunshine_game3d::depth_input::invalidate_reuse(runtime);
       }
+      const sunshine_game3d::slow_step step("stereo publication");
       if (ring_.generation_ && ring_.generation_->owner_runtime == runtime && ring_.generation_->pending_slot != wire::slot_count) {
         if (ring_.generation_->pending_overlay) {
           ring_.generation_->pending_overlay = false;
