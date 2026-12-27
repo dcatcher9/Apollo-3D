@@ -1646,10 +1646,12 @@ pixels verified. The unchanged old add-on must fail that promotion bound. The
 fixture also checks that an uncapturable candidate yields within its two bounded
 probe visits. These are controlled
 regression bounds, not promised recovery times for every game. No selection, depth
-or camera values are injected. `--native-priority` runs the late-native case instead.
+or camera values are injected. `--native-priority` runs the late-native case instead: the 4K source
+appears after the probe has visited older flat peers of three other sizes for 4 s, and must still
+get its own visit.
 `--set-challenger` reverses the rotating case's roles: three native allocations with the same
 content, one drawn per Present, challenge the calibrated every-Present lower-resolution
-incumbent. Judged as one capture set they cover every Present and must promote within 12 s,
+incumbent. Judged as one capture set they cover every Present and must promote within 6 s,
 and no Present may be without depth on the way: the set takes over on the promoted member's own
 turn (a comparison won on another member's turn waits for it), and a member without its own
 current copy yet holds the previous Present's depth; judged one member at a time they never
@@ -1657,7 +1659,7 @@ promote.
 `--set-repromotion` runs `--set-challenger`, then destroys the promoted set: D3D12 must destroy
 all three members within 4 s of the fixture releasing them (the add-on holds none of them; a
 private-data destruction flag on each member reports it), the lower-resolution incumbent
-recovers, and a new native A/B set must then promote within the same 12 s with no Present
+recovers, and a new native A/B set must then promote within the same 6 s with no Present
 without depth and keep its own current depth on every Present for 4 s (no flapping).
 `--set-repromotion-kept` is the same with the first set kept allocated and never drawn again.
 Both read each first-set member's end-of-frame capture id on the member's own Present before the

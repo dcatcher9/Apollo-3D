@@ -7488,12 +7488,12 @@ and its readiness (the test add-on's record) after every present; the main run a
 one-third-resolution D32S8 end-of-frame
 capture and keeps a lone scene cleared after drawing unready (mono).
 
-A probe chosen during backup retirement owns its pending visit before allocation. An unrelated
+A chosen probe owns its pending visit before it has a backup. An unrelated
 raw-sample completion cannot cancel that visit. Queue waiting and the allocated measurement
 phase each have a two-second limit; successful allocation starts the measurement clock once,
-and individual samples or paired comparisons never extend it. Releasing a probe that already
-transferred its backup to a nonretiring capture slot adds no retirement wait. Actual retiring
-allocations keep the existing delay.
+and individual samples or paired comparisons never extend it. Visits follow each other without a
+pause, and each reuses a retired backup of its size and format. While two retired backups live, a
+visit that can reuse neither waits, outside these limits, until one is destroyed.
 When the current capture set leaves a present uncovered, repeatedly raster-active eligible
 sources with matching geometry receive discovery priority. Recent activity can queue a probe
 between that source's rendering turns; it never authorizes sampling or displaying an old copy.

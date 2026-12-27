@@ -8,8 +8,8 @@ namespace {
   void require(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
 
   void unrelated_completion_preserves_pending_visit() {
-    // The real failing interval: A is sampled every 250 ms while B waits for
-    // the old challenger's 50-frame retirement. No backup belongs to B yet.
+    // The real failing interval: A is sampled every 250 ms while B is chosen
+    // but has no backup yet.
     std::uint64_t pending = 79;
     for (unsigned frame = 0; frame != 50; ++frame) {
       if (frame % 15 == 0 && !keep_unrelated_probe(true, 80, pending)) pending = 0;
@@ -72,32 +72,16 @@ namespace {
     require(hint.take(15) == 81, "Recent hint did not prefer the latest observed candidate");
   }
 
-  void capture_ownership_and_retirement() {
-    std::array<capture_owner, 4> owners {};
-    require(!capture_keeps_backup(79, owners), "Sampler-only reference skipped retirement");
-    owners[0] = {79, 1234, 0};
-    require(capture_keeps_backup(79, owners), "Adopted capture allocation paid an unrelated retirement delay");
-    owners[0].retire_after = 100;
-    require(!capture_keeps_backup(79, owners), "Retiring capture slot was treated as a permanent owner");
-    owners[1] = {79, 0, 0};
-    require(!capture_keeps_backup(79, owners), "Unallocated capture slot claimed ownership");
-    owners[2] = {80, 1234, 0};
-    require(!capture_keeps_backup(79, owners), "A different source's view granted ownership");
-    owners[3] = {79, 5678, 0};
-    require(capture_keeps_backup(79, owners), "A live matching owner was hidden by retiring entries");
-    require(!capture_keeps_backup(0, owners), "Missing source granted ownership");
-  }
-
-  void retirement_wait_does_not_consume_measurement_time() {
+  void queue_wait_does_not_consume_measurement_time() {
     std::uint64_t phase_started = 1000;
-    require(!phase_expired(phase_started, 2562), "50-frame retirement at32FPS exhausted queue allowance");
-    require(phase_expired(phase_started, 3000), "A probe unable to allocate could wait forever");
+    require(!phase_expired(phase_started, 2562), "A queued visit expired within its allowance");
+    require(phase_expired(phase_started, 3000), "A visit whose target is never drawn again could wait forever");
     require(phase_expired(phase_started, 999), "Clock rollback extended a phase");
     // Allocation changes ownership. At32FPS a three-way rotating source has
     // ~94ms turns, so125ms sampling can need188ms between usable captures.
     phase_started = 2562;
     for (std::uint64_t completed : {2687u, 2875u, 3063u})
-      require(!phase_expired(phase_started, completed), "Queued retirement time starved three actual capture completions");
+      require(!phase_expired(phase_started, completed), "Queue time starved three actual capture completions");
     require(phase_expired(1000, 3063), "Regression schedule no longer distinguishes a shared queue/capture deadline");
     require(!phase_expired(phase_started, 4561) && phase_expired(phase_started, 4562),
       "Allocated capture timeout was removed or extended by progress");
@@ -178,8 +162,8 @@ int main() {
   try {
     unrelated_completion_preserves_pending_visit(); won_comparison_keeps_visit(); alternating_present_discovery(); three_member_rotation();
     four_member_rotation_and_crowded_hints(); bounded_priority();
-    stale_or_changed_identity_is_not_reused(); anchor_and_clock_changes_reset(); capture_ownership_and_retirement();
-    sampler_free_on_another_members_present(); retirement_wait_does_not_consume_measurement_time();
+    stale_or_changed_identity_is_not_reused(); anchor_and_clock_changes_reset();
+    sampler_free_on_another_members_present(); queue_wait_does_not_consume_measurement_time();
     std::puts("depth_probe_policy: 10 cases passed");
     return 0;
   } catch (const std::exception &error) {

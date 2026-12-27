@@ -5,16 +5,17 @@
 #include <cstdint>
 
 namespace sunshine_depth_probe {
-  // Waiting for safe allocation and collecting captures are separate bounded
-  // phases. The caller starts this clock once on queueing and once on allocation.
+  // Queueing and collecting captures are separate bounded phases. The caller
+  // starts this clock on queueing and on allocation, and restarts it while a
+  // queued visit has to wait for a retired backup's destruction.
   inline bool phase_expired(std::uint64_t started_ms, std::uint64_t now_ms) {
     return now_ms < started_ms || now_ms - started_ms >= 2000;
   }
 
   // A completed raw measurement owns only its own visit. In particular an
-  // unrelated completion cannot cancel a chosen probe waiting for retirement
-  // to permit backup allocation. Allocation and the visit deadline stay with
-  // the caller; this decision grants neither capture nor content qualification.
+  // unrelated completion cannot cancel a chosen probe that has no backup yet.
+  // Allocation and the visit deadline stay with the caller; this decision
+  // grants neither capture nor content qualification.
   inline bool keep_unrelated_probe(bool raw_completion, std::uint64_t completed,
                                    std::uint64_t pending) {
     return raw_completion && pending && completed != pending;
@@ -42,16 +43,6 @@ namespace sunshine_depth_probe {
   // selector's activity grace, so it cannot pin the round robin.
   inline bool visit_expired(std::uint64_t started_ms, std::uint64_t now_ms, bool won) {
     return !won && phase_expired(started_ms, now_ms);
-  }
-
-  struct capture_owner {
-    std::uint64_t source{}, view{}, retire_after{};
-  };
-  template <std::size_t Count>
-  bool capture_keeps_backup(std::uint64_t source, const std::array<capture_owner, Count> &owners) {
-    for (const auto &owner : owners)
-      if (source && owner.source == source && owner.view && !owner.retire_after) return true;
-    return false;
   }
 
   class discovery_hint {

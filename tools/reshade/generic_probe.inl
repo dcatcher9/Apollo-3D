@@ -23,23 +23,11 @@ static void release_challenger(effect_runtime *runtime, generic_depth_data &data
     data.last_current_sample_tick = sunshine_game3d::clock::game_now();
   if (data.challenger_depth_stencil != 0)
   {
+    // The released backup stays revivable for twice the usual time, so a later
+    // visit of the same shape reuses it instead of creating a full-size
+    // texture on the present thread.
     if (auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>())
-    {
-      std::array<sunshine_depth_probe::capture_owner, 8> owners {};
-      for (std::size_t i = 0; i != owners.size(); ++i)
-        owners[i] = {data.member_views[i].source.handle, data.member_views[i].view.handle, data.member_views[i].retire_after};
-      const bool retained = sunshine_depth_probe::capture_keeps_backup(data.challenger_depth_stencil.handle, owners);
-      // The inherited capture path may have recorded work on other queues.
-      // Retain its usual retirement interval before allocating another extra
-      // backup, unless a nonretiring capture slot took over this allocation.
-      // An in-flight sampler reference alone cannot skip that interval.
-      // The released backup stays revivable for as long again, so the next
-      // visit of the same shape reuses it instead of creating a full-size
-      // texture on the present thread.
-      constexpr auto gap = generic_depth_device_data::backup_retirement_frames;
-      device_data->untrack_depth_stencil(runtime->get_device(), data.challenger_depth_stencil, 2 * gap);
-      if (!retained) data.challenger_retired_until = device_data->frame_index + gap;
-    }
+      device_data->untrack_depth_stencil(runtime->get_device(), data.challenger_depth_stencil, 2 * generic_depth_device_data::backup_retirement_frames);
     data.challenger_depth_stencil = { 0 };
     data.challenger_id = 0;
     data.challenger_samples = 0;
@@ -75,7 +63,7 @@ static void prepare_probe_target(effect_runtime *runtime, command_list *cmd_list
   if (!data.generic_capture_enabled)
     return;
   device *const device = runtime->get_device();
-  if (data.challenger_depth_stencil == 0 && device_data.frame_index >= data.challenger_retired_until)
+  if (data.challenger_depth_stencil == 0)
   {
     const std::lock_guard<std::mutex> guard(s_challenger_mutex);
     if (s_challenger_owner == runtime)
@@ -160,25 +148,27 @@ static void prepare_probe_target(effect_runtime *runtime, command_list *cmd_list
 
   if (data.challenger_depth_stencil == 0)
   {
-    if (device_data.frame_index < data.challenger_retired_until)
-      return;
     {
       const std::lock_guard<std::mutex> guard(s_challenger_mutex);
       if (s_challenger_owner != nullptr && s_challenger_owner != runtime)
         return;
       s_challenger_owner = runtime;
     }
-    depth_stencil_backup *const backup = device_data.track_depth_stencil_for_backup(device, target, info.desc);
-    if (backup == nullptr)
+    // At most two retired backups: a visit that can revive neither waits, off
+    // its clock, until one is destroyed.
+    const bool full = std::count_if(device_data.depth_stencil_backups.begin(), device_data.depth_stencil_backups.end(),
+      [](const auto &backup) { return backup.depth_stencil == 0; }) >= 2;
+    if (device_data.track_depth_stencil_for_backup(device, target, info.desc, !full) == nullptr)
     {
-      data.probe_target_id = 0;
+      if (full) data.probe_started_tick = sunshine_game3d::clock::game_now();
+      else data.probe_target_id = 0;
       return;
     }
     data.challenger_depth_stencil = target;
     data.challenger_id = info.identity;
     data.challenger_started_frame = device_data.frame_index;
-    // Retirement wait is not measurement time. Both the queued visit and
-    // this allocated capture phase have their own bounded two-second clock.
+    // The queued visit and this allocated capture phase each have their own
+    // bounded two-second clock.
     data.probe_started_tick = sunshine_game3d::clock::game_now();
     data.challenger_samples = 0;
     return; // Let the challenger render one full frame before its first end-of-frame copy.

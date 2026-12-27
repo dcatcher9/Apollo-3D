@@ -223,7 +223,7 @@ namespace {
         tick("native-set-challenger");
         require(frame.depth.ready, "A Present had no depth while a native A/B/C set challenged every-Present lower-resolution depth");
         consecutive=current(*set_rendered) && !frame.depth.reused_depth && full() ? consecutive+1 : 0;
-      } while (consecutive<30 && clock.now()-began<12000);
+      } while (consecutive<30 && clock.now()-began<6000);
       std::printf("MEASURE native-set-challenger promotion_ms=%llu consecutive=%u\n",
         static_cast<unsigned long long>(clock.now()-began), consecutive);
       require(consecutive>=30, "A native A/B/C set covering every Present did not promote over lower-resolution depth");
@@ -333,7 +333,7 @@ namespace {
         tick("second-set-challenger");
         require(frame.depth.ready, "A Present had no depth while a second native A/B set challenged the recovered incumbent");
         consecutive=current(*set_rendered) && !frame.depth.reused_depth && full() ? consecutive+1 : 0;
-      } while (consecutive<30 && clock.now()-began<12000);
+      } while (consecutive<30 && clock.now()-began<6000);
       std::printf("MEASURE second-set-challenger promotion_ms=%llu consecutive=%u\n",
         static_cast<unsigned long long>(clock.now()-began), consecutive);
       require(consecutive>=30, "A second native set covering every Present did not promote over the recovered lower-resolution incumbent");
@@ -352,7 +352,11 @@ namespace {
       // native source. No source has been manually selected or prequalified.
       // The final draw still belongs to a lower-resolution flat, so last-DSV
       // ordering cannot stand in for actual content/resolution discovery.
-      for (unsigned i=0;i<12;++i) flats.push_back(target(width/2,height/2,1,0));
+      // The probe has visited these flats, of three sizes, for 4 s when the
+      // native source appears: its visit needs a new backup while retired ones
+      // of the flats still live.
+      for (unsigned i=0;i<12;++i) flats.push_back(target(width/8*(4+i%3),height/8*(4+i%3),1,0));
+      stable("older-lowres-tour",*scene,4000);
       decoy=target(width,height,1,9);
       std::printf("DIAGNOSTIC late-native originals incumbent=%llu native=%llu older_flats=%zu\n",
         static_cast<unsigned long long>(reinterpret_cast<std::uint64_t>(scene->texture.p)),

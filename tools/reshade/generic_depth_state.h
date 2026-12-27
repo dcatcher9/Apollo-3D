@@ -263,7 +263,6 @@ struct __declspec(uuid("c072221d-786d-4b6d-8f0b-52e0f325903e")) generic_depth_da
   resource challenger_depth_stencil = { 0 };
   uint64_t challenger_id = 0;
   uint64_t challenger_started_frame = 0;
-  uint64_t challenger_retired_until = 0;
   unsigned challenger_samples = 0;
   uint64_t probe_target_id = 0;
   uint64_t probe_started_tick = 0;
@@ -426,7 +425,8 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
     return nullptr;
   }
 
-  depth_stencil_backup *track_depth_stencil_for_backup(device *device, resource depth_stencil, resource_desc desc)
+  // create: false only revives a retired backup (null when none fits).
+  depth_stencil_backup *track_depth_stencil_for_backup(device *device, resource depth_stencil, resource_desc desc, bool create = true)
   {
     assert(depth_stencil != 0);
 
@@ -484,7 +484,7 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
     depth_stencil_backup new_backup;
     new_backup.depth_stencil = depth_stencil;
 
-    if (device->create_resource(desc, nullptr, resource_usage::copy_dest, &new_backup.backup_texture))
+    if (create && device->create_resource(desc, nullptr, resource_usage::copy_dest, &new_backup.backup_texture))
     {
       device->set_resource_name(new_backup.backup_texture, "Sunshine depth presentation texture");
       new_backup.content_identity = sunshine_native_identity::allocate_identity();
@@ -496,7 +496,8 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
     else
     {
       reinterpret_cast<IUnknown *>(depth_stencil.handle)->Release();
-      sunshine_log::message(reshade::log::level::error, "Failed to create backup depth-stencil texture!");
+      if (create)
+        sunshine_log::message(reshade::log::level::error, "Failed to create backup depth-stencil texture!");
 
       return nullptr;
     }
