@@ -464,7 +464,8 @@ if(BUILD_TESTING)
   set_tests_properties(reshade_clock_domains PROPERTIES TIMEOUT 60)
   # The Python tools' tests need a Python 3 interpreter and are not registered
   # without one. Those of the dump reader and the UI discovery also need numpy
-  # and Pillow, and CTest reports them as skipped where these are missing.
+  # and Pillow, that of the dump preview Pillow, and CTest reports them as
+  # skipped where these are missing.
   find_package(Python3 3.9 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
     foreach(python_test IN ITEMS game3d_log_report game3d_log_report_golden generate_ui_pin_band inspect_game3d_dump game3d_ui_discovery)
@@ -486,7 +487,8 @@ if(BUILD_TESTING)
     add_test(NAME reshade_preview_game3d_dump COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/test_preview_game3d_dump.py"
       --executable "$<TARGET_FILE:reshade_preview_game3d_dump_tool>")
-    set_tests_properties(reshade_preview_game3d_dump PROPERTIES TIMEOUT 60 ENVIRONMENT PYTHONUTF8=1)
+    set_tests_properties(reshade_preview_game3d_dump PROPERTIES TIMEOUT 60 ENVIRONMENT PYTHONUTF8=1
+      SKIP_REGULAR_EXPRESSION "No module named 'PIL'")
   else()
     message(STATUS "No Python 3.9 interpreter: the tests of the Python tools are not registered")
   endif()
