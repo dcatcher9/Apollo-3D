@@ -54,6 +54,8 @@ namespace sunshine_raw_scene {
     }
     // A Present its caller showed without Game 3D stereo.
     void shown_without_depth(std::uint64_t now_ms) noexcept { update(false, now_ms); }
+    // The ramp has reached full strength, and no loss has restarted it since.
+    bool full() const noexcept { return elapsed_ms_ >= 500; }
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     // Test view only (the test add-on's per-Present trace,
     // game3d_test_render.h): the ramp's phase without its times. none: it

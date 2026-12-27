@@ -207,6 +207,7 @@ namespace sunshine_exporter {
         new (ring_.shared_) wire::shared_state_t {};
         ring_.publish(ring_.identity_);
       }
+      ring_.tell(wire::own_stereo_e::no_picture);
       mapping_created_.store(true, std::memory_order_release);
       if (!debug_dump_.initialize(ring_.identity_.producer_pid, ring_.identity_.producer_creation_time))
         log(reshade::log::level::warning, "Sunshine Game 3D: optional diagnostic mailbox unavailable");
@@ -302,6 +303,13 @@ namespace sunshine_exporter {
         sunshine_raw_scene::stereo_basis basis = sunshine_raw_scene::stereo_basis::raw);
     void note_shown_present(runtime_t &proof, std::uint64_t now);
 
+    // Requires mutex_. Tells the host what the last Present showed. Only the
+    // runtime in front speaks for the game.
+    void tell_own_stereo(api::effect_runtime *runtime, const runtime_t &proof, const sunshine_game3d::render_settings &settings) {
+      const auto word = own_stereo_of(settings, sunshine_game3d::query_automatic(runtime).phase, proof.raw_reentry.full());
+      if (word != ring_.own_stereo() && owns_foreground_locked(runtime, static_cast<HWND>(runtime->get_hwnd()))) ring_.tell(word);
+    }
+
     void render_present(api::swapchain *swapchain) {
       api::effect_runtime *runtime = nullptr;
       {
@@ -326,6 +334,7 @@ namespace sunshine_exporter {
         const auto tick = sunshine_game3d::clock::game_now();
         gap = measure_present_gap(proof, present_qpc.QuadPart, tick);
         note_shown_present(proof, tick);
+        tell_own_stereo(runtime, proof, settings);
       }
       struct publish_alpha_decision {
         api::effect_runtime *runtime;

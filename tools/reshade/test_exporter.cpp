@@ -1815,6 +1815,7 @@ namespace sunshine_exporter {
     static void disabled_native_reload_lifetime() {
       struct tracked_runtime : runtime_fixture::empty_runtime {
         std::uint64_t get_native() const override { return 0x123456; }
+        void *get_hwnd() const override { return observed_foreground_window(); }
       } runtime;
       struct tracked_swapchain : api::swapchain {
         std::uint64_t get_native() const override { return 0x123456; }
@@ -1840,6 +1841,7 @@ namespace sunshine_exporter {
       // in this isolated fixture, so it must not touch a device or GPU queue.
       publisher.render_present(&swapchain);
       require(!publisher.native_enabled(&runtime), "Disabled native path was reported enabled");
+      require(publisher.ring_.own_stereo() == wire::own_stereo_e::off, "A Present with Game 3D off did not tell the host so");
       publisher.invalidate(&runtime, false);
       auto &reloaded = publisher.runtimes_.at(&runtime);
       require(reloaded.swapchain == runtime.get_native() && reloaded.renderer.get() == renderer,
@@ -2137,6 +2139,64 @@ namespace sunshine_exporter {
       require(publisher.ring_.consumer_speaks_protocol(owner(), 9), "a host of this protocol was refused");
       require(!publisher.ring_.consumer_speaks_protocol(owner(), 10), "another request's declaration was answered");
       std::puts("PASS export protocol: only a host declaring protocol 4 is answered; another is refused by name, once per request");
+    }
+
+    // What the host is told about the game's own 3D: by phase and settings, only by the runtime in
+    // front, and from the start again for each publisher.
+    static void own_stereo_word() {
+      using word = wire::own_stereo_e;
+      using phase = sunshine_game3d::automatic_phase;
+      const sunshine_game3d::render_settings on;
+      std::array<sunshine_game3d::render_settings, 4> no_3d_wanted;
+      no_3d_wanted[0].enabled = false;
+      no_3d_wanted[1].strength = 0.f;
+      no_3d_wanted[2].strength = std::numeric_limits<float>::quiet_NaN();
+      no_3d_wanted[3].depth_view = 1;
+      for (int value = 0; value <= int(phase::odd_size); ++value) {
+        const auto current = phase(value);
+        const auto flat = current == phase::unsupported_api ? word::no_picture : current == phase::unsupported_resolution ? word::too_large : word::no_3d;
+        require(own_stereo_of(on, current, false) == flat, "a phase without 3D told another word");
+        require(own_stereo_of(on, current, true) == (flat == word::no_3d ? word::shown : flat),
+          "full strength was not told as shown, or was told for a picture that is not rendered");
+        for (const auto &settings : no_3d_wanted)
+          require(own_stereo_of(settings, current, true) == word::off && own_stereo_of(settings, current, false) == word::off,
+            "a game whose panel asks for no 3D told another word");
+      }
+
+      struct window_runtime : runtime_fixture::empty_runtime {
+        void *get_hwnd() const override { return GetDesktopWindow(); }
+      } runtime;
+      runtime_t proof;
+      for (const std::uint64_t tick : {0, 250, 500}) proof.raw_reentry.update(true, tick);
+      auto publisher = std::make_unique<publisher_t>();
+      require(publisher->init(), "mapping creation failed");
+      require(publisher->ring_.own_stereo() == word::no_picture, "a new mapping did not say that the add-on has seen no picture");
+      const auto tell = [&](const sunshine_game3d::render_settings &settings, HWND foreground) {
+        const HWND before = test_foreground_window.exchange(foreground, std::memory_order_acq_rel);
+        std::lock_guard<std::mutex> lock(publisher->mutex_);
+        publisher->tell_own_stereo(&runtime, proof, settings);
+        test_foreground_window.store(before, std::memory_order_release);
+        return publisher->ring_.own_stereo();
+      };
+      require(tell(on, GetDesktopWindow()) == word::shown, "the runtime in front did not tell its word");
+      publisher->ring_.publish(publisher->ring_.identity_);
+      require(tell(no_3d_wanted[0], nullptr) == word::shown, "a game out of focus changed its word");
+      require(tell(no_3d_wanted[0], GetDesktopWindow()) == word::off, "the runtime in front did not tell its next word");
+
+      // An attached host keeps the mapping when the device is lost.
+      const auto name = std::wstring(wire::mapping_prefix) + std::to_wstring(GetCurrentProcessId());
+      const HANDLE mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name.c_str());
+      auto *host = static_cast<wire::shared_state_t *>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(wire::shared_state_t)));
+      require(host != nullptr, "cannot open the export mapping");
+      publisher.reset();
+      require(host->own_stereo == std::uint32_t(word::no_picture), "an unloaded publisher left its last word to the host");
+      host->own_stereo = std::uint32_t(word::shown);
+      publisher = std::make_unique<publisher_t>();
+      require(publisher->init() && publisher->ring_.own_stereo() == word::no_picture, "a kept mapping did not start again");
+      publisher.reset();
+      UnmapViewOfFile(host);
+      CloseHandle(mapping);
+      std::puts("PASS own 3D: the word for the host follows the phase, the settings and the runtime in front");
     }
 
     static void bounded_retirement() {
@@ -3108,6 +3168,7 @@ int main(int argc, char **argv) {
     publisher_tests::color_contract();
     publisher_tests::export_pause_classes();
     publisher_tests::consumer_protocol_refusal();
+    publisher_tests::own_stereo_word();
     publisher_tests::bounded_retirement();
     publisher_tests::d3d12_deferred_signal(false);
     publisher_tests::d3d12_deferred_signal(true);

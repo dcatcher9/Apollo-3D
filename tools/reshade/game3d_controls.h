@@ -21,6 +21,8 @@ namespace sunshine_game3d {
     bool enabled = true;
     source_alpha_mode ui_protection = source_alpha_mode::automatic;
     bool source_alpha_ui = false;
+
+    bool wants_stereo() const { return enabled && !depth_view && strength > 0.f; }
   };
 
   // Present alpha is a game-specific convention, not an FG output contract.

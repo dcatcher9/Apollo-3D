@@ -71,6 +71,20 @@ namespace reshade_bridge {
     full_sbs_left_first = 1,
   };
 
+  // What the add-on says about the game's own 3D (docs/reshade-sbs.md, A game without 3D of its own).
+  enum class own_stereo_e : std::uint32_t {
+    unsaid = 0,  // An add-on that does not know this word; also any value its reader does not know.
+    no_picture = 1,  // The add-on runs, but has seen no Direct3D 11 or 12 picture of the game.
+    no_3d = 2,  // It sees pictures, but shows no 3D at full strength now, for any reason.
+    too_large = 3,  // The picture is wider or taller than Game 3D renders.
+    shown = 4,  // The game's own 3D, at full strength.
+    off = 5,  // The player wants none: Game 3D off, strength 0 or a depth preview.
+  };
+
+  [[nodiscard]] constexpr own_stereo_e own_stereo_from(std::uint32_t value) {
+    return value <= static_cast<std::uint32_t>(own_stereo_e::off) ? static_cast<own_stereo_e>(value) : own_stereo_e::unsaid;
+  }
+
   struct metadata_t {
     std::uint64_t signature = magic;
     std::uint32_t protocol_version = version;
@@ -140,6 +154,11 @@ namespace reshade_bridge {
     // what was padding: every other offset and the protocol version are unchanged.
     std::uint64_t strength_nonce = 0;
     std::uint32_t consumer_strength_milli = 0;
+    // The consumer's Volume, exchanged together with the two fields above (reshade_bridge_strength.h).
+    std::uint32_t consumer_volume = 0;
+    // An own_stereo_e, written only by the producer. It is not part of the metadata, and publishing
+    // or withdrawing a source leaves it as it is.
+    std::uint32_t own_stereo = 0;
     slot_t slots[slot_count];
   };
 
@@ -296,5 +315,7 @@ namespace reshade_bridge {
   static_assert(offsetof(shared_state_t, consumer_protocol) == 156);
   static_assert(offsetof(shared_state_t, strength_nonce) == 160);
   static_assert(offsetof(shared_state_t, consumer_strength_milli) == 168);
+  static_assert(offsetof(shared_state_t, consumer_volume) == 172);
+  static_assert(offsetof(shared_state_t, own_stereo) == 176);
   static_assert(offsetof(shared_state_t, slots) == 192);
 }  // namespace reshade_bridge

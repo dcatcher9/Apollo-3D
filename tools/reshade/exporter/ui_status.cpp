@@ -39,6 +39,16 @@ namespace sunshine_exporter {
     entry.status = status;
   }
 
+  wire::own_stereo_e own_stereo_of(const sunshine_game3d::render_settings &settings, sunshine_game3d::automatic_phase phase, bool full) {
+    using word = wire::own_stereo_e;
+    using sunshine_game3d::automatic_phase;
+    if (!settings.wants_stereo()) return word::off;
+    if (phase == automatic_phase::unsupported_api) return word::no_picture;
+    // Before full: the ramp also runs for a picture that is too large to render.
+    if (phase == automatic_phase::unsupported_resolution) return word::too_large;
+    return full ? word::shown : word::no_3d;
+  }
+
   void publish_source_alpha_ui(api::effect_runtime *runtime, sunshine_game3d::source_alpha_ui_decision value,
       bool game3d_enabled, sunshine_game3d::alpha_auto_policy *ui_session) {
     const auto now = sunshine_game3d::clock::game_now();

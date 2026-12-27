@@ -110,5 +110,19 @@ int main() {
   check(route.update(false, 5290, basis::projection), 0);
   check(route.update(false, 5530, basis::projection), 0);
   check(route.update(true, 5541, basis::raw), 0); // 251 ms since the first flat Present.
+  // full(): the whole fade ran, and no loss has restarted it.
+  sunshine_raw_scene::reentry_transition strength;
+  check(strength.full(), 0);
+  strength.update(true, 1000);
+  strength.update(true, 1249);
+  strength.update(true, 1499);
+  check(strength.full(), 0); // 499 ms of ready stereo.
+  strength.update(true, 1500);
+  check(strength.full(), 1);
+  strength.update(false, 1600);
+  strength.update(false, 1850);
+  check(strength.full(), 1); // 250 ms since the first flat Present.
+  strength.update(false, 1851);
+  check(strength.full(), 0);
   std::cout << "Automatic stereo recovery timing passed\n";
 }

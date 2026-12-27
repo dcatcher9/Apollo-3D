@@ -23,7 +23,7 @@ namespace reshade_bridge {
   static_assert(offsetof(shared_state_t, strength_nonce) % alignof(strength_request_t) == 0);
   static_assert(offsetof(shared_state_t, consumer_strength_milli) ==
                 offsetof(shared_state_t, strength_nonce) + offsetof(strength_request_t, milli));
-  static_assert(offsetof(shared_state_t, strength_nonce) + sizeof(strength_request_t) <= offsetof(shared_state_t, slots));
+  static_assert(offsetof(shared_state_t, strength_nonce) + sizeof(strength_request_t) <= offsetof(shared_state_t, own_stereo));
 
   // The last word was zero on legacy writers. Tag the new payload so stale
   // padding or a replaced consumer cannot turn on relief.

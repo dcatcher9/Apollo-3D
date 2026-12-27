@@ -430,6 +430,7 @@ namespace sunshine_exporter {
 #endif
       if (shared_) {
         publish(identity_);
+        tell(wire::own_stereo_e::no_picture);
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
         teardown::note(teardown::step::identity_published);
 #endif
@@ -866,6 +867,12 @@ namespace sunshine_exporter {
       }
       MemoryBarrier();
       InterlockedIncrement(reinterpret_cast<volatile LONG *>(&shared_->metadata_sequence));
+    }
+
+    // What the host reads about the game's own 3D, and telling it another.
+    wire::own_stereo_e own_stereo() const { return wire::own_stereo_from(shared_->own_stereo); }
+    void tell(wire::own_stereo_e word) {
+      InterlockedExchange(reinterpret_cast<volatile LONG *>(&shared_->own_stereo), static_cast<LONG>(word));
     }
 
     static void set_source(wire::metadata_t &metadata, const source_t &source) {

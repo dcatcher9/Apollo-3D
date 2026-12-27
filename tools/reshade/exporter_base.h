@@ -144,6 +144,9 @@ namespace sunshine_exporter {
   sunshine_game3d::alpha_auto_policy *clear_automatic_ui(api::effect_runtime *runtime);
   void log_ui_counters(api::effect_runtime *runtime, sunshine_game3d::alpha_auto_policy &session);
   void publish_automatic_ui(api::effect_runtime *runtime, sunshine_game3d::automatic_status status);
+  // What the host is told about the game's own 3D (export_ring::tell). full:
+  // the re-entry ramp is at full strength.
+  wire::own_stereo_e own_stereo_of(const sunshine_game3d::render_settings &settings, sunshine_game3d::automatic_phase phase, bool full);
   void publish_source_alpha_ui(api::effect_runtime *runtime, sunshine_game3d::source_alpha_ui_decision value,
       bool game3d_enabled = true, sunshine_game3d::alpha_auto_policy *ui_session = nullptr);
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
