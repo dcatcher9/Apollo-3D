@@ -435,7 +435,7 @@ static void sample_probe_target(effect_runtime *runtime, command_list *cmd_list,
       data.raw_pending_metadata.copy_ambiguous = captured.record.ambiguous;
       uint32_t frame_width = 0, frame_height = 0;
       runtime->get_screenshot_width_and_height(&frame_width, &frame_height);
-      data.raw_pending_metadata.aligned_viewport_assumed = raw_alignment_assumed(region,
+      data.raw_pending_metadata.aligned_viewport_assumed = raw_alignment_assumed(region, data.sole.shared(captured.record, now),
         info.desc.texture.width, info.desc.texture.height, frame_width, frame_height);
     }
     else data.raw_pending_capture_id = 0;

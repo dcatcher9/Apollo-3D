@@ -1676,7 +1676,7 @@ its own current depth, the previous Present's depth held (same capture, raw cent
 ramp) within the source age, or current mono beyond it. Additional
 phases cover off-turn copies into live members (after and, as a history copy, before the drawn
 member's draw), lifetime replacement,
-unsupported partial crops, full-layout return, real depth gaps and a moving-center
+a view that fills only part of its texture, full-layout return, real depth gaps and a moving-center
 trajectory. Run the identical executable against the frozen old and candidate add-ons;
 the old single-source implementation must fail the rotating-readiness assertion after
 passing its continuous controls. Compact GPU readbacks are correctness evidence,
@@ -1765,8 +1765,12 @@ larger viewport (three quarters or all of the allocation) into the scene's alloc
 cleared before the half-view scene, by `ClearDepthStencilView` and, every other frame, by a render
 pass whose depth access is CLEAR: the end-of-frame copy's crop must stay the scene's half view
 and the depth at its center the scene's, because a full depth clear restarts the crop's extent
-([capture layout](../../docs/reshade-sbs.md#selecting-scene-depth)). The snapshot CTest checks the
-same rule across merged command lists.
+([capture layout](../../docs/reshade-sbs.md#capture-sets-and-the-end-of-frame-copy)). That half view
+must reach full stereo with the exported picture of the full view, so that its depth covers the
+whole image. A second view drawn beside it without a clear must change nothing on two of every three
+Presents, and on every Present end stereo at the source age until it is gone. The snapshot CTest
+checks the crop and the work drawn past it across merged command lists, with a table of the crops
+that do and do not stand for the whole image, and `test_depth_capture_policy.cpp` the source age.
 
 The flat-startup case draws constant interior depth on the real source before useful scene
 depth appears. It checks fresh initialization on that same lifetime, then a return to flat

@@ -193,6 +193,8 @@ struct __declspec(uuid("c072221d-786d-4b6d-8f0b-52e0f325903e")) generic_depth_da
     uint64_t tick = 0, content_serial = 0, anchor = 0;
     uint32_t color_width = 0, color_height = 0;
   } shown;
+  // Whether the shown crop shares its texture with another view.
+  sunshine_depth_capture::sole_view sole;
   // This Present shows `shown` again as reused depth (capture_ready stays
   // for a current copy only).
   bool held = false;

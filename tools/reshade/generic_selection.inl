@@ -62,12 +62,27 @@ SUNSHINE_DEPTH_ADDON_INTERNAL capture_region effective_capture_region(const Dept
   return result;
 }
 
-static bool raw_alignment_assumed(const capture_region &region, uint32_t source_width, uint32_t source_height,
-  uint32_t color_width, uint32_t color_height)
+// Whether the work the region was taken from also drew past its right or
+// bottom edge: another view, a tile or a wider pass then shares the texture.
+// Only what lies in the texture counts, and only from two pixels on, as the
+// region's edges are its own viewport's rounded down.
+SUNSHINE_DEPTH_ADDON_INTERNAL bool drawn_beyond(const capture_region &region, const depth_stencil_resource &info)
 {
-  return source_width && source_height && color_width && color_height && region.x == 0 && region.y == 0 &&
-    region.width == source_width && region.height == source_height &&
-    std::abs(static_cast<float>(source_width) / source_height - static_cast<float>(color_width) / color_height) <=
+  const auto &stats = info.last_frame_stats;
+  return std::min(stats.drawn_right, static_cast<float>(info.desc.texture.width)) >= region.x + region.width + 2.0f ||
+    std::min(stats.drawn_bottom, static_cast<float>(info.desc.texture.height)) >= region.y + region.height + 2.0f;
+}
+
+// Whether the region can stand for the whole colour image: it starts at the
+// texture's corner, has the image's shape and a quarter to twice its size, and
+// shares the texture with no other view. The texture may be larger (dynamic
+// resolution, a padded allocation).
+SUNSHINE_DEPTH_ADDON_INTERNAL bool raw_alignment_assumed(const capture_region &region, bool shared,
+  uint32_t source_width, uint32_t source_height, uint32_t color_width, uint32_t color_height)
+{
+  return region.width && region.height && color_width && color_height && region.x == 0 && region.y == 0 &&
+    region.width <= source_width && region.height <= source_height && !shared &&
+    std::abs(static_cast<float>(region.width) / region.height - static_cast<float>(color_width) / color_height) <=
       static_cast<float>(sunshine_depth::aspect_tolerance(static_cast<double>(color_width) / color_height)) &&
     check_aspect_ratio(static_cast<float>(region.width), static_cast<float>(region.height),
       static_cast<float>(color_width), static_cast<float>(color_height));

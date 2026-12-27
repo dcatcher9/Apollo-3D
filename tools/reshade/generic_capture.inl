@@ -96,6 +96,7 @@ static captured_depth capture_record(effect_runtime *runtime, const generic_dept
   out.preserved = info.last_frame_stats.copied_during_frame && published;
   out.ambiguous = info.last_frame_stats.copy_provenance_ambiguous;
   out.direct = !using_backup;
+  out.drawn_beyond = drawn_beyond(region, info);
   result.end_of_frame = info.last_frame_stats.end_of_frame_copy;
   auto &depth = result.metadata;
   depth.source_resource = source; depth.resource = sampled; depth.shader_resource = view;

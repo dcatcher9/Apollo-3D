@@ -205,6 +205,9 @@ static void check_capture_extent()
   const auto region = effective_capture_region(info);
   require_snapshot(region.x == 0 && region.y == 0 && region.width == 1920 && region.height == 1080,
     "The capture region did not follow the extent drawn after the last full clear");
+  depth_stencil_frame_stats upward;
+  upward.observe_viewport({ 0, 1080, 1920, -1080, 0, 1 });
+  require_snapshot(same(upward.total.last_viewport, half), "A viewport with a negative height did not give the crop it covers");
 
   const resource target { 1 };
   const auto merged = [&](const std::initializer_list<void (*)(depth_stencil_frame_stats &)> &earlier,
@@ -241,6 +244,73 @@ static void check_capture_extent()
   other_plane.observe_viewport(full); other_plane.observe_depth_clear(0, false); other_plane.observe_viewport(quarter);
   require_snapshot(same(rects.total.last_viewport, full) && same(other_plane.total.last_viewport, full),
     "A clear limited to rectangles or another plane restarted the capture crop");
+}
+
+// Which work gives a depth crop that stands for the whole 3840x2160 image: one
+// view of the image's shape at the texture's corner, with nothing drawn past it
+// since the last full depth clear (docs/reshade-sbs.md, Scene-depth selection
+// limits). The texture may be larger.
+struct whole_image_row
+{
+  struct step { float x, y, width, height; }; // A draw's viewport; all zero is a full depth clear.
+  const char *name;
+  uint32_t width, height; // The texture.
+  std::vector<step> work;
+  bool expected;
+};
+static void check_whole_image_table()
+{
+  const whole_image_row rows[] = {
+    { "a full view", 2560, 1440, { { 0, 0, 2560, 1440 } }, true },
+    { "a full view with a guard band", 2560, 1440, { { 0, 0, 2560, 1440 }, { -32, -32, 2624, 1504 } }, true },
+    { "a padded texture", 2564, 1444, { { 0, 0, 2562, 1441 } }, true },
+    { "a view in a square texture", 4096, 4096, { { 0, 0, 1920, 1080 } }, true },
+    { "a dynamic resolution", 3840, 2160, { {}, { 0, 0, 2880, 1620 }, { 0, 0, 1440, 810 } }, true },
+    { "a larger pass cleared away", 3840, 2160, { { 0, 0, 3840, 2160 }, {}, { 0, 0, 1920, 1080 } }, true },
+    { "a view offset within a pixel", 3840, 2160, { { .5f, .5f, 1920.9f, 1080.9f } }, true },
+    { "a pass one pixel wider", 3840, 2160, { { 0, 0, 1920, 1080 }, { 0, 0, 1921, 1079 } }, true },
+    { "a view with a negative height", 3840, 2160, { { 0, 1080, 1920, -1080 } }, true },
+    { "a view a quarter of the image's size", 3840, 2160, { { 0, 0, 960, 540 } }, true },
+    { "a view under a quarter of the image's size", 3840, 2160, { { 0, 0, 640, 360 } }, false },
+    { "a view over twice the image's size", 8192, 4608, { { 0, 0, 8192, 4608 } }, false },
+    { "an offset tile", 3840, 2160, { { 1920, 0, 1920, 1080 } }, false },
+    { "one tile of four", 3840, 2160,
+      { { 1920, 1080, 1920, 1080 }, { 0, 1080, 1920, 1080 }, { 1920, 0, 1920, 1080 }, { 0, 0, 1920, 1080 } }, false },
+    { "tiles before a trailing clear", 3840, 2160, { { 1920, 0, 1920, 1080 }, { 0, 0, 1920, 1080 }, {} }, false },
+    { "tiles after a clear", 3840, 2160, { { 0, 0, 1920, 1080 }, {}, { 0, 1080, 1920, 1080 }, { 0, 0, 1920, 1080 } }, false },
+    { "a tile with a negative height", 3840, 2160, { { 0, 2160, 1920, -1080 }, { 0, 0, 1920, 1080 } }, false },
+    { "two players side by side", 3840, 2160, { { 1920, 0, 1920, 2160 }, { 0, 0, 1920, 2160 } }, false },
+    { "two players stacked", 3840, 2160, { { 0, 1080, 3840, 1080 }, { 0, 0, 3840, 1080 } }, false },
+    { "a shadow-atlas tile", 4096, 4096, { { 0, 0, 2048, 2048 } }, false },
+    { "a letterboxed view", 2560, 1440, { { 0, 0, 2560, 1071 } }, false },
+    { "a smaller but wider pass", 3840, 2160, { { 0, 0, 2600, 700 }, { 0, 0, 1920, 1080 } }, false },
+    { "a smaller but taller pass", 3840, 2160, { { 0, 0, 1920, 1080 }, { 0, 0, 700, 1600 } }, false },
+    { "a pass two pixels wider", 3840, 2160, { { 0, 0, 1920, 1080 }, { 0, 0, 1922, 1078 } }, false },
+  };
+  const resource target { 1 };
+  for (const auto &row : rows)
+    // The frame's work in one recording, and cut into several in every way.
+    for (unsigned cuts = 0; cuts < 1u << (row.work.size() - 1); ++cuts)
+    {
+      state_tracking queue(true), list(false);
+      for (size_t i = 0; i < row.work.size(); ++i)
+      {
+        const auto &step = row.work[i];
+        auto &stats = list.stats_per_used_depth_stencil[target];
+        if (step.width == 0) stats.observe_full_clear();
+        else stats.observe_viewport({ step.x, step.y, step.width, step.height, 0, 1 });
+        if (i + 1 == row.work.size() || (cuts >> i & 1)) { queue.merge(list); list.reset(); }
+      }
+      depth_stencil_resource info;
+      info.desc.type = resource_type::texture_2d;
+      info.desc.texture = { row.width, row.height, 1, 1, format::d32_float, 1 };
+      info.last_frame_stats = queue.stats_per_used_depth_stencil[target];
+      const auto region = effective_capture_region(info);
+      char message[160];
+      std::snprintf(message, sizeof(message), "The depth of %s was %s for the whole image (recordings cut %x)",
+        row.name, row.expected ? "not taken" : "taken", cuts);
+      require_snapshot(raw_alignment_assumed(region, drawn_beyond(region, info), row.width, row.height, 3840, 2160) == row.expected, message);
+    }
 }
 
 // A D3D12 render pass that DISCARDs the sampled plane's depth at its end
@@ -649,6 +719,7 @@ static void check_depth_snapshot_contract()
 {
   check_candidate_shape_table();
   check_capture_extent();
+  check_whole_image_table();
   check_end_discard();
   check_transfer_lineage();
   check_hold_gates();

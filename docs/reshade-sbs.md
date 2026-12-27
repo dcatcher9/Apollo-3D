@@ -6987,8 +6987,15 @@ claims exhaustive native-write or final-color proof.
 
 #### Assumptions and invariance
 
-This raw integration uses the baseline's standard aligned-view assumption and accepts only
-full depth views whose aspect matches the current image. The obsolete per-game coordinate,
+This raw integration uses the baseline's standard aligned-view assumption: the captured
+rectangle is taken for the whole current image. It accepts a rectangle (`raw_alignment_assumed`)
+that starts at the texture's top-left corner, has the image's shape (`aspect_tolerance`) and a
+quarter to twice its size on each axis (`check_aspect_ratio`), and shares the texture with no other
+view ([capture layout](#capture-sets-and-the-end-of-frame-copy)).
+The texture may be larger than the rectangle, as with dynamic resolution or a padded allocation.
+Any other rectangle (an offset tile, one view of several, a letterboxed view) leaves the image
+mono with the status `alignment_unavailable`; the [limits](#scene-depth-selection-limits) name the
+views this rule cannot tell from the whole image. The obsolete per-game coordinate,
 weapon, perspective and scene-strength branches are removed. The current Sunshine conditioner
 and inverse consume the resulting coordinates; HDR processing remains separate.
 In the historical controlled raw mode, saved incompatible transforms retained the original path. It required
@@ -7296,6 +7303,13 @@ render pass's depth `CLEAR`) covers the whole view and erases what was drawn bef
 pass that the game clears before drawing the scene in a smaller viewport does not widen the
 scene's crop; a clear with nothing drawn after it keeps the earlier extent, and a clear limited to
 rectangles does not restart it.
+The same work's furthest right and bottom edges are kept with the crop. When they lie two pixels or
+more past it inside the texture, the frame also drew another view, a tile or a wider pass there
+(`drawn_beyond`), and the crop does not stand for the whole image
+([assumptions](#assumptions-and-invariance)). A smaller difference is only the crop's rounding to
+whole pixels. A view that the game draws past the crop on some Presents only (a mirror or a scope
+updated every other frame) would switch 3D off and on, so a crop that had the texture to itself
+still counts as alone for the source age, 250 ms (`sole_view`).
 Aggregate activity and off-turn writes cannot change that identity without a new usable capture;
 a real captured-crop change advances the layout and invalidates the corresponding numeric basis.
 
@@ -7676,6 +7690,23 @@ accepted consequences:
   pass qualifies as scene depth (another camera's full view), that pass's depth is shown. A copy
   from a buffer, an MSAA or mipped depth, or another size or format keeps its activity and is
   judged by its content like any buffer.
+
+- **A view smaller than its texture.** Each new size of the view is a new capture layout with its
+  own calibration. A game whose dynamic resolution changes the view's size inside one texture is
+  therefore mono from each change until the new size has its own samples, and stays mono while the
+  size changes more often than that. The crop is the frame's largest viewport: when that one covers
+  the whole texture (a full-size pass drawn after a scaled scene, without a clear) or reaches
+  outside it, the crop is the whole texture, and the depth of a scene drawn smaller does not line up
+  with the image.
+
+- **More than one view in a texture.** Generic shows one rectangle over the whole image, so while
+  every frame also draws past it the view is mono, even when that other work is no part of the
+  picture. Two kinds of view pass for the whole image, and their depth is stretched over it: a
+  smaller view of the image's shape at the texture's corner, drawn last after a full depth clear (a
+  mirror or a preview; the clear hides the scene's view from the check), and a view that leaves out
+  a strip of up to about 5% of the image (a bar below it), which is within the shape's tolerance. Of
+  a viewport array only the first viewport is seen, and what a D3D12 bundle draws is not (nor what
+  its caller draws after it, until it sets a viewport again).
 
 - **Depth a render pass discards at its end.** A D3D12 game whose scene pass ends with its depth
   `DISCARD`ed on every frame (its later work never reads that depth) has no Generic depth: no

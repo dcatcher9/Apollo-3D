@@ -75,8 +75,9 @@ static void clear_raw_sample_request(generic_depth_data &data)
 // raw-sample code use, and begin_depth_frame's candidate selection.
 template <typename DepthInfo>
 SUNSHINE_DEPTH_ADDON_INTERNAL capture_region effective_capture_region(const DepthInfo &info);
-static bool raw_alignment_assumed(const capture_region &region, uint32_t source_width, uint32_t source_height,
-  uint32_t color_width, uint32_t color_height);
+SUNSHINE_DEPTH_ADDON_INTERNAL bool drawn_beyond(const capture_region &region, const depth_stencil_resource &info);
+SUNSHINE_DEPTH_ADDON_INTERNAL bool raw_alignment_assumed(const capture_region &region, bool shared,
+  uint32_t source_width, uint32_t source_height, uint32_t color_width, uint32_t color_height);
 SUNSHINE_DEPTH_ADDON_INTERNAL void observe_preserved_layout(depth_stencil_resource &info, const depth_stencil_frame_stats &stats);
 template <typename DepthInfo>
 SUNSHINE_DEPTH_ADDON_INTERNAL bool candidate_matches_shape(const DepthInfo &info, uint32_t width, uint32_t height);
@@ -962,7 +963,7 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
 
       cmd_list->barrier(selected_depth_stencil, resource_usage::depth_stencil | resource_usage::shader_resource, resource_usage::shader_resource);
     }
-    const auto captured = capture_record(runtime, data, *device_data, data.selected_depth_stencil,
+    auto captured = capture_record(runtime, data, *device_data, data.selected_depth_stencil,
       data.selected_identity, data.selected_shader_resource, data.using_backup_texture,
       member_binding ? member_binding->capture_after : 0);
     // A source selected only to be held (routing chose none: no qualified
@@ -970,6 +971,13 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
     // also ends the hold.
     data.capture_ready = !data.hold_only &&
       captured.record.renderable(device_data->native_present_index, device_data->frame_index, data.runtime_epoch);
+    // Decided once per Present: a held one keeps what it was shown with.
+    if (data.capture_ready)
+    {
+      const uint64_t now = sunshine_game3d::clock::game_now();
+      data.sole.observe(captured.record, now);
+      captured.record.drawn_beyond = data.sole.shared(captured.record, now);
+    }
     // After all of this Present's copies: a later copy into the held backup ends the hold.
     data.held = !data.capture_ready && hold_shown_capture(runtime, data, *device_data, frame_width, frame_height);
     data.selected_record = data.held ? data.shown.record : captured.record;
@@ -1318,7 +1326,7 @@ bool sunshine_depth::get_frame_depth(effect_runtime *runtime, frame_depth &outpu
   uint32_t color_width = 0, color_height = 0;
   runtime->get_screenshot_width_and_height(&color_width, &color_height);
   output.aligned_viewport_assumed = raw_alignment_assumed({ output.x, output.y, output.active_width, output.active_height, output.layout_epoch },
-    output.width, output.height, color_width, color_height);
+    data->selected_record.drawn_beyond, output.width, output.height, color_width, color_height);
   output.resource = device->get_resource_from_view(output.shader_resource);
   if (output.resource == 0)
   {

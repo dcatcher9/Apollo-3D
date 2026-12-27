@@ -34,6 +34,9 @@
 // Defined in depth_addon.cpp.
 template <typename DepthInfo>
 capture_region effective_capture_region(const DepthInfo &info);
+bool drawn_beyond(const capture_region &region, const depth_stencil_resource &info);
+bool raw_alignment_assumed(const capture_region &region, bool shared,
+  uint32_t source_width, uint32_t source_height, uint32_t color_width, uint32_t color_height);
 template <typename DepthInfo>
 void observe_candidate(generic_depth_data &data, const DepthInfo &info, uint32_t width, uint32_t height);
 void prune_depth_selection(generic_depth_data &data, const std::vector<uint64_t> &eligible_ids);

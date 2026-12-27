@@ -57,6 +57,9 @@ struct depth_stencil_frame_stats
   // scene's crop; a trailing clear with no draw after it keeps the extent.
   bool viewport_restart_pending = false; // A full depth clear with no draw after it yet.
   bool viewport_restarted = false; // The extent covers only work after a full depth clear.
+  // The furthest right and bottom edges the same work drew to: past the
+  // crop's own, it drew more into the texture than the crop (drawn_beyond).
+  float drawn_right = 0, drawn_bottom = 0;
   // Execution-order positions of this frame's work (state_tracking::position,
   // rebased when a recording merges into the one it executes in); zero: none.
   // They are positions, not counters, so they are kept while counters are off.
@@ -74,16 +77,33 @@ struct depth_stencil_frame_stats
   {
     if (!demand.counters) total.clear_counters();
   }
-  void observe_viewport(const viewport &view)
+  void observe_viewport(viewport view)
   {
-    if (viewport_restart_pending && view.width * view.height > 0)
+    // A D3D12 viewport may have a negative height: it reaches up from its y.
+    if (view.height < 0)
     {
-      total.last_viewport = view;
+      view.y += view.height;
+      view.height = -view.height;
+    }
+    observe_extent(view, view.x + view.width, view.y + view.height);
+  }
+  // Work that drew: its largest viewport and the furthest edges it drew to.
+  void observe_extent(const viewport &largest, float right, float bottom)
+  {
+    const float area = largest.width * largest.height;
+    if (!(area > 0))
+      return; // Nothing drawn: a transfer, or an empty viewport.
+    if (viewport_restart_pending)
+    {
+      total.last_viewport = {};
+      drawn_right = drawn_bottom = 0;
       viewport_restart_pending = false;
       viewport_restarted = true;
     }
-    else if (view.width * view.height >= total.last_viewport.width * total.last_viewport.height)
-      total.last_viewport = view;
+    if (area >= total.last_viewport.width * total.last_viewport.height)
+      total.last_viewport = largest;
+    drawn_right = std::max(drawn_right, right);
+    drawn_bottom = std::max(drawn_bottom, bottom);
   }
   void observe_full_clear() { viewport_restart_pending = true; }
   // A depth clear of the sampled plane, with or without rectangles, overwrites
@@ -213,13 +233,8 @@ struct __declspec(uuid("806c3b54-baf6-46a7-a72a-28c629143d84")) state_tracking
       // The source executes after this recording: its own full clear erased
       // the extent drawn here, and a clear pending here restarts at its draws.
       if (source_stats.viewport_restarted)
-      {
-        stats.total.last_viewport = source_stats.total.last_viewport;
-        stats.viewport_restart_pending = false;
-        stats.viewport_restarted = true;
-      }
-      else
-        stats.observe_viewport(source_stats.total.last_viewport);
+        stats.observe_full_clear();
+      stats.observe_extent(source_stats.total.last_viewport, source_stats.drawn_right, source_stats.drawn_bottom);
       stats.viewport_restart_pending |= source_stats.viewport_restart_pending;
       stats.clear_zero |= source_stats.clear_zero;
       stats.clear_one |= source_stats.clear_one;

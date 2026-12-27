@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "freshness.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -141,6 +142,9 @@ namespace sunshine_depth_capture {
     std::uint64_t runtime{}, present{}, frame{}, layout{}, capture_after{};
     geometry shape;
     bool active{}, preserved{}, ambiguous{}, direct{};
+    // The frame also drew past the crop's right or bottom edge: another view
+    // shares the texture (sole_view, raw_alignment_assumed).
+    bool drawn_beyond{};
 
     bool current(std::uint64_t expected_present, std::uint64_t expected_frame, std::uint64_t expected_runtime) const {
       return source && identity && sampled && assignment && runtime && present && frame && layout &&
@@ -151,6 +155,22 @@ namespace sunshine_depth_capture {
     }
     bool renderable(std::uint64_t expected_present, std::uint64_t expected_frame, std::uint64_t expected_runtime) const {
       return view && current(expected_present, expected_frame, expected_runtime);
+    }
+  };
+  // The last shown crop that had its texture to itself, and when. A crop that
+  // shares the texture with another view does not stand for the whole image.
+  // A view the game draws on some Presents only (a mirror or a scope updated
+  // every other frame) would then switch 3D off and on, so the crop still
+  // counts as alone for the source age (freshness.h).
+  struct sole_view {
+    geometry shape;
+    std::uint64_t tick{};
+
+    void observe(const capture_record &shown, std::uint64_t now) {
+      if (!shown.drawn_beyond) { shape = shown.shape; tick = now; }
+    }
+    bool shared(const capture_record &copy, std::uint64_t now) const {
+      return copy.drawn_beyond && !(copy.shape == shape && sunshine_freshness::within_source_age(tick, now));
     }
   };
   struct capture_set {

@@ -188,11 +188,26 @@ namespace {
               "One prospective set answered two id lists differently from one list at a time");
           }
   }
+  // A second view on some Presents only leaves the crop alone for the source
+  // age, for any copy of the same geometry (rotating textures); another crop,
+  // and a second view that stays, share the texture.
+  void a_view_on_some_presents() {
+    sole_view sole;
+    auto alone = copy(1), beside = copy(1), peer = copy(2), smaller = copy(1);
+    beside.drawn_beyond = peer.drawn_beyond = smaller.drawn_beyond = true;
+    smaller.shape.extent_width /= 2;
+    require(!sole.shared(alone, 1000) && sole.shared(beside, 1000), "A crop that was never alone did not share its texture");
+    sole.observe(alone, 1000);
+    sole.observe(beside, 1200); // No evidence that the crop is alone.
+    require(!sole.shared(beside, 1249) && !sole.shared(peer, 1249), "A second view on some Presents took the texture away from the crop");
+    require(sole.shared(beside, 1250) && sole.shared(peer, 1250), "A second view on every Present left the crop alone past the source age");
+    require(sole.shared(smaller, 1001) && !sole.shared(alone, 5000), "Another crop, or a crop drawn alone, was judged by the last one");
+  }
 }
 int main() {
   try {
     allocation_is_not_selection(); overlapping_copies_keep_anchor(); exact_currentness(); retained_lifetimes_and_budget();
-    idle_sources_and_budget(); prospective_sets();
-    std::puts("depth_capture_policy: 6 cases passed"); return 0;
+    idle_sources_and_budget(); prospective_sets(); a_view_on_some_presents();
+    std::puts("depth_capture_policy: 7 cases passed"); return 0;
   } catch (const std::exception &error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
 }

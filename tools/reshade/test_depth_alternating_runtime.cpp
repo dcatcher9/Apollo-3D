@@ -78,6 +78,9 @@ namespace {
     std::array<point,32> points{};
     static constexpr unsigned count=32,slots=count*2+1;
     float eye_difference=0;
+    // Both eyes' R, then both eyes' B, at those points (the marker moves G).
+    std::array<std::array<float,4>,count> picture{};
+    bool second_view=false; // draw_auxiliary_scene also draws a view beside the scene's.
 
     target_t &member(unsigned role){return role==1 ? *scene : role==2 ? *decoy : *third;}
     static float center(unsigned pattern){
@@ -151,6 +154,12 @@ namespace {
         list4->EndRenderPass();
         commands->OMSetRenderTargets(0,nullptr,FALSE,&dsv);
       }else commands->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,0.f,0,0,nullptr);
+      if(second_view){
+        const D3D12_VIEWPORT beside{float(width/2),0,float(width/2),float(height/2),0,1};
+        const D3D12_RECT beside_scissor{LONG(width/2),0,LONG(width),LONG(height/2)};
+        commands->RSSetViewports(1,&beside);commands->RSSetScissorRects(1,&beside_scissor);
+        commands->DrawInstanced(3,1,0,0);
+      }
       const D3D12_VIEWPORT captured_view{0,0,float(width/2),float(height/2),0,1};
       const D3D12_RECT captured_scissor{0,0,LONG(width/2),LONG(height/2)};
       commands->RSSetViewports(1,&captured_view);commands->RSSetScissorRects(1,&captured_scissor);
@@ -511,7 +520,10 @@ float4 ps(float4 p:SV_Position):SV_Target{return float4(1,0,1,1);}
           require(std::isfinite(left)&&std::isfinite(right),"Current native stereo/mono has nonfinite RGBA");
           if(c==1)require(std::abs(left-expected)<.001f && std::abs(right-expected)<.001f,"SBS carries a stale/wrong current-frame color marker");
           if(!ready())require(std::abs(left-expected)<.003f && std::abs(right-expected)<.003f,"Unavailable depth did not show actual current mono color");
-          if(c==0 || c==2)eye_difference=std::max(eye_difference,std::abs(left-right));
+          if(c==0 || c==2){
+            eye_difference=std::max(eye_difference,std::abs(left-right));
+            picture[i][c]=left;picture[i][c+1]=right;
+          }
         }
       }
       if(depth_resource){
@@ -601,9 +613,9 @@ float4 ps(float4 p:SV_Position):SV_Target{return float4(1,0,1,1);}
       std::printf("MEASURE %s warmup_ms=%llu consecutive_full=%u\n",phase,static_cast<unsigned long long>(clock.now()-started),consecutive);
       require(consecutive>=12,"Current rotating sources never reached continuous camera readiness/full blend within15s");
     }
-    void stable(const char *phase,unsigned frames,bool basis=true){
+    void stable(const char *phase,unsigned frames,bool basis=true,const std::function<void()> &check={}){
       std::array<unsigned,3> counts{};
-      for(unsigned i=0;i<frames;++i){tick(phase);require(full(),"Current rotating member lost camera readiness/full stereo blend");if(basis)require_basis();++counts[drawn-1];}
+      for(unsigned i=0;i<frames;++i){tick(phase);require(full(),"Current rotating member lost camera readiness/full stereo blend");if(basis)require_basis();if(check)check();++counts[drawn-1];}
       summary<<phase<<','<<frames<<','<<counts[0]<<','<<counts[1]<<','<<counts[2]<<",pass\n";
       summary.flush();trace.flush();
       std::printf("PASS %s frames=%u A=%u B=%u C=%u current-depth/current-color/full-stereo\n",phase,frames,counts[0],counts[1],counts[2]);
@@ -846,25 +858,58 @@ float4 ps(float4 p:SV_Position):SV_Target{return float4(1,0,1,1);}
       set_mode(cadence::moving);warm("moving-return",false);stable("moving-return",20,false);
       std::puts("PASS moving startup: near/middle/far scene movement begins before calibration; current-depth/current-color finite stereo");
     }
+    // The scene fills its texture, then only the top-left quarter of it, after
+    // a larger pass that the game clears away (auxiliary). The quarter is then
+    // the captured rectangle, starts its own basis, and its depth covers the
+    // whole image: the exported picture is the full view's. A second view
+    // drawn beside it without a clear between them changes nothing while the
+    // quarter is alone on every third Present; depth samples, 16 Presents
+    // apart, meet both kinds. On every Present it makes the quarter only a
+    // part of what the texture holds: mono once the quarter was last alone a
+    // source age ago.
     void check_layout(){
       continuous(1);
       const auto original_lifetime=lifetimes[0],full_layout=layouts[0];
+      const auto full_picture=picture;
       require(crops[0]==std::array<std::uint32_t,4>{0,0,width,height},"Layout control did not begin from the full captured view");
       set_mode(cadence::auxiliary);
-      unsigned good=0;std::uint64_t partial_layout=0;
-      const auto until=clock.now()+10000;
-      do{
-        tick("stable-partial-capture-varying-auxiliary");
-        require(!ready(),"Unsupported partial scene crop retained a full-view camera");
-        if(current(1)){
-          require(captured.source_id==original_lifetime &&
-            crops[0]==std::array<std::uint32_t,4>{0,0,width/2,height/2},"Expected current partial scene copy was not captured");
-          if(!partial_layout){partial_layout=layouts[0];require(partial_layout!=full_layout,"A real captured-crop change did not advance its layout");}
-          require(layouts[0]==partial_layout,"Unrelated auxiliary viewport activity changed the stable captured scene basis");
-          ++good;
+      std::uint64_t partial_layout=0;
+      const auto partial_copy=[&]{
+        require(captured.source_id==original_lifetime &&
+          crops[0]==std::array<std::uint32_t,4>{0,0,width/2,height/2},"Expected current partial scene copy was not captured");
+        if(!partial_layout){partial_layout=layouts[0];require(partial_layout!=full_layout,"A real captured-crop change did not advance its layout");}
+        require(layouts[0]==partial_layout,"Other work in the texture changed the stable captured scene basis");
+      };
+      const auto partial_stereo=[&]{
+        require(!held,"A partial view drawn on every Present was held");partial_copy();
+        for(unsigned i=0;i<count;++i)for(unsigned value=0;value<4;++value)
+          require(std::abs(picture[i][value]-full_picture[i][value])<.003f,"The partial view's depth did not cover the image as the full view's does");
+      };
+      warm("partial-view-varying-auxiliary",true,[&](std::uint64_t elapsed){
+        if(elapsed<650)require(!ready(),"A partial view reused the full view's camera");
+        if(!held && current(1))partial_copy();
+      });
+      stable("partial-view",30,true,partial_stereo);
+      for(unsigned frame=0;frame<60;++frame){
+        second_view=frame%3!=2;
+        tick("partial-view-beside-another-at-times");
+        require(full(),"A second view on two of every three Presents switched stereo off");
+        require_basis();partial_stereo();
+      }
+      const auto alone_before=step_before,alone_after=step_after; // The last of them drew the quarter alone.
+      second_view=true;
+      for(unsigned mono=0;mono<30;){
+        tick("partial-view-beside-another");
+        require(!held && current(1),"A second view took the current copy away");partial_copy();
+        if(step_after-alone_before<250)require(full(),"A second view ended stereo within the source age");
+        else if(step_before-alone_after>=250){
+          require(!captured.aligned_viewport_assumed && !ready() && blend()==0.f,"A view that shares its texture with another was shown over the whole image");
+          ++mono;
         }
-      }while(good<30 && clock.now()<until);
-      require(good==30,"Stable partial captured view never supplied30 current native copies");
+      }
+      second_view=false;
+      warm("partial-view-alone-again",true,[&](std::uint64_t){if(!held && current(1))partial_copy();});
+      stable("partial-view-again",30,true,partial_stereo);
       set_mode(cadence::single,1);
       warm("actual-full-crop-return",true,[&](std::uint64_t elapsed){
         if(current(1))require(crops[0]==std::array<std::uint32_t,4>{0,0,width,height} && layouts[0]!=partial_layout,
@@ -872,7 +917,7 @@ float4 ps(float4 p:SV_Position):SV_Target{return float4(1,0,1,1);}
         if(elapsed<650)require(!ready(),"Changed capture basis reused the previous initialized camera");
       });
       stable("actual-full-crop-return",30);missing_then_recover();
-      std::puts("PASS layout: stable captured partial view ignores unrelated auxiliary activity, real crop change starts a new basis");
+      std::puts("PASS layout: a partial view gives the full view's picture and ignores a larger pass cleared away and a second view on two of every three Presents, a second view that stays is mono, a real crop change starts a new basis");
     }
     // The copy destination was allocated first (the lower lifetime identity).
     // The scene's own draw, or in copy_rescue the destination holding the pass
@@ -1240,25 +1285,22 @@ float4 ps(float4 p:SV_Position):SV_Target{return float4(1,0,1,1);}
       });
       stable("replacement-independent-basis",30);
 
-      const auto old_crop=crops[0];const auto crop_lifetime=lifetimes[0];
-      require(old_crop==std::array<std::uint32_t,4>{0,0,width,height},"Crop-change control did not start from a captured full view");
+      const auto crop_lifetime=lifetimes[0];
+      require(crops[0]==std::array<std::uint32_t,4>{0,0,width,height},"Crop-change control did not start from a captured full view");
       scene->partial_viewport=true;scene->pattern=15;set_mode(cadence::single,1);
-      const auto crop_until=clock.now()+12000;unsigned crop_frames=0;
-      do{
-        tick("member-A-unsupported-crop");
-        require(!ready(),"Unsupported partial crop reused a ready full-frame camera");
-        if(current(1)){
-          // The end-of-frame copy's crop is the frame's largest viewport, now
-          // the scene's quarter. The controller key includes the exact crop
-          // independently; require that real change on the same live
-          // allocation, not a fabricated epoch increment.
-          require(captured.source_id==crop_lifetime && crops[0]!=old_crop &&
-                  crops[0]==std::array<std::uint32_t,4>{0,0,width/2,height/2},
-                  "Partial-viewport control did not publish the changed copy crop on its original live resource");
-          ++crop_frames;
-        }
-      }while(crop_frames<16 && clock.now()<crop_until);
-      require(crop_frames>=16,"Unsupported-crop control never provided actual current captured depth");
+      // The end-of-frame copy's crop is the frame's largest viewport, now the
+      // scene's quarter. The controller key includes the exact crop
+      // independently; require that real change on the same live allocation,
+      // not a fabricated epoch increment, and then full stereo on it.
+      const auto partial_copy=[&]{
+        require(captured.source_id==crop_lifetime && crops[0]==std::array<std::uint32_t,4>{0,0,width/2,height/2},
+          "Partial-viewport control did not publish the changed copy crop on its original live resource");
+      };
+      warm("member-A-partial-view",true,[&](std::uint64_t elapsed){
+        if(elapsed<650)require(!ready(),"A partial view reused a ready full-frame camera");
+        if(!held && current(1))partial_copy();
+      });
+      stable("member-A-partial-view-stable",30,true,partial_copy);
       scene->partial_viewport=false;scene->pattern=14;set_mode(cadence::single,1);
       warm("full-layout-fresh-reference",true,[&](std::uint64_t elapsed){
         if(elapsed<650)require(!ready(),"Restored full layout reused an old numeric reference");
