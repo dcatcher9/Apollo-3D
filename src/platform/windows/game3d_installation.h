@@ -42,7 +42,7 @@ namespace platf::game3d {
     bool addon_present {};
     // missing_reshade only: the loader DLLs in the folder ("version.dll, winmm.dll").
     std::string other_loaders;
-    // The installed ReShade ("6.8.0"); empty where its file names no version.
+    // The installed ReShade ("6.8.0"), the newest of several; empty where its file names no version.
     std::string reshade_version;
     bool reshade_outdated {};  ///< Older than supported_reshade. It loads the add-on all the same.
   };

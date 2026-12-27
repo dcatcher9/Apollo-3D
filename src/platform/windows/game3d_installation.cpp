@@ -182,16 +182,26 @@ namespace platf::game3d {
       return std::to_string(version[0]) + '.' + std::to_string(version[1]) + '.' + std::to_string(version[2]);
     }
 
-    // The ReShade runtime in a game's folder, whatever name it runs under. Empty without one.
+    // The ReShade runtime in a game's folder, whatever name it runs under. Empty without one. Of
+    // several the newest counts, as in install.ps1: the folder does not tell which one the game
+    // loads.
     fs::path reshade_runtime(const fs::path &directory) {
+      fs::path newest;
+      std::optional<reshade_version_t> newest_version;
       for (const auto names : {std::span<const std::wstring_view> {graphics_proxy_names}, std::span<const std::wstring_view> {loader_names}}) {
         for (const auto name : names) {
-          if (is_reshade(directory / name)) {
-            return directory / name;
+          const auto file = directory / name;
+          if (!is_reshade(file)) {
+            continue;
+          }
+          const auto version = reshade_version(file);
+          if (newest.empty() || version > newest_version) {
+            newest = file;
+            newest_version = version;
           }
         }
       }
-      return {};
+      return newest;
     }
 
     // Unknown process identity is treated like a running game. Inaccessible

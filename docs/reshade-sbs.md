@@ -927,7 +927,8 @@ The host reads the version of the ReShade in a game's folder. One older than 6.8
 add-on, so that folder gets none: the card names the version and asks for an update with ReShade's
 own setup, and `install.ps1` stops for the same reason. For any other one older than 6.9.1 the card
 names the version beside the game's state and shows the upgrade command below. A file that names no
-version is taken as it is.
+version is taken as it is. Of several ReShade files in one folder the newest counts, in the host and
+in `install.ps1`, because the folder does not tell which one the game loads.
 
 6.8 can keep a game on a recent Agility SDK in 2D. It knows `ID3D12GraphicsCommandList` up to
 version 10 and `ID3D12Device` up to 15, and hands a game that asks for a newer interface the native

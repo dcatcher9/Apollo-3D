@@ -73,8 +73,8 @@ namespace {
       write(bundle / "install.ps1", "param([string] $GameExecutable, [string] $AddonDirectory, [switch] $AllowRunningGame)\n$directory = Split-Path -Parent $GameExecutable\n" + addon_body + "\n");
     }
 
-    void reshade(const WORD major, const WORD minor, const WORD patch) {
-      game3d_fixture::write_reshade(game.parent_path() / "dxgi.dll", major, minor, patch);
+    void reshade(const WORD major, const WORD minor, const WORD patch, const char *name = "dxgi.dll") {
+      game3d_fixture::write_reshade(game.parent_path() / name, major, minor, patch);
     }
 
     // Every file below the fixture root, so a test can prove that nothing was written.
@@ -359,6 +359,20 @@ namespace {
     EXPECT_EQ(status.state, state::missing_addon);
     EXPECT_TRUE(status.reshade_version.empty());
     EXPECT_FALSE(status.reshade_outdated);
+
+    // Of several, the newest counts under whatever name, as in the installer script: an old proxy
+    // left beside the one the game loads must not end the add-on's updates.
+    fs::remove(game.parent_path() / "dxgi.dll");
+    for (const auto &[newest, left_over] : {std::pair {"d3d11.dll", "d3d9.dll"}, std::pair {"d3d9.dll", "d3d11.dll"}}) {
+      SCOPED_TRACE(newest);
+      reshade(6, 9, 1, newest);
+      reshade(5, 9, 2, left_over);
+      write(game.parent_path() / "SunshineSBS.addon64", "old addon");
+      status = game3d::update_existing_addon(game, bundle);
+      EXPECT_EQ(status.state, state::updated) << status.detail;
+      EXPECT_EQ(status.reshade_version, "6.9.1");
+      EXPECT_FALSE(status.reshade_outdated);
+    }
   }
 
   // The manual installer repeats the host's refusals on its own, so a folder that one refuses
