@@ -50,39 +50,34 @@ struct captured_depth
 {
   sunshine_depth_capture::capture_record record;
   sunshine_depth::frame_depth metadata;
-  bool end_of_frame = false; // The frame's copy is the end-of-frame one (counted only).
 };
 
 // One authority for callback-scoped current-copy facts. Source/backup ownership
 // is resolved here; selection and rendering consume its immutable value result.
 static captured_depth capture_record(effect_runtime *runtime, const generic_depth_data &data,
   const generic_depth_device_data &device_data, resource source, uint64_t identity, resource_view view,
-  bool using_backup, uint64_t capture_after = 0, bool presentation = true)
+  uint64_t capture_after = 0, bool presentation = true)
 {
   captured_depth result;
   std::shared_lock lock(s_mutex);
   const auto found = device_data.depth_stencil_resources.find(source);
   if (found == device_data.depth_stencil_resources.end() || found->second.identity != identity) return result;
   const auto &info = found->second;
-  resource sampled = source;
-  uint64_t assignment = identity;
+  const auto backup = std::find_if(device_data.depth_stencil_backups.begin(), device_data.depth_stencil_backups.end(),
+    [source](const auto &entry) { return entry.depth_stencil == source; });
+  if (backup == device_data.depth_stencil_backups.end()) return result;
+  resource sampled = backup->backup_texture;
+  uint64_t assignment = backup->content_identity;
   bool published = true;
-  if (using_backup)
+  if (runtime->get_device()->get_api() == device_api::d3d12)
   {
-    const auto backup = std::find_if(device_data.depth_stencil_backups.begin(), device_data.depth_stencil_backups.end(),
-      [source](const auto &entry) { return entry.depth_stencil == source; });
-    if (backup == device_data.depth_stencil_backups.end()) return result;
-    sampled = backup->backup_texture; assignment = backup->content_identity;
-    if (runtime->get_device()->get_api() == device_api::d3d12)
+    const auto &ticket = info.last_frame_stats.capture_ticket;
+    published = ticket && backup->published_ticket == ticket.id &&
+      backup->published_present == device_data.native_present_index;
+    if (!presentation)
     {
-      const auto &ticket = info.last_frame_stats.capture_ticket;
-      published = ticket && backup->published_ticket == ticket.id &&
-        backup->published_present == device_data.native_present_index;
-      if (!presentation)
-      {
-        sampled = {ticket.texture}; assignment = ticket.resource_id;
-        published = bool(ticket);
-      }
+      sampled = {ticket.texture}; assignment = ticket.resource_id;
+      published = bool(ticket);
     }
   }
   const auto region = effective_capture_region(info);
@@ -95,14 +90,12 @@ static captured_depth capture_record(effect_runtime *runtime, const generic_dept
   out.active = info.last_frame_stats.total.has_work();
   out.preserved = info.last_frame_stats.copied_during_frame && published;
   out.ambiguous = info.last_frame_stats.copy_provenance_ambiguous;
-  out.direct = !using_backup;
   out.drawn_beyond = drawn_beyond(region, info);
-  result.end_of_frame = info.last_frame_stats.end_of_frame_copy;
   auto &depth = result.metadata;
   depth.source_resource = source; depth.resource = sampled; depth.shader_resource = view;
   depth.width = out.shape.width; depth.height = out.shape.height;
   depth.x = region.x; depth.y = region.y; depth.active_width = region.width; depth.active_height = region.height;
-  depth.source_id = identity; depth.backup_id = using_backup ? assignment : 0;
+  depth.source_id = identity; depth.backup_id = assignment;
   depth.layout_epoch = info.layout_epoch; depth.frame_index = info.last_used_in_frame; depth.runtime_epoch = data.runtime_epoch;
   depth.detected_orientation = info.orientation_evidence.detected();
   depth.orientation_agreeing_frames = info.orientation_evidence.agreeing_frames();
@@ -116,7 +109,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool validate_capture_record(effect_runtime *runti
   const generic_depth_device_data &device_data, const sunshine_depth_capture::capture_record &record)
 {
   const auto current = capture_record(runtime, data, device_data, resource{record.source}, record.identity,
-    resource_view{record.view}, !record.direct, record.capture_after).record;
+    resource_view{record.view}, record.capture_after).record;
   return current.current(device_data.native_present_index, device_data.frame_index, data.runtime_epoch) &&
     current.sampled == record.sampled && current.assignment == record.assignment && current.layout == record.layout &&
     current.shape == record.shape && current.frame == record.frame && current.present == record.present;
@@ -258,7 +251,7 @@ static void publish_preserved_depth(effect_runtime *runtime, command_list *comma
 {
   auto &data = *runtime->get_private_data<generic_depth_data>();
   const auto frame = device_data.frame_index, present = device_data.native_present_index;
-  const auto current = capture_record(runtime, data, device_data, source, identity, {}, true, capture_after, false);
+  const auto current = capture_record(runtime, data, device_data, source, identity, {}, capture_after, false);
   if (!current.record.current(present, frame, data.runtime_epoch)) return;
   sunshine_streamline::depth_capture::preservation_ticket ticket;
   resource destination{};
@@ -309,7 +302,7 @@ static void preserve_d3d12_at_effects(effect_runtime *runtime, command_list *com
     if (info.last_used_in_frame != frame || !info.last_frame_stats.total.has_work() || info.last_frame_stats.copy_provenance_ambiguous ||
       info.last_frame_stats.ends_undefined()) return;
     capture = !info.last_frame_stats.copied_during_frame &&
-      !info.last_frame_stats.preservation_reservation && (info.desc.usage & resource_usage::copy_source) != 0;
+      !info.last_frame_stats.preservation_reservation;
     if (capture) {
       static std::atomic<uint64_t> next_reservation{1};
       reservation = next_reservation.fetch_add(1, std::memory_order_relaxed);
@@ -347,7 +340,6 @@ static void preserve_d3d12_at_effects(effect_runtime *runtime, command_list *com
       }
       stats.capture_ticket = std::move(ticket);
       stats.copied_during_frame = true; stats.copied_viewport = copied_viewport;
-      stats.end_of_frame_copy = true;
       observe_preserved_layout(found->second, stats);
     }
   }
@@ -385,8 +377,7 @@ static void preserve_depth_at_effects(effect_runtime *runtime, command_list *cmd
       device_data.native_depth_present_index != present || !frame || (capture_after && frame <= capture_after)) return;
     const auto &info = found->second;
     if (info.last_used_in_frame != frame || !info.last_frame_stats.total.has_work() ||
-      info.last_frame_stats.copied_during_frame || info.last_frame_stats.copy_provenance_ambiguous ||
-      (info.desc.usage & resource_usage::copy_source) == 0) return;
+      info.last_frame_stats.copied_during_frame || info.last_frame_stats.copy_provenance_ambiguous) return;
     // The copy holds what the source holds now: a game that cleared or
     // reused it after its scene leaves flat depth here, and no earlier
     // copy point exists (on D3D11/12 the content checks refuse it).
@@ -415,7 +406,6 @@ static void preserve_depth_at_effects(effect_runtime *runtime, command_list *cmd
   stats.copied_during_frame = true;
   stats.copied_viewport = copied_viewport;
   stats.copy_provenance_ambiguous = false;
-  stats.end_of_frame_copy = true;
   observe_preserved_layout(found->second, stats);
 }
 
@@ -457,7 +447,7 @@ static generic_depth_data::member_view *select_captured_depth(effect_runtime *ru
   // selector moves on, so a recreated scene can still take over as its peer.
   const released_sources routing {runtime->get_device(), device_data, anchor};
   const auto observations = capture_observations(data, device_data.frame_index, snapshot, &routing);
-  const auto group = data.capture_budget.update(anchor, observations, false);
+  const auto group = data.capture_budget.update(anchor, observations);
   data.anchor_depth_stencil = selected;
   data.anchor_identity = anchor;
   data.rotating = group.count > 1;
@@ -479,7 +469,7 @@ static generic_depth_data::member_view *select_captured_depth(effect_runtime *ru
       if (slot == data.member_views.end()) break; // Bounded retirement; never wait or allocate a ninth cached view.
       const auto source = std::find_if(snapshot.begin(), snapshot.end(), [&](const auto &entry) { return entry.second.identity == group.members[i]; });
       if (source == snapshot.end()) continue;
-      if (data.selected_identity == source->second.identity && data.selected_shader_resource != 0 && data.using_backup_texture)
+      if (data.selected_identity == source->second.identity && data.selected_shader_resource != 0)
       {
         *slot = {source->first, source->second.identity, 0, data.selected_shader_resource}; // Transfer existing ownership.
         continue;
@@ -514,7 +504,7 @@ static generic_depth_data::member_view *select_captured_depth(effect_runtime *ru
       preserve_depth_at_effects(runtime, cmd_list, device_data, member.source, member.identity, member.capture_after);
       const auto observed = std::find_if(observations.begin(), observations.end(), [anchor](const auto &o) { return o.id == anchor; });
       anchor_shown = observed != observations.end() && observed->qualified &&
-        capture_record(runtime, data, device_data, member.source, member.identity, member.view, true, member.capture_after)
+        capture_record(runtime, data, device_data, member.source, member.identity, member.view, member.capture_after)
           .record.renderable(device_data.native_present_index, device_data.frame_index, data.runtime_epoch);
       break;
     }
@@ -576,11 +566,10 @@ static generic_depth_data::member_view *select_captured_depth(effect_runtime *ru
     if (source == snapshot.end()) continue;
     resource_view view {};
     uint64_t floor = 0;
-    bool backup = true;
     for (const auto &entry : data.member_views)
       if (entry.identity == group.members[i] && entry.view != 0) { view = entry.view; floor = entry.capture_after; break; }
-    if (view == 0 && data.selected_identity == group.members[i]) { view = data.selected_shader_resource; backup = data.using_backup_texture; }
-    const auto captured = capture_record(runtime, data, device_data, source->first, source->second.identity, view, backup, floor);
+    if (view == 0 && data.selected_identity == group.members[i]) view = data.selected_shader_resource;
+    const auto captured = capture_record(runtime, data, device_data, source->first, source->second.identity, view, floor);
     data.captures.records[data.captures.count] = captured.record;
     ++data.captures.count;
   }

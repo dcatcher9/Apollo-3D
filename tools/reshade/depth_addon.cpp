@@ -856,7 +856,6 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
     data.selected_identity = selected_id;
     data.selected_desc = selected_depth_stencil_info->desc;
     data.selected_shader_resource = member_binding->view;
-    data.using_backup_texture = true;
   }
   data.capture_ready = false;
   data.held = false;
@@ -877,12 +876,10 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
   {
     assert(selected_depth_stencil_info != nullptr);
 
-    const device_api api = device->get_api();
-
     depth_stencil_backup *depth_stencil_backup = device_data->find_depth_stencil_backup(selected_depth_stencil);
 
     if (selected_depth_stencil != data.selected_depth_stencil || selected_id != data.selected_identity || data.selected_shader_resource == 0 ||
-      (data.raw_scene_requested && depth_stencil_backup == nullptr))
+      depth_stencil_backup == nullptr)
     {
       // Untrack previous depth-stencil first, so that backup texture can potentially be reused
       if (data.selected_depth_stencil != 0)
@@ -890,7 +887,6 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
         if (!owns_member_view(data, data.selected_shader_resource))
           device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
 
-        data.using_backup_texture = false;
         data.selected_depth_stencil = { 0 };
       }
       data.selected_shader_resource = { 0 };
@@ -926,7 +922,6 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
       else
         data.selected_shader_resource = prev_shader_resource;
 
-      data.using_backup_texture = true;
       data.selected_depth_stencil = selected_depth_stencil;
       data.selected_identity = selected_id;
       data.selected_desc = selected_depth_stencil_info->desc;
@@ -935,27 +930,16 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
     const bool source_active = selected_depth_stencil_info->last_used_in_frame == device_data->frame_index &&
       selected_depth_stencil_info->last_frame_stats.total.has_work();
 
-    if (data.using_backup_texture)
-    {
-      assert(depth_stencil_backup != nullptr && depth_stencil_backup->backup_texture != 0);
-      const resource backup_texture = depth_stencil_backup->backup_texture;
+    assert(depth_stencil_backup != nullptr && depth_stencil_backup->backup_texture != 0);
+    const resource backup_texture = depth_stencil_backup->backup_texture;
 
-      // A capture member's copy was made by select_captured_depth.
-      if (!member_binding)
-        preserve_depth_at_effects(runtime, cmd_list, *device_data, selected_depth_stencil, selected_id);
+    // A capture member's copy was made by select_captured_depth.
+    if (!member_binding)
+      preserve_depth_at_effects(runtime, cmd_list, *device_data, selected_depth_stencil, selected_id);
 
-      cmd_list->barrier(backup_texture, resource_usage::copy_dest, resource_usage::shader_resource);
-    }
-    else
-    {
-      // Unset current depth-stencil view, in case it is bound to an effect as a shader resource (which will fail if it is still bound on output)
-      if (api <= device_api::d3d11)
-        cmd_list->bind_render_targets_and_depth_stencil(0, nullptr);
-
-      cmd_list->barrier(selected_depth_stencil, resource_usage::depth_stencil | resource_usage::shader_resource, resource_usage::shader_resource);
-    }
+    cmd_list->barrier(backup_texture, resource_usage::copy_dest, resource_usage::shader_resource);
     auto captured = capture_record(runtime, data, *device_data, data.selected_depth_stencil,
-      data.selected_identity, data.selected_shader_resource, data.using_backup_texture,
+      data.selected_identity, data.selected_shader_resource,
       member_binding ? member_binding->capture_after : 0);
     // A source selected only to be held (routing chose none: no qualified
     // current copy) never shows its own copy; a later copy into its backup
@@ -974,10 +958,9 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
     data.selected_record = data.held ? data.shown.record : captured.record;
     data.selected_capture = data.held ? data.shown.metadata : captured.metadata;
     if (data.held) data.selected_capture.reused_depth = true;
-    if (data.capture_ready)
-      ++(captured.end_of_frame ? data.end_of_frame_copy_frames : data.boundary_copy_frames);
+    if (data.capture_ready) ++data.end_of_frame_copy_frames;
     if (data.held) ++data.held_frames;
-    if (data.rotating && effects_may_read_depth && data.using_backup_texture && (data.capture_ready || data.held))
+    if (data.rotating && effects_may_read_depth && (data.capture_ready || data.held))
     {
       // Only a new ready capture is copied (a held one is the copy already
       // there). Its sampled texture is the selected view's backup, in the
@@ -1013,7 +996,6 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
       if (!owns_member_view(data, data.selected_shader_resource))
         device_data->untrack_depth_stencil(device, data.selected_depth_stencil);
 
-      data.using_backup_texture = false;
       data.selected_depth_stencil = { 0 };
       data.selected_shader_resource = { 0 };
     }
@@ -1056,12 +1038,11 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
 static void set_generic_sampling_state(effect_runtime *runtime, command_list *commands, const generic_depth_data &data, bool reading)
 {
   if (data.selected_shader_resource == 0) return;
-  const resource texture = data.using_backup_texture ?
-    runtime->get_device()->get_resource_from_view(data.selected_shader_resource) : data.selected_depth_stencil;
-  const resource_usage resting = data.using_backup_texture ? resource_usage::copy_dest : resource_usage::depth_stencil | resource_usage::shader_resource;
+  const resource texture = runtime->get_device()->get_resource_from_view(data.selected_shader_resource);
   if (reading && runtime->get_device()->get_api() <= device_api::d3d11)
     commands->bind_render_targets_and_depth_stencil(0, nullptr);
-  commands->barrier(texture, reading ? resting : resource_usage::shader_resource, reading ? resource_usage::shader_resource : resting);
+  commands->barrier(texture, reading ? resource_usage::copy_dest : resource_usage::shader_resource,
+    reading ? resource_usage::shader_resource : resource_usage::copy_dest);
 }
 static void finish_depth_frame(effect_runtime *runtime, command_list *cmd_list)
 {

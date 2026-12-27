@@ -25,7 +25,7 @@ static void log_depth_status(generic_depth_data &data)
   // source changes share the status rate limit; binding errors remain
   // immediate. Logging must never turn physical rotation into per-frame I/O.
   // The copy counts alone repeat the line at most every 10 s.
-  const uint64_t copy_frames = data.boundary_copy_frames + data.end_of_frame_copy_frames + data.held_frames + data.end_of_frame_refused;
+  const uint64_t copy_frames = data.end_of_frame_copy_frames + data.held_frames + data.end_of_frame_refused;
   if (data.status_log.due(sunshine_game3d::clock::game_now(), selection_changed || binding_changed,
     binding_changed && data.binding_state == depth_binding_state::binding_failed,
     copy_frames != data.logged_copy_frames))
@@ -33,14 +33,14 @@ static void log_depth_status(generic_depth_data &data)
     char message[1024];
     const auto proven = sunshine_streamline::depth_capture::proven_counts();
     std::snprintf(message, std::size(message),
-      "Sunshine 3D depth: %s; source=%llu %ux%u %s; %s; %s; ready_copies boundary=%llu end_of_frame=%llu held=%llu; "
+      "Sunshine 3D depth: %s; source=%llu %ux%u %s; %s; %s; ready_copies end_of_frame=%llu held=%llu; "
       "end_of_frame_refused=%llu last=%s; proven tracked=%llu unobserved={unrecorded=%llu unreported=%llu invalidated=%llu "
       "missed_reset=%llu uncovered=%llu} changed_copies=%llu latched=%llu%s earlier_layout={copied=%llu refused=%llu} "
       "copy_out={made=%llu ring_busy=%llu failed=%llu predicted=%llu taken=%llu unstored=%llu released=%llu skipped=%llu "
       "lost=%llu reader_moves=%llu move_unreadable=%llu}",
       binding_state_name(data.binding_state), static_cast<unsigned long long>(data.selected_identity),
       data.selected_desc.texture.width, data.selected_desc.texture.height, format_to_string(data.selected_desc.texture.format),
-      data.selection_reason, data.binding_detail, static_cast<unsigned long long>(data.boundary_copy_frames),
+      data.selection_reason, data.binding_detail,
       static_cast<unsigned long long>(data.end_of_frame_copy_frames), static_cast<unsigned long long>(data.held_frames),
       static_cast<unsigned long long>(data.end_of_frame_refused),
       sunshine_streamline::depth_capture::name(data.end_of_frame_refusal), static_cast<unsigned long long>(proven.tracked),

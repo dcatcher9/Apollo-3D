@@ -44,7 +44,7 @@ namespace sunshine_depth_capture {
       *this = {};
       sources_.epoch = epoch;
     }
-    source_set update(std::uint64_t anchor, const std::vector<source_observation> &live, bool single_anchor) {
+    source_set update(std::uint64_t anchor, const std::vector<source_observation> &live) {
       const auto find = [&](std::uint64_t id) {
         return std::find_if(live.begin(), live.end(), [id](const auto &o) { return id && o.id == id; });
       };
@@ -62,38 +62,36 @@ namespace sunshine_depth_capture {
         kept[next.count++] = o;
       };
       append(*primary);
-      if (!single_anchor) {
-        // A temporarily inactive/flat member still owns the same capture slot
-        // and numeric basis. Remove it only on authoritative tuple change or
-        // replacement by a newly qualified working source when the budget is
-        // full (an unqualified or idle member, the longest unused first).
-        for (unsigned i = 0; i != sources_.count && next.count < maximum_sources; ++i) {
-          const auto old = find(sources_.members[i]);
-          if (old == live.end() || old->id == anchor || !(old->shape == primary->shape) ||
-              old->layout != retained_[i].layout || !(old->shape == retained_[i].shape)) continue;
-          append(*old);
-        }
-        std::vector<const source_observation *> candidates;
-        for (const auto &o : live)
-          if (o.id && o.qualified && o.shape == primary->shape &&
-              std::find(next.members.begin(), next.members.begin() + next.count, o.id) == next.members.begin() + next.count)
-            candidates.push_back(&o);
-        // Working sources join first, idle ones only fill the slots left: by
-        // lifetime order alone, the idle members of an abandoned set of the
-        // same geometry would take the slots and keep a working peer out.
-        std::sort(candidates.begin(), candidates.end(), [](const auto *a, const auto *b) {
-          return a->idle != b->idle ? !a->idle : a->id < b->id;
-        });
-        for (const auto *o : candidates) {
-          if (next.count < maximum_sources) append(*o);
-          else if (o->idle) break;
-          else {
-            unsigned replace = maximum_sources;
-            for (unsigned i = 1; i != next.count; ++i)
-              if ((!kept[i].qualified || kept[i].idle) && (replace == maximum_sources || kept[i].last_used < kept[replace].last_used)) replace = i;
-            if (replace == maximum_sources) break;
-            next.members[replace] = o->id; kept[replace] = *o;
-          }
+      // A temporarily inactive/flat member still owns the same capture slot
+      // and numeric basis. Remove it only on authoritative tuple change or
+      // replacement by a newly qualified working source when the budget is
+      // full (an unqualified or idle member, the longest unused first).
+      for (unsigned i = 0; i != sources_.count && next.count < maximum_sources; ++i) {
+        const auto old = find(sources_.members[i]);
+        if (old == live.end() || old->id == anchor || !(old->shape == primary->shape) ||
+            old->layout != retained_[i].layout || !(old->shape == retained_[i].shape)) continue;
+        append(*old);
+      }
+      std::vector<const source_observation *> candidates;
+      for (const auto &o : live)
+        if (o.id && o.qualified && o.shape == primary->shape &&
+            std::find(next.members.begin(), next.members.begin() + next.count, o.id) == next.members.begin() + next.count)
+          candidates.push_back(&o);
+      // Working sources join first, idle ones only fill the slots left: by
+      // lifetime order alone, the idle members of an abandoned set of the
+      // same geometry would take the slots and keep a working peer out.
+      std::sort(candidates.begin(), candidates.end(), [](const auto *a, const auto *b) {
+        return a->idle != b->idle ? !a->idle : a->id < b->id;
+      });
+      for (const auto *o : candidates) {
+        if (next.count < maximum_sources) append(*o);
+        else if (o->idle) break;
+        else {
+          unsigned replace = maximum_sources;
+          for (unsigned i = 1; i != next.count; ++i)
+            if ((!kept[i].qualified || kept[i].idle) && (replace == maximum_sources || kept[i].last_used < kept[replace].last_used)) replace = i;
+          if (replace == maximum_sources) break;
+          next.members[replace] = o->id; kept[replace] = *o;
         }
       }
       // Physical rotation never changes this generation. A real preferred
@@ -114,7 +112,7 @@ namespace sunshine_depth_capture {
       const std::vector<std::uint64_t> &ids) {
     const auto contains = [&ids](std::uint64_t id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
     if (contains(candidate)) return true;
-    const auto set = budget{}.update(candidate, observations, false);
+    const auto set = budget{}.update(candidate, observations);
     return std::any_of(set.members.begin(), set.members.begin() + set.count, contains);
   }
   // The same for two lists, `ids` and `more_ids`, from one set build (none
@@ -127,7 +125,7 @@ namespace sunshine_depth_capture {
     };
     std::pair<bool, bool> found {among(ids, candidate), among(more_ids, candidate)};
     if (found.first && found.second) return found;
-    const auto set = budget{}.update(candidate, observations, false);
+    const auto set = budget{}.update(candidate, observations);
     for (unsigned i = 0; i != set.count; ++i) {
       found.first = found.first || among(ids, set.members[i]);
       found.second = found.second || among(more_ids, set.members[i]);
@@ -141,7 +139,7 @@ namespace sunshine_depth_capture {
     std::uint64_t source{}, identity{}, sampled{}, assignment{}, view{};
     std::uint64_t runtime{}, present{}, frame{}, layout{}, capture_after{};
     geometry shape;
-    bool active{}, preserved{}, ambiguous{}, direct{};
+    bool active{}, preserved{}, ambiguous{};
     // The frame also drew past the crop's right or bottom edge: another view
     // shares the texture (sole_view, raw_alignment_assumed).
     bool drawn_beyond{};
@@ -151,7 +149,7 @@ namespace sunshine_depth_capture {
         runtime == expected_runtime && present == expected_present && frame == expected_frame && active && !ambiguous &&
         shape.width && shape.height && shape.extent_width && shape.extent_height && shape.x < shape.width && shape.y < shape.height &&
         shape.extent_width <= shape.width - shape.x && shape.extent_height <= shape.height - shape.y &&
-        (preserved || direct) && (!capture_after || frame > capture_after);
+        preserved && (!capture_after || frame > capture_after);
     }
     bool renderable(std::uint64_t expected_present, std::uint64_t expected_frame, std::uint64_t expected_runtime) const {
       return view && current(expected_present, expected_frame, expected_runtime);
@@ -182,9 +180,8 @@ namespace sunshine_depth_capture {
     std::uint64_t anchor{};
     std::array<std::uint64_t, maximum_sources> qualified{};
     unsigned count{};
-    bool single_anchor{};
   };
-  enum class selection_status { current_anchor, current_peer, no_current_copy, unqualified, anchor_missing };
+  enum class selection_status { current_anchor, current_peer, no_current_copy, unqualified };
   struct selection_result { std::uint64_t source{}; selection_status reason{selection_status::no_current_copy}; };
   inline const char *name(selection_status value) {
     switch (value) {
@@ -192,7 +189,6 @@ namespace sunshine_depth_capture {
       case selection_status::current_peer: return "current_peer";
       case selection_status::no_current_copy: return "no_current_copy";
       case selection_status::unqualified: return "unqualified";
-      case selection_status::anchor_missing: return "anchor_missing";
     }
     return "unknown";
   }
@@ -207,9 +203,8 @@ namespace sunshine_depth_capture {
       return std::find(preferred.qualified.begin(), preferred.qualified.begin() + preferred.count, id) !=
         preferred.qualified.begin() + preferred.count;
     };
-    if (current(preferred.anchor) && (preferred.single_anchor || qualified(preferred.anchor)))
+    if (current(preferred.anchor) && qualified(preferred.anchor))
       return {preferred.anchor, selection_status::current_anchor};
-    if (preferred.single_anchor) return {0, selection_status::anchor_missing};
     for (unsigned i = 0; i != preferred.count; ++i)
       if (current(preferred.qualified[i])) return {preferred.qualified[i], selection_status::current_peer};
     for (unsigned i = 0; i != captures.count; ++i)

@@ -23,12 +23,12 @@ namespace {
     for (unsigned i = 0; i != result.count; ++i) result.records[i] = copy(i + 1);
     return result;
   }
-  preference preferred() { return {1, {1, 2, 3, 0}, 3, false}; }
+  preference preferred() { return {1, {1, 2, 3, 0}, 3}; }
 
   void allocation_is_not_selection() {
     budget slots;
     std::vector<source_observation> live {source(1, false), source(2, false), source(3)};
-    auto set = slots.update(1, live, false);
+    auto set = slots.update(1, live);
     require(set.count == 2 && set.members[0] == 1 && set.members[1] == 3,
       "Discovery anchor must allocate before qualification; unrelated unqualified sources cannot take slots");
     auto frames = captures();
@@ -36,8 +36,6 @@ namespace {
     require(choose_current(frames, ranking).source == 3, "Unqualified anchor overruled a qualified current copy");
     ranking.count = 0;
     require(choose_current(frames, ranking).reason == selection_status::unqualified, "Unqualified current storage rendered automatically");
-    ranking.single_anchor = true;
-    require(choose_current(frames, ranking).source == 1, "Single-anchor statistics choice was made dependent on automatic qualification");
   }
   void overlapping_copies_keep_anchor() {
     auto frames = captures(); auto ranking = preferred();
@@ -48,9 +46,6 @@ namespace {
     require(choose_current(frames, ranking).source == 3, "Same-copy ambiguity did not reject only its own source");
     frames.records[2].active = false;
     require(!choose_current(frames, ranking).source, "Stale/inactive storage rendered");
-    ranking.single_anchor = true;
-    require(choose_current(captures(), ranking).source == 1, "Exact single-anchor source not chosen");
-    require(choose_current(frames, ranking).reason == selection_status::anchor_missing, "Single-anchor choice silently switched resources");
   }
   void exact_currentness() {
     const auto good = copy(1);
@@ -81,8 +76,6 @@ namespace {
     require(challenger.current(20, 10, 3) && !challenger.renderable(20, 10, 3), "Probe sampling depends on a renderer SRV");
     auto fresh = good; fresh.capture_after = 9;
     require(fresh.current(20, 10, 3), "First later legal assignment capture rejected");
-    auto direct = good; direct.preserved = false; direct.direct = true;
-    require(direct.current(20, 10, 3), "Legal direct-access reference source rejected");
     auto frames = captures(); frames.runtime = 4;
     require(!choose_current(frames, preferred()).source, "Different runtime records accepted by capture set");
     frames = captures(); frames.count = maximum_sources + 1;
@@ -91,28 +84,25 @@ namespace {
   void retained_lifetimes_and_budget() {
     budget slots;
     std::vector<source_observation> live {source(1), source(2), source(3), source(4)};
-    auto first = slots.update(1, live, false);
+    auto first = slots.update(1, live);
     require(first.count == 4, "Qualified budget not filled");
     for (auto &item : live) { item.last_used = 0; item.qualified = false; }
-    auto idle = slots.update(1, live, false);
+    auto idle = slots.update(1, live);
     require(idle.members == first.members && idle.epoch == first.epoch, "Temporary inactivity/flat content evicted live numeric ownership");
     live.push_back(source(5));
-    auto replacement = slots.update(1, live, false);
+    auto replacement = slots.update(1, live);
     require(replacement.count == 4 && replacement.members[0] == 1 &&
       std::find(replacement.members.begin(), replacement.members.end(), 5) != replacement.members.end(), "New qualified source could not replace an unqualified peer within bounded budget");
     live.erase(std::remove_if(live.begin(), live.end(), [](const auto &o) { return o.id == 3; }), live.end());
-    auto destroyed = slots.update(1, live, false);
+    auto destroyed = slots.update(1, live);
     require(std::find(destroyed.members.begin(), destroyed.members.begin() + destroyed.count, 3) == destroyed.members.begin() + destroyed.count,
       "Destroyed source survived authoritative roster");
     for (auto &item : live) if (item.id == 5) { ++item.layout; item.shape.x = 1; --item.shape.extent_width; }
-    auto recrop = slots.update(1, live, false);
+    auto recrop = slots.update(1, live);
     require(std::find(recrop.members.begin(), recrop.members.begin() + recrop.count, 5) == recrop.members.begin() + recrop.count,
       "Changed captured crop inherited compatible slot");
-    auto single = slots.update(1, live, true);
-    require(single.count == 1 && single.members[0] == 1 && single.epoch == first.epoch, "Same-source single anchor restarted capture generation");
-    require(slots.update(1, live, false).epoch == single.epoch, "Same-source return from a single anchor restarted capture generation");
     live.push_back(source(100));
-    auto changed = slots.update(100, live, false);
+    auto changed = slots.update(100, live);
     require(changed.epoch > first.epoch && changed.members[0] == 100, "New anchor outside budget did not replace generation");
   }
   // An idle source (no work within the activity grace: a set the game stopped
@@ -124,27 +114,27 @@ namespace {
     const auto idle = [](std::uint64_t id) { auto o = source(id); o.idle = true; return o; };
     budget fresh;
     const std::vector<source_observation> crowded {idle(1), idle(2), idle(3), source(10), source(11)};
-    auto set = fresh.update(10, crowded, false);
+    auto set = fresh.update(10, crowded);
     require(set.count == 4 && set.members[0] == 10 && set.members[1] == 11 && set.members[2] == 1 && set.members[3] == 2,
       "Idle same-geometry peers with older lifetimes filled a new capture set and kept its working peer out");
     budget resume;
     const std::vector<source_observation> resuming {source(10), idle(11), idle(12)};
-    set = resume.update(10, resuming, false);
+    set = resume.update(10, resuming);
     require(set.count == 3 && set.members[1] == 11 && set.members[2] == 12,
       "Idle peers lost the spare slots that let a resuming set's first turns be current");
     budget slots;
     std::vector<source_observation> live {source(1), source(2), source(3), source(4)};
-    const auto first = slots.update(1, live, false);
+    const auto first = slots.update(1, live);
     for (auto &item : live) if (item.id != 1) item.idle = true;
-    const auto paused = slots.update(1, live, false);
+    const auto paused = slots.update(1, live);
     require(paused.members == first.members && paused.count == 4, "A pausing member lost its slot while no working source needed it");
     live.push_back(source(5));
-    const auto replaced = slots.update(1, live, false);
+    const auto replaced = slots.update(1, live);
     require(replaced.count == 4 && replaced.members[0] == 1 &&
       std::find(replaced.members.begin(), replaced.members.end(), 5) != replaced.members.end(),
       "A working qualified source could not take an idle member's slot in a full capture set");
     live.push_back(idle(6));
-    const auto later = slots.update(1, live, false);
+    const auto later = slots.update(1, live);
     require(std::find(later.members.begin(), later.members.begin() + later.count, 6) == later.members.begin() + later.count,
       "An idle source took a capture slot");
   }

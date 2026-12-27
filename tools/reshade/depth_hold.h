@@ -394,7 +394,7 @@ inline bool generic_capture_matches(const Data &data, uint32_t color_width,
   const auto &shown = data.shown;
   const auto &record = shown.record;
   return !(data.hold_verdict != hold_gate::open ||
-    !record.identity || record.direct || !shown.content_serial || !data.using_backup_texture ||
+    !record.identity || !shown.content_serial ||
     record.runtime != data.runtime_epoch || shown.anchor != data.anchor_identity ||
     record.identity != data.selected_identity || record.source != data.selected_depth_stencil.handle ||
     record.view != data.selected_shader_resource.handle ||

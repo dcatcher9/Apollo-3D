@@ -92,10 +92,7 @@ static void on_bind_viewport(command_list *cmd_list, uint32_t first, uint32_t co
   if (auto *const state = cmd_list->get_private_data<state_tracking>())
     state->current_viewport = viewport[0];
 }
-// No binding is a copy point (Generic depth copies at the end of the frame),
-// so the binding kind, an actual OMSetRenderTargets or a render pass's
-// synthesized one, is unused.
-SUNSHINE_DEPTH_ADDON_INTERNAL void on_bind_depth_stencil_impl(command_list *cmd_list, resource_view depth_stencil_view, bool)
+static void on_bind_depth_stencil(command_list *cmd_list, uint32_t, const resource_view *, resource_view depth_stencil_view)
 {
   auto *const recording = cmd_list->get_private_data<state_tracking>();
   if (recording == nullptr) return;
@@ -104,10 +101,6 @@ SUNSHINE_DEPTH_ADDON_INTERNAL void on_bind_depth_stencil_impl(command_list *cmd_
   const resource depth_stencil = (depth_stencil_view != 0) ? cmd_list->get_device()->get_resource_from_view(depth_stencil_view) : resource { 0 };
 
   state.current_depth_stencil = depth_stencil;
-}
-static void on_bind_depth_stencil(command_list *cmd_list, uint32_t, const resource_view *, resource_view depth_stencil_view)
-{
-  on_bind_depth_stencil_impl(cmd_list, depth_stencil_view, true);
 }
 // A depth-stencil view's resource, and whether the view's first level and
 // layer are the plane Generic samples and copies (subresource 0).
@@ -219,7 +212,7 @@ static bool on_begin_render_pass_with_depth_stencil(command_list *cmd_list, uint
       state.render_pass_depth = target.depth_stencil;
   }
 
-  on_bind_depth_stencil_impl(cmd_list, depth_stencil_desc != nullptr ? depth_stencil_desc->view : resource_view {}, false);
+  on_bind_depth_stencil(cmd_list, 0, nullptr, depth_stencil_desc != nullptr ? depth_stencil_desc->view : resource_view {});
   return false;
 }
 

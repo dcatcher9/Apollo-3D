@@ -204,14 +204,7 @@ static void prepare_probe_target(effect_runtime *runtime, command_list *cmd_list
     return;
   }
 
-  if ((info.desc.usage & resource_usage::copy_source) != 0)
-    preserve_depth_at_effects(runtime, cmd_list, device_data, target, info.identity, data.challenger_started_frame);
-  else if (device_data.frame_index > data.challenger_started_frame + 120)
-  {
-    // No copy is missing data, not proof of a flat source. Move on so a single
-    // incompatible buffer cannot stop probing other low-draw candidates.
-    release_challenger(runtime, data);
-  }
+  preserve_depth_at_effects(runtime, cmd_list, device_data, target, info.identity, data.challenger_started_frame);
 }
 
 static sunshine_camera_binding::selection_key raw_selection_key(effect_runtime *runtime, const generic_depth_data &data,
@@ -368,14 +361,12 @@ static void sample_probe_target(effect_runtime *runtime, command_list *cmd_list,
     { capture_after = member.capture_after; retained = true; break; }
   if (!retained && target != data.selected_depth_stencil && (target != data.challenger_depth_stencil ||
     device_data->frame_index <= data.challenger_started_frame)) return;
-  const auto captured = capture_record(runtime, data, *device_data, target, info.identity, {}, true, capture_after);
+  const auto captured = capture_record(runtime, data, *device_data, target, info.identity, {}, capture_after);
   if (!captured.record.current(device_data->native_present_index, device_data->frame_index, data.runtime_epoch)) return;
 
   depth_stencil_backup *const backup = device_data->find_depth_stencil_backup(target);
-  if (backup == nullptr || backup->backup_texture == 0)
-    return; // Direct-access D3D11 sources are left untouched until they have a backup.
-  if (backup->backup_texture.handle != captured.record.sampled || backup->content_identity != captured.record.assignment ||
-    info.layout_epoch != captured.record.layout) return;
+  if (backup == nullptr || backup->backup_texture.handle != captured.record.sampled ||
+    backup->content_identity != captured.record.assignment || info.layout_epoch != captured.record.layout) return;
   sunshine_depth::sample_request request;
   request.collect_range = data.raw_scene_requested;
   request.token = info.identity;

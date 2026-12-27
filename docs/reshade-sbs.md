@@ -4482,11 +4482,9 @@ still used its claim.
 
 The Generic status line (`Sunshine 3D depth:`) ends with five groups of counts since the runtime
 started:
-- `ready_copies boundary=N end_of_frame=M held=H`: the ready Presents whose capture was not an
-  end-of-frame copy, those whose ready capture was the end-of-frame copy, and the Presents that
-  held the previous Present's capture within the source age ([Selecting scene
-  depth](#selecting-scene-depth)). No copy is made at a clear, unbind or clear-like draw any more,
-  so `boundary` is always 0; the field keeps its name so the line keeps its shape.
+- `ready_copies end_of_frame=M held=H`: the Presents that showed their own end-of-frame copy, and
+  the Presents that held the previous Present's capture within the source age ([Selecting scene
+  depth](#selecting-scene-depth)).
 - `end_of_frame_refused=R last=<stage>`: end-of-frame copies the capture owner refused, with the
   latest refusal's stage (`missing_state` when nothing proves the state).
 - `proven tracked=T unobserved={unrecorded=.. unreported=.. invalidated=.. missed_reset=..

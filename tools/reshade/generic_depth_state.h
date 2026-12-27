@@ -227,12 +227,8 @@ struct __declspec(uuid("c072221d-786d-4b6d-8f0b-52e0f325903e")) generic_depth_da
   const char *binding_detail = "Waiting for the game to create a depth buffer.";
   const char *selection_reason = "waiting for depth";
 
-  // The current depth shader resource view bound to shaders
-  // This can be created from either the selected depth-stencil resource (if it supports shader access) or from a backup resource
+  // The current depth shader resource view bound to shaders, always of the selected depth-stencil's backup resource
   resource_view selected_shader_resource = { 0 };
-
-  // True when the shader resource view was created from the backup resource, false when it was created from the original depth-stencil
-  bool using_backup_texture = false;
 
   // The view effects bind as DEPTH. Once an effect declares DEPTH, ReShade waits
   // for the whole GPU queue on every binding update, so it changes only when this view does, never
@@ -283,11 +279,11 @@ struct __declspec(uuid("c072221d-786d-4b6d-8f0b-52e0f325903e")) generic_depth_da
   uint64_t last_logged_id = 0;
   depth_binding_state last_logged_state = depth_binding_state::waiting_game;
   sunshine_diagnostics::log_gate status_log;
-  // Observation only: Presents whose ready capture was a boundary's copy or
-  // the end-of-frame copy, and end-of-frame copies the capture owner refused
-  // (the latest one's stage), reported on the status line (every 10 s at
-  // most while they change).
-  uint64_t boundary_copy_frames = 0, end_of_frame_copy_frames = 0, held_frames = 0, logged_copy_frames = 0;
+  // Observation only: Presents that showed their end-of-frame copy, Presents
+  // that held an earlier one, and end-of-frame copies the capture owner
+  // refused (the latest one's stage), reported on the status line (every 10 s
+  // at most while they change).
+  uint64_t end_of_frame_copy_frames = 0, held_frames = 0, logged_copy_frames = 0;
   uint64_t end_of_frame_refused = 0;
   sunshine_streamline::depth_capture::record_stage end_of_frame_refusal = sunshine_streamline::depth_capture::record_stage::not_attempted;
   // Observation only: these fields never participate in routing or readiness.

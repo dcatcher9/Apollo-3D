@@ -48,9 +48,6 @@ struct depth_stencil_frame_stats
   // and a render pass's depth CLEAR) or began a D3D12 render pass that DISCARDs it:
   // what was there is gone. The hold's cleared gate (judge_hold_gate) reads it.
   bool depth_erased = false;
-  // This frame's copy is the end-of-frame one (preserve_depth_at_effects).
-  // Counted for the status line only.
-  bool end_of_frame_copy = false;
   // total.last_viewport is the capture crop: the largest viewport drawn since
   // the last full depth clear. A clear followed by more drawing erased the
   // earlier extent, so a larger pass the game cleared away cannot widen the
