@@ -60,7 +60,7 @@ bool on_resolve_texture_region(command_list *cmd_list, resource source, uint32_t
   resource dest, uint32_t subresource, uint32_t dest_x, uint32_t dest_y, uint32_t dest_z, format);
 void resolve_transfer_lineage(state_tracking &state, const generic_depth_device_data &device_data);
 hold_gate judge_hold_gate(const depth_selection_snapshot &snapshot, const sunshine_depth_capture::capture_set &captures,
-  uint64_t held, uint64_t frame, uint32_t color_width, uint32_t color_height, bool resolve_depth, uint64_t grace);
+  uint64_t held, uint64_t frame, uint32_t color_width, uint32_t color_height, uint64_t grace);
 sunshine_streamline::provider::source_status describe_streamline_source(effect_runtime *runtime);
 sunshine_depth::selection_result choose_generic_source(sunshine_depth::selection_policy &selection,
   generic_depth_device_data &device_data, const depth_selection_snapshot &snapshot, uint64_t current_id, bool depth_present);

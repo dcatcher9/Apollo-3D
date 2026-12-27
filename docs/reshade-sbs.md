@@ -7364,8 +7364,8 @@ and held). Such a Present is mono from the first:
   depth discarded (a D3D12 render pass's `DISCARD`, at its start or its end), and none of it drew
   or received depth of its own. The game is showing a screen without its scene: a pause,
   inventory or loading screen, or a video, that keeps clearing depth.
-- *Cut:* a depth-stencil outside that set that passes the candidate shape test (single-sample, or
-  multisampled where the device resolves depth) drew although it had no work within the
+- *Cut:* a depth-stencil outside that set that passes the candidate shape test (also one that
+  cannot compete itself: multisampled, mipped or an array) drew although it had no work within the
   selector's activity grace (the three depth-active Presents before, as long as a candidate counts
   as active) and does not draw at the set's own cadence (its idle interval is not the interval
   between the last two working Presents of a set member whose next turn is still to come; on a

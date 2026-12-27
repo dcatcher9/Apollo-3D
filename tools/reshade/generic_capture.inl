@@ -117,10 +117,10 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool validate_capture_record(effect_runtime *runti
 
 SUNSHINE_DEPTH_ADDON_INTERNAL hold_gate judge_hold_gate(const depth_selection_snapshot &snapshot,
   const sunshine_depth_capture::capture_set &captures, uint64_t held, uint64_t frame,
-  uint32_t color_width, uint32_t color_height, bool resolve_depth, uint64_t grace)
+  uint32_t color_width, uint32_t color_height, uint64_t grace)
 {
   return sunshine_game3d::depth_output::judge_hold_gate(snapshot, captures, held, frame,
-    color_width, color_height, resolve_depth, grace,
+    color_width, color_height, grace,
     [](const auto &info, uint32_t width, uint32_t height) {
       return candidate_matches_shape(info, width, height);
     });

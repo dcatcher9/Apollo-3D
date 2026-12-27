@@ -844,8 +844,7 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
   // new depth work can hold only what that one showed.
   data.hold_verdict = data.hold_judged_frame != device_data->frame_index ?
     judge_hold_gate(current_depth_stencil_resources, data.captures, data.shown.record.identity, device_data->frame_index,
-      frame_width, frame_height, device->check_capability(device_caps::resolve_depth_stencil),
-      data.selection.active_grace_frames()) : hold_gate::open;
+      frame_width, frame_height, data.selection.active_grace_frames()) : hold_gate::open;
   data.hold_judged_frame = device_data->frame_index;
   const uint64_t selected_id = selected_depth_stencil_info ? selected_depth_stencil_info->identity : 0;
   if (member_binding)

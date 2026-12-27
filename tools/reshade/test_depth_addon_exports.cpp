@@ -495,7 +495,7 @@ static void check_hold_gates()
   };
   // Plays every source's frames through on_present's bookkeeping, then
   // judges the last frame with `set` as the capture set and `held` held.
-  const auto judge = [&](const std::vector<source> &sources, const std::vector<unsigned> &set, unsigned held = 1, bool resolve = false) {
+  const auto judge = [&](const std::vector<source> &sources, const std::vector<unsigned> &set, unsigned held = 1) {
     std::unordered_map<resource, depth_stencil_resource, resource_hash> resources;
     uint64_t frames = 0;
     for (unsigned i = 0; i != sources.size(); ++i)
@@ -512,7 +512,7 @@ static void check_hold_gates()
     sunshine_depth_capture::capture_set captures;
     for (const unsigned id : set) captures.records[captures.count++].identity = id;
     const auto snapshot = snapshot_depth_selection(resources);
-    return judge_hold_gate(snapshot, captures, held, frames, color_width, color_height, resolve,
+    return judge_hold_gate(snapshot, captures, held, frames, color_width, color_height,
       sunshine_depth::selection_policy {}.active_grace_frames());
   };
   using w = work;
@@ -556,10 +556,8 @@ static void check_hold_gates()
     "A set member resuming after a long gap lent that gap as a cadence to a scene starting in another buffer");
   require_snapshot(judge({ { 1920, 1080, 1, { w::draw, w::draw, w::none } }, { 1920, 1080, 1, { w::clear, w::clear, w::draw } } }, { 1 }) == hold_gate::cut,
     "A source that only cleared on the previous frame and now draws held the previous scene");
-  require_snapshot(judge({ { 1920, 1080, 1, { w::draw, w::draw, w::none } }, { 1920, 1080, 4, { w::none, w::none, w::draw } } }, { 1 }, 1, true) == hold_gate::cut,
-    "A resolvable multisampled scene starting now held the previous scene");
-  require_snapshot(judge({ { 1920, 1080, 1, { w::draw, w::draw, w::none } }, { 1920, 1080, 4, { w::none, w::none, w::draw } } }, { 1 }) == hold_gate::open,
-    "A multisampled buffer that cannot be resolved (no candidate) refused the hold");
+  require_snapshot(judge({ { 1920, 1080, 1, { w::draw, w::draw, w::none } }, { 1920, 1080, 4, { w::none, w::none, w::draw } } }, { 1 }) == hold_gate::cut,
+    "A multisampled scene starting now held the previous scene");
   require_snapshot(judge({ { 1920, 1080, 1, { w::draw, w::draw, w::none } }, { 1024, 1024, 1, { w::none, w::none, w::draw } } }, { 1 }) == hold_gate::open,
     "A buffer of another aspect (a shadow map) refused the hold");
   require_snapshot(judge({ { 1920, 1080, 1, { w::draw, w::draw, w::none } }, { 1920, 1080, 1, { w::none, w::none, w::copy } } }, { 1 }) == hold_gate::open,

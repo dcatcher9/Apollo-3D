@@ -324,7 +324,8 @@ enum class hold_gate { open, cleared, cut };
 //   this one, as long as a candidate still counts as active) and does not
 //   draw at the set's cadence: a scene pass that starts now in another buffer
 //   (a cutscene, photo mode or 3D menu), so the held depth would be another
-//   camera's.
+//   camera's. One that cannot compete itself (multisampled, mipped or an
+//   array) counts too.
 // Either way the Present holds nothing: it is mono. A set left untouched keeps
 // its hold (a frame presented twice, frame generation, a colour-only pass, the
 // Presents an every-other-Present source skips), and so does one that worked
@@ -345,7 +346,7 @@ enum class hold_gate { open, cleared, cut };
 template<class Snapshot, class MatchesShape>
 inline hold_gate judge_hold_gate(const Snapshot &snapshot,
   const sunshine_depth_capture::capture_set &captures, uint64_t held, uint64_t frame,
-  uint32_t color_width, uint32_t color_height, bool resolve_depth, uint64_t grace, MatchesShape &&candidate_matches_shape)
+  uint32_t color_width, uint32_t color_height, uint64_t grace, MatchesShape &&candidate_matches_shape)
 {
   constexpr auto none = std::numeric_limits<uint64_t>::max();
   const auto in_set = [&](uint64_t id) {
@@ -378,7 +379,7 @@ inline hold_gate judge_hold_gate(const Snapshot &snapshot,
   for (const auto &[value, info] : snapshot)
   {
     if (info.last_used_in_frame != frame || in_set(info.identity) || !info.last_frame_stats.total.drew() ||
-      !(info.desc.texture.samples <= 1 || resolve_depth) || !candidate_matches_shape(info, color_width, color_height)) continue;
+      !candidate_matches_shape(info, color_width, color_height)) continue;
     const auto idle = info.prior_work_frame == none ? none : frame - info.prior_work_frame;
     if (idle > grace && (skipped || std::find(cadence.begin(), cadence.begin() + cadences, idle) == cadence.begin() + cadences))
       return hold_gate::cut;
