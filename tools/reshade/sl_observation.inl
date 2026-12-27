@@ -320,6 +320,18 @@ namespace sunshine_streamline {
       if (!update.commit()) { ++history_loss; metadata_write_lost(update, __func__, 1283, details); return; }
       if (fg_frame && begins) depth_capture::frame_generation_frame(fg_epoch, viewport, fg_enabled_tick);
     }
+    // The SDK refused a constants call: its frame keeps the constants already
+    // accepted for it, if any, and no older camera of the viewport stands in
+    // for them. The frame's tags, other frames and other viewports keep
+    // theirs. False when the write was lost.
+    bool drop_camera(std::uint32_t viewport, const frame_identity &identity, std::uint64_t ticket, std::uint64_t serial) {
+      auto update = write_metadata(ticket);
+      if (!update) return false;
+      for (auto &record : update->records)
+        if (record.used && record.viewport == viewport && record.camera_serial < serial && !same_frame(record.camera_frame, identity))
+          record.camera_frame = {};
+      return update.commit();
+    }
     void store_tags(batch &values) {
       if (!values.valid_viewport || !current(values.observation)) return;
       auto details = loss_context;
@@ -711,7 +723,7 @@ namespace sunshine_streamline {
       if (diagnostic.session) dump_metadata::finish_sl_call(diagnostic, sdk_ok);
       if (sample && sdk_ok && valid_viewport)
         store_camera(id, camera, decoded, 0, false, reinterpret_cast<std::uintptr_t>(&frame), ticket, identity, serial, loss, entry_tick);
-      else if (sample && current(ticket))
+      else if (sample && (sdk_ok || !valid_viewport || !drop_camera(id, identity, ticket, serial)) && current(ticket))
         lose(!sdk_ok ? loss_diagnostics::reason::sdk_failure : loss_diagnostics::reason::invalid_input, __func__, 2474);
       SetLastError(outgoing);
       return result;
@@ -922,11 +934,11 @@ namespace sunshine_streamline {
       const DWORD outgoing = GetLastError();
       const bool sdk_ok = sdk_accepted(result);
       loss_context.sdk_result = result; loss_context.has_sdk_result = true;
-      if (current(ticket)) {
+      // A failed request is no new token and changes no known one.
+      if (sdk_ok && current(ticket)) {
         abi_v2::frame_token *returned{};
-        if (!sdk_ok || !index_ok || !read(&token, returned) || !returned) {
-          invalid_observation(!sdk_ok ? loss_diagnostics::reason::sdk_failure : loss_diagnostics::reason::invalid_input,
-            __func__, 3053);
+        if (!index_ok || !read(&token, returned) || !returned) {
+          invalid_observation(loss_diagnostics::reason::invalid_input, __func__, 3053);
         } else {
           const auto address = reinterpret_cast<std::uintptr_t>(returned);
           // Requesting the same caller-supplied index again returns that frame's

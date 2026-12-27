@@ -4128,8 +4128,8 @@ it reconstructs inverse distance directly and does not require a camera matrix.
 A successful batch may clear an old depth tag and supply an alternate in either order.
 A clear or replacement is an observed fact: later evaluations see the new tag set, while earlier
 evaluations and their copies keep the tags they were given. Repeated successful null clears are
-idempotent. Tags and cameras recorded before a failed SDK call or an observation loss are never
-revalidated for later evaluations.
+idempotent. Tags and cameras recorded before a failed tag or evaluate call or an observation loss
+are never revalidated for later evaluations.
 The ordered API tags share one pending-evaluation lifetime. An intermediate failed tag cannot
 interrupt that lifetime; after it resolves, a known unsupported capture is not pending GPU work
 and cannot authorize holding historical stereo. Metadata nominations prefer their reserved slots
@@ -5605,7 +5605,11 @@ most every 5 s, `untags=` total, `resource=null` or `null_native`); the
 `zero-base resource compatibility` line is written only for a tag with a real native.
 
 Only a real observation loss (contended or failed hook bookkeeping, a failed
-SDK call or lifecycle) advances the Streamline observation revision. A frame-token request that
+tag or evaluate call or lifecycle) advances the Streamline observation revision. An SDK error of a
+tag or evaluate call discards for every viewport (the API contract matrix's S21b, ruling R6). A
+failed constants call leaves its viewport's frame the constants already accepted for it, or none,
+and a failed frame-token request adds no token: neither withholds depth already tagged. A
+frame-token request that
 finds another thread writing the token table retries briefly (a few microseconds, still
 non-blocking) before counting as `tokens_busy`, as does a camera, tag or evaluation that finds one
 writing the camera and tag records (`records_busy`): The Witcher 3 requests about 30 tokens a frame

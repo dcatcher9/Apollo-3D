@@ -2071,6 +2071,82 @@ namespace {
       "fresh reset constants did not recover after the interrupted reset call");
   }
 
+  // A constants call that the SDK refuses leaves its viewport's frame the
+  // constants already accepted for it, or none, and a refused frame-token
+  // request adds no token. The depth that the game tagged stays valid, in
+  // every viewport. (An error of a tag or evaluate call discards, R6:
+  // test_depth_observation_loss_diagnostics.)
+  void test_failed_constants_and_token_calls(bool modern) {
+    fixture cleanup;
+    require(testing::install(modern ? testing::abi::v2_7_30 : testing::abi::v1_1_1,
+      modern ? tracked_v2_targets : v1_targets), "Failed constants hook install failed");
+    std::string failed;
+    const auto check = [&](bool passed, const char *what) { if (!passed) failed += std::string(failed.empty() ? "" : "; ") + what; };
+    int native{}, commands{};
+    abi_v1::resource old_resource{}; old_resource.native = &native;
+    const auto resource = modern_resource(&native);
+    const auto tag = depth_tag_for(resource);
+    const auto old = old_camera();
+    const auto current = modern_camera();
+    const auto view = viewport(3), other = viewport(4);
+    opaque_token tokens[2];
+    std::uint32_t frame{};
+    const auto token = [&]() -> opaque_token & { return tokens[frame % 2]; };
+    const auto constants = [&](const abi_v2::viewport &target, bool accepted) {
+      result_v1 = accepted; result_v2 = accepted ? 0 : -7;
+      if (modern) call_v2_constants(current, token().ref(), target);
+      else call_v1_constants(old, frame, target.value);
+      result_v1 = true; result_v2 = 0;
+    };
+    const auto tagged = [&](const abi_v2::viewport &target) {
+      if (modern) call_v2_framed_tag(token().ref(), target, &tag, 1, nullptr);
+      else call_v1_tag(&old_resource, 0, target.value, nullptr);
+    };
+    // The frame's evaluation of target nominates its tagged depth with the
+    // frame's own camera.
+    const auto evaluated = [&](const abi_v2::viewport &target) {
+      const base_structure *inputs[] {&target.base};
+      if (modern) call_v2_evaluate(0, token().ref(), inputs, 1, &commands);
+      else call_v1_evaluate(&commands, 0, frame, target.value);
+      sunshine_scene_depth::frame normalized;
+      evaluation_snapshot snapshot;
+      return nominated_source(target.value, 0, normalized) && normalized.projection.supplied &&
+        nominated_snapshot(target.value, snapshot) && snapshot.frame_correlated;
+    };
+    const auto next_frame = [&] {
+      ++frame;
+      if (modern) mint(token(), &frame);
+    };
+    next_frame();
+    const auto revision = depth_observation_revision();
+    for (const auto *target : {&view, &other}) { constants(*target, true); tagged(*target); }
+    constants(view, false);
+    check(evaluated(view), "a refused second constants call withheld the depth tagged for its frame, or dropped the constants the SDK had accepted");
+    check(evaluated(other), "a refused constants call withheld another viewport's depth or camera");
+    constants(view, true);
+    check(evaluated(view), "accepted constants after a refused call did not supply the frame's camera");
+    if (modern) {
+      const std::uint32_t later = frame + 1;
+      abi_v2::frame_token *output{};
+      result_v2 = -7;
+      call_v2_new_token(output, &later);
+      result_v2 = 0;
+      check(evaluated(view), "a refused frame-token request withheld the depth already tagged");
+      // The next frame's constants are refused: a tag call without a frame
+      // token pairs with the viewport's newest camera, which is none now.
+      next_frame();
+      constants(view, false);
+      auto now = tag; now.lifecycle = 0;
+      call_v2_tag(view, &now, 1, &commands);
+      evaluation_snapshot snapshot;
+      check(nominated_snapshot(view.value, snapshot) && snapshot.tag_boundary && !snapshot.frame_correlated &&
+          snapshot.frame.kind == frame_identity_kind::unavailable,
+        "a refused constants call left the previous frame's camera in use");
+    }
+    check(depth_observation_revision() == revision, "a refused constants or frame-token call counted as a lost observation");
+    require(failed.empty(), failed.c_str());
+  }
+
   void test_depth_observation_loss_diagnostics(bool modern) {
     fixture cleanup;
     source_setting = "1"; initialize(nullptr);
@@ -4990,6 +5066,9 @@ int main(int argc, char **argv) {
     test_last_error(false);
     test_last_error(true);
     std::puts("PASS v1/v2 incoming/outgoing LastError on success and failure");
+    test_failed_constants_and_token_calls(false);
+    test_failed_constants_and_token_calls(true);
+    std::puts("PASS v1/v2 refused constants keep the frame's accepted ones and leave no older camera in use; a refused token request changes nothing");
     test_depth_observation_loss_diagnostics(false);
     test_depth_observation_loss_diagnostics(true);
     std::puts("PASS source-only v1/v2 exact-revision reset, invalid camera, SDK failure and lock contention causes preserve forwarding and source recovery");

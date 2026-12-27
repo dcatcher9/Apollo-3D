@@ -333,6 +333,7 @@ namespace sunshine_streamline {
     void store_camera(std::uint32_t viewport, const camera_data &camera, decode_status decoded,
         std::uint64_t frame, bool explicit_frame, std::uintptr_t token, std::uint64_t ticket,
         const frame_identity &identity, std::uint64_t serial, std::uint64_t loss, std::uint64_t entry_tick);
+    bool drop_camera(std::uint32_t viewport, const frame_identity &identity, std::uint64_t ticket, std::uint64_t serial);
     void store_tags(batch &values);
     evaluation_snapshot capture_evaluation(std::uint32_t viewport, std::uint32_t feature,
         const frame_identity &identity, void *commands, std::uint64_t ticket, std::uint64_t serial,
@@ -369,7 +370,8 @@ namespace sunshine_streamline {
       loss_context.sdk_result = result ? 1 : 0; loss_context.has_sdk_result = true;
       if (diagnostic.session) dump_metadata::finish_sl_call(diagnostic, result);
       if (sample && result) store_camera(viewport, camera, decoded, frame, true, 0, ticket, numeric_frame(frame), serial, loss, entry_tick);
-      else if (sample && current(ticket)) lose(loss_diagnostics::reason::sdk_failure, __func__, 1743);
+      else if (sample && !drop_camera(viewport, numeric_frame(frame), ticket, serial) && current(ticket))
+        lose(loss_diagnostics::reason::sdk_failure, __func__, 1743);
       SetLastError(outgoing);
       return result;
     }
