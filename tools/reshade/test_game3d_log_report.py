@@ -2733,16 +2733,22 @@ class Comparison(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             report.main(['ReShade.log', '--compare'])
 
-    def test_a_game_folder_reads_the_newest_log_in_which_the_add_on_registered(self):
-        session, launcher = BASE + [line('10:00:20', 'Finished exiting.')], [BASE[0]]
+    def test_a_game_folder_reads_the_newest_log_but_not_a_process_that_exited_without_a_device(self):
+        search = line('10:00:01', "Searching for add-ons (*.addon, *.addon64) in 'D:\\G' ...")
+        exited = line('10:00:20', 'Finished exiting.')
+        launcher, session = [BASE[0], exited], [BASE[0], search, *BASE[1:], exited]
         cases = (
             # A game that starts itself again: its first process still held ReShade.log when the session began.
             ((('ReShade.log', launcher), ('ReShade.log1', session)), 'ReShade.log1', 0, ''),
             # The numbered log is an earlier session's.
             ((('ReShade.log1', session), ('ReShade.log', session)), 'ReShade.log', 0, ''),
-            # A process without the add-on wrote last, a crash reporter for example; ReShade writes no .log11.
+            # The newest start created a device and lost the add-on, or ended before it had one: it is judged, not an
+            # earlier session.
+            ((('ReShade.log1', session), ('ReShade.log', [BASE[0], search, exited])), 'ReShade.log', 1, ''),
+            ((('ReShade.log1', session), ('ReShade.log', [BASE[0]])), 'ReShade.log', 1, ''),
+            # A launcher wrote last; ReShade writes no .log11.
             ((('ReShade.log', session), ('ReShade.log10', launcher), ('ReShade.log11', session)), 'ReShade.log', 0,
-             ' (the add-on never registered in the newer {}ReShade.log10)'),
+             ' (the newer {}ReShade.log10 exited without creating a graphics device)'),
             ((('ReShade.log', launcher), ('ReShade.log1', launcher)), 'ReShade.log1', 1, ''))
         for logs, read, exit_code, passed_over in cases:
             with self.subTest(read=read, logs=[name for name, _ in logs]), TemporaryDirectory() as directory:

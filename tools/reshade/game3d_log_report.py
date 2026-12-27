@@ -4,8 +4,8 @@
 Reads a game's ReShade.log (and optionally Sunshine's host log) and reports
 PASS/WARN/FAIL for each known failure signature, with the times to look at.
 It only reads existing log lines; it adds no diagnostics to the add-on.
-In a game's folder it reads the newest ReShade.log, or .log1 to .log10, in which
-the add-on registered, and prints which one.
+In a game's folder it reads the newest ReShade.log, or .log1 to .log10, and prints
+which one; it passes over a process that exited without creating a graphics device.
 
     python tools/reshade/game3d_log_report.py <ReShade.log | game folder> [--host-log sunshine.log]
         [--save-dir E:/ApolloDev/game3d-reports [--compare [summary.json]]]
@@ -287,7 +287,10 @@ LAYER_REFUSAL_NAMES = {'simultaneous': 'simultaneous access', 'enhanced': 'enhan
                        'interop': 'named by an enhanced barrier', 'unproven': 'first clear deferred',
                        LAYER_REFUSED_ONCE_REASON: 'enhanced-barrier layout or simultaneous access'}
 LOADED = re.compile(r"loaded from '.*' into '(.*)'")
-REGISTERED = 'Registered add-on "Sunshine 3D"'
+# ReShade looks for add-ons when a process creates its first graphics device. A process that exited without one (a
+# launcher, or the first process of a game that starts itself again) is not the game's session.
+ADDON_SEARCH = 'Searching for add-ons'
+EXITED = 'Finished exiting'
 # ReShade's log, or the numbered one it writes while another process of the game still holds ReShade.log (dll_main.cpp).
 LOG_NAME = re.compile(r'ReShade\.log(?:[1-9]|10)?', re.I)
 # ReShade tears its runtimes down when the game closes; some games (Unreal) end the process before ReShade logs its own
@@ -959,7 +962,7 @@ def parse(lines) -> Session:
             s.display_scaling.append((t, tuple(int(v) for v in found.groups())))
         if (found := LOADED.search(text)) and not s.exe:
             s.exe = ntpath.basename(found.group(1))
-        if 'Finished exiting' in text:
+        if EXITED in text:
             s.exited = True
         if TEARDOWN in text:
             s.teardown = t
@@ -967,7 +970,7 @@ def parse(lines) -> Session:
             s.overlay.append(t)
         if 'ReShade overlay closed' in text:
             s.overlay_closed.append(t)
-        if REGISTERED in text:
+        if 'Registered add-on "Sunshine 3D"' in text:
             s.addon = True
         if 'add-on GPU renderer ready' in text:
             s.renderer = True
@@ -3183,13 +3186,15 @@ def saved_session(folder: Path | None, own: str) -> tuple[str, dict] | None:
 
 
 def find_log(folder: Path) -> tuple[Path, list[Path]]:
-    """The newest log under folder in which the add-on registered (else the newest), and the newer ones without it."""
+    """The newest log under folder, and the newer ones it passed over: those of processes that exited without creating a
+    graphics device. Where all are such, the newest."""
     logs = sorted((p for p in folder.rglob('ReShade.log*') if LOG_NAME.fullmatch(p.name)),
                   key=lambda p: p.stat().st_mtime, reverse=True)
     if not logs:
         raise FileNotFoundError(f'no ReShade.log under {folder}')
     for i, log in enumerate(logs):
-        if REGISTERED in log.read_text(encoding='utf-8', errors='replace'):
+        text = log.read_text(encoding='utf-8', errors='replace')
+        if ADDON_SEARCH in text or EXITED not in text:
             return log, logs[:i]
     return logs[0], []
 
@@ -3233,8 +3238,8 @@ def main(argv=None) -> int:
     emit(f'Game 3D readiness: {session.exe or log}  {clock(session.first)} to {clock(session.last)} '
          f'({int(duration // 60)}m{int(duration % 60):02}s, {state})')
     if log != args.log:
-        emit(f'Log: {log}' + (f' (the add-on never registered in the newer {", ".join(map(str, passed_over))})'
-                              if passed_over else ''))
+        newer = f' (the newer {", ".join(map(str, passed_over))} exited without creating a graphics device)'
+        emit(f'Log: {log}' + (newer if passed_over else ''))
     start, end = session_dates(log, session)
     if args.host_log:
         timeline = host_stream_fps(args.host_log, start, end)
