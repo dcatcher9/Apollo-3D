@@ -261,6 +261,8 @@ namespace platf::game3d::text_hook {
         return "The game process could not be opened, so the text helper was not loaded.";
       case 5u:
         return "The game refused to load the text helper.";
+      case 6u:
+        return "The text helper of another Sunshine 3D build is already in this game. Restart the game to use this one.";
       case 0xfffffffeu:
         return "The bundled text helper could not be started.";
       case 0xffffffffu:

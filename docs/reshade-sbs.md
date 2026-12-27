@@ -8375,7 +8375,9 @@ game has closed, it shows the standing approval instead.
 **The text helper.** On every start of a confirmed game whose text it can follow, the host runs
 the loader of the game's bitness (`sunshine-text-hook-inject32.exe` or `...64.exe`), which loads
 `SunshineTextHook32.dll`
-or `SunshineTextHook64.dll` into that one process, identified by its id and start time. The helper
+or `SunshineTextHook64.dll` into that one process, identified by its id and start time. A game
+holds one helper: beside one from another Sunshine 3D folder the loader adds none, because the
+two would call each other without end, and the card asks for a restart of the game. The helper
 keeps and reports no text content. It forwards every call it watches unchanged, keeps a picture
 of the text the game has drawn, and publishes that picture and the rows of it that hold text
 through two named sections whose layout

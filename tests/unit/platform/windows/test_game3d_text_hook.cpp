@@ -9,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
+#include <process.h>
 #include <set>
 #include <string>
 #include <thread>
@@ -777,6 +778,54 @@ namespace {
       sample_case_t {64u, "d3d11-layer", 76u, 98u, true},
       sample_case_t {64u, "d2d", 76u, 98u, false}
     )
+  );
+
+  // Hosts from two folders may meet one running game, each with a helper of its own. The two would
+  // take each other's hooks for the game's own functions, and the next draw would go from one to
+  // the other until the game is gone. The loader leaves the game with the helper it has.
+  class Game3DTextHookSecondHelperSample: public Game3DTextHookSample {};
+
+  TEST_P(Game3DTextHookSecondHelperSample, IsNotLoadedBesideTheOneOfAnotherFolder) {
+    const auto sample = GetParam();
+    if (!start(sample)) {
+      GTEST_SKIP() << "the text helper sample for this bitness is not built, or no window can be shown";
+    }
+    const auto bundle = fs::path {SUNSHINE_TEST_TEXT_HOOK_DIR}, other = fs::path {SUNSHINE_TEST_TEXT_HOOK_SAMPLE_DIR} / "another-folder";
+    const auto library = "SunshineTextHook" + std::to_string(sample.bits) + ".dll";
+    std::error_code error;
+    fs::create_directories(other, error);
+    ASSERT_TRUE(fs::copy_file(bundle / library, other / library, fs::copy_options::overwrite_existing, error)) << error.message();
+    const auto loaded = hook::load(process_.dwProcessId, created_, bundle);
+    ASSERT_EQ(loaded.state, hook::load_state_e::loaded) << loaded.detail;
+    // Straight to the loader: this host asks it for nothing while a helper of its own contract answers.
+    const auto load_from = [&](const fs::path &folder) {
+      const auto loader = bundle / ("sunshine-text-hook-inject" + std::to_string(sample.bits) + ".exe");
+      const auto id = std::to_wstring(process_.dwProcessId), created = std::to_wstring(created_), path = L"\"" + (folder / library).wstring() + L"\"";
+      return _wspawnl(_P_WAIT, loader.c_str(), L"loader", id.c_str(), created.c_str(), path.c_str(), nullptr);
+    };
+    EXPECT_EQ(load_from(other), 6);
+    EXPECT_NE(hook::detail::injector_failure(6u).find("Restart the game"), std::string::npos);
+    // The file that is there already counts as loaded.
+    EXPECT_EQ(load_from(bundle), 0);
+    // The program goes on, and its helper still follows the text.
+    hook::text_t text;
+    show_text(false);
+    EXPECT_TRUE(wait_until([&] {
+      return read(text) && text.bottom == text.top;
+    }));
+    std::this_thread::sleep_for(300ms);
+    show_text(true);
+    EXPECT_TRUE(wait_until([&] {
+      return read(text) && text.bottom > text.top;
+    }));
+    EXPECT_EQ(WaitForSingleObject(process_.hProcess, 0u), WAIT_TIMEOUT);
+    fs::remove_all(other, error);
+  }
+
+  INSTANTIATE_TEST_SUITE_P(
+    Direct3D11,
+    Game3DTextHookSecondHelperSample,
+    testing::Values(sample_case_t {32u, "d3d11-layer", 76u, 98u, true}, sample_case_t {64u, "d3d11-layer", 76u, 98u, true})
   );
 
   TEST(Game3DTextHookSampleImports, AnExecutablesOwnImportsTellHowItDrawsText) {
