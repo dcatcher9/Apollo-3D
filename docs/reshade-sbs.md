@@ -669,16 +669,22 @@ A runtime's teardown waits for its releases,
 so none outlives its runtime or device. A release of 8 ms or more logs `Sunshine Game 3D: depth display release took X ms off the present
 thread (n textures, m MiB)`.
 
-Capture storage goes the same way (10-27): what the idle sweep
-(`depth_capture::poll`, on the present thread), a Present's observation, a queue's retirement or a
+Capture storage goes the same way (10-27): what the idle sweep (once a Present, on the present
+thread: `depth_capture::poll`, or `depth_capture::present` where nothing polled since the last one, as
+while Game 3D is off), a Present's observation, a queue's retirement or a
 record call on a game thread drops last (predicted copy-out storage released unused, idle storage
-over the 256 MiB budget, a retired queue's or Dump 3D copy's storage, a slot's replaced storage) is
+over the 256 MiB budget or that no copy reused for 10 s, a retired queue's or Dump 3D copy's storage,
+a slot's replaced storage) is
 released by a counted pool job after the capture lock; a reference another holder keeps is only
 dropped there. `release_device` and the add-on's shutdown wait for those jobs. A release of 8 ms or
 more logs `Sunshine Game 3D: depth capture storage release took X ms off the present thread (n
 textures, m MiB)`; without a pool thread it runs inline as the `depth capture storage release`
 step. Only the release a diagnostic copy makes before its own allocation, to bound that
-allocation's peak, stays on the recording thread. New snapshot storage is reserved under the capture lock,
+allocation's peak, stays on the recording thread. A copy takes a free slot whose cached storage has
+its shape, then an empty one, and another shape's storage last, and the idle budget keeps the storage
+used last, whichever slots hold it. So sources of several sizes (dynamic resolution) allocate only until
+each size has its slots, as long as the budget holds the sizes in use, and a size the game left makes
+room for the next. New snapshot storage is reserved under the capture lock,
 allocated outside it, then re-validated and published under it; a reservation is only a
 preference, each byte budget (live snapshots or Dump 3D copies) counts the outstanding
 reservations of its own kind, and a lost race releases the new objects after the lock.
@@ -693,7 +699,7 @@ FG snapshot, `take_present_fg`, which reads the FG options store).
 Inside them `depth display retire signal` names a retirement's Signal and `depth present
 observation lock` the capture lock's wait alone (each logs its own line, the step around it too);
 inside `depth input observation`, the capture poll's `depth capture hook installation`, `depth
-capture poll lock` and `depth capture idle sweep`.
+capture poll lock` and `depth capture idle sweep` (at the Present's start where nothing polled).
 
 #### Capture lock waits
 

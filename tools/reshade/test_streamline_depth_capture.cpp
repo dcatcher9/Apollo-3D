@@ -45,6 +45,11 @@ namespace sunshine_streamline::depth_capture {
       for (auto &value : capture_pool.diagnostic_slots)
         if (!value.id && value.texture) value.idle_tick -= std::min(value.idle_tick, ms);
     }
+    void weigh_snapshot_storage(std::uint64_t bytes) {
+      std::lock_guard lock(mutex);
+      for (auto &value : capture_pool.slots)
+        for (auto *storage : {&value.texture, &value.published}) if (*storage) (*storage)->allocation_bytes = bytes;
+    }
     bool holds_copy_out_storage(std::uint64_t capture) {
       std::lock_guard lock(mutex);
       for (const auto &value : capture_pool.slots)

@@ -651,34 +651,6 @@ namespace sunshine_streamline::depth_capture {
         return existing.Width == region.width && existing.Height == region.height && existing.Format == texture_format &&
           (diagnostic_copy || texture->view_format == snapshot_view);
       };
-      // Another attempt's live reservation is not available to this one.
-      const auto free_for_us = [&](const slot &entry) { return !reserved_by_other(entry, reservation); };
-      auto *found = preservation_only && !diagnostic_copy ? std::find_if(pixel_begin, pixel_end, [&](const auto &entry) {
-        return reusable_preserved(entry, value, cookie);
-      }) : pixel_end;
-      // Prefer the slot this attempt reserved, if it is still empty and free.
-      if (found == pixel_end && reservation) found = std::find_if(pixel_begin, pixel_end, [&](auto &entry) {
-        return entry.reservation == reservation && !entry.id;
-      });
-      if (found == pixel_end && diagnostic_copy && reusable_storage) found = std::find_if(pixel_begin, pixel_end, [&](const auto &entry) {
-        return !entry.id && free_for_us(entry) && compatible_storage(entry.texture);
-      });
-      // Do not overwrite the only newly completed API snapshot with its pending
-      // successor before the effects queue can consume it. This borrows an
-      // existing pool slot; no extra owner, queue, or resource copy is introduced.
-      const auto *completed = nominate_source ? completed_snapshot(value, sunshine_game3d::clock::game_now()) : nullptr;
-      // A Dump 3D copy (never cached) takes only a slot without live storage:
-      // a live snapshot reuses its cache every frame. A full pool is exhausted.
-      const bool dump_copy = diagnostic_copy && !reusable_storage;
-      if (found == pixel_end) found = std::find_if(pixel_begin, pixel_end, [&](auto &entry) {
-        return &entry != completed && free_for_us(entry) && reclaimable(entry) &&
-          !(dump_copy && entry.texture && live_storage(entry));
-      });
-      if (found == pixel_end) {
-        capacity_refused(diagnostic_copy ? auxiliary_pool : snapshot_pool);
-        return reject(status::exhausted, record_stage::capacity);
-      }
-      auto texture = found->texture;
       // Copy-out storage (slot::published) for a copy of a source another
       // queue reads (copy_out): the snapshot's shape, view and rest. Each
       // comes from the slot's cache, else from an earlier attempt's
@@ -708,6 +680,44 @@ namespace sunshine_streamline::depth_capture {
           reader_may_move(record_tick));
       const bool wants_published = !diagnostic_copy && !preservation_only && !copy_out_refused &&
         (read_elsewhere_before || on_compute || predicted);
+      // Another attempt's live reservation is not available to this one.
+      const auto free_for_us = [&](const slot &entry) { return !reserved_by_other(entry, reservation); };
+      auto *found = preservation_only && !diagnostic_copy ? std::find_if(pixel_begin, pixel_end, [&](const auto &entry) {
+        return reusable_preserved(entry, value, cookie);
+      }) : pixel_end;
+      // Prefer the slot this attempt reserved, if it is still empty and free.
+      if (found == pixel_end && reservation) found = std::find_if(pixel_begin, pixel_end, [&](auto &entry) {
+        return entry.reservation == reservation && !entry.id;
+      });
+      // Do not overwrite the only newly completed API snapshot with its pending
+      // successor before the effects queue can consume it. This borrows an
+      // existing pool slot; no extra owner, queue, or resource copy is introduced.
+      const auto *completed = nominate_source ? completed_snapshot(value, sunshine_game3d::clock::game_now()) : nullptr;
+      // A Dump 3D copy (never cached) takes only a slot without live storage:
+      // a live snapshot reuses its cache every frame. A full pool is exhausted.
+      const bool dump_copy = diagnostic_copy && !reusable_storage;
+      // Cached storage that fits spares the game's thread an allocation: a
+      // free slot with exactly what this copy needs first, then one whose
+      // snapshot fits, then an empty one, and only then another shape's,
+      // whose next copy would have to allocate again.
+      const auto storage_rank = [&](const slot &entry) {
+        if (!compatible_storage(entry.texture)) return entry.texture ? 0 : 1;
+        return (wants_published ? compatible_storage(entry.published) : !entry.published) ? 3 : 2;
+      };
+      if (found == pixel_end) {
+        int best = -1;
+        for (auto *entry = pixel_begin; entry != pixel_end && best != 3; ++entry) {
+          const int rank = storage_rank(*entry);
+          if (rank <= best || entry == completed || !free_for_us(*entry) || !reclaimable(*entry) ||
+              (dump_copy && entry->texture && live_storage(*entry))) continue;
+          best = rank; found = entry;
+        }
+      }
+      if (found == pixel_end) {
+        capacity_refused(diagnostic_copy ? auxiliary_pool : snapshot_pool);
+        return reject(status::exhausted, record_stage::capacity);
+      }
+      auto texture = found->texture;
       auto published = wants_published ? found->published : nullptr;
       // New storage's rest (texture_reference::rest).
       const auto resting_state = diagnostic_copy || on_compute ? D3D12_RESOURCE_STATE_COMMON : sampled_state;

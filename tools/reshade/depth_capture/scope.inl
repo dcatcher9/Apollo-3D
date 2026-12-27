@@ -321,6 +321,7 @@ namespace sunshine_streamline::depth_capture {
         !sunshine_freshness::ahead_tolerant_lt(asked, sunshine_game3d::clock::game_now(), sunshine_freshness::association_ms))
       scope.depth_wanted_tick.compare_exchange_strong(asked, 0, std::memory_order_acq_rel);
     if (!requested.load() || !native) return;
+    pooled_storage discard; // Released after the lock.
     std::lock_guard lock(mutex);
     // The Presents DLSS-G adds per real frame, from this Present's FG
     // snapshot: one grant per Present, which every frame_presenting until the
@@ -329,6 +330,10 @@ namespace sunshine_streamline::depth_capture {
     // acquisition wrote it from its own runtime's policy (select_provider), so
     // another runtime's acquisition overwrote the FG frame's grant (PD8).
     scope.presenting_generated = generated_presents;
+    // Nothing polls while Game 3D is off or its renderer is not ready, but
+    // ReShade's effects may still have depth copied, and storage no copy uses
+    // any more must go. What stays depends on the grant above.
+    if (!std::exchange(capture_pool.polled, false)) sweep_pool(discard);
     const auto *owner = queue(native);
     if (!owner) return;
     const auto device = device_cookie(owner->device.p);

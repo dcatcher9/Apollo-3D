@@ -353,8 +353,9 @@ namespace sunshine_streamline::depth_capture {
       // it (frame_generation_restored). Beside reserved_live, in its padding.
       bool retired_fg_copy{};
       // Storage (continued): age of a cached allocation after capture retirement.
-      // When a colour/mask slot's capture retired and it kept only its cached
-      // live allocation (collect_diagnostics). poll() releases old idle storage.
+      // When the slot's capture retired and it kept only its cached storage
+      // (release_idle_slots; collect_diagnostics for a live colour/mask
+      // allocation). poll() releases old idle storage.
       std::uint64_t idle_tick{};
       // Consumer lease (continued): a runtime's direct binding interval.
       // Direct binding (lease_local_view): the runtime list and recording on
@@ -379,6 +380,7 @@ namespace sunshine_streamline::depth_capture {
       std::array<slot, slot_limit> slots;
       std::array<slot, diagnostic_slot_limit> diagnostic_slots;
       bool diagnostic_slots_active{}; // Protected by mutex; idle callbacks skip this pool.
+      bool polled{}; // Protected by mutex; poll() swept since the last Present began (present).
       std::array<std::weak_ptr<const source_reference>, source_limit> sources;
       // Every snapshot storage allocated (allocate_storage), as long as anyone
       // holds it: release_device releases a device's storage whoever holds it

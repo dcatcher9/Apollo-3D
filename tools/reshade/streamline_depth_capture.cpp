@@ -342,6 +342,7 @@ namespace sunshine_streamline::depth_capture {
     void release_storage(std::vector<std::shared_ptr<texture_reference>> &values) noexcept;
     void retire_storage(std::vector<std::shared_ptr<texture_reference>> &discard, std::shared_ptr<texture_reference> &value) noexcept;
     void wait_storage_releases();
+    void sweep_pool(std::vector<std::shared_ptr<texture_reference>> &discard);
     void collect_diagnostics(std::vector<std::shared_ptr<texture_reference>> &discard);
     bool reserved_by_other(const slot &entry, std::uint64_t own);
     void clear_reservation(std::uint64_t token);
@@ -516,8 +517,12 @@ namespace sunshine_streamline::depth_capture {
 #endif
   }
   namespace {
-    // Idle snapshot storage kept for reuse beyond this is released.
+    // Idle snapshot storage kept for reuse beyond this is released, and any
+    // that no copy reused for this long: longer than a menu or an FG toggle
+    // and back, after which the game's thread would allocate it again (the UI
+    // layer keeps its live copies as long).
     constexpr std::uint64_t idle_pixel_byte_limit = 256ull * 1024 * 1024;
+    constexpr std::uint64_t idle_pixel_storage_ms = 10000;
     // Cached colour/mask storage a live snapshot has not reused for this long.
     constexpr std::uint64_t idle_live_storage_ms = 2000;
   }

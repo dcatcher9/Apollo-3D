@@ -1470,6 +1470,94 @@ namespace {
       gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
   }
 
+  // Two sources of different depth shapes taking turns (dynamic resolution,
+  // or an upscaler's input beside frame generation's): each source's newest
+  // two copies keep their slots, and from then on every copy reuses cached
+  // storage of its own shape and allocates nothing on the game's thread. A
+  // shape no copy reused for ten seconds gives its storage up, and so does one
+  // the game left for another where the idle budget cannot hold both.
+  void cached_storage_per_shape(fixture &gpu) {
+    if (gpu.debug_messages) gpu.debug_messages->ClearStoredMessages();
+    // Shapes no other case caches storage for.
+    texture_case wide(gpu, DXGI_FORMAT_R32_FLOAT, 4, D3D12_RESOURCE_FLAG_NONE, true, 1, 1, 88, 44);
+    texture_case small(gpu, DXGI_FORMAT_R32_FLOAT, 4, D3D12_RESOURCE_FLAG_NONE, true, 1, 1, 56, 52);
+    gpu.submit(); gpu.wait(); gpu.reset();
+    capture::input sources[]{evaluation_input(wide, 91, 101), evaluation_input(small, 91, 102)};
+    sources[1].viewport = 1;
+    std::uint64_t sequence{};
+    unsigned allocations{};
+    const auto record = [&](capture::input &input) {
+      input.sequence = ++sequence; input.tick = fixture_clock().now();
+      input.source_present_generation = capture::source_present_generation(input.source);
+      capture::record_diagnostic diagnostic;
+      capture::testing::set_allocation_hook([](void *count) { ++*static_cast<unsigned *>(count); }, &allocations);
+      const auto ticket = capture::nominate_evaluation(native(gpu.list.Get()), input, UINT64_MAX, &diagnostic);
+      capture::testing::set_allocation_hook(nullptr, nullptr);
+      require(ticket && diagnostic.result == capture::status::recorded, "cached storage: a copy was refused");
+      capture::finish(ticket, true);
+    };
+    const auto turn = [&] {
+      for (auto &input : sources) { record(input); gpu.submit(); gpu.wait(); gpu.reset(); }
+    };
+    turn(); turn();
+    const auto first = allocations;
+    require(first >= 2, "cached storage: another case left storage of these shapes");
+    for (unsigned i = 0; i != 6; ++i) turn();
+    if (allocations != first)
+      throw std::runtime_error("cached storage: " + std::to_string(allocations - first) +
+        " of 12 copies allocated although a free slot held storage of their shape");
+    // Without a copy for less than ten seconds the storage stays. poll() is
+    // the idle sweep: the first one after a gap retires the newest copies too.
+    fixture_clock().hitch(9000); capture::poll();
+    turn();
+    require(allocations == first, "cached storage: idle storage was released within ten seconds");
+    fixture_clock().hitch(sunshine_freshness::association_ms); capture::poll();
+    fixture_clock().hitch(10000); capture::poll();
+    turn();
+    require(allocations > first, "cached storage: idle storage was kept past ten seconds");
+    for (const auto &input : sources) capture::retire_source(input.provider, input.epoch, input.source_id);
+    capture::poll();
+    // One source leaves a shape for another, each as large as half the idle
+    // budget: its storage makes room, so only the new shape's first copies
+    // allocate.
+    fixture_clock().hitch(10000); capture::poll();
+    capture::input left = evaluation_input(wide, 91, 103), entered = evaluation_input(small, 91, 103);
+    const auto copies = [&](capture::input &input, unsigned count) {
+      const auto before = allocations;
+      for (unsigned i = 0; i != count; ++i) {
+        record(input); gpu.submit(); gpu.wait();
+        capture::testing::weigh_snapshot_storage(128ull << 20);
+        fixture_clock().hitch(16); gpu.reset();
+      }
+      return allocations - before;
+    };
+    copies(left, 4); copies(entered, 4);
+    if (const auto again = copies(entered, 8))
+      throw std::runtime_error("cached storage: " + std::to_string(again) +
+        " of 8 copies allocated while storage of the shape the game left kept the idle budget");
+    capture::retire_source(left.provider, left.epoch, left.source_id);
+    capture::poll(); fixture_clock().hitch(10000); capture::poll();
+    // Nothing polls while Game 3D is off: the game's Presents sweep instead,
+    // so storage no copy reused for ten seconds goes all the same. Of the two
+    // copies after it, one takes over the storage of the newest before it.
+    auto unpolled = evaluation_input(wide, 91, 104);
+    copies(unpolled, 2);
+    const auto polled = allocations;
+    for (const auto ms : {16, 10000}) {
+      fixture_clock().hitch(ms); capture::present(native(gpu.queue.Get()), 0);
+    }
+    capture::want_depth(); record(unpolled); record(unpolled);
+    require(allocations > polled, "cached storage: idle storage was kept past ten seconds while nothing polled");
+    gpu.submit(); gpu.wait(); gpu.reset();
+    capture::retire_source(unpolled.provider, unpolled.epoch, unpolled.source_id);
+    capture::poll(); fixture_clock().hitch(10000); capture::poll();
+    gpu.check_debug_errors();
+    std::printf("PASS cached snapshot storage: sources of two shapes taking turns reuse storage of their own shape "
+      "(%u allocations, all in the first two turns), which is released after ten seconds without a copy, by the game's "
+      "Presents too where nothing polls, and makes room in the idle budget for the shape copied last%s\n", first,
+      gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
+  }
+
   // An SR evaluation's nomination in progress is pending, not a refused
   // attempt. A Present on the presenting queue (another thread's) that lands
   // while the game's thread is inside an SR evaluate, as when its copy
@@ -4121,6 +4209,7 @@ int main(int argc, char **argv) {
     copy_out_replay(gpu, DXGI_FORMAT_R32G8X24_TYPELESS, 88, 12010);
     copy_out_lost_race(gpu);
     copy_out_reader_moves(gpu);
+    cached_storage_per_shape(gpu);
     nomination_in_progress(gpu);
     ngx_nomination_in_progress(gpu);
     {
@@ -4207,7 +4296,7 @@ int main(int argc, char **argv) {
     replay_and_cancel(gpu);
     copy_out_takes_retired_fg_storage(gpu);
     // After the cases above: its Presents move the capture owner's Present
-    // count, which they never did.
+    // count.
     acquire_presenting_floor(gpu);
     // Last: it releases the fixture device's capture state.
     device_release(gpu);

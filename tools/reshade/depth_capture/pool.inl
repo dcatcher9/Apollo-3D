@@ -508,7 +508,8 @@ namespace sunshine_streamline::depth_capture {
         if (value.preservation_only || !metadata.epoch) return false;
         return selectable_head(metadata.provider, metadata.epoch, metadata.sequence, metadata.source_id, now);
       };
-      std::uint64_t idle = 0;
+      std::array<slot *, slot_limit> empty{};
+      std::size_t count = 0;
       for (auto &value : capture_pool.slots) {
         // Predicted storage (U-C1b) whose submission made no copy-out: the
         // reader's queue executed it after all, or the copy keeps the Reset
@@ -526,13 +527,23 @@ namespace sunshine_streamline::depth_capture {
           // A record attempt may be allocating for this slot without the lock.
           idle_slot.reservation = value.reservation; idle_slot.reservation_tick = value.reservation_tick;
           idle_slot.reserved_bytes = value.reserved_bytes; idle_slot.reserved_live = value.reserved_live;
+          idle_slot.idle_tick = now;
           value = std::move(idle_slot);
         }
-        if (value.id) continue;
+        if (!value.id) empty[count++] = &value;
+      }
+      // What was used last keeps the budget, whichever slots hold it: the
+      // storage of a size the game left makes room for the size it copies now.
+      std::sort(empty.begin(), empty.begin() + count, [](const slot *a, const slot *b) { return a->idle_tick > b->idle_tick; });
+      std::uint64_t idle = 0;
+      for (std::size_t n = 0; n != count; ++n) {
+        auto &value = *empty[n];
+        // A shape no copy came back to (after a resolution drop).
+        const bool unused = now - value.idle_tick >= idle_pixel_storage_ms && !reserved_by_other(value, 0);
         // Cached copy-out storage counts as the snapshot's (record_impl).
         for (auto *storage : {&value.texture, &value.published}) {
           if (!*storage) continue;
-          if (idle + (*storage)->allocation_bytes > idle_pixel_byte_limit) discard.push_back(std::move(*storage));
+          if (unused || idle + (*storage)->allocation_bytes > idle_pixel_byte_limit) discard.push_back(std::move(*storage));
           else idle += (*storage)->allocation_bytes;
         }
       }
@@ -545,6 +556,20 @@ namespace sunshine_streamline::depth_capture {
       for (auto &value : capture_pool.diagnostic_slots)
         if (!value.id && value.texture && !reserved_by_other(value, 0) && now - value.idle_tick >= idle_live_storage_ms)
           discard.push_back(std::move(value.texture));
+    }
+  }
+
+  SUNSHINE_CAPTURE_INTERNAL {
+    // Requires mutex. The idle sweep, on the present thread: poll()'s, or the
+    // next Present's own where nothing polled (present). Dropped storage moves
+    // to discard, for release after the lock.
+    void sweep_pool(storage_list &discard) {
+      const sunshine_game3d::slow_step step("depth capture idle sweep");
+      collect_retired(discard);
+      try {
+        release_idle_slots(discard);
+        release_idle_diagnostics(discard, sunshine_game3d::clock::game_now());
+      } catch (...) {}
     }
   }
 
@@ -561,12 +586,8 @@ namespace sunshine_streamline::depth_capture {
       const sunshine_game3d::slow_step step("depth capture poll lock");
       lock.lock();
     }
-    const sunshine_game3d::slow_step step("depth capture idle sweep");
-    collect_retired(discard);
-    try {
-      release_idle_slots(discard);
-      release_idle_diagnostics(discard, sunshine_game3d::clock::game_now());
-    } catch (...) {}
+    capture_pool.polled = true;
+    sweep_pool(discard);
     // discard is released after the lock (declared before it).
   }
 

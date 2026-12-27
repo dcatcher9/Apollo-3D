@@ -498,6 +498,8 @@ namespace sunshine_streamline::depth_capture {
   // confirmed on, from the Present's FG snapshot (1 when the count is
   // unknown; 0 without FG), which a frame that made a frame-generation call
   // presents at its first Present and after it (frame_presenting).
+  // Where nothing polled since the last Present it releases idle storage as
+  // poll() does, and never installs a hook.
   void present(std::uint64_t queue, std::uint32_t generated_presents);
   // A frame that may read depth begins: Game 3D's native frame, or ReShade's
   // effects with a technique enabled. Before the first one, and once none
@@ -898,6 +900,9 @@ namespace sunshine_streamline::depth_capture {
   namespace testing { void settle_storage_releases(); }
   // Makes idle colour/mask storage older by ms (poll() releases it after 2 s).
   namespace testing { void age_idle_storage(std::uint64_t ms); }
+  // Makes every depth snapshot's storage count as bytes in the idle budget
+  // (poll()), as a larger depth's would.
+  namespace testing { void weigh_snapshot_storage(std::uint64_t bytes); }
   // Whether the snapshot of capture holds copy-out storage (slot::published).
   namespace testing { bool holds_copy_out_storage(std::uint64_t capture); }
   // The native resource of capture's copy-out storage (0 none).
