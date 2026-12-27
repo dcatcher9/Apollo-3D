@@ -89,6 +89,15 @@ namespace {
     EXPECT_FALSE(is_game_candidate(executable, graphics, game_window(), RECT {0, 0, 0, 1080}));
   }
 
+  // A program whose modules cannot be read is not offered, but it is seen where it fills the
+  // display: the host can convert its picture.
+  TEST(Game3dDetection, AFullScreenProgramIsSeenWithoutALibraryThatMarksAGame) {
+    const std::filesystem::path executable = LR"(D:\Games\Example\Example.exe)";
+    EXPECT_TRUE(platf::game3d::detail::is_full_screen(executable, game_window(), capture));
+    EXPECT_FALSE(is_game_candidate(executable, {}, game_window(), capture));
+    EXPECT_FALSE(is_text_game_candidate(executable, {}, game_window(), capture, false, {true, true, true}));
+  }
+
   TEST(Game3dDetection, ExcludesBrowserLauncherPlayerOfficeEditorAndShellWindows) {
     const std::array<std::filesystem::path, 1> graphics {L"d3d11.dll"};
     for (const auto name : {L"CHROME.EXE", L"msedge.exe", L"msedgewebview2.exe", L"steam.exe", L"EpicGamesLauncher.exe", L"explorer.exe", L"Unity.exe", L"UnrealEditor.exe", L"sunshine.exe", L"kodi.exe", L"mpc-hc64.exe", L"PotPlayerMini64.exe", L"POWERPNT.EXE", L"Code.exe", L"vrcompositor.exe"}) {

@@ -132,24 +132,24 @@ namespace {
     EXPECT_EQ(result.state, hook::load_state_e::not_running);
   }
 
-  TEST(Game3DTextHook, ConsentNamesOneRunningProcessAndCanBeWithdrawn) {
+  TEST(Game3DTextHook, TheListOfConvertedProgramsNamesOneRunningProcess) {
     constexpr std::uint32_t process = 0x7ffffff1u;
-    EXPECT_FALSE(hook::consented(process, 100u));
-    hook::set_consent(process, 100u, true);
-    EXPECT_TRUE(hook::consented(process, 100u));
+    EXPECT_FALSE(hook::converted(process, 100u));
+    hook::set_converted(process, 100u, true);
+    EXPECT_TRUE(hook::converted(process, 100u));
     // Another process that reuses the id later is a different game.
-    EXPECT_FALSE(hook::consented(process, 101u));
-    EXPECT_FALSE(hook::consented(process + 1u, 100u));
-    hook::set_consent(process, 101u, true);
-    EXPECT_FALSE(hook::consented(process, 100u));
-    EXPECT_TRUE(hook::consented(process, 101u));
-    hook::set_consent(process, 101u, false);
-    EXPECT_FALSE(hook::consented(process, 101u));
-    // No process and no start time are never a consent.
-    hook::set_consent(0u, 100u, true);
-    hook::set_consent(process, 0u, true);
-    EXPECT_FALSE(hook::consented(0u, 100u));
-    EXPECT_FALSE(hook::consented(process, 0u));
+    EXPECT_FALSE(hook::converted(process, 101u));
+    EXPECT_FALSE(hook::converted(process + 1u, 100u));
+    hook::set_converted(process, 101u, true);
+    EXPECT_FALSE(hook::converted(process, 100u));
+    EXPECT_TRUE(hook::converted(process, 101u));
+    hook::set_converted(process, 101u, false);
+    EXPECT_FALSE(hook::converted(process, 101u));
+    // No process and no start time are never listed.
+    hook::set_converted(0u, 100u, true);
+    hook::set_converted(process, 0u, true);
+    EXPECT_FALSE(hook::converted(0u, 100u));
+    EXPECT_FALSE(hook::converted(process, 0u));
   }
 
   /** What a helper publishes, made by the test under a process id no process has. */

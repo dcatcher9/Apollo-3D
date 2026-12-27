@@ -20,7 +20,7 @@ legacy processing branch have been removed. Depth-source selection is automatic 
 no buffer list or pin, and saved capture or filter values are ignored. Image controls live in the
 add-on panel and save automatically in ReShade.ini. The old ray-search renderer, its quality settings and the experimental warp
 selector have been removed. Sources larger than 3840 in either dimension show an explicit warning
-and remain 2D; there is no hidden legacy renderer fallback.
+and get no 3D from the add-on; there is no hidden legacy renderer fallback.
 Automatic UI discovery considers authenticated UI opacity, tag 23 alpha, the game's offscreen UI
 layer, tag 53 backbuffer alpha, current color alpha unless FG is known enabled, then paired tag 2
 HUD-less color difference.
@@ -71,7 +71,9 @@ ReShade **6.9.1 with full add-on support**. It requires native NT texture sharin
 on the same GPU as Sunshine. OpenGL, Vulkan, Direct3D 9, Direct3D 10, 32-bit games and legacy VR
 exporter modes are not supported: on another device API the add-on tracks no depth, changes none
 of the game's resources and exports nothing, and the panel says so
-("2D: the game does not use Direct3D 11 or 12"). The game must present to the foreground window, or to a child window of it
+("2D: the game does not use Direct3D 11 or 12"). The host then
+[converts its picture](../../docs/reshade-sbs.md#a-game-without-3d-of-its-own) with Host AI 3D.
+The game must present to the foreground window, or to a child window of it
 that covers the foreground window's client area exactly (see "Child swapchain windows" in
 [the Game 3D design](../../docs/reshade-sbs.md)).
 

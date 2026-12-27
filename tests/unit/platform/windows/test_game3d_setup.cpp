@@ -25,6 +25,9 @@ namespace {
   using decision = game3d::detail::setup_decision_e;
   using state = game3d::installation_state_e;
   using published = game3d::detail::published_state_e;
+  using game3d::detail::conversion_of;
+  using word = game3d::detail::own_stereo_e;
+  using namespace std::chrono_literals;
 
   void write(const fs::path &path, const std::string &value) {
     std::ofstream(path, std::ios::binary) << value;
@@ -152,6 +155,7 @@ namespace {
     auto before = game_files();
     auto outcome = apply(decisions);
     EXPECT_EQ(outcome.state, published::declined);
+    EXPECT_NE(outcome.installation.detail.find("or convert its picture"), std::string::npos);
     EXPECT_EQ(game_files(), before);
     // A user-installed runtime does not override the choice: the add-on is not installed.
     fs::copy_file(SUNSHINE_TEST_RESHADE_DLL, game.parent_path() / "dxgi.dll");
@@ -161,6 +165,11 @@ namespace {
     EXPECT_EQ(outcome.state, published::declined);
     EXPECT_EQ(outcome.installation.state, state::missing_addon);
     EXPECT_EQ(game_files(), before);
+    // An add-on that is there can run in the game, and then the answer does not keep it 2D.
+    write(game.parent_path() / "SunshineSBS.addon64", "an older add-on");
+    outcome = apply(decisions);
+    EXPECT_EQ(outcome.state, published::declined);
+    EXPECT_EQ(outcome.installation.detail.find("convert"), std::string::npos);
   }
 
   // A folder that cannot be set up is reported with a notification. Whoever declined the game
@@ -606,6 +615,7 @@ namespace {
     EXPECT_EQ(offered.state, published::ready_to_install);
     EXPECT_FALSE(offered.identity.empty());
     EXPECT_FALSE(offered.convert);
+    EXPECT_EQ(conversion_of(offered), std::nullopt);
     EXPECT_EQ(loads, 0);
 
     ASSERT_TRUE(decisions.record(game, offered.identity, decision::install));
@@ -614,6 +624,7 @@ namespace {
       const auto active = game3d::detail::apply_text_hook_setup(game, decisions, no_anti_cheat, load);
       EXPECT_EQ(active.state, published::converting);
       EXPECT_TRUE(active.convert);
+      EXPECT_EQ(conversion_of(active), true);
       EXPECT_TRUE(active.installation.addon_present);
       EXPECT_FALSE(active.retry_load);
       EXPECT_EQ(loads, start);
@@ -624,6 +635,7 @@ namespace {
     const auto declined = game3d::detail::apply_text_hook_setup(game, decisions, no_anti_cheat, load);
     EXPECT_EQ(declined.state, published::declined);
     EXPECT_FALSE(declined.convert);
+    EXPECT_EQ(conversion_of(declined), false);
     EXPECT_EQ(loads, 2);
     // Nothing was written beside the game at any point.
     EXPECT_EQ(read(game), before);
@@ -652,6 +664,8 @@ namespace {
     EXPECT_EQ(refused.installation.state, state::anti_cheat);
     EXPECT_EQ(refused.installation.detail, "anti-cheat here");
     EXPECT_FALSE(refused.convert);
+    // Nobody answered: a program converted for want of 3D of its own stays converted.
+    EXPECT_EQ(conversion_of(refused), std::nullopt);
     EXPECT_EQ(loads, 0);
     // The approval is for converting the game: a helper that does not come up is tried again,
     // and the game is converted meanwhile without protection for its text.
@@ -673,6 +687,7 @@ namespace {
     const auto closed = game3d::detail::apply_text_hook_setup(game, decisions, clear, load);
     EXPECT_EQ(closed.state, published::approved);
     EXPECT_FALSE(closed.convert);
+    EXPECT_EQ(conversion_of(closed), std::nullopt);
     EXPECT_FALSE(closed.retry_load);
     EXPECT_EQ(loads, 3);
     // A changed executable is a different file: its confirmation no longer applies.
@@ -680,6 +695,7 @@ namespace {
     const auto changed = game3d::detail::apply_text_hook_setup(game, decisions, clear, load);
     EXPECT_EQ(changed.state, published::ready_to_install);
     EXPECT_FALSE(changed.convert);
+    EXPECT_EQ(conversion_of(changed), std::nullopt);
     EXPECT_EQ(loads, 3);
   }
 
@@ -810,6 +826,181 @@ namespace {
     auto next = text;
     next.creation_time = 71u;
     EXPECT_FALSE(already_applied(text, next));
+  }
+
+  // A program in front as the setup worker looks at it every two seconds, with the list the rule
+  // fills and the capture path that follows it.
+  struct conversion_replay_t {
+    using rule_t = game3d::detail::conversion_rule;
+    using time_point = std::chrono::steady_clock::time_point;
+    std::optional<game3d::detected_game> program {{.executable = L"D:\\Games\\Example\\game.exe", .process_id = 7u, .creation_time = 70u, .name = "game", .window = 1u}};
+    rule_t rule;
+    time_point now {100s}, reported;
+    bool listed {};
+    bool reaches {true};  ///< The program's own 3D reaches the stream once it is shown.
+    int conversions {}, ends {};
+
+    rule_t::change_e look(const std::optional<word> said, const bool never = false) {
+      if (listed && (said != word::shown || !reaches)) {
+        reported = now;
+      }
+      const auto change = rule.observe(program, {0, 0, 1920, 1080}, said, never, now - reported <= 3s, now);
+      const bool before = std::exchange(listed, change == rule_t::change_e::none ? listed : change == rule_t::change_e::convert);
+      conversions += listed && !before;
+      ends += before && !listed;
+      now += 2s;
+      return change;
+    }
+
+    void play(const std::optional<word> said, const std::chrono::milliseconds length) {
+      for (const auto end = now + length; now < end;) {
+        look(said);
+      }
+    }
+  };
+
+  TEST(Game3DConversionRule, EachWordWaitsOrEndsTheConversionOrLeavesItAlone) {
+    using change = conversion_replay_t::rule_t::change_e;
+    const struct {
+      std::optional<word> said;
+      bool never;
+      change at_once, after_the_wait;
+    } cases[] {
+      {std::nullopt, false, change::none, change::convert},
+      {word::no_picture, false, change::none, change::convert},
+      {word::no_3d, false, change::none, change::convert},
+      {word::too_large, false, change::none, change::convert},
+      {word::unsaid, false, change::none, change::none},
+      {word::shown, false, change::stop, change::stop},
+      {word::off, false, change::stop, change::stop},
+      {std::nullopt, true, change::stop, change::stop},
+    };
+    for (const auto &[said, never, at_once, after_the_wait] : cases) {
+      SCOPED_TRACE(said ? static_cast<int>(*said) : -1);
+      conversion_replay_t replay;
+      for (const auto end = replay.now + 45s; replay.now < end;) {
+        ASSERT_EQ(replay.look(said, never), at_once);
+      }
+      EXPECT_EQ(replay.look(said, never), after_the_wait);
+    }
+  }
+
+  // The lengths are those of recorded sessions, from the first look at the full-screen program.
+  TEST(Game3DConversionRule, WorkingGamesAreLeftAloneAndALongGapIsConvertedOnce) {
+    const struct {
+      const char *name;
+      std::vector<std::pair<word, std::chrono::milliseconds>> parts;
+      int conversions;
+    } sessions[] {
+      {"depth 30 s after the first picture", {{word::no_picture, 10s}, {word::no_3d, 30s}, {word::shown, 600s}}, 0},
+      {"the slowest start, its first picture late", {{word::no_picture, 20s}, {word::no_3d, 33300ms}, {word::shown, 600s}}, 0},
+      {"the longest gap in play", {{word::shown, 60s}, {word::no_3d, 8700ms}, {word::shown, 60s}}, 0},
+      {"a title of ten minutes", {{word::no_3d, 600s}, {word::shown, 60s}}, 1},
+      {"a menu during play, and a gap after it", {{word::shown, 60s}, {word::no_3d, 107600ms}, {word::shown, 60s}, {word::no_3d, 10s}, {word::shown, 60s}}, 1},
+    };
+    for (const auto &[name, parts, conversions] : sessions) {
+      SCOPED_TRACE(name);
+      conversion_replay_t replay;
+      for (const auto &[said, length] : parts) {
+        replay.play(said, length);
+      }
+      EXPECT_EQ(replay.conversions, conversions);
+      EXPECT_EQ(replay.ends, conversions);
+    }
+  }
+
+  TEST(Game3DConversionRule, ItEndsWithTheProgramsOwn3dOnTheStreamAndAtOnceWhenNobodyWantsIt) {
+    conversion_replay_t replay;
+    replay.play(word::no_3d, 60s);
+    ASSERT_TRUE(replay.listed);
+    // The add-on shows 3D, but no frame of it arrives: the player keeps the converted picture.
+    replay.reaches = false;
+    replay.play(word::shown, 300s);
+    EXPECT_TRUE(replay.listed);
+    replay.reaches = true;
+    replay.play(word::shown, 6s);
+    EXPECT_FALSE(replay.listed);
+
+    for (const bool never : {false, true}) {
+      replay.play(std::nullopt, 60s);
+      ASSERT_TRUE(replay.listed);
+      replay.look(never ? std::nullopt : std::optional(word::off), never);
+      EXPECT_FALSE(replay.listed);
+    }
+  }
+
+  TEST(Game3DConversionRule, AnotherProgramInFrontOrAPauseOfTheLooksStartsTheWaitAgain) {
+    for (int between = 0; between < 4; ++between) {
+      SCOPED_TRACE(between);
+      conversion_replay_t replay;
+      const auto program = replay.program;
+      replay.play(std::nullopt, 30s);
+      switch (between) {
+        case 1:  // One look at no program that could be converted.
+          replay.program.reset();
+          replay.look(std::nullopt);
+          break;
+        case 2:
+          ++replay.program->process_id;
+          replay.look(std::nullopt);
+          break;
+        case 3:  // Six seconds between two looks.
+          replay.now += 4s;
+          break;
+      }
+      replay.program = program;
+      replay.play(std::nullopt, 30s);
+      EXPECT_EQ(replay.conversions, between == 0 ? 1 : 0);
+    }
+  }
+
+  TEST(Game3DConversionRule, AppliesToAFullScreenProgramThatIsNoRecognisedTextGame) {
+    using game3d::detail::conversion_candidate;
+    EXPECT_FALSE(conversion_candidate(std::nullopt));
+    // An application its owner chose for conversion is seen like this too.
+    game3d::foreground_application application {.game = *conversion_replay_t {}.program, .choosable = true};
+    EXPECT_FALSE(conversion_candidate(application));
+    application.full_screen = true;
+    EXPECT_TRUE(conversion_candidate(application));
+    application.game.kind = game3d::game_kind_e::text_hook;
+    EXPECT_FALSE(conversion_candidate(application));
+  }
+
+  TEST(Game3DConversionRule, TheCardSaysWhyTheHostConvertsAndKeepsItsOwnQuestion) {
+    using game3d::detail::own_stereo_text;
+    using game3d::detail::tell_conversion;
+    for (const std::optional<word> said : {std::optional<word> {}, std::optional(word::no_picture), std::optional(word::no_3d), std::optional(word::too_large)}) {
+      EXPECT_NE(own_stereo_text(said).find("so Sunshine 3D converts its picture with Host AI 3D."), std::string::npos);
+    }
+    for (const auto said : {word::unsaid, word::shown, word::off}) {
+      EXPECT_TRUE(own_stereo_text(said).empty());
+    }
+
+    const auto program = *conversion_replay_t {}.program;
+    game3d::setup_status_t status;
+    status.card = {.executable = "D:\\Games\\Example\\game.exe", .state = "anti_cheat", .detail = "Refused.", .identity = "0011"};
+    tell_conversion(status, program, "Why.");
+    EXPECT_EQ(status.card->state, "anti_cheat");
+    EXPECT_EQ(status.card->detail, "Refused. Why.");
+    EXPECT_EQ(status.card->identity, "0011");
+    // A text game's own card says already that it is converted.
+    status.card->state = "converting";
+    status.text_protection.emplace();
+    tell_conversion(status, program, "Why.");
+    EXPECT_EQ(status.card->detail, "Refused. Why.");
+    EXPECT_TRUE(status.text_protection);
+    // Another program's card gives way, with what it says of that program's text.
+    status.card->executable = "D:\\Games\\Other\\other.exe";
+    for (auto shown : {status, game3d::setup_status_t {}}) {
+      tell_conversion(shown, program, "Why.");
+      ASSERT_TRUE(shown.card);
+      EXPECT_EQ(shown.card->executable, "D:\\Games\\Example\\game.exe");
+      EXPECT_EQ(shown.card->kind, game3d::game_kind_e::text_hook);
+      EXPECT_EQ(shown.card->state, "converting");
+      EXPECT_EQ(shown.card->detail, "Why.");
+      EXPECT_FALSE(shown.card->identity);
+      EXPECT_FALSE(shown.text_protection);
+    }
   }
 
   TEST(Game3DWin32Util, Utf8NeverThrowsAndOnlyExactTextNamesThePathAgain) {

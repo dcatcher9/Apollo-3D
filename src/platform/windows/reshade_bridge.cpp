@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "game3d_text_hook.h"
 #include "game3d_win32_util.h"
 #include "reshade_bridge.h"
 
@@ -52,6 +53,33 @@ namespace platf::reshade_bridge {
       return before == read32(shared.metadata_sequence);
     }
 
+    // Maps the whole export section of a process: an add-on of another protocol created its own size.
+    wire::shared_state_t *open_export(DWORD process_id, handle_t &mapping) {
+      const auto name = std::wstring(wire::mapping_prefix) + std::to_wstring(process_id);
+      mapping.reset(OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, name.c_str()));
+      return mapping.get() ? static_cast<wire::shared_state_t *>(MapViewOfFile(mapping.get(), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0)) : nullptr;
+    }
+
+    // The header every protocol begins with, read before anything else.
+    struct header_t {
+      std::uint32_t shared_bytes;
+      std::uint64_t signature;
+      std::uint32_t protocol;
+      bool same;  // wire::same_protocol, with the whole layout in the section.
+    };
+
+    header_t read_header(wire::shared_state_t &shared) {
+      header_t header {static_cast<std::uint32_t>(read32(shared.shared_bytes)), read64(shared.metadata.signature), static_cast<std::uint32_t>(read32(shared.metadata.protocol_version)), false};
+      MEMORY_BASIC_INFORMATION region {};
+      header.same = VirtualQuery(&shared, &region, sizeof(region)) == sizeof(region) && region.RegionSize >= sizeof(shared) &&
+                    wire::same_protocol(header.shared_bytes, header.signature, header.protocol, static_cast<std::uint32_t>(read32(shared.metadata.metadata_bytes)));
+      return header;
+    }
+
+    wire::own_stereo_e read_own_stereo(wire::shared_state_t &shared) {
+      return wire::own_stereo_from(static_cast<std::uint32_t>(read32(shared.own_stereo)));
+    }
+
     using game3d::win32::process_creation_time;
 
     std::chrono::steady_clock::time_point frame_time(std::uint64_t qpc) {
@@ -77,6 +105,19 @@ namespace platf::reshade_bridge {
       SetThreadDpiAwarenessContext(previous);
     }
     return chain;
+  }
+
+  std::optional<wire::own_stereo_e> own_stereo(std::uint32_t process_id, std::uint64_t creation_time) {
+    handle_t mapping;
+    auto *shared = open_export(process_id, mapping);
+    if (!shared) {
+      return std::nullopt;
+    }
+    // Every publication writes the same start time, so it needs no snapshot.
+    const bool answers = read_header(*shared).same && read64(shared->metadata.producer_creation_time) == creation_time;
+    const auto said = answers ? std::optional(read_own_stereo(*shared)) : std::nullopt;
+    UnmapViewOfFile(shared);
+    return said;
   }
 
   class receiver_t::impl_t {
@@ -313,6 +354,11 @@ namespace platf::reshade_bridge {
         cached_.reset();
         return std::nullopt;
       }
+      // The host converts this program: its export is asked for again only when its own 3D is shown.
+      if (const auto said = read_own_stereo(*shared_); said != wire::own_stereo_e::unsaid && said != wire::own_stereo_e::shown && game3d::text_hook::converted(pid_, process_creation_)) {
+        withdraw();
+        return std::nullopt;
+      }
       if (const auto identity = identify(metadata); identity != identity_e::matches) {
         // A child swapchain window that stops owning the source (re-parented, resized, hidden,
         // overlapped) withdraws the request, so the producer stops packing stereo for it.
@@ -334,7 +380,7 @@ namespace platf::reshade_bridge {
       // snapshot describes a source, with a consumer or not, that is decided before any ring is
       // requested: no nonce is written for it, and a live connection that stops fitting is
       // withdrawn, so the producer neither allocates a ring nor packs stereo for a stream that
-      // stays in 2D.
+      // cannot show it.
       // A game on another adapter can never be read here (the slots are opened on this device),
       // so no ring is requested for it either; it is named once per producer.
       if (wire::valid_source_metadata(metadata) && metadata.adapter_luid != adapter_luid_) {
@@ -342,7 +388,7 @@ namespace platf::reshade_bridge {
           mismatched_pid_ = pid_;
           mismatched_creation_ = process_creation_;
           BOOST_LOG(warning) << "ReShade SBS: the game in process " << pid_
-                             << " renders on a different graphics adapter than this stream's encoder; its Game 3D export cannot be shared, staying in 2D."
+                             << " renders on a different graphics adapter than this stream's encoder; its Game 3D export cannot be shared, so its own 3D is not shown."
                                 " Run the game on the adapter that drives the streamed display.";
         }
         withdraw();
@@ -405,7 +451,7 @@ namespace platf::reshade_bridge {
           // cannot open, and repeated after a pause instead of on every poll.
           BOOST_LOG(warning) << "ReShade SBS: cannot open the Game 3D export of process " << pid_ << " (generation "
                              << metadata.generation << ", " << metadata.packed_width << 'x' << metadata.packed_height
-                             << ", format " << metadata.dxgi_format << "); staying in 2D and retrying in 2 s.";
+                             << ", format " << metadata.dxgi_format << "); its own 3D is not shown, retrying in 2 s.";
           withdraw();
           next_request_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
           return std::nullopt;
@@ -530,7 +576,7 @@ namespace platf::reshade_bridge {
 
   private:
     // Names a size mismatch once per generation and requested output. Without it an
-    // incompatible game resolution silently leaves the stream waiting in 2D.
+    // incompatible game resolution silently keeps the game's own 3D out of the stream.
     void report_fit(const wire::metadata_t &metadata, const wire::output_placement_t &placement, int width, int height) {
       if (placement.fit == wire::output_fit::exact || (metadata.generation == reported_generation_ &&
             width == reported_width_ && height == reported_height_)) {
@@ -555,7 +601,7 @@ namespace platf::reshade_bridge {
       } else {
         BOOST_LOG(warning) << "ReShade SBS: game eyes " << game_width << 'x' << metadata.packed_height
                            << " cannot fill the stream's " << stream_width << 'x' << height
-                           << " eyes: an undistorted fit would cover less than half of each eye (or the raster is too small or odd); staying in 2D. Run the game at "
+                           << " eyes: an undistorted fit would cover less than half of each eye (or the raster is too small or odd); its own 3D is not shown. Run the game at "
                            << stream_width << 'x' << height << " or set the stream resolution to "
                            << game_width << 'x' << metadata.packed_height << '.';
       }
@@ -613,7 +659,7 @@ namespace platf::reshade_bridge {
       } else {
         BOOST_LOG(warning) << "ReShade SBS: process " << pid_ << " presents to window 0x" << std::hex << window << " under the foreground window 0x"
                            << window_ << std::dec << ", which does not own the captured source (child=" << owner::verdict_name(verdict)
-                           << ", changes=" << changes << "); staying in 2D.";
+                           << ", changes=" << changes << "); its own 3D is not shown.";
       }
     }
 
@@ -622,35 +668,25 @@ namespace platf::reshade_bridge {
       if (!process_.get() || !(process_creation_ = process_creation_time(process_.get()))) {
         return false;
       }
-      const auto name = std::wstring(wire::mapping_prefix) + std::to_wstring(pid_);
-      mapping_.reset(OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, name.c_str()));
-      if (!mapping_.get()) {
-        return false;
-      }
-      // The whole section: an add-on of another protocol created its own size. Every protocol
-      // begins with the same header, read before anything else (wire::same_protocol).
-      auto *view = static_cast<wire::shared_state_t *>(MapViewOfFile(mapping_.get(), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0));
+      auto *view = open_export(pid_, mapping_);
       if (!view) {
         return false;
       }
-      MEMORY_BASIC_INFORMATION region {};
-      const auto shared_bytes = static_cast<std::uint32_t>(read32(view->shared_bytes));
-      const auto signature = read64(view->metadata.signature);
-      const auto protocol = static_cast<std::uint32_t>(read32(view->metadata.protocol_version));
-      if (VirtualQuery(view, &region, sizeof(region)) == sizeof(region) && region.RegionSize >= sizeof(wire::shared_state_t) && wire::same_protocol(shared_bytes, signature, protocol, static_cast<std::uint32_t>(read32(view->metadata.metadata_bytes)))) {
+      const auto header = read_header(*view);
+      if (header.same) {
         shared_ = view;
         return true;
       }
       UnmapViewOfFile(view);
       // A mapping still being initialised (zero) is retried quietly. Any published header of
       // another protocol is refused by name, once per producer: its layout is never read.
-      if (shared_bytes != 0 && signature == wire::magic && (refused_pid_ != pid_ || refused_creation_ != process_creation_)) {
+      if (header.shared_bytes != 0 && header.signature == wire::magic && (refused_pid_ != pid_ || refused_creation_ != process_creation_)) {
         refused_pid_ = pid_;
         refused_creation_ = process_creation_;
-        BOOST_LOG(warning) << "ReShade SBS: the Game 3D add-on in process " << pid_ << " speaks export protocol " << protocol
-                           << " (" << shared_bytes << "-byte mapping); this host speaks protocol " << wire::version << " ("
+        BOOST_LOG(warning) << "ReShade SBS: the Game 3D add-on in process " << pid_ << " speaks export protocol " << header.protocol
+                           << " (" << header.shared_bytes << "-byte mapping); this host speaks protocol " << wire::version << " ("
                            << sizeof(wire::shared_state_t) << " bytes, " << wire::slot_count
-                           << " export slots). Install the add-on of this Sunshine 3D release and restart the game; the stream stays 2D.";
+                           << " export slots). Install the add-on of this Sunshine 3D release and restart the game; until then its own 3D is not shown.";
       }
       return false;
     }

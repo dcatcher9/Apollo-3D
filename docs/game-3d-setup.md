@@ -22,6 +22,11 @@ the PC.
 - The picture on the PC monitor stays 2D. Only the stream or the glasses show 3D.
 - The stream starts in 2D and switches to 3D by itself when the game's picture is ready.
 
+When a game shows no 3D of its own, Sunshine converts its picture with Host AI 3D after a short
+wait, and the game's own 3D takes over by itself when it works. This needs no setup, and nothing is
+loaded into the game. See
+[A game without 3D of its own](reshade-sbs.md#a-game-without-3d-of-its-own).
+
 A 2D text game, such as a visual novel, has no depth buffer. It takes a different route; see
 [Text games](#text-games).
 
@@ -30,7 +35,8 @@ A 2D text game, such as a visual novel, has no depth buffer. It takes a differen
 - A Sunshine 3D host and a client that both support Game 3D. For a headset this is Moonlight 3D.
   The general host requirements are in the [README](../README.md).
 - A game that renders with Direct3D 11 or Direct3D 12. Vulkan, OpenGL, Direct3D 9 and Direct3D 10
-  games stay 2D ([scene-depth selection limits](reshade-sbs.md#scene-depth-selection-limits)).
+  games are converted with Host AI 3D
+  ([scene-depth selection limits](reshade-sbs.md#scene-depth-selection-limits)).
 - ReShade 6.9.1 or later **with full add-on support**. Sunshine can install 6.9.1 for you, as described
   below. For a game that still has an older ReShade, see [ReShade versions](reshade-sbs.md#reshade-versions).
 - The game in fullscreen or borderless fullscreen on Sunshine's virtual display. Its window must
@@ -65,7 +71,7 @@ add-on yet is shown as **Ready to set up**, with its name and full path.
 | Your choice | What happens |
 | --- | --- |
 | **Install for this game** | Sunshine sets up that exact executable. |
-| **Never for this game** | Sunshine does not offer or write to that path again. |
+| **Never for this game** | Sunshine does not offer or write to that path again. While no add-on runs in the game, its picture is not converted either. |
 | No answer | Nothing is written. The offer stays on the card. |
 
 - The desktop tray notification only opens the card. Clicking it installs nothing.
@@ -178,7 +184,8 @@ Your changes are saved automatically for that game.
 5. **The picture.** The headset or the glasses show depth, and the HUD stays readable.
 
 The stream stays 2D until the first valid picture arrives. This is normal at the title screen and
-on loading screens, which may have no scene depth yet.
+on loading screens, which may have no scene depth yet. If it lasts longer, you see Host AI 3D until
+the game's own 3D is there.
 
 ## Common problems
 
@@ -207,7 +214,11 @@ add-on by hand with `install.ps1` ([Manual setup](#manual-setup)), and again aft
 update. When `ReShade.ini` names another folder as `BasePath`, copy `SunshineSBS.addon64` into the
 add-on folder of that ReShade instead.
 
-### The game is set up but stays 2D
+### The game is set up but shows no 3D of its own
+
+The picture is 2D at first and Host AI 3D after a short wait. The card then says why. It stays 2D
+while the panel has Game 3D off or strength 0, while the game does not fill the streamed display,
+and when the game runs on another GPU than Sunshine.
 
 - Restart the game. New files load only at the next launch.
 - Look at the card while the game runs. **Add-on not loaded** means that ReShade keeps the add-on
@@ -219,8 +230,8 @@ add-on folder of that ReShade instead.
 - Alt-Tab, a resolution change or leaving the game shows the desktop in both eyes for a moment.
   3D returns when the game is in front again.
 - Read the **Status** tab. It names the reason when depth or output is not available.
-- A ReShade older than 6.9.1 can keep a game in 2D, and Sunshine does not update it. The card names
-  its version and shows the command that does: see
+- A ReShade older than 6.9.1 can cost a game its own 3D, and Sunshine does not update it. The card
+  names its version and shows the command that does: see
   [ReShade versions](reshade-sbs.md#reshade-versions).
 
 ### Windows display scaling
@@ -245,6 +256,8 @@ The rules are in [UI protection](reshade-sbs.md#ui-protection).
 
 - The **Depth** row shows **Generic** with a warning when the game provides no depth through
   Streamline or NGX. Generic depth is the fallback and has known limits.
+- When Host AI 3D takes over after a short wait, the add-on shows no 3D of this game. If it is a
+  DirectX 12 game that offers DLSS, switch DLSS on: the add-on can then use the game's depth.
 - When the panel suggests it, try the game's **Frame Generation** setting. Some games provide
   camera data only with it. DLSS Super Resolution can stay on.
 - The cases that have no remedy are listed in
@@ -260,9 +273,9 @@ requests. See [Frame Generation status](reshade-sbs.md#frame-generation-status).
 The game need not run at the stream's resolution: Sunshine scales its picture, and shows it between
 black bars when the aspect ratio differs. The sharpest picture comes from a game at the stream's
 resolution. The stream stays 2D when the picture would fill less than half of an eye's width or
-height, when a side of the game's picture is longer than 3840 pixels, and when the codec or the
-client cannot carry twice the stream's width. Then choose another game resolution, a lower stream
-resolution or another codec. See
+height, and when the codec or the client cannot carry twice the stream's width. A game whose picture
+has a side longer than 3840 pixels shows no 3D of its own. Then choose another game resolution, a
+lower stream resolution or another codec. See
 [Source resolution and aspect fit](reshade-sbs.md#source-resolution-and-aspect-fit) and
 [Activation and recovery](reshade-sbs.md#activation-and-recovery).
 
@@ -299,7 +312,7 @@ previous DLL as a backup. Updating the add-on always needs a game restart.
 on the client. With Game 3D off in the panel, nothing is exported.
 
 **Stop the offer for a game.** Choose **Never for this game** on the card. A declined game is
-neither offered, written nor updated.
+neither offered, written nor updated, and its picture is not converted while no add-on runs in it.
 
 **Remove the files.** The specification describes no uninstall command for a game folder. What setup wrote is
 described in the specification: the ReShade runtime and `ReShade.ini` (only in a folder that had

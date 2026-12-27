@@ -104,7 +104,8 @@ fullscreen game. Nothing is written into a game folder until you confirm that ga
 never installs ReShade itself for a game with kernel anti-cheat; see [Game 3D setup](./docs/game-3d-setup.md).
 A 2D text game (a visual novel) needs no add-on: after you confirm it on the same card, the host
 converts its picture and keeps the game's own text readable; see
-[text games](./docs/reshade-sbs.md#text-games).
+[text games](./docs/reshade-sbs.md#text-games). Any other game that shows no 3D of its own is
+[converted with Host AI 3D](./docs/reshade-sbs.md#a-game-without-3d-of-its-own) after a short wait.
 Adjust strength in **ReShade → Add-ons → Sunshine 3D**; native controls save automatically.
 Select Game 3D in Moonlight 3D without changing a host provider toggle or
 restarting Sunshine. SDR and native HDR DirectX 11/12 input are supported; an HDR10 game reaches the
@@ -142,8 +143,8 @@ feature. See [Microphone and DualSense setup](./docs/host-client-features.md).
 6. Open the client application library and launch **Virtual Display** for a desktop with full
    resolution controls, or launch another configured application.
 7. Begin in **2D**, then choose **Host AI 3D**, **Client AI 3D**, **Game 3D** or **Movie 3D** from
-   the in-headset dock. Game 3D waits for a compatible export; Movie 3D starts in 2D until you
-   select the incoming movie's picture format.
+   the in-headset dock. Game 3D shows the game's own 3D, or converts the game with Host AI 3D after
+   a short wait; Movie 3D starts in 2D until you select the incoming movie's picture format.
 
 The Web UI also shows QR pairing as a secondary option for compatible clients. Moonlight 3D’s
 normal setup flow uses the PIN. For the direct local path, configure

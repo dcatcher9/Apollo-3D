@@ -55,9 +55,9 @@ namespace platf::game3d::text_hook {
       return exit_code;
     }
 
-    std::mutex consent_mutex;
-    // One game is in front at a time; a short list of the processes approved in this host run.
-    std::vector<std::pair<std::uint32_t, std::uint64_t>> consents;
+    std::mutex converted_mutex;
+    // One game is in front at a time; a short list of the processes converted in this host run.
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> converted_processes;
 
     std::mutex protection_mutex;
 
@@ -117,19 +117,19 @@ namespace platf::game3d::text_hook {
     return std::filesystem::path(path).parent_path() / "tools" / "text-hook";
   }
 
-  void set_consent(const std::uint32_t process_id, const std::uint64_t creation_time, const bool consent) {
-    std::lock_guard lock(consent_mutex);
-    std::erase_if(consents, [&](const auto &entry) {
+  void set_converted(const std::uint32_t process_id, const std::uint64_t creation_time, const bool converted) {
+    std::lock_guard lock(converted_mutex);
+    std::erase_if(converted_processes, [&](const auto &entry) {
       return entry.first == process_id;
     });
-    if (consent && process_id != 0u && creation_time != 0u) {
-      consents.emplace_back(process_id, creation_time);
+    if (converted && process_id != 0u && creation_time != 0u) {
+      converted_processes.emplace_back(process_id, creation_time);
     }
   }
 
-  bool consented(const std::uint32_t process_id, const std::uint64_t creation_time) {
-    std::lock_guard lock(consent_mutex);
-    return std::find(consents.begin(), consents.end(), std::pair {process_id, creation_time}) != consents.end();
+  bool converted(const std::uint32_t process_id, const std::uint64_t creation_time) {
+    std::lock_guard lock(converted_mutex);
+    return std::find(converted_processes.begin(), converted_processes.end(), std::pair {process_id, creation_time}) != converted_processes.end();
   }
 
   bool loaded(const std::uint32_t process_id, const std::uint64_t creation_time) {

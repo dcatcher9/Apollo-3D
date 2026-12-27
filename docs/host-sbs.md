@@ -11,7 +11,9 @@ conversion uses the same V2 geometry and is described in
 Streamed **Game 3D** receives a [ReShade stereo source](reshade-sbs.md) separately from **Host AI 3D**.
 Game 3D starts with normal mono encoding and enters exact full SBS only after source readiness
 and a confirmed stream transition. Once packed, its unavailable-source fallback duplicates the
-current desktop without resizing the stream. The `local_ar_mode` setting selects this source only
+current desktop without resizing the stream. A [text game](reshade-sbs.md#text-games) and a
+[game without 3D of its own](reshade-sbs.md#a-game-without-3d-of-its-own) are converted by this
+pipeline there. The `local_ar_mode` setting selects this source only
 for locally connected AR glasses; streamed Host AI 3D always uses Sunshine's AI pipeline. Sunshine
 owns the normal-size virtual display and final presentation or encoding. The ReShade handoff has
 its own source, resource and color contract; the V2 contracts below continue to govern
@@ -464,7 +466,8 @@ On the host, `text_game_text_t` (`src/platform/windows/text_game_text.h`)
 owns the game in front and the helper's text on the device. While a game with a loaded helper
 is in front the subtitle context is of kind `game-text`, keyed by the game's root HWND and
 process; the registry and the owner's list are then not asked about that process. A text game
-nothing is loaded into has no such context: to the text chain it is an application like any
+nothing is loaded into has no such context, nor has a game converted for want of 3D of its own: to
+the text chain it is an application like any
 other, admitted only where the owner lists its executable. A given mask is written into the
 mask pass's own planes, so it needs the text protection as a whole; where that is unavailable
 no text is protected, given or found. For each
@@ -1739,7 +1742,8 @@ embeds the shared producer, arbitration, completed renderer, and flat identity s
 Startup authenticates and resolves the same four source sets on the CPU. The optional P010 luma
 shader is also embedded and loads independently of that readiness check.
 TensorRT GPU preparation starts on the first actual Host AI conversion that observes an unknown
-preparation state. Flat and Game presentation do not request it. The process-scoped owner admits
+preparation state. Flat presentation does not request it, and streamed Game presentation only for a
+game that the host converts. The process-scoped owner admits
 one background sequence of depth, then the optional text mask, under its own live GPU workload reservation and
 joins that worker before logging teardown. A denied reservation leaves the request unconsumed
 and the global preparation state unchanged. Ready depth remains usable without another request.
@@ -2728,10 +2732,11 @@ no DWM/client geometry mapping on that path.
 
 ## Dump 3D and evaluation
 
-The client also exposes Dump 3D in Game 3D. That provider uses a separate
+The client also exposes Dump 3D in Game 3D. For a game that shows its own 3D it uses a separate
 [native-game diagnostic package](reshade-sbs.md#dump-3d-diagnostics) containing the add-on's
 actual inputs and SL/NGX observations; the AI-specific schema and authentication below do not
-apply to it. A Game request never initializes the AI estimator to manufacture a dump.
+apply to it. A Game request never initializes the AI estimator to manufacture a dump. While the host
+itself converts the game in front, the button gives the package described here.
 
 Dump 3D records one matched current-contract frame: source/model/public raw-model evidence,
 authenticated analysis-region placement, the V2 geometry chain and inverse map, the depth-health

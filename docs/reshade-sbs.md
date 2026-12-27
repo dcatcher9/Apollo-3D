@@ -20,7 +20,8 @@ glasses takeover. Offline conversion continues to use Sunshine's existing Host S
 
 On a streamed headset, **Game 3D** starts with an ordinary W × H stream showing the same view
 to both eyes. Sunshine discovers the game export while that stream remains 2D. Only a valid
-export and a confirmed stream transition enable the exact 2W × H stereo raster. Selecting
+export, or a [game that the host converts itself](#a-game-without-3d-of-its-own), and a confirmed
+stream transition enable the exact 2W × H stereo raster. Selecting
 Game 3D does not double the virtual desktop or immediately widen the stream.
 The game's eyes need not have that size: the host scales them to the stream, or fits them between
 black bars when their aspect ratio differs; see
@@ -838,6 +839,9 @@ are not offered: almost every desktop application loads Direct3D 11, and a windo
 export stereo until it covers the display anyway. Detection is a heuristic, so an unknown
 fullscreen Direct3D application (a media center or slideshow, for example) can be detected; it is
 only offered, never written. Stereo export still requires the fullscreen ownership described below.
+The same look finds the program that the host converts for want of
+[3D of its own](#a-game-without-3d-of-its-own). One whose loaded modules cannot be read is neither
+offered nor listed for a choice, but it can be converted.
 
 ### Consent and remembered choices
 
@@ -918,8 +922,8 @@ the game's modules 30 s after the first look, the card says **Add-on not loaded*
 back if the add-on appears later. A ReShade with limited add-on support, one that has the add-on
 switched off, and one that the game does not load all end there. An add-on that ReShade loads and
 then refuses stays among the modules, so the card cannot tell it from one that runs; `ReShade.log`
-names the refusal. Where the add-on runs and the game still stays 2D, its own panel names the
-reason.
+names the refusal. Where the add-on runs and the game still shows no 3D of its own, its panel names
+the reason.
 
 ### ReShade versions
 
@@ -943,7 +947,7 @@ names the version beside the game's state and shows the upgrade command below. A
 version is taken as it is. Of several ReShade files in one folder the newest counts, in the host and
 in `install.ps1`, because the folder does not tell which one the game loads.
 
-6.8 can keep a game on a recent Agility SDK in 2D. It knows `ID3D12GraphicsCommandList` up to
+6.8 can cost a game on a recent Agility SDK its own 3D. It knows `ID3D12GraphicsCommandList` up to
 version 10 and `ID3D12Device` up to 15, and hands a game that asks for a newer interface the native
 object: what the game records through it reaches neither ReShade nor the add-on. 6.9.1 wraps command
 lists up to version 13 and devices up to 17. Its FX compiler applies
@@ -3361,7 +3365,7 @@ and measured differences from the retired renderer.
 The renderer preserves full source resolution through 3840×2160 (also portrait), HDR conversion,
 export, overlay and mono fallback. Both source dimensions must be even and at most
 3840; larger sources show an explicit unsupported-resolution message and export duplicate mono
-eyes, and odd ones stay 2D under a message of their own.
+eyes, and odd ones get no 3D from the add-on, under a message of their own.
 There is no hidden alternative warp. Per-eye displacement is bounded to 4% of source width
 before conditioning. Conditioning can shorten stretched mixed-color strips, but can bend outlines
 and flatten nearby background depth; it cannot recover unseen background or repair unaligned depth.
@@ -3577,7 +3581,9 @@ that its full claim acts only through H1 (c), under a held hidden verdict.
 In Moonlight 3D, **Dump 3D** is available in a stable **Game 3D** session, including its
 mono/waiting state. Use it while the game remains foreground on the virtual display. The host,
 client and native add-on must all include Game dump support; an older or missing add-on produces
-an explicit unavailable report rather than an AI-depth package. Movie 3D does not enable this action.
+an explicit unavailable report rather than an AI-depth package, until the host
+[converts the game itself](#a-game-without-3d-of-its-own): the button then gives the Host package.
+Movie 3D does not enable this action.
 
 The add-on snapshots the inputs actually consumed by one native stereo render: original source
 color, full-resolution raw depth when available, displacement preparation/conditioning fields,
@@ -5291,8 +5297,8 @@ without an FG copy is thus held as any missing frame of a source is: a game whos
 arriving with an occasional frame without one keeps FG depth and its placement throughout, and
 the SR/RR evaluations nominated meanwhile are ready when the copy expires. Enabled FG still holds
 the queue in mono while
-no API source is available: a game with FG on and no SR/RR or NGX depth stays 2D and never hands
-its real or generated presentations to the generic depth selector.
+no API source is available: a game with FG on and no SR/RR or NGX depth gets no 3D from the add-on,
+which never hands its real or generated presentations to the generic depth selector.
 The next accepted FG copy takes the viewport back at once. Assassin's Creed Shadows (10-22) kept FG
 on with no FG depth captured, which shut its working SR depth out for as long as FG stayed on. A
 game whose FG copies keep being accepted keeps FG ownership throughout.
@@ -7647,8 +7653,9 @@ candidate merely because tracking started.
 
 Sparse content samples cannot prove semantic role: different cameras or partial passes can have
 similar spatial coverage, and a clear endpoint is not proof that depth is missing. The selector
-does not know the semantic role of every sample, and there is no manual fallback. These are the
-accepted consequences:
+does not know the semantic role of every sample, and there is no manual fallback. A game left
+without 3D is [converted by Host AI 3D](#a-game-without-3d-of-its-own). These are the accepted
+consequences:
 
 - **A confirmed non-scene buffer.** When the selector confirms a spatially
   varying buffer that is not scene depth (another camera's pass or a shadow map, for example),
@@ -7664,12 +7671,12 @@ accepted consequences:
   the game reuses for other content before Present is judged by that content, which is the first
   case above when it is spatially varying.
 
-- **Vulkan, OpenGL, D3D9 and D3D10.** Not supported: the game stays 2D and the panel says why.
+- **Vulkan, OpenGL, D3D9 and D3D10.** Not supported: the add-on makes no 3D and the panel says why.
 
 - **Multisampled, mipped or array depth.** Generic works only with a depth buffer of one sample,
   one mip level and one array slice, so any other never competes. A game that
-  draws its scene with MSAA stays 2D, unless it also writes that depth into a single-sample
-  depth-stencil. Turning MSAA off in the game avoids it.
+  draws its scene with MSAA has no Generic depth, unless it also writes that depth into a
+  single-sample depth-stencil. Turning MSAA off in the game avoids it.
 
 - **Saved non-default `[DEPTH]` values.** The add-on reads nothing from `[DEPTH]`.
   A game whose `ReShade.ini` holds a non-default copy, clear-index, draw-statistics, aspect or
@@ -7850,12 +7857,15 @@ child that stops owning the display (re-parented, resized, hidden or overlapped)
 host's request, so the game stops packing stereo for it. The host logs at most every 5 s when the
 verdict changes, either `ReShade SBS: process P presents to window 0xW, a child of the foreground
 window 0xF that covers the captured source exactly; using its export (changes=N).` or the warning
-`... which does not own the captured source (child=V, changes=N); staying in 2D.` A producer
-window that is not a child of the foreground root at all is an identity mismatch, as before.
+`... which does not own the captured source (child=V, changes=N); its own 3D is not shown.` A
+producer window that is not a child of the foreground root at all is an identity mismatch, as
+before.
 
-Before the first compatible export, streamed Game 3D remains an ordinary mono W × H stream.
-After stereo activation, Sunshine duplicates the current desktop into both eyes whenever the
-publisher becomes unavailable. Alt-Tab, game exit, disabling Game 3D and resolution changes
+Before the first compatible export or converted game, streamed Game 3D remains an ordinary mono
+W × H stream. After stereo activation, Sunshine duplicates the current desktop into both eyes
+whenever the publisher becomes unavailable, unless it
+[converts the game in front](#a-game-without-3d-of-its-own).
+Alt-Tab, game exit, disabling Game 3D and resolution changes
 invalidate the old publication. Unrelated shader reloads and ReShade's global effects toggle do
 not disable native Game 3D.
 These temporary losses keep the packed 2W × H stream;
@@ -7900,9 +7910,9 @@ whole section and reads that header before anything else; a mapping still being 
 (zero) is retried quietly, and any other published header is refused, never read or written, with
 `ReShade SBS: the Game 3D add-on in process P speaks export protocol N (B-byte mapping); this host
 speaks protocol 4 (448 bytes, 4 export slots). Install the add-on of this Sunshine 3D release and
-restart the game; the stream stays 2D.`, once per receiver and producer process. A consumer
-declares its protocol with its capabilities (`consumer_protocol`, offset 156, below), and the
-producer answers only a request that declared protocol 4: another is refused with `Sunshine SBS:
+restart the game; until then its own 3D is not shown.`, once per receiver and producer process. A
+consumer declares its protocol with its capabilities (`consumer_protocol`, offset 156, below), and
+the producer answers only a request that declared protocol 4: another is refused with `Sunshine SBS:
 refusing a host that speaks export protocol N; this add-on speaks protocol 4 (4 export slots)...`
 once per request and gets no ring, and a request that declared nothing gets none either
 (`export inactive (consumer_undeclared, fault)`). Hosts of protocols 1-3 already refused a mapping whose
@@ -7911,8 +7921,13 @@ neither side logs that pairing: the add-on's `exporter ready (export protocol 4,
 line is then followed by no generation. The add-on's named refusal guards a later host that
 declares another protocol.
 
-**Surface volume.** The 128-bit strength request includes an optional word at offset
-172 with tag `0x564f0000` and an unsigned percentage in its low 16 bits. Legacy zero,
+**The game's own 3D.** `own_stereo` (offset 176) says what the game shows; the values are under
+[A game without 3D of its own](#a-game-without-3d-of-its-own). Only the producer writes it. It is
+not part of the metadata, so a new word ends no export. It occupies what was padding: an add-on from
+before it leaves zero there, and the protocol version and every other offset are unchanged.
+
+**Surface volume.** The 128-bit strength request includes an optional word, `consumer_volume`
+(offset 172), with tag `0x564f0000` and an unsigned percentage in its low 16 bits. Legacy zero,
 invalid values and a mismatched nonce leave relief off. The shader gets depth-ready
 in bit zero and the percentage in bits 8–23 of the existing word at offset 8.
 Missing depth always writes zero. The candidate pass decodes four neighboring samples
@@ -8349,6 +8364,49 @@ composited copy (byte-for-byte for SDR, R10G10B10A2 and FP16). The receiver vali
 the same reading slot as the texture. Invalid cursor metadata rejects that publication.
 Repeated presentation retains the original frame timestamp and matching UI displacement.
 
+## A game without 3D of its own
+
+In Game 3D, a program that fills the streamed display in front and has shown no 3D of its own for
+45 seconds (`conversion_rule::wait` in `src/platform/windows/game3d_setup.h`) is converted by Host
+AI 3D, whatever the reason: a game without usable depth, another graphics API, a 32-bit or protected
+program, one beside anti-cheat software, one without the add-on. The display of Local AR and of the
+local monitor counts as the streamed display. Nothing is loaded into the program, written beside it
+or remembered for its next start.
+
+The setup worker decides, when it looks at the program in front. An add-on of this host's protocol
+tells it what the game shows with `own_stereo`, a word in the shared mapping:
+
+| Word | What the add-on says | The wait |
+| --- | --- | --- |
+| 0 | Nothing: it is from before this word, or this host does not know the value | Off |
+| 1 `no_picture` | It has seen no Direct3D 11 or 12 picture of the game | Runs |
+| 2 `no_3d` | The game shows pictures, but no 3D at full strength | Runs |
+| 3 `too_large` | A side of the picture is longer than 3840 pixels | Runs |
+| 4 `shown` | The game's own 3D is at full strength, or was within the last 250 ms | Off |
+| 5 `off` | The player wants none: Game 3D off, strength 0 or a depth preview | Off |
+
+The wait also runs where no such add-on answers. It starts again with another program or window in
+front and with every change of the word, so it counts from the game's first picture: the slowest
+working game measured needed 33 seconds from there to its own 3D. Only the runtime in front changes
+the word, so Alt-Tab leaves it as it is.
+
+- **The picture** takes the route of a [text game](#text-games) that nothing is loaded into. The
+  host asks for no export meanwhile, and the add-on goes on looking for depth.
+- **The end.** With `shown` the host asks for the export again, and the game's own 3D takes over
+  with its first frame; where none arrives, the conversion goes on. Some seconds after the takeover
+  the program is off the list, and a later loss of its 3D is flat until it has lasted the wait. The
+  word `off` ends a conversion too.
+- **Exceptions.** A game whose own 3D the host cannot take stays 2D unless it was converted before:
+  it runs on another graphics adapter than the stream, or its shared pictures cannot be made or
+  opened. The log names the cause. A program that the marks take for a text game keeps its question
+  on the card; one recognised only after its conversion began stays converted until it is answered.
+  Where anti-cheat software refuses the text helper there is no question, and it stays 2D. A program
+  that was answered with **Never for this game** is not converted while no add-on runs in it; where
+  one runs, its panel is the switch. The suppression list applies as for the setup offer.
+- **In a window** nothing begins or ends: a converted program stays converted there.
+
+The card and the host's log name the reason.
+
 ## Text games
 
 A 2D text game (a visual novel) has no depth buffer and cannot use the add-on. Game 3D still
@@ -8403,8 +8461,9 @@ any the rules find: converted at once and at every later start, with the helper 
 helper can follow its text, refused where anti-cheat software is found, and stopped on the
 card. The choice is kept with the others in `game3d_setup.json` and follows the executable's
 path, because nothing else makes the host look at that application; a changed file is still
-confirmed again before anything is loaded or converted. Stopping it ends the choice: the
-application is listed again when it is next in front.
+confirmed again before anything is loaded. Until then, and where it is refused, the rule for
+[a game without 3D of its own](#a-game-without-3d-of-its-own) applies. Stopping it ends the choice:
+the application is listed again when it is next in front.
 
 **Consent.** Nothing is loaded and nothing is converted until the owner confirms that game on the
 **Game 3D setup** card. The confirmation stands for later starts and can be withdrawn there at
@@ -8511,8 +8570,9 @@ longer protected from then on:
     gone. A context that other code wraps, as an overlay does, has a table that cannot be
     written, and is not followed.
 
-**Conversion.** The capture path treats the foreground process as a text game while the owner's
-confirmation for that exact process (id and start time) stands. It then reports the Game source
+**Conversion.** The capture path converts the foreground process while the setup worker lists that
+exact process (id and start time): a confirmed text game, or
+[a game without 3D of its own](#a-game-without-3d-of-its-own). It then reports the Game source
 ready, so the client makes its ordinary acknowledged transition to mode `3`, and converts the
 captured picture with the Host depth path instead of the flat fallback; any other window in front
 returns the session to the flat fallback. Earlier depth work is retired on each such switch.
@@ -8526,7 +8586,8 @@ that the game's window does not own, is in front itself: the Host path's window 
 the dialog's, and the game's text is not protected
 ([Foreground window-region ROI](host-sbs.md#foreground-window-region-roi)). A game
 whose helper could not be loaded, or sees no text, is converted all the same. Dump 3D follows the
-route: with a text game in front the button produces the Host package, as for any Host 3D frame.
+route: with a text game or another converted game in front the button produces the Host package, as
+for any Host 3D frame.
 
 **The text.** The helper's text is the frame's text mask in the Host 3D text chain, in place of
 the mask the host's own network makes for a video. On supported live frames, the host
@@ -8595,7 +8656,8 @@ add-on by hand (**Manual setup**), after which it is an add-on game.
 ## Streamed Game provider contract
 
 Game provider v1 is negotiated alongside atomic presentation v2. Wire mode `2` arms discovery
-with ordinary W × H encoding; mode `3` uses the exact 2W × H final SBS texture or duplicate-eye
+with ordinary W × H encoding; mode `3` uses the exact 2W × H final SBS texture, the host's own
+conversion of the game in front or duplicate-eye
 fallback. Wire mode `1` remains Sunshine AI. Game sessions start in mode `2`, including reconnects;
 mode `3` is entered only through the acknowledged live transition. Source resolution and absolute
 input coordinates remain W × H in both modes.

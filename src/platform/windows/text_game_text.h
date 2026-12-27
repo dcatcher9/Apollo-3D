@@ -33,8 +33,11 @@ namespace platf::dxgi {
    *
    * The helper's text is that path's text mask for the frame, in place of the mask network's.
    * Both masks feed Host 3D's group planes and ordinary scene draw. This controller owns
-   * the approved game in front, the packed route,
+   * the converted game in front, the packed route,
    * the helper's text on this device, and where it lies in the captured picture.
+   *
+   * A program without 3D of its own takes the same route. It has no helper; to the text chain it
+   * is an application like any other.
    */
   class text_game_text_t {
   public:
@@ -42,10 +45,11 @@ namespace platf::dxgi {
     using time_point_t = std::chrono::steady_clock::time_point;
 
     /**
-     * The text game in front on this display, as a game source identity: an application its
-     * owner approved for conversion. The foreground is sampled a few times a second; the stream
-     * converts at up to its frame rate. The game is in front also while a dialog of its own lies
-     * on its picture, and while its picture reaches slightly past this display
+     * The program in front on this display that the host converts, as a game source identity: one
+     * on the setup worker's list (game3d_text_hook.h, converted), a text game its owner approved
+     * or a program that shows no 3D of its own. The foreground is sampled a few times a second;
+     * the stream converts at up to its frame rate. The game is in front also while a dialog of its
+     * own lies on its picture, and while its picture reaches slightly past this display
      * (foreground_window::sample_picture_root, foreground_window::visible_on_output).
      *
      * @param screen Where this display is on the Windows desktop.

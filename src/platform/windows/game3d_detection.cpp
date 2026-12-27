@@ -435,15 +435,11 @@ namespace platf::game3d {
     return client_on_capture_output(executable, foreground, capture_rect);
   }
 
-  bool detail::is_game_candidate(
+  bool detail::is_full_screen(
     const std::filesystem::path &executable,
-    const std::span<const std::filesystem::path> loaded_modules,
     const foreground_window::observation_t &foreground,
     const RECT capture_rect
   ) {
-    if (!client_on_capture_output(executable, foreground, capture_rect)) {
-      return false;
-    }
     const auto client = foreground.client_screen_rect;
     // Use the client, not the outer frame, and require it to cover exactly this output: that is
     // the presentation Game 3D export itself requires. Maximized application chrome, windows
@@ -451,13 +447,17 @@ namespace platf::game3d {
     // overlap) rule is deliberately not offered: almost every desktop application now loads
     // D3D11 (Chromium/Electron, Office, WinUI), so it would turn every focused window into a
     // setup offer, while a windowed game cannot export stereo until it covers the output anyway.
-    if (client.left != capture_rect.left || client.top != capture_rect.top || client.right != capture_rect.right || client.bottom != capture_rect.bottom) {
-      return false;
-    }
-    return std::any_of(loaded_modules.begin(), loaded_modules.end(), [](const auto &module) {
-      const auto name = module.filename().wstring();
-      return same_name(name, L"d3d11.dll") || same_name(name, L"d3d12.dll");
-    });
+    return client_on_capture_output(executable, foreground, capture_rect) &&
+           client.left == capture_rect.left && client.top == capture_rect.top && client.right == capture_rect.right && client.bottom == capture_rect.bottom;
+  }
+
+  bool detail::is_game_candidate(
+    const std::filesystem::path &executable,
+    const std::span<const std::filesystem::path> loaded_modules,
+    const foreground_window::observation_t &foreground,
+    const RECT capture_rect
+  ) {
+    return is_full_screen(executable, foreground, capture_rect) && (module_loaded(loaded_modules, L"d3d11.dll") || module_loaded(loaded_modules, L"d3d12.dll"));
   }
 
   std::optional<detected_game> detection_confirmation::observe(
@@ -484,7 +484,7 @@ namespace platf::game3d {
       return std::nullopt;
     }
     last_seen_ = now;
-    return now - first_seen_ >= 2s ? candidate : std::nullopt;
+    return now - first_seen_ >= wait_ ? candidate : std::nullopt;
   }
 
   void detection_confirmation::reset() noexcept {
@@ -546,8 +546,9 @@ namespace platf::game3d {
       if (!remembered) {
         modules = process_modules(foreground.process_id);
       }
-      if (!modules) {
-        return std::nullopt;
+      const bool readable = modules.has_value();
+      if (!readable) {
+        modules.emplace();
       }
       // A game that already runs the add-on is an add-on game, whatever else it loads.
       const bool addon_loaded = native && module_loaded(*modules, L"SunshineSBS.addon64");
@@ -574,8 +575,9 @@ namespace platf::game3d {
       const bool addon = !text && native && detail::is_game_candidate(*executable, *modules, foreground, capture_rect);
       // An application no rule takes for a text game is its owner's to choose for conversion,
       // unless it already supplies stereo of its own.
-      const bool choosable = !text && !addon_loaded && detail::is_choosable(*executable, foreground, capture_rect);
-      if (!text && !addon && !choosable) {
+      const bool choosable = readable && !text && !addon_loaded && detail::is_choosable(*executable, foreground, capture_rect);
+      const bool full_screen = detail::is_full_screen(*executable, foreground, capture_rect);
+      if (!text && !addon && !choosable && !full_screen) {
         return std::nullopt;
       }
       const auto after = foreground_window::sample();
@@ -589,6 +591,7 @@ namespace platf::game3d {
         text || addon,
         choosable,
         serves,
+        full_screen,
       };
     } catch (...) {
       // This advisory must not break an active stream on a path conversion/allocation failure.

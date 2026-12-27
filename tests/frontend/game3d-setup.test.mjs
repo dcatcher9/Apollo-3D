@@ -68,6 +68,14 @@ test('an older ReShade is named with the upgrade command beside the state of the
   assert.equal(card({ state: 'unavailable', reshade_present: false }).showRuntimeFallback, true)
 })
 
+test('a game converted for want of its own 3D shows the reason and asks nothing', () => {
+  const converted = card({ kind: 'text_hook', state: 'converting', detail: 'Why.', identity: undefined })
+  assert.equal(converted.status.label, 'Converting')
+  assert.equal(converted.status.description, 'Why.')
+  assert.equal(converted.canDecide, false)
+  assert.equal(converted.showManualSetup, false)
+})
+
 test('an add-on that the running game has not loaded is no success', () => {
   const missing = card({ state: 'not_loaded' })
   assert.equal(missing.status.label, 'Add-on not loaded')

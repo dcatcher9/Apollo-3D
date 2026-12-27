@@ -4,6 +4,7 @@
 #include "game3d_detection.h"
 #include "game3d_installation.h"
 #include "game3d_text_hook.h"
+#include "src/reshade_bridge_protocol.h"
 
 #include <chrono>
 #include <filesystem>
@@ -208,9 +209,9 @@ namespace platf::game3d {
 
     // Whether the game in front runs the add-on its folder holds. A ReShade with limited add-on
     // support, one that has the add-on switched off and one that the game does not load all leave
-    // a game in 2D beside a current add-on. ReShade loads add-ons with the game's first Direct3D
-    // device, which can come well after its window, so a game without the add-on is looked at
-    // again before that is said. Not thread-safe.
+    // a game without 3D of its own beside a current add-on. ReShade loads add-ons with the game's
+    // first Direct3D device, which can come well after its window, so a game without the add-on is
+    // looked at again before that is said. Not thread-safe.
     class addon_load_check {
     public:
       static constexpr std::chrono::seconds wait {30};
@@ -268,5 +269,52 @@ namespace platf::game3d {
     // The state name the Web UI's Game 3D setup card reads: that of the published_state_e, or of
     // the installation_state_e it publishes.
     [[nodiscard]] std::string_view published_state_name(const setup_outcome &outcome);
+
+    // Whether an outcome has the game converted. Empty where nobody answered: a helper refused
+    // beside anti-cheat software, a changed file and a closed game leave a conversion as it is.
+    [[nodiscard]] std::optional<bool> conversion_of(const setup_outcome &outcome);
+
+    using own_stereo_e = ::reshade_bridge::own_stereo_e;
+
+    // The program in front that the host converts once it has shown no 3D of its own: any that
+    // fills the display, also one its owner chose. A recognised text game has its own question.
+    [[nodiscard]] std::optional<detected_game> conversion_candidate(const std::optional<foreground_application> &application);
+
+    // When that conversion begins and ends (docs/reshade-sbs.md, A game without 3D of its own).
+    // Not thread-safe.
+    class conversion_rule {
+    public:
+      enum class change_e {
+        none,
+        convert,
+        stop,
+      };
+
+      // Working games needed up to 33 s from their first picture to their own 3D.
+      static constexpr std::chrono::seconds wait {45};
+
+      // One look at the program in front, with the word of its add-on, if one answers.
+      // `never`: its owner answered so, and no add-on runs in it. `converting`: the capture path
+      // converted it within the last seconds, so its own 3D has not reached the stream.
+      [[nodiscard]] change_e observe(
+        const std::optional<detected_game> &program,
+        RECT capture_rect,
+        std::optional<own_stereo_e> said,
+        bool never,
+        bool converting,
+        std::chrono::steady_clock::time_point now
+      );
+
+    private:
+      detection_confirmation without_3d_ {wait};
+      std::optional<own_stereo_e> said_;
+    };
+
+    // Why the host converts a program by itself, for the card and the log. Empty where it does not.
+    [[nodiscard]] std::string own_stereo_text(std::optional<own_stereo_e> said);
+
+    // What the card shows while the host converts `program` by itself: the program's own card with
+    // the reason added, or a card without an offer.
+    void tell_conversion(setup_status_t &status, const detected_game &program, const std::string &reason);
   }  // namespace detail
 }  // namespace platf::game3d

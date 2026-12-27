@@ -51,6 +51,8 @@ namespace platf::game3d {
     bool choosable {};
     /// Whether the text helper could follow its text once it is chosen.
     bool text_helper {};
+    /// Its client area fills the display, where the host converts a program without 3D of its own.
+    bool full_screen {};
   };
 
   // Worker-thread observation of the foreground application on the captured display. General
@@ -61,7 +63,8 @@ namespace platf::game3d {
   // detail::is_text_game_candidate describe; a 64-bit process that fits both is a text game
   // unless the add-on is already loaded in it. An application no rule describes is one its owner
   // may choose for conversion. A candidate only selects what setup may offer; this never injects
-  // into the process or changes presentation mode. Process access/enumeration failure and a
+  // into the process or changes presentation mode. A process whose modules cannot be read is
+  // neither offered nor chosen, only seen where it fills the display. Process access failure and a
   // changing foreground identity return no candidate, as does an application where even the
   // general rules do not hold.
   [[nodiscard]] std::optional<foreground_application> observe_foreground(RECT capture_rect) noexcept;
@@ -69,10 +72,13 @@ namespace platf::game3d {
   // The text game an application is once its owner has chosen it.
   [[nodiscard]] detected_game as_chosen(const foreground_application &application);
 
-  // A candidate must persist across worker polls for two seconds before setup acts on it.
+  // A candidate must persist across worker polls for `wait` before setup acts on it.
   // Missing observations, identity/display changes and stale polls reset it.
   class detection_confirmation {
   public:
+    explicit detection_confirmation(std::chrono::seconds wait = std::chrono::seconds {2}) noexcept:
+        wait_(wait) {}
+
     [[nodiscard]] std::optional<detected_game> observe(
       std::optional<detected_game> candidate,
       RECT capture_rect,
@@ -81,6 +87,7 @@ namespace platf::game3d {
     void reset() noexcept;
 
   private:
+    std::chrono::seconds wait_;
     std::optional<detected_game> provisional_;
     RECT capture_rect_ {};
     std::chrono::steady_clock::time_point first_seen_ {};
@@ -88,6 +95,13 @@ namespace platf::game3d {
   };
 
   namespace detail {
+    // Whether an application's client area is exactly the captured output, which a game's own 3D needs.
+    [[nodiscard]] bool is_full_screen(
+      const std::filesystem::path &executable,
+      const foreground_window::observation_t &foreground,
+      RECT capture_rect
+    );
+
     // Pure admission policy, shared with focused tests. Native process lifetime, x64, Windows
     // directory and module census checks are performed before calling this in observe_foreground().
     [[nodiscard]] bool is_game_candidate(

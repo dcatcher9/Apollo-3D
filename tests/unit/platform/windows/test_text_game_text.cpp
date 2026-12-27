@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 #include <windows.h>
@@ -173,13 +174,13 @@ namespace {
 
     void TearDown() override {
       for (const auto process : approved) {
-        hook::set_consent(process, created, false);
+        hook::set_converted(process, created, false);
       }
     }
 
     /** A game its owner approved, under a process id no process has. */
     std::uint32_t approve(const std::uint32_t process) {
-      hook::set_consent(process, created, true);
+      hook::set_converted(process, created, true);
       approved.push_back(process);
       return process;
     }
@@ -790,6 +791,9 @@ namespace {
     controller.note_submission(1u, true, false, false);
     controller.report(now, false);
     EXPECT_EQ(hook::protection(process, created), unprotected(hook::unprotected_e::no_helper));
+    // Not told again, the program is no longer converted (game3d_setup.h, conversion_rule).
+    std::this_thread::sleep_for(3100ms);
+    EXPECT_EQ(hook::protection(process, created).protection, hook::protection_e::unknown);
 
     // What an earlier process with this id left behind is not this game's helper.
     fake_helper_t helper(process);

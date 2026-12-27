@@ -2172,7 +2172,7 @@ class ReadinessReport(unittest.TestCase):
                 '1920x1080 eyes. Run the game at 1920x1080 for native sharpness.\n'
                 "[2026-10-01 10:00:04.000]: Warning: ReShade SBS: game eyes 1920x1080 cannot fill the stream's "
                 '1920x3240 eyes: an undistorted fit would cover less than half of each eye (or the raster is too '
-                'small or odd); staying in 2D.\n', encoding='utf-8')
+                'small or odd); its own 3D is not shown.\n', encoding='utf-8')
             sizes = [c for c in report.host_checks(host, datetime(2026, 10, 1, 10, 0, 0),
                                                    datetime(2026, 10, 1, 10, 0, 20)) if c.name == 'Host size']
             self.assertEqual([c.status for c in sizes], ['INFO', 'INFO', 'FAIL'])

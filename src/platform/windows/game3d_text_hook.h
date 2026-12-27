@@ -27,13 +27,14 @@ namespace platf::game3d::text_hook {
   [[nodiscard]] std::filesystem::path bundled_directory();
 
   /**
-   * The owner's standing decision for one running game, as the setup worker last applied it.
-   * The capture path converts a game only while this is true. A helper section proves neither
-   * that the owner approved the game nor that the approval still stands, and a game the helper
-   * could not be loaded into is still one the owner asked to have converted.
+   * The running programs the host converts to 3D itself, listed by the setup worker alone and only
+   * in memory: one its owner approved, and one that shows no 3D of its own
+   * (game3d_setup.h, conversion_rule). The capture path converts a program only while this is
+   * true. A helper section does not prove that it is, and a game the helper could not be loaded
+   * into is converted all the same.
    */
-  void set_consent(std::uint32_t process_id, std::uint64_t creation_time, bool consented);
-  [[nodiscard]] bool consented(std::uint32_t process_id, std::uint64_t creation_time);
+  void set_converted(std::uint32_t process_id, std::uint64_t creation_time, bool converted);
+  [[nodiscard]] bool converted(std::uint32_t process_id, std::uint64_t creation_time);
 
   /** The setup card's words for an approved game that is not running. */
   inline constexpr char approved_for_next_start[] = "Approved. The game is converted the next time it starts.";

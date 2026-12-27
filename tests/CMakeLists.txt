@@ -136,6 +136,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES LINK_SEARCH_START_STATIC 1)
 if(WIN32)
     add_library(reshade_receiver_test SHARED EXCLUDE_FROM_ALL
         "${CMAKE_SOURCE_DIR}/tools/reshade/test_receiver.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/game3d_text_hook.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/reshade_bridge.cpp")
     target_include_directories(reshade_receiver_test PRIVATE "${CMAKE_SOURCE_DIR}")
     target_link_libraries(reshade_receiver_test PRIVATE Boost::log Boost::format Boost::property_tree d3d11 dxgi dxguid)

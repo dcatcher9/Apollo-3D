@@ -2,6 +2,7 @@
 #pragma once
 
 #include "foreground_window_region.h"
+#include "src/reshade_bridge_protocol.h"
 #include "src/reshade_bridge_window.h"
 
 #include <chrono>
@@ -49,6 +50,10 @@ namespace platf::reshade_bridge {
   // foreground_window::sample(). Empty when the thread cannot become DPI aware or the window no
   // longer exists: classify() then says not_child.
   [[nodiscard]] ::reshade_bridge::window_owner::chain_t query_window_physical(std::uint64_t window);
+
+  // What the add-on in this very process says about the game's own 3D. Empty when no add-on of this
+  // protocol answers there. It opens and closes the export mapping, and attaches as no consumer.
+  [[nodiscard]] std::optional<::reshade_bridge::own_stereo_e> own_stereo(std::uint32_t process_id, std::uint64_t creation_time);
 
   class receiver_t {
   public:

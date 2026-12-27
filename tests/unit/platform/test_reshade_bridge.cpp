@@ -335,6 +335,10 @@ TEST(ReShadeBridgeProtocol, FourSlotLayoutKeepsTheSharedHeaderAndRefusesThreeSlo
   EXPECT_FALSE(same_protocol(448, 0, version, 128));
   EXPECT_FALSE(same_protocol(0, 0, 0, 0));  // A mapping still being initialised.
 
+  // A word from a later release says nothing, like the zero of an earlier one.
+  EXPECT_EQ(own_stereo_from(5), own_stereo_e::off);
+  EXPECT_EQ(own_stereo_from(6), own_stereo_e::unsaid);
+
   auto metadata = valid_bridge_metadata();
   slot_t slot;
   slot.cursor_plane_flags = cursor_plane_present;
@@ -392,6 +396,7 @@ TEST(ReShadeBridgeProtocol, RejectsMalformedPlaneExtensionsAndUnknownVersions) {
   }
 }
 
+#include "src/platform/windows/game3d_text_hook.h"
 #include "src/platform/windows/reshade_bridge.h"
 #include "src/reshade_bridge_strength.h"
 #include "tests/tests_log_checker.h"
@@ -1287,6 +1292,62 @@ TEST_F(ReShadeBridgeGpu, StatusObservesTheForegroundSourceWithoutAttaching) {
   write_metadata(identity);
   EXPECT_FALSE(bridge->status(source_rect, packed_width, height));
   EXPECT_EQ(state->consumer_nonce, 0u);
+}
+
+TEST_F(ReShadeBridgeGpu, TheProducersWordIsReadWithoutAttaching) {
+  using word = protocol::own_stereo_e;
+  bridge.reset();
+  // The bare identity, as before the game's first picture.
+  protocol::metadata_t identity;
+  identity.producer_pid = GetCurrentProcessId();
+  identity.producer_creation_time = creation_time;
+  write_metadata(identity);
+  const auto said = [&](std::uint64_t created) {
+    return receiver::own_stereo(GetCurrentProcessId(), created);
+  };
+  state->own_stereo = static_cast<std::uint32_t>(word::no_picture);
+  EXPECT_EQ(said(creation_time), word::no_picture);
+  EXPECT_EQ(state->consumer_nonce, 0u);
+  // An earlier process of this id, another protocol, and a process without the add-on.
+  EXPECT_EQ(said(creation_time + 1), std::nullopt);
+  identity.protocol_version = protocol::version + 1;
+  write_metadata(identity);
+  EXPECT_EQ(said(creation_time), std::nullopt);
+  EXPECT_EQ(receiver::own_stereo(0x7ffffff1u, creation_time), std::nullopt);
+}
+
+TEST_F(ReShadeBridgeGpu, RequestsNoExportOfAGameTheHostConvertsUntilItsOwn3dIsShown) {
+  using word = protocol::own_stereo_e;
+  const auto convert = [&](bool converted) {
+    platf::game3d::text_hook::set_converted(GetCurrentProcessId(), creation_time, converted);
+  };
+  const auto connect = [&](word said) {
+    state->own_stereo = static_cast<std::uint32_t>(said);
+    poll();
+    ASSERT_NE(state->consumer_nonce, 0u);
+    ASSERT_TRUE(new_generation());
+    publish(1);
+    ASSERT_TRUE(await_frame());
+  };
+  // A game nobody converts, and an add-on from before the word, keep their export.
+  connect(word::no_3d);
+  EXPECT_TRUE(poll());
+  convert(true);
+  state->own_stereo = static_cast<std::uint32_t>(word::unsaid);
+  EXPECT_TRUE(poll());
+  for (const auto said : {word::no_picture, word::no_3d, word::too_large, word::off}) {
+    SCOPED_TRACE(static_cast<int>(said));
+    state->own_stereo = static_cast<std::uint32_t>(said);
+    write_metadata(state->metadata);
+    EXPECT_FALSE(poll());
+    EXPECT_EQ(state->consumer_nonce, 0u);
+    EXPECT_FALSE(bridge->frame_held());
+    // A still picture is not converted again and again for it.
+    EXPECT_FALSE(bridge->frame_pending());
+    // Asked for again while the host still converts, and taken once it is there.
+    connect(word::shown);
+  }
+  convert(false);
 }
 
 TEST_F(ReShadeBridgeGpu, RequestsNoRingForEyesItCannotFit) {

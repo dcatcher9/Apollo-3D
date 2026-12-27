@@ -555,13 +555,13 @@ namespace platf::dxgi {
             game_export.receiver->frame_pending()) {
           return true;
         }
-        // A text game is converted by the Host AI path, whose completed depth must be drawn even
-        // while the game shows a still picture. Without such a game in front this stays false,
-        // so the flat fallback is never repeated at stream cadence.
+        // A text game or a program without 3D of its own is converted by the Host AI path, whose
+        // completed depth must be drawn even while the game shows a still picture. Without such a
+        // game in front this stays false, so the flat fallback is never repeated at stream cadence.
         // Its picture comes from capture, and a still one would otherwise never be converted
         // again: a few times a second the conversion looks again at which window is in front,
-        // at the owner's consent and at the helper's report, and tells the setup card what
-        // protects the text.
+        // whether the host still converts it, and at the helper's report, and tells the setup card
+        // what protects the text.
         return text_game_text.uses_host_depth() && (depth_work_needs_service() || std::chrono::steady_clock::now() - text_game_serviced_at >= std::chrono::milliseconds(250));
       }
       if (white_query_due) {
@@ -695,8 +695,9 @@ namespace platf::dxgi {
           }
           game_source = game_export.observe(sbs_mode, display->screen_rect(), sbs_viewport, external);
         }
-        // Without an add-on export, the game in front may be a text game. It is reported ready
-        // only while this session can really convert it, so the client never widens for nothing.
+        // Without an add-on export, the game in front may be a text game or one without 3D of its
+        // own. It is reported ready only while this session can really convert it, so the client
+        // never widens for nothing.
         bool text_game_in_front = false;
         if (!game_source && text_game_eligible && models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer)) {
           game_source = text_game_text.observe(
@@ -717,7 +718,19 @@ namespace platf::dxgi {
           // moves between the Host AI path and the export or flat path. Both draw into the same
           // packed intermediate and encoder input: pixels and geometry of one route must never
           // be repeated or reused as the other's.
+          const bool was_host = text_game_text.uses_host_depth();
           if (text_game_text.switch_route(text_game_in_front)) {
+            const bool host = text_game_text.uses_host_depth();
+            if (was_host && !depth_estimator) {
+              // The headset's loading sign belongs to the model. Without one nothing else in this
+              // session takes the sign back.
+              publish_depth_status(0);
+            }
+            if (host || was_host) {
+              BOOST_LOG(info) << "Game 3D: the picture goes over to "sv
+                              << (host ? "Host AI 3D (flat until its model is ready)."sv : external ? "the game's add-on."sv :
+                                                                                                      "the desktop, in 2D."sv);
+            }
             drawn_focus = submitted_focus = 0;
             matched_presentation_cache.reset();
             latest_v2_lineage.reset();
@@ -728,8 +741,8 @@ namespace platf::dxgi {
             subtitle_context_reprocess_pending = true;
             // Dump 3D follows the route: a text game is converted by the Host path, so its dump
             // is the Host package; an add-on game's is the add-on's own.
-            game_export.dumper.set_button_request(text_game_text.uses_host_depth() ? nullptr : dump_button_request);
-            sbs_dumper.set_button_request(text_game_text.uses_host_depth() ? dump_button_request : nullptr);
+            game_export.dumper.set_button_request(host ? nullptr : dump_button_request);
+            sbs_dumper.set_button_request(host ? dump_button_request : nullptr);
           }
         }
         game_export.publish_status(sbs_mode, game_source);
@@ -1032,8 +1045,8 @@ namespace platf::dxgi {
               cursor_patch.reset();
             }
           } else {
-            // An unavailable, incompatible, or unfocused add-on publisher never selects Host AI,
-            // and neither does the desktop: only a text game in front, which took the branch
+            // The desktop never selects Host AI, and neither does a gap in an add-on's export: only
+            // a text game or a program without 3D of its own in front, which took the branch
             // below, is converted by the host. Keep everything else usable by duplicating it
             // into two flat eyes.
             packed_linear = img.format == DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -5057,6 +5070,10 @@ namespace platf::dxgi {
       // A text game needs the same depth path as Host AI. A surface that path rejects simply
       // makes this Game 3D session unable to convert one; it stays valid for add-on games.
       text_game_eligible = ::video::is_game_mode(sbs_mode) && game_export.source_supported && host_sbs_rejection.empty() && !test_context;
+      if (::video::is_game_mode(sbs_mode) && !host_sbs_rejection.empty()) {
+        BOOST_LOG(warning) << "Game 3D: Host AI 3D cannot convert a game at "sv << display->width << 'x' << display->height << " ("sv
+                           << host_sbs_rejection << "), so a game without 3D of its own stays 2D here."sv;
+      }
       text_game_text.restart_session();
       const bool depth_path_on = ai_on || (sbs_mode == ::video::SBS_GAME_SBS && text_game_eligible);
       if (ai_on && !host_sbs_rejection.empty()) {

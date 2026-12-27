@@ -52,7 +52,9 @@ it is saved as `local_ar_mode` (`host` or `game`; the older `sbs_reshade = enabl
 The default provider is Sunshine's AI renderer. With `local_ar_mode = game`, the presenter is
 started in the Game 3D mode that the shutter monitor and a remote stream use (`SBS_GAME_SBS`):
 it receives the game's final stereo texture, watches Game 3D setup for the display, converts an
-approved 2D text game, and retains the normal 1920x1080 virtual source. The saved switch only
+approved 2D text game or a
+[game without 3D of its own](reshade-sbs.md#a-game-without-3d-of-its-own), and retains the normal
+1920x1080 virtual source. The saved switch only
 chooses the source; it selects no separate route in the converter.
 See [ReShade SBS setup](reshade-sbs.md) for the shader, add-on and activation contract.
 

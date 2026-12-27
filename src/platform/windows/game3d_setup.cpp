@@ -6,6 +6,7 @@
 
 #include "src/config.h"
 #include "atomic_file.h"
+#include "reshade_bridge.h"
 #include "src/logging.h"
 #include "src/system_tray.h"
 
@@ -329,7 +330,8 @@ namespace platf::game3d {
       const auto decision = decisions.lookup(status.executable, outcome.identity);
       if (decision == setup_decision_e::never) {
         outcome.state = published_state_e::declined;
-        status.detail = "You chose not to set up this game, so Sunshine 3D does not change its folder. Choose Set up this game to change that.";
+        status.detail = status.addon_present ? "You chose not to set up this game, so Sunshine 3D does not change its folder. Choose Set up this game to change that." :
+                                               "You chose not to set up this game, so Sunshine 3D does not change its folder or convert its picture. Choose Set up this game to change that.";
         return outcome;
       }
       // A first installation writes new files and settings into the game's folders, also where
@@ -472,6 +474,68 @@ namespace platf::game3d {
       }
       return "unavailable";
     }
+
+    std::optional<bool> conversion_of(const setup_outcome &outcome) {
+      if (!outcome.convert && outcome.state != published_state_e::declined) {
+        return std::nullopt;
+      }
+      return outcome.convert;
+    }
+
+    std::optional<detected_game> conversion_candidate(const std::optional<foreground_application> &application) {
+      return application && application->full_screen && application->game.kind != game_kind_e::text_hook ? std::optional(application->game) : std::nullopt;
+    }
+
+    conversion_rule::change_e conversion_rule::observe(
+      const std::optional<detected_game> &program,
+      const RECT capture_rect,
+      const std::optional<own_stereo_e> said,
+      const bool never,
+      const bool converting,
+      const std::chrono::steady_clock::time_point now
+    ) {
+      if (std::exchange(said_, said) != said) {
+        without_3d_.reset();
+      }
+      const bool missing = !never && (!said || said == own_stereo_e::no_picture || said == own_stereo_e::no_3d || said == own_stereo_e::too_large);
+      const bool waited = without_3d_.observe(missing ? program : std::nullopt, capture_rect, now).has_value();
+      if (never || said == own_stereo_e::off || (said == own_stereo_e::shown && !converting)) {
+        return change_e::stop;
+      }
+      return waited ? change_e::convert : change_e::none;
+    }
+
+    std::string own_stereo_text(const std::optional<own_stereo_e> said) {
+      if (!said) {
+        return "No Sunshine 3D add-on of this release runs in this program, so Sunshine 3D converts its picture with Host AI 3D.";
+      }
+      switch (*said) {
+        case own_stereo_e::no_picture:
+          return "The Sunshine 3D add-on finds no Direct3D 11 or 12 picture of this game, so Sunshine 3D converts its picture with Host AI 3D.";
+        case own_stereo_e::no_3d:
+          return "The Sunshine 3D add-on cannot make 3D from this game now, so Sunshine 3D converts its picture with Host AI 3D. The game's own 3D takes over by itself when its depth works. If this is a DirectX 12 game that offers DLSS, it may need DLSS switched on.";
+        case own_stereo_e::too_large:
+          return "This game renders wider or taller than 3840 pixels, so Sunshine 3D converts its picture with Host AI 3D. The game's own 3D takes over by itself at 3840 x 2160 or below.";
+        case own_stereo_e::unsaid:
+        case own_stereo_e::shown:
+        case own_stereo_e::off:
+          break;
+      }
+      return {};
+    }
+
+    void tell_conversion(setup_status_t &status, const detected_game &program, const std::string &reason) {
+      const auto executable = utf8(program.executable);
+      if (status.card && status.card->executable == executable) {
+        // A text game's own card says already that it is converted.
+        if (status.card->state != "converting") {
+          status.card->detail += " " + reason;
+        }
+        return;
+      }
+      status.card = setup_status_t::card_t {.game_name = program.name, .executable = executable, .kind = game_kind_e::text_hook, .state = "converting", .detail = reason};
+      status.text_protection.reset();
+    }
   }  // namespace detail
 
   namespace {
@@ -522,6 +586,7 @@ namespace platf::game3d {
       setup_status_t status() {
         setup_status_t result;
         std::vector<detail::choosable_applications::entry_t> choosable;
+        std::optional<std::pair<detected_game, std::string>> fallback;
         {
           std::lock_guard lock(mutex_);
           result.card = status_;
@@ -534,6 +599,7 @@ namespace platf::game3d {
             result.text_protection = setup_status_t::text_protection_t {state.protection, text_hook::describe(state)};
           }
           choosable = choosable_.entries();
+          fallback = fallback_;
         }
         // The applications the owner may choose for conversion, as long as they run. The worker
         // drops the closed ones only while a stream is watched. A text game the card itself
@@ -543,6 +609,9 @@ namespace platf::game3d {
           if (!(shown_as_text_game && result.card->executable == entry.executable) && text_hook::running(entry.game.process_id, entry.game.creation_time)) {
             result.choosable.push_back({entry.game.name, entry.executable, entry.identity, entry.game.text_helper});
           }
+        }
+        if (fallback && text_hook::protection(fallback->first.process_id, fallback->first.creation_time).protection != text_hook::protection_e::unknown) {
+          detail::tell_conversion(result, fallback->first, fallback->second);
         }
         return result;
       }
@@ -733,11 +802,13 @@ namespace platf::game3d {
                                                        game.text_helper);
           if (game.chosen && outcome.state == published_state_e::ready_to_install) {
             // Found by its path, which the owner chose; this file is not the one confirmed.
-            outcome.installation.detail = "You chose to convert this application, and its file has changed since then. Nothing is loaded or converted until you confirm it again.";
+            outcome.installation.detail = "You chose to convert this application, and its file has changed since then. Nothing is loaded until you confirm it again.";
           }
-          // The capture path converts this process only while the owner's approval stands;
-          // "never" withdraws it at once, for the running game too.
-          text_hook::set_consent(game.process_id, game.creation_time, outcome.convert);
+          // The capture path converts this process from the owner's approval on; "never" ends it at
+          // once, for the running game too.
+          if (const auto convert = detail::conversion_of(outcome)) {
+            text_hook::set_converted(game.process_id, game.creation_time, *convert);
+          }
           return outcome;
         }
         return detail::apply_setup(game.executable, decisions_, [&](const std::string &detail) {
@@ -766,6 +837,38 @@ namespace platf::game3d {
         }
       }
 
+      // Lists the program in front for conversion once it has shown no 3D of its own for long
+      // enough, and takes it off that list again. Another window in front changes nothing.
+      void follow_own_stereo(const std::optional<detected_game> &program, const RECT capture_rect) {
+        using change_e = detail::conversion_rule::change_e;
+        const auto said = program ? reshade_bridge::own_stereo(program->process_id, program->creation_time) : std::nullopt;
+        // Where an add-on runs, its own panel is the switch, and the card has no button to take
+        // an old "never" back.
+        const bool never = program && !said && decisions_.lookup(program->executable, {}) == detail::setup_decision_e::never;
+        const bool converting = program && text_hook::protection(program->process_id, program->creation_time).protection != text_hook::protection_e::unknown;
+        const auto change = rule_.observe(program, capture_rect, said, never, converting, std::chrono::steady_clock::now());
+        if (!program) {
+          return;
+        }
+        const bool before = text_hook::converted(program->process_id, program->creation_time);
+        const bool after = change == change_e::none ? before : change == change_e::convert;
+        const auto reason = detail::own_stereo_text(said);
+        if (after != before) {
+          text_hook::set_converted(program->process_id, program->creation_time, after);
+          const auto name = "Game 3D: " + program->name + " pid=" + std::to_string(program->process_id);
+          if (after) {
+            BOOST_LOG(info) << name << " has shown no 3D of its own for " << detail::conversion_rule::wait.count() << " s. " << reason;
+          } else {
+            BOOST_LOG(info) << name << " is no longer given to Host AI 3D: "
+                            << (never ? "it was answered with \"Never for this game\"." :
+                                said == detail::own_stereo_e::shown ? "its own 3D is shown." :
+                                                                      "its panel asks for no 3D (Game 3D off, strength 0 or a depth preview).");
+          }
+        }
+        std::lock_guard lock(mutex_);
+        fallback_ = after && !reason.empty() ? std::optional(std::pair {*program, reason}) : std::nullopt;
+      }
+
       void tick(const std::optional<RECT> &capture_rect, std::vector<detected_game> requests) {
         // Explicit Web UI choices first, even after Game 3D or the stream has ended.
         for (const auto &game : requests) {
@@ -774,7 +877,7 @@ namespace platf::game3d {
           publish(game, outcome);
         }
         // A text game that has closed is no longer being converted. Applying it once more
-        // finds it gone, withdraws its consent and shows it as approved for its next start.
+        // finds it gone and shows it as approved for its next start.
         if (converting_ && !text_hook::running(converting_->process_id, converting_->creation_time)) {
           const auto game = *converting_;
           converting_.reset();
@@ -821,6 +924,7 @@ namespace platf::game3d {
         // for a text game is listed as one the owner may choose.
         const auto application = observe_foreground(*capture_rect);
         const bool chosen = application && application->choosable && decisions_.chosen(application->game.executable);
+        follow_own_stereo(detail::conversion_candidate(application), *capture_rect);
         const auto candidate = chosen ? std::optional(as_chosen(*application)) : application && application->recognised ? std::optional(application->game) :
                                                                                                                           std::nullopt;
         const auto listed = application && application->choosable && !chosen ? std::optional(as_chosen(*application)) : std::nullopt;
@@ -856,7 +960,7 @@ namespace platf::game3d {
             auto outcome = apply(*game, false);
             if (*missing && outcome.state == published_state_e::installation && outcome.installation.state == installation_state_e::current) {
               outcome.state = published_state_e::not_loaded;
-              outcome.installation.detail = "The running game has not loaded the installed Sunshine 3D add-on, so it stays 2D. Its ReShade may lack full add-on support or have the add-on switched off.";
+              outcome.installation.detail = "The running game has not loaded the installed Sunshine 3D add-on, so it shows no 3D of its own. Its ReShade may lack full add-on support or have the add-on switched off.";
             }
             publish(*game, outcome);
           }
@@ -866,7 +970,7 @@ namespace platf::game3d {
           // The same game as one of the other kind: what was begun for the first kind ends.
           pending_.erase(game->executable);
           if (game->kind == game_kind_e::addon) {
-            text_hook::set_consent(game->process_id, game->creation_time, false);
+            text_hook::set_converted(game->process_id, game->creation_time, false);
           }
         }
         last_game_ = game;
@@ -941,6 +1045,7 @@ namespace platf::game3d {
       detail::choosable_applications choosable_;  ///< Guarded by mutex_.
       std::optional<setup_status_t::card_t> status_;  ///< Empty until a game was detected.
       std::optional<std::pair<std::uint32_t, std::uint64_t>> status_game_;  ///< The text game `status_` shows as converted.
+      std::optional<std::pair<detected_game, std::string>> fallback_;  ///< Converted for want of its own 3D, and why.
       // Thread-safe; written by the request thread (choices) and the worker (completion).
       detail::setup_decisions decisions_ {decisions_file()};
       // Worker-owned state: no filesystem/process operation holds mutex_.
@@ -948,6 +1053,7 @@ namespace platf::game3d {
       std::optional<detected_game> converting_;
       detection_confirmation confirmation_;
       detail::addon_load_check load_check_;
+      detail::conversion_rule rule_;
       std::map<std::filesystem::path, pending_update> pending_;
       std::map<std::string, bool> announced_;
     };

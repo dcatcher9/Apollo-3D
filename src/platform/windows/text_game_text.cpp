@@ -70,9 +70,9 @@ namespace platf::dxgi {
         foreground_window::visible_on_output(client, screen).valid()) {
       creation_time = creation_time_of(foreground.process_id);
     }
-    // The owner's approval for this very process decides. Its helper adds the game's own text
-    // where it runs; a game without one is converted all the same.
-    if (creation_time == 0u || !platf::game3d::text_hook::consented(foreground.process_id, creation_time)) {
+    // The list decides, for this very process. A helper adds the game's own text where it runs;
+    // a game without one is converted all the same.
+    if (creation_time == 0u || !platf::game3d::text_hook::converted(foreground.process_id, creation_time)) {
       // The reader's own handles would keep an exited game's sections alive.
       reader_.close();
       coverage_uploaded_ = false;
