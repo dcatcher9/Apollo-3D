@@ -413,7 +413,7 @@ namespace sunshine_exporter {
           const bool preparing = renderer->preparing();
           if (diagnostic_owner) debug_dump_.unavailable(preparing ? "The foreground Game 3D renderer is still being prepared." :
             "The foreground Game 3D renderer is unavailable for this swapchain format, extent or transition.");
-          ring_.deactivate(runtime, "renderer_unavailable");
+          ring_.deactivate(runtime, preparing ? "renderer_preparing" : "renderer_unavailable");
           sunshine_game3d::automatic_status unavailable;
           unavailable.phase = preparing ? sunshine_game3d::automatic_phase::renderer_preparing :
             sunshine_game3d::automatic_phase::renderer_unavailable;

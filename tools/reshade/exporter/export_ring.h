@@ -76,13 +76,13 @@ namespace sunshine_exporter {
   // than a fault (tools/reshade/README.md, the readiness report): a host that
   // is absent, attached or replaced, a game out of focus, reset,
   // presenting without a render or changing its colour space, and a
-  // swapchain or frame not yet prepared. Each pause is logged as
+  // swapchain, renderer or frame not yet prepared. Each pause is logged as
   // "export inactive (reason, routine|fault)"; every other reason, a new one
   // included, is a fault. game3d_log_report.py reads the class.
-  inline constexpr std::array<std::string_view, 10> routine_export_pauses{
+  inline constexpr std::array<std::string_view, 11> routine_export_pauses{
     "no_consumer", "ring_replaced", "consumer_transfer_changed", "not_foreground",
     "runtime_reset", "runtime_gone", "present_without_render", "color_space_changed", "swapchain_unknown",
-    "frame_not_prepared"};
+    "renderer_preparing", "frame_not_prepared"};
   constexpr const char *export_pause_class(std::string_view reason) {
     for (const auto routine : routine_export_pauses)
       if (routine == reason) return "routine";

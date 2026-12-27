@@ -629,7 +629,7 @@ Since 10-23 these checks judge each event by its origin rather than warning at a
 - `Export`: each `export inactive (reason, class)` line names its class (`export_pause_class` in
   `exporter/export_ring.h`). A `routine` pause comes from the host, the game or the player (`no_consumer`,
   `ring_replaced`, `consumer_transfer_changed`, `not_foreground`,
-  `runtime_reset`, `runtime_gone`, `present_without_render`, `color_space_changed`,
+  `runtime_reset`, `runtime_gone`, `present_without_render`, `color_space_changed`, `renderer_preparing`,
   `swapchain_unknown`, `frame_not_prepared`) and warns only as a storm: 7 or more within 60 s, more
   than one per 10 s for a minute. Every other reason, a new one included, is a `fault` and warns;
   `device_removed` fails.

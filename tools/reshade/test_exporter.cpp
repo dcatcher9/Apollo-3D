@@ -2074,6 +2074,8 @@ namespace sunshine_exporter {
     static void export_pause_classes() {
       for (const auto reason : routine_export_pauses)
         require(std::strcmp(export_pause_class(reason), "routine") == 0, "a routine export pause was classed a fault");
+      // A toggle or resize builds the renderer again in the background; only one that cannot be built is a fault.
+      require(std::strcmp(export_pause_class("renderer_preparing"), "routine") == 0, "a renderer still being prepared was classed a fault");
       for (const char *reason : {"device_removed", "ring_creation_failed", "fence_signal_failed", "renderer_unavailable",
              "consumer_protocol", "consumer_undeclared", "output_unavailable", "generation_limit", "a_future_reason"})
         require(std::strcmp(export_pause_class(reason), "fault") == 0, "a faulting export pause was classed routine");
