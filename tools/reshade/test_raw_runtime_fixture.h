@@ -59,7 +59,8 @@ namespace {
           auto found = pq_cache.find(packed);
           if (found == pq_cache.end()) {
             const sunshine_depth3d_color::rgb code {double(packed & 1023) / 1023., double((packed >> 10) & 1023) / 1023., double((packed >> 20) & 1023) / 1023.};
-            found = pq_cache.emplace(packed, sunshine_depth3d_color::decoded(code, color)).first;
+            // A PQ export repeats the game's own codes.
+            found = pq_cache.emplace(packed, color == 3 && packed_export(pixels) ? code : sunshine_depth3d_color::decoded(code, color)).first;
           }
           expected = found->second;
         }

@@ -31,7 +31,7 @@ A 2D text game, such as a visual novel, has no depth buffer. It takes a differen
   The general host requirements are in the [README](../README.md).
 - A game that renders with Direct3D 11 or Direct3D 12. Vulkan, OpenGL, Direct3D 9 and Direct3D 10
   games stay 2D ([scene-depth selection limits](reshade-sbs.md#scene-depth-selection-limits)).
-- ReShade 6.8 **with full add-on support**. Sunshine can install it for you, as described below.
+- ReShade 6.8 or later **with full add-on support**. Sunshine can install 6.9.1 for you, as described below.
 - The game in fullscreen or borderless fullscreen on Sunshine's virtual display. Its window must
   cover the whole display. A windowed game is not offered and cannot show 3D.
 - ReShade and Sunshine on the same GPU.

@@ -430,7 +430,7 @@
     "never_for_game": "Aldrig för det här spelet",
     "stop_hint_helper": "Stopp avslutar konverteringen direkt; en redan inläst hjälpare stannar kvar i spelet tills det stängs.",
     "stop_hint": "Stopp avslutar konverteringen direkt.",
-    "install_reshade_hint": "Installationen skriver ReShade 6.8.0 med fullt tilläggsstöd ({dll}, {ini}) och Sunshine 3D-tillägget till konfigurationsmappen ovan, endast för den här körbara filen. Välj det bara för ett program som du känner igen som ett enspelarspel. Det börjar gälla nästa gång du startar spelet.",
+    "install_reshade_hint": "Installationen skriver ReShade 6.9.1 med fullt tilläggsstöd ({dll}, {ini}) och Sunshine 3D-tillägget till konfigurationsmappen ovan, endast för den här körbara filen. Välj det bara för ett program som du känner igen som ett enspelarspel. Det börjar gälla nästa gång du startar spelet.",
     "install_addon_hint": "ReShade är redan installerat här. Installationen av det saknade Sunshine 3D-tillägget kopierar det och dess licens till den tilläggsmapp som spelets {ini} anger, inaktiverar ReShades tillägg Generic Depth och aktiverar Game 3D där, och sparar filerna den ändrar i {backups} i konfigurationsmappen. När tillägget är installerat uppdateras det automatiskt efter att spelet avslutats. Det börjar gälla nästa gång du startar spelet.",
     "set_up_game": "Konfigurera det här spelet",
     "install_for_game": "Installera för det här spelet",

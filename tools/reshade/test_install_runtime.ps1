@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Pester 3/4 filesystem fixtures; never executes a game, vendor installer or runtime DLL.
 param(
-    [string] $SetupArchive = (Join-Path $PSScriptRoot '..\..\cmake-build-relwithdebinfo\ReShade_Setup_6.8.0_Addon.exe')
+    [string] $SetupArchive = (Join-Path $PSScriptRoot '..\..\cmake-build-relwithdebinfo\ReShade_Setup_6.9.1_Addon.exe')
 )
 $ErrorActionPreference = 'Stop'
 # PowerShell 7's inherited PSModulePath must not hide 5.1's Get-FileHash (install.ps1).
@@ -9,27 +9,31 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1')
 }
 $script:runtimeInstaller = Join-Path $PSScriptRoot 'install-runtime.ps1'
+$script:originalHash = Get-Command Get-FileHash
 $script:officialArchive = (Get-Item -LiteralPath $SetupArchive -ErrorAction Stop).FullName
-$script:pinnedHash = 'AFE4C8F13048306307983B8B3D41D5BF00A86820440B0E57DEA10950E1176445'
+$script:pinnedHash = 'BBC176D567B1C4F68B91F1362FB24F3F607104A494F431D99427C2D819551F5A'
+$script:pinnedRuntimeHash = 'DF86E94E6ED75C8CC19866A33064CA6467E6122F8BCDB595F8D234241540852B'
+# The runtime of the setup pinned before (6.8.0), which -Upgrade replaces.
+$script:earlierRuntimeHash = '0CEE63F9C9F13F3AC909C5B4903F4DBB4B719A7AB3B4F13B0DEAF83C814B94F7'
 if ((Get-FileHash -LiteralPath $script:officialArchive -Algorithm SHA256).Hash -cne $script:pinnedHash) {
     throw 'Runtime tests require the unmodified pinned official full-add-on archive.'
 }
 
-Describe 'Fresh ReShade runtime installation' {
-    function New-RuntimeFixture([string] $Name = 'Fixture Game.exe') {
-        # Three fixture parents keep the anti-cheat walk (game folder and four parents) inside
-        # TestDrive, whose own entries are other fixtures' library folders.
-        $library = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + ' library')
-        $root = Join-Path $library 'steamapps\common\game with spaces'
-        [void][IO.Directory]::CreateDirectory($root)
-        $game = Join-Path $root $Name
-        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\where.exe') -Destination $game
-        $cache = Join-Path $root 'download cache'
-        [void][IO.Directory]::CreateDirectory($cache)
-        [IO.File]::WriteAllText((Join-Path $cache 'Compatibility.ini'), '[Other Game.exe]')
-        return @{Library=$library; Root=$root; Game=$game; Cache=$cache}
-    }
+function New-RuntimeFixture([string] $Name = 'Fixture Game.exe') {
+    # Three fixture parents keep the anti-cheat walk (game folder and four parents) inside
+    # TestDrive, whose own entries are other fixtures' library folders.
+    $library = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + ' library')
+    $root = Join-Path $library 'steamapps\common\game with spaces'
+    [void][IO.Directory]::CreateDirectory($root)
+    $game = Join-Path $root $Name
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\where.exe') -Destination $game
+    $cache = Join-Path $root 'download cache'
+    [void][IO.Directory]::CreateDirectory($cache)
+    [IO.File]::WriteAllText((Join-Path $cache 'Compatibility.ini'), '[Other Game.exe]')
+    return @{Library=$library; Root=$root; Game=$game; Cache=$cache}
+}
 
+Describe 'Fresh ReShade runtime installation' {
     It 'refuses kernel anti-cheat games before downloading or writing' {
         Mock Invoke-WebRequest { throw 'No download is allowed for an anti-cheat game.' }
         foreach ($marker in @(@{Name='EasyAntiCheat'; Directory=$true}, @{Name='EasyAntiCheat_EOS_Setup.exe'},
@@ -80,6 +84,8 @@ Describe 'Fresh ReShade runtime installation' {
         (Test-Path -LiteralPath $runtime -PathType Leaf) | Should Be $true
         ([Diagnostics.FileVersionInfo]::GetVersionInfo($runtime)).ProductName | Should Be 'ReShade'
         ([Diagnostics.FileVersionInfo]::GetVersionInfo($runtime)).OriginalFilename | Should Be 'ReShade64.dll'
+        ([Diagnostics.FileVersionInfo]::GetVersionInfo($runtime)).ProductVersion | Should Match '^6\.9\.1'
+        (Get-FileHash -LiteralPath $runtime).Hash | Should Be $script:pinnedRuntimeHash
         [IO.File]::ReadAllText((Join-Path $fixture.Root 'ReShade.ini')) | Should Match 'Enabled=1'
         @(Get-ChildItem -LiteralPath $fixture.Root -Filter '*.tmp').Count | Should Be 0
     }
@@ -92,19 +98,19 @@ Describe 'Fresh ReShade runtime installation' {
         & $script:runtimeInstaller -GameExecutable $fixture.Game -CacheDirectory $fixture.Cache
         & $script:runtimeInstaller -GameExecutable $second.Game -CacheDirectory $fixture.Cache
         Assert-MockCalled Invoke-WebRequest -Times 1 -Exactly -Scope It -ParameterFilter {
-            $Uri -eq 'https://reshade.me/downloads/ReShade_Setup_6.8.0_Addon.exe' -and $TimeoutSec -eq 60
+            $Uri -eq 'https://reshade.me/downloads/ReShade_Setup_6.9.1_Addon.exe' -and $TimeoutSec -eq 60
         }
-        (Get-FileHash -LiteralPath (Join-Path $fixture.Cache 'ReShade_Setup_6.8.0_Addon.exe')).Hash | Should Be $script:pinnedHash
+        (Get-FileHash -LiteralPath (Join-Path $fixture.Cache 'ReShade_Setup_6.9.1_Addon.exe')).Hash | Should Be $script:pinnedHash
     }
 
     It 'redownloads a corrupt cached setup and verifies its replacement' {
         $fixture = New-RuntimeFixture
-        [IO.File]::WriteAllText((Join-Path $fixture.Cache 'ReShade_Setup_6.8.0_Addon.exe'), 'CORRUPT CACHE')
+        [IO.File]::WriteAllText((Join-Path $fixture.Cache 'ReShade_Setup_6.9.1_Addon.exe'), 'CORRUPT CACHE')
         $archiveForMock = $script:officialArchive
         Mock Invoke-WebRequest ({ param($Uri, $OutFile, $TimeoutSec) Copy-Item -LiteralPath $archiveForMock -Destination $OutFile }.GetNewClosure())
         & $script:runtimeInstaller -GameExecutable $fixture.Game -CacheDirectory $fixture.Cache
         Assert-MockCalled Invoke-WebRequest -Times 1 -Exactly -Scope It
-        (Get-FileHash -LiteralPath (Join-Path $fixture.Cache 'ReShade_Setup_6.8.0_Addon.exe')).Hash | Should Be $script:pinnedHash
+        (Get-FileHash -LiteralPath (Join-Path $fixture.Cache 'ReShade_Setup_6.9.1_Addon.exe')).Hash | Should Be $script:pinnedHash
     }
 
     It 'rejects a substituted explicit setup before creating game files' {
@@ -121,7 +127,7 @@ Describe 'Fresh ReShade runtime installation' {
         Mock Invoke-WebRequest { [IO.File]::WriteAllText($OutFile, 'SUBSTITUTED DOWNLOAD') }
         { & $script:runtimeInstaller -GameExecutable $fixture.Game -CacheDirectory $fixture.Cache } | Should Throw 'SHA-256'
         @(Get-ChildItem -LiteralPath $fixture.Cache -Filter '*.tmp').Count | Should Be 0
-        (Test-Path -LiteralPath (Join-Path $fixture.Cache 'ReShade_Setup_6.8.0_Addon.exe')) | Should Be $false
+        (Test-Path -LiteralPath (Join-Path $fixture.Cache 'ReShade_Setup_6.9.1_Addon.exe')) | Should Be $false
         (Test-Path -LiteralPath (Join-Path $fixture.Root 'dxgi.dll')) | Should Be $false
     }
 
@@ -197,8 +203,8 @@ Describe 'Fresh ReShade runtime installation' {
         $presetAfter = [IO.File]::ReadAllText($preset)
         $presetAfter.Replace('Techniques=Curves@Curves.fx', 'Techniques=Curves@Curves.fx,SuperDepth3D@SuperDepth3D.fx') | Should Be $presetBefore
         $configuration = [IO.File]::ReadAllText((Join-Path $fixture.Root 'ReShade.ini'))
-        $configuration | Should Match 'Strength=37\.25'
-        $configuration | Should Match 'DepthView=2'
+        $configuration | Should Match 'DisabledAddons=Generic Depth'
+        $configuration | Should Match 'PresetPath=\.\\ReShadePreset\.ini'
         (Get-FileHash -LiteralPath $fixture.Game).Hash | Should Be $gameHash
         (Get-FileHash -LiteralPath (Join-Path $fixture.Root 'SunshineSBS.addon64')).Hash | Should Be (Get-FileHash -LiteralPath (Join-Path $package 'SunshineSBS.addon64')).Hash
         $manifests = @(Get-ChildItem -LiteralPath (Join-Path $fixture.Root 'Sunshine3D-backups') -Filter manifest.json -Recurse)
@@ -278,5 +284,92 @@ Describe 'Fresh ReShade runtime installation' {
         (Get-FileHash -LiteralPath $preset).Hash | Should Be $presetHash
         @(Get-ChildItem -LiteralPath $fixture.Root -Filter '*.tmp').Count | Should Be 0
         @(Get-ChildItem -LiteralPath $fixture.Root -File).Count | Should Be 2
+    }
+
+}
+
+# A mock lives until its Describe ends in Pester 3, so the upgrade cases have their own.
+Describe 'Upgrade of an installed ReShade runtime' {
+    # A game folder with a runtime an earlier setup installed. The 6.8.0 file itself is not needed:
+    # Get-FileHash reports its digest for a file that holds these bytes, wherever it is moved.
+    function New-EarlierRuntimeFixture([string] $Content = 'EARLIER SUNSHINE RUNTIME') {
+        $fixture = New-RuntimeFixture
+        [IO.File]::WriteAllText((Join-Path $fixture.Root 'dxgi.dll'), $Content)
+        [IO.File]::WriteAllText((Join-Path $fixture.Root 'ReShade.ini'), "[SUNSHINE_GAME3D]`r`nStrength=37.25`r`n")
+        [IO.File]::WriteAllText((Join-Path $fixture.Root 'SunshineSBS.addon64'), 'INSTALLED ADDON')
+        return $fixture
+    }
+    function New-EarlierHashMock([hashtable] $FailAfterPublication = @{}) {
+        $originalHash = $script:originalHash
+        $earlier = $script:earlierRuntimeHash
+        return {
+            param($LiteralPath, $Algorithm)
+            $value = & $originalHash -LiteralPath $LiteralPath -Algorithm SHA256
+            if ((Get-Item -LiteralPath $LiteralPath).Length -eq 24) { return [pscustomobject]@{Hash=$earlier} }
+            if ($FailAfterPublication.Enabled -and [IO.Path]::GetFileName($LiteralPath) -eq 'dxgi.dll') {
+                $FailAfterPublication.Enabled = $false
+                throw 'SIMULATED PUBLICATION READ FAILURE'
+            }
+            return $value
+        }.GetNewClosure()
+    }
+
+    It 'upgrades only the runtime an earlier setup installed and keeps it as the backup' {
+        $fixture = New-EarlierRuntimeFixture
+        # A game that installed an anti-cheat since, or an official restriction, does not matter:
+        # the folder already loads this runtime.
+        [IO.File]::WriteAllText((Join-Path $fixture.Root 'start_protected_game.exe'), 'MARKER')
+        [IO.File]::WriteAllText((Join-Path $fixture.Root 'dxgi.dll.previous'), 'AN OLDER BACKUP')
+        $configuration = [IO.File]::ReadAllText((Join-Path $fixture.Root 'ReShade.ini'))
+        Mock Get-FileHash (New-EarlierHashMock)
+        & $script:runtimeInstaller -GameExecutable $fixture.Game -SetupArchive $script:officialArchive -CacheDirectory $fixture.Cache -Upgrade
+        $runtime = Join-Path $fixture.Root 'dxgi.dll'
+        ([Diagnostics.FileVersionInfo]::GetVersionInfo($runtime)).ProductVersion | Should Match '^6\.9\.1'
+        (Get-FileHash -LiteralPath $runtime).Hash | Should Be $script:pinnedRuntimeHash
+        [IO.File]::ReadAllText($runtime + '.previous') | Should Be 'EARLIER SUNSHINE RUNTIME'
+        [IO.File]::ReadAllText((Join-Path $fixture.Root 'ReShade.ini')) | Should Be $configuration
+        [IO.File]::ReadAllText((Join-Path $fixture.Root 'SunshineSBS.addon64')) | Should Be 'INSTALLED ADDON'
+        @(Get-ChildItem -LiteralPath $fixture.Root -Filter '*.tmp').Count | Should Be 0
+    }
+
+    It 'does nothing when the pinned runtime is installed already' {
+        $fixture = New-RuntimeFixture
+        & $script:runtimeInstaller -GameExecutable $fixture.Game -SetupArchive $script:officialArchive -CacheDirectory $fixture.Cache
+        $written = (Get-Item -LiteralPath (Join-Path $fixture.Root 'dxgi.dll')).LastWriteTimeUtc
+        Mock Invoke-WebRequest { throw 'No download is allowed when nothing changes.' }
+        (& $script:runtimeInstaller -GameExecutable $fixture.Game -CacheDirectory $fixture.Cache -Upgrade) | Should Match 'already installed'
+        (Get-Item -LiteralPath (Join-Path $fixture.Root 'dxgi.dll')).LastWriteTimeUtc | Should Be $written
+        (Test-Path -LiteralPath (Join-Path $fixture.Root 'dxgi.dll.previous')) | Should Be $false
+        Assert-MockCalled Invoke-WebRequest -Times 0 -Exactly -Scope It
+    }
+
+    It 'never upgrades a runtime Sunshine did not install, a missing one or one in use' {
+        Mock Invoke-WebRequest { throw 'No download is allowed for a refused upgrade.' }
+        $foreign = New-EarlierRuntimeFixture 'A RUNTIME THE USER INSTALLED'
+        { & $script:runtimeInstaller -GameExecutable $foreign.Game -CacheDirectory $foreign.Cache -Upgrade } | Should Throw 'is not the unmodified official ReShade'
+        [IO.File]::ReadAllText((Join-Path $foreign.Root 'dxgi.dll')) | Should Be 'A RUNTIME THE USER INSTALLED'
+        $missing = New-RuntimeFixture
+        { & $script:runtimeInstaller -GameExecutable $missing.Game -CacheDirectory $missing.Cache -Upgrade } | Should Throw 'no ReShade runtime'
+        (Test-Path -LiteralPath (Join-Path $missing.Root 'dxgi.dll')) | Should Be $false
+        $used = New-EarlierRuntimeFixture
+        Mock Get-FileHash (New-EarlierHashMock)
+        # The loader's sharing: others may read or rename the file, not write it.
+        $handle = [IO.File]::Open((Join-Path $used.Root 'dxgi.dll'), 'Open', 'Read', 'Read, Delete')
+        try {
+            { & $script:runtimeInstaller -GameExecutable $used.Game -CacheDirectory $used.Cache -Upgrade } | Should Throw 'must be closed'
+        } finally { $handle.Dispose() }
+        [IO.File]::ReadAllText((Join-Path $used.Root 'dxgi.dll')) | Should Be 'EARLIER SUNSHINE RUNTIME'
+        (Test-Path -LiteralPath (Join-Path $used.Root 'dxgi.dll.previous')) | Should Be $false
+        Assert-MockCalled Invoke-WebRequest -Times 0 -Exactly -Scope It
+    }
+
+    It 'puts the earlier runtime back when the upgraded file cannot be verified' {
+        $fixture = New-EarlierRuntimeFixture
+        $failure = @{Enabled=$true}
+        Mock Get-FileHash (New-EarlierHashMock $failure)
+        { & $script:runtimeInstaller -GameExecutable $fixture.Game -SetupArchive $script:officialArchive -CacheDirectory $fixture.Cache -Upgrade } | Should Throw 'SIMULATED PUBLICATION READ FAILURE'
+        $failure.Enabled | Should Be $false
+        [IO.File]::ReadAllText((Join-Path $fixture.Root 'dxgi.dll')) | Should Be 'EARLIER SUNSHINE RUNTIME'
+        @(Get-ChildItem -LiteralPath $fixture.Root -Filter '*.tmp').Count | Should Be 0
     }
 }

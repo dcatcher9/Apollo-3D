@@ -312,7 +312,7 @@ NVENC_TRANSITION_S = 2.0
 NVENC_TRANSITION_MAX_MS = 250
 
 # WARN and ERROR lines by origin. The add-on owns its own lines, which ReShade prefixes with the add-on's name (the
-# test add-on's too), and the ReShade core lines about it (ReShade 6.8 addon_manager.cpp and runtime.cpp): a line
+# test add-on's too), and the ReShade core lines about it (ReShade's addon_manager.cpp and runtime.cpp): a line
 # naming it or its module, a failed add-on load, or a failed effect-runtime creation. Every other line is ReShade's,
 # the game's or another add-on's (shader compile warnings, reference-count notes, DirectInput), counted as INFO.
 OWNED = ('[Sunshine 3D] ', '[Sunshine SBS TEST ONLY] ')

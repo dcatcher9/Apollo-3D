@@ -430,7 +430,7 @@
     "never_for_game": "Không bao giờ cho trò chơi này",
     "stop_hint_helper": "Dừng sẽ kết thúc chuyển đổi ngay; trình hỗ trợ đã được nạp sẽ ở lại trong trò chơi cho đến khi trò chơi đóng.",
     "stop_hint": "Dừng sẽ kết thúc chuyển đổi ngay.",
-    "install_reshade_hint": "Cài đặt sẽ ghi ReShade 6.8.0 có hỗ trợ đầy đủ add-on ({dll}, {ini}) và add-on Sunshine 3D vào thư mục thiết lập ở trên, chỉ cho tệp thực thi này. Chỉ chọn mục này cho ứng dụng mà bạn nhận ra là trò chơi một người chơi. Thay đổi có hiệu lực vào lần tới bạn khởi chạy trò chơi.",
+    "install_reshade_hint": "Cài đặt sẽ ghi ReShade 6.9.1 có hỗ trợ đầy đủ add-on ({dll}, {ini}) và add-on Sunshine 3D vào thư mục thiết lập ở trên, chỉ cho tệp thực thi này. Chỉ chọn mục này cho ứng dụng mà bạn nhận ra là trò chơi một người chơi. Thay đổi có hiệu lực vào lần tới bạn khởi chạy trò chơi.",
     "install_addon_hint": "ReShade đã được cài ở đây. Việc cài add-on Sunshine 3D còn thiếu sẽ sao chép add-on cùng giấy phép vào thư mục add-on mà tệp {ini} của trò chơi này chỉ định, tắt add-on Generic Depth của ReShade và bật Game 3D tại đó, đồng thời lưu các tệp bị thay đổi trong {backups} ở thư mục thiết lập. Sau khi cài, add-on được tự động cập nhật sau khi thoát trò chơi. Thay đổi có hiệu lực vào lần tới bạn khởi chạy trò chơi.",
     "set_up_game": "Thiết lập trò chơi này",
     "install_for_game": "Cài đặt cho trò chơi này",

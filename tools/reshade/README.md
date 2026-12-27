@@ -67,7 +67,7 @@ removed, including its extra capture, fitting worker, controls and build option.
 depth sampler and shared gain/zero-plane policy serve both remaining paths.
 
 The implementation supports **64-bit Windows games, Direct3D 11 or Direct3D 12, SDR and HDR**, and
-ReShade **6.8.0 with full add-on support**. It requires native NT texture sharing and shared fences
+ReShade **6.8 or 6.9 with full add-on support**. It requires native NT texture sharing and shared fences
 on the same GPU as Sunshine. OpenGL, Vulkan, Direct3D 9, Direct3D 10, 32-bit games and legacy VR
 exporter modes are not supported: on another device API the add-on tracks no depth, changes none
 of the game's resources and exports nothing, and the panel says so
@@ -83,7 +83,9 @@ diagnostic metadata. Its license is included in the add-on package.
 Build this directory separately from the host. CMake downloads the official ReShade source,
 pinned to `v6.8.0`, commit `18deaa52de0c425a78b329e9cb3c497281cd00ec`, and its exact ImGui headers
 at `3912b3d9a9c1b3f17431aebafd86d2f40ee6e59c` (19250). Both are used only through ReShade's
-public SDK/function table; no second ImGui runtime is linked. An offline build may pass
+public SDK/function table; no second ImGui runtime is linked. These are the oldest supported
+versions, not the installed one: see
+[ReShade versions](../../docs/reshade-sbs.md#reshade-versions). An offline build may pass
 `-DRESHADE_SDK_DIR=<checkout-of-that-commit>` and `-DRESHADE_IMGUI_DIR=<pinned-imgui-headers>`.
 The build checks the ImGui header hashes because callback structures are part of the ABI.
 MinGW UI code must also avoid ImGui helpers returning `ImVec2` by value across that
@@ -166,7 +168,7 @@ for the new-game workflow, `--ui-report`, `--write-ui-review` and `--ui-review` 
 Snapshot review JSON records optional offline evidence and never changes live behavior.
 Normal automatic UI detection requires neither a review file nor a panel approval.
 
-1. Install ReShade **6.8 with full add-on support** for the game's actual executable, then close it.
+1. Install ReShade **6.8 or 6.9 with full add-on support** for the game's actual executable, then close it.
 2. Run the installer from the add-on build/package directory:
 
    ```powershell
@@ -1373,7 +1375,7 @@ publish in ReShade's `reshade_present` callback, after the pack and any overlay 
 before the game's Present: the slot is marked ready, then the fence is signalled. D3D11 signals on
 ReShade's immediate context and flushes submission without waiting for it. D3D12 records into
 ReShade's immediate command list, restores the resource states it changed, submits that list and
-signals its native queue fence on the presenting queue. ReShade 6.8 fires `finish_present` only
+signals its native queue fence on the presenting queue. ReShade fires `finish_present` only
 after the real Present returns, so it fences only a D3D12 export whose `reshade_present` did not
 run. A different swapchain or queue cannot publish the export.
 
@@ -3940,11 +3942,12 @@ never calls `Present`, and never activates its window. A 30-second watchdog boun
 including teardown. This checks the ABI against the real D3D12 implementation; it does not test
 D3D12 effect execution or final-SBS publication.
 
-The publication tests load the **actual official ReShade 6.8 runtime** into a dedicated synthetic
+The publication tests load the **actual official ReShade runtime** into a dedicated synthetic
 D3D11 or D3D12 application and run native Game 3D with no FX file or technique installed. Supply
 `ReShade64.dll` extracted from the
-[official full add-on support installer](https://reshade.me/downloads/ReShade_Setup_6.8.0_Addon.exe);
-the installer need not run, and the official DLL is not bundled in this repository. They need the
+[official full add-on support installer](https://reshade.me/downloads/ReShade_Setup_6.9.1_Addon.exe);
+the installer need not run, and the official DLL is not bundled in this repository. Repeat the tests
+with 6.8.0's `ReShade64.dll` while the add-on supports that version. They need the
 separate **test-only** add-on and a C facade around Sunshine's unchanged production receiver:
 
 ```powershell
@@ -4053,9 +4056,10 @@ headset frame pacing. The physical acceptance steps remain in the
 
 Official references used for this original implementation:
 
-- [ReShade SDK and runtime at v6.8.0](https://github.com/crosire/reshade/tree/v6.8.0).
+- [ReShade SDK at v6.8.0](https://github.com/crosire/reshade/tree/v6.8.0) and
+  [runtime at v6.9.1](https://github.com/crosire/reshade/tree/v6.9.1).
 - [Technique and presentation event definitions](https://github.com/crosire/reshade/blob/v6.8.0/include/reshade_events.hpp).
-- [DXGI submission and finish-present ordering](https://github.com/crosire/reshade/blob/v6.8.0/source/dxgi/dxgi_swapchain.cpp).
+- [DXGI submission and finish-present ordering](https://github.com/crosire/reshade/blob/v6.9.1/source/dxgi/dxgi_swapchain.cpp).
 - [Microsoft x64 calling convention and aggregate returns](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention?view=msvc-170).
 
 The add-on source is GPL-3.0-only, as is the host. ReShade's SDK headers retain their upstream
@@ -4066,7 +4070,7 @@ No third-party VR exporter implementation or Depth3D shader is copied into this 
 ## Runtime installer fixture tests
 
 Run these checks from the repository root in **Windows PowerShell 5.1** with the already
-available Pester 3 or 4. Supply an existing copy of the official ReShade 6.8.0 full-add-on
+available Pester 3 or 4. Supply an existing copy of the official ReShade 6.9.1 full-add-on
 setup; the suite verifies its pinned SHA-256 before using it. The tests use temporary game
 directories and mocked downloads, and never execute a game, installer or runtime DLL.
 
@@ -4074,7 +4078,7 @@ directories and mocked downloads, and never execute a game, installer or runtime
 Import-Module Pester
 $suite = @{
     Path = '.\tools\reshade\test_install_runtime.ps1'
-    Parameters = @{ SetupArchive = '.\cmake-build-relwithdebinfo\ReShade_Setup_6.8.0_Addon.exe' }
+    Parameters = @{ SetupArchive = '.\cmake-build-relwithdebinfo\ReShade_Setup_6.9.1_Addon.exe' }
 }
 $result = Invoke-Pester -Script $suite -PassThru
 if ($result.FailedCount -gt 0 -or $result.TotalCount -eq 0) { throw 'Runtime installer tests failed.' }
@@ -4082,4 +4086,4 @@ if ($result.FailedCount -gt 0 -or $result.TotalCount -eq 0) { throw 'Runtime ins
 
 The suite covers fresh installation, persistent download-cache reuse, corrupt-cache recovery,
 archive substitution, existing-file preservation, official compatibility restrictions, anti-cheat
-refusal and rollback.
+refusal, rollback, and the upgrade of a runtime an earlier setup installed.

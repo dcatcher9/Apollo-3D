@@ -430,7 +430,7 @@
     "never_for_game": "Soha ennél a játéknál",
     "stop_hint_helper": "A leállítás azonnal befejezi az átalakítást; a már betöltött segéd a játék bezárásáig benne marad.",
     "stop_hint": "A leállítás azonnal befejezi az átalakítást.",
-    "install_reshade_hint": "A telepítés a ReShade 6.8.0-t teljes bővítménytámogatással ({dll}, {ini}) és a Sunshine 3D bővítményt a fenti beállítási mappába írja, csak ehhez a futtatható fájlhoz. Csak olyan alkalmazáshoz válassza, amelyet egyjátékos játékként ismer fel. A játék következő indításakor lép érvénybe.",
+    "install_reshade_hint": "A telepítés a ReShade 6.9.1-t teljes bővítménytámogatással ({dll}, {ini}) és a Sunshine 3D bővítményt a fenti beállítási mappába írja, csak ehhez a futtatható fájlhoz. Csak olyan alkalmazáshoz válassza, amelyet egyjátékos játékként ismer fel. A játék következő indításakor lép érvénybe.",
     "install_addon_hint": "A ReShade már telepítve van itt. A hiányzó Sunshine 3D bővítmény telepítése a licencével együtt abba a bővítménymappába másolja, amelyet a játék {ini} fájlja megad, ott letiltja a ReShade Generic Depth bővítményét, engedélyezi a Game 3D-t, a módosított fájlokat pedig a beállítási mappában lévő {backups} mappában őrzi meg. Telepítés után a bővítmény a játékból való kilépés után automatikusan frissül. A játék következő indításakor lép érvénybe.",
     "set_up_game": "Játék beállítása",
     "install_for_game": "Telepítés ehhez a játékhoz",

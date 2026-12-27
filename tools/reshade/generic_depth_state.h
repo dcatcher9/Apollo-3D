@@ -210,8 +210,8 @@ struct __declspec(uuid("c072221d-786d-4b6d-8f0b-52e0f325903e")) generic_depth_da
   // True when the shader resource view was created from the backup resource, false when it was created from the original depth-stencil
   bool using_backup_texture = false;
 
-  // The view effects bind as DEPTH. ReShade 6.8 waits for the whole GPU queue
-  // on every binding update, so it changes only when this view does, never
+  // The view effects bind as DEPTH. Once an effect declares DEPTH, ReShade waits
+  // for the whole GPU queue on every binding update, so it changes only when this view does, never
   // for a readiness flip. A logical source rotating through several physical
   // members (rotating) binds one stable copy per format and size instead of
   // each member's view. The add-on's renderer reads selected_shader_resource,

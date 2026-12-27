@@ -699,7 +699,7 @@ namespace sunshine_exporter {
         // The export is complete once its pack and overlay are recorded:
         // publish it now, before the game's Present. D3D11 records on the
         // immediate context, which signal_pending flushes. D3D12 submits
-        // ReShade's immediate list first; ReShade 6.8 fires finish_present only
+        // ReShade's immediate list first; ReShade fires finish_present only
         // after the real Present returns, so signalling there queued the fence
         // behind the Present packet and the CPU's Present wait.
         if (ring_.generation_->backend == api::device_api::d3d11) {

@@ -406,6 +406,7 @@ namespace {
       sunshine_game3d::test::last_render result;
       require(last_render_ && last_render_(observed.runtime, &result), "Native Game 3D last-render observation failed");
       native_trace.present(observed.runtime, nullptr, &result);
+      return_older_exports();
       return result;
     }
 
@@ -433,6 +434,27 @@ namespace {
       InterlockedExchange(reinterpret_cast<volatile LONG *>(&export_state_->consumer_protocol), static_cast<LONG>(reshade_bridge::version));
       InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&export_state_->capability_nonce), 0x4e41544956455850LL);
       InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&export_state_->consumer_nonce), 0x4e41544956455850LL);
+    }
+
+    // The attached consumer returns every publication but the newest, which
+    // read_exported may still claim, once a Present (last_render), as a
+    // streaming host does: the exporter ends an export whose consumer has
+    // returned none for 5 s (consumer_silent), however rarely a case reads one.
+    void return_older_exports() const {
+      namespace wire = reshade_bridge;
+      if (!export_state_) return;
+      std::uint64_t newest{};
+      for (auto &slot : export_state_->slots)
+        if (wire::control_state(load(slot.control)) == wire::slot_state::ready) newest = std::max(newest, load(slot.sequence));
+      for (auto &slot : export_state_->slots) {
+        const auto ready = load(slot.control);
+        if (wire::control_state(ready) != wire::slot_state::ready || load(slot.sequence) >= newest) continue;
+        const auto generation = wire::control_generation(ready);
+        const auto reading = wire::slot_control(generation, wire::slot_state::reading);
+        auto *control = reinterpret_cast<volatile LONG64 *>(&slot.control);
+        if (std::uint64_t(InterlockedCompareExchange64(control, reading, ready)) == ready)
+          InterlockedCompareExchange64(control, wire::slot_control(generation, wire::slot_state::free), reading);
+      }
     }
 
     // The newest completed publication, which belongs to the latest present.

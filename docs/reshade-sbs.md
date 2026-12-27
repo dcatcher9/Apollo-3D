@@ -171,13 +171,13 @@ the former two-pass renderer was removed). Eyes is zero on frames nothing consum
 queries started (`no_timestamp_frequency` and `no_query_heap` name a failed start), and frames
 that did not count are split into `dropped_fence_pending` (the slot was reused before the frame's
 completion fence passed), `dropped_unresolved` (the fence passed but the results were not
-readable) and `incomplete` (render or conditioning marks missing). Where the device can copy query
-results (D3D12), the renderer resolves each timestamp into its own readback buffer on the command
-list that recorded it, so its completion fence alone decides readiness. ReShade 6.8 reads D3D12
-results through `ID3D12Device15::ResolveQueryData` whenever the game's D3D12 runtime offers it
-(The Witcher 3 ships Agility SDK 1.619), but creates its query heaps without
-`D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE`, so that read fails and every frame there was
-`dropped_unresolved`. D3D11 reads ReShade's results.
+readable) and `incomplete` (render or conditioning marks missing). On D3D12 the renderer has its own
+query heap and resolves each timestamp into its own readback buffer on the command list that
+recorded it, so its completion fence alone decides readiness. ReShade's heaps cannot serve that
+where the game's D3D12 runtime offers `ID3D12Device15` (The Witcher 3 ships Agility SDK 1.619): 6.8
+reads them through a call its heaps were not created for, so every frame there was
+`dropped_unresolved`, and 6.9 creates them with `D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE`, which D3D12 does
+not let a command list resolve. D3D11 reads ReShade's results.
 
 The line ends with the offscreen UI layer's
 live copies over the same 10 s (`ui_layer={copies skipped offers presents_since_copy={mean max}
@@ -286,7 +286,7 @@ used to create: the detection, scene-evidence and adaptive-probe passes with the
 the 10-bit PQ export target. The game stays 2D with the same overlay status until the build is
 ready, and the Present that finds it ready only adopts it (once the renderer it replaces is
 idle). The build only creates device objects (no command list, queue or runtime call, and no
-initial data), which ReShade 6.8 and both APIs allow from any thread; on a device created with
+initial data), which ReShade and both APIs allow from any thread; on a device created with
 `D3D11_CREATE_DEVICE_SINGLETHREADED`, `configure` runs the same steps itself, about 4 ms of them
 per Present.
 
@@ -653,7 +653,8 @@ stutter leftovers return if a log shows them again): the displays are sized to t
 allocation, so a shape that neither retained entry has (a third allocation size, or one that
 returns after the idle period) still creates its texture and view on the present thread (the
 `depth display preparation` slow step logs one of 8 ms or more), and every change of the shown
-entry, a reuse too, rebinds DEPTH (`API depth binding`), which ReShade 6.8 waits on the queue for.
+entry, a reuse too, rebinds DEPTH (`API depth binding`), which ReShade waits on the queue for once
+an effect declares `DEPTH`.
 The grow-only display per format of the 10-27 stutter plan, which would remove both, is not built:
 the 10-31 idle release (deferred item 5 (ii)) returns VRAM and does not remove these steps.
 
@@ -846,7 +847,7 @@ The desktop tray notification only opens the overview card; clicking it never in
 
 ### Confirmed setup of a folder without ReShade
 
-Confirmed setup downloads the pinned official ReShade 6.8.0 build with full add-on support,
+Confirmed setup downloads the pinned official ReShade 6.9.1 build with full add-on support,
 verifies its SHA-256, and prepares its x64 DXGI runtime and the bundled Sunshine add-on beside
 the executable. The verified download is cached and reused for other games and later host runs
 under `Sunshine3D\cache\ReShade` in the host account's local application data (the SYSTEM
@@ -884,6 +885,33 @@ variables (`%LOCALAPPDATA%` and similar) needs manual setup, because Sunshine's 
 expand it in its own account rather than the game user's. Runtime presence does not prove that
 full add-on support is active; the ReShade panel remains the authority when an installed game
 stays 2D.
+
+### ReShade versions
+
+The add-on supports ReShade 6.8 and 6.9; new installations get the pinned 6.9.1. It is built for
+add-on API 20, that of 6.8.0, because ReShade refuses an add-on built for a newer API than its own:
+one built for 6.9's API 21 would not load in a game that still has 6.8, while the host reports its
+file as current. API 21 changed `dispatch_rays`, the acceleration structure inputs and
+`get_resource_view_gpu_address` in place, so an add-on built for API 20 must not call those three on
+6.9 (this one never did), and appended `finish_execute_command_list`, whose registration 6.8
+ignores. The panel uses the Dear ImGui 1.92.5 function table, which both versions serve. One event
+changed its meaning without a new API version: 6.8 names a destination box for `copy_texture_region`
+only when the copy has an offset, 6.9 for every copy with a source box, so Generic depth judges a
+copy whole or partial by the box's extent, not by its presence.
+
+6.9 matters most to games on a recent Agility SDK. ReShade 6.8 knows `ID3D12GraphicsCommandList` up
+to version 10 and `ID3D12Device` up to 15, and hands a game that asks for a newer interface the
+native object: what the game records through it reaches neither ReShade nor the add-on, and the game
+stays 2D. 6.9.1 wraps command lists up to version 13 and devices up to 17. Its FX compiler applies
+a vector condition of `?:` per component, so an old copy of `SuperDepth3D.fx` in a game folder,
+which chooses a scalar with one, fails to compile (X3014): ReShade reports that for a few seconds at
+start, and Game 3D, which needs no effect, is not affected.
+
+Sunshine never replaces an installed ReShade by itself. `install-runtime.ps1 -GameExecutable
+<game.exe> -Upgrade` replaces a `dxgi.dll` that is the unmodified official file of an earlier pinned
+version (its SHA-256, whoever put it there) with the current one. The game must be closed. The
+earlier file stays beside it as `dxgi.dll.previous`; `ReShade.ini`, presets and the add-on are not
+touched. Any other ReShade is the user's to update with its own setup.
 
 ### Kernel anti-cheat refusal
 
@@ -4241,7 +4269,7 @@ including for tracked depth-stencil resources. Fallback selection resumes Generi
 before selection. Stable API frames do not toggle that demand or repeatedly clear
 Generic capture state. All depth-readiness writers share one per-runtime uniform cache, reflected
 again after effects reload and published only when readiness changes. Readiness never rebinds
-`DEPTH`: ReShade 6.8 waits for the whole queue on every binding update once an effect declares
+`DEPTH`: ReShade waits for the whole queue on every binding update once an effect declares
 `DEPTH`, so Generic rebinds only when its view changes. A logical Generic source rotating through
 several physical members binds one stable copy per format and size instead of each member's view.
 The add-on's renderer reads the selected capture directly, so the copy exists only while effects
@@ -7423,7 +7451,7 @@ its own calibration. Raster and mesh draws, plus supported copies/resolves into 
 subresource that are depth of the destination's own (above), count as activity without inventing
 vertex counts. Known compute/ray dispatches,
 zero-count calls and explicitly empty transfer regions do not imply writes to the bound DSV.
-ReShade 6.8 reports D3D12 ExecuteIndirect commands as unknown, so those retain their existing
+ReShade reports D3D12 ExecuteIndirect commands as unknown, so those retain their existing
 bound-DSV activity treatment; their command signature is not observed. Clears alone do not count
 as scene rendering: a source that is only cleared in a frame is neither ready nor probed, and
 cached positive evidence or a late readback cannot stand in for a current draw. A current useful
@@ -7778,7 +7806,7 @@ reads a ready slot before the fence reaches its sequence, so the early mark expo
 producer publishes in ReShade's `reshade_present` callback, right after the pack and any overlay
 composition and before the game's Present, on both APIs: D3D11 signals on the immediate context
 and flushes; D3D12 first submits ReShade's immediate command list (`flush_immediate_command_list`),
-then signals on the presenting queue. ReShade 6.8 fires `finish_present` only after the real
+then signals on the presenting queue. ReShade fires `finish_present` only after the real
 Present returns, so a D3D12 signal there sat behind the Present packet and waited for the CPU's
 Present call to return. `finish_present` now fences only a D3D12 export whose `reshade_present`
 did not run, and publishes it only if its overlay composite was recorded. A failed signal withdraws
@@ -8460,7 +8488,7 @@ scRGB components, 100/1000/10000-nit reference colors and Rec.2020 primaries. Re
 verify bit-preserving FP16 handoff and color changes across resource generations. Final-output
 GPU tests check SDR white in PQ/scRGB, tone mapping for SDR output and per-eye chroma filtering.
 
-Controlled D3D11 and D3D12 applications also exercise the official ReShade 6.8 runtime, exporter
+Controlled D3D11 and D3D12 applications also exercise the official ReShade runtime, exporter
 and production Sunshine receiver together in SDR, scRGB and PQ. They verify the claimed
 shared-slot pixels, source timestamps, effect/reload/focus invalidation, recovery and receiver
 restart. Their separate test add-on supplies foreground observations for a hidden fixture window;

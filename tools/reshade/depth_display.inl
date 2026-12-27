@@ -3,8 +3,8 @@
 // Same TU as streamline_depth_provider.cpp; namespace-scope state and types stay there.
   namespace {
     void bind_api(api::effect_runtime *runtime, state &data, api::resource_view view, bool ready) {
-      // ReShade 6.8 waits for the whole queue on every update, even if the
-      // handle is unchanged. Keep the descriptor stable while pixels rotate.
+      // Once an effect declares DEPTH, ReShade waits for the whole queue on
+      // every update, even if the handle is unchanged. Keep the descriptor stable while pixels rotate.
       if (view != data.bound_view) {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
         depth_events::binding(runtime, depth_events::site_id::provider_bind, view.handle != 0);

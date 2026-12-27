@@ -96,14 +96,14 @@ namespace sunshine_game3d {
       mark_vertical, mark_conditioning, mark_eyes, mark_pack, mark_count };
     static constexpr uint32_t profile_frames = 4;
     struct profile_frame { uint64_t fence{}; uint32_t written{}; };
+    // D3D11 uses ReShade's heap and reads its results. D3D12 has the add-on's
+    // own heap: each timestamp is resolved into the readback buffer on the
+    // command list that recorded it, and the frame's completion fence alone
+    // decides readiness. Where the runtime offers ID3D12Device15 (Agility SDK
+    // 1.619 in The Witcher 3), ReShade 6.8 cannot read its own heap, and 6.9
+    // creates it with D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE, which D3D12 does not
+    // let a command list resolve.
     api::query_heap profile_heap{};
-    // Where the device can copy query results, each timestamp is resolved into
-    // this readback buffer on the command list that recorded it, and the
-    // frame's completion fence alone decides readiness. ReShade 6.8 reads D3D12
-    // results through ID3D12Device15::ResolveQueryData whenever the runtime
-    // offers it (Agility SDK 1.619 in The Witcher 3) but creates its heaps
-    // without D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE, so that read always fails.
-    // D3D11 reads ReShade's results.
     api::resource profile_readback{};
     // Each slot's last resolved render tick: an unchanged value is a copy that
     // has not executed yet, never a new frame.
@@ -599,14 +599,20 @@ namespace sunshine_game3d {
         profile_state = gpu_timing::profile_state::no_timestamp_frequency;
         return false;
       }
-      if (!device->create_query_heap(api::query_type::timestamp, profile_frames * mark_count, &profile_heap)) {
+      constexpr uint32_t count = profile_frames * mark_count;
+      if (device->get_api() == api::device_api::d3d12) {
+        const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, count, 0};
+        ID3D12QueryHeap *heap = nullptr;
+        const api::resource_desc readback(count * sizeof(uint64_t), api::memory_heap::gpu_to_cpu, api::resource_usage::copy_dest);
+        if (!device->create_resource(readback, nullptr, api::resource_usage::copy_dest, &profile_readback)) profile_readback = {};
+        else if (SUCCEEDED(reinterpret_cast<ID3D12Device *>(device->get_native())->CreateQueryHeap(&desc, IID_PPV_ARGS(&heap))))
+          profile_heap = {reinterpret_cast<uint64_t>(heap)};
+      } else if (!device->create_query_heap(api::query_type::timestamp, count, &profile_heap)) {
+        profile_heap = {};
+      }
+      if (!profile_heap.handle) {
         profile_state = gpu_timing::profile_state::no_query_heap;
         return false;
-      }
-      if (device->check_capability(api::device_caps::copy_query_heap_results)) {
-        const api::resource_desc readback(profile_frames * mark_count * sizeof(uint64_t), api::memory_heap::gpu_to_cpu,
-          api::resource_usage::copy_dest);
-        if (!device->create_resource(readback, nullptr, api::resource_usage::copy_dest, &profile_readback)) profile_readback = {};
       }
       profile_ticks_per_ms = double(frequency) / 1000.0;
       profile_state = gpu_timing::profile_state::ready;

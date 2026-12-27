@@ -198,7 +198,7 @@ namespace {
         }
         const auto destination = directory / "effects" / fs::relative(entry.path(), shader_root);
         fs::create_directories(destination.parent_path());
-        fs::copy_file(entry.path(), destination, fs::copy_options::overwrite_existing);
+        sunshine_depth3d_fixture::copy_shader(entry.path(), destination);
       }
       fs::copy_file(runtime, directory / "dxgi.dll", fs::copy_options::overwrite_existing);
       {

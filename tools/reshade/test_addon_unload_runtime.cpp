@@ -234,7 +234,11 @@ namespace {
       const auto within = [](std::uint64_t after, std::uint64_t before, std::uint64_t bound) {
         return after <= before + bound;
       };
-      return within(later.handles, earlier.handles, 64) && within(later.threads, earlier.threads, 8) && within(later.gdi, earlier.gdi, 4) && within(later.user, earlier.user, 4) && within(later.private_bytes, earlier.private_bytes, 32ull << 20);
+      return within(later.handles, earlier.handles, 64) && within(later.threads, earlier.threads, 8) && within(later.gdi, earlier.gdi, 4) && within(later.user, earlier.user, 4);
+    }
+
+    static bool grew(const process_usage &earlier, const process_usage &later) {
+      return later.private_bytes > earlier.private_bytes + (32ull << 20);
     }
   };
 
@@ -805,11 +809,16 @@ int main(int argc, char **argv) {
       ended[i] = process_usage::now();
       ended[i].print(sessions[i]);
     }
+    // Driver and compiler heaps add or return about 200 MiB once, at a cycle
+    // that varies: private memory is a leak only when every further cycle grows.
+    bool leaked = true;
     for (std::size_t i = 2; i != std::size(sessions); ++i) {
+      leaked = leaked && process_usage::grew(ended[i - 1], ended[i]);
       if (!process_usage::bounded(ended[i - 1], ended[i])) {
-        throw std::runtime_error(std::string("The ") + sessions[i] + "'s further cycle left handles, threads, GDI or USER objects or private memory beyond the bound of the cycle before");
+        throw std::runtime_error(std::string("The ") + sessions[i] + "'s further cycle left handles, threads, GDI or USER objects beyond the bound of the cycle before");
       }
     }
+    require(!leaked, "Every further device cycle left more private memory");
     require(fixture.captured_devices == std::size(sessions), "A game device's session captured nothing");
     reshade::unregister_event<reshade::addon_event::reshade_present>(tally_present);
     reshade::unregister_event<reshade::addon_event::destroy_device>(probe_destroy_device);

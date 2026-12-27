@@ -21,10 +21,11 @@
 #error "Include depth_addon_test_access.h, which defines the linkage of this state"
 #endif
 
-// A copy's source box spans the whole sampled plane (mip 0, layer 0) of a
-// texture described by desc; no box is the whole subresource. On D3D11 and
-// D3D12 a depth-stencil copies only whole subresources, so such a box is the
-// one legal box there, and the copy replaces the plane as a box-less one does.
+// A copy's source or destination box spans the whole sampled plane (mip 0,
+// layer 0) of its texture, described by desc; no box is the whole subresource.
+// On D3D11 and D3D12 a depth-stencil copies only whole subresources, so such a
+// box is the one legal box there, and the copy replaces the plane as a box-less
+// one does.
 SUNSHINE_DEPTH_ADDON_SHARED bool whole_plane_box(const subresource_box *box, const resource_desc &desc)
 {
   return box == nullptr || (box->left == 0 && box->top == 0 && box->front == 0 &&

@@ -430,7 +430,7 @@
     "never_for_game": "Nunca para este jogo",
     "stop_hint_helper": "Parar encerra a conversão imediatamente; um auxiliar já carregado permanece no jogo até ele ser fechado.",
     "stop_hint": "Parar encerra a conversão imediatamente.",
-    "install_reshade_hint": "A instalação grava o ReShade 6.8.0 com suporte completo a add-ons ({dll}, {ini}) e o add-on do Sunshine 3D na pasta de configuração acima, apenas para este executável. Escolha isso apenas para um aplicativo que você reconheça como um jogo para um jogador. Isso entra em vigor na próxima vez que você iniciar o jogo.",
+    "install_reshade_hint": "A instalação grava o ReShade 6.9.1 com suporte completo a add-ons ({dll}, {ini}) e o add-on do Sunshine 3D na pasta de configuração acima, apenas para este executável. Escolha isso apenas para um aplicativo que você reconheça como um jogo para um jogador. Isso entra em vigor na próxima vez que você iniciar o jogo.",
     "install_addon_hint": "O ReShade já está instalado aqui. A instalação do add-on do Sunshine 3D ausente o copia, com a licença, para a pasta de add-ons indicada pelo arquivo {ini} deste jogo, desativa ali o add-on Generic Depth do ReShade, ativa o Game 3D e guarda os arquivos alterados em {backups} na pasta de configuração. Depois de instalado, o add-on é atualizado automaticamente quando o jogo é fechado. Isso entra em vigor na próxima vez que você iniciar o jogo.",
     "set_up_game": "Configurar este jogo",
     "install_for_game": "Instalar para este jogo",

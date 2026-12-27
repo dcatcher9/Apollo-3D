@@ -430,7 +430,7 @@
     "never_for_game": "Für dieses Spiel nie",
     "stop_hint_helper": "Beenden stoppt die Konvertierung sofort; ein bereits geladener Helfer bleibt im Spiel, bis es geschlossen wird.",
     "stop_hint": "Beenden stoppt die Konvertierung sofort.",
-    "install_reshade_hint": "Die Installation schreibt ReShade 6.8.0 mit voller Add-on-Unterstützung ({dll}, {ini}) und das Sunshine 3D-Add-on in den obigen Einrichtungsordner, nur für diese ausführbare Datei. Wählen Sie dies nur für eine Anwendung, die Sie als Einzelspielerspiel erkennen. Die Änderung wirkt beim nächsten Start des Spiels.",
+    "install_reshade_hint": "Die Installation schreibt ReShade 6.9.1 mit voller Add-on-Unterstützung ({dll}, {ini}) und das Sunshine 3D-Add-on in den obigen Einrichtungsordner, nur für diese ausführbare Datei. Wählen Sie dies nur für eine Anwendung, die Sie als Einzelspielerspiel erkennen. Die Änderung wirkt beim nächsten Start des Spiels.",
     "install_addon_hint": "ReShade ist hier bereits installiert. Die Installation des fehlenden Sunshine 3D-Add-ons kopiert es samt Lizenz in den Add-on-Ordner, den die {ini} dieses Spiels angibt, deaktiviert dort das Generic Depth-Add-on von ReShade, aktiviert Game 3D und bewahrt die geänderten Dateien in {backups} im Einrichtungsordner auf. Nach der Installation wird das Add-on automatisch aktualisiert, nachdem das Spiel beendet wurde. Die Änderung wirkt beim nächsten Start des Spiels.",
     "set_up_game": "Dieses Spiel einrichten",
     "install_for_game": "Für dieses Spiel installieren",

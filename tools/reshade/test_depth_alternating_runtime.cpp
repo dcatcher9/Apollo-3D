@@ -720,10 +720,10 @@ float4 ps(float4 p:SV_Position):SV_Target{return float4(1,0,1,1);}
           ++valid;
           if(full()){require_basis();++consecutive_valid;}else consecutive_valid=0;
         }else ++missing; // tick() verifies a hold within the source age, or mono.
-      }while(consecutive_valid<30 && clock.now()-started<15000);
+      }while((consecutive_valid<30 || missing<30) && clock.now()-started<15000);
       std::printf("MEASURE interrupted-startup elapsed_ms=%llu valid=%u missing=%u full_valid_run=%u\n",
         static_cast<unsigned long long>(clock.now()-started),valid,missing,consecutive_valid);
-      require(missing>=30 && consecutive_valid==30,
+      require(missing>=30 && consecutive_valid>=30,
         "Interleaved missing presents prevented async exact-source startup/full-strength on valid frames");
       require(stereo_observed[0]>0,"Recovered valid frames never produced actual stereo pixels");
       missing_then_recover();
@@ -784,17 +784,21 @@ float4 ps(float4 p:SV_Position):SV_Target{return float4(1,0,1,1);}
       require(scene->texture.p==original && useful_lifetime && stereo_observed[0]>0,
         "Flat-to-useful phase did not reach actual stereo on its original live allocation");
       // A previously valid target may remain usable until its 1500 ms expiry.
-      // Rejected flat samples must never move the gain or zero, even during
-      // that interval: a ready render keeps the useful basis and the
-      // controller holds its gain once the render is mono.
+      // Flat samples never move the gain, even during that interval, and the
+      // controller holds it once the render is mono. The zero of a ready
+      // render may follow the flat plane's own depth, never past it
+      // (docs/reshade-sbs.md, Gain and zero-plane targets).
       const auto useful=expected_basis(14,width,height);
+      float followed=float(useful[1]);
       scene->pattern=19;
       const auto flat_return_started=clock.now();unsigned expired_mono=0;
       do{
         tick("useful-to-flat-hold");
-        if(ready())require(close(gain(),useful[0]) && close(zero(),useful[1]),
-          "Rejected flat samples changed an established useful source's gain/zero");
-        else require(close(game3d.automatic().scale,useful[0]),"Rejected flat samples changed the held gain");
+        if(ready()){
+          require(close(gain(),useful[0]) && zero()>=followed-1e-6f && zero()<=.5f+1e-6f,
+            "Flat samples changed an established useful source's gain, or moved its zero other than towards the flat plane");
+          followed=zero();
+        }else require(close(game3d.automatic().scale,useful[0]),"Rejected flat samples changed the held gain");
         if(current(1))require(captured.source_id==useful_lifetime,"Same live flat source changed lifetime identity");
         if(clock.now()-flat_return_started>=1500){
           require(!ready() && blend()==0.f,
@@ -804,10 +808,20 @@ float4 ps(float4 p:SV_Position):SV_Target{return float4(1,0,1,1);}
       }while(clock.now()-flat_return_started<2600);
       require(expired_mono>0,"Returning-flat phase did not exercise expired-evidence current mono");
       scene->pattern=14;stereo_observed[0]=0;
-      warm("flat-return-useful-retained-reference");stable("flat-return-useful-sustained",30);
+      // The retained gain returns at once; the zero moves back from where it
+      // stopped with its 0.5 s time constant.
+      warm("flat-return-useful-retained-reference",false,[&](std::uint64_t){
+        if(!ready())return;
+        require(close(gain(),useful[0]) && zero()<=followed+1e-6f && zero()>=float(useful[1])-1e-4f,
+          "Useful depth after a flat phase changed the retained gain, or moved the zero away from its midpoint");
+        followed=zero();
+      });
+      const auto zero_until=clock.now()+8000;
+      while(!close(zero(),useful[1]) && clock.now()<zero_until)tick("flat-return-zero");
+      stable("flat-return-useful-sustained",30);
       require(scene->texture.p==original && lifetimes[0]==useful_lifetime && stereo_observed[0]>0,
         "Useful return changed lifetime or never restored actual current stereo");
-      std::puts("PASS flat content admission: no flat startup, fresh range/midpoint basis on useful depth, held basis through later flat rejection and same-source stereo recovery");
+      std::puts("PASS flat content admission: no flat startup, fresh range/midpoint basis on useful depth, held gain through a later flat plane that its zero follows, and same-source stereo recovery to the same basis");
     }
     void check_moving_startup(){
       const auto started=clock.now();unsigned consecutive=0,changes=0,previous=scene->pattern;

@@ -432,7 +432,7 @@
     "never_for_game": "此遊戲永不使用",
     "stop_hint_helper": "停止會立即結束轉換；已載入的輔助程式會留在遊戲中，直到遊戲關閉。",
     "stop_hint": "停止會立即結束轉換。",
-    "install_reshade_hint": "安裝會將完整支援附加元件的 ReShade 6.8.0（{dll}、{ini}）及 Sunshine 3D 附加元件寫入上方的設定資料夾，僅供此執行檔使用。僅對您確認為單人遊戲的應用程式選擇此項。下次啟動遊戲時生效。",
+    "install_reshade_hint": "安裝會將完整支援附加元件的 ReShade 6.9.1（{dll}、{ini}）及 Sunshine 3D 附加元件寫入上方的設定資料夾，僅供此執行檔使用。僅對您確認為單人遊戲的應用程式選擇此項。下次啟動遊戲時生效。",
     "install_addon_hint": "此處已安裝 ReShade。安裝缺少的 Sunshine 3D 附加元件會將附加元件及其授權複製到此遊戲 {ini} 所指定的附加元件資料夾，在其中停用 ReShade 的 Generic Depth 附加元件並啟用 Game 3D，同時將其變更的檔案保存在設定資料夾的 {backups} 中。安裝後，附加元件會在遊戲結束後自動更新。下次啟動遊戲時生效。",
     "set_up_game": "設定此遊戲",
     "install_for_game": "為此遊戲安裝",

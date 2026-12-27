@@ -430,7 +430,7 @@
     "never_for_game": "Nikdy pro tuto hru",
     "stop_hint_helper": "Zastavení okamžitě ukončí konverzi; již načtený pomocník zůstane ve hře, dokud se nezavře.",
     "stop_hint": "Zastavení okamžitě ukončí konverzi.",
-    "install_reshade_hint": "Instalace zapíše ReShade 6.8.0 s plnou podporou doplňků ({dll}, {ini}) a doplněk Sunshine 3D do výše uvedené složky nastavení, pouze pro tento spustitelný soubor. Zvolte to jen pro aplikaci, kterou poznáváte jako hru pro jednoho hráče. Projeví se to při příštím spuštění hry.",
+    "install_reshade_hint": "Instalace zapíše ReShade 6.9.1 s plnou podporou doplňků ({dll}, {ini}) a doplněk Sunshine 3D do výše uvedené složky nastavení, pouze pro tento spustitelný soubor. Zvolte to jen pro aplikaci, kterou poznáváte jako hru pro jednoho hráče. Projeví se to při příštím spuštění hry.",
     "install_addon_hint": "ReShade je zde již nainstalován. Instalace chybějícího doplňku Sunshine 3D jej i s licencí zkopíruje do složky doplňků, kterou určuje soubor {ini} této hry, vypne tam doplněk Generic Depth od ReShade, zapne Game 3D a změněné soubory uchová v {backups} ve složce nastavení. Po instalaci se doplněk automaticky aktualizuje po ukončení hry. Projeví se to při příštím spuštění hry.",
     "set_up_game": "Nastavit tuto hru",
     "install_for_game": "Nainstalovat pro tuto hru",

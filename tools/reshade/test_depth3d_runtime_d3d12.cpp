@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The D3D12 base fixture of the runtime tests: the official ReShade 6.8 DLL, a
+// The D3D12 base fixture of the runtime tests: the official ReShade DLL, a
 // hidden game window, device and swapchain with the separately supplied frozen
 // effect in an isolated directory, and the readback and effect-control helpers
 // they share. No shader source is distributed here.
@@ -435,7 +435,7 @@ namespace {
         }
         const auto destination = directory / "effects" / fs::relative(entry.path(), shader_root);
         fs::create_directories(destination.parent_path());
-        fs::copy_file(entry.path(), destination, fs::copy_options::overwrite_existing);
+        sunshine_depth3d_fixture::copy_shader(entry.path(), destination);
       }
       fs::copy_file(runtime, directory / "dxgi.dll", fs::copy_options::overwrite_existing);
       {
@@ -475,7 +475,7 @@ namespace {
       GetSystemDirectoryW(system, MAX_PATH);
       require(LoadLibraryW((fs::path(system) / "d3d12.dll").c_str()) != nullptr, "Could not preload native D3D12");
       runtime_module = LoadLibraryW((directory / "dxgi.dll").c_str());
-      require(runtime_module != nullptr, "Could not load official ReShade 6.8 DLL");
+      require(runtime_module != nullptr, "Could not load official ReShade DLL");
       require(reshade::register_addon(GetModuleHandleW(nullptr), runtime_module), "Could not register actual runtime observer");
       reshade::register_event<reshade::addon_event::init_effect_runtime>(on_init);
       reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(on_reload);
@@ -815,9 +815,14 @@ namespace {
       require(read(mono.p, D3D12_RESOURCE_STATE_COPY_DEST) == source_bytes, "Actual nonzero-depth effect changed the native mono image");
     }
 
+    // SDR exports 10 bits, and so does a native render of an HDR10 game (its PQ
+    // codes); every other export is FP16.
+    bool packed_export(const std::vector<std::uint8_t> &data) const {
+      return data.size() == size_t(width) * 2 * height * 4;
+    }
     float channel(const std::vector<std::uint8_t> &data, unsigned x, unsigned y, unsigned c) const {
       const size_t pixel = size_t(y) * width * 2 + x;
-      return color == 1 ? float((reinterpret_cast<const std::uint32_t *>(data.data())[pixel] >> (10 * c)) & 1023) / 1023.f : half_float(reinterpret_cast<const std::uint16_t *>(data.data())[4 * pixel + c]);
+      return packed_export(data) ? float((reinterpret_cast<const std::uint32_t *>(data.data())[pixel] >> (10 * c)) & 1023) / 1023.f : half_float(reinterpret_cast<const std::uint16_t *>(data.data())[4 * pixel + c]);
     }
 
     float image_difference(const std::vector<std::uint8_t> &a, const std::vector<std::uint8_t> &b) const {

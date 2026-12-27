@@ -22,6 +22,7 @@
 #include "async_log.h"
 #include <utility>
 
+// ReShade 6.9 draws with ImGui 19310, whose ImDrawCmd is the same, and still serves this function table.
 static_assert(IMGUI_VERSION_NUM == 19250, "The native GUI callback ABI is pinned to ReShade 6.8.0");
 static_assert(RESHADE_API_VERSION == 20);
 

@@ -55,7 +55,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool on_draw_indirect(command_list *cmd_list, indi
 {
   if (!draw_count || type == indirect_command::dispatch || type == indirect_command::dispatch_rays)
     return false; // Compute/ray dispatches do not rasterize into the bound DSV.
-  // ReShade 6.8 reports D3D12 ExecuteIndirect as 'unknown' even for raster draws.
+  // ReShade reports D3D12 ExecuteIndirect as 'unknown' even for raster draws.
   // Preserve that existing activity evidence until the backend exposes its signature.
 
   auto *const recording = cmd_list->get_private_data<state_tracking>();
@@ -259,11 +259,13 @@ static depth_stencil_frame_stats &record_scene_write(state_tracking &state, reso
   return stats;
 }
 
-// full: the transfer replaces the whole sampled plane (no destination box or
-// offset, and no source box or, from a tracked depth-stencil, one spanning
-// its whole plane: whole_plane_box).
+// full: the transfer replaces the whole sampled plane (no offset, no
+// destination box or one spanning the destination's whole plane, and no source
+// box or, from a tracked depth-stencil, one spanning its whole plane:
+// whole_plane_box). ReShade 6.8 reports a destination box only for a copy with
+// an offset, 6.9 for every copy with a source box.
 static void record_copied_depth(command_list *cmd_list, resource source, resource dest, uint32_t subresource, bool full,
-  const subresource_box *source_box = nullptr)
+  const subresource_box *source_box = nullptr, const subresource_box *dest_box = nullptr)
 {
   if (dest == 0 || subresource != 0) return; // The shader samples the first depth plane/level/layer.
   auto *device_data = cmd_list->get_device()->get_private_data<generic_depth_device_data>();
@@ -272,13 +274,14 @@ static void record_copied_depth(command_list *cmd_list, resource source, resourc
   const std::shared_lock<std::shared_mutex> lock(s_mutex);
   const auto found = device_data->depth_stencil_resources.find(dest);
   if (found == device_data->depth_stencil_resources.end()) return; // Skip color and our sampling backups.
+  full = full && whole_plane_box(dest_box, found->second.desc);
   if (full && source_box)
   {
     const auto from = device_data->depth_stencil_resources.find(source);
     full = from != device_data->depth_stencil_resources.end() && whole_plane_box(source_box, from->second.desc);
   }
   // A transfer is activity, not proof of a full raster viewport. In particular,
-  // ReShade can report a null destination box for a partial origin copy.
+  // ReShade 6.8 reports no destination box for a partial copy to the origin.
   // Its source and position let on_present tell a copy of another candidate
   // (resolve_transfer_lineage) from depth that exists nowhere else.
   record_scene_write(state, dest, {}, tracking_demand(*device_data)).observe_transfer(source, state.position(), full);
@@ -365,7 +368,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool on_copy_texture_region(command_list *cmd_list
   const subresource_box *source_box, resource dest, uint32_t subresource, const subresource_box *dest_box, filter_mode)
 {
   if (empty_copy_box(source_box) || empty_copy_box(dest_box)) return false;
-  record_copied_depth(cmd_list, source, dest, subresource, source_subresource == 0 && !dest_box, source_box);
+  record_copied_depth(cmd_list, source, dest, subresource, source_subresource == 0, source_box, dest_box);
   return false;
 }
 SUNSHINE_DEPTH_ADDON_INTERNAL bool on_copy_buffer_to_texture(command_list *cmd_list, resource, uint64_t, uint32_t, uint32_t,

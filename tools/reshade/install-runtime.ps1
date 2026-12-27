@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Fresh ReShade setup only. The running game loads these files on its next launch.
+# Fresh ReShade setup, or with -Upgrade the replacement of the official runtime an earlier version
+# of this script pinned. A game loads these files on its next launch.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $GameExecutable,
     [string] $SetupArchive,
-    [string] $CacheDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Sunshine3D\cache\ReShade')
+    [string] $CacheDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Sunshine3D\cache\ReShade'),
+    [switch] $Upgrade
 )
 $ErrorActionPreference = 'Stop'
 # PowerShell 7's inherited PSModulePath must not hide 5.1's Get-FileHash (install.ps1).
@@ -12,8 +14,13 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1')
 }
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$setupUri = 'https://reshade.me/downloads/ReShade_Setup_6.8.0_Addon.exe'
-$setupHash = 'AFE4C8F13048306307983B8B3D41D5BF00A86820440B0E57DEA10950E1176445'
+$reshadeVersion = '6.9.1'
+$setupName = "ReShade_Setup_${reshadeVersion}_Addon.exe"
+$setupUri = "https://reshade.me/downloads/$setupName"
+$setupHash = 'BBC176D567B1C4F68B91F1362FB24F3F607104A494F431D99427C2D819551F5A'
+# The ReShade64.dll of that setup, and those of the setups pinned before it (6.8.0).
+$runtimeHash = 'DF86E94E6ED75C8CC19866A33064CA6467E6122F8BCDB595F8D234241540852B'
+$earlierRuntimeHashes = @('0CEE63F9C9F13F3AC909C5B4903F4DBB4B719A7AB3B4F13B0DEAF83C814B94F7')
 $proxyNames = @('dxgi.dll','d3d9.dll','d3d10.dll','d3d10_1.dll','d3d11.dll','d3d12.dll',
     'opengl32.dll','d3d8.dll','dinput8.dll','version.dll','winmm.dll','dsound.dll')
 
@@ -86,7 +93,7 @@ function Assert-FreshTarget([string] $Directory) {
 function Assert-PinnedArchive([string] $Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf) -or
         (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $setupHash) {
-        throw 'ReShade setup SHA-256 verification failed. Only the pinned official 6.8.0 full-add-on setup is accepted.'
+        throw "ReShade setup SHA-256 verification failed. Only the pinned official $reshadeVersion full-add-on setup is accepted."
     }
 }
 
@@ -151,7 +158,7 @@ function Get-PinnedArchive {
         return $archive
     }
     $cache = [IO.Path]::GetFullPath($CacheDirectory)
-    $archive = Join-Path $cache 'ReShade_Setup_6.8.0_Addon.exe'
+    $archive = Join-Path $cache $setupName
     if ((Test-Path -LiteralPath $archive -PathType Leaf) -and
         (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ieq $setupHash) {
         return $archive
@@ -216,17 +223,58 @@ function Write-RuntimePayload([string] $Archive, [string] $Destination) {
         $memory.Dispose()
     }
     Assert-Native64Pe $Destination $true
-    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Destination)
-    if ($version.ProductName -cne 'ReShade' -or $version.OriginalFilename -cne 'ReShade64.dll' -or
-        $version.FileMajorPart -ne 6 -or $version.FileMinorPart -ne 8 -or $version.FileBuildPart -ne 0) {
-        throw 'Extracted payload is not the expected ReShade 6.8.0 x64 runtime.'
+    if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ine $runtimeHash) {
+        throw "Extracted payload is not the expected ReShade $reshadeVersion x64 runtime."
     }
+}
+
+function Update-InstalledRuntime([string] $Directory) {
+    # Only the exact official file of a version this script pinned before, whoever put it there:
+    # any other ReShade is the user's to update. The configuration, presets and the add-on stay as
+    # they are. The previous runtime stays beside the new one, as the host keeps a replaced add-on.
+    $runtime = Join-Path $Directory 'dxgi.dll'
+    if (-not (Test-Path -LiteralPath $runtime -PathType Leaf)) { throw "There is no ReShade runtime to upgrade: $runtime" }
+    $installedHash = (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash
+    if ($installedHash -ieq $runtimeHash) {
+        Write-Output "ReShade $reshadeVersion is already installed for $($game.Name)."
+        return
+    }
+    if ($earlierRuntimeHashes -inotcontains $installedHash) {
+        throw "$runtime is not the unmodified official ReShade an earlier Sunshine setup used, so it is not replaced. Update it with ReShade's own setup."
+    }
+    # A loaded DLL refuses this handle, and so does a file being copied or scanned.
+    try { [IO.File]::Open($runtime, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None).Dispose() }
+    catch { throw "The game must be closed before its ReShade runtime can be upgraded: $runtime" }
+    $archive = Get-PinnedArchive
+    $temporary = Join-Path $Directory ('Sunshine3D-runtime-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    $backup = $runtime + '.previous'
+    try {
+        Write-RuntimePayload $archive $temporary
+        [IO.File]::Replace($temporary, $runtime, $backup)
+        if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash -ine $runtimeHash) { throw 'ReShade publication verification failed.' }
+    } catch {
+        $failure = $_
+        try {
+            if ((Test-Path -LiteralPath $backup -PathType Leaf) -and
+                (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -ieq $installedHash) {
+                [IO.File]::Copy($backup, $runtime, $true)
+            }
+        } catch { throw "ReShade upgrade failed: $($failure.Exception.Message). The previous runtime is still at ${backup}: $($_.Exception.Message)" }
+        throw $failure
+    } finally {
+        if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
+    }
+    Write-Output "Upgraded ReShade to $reshadeVersion with full add-on support for $($game.Name). The previous runtime is $backup."
 }
 
 $game = Get-Item -LiteralPath $GameExecutable -ErrorAction Stop
 if ($game.PSIsContainer -or $game.Extension -ine '.exe') { throw 'GameExecutable must name the actual game EXE.' }
 Assert-Native64Pe $game.FullName $false
 $gameDirectory = $game.DirectoryName
+if ($Upgrade) {
+    Update-InstalledRuntime $gameDirectory
+    return
+}
 Assert-NoAntiCheat $gameDirectory
 Assert-FreshTarget $gameDirectory
 Assert-CompatibleGame $game.Name
@@ -243,7 +291,6 @@ try {
     $configurationFile = [IO.File]::Open($configurationTemporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $configurationFile.Write($configurationBytes, 0, $configurationBytes.Length); $configurationFile.Flush($true) }
     finally { $configurationFile.Dispose() }
-    $runtimeHash = (Get-FileHash -LiteralPath $runtimeTemporary -Algorithm SHA256).Hash
     $configurationHash = (Get-FileHash -LiteralPath $configurationTemporary -Algorithm SHA256).Hash
     Assert-FreshTarget $gameDirectory
     # Publish the config before the proxy so a next launch cannot load our runtime with a
@@ -252,7 +299,7 @@ try {
     $created.Add(@{Path=$configurationDestination; Hash=$configurationHash})
     [IO.File]::Move($runtimeTemporary, $runtimeDestination)
     $created.Add(@{Path=$runtimeDestination; Hash=$runtimeHash})
-    if ((Get-FileHash -LiteralPath $runtimeDestination -Algorithm SHA256).Hash -cne $runtimeHash -or
+    if ((Get-FileHash -LiteralPath $runtimeDestination -Algorithm SHA256).Hash -ine $runtimeHash -or
         (Get-FileHash -LiteralPath $configurationDestination -Algorithm SHA256).Hash -cne $configurationHash) {
         throw 'ReShade publication verification failed.'
     }
@@ -262,7 +309,7 @@ try {
     foreach ($entry in $created) {
         try {
             if (Test-Path -LiteralPath $entry.Path -PathType Leaf) {
-                if ((Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash -cne $entry.Hash) {
+                if ((Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash -ine $entry.Hash) {
                     throw 'The newly created file was changed externally; preserving it.'
                 }
                 Remove-Item -LiteralPath $entry.Path -Force
@@ -276,5 +323,5 @@ try {
         if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
     }
 }
-Write-Output "Installed official ReShade 6.8.0 with full add-on support for $($game.Name)."
+Write-Output "Installed official ReShade $reshadeVersion with full add-on support for $($game.Name)."
 Write-Output 'ReShade will load on the next game launch. Install the Sunshine 3D add-on before restarting the game.'

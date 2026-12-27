@@ -430,7 +430,7 @@
     "never_for_game": "Bu oyun için asla",
     "stop_hint_helper": "Durdurmak dönüştürmeyi hemen sonlandırır; önceden yüklenmiş bir yardımcı, oyun kapanana kadar oyunda kalır.",
     "stop_hint": "Durdurmak dönüştürmeyi hemen sonlandırır.",
-    "install_reshade_hint": "Kurulum, tam eklenti desteğine sahip ReShade 6.8.0'ı ({dll}, {ini}) ve Sunshine 3D eklentisini yalnızca bu yürütülebilir dosya için yukarıdaki kurulum klasörüne yazar. Bunu yalnızca tek oyunculu bir oyun olarak tanıdığınız bir uygulama için seçin. Oyunu bir sonraki başlatışınızda geçerli olur.",
+    "install_reshade_hint": "Kurulum, tam eklenti desteğine sahip ReShade 6.9.1'ı ({dll}, {ini}) ve Sunshine 3D eklentisini yalnızca bu yürütülebilir dosya için yukarıdaki kurulum klasörüne yazar. Bunu yalnızca tek oyunculu bir oyun olarak tanıdığınız bir uygulama için seçin. Oyunu bir sonraki başlatışınızda geçerli olur.",
     "install_addon_hint": "ReShade burada zaten kurulu. Eksik Sunshine 3D eklentisinin kurulumu, eklentiyi lisansıyla birlikte bu oyunun {ini} dosyasında belirtilen eklenti klasörüne kopyalar, orada ReShade'in Generic Depth eklentisini devre dışı bırakıp Game 3D'yi etkinleştirir ve değiştirdiği dosyaları kurulum klasöründeki {backups} içinde saklar. Kurulduktan sonra eklenti, oyundan çıkıldığında otomatik olarak güncellenir. Oyunu bir sonraki başlatışınızda geçerli olur.",
     "set_up_game": "Bu oyunu kur",
     "install_for_game": "Bu oyun için yükle",

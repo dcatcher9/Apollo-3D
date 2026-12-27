@@ -432,7 +432,7 @@
     "never_for_game": "Never for this game",
     "stop_hint_helper": "Stopping ends the conversion at once; a helper already loaded stays in the game until it closes.",
     "stop_hint": "Stopping ends the conversion at once.",
-    "install_reshade_hint": "Installing writes ReShade 6.8.0 with full add-on support ({dll}, {ini}) and the Sunshine 3D add-on into the setup folder above, for this executable only. Choose it only for an application you recognize as a single-player game. It takes effect the next time you launch the game.",
+    "install_reshade_hint": "Installing writes ReShade 6.9.1 with full add-on support ({dll}, {ini}) and the Sunshine 3D add-on into the setup folder above, for this executable only. Choose it only for an application you recognize as a single-player game. It takes effect the next time you launch the game.",
     "install_addon_hint": "ReShade is already installed here. Installing the missing Sunshine 3D add-on copies it and its license into the add-on folder that this game's {ini} names, disables ReShade's Generic Depth add-on and enables Game 3D there, and keeps the files it changes in {backups} in the setup folder. Once installed, the add-on is updated automatically after the game exits. It takes effect the next time you launch the game.",
     "set_up_game": "Set up this game",
     "install_for_game": "Install for this game",

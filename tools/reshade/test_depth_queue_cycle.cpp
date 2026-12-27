@@ -17,6 +17,14 @@
 #include <string>
 #include <thread>
 
+// ReShade's header-only logging API locates these exports. No ReShade is loaded
+// here, and the capture owner reports each step that took long on this machine.
+extern "C" __declspec(dllexport) bool ReShadeRegisterAddon(void *, std::uint32_t) { return false; }
+extern "C" __declspec(dllexport) void ReShadeUnregisterAddon(void *) {}
+extern "C" __declspec(dllexport) void ReShadeLogMessage(void *, int, const char *message) {
+  std::fprintf(stderr, "%s\n", message ? message : "");
+}
+
 namespace {
   namespace capture = sunshine_streamline::depth_capture;
   namespace observer = sunshine_streamline::native_observer;

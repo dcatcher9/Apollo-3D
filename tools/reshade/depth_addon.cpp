@@ -1243,7 +1243,7 @@ bool sunshine_depth::initialize()
       return false;
     }
     // Preserve every existing disabled entry. Already registered callbacks,
-    // including the built-in depth add-on, remain untouched: ReShade 6.8
+    // including the built-in depth add-on, remain untouched: ReShade
     // registers its built-ins before calling external AddonInit, and its
     // public API cannot remove them.
     reshade::set_config_value(nullptr, "ADDON", "DisabledAddons", value.data(), value.size());

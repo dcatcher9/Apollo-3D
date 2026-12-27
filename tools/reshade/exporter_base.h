@@ -70,7 +70,7 @@
   #include <atomic>
 #endif
 
-static_assert(RESHADE_API_VERSION == 20, "Build against the pinned ReShade 6.8.0 SDK");
+static_assert(RESHADE_API_VERSION == 20, "Build against the pinned ReShade 6.8.0 SDK, the oldest supported runtime");
 static_assert(sizeof(void *) == 8, "Only 64-bit games are supported");
 
 // The exporter's internal namespace, the same in every view (shipping, the test

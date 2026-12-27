@@ -1057,6 +1057,20 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestActivityAccounting(effect
     copied.total.mesh_dispatches == 0 && !copied.total.drew(); // A transfer is activity, not a drawn Present.
   if (!checkpoint("Depth activity test: base-depth copy accounting failed")) return FALSE;
   {
+    // The same copies as ReShade 6.8 (a destination box only for an offset) and
+    // 6.9 (one for every copy with a source box) report them.
+    const auto desc = cmd->get_device()->get_resource_desc(target);
+    const uint32_t width = desc.texture.width, height = desc.texture.height;
+    const subresource_box whole {0, 0, 0, width, height, 1}, half {0, 0, 0, width, height / 2, 1}, offset {1, 0, 0, width + 1, height, 1};
+    const auto full = [&](const subresource_box *source_box, const subresource_box *dest_box) {
+      on_copy_texture_region(cmd, target, 0, source_box, target, 0, dest_box, filter_mode::min_mag_mip_point);
+      return state.stats_per_used_depth_stencil[target].transfer_full;
+    };
+    ok &= full(nullptr, nullptr) && full(&whole, nullptr) && full(&whole, &whole) &&
+      !full(&half, nullptr) && !full(&half, &half) && !full(&whole, &offset) && !full(nullptr, &offset);
+  }
+  if (!checkpoint("Depth activity test: whole/partial copy box accounting failed")) return FALSE;
+  {
     auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>();
     if (device_data == nullptr) return FALSE;
     struct restore_demand {

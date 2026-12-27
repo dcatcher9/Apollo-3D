@@ -95,6 +95,8 @@ if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 
 # The SDK is header-only. An existing checkout may be used for an offline build.
+# The oldest supported add-on API, not the runtime install-runtime.ps1 installs: ReShade refuses an
+# add-on built for a newer API than its own (docs/reshade-sbs.md, ReShade versions).
 set(RESHADE_SDK_DIR "" CACHE PATH "ReShade v6.8.0 source directory")
 if(NOT RESHADE_SDK_DIR)
   include(FetchContent)

@@ -206,7 +206,7 @@ namespace {
       if (completion_event) CloseHandle(completion_event);
     }
     void drain_render() {
-      // ReShade 6.8's D3D11 wait_idle() is disabled. Explicitly complete all
+      // ReShade's D3D11 wait_idle() is disabled. Explicitly complete all
       // work, including finish_present's fence signal, before a test assumes
       // its next render can consume a pending alpha observation. This wait is
       // test-only; the production renderer must retain nonblocking polling.

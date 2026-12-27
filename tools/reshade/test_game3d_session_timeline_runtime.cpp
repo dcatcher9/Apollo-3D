@@ -1652,8 +1652,10 @@ namespace {
       const auto getter = bind_streamline(sdk);
       require(getter && sl.new_token && sl.constants && sl.frame_tag && sl.global_tag && sl.evaluate, "The 2.7.30 interposer lacks public SL exports");
       // Discovery is deferred to a Present: only an options function fetched
-      // through the hooked getter afterwards is observed.
-      require(reshade_log_contains({"Sunshine Streamline: observing 2.x"}, 15000), "Production discovery did not hook the interposer");
+      // through the hooked getter afterwards is observed. It follows the
+      // renderer's build, whose shaders compile first in an empty store
+      // (test_addon_unload_runtime.cpp): 3 s idle, over 15 s on a busy machine.
+      require(reshade_log_contains({"Sunshine Streamline: observing 2.x"}, 60000), "Production discovery did not hook the interposer");
       void *function {};
       require(getter(1000, "slDLSSGSetOptions", function) == 0 && function, "The interposer did not expose FG options");
       sl.set_options = reinterpret_cast<set_options_t>(function);
