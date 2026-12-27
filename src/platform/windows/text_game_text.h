@@ -103,6 +103,21 @@ namespace platf::dxgi {
       time_point_t now
     );
 
+    /**
+     * Whether the helper has reported since the last submitted frame. A report can come after
+     * the picture it belongs to, and a picture that stands still is submitted once more for it.
+     * Asked before give_text(), so that a report between the two is not missed.
+     */
+    [[nodiscard]] bool text_changed();
+
+    /**
+     * A frame was submitted. The report text_changed() last saw is that frame's, also where it
+     * gave the frame no text: such a report does not make a still picture due again.
+     */
+    void note_text_submitted() noexcept {
+      submitted_report_ = seen_report_;
+    }
+
     void note_layers(bool separated) {
       ++(separated ? separated_draws_ : ordinary_draws_);
     }
@@ -162,8 +177,8 @@ namespace platf::dxgi {
      * An observation found the helper's text protected, and the observations since have not
      * found it for more than three seconds: a line that fades or a pause between two lines does
      * not make the card say the text is unprotected. The time runs from the first observation
-     * that did not find it to the latest, so a still picture, which is not observed, says
-     * nothing against the text.
+     * that did not find it to the latest, so a picture that merely stands still says nothing
+     * against the text.
      */
     [[nodiscard]] bool recently_protected() const;
 
@@ -197,6 +212,7 @@ namespace platf::dxgi {
     shader_res_t coverage_srv_;
     std::uint32_t coverage_sequence_ = 0u;
     bool coverage_uploaded_ = false;
+    std::uint32_t seen_report_ = 0u, submitted_report_ = 0u;  ///< The helper's sequence; see text_changed().
     time_point_t logged_at_ {};
     unsigned frames_given_ = 0u;
     unsigned frames_without_ = 0u;

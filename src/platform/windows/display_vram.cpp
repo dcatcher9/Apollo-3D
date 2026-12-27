@@ -559,8 +559,9 @@ namespace platf::dxgi {
         // while the game shows a still picture. Without such a game in front this stays false,
         // so the flat fallback is never repeated at stream cadence.
         // Its picture comes from capture, and a still one would otherwise never be converted
-        // again: a few times a second the conversion looks again at which window is in front
-        // and at the owner's consent, and tells the setup card what protects the text.
+        // again: a few times a second the conversion looks again at which window is in front,
+        // at the owner's consent and at the helper's report, and tells the setup card what
+        // protects the text.
         return text_game_text.uses_host_depth() && (depth_work_needs_service() || std::chrono::steady_clock::now() - text_game_serviced_at >= std::chrono::milliseconds(250));
       }
       if (white_query_due) {
@@ -1593,6 +1594,7 @@ namespace platf::dxgi {
             .interactive_move_size = current_authority.interactive_move_size,
             .strength_changed = retry ||
                                 focus != submitted_focus || requested_strength != config::stereo_position_t {static_cast<float>(sbs_config.pop_strength), sbs_config.zero_adjustment, sbs_config.volume_percent},
+            .text_changed = text_game_text.uses_host_depth() && text_game_text.text_changed(),
           };
           const bool dedup_gate_open =
             source_admission.ddup_reuse_allowed(current_content_timestamp);
@@ -1838,7 +1840,7 @@ namespace platf::dxgi {
                   gpu_undecided_candidate_matches(
                     *matched_candidate_slot,
                     live_source_desc,
-                    pad_edit
+                    pad_edit || source_admission.text_changed
                   );
                 // This only permits the detector to decide reuse. Text does not decide about
                 // depth: a frame with a text mask may keep its depth like any other, and its text
@@ -2002,6 +2004,7 @@ namespace platf::dxgi {
                 if (depth_transaction_enqueued) {
                   // A busy or declined submission must leave the retained image due for retry.
                   submitted_focus = focus;
+                  text_game_text.note_text_submitted();
                   sbs_config.pop_strength = requested_strength.strength;
                   sbs_config.zero_adjustment = requested_strength.zero_adjustment;
                   sbs_config.volume_percent = requested_strength.volume_percent;
@@ -4096,7 +4099,7 @@ namespace platf::dxgi {
     [[nodiscard]] bool gpu_undecided_candidate_matches(
       matched_frame_slot_t &slot,
       const D3D11_TEXTURE2D_DESC &source_desc,
-      bool pad_edit
+      bool paused_picture_due
     ) const noexcept {
       const auto current_authority = live_presentation_authority();
       const auto &candidate = slot.attribution;
@@ -4119,7 +4122,7 @@ namespace platf::dxgi {
       // Only the same DDup content clock AND the same history endpoint can
       // represent a paused picture. This still runs the full GPU comparison.
       if (candidate.inference_content_timestamp == baseline.inference_content_timestamp) {
-        return pad_edit && candidate.inference_ddup_damage->token == baseline.inference_ddup_damage->token;
+        return paused_picture_due && candidate.inference_ddup_damage->token == baseline.inference_ddup_damage->token;
       }
       return candidate.inference_ddup_damage->token > baseline.inference_ddup_damage->token &&
              detail::has_complete_ddup_damage_between(baseline.inference_ddup_damage, candidate.inference_ddup_damage);

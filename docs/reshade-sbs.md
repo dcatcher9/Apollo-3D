@@ -8501,11 +8501,14 @@ game, whether or not its executable is listed in
 into is, to the text chain, an application like any other: its text is looked for in the
 picture only where the owner lists its executable there. Each frame answers for itself: a frame
 for which the helper reports no text, or is unsure of what it follows, has an empty text mask,
-and the next frame with text is protected at once. While a confirmed game is in front on a
+and the next frame with text is protected at once. A report can come after the picture it
+belongs to, as for text drawn straight on a window; a picture that then stands still is analysed
+once more for each new report, within about a quarter of a second.
+While a confirmed game is in front on a
 stream, the **Game 3D setup** card says whether the game's text is protected, and if not why.
 It counts the text as protected until frames have been observed for three seconds without the
 picture showing it, so that a pause between two lines does not flicker on the card; a still
-picture is not observed and changes nothing. The capture path reports
+picture without a new report is not observed and changes nothing. The capture path reports
 about once a second while frames are converted; the card shows nothing once the report is three
 seconds old.
 

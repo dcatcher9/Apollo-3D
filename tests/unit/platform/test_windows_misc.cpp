@@ -1430,6 +1430,35 @@ namespace {
     EXPECT_EQ(host_sbs_completed_source_action(captured, admission, {}, completed), host_sbs_completed_source_action_e::repeat_packed);
   }
 
+  TEST(WindowsHostSbsCompletedSourceTest, TextReportedLateReprocessesStillCaptureOnceAndMayKeepItsDepth) {
+    using namespace platf::dxgi::detail;
+    const auto captured = std::chrono::steady_clock::now();
+    const host_sbs_completed_source_proof_t completed {11u, captured, true};
+    host_sbs_source_admission_t admission {
+      .pipeline_active = true, .parallax_v2_renderer = true, .text_changed = true,
+    };
+    // The converter repeats a finished picture only while it may reuse the capture's content.
+    const auto finished = [&] {
+      return host_sbs_completed_source_proof_t {11u, captured, admission.ddup_reuse_allowed(captured)};
+    };
+    // Its completion has just come in: it is drawn. After that the text is missing from the
+    // finished picture, which is submitted again instead of being repeated.
+    EXPECT_EQ(host_sbs_completed_source_action(captured, admission, completed, finished()), host_sbs_completed_source_action_e::render_matched);
+    EXPECT_EQ(host_sbs_completed_source_action(captured, admission, {}, finished()), host_sbs_completed_source_action_e::observe);
+    // Unlike a retry, new text leaves the detector to decide whether the depth is kept. It is
+    // no edit of a pad either.
+    EXPECT_TRUE(admission.detector_allowed(captured, false));
+    EXPECT_FALSE(admission.detector_allowed({}, false));
+    EXPECT_FALSE(admission.pad_edit(false, false));
+    admission.strength_changed = true;
+    EXPECT_FALSE(admission.detector_allowed(captured, false));
+    EXPECT_TRUE(admission.detector_allowed(captured, admission.pad_edit(false, false)));
+    admission.strength_changed = false;
+    // Submitted: the still picture is repeated again.
+    admission.text_changed = false;
+    EXPECT_EQ(host_sbs_completed_source_action(captured, admission, {}, finished()), host_sbs_completed_source_action_e::repeat_packed);
+  }
+
   TEST(WindowsHostSbsCompletedSourceTest, HeldExportPollsUntilTheCurrentPadWasDrawn) {
     using platf::dxgi::detail::packed_pad_pending;
     config::video_t::sbs_t settings;

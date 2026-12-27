@@ -93,6 +93,7 @@ namespace platf::dxgi {
       unprotected_ = {};
       protection_ = {};
       coverage_uploaded_ = false;
+      seen_report_ = submitted_report_ = 0u;
       rows_ = {};
     }
     // A helper is loaded when the owner approves the game and again at every start of it, so
@@ -245,6 +246,15 @@ namespace platf::dxgi {
       .text_end = static_cast<std::uint32_t>(text_end),
       .sdr_white = sdr_white,
     };
+  }
+
+  bool text_game_text_t::text_changed() {
+    // While the helper is publishing, read() answers with its last complete report.
+    platf::game3d::text_hook::text_t text;
+    if (source_ && helper_loaded_ && reader_.read(source_->process_id, source_->creation_time, text)) {
+      seen_report_ = text.sequence;
+    }
+    return seen_report_ != submitted_report_;
   }
 
   void text_game_text_t::note_submission(const std::uint64_t frame_id, const bool usable, const bool given, const bool diagnostics) {

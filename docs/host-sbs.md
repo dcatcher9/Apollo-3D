@@ -1360,7 +1360,7 @@ runtime path.
 A GPU-undecided candidate requires an authenticated completed V2 publication and its validated
 depth owner. All candidates use the same host path: matching source signature, transfer domain,
 input region, root/region generations and browser epoch; complete retained DDup history and strictly
-ordered endpoint tokens (or the identical paused endpoint for a pad edit),
+ordered endpoint tokens (or the identical paused endpoint for a pad edit or a game's late text),
 no pending depth work and no native interactive move/size. The completed
 color publication supplies the continuity endpoint, while the next GPU request names the actual
 depth owner from its receipt. These identities can differ after reuse. Admission checks DDup
@@ -1372,6 +1372,9 @@ An edit permits a raw-depth comparison but requires fresh geometry and output. A
 transition or pending retry still forces a refresh. The game supplies its text and any
 separated layers afresh even on depth reuse. A DDup endpoint alone cannot authorize
 retaining the matte of an independently supplied game scene.
+The helper can report text after the picture it is in. Until a submission has followed the
+latest report, a finished picture of a text game is not repeated: a still one is submitted once
+more, whatever the report says, and its depth may be kept.
 Observation ordering must not regress. Damage in the bottom text-mask crop is not admission authority: neither a
 clean nor dirty crop changes the host-owned text mask eligibility rule, and either may enter the
 GPU-undecided path, with or without eligible current text mask work. Missing, late, stale or invalid completion

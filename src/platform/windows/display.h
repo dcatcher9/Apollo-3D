@@ -387,6 +387,7 @@ namespace platf::dxgi {
       bool producer_terminal = false;
       bool interactive_move_size = false;
       bool strength_changed = false;
+      bool text_changed = false;  ///< A text game's helper has reported since the last submission.
 
       [[nodiscard]] constexpr bool retention_allowed() const noexcept {
         return pipeline_active && !snapshot_debug_inputs && !strength_changed &&
@@ -396,7 +397,9 @@ namespace platf::dxgi {
       [[nodiscard]] constexpr bool ddup_reuse_allowed(
         const std::optional<std::chrono::steady_clock::time_point> &content_timestamp
       ) const noexcept {
-        return retention_allowed() && content_timestamp.has_value();
+        // New text is due for the next submission. A completion of this very capture that has
+        // just come in is still drawn first, so a moving picture is submitted no more often.
+        return retention_allowed() && !text_changed && content_timestamp.has_value();
       }
 
       [[nodiscard]] constexpr bool completed_source_allowed() const noexcept {
@@ -416,6 +419,7 @@ namespace platf::dxgi {
       ) const noexcept {
         auto detector = *this;
         if (editing) detector.strength_changed = false;
+        detector.text_changed = false;  // Text does not decide about depth.
         return detector.ddup_reuse_allowed(content_timestamp);
       }
     };

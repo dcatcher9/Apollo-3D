@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <windows.h>
 #include <wrl/client.h>
@@ -380,6 +381,55 @@ namespace {
     ASSERT_TRUE(mask);
     EXPECT_EQ(coverage_texel(*mask, 320u, 360u), 0x40404040u);
     EXPECT_EQ(coverage_texel(*mask, 320u, 439u), 0x80808080u);
+  }
+
+  TEST_F(TextGameText, AReportAfterThePictureMakesAStillPictureDueOnce) {
+    const auto process = approve(0x7ffffe12u);
+    fake_helper_t helper(process);
+    ASSERT_TRUE(helper.ready());
+    controller_t controller;
+    // No game is in front, and then a helper that has reported nothing yet.
+    EXPECT_FALSE(controller.text_changed());
+    ASSERT_TRUE(observe(controller, std::chrono::steady_clock::now(), in_front(process)));
+    EXPECT_FALSE(controller.text_changed());
+    // The picture with a line is submitted before the helper reports the line.
+    EXPECT_FALSE(give(controller));
+    controller.note_text_submitted();
+    helper.publish(400u, 440u);
+    EXPECT_TRUE(controller.text_changed());
+    // It stays due while nothing is submitted, as with an estimator that is busy.
+    EXPECT_TRUE(controller.text_changed());
+    EXPECT_TRUE(give(controller));
+    controller.note_text_submitted();
+    EXPECT_FALSE(controller.text_changed());
+    EXPECT_FALSE(controller.text_changed());
+
+    // A report under way changes nothing until it is complete.
+    helper.state->sequence = helper.state->sequence + 1u;
+    EXPECT_FALSE(controller.text_changed());
+    helper.state->sequence = helper.state->sequence + 1u;
+    EXPECT_TRUE(controller.text_changed());
+    // One that comes after the question is not missed: it makes the picture due again.
+    helper.publish(368u, 440u);
+    EXPECT_TRUE(give(controller));
+    controller.note_text_submitted();
+    EXPECT_TRUE(controller.text_changed());
+    controller.note_text_submitted();
+
+    // A report that gives the frame no text is read once as well: no text, a helper that is
+    // unsure, and text of another window.
+    for (const auto &[bottom, source, window] : {
+           std::tuple {400u, shared::source_direct3d11, game_window},
+           std::tuple {440u, shared::source_unsure, game_window},
+           std::tuple {440u, shared::source_direct3d11, game_window + 1u},
+         }) {
+      helper.window = window;
+      helper.publish(400u, bottom, source);
+      EXPECT_TRUE(controller.text_changed());
+      EXPECT_FALSE(give(controller));
+      controller.note_text_submitted();
+      EXPECT_FALSE(controller.text_changed());
+    }
   }
 
   TEST_F(TextGameText, TheRowsGrowAndAreKeptWhileThePictureStays) {
