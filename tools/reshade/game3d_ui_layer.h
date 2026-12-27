@@ -59,20 +59,22 @@
 // thread. The presenting queue never waits for a copy on the GPU: on D3D12
 // one that ran on one other queue is ordered by a fence of the add-on that
 // only the CPU reads. The hook signals that queue's fence after the native
-// call, and the copy is offered only once the CPU sees the fence reach that
-// value (GetCompletedValue, no wait: fence_pending); until then the copy
-// offered before it stays offered (the layer is a one-frame-late input by
-// design, E2). Stellar Blade's and The Witcher 3's copies ran on another queue
-// than the presenting one in their dumps (both load Streamline), so refusing
-// such copies would remove their layer protection. A GPU wait of the
-// presenting queue for that fence (10-05) froze Stellar Blade with frame
-// generation for a second: the game's queue may be paced by, or wait for,
-// presenting-queue work queued after such a wait. A copy no fence orders (its
-// submission unobserved, its fence not created or signalled, or run on two
-// queues) is still offered at once and copied into the renderer's slot
-// unordered, as before the fence, logged once per reason. D3D11 runs every
-// copy on its immediate context, the presenting queue, so it never needs a
-// fence.
+// call, and the copy is offered once the game's own fences are seen to order
+// the presenting queue after it (native_observer::queue_ordered, as another
+// queue's depth snapshot is read), and otherwise only once the CPU sees the
+// add-on's fence reach that value (GetCompletedValue, no wait: fence_pending);
+// until then the copy offered before it stays offered (the layer is at least
+// one frame late by design, E2). Stellar Blade's and The Witcher 3's copies
+// ran on another queue than the presenting one in their dumps (both load
+// Streamline), so refusing such copies would remove their layer protection. A
+// GPU wait of the presenting queue for that fence (10-05) froze Stellar Blade
+// with frame generation for a second: the game's queue may be paced by, or
+// wait for, presenting-queue work queued after such a wait. A copy no fence
+// orders (its submission unobserved, its fence not created or signalled, or
+// run on two queues) is still offered at once and copied into the renderer's
+// slot unordered, as before the fence, logged once per reason. D3D11 runs
+// every copy on its immediate context, the presenting queue, so it never
+// needs a fence.
 // Copies are allocated outside the tracker's lock and destroyed outside it
 // through a device alive meanwhile (presenting, recording or being
 // destroyed); a retired copy of another device is destroyed under it.
@@ -204,10 +206,13 @@ namespace sunshine_game3d::ui_layer {
   // after it (pure). queue: it ran on the presenting queue alone.
   // fence_passed: it ran on another queue and the CPU saw that queue's fence
   // reach the value signalled after it before offering it (fence_pending).
-  // unordered: no value was signalled after it.
-  enum class read_order : std::uint32_t { queue, fence_passed, unordered };
-  constexpr read_order order_for(bool same_queue, std::uint64_t signalled) {
-    return same_queue ? read_order::queue : signalled ? read_order::fence_passed : read_order::unordered;
+  // unordered: no value was signalled after it. ordered: it ran on another
+  // queue and may still run, and the game's own fences order everything the
+  // presenting queue submits from its offer on after it (ahead: order_ahead).
+  enum class read_order : std::uint32_t { queue, fence_passed, unordered, ordered };
+  constexpr read_order order_for(bool same_queue, std::uint64_t signalled, bool ahead = false) {
+    return same_queue ? read_order::queue : ahead ? read_order::ordered : signalled ? read_order::fence_passed :
+      read_order::unordered;
   }
   const char *name(read_order value);
   // A copy run on another queue owes a fence signal after its submission
@@ -233,12 +238,15 @@ namespace sunshine_game3d::ui_layer {
   // A copy whose fence signal is recorded stays held (pending) while the CPU
   // sees its queue's fence below that value (completed: GetCompletedValue,
   // never a wait; a removed device reads UINT64_MAX, which reaches it). Once
-  // it reached it, the copy is offered unless a newer copy is (pure).
+  // it reached it, the copy is offered unless a newer copy is (pure). Until
+  // then it is offered only while the queue-order model proves the read
+  // (order_ahead), and is never written again.
   constexpr bool fence_pending(std::uint64_t signalled, std::uint64_t completed) {
     return signalled && completed < signalled;
   }
   static_assert(order_for(true, 0) == read_order::queue && order_for(true, 3) == read_order::queue &&
     order_for(false, 0) == read_order::unordered && order_for(false, 3) == read_order::fence_passed &&
+    order_for(false, 3, true) == read_order::ordered && order_for(true, 3, true) == read_order::queue &&
     owes_signal(true, 6, 5) && !owes_signal(false, 6, 5) && !owes_signal(true, 5, 5) && !owes_signal(true, mixed_queue, 5) &&
     !owes_signal(true, 0, 5) && owes_signal(true, 6, 0) && held_for_submission(true, 5, true) &&
     held_for_submission(true, 6, true) && !held_for_submission(true, 5, false) && !held_for_submission(false, 5, true) &&
@@ -247,7 +255,8 @@ namespace sunshine_game3d::ui_layer {
 
   // Where one add-on copy is in its queue order (copy_order). The pending
   // phases (recorded, owed, fenced) hold a live copy: it is neither offered
-  // nor written again. The readable phases name what proves its order.
+  // (a fenced one but ahead of its fence, order_ahead) nor written again. The
+  // readable phases name what proves its order.
   enum class order_phase : std::uint8_t {
     idle,       // Nothing recorded, or no list wrote it before every carrier was reset.
     recorded,   // Recorded; no carrier executed yet.
@@ -265,11 +274,16 @@ namespace sunshine_game3d::ui_layer {
   // fence_generation: the queue fence's slot and generation, signalled: the
   // value signalled after it (phase fenced, and observed after it). observed()
   // is the proof a D3D12 census copy needs (a live copy never reads it).
+  // position: that execution's place in the queue-order model, which an ahead
+  // read is judged by; reader: the presenting queue it was proven for (0:
+  // none).
   struct copy_order {
     std::array<std::uint64_t, 2> carriers{};
     std::uint64_t queue{}, owed{};
     int fence = -1;
     std::uint64_t fence_generation{}, signalled{};
+    sunshine_streamline::native_observer::position position{};
+    std::uint64_t reader{};
     order_phase phase = order_phase::idle;
     constexpr bool carries(std::uint64_t list) const { return list && (carriers[0] == list || carriers[1] == list); }
     constexpr bool carried() const { return carriers[0] || carriers[1]; }
@@ -278,6 +292,8 @@ namespace sunshine_game3d::ui_layer {
     }
     // Held for its fence (fenced).
     constexpr bool awaiting() const { return phase == order_phase::fenced; }
+    // Offered to the presenting queue ahead of that fence (order_ahead).
+    constexpr bool ahead(std::uint64_t presenting) const { return awaiting() && reader && reader == presenting; }
     // The submission hook ran after the latest execution's native call.
     constexpr bool observed() const { return phase == order_phase::fenced || phase == order_phase::observed; }
     constexpr bool unobserved() const { return phase == order_phase::unobserved; }
@@ -309,7 +325,8 @@ namespace sunshine_game3d::ui_layer {
       bool listening, std::uint64_t presenting) {
     c.queue = merge_queue(c.queue, queue);
     c.fence = -1;
-    c.fence_generation = c.signalled = 0;
+    c.fence_generation = c.signalled = c.reader = 0;
+    c.position = {};
     const bool owes = native_list && owes_signal(d3d12, c.queue, presenting);
     c.owed = native_list && held_for_submission(d3d12, c.queue, listening) ? native_list : 0;
     c.phase = c.owed ? order_phase::owed : owes && !listening ? order_phase::unobserved : order_phase::executed;
@@ -326,15 +343,18 @@ namespace sunshine_game3d::ui_layer {
   }
   // The submission hook ran after the owed native call returned, for a copy
   // held for it (owed) run on another queue, and signalled that queue's fence
-  // (slot, generation) with value after it (0: none could be signalled). The
-  // copy stays held until the CPU sees the fence reach value; true when it is
-  // readable now, without one (unordered).
-  constexpr bool order_signalled(copy_order &c, int slot, std::uint64_t generation, std::uint64_t value) {
+  // (slot, generation) with value after it (0: none could be signalled);
+  // position: that submission's place in the queue-order model. The copy stays
+  // held until the CPU sees the fence reach value; true when it is readable
+  // now, without one (unordered).
+  constexpr bool order_signalled(copy_order &c, int slot, std::uint64_t generation, std::uint64_t value,
+      const sunshine_streamline::native_observer::position &position = {}) {
     if (c.phase != order_phase::owed) return false;
     c.owed = 0;
     c.fence = slot;
     c.fence_generation = generation;
     c.signalled = value;
+    c.position = position;
     c.phase = value ? order_phase::fenced : order_phase::observed;
     return !value;
   }
@@ -356,6 +376,19 @@ namespace sunshine_game3d::ui_layer {
     c.owed = 0;
     c.phase = order_phase::unobserved;
     return true;
+  }
+  // The queue-order model shows that everything the presenting queue (reader)
+  // submits from now on is ordered, by the game's own fences, after a copy
+  // held for its fence: that queue may read it at once. It stays held from
+  // being written again until its fence is reached.
+  constexpr void order_ahead(copy_order &c, std::uint64_t reader) {
+    if (c.awaiting()) c.reader = reader;
+  }
+  // A fence that proof rests on was poisoned since: the copy is held for its
+  // own fence again, and no other proof is asked for it.
+  constexpr void order_conflicted(copy_order &c) {
+    c.position = {};
+    c.reader = 0;
   }
   // The CPU read the fence of a copy held for it (fence_alive: its record
   // still holds the fence it was signalled on; completed: GetCompletedValue,
@@ -391,8 +424,9 @@ namespace sunshine_game3d::ui_layer {
     copy_order b;
     const bool cross = !order_recorded(b, list, native, presenting) && b.pending() && b.carries(list) &&
       !order_executed(b, native, other, true, true, presenting) && b.owed == native &&
-      !order_signalled(b, 2, 7, 3) && b.awaiting() && b.observed() && !order_reset(b, list, native) && b.awaiting() &&
-      !order_settled(b, true, 2) && b.pending() && order_settled(b, true, 3) && !b.pending() && b.signalled == 3;
+      !order_signalled(b, 2, 7, 3, {1, 5, true}) && b.awaiting() && b.observed() && !order_reset(b, list, native) &&
+      b.awaiting() && !order_settled(b, true, 2) && b.pending() && order_settled(b, true, 3) && !b.pending() &&
+      b.signalled == 3 && !b.ahead(presenting);
     // Executed again: the earlier proof and fence value no longer cover it.
     const bool again = !order_executed(b, native, other, true, true, presenting) && !b.observed() && !b.signalled;
     // A reset before the hook: readable, unobserved.
@@ -410,6 +444,18 @@ namespace sunshine_game3d::ui_layer {
     order_executed(e, native, other, true, true, presenting);
     order_signalled(e, 1, 4, 9);
     const bool lost = !order_settled(e, false, 0) && !e.pending() && !e.signalled && e.fence < 0;
+    // Offered ahead of its fence to the queue it was proven for alone, never
+    // free to be written meanwhile; a broken proof holds it again.
+    copy_order i;
+    order_recorded(i, list, native, presenting);
+    order_executed(i, native, other, true, true, presenting);
+    order_ahead(i, presenting);
+    const bool early = i.ahead(presenting);
+    order_signalled(i, 1, 4, 9, {1, 5, true});
+    order_ahead(i, presenting);
+    const bool proven = !early && i.ahead(presenting) && !i.ahead(other) && i.pending();
+    order_conflicted(i);
+    const bool ahead = proven && !i.ahead(presenting) && i.awaiting() && !i.position.ticket && order_settled(i, true, 9);
     // Abandoned while recorded or owed, never once fenced.
     copy_order f, g, h;
     order_recorded(f, list, native, presenting);
@@ -420,7 +466,7 @@ namespace sunshine_game3d::ui_layer {
     order_signalled(h, 1, 4, 9);
     const bool abandoned = order_abandoned(f) && f.phase == order_phase::idle && !f.carried() && order_abandoned(g) &&
       !g.pending() && !g.owed && !g.carried() && g.queue == other && !order_abandoned(h) && h.awaiting();
-    return immediate && cross && again && unsigned_reset && dropped && lost && abandoned;
+    return immediate && cross && again && unsigned_reset && dropped && lost && ahead && abandoned;
   }());
 
   // A Dump 3D census copy is read only with CPU proof that its write completed
@@ -579,8 +625,8 @@ namespace sunshine_game3d::ui_layer {
   struct live_capture {
     api::resource copy{};       // Add-on owned, shader_resource state between uses.
     // The copy's shader view, for direct binding; direct when it exists and
-    // queue or fence order puts the copy before this Present's reads
-    // (in_order: order is not unordered).
+    // queue or fence order puts the copy before the reads this Present submits
+    // on its queue (in_order: order is not unordered).
     api::resource_view view{};
     bool in_order{}, direct{};
     read_order order{read_order::unordered};
@@ -595,16 +641,18 @@ namespace sunshine_game3d::ui_layer {
     // The native queue that executed the copy (mixed_queue: more than one).
     std::uint64_t executed_queue{};
   };
-  // The active layer's offered copy on this device (the newest executed one
-  // that is not held: held_for_submission, fence_pending; it never waits),
+  // The active layer's offered copy for reads the Present on queue submits
+  // there, on its immediate list (the newest executed copy that is not held,
+  // held_for_submission and fence_pending, or that this queue is proven to be
+  // ordered after, order_ahead; it never waits),
   // while its newest recorded copy was recorded less than max_clear_gap_ms
   // ago and the offered one at most that long before it (recent_copy).
   // capture_id, tick and presents_since_copy all describe the offered
   // copy. The first copy offered from another queue than the presenting one
-  // with a fence, and the first without one for each reason, are logged. Each
+  // of each order, and the first without one for each reason, are logged. Each
   // call also asks for the next copies: the layer is tracked and copied only
   // while UI detection keeps asking.
-  bool latest(api::device *device, std::uint64_t now_ms, live_capture &out);
+  bool latest(api::command_queue *queue, std::uint64_t now_ms, live_capture &out);
   // The live copies since the last call, for the periodic timing line:
   // recorded copies, copies skipped by a saturated ring, and Presents
   // latest() offered a copy to with that copy's presents_since_copy (sum

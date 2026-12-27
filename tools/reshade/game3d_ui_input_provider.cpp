@@ -483,14 +483,14 @@ namespace sunshine_game3d::ui_input {
     auto &layer_row = recorded[recorded_layer];
     layer_row = {{sunshine_game3d::source_api::ui_layer}, layer_wanted ? record_state::absent : record_state::inactive,
       layer_wanted ? "no_live_copy" : status.requested ? "not_selected" : "not_requested"};
-    if (layer_wanted && ui_layer::latest(runtime->get_device(), now, layer)) {
+    if (layer_wanted && ui_layer::latest(queue, now, layer)) {
       constexpr std::uint64_t layer_capture = std::uint64_t(1) << 62; // Never a Streamline ticket id.
-      // Direct binding reads the live copy where it lies when queue order, or
-      // its fence seen reached by the CPU before it was offered (never a GPU
-      // wait), puts it before this Present's reads; else, and under a dump, it
-      // is copied into the renderer's slot (both rest in shader_resource).
-      // Either read holds the ring entry until this render's completion
-      // (complete()).
+      // Direct binding reads the live copy where it lies when queue order, the
+      // game's own fences, or its fence seen reached by the CPU before it was
+      // offered (never a GPU wait) puts it before this Present's reads; else,
+      // and under a dump, it is copied into the renderer's slot (both rest in
+      // shader_resource). Either read holds the ring entry until this render's
+      // completion (complete()).
       api::resource_view view{};
       if (direct_binding && layer.direct)
         view = renderer.bind_ui_candidate(4, layer_capture | layer.capture_id, layer.view, layer.copy);

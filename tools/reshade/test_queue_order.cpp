@@ -509,7 +509,7 @@ namespace {
       h.signal(0, 0, 2);
       h.wait(1, 0, 2);
       const auto v = h.ordered(1, p);
-      for (std::uint64_t tag = 100; tag != 165; ++tag) h.m.rely(v, h.now, tag);
+      for (std::uint64_t tag = 100; tag != 229; ++tag) h.m.rely(v, h.now, tag);
       require(h.m.conflicted(100) && !h.m.conflicted(101), "a live relied read was evicted unconflicted");
       require(h.m.snapshot().late_conflict == 0, "an evicted live read counted a late conflict");
       require(h.m.snapshot().evicted_reads == 1, "an evicted live read's conflict was not counted as evicted");

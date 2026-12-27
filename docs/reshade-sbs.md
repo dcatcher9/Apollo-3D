@@ -528,7 +528,8 @@ names the first direct read of each kind once (`Sunshine UI input: reading ... d
 #### Layer cross-queue fence
 
 **Layer cross-queue fence.** On D3D12 a copy whose carrying list ran on one other queue is ordered
-by a fence of the add-on that only the CPU reads (`ui_layer::read_order`); the presenting queue
+by the game's own fences where the [queue-order model](#queue-order) proves them, and else by a fence
+of the add-on that only the CPU reads (`ui_layer::read_order`); the presenting queue
 never waits for a layer copy. ReShade reports an execution before the native
 `ExecuteCommandLists`, so the execution only marks the copy as owed to that native list; the
 add-on's own submission hook (the capture owner's native observer, which already watches every
@@ -547,10 +548,18 @@ whenever a Present asks for the layer (`ui_layer::latest`) and before a clear pi
 A pending entry is neither offered nor rewritten, and the copy offered before it stays offered, so
 while the hook is heard a Present never reads a copy whose write is not yet submitted or may still
 run (offering a cross-queue copy at the execution event let a concurrent Present copy it unordered
-while the game's queue wrote it). Without the hook heard (below) a same-queue copy is offered at
+while the game's queue wrote it). The one exception is an entry held only for its fence: a Present
+is offered it at once when the queue-order model shows that everything the presenting queue submits
+from now on is ordered after the copy's submission by the game's own fences (`ui_layer::offer_ahead`,
+the rule of U-C1; a refused proof or a busy lock leaves it held). The read is on the runtime's
+immediate list, which that queue executes in this Present, relies on the proof under a tag of its
+own, and the entry is not rewritten before its fence is reached. When a fence the proof rests on is
+poisoned meanwhile, the entry is held for its own fence again and the newest other copy stands in.
+Without the hook heard (below) a same-queue copy is offered at
 its execution event and relies on the game submitting and presenting from one thread, as before. The
-layer is a one-frame-late input by design (E2); a cross-queue copy is offered a frame or more later
-still while its queue runs behind the CPU, and the dumps' `presents_since_copy`, `age_ms` and
+layer is at least one frame late by design (E2); a cross-queue copy without that proof is offered a
+frame or more later still while its queue runs behind the CPU (three Presents after it was recorded
+in Stellar Blade), which the readiness report's `UI layer age` names, and the dumps' `presents_since_copy`, `age_ms` and
 `capture_id` all describe the offered copy (`age_ms` from its own recording, not the newest
 recorded copy's, which only gates recency).
 
@@ -579,7 +588,8 @@ The D3D12 provider fixture (`reshade_game3d_native_provider_runtime_test` with t
 frame-generation interposer) reproduces that schedule, each frame's copy run on a second queue
 behind a signal the presenting queue queues after its Present and the next frame waiting for the
 previous copy: two frames now complete in 16 ms, where the wait closed them into a cycle that only
-the 1 s rescue left. A Present while the second queue is gated for up to 1 s reads the previous
+the 1 s rescue left. A copy that a game fence orders the presenting queue after is offered in the
+next Present while its queue is still gated. A Present while the second queue is gated for up to 1 s reads the previous
 copy without waiting (the whole Present step measured 0 ms at the tick counter's resolution), and
 the gated copy is offered in fence order once its fence reached it.
 
@@ -587,9 +597,10 @@ Where no fence orders a copy (its submission not observed, the fence not created
 or a copy run on two queues), the copy is still offered at once and copied into the renderer's
 slot unordered, as before the fence; each reason logs once (`Sunshine UI layer: the live layer copy
 executed on queue ..., not on the presenting queue ..., and no fence orders it (...)`), and the
-first fenced copy logs `... such a copy is offered once the CPU sees the fence value signalled after
-it reached, never waited for`. Dumps record the layer's `read_order` (`queue`, `fence_passed` or
-`unordered`) and `fence_value` beside `executed_queue` and `presenting_queue_order` (queue order
+first copy from another queue offered in fence order logs `... such a copy is offered once the CPU
+sees the fence value signalled after it reached, never waited for`, the first one offered ahead of
+it `... at once where the game's own fences order the presenting queue after it, ...`. Dumps record
+the layer's `read_order` (`queue`, `fence_passed`, `ordered` or `unordered`) and `fence_value` beside `executed_queue` and `presenting_queue_order` (queue order
 only). Census rows record their own `read_order` and `fence_value`; a census copy without proof is
 omitted, never read unordered ([census ordering](#dump-3d-diagnostics)).
 
@@ -6365,7 +6376,7 @@ edge rests on the same
 ordering the game relies on to present its own colour. The session tests carry the residual as
 the known gap `R1-late-signaller` ([README](../tools/reshade/README.md), Session-level tests).
 
-**U-C1: in-flight reads** (the one use this round ships). A snapshot recorded on another queue
+**U-C1: in-flight reads.** A snapshot recorded on another queue
 than the one that reads it is readable once its producer fence completed (the rule before), or
 already when the model orders the reading queue after its producer position: the add-on's copy-out
 list on the producer queue, or, without a copy-out, the game's submission of a recording that has
@@ -6375,7 +6386,9 @@ DLSS-G's compute copies on the queue that now reads depth) and where it reads: o
 runtime's immediate list, which its runtime executes on the presenting queue at that Present; any
 other consumer list keeps the completion rule. Slot reuse still waits for the producer and
 consumer fences. A read admitted this way counts as `proofs={inflight=}` on the status line, names
-its fences for `late_conflict`, and is the frame record's `depth_read_order=ordered`. Generic's proofs and API inputs without a state on their own
+its fences for `late_conflict`, and is the frame record's `depth_read_order=ordered`. The offscreen UI
+layer's live copy, the add-on's own texture read on the same list, follows the same rule
+([Layer cross-queue fence](#layer-cross-queue-fence)); it is not in that count. Generic's proofs and API inputs without a state on their own
 list still never cross queues: the uses that would admit them (U-API: an API input proven on
 another queue; U-C2: Generic copying on its proving queue) were found unsound as first designed,
 because the add-on's barriers on a game resource would run without exclusive access or from a state

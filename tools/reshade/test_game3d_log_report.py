@@ -1978,6 +1978,27 @@ class ReadinessReport(unittest.TestCase):
                                        timing('10:00:18', 1000, 350, gap=3.4, window_ms=5700)])
         self.assertEqual([(w[1], w[8]) for w in session.layer_windows], [(10.0, 0.0), (5.7, 3.4)])
 
+    def test_ui_layer_age_counts_presents_beyond_the_frames_own(self):
+        def judged(*windows):
+            lines = [line(f'10:00:{12 + 10 * i}', '[Sunshine 3D] Sunshine Game 3D timing: presents={} cpu_ms={{mean=0.125 '
+                          'max=0.300}} gpu_frames=0 gpu_ms mean/max={{total=0.000/0.000 inputs=0.000/0.000}} ui_layer={{'
+                          'copies={} skipped=0 offers={} presents_since_copy={{mean={:.2f} max={}}} skip_gap_ms=0.0}} '
+                          'window_ms=10000'.format(*w)) for i, w in enumerate(windows)]
+            return {c.name: c for c in report.evaluate(report.parse(BASE + lines))}.get('UI layer age')
+        # Stellar Blade, HDR without FG: the copies ran on another queue than the presenting one and waited for the
+        # add-on's fence, three Presents where one is possible.
+        late = judged((1090, 1090, 1090, 2.98, 3), (1100, 1100, 1100, 1.0, 1))
+        self.assertEqual(late.status, 'INFO')
+        self.assertIn('1.0 Presents (9 ms) later than their frames allow', late.detail)
+        self.assertEqual(late.times[0], '10:00:02-10:00:12 (10.0 s): presents_since_copy mean 2.98 max 3, 1090 Presents '
+                                        'offered 1090 copies')
+        # In the first Present after each copy; with frame generation every Present of a frame shares its copy.
+        for early in ((1090, 1090, 1090, 1.02, 2), (840, 420, 840, 1.5, 2), (1600, 400, 1600, 2.5, 4)):
+            self.assertEqual(judged(early).status, 'PASS', early)
+        self.assertIn('2.0 Presents (24 ms) later', judged((840, 420, 840, 3.5, 5)).detail)
+        # A window without the layer says nothing.
+        self.assertIsNone(judged((600, 0, 0, 0.0, 0)))
+
     def test_a_full_ring_is_judged_by_its_refresh_gap(self):
         # The Witcher 3 10-07: the ring first filled as the quitting game jumped from ~66 to ~590 Presents/s. The
         # once-only full-ring line is the UI layer copies check's, not a log warning. Copies skipped after the last

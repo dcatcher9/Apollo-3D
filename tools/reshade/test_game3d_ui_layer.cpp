@@ -395,8 +395,10 @@ int main() {
         "A copy run on the presenting queue was not in queue order");
       require(layer::order_for(false, 4) == order::fence_passed && layer::order_for(false, 0) == order::unordered,
         "An offered copy on another queue was not in fence order with a value, or ordered without one");
+      require(layer::order_for(false, 4, true) == order::ordered && layer::order_for(true, 4, true) == order::queue,
+        "A copy offered ahead of its fence was not told from one whose fence was reached");
       require(std::string(layer::name(order::queue)) == "queue" && std::string(layer::name(order::fence_passed)) == "fence_passed" &&
-          std::string(layer::name(order::unordered)) == "unordered",
+          std::string(layer::name(order::unordered)) == "unordered" && std::string(layer::name(order::ordered)) == "ordered",
         "The read order names changed");
       // Held while the CPU sees the fence below its value; offered from the
       // value on (a removed device reads UINT64_MAX); never held without one.

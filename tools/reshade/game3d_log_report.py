@@ -265,6 +265,8 @@ WINDOW_MS = re.compile(r'\bwindow_ms=(\d+)')
 # The layer's recency gate (game3d_ui_layer.h max_clear_gap_ms): this long without a recorded copy, the layer is no
 # longer offered at all.
 LAYER_RECENCY_MS = 250.0
+# Half a Present later than the copy's own frame allows: a copy that waited for the CPU to see a fence is at least one.
+LAYER_LATE_PRESENTS = 0.5
 # Logged once per ring when a copy is first skipped. UI layer copies judges it.
 LAYER_SATURATED = 'Sunshine UI layer: every live copy is offered, held or still being read'
 # The native observer's barrier coverage diagnostic (since 11-03, streamline_native_observer.cpp coverage_line): once
@@ -1721,6 +1723,7 @@ def evaluate(s: Session) -> list[Check]:
     vram_checks(s, add)
     delivery_checks(s, add)
     layer_copy_checks(s, add)
+    layer_age_checks(s, add)
     if s.fg_switches:
         add(Check('INFO', 'Frame generation',
                   ', '.join(f'{clock(t)} {"on" if mode else "off"}' for t, mode in s.fg_switches)))
@@ -2660,6 +2663,37 @@ def layer_copy_checks(s: Session, add) -> None:
         parts.append(f'copies skipped from {clock(unlogged[0])}, after the last timing line, were not counted in any '
                      'logged window, so their refresh gap is unknown (the process ended first)')
     add(Check('INFO' if kept or unlogged else 'PASS', 'UI layer copies', '; '.join(parts), kept[:6]))
+
+
+def layer_age_checks(s: Session, add) -> None:
+    """'UI layer age': how much later than necessary the offscreen UI layer reaches the mask. A layer copy holds the
+    frame of the Present before it, so with one copy per game frame and N Presents per frame (frame generation) the
+    newest copy is 1 to N Presents old, (N + 1) / 2 on average. A copy the game made on another queue than the
+    presenting one is offered in its first Present where the game's own fences order the two queues, and otherwise only
+    once the CPU saw the add-on's fence after it, Presents later: UI that moves is then masked where it was. Late by
+    LAYER_LATE_PRESENTS or more on average is INFO, naming the time; nothing is lost, since every Present is still
+    offered a copy."""
+    rows = []
+    for end, length, presents, copies, _, offers, mean, peak, _ in s.layer_windows:
+        if not copies or not offers or not presents:
+            continue
+        late = max(mean - (max(offers / copies, 1.0) + 1) / 2, 0.0)
+        rows.append((late, late * 1000.0 * length / presents, offers,
+                     f'{span(end - length, end)} ({length:.1f} s): presents_since_copy mean {mean:.2f} max {peak}, '
+                     f'{offers} Presents offered {copies} copies'))
+    if not rows:
+        return
+    total = sum(row[2] for row in rows)
+    late, late_ms = (sum(row[i] * row[2] for row in rows) / total for i in (0, 1))
+    if late < LAYER_LATE_PRESENTS:
+        add(Check('PASS', 'UI layer age', 'the layer copies reached the mask as early as their frames allow '
+                                          f'({late:.1f} Presents late on average)'))
+        return
+    add(Check('INFO', 'UI layer age',
+              f'the layer copies reached the mask {late:.1f} Presents ({late_ms:.0f} ms) later than their frames allow, '
+              'so the mask trails UI that moves (a copy made on another queue than the presenting one waits for the '
+              "add-on's fence where the game's own fences do not order the two)",
+              [row[3] for row in sorted(rows, key=lambda row: -row[0])[:6]]))
 
 
 def held_none_checks(s: Session, add) -> None:

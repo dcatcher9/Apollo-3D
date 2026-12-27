@@ -30,6 +30,13 @@ Game 3D readiness: SB-Win64-Shipping.exe  14:17:01 to 14:21:45 (4m43s, exited (t
 [INFO] Video memory: game local usage peaked at 9814 MiB; its budget was as low as 11475 MiB and its headroom as low as 1733 MiB; 0 ms over budget (no depth loss, hitch or Present gap under pressure)
 [PASS] Stream delivery: the host took 86.7 new frames/s of a target 87.2/s (what the game offered, capped at the stream 90 fps)
 [PASS] UI layer copies: no layer copy skipped in 24 timing windows
+[INFO] UI layer age: the layer copies reached the mask 1.8 Presents (17 ms) later than their frames allow, so the mask trails UI that moves (a copy made on another queue than the presenting one waits for the add-on's fence where the game's own fences do not order the two)
+         14:19:54-14:20:04 (10.0 s): presents_since_copy mean 3.00 max 3, 1119 Presents offered 1119 copies
+         14:18:24-14:18:34 (10.0 s): presents_since_copy mean 2.99 max 3, 1082 Presents offered 1082 copies
+         14:18:34-14:18:44 (10.0 s): presents_since_copy mean 2.99 max 3, 1085 Presents offered 1085 copies
+         14:18:54-14:19:04 (10.0 s): presents_since_copy mean 2.99 max 3, 1097 Presents offered 1097 copies
+         14:19:04-14:19:14 (10.0 s): presents_since_copy mean 2.99 max 3, 1091 Presents offered 1091 copies
+         14:19:14-14:19:24 (10.0 s): presents_since_copy mean 2.99 max 3, 1077 Presents offered 1077 copies
 [INFO] Frame generation: 14:17:15 off
 [INFO] Other log warnings: 4 WARN/ERROR lines from ReShade, the game or another add-on, none about the Sunshine 3D add-on
          14:17:11 WARN Failed to resolve search path '<PATH>\' with error code 3. (2 such lines)

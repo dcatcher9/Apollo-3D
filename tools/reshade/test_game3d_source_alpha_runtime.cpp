@@ -2878,17 +2878,17 @@ void verify_layer_queue_d3d11(fixture &gpu, std::ofstream &report) {
   const auto present = [&] { checked(gpu.swapchain->Present(0, 0), "present"); };
   // Confirm the layer and keep UI detection asking for it.
   for (unsigned frame = 0; frame != 6; ++frame) {
-    layer::latest(device, GetTickCount64(), live);
+    layer::latest(queue, GetTickCount64(), live);
     gpu.context->ClearRenderTargetView(target_rtv.Get(), transparent);
     present();
     Sleep(5);
   }
   // Immediate context: the copy executes in its own interval on the
   // presenting queue, and the count names the Present before it.
-  layer::latest(device, GetTickCount64(), live);
+  layer::latest(queue, GetTickCount64(), live);
   gpu.context->ClearRenderTargetView(target_rtv.Get(), transparent);
   present();
-  require(layer::latest(device, GetTickCount64(), live) && live.presents_since_copy == 1 && live.in_order &&
+  require(layer::latest(queue, GetTickCount64(), live) && live.presents_since_copy == 1 && live.in_order &&
       live.direct && live.executed_queue == queue->get_native(),
     "an immediate-context layer copy was not taken on the presenting queue one Present before");
   // Deferred context: the copy is recorded before Present k+1 and executes
@@ -2899,7 +2899,7 @@ void verify_layer_queue_d3d11(fixture &gpu, std::ofstream &report) {
   checked(deferred->FinishCommandList(FALSE, &commands), "finish the deferred layer list");
   present();
   gpu.context->ExecuteCommandList(commands.Get(), FALSE);
-  require(layer::latest(device, GetTickCount64(), live) && live.capture_id > first_capture && live.in_order &&
+  require(layer::latest(queue, GetTickCount64(), live) && live.capture_id > first_capture && live.in_order &&
       live.executed_queue == queue->get_native(),
     "a deferred layer copy was not taken, or not on the presenting queue");
   report << "layer-queue-d3d11 immediate_same_queue=1 deferred_same_queue=1 presents_since_copy=" << live.presents_since_copy << '\n';

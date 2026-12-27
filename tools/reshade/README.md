@@ -599,7 +599,9 @@ is a maximum, so neither a window's placement nor its average rates can hide a b
 once-per-ring full-ring line belongs to this check, and one after the last timing line is named as
 uncounted, its cost unknown; `UI layer targets` (INFO, since C12) counts the qualifying clears the layer tracker
 dropped with all 32 of its entries taken (the timing group's `targets_dropped`: the targets cleared
-first in a frame, beyond the 32 cleared last); and, from the host log, the Game 3D link,
+first in a frame, beyond the 32 cleared last); `UI layer age` compares how many Presents old the
+offered layer copies were with the least their frames allow (1 without frame generation), and names
+the time a later layer cost (INFO); and, from the host log, the Game 3D link,
 size fit and encoder stalls (one per stalled frame, classified by its last line and listed with its length and
 the nearest of the game's frame-generation switches or runtime resets within 2 s).
 

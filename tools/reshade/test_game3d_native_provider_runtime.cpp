@@ -2025,6 +2025,65 @@ namespace {
             live.order == unsigned(order::fence_passed) && live.fence_value > held_fence_value &&
             live.executed_queue != live.presenting_queue,
           "Once their fences reached them, the schedule's second-queue layer copies were not offered in fence order");
+        // The game's own fence orders the presenting queue after the second
+        // queue's copy (handoff: signalled there after the layer list, waited
+        // for before the frame): the next Present reads that copy at once,
+        // though it cannot have run yet (its queue is gated until later). A
+        // CPU signal of the handoff then breaks the proof: the copy is held
+        // for the add-on's fence again, and the one before it stands in. Two
+        // frames without a gate settle the handoff in the queue-order model.
+        confirm();
+        {
+          cpu_gate gate;
+          make_gate(gate, "Gate of the ordered copy");
+          com_ptr<ID3D12Fence> handoff;
+          checked(game->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(handoff.put())), "Game handoff fence");
+          com_ptr<ID3D12CommandAllocator> spare;
+          checked(game->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(spare.put())),
+            "Allocator for the frame after the ordered copy's");
+          std::uint64_t handed = 0;
+          const auto hand_over = [&](foreign_list &l, ID3D12Fence *held_by) {
+            run_foreign_on(l, held_by, 1);
+            checked(second->Signal(handoff.p, ++handed), "Signal the handoff after the layer list");
+            checked(queue->Wait(handoff.p, handed), "Wait for the handoff on the presenting queue");
+          };
+          for (auto &l : foreign) {
+            hand_over(l, nullptr);
+            present_frame();
+          }
+          const auto before = query();
+          hand_over(foreign[0], gate.fence.p);
+          gate.arm(gate_limit_ms);
+          defer_completion = true;
+          present_frame();
+          const auto ahead = query();
+          const bool ahead_gated = gate.closed();
+          checked(handoff->Signal(handed - 1), "Signal the handoff from the CPU");
+          std::swap(allocator.p, spare.p); // The deferred frame's list has not run.
+          present_frame();
+          const auto broken = query();
+          const bool broken_gated = gate.closed();
+          defer_completion = false;
+          gate.open();
+          wait(queue.p);
+          std::swap(allocator.p, spare.p);
+          present_frame();
+          live = query();
+          const auto describe = [](const char *when, const sunshine_game3d::ui_layer::test_live_state &value) {
+            return std::string(" ") + when + ": captured=" + std::to_string(value.capture_id) + " offered=" +
+              std::to_string(value.offered_id) + " order=" + std::to_string(value.order) + " awaiting=" +
+              std::to_string(value.awaiting) + " presents_since_copy=" + std::to_string(value.presents_since_copy);
+          };
+          require(ahead_gated && ahead.capture_id == before.capture_id + 1 && ahead.offered_id == ahead.capture_id &&
+              ahead.order == unsigned(order::ordered) && ahead.in_order && ahead.awaiting && ahead.presents_since_copy == 1 &&
+              ahead.executed_queue != ahead.presenting_queue,
+            ("A layer copy the game's own fence orders the presenting queue after was not offered in the next Present:" +
+              describe("before", before) + describe("ahead", ahead)).c_str());
+          require(broken_gated && broken.offered_id == before.capture_id && broken.order == unsigned(order::fence_passed) &&
+              broken.awaiting == 1 && live.offered_id == ahead.capture_id && live.order == unsigned(order::fence_passed),
+            ("A layer copy whose proof broke was not held for its fence again:" + describe("broken", broken) +
+              describe("after", live)).c_str());
+        }
         skip_layer = false;
         render_tracked_depth = [&] { real_frame(); draw_layer(); };
         present_frame();
@@ -2032,7 +2091,7 @@ namespace {
         require(live.in_order && live.order == unsigned(order::queue) && live.executed_queue == live.presenting_queue,
           "The next layer copy run on the presenting queue was not in queue order again");
         evidence << "layer-cross-queue same_queue_held_until_submitted=1 held_until_signal=1 held_until_fence=1 held_present_ms=" << held_present_ms <<
-          " early_reset_kept_held=1 fence_passed=1 fg_schedule_ms=" << cycle_elapsed << " presenting_queue_waits=0\n";
+          " early_reset_kept_held=1 fence_passed=1 fg_schedule_ms=" << cycle_elapsed << " ordered_ahead=1 presenting_queue_waits=0\n";
         std::printf("MEASURE layer cross-queue: held_present_ms=%llu fg_schedule_ms=%llu\n",
           static_cast<unsigned long long>(held_present_ms), static_cast<unsigned long long>(cycle_elapsed));
         std::puts("PASS D3D12 layer queue order: a copy run on the presenting queue before its Present is held until its "
@@ -2041,6 +2100,8 @@ namespace {
           "offered) until its fence signal is recorded after the native submission and the CPU sees that fence reach it, "
           "also across an early reset of its list; a Present meanwhile never waits for it; the frame-generation schedule "
           "that closed a cycle with a GPU wait runs at GPU speed and its copies are offered in fence order once reached; "
+          "a copy the game's own fence orders the presenting queue after is offered in the next Present though it cannot "
+          "have run yet, and held again once a CPU signal breaks that proof; "
           "the next copy on the presenting queue is in queue order again");
 
         // C12 #17: a D3D12 render pass whose render target begins with a
