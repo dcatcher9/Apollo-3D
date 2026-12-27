@@ -22,11 +22,13 @@ On a streamed headset, **Game 3D** starts with an ordinary W × H stream showing
 to both eyes. Sunshine discovers the game export while that stream remains 2D. Only a valid
 export and a confirmed stream transition enable the exact 2W × H stereo raster. Selecting
 Game 3D does not double the virtual desktop or immediately widen the stream.
-The exported stereo raster must match that negotiated resolution exactly. A fullscreen game's
-render resolution can differ from the Windows desktop resolution: fullscreen ownership is checked
-against the display rectangle, while texture dimensions are checked against the stream. During
-mode switches, unavailable exports show the current desktop identically to both eyes and resume
-stereo when a valid export returns. Local AR retains its display-sized stereo requirement.
+The game's eyes need not have that size: the host scales them to the stream, or fits them between
+black bars when their aspect ratio differs; see
+[Source resolution and aspect fit](#source-resolution-and-aspect-fit). A fullscreen game's
+render resolution can also differ from the Windows desktop resolution: fullscreen ownership is
+checked against the display rectangle, not against the texture. During mode switches, unavailable
+exports show the current desktop identically to both eyes and resume stereo when a valid export
+returns. Local AR places the eyes in its own output the same way.
 
 Remote Game 3D converts each game export when its ready fence completes, within the stream's
 presentation cadence; between exports it encodes only cursor changes, recovery frames and the
@@ -40,7 +42,7 @@ With Desktop Duplication capture, Sunshine also composites the visible Windows c
 authored eye at the protected game UI's rendered plane. The add-on publishes that frame's applied
 per-eye UI displacement with its stereo texture; the host uses the published value without
 recomputing scene depth or advancing the UI policy. A cached export retains its matching scalar.
-Protocol-1 exports retain the screen-plane cursor behavior. Opening ReShade's overlay selects
+Opening ReShade's overlay selects
 screen depth for the system cursor to match its controls; unavailable or disabled game UI
 protection and depth diagnostic views also publish zero cursor displacement.
 ReShade exports do not contain that separate Windows cursor, even when it appears on the PC
@@ -51,8 +53,7 @@ already rendered by the game remain in the export. Fullscreen display scaling ap
 placement, each eye clips its own cursor, and HDR cursor white follows the display's SDR white
 level. This cursor metadata is currently supplied by Desktop Duplication; the WGC fallback does
 not expose it. Capture restarts explained by display-mode changes do not trigger that fallback;
-see [Display mode changes](virtual-desktop.md#display-mode-changes). Install the matching
-protocol-2 host and add-on together for cursor/UI alignment.
+see [Display mode changes](virtual-desktop.md#display-mode-changes).
 
 ## Rules for new game behaviour
 
@@ -990,9 +991,8 @@ Manual setup and presentation requirements:
    closing the game; it refuses existing Sunshine add-on DLLs and `ReShade.ini` paths that use
    environment variables. Close the game for manual updates and for such paths.
    `SunshineSBS.addon64` contains the GPU renderer, controls, depth capture and export; no FX shader
-   or external Depth3D checkout is required. The installer migrates saved strength and depth-view
-   settings into `[SUNSHINE_GAME3D]` in ReShade.ini, preserving existing native preferences.
-   Obsolete owned Game3D shader/include files are backed up before removal, and old stereo
+   or external Depth3D checkout is required. The installer enables Game 3D in `[SUNSHINE_GAME3D]` in
+   ReShade.ini unless that is already set, and keeps every other saved Game 3D setting. Old stereo
    techniques are disabled, as is the reference effect an earlier `-ShaderDirectory` installation
    copied (`reshade-shaders\Shaders\Sunshine3D\SunshineDepth3D.fx`, backed up and removed).
    Original SuperDepth3D files/settings remain available.
@@ -1049,7 +1049,10 @@ Manual setup and presentation requirements:
    active Streamline depth provider. AMD depth integration is not implemented yet.
    Current depth-source status is in **Status**. **Last valid** describes history only; unavailable
    current depth remains 2D.
-   Sunshine's host depth-strength control applies to Sunshine-generated stereo and offline conversion.
+   The 3D strength chosen where the picture is shown, on the client or with the local surface's
+   slider, scales the panel's strength while that picture runs; the panel keeps showing and saving
+   its own value (**Consumer strength** in
+   [Protocol and consumer declarations](#protocol-and-consumer-declarations)).
 
 ### Frame Generation status
 
@@ -3334,10 +3337,9 @@ and flatten nearby background depth; it cannot recover unseen background or repa
 The September 18 live test reported reduced halos. That report does not establish artifact-free
 output in every game or quantify latency; compare actual GPU timing separately.
 
-The installer migrates the old `Depth_Adjustment` and `Depth_Map_View` preset values, including
-explicit zero strength, into native `Strength` and `DepthView` settings when no saved native value
-exists. It backs up and removes the owned Game3D FX/support files and disables competing stereo
-techniques. Native Game 3D requires no user preprocessor definitions and has no Home-tab shader
+The installer disables competing stereo techniques and leaves the shader values in the preset as
+they are; a new installation starts at the add-on's own strength and view.
+Native Game 3D requires no user preprocessor definitions and has no Home-tab shader
 entry. Original SuperDepth3D files, profiles and settings remain in their separate
 installation.
 
@@ -7824,9 +7826,8 @@ interpretation. A failed automatic widening attempt is not retried for every new
 receiver generation. Explicitly re-enter Game 3D or deliberately change its quality to allow a
 new attempt. Automatic FPS following does not clear that failure state.
 
-The first add-on supports a top-level game swapchain window. A game that renders exclusively
-into a child window requires further integration. Reloading the entire add-on DLL while a host
-holds its mapping also requires restarting the game; ordinary effect/preset reload is supported.
+Updating the add-on DLL needs a game restart, because the loaded module stays pinned; an ordinary
+effect or preset reload does not. A mapping this module did not create is refused.
 
 The output must be exactly twice the source width at the same height. If a codec, client or
 configured encoder cap cannot carry that raster, choose a lower normal game/source resolution

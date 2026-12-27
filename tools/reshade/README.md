@@ -250,9 +250,10 @@ Normal automatic UI detection requires neither a review file nor a panel approva
    the exported image declares its own color transfer. The game display itself stays mono.
 
 Game 3D enable/disable, focus changes and a Sunshine reconnect are supported.
-Updating or unloading/reloading the add-on DLL requires a **game restart**. The exporter rejects
-an already-existing per-process mapping to prevent two writers; Sunshine may retain that mapping
-until it disconnects. Opening the panel does not change ReShade presets. Explicit control edits
+Updating the add-on DLL requires a **game restart**, because the loaded module stays pinned. The
+exporter refuses a per-process mapping that this module did not create, to prevent two writers; its
+own, which Sunshine may still hold, it uses again.
+Opening the panel does not change ReShade presets. Explicit control edits
 save automatically in ReShade.ini; legacy VR output is not enabled.
 If the DLL is copied manually while Generic Depth is still enabled, it saves the required disabled
 entry and asks for one game restart; it cannot remove ReShade's already-registered built-in callbacks.

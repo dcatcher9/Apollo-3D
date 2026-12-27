@@ -257,8 +257,12 @@ requests. See [Frame Generation status](reshade-sbs.md#frame-generation-status).
 
 ### The picture has the wrong shape or is refused
 
-The 3D picture must be exactly twice the game's width at the same height, and the stream must be
-able to carry it. Choose a lower game resolution or a suitable codec when it is refused. See
+The game need not run at the stream's resolution: Sunshine scales its picture, and shows it between
+black bars when the aspect ratio differs. The sharpest picture comes from a game at the stream's
+resolution. The stream stays 2D when the picture would fill less than half of an eye's width or
+height, when a side of the game's picture is longer than 3840 pixels, and when the codec or the
+client cannot carry twice the stream's width. Then choose another game resolution, a lower stream
+resolution or another codec. See
 [Source resolution and aspect fit](reshade-sbs.md#source-resolution-and-aspect-fit) and
 [Activation and recovery](reshade-sbs.md#activation-and-recovery).
 
