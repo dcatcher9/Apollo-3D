@@ -8385,7 +8385,8 @@ through two named sections whose layout
 complete picture at a time, and nothing when a game draws the same text again. The helper ends
 with the process. It has three parts, and a game is served by whichever sees its text. While the
 game draws text with Direct2D, and for two seconds after, the other two rest; they then begin
-anew with the next text the game draws:
+anew with the next text the game draws, and a line that it drew only once with Direct2D is no
+longer protected from then on:
 
 - *Direct2D.* The helper replaces the `DrawText`, `DrawTextLayout`, shared `DrawGlyphRun`,
   `Clear` and `EndDraw` entries of the Direct2D render-target vtables and repeats each text draw,
