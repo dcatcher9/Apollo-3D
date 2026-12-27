@@ -452,7 +452,7 @@ int main(int argc,char **argv) {
   const char *mode=argc==6 ? argv[5] : "";
   if(argc!=5 && (argc!=6 || (std::strcmp(mode,"--native-priority")!=0 && std::strcmp(mode,"--set-challenger")!=0 &&
                               std::strcmp(mode,"--set-repromotion")!=0 && std::strcmp(mode,"--set-repromotion-kept")!=0))){
-    std::fputs("usage: depth_probe_round_runtime <official.dll> <frozenShaders> <test.addon64> <fresh-output> "
+    std::fputs("usage: depth_probe_round_runtime <official.dll> <bootShaders> <test.addon64> <fresh-output> "
                "[--native-priority|--set-challenger|--set-repromotion|--set-repromotion-kept] [--wall-clock]\n",stderr);return 2;
   }
   std::thread([]{Sleep(150000);std::fputs("FAIL probe-round watchdog\n",stderr);TerminateProcess(GetCurrentProcess(),124);}).detach();

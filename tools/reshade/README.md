@@ -119,6 +119,59 @@ revision; only `game3d_debug_dump.cpp`, the one file that prints it, recompiles 
 configure that finds no HEAD file to depend on says so in a status line; its revision then changes
 only at the next configure.
 
+## GPU tests
+
+The programs that drive the add-on through an official ReShade, and those whose real GPU work no
+other test does, are CTest tests with the label `gpu`, one per program and mode. Configure and build
+them once:
+
+```powershell
+cmake --build cmake-build-relwithdebinfo --target reshade_receiver_test
+cmake -S tools/reshade -B cmake-build-reshade -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+  -DSUNSHINE_SBS_RUNTIME_TESTS=ON `
+  "-DSUNSHINE_GAME3D_RESHADE_RUNTIME=C:\test\ReShade64.dll" `
+  "-DSUNSHINE_GAME3D_RECEIVER=cmake-build-relwithdebinfo\tests\reshade_receiver_test.dll" `
+  "-DSUNSHINE_GAME3D_FROZEN_SHADERS=C:\test\parity-shaders"
+cmake --build cmake-build-reshade
+```
+
+Then this one command runs them all, one at a time, with no game running:
+
+```powershell
+ctest --test-dir cmake-build-reshade -L gpu --output-on-failure
+```
+
+That takes about 20 minutes, and much longer when other programs use the whole processor.
+`-R <pattern>` runs some of them, `-LE gpu` everything else.
+
+- `SUNSHINE_GAME3D_RESHADE_RUNTIME` is the official `ReShade64.dll`
+  ([where to get it](#exporter-transport-tests)). It must be the version that `install-runtime.ps1`
+  installs, so an older one left in a build directory does not pass for it.
+- `SUNSHINE_GAME3D_RECEIVER` is the host's production receiver, with which the publication tests
+  (`reshade_runtime_d3d11_*` and `reshade_game_present_d3d12_*`) read the export.
+- `SUNSHINE_GAME3D_FROZEN_SHADERS` holds the external `SunshineGame3D.fx`, which is not in this
+  repository. Only the parity tests (`reshade_game3d_native_runtime_*`) need it: they compare the
+  native renderer's picture with the effect's.
+
+A test whose input is missing or of another version stays in CTest's list as disabled, and the
+configure warns about it. Configure again once the input exists.
+
+The other fixtures that need an effect to start ReShade use our own,
+[`test_boot_effect/SunshineGame3D.fx`](test_boot_effect/SunshineGame3D.fx), and most remove it again
+before their first check. It reads ReShade's `DEPTH` texture, which the selection fixture's check of
+that binding needs.
+
+Each test writes to `gpu_tests/<test>` in the build directory, about 5 GB in all. The next `ctest`
+call that runs a GPU test first deletes all of these outputs, so copy what you still need. A timeout
+is a little longer than the program's own watchdog. On a computer busy with other work, repeat a test
+that timed out, or that reports GPU work over its time limit, alone (`-R '^<test>$'`) before you call
+it a failure.
+
+Not registered are the measurements (`--benchmark`, `--recorder-threads`), the publication tests with
+the receiver in a separate process, and the provider fixture's public UI modes
+(`SUNSHINE_GAME3D_UI_PUBLIC_TAG_TEST=1`). The last fail today: they still expect an FP16 picture, but
+HDR10 is exported as 10-bit PQ.
+
 ## Install and enable
 
 The host bundles its matching add-on. While Game 3D is active it detects the fullscreen game and
@@ -211,7 +264,7 @@ automatic candidates allow the next eligible source, while Off always disables p
 the [UI protection contract](../../docs/reshade-sbs.md#setup) for automatic checks and source restrictions.
 Edits save independently of ReShade's shader-preset Auto Save option; no Save button is needed.
 Reset affects only its parameter.
-The opt-in `reshade_game_present_d3d12_test` draws this production panel in the real
+The GPU test `reshade_game_present_d3d12_test` draws this production panel in the real
 ReShade GUI with collapsed and expanded sections, in addition to checking control
 edits and persistence. Model/API tests or Home-tab overlay tests alone cannot catch
 cross-compiler ABI failures in the panel's layout calls.
@@ -976,7 +1029,7 @@ Use `reshade_game3d_native_provider_runtime_test` for the add-on's current nativ
 zero installed FX techniques:
 
 ```text
-reshade_game3d_native_provider_runtime_test.exe <ReShade64.dll> <frozenShaders> <SunshineSBSTest.addon64> <fresh-output-directory> 3840 2160 <frame_generation_interposer.dll>
+reshade_game3d_native_provider_runtime_test.exe <ReShade64.dll> <bootShaders> <SunshineSBSTest.addon64> <fresh-output-directory> 3840 2160 <frame_generation_interposer.dll>
 ```
 
 Every run ends with `MEASURE capture lock run` lines: the capture lock's counters over the whole run
@@ -1195,8 +1248,8 @@ See the [canonical capture diagnostics](../../docs/reshade-sbs.md) for the gate 
 Run these functional cases serially when they share resources or output directories; their timing
 is not performance evidence. The NGX, direct Streamline, probe-round,
 rotating-allocation and adaptive raw-depth runtime fixtures below use the same zero-FX native
-lifecycle. They select their frozen `SunshineGame3D.fx` boot effect and the test add-on themselves,
-so they need no environment settings.
+lifecycle. They select the [boot effect](#gpu-tests) and the test add-on themselves, so they need no
+environment settings.
 
 ### Streamline direct fixture
 
@@ -1282,11 +1335,11 @@ Like the native provider fixture, it loads the supplied shaders only to initiali
 then removes every FX technique. Each present is observed through the test add-on's provider
 status and Automatic/scale queries. Current output is read from the production export ring.
 Production Dump 3D captures supply consumed depth, render constants and SBS at checkpoints. Like the
-native provider fixture, it selects its frozen `SunshineGame3D.fx` boot effect, compile gate and
-test add-on itself; the shader directory must contain that frozen effect:
+native provider fixture, it selects its boot effect, compile gate and test add-on itself;
+`<bootShaders>` is the directory of our [boot effect](#gpu-tests):
 
 ```text
-reshade_ngx_depth_runtime_test.exe <ReShade64.dll> <frozenShaders> <SunshineSBSTest.addon64> <fresh-output-directory> 3840 2160
+reshade_ngx_depth_runtime_test.exe <ReShade64.dll> <bootShaders> <SunshineSBSTest.addon64> <fresh-output-directory> 3840 2160
 ```
 
 Its phases begin at the first native render and every judged present must reach native depth
@@ -1446,8 +1499,8 @@ viewports may prevent confirmation because readbacks from an older layout are di
 the current implementation does not infer equivalence between those layouts. These content
 checks also cannot conclusively identify the semantic role of every plausible depth texture.
 
-The CPU policy test runs under CTest. The opt-in runtime build also retains a D3D12 selector
-reference fixture using the separately supplied legacy shader. It draws real depth targets
+The CPU policy test runs in every build. The D3D12 selector reference fixture is one of the
+[GPU tests](#gpu-tests), as are its three modes below. It draws real depth targets
 through the official runtime, without injecting `DEPTH`, and loads the test add-on, whose record of
 Generic's selection (`SunshineDepthTestGenericSelection`) it reads after every Present: the
 selected allocation, the backup copy its depth was captured into and whether that copy is shown,
@@ -1455,7 +1508,7 @@ current or held. It never reads the effects' `DEPTH` binding, except in `--depth
 
 ```powershell
 .\cmake-build-reshade\reshade_depth_selection_runtime_test.exe C:\test\ReShade64.dll `
-  E:\Git\Repo\Depth3D\Shaders .\cmake-build-reshade\SunshineSBSTest.addon64 `
+  .\tools\reshade\test_boot_effect .\cmake-build-reshade\SunshineSBSTest.addon64 `
   .\cmake-build-reshade\scene-depth-dx12 1280 720
 ```
 
@@ -1506,11 +1559,11 @@ the effect's projection, with the independently projected input gradient.
 
 `--depth-binding-only` is the one check of the `DEPTH` binding, the product feature that lets other
 effects read the selected depth: after the first selection and again after a native source is
-promoted, on each of 90 Presents the frozen effect's `DEPTH` texture must be the selected backup
+promoted, on each of 90 Presents the boot effect's `DEPTH` texture must be the selected backup
 copy with `Sunshine_DepthReady` set, and the effect's own linearized depth must show the selected
 scene's projected gradient.
 
-The opt-in `reshade_depth_sampler_d3d11_test.exe` needs no arguments and checks the production
+The GPU test `reshade_depth_sampler_d3d11_test` needs no arguments and checks the production
 native sampler across D16, D24S8, D32 and D32S8 backups, full and padded viewports, and preservation
 of the caller's compute state. It also checks immutable program reuse, shared-runtime retirement,
 device replacement and an actual D3D12 dispatch whose program survives retirement until GPU
@@ -1560,7 +1613,7 @@ stereo, in both depth conventions. No camera/gain values or synthetic readback r
 Like the probe-round fixture it needs no environment settings:
 
 ```text
-reshade_adaptive_raw_runtime_test.exe <ReShade64.dll> <frozenShaders> <SunshineSBSTest.addon64> <fresh-output-directory> <scrgb|pq> <normal|reversed> <width> <height>
+reshade_adaptive_raw_runtime_test.exe <ReShade64.dll> <bootShaders> <SunshineSBSTest.addon64> <fresh-output-directory> <scrgb|pq> <normal|reversed> <width> <height>
 ```
 
 The former `SUNSHINE_DEPTH_RELOAD_TEST` case required the retired effect's scale to restart after
@@ -1573,7 +1626,7 @@ real **Recalibrate** action. The production package excludes these test exports.
 itself, writes `StreamlineDepthSource=0`, `NGXDepthSource=0` and `UpscalerCallTrace=0` into the
 fixture's `ReShade.ini`, so its Generic capture runs without API discovery.
 
-`reshade_depth_probe_round_runtime_test` takes four arguments: the runtime DLL, frozen shader
+`reshade_depth_probe_round_runtime_test` takes four arguments: the runtime DLL, boot shader
 directory, test add-on and fresh output directory. Like the NGX fixture, it renders through
 native Game 3D with no FX and no environment settings to check bounded challenger sampling. The
 test add-on's last-render query (`SunshineGame3DTestLastRender`) reports the depth and constants each native render
@@ -1624,7 +1677,7 @@ unsupported partial crops, full-layout return, real depth gaps and a moving-cent
 trajectory. Run the identical executable against the frozen old and candidate add-ons;
 the old single-source implementation must fail the rotating-readiness assertion after
 passing its continuous controls. Compact GPU readbacks are correctness evidence,
-not an uncontended frame-time benchmark. Execution is opt-in and serial, outside CTest.
+not an uncontended frame-time benchmark. Each case is one of the [GPU tests](#gpu-tests).
 
 The same fixture accepts one optional isolated case after its four normal arguments:
 `--overlap`, `--interrupted-startup`, `--moving-startup`, `--rotating-startup`,
@@ -1857,8 +1910,8 @@ game time through the fixture clock and wall time through `game_clock::wall_now(
 `GetTickCount64` in one of them fails unless listed (the helper itself, and the shared fixture's
 crash dump name).
 
-One test binary compiles a production file outside every view: the opt-in D3D11 sampler fixture
-`reshade_depth_sampler_d3d11_test`, which no `ctest` runs, compiles `depth_content_sampler.cpp`
+One test binary compiles a production file outside every view: the D3D11 sampler fixture
+`reshade_depth_sampler_d3d11_test` compiles `depth_content_sampler.cpp`
 inside [`test_depth_content_sampler_d3d11.cpp`](test_depth_content_sampler_d3d11.cpp) to reach the
 sampler's internal pipeline cache and private command list, and links no view.
 
@@ -2281,11 +2334,8 @@ boundary, so the first-capture window, the isolation
 past the source age and a UI case's settle window are Present counts, and a case's `elapsed_ms` and
 `first_fresh_ms` are game time (its MEASURE line adds its `wall_ms`). `--wall-clock` never engages
 and runs the cases on the real clock as before; a family of several releases passes it on to its
-members. It is registered only where `SUNSHINE_GAME3D_RESHADE_RUNTIME` (the official
-`ReShade64.dll`) and `SUNSHINE_GAME3D_FROZEN_SHADERS` (a directory with the frozen
-`SunshineGame3D.fx`) are configured: one test per family, labelled `contract;gpu`, `RUN_SERIAL` with
-the `gpu` resource lock and a 240 s timeout, after `reshade_contract_matrix_runtime_output` removes
-the families' output directory. At 1280x720 the seven families run 323 cells, in game time `sl27`
+members. Each family is one of the [GPU tests](#gpu-tests), labelled `contract;gpu`.
+At 1280x720 the seven families run 323 cells, in game time `sl27`
 123 cells and 14 controls in 97 s (6064 frames), `sl26` 49 in 48 s, `sl212_214` 48 in 48 s,
 `sl215_30` 38 in 32 s, `ngx` 34 in 32 s, `generic` 9 in 8 s and `ui` 22 in 25 s: about 30 s of wall
 time in all, most of it each process's setup (about 5 minutes with `--wall-clock`). A capture takes
@@ -2313,6 +2363,8 @@ a merge in progress or a local edit do not pass as evidence for that commit: run
 `-SkipGpu` leaves out the device and runtime layers; run them only with no game running. A contract
 test that ctest reports as skipped (the device layer without a hardware adapter or the D3D12 debug
 layer) is listed as `skipped` in `summary.json` and fails the run unless `-AllowSkip` is given.
+Without the official `ReShade64.dll` (`-ReShadeRuntime`) the runtime layer's tests are listed as
+`disabled`, which does not fail the run.
 
 The runtime layer reads refusal classes from the test add-on instead of waiting for rate-limited log
 lines. `SunshineDepthTestLastRefusal(runtime, out)` returns the newest depth refusal of the
@@ -3080,10 +3132,10 @@ on the build before (gap at frame 34, and at frame 16 of the shorter form withou
 
 `reshade_native_provider_continuity` runs the provider fixture at 1280x720 with the 2.7.30
 interposer, every frame script under the invariant, in about 115 s. Like
-`reshade_addon_unload_runtime` it is labelled `contract;gpu`, runs serially with the `gpu` resource
-lock and is registered only where `SUNSHINE_GAME3D_RESHADE_RUNTIME` and
-`SUNSHINE_GAME3D_FROZEN_SHADERS` are configured, so `ctest -L contract` and the contract runner run
-it. The two other-queue scripts add about 6 s to each provider run. It runs the whole fixture, so a
+`reshade_addon_unload_runtime` it is one of the [GPU tests](#gpu-tests), labelled `contract;gpu`, so
+`ctest -L contract` and the contract runner run it too; `reshade_native_provider_without-fg` runs
+the cases that need no interposer.
+The two other-queue scripts add about 6 s to each provider run. It runs the whole fixture, so a
 failure may also be one of the fixture's own UI-detection checks (the offscreen UI layer's
 acceptance, H1's flattened claim), which have failed about once in 60 runs; its log names the
 script. It is the provider fixture's run at 1280x720 with the 2.7.30 interposer, so a check that
@@ -3445,7 +3497,7 @@ on the game clock both are bounds on a hang only). Locally:
 
     reshade_game3d_session_timeline_runtime_test [--list] [--timeline <seed> | --events "<list>" |
       --seeds N [--from M]] [--only <regression or witness>] [--shard i/N] [--shrink-runs N] [--trace]
-      [--wall-clock] official.dll frozenShaders test.addon64 freshOutput frame_generation_interposer.dll
+      [--wall-clock] official.dll bootShaders test.addon64 freshOutput frame_generation_interposer.dll
 
 `--list` prints each selected timeline's seed (or regression or witness) and event list;
 `--timeline` replays one seed and `--events` one list (frames separated by `;`, each `defaults` or
@@ -3543,7 +3595,7 @@ not the device was recreated. The lifecycle keeps one viewport, as games do.
 `reshade_addon_unload_runtime` runs it with the 2.7.30 interposer in about 32 s, registered like
 `reshade_native_provider_continuity` (200 s timeout). Locally:
 
-    reshade_addon_unload_runtime_test official.dll frozenShaders test.addon64 freshOutput
+    reshade_addon_unload_runtime_test official.dll bootShaders test.addon64 freshOutput
       frame_generation_interposer.dll
 
 These tests were proven against the Assassin's Creed Shadows fixes (10-25): the test add-on built
@@ -3929,7 +3981,8 @@ ready fence from production D3D11/D3D12 allocation code into an isolated D3D11 d
 signal visibility.
 These checks require D3D11/D3D12 shared-fence support.
 
-A separate D3D12 ABI probe creates a hidden window and an embedded official effect runtime:
+A separate D3D12 ABI probe, the GPU test `reshade_runtime_d3d12`, creates a hidden window and an
+embedded official effect runtime:
 
 ```powershell
 .\cmake-build-reshade\reshade_runtime_d3d12_test.exe C:\test\ReShade64.dll
@@ -3946,9 +3999,9 @@ The publication tests load the **actual official ReShade runtime** into a dedica
 D3D11 or D3D12 application and run native Game 3D with no FX file or technique installed. Supply
 `ReShade64.dll` extracted from the
 [official full add-on support installer](https://reshade.me/downloads/ReShade_Setup_6.9.1_Addon.exe);
-the installer need not run, and the official DLL is not bundled in this repository. Repeat the tests
-with 6.8.0's `ReShade64.dll` while the add-on supports that version. They need the
-separate **test-only** add-on and a C facade around Sunshine's unchanged production receiver:
+the installer need not run, and the official DLL is not bundled in this repository. They
+need the separate **test-only** add-on and a C facade around Sunshine's unchanged production
+receiver. The [GPU tests](#gpu-tests) run them; by hand:
 
 ```powershell
 cmake -S tools/reshade -B cmake-build-reshade -G Ninja `

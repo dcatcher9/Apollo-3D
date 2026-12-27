@@ -89,7 +89,7 @@
 //
 // Command line: [--list] [--timeline <seed> | --events <list> | --seeds N
 // [--from M]] [--only <regression or witness>] [--shard i/N]
-// [--shrink-runs N] [--trace] [--wall-clock] official.dll frozenShaders
+// [--shrink-runs N] [--trace] [--wall-clock] official.dll bootShaders
 // test.addon64 freshOutput interposer.dll. Without a selection it runs the fixed set, the
 // first fixed_timelines seeds, the regressions and the witnesses, as the
 // registered test does; --only runs the one regression or witness of that
@@ -3568,7 +3568,7 @@ int main(int argc, char **argv) {
   std::vector<std::string> positional;
   std::string error;
   if (!parse_options(argc, argv, chosen, positional, error) || (!chosen.list && positional.size() != 5)) {
-    std::fprintf(stderr, "%s%susage: reshade_game3d_session_timeline_runtime_test [--list] [--timeline <seed> | --events <list> | --seeds N [--from M]] [--only <regression or witness>] [--shard i/N] [--shrink-runs N] [--wall-clock] official.dll frozenShaders test.addon64 freshOutput interposer.dll\n", error.c_str(), error.empty() ? "" : "\n");
+    std::fprintf(stderr, "%s%susage: reshade_game3d_session_timeline_runtime_test [--list] [--timeline <seed> | --events <list> | --seeds N [--from M]] [--only <regression or witness>] [--shard i/N] [--shrink-runs N] [--wall-clock] official.dll bootShaders test.addon64 freshOutput interposer.dll\n", error.c_str(), error.empty() ? "" : "\n");
     return 2;
   }
   std::vector<timeline_case> selected_cases;

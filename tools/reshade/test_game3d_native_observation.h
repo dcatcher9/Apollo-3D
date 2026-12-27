@@ -259,8 +259,8 @@ namespace {
   } native_trace;
 
   // Call before initialize(). A native fixture boots the official runtime with
-  // the frozen SunshineGame3D effect of its supplied shader directory and the
-  // test add-on, then removes the effect (native_game3d_observer::start). It
+  // the SunshineGame3D effect of its supplied shader directory (test_boot_effect)
+  // and the test add-on, then removes the effect (native_game3d_observer::start). It
   // selects that boot effect, its compile gate and the test add-on itself, as
   // reshade_game3d_native_provider_runtime_test does, so no caller environment
   // is required.

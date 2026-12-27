@@ -64,7 +64,7 @@
 // game-execution table full while the first 8 queues to execute a game list
 // kept their entries for good (fixed by ad1f15a6); it must render FG depth.
 //
-// Usage: reshade_addon_unload_runtime_test official.dll frozenShaders
+// Usage: reshade_addon_unload_runtime_test official.dll bootShaders
 // test.addon64 freshOutput frame_generation_interposer.dll
 #define SUNSHINE_SESSION_TIMELINE_FIXTURE_ONLY
 // The fixtures define their Windows macros before any standard header.
@@ -437,7 +437,8 @@ namespace {
       require_lines_written(label);
       require_capture_released(label);
       unsigned blobs {}, started {}, in_flight {};
-      for (const auto until = GetTickCount64() + 20000; shader_entries_pending(&blobs) && GetTickCount64() < until;) {
+      // The largest entry alone compiles for 10 to 25 s on a busy computer.
+      for (const auto until = GetTickCount64() + 60000; shader_entries_pending(&blobs) && GetTickCount64() < until;) {
         Sleep(5);
       }
       renderer_builds(&started, &in_flight);
@@ -716,7 +717,7 @@ namespace {
 int main(int argc, char **argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   if (argc != 6) {
-    std::fputs("usage: reshade_addon_unload_runtime_test <ReShade64.dll> <frozenShaders> <SunshineSBSTest.addon64> <fresh-output-directory> <frame_generation_interposer.dll>\n", stderr);
+    std::fputs("usage: reshade_addon_unload_runtime_test <ReShade64.dll> <bootShaders> <SunshineSBSTest.addon64> <fresh-output-directory> <frame_generation_interposer.dll>\n", stderr);
     return 2;
   }
   std::thread([] {

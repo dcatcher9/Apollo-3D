@@ -725,8 +725,8 @@ if(BUILD_TESTING)
     -PackageDirectory "${CMAKE_CURRENT_BINARY_DIR}/package" -OutputDirectory "${install_test_output}")
   set_tests_properties(reshade_install PROPERTIES FIXTURES_REQUIRED install_test_output TIMEOUT 300)
 
-  # Opt-in execution: this opens a short-lived synthetic window and needs an official
-  # ReShade runtime supplied by the operator. Do not make it an automatic desktop test.
+  # The programs that need an official ReShade or open a synthetic window run only as
+  # the GPU tests at the end of this file.
   add_executable(reshade_runtime_test test_runtime.cpp)
   target_compile_features(reshade_runtime_test PRIVATE cxx_std_17)
   target_include_directories(reshade_runtime_test SYSTEM PRIVATE "${SUNSHINE_RESHADE_INCLUDE_DIR}")
@@ -746,9 +746,8 @@ if(BUILD_TESTING)
   endif()
 
   if(SUNSHINE_SBS_RUNTIME_TESTS)
-    # Native sampler validation is opt-in GPU execution, never an automatic CTest. It
-    # compiles its production file (depth_content_sampler.cpp) itself, outside every
-    # view (README, Test builds).
+    # The native sampler validation compiles its production file
+    # (depth_content_sampler.cpp) itself, outside every view (README, Test builds).
     add_executable(reshade_depth_sampler_d3d11_test test_depth_content_sampler_d3d11.cpp)
     target_compile_features(reshade_depth_sampler_d3d11_test PRIVATE cxx_std_17)
     target_include_directories(reshade_depth_sampler_d3d11_test SYSTEM PRIVATE "${SUNSHINE_RESHADE_INCLUDE_DIR}")
@@ -771,8 +770,8 @@ if(BUILD_TESTING)
     if(MINGW)
       target_link_options(reshade_streamline_direct_runtime_test PRIVATE -static)
     endif()
-    # Opt-in hardware test: exercises a real application queue dependency with
-    # bounded CPU rescue, so an injected reverse wait cannot hang the test host.
+    # Exercises a real application queue dependency with bounded CPU rescue, so
+    # an injected reverse wait cannot hang the test host.
     add_executable(reshade_depth_queue_cycle_test test_depth_queue_cycle.cpp)
     add_executable(reshade_diagnostic_texture_capture_test test_diagnostic_texture_capture.cpp)
     target_compile_definitions(reshade_diagnostic_texture_capture_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -912,10 +911,7 @@ if(BUILD_TESTING)
       target_link_options(reshade_game3d_native_provider_runtime_test PRIVATE -static)
     endif()
     # The API contract matrix's runtime layer (README, API contract matrix):
-    # the native provider fixture judged by the oracle, one ctest per family.
-    # Registered only where both the official runtime and the frozen shaders
-    # are configured, so it never runs by default; each family opens a hidden
-    # window on the GPU and runs alone.
+    # the native provider fixture judged by the oracle, one GPU test per family.
     add_executable(reshade_contract_matrix_runtime_tests test_game3d_api_contract_runtime.cpp)
     target_compile_features(reshade_contract_matrix_runtime_tests PRIVATE cxx_std_17)
     target_include_directories(reshade_contract_matrix_runtime_tests SYSTEM PRIVATE "${SUNSHINE_RESHADE_INCLUDE_DIR}")
@@ -924,61 +920,9 @@ if(BUILD_TESTING)
     if(MINGW)
       target_link_options(reshade_contract_matrix_runtime_tests PRIVATE -static)
     endif()
-    set(SUNSHINE_GAME3D_RESHADE_RUNTIME "" CACHE FILEPATH "Official ReShade64.dll for the API contract matrix's runtime layer")
-    set(SUNSHINE_GAME3D_FROZEN_SHADERS "" CACHE PATH "Shader directory holding the frozen SunshineGame3D.fx boot effect for the API contract matrix's runtime layer")
-    if(SUNSHINE_GAME3D_RESHADE_RUNTIME AND SUNSHINE_GAME3D_FROZEN_SHADERS)
-      set(contract_runtime_output "${CMAKE_CURRENT_BINARY_DIR}/contract_runtime")
-      add_test(NAME reshade_contract_matrix_runtime_output COMMAND "${CMAKE_COMMAND}" -E rm -rf "${contract_runtime_output}")
-      set_tests_properties(reshade_contract_matrix_runtime_output PROPERTIES FIXTURES_SETUP contract_runtime_output LABELS "contract;gpu")
-      # family|interposer targets, one per release ('+' between; ngx needs the
-      # 2.7.30 interposer for DLSS-G's frame-generation scope, generic none).
-      foreach(family IN ITEMS "sl26|legacy_v2_interposer" "sl27|frame_generation_interposer"
-          "sl212_214|sl_v2_14_1_interposer" "sl215_30|sl_v2_15_0_interposer+sl_v3_0_0_interposer"
-          "ngx|frame_generation_interposer" "generic|" "ui|sl_v2_14_1_interposer")
-        string(REPLACE "|" ";" family "${family}")
-        list(GET family 0 family_name)
-        list(LENGTH family family_fields)
-        set(family_interposers)
-        if(family_fields GREATER 1)
-          list(GET family 1 family_interposer_names)
-          string(REPLACE "+" ";" family_interposer_names "${family_interposer_names}")
-          foreach(family_interposer IN LISTS family_interposer_names)
-            list(APPEND family_interposers "$<TARGET_FILE:reshade_${family_interposer}>")
-          endforeach()
-        endif()
-        add_test(NAME reshade_contract_matrix_runtime_${family_name} COMMAND reshade_contract_matrix_runtime_tests --family ${family_name}
-          "${SUNSHINE_GAME3D_RESHADE_RUNTIME}" "${SUNSHINE_GAME3D_FROZEN_SHADERS}" "$<TARGET_FILE:SunshineSBSTest>"
-          "${contract_runtime_output}/${family_name}" ${family_interposers})
-        set_tests_properties(reshade_contract_matrix_runtime_${family_name} PROPERTIES LABELS "contract;gpu" RUN_SERIAL TRUE
-          RESOURCE_LOCK gpu TIMEOUT 240 FIXTURES_REQUIRED contract_runtime_output)
-      endforeach()
-    else()
-      message(STATUS "reshade_contract_matrix_runtime_* skipped: set SUNSHINE_GAME3D_RESHADE_RUNTIME and SUNSHINE_GAME3D_FROZEN_SHADERS to register them")
-    endif()
-    # The native provider fixture's frame scripts through the 2.7.30
-    # interposer, every Present judged by the continuity invariant (README,
-    # Session-level tests) and its known gaps C1 and C2. A GPU check run with the
-    # contract tests, where the official runtime and the frozen shaders are
-    # configured.
-    function(add_interposed_gpu_test name target fixture directory timeout)
-      if(NOT SUNSHINE_GAME3D_RESHADE_RUNTIME OR NOT SUNSHINE_GAME3D_FROZEN_SHADERS)
-        return()
-      endif()
-      set(output "${CMAKE_CURRENT_BINARY_DIR}/${directory}")
-      add_test(NAME ${name}_output COMMAND "${CMAKE_COMMAND}" -E rm -rf "${output}")
-      set_tests_properties(${name}_output PROPERTIES FIXTURES_SETUP ${fixture} LABELS "contract;gpu")
-      add_test(NAME ${name} COMMAND ${target}
-        "${SUNSHINE_GAME3D_RESHADE_RUNTIME}" "${SUNSHINE_GAME3D_FROZEN_SHADERS}" "$<TARGET_FILE:SunshineSBSTest>"
-        "${output}" ${ARGN} "$<TARGET_FILE:reshade_frame_generation_interposer>")
-      set_tests_properties(${name} PROPERTIES LABELS "contract;gpu" RUN_SERIAL TRUE
-        RESOURCE_LOCK gpu TIMEOUT ${timeout} FIXTURES_REQUIRED ${fixture})
-    endfunction()
-    add_interposed_gpu_test(reshade_native_provider_continuity reshade_game3d_native_provider_runtime_test
-      native_provider_output native_provider_continuity 240 1280 720)
     # Seeded randomized frame timelines through the same fixture and
     # interposer, judged by the continuity invariant and the oracle at each
-    # copy decision (README, Session-level tests): the fixed seed set, as a
-    # GPU check run with the contract tests.
+    # copy decision (README, Session-level tests).
     add_executable(reshade_game3d_session_timeline_runtime_test test_game3d_session_timeline_runtime.cpp)
     target_compile_features(reshade_game3d_session_timeline_runtime_test PRIVATE cxx_std_17)
     target_include_directories(reshade_game3d_session_timeline_runtime_test SYSTEM PRIVATE "${SUNSHINE_RESHADE_INCLUDE_DIR}")
@@ -987,8 +931,6 @@ if(BUILD_TESTING)
     if(MINGW)
       target_link_options(reshade_game3d_session_timeline_runtime_test PRIVATE -static)
     endif()
-    add_interposed_gpu_test(reshade_session_timelines reshade_game3d_session_timeline_runtime_test
-      session_timeline_output session_timelines 480)
     add_executable(reshade_game3d_native_runtime_d3d11_test test_game3d_native_runtime_d3d11.cpp)
     add_executable(reshade_game3d_source_alpha_runtime_test test_game3d_source_alpha_runtime.cpp)
     target_compile_definitions(reshade_game3d_source_alpha_runtime_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -1017,9 +959,7 @@ if(BUILD_TESTING)
     # The add-on's lifecycle under ReShade (README, Session-level tests): in
     # one process a startup device, devices destroyed while shaders compile or
     # the renderer builds on the pool, and game devices verified by a session
-    # timeline, then destroyed with what they captured in flight. A GPU
-    # check run with the contract tests, where the official runtime and the
-    # frozen shaders are configured.
+    # timeline, then destroyed with what they captured in flight.
     add_executable(reshade_addon_unload_runtime_test test_addon_unload_runtime.cpp)
     target_compile_features(reshade_addon_unload_runtime_test PRIVATE cxx_std_17)
     target_include_directories(reshade_addon_unload_runtime_test SYSTEM PRIVATE "${SUNSHINE_RESHADE_INCLUDE_DIR}")
@@ -1028,7 +968,195 @@ if(BUILD_TESTING)
     if(MINGW)
       target_link_options(reshade_addon_unload_runtime_test PRIVATE -static)
     endif()
-    add_interposed_gpu_test(reshade_addon_unload_runtime reshade_addon_unload_runtime_test
-      addon_unload_output addon_unload_runtime 200)
+
+    # The GPU tests (README, GPU tests): `ctest -L gpu` runs, one at a time, the programs that drive
+    # an official ReShade and those whose real GPU work no other test does. Each scenario is a test
+    # of its own, so CTest's list is the inventory. A test whose input is missing is registered as
+    # DISABLED, so CTest lists what did not run.
+    set(SUNSHINE_GAME3D_RESHADE_RUNTIME "" CACHE FILEPATH
+      "Official ReShade64.dll the GPU tests run with, of the version install-runtime.ps1 installs")
+    set(SUNSHINE_GAME3D_RECEIVER "" CACHE FILEPATH
+      "The host build's reshade_receiver_test.dll, with which the publication tests read the export")
+    set(SUNSHINE_GAME3D_FROZEN_SHADERS "" CACHE PATH
+      "Shader directory of the external SunshineGame3D.fx that the parity tests compare the renderer with")
+    set(gpu_missing_inputs)
+    # Another ReShade than the games get would prove nothing for them. The configure re-runs when the
+    # installer or the DLL changes.
+    file(STRINGS install-runtime.ps1 gpu_reshade_version REGEX "^\\$reshadeVersion = '")
+    string(REGEX REPLACE ".*'(.+)'.*" "\\1" gpu_reshade_version "${gpu_reshade_version}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS install-runtime.ps1)
+    set(gpu_reshade_found "no DLL")
+    if(EXISTS "${SUNSHINE_GAME3D_RESHADE_RUNTIME}")
+      file(STRINGS "${SUNSHINE_GAME3D_RESHADE_RUNTIME}" gpu_reshade_found LIMIT_COUNT 1 ENCODING UTF-16LE
+        REGEX "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SUNSHINE_GAME3D_RESHADE_RUNTIME}")
+    endif()
+    if(NOT gpu_reshade_found STREQUAL gpu_reshade_version)
+      list(APPEND gpu_missing_inputs SUNSHINE_GAME3D_RESHADE_RUNTIME)
+      message(WARNING "The GPU tests that run ReShade are disabled: SUNSHINE_GAME3D_RESHADE_RUNTIME must name the "
+        "official ReShade64.dll ${gpu_reshade_version} (README, GPU tests), but is "
+        "\"${SUNSHINE_GAME3D_RESHADE_RUNTIME}\" (${gpu_reshade_found})")
+    endif()
+    if(NOT EXISTS "${SUNSHINE_GAME3D_RECEIVER}")
+      list(APPEND gpu_missing_inputs SUNSHINE_GAME3D_RECEIVER)
+      message(WARNING "The publication tests (reshade_runtime_d3d11_* and reshade_game_present_d3d12_*) are disabled: "
+        "SUNSHINE_GAME3D_RECEIVER must name the host build's reshade_receiver_test.dll (README, GPU tests), but "
+        "is \"${SUNSHINE_GAME3D_RECEIVER}\"")
+    endif()
+    if(NOT EXISTS "${SUNSHINE_GAME3D_FROZEN_SHADERS}/SunshineGame3D.fx")
+      list(APPEND gpu_missing_inputs SUNSHINE_GAME3D_FROZEN_SHADERS)
+      message(WARNING "The parity tests (reshade_game3d_native_runtime_*) are disabled: "
+        "SUNSHINE_GAME3D_FROZEN_SHADERS must name the external SunshineGame3D.fx's directory (README, GPU tests), "
+        "but is \"${SUNSHINE_GAME3D_FROZEN_SHADERS}\"")
+    endif()
+
+    # The programs refuse an output directory that exists.
+    set(gpu_output "${CMAKE_CURRENT_BINARY_DIR}/gpu_tests")
+    add_test(NAME reshade_gpu_output COMMAND "${CMAKE_COMMAND}" -E rm -rf "${gpu_output}")
+    set_tests_properties(reshade_gpu_output PROPERTIES FIXTURES_SETUP gpu_output LABELS "contract;gpu")
+    # In ARGS, @RESHADE@ is the runtime and @OUTPUT@ the test's own output directory. NEEDS names the
+    # setting of a further input, CONTRACT adds the test to the contract tests, and the timeout (s) is
+    # a little longer than the program's own watchdog, if it has one.
+    function(add_gpu_test name target timeout)
+      cmake_parse_arguments(PARSE_ARGV 3 arg "CONTRACT" "NEEDS;ENVIRONMENT" "ARGS")
+      if("@RESHADE@" IN_LIST arg_ARGS)
+        list(APPEND arg_NEEDS SUNSHINE_GAME3D_RESHADE_RUNTIME)
+      endif()
+      string(REPLACE "@RESHADE@" "${SUNSHINE_GAME3D_RESHADE_RUNTIME}" arguments "${arg_ARGS}")
+      string(REPLACE "@OUTPUT@" "${gpu_output}/${name}" arguments "${arguments}")
+      add_test(NAME ${name} COMMAND ${target} ${arguments})
+      set_tests_properties(${name} PROPERTIES LABELS gpu RUN_SERIAL TRUE RESOURCE_LOCK gpu
+        SKIP_RETURN_CODE 77 TIMEOUT ${timeout} ENVIRONMENT "${arg_ENVIRONMENT}")
+      if(arg_CONTRACT)
+        set_tests_properties(${name} PROPERTIES LABELS "contract;gpu")
+      endif()
+      if("@OUTPUT@" IN_LIST arg_ARGS)
+        set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED gpu_output)
+      endif()
+      foreach(input IN LISTS arg_NEEDS)
+        if(input IN_LIST gpu_missing_inputs)
+          set_tests_properties(${name} PROPERTIES DISABLED TRUE)
+        endif()
+      endforeach()
+    endfunction()
+
+    # Without ReShade: the native shader's compile and reflection (CPU only), the export ring, the
+    # content sampler and the capture owner.
+    add_gpu_test(reshade_game3d_native_shader reshade_game3d_native_shader_test 300
+      ARGS "${CMAKE_CURRENT_SOURCE_DIR}/game3d_native.hlsl" @OUTPUT@)
+    add_gpu_test(reshade_exporter_async-ring reshade_exporter_tests 30 ARGS --async-ring)
+    add_gpu_test(reshade_depth_sampler_d3d11 reshade_depth_sampler_d3d11_test 120)
+    add_gpu_test(reshade_depth_queue_cycle reshade_depth_queue_cycle_test 60)
+    foreach(mode IN ITEMS expect-cycle pipeline foreign-reclaim)
+      add_gpu_test(reshade_depth_queue_cycle_${mode} reshade_depth_queue_cycle_test 60 ARGS --${mode})
+    endforeach()
+    add_gpu_test(reshade_depth_queue_cycle_content reshade_depth_queue_cycle_test 60 ARGS --content 3840 2160)
+    add_gpu_test(reshade_diagnostic_texture_capture reshade_diagnostic_texture_capture_test 180)
+    add_gpu_test(reshade_diagnostic_texture_capture_gpu-validation reshade_diagnostic_texture_capture_test 180
+      ARGS --gpu-validation)
+
+    # Its folder of temporary files stays in the build directory.
+    add_gpu_test(reshade_runtime_d3d12 reshade_runtime_d3d12_test 60
+      ENVIRONMENT "TMP=${CMAKE_CURRENT_BINARY_DIR}/Testing/Temporary" ARGS @RESHADE@)
+
+    # Most programs take the runtime, the directory of the effect they boot it with, the test add-on
+    # and their output.
+    set(gpu_addon "$<TARGET_FILE:SunshineSBSTest>")
+    set(gpu_boot @RESHADE@ "${CMAKE_CURRENT_SOURCE_DIR}/test_boot_effect" "${gpu_addon}" @OUTPUT@)
+    set(gpu_interposer "$<TARGET_FILE:reshade_frame_generation_interposer>")
+
+    # The API contract matrix's runtime layer: each family with its interposers, one per release (ngx
+    # needs the 2.7.30 interposer for DLSS-G's frame-generation scope, generic none).
+    foreach(family IN ITEMS "sl26|legacy_v2_interposer" "sl27|frame_generation_interposer"
+        "sl212_214|sl_v2_14_1_interposer" "sl215_30|sl_v2_15_0_interposer|sl_v3_0_0_interposer"
+        "ngx|frame_generation_interposer" "generic" "ui|sl_v2_14_1_interposer")
+      string(REPLACE "|" ";" family_interposers "${family}")
+      list(POP_FRONT family_interposers family)
+      list(TRANSFORM family_interposers REPLACE "(.+)" "$<TARGET_FILE:reshade_\\1>")
+      add_gpu_test(reshade_contract_matrix_runtime_${family} reshade_contract_matrix_runtime_tests 240 CONTRACT
+        ARGS --family ${family} ${gpu_boot} ${family_interposers})
+    endforeach()
+    # The session-level tests: the provider fixture's frame scripts judged by the continuity
+    # invariant (without FG, the display cases that the FG run leaves out), the fixed set of seeded
+    # timelines and the add-on's lifecycle.
+    add_gpu_test(reshade_native_provider_continuity reshade_game3d_native_provider_runtime_test 240 CONTRACT
+      ARGS ${gpu_boot} 1280 720 ${gpu_interposer})
+    add_gpu_test(reshade_native_provider_without-fg reshade_game3d_native_provider_runtime_test 240
+      ARGS ${gpu_boot} 1280 720)
+    add_gpu_test(reshade_session_timelines reshade_game3d_session_timeline_runtime_test 480 CONTRACT
+      ARGS ${gpu_boot} ${gpu_interposer})
+    add_gpu_test(reshade_addon_unload_runtime reshade_addon_unload_runtime_test 200 CONTRACT
+      ARGS ${gpu_boot} ${gpu_interposer})
+
+    # Depth from the game's API calls. The environment selects these programs' modes.
+    add_gpu_test(reshade_streamline_direct_runtime reshade_streamline_direct_runtime_test 320
+      ARGS ${gpu_boot} 1280 720)
+    foreach(mode IN ITEMS COLD_V1 PRIVATE_STATE PACKED_V1 COMMAND_CAPACITY PENDING_EVALUATION LARGE_BATCH
+        MATRIX_CHANGE)
+      add_gpu_test(reshade_streamline_direct_runtime_${mode} reshade_streamline_direct_runtime_test 320
+        ENVIRONMENT "SUNSHINE_STREAMLINE_${mode}_TEST=1" ARGS ${gpu_boot} 1280 720)
+    endforeach()
+    add_gpu_test(reshade_ngx_depth_runtime reshade_ngx_depth_runtime_test 320 ARGS ${gpu_boot} 1280 720)
+    foreach(modes IN ITEMS STATE_PRESSURE CROSS_QUEUE "CROSS_QUEUE|CROSS_QUEUE_COMPLETED"
+        "CROSS_QUEUE|CROSS_QUEUE_COMPLETED|CROSS_QUEUE_NO_COPY_OUT")
+      string(REPLACE "|" ";" modes "${modes}")
+      list(GET modes -1 mode)
+      list(TRANSFORM modes REPLACE "(.+)" "SUNSHINE_NGX_\\1_TEST=1")
+      add_gpu_test(reshade_ngx_depth_runtime_${mode} reshade_ngx_depth_runtime_test 320
+        ENVIRONMENT "${modes}" ARGS ${gpu_boot} 1280 720)
+    endforeach()
+
+    # Generic depth: its selection, its use by native Game 3D, and alternating allocations.
+    add_gpu_test(reshade_game3d_native_depth_runtime reshade_game3d_native_depth_runtime_test 140 ARGS ${gpu_boot})
+    add_gpu_test(reshade_depth_selection_runtime reshade_depth_selection_runtime_test 170 ARGS ${gpu_boot})
+    foreach(mode IN ITEMS coverage-only reload-only depth-binding-only)
+      add_gpu_test(reshade_depth_selection_runtime_${mode} reshade_depth_selection_runtime_test 170
+        ARGS ${gpu_boot} 1280 720 --${mode})
+    endforeach()
+    add_gpu_test(reshade_depth_probe_round_runtime reshade_depth_probe_round_runtime_test 170 ARGS ${gpu_boot})
+    foreach(mode IN ITEMS native-priority set-challenger set-repromotion set-repromotion-kept)
+      add_gpu_test(reshade_depth_probe_round_runtime_${mode} reshade_depth_probe_round_runtime_test 170
+        ARGS ${gpu_boot} --${mode})
+    endforeach()
+    add_gpu_test(reshade_depth_alternating_runtime reshade_depth_alternating_runtime_test 380 ARGS ${gpu_boot})
+    foreach(mode IN ITEMS overlap interrupted-startup moving-startup rotating-startup crowded-rotating-startup
+        flat-startup layout copy-history copy-end copy-rescue copy-rescue-rect copy-rescue-pass-clear
+        copy-rescue-discard copy-rescue-boxed gap-none gap-double gap-ui gap-overlay gap-long gap-cleared gap-cut
+        second-swapchain second-swapchain-between end-discard resume-pass)
+      add_gpu_test(reshade_depth_alternating_runtime_${mode} reshade_depth_alternating_runtime_test 380
+        ARGS ${gpu_boot} --${mode})
+    endforeach()
+    foreach(transfer IN ITEMS scrgb pq)
+      foreach(convention IN ITEMS normal reversed)
+        add_gpu_test(reshade_adaptive_raw_runtime_${transfer}_${convention} reshade_adaptive_raw_runtime_test 200
+          ARGS ${gpu_boot} ${transfer} ${convention} 1280 720)
+      endforeach()
+    endforeach()
+
+    # The renderer against the external effect, the UI mask from the source's alpha, and the export
+    # read by the host's receiver.
+    foreach(transfer IN ITEMS srgb scrgb pq)
+      add_gpu_test(reshade_game3d_native_runtime_${transfer} reshade_game3d_native_runtime_test 200
+        NEEDS SUNSHINE_GAME3D_FROZEN_SHADERS
+        ARGS @RESHADE@ "${SUNSHINE_GAME3D_FROZEN_SHADERS}" @OUTPUT@ ${transfer})
+      add_gpu_test(reshade_game3d_native_runtime_d3d11_${transfer} reshade_game3d_native_runtime_d3d11_test 140
+        NEEDS SUNSHINE_GAME3D_FROZEN_SHADERS
+        ARGS @RESHADE@ "${SUNSHINE_GAME3D_FROZEN_SHADERS}" @OUTPUT@ ${transfer})
+      add_gpu_test(reshade_runtime_d3d11_${transfer} reshade_runtime_test 60 NEEDS SUNSHINE_GAME3D_RECEIVER
+        ARGS @RESHADE@ "${gpu_addon}" @OUTPUT@ ${transfer} "${SUNSHINE_GAME3D_RECEIVER}")
+      add_gpu_test(reshade_game_present_d3d12_${transfer} reshade_game_present_d3d12_test 60
+        NEEDS SUNSHINE_GAME3D_RECEIVER
+        ARGS @RESHADE@ "${gpu_addon}" @OUTPUT@ ${transfer} "${SUNSHINE_GAME3D_RECEIVER}")
+    endforeach()
+    add_gpu_test(reshade_runtime_d3d11_child-window reshade_runtime_test 60 NEEDS SUNSHINE_GAME3D_RECEIVER
+      ENVIRONMENT "SUNSHINE_RUNTIME_CHILD_WINDOW=1"
+      ARGS @RESHADE@ "${gpu_addon}" @OUTPUT@ srgb "${SUNSHINE_GAME3D_RECEIVER}")
+    add_gpu_test(reshade_game_present_d3d12_migrated-settings reshade_game_present_d3d12_test 60
+      NEEDS SUNSHINE_GAME3D_RECEIVER ENVIRONMENT "SUNSHINE_GAME3D_NATIVE_MIGRATED=1"
+      ARGS @RESHADE@ "${gpu_addon}" @OUTPUT@ srgb "${SUNSHINE_GAME3D_RECEIVER}")
+    add_gpu_test(reshade_game3d_source_alpha_runtime reshade_game3d_source_alpha_runtime_test 900
+      ARGS @RESHADE@ @OUTPUT@ srgb 1920 1080)
+  else()
+    message(STATUS "GPU tests not built: configure with -DSUNSHINE_SBS_RUNTIME_TESTS=ON (README, GPU tests)")
   endif()
 endif()

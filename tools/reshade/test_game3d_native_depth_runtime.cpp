@@ -108,7 +108,7 @@ namespace {
       query_scale = reinterpret_cast<query_scale_t>(GetProcAddress(module, "SunshineGame3DTestQueryScale"));
       require(query_automatic && query_scale, "Test add-on lacks native UI observations");
 
-      // The shared setup copies the frozen effect. Remove it before creating any
+      // The shared setup copies the boot effect. Remove it before creating any
       // game depth target: neither calibration nor capture can depend on FX state.
       sunshine_test_files::rename_when_free(directory / "effects" / effect_file, directory / "effects" / "SunshineGame3D.fx.disabled");
       const auto reloads = observed.reloads;
@@ -170,7 +170,7 @@ int main(int argc, char **argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   sunshine_game3d_fixture::take_wall_clock_option(argc, argv);
   if (argc != 5 && argc != 7) {
-    std::fputs("usage: test_game3d_native_depth_runtime official-ReShade64.dll frozen-shader-directory SunshineSBSTest.addon64 fresh-output-directory [width height] [--wall-clock]\n", stderr);
+    std::fputs("usage: test_game3d_native_depth_runtime official-ReShade64.dll boot-shader-directory SunshineSBSTest.addon64 fresh-output-directory [width height] [--wall-clock]\n", stderr);
     return 2;
   }
   std::thread([] {

@@ -3996,7 +3996,7 @@ int main(int argc, char **argv) {
       ComPtr<ID3D12Debug> available;
       if (FAILED(D3D12GetDebugInterface(IID_PPV_ARGS(&available)))) {
         std::puts("SKIP GPU-based validation: the D3D12 debug layer (d3d12SDKLayers.dll) is not installed");
-        return 0;
+        return 77;
       }
       available.Reset();
       fixture gpu(true);

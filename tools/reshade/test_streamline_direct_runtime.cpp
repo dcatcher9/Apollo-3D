@@ -1511,7 +1511,7 @@ RWTexture2D<float> depth : register(u0);
 int main(int argc,char **argv) {
   std::setvbuf(stdout,nullptr,_IONBF,0);
   sunshine_game3d_fixture::take_wall_clock_option(argc,argv);
-  if(argc!=5 && argc!=7) {std::fputs("usage: streamline_direct_runtime <official.dll> <frozenShaders> <test.addon64> <fresh-output> [width height] [--wall-clock]\n",stderr);return 2;}
+  if(argc!=5 && argc!=7) {std::fputs("usage: streamline_direct_runtime <official.dll> <bootShaders> <test.addon64> <fresh-output> [width height] [--wall-clock]\n",stderr);return 2;}
   std::thread([]{Sleep(300000);std::fputs("FAIL direct Streamline runtime watchdog\n",stderr);TerminateProcess(GetCurrentProcess(),124);}).detach();
   try {
     width=argc==7?unsigned(std::stoul(argv[5])):3840;height=argc==7?unsigned(std::stoul(argv[6])):2160;

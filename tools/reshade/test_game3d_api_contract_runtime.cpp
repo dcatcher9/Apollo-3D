@@ -53,7 +53,7 @@
 // capture (be offered); 3.0.0 has none, since nothing it tags may be shown.
 //
 // Command line: [--family <name>] [--list | --case <id|family:name=value,...> |
-// --shard i/N] official.dll frozenShaders test.addon64 freshOutput
+// --shard i/N] official.dll bootShaders test.addon64 freshOutput
 // [interposer.dll...], one interposer per release (--list needs no other
 // argument). Every judged case appends one JSON line to
 // <freshOutput>/contract-<family>.jsonl: {layer, family, id, seed, scope,
@@ -2594,7 +2594,7 @@ int main(int argc, char **argv) {
   const auto *members = find_group(family);
   const bool known = members || find_family(family, kind);
   if (!known || !generator::parse_options(int(flags.size()), flags.data(), options, error) || (!options.list && positional.size() != 4 + interposers(family))) {
-    std::fprintf(stderr, "%s%susage: reshade_contract_matrix_runtime_tests [--family sl26|sl27|sl212_214|sl215_30|sl215|sl30|ngx|generic|ui] [--list | --case <id|family:name=value,...> | --shard i/N] [--wall-clock] official.dll frozenShaders test.addon64 freshOutput [interposer.dll per release]\n", error.c_str(), error.empty() ? "" : "\n");
+    std::fprintf(stderr, "%s%susage: reshade_contract_matrix_runtime_tests [--family sl26|sl27|sl212_214|sl215_30|sl215|sl30|ngx|generic|ui] [--list | --case <id|family:name=value,...> | --shard i/N] [--wall-clock] official.dll bootShaders test.addon64 freshOutput [interposer.dll per release]\n", error.c_str(), error.empty() ? "" : "\n");
     return 2;
   }
   if (options.list) {

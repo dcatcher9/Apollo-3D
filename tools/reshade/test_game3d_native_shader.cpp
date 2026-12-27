@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
@@ -381,52 +382,57 @@ int main(int argc, char **argv) {
     // Hidden-scene evidence writes decision texels 5 and 6 from cells of both images.
     require(evidence_images == detection::max_scene_evidence_images && decision_texels >= detection::scene_decision_texels,
       "The native shader lost its hidden-scene evidence markers");
-    unsigned compiled = 0;
+    // The configurations share nothing and take minutes in a row: each compiles on its own thread.
+    std::vector<std::future<unsigned>> configurations;
     for (const auto [width, height] : std::array<std::array<unsigned, 2>, 6> {{
       {16, 8}, {64, 36}, {1920, 1080}, {3840, 2160}, {2160, 3840}, {4800, 2700},
     }}) {
       for (unsigned color = 1; color <= 3; ++color) {
-        const auto name = std::to_string(width) + 'x' + std::to_string(height) + "-color" + std::to_string(color);
-        const auto directory = output / name;
-        std::filesystem::create_directories(directory);
-        std::ofstream manifest(directory / "bindings.txt");
-        std::vector<entry_point> entries {
-          {"PostProcessVS", "vs_5_0"}, {"SunshineRenderPackedPS", "ps_5_0"},
-        };
-        // The 10-bit PQ export: HDR10, and native scRGB for an HDR10 stream.
-        if (color >= 2) entries.push_back({"SunshineRenderPackedPQPS", "ps_5_0"});
-        if (width <= 3840 && height <= 3840) {
-          entries.push_back({"SunshineHostCandidateCS", "cs_5_0", 8, 8, 1});
-          // Limiter groups: the marked number of adjacent columns (rows) by eight chunks.
-          entries.push_back({"SunshineHostVerticalCS", "cs_5_0", limiter_lines, 8, 1});
-          entries.push_back({"SunshineHostVerticalLiveCS", "cs_5_0", limiter_lines, 8, 1});
-          entries.push_back({"SunshineHostHorizontalCS", "cs_5_0", limiter_lines, 8, 1});
-          entries.push_back({"SunshineHostEyeLimitCS", "cs_5_0", limiter_lines, 32, 1});
-          entries.push_back({"SunshineUIConflictCS", "cs_5_0", 8, 8, 1});
-          entries.push_back({"SunshineApplyUICS", "cs_5_0", pin_lines, 8, 1});
-          entries.push_back({"SunshineUIDetectionTilesCS", "cs_5_0", 16, 16, 1});
-          entries.push_back({"SunshineUIDetectionCompactExactPairTilesCS", "cs_5_0", 32, 8, 1});
-          entries.push_back({"SunshineUIDetectionReduceCS", "cs_5_0", 256, 1, 1});
-          entries.push_back({"SunshineUIDetectionMaskCS", "cs_5_0", 8, 8, 1});
-          entries.push_back({"SunshineSceneCellsCS", "cs_5_0", 16, 16, 1});
-          entries.push_back({"SunshineSceneCompareCS", "cs_5_0", 16, 16, 1});
-          entries.push_back({"SunshineSceneEvidenceCS", "cs_5_0", 16, 16, 1});
-        }
-        unsigned full_majorant = 0, live_majorant = 0;
-        for (const auto &entry : entries) {
-          const auto stores = compile(source, source_path.string(), directory, width, height, color, entry, manifest);
-          if (std::string(entry.name) == "SunshineHostVerticalCS") full_majorant = stores;
-          if (std::string(entry.name) == "SunshineHostVerticalLiveCS") live_majorant = stores;
-          ++compiled;
-        }
-        // The live vertical pass leaves out only the final majorant write-back
-        // (frames of at most 32 rows keep the serial diagnostic path in both).
-        if (width <= 3840 && height <= 3840 && height > 32)
-          require(live_majorant != 0 && live_majorant < full_majorant,
-            name + ": the live vertical pass must store fewer majorant texels than the full pass");
-        std::cout << "PASS " << name << ": " << entries.size() << " entries, explicit registers and 80-byte constants\n";
+        configurations.push_back(std::async(std::launch::async, [&, width = width, height = height, color] {
+          const auto name = std::to_string(width) + 'x' + std::to_string(height) + "-color" + std::to_string(color);
+          const auto directory = output / name;
+          std::filesystem::create_directories(directory);
+          std::ofstream manifest(directory / "bindings.txt");
+          std::vector<entry_point> entries {
+            {"PostProcessVS", "vs_5_0"}, {"SunshineRenderPackedPS", "ps_5_0"},
+          };
+          // The 10-bit PQ export: HDR10, and native scRGB for an HDR10 stream.
+          if (color >= 2) entries.push_back({"SunshineRenderPackedPQPS", "ps_5_0"});
+          if (width <= 3840 && height <= 3840) {
+            entries.push_back({"SunshineHostCandidateCS", "cs_5_0", 8, 8, 1});
+            // Limiter groups: the marked number of adjacent columns (rows) by eight chunks.
+            entries.push_back({"SunshineHostVerticalCS", "cs_5_0", limiter_lines, 8, 1});
+            entries.push_back({"SunshineHostVerticalLiveCS", "cs_5_0", limiter_lines, 8, 1});
+            entries.push_back({"SunshineHostHorizontalCS", "cs_5_0", limiter_lines, 8, 1});
+            entries.push_back({"SunshineHostEyeLimitCS", "cs_5_0", limiter_lines, 32, 1});
+            entries.push_back({"SunshineUIConflictCS", "cs_5_0", 8, 8, 1});
+            entries.push_back({"SunshineApplyUICS", "cs_5_0", pin_lines, 8, 1});
+            entries.push_back({"SunshineUIDetectionTilesCS", "cs_5_0", 16, 16, 1});
+            entries.push_back({"SunshineUIDetectionCompactExactPairTilesCS", "cs_5_0", 32, 8, 1});
+            entries.push_back({"SunshineUIDetectionReduceCS", "cs_5_0", 256, 1, 1});
+            entries.push_back({"SunshineUIDetectionMaskCS", "cs_5_0", 8, 8, 1});
+            entries.push_back({"SunshineSceneCellsCS", "cs_5_0", 16, 16, 1});
+            entries.push_back({"SunshineSceneCompareCS", "cs_5_0", 16, 16, 1});
+            entries.push_back({"SunshineSceneEvidenceCS", "cs_5_0", 16, 16, 1});
+          }
+          unsigned full_majorant = 0, live_majorant = 0;
+          for (const auto &entry : entries) {
+            const auto stores = compile(source, source_path.string(), directory, width, height, color, entry, manifest);
+            if (std::string(entry.name) == "SunshineHostVerticalCS") full_majorant = stores;
+            if (std::string(entry.name) == "SunshineHostVerticalLiveCS") live_majorant = stores;
+          }
+          // The live vertical pass leaves out only the final majorant write-back
+          // (frames of at most 32 rows keep the serial diagnostic path in both).
+          if (width <= 3840 && height <= 3840 && height > 32)
+            require(live_majorant != 0 && live_majorant < full_majorant,
+              name + ": the live vertical pass must store fewer majorant texels than the full pass");
+          std::cout << "PASS " + name + ": " + std::to_string(entries.size()) + " entries, explicit registers and 80-byte constants\n";
+          return unsigned(entries.size());
+        }));
       }
     }
+    unsigned compiled = 0;
+    for (auto &configuration : configurations) compiled += configuration.get();
     std::cout << "PASS native Game 3D: " << compiled << " compiled/reflected entries across 18 configurations; no GPU execution.\n";
     return 0;
   } catch (const std::exception &error) {

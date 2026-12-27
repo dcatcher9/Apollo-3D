@@ -7875,9 +7875,9 @@ Each slot retains its native source resource and a separate overlay compositor. 
 replaced while that slot's copy/composition remains in flight. Reload, deactivation and runtime
 destruction withdraw publication but retain source, destination, overlay and fence lifetimes
 through GPU retirement; an unfinished callback does not make recorded work safe to destroy.
-The opt-in `reshade_exporter_tests.exe --async-ring` regression delays GPU completion across
-one publication per slot, checks backpressure on the next and ownership transitions, and verifies
-exact copied pixels and source lifetimes.
+The [GPU test](../tools/reshade/README.md#gpu-tests) `reshade_exporter_async-ring` delays GPU
+completion across one publication per slot, checks backpressure on the next and ownership
+transitions, and verifies exact copied pixels and source lifetimes.
 
 ### Claiming and releasing slots
 
@@ -8543,9 +8543,10 @@ ReShade reads each one back, and requires the same automatic result as the defau
 auto-select, draw-statistics, size and format values would change that result if they still
 applied; the copy-mode and clear-index values are read-back checks only, because the fixture's
 scene is static, so a copy before its clear would read the same gradient.
-The native runtime fixtures boot with a separately supplied, frozen `SunshineGame3D.fx`; its
-source is not packaged with the add-on, and the add-on exports nothing from it
-([add-on guide](../tools/reshade/README.md)).
+The runtime fixtures boot ReShade with a small effect of our own, `tools/reshade/test_boot_effect`;
+only the renderer's parity tests need a separately supplied, frozen `SunshineGame3D.fx`. Neither is
+packaged with the add-on, and the add-on exports nothing from them
+([GPU tests](../tools/reshade/README.md#gpu-tests)).
 
 The physical acceptance check is a game on the virtual display: verify depth-buffer selection,
 stereo comfort, frame pacing, overlay use, Alt-Tab, effect reload, resolution change and host

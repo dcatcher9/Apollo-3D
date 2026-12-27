@@ -323,7 +323,7 @@ float ps(float4 position : SV_Position) : SV_Depth {
       throw std::runtime_error("Automatic scene-depth selection did not converge");
     }
 
-    // The effects' DEPTH binding (the frozen effect's DepthBufferTex), which
+    // The effects' DEPTH binding (the boot effect's DepthBufferTex), which
     // only check_depth_binding reads.
     api::resource_view effect_depth_binding() {
       api::resource_view bound {};
@@ -336,14 +336,14 @@ float ps(float4 position : SV_Position) : SV_Depth {
       return bound;
     }
 
-    // The effect's own linearized DEPTH (texzBufferN_P, RG16F; point-sampled
-    // and FP16-rounded within the bounds) against the projected gradient.
+    // The boot effect's own linearized DEPTH (LinearDepthTex, point-sampled)
+    // against the projected gradient.
     bool effect_linear_depth(unsigned pattern) {
       com_ptr<ID3D12Resource> linear;
       observed.runtime->enumerate_texture_variables(effect_file, [&](api::effect_runtime *runtime, api::effect_texture_variable variable) {
         char name[256] {};
         runtime->get_texture_variable_name(variable, name);
-        if (!named(name, "texzBufferN_P")) return;
+        if (!named(name, "LinearDepthTex")) return;
         api::resource_view view {};
         runtime->get_texture_binding(variable, &view, nullptr);
         if (!view.handle) return;
@@ -353,13 +353,13 @@ float ps(float4 position : SV_Position) : SV_Depth {
       });
       if (!linear.p) return false;
       const auto desc = linear->GetDesc();
-      require(desc.Format == DXGI_FORMAT_R16G16_FLOAT, "Scene-depth oracle expects RG16F linear depth");
+      require(desc.Format == DXGI_FORMAT_R32_FLOAT, "Scene-depth oracle expects R32F linear depth");
       const auto pixels = read(linear.p);
-      require(pixels.size() == size_t(desc.Width) * desc.Height * 4, "Unexpected linear-depth readback size");
+      require(pixels.size() == size_t(desc.Width) * desc.Height * sizeof(float), "Unexpected linear-depth readback size");
       return varied_depth(pattern, 1.f, unsigned(desc.Width), desc.Height, [&](unsigned tx, unsigned ty) {
-        std::uint16_t value = 0;
-        std::memcpy(&value, pixels.data() + (size_t(ty) * size_t(desc.Width) + tx) * 4 + 2, 2);
-        return half_float(value);
+        float value = 0;
+        std::memcpy(&value, pixels.data() + (size_t(ty) * size_t(desc.Width) + tx) * sizeof(float), sizeof(float));
+        return value;
       });
     }
 
@@ -370,7 +370,7 @@ float ps(float4 position : SV_Position) : SV_Depth {
     }
 
     // The DEPTH binding for other effects, a product feature the selection
-    // checks above no longer observe: on each of 90 Presents the frozen
+    // checks above no longer observe: on each of 90 Presents the boot
     // effect's DEPTH texture is the add-on's selected copy with
     // Sunshine_DepthReady its readiness, and the effect's own linearized
     // depth shows the selected scene's projected gradient.
@@ -462,7 +462,6 @@ float ps(float4 position : SV_Position) : SV_Depth {
       shadow.reset();
       decoy->draws = 1;
       decoy->pattern = 3;
-      set_int("Depth_Map", 1);
       wait_for_scene("narrow-range depth remains valid on its own", width, height, 3);
       const auto qualify_until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
       while (std::chrono::steady_clock::now() < qualify_until) step();
@@ -484,7 +483,6 @@ float ps(float4 position : SV_Position) : SV_Depth {
       scene.reset();
       wait_for_scene("native narrow depth remains selected when the smaller candidate disappears", width, height, 3);
       decoy->pattern = 8;
-      set_int("Depth_Map", 0);
       wait_for_scene("normal-Z narrow depth remains valid", width, height, 8);
       const auto normal_until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
       while (std::chrono::steady_clock::now() < normal_until) step();
@@ -588,7 +586,6 @@ float ps(float4 position : SV_Position) : SV_Depth {
       scene.reset();
       shadow.reset();
       decoy.reset();
-      set_int("Depth_Map", 1);
       // Presents without depth for longer than the source age end the hold of
       // the last scene, so every ready Present below is the cleared scene's.
       const auto drained = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
@@ -627,22 +624,13 @@ float ps(float4 position : SV_Position) : SV_Depth {
       render_tracked_depth = [&] { if (shadow) draw(*shadow); if (decoy) draw(*decoy); if (scene) draw(*scene); };
       const auto load_limit = std::chrono::steady_clock::now() + std::chrono::seconds(25);
       while ((!observed.runtime || !observed.renders) && std::chrono::steady_clock::now() < load_limit) step();
-      require(observed.runtime && observed.renders, "Depth3D fixture did not compile");
+      require(observed.runtime && observed.renders, "The boot effect did not compile and run; inspect the isolated ReShade.log");
       check_unified_addon();
       require(!observed.inject, "Automatic selection fixture must not inject DEPTH");
       query_selection = reinterpret_cast<decltype(query_selection)>(
         GetProcAddress(GetModuleHandleW(L"SunshineSBSTest.addon64"), "SunshineDepthTestGenericSelection"));
       require(query_selection, "The test add-on lacks its Generic selection query");
       observe_selection = true;
-      set_int("Depth_Map", 1);
-      set_float("Depth_Map_Adjust", 40);
-      set_float("Depth_Adjustment", 50);
-      set_float("Zero_Parallax_Distance", .05f);
-      set_int("Range_Boost", 0);
-      for (const auto name : {"Depth_Map_Flip", "DB_AutoFit"}) {
-        const auto control = uniform(name, false);
-        if (control.handle) observed.runtime->set_uniform_value_bool(control, false);
-      }
       wait_for_scene("half-resolution DLSS-like input", scene->width, scene->height);
       if (!only.empty()) {
         if (only == "--viewport-only") check_multiple_viewports();
@@ -708,7 +696,7 @@ float ps(float4 position : SV_Position) : SV_Depth {
 int main(int argc, char **argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   if (argc != 5 && argc != 7 && argc != 8) {
-    std::fputs("usage: depth_selection_runtime <official-ReShade64.dll> <Depth3D-Shaders> <SunshineSBSTest.addon64> <isolated-output> [width height [--viewport-only|--coverage-only|--histogram-only|--reload-only|--depth-binding-only]]\n", stderr);
+    std::fputs("usage: depth_selection_runtime <official-ReShade64.dll> <bootShaders> <SunshineSBSTest.addon64> <isolated-output> [width height [--viewport-only|--coverage-only|--histogram-only|--reload-only|--depth-binding-only]]\n", stderr);
     return 2;
   }
   std::thread([] { Sleep(150000); std::fputs("FAIL selection runtime watchdog\n", stderr); TerminateProcess(GetCurrentProcess(), 124); }).detach();
@@ -718,8 +706,10 @@ int main(int argc, char **argv) {
     require(argc != 8 || std::string(argv[7]) == "--viewport-only" || std::string(argv[7]) == "--coverage-only" || std::string(argv[7]) == "--histogram-only" ||
       std::string(argv[7]) == "--reload-only" || std::string(argv[7]) == "--depth-binding-only", "Unknown fixture option");
     require(width >= 640 && width <= 3840 && height >= 360 && height <= 2160 && width % 2 == 0 && height % 2 == 0, "Invalid fixture size");
-    // The test add-on: the fixture reads its record of Generic's selection.
-    require(_putenv_s("SUNSHINE_GAME3D_AUTOMATIC_ACTIONS_TEST", "1") == 0, "Could not select the test add-on");
+    // The boot effect, whose DEPTH check_depth_binding reads, and the test
+    // add-on: the fixture reads its record of Generic's selection.
+    require(_putenv_s("SUNSHINE_DEPTH3D_EFFECT", "SunshineGame3D") == 0 &&
+      _putenv_s("SUNSHINE_GAME3D_AUTOMATIC_ACTIONS_TEST", "1") == 0, "Could not select the boot effect and the test add-on");
     selection_fixture_t fixture;
     fixture.initialize(fs::absolute(argv[1]), fs::absolute(argv[2]), fs::absolute(argv[4]), 2, 0, fs::absolute(argv[3]));
     // The fixture's per-Present trace, written when the run ends.

@@ -4643,7 +4643,7 @@ int main(int argc, char **argv) {
   const bool copy_out = argc == 11 && std::string(argv[10]) == "--copy-out";
   const bool contention = (argc == 10 || copy_out) && std::string(argv[8]) == "--recorder-threads";
   if (argc != 5 && argc != 7 && argc != 8 && !contention) {
-    std::fputs("usage: test_game3d_native_provider_runtime official.dll frozenShaders test.addon64 freshOutput [width height [frame_generation_interposer.dll [--recorder-threads N [--copy-out]]]] [--wall-clock]\n", stderr);
+    std::fputs("usage: test_game3d_native_provider_runtime official.dll bootShaders test.addon64 freshOutput [width height [frame_generation_interposer.dll [--recorder-threads N [--copy-out]]]] [--wall-clock]\n", stderr);
     return 2;
   }
   constexpr unsigned contention_seconds = 60;

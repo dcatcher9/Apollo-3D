@@ -18,9 +18,9 @@ The runner then checks those cases against test_game3d_api_contract_known_gaps.h
 may only meet the oracle, fail as a recorded gap or sit in a pending row, and each expected-failure
 row of a family that ran whole must be the only row of some failing case.
 
-The runtime layer is registered only when -ReShadeRuntime and -FrozenShaders are given (or the
-build is already configured with them). It and the device layer open GPU work in a hidden
-window: run them alone, with no game running, or pass -SkipGpu.
+The runtime layer runs with the official ReShade64.dll that -ReShadeRuntime names (or that the
+build is already configured with); without it ctest lists its tests as disabled. It and the device
+layer open GPU work in a hidden window: run them alone, with no game running, or pass -SkipGpu.
 
 -StrictContinuity sets SUNSHINE_GAME3D_CONTINUITY_STRICT=1 for ctest: the session tests then fail
 the violations of the continuity invariant's found defects (README.md, "Found defects"), which a
@@ -39,7 +39,6 @@ param(
   [string] $ReShadeSdk = '',
   [string] $ReShadeImGui = '',
   [string] $ReShadeRuntime = '',
-  [string] $FrozenShaders = '',
   [string] $Toolchain = 'C:\msys64\ucrt64\bin',
   [switch] $SkipBuild,
   [switch] $SkipGpu,
@@ -93,7 +92,7 @@ try {
   New-Item -ItemType Directory -Path $results | Out-Null
   if (-not $SkipBuild) {
     $configure = @('-S', $sourceDirectory, '-B', $BuildDirectory, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DBUILD_TESTING=ON', '-DSUNSHINE_SBS_RUNTIME_TESTS=ON')
-    foreach ($setting in @(@('RESHADE_SDK_DIR', $ReShadeSdk), @('RESHADE_IMGUI_DIR', $ReShadeImGui), @('SUNSHINE_GAME3D_RESHADE_RUNTIME', $ReShadeRuntime), @('SUNSHINE_GAME3D_FROZEN_SHADERS', $FrozenShaders))) {
+    foreach ($setting in @(@('RESHADE_SDK_DIR', $ReShadeSdk), @('RESHADE_IMGUI_DIR', $ReShadeImGui), @('SUNSHINE_GAME3D_RESHADE_RUNTIME', $ReShadeRuntime))) {
       if ($setting[1]) { $configure += ('-D' + $setting[0] + '=' + (Resolve-Path -LiteralPath $setting[1]).Path.Replace('\', '/')) }
     }
     if ((Invoke-Native 'configure' $cmake $configure (Join-Path $results 'configure.log')) -ne 0) { throw "Configuring the add-on failed; see $results\configure.log." }
@@ -129,6 +128,7 @@ try {
   $lines = [Collections.Generic.List[string]]::new()
   $problems = [Collections.Generic.List[string]]::new()
   $skipped = [Collections.Generic.List[string]]::new()
+  $disabled = [Collections.Generic.List[string]]::new()
   $families = [ordered]@{}
   # The runtime layer's Streamline families share sl_runtime_rows.
   $gapTables = @{ 'L1 sl' = (Read-GapRows 'sl_rows'); 'L1 sl_views' = (Read-GapRows 'view_rows'); 'L1 ngx' = (Read-GapRows 'ngx_rows'); 'L3' = (Read-GapRows 'sl_runtime_rows');
@@ -172,9 +172,10 @@ try {
 
   foreach ($case in ([xml](Get-Content -LiteralPath $junit -Raw)).testsuite.testcase) {
     $name = $case.name
-    $status = if ($case.SelectSingleNode('failure')) { 'fail' } elseif ($case.SelectSingleNode('skipped')) { 'skipped' } else { 'pass' }
+    $status = if ($case.SelectSingleNode('failure')) { 'fail' } elseif ($case.SelectSingleNode('skipped')) { 'skipped' } elseif ($case.status -eq 'disabled') { 'disabled' } else { 'pass' }
     $output = if ($case.SelectSingleNode('system-out')) { [string]$case.'system-out' } else { '' }
     if ($status -eq 'fail') { $problems.Add("ctest $name failed") }
+    if ($status -eq 'disabled') { $disabled.Add($name) }
     if ($status -eq 'skipped') {
       # The test's own SKIP line says why; ctest's message names only the code.
       $reason = @($output -split "`r?`n" | Where-Object { $_ -match '^SKIP ' }) | Select-Object -First 1
@@ -185,7 +186,7 @@ try {
     $layer = switch -Regex ($name) {
       '^reshade_contract_matrix_cpu$' { 'L0+L1'; break }
       '^reshade_contract_matrix_device$' { 'L2'; break }
-      '^reshade_contract_matrix_runtime_output$' { 'L3 setup'; break }
+      '^reshade_gpu_output$' { 'L3 setup'; break }
       '^reshade_contract_matrix_runtime_' { 'L3'; break }
       default { 'check' }
     }
@@ -193,10 +194,10 @@ try {
     $lines.Add((ConvertTo-Json -Compress -Depth 4 ([ordered]@{ layer = $layer; test = $name; verdict = $status; evidence = [ordered]@{ seconds = [double]$case.time; summary = $summary } })))
     $file = switch ($layer) {
       'L0+L1' { $hookLines; break }
-      'L3' { $family = $name.Substring('reshade_contract_matrix_runtime_'.Length); Join-Path $BuildDirectory "contract_runtime/$family/contract-$family.jsonl"; break }
+      'L3' { $family = $name.Substring('reshade_contract_matrix_runtime_'.Length); Join-Path $BuildDirectory "gpu_tests/$name/contract-$family.jsonl"; break }
       default { $null }
     }
-    if (-not $file) { continue }
+    if (-not $file -or $status -eq 'disabled') { continue }
     if (Test-Path -LiteralPath $file -PathType Leaf) {
       Add-CaseLines $file ($status -eq 'pass')
     } elseif ($status -ne 'skipped') {
@@ -214,10 +215,10 @@ try {
   # UTF-8 without a byte-order mark, which would corrupt the first JSON line.
   $utf8 = New-Object Text.UTF8Encoding $false
   [IO.File]::WriteAllLines((Join-Path $results 'contract-matrix.jsonl'), $lines, $utf8)
-  $summaryJson = [ordered]@{ commit = $commit; uncommitted = $uncommitted; ctest_exit = $ctestCode; skipped_gpu = [bool]$SkipGpu; strict_continuity = [bool]$StrictContinuity; skipped = $skipped; families = $families; problems = $problems } | ConvertTo-Json -Depth 6
+  $summaryJson = [ordered]@{ commit = $commit; uncommitted = $uncommitted; ctest_exit = $ctestCode; skipped_gpu = [bool]$SkipGpu; strict_continuity = [bool]$StrictContinuity; skipped = $skipped; disabled = $disabled; families = $families; problems = $problems } | ConvertTo-Json -Depth 6
   [IO.File]::WriteAllText((Join-Path $results 'summary.json'), $summaryJson, $utf8)
-  if (-not @($families.Keys | Where-Object { $_ -like 'L3 *' }).Count -and -not $SkipGpu) {
-    Write-Host 'The runtime layer is not registered: configure with -ReShadeRuntime and -FrozenShaders to run it.'
+  if ($disabled.Count) {
+    Write-Host "DISABLED $($disabled.Count) runtime tests: pass the official ReShade64.dll as -ReShadeRuntime to run them."
   }
   foreach ($family in $families.Keys) {
     $counts = $families[$family]
