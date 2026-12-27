@@ -13,7 +13,7 @@ Game 3D readiness: witcher3.exe  23:26:08 to 23:35:12 (9m03s, exited)
          23:33:09.999 FG off: 3 Presents to fresh depth (15 ms), 2 mono, first no_retained_depth selection=no_completed_snapshot (not streamed)
          23:33:39.558 FG on: 1 Present to fresh depth (0 ms)
          23:34:06.838 FG off: 6 Presents to fresh depth (31 ms), 5 held (oldest 47 ms), first FG_successor_pending selection=no_current_nomination
-[INFO] FG-switch placement warm-up: 8 FG switches left the scene flat while depth was shown (the placement calibration restarts at a switch between the FG and SR sources; about 1 s is by design)
+[INFO] FG-switch placement warm-up: 8 FG switches left the scene flat while depth was shown (the placement calibrates when another source takes over, about 1 s by design; since 12-26 not between a viewport's FG and SR depth with one projection)
          23:26:46.306 FG on: flat 23:26:49.060-23:26:50.081 (1.0 s with depth, projection waiting_for_depth_range)
          23:27:51.202 FG off: flat 23:27:51.231-23:27:52.227 (1.0 s with depth, projection waiting_for_depth_range)
          23:28:02.168 FG on: flat 23:28:03.315-23:28:04.318 (1.0 s with depth, projection waiting_for_depth_range)

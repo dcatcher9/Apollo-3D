@@ -71,6 +71,32 @@ int main() {
           encode_source_id(a.key) != encode_source_id(b.key),
         "Two sources share one provider, viewport and source_id");
     }
+  // One camera: a viewport's FG depth and scene depth. Another viewport's FG
+  // id, any other id and every NGX feature (one whose generation equals the
+  // FG id included) name their own.
+  for (const auto viewport : viewports) {
+    for (const std::uint64_t id : {std::uint64_t{0}, legacy_fg(viewport)})
+      require(!camera_source_id(provider_kind::streamline, viewport, id), "A viewport's two depth copies are not one camera's");
+    for (const std::uint64_t id : {std::uint64_t{1}, legacy_fg(viewport ^ 1)})
+      require(camera_source_id(provider_kind::streamline, viewport, id) == id, "Another source joined the viewport's camera");
+    for (const std::uint64_t id : {std::uint64_t{1}, std::uint64_t{41}, legacy_fg(viewport)})
+      require(camera_source_id(provider_kind::ngx, viewport, id) == id, "An NGX feature joined the viewport's camera");
+  }
+  // One projection: equal up to the last bits a rebuilt matrix differs in (one
+  // step of the offset where it is near 1, a camera that is not reversed).
+  // Another near or far plane is another projection, also by the four steps of
+  // 2^-23 between Battlefield 6's menu and its play.
+  constexpr double offset = -2.86102295e-05, scale = .200005725; // The Witcher 3.
+  constexpr double step = 0x1p-23;
+  require(same_projection(offset, scale, offset, scale) && same_projection(0, 1, 0, 1) &&
+      same_projection(1.00001001, -.00100001006, 1.00001001 + step, -.00100001006 * (1 + 5e-7)),
+    "A rebuilt matrix was another projection");
+  require(!same_projection(-5 * step, .0600000359, -step, .0600000061), "Battlefield 6's menu and play had one projection");
+  require(!same_projection(offset, scale, offset, scale * (1 + 1e-4)) && !same_projection(offset, scale, offset + 1e-5, scale) &&
+      !same_projection(offset, scale, offset, .02) && !same_projection(offset, scale, 2 * offset, scale) &&
+      !same_projection(offset, scale, 0, scale) && !same_projection(offset, scale, -offset, scale) &&
+      !same_projection(offset, scale, offset, -scale),
+    "Another camera's projection was the same");
   // Decoding is exact: any value re-encodes to itself, and only the frame's
   // own viewport's FG id from Streamline is FG depth.
   for (const auto provider : {provider_kind::streamline, provider_kind::ngx})

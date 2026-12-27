@@ -157,7 +157,7 @@ namespace sunshine_game3d {
       case ui_no_mask::ambiguous: return the("UI source") + " shows no UI or the whole frame";
       case ui_no_mask::trusted_invalid: return the("UI source") + " is unusable in this frame";
       case ui_no_mask::presented_blocked: return "the UI tag is unusable in this frame and holds back " + the("inferred alpha");
-      case ui_no_mask::layer_aside: return "the UI layer holds no UI alpha";
+      case ui_no_mask::layer_aside: return "the UI layer is unusable in this frame";
       case ui_no_mask::difference_failed: return "the HUD-less difference does not isolate UI";
       case ui_no_mask::gate_no_hold: return "checking whether a full-screen menu hides the scene";
       case ui_no_mask::no_candidate: return "no UI source offered";

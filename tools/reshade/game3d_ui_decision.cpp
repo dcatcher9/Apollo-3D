@@ -132,7 +132,8 @@ namespace sunshine_game3d {
     }
     // Current-frame GPU validation chooses the mask. CPU readback is only
     // a bounded status sample, never authority for a later input image;
-    // poll_detection only updates which sources the session accepts.
+    // poll_detection only updates which sources the session accepts and
+    // whether its offscreen UI layer is set aside.
     // Manual On through detection reports the same sample as manual_on.
     source_alpha_ui = eligible;
     consumed_auto = temporal.latest;

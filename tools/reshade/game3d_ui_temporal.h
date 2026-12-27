@@ -175,8 +175,8 @@ namespace sunshine_game3d::ui_temporal {
   // One renderer's detection state across frames. Candidate bits are
   // ui_detection::candidate's: 0x1 UIAlpha, 0x2 UI color tag, 0x4
   // Backbuffer, 0x8 current, 0x10 a paired HUD-less image, 0x20 an exact
-  // pair, 0x40 the offscreen UI layer; accepted the session's accepted
-  // candidates (alpha_auto_policy::accepted), in the same bit positions. It
+  // pair, 0x40 the offscreen UI layer; accepted the candidates accepted for
+  // the frame (alpha_auto_policy::accepted), in the same bit positions. It
   // holds no hidden-scene state (game3d_scene_guard.h).
   struct detection_state {
     // The inputs the last adopting real frame offered (adopt): they key the

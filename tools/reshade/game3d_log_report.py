@@ -344,8 +344,8 @@ LOSS_FAULT = ('invalid_input', 'sdk_failure', 'test_injected')
 LOSS_BURST, LOSS_BURST_S = 3, 60.0
 SETTLE_S = 3.0  # Recalibration and holds after an FG switch or runtime reset.
 # FG-switch placement warm-up, about 1 s by design (owner 10-28; docs/reshade-sbs.md): flat placement while depth is
-# shown after an FG switch (the calibration restarts at a switch between the FG and SR sources). Listed per switch,
-# never dropped.
+# shown after an FG switch (the placement calibrates when another source takes over; since 12-26 not between a
+# viewport's FG and SR depth with one projection). Listed per switch, never dropped.
 FG_WARM_UP = 'FG-switch placement warm-up'
 # The one step whose hitch a reset, FG switch or overlay opening explains: it rebuilds the export ring and prepares the
 # overlay compositor. Any other step's hitch is listed wherever it falls (until 10-27 every step's was excused there,
@@ -669,7 +669,7 @@ class UISample(NamedTuple):
                 parts.append(f'{name} kept out beside an accepted UI channel')
             else:
                 parts.append(f'{name} covers {percent(covered, self.pixels)}'
-                             + ('' if self.is_accepted(c) else ' (not accepted)'))
+                             + ('' if self.is_accepted(c) else ' (not accepted or set aside)' if c == 4 else ' (not accepted)'))
         if self.candidates & HUDLESS_PAIR == HUDLESS_PAIR:
             parts.append('HUD-less difference rejected')
         # A refused layer the game may draw its UI to, after the reasons of the candidates that were offered.
@@ -1404,8 +1404,8 @@ def fg_switch_checks(s: Session, add, depth_from: float | None = None) -> None:
 
 def warm_up(s: Session, runs: list['Unplaced'], add) -> None:
     """FG-switch placement warm-up, about 1 s by design (owner 10-28): each flat run after an FG switch while depth was shown
-    (the placement calibration restarts at a switch between the FG and SR sources). The Placement flat check counts
-    these runs as calibrations; this lists them per switch so they are never dropped."""
+    (the placement calibrates when another source takes over). The Placement flat check counts these runs as
+    calibrations; this lists them per switch so they are never dropped."""
     switches = fg_mode_switches(s)
     times = []
     for n, (t, mode) in enumerate(switches):
@@ -1418,8 +1418,8 @@ def warm_up(s: Session, runs: list['Unplaced'], add) -> None:
     if times:
         add(Check('INFO', FG_WARM_UP,
                   f'{len(times)} FG switch{"es" if len(times) != 1 else ""} left the scene flat while depth was shown '
-                  '(the placement calibration restarts at a switch between the FG and SR sources; about 1 s is by '
-                  'design)', times[:8]))
+                  '(the placement calibrates when another source takes over, about 1 s by design; since 12-26 not '
+                  'between a viewport\'s FG and SR depth with one projection)', times[:8]))
 
 
 def game_froze(s: Session, start: float, end: float) -> str:

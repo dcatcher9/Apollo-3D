@@ -187,7 +187,8 @@ namespace sunshine_game3d {
   // docs/reshade-sbs.md, UI decision framework). Live Auto validates each
   // frame's inputs on the GPU; this holds only the mode and one accepted bit
   // per source signature that those samples earn, and per offscreen layer
-  // signature the proof that it holds the pre-UI scene image (H1 d, the
+  // signature whether it is set aside (see observe) and the proof that it
+  // holds the pre-UI scene image (H1 d, the
   // ledger-only kind ui_selection::kind::pre_ui). It knows nothing about
   // slots, holds or FG mode, and reads the presented frame's D verdict only
   // as the gate of that proof's reconfirm clock.
@@ -205,10 +206,12 @@ namespace sunshine_game3d {
     // accepts, in candidate-bit positions: in Auto those whose signature the
     // ledger accepts, provisional ones included; manual On accepts every
     // offered candidate for this session only (S2) and manual Off none,
-    // without touching the ledger.
+    // without touching the ledger. An accepted offscreen UI layer that is set
+    // aside (see observe) is left out in Auto.
     std::uint32_t accepted(std::uint32_t offered, const candidate_signatures &signatures);
 
-    // Whether the ledger accepts this signature (provisional included).
+    // Whether the ledger accepts this signature (provisional included, and an
+    // offscreen UI layer set aside).
     bool accepts(const ui_selection::signature &signature);
 
     // H1 (d): whether an offscreen layer of this signature is proven the
@@ -261,8 +264,15 @@ namespace sunshine_game3d {
     // An accepted source is revoked by alpha_trust_samples contradicting
     // judged samples within alpha_trust_span_ms ("3 contradictions within
     // 2 s"); agreeing and unjudged samples change nothing, and invalid or
-    // ambiguous samples never revoke. A contradicted sample earns nothing
-    // and restarts the earning run (unless void). For the rest of the session
+    // ambiguous samples never revoke. An offscreen UI layer, which neither
+    // judge reads, is set aside instead: alpha_trust_samples samples in a row
+    // in which it fails V1 leave it out of accepted() until as many in a row
+    // pass, at any coverage, and are no scene image (layer_uncovered_color);
+    // its acceptance, stored() and the listener do not change (Assassin's
+    // Creed Shadows' layer holds scene content that passes now and then;
+    // Battlefield 6's holds the scene in play and the menu in menus, so it
+    // must come back without earning). A contradicted sample
+    // earns nothing and restarts the earning run (unless void). For the rest of the session
     // a declared alpha that the one-way test revoked is accepted again only
     // by a selective sample that judged it without contradicting it, never by
     // an unjudged one. A3: restored entries lapse
@@ -381,6 +391,11 @@ namespace sunshine_game3d {
       // unjudged selective sample (an opaque final image read selective
       // during a fade over a dark, V2-invalid pair).
       bool revoked_by_exact{};
+      // V1, the offscreen UI layer only: whether it is set aside, and how many
+      // of its latest samples in a row say the opposite. alpha_trust_samples of
+      // them change set_aside (layer_checked).
+      bool set_aside{};
+      std::uint32_t opposite{};
     };
 
     bool accepts_locked(const ui_selection::signature &signature) const;
@@ -398,6 +413,10 @@ namespace sunshine_game3d {
     // Revokes a provisional entry whose testable time reached
     // alpha_trust_reconfirm_ms, after the sample had its chance to earn.
     void lapse_if_due(entry &e);
+    // One offered layer sample: alpha_trust_samples in a row that fail V1 set
+    // the entry aside; as many in a row that pass it and are no scene image
+    // (ui_selection::layer_uncovered_color) bring it back.
+    static void layer_checked(entry &e, bool valid, bool scene_image);
 
     void observe_locked(const alpha_auto_decision::detection_evidence &evidence, std::uint32_t pixels, std::uint64_t tick_ms,
         const candidate_signatures &signatures);

@@ -21,8 +21,8 @@
 // source is the shown rung's: an FG scope's own depth (D1: an FG tag's copy
 // or DLSS-G's input) or scene depth (D2: an SR or RR evaluation's input, or a
 // tag's copy outside FG), never the other, since FG keeps its viewport while
-// it can supply (frame_generation_holds) and a switch restarts the placement
-// calibration. The supply log says which copies were readable: a legal
+// it can supply (frame_generation_holds). The supply log says which copies
+// were readable: a legal
 // source of the presenting queue's own (one that meets no limitation and
 // that no live FG scope keeps out) from its frame's Present (its own
 // Present already for a copy recorded at its call, supply::immediate), and a copy

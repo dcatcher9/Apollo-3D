@@ -38,8 +38,9 @@ namespace sunshine_game3d::ui_adaptive {
     bool eligible{};
     float front_cap_uv = .01f;
     // Generic depth rotates physical source_id/layout revisions within one
-    // admitted routing group. Provider source_id already identifies a logical
-    // feature and leaves these zero. Probe provenance keeps both identities.
+    // admitted routing group. A provider's source_id names the camera
+    // (scene_depth_source.h, camera_source_id) and leaves these zero. Probe
+    // provenance keeps both identities.
     std::uint64_t generic_basis_epoch{}, generic_routing_epoch{};
   };
 
@@ -48,7 +49,8 @@ namespace sunshine_game3d::ui_adaptive {
   }
   // An observation loss (revision) changes neither the scene nor the UI, so it
   // keeps placement: resetting it snapped the UI to the screen at every loss
-  // (Hogwarts Legacy: about 20 in 2.5 minutes). A new session, viewport or
+  // (Hogwarts Legacy: about 20 in 2.5 minutes). Neither does a switch between
+  // a viewport's FG and scene depth, one camera's. A new session, viewport or
   // provider feature still starts again.
   [[nodiscard]] inline bool same_scope(const source &a, const source &b) {
     return valid_scope(a) && valid_scope(b) && a.epoch == b.epoch && a.viewport == b.viewport &&

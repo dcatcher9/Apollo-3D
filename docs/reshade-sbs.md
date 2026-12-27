@@ -1156,7 +1156,10 @@ testable for a restored entry (A3), so a remembered layer that only such samples
 Battlefield 6 earned its R8G8B8A8 layer on 10-22 from near-black frames of a scene image in the
 cleared target (5 covered pixels, 538 lit, none opaque; its gameplay copies are lit on every pixel
 and fail V1), while every valid selective layer sample logged or dumped from Stellar Blade, The
-Witcher 3, Resident Evil Requiem and Assassin's Creed Shadows has fewer lit than covered pixels.
+Witcher 3 and Resident Evil Requiem has fewer lit than covered pixels. The comparison is no proof of
+UI: a sample of the scene content in Assassin's Creed Shadows' layer passes it (10-28: 44.0% covered,
+45.7% lit, 12.4% opaque), so an accepted layer that fails V1 is also set aside (**A failing layer is
+set aside** below).
 The lit count is the layer's own, so a layer that is not comparable with the presented colour is
 refused the same way: a float layer under PQ, a UNORM layer under scRGB, or an `*_SRGB` view over a
 UNORM swap chain (since 8bb9a890 a typeless RGBA8 or BGRA8 target cleared through an SRGB view is
@@ -1173,7 +1176,9 @@ review the void stopped them too, so a declared tag invalid on every frame (an u
 left a restored HUD-less pair to lapse with nothing able to earn it back. Holds and manual inputs never earn.
 
 Once accepted, a source is the mask on every frame in which it is offered and valid, ahead of the
-sources after it in draw order, at any coverage (P1). A full-screen menu is then simply a source
+sources after it in draw order, at any coverage (P1). An offscreen UI layer that is set aside
+(below) counts as not accepted for the frame wherever this document speaks of a frame's accepted
+candidates. A full-screen menu is then simply a source
 covering everything, and a pause menu that tints the live scene needs no special case. Clair Obscur:
 Expedition 33 motivated the model: its alpha covers 2-23% of pixels during play and every pixel in
 full-screen and pause menus, and with FG off, or before its first level loads, it tags no HUD-less
@@ -1287,7 +1292,42 @@ that sample accepted it again, so after every fade it showed the frame flat unti
 contradictions and rewrote `TrustedUISources` twice. Manual mode edits leave it unchanged. In a context without a declared or exact judge
 (The Witcher 3, Stellar Blade in HDR and Expedition 33, all with FG off) a wrongly accepted inferred
 source is cleared only by Forget or by the provisional lapse below; that is an open question of the
-[framework](#ui-decision-framework).
+[framework](#ui-decision-framework). An offscreen UI layer, which no judge reads in any context, is
+set aside while it fails V1 (next section).
+
+#### A failing layer is set aside
+
+An accepted offscreen UI layer whose latest three committed samples (`alpha_trust_samples`) all
+failed V1 is set aside (since 12-26): it is not accepted for a frame (`alpha_auto_policy::accepted`,
+the bits the renderer pushes) until three in a row pass, at any coverage, none of them a scene image
+by its colour (`layer_uncovered_color`, the comparison that refuses to let such a sample earn). Only
+samples that offer this layer signature count, however far apart. Nothing else about it changes: its
+signature stays accepted and remembered and earns, lapses and is forgotten as before, manual On still
+accepts it, and every session starts with it in use. While it is set aside a frame in which it passes
+does not show it, and the sources after it in draw order decide as beside any unaccepted candidate. A
+frame without a mask reads the reason it would beside any unaccepted layer: `layer_aside` where the
+layer failed V1.
+
+Assassin's Creed Shadows (10-28) is what this is for: its layer holds scene content, an earlier
+session had accepted it, and in practice only **Forget** could undo that: no judge reads the layer,
+and samples that fail V1 do not run the lapse clock (A3). 130 of 131 logged samples of it failed V1,
+but it still decided 52 frames in which it passed, 24 of them within one second. The one passing
+sample in the log covers 44% of the frame: that much of the scene was flat, ahead of the presented
+alpha that holds the game's HUD. In that one second at least three samples passed, and by their colour
+three were scene images (`uncovered_color` rose by three), which is why such a sample does not bring
+a layer back. No logged sample that passes V1 and covers part of a menu or a HUD is one: none has
+more lit than covered pixels.
+Battlefield 6 is why it is not revoked: its layer holds the scene image in play, which fails V1 on
+most frames, and the menu in menus. Every menu needs it again, also one that covers the whole frame,
+which could never earn it back (A1).
+
+The price is paid there too: a menu that follows three failing samples is protected only from its
+third passing sample, about 0.3 s after it opens at the usual nine samples a second. Three cases stay
+open. A wrong layer decides again once three samples in a row pass as UI, which the empty ones of a
+black screen do too. A right layer that was set aside and still fails now and then does not protect
+its UI until three samples in a row pass. And a right layer that was set aside stays out as long as
+its colour without coverage outnumbers its opaque pixels, as a lasting additive glow beside a small
+HUD can cause; no log shows such a HUD.
 
 #### Provisional remembered acceptance
 
@@ -1600,8 +1640,9 @@ on Presents without the tag. An HDR Backbuffer is opaque and never selective, so
 accepted and cannot flatten the scene beside a color-only HDR layer. Resident Evil Requiem with FG
 off offers an accepted tag at coverage 0 with more than 1% invalid pixels beside presented alpha
 covering 64-80%, which must not decide: the declared-alpha block keeps it out. The layer copy is
-still taken in SDR, at the same cost as in HDR, and the rule needs no state: the first copy with
-valid alpha is a layer again.
+still taken in SDR, at the same cost as in HDR. Validity needs no state, so the first copy with
+valid alpha is a layer again; only an accepted layer that was set aside (**A failing layer is set
+aside** above) waits until three samples in a row pass and are no scene image.
 
 A real layer whose only UI is additive color without alpha on more
 than 1% of pixels would be invalid for that frame; this breaks the premultiplied contract and has
@@ -2224,7 +2265,8 @@ rate.
 The candidate bits
 in the summary are those offered, invalid ones included. The `Sunshine UI protection` log
 (`sampled_candidates`, `sampled_alpha_covered` and `sampled_alpha_invalid` for UIAlpha, the UI color
-tag, Backbuffer and current, `accepted` as candidate bits, `sampled_layer` with the offscreen UI
+tag, Backbuffer and current, `accepted` as candidate bits (as pushed for the frame, so without a
+layer that is set aside, which the ledger still accepts), `sampled_layer` with the offscreen UI
 layer's `covered`, `invalid` and `opaque` pixels, `sampled_one_way` with the `strong` and
 `contradicted` pixels of Backbuffer and current alpha (lines through be7788bf lead each with the
 layer's, 0 on every line: from S2a, which added the field, every offered layer was the
@@ -2491,7 +2533,7 @@ and `reused`. Tools use the named indices; no log, dump or replay tool reads the
 | `reused` | Detection frames without a decision of their own that applied the held decision and mask (decision texel 9 bit 16): the T1 grace once after a real decision, and since selection revision 10 every HUD-less re-offer (`0x8000`) while a decision is held. |
 | `inactive.no_candidates`, `inactive.size`, `inactive.unprepared` | Requested renders without detection: no usable candidate, a frame larger than 3840, or detection resources that could not be prepared. |
 | `decided.N` | Detection frames by applied source 0-6, 8 and 10, a reused decision included. 7 and 9 are retired: no decision applies them, they have no counter word and they are not logged. |
-| `none.R` | Frames whose own decision was source 0 and that applied no mask, each by the first reason that applies: `gate_no_hold` (an informative full claim acted but H1 did not apply: no held hidden verdict; the name is kept for log compatibility), `presented_blocked` (an offered, accepted UIAlpha or UI color tag, invalid itself, kept an accepted, valid inferred alpha out), `trusted_invalid` (an offered, accepted alpha had more than 1% invalid pixels), `layer_aside` (the offered layer was V1-invalid, such as a layer without alpha), `unaccepted` (an offered, unaccepted candidate was valid and selective: its acceptance is still being earned), `difference_failed` (a HUD-less image was offered, including an inexact one that changed nearly everywhere without the pre-UI hold), `ambiguous` (an unaccepted valid alpha empty or nearly full), `no_candidate` (no alpha offered), then `other`. |
+| `none.R` | Frames whose own decision was source 0 and that applied no mask, each by the first reason that applies: `gate_no_hold` (an informative full claim acted but H1 did not apply: no held hidden verdict; the name is kept for log compatibility), `presented_blocked` (an offered, accepted UIAlpha or UI color tag, invalid itself, kept an accepted, valid inferred alpha out), `trusted_invalid` (an offered, accepted alpha had more than 1% invalid pixels), `layer_aside` (the offered layer was V1-invalid and not accepted for the frame, such as a layer without alpha or one set aside), `unaccepted` (an offered, unaccepted candidate was valid and selective: its acceptance is still being earned, or it is a layer set aside), `difference_failed` (a HUD-less image was offered, including an inexact one that changed nearly everywhere without the pre-UI hold), `ambiguous` (an unaccepted valid alpha empty or nearly full), `no_candidate` (no alpha offered), then `other`. |
 | `full.6`, `full.8` | Repeat `decided.6` and `.8`. |
 | `full.depth_not_current` | Detection frames pushed with `0x40000`, whatever they decided. |
 | `full_d.hidden`, `.ambiguous`, `.visible`, `.invalid` | Committed samples that decided H1 (source 8), by the hidden-scene verdict measured on that same sample. `invalid` includes evidence that was not measured. These count samples, not frames. |
@@ -2954,7 +2996,8 @@ epochs as that logical scope; normal A/B/C allocation rotation and different per
 epochs preserve placement and pending display-space observations. Every observation still retains
 its physical source/layout, original capture time and global frame sequence. Calibration admission
 must validate the currently selected depth; a changed routing group, basis or runtime revokes the
-old scope. Provider sources keep their feature/viewport identity; an observation loss (revision)
+old scope. Provider sources keep their feature/viewport identity, in which a viewport's Streamline
+FG and SR depth are one camera (`camera_source_id`, since 12-26); an observation loss (revision)
 keeps placement, because it changes neither the scene nor the UI. Resetting on it snapped the UI to
 the screen at every loss (Hogwarts Legacy: about 20 in 2.5 minutes).
 Alpha On / Off / Auto admission remains separate
@@ -3354,7 +3397,7 @@ acceptance and selection, hidden-scene guard, hold, pin weight. Diagnostics only
 | --- | --- |
 | M1 Evidence capture and identity | Snapshots with proof, real-frame identity, exactness, encoding and source signature; one slot per signature. Reads no trust. |
 | M2 Producers | Each candidate's coverage image, per-frame validity and class; pair comparability; pairwise judgments. Reads no trust or history. |
-| M3 Acceptance ledger | One accepted bit per game and source signature: earning, revocation, provisional persistence, Forget and the manual override; since fix 1 also, per offscreen layer signature, the proof that the layer is the pre-UI scene image (H1 (d)). |
+| M3 Acceptance ledger | One accepted bit per game and source signature: earning, revocation, provisional persistence, Forget and the manual override; whether an accepted offscreen layer is set aside (A2); since fix 1 also, per offscreen layer signature, the proof that the layer is the pre-UI scene image (H1 (d)). |
 | M4 Selector | Which accepted, valid candidate draws the mask this frame. |
 | M5 Hidden-scene guard | The depth path's held D verdict: whether this frame's depth describes the image. |
 | M6 Temporal hold | The decision a Present without its own reuses. |
@@ -3368,7 +3411,7 @@ acceptance and selection, hidden-scene guard, hold, pin weight. Diagnostics only
 | V1 Opacity validity (M2) | Finite, in-range alpha with at most 1% invalid pixels, at any bit depth; a cleared layer must also pass the premultiplied bound: its pixels beyond it are uncovered, and invalidate the layer when they lie on more than 1% of the frame unless they lie on at most 5% of it and its opaque pixels outnumber them. Presented and Backbuffer alpha are checked for range only. The tolerance does not depend on trust. |
 | V2 Change-set validity (M2) | A difference is evidence only with the threshold from the two snapshots' own encodings, and only a valid change set is: the changed set passes the tile test above when partial, changes no pixel of a lit HUD-less image in clean tiles (empty, since revision 8, which an accepted pair decides as an empty mask of its own), or, from an exact pair whose HUD-less image is lit, is nearly the whole frame. The middle band (a pair mispaired with interpolated or another frame's colour) and noisy pairs are invalid. |
 | A1 Earning (M3) | Acceptance is keyed by game and source signature (with the swapchain colour space), not by FG mode. A declared source (UI alpha or color tag, or a HUD-less pair, exact or not, by its partial change set) is accepted by its first valid selective sample; an inferred source needs the steady selective run above, consecutive and bounded (a selective sample more than 2 s after the run's last one restarts it). A source that is never selective is never accepted. A selective layer sample whose colour without coverage (its lit pixels beyond its covered ones) outnumbers its opaque pixels earns nothing and restarts the run: V1's comparison without its 1% allowance. A sample does not count while a declared alpha is offered but invalid. Holds and manual inputs never earn. An offered layer without coverage earns its signature's pre-UI proof (ledger key `pre_ui:<format>:<space>`) like an inferred source: three samples over 2 s in which it equals the presented frame at eight times their pair threshold on at least 90% of pixels and is lit on at least half; a mismatch neither withdraws it nor restarts the run, and no judge revokes it. |
-| A2 Revocation (M3) | Three contradictions within 2 s by valid same-sample evidence of stronger provenance (an accepted declared alpha or an exact change-set), whatever the drawing rank: one-way disagreement on lit pixels unchanged against both the paired Backbuffer and the presented frame, or declared-versus-inferred coverage disagreement. Agreeing samples do not reset the count. Every accepted alpha is judged by exact one-way contradictions, declared ones included (selection revision 10) when captured in the exact pair's tag batch; the declared alphas' coverage judges inferred alpha only; the one-frame-late layer copy is not same-sample evidence (E2), so neither judge reads it. Forget also revokes. Ambiguous or invalid samples never revoke. |
+| A2 Revocation (M3) | Three contradictions within 2 s by valid same-sample evidence of stronger provenance (an accepted declared alpha or an exact change-set), whatever the drawing rank: one-way disagreement on lit pixels unchanged against both the paired Backbuffer and the presented frame, or declared-versus-inferred coverage disagreement. Agreeing samples do not reset the count. Every accepted alpha is judged by exact one-way contradictions, declared ones included (selection revision 10) when captured in the exact pair's tag batch; the declared alphas' coverage judges inferred alpha only; the one-frame-late layer copy is not same-sample evidence (E2), so neither judge reads it. Forget also revokes. Ambiguous or invalid samples never revoke, but since no judge reads the layer, three samples in a row in which an accepted one fails V1 set it aside: not accepted for a frame until three in a row pass and are no scene image (A1's colour comparison), while it stays accepted and remembered for the game. |
 | A3 Persistence (M3) | Restored acceptance is provisional and lapses unless earned again within 60 s of testable time: for every kind the clock counts only the gaps, capped at 250 ms, between consecutive samples that could earn or refute the source (offered, valid and not full: alpha below 90% of the frame, a partial or empty change set), so other samples, absence, manual periods and gaps without samples never count beyond one capped gap (a full menu can neither earn nor refute it, so Stellar Blade's presented alpha no longer lapses during long menu visits or FG-on play, nor a HUD-less pair through mispaired samples). A restored pre-UI proof's clock counts the same way on its testable samples (its layer offered without coverage while the presented frame's evidence is valid and visible), so it lapses after 60 s of testable time without a match. Legacy per-kind entries are discarded; Forget clears the game's entries, pre-UI proofs included. |
 | S1 Selection (M4) | Among accepted, valid candidates the first in draw order wins: opacity before change-set, then declared before inferred. An unaccepted or invalid candidate never blocks another, except that an offered, accepted declared alpha blocks inferred alpha (when it is invalid, T1 applies). Nothing qualifies: no mask, with the reason of the highest-ranked refused candidate. |
 | S2 Manual (M3) | Off offers nothing; the filter restricts offers; On accepts the filtered valid candidates for this session only, without persisting, earning or revoking. |
@@ -3409,7 +3452,8 @@ Blade's SDR loading screen (a proven layer lit on less than half of the pixels u
 presented frame) need a rule of their own (texel 11's shadow statistics that measured them were removed);
 whether a wrongly
 accepted inferred source with no declared or exact judge needs more than Forget and the provisional
-lapse (until S4 this includes a wrongly accepted layer, which the one-way test does not judge);
+lapse (until S4 this includes a wrongly accepted layer that passes V1: the one-way test does not
+judge it, and only failing samples set it aside);
 whether a wrong declared alpha that once read selective needs a judge where no exact pair is
 offered (since selection revision 10 an exact pair of its tag batch judges it one way, as every
 alpha but the layer copy); whether the premultiplied bound also applies to declared UI color tags; and whether a generated Present over untagged UI should
@@ -3875,8 +3919,9 @@ NGX's explicit `DLSS.Use.HW.Depth = 0` selects linear distance and `1` selects d
 The native shader uses `coordinate_basis = 2`, retaining the 80-byte b0 layout. Its existing
 projection pair stores `(-raw_bias/raw_scale, raw_scale)` for the reciprocal decoder.
 `#define SUNSHINE_LINEAR_DISTANCE_DEPTH 1` identifies shaders that implement this basis.
-The same inverse-distance controller sets scene gain and zero; provider, logical source,
-encoding and observation domain isolate calibration across source changes. A linear input
+The same inverse-distance controller sets scene gain and zero; provider, camera (a viewport's
+Streamline FG and SR depth are one), encoding and observation domain isolate calibration across
+source changes. A linear input
 does not imply that camera projection metadata was recovered.
 
 Nonfinite or nonpositive decoded distances produce neutral disparity and do not contribute to
@@ -5161,17 +5206,40 @@ The next accepted FG copy takes the viewport back at once. Assassin's Creed Shad
 on with no FG depth captured, which shut its working SR depth out for as long as FG stayed on. A
 game whose FG copies keep being accepted keeps FG ownership throughout.
 
-A switch between FG and SR
-depth restarts the placement controller's calibration of the other logical source (its projection
-domain includes the source id; the raw controller keeps a bounded history per source), as it did
-before. That restart is the placement warm-up after an FG switch: the scene gain's initialization
-(Experimental raw-depth automation) needs four samples at least 250 ms apart, so the scene is
-flat for about 1 s (the 10-22 logs, the report's `FG-switch placement warm-up`). The owner accepted
-about 1 s after switches (10-28) and it stays (reviewed 10-31): the only levers are a shorter
-initialization span, which averages the nearest reference over less of the scene and so makes the
-gain noisier everywhere, or a gain carried from the other source, which is learned on another
-depth (format, crop, resolution or encoding may differ) and is right only where both sources share
-one projection, which nothing proves at the switch. A single FG copy amid frames without one (Shadows, 10-24) still switches twice: it is
+**One camera's FG and SR copies.** A switch between a viewport's FG and SR depth keeps its placement
+(since 12-26) where the game supplies the projection and it is the same on both sides of the switch.
+Both are copies of one camera's depth, and the projection controller learns its gain and zero plane
+in inverse distance, which each copy reaches through its own coefficients, so format, crop and
+resolution do not enter. `camera_source_id` (`scene_depth_source.h`) therefore gives the viewport's
+Streamline FG depth its scene depth's id in that controller's domain, and in the automatic UI plane's
+scope, which would otherwise return the UI to the screen at the switch. Provider, observation epoch,
+viewport and encoding stay in the domain, so any other source still starts its own calibration. Until
+12-26 the domain held the FG depth's own id, and every switch left the scene flat for about 1 s and
+then faded it in: in The Witcher 3 (11-02) three times in play, when FG copies stopped for a moment,
+and at nine of ten FG toggles (nothing was exported at the tenth).
+
+Another projection at the switch (`same_projection`: another near or far plane; the field of view is
+not compared) is another camera, and the calibration starts over as before (`follow_camera`,
+`exporter/scene_placement.cpp`). Resident Evil Requiem turns FG on at the cut from its menu (near
+plane 0.1) into play (0.01), where the menu's gain is about five times too strong and would need over
+2 s to come down, at a factor of 2 a second. Every other cut converges at that rate: one that keeps
+the projection at a switch (as when a game turns FG off for a menu with a scene of its own), and any
+cut within one source, also just before a switch. The first copy after a switch can lack its
+projection: that Present is flat, and strength then goes on where it was
+([stereo reentry](#experimental-raw-depth-automation)); the automatic UI plane returns to the screen
+for that Present and needs about 0.3 s to come back.
+
+Device depth without a projection (Assassin's Creed Shadows' Streamline tags, NGX SR) goes to the raw
+controller, which knows no common unit and keeps a bounded history per source. A source's first use
+is the placement warm-up after an FG switch: the scene gain's initialization (Experimental raw-depth
+automation) needs four samples at least 250 ms apart, so the scene is flat for about 1 s (the 10-22
+logs, the report's `FG-switch placement warm-up`). The owner accepted about 1 s after switches
+(10-28) and there it stays (reviewed 10-31): the only levers are a shorter initialization span, which
+averages the nearest reference over less of the scene and so makes the gain noisier everywhere, or a
+gain carried from the other source, which is learned on another depth (format, crop, resolution or
+encoding may differ) and is right only where both sources share one projection, which nothing proves
+there.
+A single FG copy amid frames without one (Shadows, 10-24) still switches twice: it is
 shown at its Present and held while younger than the source age, then SR/RR depth returns.
 
 The
@@ -5492,8 +5560,9 @@ presentations held their real frames' SR depth throughout. A nomination gap cann
 as-yet unknown depth storage; its same-source reuse remains subject to the short bound and color
 dimensions.
 
-Placement calibration is keyed to the
-logical source, never to a pixel size (below), so a render-size change neither resets nor moves it;
+Placement calibration is keyed to the camera (**One camera's FG and SR copies** above), or without a
+projection to the logical source, never to a pixel size (below), so a render-size change neither
+resets nor moves it;
 its statistics are per-pixel means over each copy's own active rectangle. The provider counts
 render-size changes of one source on a `Sunshine depth render size` line (at most every 5 s while
 the size changes): `changed=` copies of a new size and `held=` Presents that held the previous
@@ -5564,7 +5633,8 @@ hitch) keeps the placement, as the [stereo reentry](#experimental-raw-depth-auto
 strength (owner ruling 10-27; until the 10-27 review such a frame after a pause of the source age
 went to the raw controller, mono, and faded in again). A run of camera-less Presents ends one
 Present after the source age of shown time, and a second pause ends the hold. A placement older
-than that, a capture after a depth gap or from another source still takes the raw controller.
+than that, a capture after a depth gap or from another source, the viewport's other copy included,
+still takes the raw controller.
 
 Reused frames preserve the real capture's sequence/timestamp/projection, skip new depth readback
 and calibration updates, and keep the last matching resolved scene parameters. The strength slider
@@ -6097,7 +6167,7 @@ history is not guaranteed to be jump-free. Raw API encodings retain theirs per l
 across provider and frame generation switches, as described under
 [direct NGX depth selection](#direct-ngx-depth-selection). Generic physical buffers retain separate references
 unless their encoding equivalence is established; matching resolution alone is not such proof.
-Switching numeric bases restarts the existing 0.5-second stereo reentry; it never blends old
+Ready stereo on the other numeric basis restarts the existing 0.5-second stereo reentry; it never blends old
 pixels or unrelated camera coefficients.
 
 Scene gain is an artistic choice bounded by renderer limits, not recovered meters, a physical
@@ -6871,9 +6941,12 @@ unavailable current depth or a suspended
 reference returns the current source image to both eyes, bypassing final sharpening/AA as well
 as stereo geometry. Recovery ramps stereo gain over 500 ms of valid-frame exposure. A missing
 frame itself has zero stereo gain but retains ramp progress through gaps no longer than 250 ms.
-Time spent displaying missing-depth frames adds no progress; clock rollback, a basis change, or
-Presents shown without ready depth for more than 250 ms restart the ramp. That loss is counted
-from the first Present shown without ready depth, and every Present the game shows counts, also
+Time spent displaying missing-depth frames adds no progress; clock rollback, ready depth on the
+other numeric basis, or Presents shown without ready depth for more than 250 ms restart the ramp. A
+Present without ready depth shows neither basis and changes none (until 12-26 a single FG copy
+without its camera restarted the fade: it went to the raw controller, which was not ready). The
+250 ms count from the first Present shown without ready depth, and every Present the game shows
+counts, also
 one shown without Game 3D stereo at all (Enable Game 3D off, the renderer still preparing or
 unavailable, a failed native lease, an FX path that cannot place the scene): the ramp hears such a
 Present at the next one, at its own time (exporter.cpp, `note_shown_present`). A pause in Presents
@@ -7517,7 +7590,7 @@ accepted consequences:
   full-image moments the gain uses (only a routed member's sample collects them), and a member's
   calibration admits only samples captured after it was bound. Seeding would add a full-image
   reduction to every challenger sample and calibrate from frames before the source was shown, for
-  a gain only after a Generic source switch, so it stays as for an FG switch's warm-up. The
+  a gain only after a Generic source switch, so it stays, as for any raw source's first use. The
   three-interval guard stays (decided under the hold rule): the skipped Presents are held
   meanwhile, so none is flat, and switching sooner would let a single hitch switch sources and
   recalibrate.

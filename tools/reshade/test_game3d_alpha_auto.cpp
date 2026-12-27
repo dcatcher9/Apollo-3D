@@ -53,6 +53,12 @@ namespace {
       }
       return *this;
     }
+    // The layer's lit pixels, by its own colour, and its fully opaque ones.
+    sample &layer_pixels(std::uint32_t lit, std::uint32_t opaque) {
+      e.pre_ui_image_lit = lit;
+      e.layer_opaque = opaque;
+      return *this;
+    }
     // A HUD-less pair: changed and unchanged pixels, exact or not.
     sample &pair(std::uint32_t changed, std::uint32_t unchanged, bool exact = true, std::uint32_t tiles = 256) {
       e.candidates |= candidate::hudless | (exact ? candidate::exact : 0u);
@@ -285,6 +291,118 @@ namespace {
     for (; tick <= 200000; tick += 100) observe(menu, {5, 538, 0}, tick);
     require(menu.accepts(layer) && menu.counters()[n::trust_earned] == 1 && !menu.counters()[n::trust_lapsed],
       "A menu did not confirm the restored layer, or a confirmed layer lapsed");
+  }
+
+  // An accepted offscreen UI layer that fails V1 in alpha_trust_samples
+  // samples in a row is set aside: not accepted for a frame until as many in
+  // a row pass, at any coverage, and are no scene image. Its trust stays: the
+  // accepted signatures, what is remembered, and the counters do not change.
+  void a_failing_layer_is_set_aside_until_it_passes_again() {
+    constexpr auto layer = candidate::layer, all = ui_selection::candidate_bits;
+    const auto passes = [](std::uint32_t covered) { return sample().alpha(kind::ui_layer, covered); };
+    const auto fails = [] { return sample().alpha(kind::ui_layer, 40, 600); };
+    // A dark frame of a scene image: it passes V1, but its colour lies outside
+    // its coverage (ui_selection::layer_uncovered_color).
+    const auto dark = [] { return sample().alpha(kind::ui_layer, 5).layer_pixels(538, 0); };
+    alpha_auto_policy policy;
+    std::uint64_t tick = 1000;
+    const auto next = [&](alpha_auto_policy &p, const sample &s) { feed(p, s, tick += 100); };
+    const auto offered = [&](alpha_auto_policy &p) { return (p.accepted(all, signatures()) & layer) != 0u; };
+    std::size_t heard = 0;
+    policy.on_change([&](const std::string &) { ++heard; });
+    for (unsigned i = 0; i != 21; ++i) next(policy, passes(100));
+    require(offered(policy) && heard == 1, "The fixture's layer was not accepted");
+
+    // Fewer failures in a row change nothing, however often they come.
+    for (unsigned run = 0; run != 20; ++run) {
+      next(policy, fails());
+      next(policy, fails());
+      require(offered(policy), "Two failing samples in a row set the layer aside");
+      next(policy, passes(100));
+    }
+    // Nor does colour without coverage that V1 admits, such as a glow beside
+    // the UI.
+    for (unsigned i = 0; i != 20; ++i) next(policy, dark());
+    require(offered(policy), "Samples that pass V1 set the layer aside");
+    // Three failures do, and passing samples bring it back only three in a
+    // row (Assassin's Creed Shadows' scene image passes now and then).
+    for (unsigned i = 0; i != 3; ++i) next(policy, fails());
+    require(!offered(policy), "A layer that fails V1 stayed accepted for the frame");
+    for (unsigned run = 0; run != 20; ++run) {
+      next(policy, passes(440));
+      next(policy, passes(440));
+      require(!offered(policy), "Two passing samples in a row brought a failing layer back");
+      next(policy, fails());
+    }
+    // A scene image that passes never brings it back, and breaks a run
+    // (Assassin's Creed Shadows had three such samples within one second).
+    for (const auto &s : {dark(), passes(0).layer_pixels(6, 0)})
+      for (unsigned i = 0; i != 20; ++i) next(policy, s);
+    require(!offered(policy), "Dark frames of a scene image brought the layer back");
+    for (const auto &s : {passes(440), passes(440), dark(), passes(440), passes(440), passes(0).layer_pixels(6, 0), passes(440)})
+      next(policy, s);
+    require(!offered(policy), "A dark frame of a scene image did not break the run");
+    next(policy, fails());
+    require(accepts(policy, kind::ui_layer) && policy.stored() == "ui_layer:10:srgb" && heard == 1 &&
+        policy.counters()[ui_counter::trust_earned] == 1 && !policy.counters()[ui_counter::trust_lapsed],
+      "Setting the layer aside changed its trust");
+    // Any coverage passes: an empty layer, a HUD (The Witcher 3's logged one,
+    // to scale), a HUD beside a glow on no more pixels than its opaque ones,
+    // and a full-screen picture without an opaque pixel (Battlefield 6).
+    for (const auto &s : {passes(0), passes(50).layer_pixels(31, 9), passes(27).layer_pixels(47, 20), passes(1000).layer_pixels(965, 0)}) {
+      for (unsigned i = 0; i != 3; ++i) {
+        require(!offered(policy), "The layer came back before three passing samples");
+        next(policy, s);
+      }
+      require(offered(policy), "Three passing samples in a row did not bring the layer back");
+      for (unsigned i = 0; i != 3; ++i) next(policy, fails());
+    }
+    // Samples without the layer, or with a layer of another signature, say
+    // nothing about it.
+    next(policy, passes(100));
+    next(policy, passes(100));
+    next(policy, sample().alpha(kind::current, 1000));
+    feed(policy, passes(100), tick += 100, 3);
+    require(!offered(policy), "Another signature's sample brought the layer back");
+    next(policy, passes(100));
+    require(offered(policy), "Samples without the layer broke its run");
+
+    // Manual On accepts what is offered, aside or not.
+    for (unsigned i = 0; i != 3; ++i) next(policy, fails());
+    policy.set_manual(true);
+    require(offered(policy), "Manual On left out the layer");
+    policy.set_automatic();
+    require(!offered(policy), "Manual On changed the layer's state");
+    // Forget starts over: the layer earns again without three passing samples
+    // in a row, which would bring back one that was still set aside.
+    policy.forget();
+    for (unsigned i = 0; i != 32; ++i) next(policy, i % 3 == 2 ? fails() : passes(100));
+    require(offered(policy), "A forgotten layer was still set aside after it earned again");
+
+    // Remembered trust is set aside the same way, and failing samples still
+    // do not run its reconfirm clock (A3).
+    alpha_auto_policy restored;
+    restored.restore("ui_layer:10:srgb");
+    require(offered(restored), "Remembered trust did not count from the first frame");
+    for (unsigned i = 0; i != 700; ++i) next(restored, fails());
+    require(!offered(restored) && accepts(restored, kind::ui_layer), "A remembered layer that fails was not set aside, or lapsed");
+    // A layer can earn its trust in short bursts between failing samples, which
+    // do not restart the run (A1). It is then set aside from the start.
+    alpha_auto_policy bursts;
+    for (unsigned i = 0; i != 100; ++i) {
+      next(bursts, i % 10 < 8 ? fails() : passes(100));
+      require(!offered(bursts), "A layer that fails most samples decided once it had earned its trust");
+    }
+    require(accepts(bursts, kind::ui_layer), "The fixture's bursts did not earn the layer's trust");
+
+    // Only the layer: a failing tag or presented alpha stays accepted, since
+    // an accepted declared alpha keeps inferred alpha out (S1).
+    for (const auto k : {kind::ui_alpha, kind::ui_color, kind::backbuffer, kind::current}) {
+      alpha_auto_policy other;
+      for (unsigned i = 0; i != 21; ++i) next(other, sample().alpha(k, 100));
+      for (unsigned i = 0; i != 10; ++i) next(other, sample().alpha(k, 40, 600));
+      require(other.accepted(all, signatures()) == ui_selection::bit(k), "A failing source other than the layer was set aside");
+    }
   }
 
   // A1 void: while an offered declared alpha is V1-invalid, the earning of
@@ -1661,6 +1779,7 @@ int main() {
     declared_sources_are_accepted_by_one_selective_sample();
     inferred_sources_need_a_steady_run();
     a_layer_earns_only_where_its_colour_is_covered();
+    a_failing_layer_is_set_aside_until_it_passes_again();
     an_invalid_declared_alpha_voids_earning();
     acceptance_is_per_signature();
     restore_is_provisional_and_other_entries_are_ignored();

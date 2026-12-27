@@ -3302,6 +3302,81 @@ namespace {
       check_counters(s, "Battlefield 6 layer");
     }
     {
+      // Battlefield 6 again, its layer accepted: gameplay copies are lit on
+      // every pixel, on 36-55% of them beyond their alpha, and fail V1 (here
+      // on all of them), so the layer is set aside;
+      // each later menu, one that covers the whole frame included, has it
+      // back after three passing samples.
+      constexpr std::uint32_t uhd = 3840u * 2160u;
+      alpha_auto_policy session;
+      restore(session, key(kind::ui_layer, pq), 1);
+      const auto menu = [](std::uint32_t covered) {
+        return [covered](const gpu_inputs &in) {
+          synthetic f;
+          f.c.pixels = uhd;
+          f.alpha(kind::ui_layer, covered).opaque(kind::ui_layer, covered).alpha(kind::current, uhd).pre_ui_pixels(89541, covered);
+          return f.words(in);
+        };
+      };
+      const auto gameplay = [](const gpu_inputs &in) {
+        synthetic f;
+        f.c.pixels = uhd;
+        f.alpha(kind::ui_layer, 0, uhd).alpha(kind::current, uhd).pre_ui_pixels(524729, uhd);
+        return f.words(in);
+      };
+      sequence s(session, phased({{13000, menu(6220800)}, {20000, gameplay}, {23000, menu(uhd)}, {30000, gameplay}, {33000, menu(6220800)}}));
+      present p;
+      p.offered = candidate::layer | candidate::current;
+      p.layer_flags = ui_detection::layer_detection_flags(false);
+      p.signatures = signatures_in(pq);
+      run(s, p, 10000, 33000);
+      for (const auto &f : s.frames) {
+        const auto t = f.now_ms;
+        const bool in_menu = t < 13000 || (t >= 20000 && t < 23000) || t >= 30000;
+        const bool returning = (t >= 20000 && t < 20400) || (t >= 30000 && t < 30400);
+        if (in_menu && !returning) {
+          require(f.source == ui_detection::source_layer, "An accepted Battlefield 6 menu had no mask 0.4 s after it opened");
+        } else if (!in_menu && t >= 13400 && !(t >= 23000 && t < 23400)) {
+          require(!f.source && f.decision.none_reason == ui_no_mask::layer_aside, "Battlefield 6's scene image was not set aside in gameplay");
+        }
+      }
+      require(session.stored() == key(kind::ui_layer, pq) && session.counters()[ui_counter::trust_earned] == 1, "Setting the layer aside changed what Battlefield 6 remembers");
+      check_counters(s, "Battlefield 6 menus");
+    }
+    {
+      // Assassin's Creed Shadows (10-28): the remembered layer holds scene
+      // content. It mostly fails V1 (here 11.6% of the frame, colour beyond
+      // the bound). In a few frames at a time only 1.7% lies beyond it and the
+      // glow allowance admits it, with 44% of the frame covered: in those
+      // frames the layer decided and flattened the scene. Now it is set aside
+      // after three failing samples, and the presented alpha, the real HUD,
+      // decides every frame, also through two seconds of frames that pass V1
+      // but are a scene image by their colour (the log has three such samples
+      // within one second; the counts are those of Battlefield 6's near-black
+      // frames).
+      constexpr std::uint32_t uhd = 3840u * 2160u, hud = 182358, scene = 3649681;
+      alpha_auto_policy session;
+      restore(session, key(kind::ui_layer, pq) + "," + key(kind::current, pq), 2);
+      sequence s(session, [](const gpu_inputs &in) {
+        const bool dark = in.now_ms >= 20000 && in.now_ms < 22000;
+        const bool passes = dark || (in.now_ms % 1000 >= 500 && in.now_ms % 1000 < 700);
+        synthetic f;
+        f.c.pixels = uhd;
+        f.alpha(kind::ui_layer, dark ? 5 : scene, passes ? 0 : 961000).opaque(kind::ui_layer, dark ? 0 : 1031716)
+          .alpha(kind::current, hud).pre_ui_pixels(0, dark ? 538 : 3787903);
+        return f.words(in);
+      });
+      present p;
+      p.offered = candidate::layer | candidate::current;
+      p.layer_flags = ui_detection::layer_detection_flags(false);
+      p.signatures = signatures_in(pq);
+      run(s, p, 10000, 40000);
+      for (const auto &f : s.frames) {
+        require(f.source == 4 && f.covered == hud, "Assassin's Creed Shadows' scene layer flattened a frame, or its HUD had no mask");
+      }
+      check_counters(s, "Assassin's Creed Shadows layer");
+    }
+    {
       // A restored tag and presented alpha, the tag invalid in every other
       // half second: the accepted declared tag blocks the presented alpha
       // (S1), so it never decides, whether the tag is valid (the tag decides)

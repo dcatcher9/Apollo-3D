@@ -779,8 +779,9 @@ others, the export stop's own invalidation or a game losing its focus as it pres
 
 INFO
 `FG-switch placement warm-up` lists, per switch, the flat runs after it while depth was shown (the
-placement calibration restarts at a switch between the FG and SR sources; about 1 s is by design,
-docs/reshade-sbs.md), which `Placement flat` counts as calibrations and never drops. Render-size changes
+placement calibrates when another source takes over; about 1 s is by design, docs/reshade-sbs.md;
+since 12-26 not between a viewport's FG and SR depth with one projection), which `Placement flat` counts
+as calibrations and never drops. Render-size changes
 of one depth source (dynamic resolution) keep depth since 10-23 and are no gap: INFO
 `Depth render size` sums the `Sunshine depth render size` lines (changes, Presents held across a
 pending size, the smallest and largest active extent). Before, each change was a
@@ -1119,9 +1120,9 @@ second after its last copy). Each generated presentation, at
 2x and 3x, holds its real frame's SR copy, also after the fixture's window leaves the foreground
 (the export stop invalidates reuse once) and back, with no readiness loss logged. A single accepted
 FG copy amid such frames (Assassin's Creed Shadows, 10-24) shows at its Present and is held while it
-is younger than the source age, and SR depth returns then, four times, with no readiness loss; a
-`MEASURE native-provider SLFG-stray-FG-copy` line counts the Presents not rendered while the placement
-controller settles on the other logical source, as at any FG/SR switch.
+is younger than the source age, and SR depth returns then, four times, with no readiness loss and
+every Present rendered in 3D: both are one camera's copies, so the placement stays (until 12-26 its
+calibration restarted at each switch, and all of these Presents stayed flat).
 
 Then the test add-on's
 `SunshineStreamlineTestPresentBeforeNextCopy` makes a Present of an earlier frame land inside the SR
@@ -2418,8 +2419,8 @@ shown 140-220 ms old before the copy-out (24312303):
 
 The source is the shown rung's: D1, an FG scope's own depth (an FG tag's copy or DLSS-G's input),
 or D2, scene depth (an SR or RR evaluation's input, or a tag's copy outside FG); never the other,
-since FG keeps its viewport while it can supply (`frame_generation_holds`) and a switch between
-them restarts the placement calibration. The record names the shown copy by its capture tick
+since FG keeps its viewport while it can supply (`frame_generation_holds`). The record names the
+shown copy by its capture tick
 (`depth_tick_ms`). The supply log says which copies the presenting queue could certainly read at
 the Present: its own legal source (one that meets no limitation and that no live FG scope keeps
 out) of a frame before the one the Present presents (a copy deferred to its frame's Present, R2,
@@ -3036,7 +3037,8 @@ the source age, the viewport's SR inputs are the scope's (`supply::owned`), as `
 keeps them off-screen, so they leave no readable copy for later Presents, and the loss when
 DLSS-G's compute copy supersedes them is C1's (that copy was readable only frames later; since
 Step 4 it is readable at the next Present ordered after its copy-out). Whether `frame_generation_holds` should keep an FG
-copy over a readable SR copy at all (it spares the placement calibration a switch, and costs these
+copy over a readable SR copy at all (it spares the flat moment at a switch, which since 12-26 is left
+only where a copy has no projection or the two differ in projection or encoding, and costs these
 losses until Step 4) awaits the owner.
 
 FG Off retires only the FG role of the viewport's display lineage (10-28; [Streamline depth
@@ -3070,8 +3072,10 @@ viewport and Streamline FG on another (Clair Obscur: Expedition 33, Stellar Blad
 the NGX copy is no member of the FG input's lineage, so FG Off and On still drop it until the other
 source's first readable copy (31-234 ms per toggle in the 10-22 logs, unmeasured on today's build;
 copies of one retained source resource would prove one lineage, which awaits the owner's ruling);
-the placement calibration that restarts at each FG switch (about 1 s flat per toggle in the 10-22
-logs) is by design (owner 10-28, reviewed 10-31), listed per switch by the readiness report; an API owner held while
+the placement calibration at an FG switch to another provider's depth, to depth without a projection
+or to another projection (about 1 s flat per toggle in the 10-22 logs) is by design (owner 10-28,
+reviewed 10-31; since 12-26 a viewport's FG and SR depth with one projection share it), listed per
+switch by the readiness report; an API owner held while
 every attempt is refused before its slot exists (Battlefield 6, 10-22) is queued with its log
 signature.
 
@@ -3776,7 +3780,9 @@ serial is 30 there); each Present establishes any selected copy, as
   [`scene_depth_source.h`](scene_depth_source.h): FG depth `(1 << 63) | viewport` from
   `fg_depth_key`, Streamline scene depth 0 and NGX its feature generation. Through its own inverse
   it checks the round trip and that no two keys a frame carries share a provider, viewport and
-  `source_id`.
+  `source_id`. It also pins which sources are one camera (`camera_source_id`: a viewport's Streamline
+  FG and scene depth, never another viewport's or an NGX feature's) and when two projections are the
+  same (`same_projection`).
 
 - [`test_freshness.cpp`](test_freshness.cpp) (`reshade_freshness`) pins each named time limit of
   [`freshness.h`](freshness.h): its value and, for each edge its call sites keep (below or at most

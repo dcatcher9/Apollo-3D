@@ -717,6 +717,156 @@ namespace sunshine_exporter {
       refused([](auto &f, auto &, auto &) { ++f.scene_source[0]; }, 1100, "Another epoch's scene was held");
     }
 
+    // A viewport's FG copy and its SR copy are one camera's depth, each
+    // decoded with its own coefficients: a switch between them keeps the
+    // placement calibration, the stereo strength and the UI plane's scope
+    // (The Witcher 3 11-02: every such switch in play was flat for 1 s and
+    // then faded in). Any other source starts its own calibration, and so
+    // does the other copy once it brings another projection.
+    static void one_camera_keeps_its_placement_across_its_copies() {
+      using sunshine_scene_depth::provider_kind;
+      runtime_fixture::empty_runtime runtime;
+      publisher_t publisher;
+      runtime_t proof;
+      proof.frame_strength = 37.f;
+      proof.width = 1920; proof.height = 1080;
+      const auto copy = [](std::uint64_t source_id, double raw_scale, double raw_bias) {
+        sunshine_depth::frame_depth depth;
+        depth.ready = true;
+        depth.provided.provider = provider_kind::streamline;
+        depth.provided.epoch = depth.projection.epoch = 3;
+        depth.provided.viewport = depth.projection.viewport = 2;
+        depth.provided.source_id = source_id;
+        depth.provided.sequence = 1; // A provider's capture, not Generic's.
+        depth.projection.supplied = true;
+        depth.projection.A = -.01;
+        depth.projection.B = .2;
+        depth.projection.raw_scale = raw_scale;
+        depth.projection.raw_bias = raw_bias;
+        return depth;
+      };
+      const auto coefficients = [](const sunshine_depth::frame_depth &depth) {
+        const auto &p = depth.projection;
+        return sunshine_projection_depth::make(p.encoding, p.A, p.B, p.raw_scale, p.raw_bias);
+      };
+      // One camera; the FG copy stores its depth inverted.
+      const auto sr = copy(0, 1, 0), fg = copy(sunshine_scene_depth::fg_source_id(2), -1, 1);
+      std::uint64_t sequence = 0, now = 1000;
+      const auto resolve = [&](sunshine_depth::frame_depth depth) {
+        depth.provided.sequence = ++sequence;
+        depth.provided.tick = now;
+        return publisher.resolve_raw_scene(&runtime, proof, depth, sunshine_game3d::depth_output::describe(depth), true, now);
+      };
+      // One measured capture of the copy: inverse distances 0.5 to 2 around 1.
+      const auto measure = [&](const sunshine_depth::frame_depth &depth) {
+        const auto camera = coefficients(depth);
+        sunshine_game3d::depth_input::sample measured;
+        measured.metadata = depth.provided;
+        measured.projection = depth.projection;
+        measured.id = ++sequence;
+        measured.tick = now;
+        const auto raw = [&](float inverse) { return inverse / camera.inverseB + camera.shader_A; };
+        measured.range_valid = true;
+        measured.range_min = std::min(raw(.5f), raw(2.f));
+        measured.range_max = std::max(raw(.5f), raw(2.f));
+        auto &m = measured.moments;
+        m.supplied = m.valid = true;
+        m.A = camera.shader_A; m.inverseB = camera.inverseB;
+        m.count = 1920u * 1080u;
+        m.sum = double(m.count);
+        m.sum_squares = double(m.count) * 1.25;
+        m.tiles_x = 32; m.tiles_y = 18;
+        return proof.projection_policy.observe(placement_sample(measured), now);
+      };
+      // Presents of one copy every 50 ms, each measured.
+      const auto show = [&](const sunshine_depth::frame_depth &depth, unsigned presents) {
+        scene_parameters_t scene;
+        for (unsigned i = 0; i != presents; ++i) {
+          scene = resolve(depth);
+          measure(depth);
+          now += 50;
+        }
+        return scene;
+      };
+      // The 750 ms calibration, then the 0.5 s fade.
+      require(!show(sr, 1).ready && show(sr, 40).blend == 1.f, "The fixture's SR copy did not calibrate and fade in");
+      const auto before = resolve(sr);
+      const auto same_ui_scope = [&](const sunshine_depth::frame_depth &a, const sunshine_depth::frame_depth &b) {
+        const auto scope = [&](const sunshine_depth::frame_depth &depth) {
+          return resolve_ui_observation(sunshine_game3d::depth_output::describe(depth), {}, before, 17, now);
+        };
+        return sunshine_game3d::ui_adaptive::same_scope(scope(a), scope(b));
+      };
+      // An inverted copy decodes to the same distances up to rounding.
+      const auto same = [](float a, float b) { return std::abs(a - b) <= 1e-6f * std::abs(b); };
+      const auto kept = [&](const sunshine_depth::frame_depth &to) {
+        const auto own = coefficients(to);
+        const auto switched = resolve(to);
+        require(switched.ready && switched.blend == 1.f && same(switched.scale, before.scale) && same(switched.zero[1], before.zero[1]),
+          "A switch between a viewport's FG and SR copies restarted its placement or its fade");
+        require(switched.projection == std::array<float, 2>{own.shader_A, own.inverseB},
+          "A copy was decoded with the other copy's coefficients");
+        require(measure(to) == sunshine_projection_depth::center_status::ready, "The kept calibration refused the new copy's measurement");
+        now += 50;
+      };
+      kept(fg);
+      kept(sr);
+      require(same_ui_scope(sr, fg), "A switch between a viewport's FG and SR copies restarted the UI plane");
+      // Both copies keep their own capture identity: a hold or a reuse never
+      // decodes one copy with the other's coefficients.
+      require(sunshine_game3d::depth_output::describe(sr).scene_source[1] != sunshine_game3d::depth_output::describe(fg).scene_source[1],
+        "A viewport's two copies had one capture identity");
+      // The first FG copy can lack its own camera (Resident Evil Requiem and
+      // The Witcher 3 at start): that Present is flat, and the next one goes
+      // on at the strength and the calibration the camera had.
+      auto unpaired = fg;
+      unpaired.projection.supplied = false;
+      const auto flat = resolve(unpaired);
+      require(!flat.ready && flat.blend == 0.f, "A copy without its camera was rendered");
+      now += 10;
+      kept(fg);
+      // A cut to another camera within one copy converges without a restart.
+      // At a switch it starts over: the gain learned for the last camera can
+      // be far too strong for the new one (Resident Evil Requiem 14:49:54
+      // turns FG on at the cut from its menu, near plane 0.1, into play, near
+      // plane 0.01, whose gain is a fifth).
+      auto cut_fg = fg, cut_sr = sr;
+      cut_fg.projection.A = cut_sr.projection.A = -.001;
+      cut_fg.projection.B = cut_sr.projection.B = .02;
+      const auto cut = resolve(cut_fg);
+      require(cut.ready && cut.blend == 1.f && same(cut.scale, before.scale), "A cut within one copy restarted its placement");
+      now += 50;
+      kept(cut_sr);
+      const auto cut_with_switch = resolve(fg);
+      require(!cut_with_switch.ready && cut_with_switch.blend == 0.f,
+        "Another camera took over the calibration at a switch between the copies");
+      require(show(fg, 40).blend == 1.f, "The new camera did not calibrate");
+      // One other coefficient is another camera too: with an infinite far
+      // plane the offset is always 0, and only the scale has the near plane.
+      for (const bool scale : {true, false}) {
+        auto other = sr;
+        (scale ? other.projection.B : other.projection.A) *= .5;
+        require(!resolve(other).ready, "A camera with one other coefficient took over the calibration at a switch");
+        require(show(fg, 40).blend == 1.f, "The camera did not calibrate again");
+      }
+      // Anything else is another camera or another unit.
+      auto other_epoch = fg, other_viewport = fg, other_viewports_fg = fg, linear = sr, ngx = sr, other_provider = sr;
+      other_epoch.provided.epoch = other_epoch.projection.epoch = 4;
+      other_viewport.provided.viewport = other_viewport.projection.viewport = 1;
+      other_viewport.provided.source_id = sunshine_scene_depth::fg_source_id(1);
+      other_viewports_fg.provided.source_id = sunshine_scene_depth::fg_source_id(1);
+      linear.projection.encoding = sunshine_scene_depth::depth_encoding::linear_distance;
+      ngx.provided.provider = other_provider.provided.provider = provider_kind::ngx;
+      ngx.provided.source_id = sunshine_scene_depth::fg_source_id(2);
+      for (const auto *other : {&other_epoch, &other_viewport, &other_viewports_fg, &linear, &ngx, &other_provider}) {
+        require(show(sr, 40).blend == 1.f, "The fixture's SR copy did not calibrate again");
+        const auto switched = resolve(*other);
+        require(!switched.ready && switched.blend == 0.f, "Another source took over the viewport's calibration");
+        // The UI plane's scope knows no unit and no provider (an NGX feature's id is never 0).
+        require(other == &linear || other == &other_provider || !same_ui_scope(sr, *other), "Another source took over the UI plane's scope");
+      }
+    }
+
     static void automatic_raw_and_matrix_resolver(bool native_cropped = false) {
       runtime_fixture::empty_runtime runtime;
       publisher_t publisher;
@@ -2667,6 +2817,7 @@ int main(int argc, char **argv) {
       publisher_tests::retained_depth_decision();
       publisher_tests::pending_scene_identity();
       publisher_tests::camera_missing_holds_projection_scene();
+      publisher_tests::one_camera_keeps_its_placement_across_its_copies();
       publisher_tests::automatic_raw_and_matrix_resolver();
       publisher_tests::automatic_raw_and_matrix_resolver(true);
       std::puts("PASS: current scene strength and cached FG publication (CPU only)");
@@ -2708,6 +2859,7 @@ int main(int argc, char **argv) {
     publisher_tests::automatic_ui_lifetime();
     publisher_tests::pending_scene_identity();
     publisher_tests::camera_missing_holds_projection_scene();
+    publisher_tests::one_camera_keeps_its_placement_across_its_copies();
     publisher_tests::automatic_raw_and_matrix_resolver();
     publisher_tests::automatic_raw_and_matrix_resolver(true);
     publisher_tests::session_teardown_ownership();

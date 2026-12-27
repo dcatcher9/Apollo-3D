@@ -30,9 +30,10 @@ namespace sunshine_game3d {
   // valid inferred alpha (presented_blocked: every such declared alpha was
   // V1-invalid, since a valid one decides); an offered, accepted alpha was
   // V1-invalid (trusted_invalid); the offered offscreen UI
-  // layer was V1-invalid (layer_aside); an offered, unaccepted candidate was
-  // valid and selective, so its acceptance is still being earned
-  // (unaccepted); a HUD-less image was offered (difference_failed); an
+  // layer was V1-invalid and not accepted for the frame (layer_aside); an
+  // offered, unaccepted candidate was valid and selective, so its acceptance
+  // is still being earned, or it is a layer that is set aside (unaccepted,
+  // alpha_auto_policy::observe); a HUD-less image was offered (difference_failed); an
   // unaccepted valid alpha was empty or nearly full (ambiguous); no alpha was
   // offered (no_candidate); otherwise other. The indices are the GPU word
   // order, not that priority.

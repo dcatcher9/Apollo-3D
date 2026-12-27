@@ -10,8 +10,9 @@ namespace sunshine_raw_scene {
   // is gradual; this never blends an old depth/color frame into a new one.
   // The ramp restarts after depth was lost: Presents shown without ready
   // depth for more than 250 ms, counted from the first of them (a pause
-  // after one counts, as its flat image stayed on screen), a clock rollback
-  // or a basis change. A pause in Presents alone loses no depth: the last
+  // after one counts, as its flat image stayed on screen), a clock rollback,
+  // or ready depth on the other basis.
+  // A pause in Presents alone loses no depth: the last
   // ready Present's stereo image stays on screen through it, so when the
   // first Present after it has ready depth on the same basis, strength
   // continues (owner ruling 10-27; until then any Present gap over 250 ms
@@ -24,8 +25,11 @@ namespace sunshine_raw_scene {
     float update(bool ready, std::uint64_t now_ms, stereo_basis basis = stereo_basis::raw) noexcept {
       // Switching between estimated raw controls and validated projection
       // controls must not inherit full strength from the other numeric basis.
+      // A Present without ready depth shows neither, so it is a loss on the
+      // ramp's own basis: the first copy after an FG/SR switch can lack its
+      // camera, and its one flat Present must not restart the ramp.
       // Physical depth-buffer rotation deliberately is not part of this key.
-      if (basis != basis_) { *this = {}; basis_ = basis; }
+      if (ready && basis != basis_) { *this = {}; basis_ = basis; }
       const bool backwards = have_time_ && now_ms < previous_ms_;
       // A loss starts at the first Present shown without ready depth, never
       // at the last ready one: a pause before that Present showed stereo
@@ -48,9 +52,8 @@ namespace sunshine_raw_scene {
       have_ready_ = have_ready_ || ready;
       return ready ? float(elapsed_ms_) / 500.f : 0.f;
     }
-    // A Present its caller showed without Game 3D stereo, on the basis the
-    // ramp has (no basis change of its own).
-    void shown_without_depth(std::uint64_t now_ms) noexcept { update(false, now_ms, basis_); }
+    // A Present its caller showed without Game 3D stereo.
+    void shown_without_depth(std::uint64_t now_ms) noexcept { update(false, now_ms); }
 #if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
     // Test view only (the test add-on's per-Present trace,
     // game3d_test_render.h): the ramp's phase without its times. none: it

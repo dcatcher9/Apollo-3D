@@ -295,7 +295,7 @@ namespace {
         text(ui_no_mask::trusted_invalid, candidate::ui_alpha) == "No usable UI mask (the UI alpha tag is unusable in this frame)" &&
         text(ui_no_mask::presented_blocked, candidate::backbuffer) ==
           "No usable UI mask (the UI tag is unusable in this frame and holds back the real-input alpha)" &&
-        text(ui_no_mask::layer_aside, candidate::layer) == "No usable UI mask (the UI layer holds no UI alpha)" &&
+        text(ui_no_mask::layer_aside, candidate::layer) == "No usable UI mask (the UI layer is unusable in this frame)" &&
         text(ui_no_mask::difference_failed, candidate::hudless) ==
           "No usable UI mask (the HUD-less difference does not isolate UI)" &&
         text(ui_no_mask::gate_no_hold, candidate::layer) ==

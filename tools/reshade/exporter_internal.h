@@ -66,6 +66,10 @@ namespace sunshine_exporter {
     sunshine_provided_raw::retained_policy provided_raw_policy;
     sunshine_projection_depth::controller projection_policy;
     sunshine_projection_depth::domain projection_domain;
+    // The copy projection_policy placed last (its exact source id) and that
+    // copy's projection: follow_camera compares them at an FG/SR switch.
+    std::uint64_t projection_copy = 0;
+    double projection_A = 0, projection_B = 0;
     sunshine_diagnostics::log_gate projection_log;
     // API captures without their own camera that kept the projection scene.
     std::uint64_t camera_missing_holds = 0;

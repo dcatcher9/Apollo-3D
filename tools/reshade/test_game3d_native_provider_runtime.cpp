@@ -3545,10 +3545,8 @@ namespace {
           // The first frame's SR evaluation still came while the previous
           // frame's FG copy owned the viewport; the next ones' SR copies are
           // fresh, yet every Present holds the last FG copy until it is older
-          // than the source age, and SR's fresh depth follows. The placement
-          // controller keys its calibration by logical source (projection
-          // domain), so it settles on SR's after the switch, as at any FG/SR
-          // switch; the provider's depth never lapses meanwhile.
+          // than the source age, and SR's fresh depth follows; the provider's
+          // depth never lapses meanwhile.
           {
             const auto started = clock.now();
             status first;
@@ -3644,11 +3642,11 @@ namespace {
             require(held >= 2, "SR returned at the first frame whose SR copy was fresh, while the FG copy could be held");
           }
           require(readiness_losses() == losses_before_stray, "A single FG copy amid frames without one lost depth");
-          // Each switch restarts the placement controller's calibration of the
-          // other logical source (projection domain), as any FG/SR switch
-          // does; it settles on SR again.
-          std::printf("MEASURE native-provider SLFG-stray-FG-copy presents=%u unrendered_while_placement_settles=%u\n",
-            presents, unrendered);
+          // Both copies are one camera's depth, so every switch keeps the
+          // placement (until 12-26 each restarted its calibration: about 1 s
+          // flat, then a fade).
+          std::printf("MEASURE native-provider SLFG-stray-FG-copy presents=%u unrendered=%u\n", presents, unrendered);
+          require(!unrendered, "A switch between a viewport's FG and SR depth restarted its placement calibration");
           settle_route("SLFG-stray-FG-copy-settled", false);
           // Assassin's Creed Shadows (10-24): DLSS-G presents earlier frames on
           // its own thread while the game's SR evaluation records the copy of

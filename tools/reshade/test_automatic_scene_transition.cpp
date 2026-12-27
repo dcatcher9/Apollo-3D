@@ -96,5 +96,19 @@ int main() {
   route.shown_without_depth(3480);
   route.shown_without_depth(3700);
   check(route.update(true, 3740, basis::projection), 0);
+  // So does a Present without ready depth that asked for the other basis: it
+  // showed neither (the first copy after an FG/SR switch can lack its camera).
+  check(route.update(true, 4240, basis::projection), .5f);
+  check(route.update(true, 4490, basis::projection), 1);
+  check(route.update(false, 4500, basis::raw), 0);
+  check(route.update(true, 4510, basis::projection), 1);
+  // It shifts no basis change: ready stereo on the other basis starts at 0.
+  check(route.update(false, 4520, basis::raw), 0);
+  check(route.update(true, 4530, basis::raw), 0);
+  check(route.update(true, 5030, basis::raw), .5f);
+  check(route.update(true, 5280, basis::raw), 1);
+  check(route.update(false, 5290, basis::projection), 0);
+  check(route.update(false, 5530, basis::projection), 0);
+  check(route.update(true, 5541, basis::raw), 0); // 251 ms since the first flat Present.
   std::cout << "Automatic stereo recovery timing passed\n";
 }

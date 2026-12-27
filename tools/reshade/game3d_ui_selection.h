@@ -288,7 +288,8 @@ namespace sunshine_game3d::ui_selection {
   }
   static_assert(pre_ui_match(90u, 50u, 100u) && !pre_ui_match(89u, 100u, 100u) && !pre_ui_match(100u, 49u, 100u) &&
     !pre_ui_match(0u, 0u, 0u));
-  // A1, an offscreen layer's earning sample: its colour without coverage
+  // A scene image in an offscreen layer (A1: it earns nothing; A2: it does not
+  // bring back a layer that was set aside): its colour without coverage
   // outnumbers its opaque pixels. That is V1's comparison of the pixels beyond
   // the premultiplied bound with the opaque ones, without V1's allowance of 1%
   // of the frame (which keeps a decision through an additive glow beside the

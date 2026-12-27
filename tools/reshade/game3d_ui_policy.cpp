@@ -34,8 +34,11 @@ namespace sunshine_game3d {
     std::lock_guard<std::mutex> lock(mutex_);
     if (manual_) return *manual_ ? offered & ui_selection::candidate_bits : 0u;
     std::uint32_t result = 0;
-    for (const auto k : ui_selection::draw_order)
-      if ((offered & ui_selection::bit(k)) && accepts_locked(signatures.of(k))) result |= ui_selection::bit(k);
+    for (const auto k : ui_selection::draw_order) {
+      if (!(offered & ui_selection::bit(k))) continue;
+      const auto *e = find(signatures.of(k));
+      if (e && e->accepted && !e->set_aside) result |= ui_selection::bit(k);
+    }
     return result;
   }
 
@@ -194,6 +197,14 @@ namespace sunshine_game3d {
     }
   }
 
+  void alpha_auto_policy::layer_checked(entry &e, bool valid, bool scene_image) {
+    const bool opposite = e.set_aside ? valid && !scene_image : !valid;
+    e.opposite = opposite ? e.opposite + 1 : 0;
+    if (e.opposite != alpha_trust_samples) return;
+    e.set_aside = !e.set_aside;
+    e.opposite = 0;
+  }
+
   void alpha_auto_policy::observe_locked(const alpha_auto_decision::detection_evidence &evidence, std::uint32_t pixels, std::uint64_t tick_ms,
       const candidate_signatures &signatures) {
     using ui_selection::kind;
@@ -217,11 +228,17 @@ namespace sunshine_game3d {
         declared[declared_count++] = alpha_counts_of(evidence, k).covered;
     for (const auto k : ui_selection::draw_order) {
       if (!ui_selection::alpha_kind(k) || !(offered & ui_selection::bit(k))) continue;
+      const auto covered = alpha_counts_of(evidence, k).covered;
+      // A layer whose colour without coverage outnumbers its opaque pixels is
+      // a scene image in the cleared target, not UI.
+      const bool scene_image = k == kind::ui_layer &&
+        ui_selection::layer_uncovered_color(evidence.pre_ui_image_lit, covered, evidence.layer_opaque);
+      if (k == kind::ui_layer)
+        if (auto *layer = find(signatures.of(k))) layer_checked(*layer, !(invalid & ui_selection::bit(k)), scene_image);
       // A3: an alpha offered but invalid can neither earn nor be refuted,
       // so it is not testable and its reconfirm clock does not count.
       if (invalid & ui_selection::bit(k)) continue;
       auto &e = at(signatures.of(k));
-      const auto covered = alpha_counts_of(evidence, k).covered;
       // A2: every judged kind (all alpha but the one-frame-late layer copy,
       // E2) meets the one-way test, with strong pixels to test; inferred
       // alpha also the declared alphas' coverage.
@@ -250,11 +267,8 @@ namespace sunshine_game3d {
           continue;
         }
       }
-      if (k == kind::ui_layer && ui_selection::selective(covered, pixels) &&
-          ui_selection::layer_uncovered_color(evidence.pre_ui_image_lit, covered, evidence.layer_opaque)) {
-        // A layer whose colour without coverage outnumbers its opaque
-        // pixels is a scene image in the cleared target, not UI: it earns
-        // nothing and restarts the run, as a full sample does.
+      if (scene_image && ui_selection::selective(covered, pixels)) {
+        // It earns nothing and restarts the run, as a full sample does.
         e.earned = {};
         ++counters_[ui_counter::trust_uncovered_color];
       } else if (ui_selection::selective(covered, pixels)) {

@@ -2023,9 +2023,9 @@ class ReadinessReport(unittest.TestCase):
         searching = [ui(t, 0, 0, (0, 0, 0, 0), 0x0, 0x0, detection='searching', fg=1)
                      for t in ('10:00:08', '10:00:14')]
         gaps = run(BASE + [unprotected] + searching)['UI protection gaps']
-        self.assertTrue(gaps.times[0].endswith('FG on: searching; last sample: UI layer covers 100% (not accepted); '
-                                               'current alpha covers 100% (not accepted) (reason gate no hold: UI '
-                                               'layer)'), gaps.times)
+        self.assertTrue(gaps.times[0].endswith('FG on: searching; last sample: UI layer covers 100% (not accepted or '
+                                               'set aside); current alpha covers 100% (not accepted) (reason gate no '
+                                               'hold: UI layer)'), gaps.times)
 
     def test_session_end_cost_and_settling_status(self):
         # An Unreal game ends its process after ReShade tore its runtimes down but before ReShade's own exit line.

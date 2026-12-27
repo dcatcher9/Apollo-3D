@@ -63,6 +63,10 @@ namespace sunshine_exporter {
   };
   placement_report report(const sunshine_raw_scene::output &state);
   placement_report report(const sunshine_projection_depth::center_output &center);
+
+  // The projection controller's sample of one measured capture, in the
+  // calibration domain of the camera that capture shows.
+  sunshine_projection_depth::sample placement_sample(const sunshine_game3d::depth_input::sample &measured);
   sunshine_game3d::automatic_scale describe_scale(sunshine_game3d::automatic_scale_basis basis,
       const placement_report &placement, double normalization);
 

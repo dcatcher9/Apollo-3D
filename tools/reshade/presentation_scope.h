@@ -456,9 +456,10 @@ namespace sunshine_streamline::depth_capture {
   // since FG On (policy.enabled_tick), younger than the source age, that copy
   // is held over a fresh or pending ordinary candidate. A frame without an FG
   // copy is then held as any missing frame of a source is, instead of
-  // switching the viewport's source (which restarts the placement
-  // calibration) to SR and back. policy: the confirmed FG policy, not the
-  // silent scope's selection.
+  // switching the viewport's source to SR and back (each switch leaves depth
+  // without a projection flat: about 1 s at a source's first use, later until
+  // a sample captured after it arrives).
+  // policy: the confirmed FG policy, not the silent scope's selection.
   inline bool frame_generation_holds(const sunshine_game3d::depth_output::retained_depth &previous, selection_policy policy, std::uint64_t now) {
     const auto &before = previous.metadata;
     return policy.require_frame_generation && policy.epoch && sunshine_game3d::depth_output::frame_generation_copy(previous, now) &&

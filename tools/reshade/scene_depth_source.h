@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include "scene_feedback.h"
 #include "depth_encoding.h"
@@ -55,6 +57,14 @@ namespace sunshine_scene_depth {
   constexpr bool is_fg_source(std::uint64_t source_id, std::uint32_t viewport) {
     return source_id == fg_source_id(viewport);
   }
+  // The source_id of the camera a frame shows. A viewport's FG depth and its
+  // scene depth (id 0) are copies of one camera's depth, each decoded with
+  // its own copy's projection, so what is learned about that camera (the
+  // placement calibration while the projection stays, the UI plane) continues
+  // across a switch between them. Any other id names its own camera.
+  constexpr std::uint64_t camera_source_id(provider_kind provider, std::uint32_t viewport, std::uint64_t source_id) {
+    return provider == provider_kind::streamline && is_fg_source(source_id, viewport) ? 0 : source_id;
+  }
   // Whether source_id is a viewport's FG depth (encode_source_id of
   // fg_depth_key), and that viewport.
   constexpr bool fg_depth_viewport(std::uint64_t source_id, std::uint32_t &viewport) {
@@ -107,6 +117,15 @@ namespace sunshine_scene_depth {
     // paired camera matrices are available. supplied still means camera data.
     depth_encoding encoding{depth_encoding::device};
   };
+  // Whether two frames have one projection (depth_offset, depth_scale), up to
+  // the last bits a matrix rebuilt every frame can differ in. A reversed
+  // camera's offset is a small multiple of 2^-23, so there any step is another
+  // projection: four steps are all that tells Battlefield 6's menu camera from
+  // its play camera, whose stereo scales are 52.6 and 0.82.
+  inline bool same_projection(double offset, double scale, double other_offset, double other_scale) {
+    const auto close = [](double a, double b) { return std::abs(a - b) <= 1e-6 * std::max(std::abs(a), std::abs(b)); };
+    return close(offset, other_offset) && close(scale, other_scale);
+  }
   struct resource_description {
     std::uint64_t native{};
     std::uint32_t width{}, height{};

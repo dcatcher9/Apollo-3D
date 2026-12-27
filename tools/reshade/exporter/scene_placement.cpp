@@ -7,6 +7,49 @@
 #include "../exporter_internal.h"
 
 namespace sunshine_exporter {
+  namespace {
+    sunshine_projection_depth::domain calibration_domain(const sunshine_depth::frame_depth::projection_t &projection,
+        const sunshine_scene_depth::frame &source) {
+      return {projection.epoch, projection.viewport, projection.encoding, source.provider,
+        sunshine_scene_depth::camera_source_id(source.provider, projection.viewport, source.source_id)};
+    }
+
+    // The projection controller calibrates one camera. It starts over for
+    // another domain, and when a viewport's other copy brings another
+    // projection: the game then cut to another camera with the FG/SR switch
+    // (docs/reshade-sbs.md, One camera's FG and SR copies).
+    sunshine_projection_depth::domain follow_camera(runtime_t &proof, const sunshine_depth::frame_depth &depth,
+        std::uint64_t now) {
+      const auto domain = calibration_domain(depth.projection, depth.provided);
+      const bool cut_with_switch = depth.provided.source_id != proof.projection_copy &&
+        !sunshine_scene_depth::same_projection(depth.projection.A, depth.projection.B, proof.projection_A, proof.projection_B);
+      if (!(domain == proof.projection_domain) || cut_with_switch) {
+        proof.projection_domain = domain;
+        proof.projection_policy.reset(domain, now);
+        proof.raw_reentry = {};
+      }
+      proof.projection_copy = depth.provided.source_id;
+      proof.projection_A = depth.projection.A;
+      proof.projection_B = depth.projection.B;
+      return domain;
+    }
+  }
+
+  sunshine_projection_depth::sample placement_sample(const sunshine_game3d::depth_input::sample &measured) {
+    sunshine_projection_depth::sample sample;
+    sample.id = measured.id; sample.capture_ms = measured.tick;
+    sample.logical_domain = calibration_domain(measured.projection, measured.metadata);
+    sample.projection = sunshine_projection_depth::make(measured.projection.encoding, measured.projection.A,
+      measured.projection.B, measured.projection.raw_scale, measured.projection.raw_bias);
+    sample.range_supplied = true;
+    sample.range_valid = measured.range_valid;
+    sample.range_min = measured.range_min;
+    sample.range_max = measured.range_max;
+    sample.moments = measured.moments;
+    sample.feedback = measured.metadata.feedback;
+    return sample;
+  }
+
   sunshine_game3d::ui_adaptive::source resolve_ui_observation(const sunshine_game3d::depth_output::shown_depth &shown,
       const sunshine_game3d::ui_adaptive::source &previous, const scene_parameters_t &scene,
       std::uint64_t raw_basis_epoch, std::uint64_t now) {
@@ -169,13 +212,7 @@ namespace sunshine_exporter {
 #if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
     if (take_recalibration(runtime)) {
       if (projection_provided) {
-        const sunshine_projection_depth::domain domain{depth.projection.epoch, depth.projection.viewport,
-          depth.projection.encoding, depth.provided.provider, depth.provided.source_id};
-        if (!(domain == proof.projection_domain)) {
-          proof.projection_domain = domain;
-          proof.projection_policy.reset(domain, now);
-        }
-        proof.projection_policy.reset_reference(domain, now);
+        proof.projection_policy.reset_reference(follow_camera(proof, depth, now), now);
         proof.provided_raw_policy.discard(now);
         proof.raw_reentry = {};
         log(reshade::log::level::info, "Sunshine 3D Streamline: user requested Recenter; acquiring a fresh nearest-depth gain reference and screen plane");
@@ -310,33 +347,14 @@ namespace sunshine_exporter {
     projection::center_output center;
     const bool linear = depth.projection.encoding == sunshine_scene_depth::depth_encoding::linear_distance;
     if (depth.ready && (depth.projection.supplied || linear)) {
-      const projection::domain domain{depth.projection.epoch, depth.projection.viewport,
-        depth.projection.encoding, depth.provided.provider, depth.provided.source_id};
-      if (!(domain == proof.projection_domain)) {
-        proof.projection_domain = domain;
-        proof.projection_policy.reset(domain, now);
-        proof.raw_reentry = {};
-      }
+      const auto domain = follow_camera(proof, depth, now);
       coefficients = projection::make(depth.projection.encoding, depth.projection.A, depth.projection.B,
         depth.projection.raw_scale, depth.projection.raw_bias);
       proof.projection_policy.configure(budget);
       proof.projection_policy.synchronize_feedback(depth.provided.feedback);
       sunshine_game3d::depth_input::sample measured;
-      if (sunshine_game3d::depth_input::latest_sample(runtime, measured) && measured.moments.supplied) {
-        projection::sample sample;
-        sample.id = measured.id; sample.capture_ms = measured.tick;
-        sample.logical_domain = {measured.projection.epoch, measured.projection.viewport,
-          measured.projection.encoding, measured.metadata.provider, measured.metadata.source_id};
-        sample.projection = projection::make(measured.projection.encoding, measured.projection.A, measured.projection.B,
-          measured.projection.raw_scale, measured.projection.raw_bias);
-        sample.range_supplied = true;
-        sample.range_valid = measured.range_valid;
-        sample.range_min = measured.range_min;
-        sample.range_max = measured.range_max;
-        sample.moments = measured.moments;
-        sample.feedback = measured.metadata.feedback;
-        proof.projection_policy.observe(sample, now);
-      }
+      if (sunshine_game3d::depth_input::latest_sample(runtime, measured) && measured.moments.supplied)
+        proof.projection_policy.observe(placement_sample(measured), now);
       center = proof.projection_policy.evaluate(domain, coefficients, now);
       ready = center.ready;
     } else {

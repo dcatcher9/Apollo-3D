@@ -34,7 +34,7 @@ namespace sunshine_game3d::depth_output {
     input.tick_ms = depth.provided.tick;
     input.epoch = depth.provided.epoch;
     input.revision = depth.provided.observation_revision;
-    input.source_id = depth.provided.source_id;
+    input.source_id = sunshine_scene_depth::camera_source_id(depth.provided.provider, depth.provided.viewport, depth.provided.source_id);
     input.sequence = depth.provided.sequence;
     input.viewport = depth.provided.viewport;
     if (shown.generic_ui) {
