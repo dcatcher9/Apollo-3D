@@ -49,6 +49,7 @@ namespace sunshine_game3d {
     std::atomic<const char *> test_fail_step{nullptr};
     std::atomic<unsigned> test_step_delay_ms{0}, test_builds_started{0};
     std::atomic<bool> test_present_thread{false}, test_fail_pq_image{false};
+    std::atomic<unsigned long> test_release_thread{0};
 #endif
   }
   struct renderer::impl {
@@ -293,6 +294,9 @@ namespace sunshine_game3d {
         (!completion.handle || device->get_completed_fence_value(completion) >= sequence);
     }
     ~impl() {
+#ifdef SUNSHINE_GAME3D_RENDERER_TEST
+      test_release_thread.store(GetCurrentThreadId());
+#endif
       if (profile_heap.handle) device->destroy_query_heap(profile_heap);
       for (auto &[resource, view] : backbuffers) device->destroy_resource_view(view);
       for (auto &[resource, view] : export_views) device->destroy_resource_view(view);
@@ -1370,6 +1374,8 @@ namespace sunshine_game3d {
   // from its start until it is adopted or ends, so that a destroyed device
   // can wait for the one step in progress (renderer::device_destroyed). The
   // setup records no GPU work: an unwanted build is destroyed without a wait.
+  // A renderer that is no longer needed goes the same way: as a build without
+  // steps that nobody wants (renderer::discard).
   struct renderer::build_job {
     enum class phase { running, ready, failed, released };
     using clock = std::chrono::steady_clock;
@@ -1403,6 +1409,31 @@ namespace sunshine_game3d {
     }
     static double since(clock::time_point from) {
       return std::chrono::duration<double, std::milli>(clock::now() - from).count();
+    }
+    // Why device's jobs run on the present thread (nullptr: on a pool thread).
+    static const char *present_thread_reason(api::device *device) {
+      // A single-threaded device must not be called from another thread.
+      if (device->get_api() == api::device_api::d3d11 &&
+          (reinterpret_cast<ID3D11Device *>(device->get_native())->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED))
+        return "single-threaded device";
+#ifdef SUNSHINE_GAME3D_RENDERER_TEST
+      if (test_present_thread.load()) return "fixture";
+#endif
+      return nullptr;
+    }
+    // Registers a job and hands it to a pool thread; false without one.
+    static bool submit(const std::shared_ptr<build_job> &job) {
+      auto &r = registry();
+      {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        r.jobs.push_back(job);
+      }
+      auto *context = new std::shared_ptr<build_job>(job);
+      if (sunshine_game3d::pool::submit(sunshine_game3d::pool::family::renderer_build, task, context)) return true;
+      delete context;
+      std::lock_guard<std::mutex> lock(r.mutex);
+      job->unregister();
+      return false;
     }
     // Requires the registry's mutex.
     void unregister() {
@@ -1492,11 +1523,12 @@ namespace sunshine_game3d {
     if (cached_ && !cached_->idle()) cached_.release();
   }
   // Never waits: a pool task ends at its next step and destroys what it
-  // built; a present-thread build, which runs no step now, ends here.
-  void renderer::cancel_build() {
+  // built; a present-thread build, which runs no step now, ends here. Returns
+  // a finished build that was not adopted, which no GPU work used.
+  std::unique_ptr<renderer::impl> renderer::cancel_build() {
     const auto job = std::move(building_);
-    if (!job) return;
     std::unique_ptr<impl> unwanted;
+    if (!job) return unwanted;
     bool finish_here = false;
     {
       std::lock_guard<std::mutex> lock(build_job::registry().mutex);
@@ -1508,10 +1540,28 @@ namespace sunshine_game3d {
       } else finish_here = job->state == build_job::phase::running && job->present_thread;
     }
     if (finish_here) job->finish(false);
-    // No GPU work used these objects: they go at once.
-    unwanted.reset();
+    return unwanted;
+  }
+  // Destroys a renderer whose GPU work is done. The last release of its
+  // textures frees video memory in the driver, milliseconds of a Present at
+  // 4K, so it goes to a pool thread, where a destroyed device waits for it.
+  void renderer::discard(std::unique_ptr<impl> value) {
+    if (!value) return;
+    // Its views of the game's back buffers and of export slots go now: a
+    // resize must not find a back buffer referenced, nor a released ring a slot.
+    for (auto *views : {&value->backbuffers, &value->export_views}) {
+      for (auto &[resource, view] : *views) value->device->destroy_resource_view(view);
+      views->clear();
+    }
+    const auto job = std::make_shared<build_job>();
+    job->key.device = value->device;
+    job->next = std::move(value);
+    job->cancel.store(true, std::memory_order_relaxed);
+    // Where no pool thread may take it, it goes here, with the job.
+    if (!build_job::present_thread_reason(job->key.device)) build_job::submit(job);
   }
   void renderer::device_destroyed(api::device *device) {
+    if (sunshine_game3d::pool::ended()) return;
     auto &r = build_job::registry();
     std::vector<std::unique_ptr<impl>> unwanted;
     {
@@ -1541,7 +1591,9 @@ namespace sunshine_game3d {
     test_step_delay_ms.store(hooks.step_delay_ms);
     test_present_thread.store(hooks.present_thread);
     test_fail_pq_image.store(hooks.fail_pq_image);
+    test_release_thread.store(0);
   }
+  unsigned long renderer::last_release_thread() { return test_release_thread.load(); }
   unsigned renderer::builds_started() { return test_builds_started.load(); }
   unsigned renderer::builds_in_flight() {
     auto &r = build_job::registry();
@@ -1609,6 +1661,12 @@ namespace sunshine_game3d {
       bool prepare_in_background) {
     const auto entered = build_job::clock::now();
     preparing_ = false;
+    const bool background = prepare_in_background && source_override.empty();
+    // What the live path retires is destroyed on a pool thread; a replay or
+    // fixture, which waits for no pool job before its device goes, does it here.
+    const auto retire = [background](std::unique_ptr<impl> value) {
+      if (background) discard(std::move(value));
+    };
     auto *device = runtime->get_device();
     const auto desc = device->get_resource_desc(backbuffer);
     const auto format = typed(desc.texture.format);
@@ -1620,29 +1678,28 @@ namespace sunshine_game3d {
         // for X8 swapchains. Our native overlay target must be the backbuffer.
         format == api::format::r8g8b8x8_unorm || format == api::format::b8g8r8x8_unorm) {
       // Nothing of this configuration is built; an earlier one's build is unwanted.
-      cancel_build();
+      retire(cancel_build());
       return false;
     }
     const auto matches = [&](const impl &value) {
       return value.device == device && value.width == desc.texture.width && value.height == desc.texture.height &&
         value.source_format == typed(desc.texture.format) && value.color == c && value.source_override == source_override;
     };
-    const bool background = prepare_in_background && source_override.empty();
     const build_key key{device, desc.texture.width, desc.texture.height, c, format};
     // A build of another configuration is no longer wanted (an extent,
     // format or colour change, or a toggle back to the current or cached
     // renderer), nor is any build once the synchronous path is asked for.
-    if (building_ && (!background || !(building_->key == key))) cancel_build();
+    if (building_ && (!background || !(building_->key == key))) retire(cancel_build());
     // A remembered failure lasts while the same configuration is requested.
     if (build_failed_ && !(failed_key_ == key)) build_failed_ = false;
     const auto now = sunshine_game3d::clock::game_now();
     // The cached renderer of the other colour transfer is released once idle
     // this long (item 6: bounded to one cached entry).
-    if (cached_ && now - cached_since_ >= cached_idle_ms && cached_->idle()) cached_.reset();
+    if (cached_ && now - cached_since_ >= cached_idle_ms && cached_->idle()) retire(std::move(cached_));
     // The current or cached renderer serves this configuration: a build of
     // it (the only one left above) is a duplicate and is cancelled.
     if (data_ && matches(*data_)) {
-      cancel_build();
+      retire(cancel_build());
       // The first configure after a parked runtime reset starts the current
       // renderer's decision state as a new renderer would.
       if (resume_pending_ && !data_->failed) {
@@ -1658,7 +1715,7 @@ namespace sunshine_game3d {
     // (2D, building nothing) until the outgoing one has no unsignaled work,
     // so that its own fence retires it.
     if (cached_ && matches(*cached_) && !cached_->failed) {
-      cancel_build();
+      retire(cancel_build());
       if (data_ && (data_->pending || data_->unsignaled)) {
         preparing_ = true;
         return false;
@@ -1676,10 +1733,10 @@ namespace sunshine_game3d {
     const auto replace_current = [&](std::unique_ptr<impl> next) {
       ui_candidate_captures_.fill(0);
       if (data_ && !data_->failed && (!cached_ || cached_->idle())) {
-        cached_ = std::move(data_);
+        retire(std::exchange(cached_, std::move(data_)));
         cached_since_ = now;
       }
-      data_ = std::move(next);
+      retire(std::exchange(data_, std::move(next)));
       resume_pending_ = false;
     };
     if (!background) {
@@ -1711,30 +1768,13 @@ namespace sunshine_game3d {
       job->next->precompiled = true;
       job->next->begin(device, runtime->get_command_queue(), desc, c);
       job->steps = job->next->setup_steps(true);
-      // A single-threaded device must not be called from another thread.
-      if (device->get_api() == api::device_api::d3d11 &&
-          (reinterpret_cast<ID3D11Device *>(device->get_native())->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED))
-        job->present_thread = "single-threaded device";
+      job->present_thread = build_job::present_thread_reason(device);
 #ifdef SUNSHINE_GAME3D_RENDERER_TEST
-      if (!job->present_thread && test_present_thread.load()) job->present_thread = "fixture";
       ++test_builds_started;
 #endif
       building_ = job;
-      if (!job->present_thread) {
-        auto &r = build_job::registry();
-        {
-          std::lock_guard<std::mutex> lock(r.mutex);
-          r.jobs.push_back(job);
-        }
-        auto *context = new std::shared_ptr<build_job>(job);
-        if (!sunshine_game3d::pool::submit(sunshine_game3d::pool::family::renderer_build, build_job::task, context)) {
-          // Without a pool thread, build here a slice per Present.
-          delete context;
-          std::lock_guard<std::mutex> lock(r.mutex);
-          job->unregister();
-          job->present_thread = "no pool thread";
-        }
-      }
+      // Without a pool thread, build here a slice per Present.
+      if (!job->present_thread && !build_job::submit(job)) job->present_thread = "no pool thread";
     }
     auto &job = *building_;
     const auto state_of = [&job] {

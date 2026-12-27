@@ -6,12 +6,14 @@
 // it exactly once: a configuration change, a toggle back to the current or
 // cached renderer, a runtime reset or park, a destroyed device, a failed
 // step, and the present-thread executor of a single-threaded device. An HDR10
-// build holds only the PQ side-by-side image its source exports.
+// build holds only the PQ side-by-side image its source exports. A renderer
+// that leaves the cache is released off the present thread too.
 // Requires SUNSHINE_GAME3D_RENDERER_TEST (the build hooks). Its verdicts are
 // behaviour, not real time (owner decision 11-02): a toggle back returns while
 // the build it cancels is still held in its step, and the present-thread
 // executor builds over several calls; their times are MEASURE lines, and
 // under --wall-clock (test_game3d_clock.h) the old bounds hold as well.
+#include "addon_lifetime.h"
 #include "game3d_renderer.h"
 #include "test_game3d_clock.h"
 #include <windows.h>
@@ -227,6 +229,43 @@ namespace sunshine_game3d_test {
       render_once(r, a);
       r.reset_after_runtime_drain();
       std::printf("PASS %s background build: device teardown waits for the step in progress and releases the build\n", api_name);
+    }
+    {
+      // Once the process exits, the pool's threads are gone and a step in
+      // progress never ends: a device destroyed then waits for none.
+      hooks(nullptr, 1000, false);
+      renderer r;
+      check(!r.configure(runtime, a.resource, space, {}, true), "an exit fixture did not start a build");
+      sunshine_addon_lifetime::detaching = true;
+      renderer::device_destroyed(device);
+      sunshine_addon_lifetime::detaching = false;
+      check(renderer::builds_in_flight() == 1, "a device destroyed at process exit waited for a build");
+      hooks(nullptr, 0, false);
+      r.reset_after_runtime_drain();
+      settled();
+      std::printf("PASS %s background build: a device destroyed at process exit waits for no build\n", api_name);
+    }
+    {
+      // The renderer a third configuration pushes out of the cache frees its
+      // memory on a pool thread, which a destroyed device waits for; a
+      // single-threaded device's goes on the present thread.
+      const auto release_thread = [&](bool present_thread) {
+        renderer r;
+        hooks(nullptr, 0, present_thread);
+        until_ready(r, a, space);
+        until_ready(r, b, space);
+        until_ready(r, a, other_space);
+        renderer::device_destroyed(device);
+        const auto thread = renderer::last_release_thread();
+        check(thread && !renderer::builds_in_flight(), "device teardown returned before a retired renderer was released");
+        r.reset_after_runtime_drain();
+        hooks(nullptr, 0, false);
+        return thread;
+      };
+      check(release_thread(false) != GetCurrentThreadId(), "a retired renderer was released on the present thread");
+      check(release_thread(true) == GetCurrentThreadId(), "a single-threaded device's renderer was released on another thread");
+      std::printf("PASS %s background build: a renderer that leaves the cache is released on a pool thread, before its "
+        "device goes\n", api_name);
     }
     {
       // A failed step leaves the game 2D, unavailable rather than preparing,

@@ -277,8 +277,9 @@ namespace sunshine_game3d {
     bool preparing() const { return preparing_; }
     // A destroyed device ends every background build on it, whichever
     // renderer started it: waits while a build step is in progress (one
-    // device call), then releases what was built. Called from destroy_device,
-    // which still owns the device, outside every lock a build takes.
+    // device call) or a retired renderer is released, then releases what was
+    // built. Called from destroy_device, which still owns the device, outside
+    // every lock a build takes.
     static void device_destroyed(reshade::api::device *device);
 #ifdef SUNSHINE_GAME3D_RENDERER_TEST
     // Fixture controls of the background build: a step that fails, a delay
@@ -291,10 +292,14 @@ namespace sunshine_game3d {
       bool present_thread = false, fail_pq_image = false;
     };
     static void set_build_test_hooks(const build_test_hooks &hooks);
-    // Builds started by this process, and those still registered (running,
-    // or ready and not yet adopted).
+    // Builds started by this process, and the jobs still registered: builds
+    // running, or ready and not yet adopted, and retired renderers being
+    // released.
     static unsigned builds_started();
     static unsigned builds_in_flight();
+    // The thread that released a renderer's GPU objects last (0: none since
+    // the hooks were set).
+    static unsigned long last_release_thread();
     bool building() const { return building_ != nullptr; }
     // The current renderer prepared automatic UI detection, the adaptive
     // probe and (where supported) the PQ export target before its first
@@ -470,7 +475,8 @@ namespace sunshine_game3d {
           format == other.format;
       }
     };
-    void cancel_build();
+    std::unique_ptr<impl> cancel_build();
+    static void discard(std::unique_ptr<impl> value);
     std::unique_ptr<impl> data_;
     // The renderer of the previous colour transfer (SDR and HDR toggles),
     // reused on a toggle back and released once idle for cached_idle_ms.

@@ -22,7 +22,7 @@ namespace sunshine_game3d::pool {
     storage_release, // depth_capture/pool.inl: capture storage released off the caller
     sampler_warm,    // depth_content_sampler.cpp: the content sampler's shader compile
     display_release, // depth_display.inl: provider display textures released off the present thread
-    renderer_build,  // game3d_renderer.cpp: a background renderer build
+    renderer_build,  // game3d_renderer.cpp: a background renderer build, or a retired renderer's release
     shader_prepare,  // game3d_shader_cache.h: one shader entry's compile
     ngx_discover,    // ngx_hooks.cpp: NGX module discovery
     overlay_warm,    // overlay_compositor.cpp: the overlay's shader compile
@@ -106,19 +106,24 @@ namespace sunshine_game3d::pool {
   }
 #endif
 
-  // Teardown's wait until a set of counted pool jobs has none outstanding:
-  // Jobs holds a mutex, an idle condition and an outstanding count, which a
-  // job decrements under the mutex, notifying idle, once it is done (the
-  // capture owner's storage releases, a runtime's display releases). Once
-  // ExitProcess has begun, every other thread (the pool's too) has ended: a
-  // job that has not run never will and none runs, so it returns at once
-  // then, as it does once the add-on is stopping.
-  template<class Jobs>
-  void wait_jobs(Jobs &jobs) {
+  // Once ExitProcess has begun, every other thread (the pool's too) has ended:
+  // a job that has not run never will and none runs, so nothing may wait for
+  // one. The same goes once the add-on is stopping.
+  inline bool ended() {
     using shutdown_query = BOOLEAN(NTAPI *)();
     static const auto shutting_down = reinterpret_cast<shutdown_query>(
       reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress")));
-    if (sunshine_addon_lifetime::stopping() || (shutting_down && shutting_down())) return;
+    return sunshine_addon_lifetime::stopping() || (shutting_down && shutting_down());
+  }
+
+  // Teardown's wait until a set of counted pool jobs has none outstanding:
+  // Jobs holds a mutex, an idle condition and an outstanding count, which a
+  // job decrements under the mutex, notifying idle, once it is done (the
+  // capture owner's storage releases, a runtime's display releases). Returns
+  // at once when none can run.
+  template<class Jobs>
+  void wait_jobs(Jobs &jobs) {
+    if (ended()) return;
     std::unique_lock lock(jobs.mutex);
     jobs.idle.wait(lock, [&jobs] { return !jobs.outstanding; });
   }

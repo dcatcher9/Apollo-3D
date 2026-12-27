@@ -303,7 +303,9 @@ no GPU work has used, so nothing waits. A toggle back to the cached renderer bui
 while the renderer it replaces still owes a Present's fence signal: the game stays 2D until that
 signal, then swaps. A park over a runtime reset keeps the build for the
 reinitialised runtime, and `destroy_device` waits for the one device call in progress before it
-releases every build on that device. A failed step is logged once
+releases every build on that device. A renderer that is replaced, expires from the cache or was
+built but no longer needed is released by a pool task too, once its back-buffer views are dropped:
+freeing its textures took 3-15 ms of the Present that did it. A failed step is logged once
 (`add-on GPU renderer setup failed at <step>`) and leaves the game 2D and the renderer
 unavailable, without a retry, until the configuration changes or the runtime resets. The ready
 line reports the build (`add-on GPU renderer ready (built off the present thread in <ms>,
